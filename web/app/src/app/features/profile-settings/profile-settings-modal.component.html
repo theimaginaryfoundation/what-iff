@@ -110,6 +110,15 @@
               <option value="dark">Dark</option>
             </select>
           </label>
+          <label class="profile-settings__field">
+            <span>Text size</span>
+            <select data-testid="text-size-select" [value]="textSize()" (change)="onTextSizeChange($any($event.target).value)">
+              <option value="default">Default</option>
+              <option value="large">Large</option>
+              <option value="larger">Larger</option>
+            </select>
+            <small>Makes text and controls bigger on this device only.</small>
+          </label>
 
           <button class="profile-settings__button profile-settings__button--primary" type="submit" [disabled]="loadingAction()">
             Save Changes

@@ -56,7 +56,7 @@
                 <div>
                   <h3 class="text-lg font-semibold text-gray-900 dark:text-white">{{ getDisplayName() }}</h3>
                   <p class="text-sm text-gray-600 dark:text-gray-400">@{{ currentUser()?.username }}</p>
-                  <p class="text-xs text-gray-500 dark:text-gray-500">Member since {{ $safeNavigationMigration(currentUser()?.created_at) | date:'mediumDate' }}</p>
+                  <p class="text-xs text-gray-500 dark:text-text-muted">Member since {{ $safeNavigationMigration(currentUser()?.created_at) | date:'mediumDate' }}</p>
                 </div>
               </div>
             </div>
@@ -153,7 +153,7 @@
                   placeholder="Search or select timezone..."
                   class="bg-gray-50 dark:bg-gray-800 border border-gray-300 dark:border-gray-600 text-gray-900 dark:text-white placeholder-gray-400 dark:placeholder-gray-500 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 pr-10"
                   [class.border-red-500]="profileForm.get('timezone')?.invalid && profileForm.get('timezone')?.touched">
-                <span class="pointer-events-none absolute inset-y-0 right-0 flex items-center pr-3 text-gray-400 dark:text-gray-500">
+                <span class="pointer-events-none absolute inset-y-0 right-0 flex items-center pr-3 text-gray-400 dark:text-text-muted">
                   <svg class="h-4 w-4 transition-transform" [class.rotate-180]="timezoneComboboxOpen()" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" aria-hidden="true">
                     <path stroke-linecap="round" stroke-linejoin="round" d="M19.5 8.25l-7.5 7.5-7.5-7.5" />
                   </svg>
