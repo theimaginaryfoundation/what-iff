@@ -37,11 +37,11 @@
 // layout does not change: a tablet stays on the desktop layout, unlike browser
 // zoom, which shrinks the CSS viewport and drops it into the phone layout.
 html[data-text-size='large'] {
-  font-size: 112.5%;
+  font-size: 125%;
 }
 
 html[data-text-size='larger'] {
-  font-size: 125%;
+  font-size: 150%;
 }
 
 body {
