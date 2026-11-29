@@ -179,17 +179,64 @@ describe('PersonaPickerDialogComponent', () => {
             expect(component.threadTitle()).toBe('New thread');
         });
 
-        it('does not pick a personality when the title text is selected on focus', () => {
-            const hostSelect = vi.fn();
-            fixture.nativeElement.addEventListener('select', hostSelect);
+        // A host output named like a DOM event also binds that native event, and `select` bubbles from text inputs.
+        it.each([
+            ['the title', '[data-testid="new-thread-title"]'],
+            ['the personality search box', '.persona-picker__search'],
+        ])('does not mark or pick a personality when text in %s is selected', (_name, selector) => {
             const picked: Personality[] = [];
-            component.select.subscribe(p => picked.push(p));
+            component.personalityPicked.subscribe(p => picked.push(p));
             openForm();
 
-            (el('[data-testid="new-thread-title"]') as HTMLInputElement).dispatchEvent(new Event('select', { bubbles: true }));
+            (el(selector) as HTMLInputElement).dispatchEvent(new Event('select', { bubbles: true }));
+            fixture.detectChanges();
 
-            expect(hostSelect).not.toHaveBeenCalled();
             expect(picked).toEqual([]);
+            expect(component.chosen()).toBeNull();
+        });
+
+        it('focuses the Thread Title when it opens, not the Close button', async () => {
+            openForm();
+            // ui-modal starts its focus trap on the next tick.
+            await new Promise(resolve => setTimeout(resolve, 0));
+
+            expect(document.activeElement).toBe(el('[data-testid="new-thread-title"]'));
+        });
+
+        it('nests no second modal dialog inside ui-modal', () => {
+            openForm();
+
+            expect(fixture.nativeElement.querySelectorAll('[role="dialog"]').length).toBe(1);
+            expect(el('.persona-picker')?.getAttribute('role')).toBe('group');
+            expect(el('.persona-picker [aria-modal]')).toBeNull();
+        });
+
+        it('reports the marked row as selected, not the highlighted one', () => {
+            openForm();
+            const options = () => Array.from(fixture.nativeElement.querySelectorAll('[role="option"]') as NodeListOf<HTMLElement>);
+            expect(options().map(o => o.getAttribute('aria-selected'))).toEqual(['false', 'false']);
+
+            options()[1].click();
+            fixture.detectChanges();
+            // Arrow back up: the highlight moves, the selection does not.
+            (el('.persona-picker__search') as HTMLInputElement).dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp' }));
+            fixture.detectChanges();
+
+            expect(options().map(o => o.getAttribute('aria-selected'))).toEqual(['false', 'true']);
+        });
+
+        it('names the marked personality by the buttons, even when a search hides its row', () => {
+            openForm();
+            expect(el('[data-testid="new-thread-chosen"]')?.textContent?.trim()).toBe('');
+
+            (fixture.nativeElement.querySelectorAll('[role="option"]')[1] as HTMLElement).click();
+            fixture.detectChanges();
+            const search = el('.persona-picker__search') as HTMLInputElement;
+            search.value = 'Vera';
+            search.dispatchEvent(new Event('input'));
+            fixture.detectChanges();
+
+            expect(el('[data-testid="new-thread-chosen"]')?.textContent).toContain('Imported Card');
         });
 
         it('puts Start thread before Cancel in the DOM (primary first)', () => {
@@ -202,7 +249,7 @@ describe('PersonaPickerDialogComponent', () => {
 
         it('only marks a personality on click; Start thread is what picks it', () => {
             const picked: Personality[] = [];
-            component.select.subscribe(p => picked.push(p));
+            component.personalityPicked.subscribe(p => picked.push(p));
             openForm();
             expect(startButton().disabled).toBe(true);
 
@@ -244,7 +291,7 @@ describe('PersonaPickerDialogComponent', () => {
 
         it('keeps the one-click pick for every other caller', () => {
             const picked: Personality[] = [];
-            component.select.subscribe(p => picked.push(p));
+            component.personalityPicked.subscribe(p => picked.push(p));
             setOpen(true);
             flushList([vera]);
 

@@ -37,7 +37,8 @@ interface PersonaPickerRow {
 /**
  * Reusable persona picker shell. Implements WAI-ARIA combobox + listbox semantics
  * with full keyboard navigation. Designed to be embedded inside `ui-modal` (desktop)
- * or `ui-sheet` (mobile) — the component itself is layout-agnostic.
+ * or `ui-sheet` (mobile) — the component itself is layout-agnostic. The host provides the
+ * dialog semantics, so the root is a labelled group, not a nested `role="dialog"`.
  */
 @Component({
   selector: 'persona-picker',
@@ -47,8 +48,7 @@ interface PersonaPickerRow {
     <div
       class="persona-picker flex flex-col gap-3"
       [class.p-4]="!compact()"
-      role="dialog"
-      aria-modal="true"
+      role="group"
       [attr.aria-label]="ariaLabel()"
     >
       <label class="flex flex-col gap-1">
@@ -89,7 +89,7 @@ interface PersonaPickerRow {
                       class="app-sidebar__personality-option"
                       [class.app-sidebar__personality-option--active]="i === highlightedIndex()"
                       [attr.id]="optionId(i)"
-                      [attr.aria-selected]="i === highlightedIndex()"
+                      [attr.aria-selected]="isSelected(row, i)"
                       (mousemove)="setHighlight(i)"
                       (mousedown)="selectFromDropdown(row, $event)"
                     >
@@ -144,7 +144,7 @@ interface PersonaPickerRow {
               #row
               role="option"
               [attr.id]="optionId(i)"
-              [attr.aria-selected]="i === highlightedIndex()"
+              [attr.aria-selected]="isSelected(row, i)"
               class="persona-picker__row flex cursor-pointer items-center gap-3 rounded-lg p-2 outline-none transition-colors hover:bg-(--color-surface-elevated) focus:bg-(--color-surface-elevated)"
               [class.persona-picker__row--active]="i === highlightedIndex()"
               [class.persona-picker__row--chosen]="row.id === selectedId()"
@@ -317,10 +317,16 @@ export class PersonaPickerComponent {
   readonly focusSearchOnOpen = input<boolean>(true);
   /** The personality a hosting form has already marked; outlined in the list. Null when a click commits at once. */
   readonly selectedId = input<string | null>(null);
+  /**
+   * Off when a click only marks a row and the host confirms later (new-thread form): `aria-selected`
+   * then follows `selectedId`, and the highlight stays the active descendant only.
+   */
+  readonly selectionFollowsFocus = input<boolean>(true);
   /** A shorter list, for a host that stacks more sections under it. */
   readonly compact = input<boolean>(false);
 
-  readonly select = output<Personality>();
+  /** Named so it can't collide with the native DOM `select` event, which bubbles from the search input. */
+  readonly personalityPicked = output<Personality>();
   readonly cancel = output<void>();
   readonly create = output<void>();
 
@@ -377,6 +383,10 @@ export class PersonaPickerComponent {
       const input = this.searchInput()?.nativeElement;
       if (input && this.focusSearchOnOpen()) setTimeout(() => input.focus(), 0);
     });
+  }
+
+  isSelected(row: PersonaPickerRow, index: number): boolean {
+    return this.selectionFollowsFocus() ? index === this.highlightedIndex() : row.id === this.selectedId();
   }
 
   optionId(index: number): string {
@@ -441,7 +451,7 @@ export class PersonaPickerComponent {
   }
 
   emitSelect(row: PersonaPickerRow): void {
-    this.select.emit(row.source);
+    this.personalityPicked.emit(row.source);
   }
 
   openDropdown(): void {

@@ -289,8 +289,7 @@ export class AppLayoutComponent implements OnInit, OnDestroy {
     this.personaPickerOpen.set(false);
     const sandbox = this.newThreadSandboxed();
     const title = this.newThreadTitle().trim();
-    this.newThreadSandboxed.set(false);
-    this.newThreadTitle.set('');
+    // No reset here: the dialog resets Title and Private (through the two-way bindings) each time it opens.
     try {
       const chat = await firstValueFrom(
         this.chatService.createChat({

@@ -22,6 +22,8 @@ import { ModalComponent } from '../../../shared/ui/modal/modal.component';
 import { DEFAULT_THREAD_NAME } from '../../../core/models/chat.model';
 import { PersonaPickerComponent } from './persona-picker.component';
 import { ThreadTitleFieldComponent } from './thread-title-field.component';
+import { HelpHintComponent } from '../../../shared/ui/help-hint/help-hint.component';
+import { SANDBOX_COPY } from '../../chat/components/context-panel/thread-sandbox.component';
 
 /**
  * Dialog wrapper around `persona-picker`. Fetches the personality list every
@@ -38,7 +40,7 @@ import { ThreadTitleFieldComponent } from './thread-title-field.component';
 @Component({
   selector: 'app-persona-picker-dialog',
   standalone: true,
-  imports: [ButtonComponent, CheckboxComponent, ModalComponent, NgTemplateOutlet, PersonaPickerComponent, ThreadTitleFieldComponent],
+  imports: [ButtonComponent, CheckboxComponent, HelpHintComponent, ModalComponent, NgTemplateOutlet, PersonaPickerComponent, ThreadTitleFieldComponent],
   template: `
     <ui-modal [open]="open()" [labelledBy]="labelId" size="lg" (dismiss)="onCancel()">
       <div modal-header>
@@ -61,14 +63,18 @@ import { ThreadTitleFieldComponent } from './thread-title-field.component';
           <ng-container [ngTemplateOutlet]="pickerTpl" />
         </section>
         <section class="mt-4" aria-label="Privacy">
-          <div class="border-t border-(--text-muted) pt-4">
-            <label class="flex min-w-0 items-start gap-2 text-sm text-(--color-text-primary)" data-testid="new-thread-sandbox">
+          <div class="flex items-start gap-2 border-t border-(--text-muted) pt-4">
+            <label class="flex min-w-0 flex-1 items-start gap-2 text-sm text-(--color-text-primary)" data-testid="new-thread-sandbox">
               <ui-checkbox [checked]="sandboxed()" (checkedChange)="sandboxed.set($event)" />
               <span>
                 <span class="font-medium">Private (sandboxed) thread</span>
-                <span class="block text-xs text-(--color-text-secondary)">Can't see your other memories, conversations or files. Can't be switched back on later.</span>
+                <span class="block text-xs text-(--color-text-secondary)">Can't see your other memories, conversations or files. You can take it out of the sandbox later, but not put it back.</span>
               </span>
             </label>
+            <!-- Outside the label, so opening the hint doesn't toggle the checkbox. -->
+            <ui-help-hint label="What is a sandbox?" heading="Sandbox" align="end" data-testid="new-thread-sandbox-help">
+              {{ sandboxCopy }}
+            </ui-help-hint>
           </div>
         </section>
       } @else {
@@ -81,6 +87,12 @@ import { ThreadTitleFieldComponent } from './thread-title-field.component';
           <div class="flex flex-row-reverse items-center justify-start gap-2">
             <ui-button variant="primary" [disabled]="!chosen()" data-testid="new-thread-start" (activate)="onStart()">Start thread</ui-button>
             <ui-button variant="ghost" (activate)="onCancel()">Cancel</ui-button>
+            <!-- Last in the DOM, so it sits at the inline start; names the pick even when a search hides its row. -->
+            <p class="m-0 mr-auto min-w-0 truncate text-xs text-(--color-text-secondary)" aria-live="polite" data-testid="new-thread-chosen">
+              @if (chosen(); as picked) {
+                Personality: <span class="font-medium text-(--color-text-primary)">{{ picked.name }}</span>
+              }
+            </p>
           </div>
         }
       </div>
@@ -99,8 +111,9 @@ import { ThreadTitleFieldComponent } from './thread-title-field.component';
           [showCancel]="!threadForm()"
           [focusSearchOnOpen]="!threadForm()"
           [selectedId]="chosen()?.id ?? null"
+          [selectionFollowsFocus]="!threadForm()"
           [compact]="threadForm()"
-          (select)="onSelect($event)"
+          (personalityPicked)="onSelect($event)"
           (cancel)="onCancel()"
           (create)="onCreate()"
         />
@@ -124,11 +137,13 @@ export class PersonaPickerDialogComponent {
   readonly sandboxed = model<boolean>(false);
   readonly threadTitle = model<string>('');
   readonly defaultThreadName = DEFAULT_THREAD_NAME;
+  readonly sandboxCopy = SANDBOX_COPY;
   /** The personality marked in the form, until Start thread. */
   readonly chosen = signal<Personality | null>(null);
   readonly pickerAppearance = input<'rich' | 'filter-list'>('rich');
 
-  readonly select = output<Personality>();
+  /** Not `select`: a host output with a DOM event name also binds the native, bubbling `select` event. */
+  readonly personalityPicked = output<Personality>();
   readonly cancel = output<void>();
   readonly create = output<void>();
 
@@ -174,13 +189,13 @@ export class PersonaPickerDialogComponent {
       this.chosen.set(personality);
       return;
     }
-    this.select.emit(personality);
+    this.personalityPicked.emit(personality);
   }
 
   /** Start thread: hands the marked personality to the parent, which also reads the settings. */
   onStart(): void {
     const personality = this.chosen();
-    if (personality) this.select.emit(personality);
+    if (personality) this.personalityPicked.emit(personality);
   }
 
   onCancel(): void {

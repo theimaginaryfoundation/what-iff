@@ -285,7 +285,7 @@
 <app-persona-picker-dialog
   [open]="personaPickerOpen()"
   [title]="personaPickerMode() === 'new-thread' ? 'New chat with personality' : 'Set chat personality'"
-  (select)="onPersonaPicked($event)"
+  (personalityPicked)="onPersonaPicked($event)"
   (cancel)="closePersonaPicker()"
   (create)="closePersonaPicker()"
 />

@@ -8,9 +8,8 @@ import { ChangeDetectionStrategy, Component, input, model, output } from '@angul
  * border, and the accent (purple) border and ring on focus, like the marked personality row. The text
  * is selected on focus, so the default name is replaced by typing. Spacing is on the 4px rhythm.
  *
- * The input's native `select` event is stopped here. It bubbles, and the dialog that hosts this field
- * has an output named `select`, which Angular also binds as a DOM listener: unstopped, selecting the
- * text would look like picking a personality and create a thread.
+ * `data-autofocus` makes the hosting `ui-modal`'s focus trap focus this input when the dialog opens
+ * (see `createFocusTrap`), ahead of the header's Close button.
  */
 @Component({
   selector: 'app-thread-title-field',
@@ -29,7 +28,6 @@ import { ChangeDetectionStrategy, Component, input, model, output } from '@angul
         [value]="value()"
         (input)="value.set($any($event.target).value)"
         (focus)="$any($event.target).select()"
-        (select)="$event.stopPropagation()"
         (keydown.enter)="submitted.emit()"
       />
     </label>

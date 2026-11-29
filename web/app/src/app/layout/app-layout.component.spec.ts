@@ -208,13 +208,13 @@ describe('AppLayoutComponent', () => {
         fixture.componentInstance.newThreadTitle.set('  Q3 retro  ');
         await fixture.componentInstance.onPersonaPicked({ id: 'personality-1' } as any);
         expect(create).toHaveBeenLastCalledWith(expect.objectContaining({ name: 'Q3 retro' }));
-        expect(fixture.componentInstance.newThreadTitle()).toBe('');
 
+        fixture.componentInstance.newThreadTitle.set('   ');
         await fixture.componentInstance.onPersonaPicked({ id: 'personality-1' } as any);
         expect(create).toHaveBeenLastCalledWith(expect.objectContaining({ name: 'New thread' }));
     });
 
-    it('creates the thread as a sandbox only when Private is checked, and clears the choice afterwards', async () => {
+    it('creates the thread as a sandbox only when Private is checked', async () => {
         const fixture = TestBed.createComponent(AppLayoutComponent);
         const chatService = TestBed.inject(ChatService);
         fixture.detectChanges();
@@ -223,8 +223,8 @@ describe('AppLayoutComponent', () => {
         fixture.componentInstance.newThreadSandboxed.set(true);
         await fixture.componentInstance.onPersonaPicked({ id: 'personality-1' } as any);
         expect(create).toHaveBeenLastCalledWith(expect.objectContaining({ personality_id: 'personality-1', context_scope: 'sandbox' }));
-        expect(fixture.componentInstance.newThreadSandboxed()).toBe(false);
 
+        fixture.componentInstance.newThreadSandboxed.set(false);
         await fixture.componentInstance.onPersonaPicked({ id: 'personality-1' } as any);
         expect(create.mock.lastCall?.[0]).not.toHaveProperty('context_scope');
     });
