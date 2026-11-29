@@ -50,10 +50,10 @@
           @if (currentUser()) {
             <div class="bg-gray-50 dark:bg-gray-700 rounded-lg p-4 border border-gray-200 dark:border-gray-600">
               <div class="flex items-center space-x-4">
-                <div class="w-16 h-16 bg-indigo-600 dark:bg-indigo-500 rounded-full flex items-center justify-center">
+                <div class="w-16 h-16 shrink-0 bg-indigo-600 dark:bg-indigo-500 rounded-full flex items-center justify-center">
                   <span class="text-white text-xl font-bold">{{ getUserInitials() }}</span>
                 </div>
-                <div>
+                <div class="min-w-0 break-words">
                   <h3 class="text-lg font-semibold text-gray-900 dark:text-white">{{ getDisplayName() }}</h3>
                   <p class="text-sm text-gray-600 dark:text-gray-400">@{{ currentUser()?.username }}</p>
                   <p class="text-xs text-gray-500 dark:text-text-muted">Member since {{ $safeNavigationMigration(currentUser()?.created_at) | date:'mediumDate' }}</p>
@@ -553,8 +553,8 @@
         </div>
       }
 
-      <div class="flex items-center justify-between">
-        <div>
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div class="min-w-0 flex-1 basis-48">
           <p class="text-sm font-medium text-gray-900 dark:text-white">Memories</p>
           <p class="text-xs text-gray-500 dark:text-gray-400">All your chat-derived, user, and personality-pinned memories as a ZIP archive</p>
         </div>

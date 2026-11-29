@@ -44,6 +44,18 @@ html[data-text-size='larger'] {
   font-size: 150%;
 }
 
+// Phones get smaller steps: at 150% a 390px-wide screen fits too little. Portrait phones are
+// under 600px wide (the smallest iPad is 744px); landscape phones are under 500px tall.
+@media (max-width: 599px), (max-height: 499px) and (pointer: coarse) {
+  html[data-text-size='large'] {
+    font-size: 112.5%;
+  }
+
+  html[data-text-size='larger'] {
+    font-size: 125%;
+  }
+}
+
 body {
   font-family: 'Outfit', system-ui, -apple-system, BlinkMacSystemFont,
     'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
