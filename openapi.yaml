@@ -13520,6 +13520,20 @@ components:
           type: boolean
         tool_input: {}
         tool_result: {}
+        tool:
+          type: object
+          description: The tool's MCP definition on its connector (absent when it no longer lists it), sent to the view as hostContext.toolInfo.tool.
+          properties:
+            name:
+              type: string
+            title:
+              type: string
+            description:
+              type: string
+            inputSchema:
+              type: object
+              additionalProperties: true
+          required: [name, inputSchema]
       required: [tool_call_id, server_name, tool_name, resource_uri, html, csp, tool_input]
     AgentPromptPayload:
       type: object

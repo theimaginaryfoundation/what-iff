@@ -61,6 +61,9 @@ type MCPAppView struct {
 	PrefersBorder *bool           `json:"prefers_border,omitempty"`
 	ToolInput     json.RawMessage `json:"tool_input"`
 	ToolResult    json.RawMessage `json:"tool_result,omitempty"`
+	// Tool is the tool's definition on its connector, which the view is told about in
+	// ui/initialize; nil when the connector no longer lists it or could not be asked.
+	Tool *mcpclient.AppToolDefinition `json:"tool,omitempty"`
 }
 
 var (
@@ -107,6 +110,11 @@ func (a *Agent) MCPAppView(ctx context.Context, userID, chatID, toolCallID uuid.
 	if !json.Valid(input) {
 		input = json.RawMessage(`{}`)
 	}
+	// Best effort: the view still opens without its tool's definition (the chat sends a minimal one).
+	var tool *mcpclient.AppToolDefinition
+	if def, ok, err := a.mcpClient.AppToolDefinition(ctx, server, tc.App.ToolName, nil); err == nil && ok {
+		tool = &def
+	}
 	return &MCPAppView{
 		ToolCallID:    tc.ID,
 		ServerName:    server.Name,
@@ -117,6 +125,7 @@ func (a *Agent) MCPAppView(ctx context.Context, userID, chatID, toolCallID uuid.
 		PrefersBorder: res.PrefersBorder,
 		ToolInput:     input,
 		ToolResult:    tc.App.Result,
+		Tool:          tool,
 	}, nil
 }
 

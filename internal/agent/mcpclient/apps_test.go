@@ -36,10 +36,10 @@ func appServer(t *testing.T, calls *[]string) *httptest.Server {
 			w.WriteHeader(http.StatusAccepted)
 		case "tools/list":
 			reply(map[string]any{"tools": []map[string]any{
-				{"name": "show_chart", "inputSchema": map[string]any{"type": "object"}, "_meta": map[string]any{"ui": map[string]any{"resourceUri": "ui://charts/view"}}},
+				{"name": "show_chart", "title": "Show chart", "description": "Charts a series.", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{"series": map[string]any{"type": "string"}}, "required": []any{"series"}}, "_meta": map[string]any{"ui": map[string]any{"resourceUri": "ui://charts/view"}}},
 				{"name": "refresh_data", "inputSchema": map[string]any{"type": "object"}, "_meta": map[string]any{"ui": map[string]any{"visibility": []any{"app"}}}},
 				{"name": "delete_all", "inputSchema": map[string]any{"type": "object"}, "_meta": map[string]any{"ui": map[string]any{"visibility": []any{"model"}}}},
-				{"name": "legacy", "inputSchema": map[string]any{"type": "object"}, "_meta": map[string]any{"ui/resourceUri": "ui://charts/legacy"}},
+				{"name": "legacy", "_meta": map[string]any{"ui/resourceUri": "ui://charts/legacy"}},
 			}})
 		case "tools/call":
 			var p struct {
@@ -120,6 +120,38 @@ func TestApps_ReadAppResource(t *testing.T) {
 
 	_, err = c.ReadAppResource(context.Background(), server, "https://evil.example.com", nil)
 	assert.Error(t, err)
+}
+
+func TestApps_AppToolDefinition(t *testing.T) {
+	var calls []string
+	srv := appServer(t, &calls)
+	c := New(loopbackHTTPClient(), nil)
+	server := &models.MCPServer{ID: uuid.New(), Name: "charts", ServerURL: srv.URL}
+
+	def, ok, err := c.AppToolDefinition(context.Background(), server, "show_chart", nil)
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, "show_chart", def.Name)
+	assert.Equal(t, "Show chart", def.Title)
+	assert.Equal(t, "Charts a series.", def.Description)
+	assert.Equal(t, "object", def.InputSchema["type"])
+	assert.Contains(t, def.InputSchema, "properties")
+
+	// The ext-apps SDK rejects a whole ui/initialize result whose tool has no object inputSchema,
+	// so a tool listed without one still gets {"type":"object"}.
+	def, ok, err = c.AppToolDefinition(context.Background(), server, "legacy", nil)
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, map[string]any{"type": "object"}, def.InputSchema)
+
+	// App-only tools are known too (a view may have been opened by one).
+	_, ok, err = c.AppToolDefinition(context.Background(), server, "refresh_data", nil)
+	require.NoError(t, err)
+	assert.True(t, ok)
+
+	_, ok, err = c.AppToolDefinition(context.Background(), server, "nope", nil)
+	require.NoError(t, err)
+	assert.False(t, ok)
 }
 
 func TestParseToolUIMeta(t *testing.T) {

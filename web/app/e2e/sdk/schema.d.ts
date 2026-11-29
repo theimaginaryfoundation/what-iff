@@ -17226,6 +17226,15 @@ export interface components {
             prefers_border?: boolean;
             tool_input: unknown;
             tool_result?: unknown;
+            /** @description The tool's MCP definition on its connector (absent when it no longer lists it), sent to the view as hostContext.toolInfo.tool. */
+            tool?: {
+                name: string;
+                title?: string;
+                description?: string;
+                inputSchema: {
+                    [key: string]: unknown;
+                };
+            };
         };
         AgentPromptPayload: {
             /** @enum {string} */
