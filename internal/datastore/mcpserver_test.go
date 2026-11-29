@@ -938,6 +938,7 @@ func TestUpdateMCPServer_AnotherOAuthClientClearsTokens(t *testing.T) {
 	server.OAuthIssuer = "https://auth.example.com"
 	server.OAuthIssParamSupported = true
 	server.OAuthClientRegistration = models.MCPOAuthRegistrationDynamic
+	server.OAuthClientID = "dynamic-client"
 	created, err := ds.CreateMCPServer(ctx, userID, server)
 	require.NoError(t, err)
 	require.Equal(t, "https://mcp.example.com/mcp", created.OAuthResource)
@@ -963,6 +964,13 @@ func TestUpdateMCPServer_AnotherOAuthClientClearsTokens(t *testing.T) {
 		"another client":               func(s *models.MCPServer) { s.OAuthClientID = "another-client" },
 		"another authorization server": func(s *models.MCPServer) { s.OAuthIssuer = "https://other-auth.example.com" },
 		"another token endpoint":       func(s *models.MCPServer) { s.OAuthTokenURL = "https://other.example.com/token" },
+		// A reused dynamic client keeps client, issuer and token URL; the token's audience is still the old server.
+		"a sibling MCP server on the same authorization server": func(s *models.MCPServer) {
+			s.ServerURL = "https://mcp.example.com/other"
+			s.OAuthResource = "https://mcp.example.com/other"
+		},
+		// A typed-in client has no discovered resource: the server URL alone moves it.
+		"another server URL": func(s *models.MCPServer) { s.ServerURL = "https://elsewhere.example.com/mcp" },
 	} {
 		signIn()
 		current, err := ds.GetMCPServer(ctx, userID, created.ID)
@@ -974,5 +982,8 @@ func TestUpdateMCPServer_AnotherOAuthClientClearsTokens(t *testing.T) {
 		require.Empty(t, got.OAuthAccessToken, name)
 		require.Empty(t, got.OAuthRefreshToken, name)
 		require.Nil(t, got.OAuthAuthenticatedAt, name)
+		if next.OAuthClientID == current.OAuthClientID {
+			require.Equal(t, current.OAuthClientID, got.OAuthClientID, "%s keeps the client ID", name)
+		}
 	}
 }

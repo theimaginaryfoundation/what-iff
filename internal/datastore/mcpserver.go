@@ -1332,10 +1332,15 @@ func (d *Datastore) UpdateMCPServerRuntimeState(ctx context.Context, userID, mcp
 	return nil
 }
 
-// oauthClientChanged reports whether an update moves the connector to another OAuth client
-// or authorization server, so its tokens can't be kept.
+// oauthClientChanged reports whether an update moves the connector to another OAuth client,
+// authorization server or MCP server, so its tokens can't be kept. The resource and server URL
+// matter on their own: a reused dynamic client keeps its client ID, issuer and token URL when the
+// connector moves to a sibling MCP server behind the same sign-in server, and the old token's
+// audience (RFC 8707) is the old resource.
 func oauthClientChanged(current *ent.MCPServer, next models.MCPServer) bool {
 	return strings.TrimSpace(current.OauthClientID) != strings.TrimSpace(next.OAuthClientID) ||
 		strings.TrimSpace(current.OauthIssuer) != strings.TrimSpace(next.OAuthIssuer) ||
-		strings.TrimSpace(current.OauthTokenURL) != strings.TrimSpace(next.OAuthTokenURL)
+		strings.TrimSpace(current.OauthTokenURL) != strings.TrimSpace(next.OAuthTokenURL) ||
+		strings.TrimSpace(current.OauthResource) != strings.TrimSpace(next.OAuthResource) ||
+		strings.TrimSpace(current.ServerURL) != strings.TrimSpace(next.ServerURL)
 }
