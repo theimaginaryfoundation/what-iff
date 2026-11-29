@@ -64,7 +64,7 @@ import { AdvancedRunPlanComponent } from '../advanced-run-progress/advanced-run-
 
       .agent-run__step-title {
         color: var(--color-text-muted);
-        font-size: 0.6875rem;
+        font-size: var(--text-xs);
         font-weight: 600;
         letter-spacing: 0.02em;
         margin: 0;
@@ -92,7 +92,7 @@ import { AdvancedRunPlanComponent } from '../advanced-run-progress/advanced-run-
         cursor: pointer;
         display: flex;
         font: inherit;
-        font-size: 0.6875rem;
+        font-size: var(--text-xs);
         gap: 0.375rem;
         justify-self: start;
         margin: 0 0 0 -0.25rem;

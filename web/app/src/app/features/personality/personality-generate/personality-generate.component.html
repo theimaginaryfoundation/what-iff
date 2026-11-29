@@ -90,7 +90,7 @@
                    [class.bg-gray-300]="$index > currentStep() && !isReviewScreen()"
                    [class.dark:bg-gray-600]="$index > currentStep() && !isReviewScreen()">
               </div>
-              <span class="text-xs mt-1 text-gray-500 dark:text-gray-400 hidden sm:block">{{ page.title }}</span>
+              <span class="text-xs mt-1 text-text-muted dark:text-gray-400 hidden sm:block">{{ page.title }}</span>
             </button>
           }
         </div>
@@ -105,7 +105,7 @@
           <!-- Portrait (async job after text generation, hidden when style is 'none') -->
           @if (showPortraitSection()) {
             <div class="mb-6">
-              <h3 class="text-sm font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wide mb-3">
+              <h3 class="text-sm font-medium text-text-muted dark:text-gray-400 uppercase tracking-wide mb-3">
                 {{ portraitSectionLabel() }}
               </h3>
               <div class="flex min-h-48 items-center justify-center rounded-lg border border-gray-200 bg-gray-50 p-4 dark:border-gray-700 dark:bg-gray-900">
@@ -124,7 +124,7 @@
                     [alt]="portraitSectionLabel()"
                   />
                 } @else {
-                  <p class="text-sm text-gray-500 dark:text-gray-400">
+                  <p class="text-sm text-text-muted dark:text-gray-400">
                     @if (referenceImageId()) {
                       Your reference image will appear here once uploaded.
                     } @else {
@@ -138,7 +138,7 @@
 
           <!-- Name -->
           <div class="mb-6">
-            <h3 class="text-sm font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wide mb-3">Name</h3>
+            <h3 class="text-sm font-medium text-text-muted dark:text-gray-400 uppercase tracking-wide mb-3">Name</h3>
             <div class="bg-gray-50 dark:bg-gray-900 rounded-lg p-4 border border-gray-200 dark:border-gray-700">
               <!-- Wraps on narrow cards: the counter and buttons drop below the name instead of overflowing. -->
               <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-2" data-testid="generated-name-row">
@@ -156,7 +156,7 @@
                   @if (generatedNames().length > 1) {
                     <span class="text-xs text-gray-400 dark:text-text-muted">{{ (selectedNameIndex() % generatedNames().length) + 1 }}/{{ generatedNames().length }}</span>
                     <button (click)="prevName()"
-                            class="p-1.5 rounded-md border border-gray-300 dark:border-gray-600 text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors"
+                            class="p-1.5 rounded-md border border-gray-300 dark:border-gray-600 text-text-muted dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors"
                             aria-label="Previous generated name"
                             uiTooltip="Previous generated name">
                       <svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -164,7 +164,7 @@
                       </svg>
                     </button>
                     <button (click)="nextName()"
-                            class="p-1.5 rounded-md border border-gray-300 dark:border-gray-600 text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors"
+                            class="p-1.5 rounded-md border border-gray-300 dark:border-gray-600 text-text-muted dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors"
                             aria-label="Next generated name"
                             uiTooltip="Next generated name">
                       <svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -173,7 +173,7 @@
                     </button>
                   }
                   <button (click)="toggleManualNameMode()"
-                          class="p-1.5 rounded-md border border-gray-300 dark:border-gray-600 text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors"
+                          class="p-1.5 rounded-md border border-gray-300 dark:border-gray-600 text-text-muted dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors"
                           [attr.aria-label]="isManualNameMode() ? 'Use generated names' : 'Edit name manually'"
                           [uiTooltip]="isManualNameMode() ? 'Use generated names' : 'Edit name manually'">
                     <svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -182,7 +182,7 @@
                   </button>
                 </div>
               </div>
-              <p class="mt-3 text-xs text-gray-500 dark:text-gray-400">
+              <p class="mt-3 text-xs text-text-muted dark:text-gray-400">
                 Tip: use the arrow buttons to cycle generated names, or the pen icon to set your own.
               </p>
             </div>
@@ -190,7 +190,7 @@
 
           <!-- About Me -->
           <div class="mb-6">
-            <h3 class="text-sm font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wide mb-3">About Me</h3>
+            <h3 class="text-sm font-medium text-text-muted dark:text-gray-400 uppercase tracking-wide mb-3">About Me</h3>
             <div class="bg-gray-50 dark:bg-gray-900 rounded-lg p-5 border border-gray-200 dark:border-gray-700">
               <p class="text-gray-800 dark:text-gray-200 whitespace-pre-wrap leading-relaxed">{{ flow()!.generated_about_me }}</p>
             </div>
@@ -198,7 +198,7 @@
 
           <!-- Generated System Prompt (collapsed by default) -->
           <details class="mb-6">
-            <summary class="cursor-pointer text-sm font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wide hover:text-gray-700 dark:hover:text-gray-300">
+            <summary class="cursor-pointer text-sm font-medium text-text-muted dark:text-gray-400 uppercase tracking-wide hover:text-gray-700 dark:hover:text-gray-300">
               System Prompt (advanced)
             </summary>
             <div class="mt-3 bg-gray-50 dark:bg-gray-900 rounded-lg p-5 border border-gray-200 dark:border-gray-700">
@@ -321,7 +321,7 @@
           <!-- Page 1 extras: Image Style + Reference Image -->
           @if (currentStep() === 0) {
             <div class="mt-8 pt-6 border-t border-gray-200 dark:border-gray-700 space-y-6">
-              <p class="text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wide">Image options</p>
+              <p class="text-xs font-medium text-text-muted dark:text-gray-400 uppercase tracking-wide">Image options</p>
 
               <!-- Image style picker -->
               <div>
@@ -340,7 +340,7 @@
                   }
                 </div>
                 @if (imageStyleSelection() === 'none') {
-                  <p class="mt-2 text-xs text-gray-500 dark:text-gray-400">
+                  <p class="mt-2 text-xs text-text-muted dark:text-gray-400">
                     No images will be generated for this personality. The image panel will be hidden in chat.
                   </p>
                 }
@@ -355,7 +355,7 @@
                            [maxlength]="customImageStyleMaxLen"
                            placeholder="e.g. cyberpunk, oil painting"
                            class="w-full max-w-xs px-3 py-2 border border-violet-300 dark:border-violet-600 rounded-md shadow-sm bg-white dark:bg-gray-700 text-gray-900 dark:text-white placeholder-gray-400 dark:placeholder-gray-500 focus:outline-none focus:ring-violet-500 focus:border-violet-500 text-sm" />
-                    <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                    <p class="mt-1 text-xs text-text-muted dark:text-gray-400">
                       Up to {{ customImageStyleMaxLen }} characters — passed through to image generation as a style hint.
                     </p>
                   </div>
@@ -368,7 +368,7 @@
                   <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
                     Reference Image <span class="font-normal text-gray-400 dark:text-text-muted">(optional)</span>
                   </label>
-                  <p class="text-xs text-gray-500 dark:text-gray-400 mb-3">
+                  <p class="text-xs text-text-muted dark:text-gray-400 mb-3">
                     Upload a visual reference to use as the portrait instead of generating one. Expressions will use this image as a style guide.
                   </p>
 
@@ -384,7 +384,7 @@
                       </button>
                     </div>
                   } @else if (imageUploadLoading()) {
-                    <div class="flex items-center gap-2 text-sm text-gray-500 dark:text-gray-400">
+                    <div class="flex items-center gap-2 text-sm text-text-muted dark:text-gray-400">
                       <svg class="animate-spin h-4 w-4" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
                         <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
                         <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>

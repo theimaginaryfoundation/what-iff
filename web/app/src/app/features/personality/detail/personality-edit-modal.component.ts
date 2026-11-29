@@ -182,7 +182,7 @@ import { EntityMarketplaceOutletComponent } from '../../../extensions/entity-mar
                     }
                   </section>
                 }
-                <p class="text-[11px] text-(--color-text-muted)">Drag to reposition · corner handle to resize.</p>
+                <p class="text-xs text-(--color-text-muted)">Drag to reposition · corner handle to resize.</p>
               </div>
             </div>
           </section>
@@ -219,7 +219,7 @@ import { EntityMarketplaceOutletComponent } from '../../../extensions/entity-mar
                   (ngModelChange)="setDraftField('accent_color', $event)"
                 />
               </div>
-              <span class="text-[11px] text-(--color-text-muted)">Tints this personality's cards, borders and thread view. Pick a preset or a custom color.</span>
+              <span class="text-xs text-(--color-text-muted)">Tints this personality's cards, borders and thread view. Pick a preset or a custom color.</span>
             </div>
 
             <label class="flex flex-col gap-1">
@@ -260,7 +260,7 @@ import { EntityMarketplaceOutletComponent } from '../../../extensions/entity-mar
                   (click)="toggleScratchpadAdvanced()"
                 >
                   <span>Advanced scratchpad settings</span>
-                  <span class="text-[10px] opacity-60">{{ scratchpadAdvancedOpen() ? '▲' : '▼' }}</span>
+                  <span class="text-2xs opacity-60">{{ scratchpadAdvancedOpen() ? '▲' : '▼' }}</span>
                 </button>
 
                 @if (scratchpadAdvancedOpen()) {
@@ -279,7 +279,7 @@ import { EntityMarketplaceOutletComponent } from '../../../extensions/entity-mar
                           [ngModel]="value.scratchpad_update_prompt"
                           (ngModelChange)="setDraftField('scratchpad_update_prompt', $event)"
                         ></textarea>
-                        <span class="text-[11px] text-(--color-text-muted)">Leave blank to use the system default. Overrides the prompt the agent receives when writing a scratchpad checkpoint.</span>
+                        <span class="text-xs text-(--color-text-muted)">Leave blank to use the system default. Overrides the prompt the agent receives when writing a scratchpad checkpoint.</span>
                       }
                     </label>
                   </div>

@@ -102,20 +102,20 @@ import { apiErrorMessage } from '../../../core/utils/api-error.helpers';
 
       .files-panel__label {
         color: var(--color-text-secondary);
-        font-size: 12px;
+        font-size: var(--text-xs);
         font-weight: 600;
       }
 
       .files-panel__hint {
         color: var(--color-text-muted);
-        font-size: 11px;
+        font-size: var(--text-xs);
         line-height: 1.4;
         margin: 0;
       }
 
       .files-panel__error {
         color: var(--color-danger);
-        font-size: 12px;
+        font-size: var(--text-xs);
         margin: 0;
       }
 
@@ -136,13 +136,13 @@ import { apiErrorMessage } from '../../../core/utils/api-error.helpers';
       }
 
       .files-panel__path {
-        font-size: 12px;
+        font-size: var(--text-xs);
         overflow-wrap: anywhere;
       }
 
       .files-panel__type {
         color: var(--color-text-muted);
-        font-size: 11px;
+        font-size: var(--text-xs);
       }
 
       .files-panel__add {
@@ -156,7 +156,7 @@ import { apiErrorMessage } from '../../../core/utils/api-error.helpers';
         border-radius: 6px;
         color: var(--color-text-primary);
         flex: 1;
-        font-size: 12px;
+        font-size: var(--text-xs);
         padding: 6px 8px;
       }
 
@@ -166,7 +166,7 @@ import { apiErrorMessage } from '../../../core/utils/api-error.helpers';
         border-radius: 6px;
         color: var(--color-text-secondary);
         cursor: pointer;
-        font-size: 12px;
+        font-size: var(--text-xs);
         padding: 5px 10px;
       }
 

@@ -126,8 +126,8 @@ const REVEAL_FALLBACK_MS = 1500;
     .app:not(.app--flush) .app__head { border-bottom: 1px solid var(--border); }
     .app:has(.app__stage[hidden]) .app__head { border-bottom-color: transparent; }
     .app__icon { color: var(--text-muted); display: inline-flex; flex: none; }
-    .app__name { color: var(--text-primary); font-size: 0.75rem; font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .app__server { color: var(--text-muted); flex: none; font-size: 0.75rem; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .app__name { color: var(--text-primary); font-size: var(--text-xs); font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .app__server { color: var(--text-muted); flex: none; font-size: var(--text-xs); max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .app__toggle { margin-left: auto; }
     .app__stage { position: relative; transition: height 160ms ease; }
     .app__stage[hidden] { display: none; }
@@ -147,10 +147,10 @@ const REVEAL_FALLBACK_MS = 1500;
     @keyframes app-shimmer { 50% { opacity: 0.45; } }
     @media (prefers-reduced-motion: reduce) { .app__skeleton span { animation: none; } }
     .app__problem { align-items: center; display: flex; flex-wrap: wrap; gap: 0.75rem; justify-content: space-between; padding: 0.625rem 0.75rem; }
-    .app__problem p { color: var(--danger); font-size: 0.8125rem; margin: 0; }
-    .app-link__title { font-size: 1rem; font-weight: 600; margin: 0; }
-    .app-link__who { font-size: 0.875rem; margin: 0 0 0.5rem; }
-    .app-link__url { color: var(--text-muted); font-size: 0.8125rem; margin: 0; overflow-wrap: anywhere; }
+    .app__problem p { color: var(--danger); font-size: var(--text-compact); margin: 0; }
+    .app-link__title { font-size: var(--text-base); font-weight: 600; margin: 0; }
+    .app-link__who { font-size: var(--text-sm); margin: 0 0 0.5rem; }
+    .app-link__url { color: var(--text-muted); font-size: var(--text-compact); margin: 0; overflow-wrap: anywhere; }
     .app-link__actions { display: flex; gap: 0.5rem; justify-content: flex-end; }
   `],
 })

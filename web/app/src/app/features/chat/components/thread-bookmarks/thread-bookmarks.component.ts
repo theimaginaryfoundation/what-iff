@@ -100,7 +100,7 @@ import { TooltipDirective } from '../../../../shared/ui/tooltip/tooltip.directiv
       color: var(--bookmark-gold);
       cursor: pointer;
       display: inline-flex;
-      font-size: 0.7rem;
+      font-size: var(--text-xs);
       font-weight: 700;
       gap: 0.25rem;
       padding: 0.25rem 0.45rem;
@@ -129,7 +129,7 @@ import { TooltipDirective } from '../../../../shared/ui/tooltip/tooltip.directiv
       color: var(--color-text-muted);
       display: flex;
       justify-content: space-between;
-      font-size: 0.625rem;
+      font-size: var(--text-2xs);
       font-weight: 700;
       letter-spacing: 0.06em;
       padding: 0.55rem 0.75rem 0.35rem;
@@ -181,7 +181,7 @@ import { TooltipDirective } from '../../../../shared/ui/tooltip/tooltip.directiv
 
     .tb__hint {
       color: var(--color-text-muted);
-      font-size: 0.625rem;
+      font-size: var(--text-2xs);
       line-height: 1.3;
       margin: 0;
       padding: 0.35rem 0.75rem 0.15rem;
@@ -201,12 +201,12 @@ import { TooltipDirective } from '../../../../shared/ui/tooltip/tooltip.directiv
 
     .tb__snippet {
       color: var(--color-text-primary);
-      font-size: 0.78rem;
+      font-size: var(--text-xs);
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
     }
-    .tb__time { color: var(--color-text-muted); font-size: 0.65rem; white-space: nowrap; }
+    .tb__time { color: var(--color-text-muted); font-size: var(--text-2xs); white-space: nowrap; }
   `],
   changeDetection: ChangeDetectionStrategy.OnPush,
 })

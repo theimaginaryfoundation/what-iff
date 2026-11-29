@@ -90,13 +90,13 @@
 }
 
 .memory-card__name {
-  font-size: 0.8125rem;
+  font-size: var(--text-compact);
   font-weight: 600;
   color: var(--color-text-primary);
 }
 
 .memory-card__level {
-  font-size: 0.6875rem;
+  font-size: var(--text-xs);
   font-weight: 600;
   border: 1px solid color-mix(in srgb, var(--level-color, var(--color-border-base)) 55%, var(--color-border-base));
   color: var(--level-color, var(--color-text-muted));
@@ -122,7 +122,7 @@
 }
 
 .memory-card__date {
-  font-size: 0.75rem;
+  font-size: var(--text-xs);
   color: var(--color-text-muted);
 }
 
@@ -138,7 +138,7 @@
   height: 1.5rem;
   border-radius: 0.35rem;
   cursor: pointer;
-  font-size: 1rem;
+  font-size: var(--text-base);
   line-height: 1;
 }
 
@@ -167,7 +167,7 @@
   background: transparent;
   text-align: left;
   color: var(--color-text-primary);
-  font-size: 0.75rem;
+  font-size: var(--text-xs);
   padding: 0.4rem 0.55rem;
   border-radius: 0.3rem;
   cursor: pointer;
@@ -192,7 +192,7 @@
 
 .memory-card__content {
   margin: 0;
-  font-size: 0.875rem;
+  font-size: var(--text-sm);
   line-height: 1.45;
   color: var(--color-text-primary);
   white-space: pre-wrap;
@@ -208,7 +208,7 @@
   display: flex;
   align-items: center;
   gap: 0.5rem;
-  font-size: 0.75rem;
+  font-size: var(--text-xs);
   color: var(--color-text-muted);
 }
 
@@ -217,7 +217,7 @@
   padding: 0 0.375rem;
   background: color-mix(in srgb, var(--color-accent) 14%, transparent);
   color: var(--color-text-primary);
-  font-size: 0.625rem;
+  font-size: var(--text-2xs);
   font-weight: 700;
 }
 
@@ -225,7 +225,7 @@
   display: flex;
   flex-direction: column;
   gap: 4px;
-  font-size: 10px;
+  font-size: var(--text-2xs);
   font-weight: 600;
   color: var(--color-text-secondary);
 }
@@ -236,7 +236,7 @@
   border: 1px solid var(--color-border-base);
   background: var(--color-surface-base);
   padding: 6px 8px;
-  font-size: 11px;
+  font-size: var(--text-xs);
   color: var(--color-text-primary);
 }
 
@@ -248,7 +248,7 @@
   padding: 8px;
   background: var(--color-surface-input);
   color: var(--color-text-primary);
-  font-size: 12px;
+  font-size: var(--text-xs);
   line-height: 1.5;
   outline: none;
 }
@@ -264,7 +264,7 @@
 .memory-card__cancel {
   border-radius: 4px;
   padding: 3px 10px;
-  font-size: 10px;
+  font-size: var(--text-2xs);
   cursor: pointer;
 }
 

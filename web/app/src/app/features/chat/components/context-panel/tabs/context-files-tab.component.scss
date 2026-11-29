@@ -19,7 +19,7 @@
 
 .files-tab__label {
   color: var(--color-text-primary);
-  font-size: 0.8125rem;
+  font-size: var(--text-compact);
   font-weight: 600;
 }
 
@@ -34,7 +34,7 @@
   border-radius: 0.5rem;
   color: var(--color-text-secondary);
   cursor: pointer;
-  font-size: 0.8125rem;
+  font-size: var(--text-compact);
   padding: 0.3rem 0.65rem;
 
   &:hover:not(:disabled) {
@@ -54,13 +54,13 @@
 .files-tab__state,
 .files-tab__container {
   color: var(--color-text-secondary);
-  font-size: 0.8125rem;
+  font-size: var(--text-compact);
   margin: 0;
 }
 
 .files-tab__error {
   color: var(--color-danger, #dc2626);
-  font-size: 0.8125rem;
+  font-size: var(--text-compact);
   margin: 0;
 }
 
@@ -97,7 +97,7 @@
   color: var(--color-text-primary);
   cursor: pointer;
   display: flex;
-  font-size: 0.8125rem;
+  font-size: var(--text-compact);
   gap: 0.5rem;
   min-width: 0;
   padding: 0;
@@ -113,7 +113,7 @@
   border-radius: 0.3rem;
   color: var(--color-accent);
   flex-shrink: 0;
-  font-size: 0.625rem;
+  font-size: var(--text-2xs);
   font-weight: 700;
   letter-spacing: 0.04em;
   padding: 0.1rem 0.35rem;
@@ -129,7 +129,7 @@
   color: var(--color-text-secondary);
   display: flex;
   flex-wrap: wrap;
-  font-size: 0.6875rem;
+  font-size: var(--text-xs);
   gap: 0.35rem;
 }
 
@@ -146,7 +146,7 @@
 
 .files-tab__section {
   color: var(--color-text-secondary);
-  font-size: 0.6875rem;
+  font-size: var(--text-xs);
   font-weight: 600;
   letter-spacing: 0.04em;
   margin: 0;

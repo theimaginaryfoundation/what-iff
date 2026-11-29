@@ -1,7 +1,7 @@
 <section class="personalities-page flex w-full flex-1 flex-col gap-6 overflow-y-auto px-8 py-6">
   <header class="flex flex-col items-center gap-3 text-center lg:flex-row lg:items-end lg:justify-between lg:text-left">
     <div class="min-w-0">
-      <h1 class="inline-flex items-center gap-1 text-[1.25rem] font-bold leading-tight text-(--color-text-primary)">
+      <h1 class="inline-flex items-center gap-1 text-lg font-bold leading-tight text-(--color-text-primary)">
         Personalities
         <ui-help-hint label="What is a personality?" heading="Personalities" guide="gettingStarted">
           A personality is who you chat with: its voice, expertise, memory and avatar. You can have several and pick
@@ -9,7 +9,7 @@
         </ui-help-hint>
       </h1>
       @if (!showWelcome()) {
-        <p class="mt-1 text-[0.8125rem] text-(--color-text-secondary)">Your cast of AI personalities. Each has a unique voice, expertise, and memory.</p>
+        <p class="mt-1 text-compact text-(--color-text-secondary)">Your cast of AI personalities. Each has a unique voice, expertise, and memory.</p>
       }
     </div>
     <!-- The first-run welcome has its own, fuller start actions; don't show a second set here. -->
@@ -17,14 +17,14 @@
       <app-marketplace-browse-link kind="personality" />
       <button
         type="button"
-        class="inline-flex items-center gap-1.5 rounded-lg border border-(--btn-secondary-border) bg-(--btn-secondary) px-3.5 py-[0.4375rem] text-[0.8125rem] font-semibold text-(--btn-secondary-text) hover:bg-(--color-surface-input) focus:outline-none focus-visible:ring-2 focus-visible:ring-(--color-accent)"
+        class="inline-flex items-center gap-1.5 rounded-lg border border-(--btn-secondary-border) bg-(--btn-secondary) px-3.5 py-[0.4375rem] text-compact font-semibold text-(--btn-secondary-text) hover:bg-(--color-surface-input) focus:outline-none focus-visible:ring-2 focus-visible:ring-(--color-accent)"
         (click)="openCreate()"
       >
         Create Manually
       </button>
       <button
         type="button"
-        class="inline-flex items-center gap-1.5 rounded-lg border border-(--btn-secondary-border) bg-(--btn-secondary) px-3.5 py-[0.4375rem] text-[0.8125rem] font-semibold text-(--btn-secondary-text) hover:bg-(--color-surface-input) focus:outline-none focus-visible:ring-2 focus-visible:ring-(--color-accent) disabled:cursor-not-allowed disabled:opacity-60"
+        class="inline-flex items-center gap-1.5 rounded-lg border border-(--btn-secondary-border) bg-(--btn-secondary) px-3.5 py-[0.4375rem] text-compact font-semibold text-(--btn-secondary-text) hover:bg-(--color-surface-input) focus:outline-none focus-visible:ring-2 focus-visible:ring-(--color-accent) disabled:cursor-not-allowed disabled:opacity-60"
         [disabled]="isImportingCard()"
         (click)="cardFileInput.click()"
       >
@@ -40,7 +40,7 @@
       />
       <button
         type="button"
-        class="inline-flex items-center gap-1.5 rounded-lg bg-(--cta) px-3.5 py-[0.4375rem] text-[0.8125rem] font-semibold text-(--cta-text) hover:brightness-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-(--color-accent)"
+        class="inline-flex items-center gap-1.5 rounded-lg bg-(--cta) px-3.5 py-[0.4375rem] text-compact font-semibold text-(--cta-text) hover:brightness-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-(--color-accent)"
         (click)="navigateGenerate()"
       >
         <ui-sparkle-icon [size]="12" />

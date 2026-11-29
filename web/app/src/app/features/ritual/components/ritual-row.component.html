@@ -10,7 +10,7 @@
         <div class="flex flex-wrap items-center gap-2">
           <h4 class="text-sm font-semibold text-text-primary">{{ ritual().name }}</h4>
           @if (ritual().hasHotkey) {
-            <span class="inline-flex items-center gap-1 rounded-md border border-accent-primary/40 px-1.5 py-0.5 text-[11px] text-accent-primary" [attr.aria-label]="'Hotkey ' + ritual().hotkeys">
+            <span class="inline-flex items-center gap-1 rounded-md border border-accent-primary/40 px-1.5 py-0.5 text-xs text-accent-primary" [attr.aria-label]="'Hotkey ' + ritual().hotkeys">
               @for (part of hotkeyParts(ritual().hotkeys); track part + $index) {
                 <span>{{ displayKey(part) }}</span>
               }
@@ -19,7 +19,7 @@
         </div>
         <p class="text-xs text-text-secondary">{{ ritual().description }}</p>
         <p class="line-clamp-2 text-xs text-text-muted">{{ ritual().content }}</p>
-        <p class="text-[11px] text-text-muted">Updated {{ ritual().updatedAt | date:'mediumDate' }}</p>
+        <p class="text-xs text-text-muted">Updated {{ ritual().updatedAt | date:'mediumDate' }}</p>
       </div>
     </div>
 

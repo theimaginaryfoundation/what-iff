@@ -37,7 +37,7 @@ import { TooltipDirective } from '../../../../shared/ui/tooltip/tooltip.directiv
         color: var(--color-warning);
         cursor: pointer;
         display: inline-flex;
-        font-size: 0.6875rem;
+        font-size: var(--text-xs);
         font-weight: 600;
         gap: 0.25rem;
         padding: 0.1875rem 0.5rem;

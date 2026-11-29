@@ -53,7 +53,7 @@ import { TooltipDirective } from '../../../shared/ui/tooltip/tooltip.directive';
         </select>
       </label>
     </div>
-    <p class="mt-1 text-[11px] text-(--color-text-muted)">
+    <p class="mt-1 text-xs text-(--color-text-muted)">
       Used by this personality's threads that don't set their own, so changes reach existing threads too. Sandboxed threads don't use them.
     </p>
   `,

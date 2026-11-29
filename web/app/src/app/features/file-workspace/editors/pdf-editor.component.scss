@@ -33,7 +33,7 @@
     border: 0;
     color: var(--text-secondary);
     cursor: pointer;
-    font-size: 0.8125rem;
+    font-size: var(--text-compact);
     padding: 0.3rem 0.7rem;
 
     &[aria-pressed='true'] {
@@ -67,7 +67,7 @@
 
 .pdf-editor__pages {
   color: var(--text-secondary);
-  font-size: 0.8125rem;
+  font-size: var(--text-compact);
   margin-left: auto;
 }
 

@@ -9,7 +9,7 @@
 
   > span {
     color: var(--text-secondary);
-    font-size: 0.76rem;
+    font-size: var(--text-xs);
     font-weight: 650;
   }
 
@@ -19,7 +19,7 @@
     border: 1px solid var(--border);
     border-radius: 0.4rem;
     color: var(--text-primary);
-    font-size: 0.82rem;
+    font-size: var(--text-compact);
     outline: none;
     padding: 0.55rem 0.65rem;
     width: 100%;
@@ -41,7 +41,7 @@
 
   small {
     color: var(--text-secondary);
-    font-size: 0.72rem;
+    font-size: var(--text-xs);
   }
 
   a {
@@ -57,7 +57,7 @@
   color: var(--text-primary);
   cursor: pointer;
   display: inline-flex;
-  font-size: 0.76rem;
+  font-size: var(--text-xs);
   font-weight: 650;
   justify-content: center;
   line-height: 1;
@@ -93,7 +93,7 @@
 
 @mixin message {
   border-radius: 0.5rem;
-  font-size: 0.82rem;
+  font-size: var(--text-compact);
   padding: 0.65rem 0.8rem;
 
   &--success {
@@ -120,7 +120,7 @@
   border: 1px solid color-mix(in srgb, #{$color} 32%, transparent);
   border-radius: 999px;
   color: $color;
-  font-size: 0.7rem;
+  font-size: var(--text-xs);
   font-weight: 700;
   padding: 0.15rem 0.5rem;
   white-space: nowrap;

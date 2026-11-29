@@ -11,7 +11,7 @@
 .compaction-log-header {
   h1 {
     margin: 0.5rem 0 0.25rem;
-    font-size: 1.25rem;
+    font-size: var(--text-lg);
     font-weight: 700;
     color: var(--color-text-primary);
   }
@@ -19,13 +19,13 @@
   p {
     margin: 0;
     color: var(--color-text-secondary);
-    font-size: 0.8125rem;
+    font-size: var(--text-compact);
     line-height: 1.5;
   }
 
   &__back {
     color: var(--color-text-secondary);
-    font-size: 0.8125rem;
+    font-size: var(--text-compact);
     text-decoration: none;
 
     &:hover {
@@ -37,7 +37,7 @@
 .compaction-log-embedded-header {
   h2 {
     margin: 0 0 0.25rem;
-    font-size: 1rem;
+    font-size: var(--text-base);
     font-weight: 600;
     color: var(--color-text-primary);
   }
@@ -45,7 +45,7 @@
   p {
     margin: 0 0 0.5rem;
     color: var(--color-text-secondary);
-    font-size: 0.8125rem;
+    font-size: var(--text-compact);
     line-height: 1.5;
   }
 }
@@ -57,7 +57,7 @@
   border: 1px solid var(--color-border-base);
   background: var(--color-surface-card);
   padding: 1rem;
-  font-size: 0.875rem;
+  font-size: var(--text-sm);
 }
 
 .compaction-log-error {
@@ -79,7 +79,7 @@
     display: grid;
     gap: 0.25rem;
     color: var(--color-text-secondary);
-    font-size: 0.75rem;
+    font-size: var(--text-xs);
   }
 
   select {
@@ -131,7 +131,7 @@
     gap: 0.25rem;
     border-radius: 999px;
     padding: 0.125rem 0.5rem;
-    font-size: 0.6875rem;
+    font-size: var(--text-xs);
     font-weight: 600;
     background: color-mix(in srgb, var(--color-text-secondary) 15%, transparent);
     color: var(--color-text-primary);
@@ -150,7 +150,7 @@
 
   &__badge-label {
     color: var(--color-text-secondary);
-    font-size: 0.625rem;
+    font-size: var(--text-2xs);
     font-weight: 700;
     letter-spacing: 0.03em;
     text-transform: uppercase;
@@ -170,7 +170,7 @@
     display: flex;
     align-items: center;
     gap: 0.5rem;
-    font-size: 0.75rem;
+    font-size: var(--text-xs);
     color: var(--color-text-secondary);
   }
 
@@ -179,7 +179,7 @@
     border: none;
     padding: 0;
     color: var(--color-text-secondary);
-    font-size: 0.75rem;
+    font-size: var(--text-xs);
     cursor: pointer;
     text-decoration: underline;
 
@@ -198,7 +198,7 @@
     background: none;
     color: var(--color-text-primary);
     cursor: pointer;
-    font-size: 0.875rem;
+    font-size: var(--text-sm);
     font-weight: 600;
     padding: 0;
     text-align: left;
@@ -232,7 +232,7 @@
   background: none;
   color: var(--color-text-primary);
   cursor: pointer;
-  font-size: 0.8125rem;
+  font-size: var(--text-compact);
   font-weight: 700;
   padding: 0;
   text-align: left;
@@ -248,7 +248,7 @@
   background: none;
   color: var(--color-text-primary);
   cursor: pointer;
-  font-size: 0.875rem;
+  font-size: var(--text-sm);
   font-weight: 700;
   padding: 0.25rem 0 0.5rem;
   text-align: left;
@@ -277,7 +277,7 @@
 
 .diff-block__title,
 .detail-block__title {
-  font-size: 0.8125rem;
+  font-size: var(--text-compact);
   font-weight: 700;
   color: var(--color-text-primary);
 }
@@ -288,7 +288,7 @@
 }
 
 .diff-block__unchanged {
-  font-size: 0.6875rem;
+  font-size: var(--text-xs);
   color: var(--color-text-secondary);
   border: 1px solid var(--color-border-base);
   border-radius: 999px;
@@ -327,7 +327,7 @@
   }
 
   &__label {
-    font-size: 0.6875rem;
+    font-size: var(--text-xs);
     font-weight: 700;
     text-transform: uppercase;
     letter-spacing: 0.03em;
@@ -339,7 +339,7 @@
     border: 1px solid var(--color-border-base);
     border-radius: 0.5rem;
     padding: 0.125rem 0.5rem;
-    font-size: 0.6875rem;
+    font-size: var(--text-xs);
     color: var(--color-text-primary);
     cursor: pointer;
 
@@ -356,7 +356,7 @@
   &__content {
     margin: 0;
     padding: 0.625rem;
-    font-size: 0.75rem;
+    font-size: var(--text-xs);
     line-height: 1.5;
     white-space: pre-wrap;
     word-break: break-word;
@@ -369,7 +369,7 @@
 
 .detail-block__empty {
   margin: 0;
-  font-size: 0.8125rem;
+  font-size: var(--text-compact);
   color: var(--color-text-secondary);
 }
 
@@ -398,7 +398,7 @@
 
   &__content {
     margin: 0;
-    font-size: 0.8125rem;
+    font-size: var(--text-compact);
     line-height: 1.45;
     color: var(--color-text-primary);
     white-space: pre-wrap;
@@ -408,7 +408,7 @@
   &__scope,
   &__confidence,
   &__count {
-    font-size: 0.6875rem;
+    font-size: var(--text-xs);
     color: var(--color-text-secondary);
     border: 1px solid var(--color-border-base);
     border-radius: 999px;
@@ -421,7 +421,7 @@
     border: none;
     padding: 0;
     color: var(--color-text-secondary);
-    font-size: 0.6875rem;
+    font-size: var(--text-xs);
     text-decoration: underline;
     cursor: pointer;
 
@@ -431,13 +431,13 @@
   }
 
   &__reverted {
-    font-size: 0.6875rem;
+    font-size: var(--text-xs);
     color: var(--color-danger);
   }
 }
 
 .merge-item__type {
-  font-size: 0.6875rem;
+  font-size: var(--text-xs);
   font-weight: 700;
   border-radius: 999px;
   padding: 0.0625rem 0.5rem;
@@ -458,7 +458,7 @@
   align-items: center;
   justify-content: center;
   gap: 1rem;
-  font-size: 0.8125rem;
+  font-size: var(--text-compact);
   color: var(--color-text-secondary);
 
   button {

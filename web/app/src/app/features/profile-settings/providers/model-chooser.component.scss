@@ -2,14 +2,14 @@
 
 .chooser__title {
   color: var(--text-primary);
-  font-size: 1.05rem;
+  font-size: var(--text-base);
   font-weight: 650;
   margin: 0;
 }
 
 .chooser__subtitle {
   color: var(--text-secondary);
-  font-size: 0.8rem;
+  font-size: var(--text-compact);
   margin: 0.25rem 0 0;
 }
 
@@ -22,7 +22,7 @@
   align-items: center;
   color: var(--text-secondary);
   display: grid;
-  font-size: 0.82rem;
+  font-size: var(--text-compact);
   gap: 0.6rem;
   justify-items: center;
   padding: 1.75rem 1rem;
@@ -37,7 +37,7 @@
   border-radius: 0.5rem;
   color: #dc2626;
   display: flex;
-  font-size: 0.82rem;
+  font-size: var(--text-compact);
   gap: 0.75rem;
   justify-content: space-between;
   padding: 0.65rem 0.8rem;
@@ -55,7 +55,7 @@
     border: 1px solid var(--border);
     border-radius: 0.4rem;
     color: var(--text-primary);
-    font-size: 0.85rem;
+    font-size: var(--text-sm);
     outline: none;
     padding: 0.55rem 2.2rem 0.55rem 0.7rem;
     width: 100%;
@@ -77,7 +77,7 @@
   border: 0;
   color: var(--text-secondary);
   cursor: pointer;
-  font-size: 1rem;
+  font-size: var(--text-base);
   padding: 0.25rem 0.4rem;
   position: absolute;
   right: 0.35rem;
@@ -98,7 +98,7 @@
   border-radius: 999px;
   color: var(--text-secondary);
   cursor: pointer;
-  font-size: 0.75rem;
+  font-size: var(--text-xs);
   padding: 0.25rem 0.65rem;
 
   &--on {
@@ -110,7 +110,7 @@
 
 .chooser__results {
   color: var(--text-muted, var(--text-secondary));
-  font-size: 0.75rem;
+  font-size: var(--text-xs);
   margin-left: auto;
 }
 
@@ -198,7 +198,7 @@
 
 .chooser__name {
   color: var(--text-primary);
-  font-size: 0.85rem;
+  font-size: var(--text-sm);
   font-weight: 600;
   overflow-wrap: anywhere;
 }
@@ -209,7 +209,7 @@
   border-radius: 0.35rem;
   color: var(--text-primary);
   font: inherit;
-  font-size: 0.85rem;
+  font-size: var(--text-sm);
   font-weight: 600;
   min-width: 0;
   padding: 0.15rem 0.4rem;
@@ -218,7 +218,7 @@
 .chooser__id {
   color: var(--text-muted, var(--text-secondary));
   font-family: ui-monospace, monospace;
-  font-size: 0.72rem;
+  font-size: var(--text-xs);
   overflow-wrap: anywhere;
 }
 
@@ -244,7 +244,7 @@ mark {
   border-radius: 0.35rem;
   color: var(--text-muted, var(--text-secondary));
   cursor: pointer;
-  font-size: 0.72rem;
+  font-size: var(--text-xs);
   padding: 0.2rem 0.5rem;
 
   &--on {
@@ -282,7 +282,7 @@ mark {
 
 .chooser__note {
   color: var(--text-secondary);
-  font-size: 0.75rem;
+  font-size: var(--text-xs);
   margin: 0;
 
   strong {
@@ -301,6 +301,6 @@ mark {
 
 .chooser__count {
   color: var(--text-secondary);
-  font-size: 0.8rem;
+  font-size: var(--text-compact);
   margin-right: auto;
 }

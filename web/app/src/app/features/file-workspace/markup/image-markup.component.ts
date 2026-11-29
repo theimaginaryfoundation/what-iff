@@ -172,7 +172,7 @@ const MAX_SIZE = 160;
         align-items: center;
         color: var(--text-secondary);
         display: flex;
-        font-size: 0.75rem;
+        font-size: var(--text-xs);
         gap: 0.4rem;
       }
       .markup__size input {
@@ -188,7 +188,7 @@ const MAX_SIZE = 160;
         border-bottom: 1px solid var(--border);
         border-left: 3px solid var(--warning);
         color: var(--text-primary);
-        font-size: 0.8rem;
+        font-size: var(--text-compact);
         margin: 0;
         padding: 0.5rem 1rem;
       }
@@ -225,12 +225,12 @@ const MAX_SIZE = 160;
       .markup__hint {
         color: var(--text-secondary);
         flex: 1 1 16rem;
-        font-size: 0.8rem;
+        font-size: var(--text-compact);
         margin: 0;
       }
       .markup__error {
         color: var(--danger);
-        font-size: 0.8rem;
+        font-size: var(--text-compact);
         margin: 0;
       }
       .markup__actions {

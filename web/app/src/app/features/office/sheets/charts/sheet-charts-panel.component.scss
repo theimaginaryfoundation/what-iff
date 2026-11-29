@@ -5,7 +5,7 @@
 .charts-panel {
   display: flex;
   flex-direction: column;
-  font-size: 0.8125rem;
+  font-size: var(--text-compact);
   gap: 0.5rem;
   padding: 0.75rem;
 }
@@ -16,7 +16,7 @@
   border-radius: 0.4rem;
   color: var(--text-primary);
   cursor: pointer;
-  font-size: 0.8125rem;
+  font-size: var(--text-compact);
   line-height: 1.2;
   padding: 0.3rem 0.55rem;
   white-space: nowrap;
@@ -103,7 +103,7 @@
     border: 1px solid var(--border);
     border-radius: 0.4rem;
     color: var(--text-primary);
-    font-size: 0.8125rem;
+    font-size: var(--text-compact);
     min-width: 0;
     padding: 0.25rem 0.4rem;
     width: 100%;

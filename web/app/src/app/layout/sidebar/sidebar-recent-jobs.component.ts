@@ -91,7 +91,7 @@ const AVATAR_SIZE = 30;
       }
       .jobs__header {
         color: var(--text-secondary);
-        font-size: 10px;
+        font-size: var(--text-2xs);
         font-weight: 700;
         letter-spacing: 0.06em;
         text-transform: uppercase;
@@ -99,7 +99,7 @@ const AVATAR_SIZE = 30;
       }
       .jobs__empty {
         color: var(--text-muted);
-        font-size: 11px;
+        font-size: var(--text-xs);
         margin: 0;
       }
       .jobs__list {
@@ -165,7 +165,7 @@ const AVATAR_SIZE = 30;
       }
       .jobs__name {
         color: var(--text-secondary);
-        font-size: 11px;
+        font-size: var(--text-xs);
         font-weight: 600;
         overflow: hidden;
         text-overflow: ellipsis;
@@ -183,7 +183,7 @@ const AVATAR_SIZE = 30;
       /* Secondary (not muted) text: muted is 3.67:1 at this size, below the 4.5:1 minimum. */
       .jobs__last-run {
         color: var(--text-secondary);
-        font-size: 10px;
+        font-size: var(--text-2xs);
       }
       .jobs__row:focus-visible {
         outline: 2px solid var(--accent);

@@ -89,13 +89,13 @@ export const SANDBOX_CREATE_ONLY_NOTE =
 
       .sandbox__label {
         color: var(--color-text-primary);
-        font-size: 0.8125rem;
+        font-size: var(--text-compact);
         font-weight: 600;
       }
 
       .sandbox__note,
       .sandbox__error {
-        font-size: 0.75rem;
+        font-size: var(--text-xs);
         margin: 0;
       }
 

@@ -60,7 +60,7 @@ import { SlackTabState } from './slack-tab.state';
               workspace and choose <strong>Create</strong>.
             </p>
             @if (manifest(); as m) {
-              <details class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+              <details class="mt-1 text-xs text-text-muted dark:text-gray-400">
                 <summary class="cursor-pointer select-none">What the app may do</summary>
                 <p class="mt-1">Permissions: {{ m.scopes.join(', ') }}</p>
                 <p class="mt-1">Events: {{ m.events.join(', ') }}</p>

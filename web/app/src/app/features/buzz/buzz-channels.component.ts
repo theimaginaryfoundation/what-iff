@@ -34,7 +34,7 @@ import { CheckboxComponent } from '../../shared/ui/checkbox/checkbox.component';
     } @else {
       <div data-testid="buzz-channels">
         <div class="flex items-center justify-between gap-2">
-          <h5 class="text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">Channels</h5>
+          <h5 class="text-xs font-semibold uppercase tracking-wide text-text-muted dark:text-gray-400">Channels</h5>
           <div class="flex gap-2">
             <button type="button" [class]="ui.secondary" [disabled]="loading()" (click)="load()">Refresh</button>
             <button type="button" [class]="ui.secondary" (click)="toggle()">Close</button>

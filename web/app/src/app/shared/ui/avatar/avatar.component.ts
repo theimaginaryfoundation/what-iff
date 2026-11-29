@@ -6,8 +6,8 @@ import { thumbnailCircleToImageStyle } from './avatar-thumbnail.helpers';
 export type AvatarSize = 'xxs' | 'xs' | 'sm' | 'md' | 'lg' | 'xl' | '2xl';
 
 const SIZE_CLASSES: Record<AvatarSize, string> = {
-  xxs: 'h-3.5 w-3.5 text-[8px]',
-  xs: 'h-6 w-6 text-[10px]',
+  xxs: 'h-3.5 w-3.5 text-[0.5rem]',
+  xs: 'h-6 w-6 text-2xs',
   sm: 'h-8 w-8 text-xs',
   md: 'h-10 w-10 text-sm',
   lg: 'h-12 w-12 text-base',

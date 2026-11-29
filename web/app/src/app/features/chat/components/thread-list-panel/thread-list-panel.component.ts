@@ -385,7 +385,7 @@ type ThreadListTab = ThreadListScope;
       color: var(--color-text-secondary);
       cursor: pointer;
       display: inline-flex;
-      font-size: 0.75rem;
+      font-size: var(--text-xs);
       font-weight: 500;
       gap: 4px;
       padding: 3px 10px 3px 7px;
@@ -411,7 +411,7 @@ type ThreadListTab = ThreadListScope;
       align-items: center;
       border-bottom: 1px solid var(--color-border-base);
       display: flex;
-      font-size: 0.8125rem;
+      font-size: var(--text-compact);
       gap: 0.5rem;
       justify-content: center;
       padding: 0.5rem 1.25rem;
@@ -422,7 +422,7 @@ type ThreadListTab = ThreadListScope;
         border-radius: 6px;
         color: inherit;
         cursor: pointer;
-        font-size: 0.75rem;
+        font-size: var(--text-xs);
         padding: 1px 8px;
       }
     }
@@ -435,7 +435,7 @@ type ThreadListTab = ThreadListScope;
       background: var(--color-surface-elevated, var(--color-surface-base));
       border-bottom: 1px solid var(--color-border-base);
       color: var(--color-text-muted);
-      font-size: 0.8125rem;
+      font-size: var(--text-compact);
       margin: 0;
       padding: 0.5rem 1.25rem;
       text-align: center;
@@ -443,7 +443,7 @@ type ThreadListTab = ThreadListScope;
 
     h2 {
       color: var(--color-text-primary);
-      font-size: 1.125rem;
+      font-size: var(--text-md);
       font-weight: 700;
       margin: 0;
       text-align: center;
@@ -468,7 +468,7 @@ type ThreadListTab = ThreadListScope;
       color: var(--color-text-primary);
       cursor: pointer;
       display: block;
-      font-size: 0.875rem;
+      font-size: var(--text-sm);
       padding: 0.5rem 0.75rem;
       text-align: left;
       width: 100%;
@@ -481,7 +481,7 @@ type ThreadListTab = ThreadListScope;
 
     .bulk-personality-picker__empty {
       color: var(--color-text-muted);
-      font-size: 0.8125rem;
+      font-size: var(--text-compact);
       padding: 0.5rem 0.75rem;
     }
 
@@ -510,7 +510,7 @@ type ThreadListTab = ThreadListScope;
       color: var(--color-text-muted);
       cursor: pointer;
       display: inline-flex;
-      font-size: 0.68rem;
+      font-size: var(--text-xs);
       font-weight: 600;
       height: var(--panel-toolbar-control-height);
       line-height: 1;
@@ -543,7 +543,7 @@ type ThreadListTab = ThreadListScope;
       border: 0;
       color: var(--color-text-primary);
       flex: 1;
-      font-size: 0.75rem;
+      font-size: var(--text-xs);
       min-width: 6.25rem;
       outline: 0;
       padding: 0.125rem 0;
@@ -557,7 +557,7 @@ type ThreadListTab = ThreadListScope;
       color: var(--color-accent);
       display: flex;
       flex-shrink: 0;
-      font-size: 0.625rem;
+      font-size: var(--text-2xs);
       font-weight: 700;
       gap: 0.125rem;
       padding: 0.0625rem 0.25rem 0.0625rem 0.5rem;
@@ -568,7 +568,7 @@ type ThreadListTab = ThreadListScope;
       border: 0;
       color: inherit;
       cursor: pointer;
-      font-size: 0.75rem;
+      font-size: var(--text-xs);
       opacity: 0.75;
       padding: 0 0.125rem;
     }
@@ -606,7 +606,7 @@ type ThreadListTab = ThreadListScope;
       background: var(--color-surface-muted);
       border-radius: 999px;
       color: var(--color-text-secondary);
-      font-size: 0.625rem;
+      font-size: var(--text-2xs);
       font-weight: 600;
       padding: 0.125rem 0.45rem;
     }
@@ -655,7 +655,7 @@ type ThreadListTab = ThreadListScope;
       }
 
       .panel__search input {
-        font-size: 1rem;
+        font-size: var(--text-base);
       }
     }
 
@@ -700,7 +700,7 @@ type ThreadListTab = ThreadListScope;
 
     .thread-tag-edit__title {
       color: var(--color-text-primary);
-      font-size: 1rem;
+      font-size: var(--text-base);
       font-weight: 700;
       margin: 0;
       text-align: left;
@@ -709,7 +709,7 @@ type ThreadListTab = ThreadListScope;
 
     .thread-tag-edit__subtitle {
       color: var(--color-text-muted);
-      font-size: 0.75rem;
+      font-size: var(--text-xs);
       margin: 0.25rem 0 0;
     }
 
@@ -721,13 +721,13 @@ type ThreadListTab = ThreadListScope;
 
     .thread-tag-edit__hint {
       color: var(--color-text-muted);
-      font-size: 0.75rem;
+      font-size: var(--text-xs);
       margin: 0;
     }
 
     .thread-tag-edit__error {
       color: var(--color-danger);
-      font-size: 0.8125rem;
+      font-size: var(--text-compact);
       margin: 0;
     }
 
@@ -750,7 +750,7 @@ type ThreadListTab = ThreadListScope;
       border-radius: 999px;
       color: var(--color-accent);
       display: inline-flex;
-      font-size: 0.75rem;
+      font-size: var(--text-xs);
       font-weight: 600;
       gap: 0.125rem;
       max-width: 100%;
@@ -762,7 +762,7 @@ type ThreadListTab = ThreadListScope;
       border: 0;
       color: inherit;
       cursor: pointer;
-      font-size: 0.875rem;
+      font-size: var(--text-sm);
       line-height: 1;
       opacity: 0.75;
       padding: 0 0.125rem;
@@ -777,7 +777,7 @@ type ThreadListTab = ThreadListScope;
       border: 0;
       color: var(--color-text-primary);
       flex: 1;
-      font-size: 0.8125rem;
+      font-size: var(--text-compact);
       min-width: 8rem;
       outline: 0;
       padding: 0.25rem 0.125rem;
@@ -792,7 +792,7 @@ type ThreadListTab = ThreadListScope;
     .thread-tag-edit__btn {
       border-radius: 0.5rem;
       cursor: pointer;
-      font-size: 0.8125rem;
+      font-size: var(--text-compact);
       font-weight: 600;
       padding: 0.4375rem 1rem;
     }

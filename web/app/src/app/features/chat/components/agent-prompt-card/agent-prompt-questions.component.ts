@@ -160,8 +160,8 @@ const AUTO_ADVANCE_MS = 180;
     }
     :host(:not(.steps--many)) .steps__panel { padding-top: 0.25rem; }
     ui-tabs .steps__panel { margin: 0 -0.75rem; padding-inline: 0.25rem; }
-    .steps__count { color: var(--text-muted); font-size: 0.75rem; margin: 0; padding-inline: 0.5rem; }
-    .steps__question { color: var(--text-primary); font-size: 0.9375rem; font-weight: 500; line-height: 1.375rem; margin: 0; padding-inline: 0.5rem; white-space: pre-wrap; }
+    .steps__count { color: var(--text-muted); font-size: var(--text-xs); margin: 0; padding-inline: 0.5rem; }
+    .steps__question { color: var(--text-primary); font-size: var(--text-base); font-weight: 500; line-height: 1.375rem; margin: 0; padding-inline: 0.5rem; white-space: pre-wrap; }
     .steps__choices { display: grid; gap: 0.0625rem; }
     .steps__text { justify-self: stretch; margin-inline: 0.5rem; width: calc(100% - 1rem); }
     .steps__text--nested { margin-left: 2.125rem; width: calc(100% - 2.625rem); }

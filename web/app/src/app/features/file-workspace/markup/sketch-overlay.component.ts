@@ -51,7 +51,7 @@ import { LoggerService } from '../../../core/services/logger.service';
         padding: 0.6rem 1rem;
       }
       .sketch__title {
-        font-size: 0.95rem;
+        font-size: var(--text-base);
         font-weight: 600;
         margin: 0;
       }

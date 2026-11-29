@@ -13,7 +13,7 @@
   border-radius: 8px;
   background: color-mix(in srgb, var(--color-danger) 10%, transparent);
   color: var(--color-danger);
-  font-size: 13px;
+  font-size: var(--text-compact);
   line-height: 1.4;
   padding: 10px 12px;
 }
@@ -21,14 +21,14 @@
 .ritual-form__label {
   color: var(--color-text-secondary);
   display: block;
-  font-size: 12px;
+  font-size: var(--text-xs);
   font-weight: 600;
   line-height: 1.5;
 }
 
 .ritual-form__hint {
   color: var(--color-text-muted);
-  font-size: 11px;
+  font-size: var(--text-xs);
   line-height: 1.4;
   margin: 4px 0 0;
 }
@@ -39,7 +39,7 @@
   border: 1px solid var(--color-border-base);
   border-radius: 8px;
   color: var(--color-text-primary);
-  font-size: 13px;
+  font-size: var(--text-compact);
   margin-top: 4px;
   outline: none;
   padding: 8px 10px;
@@ -82,7 +82,7 @@
   color: var(--color-text-primary);
   cursor: pointer;
   display: flex;
-  font-size: 13px;
+  font-size: var(--text-compact);
   font-weight: 400;
   gap: 8px;
 }
@@ -98,7 +98,7 @@
 .ritual-form__button {
   border-radius: 8px;
   cursor: pointer;
-  font-size: 13px;
+  font-size: var(--text-compact);
   font-weight: 600;
   line-height: 1;
   padding: 9px 14px;
@@ -157,7 +157,7 @@
   background: var(--color-surface-base);
   border: 1px solid var(--color-border-base);
   border-radius: 4px;
-  font-size: 11px;
+  font-size: var(--text-xs);
   margin-left: 4px;
   padding: 1px 5px;
 }

@@ -108,7 +108,7 @@ import { ImageIconComponent } from '../../../../shared/ui/icons/icons';
       .message-images__name {
         color: var(--color-text-secondary);
         flex: 1;
-        font-size: 0.75rem;
+        font-size: var(--text-xs);
         gap: 0.375rem;
       }
 
@@ -123,7 +123,7 @@ import { ImageIconComponent } from '../../../../shared/ui/icons/icons';
         border-radius: 999px;
         color: var(--color-text-secondary);
         flex-shrink: 0;
-        font-size: 0.6875rem;
+        font-size: var(--text-xs);
         font-weight: 700;
         padding: 0.1875rem 0.5rem;
       }

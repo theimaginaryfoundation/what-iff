@@ -40,7 +40,7 @@
 .focus-panel__level,
 .focus-panel__starred,
 .focus-panel__scope-chip {
-  font-size: 0.6875rem;
+  font-size: var(--text-xs);
   font-weight: 600;
   border-radius: 999px;
   padding: 0.1rem 0.5rem;
@@ -82,7 +82,7 @@
 
 .focus-panel__title {
   margin: 0;
-  font-size: 1.05rem;
+  font-size: var(--text-base);
   line-height: 1.4;
   font-weight: 400;
   color: var(--color-text-primary);
@@ -91,7 +91,7 @@
 
 .focus-panel__section h3 {
   margin: 0 0 0.35rem;
-  font-size: 0.6875rem;
+  font-size: var(--text-xs);
   font-weight: 700;
   letter-spacing: 0.04em;
   text-transform: uppercase;
@@ -103,7 +103,7 @@
 
 .focus-panel__muted {
   margin: 0;
-  font-size: 0.8125rem;
+  font-size: var(--text-compact);
   color: var(--color-text-secondary);
   line-height: 1.45;
 }
@@ -120,7 +120,7 @@
   display: flex;
   align-items: center;
   gap: 0.55rem;
-  font-size: 0.8125rem;
+  font-size: var(--text-compact);
   color: var(--color-text-primary);
 }
 
@@ -129,7 +129,7 @@
   border: none;
   background: transparent;
   color: var(--color-accent);
-  font-size: 0.75rem;
+  font-size: var(--text-xs);
   font-weight: 600;
   cursor: pointer;
 }
@@ -148,7 +148,7 @@
 .focus-panel__id-list a,
 .focus-panel__members a {
   color: var(--color-accent);
-  font-size: 0.75rem;
+  font-size: var(--text-xs);
 }
 
 .focus-panel__event {
@@ -162,7 +162,7 @@
   display: flex;
   justify-content: space-between;
   gap: 0.5rem;
-  font-size: 0.75rem;
+  font-size: var(--text-xs);
   color: var(--color-text-muted);
   margin-bottom: 0.25rem;
 }
@@ -173,7 +173,7 @@
 
 .focus-panel__event > p {
   margin: 0;
-  font-size: 0.75rem;
+  font-size: var(--text-xs);
   color: var(--color-text-secondary);
   display: -webkit-box;
   -webkit-box-orient: vertical;
@@ -188,7 +188,7 @@
 }
 
 .focus-panel__members li {
-  font-size: 0.75rem;
+  font-size: var(--text-xs);
   color: var(--color-text-secondary);
   display: -webkit-box;
   -webkit-box-orient: vertical;
@@ -211,7 +211,7 @@
   color: var(--color-text-primary);
   border-radius: 0.375rem;
   padding: 0.35rem 0.65rem;
-  font-size: 0.75rem;
+  font-size: var(--text-xs);
   font-weight: 500;
   cursor: pointer;
 }
@@ -223,6 +223,6 @@
 
 .focus-panel__footnote {
   margin: 0;
-  font-size: 0.6875rem;
+  font-size: var(--text-xs);
   color: var(--color-text-muted);
 }

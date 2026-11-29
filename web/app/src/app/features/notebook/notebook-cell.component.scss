@@ -23,7 +23,7 @@
   color: var(--text-secondary);
   flex: 0 0 2.75rem;
   font-family: var(--font-mono, ui-monospace, monospace);
-  font-size: 0.75rem;
+  font-size: var(--text-xs);
   padding-top: 0.4rem;
   text-align: right;
 }
@@ -39,7 +39,7 @@
   border-radius: 0.25rem;
   color: var(--text-primary);
   font-family: var(--font-mono, ui-monospace, monospace);
-  font-size: 0.8125rem;
+  font-size: var(--text-compact);
   line-height: 1.4;
   margin: 0;
   min-height: 2rem;
@@ -67,7 +67,7 @@
 
 .nb-cell__empty {
   color: var(--text-secondary);
-  font-size: 0.8125rem;
+  font-size: var(--text-compact);
   font-style: italic;
   margin: 0;
   padding: 0.35rem 0.5rem;

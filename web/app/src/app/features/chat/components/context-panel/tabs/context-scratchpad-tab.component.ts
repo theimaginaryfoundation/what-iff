@@ -81,7 +81,7 @@ import { HelpHintComponent } from '../../../../../shared/ui/help-hint/help-hint.
 
       .label {
         color: var(--color-text-muted);
-        font-size: 0.75rem;
+        font-size: var(--text-xs);
         font-weight: 700;
         text-transform: uppercase;
       }
@@ -107,7 +107,7 @@ import { HelpHintComponent } from '../../../../../shared/ui/help-hint/help-hint.
       .state,
       .summary {
         color: var(--color-text-muted);
-        font-size: 0.8rem;
+        font-size: var(--text-compact);
         margin: 0;
       }
 

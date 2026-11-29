@@ -167,7 +167,7 @@ export type TurnSettingsMode = TurnSettingValues & { name: string };
         color: var(--color-text-secondary);
         cursor: pointer;
         display: inline-flex;
-        font-size: 0.6875rem;
+        font-size: var(--text-xs);
         gap: 0.25rem;
         height: 2.25rem;
         line-height: 1;
@@ -230,7 +230,7 @@ export type TurnSettingsMode = TurnSettingValues & { name: string };
 
       .turn-settings__legend {
         color: var(--color-text-primary);
-        font-size: 0.75rem;
+        font-size: var(--text-xs);
         font-weight: 700;
         padding: 0;
       }
@@ -238,7 +238,7 @@ export type TurnSettingsMode = TurnSettingValues & { name: string };
       .turn-settings__help,
       .turn-settings__mode-note {
         color: var(--color-text-muted);
-        font-size: 0.6875rem;
+        font-size: var(--text-xs);
         line-height: 1.4;
         margin: 0;
       }
@@ -256,7 +256,7 @@ export type TurnSettingsMode = TurnSettingValues & { name: string };
         color: var(--color-text-secondary);
         cursor: pointer;
         display: flex;
-        font-size: 0.75rem;
+        font-size: var(--text-xs);
         gap: 0.5rem;
         padding: 0.25rem 0.375rem;
       }
@@ -282,13 +282,13 @@ export type TurnSettingsMode = TurnSettingValues & { name: string };
 
       .turn-settings__option-hint {
         color: var(--color-text-muted);
-        font-size: 0.6875rem;
+        font-size: var(--text-xs);
       }
 
       .turn-settings__option-desc {
         color: var(--color-text-muted);
         display: block;
-        font-size: 0.6875rem;
+        font-size: var(--text-xs);
         line-height: 1.4;
       }
     `,

@@ -145,7 +145,7 @@ type MemoryContextTab = 'thread' | 'global';
     .sandbox-note {
       color: var(--color-text-secondary);
       flex: 1;
-      font-size: 0.75rem;
+      font-size: var(--text-xs);
       margin: 0;
     }
 
@@ -161,7 +161,7 @@ type MemoryContextTab = 'thread' | 'global';
       color: var(--color-text-muted);
       cursor: pointer;
       flex: 1;
-      font-size: 0.625rem;
+      font-size: var(--text-2xs);
       font-weight: 700;
       padding: 0.3125rem 0;
     }
@@ -196,7 +196,7 @@ type MemoryContextTab = 'thread' | 'global';
     }
 
     .memory-item__content {
-      font-size: 0.75rem;
+      font-size: var(--text-xs);
       line-height: 1.35;
       margin: 0;
       overflow-wrap: anywhere;
@@ -207,7 +207,7 @@ type MemoryContextTab = 'thread' | 'global';
       color: var(--text-muted, var(--color-text-muted));
       display: flex;
       flex-wrap: wrap;
-      font-size: 0.625rem;
+      font-size: var(--text-2xs);
       gap: 0.4rem;
       justify-content: space-between;
       line-height: 1;
@@ -255,7 +255,7 @@ type MemoryContextTab = 'thread' | 'global';
       border-radius: 0.45rem;
       color: var(--color-text-primary);
       cursor: pointer;
-      font-size: 0.72rem;
+      font-size: var(--text-xs);
       font-weight: 600;
       line-height: 1;
       padding: 0.45rem 0.55rem;
@@ -272,7 +272,7 @@ type MemoryContextTab = 'thread' | 'global';
     .state,
     .error {
       margin: 0;
-      font-size: 0.85rem;
+      font-size: var(--text-sm);
     }
 
     .error {
@@ -281,7 +281,7 @@ type MemoryContextTab = 'thread' | 'global';
 
     .label {
       display: block;
-      font-size: 0.8rem;
+      font-size: var(--text-compact);
       margin-bottom: 0.25rem;
     }
 

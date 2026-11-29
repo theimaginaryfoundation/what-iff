@@ -68,7 +68,7 @@ html:has(.app-layout) body {
   border-radius: 0.5rem;
   box-shadow: 0 10px 30px rgb(0 0 0 / 0.22);
   color: var(--color-text-on-inverse, #f8fafc);
-  font-size: 0.75rem;
+  font-size: var(--text-xs);
   line-height: 1.25;
   max-width: min(22rem, calc(100vw - 1rem));
   padding: 0.35rem 0.5rem;
@@ -125,7 +125,7 @@ html:has(.app-layout) body {
   background: transparent;
   color: var(--text-secondary);
   cursor: pointer;
-  font-size: 0.75rem;
+  font-size: var(--text-xs);
   line-height: 1;
   padding: 0.25rem 0.5rem;
 }
@@ -260,7 +260,7 @@ html:has(.app-layout) body {
 
 .mermaid-diagram__error {
   color: var(--text-secondary);
-  font-size: 0.8125rem;
+  font-size: var(--text-compact);
   margin: 0.25rem 0 0;
 }
 

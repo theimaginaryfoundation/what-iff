@@ -77,7 +77,7 @@ interface ShownOutput {
       }
       .nb-output {
         color: var(--text-primary);
-        font-size: 0.8125rem;
+        font-size: var(--text-compact);
         margin: 0.25rem 0;
         max-width: 100%;
       }
@@ -101,7 +101,7 @@ interface ShownOutput {
       }
       .nb-output--html table {
         border-collapse: collapse;
-        font-size: 0.75rem;
+        font-size: var(--text-xs);
       }
       .nb-output--html th,
       .nb-output--html td {
@@ -129,7 +129,7 @@ interface ShownOutput {
         border: 1px solid var(--border);
         border-radius: 0.4rem;
         color: var(--text-primary);
-        font-size: 0.75rem;
+        font-size: var(--text-xs);
         padding: 0.15rem 0.5rem;
       }
       .nb-ansi-black { color: #6b7280; }

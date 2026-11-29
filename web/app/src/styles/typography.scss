@@ -7,7 +7,7 @@
 // size and stays readable at 200% zoom (Phase 1 mobile / a11y guard).
 //
 // Use these tokens for every font size: `var(--text-sm)` in SCSS, `text-sm` in
-// templates. Avoid raw px/rem font sizes and Tailwind `text-[…]` arbitrary sizes.
+// templates. No raw px/rem font sizes, no Tailwind `text-[…]` arbitrary sizes.
 // `--text-2xs` is the floor for readable text (counters, badges); body and
 // control text should be `--text-xs` or larger. The only exceptions are
 // glyphs inside fixed-size badges and display/hero sizes above the ramp, and

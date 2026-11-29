@@ -215,7 +215,7 @@ interface PersonaPickerRow {
         border-radius: 5px;
         background: var(--bg-input);
         color: var(--text-primary);
-        font-size: 11px;
+        font-size: var(--text-xs);
         line-height: 17px;
         box-sizing: border-box;
         outline: none;
@@ -249,7 +249,7 @@ interface PersonaPickerRow {
         background: transparent;
         padding: 5px 8px;
         color: var(--persona-accent, var(--text-primary));
-        font-size: 11px;
+        font-size: var(--text-xs);
         min-height: 27px;
         text-align: left;
         cursor: pointer;
@@ -281,7 +281,7 @@ interface PersonaPickerRow {
       .app-sidebar__personality-empty {
         margin: 0;
         color: var(--text-muted);
-        font-size: 11px;
+        font-size: var(--text-xs);
         padding: 8px 10px;
       }
     `,

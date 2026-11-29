@@ -2,14 +2,14 @@
 
 .provider-form__title {
   color: var(--text-primary);
-  font-size: 1.05rem;
+  font-size: var(--text-base);
   font-weight: 650;
   margin: 0;
 }
 
 .provider-form__subtitle {
   color: var(--text-secondary);
-  font-size: 0.8rem;
+  font-size: var(--text-compact);
   margin: 0.25rem 0 0;
 }
 

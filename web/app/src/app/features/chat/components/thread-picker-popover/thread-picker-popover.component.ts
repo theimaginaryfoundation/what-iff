@@ -166,7 +166,7 @@ export const THREAD_PICKER_ROW_LIMIT = 50;
 
     .composer__thread-count {
       color: var(--color-accent);
-      font-size: 0.875rem;
+      font-size: var(--text-sm);
       font-weight: 700;
       margin-right: auto;
     }
@@ -176,7 +176,7 @@ export const THREAD_PICKER_ROW_LIMIT = 50;
       border: 1px solid var(--color-border-base);
       border-radius: 0.5rem;
       cursor: pointer;
-      font-size: 0.8125rem;
+      font-size: var(--text-compact);
       min-height: 2rem;
       padding: 0.25rem 0.75rem;
     }
@@ -196,7 +196,7 @@ export const THREAD_PICKER_ROW_LIMIT = 50;
 
     .composer__thread-help {
       color: var(--color-text-muted);
-      font-size: 0.75rem;
+      font-size: var(--text-xs);
       margin: 0;
       padding: 0.375rem 0.75rem 0;
     }
@@ -214,7 +214,7 @@ export const THREAD_PICKER_ROW_LIMIT = 50;
       border-radius: 0.5rem;
       color: var(--color-text-primary);
       flex: 1 1 auto;
-      font-size: 0.8125rem;
+      font-size: var(--text-compact);
       min-width: 0;
       padding: 0.5rem 0.75rem;
     }
@@ -226,7 +226,7 @@ export const THREAD_PICKER_ROW_LIMIT = 50;
       color: var(--color-text-secondary);
       cursor: pointer;
       flex: 0 0 auto;
-      font-size: 0.8125rem;
+      font-size: var(--text-compact);
       padding: 0.5rem 0.75rem;
       white-space: nowrap;
     }
@@ -248,7 +248,7 @@ export const THREAD_PICKER_ROW_LIMIT = 50;
     .composer__thread-empty,
     .composer__thread-limit {
       color: var(--color-text-muted);
-      font-size: 0.75rem;
+      font-size: var(--text-xs);
       margin: 0;
       padding: 0.75rem;
     }
@@ -265,7 +265,7 @@ export const THREAD_PICKER_ROW_LIMIT = 50;
       color: var(--color-text-primary);
       cursor: pointer;
       display: flex;
-      font-size: 0.875rem;
+      font-size: var(--text-sm);
       gap: 0.75rem;
       padding: 0.5rem 0.75rem;
       text-align: left;
@@ -284,7 +284,7 @@ export const THREAD_PICKER_ROW_LIMIT = 50;
       color: white;
       display: inline-flex;
       flex: 0 0 auto;
-      font-size: 0.75rem;
+      font-size: var(--text-xs);
       height: 1.5rem;
       justify-content: center;
       width: 1.5rem;
@@ -301,7 +301,7 @@ export const THREAD_PICKER_ROW_LIMIT = 50;
       color: white;
       display: inline-flex;
       flex: 0 0 auto;
-      font-size: 0.6875rem;
+      font-size: var(--text-xs);
       font-weight: 700;
       height: 1.75rem;
       justify-content: center;
@@ -326,7 +326,7 @@ export const THREAD_PICKER_ROW_LIMIT = 50;
     .composer__thread-age {
       color: var(--color-text-muted);
       flex: 0 0 auto;
-      font-size: 0.8125rem;
+      font-size: var(--text-compact);
     }
 
     .composer__thread-star {

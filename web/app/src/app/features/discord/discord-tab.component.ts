@@ -155,9 +155,9 @@ interface AccessDraft {
             <div class="min-w-0">
               <h3 class="text-sm font-semibold text-gray-900 dark:text-white">
                 {{ bot.bot_username || 'Discord bot' }}
-                <span class="font-normal text-gray-500 dark:text-gray-400">as {{ personaName(bot.personality_id) }}</span>
+                <span class="font-normal text-text-muted dark:text-gray-400">as {{ personaName(bot.personality_id) }}</span>
               </h3>
-              <div class="mt-1 flex flex-wrap items-center gap-2 text-xs text-gray-500 dark:text-gray-400">
+              <div class="mt-1 flex flex-wrap items-center gap-2 text-xs text-text-muted dark:text-gray-400">
                 <span class="inline-flex items-center rounded-full px-2 py-0.5 font-medium" [class]="statusClass(bot.status)">
                   {{ botStatusLabel(bot.status) }}
                 </span>
@@ -224,7 +224,7 @@ interface AccessDraft {
                 <div class="flex flex-wrap items-start justify-between gap-3">
                   <div class="min-w-0">
                     <div class="text-sm font-medium text-gray-900 dark:text-white">{{ label(b) }}</div>
-                    <div class="mt-1 flex flex-wrap items-center gap-2 text-xs text-gray-500 dark:text-gray-400">
+                    <div class="mt-1 flex flex-wrap items-center gap-2 text-xs text-text-muted dark:text-gray-400">
                       <span class="inline-flex items-center rounded-full px-2 py-0.5 font-medium" [class]="statusClass(b.status)">
                         {{ b.status === 'active' ? 'Connected' : 'Broken' }}
                       </span>
@@ -311,7 +311,7 @@ interface AccessDraft {
                 </div>
                 <details class="mt-3 text-xs text-gray-700 dark:text-gray-300">
                   <summary class="cursor-pointer select-none">Who can tag {{ bot.bot_username || 'the bot' }} here</summary>
-                  <p class="mt-2 text-gray-500 dark:text-gray-400">
+                  <p class="mt-2 text-text-muted dark:text-gray-400">
                     Discord user ids (right-click a user, Copy User ID, with Developer Mode on). Press Enter, comma or Space after each id,
                     or paste a whole list. An empty allow list means anyone in the channel, and deny always wins. Each answer is a turn on
                     your account, and it can draw on this persona's memories and the relay thread's tools, in a channel other people can
@@ -446,7 +446,7 @@ interface AccessDraft {
                   </div>
                 }
                 @if (!form.loading && form.guilds.length === 0) {
-                  <p class="mt-2 text-xs text-gray-500 dark:text-gray-400">
+                  <p class="mt-2 text-xs text-text-muted dark:text-gray-400">
                     The bot is not in any server yet. Use <strong>Invite to a server</strong>, then try again.
                   </p>
                 }

@@ -31,7 +31,7 @@ export { PLAN_STATUS_DISPLAY, type PlanStatusDisplay } from './advanced-run-plan
         border: 1px solid var(--color-border-base);
         border-radius: 0.5rem;
         color: var(--color-text-secondary);
-        font-size: 0.75rem;
+        font-size: var(--text-xs);
         margin-bottom: 0.375rem;
         padding: 0.4375rem 0.75rem;
         width: min(100%, 35rem);
@@ -39,7 +39,7 @@ export { PLAN_STATUS_DISPLAY, type PlanStatusDisplay } from './advanced-run-plan
 
       .advanced-run__step {
         color: var(--color-text-muted);
-        font-size: 0.6875rem;
+        font-size: var(--text-xs);
         font-weight: 600;
         letter-spacing: 0.02em;
         margin: 0;

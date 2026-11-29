@@ -20,7 +20,7 @@
 
 .welcome__eyebrow {
   color: var(--color-accent);
-  font-size: 0.75rem;
+  font-size: var(--text-xs);
   font-weight: 700;
   letter-spacing: 0.06em;
   margin: 0;
@@ -29,19 +29,19 @@
 
 .welcome__title {
   color: var(--color-text-primary);
-  font-size: 1.5rem;
+  font-size: var(--text-xl);
   font-weight: 700;
   line-height: 1.25;
   margin: -0.75rem 0 0;
 
   @media (max-width: 640px) {
-    font-size: 1.3125rem;
+    font-size: var(--text-lg);
   }
 }
 
 .welcome__lead {
   color: var(--color-text-secondary);
-  font-size: 0.9375rem;
+  font-size: var(--text-base);
   line-height: 1.55;
   margin: 0;
 }
@@ -69,13 +69,13 @@
 
 .welcome__highlight-title {
   color: var(--color-text-primary);
-  font-size: 0.875rem;
+  font-size: var(--text-sm);
   font-weight: 600;
 }
 
 .welcome__highlight-body {
   color: var(--color-text-secondary);
-  font-size: 0.8125rem;
+  font-size: var(--text-compact);
   line-height: 1.45;
 }
 
@@ -88,7 +88,7 @@
 
 .welcome__start-title {
   color: var(--color-text-primary);
-  font-size: 1rem;
+  font-size: var(--text-base);
   font-weight: 600;
   margin: 0;
 }
@@ -104,7 +104,7 @@
   align-items: center;
   border-radius: 0.5rem;
   display: inline-flex;
-  font-size: 0.875rem;
+  font-size: var(--text-sm);
   font-weight: 600;
   gap: 0.375rem;
   padding: 0.5625rem 1rem;
@@ -137,7 +137,7 @@
 .welcome__hint,
 .welcome__import {
   color: var(--color-text-secondary);
-  font-size: 0.8125rem;
+  font-size: var(--text-compact);
   margin: 0;
 }
 
@@ -150,6 +150,6 @@
 }
 
 .welcome__guide {
-  font-size: 0.8125rem;
+  font-size: var(--text-compact);
   justify-self: start;
 }

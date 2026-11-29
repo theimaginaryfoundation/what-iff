@@ -229,7 +229,7 @@ type ViewMode = 'favorites' | 'vendor' | 'tier';
       color: var(--color-text-secondary);
       cursor: pointer;
       display: inline-flex;
-      font-size: 0.6875rem;
+      font-size: var(--text-xs);
       gap: 0.25rem;
       height: 2.25rem;
       line-height: 1;
@@ -298,7 +298,7 @@ type ViewMode = 'favorites' | 'vendor' | 'tier';
       border-radius: 0.5rem;
       color: var(--color-text-secondary);
       cursor: pointer;
-      font-size: 0.6875rem;
+      font-size: var(--text-xs);
       font-weight: 700;
       min-height: 1.875rem;
       padding: 0.25rem 0.375rem;
@@ -317,7 +317,7 @@ type ViewMode = 'favorites' | 'vendor' | 'tier';
 
     .model-picker__empty {
       color: var(--color-text-muted);
-      font-size: 0.75rem;
+      font-size: var(--text-xs);
       line-height: 1.5;
       margin: 0;
       padding: 0.75rem;
@@ -326,7 +326,7 @@ type ViewMode = 'favorites' | 'vendor' | 'tier';
 
     .model-picker__error {
       color: var(--color-danger, #dc2626);
-      font-size: 0.75rem;
+      font-size: var(--text-xs);
       line-height: 1.5;
       margin: 0;
       padding: 0.5rem 0.75rem;
@@ -354,7 +354,7 @@ type ViewMode = 'favorites' | 'vendor' | 'tier';
       cursor: pointer;
       display: flex;
       flex-shrink: 0;
-      font-size: 1rem;
+      font-size: var(--text-base);
       justify-content: center;
       line-height: 1;
       margin-right: 0.25rem;
@@ -379,7 +379,7 @@ type ViewMode = 'favorites' | 'vendor' | 'tier';
       border-radius: 0.75rem;
       color: var(--color-text-primary);
       display: flex;
-      font-size: 0.8125rem;
+      font-size: var(--text-compact);
       font-weight: 600;
       gap: 0.5rem;
       justify-content: space-between;
@@ -399,21 +399,21 @@ type ViewMode = 'favorites' | 'vendor' | 'tier';
       background: var(--color-surface-base);
       color: var(--color-text-secondary);
       flex-shrink: 0;
-      font-size: 0.75rem;
+      font-size: var(--text-xs);
       font-weight: 700;
       justify-content: flex-start;
       min-height: 2.25rem;
     }
 
     .model-picker__vendor-label {
-      font-size: 0.875rem;
+      font-size: var(--text-sm);
       font-weight: 700;
     }
 
     .model-picker__source {
       color: var(--color-text-muted);
       flex-shrink: 0;
-      font-size: 0.6875rem;
+      font-size: var(--text-xs);
       white-space: nowrap;
     }
 
@@ -423,7 +423,7 @@ type ViewMode = 'favorites' | 'vendor' | 'tier';
       border-top: 1px solid var(--color-border-base);
       color: var(--color-accent);
       cursor: pointer;
-      font-size: 0.75rem;
+      font-size: var(--text-xs);
       font-weight: 600;
       padding: 0.5rem 0.75rem;
       text-align: left;
@@ -432,7 +432,7 @@ type ViewMode = 'favorites' | 'vendor' | 'tier';
 
     .model-picker__vendor-count {
       color: var(--color-text-muted);
-      font-size: 0.6875rem;
+      font-size: var(--text-xs);
       font-weight: 600;
     }
 
@@ -453,7 +453,7 @@ type ViewMode = 'favorites' | 'vendor' | 'tier';
       margin-left: auto;
       color: var(--color-text-primary);
       flex-shrink: 0;
-      font-size: 0.625rem;
+      font-size: var(--text-2xs);
       font-weight: 700;
       letter-spacing: 0.02em;
     }

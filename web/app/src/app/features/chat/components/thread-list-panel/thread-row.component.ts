@@ -224,7 +224,7 @@ import { CheckboxComponent } from '../../../../shared/ui/checkbox/checkbox.compo
     .thread-row {
       color: var(--color-text-secondary);
       cursor: pointer;
-      font-size: 0.75rem;
+      font-size: var(--text-xs);
     }
 
     .thread-row--active {
@@ -272,7 +272,7 @@ import { CheckboxComponent } from '../../../../shared/ui/checkbox/checkbox.compo
       color: var(--color-text-muted);
       cursor: pointer;
       flex: 0 0 auto;
-      font-size: 0.68rem;
+      font-size: var(--text-xs);
       font-weight: 700;
       padding: 0.2rem 0.5rem;
     }
@@ -308,7 +308,7 @@ import { CheckboxComponent } from '../../../../shared/ui/checkbox/checkbox.compo
       cursor: pointer;
       flex: 0 0 auto;
       font: inherit;
-      font-size: 0.75rem;
+      font-size: var(--text-xs);
       min-width: 1.25rem;
       padding: 0 0.375rem;
       text-align: center;
@@ -353,7 +353,7 @@ import { CheckboxComponent } from '../../../../shared/ui/checkbox/checkbox.compo
       border-radius: 999px;
       color: var(--color-text-muted);
       cursor: pointer;
-      font-size: 0.68rem;
+      font-size: var(--text-xs);
       font-weight: 700;
       padding: 0.2rem 0.55rem;
       text-transform: uppercase;
@@ -421,7 +421,7 @@ import { CheckboxComponent } from '../../../../shared/ui/checkbox/checkbox.compo
       color: var(--thread-persona-accent, var(--color-accent));
       display: inline-flex;
       flex: 0 0 auto;
-      font-size: 0.625rem;
+      font-size: var(--text-2xs);
       font-weight: 800;
       height: 1.5rem;
       justify-content: center;
@@ -478,7 +478,7 @@ import { CheckboxComponent } from '../../../../shared/ui/checkbox/checkbox.compo
       }
 
       .thread-row__name-input {
-        font-size: 1rem;
+        font-size: var(--text-base);
       }
 
       .thread-row__archive,
@@ -490,7 +490,7 @@ import { CheckboxComponent } from '../../../../shared/ui/checkbox/checkbox.compo
     }
 
     .thread-row__job {
-      font-size: 0.75rem;
+      font-size: var(--text-xs);
       max-width: 16rem;
     }
 
@@ -505,7 +505,7 @@ import { CheckboxComponent } from '../../../../shared/ui/checkbox/checkbox.compo
       border: 1px solid currentColor;
       border-radius: 999px;
       flex: none;
-      font-size: 0.6875rem;
+      font-size: var(--text-xs);
       font-weight: 600;
       padding: 0 0.4rem;
     }
@@ -557,7 +557,7 @@ import { CheckboxComponent } from '../../../../shared/ui/checkbox/checkbox.compo
 
       .thread-row__context::after {
         content: '+';
-        font-size: 0.875rem;
+        font-size: var(--text-sm);
       }
 
       .thread-row__context--on::after {

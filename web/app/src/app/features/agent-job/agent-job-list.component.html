@@ -110,7 +110,7 @@
                 <tr class="border-t border-gray-200 dark:border-gray-700 hover:bg-gray-50 dark:hover:bg-gray-700/50">
                   <td class="px-4 py-3">
                     <div class="font-medium text-gray-900 dark:text-white">{{ job.title || 'Untitled' }}</div>
-                    <div class="text-xs text-gray-500 dark:text-gray-400 mt-1">{{ job.schedule_input }}</div>
+                    <div class="text-xs text-text-muted dark:text-gray-400 mt-1">{{ job.schedule_input }}</div>
                   </td>
                   <td class="px-4 py-3">
                     <span class="px-2 py-1 rounded-full text-xs font-medium"
@@ -127,9 +127,9 @@
                   <td class="px-4 py-3">
                     <div class="text-xs">
                       <span class="font-medium">{{ job.schedule_type }}</span>
-                      <span class="text-gray-500 dark:text-gray-400"> · {{ job.timezone }}</span>
+                      <span class="text-text-muted dark:text-gray-400"> · {{ job.timezone }}</span>
                     </div>
-                    <div class="text-xs text-gray-500 dark:text-gray-400 mt-1">
+                    <div class="text-xs text-text-muted dark:text-gray-400 mt-1">
                       @if (job.schedule_type === 'cron') {
                         <span>cron: {{ job.schedule || '—' }}</span>
                       }
@@ -149,7 +149,7 @@
                       </button>
                     }
                     @if (!job.chat_id) {
-                      <span class="text-gray-500 dark:text-gray-400">—</span>
+                      <span class="text-text-muted dark:text-gray-400">—</span>
                     }
                   </td>
                   <td class="px-4 py-3 text-right">

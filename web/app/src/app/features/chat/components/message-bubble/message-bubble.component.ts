@@ -236,7 +236,7 @@ function jobChip(run: JobRun, liveLabel: string | null): JobChip {
         background: var(--ai-bubble, var(--color-surface-muted));
         border-radius: 0.625rem 0.625rem 0.625rem 0.25rem;
         color: var(--ai-text, var(--color-text-primary));
-        font-size: 0.8125rem;
+        font-size: var(--text-compact);
         line-height: 1.6;
         max-width: 100%;
         min-width: 0;
@@ -281,7 +281,7 @@ function jobChip(run: JobRun, liveLabel: string | null): JobChip {
         cursor: pointer;
         display: inline-flex;
         font-family: 'Outfit', sans-serif;
-        font-size: 0.6875rem;
+        font-size: var(--text-xs);
         gap: 0.3rem;
         list-style: none;
         padding: 0.125rem 0.375rem 0.125rem 0.25rem;
@@ -313,7 +313,7 @@ function jobChip(run: JobRun, liveLabel: string | null): JobChip {
       .bubble__reasoning-text {
         border-left: 2px solid color-mix(in srgb, var(--color-accent) 30%, var(--color-border-base));
         color: var(--color-text-secondary);
-        font-size: 0.75rem;
+        font-size: var(--text-xs);
         line-height: 1.55;
         margin: 0.25rem 0 0.375rem 0.5rem;
         max-height: 20rem;
@@ -366,7 +366,7 @@ function jobChip(run: JobRun, liveLabel: string | null): JobChip {
         border-radius: 999px;
         color: var(--color-text-secondary);
         display: inline-flex;
-        font-size: 0.6875rem;
+        font-size: var(--text-xs);
         font-weight: 600;
         gap: 0.25rem;
         max-width: 14rem;
@@ -424,7 +424,7 @@ function jobChip(run: JobRun, liveLabel: string | null): JobChip {
         color: var(--color-text-secondary);
         cursor: pointer;
         display: inline-flex;
-        font-size: 0.75rem;
+        font-size: var(--text-xs);
         gap: 0.35rem;
         max-width: 100%;
         padding: 0;
@@ -602,7 +602,7 @@ function jobChip(run: JobRun, liveLabel: string | null): JobChip {
         color: var(--color-text-secondary);
         cursor: pointer;
         display: inline-flex;
-        font-size: 0.6875rem;
+        font-size: var(--text-xs);
         font-weight: 600;
         gap: 0.25rem;
         list-style: none;
@@ -651,7 +651,7 @@ function jobChip(run: JobRun, liveLabel: string | null): JobChip {
 
       .bubble__job-prompt {
         color: var(--color-text-secondary);
-        font-size: 0.75rem;
+        font-size: var(--text-xs);
         line-height: 1.55;
         max-height: 16rem;
         overflow-wrap: anywhere;
@@ -661,7 +661,7 @@ function jobChip(run: JobRun, liveLabel: string | null): JobChip {
 
       .bubble__job-open {
         color: var(--color-accent);
-        font-size: 0.6875rem;
+        font-size: var(--text-xs);
         justify-self: start;
         text-decoration: underline;
         text-underline-offset: 2px;

@@ -21,7 +21,7 @@ import { BUZZ_UI, buzzStatusClass, buzzStatusLabel } from './buzz-ui';
       <div class="flex flex-wrap items-start justify-between gap-3 p-4">
         <div class="min-w-0">
           <h3 class="text-sm font-semibold text-gray-900 dark:text-white">{{ a.persona_name || 'A persona' }}</h3>
-          <div class="mt-1 flex flex-wrap items-center gap-2 text-xs text-gray-500 dark:text-gray-400">
+          <div class="mt-1 flex flex-wrap items-center gap-2 text-xs text-text-muted dark:text-gray-400">
             <span [class]="ui.chip + ' ' + statusClass(a.status)">{{ statusLabel(a.status) }}</span>
             <span>Added {{ a.created_at | date: 'mediumDate' }}</span>
           </div>

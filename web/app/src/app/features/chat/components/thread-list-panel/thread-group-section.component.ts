@@ -34,7 +34,7 @@ import { ThreadRowComponent } from './thread-row.component';
 
     h3 {
       color: var(--color-text-muted);
-      font-size: 0.75rem;
+      font-size: var(--text-xs);
       font-weight: 700;
       letter-spacing: 0.08em;
       margin: 0;

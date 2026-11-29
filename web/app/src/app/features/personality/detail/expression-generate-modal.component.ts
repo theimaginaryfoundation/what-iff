@@ -88,7 +88,7 @@ function defaultCells(): GenerateCell[] {
     <ui-modal [open]="open()" [labelledBy]="labelId" size="lg" (dismiss)="dismiss.emit()">
       <div modal-header>
         <h2 [id]="labelId" class="text-base font-semibold text-(--color-text-primary)">Generate expressions</h2>
-        <p class="mt-0.5 text-[0.6875rem] text-(--color-text-secondary)">
+        <p class="mt-0.5 text-xs text-(--color-text-secondary)">
           Name nine expressions, optionally add a style reference, then keep the portraits you like.
         </p>
       </div>
@@ -106,7 +106,7 @@ function defaultCells(): GenerateCell[] {
                   decoding="async"
                 />
               } @else {
-                <div class="flex h-full w-full items-center justify-center px-1 text-center text-[0.625rem] text-(--color-text-muted)">No reference</div>
+                <div class="flex h-full w-full items-center justify-center px-1 text-center text-2xs text-(--color-text-muted)">No reference</div>
               }
             </div>
             <div class="flex min-w-0 flex-1 flex-col gap-1.5">
@@ -141,15 +141,15 @@ function defaultCells(): GenerateCell[] {
                   >Remove</button>
                 }
               </div>
-              <span class="text-[0.6875rem] text-(--color-text-muted)">Used to match art style and character design.</span>
+              <span class="text-xs text-(--color-text-muted)">Used to match art style and character design.</span>
             </div>
           </div>
 
           @if (pickerOpen()) {
             <div class="rounded-md border border-border-base bg-(--color-surface-input) p-2">
               <div class="mb-2 flex items-center justify-between gap-2">
-                <span class="text-[0.6875rem] text-(--color-text-secondary)">{{ pickerAllImages() ? 'All images' : 'This personality' }}</span>
-                <button type="button" class="text-[0.6875rem] font-medium text-(--color-accent)" (click)="togglePickerScope()">
+                <span class="text-xs text-(--color-text-secondary)">{{ pickerAllImages() ? 'All images' : 'This personality' }}</span>
+                <button type="button" class="text-xs font-medium text-(--color-accent)" (click)="togglePickerScope()">
                   {{ pickerAllImages() ? 'Only this personality' : 'Show all images' }}
                 </button>
               </div>
@@ -209,7 +209,7 @@ function defaultCells(): GenerateCell[] {
                     <ui-spinner [size]="20" ariaLabel="Generating" />
                   </div>
                 } @else if (!cell.imageId) {
-                  <div class="flex h-full w-full items-center justify-center text-[0.6875rem] text-(--color-text-muted)">Not generated</div>
+                  <div class="flex h-full w-full items-center justify-center text-xs text-(--color-text-muted)">Not generated</div>
                 }
                 @if (cell.imageId && !generating()) {
                   <div class="absolute inset-x-0 bottom-0 flex justify-center gap-1.5 p-1.5">
@@ -255,7 +255,7 @@ function defaultCells(): GenerateCell[] {
               </div>
               <input
                 type="text"
-                class="w-full rounded-none border-x-0 border-b-0 border-t border-border-base bg-(--color-surface-input) px-2 py-1.5 text-center text-[0.8125rem] text-(--color-text-primary) outline-none focus:border-(--color-accent) focus:ring-1 focus:ring-(--color-accent) disabled:opacity-60"
+                class="w-full rounded-none border-x-0 border-b-0 border-t border-border-base bg-(--color-surface-input) px-2 py-1.5 text-center text-compact text-(--color-text-primary) outline-none focus:border-(--color-accent) focus:ring-1 focus:ring-(--color-accent) disabled:opacity-60"
                 maxlength="64"
                 [attr.aria-label]="'Expression ' + (i + 1) + ' name'"
                 [attr.aria-invalid]="!!cellError(i)"
@@ -264,7 +264,7 @@ function defaultCells(): GenerateCell[] {
                 (ngModelChange)="setName(i, $event)"
               />
               @if (cellError(i); as msg) {
-                <span class="px-2 pb-1 text-center text-[0.625rem] text-red-500">{{ msg }}</span>
+                <span class="px-2 pb-1 text-center text-2xs text-red-500">{{ msg }}</span>
               }
             </li>
           }
@@ -272,7 +272,7 @@ function defaultCells(): GenerateCell[] {
       </div>
 
       <div modal-footer class="flex w-full flex-wrap items-center justify-between gap-2">
-        <span class="text-[0.6875rem] text-(--color-text-muted)" role="status">{{ statusText() }}</span>
+        <span class="text-xs text-(--color-text-muted)" role="status">{{ statusText() }}</span>
         <div class="flex flex-wrap items-center gap-2">
           @if (hasCandidates()) {
             <button

@@ -13,7 +13,7 @@ export const RELAY_UI = {
     'w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-900 dark:text-white disabled:opacity-60',
   chip: 'inline-flex items-center rounded-full px-2 py-0.5 font-medium',
   error: 'mt-1 text-xs text-red-700 dark:text-red-300',
-  hint: 'text-xs text-gray-500 dark:text-gray-400',
+  hint: 'text-xs text-text-muted dark:text-gray-400',
   warningBox:
     'rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900 dark:border-amber-700/60 dark:bg-amber-900/20 dark:text-amber-200',
 } as const;

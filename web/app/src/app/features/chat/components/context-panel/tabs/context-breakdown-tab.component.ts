@@ -188,7 +188,7 @@ interface BreakdownRow {
 
     .state {
       color: var(--color-text-muted);
-      font-size: 0.8rem;
+      font-size: var(--text-compact);
       margin: 0;
     }
 
@@ -203,18 +203,18 @@ interface BreakdownRow {
     .xray-head__title { align-items: center; display: inline-flex; gap: 0.25rem; }
     .xray-head__label {
       color: var(--color-text-muted);
-      font-size: 0.625rem;
+      font-size: var(--text-2xs);
       font-weight: 700;
       letter-spacing: 0.06em;
       text-transform: uppercase;
     }
-    .xray-head__time { color: var(--color-text-secondary); font-size: 0.72rem; font-variant-numeric: tabular-nums; }
+    .xray-head__time { color: var(--color-text-secondary); font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
 
     .gauge { display: grid; gap: 0.4rem; }
 
     .gauge__top { align-items: baseline; display: flex; gap: 0.35rem; }
-    .gauge__total { color: var(--color-text-primary); font-size: 1.35rem; font-weight: 700; }
-    .gauge__budget { color: var(--color-text-muted); font-size: 0.8rem; }
+    .gauge__total { color: var(--color-text-primary); font-size: var(--text-lg); font-weight: 700; }
+    .gauge__budget { color: var(--color-text-muted); font-size: var(--text-compact); }
     /*
      * The cost trails the total/budget pair at the row's right edge. The rule
      * has to live here, on the flex *item*, rather than on the .gauge__cost
@@ -273,7 +273,7 @@ interface BreakdownRow {
       border-left: 3px solid var(--color-warning, #d97706);
       border-radius: 0.35rem;
       color: var(--color-text-secondary);
-      font-size: 0.74rem;
+      font-size: var(--text-xs);
       margin: 0;
       padding: 0.4rem 0.55rem;
     }
@@ -282,21 +282,21 @@ interface BreakdownRow {
       color: var(--color-text-muted);
       display: flex;
       flex-wrap: wrap;
-      font-size: 0.72rem;
+      font-size: var(--text-xs);
       gap: 0.25rem 0.5rem;
       justify-content: space-between;
     }
     .gauge__checkpoint-label { font-weight: 600; }
     .gauge__checkpoint-value { font-variant-numeric: tabular-nums; }
     .gauge__checkpoint--over .gauge__checkpoint-value { color: var(--color-warning, #d97706); font-weight: 600; }
-    .gauge__note { color: var(--color-text-muted); font-size: 0.72rem; margin: 0; }
+    .gauge__note { color: var(--color-text-muted); font-size: var(--text-xs); margin: 0; }
     .gauge__slice { display: block; height: 100%; }
     .gauge__slice:not(:last-child) { border-right: 1px solid color-mix(in srgb, var(--color-surface-base) 55%, transparent); }
 
     .gauge__scale {
       color: var(--color-text-muted);
       display: flex;
-      font-size: 0.72rem;
+      font-size: var(--text-xs);
       justify-content: space-between;
     }
     .gauge__warn { color: var(--color-warning, #d97706); font-weight: 600; }
@@ -307,8 +307,8 @@ interface BreakdownRow {
     .legend__main { display: grid; gap: 0.25rem; min-width: 0; }
 
     .legend__head { align-items: baseline; display: flex; gap: 0.5rem; justify-content: space-between; }
-    .legend__label { color: var(--color-text-primary); font-size: 0.83rem; font-weight: 600; }
-    .legend__percent { color: var(--color-text-secondary); font-size: 0.8rem; font-variant-numeric: tabular-nums; }
+    .legend__label { color: var(--color-text-primary); font-size: var(--text-compact); font-weight: 600; }
+    .legend__percent { color: var(--color-text-secondary); font-size: var(--text-compact); font-variant-numeric: tabular-nums; }
     .legend__bar {
       background: var(--color-surface-base);
       border-radius: 999px;
@@ -323,7 +323,7 @@ interface BreakdownRow {
       color: var(--color-text-muted);
       display: flex;
       flex-wrap: wrap;
-      font-size: 0.72rem;
+      font-size: var(--text-xs);
       gap: 0.3rem;
     }
     .legend__cache {
@@ -332,13 +332,13 @@ interface BreakdownRow {
       color: var(--color-accent);
       padding: 0 0.3rem;
     }
-    .legend__desc { color: var(--color-text-muted); font-size: 0.74rem; margin: 0; }
+    .legend__desc { color: var(--color-text-muted); font-size: var(--text-xs); margin: 0; }
 
     .foot {
       border-top: 1px solid var(--color-border-base);
       color: var(--color-text-muted);
       display: grid;
-      font-size: 0.72rem;
+      font-size: var(--text-xs);
       gap: 0.2rem;
       padding-top: 0.6rem;
     }

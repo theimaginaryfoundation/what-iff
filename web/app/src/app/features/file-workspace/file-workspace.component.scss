@@ -28,7 +28,7 @@
   color: var(--text-secondary);
   cursor: pointer;
   display: inline-flex;
-  font-size: 0.875rem;
+  font-size: var(--text-sm);
   gap: 0.35rem;
   padding: 0.35rem 0.5rem;
 
@@ -45,7 +45,7 @@
 
 .file-workspace__title {
   color: var(--text-primary);
-  font-size: 1rem;
+  font-size: var(--text-base);
   font-weight: 600;
   margin: 0;
   overflow: hidden;
@@ -57,7 +57,7 @@
   color: var(--text-secondary);
   display: flex;
   flex-wrap: wrap;
-  font-size: 0.75rem;
+  font-size: var(--text-xs);
   gap: 0.25rem 0.75rem;
   margin: 0.2rem 0 0;
 }
@@ -98,7 +98,7 @@
   border-radius: 0.5rem;
   color: var(--text-primary);
   flex: 1 1 auto;
-  font-size: 0.9375rem;
+  font-size: var(--text-base);
   min-width: 0;
   padding: 0.3rem 0.5rem;
 }
@@ -112,7 +112,7 @@
   color: var(--text-secondary);
   cursor: pointer;
   display: inline-flex;
-  font-size: 0.8125rem;
+  font-size: var(--text-compact);
   justify-content: center;
 
   &:hover:not(:disabled) {
@@ -139,7 +139,7 @@
   align-items: center;
   color: var(--text-secondary);
   display: inline-flex;
-  font-size: 0.8125rem;
+  font-size: var(--text-compact);
   gap: 0.4rem;
 }
 
@@ -183,7 +183,7 @@
 .file-workspace__placeholder-badge {
   border: 1px solid var(--border);
   border-radius: 0.5rem;
-  font-size: 0.75rem;
+  font-size: var(--text-xs);
   font-weight: 600;
   letter-spacing: 0.04em;
   padding: 0.25rem 0.5rem;
@@ -203,21 +203,21 @@
 
 .file-workspace__save-error {
   color: var(--danger, #dc2626);
-  font-size: 0.8125rem;
+  font-size: var(--text-compact);
   margin: 0;
   padding: 0.35rem 1rem;
 }
 
 .file-workspace__dialog-title {
   color: var(--text-primary);
-  font-size: 1rem;
+  font-size: var(--text-base);
   font-weight: 600;
   margin: 0;
 }
 
 .file-workspace__dialog-text {
   color: var(--text-secondary);
-  font-size: 0.875rem;
+  font-size: var(--text-sm);
   margin: 0;
 }
 
@@ -231,7 +231,7 @@
   color: var(--text-secondary);
   display: flex;
   flex-direction: column;
-  font-size: 0.8125rem;
+  font-size: var(--text-compact);
   gap: 0.25rem;
 }
 

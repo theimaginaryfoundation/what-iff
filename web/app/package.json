@@ -32,7 +32,8 @@
     "design:review": "node e2e/design-review/cli.mjs",
     "design:review:test": "node --test \"e2e/design-review/tests/*.test.mjs\"",
     "sdk:generate": "openapi-typescript ../../openapi.yaml -o e2e/sdk/schema.d.ts",
-    "lint:e2e": "eslint e2e --max-warnings=0"
+    "lint:e2e": "eslint e2e --max-warnings=0",
+    "lint:font-sizes": "node scripts/check-font-sizes.mjs"
   },
   "prettier": {
     "printWidth": 140,

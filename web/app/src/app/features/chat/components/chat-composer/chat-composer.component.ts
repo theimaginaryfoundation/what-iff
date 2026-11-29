@@ -717,7 +717,7 @@ let nextPreviewId = 0;
       box-sizing: border-box;
       color: var(--color-text-primary);
       flex: 0 0 auto;
-      font-size: 0.8125rem;
+      font-size: var(--text-compact);
       line-height: 1.6;
       height: 2.25rem;
       min-height: 2.25rem;
@@ -779,7 +779,7 @@ let nextPreviewId = 0;
       border-radius: 999px;
       color: var(--color-text-secondary);
       display: inline-flex;
-      font-size: 0.6875rem;
+      font-size: var(--text-xs);
       font-weight: 600;
       gap: 0.25rem;
       max-width: 100%;
@@ -800,7 +800,7 @@ let nextPreviewId = 0;
       border: 1px solid color-mix(in srgb, var(--color-accent) 35%, var(--color-border-base));
       border-radius: 0.5rem;
       color: var(--color-text-secondary);
-      font-size: 0.75rem;
+      font-size: var(--text-xs);
       font-weight: 600;
       padding: 0.25rem 0.625rem;
       width: fit-content;
@@ -816,7 +816,7 @@ let nextPreviewId = 0;
       border: 0;
       color: var(--color-text-muted);
       cursor: pointer;
-      font-size: 0.875rem;
+      font-size: var(--text-sm);
       line-height: 1;
       padding: 0 0.125rem;
     }
@@ -839,7 +839,7 @@ let nextPreviewId = 0;
       border-radius: 999px;
       color: var(--color-text-secondary);
       display: inline-flex;
-      font-size: 0.75rem;
+      font-size: var(--text-xs);
       gap: 0.35rem;
       max-width: 100%;
       padding: 0.25rem 0.35rem 0.25rem 0.5rem;
@@ -867,7 +867,7 @@ let nextPreviewId = 0;
       color: var(--color-text-muted);
       cursor: pointer;
       flex-shrink: 0;
-      font-size: 0.875rem;
+      font-size: var(--text-sm);
       line-height: 1;
       padding: 0 0.125rem;
     }
@@ -878,7 +878,7 @@ let nextPreviewId = 0;
 
     .composer__attachments small {
       color: var(--color-text-muted);
-      font-size: 0.625rem;
+      font-size: var(--text-2xs);
     }
 
     /* An image the selected model can't see: still attached (and saved), just not sent. */
@@ -1058,14 +1058,14 @@ let nextPreviewId = 0;
       border: 1px solid var(--color-border-base);
       border-radius: 0.375rem;
       color: var(--color-text-primary);
-      font-size: 0.75rem;
+      font-size: var(--text-xs);
       padding: 0.375rem 0.5rem;
       width: 100%;
     }
 
     .composer__skill-status {
       color: var(--color-text-muted);
-      font-size: 0.75rem;
+      font-size: var(--text-xs);
       margin: 0;
       padding: 0.25rem 0;
     }
@@ -1090,7 +1090,7 @@ let nextPreviewId = 0;
       color: var(--color-text-primary);
       cursor: pointer;
       display: flex;
-      font-size: 0.75rem;
+      font-size: var(--text-xs);
       gap: 0.5rem;
       justify-content: space-between;
       padding: 0.4375rem 0.5rem;
@@ -1116,14 +1116,14 @@ let nextPreviewId = 0;
 
     .composer__skill-subtitle {
       color: var(--color-text-muted);
-      font-size: 0.625rem;
+      font-size: var(--text-2xs);
       font-weight: 500;
     }
 
     .composer__skill-current {
       color: var(--color-text-muted);
       flex-shrink: 0;
-      font-size: 0.625rem;
+      font-size: var(--text-2xs);
       font-weight: 600;
       text-transform: uppercase;
     }
@@ -1138,7 +1138,7 @@ let nextPreviewId = 0;
     .composer__skill-added {
       color: var(--color-text-muted);
       flex-shrink: 0;
-      font-size: 0.625rem;
+      font-size: var(--text-2xs);
       font-weight: 600;
       text-transform: uppercase;
     }
@@ -1185,7 +1185,7 @@ let nextPreviewId = 0;
       cursor: pointer;
       display: flex;
       flex-direction: column;
-      font-size: 0.6875rem;
+      font-size: var(--text-xs);
       gap: 0.25rem;
       justify-content: center;
       min-height: 4rem;
@@ -1196,7 +1196,7 @@ let nextPreviewId = 0;
 
     .composer__gallery-badge {
       color: var(--color-accent);
-      font-size: 0.625rem;
+      font-size: var(--text-2xs);
       font-weight: 700;
       letter-spacing: 0.04em;
     }
@@ -1222,7 +1222,7 @@ let nextPreviewId = 0;
 
     .composer__gallery-status {
       color: var(--color-text-muted);
-      font-size: 0.75rem;
+      font-size: var(--text-xs);
       margin: 0;
       padding: 0.5rem;
     }
@@ -1234,7 +1234,7 @@ let nextPreviewId = 0;
 
     .composer__menu-emoji {
       display: inline-flex;
-      font-size: 0.875rem;
+      font-size: var(--text-sm);
       line-height: 1;
       width: 1.125rem;
       justify-content: center;
@@ -1248,7 +1248,7 @@ let nextPreviewId = 0;
       color: var(--color-text-primary);
       cursor: pointer;
       display: flex;
-      font-size: 0.75rem;
+      font-size: var(--text-xs);
       gap: 0.5rem;
       padding: 0.4375rem 0.625rem;
       text-align: left;
@@ -1284,7 +1284,7 @@ let nextPreviewId = 0;
 
     .composer__quota {
       color: var(--color-danger);
-      font-size: 0.875rem;
+      font-size: var(--text-sm);
       margin: 0;
       margin-inline: auto;
       max-width: min(100%, 120rem);
@@ -1294,7 +1294,7 @@ let nextPreviewId = 0;
     .composer__length {
       color: var(--color-text-muted);
       display: flex;
-      font-size: 0.75rem;
+      font-size: var(--text-xs);
       gap: 0.5rem;
       justify-content: space-between;
       margin-inline: auto;
@@ -1314,7 +1314,7 @@ let nextPreviewId = 0;
       background: color-mix(in srgb, var(--color-text-muted) 8%, transparent);
       border-radius: 0.5rem;
       color: var(--color-text-muted);
-      font-size: 0.8125rem;
+      font-size: var(--text-compact);
       margin: 0;
       margin-inline: auto;
       max-width: min(100%, 120rem);
@@ -1334,7 +1334,7 @@ let nextPreviewId = 0;
       color: var(--color-text-secondary);
       display: flex;
       flex-wrap: wrap;
-      font-size: 0.75rem;
+      font-size: var(--text-xs);
       gap: 0.5rem;
       justify-content: space-between;
       margin-inline: auto;
@@ -1354,7 +1354,7 @@ let nextPreviewId = 0;
       background: var(--color-surface-base);
       color: var(--color-text-primary);
       flex-shrink: 0;
-      font-size: 0.6875rem;
+      font-size: var(--text-xs);
       font-weight: 600;
       padding: 0.25rem 0.75rem;
     }
@@ -1383,11 +1383,11 @@ let nextPreviewId = 0;
       }
 
       textarea {
-        font-size: 1rem;
+        font-size: var(--text-base);
       }
 
       .composer__skill-search {
-        font-size: 1rem;
+        font-size: var(--text-base);
       }
     }
 
@@ -1422,7 +1422,7 @@ let nextPreviewId = 0;
         flex-direction: column;
         gap: 5px;
         padding: 14px 8px;
-        font-size: 12px;
+        font-size: var(--text-xs);
         border-radius: 8px;
         justify-content: center;
       }

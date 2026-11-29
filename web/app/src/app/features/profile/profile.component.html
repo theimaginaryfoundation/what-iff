@@ -56,7 +56,7 @@
                 <div>
                   <h3 class="text-lg font-semibold text-gray-900 dark:text-white">{{ getDisplayName() }}</h3>
                   <p class="text-sm text-gray-600 dark:text-gray-400">@{{ currentUser()?.username }}</p>
-                  <p class="text-xs text-gray-500 dark:text-text-muted">Member since {{ $safeNavigationMigration(currentUser()?.created_at) | date:'mediumDate' }}</p>
+                  <p class="text-xs text-text-muted dark:text-text-muted">Member since {{ $safeNavigationMigration(currentUser()?.created_at) | date:'mediumDate' }}</p>
                 </div>
               </div>
             </div>
@@ -177,18 +177,18 @@
                     </li>
                   }
                   @if (filteredTimezones().length === 0) {
-                    <li class="px-3 py-2 text-sm text-gray-500 dark:text-gray-400">
+                    <li class="px-3 py-2 text-sm text-text-muted dark:text-gray-400">
                       No timezones match. Try a different search.
                     </li>
                   }
                   @if (timezoneHasMoreMatches()) {
-                    <li class="px-3 py-2 text-xs text-gray-500 dark:text-gray-400 border-t border-gray-100 dark:border-gray-700">
+                    <li class="px-3 py-2 text-xs text-text-muted dark:text-gray-400 border-t border-gray-100 dark:border-gray-700">
                       Keep typing to narrow down (showing first 100 matches).
                     </li>
                   }
                 </ul>
               }
-              <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+              <p class="mt-1 text-xs text-text-muted dark:text-gray-400">
                 Used for scheduling (e.g. &quot;at 8 PM&quot;, &quot;every day at 7 AM&quot;) so the agent runs in your local time.
               </p>
               @if (profileForm.get('timezone')?.invalid && profileForm.get('timezone')?.touched) {
@@ -336,7 +336,7 @@
                 </option>
               }
             </select>
-            <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+            <p class="mt-1 text-xs text-text-muted dark:text-gray-400">
               Choose a default personality for new chats. This defines how the AI will behave and respond.
             </p>
           </div>
@@ -353,7 +353,7 @@
               <option value="dark">Dark</option>
               <option value="system">System</option>
             </select>
-            <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+            <p class="mt-1 text-xs text-text-muted dark:text-gray-400">
               Choose your preferred visual theme. &quot;System&quot; follows your operating system's color-scheme preference.
             </p>
           </div>
@@ -556,7 +556,7 @@
       <div class="flex items-center justify-between">
         <div>
           <p class="text-sm font-medium text-gray-900 dark:text-white">Memories</p>
-          <p class="text-xs text-gray-500 dark:text-gray-400">All your chat-derived, user, and personality-pinned memories as a ZIP archive</p>
+          <p class="text-xs text-text-muted dark:text-gray-400">All your chat-derived, user, and personality-pinned memories as a ZIP archive</p>
         </div>
         <div class="flex items-center gap-3">
           <input

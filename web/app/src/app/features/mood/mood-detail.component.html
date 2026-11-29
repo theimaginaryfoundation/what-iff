@@ -28,19 +28,19 @@
               @if (getGalleryThumbUrlById(formImageIds()[0]) | authImage | async; as src) {
                 <img [src]="src" class="w-full h-full object-cover" [attr.alt]="modeSingular + ' image'" />
               } @else {
-                <svg class="w-10 h-10 text-gray-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <svg class="w-10 h-10 text-text-muted" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                   <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z"/>
                 </svg>
               }
             } @else {
-              <svg class="w-10 h-10 text-gray-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <svg class="w-10 h-10 text-text-muted" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z"/>
               </svg>
             }
           </div>
           <div class="min-w-0 flex-1">
             <h1 class="text-xl font-bold text-white">{{ mood()!.name }}</h1>
-            <p class="text-xs text-gray-500 mt-0.5">
+            <p class="text-xs text-text-muted mt-0.5">
               {{ mood()!.image_ids.length }} image{{ mood()!.image_ids.length !== 1 ? 's' : '' }} ·
               {{ mood()!.ritual_ids.length }} skill{{ mood()!.ritual_ids.length !== 1 ? 's' : '' }}
             </p>
@@ -85,7 +85,7 @@
           <!-- Prompt snippet -->
           <div>
             <label class="block text-sm font-medium text-gray-300 mb-1">Prompt Snippet</label>
-            <p class="text-xs text-gray-500 mb-2">Text injected into the system prompt when this mode is active.</p>
+            <p class="text-xs text-text-muted mb-2">Text injected into the system prompt when this mode is active.</p>
             <textarea
               rows="4"
               [ngModel]="formPromptSnippet()"
@@ -96,8 +96,8 @@
 
           <!-- Recommended model -->
           <div>
-            <label class="block text-sm font-medium text-gray-300 mb-1">Recommended Model <span class="text-xs font-normal text-gray-500">(optional)</span></label>
-            <p class="text-xs text-gray-500 mb-2">If set, the thread switches to this model automatically when the mode becomes active.</p>
+            <label class="block text-sm font-medium text-gray-300 mb-1">Recommended Model <span class="text-xs font-normal text-text-muted">(optional)</span></label>
+            <p class="text-xs text-text-muted mb-2">If set, the thread switches to this model automatically when the mode becomes active.</p>
             <select
               [ngModel]="formRecommendedModel()"
               (ngModelChange)="formRecommendedModel.set($event)"
@@ -112,11 +112,11 @@
           <!-- Images section -->
           <div>
             <div class="flex items-center justify-between mb-2">
-              <label class="text-sm font-medium text-gray-300">Image <span class="text-xs font-normal text-gray-500">(1 max)</span></label>
+              <label class="text-sm font-medium text-gray-300">Image <span class="text-xs font-normal text-text-muted">(1 max)</span></label>
               <button (click)="openGalleryPicker()" class="text-xs text-indigo-400 hover:text-indigo-300 cursor-pointer">{{ formImageIds().length > 0 ? 'Change image' : '+ Pick from gallery' }}</button>
             </div>
             @if (formImageIds().length === 0) {
-              <p class="text-xs text-gray-500">No images attached.</p>
+              <p class="text-xs text-text-muted">No images attached.</p>
             } @else {
               <div class="flex flex-wrap gap-2">
                 @for (imgId of formImageIds(); track imgId) {
@@ -144,7 +144,7 @@
               <button (click)="openRitualPicker()" class="text-xs text-indigo-400 hover:text-indigo-300 cursor-pointer">+ Add skill</button>
             </div>
             @if (formRitualIds().length === 0) {
-              <p class="text-xs text-gray-500">No skills attached.</p>
+              <p class="text-xs text-text-muted">No skills attached.</p>
             } @else {
               <div class="flex flex-wrap gap-2">
                 @for (ritualId of formRitualIds(); track ritualId) {
@@ -183,7 +183,7 @@
           </div>
           <p class="text-xs text-gray-400 mb-3">Select which personalities can use this mode.</p>
           @if (personalities().length === 0) {
-            <p class="text-xs text-gray-500">No personalities found.</p>
+            <p class="text-xs text-text-muted">No personalities found.</p>
           } @else {
             <div class="space-y-1 max-h-48 overflow-y-auto">
               @for (p of personalities(); track p.id) {
@@ -226,7 +226,7 @@
         @if (isLoadingGallery()) {
           <div class="text-center py-8 text-gray-400 text-sm">Loading gallery…</div>
         } @else if (galleryImages().length === 0) {
-          <div class="text-center py-8 text-gray-500 text-sm">No gallery images yet.</div>
+          <div class="text-center py-8 text-text-muted text-sm">No gallery images yet.</div>
         } @else {
           <div class="grid grid-cols-5 sm:grid-cols-8 gap-2">
             @for (img of galleryImages(); track img.id) {
@@ -273,7 +273,7 @@
         @if (isLoadingRituals()) {
           <div class="text-center py-8 text-gray-400 text-sm">Loading skills…</div>
         } @else if (allRituals().length === 0) {
-          <div class="text-center py-8 text-gray-500 text-sm">No skills found.</div>
+          <div class="text-center py-8 text-text-muted text-sm">No skills found.</div>
         } @else {
           @for (ritual of allRituals(); track ritual.id) {
             <button
@@ -290,7 +290,7 @@
               <div>
                 <p class="text-sm font-medium">{{ ritual.name }}</p>
                 @if (ritual.description) {
-                  <p class="text-xs text-gray-500 mt-0.5 line-clamp-1">{{ ritual.description }}</p>
+                  <p class="text-xs text-text-muted mt-0.5 line-clamp-1">{{ ritual.description }}</p>
                 }
               </div>
             </button>

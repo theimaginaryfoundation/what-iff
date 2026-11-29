@@ -62,7 +62,7 @@ import { CheckboxComponent } from '../../shared/ui/checkbox/checkbox.component';
             </label>
           </div>
         }
-        <p class="mt-2 text-gray-500 dark:text-gray-400">
+        <p class="mt-2 text-text-muted dark:text-gray-400">
           The channel's conversation continues in the thread you pick; the old thread stays in your threads, unconnected.
         </p>
         <div class="mt-2 flex gap-2">

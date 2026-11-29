@@ -22,7 +22,7 @@
 
 .mode-card__title-group h3 {
   margin: 0;
-  font-size: 28px;
+  font-size: var(--text-2xl);
   color: var(--color-text-primary);
 }
 
@@ -42,7 +42,7 @@
   background: color-mix(in srgb, var(--color-accent) 10%, transparent);
   color: var(--color-text-secondary);
   border-radius: 999px;
-  font-size: 12px;
+  font-size: var(--text-xs);
   padding: 4px 11px;
 }
 
@@ -134,7 +134,7 @@
 }
 
 .mode-card__carousel-initials {
-  font-size: 24px;
+  font-size: var(--text-xl);
   font-weight: 700;
   letter-spacing: -0.02em;
 }
@@ -149,7 +149,7 @@
   border-radius: 999px;
   background: rgb(220 38 38 / 95%);
   color: #fff;
-  font-size: 12px;
+  font-size: var(--text-xs);
   line-height: 1;
   display: inline-flex;
   align-items: center;
@@ -173,7 +173,7 @@
   padding: 22px 6px 5px;
   background: linear-gradient(to top, rgb(0 0 0 / 72%), transparent);
   color: #fff;
-  font-size: 10px;
+  font-size: var(--text-2xs);
   font-weight: 700;
   text-align: center;
   overflow: hidden;
@@ -206,12 +206,12 @@
   align-items: center;
   justify-content: center;
   border: 1px dashed currentcolor;
-  font-size: 16px;
+  font-size: var(--text-base);
   font-weight: 600;
 }
 
 .mode-card__carousel-add-label {
-  font-size: 11px;
+  font-size: var(--text-xs);
   font-weight: 600;
   text-align: center;
 }
