@@ -59,7 +59,7 @@
         [people]="comments.people()"
         [replyRequest]="replyRequest()"
         emptyHint="Select text, or put the cursor in a word, and choose Comment to start a thread."
-        (select)="selectThread($event)"
+        (selectThread)="selectThread($event)"
         (create)="comments.create($event)"
         (cancelDraft)="comments.cancelDraft()"
         (reply)="comments.reply($event)"
