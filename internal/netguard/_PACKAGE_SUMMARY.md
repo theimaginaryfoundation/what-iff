@@ -6,7 +6,7 @@ Keeps server-side requests to user-chosen addresses on the public internet.
 
 ## Responsibilities
 
-- **`IsPublicIP`:** true only for a global unicast address that is not loopback, private, link-local (which includes the cloud metadata address), multicast, unspecified, or a special-use range: shared (100.64.0.0/10), "this network" (0.0.0.0/8), NAT64 and 6to4 (which embed an IPv4 address), benchmarking, documentation, and deprecated site-local.
+- **`IsPublicIP`:** true only for a global unicast address that is not loopback, private, link-local (which includes the cloud metadata address), multicast, unspecified, or a special-use range: shared (100.64.0.0/10), "this network" (0.0.0.0/8), NAT64, 6to4, IPv4-compatible and IPv4-translated (which embed an IPv4 address), benchmarking, documentation, and deprecated site-local.
 - **`PublicOnlyControl` / `PublicOnlyDialer`:** a `net.Dialer` hook, and a dialer using it, that refuse any other address with an error wrapping `ErrNonPublicAddress`.
   Callers check `errors.Is(err, ErrNonPublicAddress)` to treat a refusal as permanent rather than retryable.
 - **`PublicOrLoopbackControl` / `Control(allowLoopback)`:** the same hook that also allows loopback, for a local-development opt-in that should reach this machine and nothing else internal.

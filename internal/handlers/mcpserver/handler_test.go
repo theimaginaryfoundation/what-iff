@@ -507,7 +507,7 @@ func TestSavingMCPServerValidatesURLs(t *testing.T) {
 		if host == "internal.example" {
 			return []net.IPAddr{{IP: net.ParseIP("10.1.2.3")}}, nil
 		}
-		// Split-horizon names: any private answer refuses the name, whatever order DNS returns.
+		// Names with both public and private records: any private answer refuses the name, whatever order DNS returns.
 		if host == "mixed.example" {
 			return []net.IPAddr{{IP: net.ParseIP("8.8.8.8")}, {IP: net.ParseIP("10.1.2.3")}}, nil
 		}

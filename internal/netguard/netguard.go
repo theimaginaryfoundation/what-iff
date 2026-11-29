@@ -23,7 +23,8 @@ import (
 var ErrNonPublicAddress = errors.New("refusing to connect to non-public address")
 
 // nonPublicNets are special-use ranges that net.IP's own predicates do not cover.
-// The NAT64 and 6to4 prefixes embed an IPv4 address, which could be an internal one.
+// The NAT64, 6to4, IPv4-compatible and IPv4-translated prefixes embed an IPv4 address, which
+// could be an internal one.
 var nonPublicNets = mustCIDRs(
 	"0.0.0.0/8",       // "this network"
 	"100.64.0.0/10",   // shared address space (CGNAT)
@@ -32,6 +33,8 @@ var nonPublicNets = mustCIDRs(
 	"64:ff9b::/96",    // NAT64, well-known prefix
 	"64:ff9b:1::/48",  // NAT64, local use
 	"2002::/16",       // 6to4
+	"::/96",           // IPv4-compatible (deprecated, RFC 4291)
+	"::ffff:0:0:0/96", // SIIT IPv4-translated
 	"fec0::/10",       // deprecated site-local
 	"2001:db8::/32",   // documentation
 	"192.0.2.0/24",    // documentation (TEST-NET-1)
