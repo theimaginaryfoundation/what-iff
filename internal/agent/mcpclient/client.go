@@ -63,7 +63,9 @@ type cacheEntry struct {
 	// tools are the tools the model may call (a tool visible only to apps is left out).
 	tools []ConnectorTool
 	// meta is every tool's MCP App metadata by its own name, app-only tools included.
-	meta    map[string]toolUIMeta
+	meta map[string]toolUIMeta
+	// defs is every tool's definition by its own name, for an MCP App view's toolInfo.
+	defs    map[string]AppToolDefinition
 	expires time.Time
 }
 
@@ -179,6 +181,7 @@ func (c *Client) discoverConnectorTools(ctx context.Context, userID uuid.UUID, s
 	prefix := connectorPrefix(server)
 	out := make([]ConnectorTool, 0, len(rawTools))
 	meta := make(map[string]toolUIMeta, len(rawTools))
+	defs := make(map[string]AppToolDefinition, len(rawTools))
 	for _, t := range rawTools {
 		name := strings.TrimSpace(t.Name)
 		if name == "" {
@@ -186,6 +189,7 @@ func (c *Client) discoverConnectorTools(ctx context.Context, userID uuid.UUID, s
 		}
 		ui := parseToolUIMeta(t.Meta)
 		meta[name] = ui
+		defs[name] = appToolDefinition(t)
 		if !ui.visibleTo("model") {
 			// An MCP App's helper tool, for its view to call: never offered to the model.
 			continue
@@ -209,6 +213,7 @@ func (c *Client) discoverConnectorTools(ctx context.Context, userID uuid.UUID, s
 	c.cache[cacheKey] = cacheEntry{
 		tools:   out,
 		meta:    meta,
+		defs:    defs,
 		expires: now.Add(c.ttl),
 	}
 	c.mu.Unlock()
@@ -379,6 +384,7 @@ type rpcError struct {
 
 type mcpToolDefinition struct {
 	Name        string         `json:"name"`
+	Title       string         `json:"title,omitempty"`
 	Description string         `json:"description"`
 	InputSchema map[string]any `json:"inputSchema"`
 	Meta        map[string]any `json:"_meta,omitempty"`
