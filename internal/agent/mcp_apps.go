@@ -101,7 +101,9 @@ func (a *Agent) MCPAppView(ctx context.Context, userID, chatID, toolCallID uuid.
 	if err != nil {
 		return nil, err
 	}
-	res, err := a.mcpClient.ReadAppResource(ctx, server, tc.App.ResourceURI, nil)
+	// One session for the resource read and the tool lookup, so a discovery-cache miss doesn't open a second.
+	sessions := make(mcpclient.SessionState)
+	res, err := a.mcpClient.ReadAppResource(ctx, server, tc.App.ResourceURI, sessions)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrMCPAppUnavailable, err)
 	}
@@ -112,7 +114,7 @@ func (a *Agent) MCPAppView(ctx context.Context, userID, chatID, toolCallID uuid.
 	}
 	// Best effort: the view still opens without its tool's definition (the chat sends a minimal one).
 	var tool *mcpclient.AppToolDefinition
-	if def, ok, err := a.mcpClient.AppToolDefinition(ctx, server, tc.App.ToolName, nil); err == nil && ok {
+	if def, ok, err := a.mcpClient.AppToolDefinition(ctx, server, tc.App.ToolName, sessions); err == nil && ok {
 		tool = &def
 	}
 	return &MCPAppView{
