@@ -10,7 +10,8 @@ OAuth for remote MCP connectors: starting sign-in, the callback's code exchange,
 - **`discovery.go`:** `Discover` follows the MCP authorization spec: an unauthenticated `initialize` for the 401 `WWW-Authenticate` challenge (`resource_metadata`, `scope`), Protected Resource Metadata (RFC 9728) from the challenge or the well-known addresses (path-inserted, then root), then the authorization server's metadata (RFC 8414, then OpenID Connect, in the spec's order).
   A server without Protected Resource Metadata is read as its own authorization server (the spec's first version).
 - **`register.go`:** `Register` gets a client in the spec's order: a Client ID Metadata Document (this deployment's document URL as the client ID, served by the handler) where the server takes one, else Dynamic Client Registration (RFC 7591).
-  `AutoConfigure` = discover + register (or the person's own client ID); `AutoConfig.Apply` writes the settings onto a connector.
+  `AutoConfigure` = discover + register (or the person's own client ID, or the dynamic client the connector already has at the same issuer, so saving again doesn't orphan it or sign the connector out); `AutoConfig.Apply` writes the settings onto a connector.
+  Dynamic registration asks for the token endpoint authentication the server advertises (`none`, then `client_secret_post`, then `client_secret_basic`) and stores the one granted; the token request sends a `client_secret_basic` client's credentials with HTTP Basic.
 
 ## Dependencies
 
@@ -19,9 +20,10 @@ OAuth for remote MCP connectors: starting sign-in, the callback's code exchange,
 
 ## Non-obvious decisions
 
-- **Every discovery and registration request goes through `discoveryClient`**, never the credential transport: public addresses only (`netguard.PublicOnlyDialer`, checked at dial time so DNS rebinding can't reach internal hosts), https only (plain http only to loopback, and only with `MCP_ALLOW_LOCALHOST_CONNECTIONS`), short timeouts, 256 KB bodies, at most 3 redirects.
+- **Every discovery and registration request goes through `discoveryClient`**, never the credential transport: public addresses only (`netguard.Control`, checked at dial time so DNS rebinding can't reach internal hosts; loopback too with `MCP_ALLOW_LOCALHOST_CONNECTIONS`), https only (plain http only to loopback, and only with `MCP_ALLOW_LOCALHOST_CONNECTIONS`), short timeouts, 256 KB bodies, at most 3 redirects.
   The addresses come from what a person typed and what remote documents name.
-- **Refused, per the spec:** authorization server metadata whose `issuer` isn't exactly the issuer asked for; a server whose metadata doesn't list `S256` in `code_challenge_methods_supported`; Protected Resource Metadata whose `resource` is another origin (or not a parent path of the server URL).
+- **Refused, per the spec:** authorization server metadata whose `issuer` isn't exactly the issuer asked for; a server whose metadata doesn't list `S256` in `code_challenge_methods_supported`; Protected Resource Metadata with no `resource`, or whose `resource` is another origin (or not a parent path of the server URL).
+  A parent path is accepted on purpose and becomes the token's audience, within the same origin.
 - **Scopes:** the challenge's `scope` wins over `scopes_supported`; `offline_access` is added only where the authorization server lists it (so refresh tokens can be issued).
 - **`resource` (RFC 8707)** is sent on authorize, code exchange and refresh only for discovered connectors; connectors whose settings were typed in are unchanged (some non-MCP providers reject an unknown `resource`).
 - **The metadata document needs a public https URL:** `Config.ClientMetadataURL`, else beside an https callback (`.../oauth/callback` → `.../oauth/client-metadata.json`).

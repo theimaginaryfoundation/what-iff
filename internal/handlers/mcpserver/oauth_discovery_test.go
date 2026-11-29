@@ -159,9 +159,29 @@ func TestMovingADiscoveredConnectorDiscoversItsNewServer(t *testing.T) {
 
 	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
 	assert.Equal(t, "https://new.example.com/mcp", oauth.lastDiscoverURL)
+	require.NotNil(t, oauth.lastAutoPrevious, "the saved connector is passed on, so its dynamic client can be kept")
+	assert.Equal(t, "dyn-1", oauth.lastAutoPrevious.OAuthClientID)
 	assert.Equal(t, "https://new-auth.example.com", provider.updated.OAuthIssuer)
 	assert.Equal(t, "https://app.example.com/client.json", provider.updated.OAuthClientID)
 	assert.True(t, provider.secretUpdate.Provided && provider.secretUpdate.Clear, "the old client's secret goes")
+}
+
+func TestTypingInAClientIDDropsTheRegisteredClientsAuthMethod(t *testing.T) {
+	id := uuid.New()
+	provider := &fakeProvider{getFn: func(context.Context, uuid.UUID, uuid.UUID) (*models.MCPServer, error) {
+		s := discoveredConnector(id)
+		s.OAuthTokenAuthMethod = models.MCPOAuthTokenAuthBasic
+		return s, nil
+	}}
+	patch := func(body string) *models.MCPServer {
+		rr := httptest.NewRecorder()
+		oauthRouter(provider, &fakeProber{}, &fakeOAuthService{}).ServeHTTP(rr, newAuthedRequest(t, http.MethodPatch, "/mcp-servers/"+id.String(), []byte(body)))
+		require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+		return provider.updated
+	}
+	assert.Empty(t, patch(`{"oauth_client_id":"typed-in"}`).OAuthTokenAuthMethod, "a typed-in client sends its secret in the form")
+	assert.Equal(t, models.MCPOAuthTokenAuthBasic, patch(`{"oauth_token_url":"https://other.example.com/token"}`).OAuthTokenAuthMethod,
+		"the same client keeps its method")
 }
 
 func TestEditingADiscoveredConnectorByHandMakesItManual(t *testing.T) {
@@ -233,6 +253,32 @@ func TestAFailedToolListingAfterSignInIsReportedNotFatal(t *testing.T) {
 	assert.Contains(t, provider.runtimeUpdates[0].Reason, "insufficient_scope")
 }
 
+func TestASlowToolListingDoesntHoldTheCallback(t *testing.T) {
+	old := signInListingWait
+	signInListingWait = 20 * time.Millisecond
+	t.Cleanup(func() { signInListingWait = old })
+
+	userID, connectorID := uuid.New(), uuid.New()
+	provider := &fakeProvider{getFn: func(context.Context, uuid.UUID, uuid.UUID) (*models.MCPServer, error) {
+		return discoveredConnector(connectorID), nil
+	}}
+	prober := &fakeProber{block: make(chan struct{})}
+	defer close(prober.block)
+	oauth := &fakeOAuthService{callbackURL: "http://localhost:4200/integrations?oauth_status=success", callbackUserID: userID, callbackConnectorID: connectorID}
+	rr := httptest.NewRecorder()
+	start := time.Now()
+	oauthRouter(provider, prober, oauth).ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/mcp-servers/oauth/callback?state=s&code=c", nil))
+
+	require.Equal(t, http.StatusFound, rr.Code, "sent back while the listing carries on")
+	assert.Less(t, time.Since(start), 2*time.Second)
+}
+
+func TestTruncateRunesKeepsCharactersWhole(t *testing.T) {
+	assert.Equal(t, "héllo", truncateRunes("héllo", 5))
+	assert.Equal(t, "hé", truncateRunes("héllo", 2))
+	assert.Equal(t, "日本", truncateRunes("日本語", 2))
+}
+
 func TestASignedInOAuthConnectorCanBeTested(t *testing.T) {
 	connectorID := uuid.New()
 	expires := time.Now().Add(time.Hour)
@@ -250,6 +296,35 @@ func TestASignedInOAuthConnectorCanBeTested(t *testing.T) {
 	assert.Contains(t, rr.Body.String(), `"pass":true`)
 	assert.Equal(t, "at", prober.last.OAuthAccessToken)
 	assert.Equal(t, &expires, prober.last.OAuthAccessTokenExpiresAt)
+}
+
+func TestTheOAuthTokenIsOnlyTestedAgainstTheSavedServer(t *testing.T) {
+	connectorID := uuid.New()
+	provider := &fakeProvider{getFn: func(context.Context, uuid.UUID, uuid.UUID) (*models.MCPServer, error) {
+		s := discoveredConnector(connectorID)
+		s.OAuthAccessToken = "at"
+		return s, nil
+	}}
+	test := func(serverURL string) (*fakeProber, string) {
+		prober := &fakeProber{toolCount: 4}
+		rr := httptest.NewRecorder()
+		oauthRouter(provider, prober, &fakeOAuthService{}).ServeHTTP(rr, newAuthedRequest(t, http.MethodPost, "/mcp-servers/test-connection",
+			[]byte(`{"server_url":"`+serverURL+`","connector_id":"`+connectorID.String()+`"}`)))
+		require.Equal(t, http.StatusOK, rr.Code)
+		return prober, rr.Body.String()
+	}
+
+	t.Run("an edited, unsaved URL gets no token", func(t *testing.T) {
+		prober, body := test("https://other.example.com/mcp")
+		assert.Zero(t, prober.calls, "the token must not go to a server it wasn't issued for")
+		assert.Contains(t, body, `"pass":false`)
+		assert.Contains(t, body, "Authenticate")
+	})
+	t.Run("the saved URL written differently still does", func(t *testing.T) {
+		prober, _ := test("https://MCP.example.com/mcp/")
+		require.Equal(t, 1, prober.calls)
+		assert.Equal(t, "at", prober.last.OAuthAccessToken)
+	})
 }
 
 func TestClientMetadataDocumentIsServedPublicly(t *testing.T) {

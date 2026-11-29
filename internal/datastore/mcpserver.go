@@ -114,6 +114,7 @@ func (d *Datastore) toMCPServerModel(e *ent.MCPServer) *models.MCPServer {
 		OAuthIssuer:                e.OauthIssuer,
 		OAuthIssParamSupported:     e.OauthIssParamSupported,
 		OAuthClientRegistration:    e.OauthClientRegistration,
+		OAuthTokenAuthMethod:       e.OauthTokenAuthMethod,
 		OAuthAccessToken:           decryptedOAuthAccessToken,
 		OAuthRefreshToken:          decryptedOAuthRefreshToken,
 		OAuthAccessTokenExpiresAt:  e.OauthAccessTokenExpiresAt,
@@ -215,7 +216,8 @@ func (d *Datastore) CreateMCPServer(ctx context.Context, userID uuid.UUID, serve
 	create.SetOauthResource(strings.TrimSpace(server.OAuthResource)).
 		SetOauthIssuer(strings.TrimSpace(server.OAuthIssuer)).
 		SetOauthIssParamSupported(server.OAuthIssParamSupported).
-		SetOauthClientRegistration(strings.TrimSpace(server.OAuthClientRegistration))
+		SetOauthClientRegistration(strings.TrimSpace(server.OAuthClientRegistration)).
+		SetOauthTokenAuthMethod(strings.TrimSpace(server.OAuthTokenAuthMethod))
 	if s := strings.TrimSpace(server.OAuthClientSecret); s != "" {
 		encryptedSecret, err := d.encryptTokenForWrite(s)
 		if err != nil {
@@ -470,6 +472,7 @@ func (d *Datastore) UpdateMCPServer(ctx context.Context, userID uuid.UUID, serve
 		SetOauthIssuer(strings.TrimSpace(server.OAuthIssuer)).
 		SetOauthIssParamSupported(server.OAuthIssParamSupported).
 		SetOauthClientRegistration(strings.TrimSpace(server.OAuthClientRegistration)).
+		SetOauthTokenAuthMethod(strings.TrimSpace(server.OAuthTokenAuthMethod)).
 		SetDefaultEnabled(server.DefaultEnabled)
 
 	if strings.TrimSpace(server.AuthMode) == "" {

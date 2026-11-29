@@ -280,7 +280,7 @@ func TestTokenRequest_HTTPErrorIncludesProviderDescription(t *testing.T) {
 	defer tokenSrv.Close()
 
 	svc := New(&fakeStore{}, loopbackHTTPClient(), nil, Config{})
-	_, err := svc.tokenRequest(context.Background(), tokenSrv.URL, url.Values{"grant_type": {"authorization_code"}})
+	_, err := svc.tokenRequest(context.Background(), &models.MCPServer{OAuthTokenURL: tokenSrv.URL}, url.Values{"grant_type": {"authorization_code"}})
 	require.EqualError(t, err, "oauth token endpoint error (400): invalid_grant: bad code")
 }
 
@@ -292,7 +292,7 @@ func TestTokenRequest_HTTPErrorNonJSONBody(t *testing.T) {
 	defer tokenSrv.Close()
 
 	svc := New(&fakeStore{}, loopbackHTTPClient(), nil, Config{})
-	_, err := svc.tokenRequest(context.Background(), tokenSrv.URL, url.Values{"grant_type": {"authorization_code"}})
+	_, err := svc.tokenRequest(context.Background(), &models.MCPServer{OAuthTokenURL: tokenSrv.URL}, url.Values{"grant_type": {"authorization_code"}})
 	require.EqualError(t, err, fmt.Sprintf("oauth token endpoint returned HTTP %d with non-JSON body", http.StatusBadRequest))
 }
 
@@ -303,6 +303,6 @@ func TestTokenRequest_RejectsOversizedResponse(t *testing.T) {
 	defer tokenSrv.Close()
 
 	svc := New(&fakeStore{}, loopbackHTTPClient(), nil, Config{})
-	_, err := svc.tokenRequest(context.Background(), tokenSrv.URL, url.Values{"grant_type": {"authorization_code"}})
+	_, err := svc.tokenRequest(context.Background(), &models.MCPServer{OAuthTokenURL: tokenSrv.URL}, url.Values{"grant_type": {"authorization_code"}})
 	require.ErrorContains(t, err, "(status 200) exceeds")
 }

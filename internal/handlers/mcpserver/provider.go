@@ -28,9 +28,9 @@ type OAuthService interface {
 	Discover(ctx context.Context, serverURL string) (*mcpoauth.Discovery, error)
 	// RegistrationPlan says how a client would be got for a discovered server.
 	RegistrationPlan(d *mcpoauth.Discovery) string
-	// AutoConfigure discovers a server's sign-in and gets a client for it: the one given, or
-	// one registered.
-	AutoConfigure(ctx context.Context, serverURL, clientID, clientSecret string) (*mcpoauth.AutoConfig, error)
+	// AutoConfigure discovers a server's sign-in and gets a client for it: the one given, the
+	// dynamic client previous already has at the same issuer, or one registered.
+	AutoConfigure(ctx context.Context, serverURL, clientID, clientSecret string, previous *models.MCPServer) (*mcpoauth.AutoConfig, error)
 	// ClientMetadataDocument is this deployment's Client ID Metadata Document, if it has one.
 	ClientMetadataDocument() (any, bool)
 }

@@ -75,6 +75,8 @@ type fakeProber struct {
 	err       error
 	last      *models.MCPServer
 	calls     int
+	// block, when set, holds ProbeConnection until it is closed.
+	block chan struct{}
 }
 
 type fakeOAuthService struct {
@@ -98,6 +100,7 @@ type fakeOAuthService struct {
 	registration        mcpoauth.Registration
 	lastDiscoverURL     string
 	lastAutoClientID    string
+	lastAutoPrevious    *models.MCPServer
 	metadataDoc         any
 }
 
@@ -129,8 +132,8 @@ func (f *fakeOAuthService) Discover(_ context.Context, serverURL string) (*mcpoa
 
 func (f *fakeOAuthService) RegistrationPlan(*mcpoauth.Discovery) string { return f.plan }
 
-func (f *fakeOAuthService) AutoConfigure(_ context.Context, serverURL, clientID, clientSecret string) (*mcpoauth.AutoConfig, error) {
-	f.lastDiscoverURL, f.lastAutoClientID = serverURL, clientID
+func (f *fakeOAuthService) AutoConfigure(_ context.Context, serverURL, clientID, clientSecret string, previous *models.MCPServer) (*mcpoauth.AutoConfig, error) {
+	f.lastDiscoverURL, f.lastAutoClientID, f.lastAutoPrevious = serverURL, clientID, previous
 	if f.discoverErr != nil {
 		return nil, f.discoverErr
 	}
@@ -151,6 +154,9 @@ func (f *fakeOAuthService) ClientMetadataDocument() (any, bool) {
 func (f *fakeOAuthService) CallbackURL() string { return f.callback }
 
 func (f *fakeProber) ProbeConnection(_ context.Context, server *models.MCPServer) (int, error) {
+	if f.block != nil {
+		<-f.block
+	}
 	f.calls++
 	if server != nil {
 		copy := *server

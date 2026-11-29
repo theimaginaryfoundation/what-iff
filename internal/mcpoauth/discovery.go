@@ -30,7 +30,6 @@ import (
 	"net/url"
 	"slices"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/theimaginaryfoundation/what-iff/internal/agent/mcpclient"
@@ -87,17 +86,7 @@ const (
 // public addresses only, unless the deployment allows localhost MCP servers (local
 // development), when loopback is allowed too. Never the credential transport.
 func newDiscoveryClient(allowLocalhost bool) *http.Client {
-	dialer := netguard.PublicOnlyDialer(discoveryTimeout)
-	if allowLocalhost {
-		dialer.Control = func(network, address string, c syscall.RawConn) error {
-			if host, _, err := net.SplitHostPort(address); err == nil {
-				if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
-					return nil
-				}
-			}
-			return netguard.PublicOnlyControl(network, address, c)
-		}
-	}
+	dialer := &net.Dialer{Timeout: discoveryTimeout, Control: netguard.Control(allowLocalhost)}
 	transport := &http.Transport{
 		Proxy:                 nil,
 		DialContext:           dialer.DialContext,
@@ -202,13 +191,20 @@ func (s *Service) Discover(ctx context.Context, serverURL string) (*Discovery, e
 	var issuers []string
 	switch {
 	case prm != nil:
-		if prm.Resource != "" {
-			if !sameResource(resource, prm.Resource) {
-				return nil, discoveryErr("the server's metadata describes another resource (%s)", prm.Resource)
-			}
-			if r, err := CanonicalResource(prm.Resource); err == nil {
-				d.Resource = r
-			}
+		// RFC 9728 §3.3: resource is required, and metadata for another resource must not be
+		// used. That matters most for metadata named by the challenge, which can be anywhere.
+		if strings.TrimSpace(prm.Resource) == "" {
+			return nil, discoveryErr("the server's metadata doesn't say which resource it describes")
+		}
+		if !sameResource(resource, prm.Resource) {
+			return nil, discoveryErr("the server's metadata describes another resource (%s)", prm.Resource)
+		}
+		// Deliberately lenient: metadata for a parent path on the same origin (a whole host
+		// publishing one resource for /mcp and its siblings) is accepted, and its resource is
+		// the one tokens are asked for, as the server said. That widens the token's audience to
+		// the parent, but only within the origin that serves this MCP server.
+		if r, err := CanonicalResource(prm.Resource); err == nil {
+			d.Resource = r
 		}
 		d.ResourceName = strings.TrimSpace(prm.ResourceName)
 		issuers = prm.AuthorizationServers

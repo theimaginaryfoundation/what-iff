@@ -65,6 +65,10 @@ func (MCPServer) Fields() []ent.Field {
 			Optional().
 			Default("").
 			Comment("How the OAuth client was set up: manual, metadata_document (CIMD) or dynamic (RFC 7591); empty is manual"),
+		field.String("oauth_token_auth_method").
+			Optional().
+			Default("").
+			Comment("How the token endpoint takes the client secret: client_secret_basic (HTTP Basic) or client_secret_post; empty is client_secret_post"),
 		field.String("oauth_access_token").
 			Optional().
 			Sensitive(),

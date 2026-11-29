@@ -185,7 +185,7 @@ func (h *Handler) CreateMCPServer(w http.ResponseWriter, r *http.Request) {
 	if authMode == models.MCPServerAuthModeOAuth {
 		newServer.OAuthClientRegistration = models.MCPOAuthRegistrationManual
 		if req.OAuthAuto {
-			secret, ok := h.autoConfigure(w, r, &newServer, req.OAuthClientID, req.OAuthClientSecret)
+			secret, ok := h.autoConfigure(w, r, &newServer, req.OAuthClientID, req.OAuthClientSecret, nil)
 			if !ok {
 				return
 			}
@@ -252,8 +252,12 @@ func (h *Handler) TestMCPServerConnection(w http.ResponseWriter, r *http.Request
 		}
 		testServer.AuthToken = strings.TrimSpace(current.AuthToken)
 		testServer.AuthMode = strings.TrimSpace(current.AuthMode)
-		testServer.OAuthAccessToken = strings.TrimSpace(current.OAuthAccessToken)
-		testServer.OAuthAccessTokenExpiresAt = current.OAuthAccessTokenExpiresAt
+		// The OAuth token was issued for the saved server (its RFC 8707 audience), so it goes only
+		// to that server: a URL edited in the form but not saved yet is tested as not signed in.
+		if sameMCPResource(serverURL, current.ServerURL) {
+			testServer.OAuthAccessToken = strings.TrimSpace(current.OAuthAccessToken)
+			testServer.OAuthAccessTokenExpiresAt = current.OAuthAccessTokenExpiresAt
+		}
 	}
 	if req.Authentication.IsSet {
 		if req.Authentication.Value != nil {
@@ -473,6 +477,10 @@ func (h *Handler) UpdateMCPServer(w http.ResponseWriter, r *http.Request) {
 	if !req.OAuthAuto && updated.OAuthIssuer != "" &&
 		(updated.OAuthAuthURL != current.OAuthAuthURL || updated.OAuthTokenURL != current.OAuthTokenURL || updated.OAuthClientID != current.OAuthClientID) {
 		clearDiscovered(&updated)
+		if updated.OAuthClientID != current.OAuthClientID {
+			// A client typed in sends its secret in the form; the registered client's method went with it.
+			updated.OAuthTokenAuthMethod = ""
+		}
 	}
 	if req.OAuthAuto && updated.AuthMode == models.MCPServerAuthModeOAuth {
 		clientID, clientSecret := "", ""
@@ -482,7 +490,7 @@ func (h *Handler) UpdateMCPServer(w http.ResponseWriter, r *http.Request) {
 		if req.OAuthClientSecret.IsSet && req.OAuthClientSecret.Value != nil {
 			clientSecret = strings.TrimSpace(*req.OAuthClientSecret.Value)
 		}
-		secret, ok := h.autoConfigure(w, r, &updated, clientID, clientSecret)
+		secret, ok := h.autoConfigure(w, r, &updated, clientID, clientSecret, current)
 		if !ok {
 			return
 		}
@@ -658,7 +666,7 @@ func (h *Handler) HandleMCPServerOAuthCallback(w http.ResponseWriter, r *http.Re
 	redirectURL := result.RedirectURL
 	if err == nil && result.Success {
 		// Authenticate first, then enumerate: the connector's tools are listed now that it can be asked.
-		h.listToolsAfterSignIn(r.Context(), result.UserID, result.ConnectorID)
+		h.listToolsAfterSignInBriefly(r.Context(), result.UserID, result.ConnectorID)
 	}
 	if err != nil {
 		if strings.TrimSpace(redirectURL) != "" {
@@ -844,4 +852,12 @@ func hostIPs(
 func isLocalhostName(host string) bool {
 	h := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(host)), ".")
 	return h == "localhost" || strings.HasSuffix(h, ".localhost")
+}
+
+// sameMCPResource reports whether a and b are the same MCP server once canonicalised
+// (mcpoauth.CanonicalResource), so a token issued for one may be sent to the other.
+func sameMCPResource(a, b string) bool {
+	ca, errA := mcpoauth.CanonicalResource(a)
+	cb, errB := mcpoauth.CanonicalResource(b)
+	return errA == nil && errB == nil && ca == cb
 }

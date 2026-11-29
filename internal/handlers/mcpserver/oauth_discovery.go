@@ -98,8 +98,9 @@ func sentence(msg string) string {
 
 // autoConfigure sets server's OAuth settings from its server URL, with the client ID (and
 // secret) given if any, else a client registered for it. It answers the request itself on
-// failure; the returned secret is the one to store (empty for none).
-func (h *Handler) autoConfigure(w http.ResponseWriter, r *http.Request, server *models.MCPServer, clientID, clientSecret string) (string, bool) {
+// failure; the returned secret is the one to store (empty for none). previous is the connector
+// as saved, when updating one, so a dynamic client it already has can be kept.
+func (h *Handler) autoConfigure(w http.ResponseWriter, r *http.Request, server *models.MCPServer, clientID, clientSecret string, previous *models.MCPServer) (string, bool) {
 	if h.oauth == nil {
 		handlerutils.RespondWithError(w, h.logger, http.StatusInternalServerError, handlerutils.CodeNotSet, "OAuth service unavailable", nil)
 		return "", false
@@ -108,7 +109,7 @@ func (h *Handler) autoConfigure(w http.ResponseWriter, r *http.Request, server *
 		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, err.Error(), nil)
 		return "", false
 	}
-	cfg, err := h.oauth.AutoConfigure(r.Context(), server.ServerURL, clientID, clientSecret)
+	cfg, err := h.oauth.AutoConfigure(r.Context(), server.ServerURL, clientID, clientSecret, previous)
 	if err != nil {
 		h.respondDiscoveryError(w, err)
 		return "", false
@@ -143,6 +144,27 @@ func (h *Handler) ServeClientMetadataDocument(w http.ResponseWriter, r *http.Req
 	handlerutils.RespondWithJSON(w, h.logger, http.StatusOK, doc)
 }
 
+// signInListingWait is how long the callback waits for the tool listing before sending the
+// person back: long enough that a quick server's tool count is there when the page loads,
+// short enough that a slow one doesn't leave them on a blank page. A var for tests.
+var signInListingWait = 3 * time.Second
+
+// listToolsAfterSignInBriefly runs listToolsAfterSignIn, waiting for it at most
+// signInListingWait; a slower listing finishes in the background, detached from the request.
+func (h *Handler) listToolsAfterSignInBriefly(ctx context.Context, userID, connectorID uuid.UUID) {
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		h.listToolsAfterSignIn(context.WithoutCancel(ctx), userID, connectorID)
+	}()
+	timer := time.NewTimer(signInListingWait)
+	defer timer.Stop()
+	select {
+	case <-done:
+	case <-timer.C:
+	}
+}
+
 // listToolsAfterSignIn lists a connector's tools right after its sign-in completes, so the
 // connector shows what it offers and is marked healthy (or says why not) without a test.
 func (h *Handler) listToolsAfterSignIn(ctx context.Context, userID, connectorID uuid.UUID) {
@@ -162,11 +184,17 @@ func (h *Handler) listToolsAfterSignIn(ctx context.Context, userID, connectorID 
 	if err != nil {
 		h.logger.Warn("couldn't list a connector's tools after its sign-in", zap.String("mcp_server_id", connectorID.String()), zap.Error(err))
 		toolCount, reason, healthy = server.ToolCount, "Signed in, but listing its tools failed: "+err.Error(), server.LastHealthyAt
-		if len(reason) > 300 {
-			reason = reason[:300]
-		}
+		reason = truncateRunes(reason, 300)
 	}
 	if err := h.provider.UpdateMCPServerRuntimeState(ctx, userID, connectorID, status, reason, toolCount, &now, healthy); err != nil {
 		h.logger.Warn("couldn't save a connector's tools after its sign-in", zap.String("mcp_server_id", connectorID.String()), zap.Error(err))
 	}
+}
+
+// truncateRunes shortens s to at most n runes, never cutting a character in half.
+func truncateRunes(s string, n int) string {
+	if utf8.RuneCountInString(s) <= n {
+		return s
+	}
+	return string([]rune(s)[:n])
 }

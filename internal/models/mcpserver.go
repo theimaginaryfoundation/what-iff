@@ -24,10 +24,13 @@ type MCPServer struct {
 	// OAuthResource, OAuthIssuer, OAuthIssParamSupported and OAuthClientRegistration are
 	// set when the OAuth settings were discovered from the server (issue #517); see
 	// MCPOAuthDiscovery. Empty for settings typed in by hand.
-	OAuthResource              string      `json:"oauth_resource,omitempty"`
-	OAuthIssuer                string      `json:"oauth_issuer,omitempty"`
-	OAuthIssParamSupported     bool        `json:"-"`
-	OAuthClientRegistration    string      `json:"oauth_client_registration,omitempty"`
+	OAuthResource           string `json:"oauth_resource,omitempty"`
+	OAuthIssuer             string `json:"oauth_issuer,omitempty"`
+	OAuthIssParamSupported  bool   `json:"-"`
+	OAuthClientRegistration string `json:"oauth_client_registration,omitempty"`
+	// OAuthTokenAuthMethod is how the client secret is sent to the token endpoint:
+	// MCPOAuthTokenAuthBasic, or the form (MCPOAuthTokenAuthPost, also when empty).
+	OAuthTokenAuthMethod       string      `json:"-"`
 	OAuthClientSecret          string      `json:"-"`
 	OAuthAccessToken           string      `json:"-"`
 	OAuthRefreshToken          string      `json:"-"`
@@ -71,6 +74,11 @@ const (
 	MCPOAuthRegistrationMetadataDocument = "metadata_document"
 	// MCPOAuthRegistrationDynamic is RFC 7591 Dynamic Client Registration.
 	MCPOAuthRegistrationDynamic = "dynamic"
+
+	// Token endpoint client authentication methods (RFC 7591 token_endpoint_auth_method).
+	MCPOAuthTokenAuthNone  = "none"
+	MCPOAuthTokenAuthPost  = "client_secret_post"
+	MCPOAuthTokenAuthBasic = "client_secret_basic"
 )
 
 const (

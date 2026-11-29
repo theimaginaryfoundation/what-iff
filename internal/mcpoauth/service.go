@@ -337,17 +337,13 @@ func (s *Service) exchangeAuthorizationCode(ctx context.Context, server *models.
 	form.Set("grant_type", "authorization_code")
 	form.Set("code", strings.TrimSpace(code))
 	form.Set("redirect_uri", s.redirectURL)
-	form.Set("client_id", strings.TrimSpace(server.OAuthClientID))
-	if strings.TrimSpace(server.OAuthClientSecret) != "" {
-		form.Set("client_secret", strings.TrimSpace(server.OAuthClientSecret))
-	}
 	if strings.TrimSpace(codeVerifier) != "" {
 		form.Set("code_verifier", strings.TrimSpace(codeVerifier))
 	}
 	if r := strings.TrimSpace(server.OAuthResource); r != "" {
 		form.Set("resource", r)
 	}
-	return s.tokenRequest(ctx, server.OAuthTokenURL, form)
+	return s.tokenRequest(ctx, server, form)
 }
 
 func (s *Service) refreshToken(ctx context.Context, server *models.MCPServer) (*tokenResponse, error) {
@@ -357,24 +353,35 @@ func (s *Service) refreshToken(ctx context.Context, server *models.MCPServer) (*
 	form := url.Values{}
 	form.Set("grant_type", "refresh_token")
 	form.Set("refresh_token", strings.TrimSpace(server.OAuthRefreshToken))
-	form.Set("client_id", strings.TrimSpace(server.OAuthClientID))
-	if strings.TrimSpace(server.OAuthClientSecret) != "" {
-		form.Set("client_secret", strings.TrimSpace(server.OAuthClientSecret))
-	}
 	if r := strings.TrimSpace(server.OAuthResource); r != "" {
 		form.Set("resource", r)
 	}
-	return s.tokenRequest(ctx, server.OAuthTokenURL, form)
+	return s.tokenRequest(ctx, server, form)
 }
 
-func (s *Service) tokenRequest(ctx context.Context, tokenURL string, form url.Values) (*tokenResponse, error) {
-	parsedTokenURL, err := parseOAuthEndpointURL(tokenURL)
+// tokenRequest posts form to server's token endpoint, with the client's credentials sent the
+// way it was registered: HTTP Basic for client_secret_basic (RFC 6749 §2.3.1, each part
+// form-encoded first), else client_id and any secret in the form.
+func (s *Service) tokenRequest(ctx context.Context, server *models.MCPServer, form url.Values) (*tokenResponse, error) {
+	parsedTokenURL, err := parseOAuthEndpointURL(server.OAuthTokenURL)
 	if err != nil {
 		return nil, fmt.Errorf("invalid oauth token url")
+	}
+	clientID := strings.TrimSpace(server.OAuthClientID)
+	secret := strings.TrimSpace(server.OAuthClientSecret)
+	basic := secret != "" && strings.TrimSpace(server.OAuthTokenAuthMethod) == models.MCPOAuthTokenAuthBasic
+	if !basic {
+		form.Set("client_id", clientID)
+		if secret != "" {
+			form.Set("client_secret", secret)
+		}
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, parsedTokenURL.String(), strings.NewReader(form.Encode()))
 	if err != nil {
 		return nil, err
+	}
+	if basic {
+		req.SetBasicAuth(url.QueryEscape(clientID), url.QueryEscape(secret))
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Accept", "application/json")

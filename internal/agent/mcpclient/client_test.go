@@ -379,7 +379,7 @@ func TestCallTool_StatefulServerWorksOnALaterTurnWithCachedTools(t *testing.T) {
 	stateful := &statefulMCPServer{live: map[string]bool{}}
 	srv := httptest.NewServer(stateful.handler(t))
 	defer srv.Close()
-	client := New(nil, nil)
+	client := New(loopbackHTTPClient(), nil)
 	server := &models.MCPServer{ID: uuid.New(), Name: "telekin", ServerURL: srv.URL, Status: models.MCPServerStatusActive}
 
 	turn1 := make(SessionState)
@@ -403,7 +403,7 @@ func TestCallTool_RestartsSessionOnNotFound(t *testing.T) {
 	stateful := &statefulMCPServer{live: map[string]bool{}}
 	srv := httptest.NewServer(stateful.handler(t))
 	defer srv.Close()
-	client := New(nil, nil)
+	client := New(loopbackHTTPClient(), nil)
 	server := &models.MCPServer{ID: uuid.New(), Name: "telekin", ServerURL: srv.URL, Status: models.MCPServerStatusActive}
 
 	sessions := make(SessionState)

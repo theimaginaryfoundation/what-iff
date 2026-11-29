@@ -36,6 +36,9 @@ type Registration struct {
 	Method       string
 	ClientID     string
 	ClientSecret string
+	// TokenAuthMethod is how the token endpoint takes ClientSecret (models.MCPOAuthTokenAuth*);
+	// empty sends it in the form.
+	TokenAuthMethod string
 }
 
 // clientMetadata is a client's description of itself: the Client ID Metadata Document this
@@ -110,18 +113,37 @@ func (s *Service) RegistrationPlan(d *Discovery) string {
 }
 
 type registrationResponse struct {
-	ClientID     string `json:"client_id"`
-	ClientSecret string `json:"client_secret"`
-	Error        string `json:"error"`
-	ErrorDesc    string `json:"error_description"`
+	ClientID                string `json:"client_id"`
+	ClientSecret            string `json:"client_secret"`
+	TokenEndpointAuthMethod string `json:"token_endpoint_auth_method"`
+	Error                   string `json:"error"`
+	ErrorDesc               string `json:"error_description"`
 }
 
-// registerDynamically registers a client with RFC 7591. It asks for a public client (no
-// secret, PKCE protects the code) where the server takes one, else a secret sent in the form.
+// tokenAuthMethodFor picks the token endpoint authentication to register with from what the
+// server advertises: a public client (no secret, PKCE protects the code) where it takes one,
+// else a secret in the form, else HTTP Basic. A server that advertises nothing is asked for a
+// public client; its registration response says what it granted. False when the server takes
+// none of them (private_key_jwt only, say).
+func tokenAuthMethodFor(advertised []string) (string, bool) {
+	if len(advertised) == 0 {
+		return models.MCPOAuthTokenAuthNone, true
+	}
+	for _, m := range []string{models.MCPOAuthTokenAuthNone, models.MCPOAuthTokenAuthPost, models.MCPOAuthTokenAuthBasic} {
+		if slices.Contains(advertised, m) {
+			return m, true
+		}
+	}
+	return "", false
+}
+
+// registerDynamically registers a client with RFC 7591, asking for the token endpoint
+// authentication tokenAuthMethodFor picks and keeping the one the server grants.
 func (s *Service) registerDynamically(ctx context.Context, d *Discovery) (Registration, error) {
-	authMethod := "none"
-	if len(d.TokenEndpointAuthMethods) > 0 && !slices.Contains(d.TokenEndpointAuthMethods, "none") {
-		authMethod = "client_secret_post"
+	authMethod, ok := tokenAuthMethodFor(d.TokenEndpointAuthMethods)
+	if !ok {
+		return Registration{}, discoveryErr("the sign-in server's token endpoint takes no client authentication this app supports (%s)",
+			strings.Join(d.TokenEndpointAuthMethods, ", "))
 	}
 	body, err := json.Marshal(s.clientMetadata(authMethod))
 	if err != nil {
@@ -155,10 +177,21 @@ func (s *Service) registerDynamically(ctx context.Context, d *Discovery) (Regist
 		}
 		return Registration{}, discoveryErr("the sign-in server refused to register this app: %s", reason)
 	}
+	granted := strings.TrimSpace(out.TokenEndpointAuthMethod)
+	if granted == "" {
+		granted = authMethod
+	}
+	switch granted {
+	case models.MCPOAuthTokenAuthNone, models.MCPOAuthTokenAuthPost, models.MCPOAuthTokenAuthBasic:
+	default:
+		return Registration{}, discoveryErr("the sign-in server registered this app for %s token requests, which it doesn't support",
+			sanitizeProviderError(granted))
+	}
 	return Registration{
-		Method:       models.MCPOAuthRegistrationDynamic,
-		ClientID:     strings.TrimSpace(out.ClientID),
-		ClientSecret: strings.TrimSpace(out.ClientSecret),
+		Method:          models.MCPOAuthRegistrationDynamic,
+		ClientID:        strings.TrimSpace(out.ClientID),
+		ClientSecret:    strings.TrimSpace(out.ClientSecret),
+		TokenAuthMethod: granted,
 	}, nil
 }
 
@@ -170,14 +203,27 @@ type AutoConfig struct {
 }
 
 // AutoConfigure discovers how to sign in to the server at serverURL and gets a client for it:
-// the one given (clientID, and clientSecret if any) when set, else by Register.
-func (s *Service) AutoConfigure(ctx context.Context, serverURL, clientID, clientSecret string) (*AutoConfig, error) {
+// the one given (clientID, and clientSecret if any) when set, else the dynamic client previous
+// (the connector as saved, or nil) already has at the same authorization server, else by
+// Register.
+func (s *Service) AutoConfigure(ctx context.Context, serverURL, clientID, clientSecret string, previous *models.MCPServer) (*AutoConfig, error) {
 	d, err := s.Discover(ctx, serverURL)
 	if err != nil {
 		return nil, err
 	}
 	reg := Registration{Method: models.MCPOAuthRegistrationManual, ClientID: strings.TrimSpace(clientID), ClientSecret: strings.TrimSpace(clientSecret)}
-	if reg.ClientID == "" {
+	switch {
+	case reg.ClientID != "":
+	case reusableDynamicClient(previous, d):
+		// Registering again on every save would orphan the old client at the server, and the
+		// new client ID would sign the connector out (its tokens belong to the old client).
+		reg = Registration{
+			Method:          models.MCPOAuthRegistrationDynamic,
+			ClientID:        strings.TrimSpace(previous.OAuthClientID),
+			ClientSecret:    strings.TrimSpace(previous.OAuthClientSecret),
+			TokenAuthMethod: strings.TrimSpace(previous.OAuthTokenAuthMethod),
+		}
+	default:
 		if reg, err = s.Register(ctx, d); err != nil {
 			return nil, err
 		}
@@ -199,4 +245,18 @@ func (c *AutoConfig) Apply(server *models.MCPServer) {
 	server.OAuthIssParamSupported = d.IssParameterSupported
 	server.OAuthClientID = c.Registration.ClientID
 	server.OAuthClientRegistration = c.Registration.Method
+	server.OAuthTokenAuthMethod = c.Registration.TokenAuthMethod
+}
+
+// reusableDynamicClient reports whether previous has a dynamically registered client at the
+// authorization server d names, which a connector set up again can keep. The issuer identifies
+// the server: its registration endpoint comes from its own metadata, and the redirect URI the
+// client was registered with is this deployment's, which doesn't change between saves.
+func reusableDynamicClient(previous *models.MCPServer, d *Discovery) bool {
+	return previous != nil &&
+		previous.OAuthClientRegistration == models.MCPOAuthRegistrationDynamic &&
+		strings.TrimSpace(previous.OAuthClientID) != "" &&
+		strings.TrimSpace(previous.OAuthIssuer) != "" &&
+		strings.TrimSpace(previous.OAuthIssuer) == d.Issuer &&
+		d.RegistrationEndpoint != ""
 }

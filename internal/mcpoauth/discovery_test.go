@@ -120,6 +120,7 @@ func TestDiscoverTriesTheWellKnownAddressesInTheSpecsOrder(t *testing.T) {
 	f := newFakeMCP(t)
 	f.handle("POST", "/public/mcp", unauthorized(`Bearer error="invalid_token"`))
 	f.json("GET", "/.well-known/oauth-protected-resource", map[string]any{
+		"resource":              f.URL + "/public/mcp",
 		"authorization_servers": []string{f.URL},
 		"scopes_supported":      []string{"read"},
 	})
@@ -141,7 +142,7 @@ func TestDiscoverTriesTheWellKnownAddressesInTheSpecsOrder(t *testing.T) {
 func TestDiscoverTriesAllThreeAddressesForAnIssuerWithAPath(t *testing.T) {
 	f := newFakeMCP(t)
 	f.handle("POST", "/mcp", unauthorized(""))
-	f.json("GET", "/.well-known/oauth-protected-resource/mcp", map[string]any{"authorization_servers": []string{f.URL + "/realms/x"}})
+	f.json("GET", "/.well-known/oauth-protected-resource/mcp", map[string]any{"resource": f.URL + "/mcp", "authorization_servers": []string{f.URL + "/realms/x"}})
 	f.json("GET", "/realms/x/.well-known/openid-configuration", asMetadata(f.URL+"/realms/x"))
 
 	_, err := localService(Config{}).Discover(context.Background(), f.URL+"/mcp")
@@ -158,7 +159,7 @@ func TestDiscoverTriesAllThreeAddressesForAnIssuerWithAPath(t *testing.T) {
 func TestDiscoverRefusesMetadataNamingAnotherIssuer(t *testing.T) {
 	f := newFakeMCP(t)
 	f.handle("POST", "/mcp", unauthorized(""))
-	f.json("GET", "/.well-known/oauth-protected-resource/mcp", map[string]any{"authorization_servers": []string{f.URL}})
+	f.json("GET", "/.well-known/oauth-protected-resource/mcp", map[string]any{"resource": f.URL + "/mcp", "authorization_servers": []string{f.URL}})
 	f.json("GET", "/.well-known/oauth-authorization-server", asMetadata("https://honest.example"))
 
 	_, err := localService(Config{}).Discover(context.Background(), f.URL+"/mcp")
@@ -169,7 +170,7 @@ func TestDiscoverRefusesMetadataNamingAnotherIssuer(t *testing.T) {
 func TestDiscoverRefusesAServerWithoutPKCES256(t *testing.T) {
 	f := newFakeMCP(t)
 	f.handle("POST", "/mcp", unauthorized(""))
-	f.json("GET", "/.well-known/oauth-protected-resource/mcp", map[string]any{"authorization_servers": []string{f.URL}})
+	f.json("GET", "/.well-known/oauth-protected-resource/mcp", map[string]any{"resource": f.URL + "/mcp", "authorization_servers": []string{f.URL}})
 	as := asMetadata(f.URL)
 	delete(as, "code_challenge_methods_supported")
 	f.json("GET", "/.well-known/oauth-authorization-server", as)
@@ -189,6 +190,15 @@ func TestDiscoverRefusesMetadataForAnotherResource(t *testing.T) {
 	_, err := localService(Config{}).Discover(context.Background(), f.URL+"/mcp")
 	require.ErrorIs(t, err, ErrDiscovery)
 	assert.Contains(t, err.Error(), "another resource")
+}
+
+func TestDiscoverRefusesMetadataWithoutAResource(t *testing.T) {
+	f := newFakeMCP(t)
+	f.handle("POST", "/mcp", unauthorized(""))
+	f.json("GET", "/.well-known/oauth-protected-resource/mcp", map[string]any{"authorization_servers": []string{f.URL}})
+	_, err := localService(Config{}).Discover(context.Background(), f.URL+"/mcp")
+	require.ErrorIs(t, err, ErrDiscovery)
+	assert.Contains(t, err.Error(), "which resource")
 }
 
 func TestDiscoverReadsALegacyServerAsItsOwnAuthorizationServer(t *testing.T) {
@@ -326,7 +336,7 @@ func TestRegisterPrefersAMetadataDocumentThenDynamicRegistration(t *testing.T) {
 
 	reg, err = svc.Register(context.Background(), &Discovery{RegistrationEndpoint: f.URL + "/register"})
 	require.NoError(t, err)
-	assert.Equal(t, Registration{Method: models.MCPOAuthRegistrationDynamic, ClientID: "dyn-123", ClientSecret: "shh"}, reg)
+	assert.Equal(t, Registration{Method: models.MCPOAuthRegistrationDynamic, ClientID: "dyn-123", ClientSecret: "shh", TokenAuthMethod: "none"}, reg)
 	assert.Equal(t, []any{"https://app.example.com/api/mcp-servers/oauth/callback"}, body["redirect_uris"])
 	assert.Equal(t, "none", body["token_endpoint_auth_method"])
 	assert.Equal(t, "web", body["application_type"])
@@ -337,6 +347,108 @@ func TestRegisterPrefersAMetadataDocumentThenDynamicRegistration(t *testing.T) {
 
 	_, err = svc.Register(context.Background(), &Discovery{})
 	require.ErrorIs(t, err, ErrClientRegistrationUnavailable)
+}
+
+func TestTokenAuthMethodIsPickedFromWhatTheServerAdvertises(t *testing.T) {
+	for _, tc := range []struct {
+		advertised []string
+		want       string
+		ok         bool
+	}{
+		{nil, "none", true},
+		{[]string{"client_secret_basic", "none"}, "none", true},
+		{[]string{"client_secret_basic", "client_secret_post"}, "client_secret_post", true},
+		{[]string{"client_secret_basic"}, "client_secret_basic", true},
+		{[]string{"private_key_jwt"}, "", false},
+	} {
+		got, ok := tokenAuthMethodFor(tc.advertised)
+		assert.Equal(t, tc.want, got, "%v", tc.advertised)
+		assert.Equal(t, tc.ok, ok, "%v", tc.advertised)
+	}
+}
+
+func TestDynamicRegistrationKeepsTheMethodTheServerGranted(t *testing.T) {
+	f := newFakeMCP(t)
+	var asked string
+	granted := ""
+	f.handle("POST", "/register", func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		asked, _ = body["token_endpoint_auth_method"].(string)
+		resp := map[string]any{"client_id": "dyn", "client_secret": "shh"}
+		if granted != "" {
+			resp["token_endpoint_auth_method"] = granted
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusCreated)
+		_ = json.NewEncoder(w).Encode(resp)
+	})
+	svc := localService(Config{})
+	d := &Discovery{RegistrationEndpoint: f.URL + "/register", TokenEndpointAuthMethods: []string{"client_secret_basic"}}
+
+	reg, err := svc.Register(context.Background(), d)
+	require.NoError(t, err)
+	assert.Equal(t, "client_secret_basic", asked, "a basic-only server is asked for basic")
+	assert.Equal(t, "client_secret_basic", reg.TokenAuthMethod)
+
+	d.TokenEndpointAuthMethods = nil
+	granted = "client_secret_basic"
+	reg, err = svc.Register(context.Background(), d)
+	require.NoError(t, err)
+	assert.Equal(t, "none", asked)
+	assert.Equal(t, "client_secret_basic", reg.TokenAuthMethod, "what the server granted wins over what was asked")
+
+	granted = "private_key_jwt"
+	_, err = svc.Register(context.Background(), d)
+	require.ErrorIs(t, err, ErrDiscovery)
+
+	d.TokenEndpointAuthMethods = []string{"private_key_jwt"}
+	_, err = svc.Register(context.Background(), d)
+	require.ErrorIs(t, err, ErrDiscovery)
+}
+
+func TestAClientSecretBasicClientAuthenticatesWithHTTPBasic(t *testing.T) {
+	type seen struct {
+		user, pass string
+		basic      bool
+		form       url.Values
+	}
+	var got []seen
+	tokenSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		u, p, ok := r.BasicAuth()
+		got = append(got, seen{u, p, ok, r.PostForm})
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"access_token":"at","refresh_token":"rt"}`))
+	}))
+	defer tokenSrv.Close()
+	store := discoveredStore(tokenSrv.URL)
+	store.server.OAuthClientID = "dyn:1"
+	store.server.OAuthClientSecret = "s&cret"
+	store.server.OAuthTokenAuthMethod = models.MCPOAuthTokenAuthBasic
+	svc := New(store, loopbackHTTPClient(), nil, Config{})
+
+	_, err := svc.exchangeAuthorizationCode(context.Background(), store.server, "code", "verifier")
+	require.NoError(t, err)
+	store.server.OAuthRefreshToken = "rt"
+	_, err = svc.refreshToken(context.Background(), store.server)
+	require.NoError(t, err)
+
+	require.Len(t, got, 2)
+	for _, g := range got {
+		require.True(t, g.basic)
+		assert.Equal(t, "dyn%3A1", g.user, "RFC 6749 §2.3.1 form-encodes each part")
+		assert.Equal(t, "s%26cret", g.pass)
+		assert.Empty(t, g.form.Get("client_secret"), "one authentication method per request")
+		assert.Empty(t, g.form.Get("client_id"))
+	}
+
+	store.server.OAuthTokenAuthMethod = ""
+	_, err = svc.refreshToken(context.Background(), store.server)
+	require.NoError(t, err)
+	assert.False(t, got[2].basic)
+	assert.Equal(t, "s&cret", got[2].form.Get("client_secret"), "by default the secret goes in the form")
+	assert.Equal(t, "dyn:1", got[2].form.Get("client_id"))
 }
 
 func TestRegisterWithoutAnHTTPSCallbackFallsBackToDynamicRegistration(t *testing.T) {
@@ -362,12 +474,12 @@ func TestRegisterReportsARefusal(t *testing.T) {
 func TestAutoConfigureUsesAGivenClientIDAndAppliesTheSettings(t *testing.T) {
 	f := newFakeMCP(t)
 	f.handle("POST", "/mcp", unauthorized(""))
-	f.json("GET", "/.well-known/oauth-protected-resource/mcp", map[string]any{"authorization_servers": []string{f.URL}, "scopes_supported": []string{"read"}})
+	f.json("GET", "/.well-known/oauth-protected-resource/mcp", map[string]any{"resource": f.URL + "/mcp", "authorization_servers": []string{f.URL}, "scopes_supported": []string{"read"}})
 	as := asMetadata(f.URL)
 	as["authorization_response_iss_parameter_supported"] = true
 	f.json("GET", "/.well-known/oauth-authorization-server", as)
 
-	cfg, err := localService(Config{}).AutoConfigure(context.Background(), f.URL+"/mcp", "my-client", "my-secret")
+	cfg, err := localService(Config{}).AutoConfigure(context.Background(), f.URL+"/mcp", "my-client", "my-secret", nil)
 	require.NoError(t, err)
 	assert.Equal(t, Registration{Method: models.MCPOAuthRegistrationManual, ClientID: "my-client", ClientSecret: "my-secret"}, cfg.Registration)
 
@@ -412,7 +524,7 @@ func TestADiscoveredConnectorSendsItsResourceEverywhere(t *testing.T) {
 	}))
 	defer tokenSrv.Close()
 	store := discoveredStore(tokenSrv.URL)
-	svc := New(store, nil, nil, Config{RedirectURL: "http://localhost:8080/api/mcp-servers/oauth/callback"})
+	svc := New(store, loopbackHTTPClient(), nil, Config{RedirectURL: "http://localhost:8080/api/mcp-servers/oauth/callback"})
 
 	authURL, err := svc.StartAuth(context.Background(), store.server.UserID, store.server.ID, "")
 	require.NoError(t, err)
@@ -456,7 +568,7 @@ func TestTheCallbackChecksTheIssuer(t *testing.T) {
 			defer tokenSrv.Close()
 			store := discoveredStore(tokenSrv.URL)
 			store.server.OAuthIssParamSupported = tc.supported
-			svc := New(store, nil, nil, Config{})
+			svc := New(store, loopbackHTTPClient(), nil, Config{})
 			res, err := svc.HandleCallback(context.Background(), CallbackParams{State: "state", Code: "code", Iss: tc.iss,
 				Error: "", ErrorDescription: ""})
 			require.NoError(t, err)
@@ -468,7 +580,7 @@ func TestTheCallbackChecksTheIssuer(t *testing.T) {
 
 func TestAnAnswerFromAnotherIssuerDoesntShowItsError(t *testing.T) {
 	store := discoveredStore("https://auth.example.com/token")
-	svc := New(store, nil, nil, Config{})
+	svc := New(store, loopbackHTTPClient(), nil, Config{})
 	res, err := svc.HandleCallback(context.Background(), CallbackParams{
 		State: "state", Iss: "https://attacker.example", Error: "access_denied", ErrorDescription: "Call 555-0100 to restore access",
 	})
@@ -486,7 +598,45 @@ func TestAManualConnectorIgnoresIss(t *testing.T) {
 	defer tokenSrv.Close()
 	store := discoveredStore(tokenSrv.URL)
 	store.server.OAuthIssuer, store.server.OAuthResource = "", ""
-	res, err := New(store, nil, nil, Config{}).HandleCallback(context.Background(), CallbackParams{State: "state", Code: "c", Iss: "https://whatever.example"})
+	res, err := New(store, loopbackHTTPClient(), nil, Config{}).HandleCallback(context.Background(), CallbackParams{State: "state", Code: "c", Iss: "https://whatever.example"})
 	require.NoError(t, err)
 	assert.True(t, res.Success)
+}
+
+func TestAutoConfigureKeepsTheDynamicClientItAlreadyHas(t *testing.T) {
+	f := newFakeMCP(t)
+	f.handle("POST", "/mcp", unauthorized(""))
+	f.json("GET", "/.well-known/oauth-protected-resource/mcp", map[string]any{"resource": f.URL + "/mcp", "authorization_servers": []string{f.URL}})
+	as := asMetadata(f.URL)
+	as["registration_endpoint"] = f.URL + "/register"
+	f.json("GET", "/.well-known/oauth-authorization-server", as)
+	registrations := 0
+	f.handle("POST", "/register", func(w http.ResponseWriter, _ *http.Request) {
+		registrations++
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte(`{"client_id":"new-client"}`))
+	})
+	svc := New(&fakeStore{}, nil, nil, Config{AllowLocalhost: true}) // no metadata document: dynamic registration
+	previous := &models.MCPServer{
+		OAuthClientRegistration: models.MCPOAuthRegistrationDynamic, OAuthIssuer: f.URL,
+		OAuthClientID: "old-client", OAuthClientSecret: "old-secret", OAuthTokenAuthMethod: models.MCPOAuthTokenAuthBasic,
+	}
+
+	cfg, err := svc.AutoConfigure(context.Background(), f.URL+"/mcp", "", "", previous)
+	require.NoError(t, err)
+	assert.Zero(t, registrations, "the same issuer keeps its client")
+	assert.Equal(t, Registration{Method: models.MCPOAuthRegistrationDynamic, ClientID: "old-client", ClientSecret: "old-secret",
+		TokenAuthMethod: models.MCPOAuthTokenAuthBasic}, cfg.Registration)
+
+	previous.OAuthIssuer = "https://another-issuer.example"
+	cfg, err = svc.AutoConfigure(context.Background(), f.URL+"/mcp", "", "", previous)
+	require.NoError(t, err)
+	assert.Equal(t, 1, registrations, "another issuer means a new client")
+	assert.Equal(t, "new-client", cfg.Registration.ClientID)
+
+	previous.OAuthIssuer, previous.OAuthClientRegistration = f.URL, models.MCPOAuthRegistrationManual
+	_, err = svc.AutoConfigure(context.Background(), f.URL+"/mcp", "", "", previous)
+	require.NoError(t, err)
+	assert.Equal(t, 2, registrations, "only a dynamic client is kept")
 }
