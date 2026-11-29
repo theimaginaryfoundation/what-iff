@@ -2,7 +2,6 @@ import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, Injector, a
 
 import { Chat, isSandboxed } from '../../core/models/chat.model';
 import type { ContextPanelTab } from '../../features/chat/services/context-panel.service';
-import { listenForOutsideClick } from '../../shared/ui/helpers/outside-click.helpers';
 import { MoreVerticalIconComponent, ShieldIconComponent, StarIconComponent } from '../../shared/ui/icons/icons';
 
 /**
@@ -39,12 +38,12 @@ import { MoreVerticalIconComponent, ShieldIconComponent, StarIconComponent } fro
         [attr.aria-label]="'Actions for ' + thread().name"
         (keydown)="onMenuKey($event)"
       >
-        <button type="button" role="menuitem" class="menu__item" data-testid="thread-menu-star" (click)="onStar($event)">
+        <button type="button" role="menuitem" tabindex="-1" class="menu__item" data-testid="thread-menu-star" (click)="onStar($event)">
           <ui-star-icon [size]="14" [filled]="!!thread().is_favorite" />
           <span>{{ thread().is_favorite ? 'Unstar' : 'Star' }}</span>
         </button>
         @for (link of panelLinks; track link.tab) {
-          <button type="button" role="menuitem" class="menu__item" [attr.data-testid]="'thread-menu-' + link.tab" (click)="onPanel($event, link.tab)">
+          <button type="button" role="menuitem" tabindex="-1" class="menu__item" [attr.data-testid]="'thread-menu-' + link.tab" (click)="onPanel($event, link.tab)">
             <span class="menu__item-label">{{ link.label }}</span>
             @if (link.tab === 'memories' && sandboxed()) {
               <ui-shield-icon class="menu__sandbox" [size]="12" aria-label="Sandboxed thread" role="img" />
@@ -52,7 +51,7 @@ import { MoreVerticalIconComponent, ShieldIconComponent, StarIconComponent } fro
           </button>
         }
         <hr class="menu__divider" />
-        <button type="button" role="menuitem" class="menu__item" data-testid="thread-menu-archive" (click)="onArchive($event)">
+        <button type="button" role="menuitem" tabindex="-1" class="menu__item" data-testid="thread-menu-archive" (click)="onArchive($event)">
           <span class="menu__item-label">Archive</span>
         </button>
       </div>
@@ -159,19 +158,38 @@ export class ThreadRowMenuComponent {
   /** Where the open panel should land in viewport pixels; `settle()` corrects the drawn position to it. */
   private target = { top: 0, right: 0, anchorBottom: null as number | null };
 
+  /** Removes the window and document listeners; set only while the menu is open. */
+  private unlisten: (() => void) | null = null;
+
   constructor() {
-    listenForOutsideClick(() => this.close());
-    // The menu is fixed to the viewport, so a scroll or resize would leave it behind: close it.
-    const win = this.host.nativeElement.ownerDocument.defaultView;
-    const dismiss = (event: Event) => {
+    inject(DestroyRef).onDestroy(() => this.stopListening());
+  }
+
+  /**
+   * While open: a click outside closes the menu, and so does a scroll or resize, because the menu is
+   * fixed to the viewport and would be left behind. Every sidebar row has a menu, so nothing is
+   * registered while closed.
+   */
+  private startListening(): void {
+    if (this.unlisten) return;
+    const doc = this.host.nativeElement.ownerDocument;
+    const win = doc.defaultView;
+    const outside = (event: Event) => {
       if (!(event.target instanceof Node) || !this.host.nativeElement.contains(event.target)) this.close();
     };
-    win?.addEventListener('resize', dismiss);
-    win?.addEventListener('scroll', dismiss, true);
-    inject(DestroyRef).onDestroy(() => {
-      win?.removeEventListener('resize', dismiss);
-      win?.removeEventListener('scroll', dismiss, true);
-    });
+    doc.addEventListener('click', outside, true);
+    win?.addEventListener('resize', outside);
+    win?.addEventListener('scroll', outside, true);
+    this.unlisten = () => {
+      doc.removeEventListener('click', outside, true);
+      win?.removeEventListener('resize', outside);
+      win?.removeEventListener('scroll', outside, true);
+    };
+  }
+
+  private stopListening(): void {
+    this.unlisten?.();
+    this.unlisten = null;
   }
 
   /** A sandboxed thread's Memories link carries a shield: that is where its sandbox is set. */
@@ -202,9 +220,14 @@ export class ThreadRowMenuComponent {
     this.trigger()?.focus();
   }
 
-  /** Arrow keys, Home/End move between items; Escape closes and returns to the button; Tab leaves. */
+  /**
+   * Menu-button pattern (WAI-ARIA APG): items are out of the tab order (roving focus, `tabindex="-1"`);
+   * arrow keys, Home/End move between them; Escape closes and returns to the button. Tab closes and
+   * also returns to the button, without preventing the default, so the browser moves on from there.
+   */
   onMenuKey(event: KeyboardEvent): void {
     const items = this.items();
+    if (!items.length) return;
     const at = items.indexOf(this.host.nativeElement.ownerDocument.activeElement as HTMLElement);
     switch (event.key) {
       case 'ArrowDown':
@@ -224,6 +247,7 @@ export class ThreadRowMenuComponent {
         break;
       case 'Tab':
         this.set(false);
+        this.trigger()?.focus();
         return;
       default:
         return;
@@ -250,7 +274,8 @@ export class ThreadRowMenuComponent {
   onStar(event: Event): void {
     event.stopPropagation();
     this.toggleStar.emit(this.thread());
-    this.close();
+    // Star keeps the row (the panel links navigate, Archive removes it), so put focus back on the button.
+    this.closeAndRefocus();
   }
 
   onPanel(event: Event, tab: ContextPanelTab): void {
@@ -301,7 +326,12 @@ export class ThreadRowMenuComponent {
   }
 
   private set(value: boolean): void {
-    if (value) this.place();
+    if (value) {
+      this.place();
+      this.startListening();
+    } else {
+      this.stopListening();
+    }
     this.open.set(value);
     if (value) afterNextRender(() => this.settle(), { injector: this.injector });
     this.openChange.emit(value);

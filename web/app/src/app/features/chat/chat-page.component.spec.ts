@@ -303,6 +303,18 @@ describe('ChatPageComponent', () => {
             expect(leave).toHaveBeenCalledTimes(1);
         });
 
+        it('shows the error when removing the thread from the sandbox fails', async () => {
+            chatService.getChat.mockReturnValue(of({ ...chat, context_scope: 'sandbox' }));
+            vi.spyOn(TestBed.inject(ThreadSandboxService), 'leave').mockResolvedValue({ status: 'failed', message: 'Server said no' });
+            const alert = vi.spyOn(TestBed.inject(ConfirmationService), 'alert').mockResolvedValue(undefined);
+            fixture.detectChanges();
+            await fixture.whenStable();
+
+            await fixture.componentInstance.removeFromSandbox();
+
+            expect(alert).toHaveBeenCalledWith(expect.objectContaining({ message: 'Server said no', type: 'danger' }));
+        });
+
         it('closes the context panel when a file opens, and lets the rail bring it back over the file', async () => {
             const context = TestBed.inject(ContextPanelService);
             const workspace = TestBed.inject(FileWorkspaceService);

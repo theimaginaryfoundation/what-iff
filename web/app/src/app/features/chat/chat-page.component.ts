@@ -913,7 +913,11 @@ ${text}`
 
   /** The header shield: asks to take this thread out of its sandbox (the same confirmation as the Memories panel). */
   async removeFromSandbox(): Promise<void> {
-    await this.threadSandbox.leave(this.session.thread());
+    const result = await this.threadSandbox.leave(this.session.thread());
+    // The owner just confirmed an irreversible change: a failed save must not pass silently.
+    if (result.status === 'failed') {
+      await this.confirmation.alert({ title: "Couldn't remove from sandbox", message: result.message, type: 'danger' });
+    }
   }
 
   // "Show context" on a past assistant message: pin that turn's breakdown and open the

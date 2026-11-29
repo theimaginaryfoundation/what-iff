@@ -58,6 +58,24 @@ describe('ContextPanelService', () => {
         expect(saved).toContain('"chat-1":"tools"');
     });
 
+    it('reveals a tab for a thread about to open: remembers it and shows the docked panel', () => {
+        service.revealTabForChat('chat-2', 'files');
+
+        expect(localStorage.getItem('contextPanel.tabsByChat.v1')).toContain('"chat-2":"files"');
+        expect(rightPanel.setVisible).toHaveBeenCalledWith(true);
+        expect(service.mobileOpen()).toBe(false);
+        service.setActiveChat(chat('chat-2', 'Next'));
+        expect(service.activeTab()).toBe('files');
+    });
+
+    it('reveals a tab as the sheet on a narrow viewport', () => {
+        vi.spyOn(service, 'isMobileViewport').mockReturnValue(true);
+
+        service.revealTabForChat('chat-3', 'memories');
+
+        expect(service.mobileOpen()).toBe(true);
+    });
+
     it('queues and consumes a composer attachment, counts file refreshes and picker requests', () => {
         const file = { id: 'f-1', user_id: 'u', name: 'a.txt', file_type: 'text/plain', created_at: '' };
         const second = { ...file, id: 'f-2', name: 'b.txt' };
