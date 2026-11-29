@@ -31,6 +31,13 @@ func newSkillsAgentFixture(t *testing.T) (*Agent, *datastore.Datastore, *ent.Cli
 	t.Helper()
 	db, err := sql.Open("sqlite3", "file:"+uuid.NewString()+"?mode=memory&cache=shared&_fk=1")
 	require.NoError(t, err)
+	// One connection: on a shared-cache in-memory database two connections lock each other out
+	// at table level (SQLITE_LOCKED, "database table is locked"), which fails at once rather than
+	// waiting the way a busy timeout would. Tests here that start queued turns have background
+	// workers writing jobs while the test writes too; with a single connection database/sql
+	// queues those callers instead. A side effect worth keeping: code that leaves a transaction
+	// open and then queries again stalls here, where Postgres would just pin a second connection.
+	db.SetMaxOpenConns(1)
 	t.Cleanup(func() { _ = db.Close() })
 	drv := entsql.OpenDB(dialect.SQLite, db)
 	m, err := schema.NewMigrate(drv)

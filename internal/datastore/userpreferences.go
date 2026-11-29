@@ -61,22 +61,10 @@ func toUserPreferencesModel(e *ent.UserPreference) *models.UserPreferences {
 }
 
 func (d *Datastore) GetUserPreferences(ctx context.Context, userID uuid.UUID) (*models.UserPreferences, error) {
-	// Start transaction
-	tx, err := d.dbClient.Tx(ctx)
-	if err != nil {
-		d.logger.Error(i18n.T("tx.start_failed"), zap.Error(err))
-		return nil, err
-	}
-
-	// Rollback in case of error
-	defer func() {
-		if v := recover(); v != nil {
-			tx.Rollback()
-			panic(v)
-		}
-	}()
-
-	userPreferences, err := tx.UserPreference.Query().
+	// One read, so no transaction: the transaction this used to open was never rolled back when
+	// the query failed (an account with no preferences row is not-found), which left its
+	// connection held until ctx ended (a turn's whole run, on the turn path).
+	userPreferences, err := d.dbClient.UserPreference.Query().
 		Where(userpreference.HasUserWith(user.ID(userID))).
 		WithUser().
 		WithModel().
@@ -86,13 +74,6 @@ func (d *Datastore) GetUserPreferences(ctx context.Context, userID uuid.UUID) (*
 		d.logger.Error(i18n.T1("query.failed", "Entity", "user preferences"), zap.Error(err))
 		return nil, err
 	}
-
-	err = tx.Commit()
-	if err != nil {
-		d.logger.Error(i18n.T("tx.commit_failed"), zap.Error(err))
-		return nil, err
-	}
-
 	return toUserPreferencesModel(userPreferences), nil
 }
 
