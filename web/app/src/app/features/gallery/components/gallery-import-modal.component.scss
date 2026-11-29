@@ -11,14 +11,14 @@
 .gallery-import__title {
   margin: 0;
   color: var(--color-text-primary);
-  font-size: 0.9375rem;
+  font-size: var(--text-base);
   font-weight: 700;
 }
 
 .gallery-import__subtitle {
   margin: 0.125rem 0 0;
   color: var(--color-text-secondary);
-  font-size: 0.75rem;
+  font-size: var(--text-xs);
 }
 
 .gallery-import__body {
@@ -39,7 +39,7 @@
   min-height: 4.125rem;
   padding: 0.875rem;
   text-align: center;
-  font-size: 0.75rem;
+  font-size: var(--text-xs);
 }
 
 .gallery-import__field-group {
@@ -50,7 +50,7 @@
 
 .gallery-import__field-label {
   color: var(--color-text-secondary);
-  font-size: 0.6875rem;
+  font-size: var(--text-xs);
   font-weight: 600;
 }
 
@@ -61,7 +61,7 @@
   border-radius: 0.4375rem;
   background: var(--color-surface-input);
   color: var(--color-text-primary);
-  font-size: 0.8125rem;
+  font-size: var(--text-compact);
   outline: none;
   padding: 0.4375rem 0.625rem;
 }
@@ -97,12 +97,12 @@
 }
 
 .gallery-import__scope-title {
-  font-size: 0.8125rem;
+  font-size: var(--text-compact);
   font-weight: 600;
 }
 
 .gallery-import__scope-subtitle {
-  font-size: 0.6875rem;
+  font-size: var(--text-xs);
 }
 
 .gallery-import__chips {
@@ -118,7 +118,7 @@
   background: transparent;
   color: var(--persona-accent, var(--color-text-secondary));
   cursor: pointer;
-  font-size: 0.6875rem;
+  font-size: var(--text-xs);
   font-weight: 600;
   padding: 0.25rem 0.5rem;
   display: inline-flex;
@@ -139,7 +139,7 @@
 .gallery-import__error {
   margin: 0;
   color: var(--color-danger);
-  font-size: 0.75rem;
+  font-size: var(--text-xs);
 }
 
 .gallery-import__footer {
@@ -150,7 +150,7 @@
 
 .gallery-import__button {
   border-radius: 0.4375rem;
-  font-size: 0.75rem;
+  font-size: var(--text-xs);
   font-weight: 600;
   padding: 0.375rem 0.875rem;
 }

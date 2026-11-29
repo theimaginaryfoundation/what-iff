@@ -76,7 +76,7 @@ import { utilityRoleUnavailableMessage } from '../../../core/utils/utility-role-
       <header class="flex flex-wrap items-center justify-between gap-2">
         <div class="min-w-0">
           @if (personalityName()?.trim()) {
-            <h2 class="truncate text-[0.9375rem] font-bold" [style.color]="accent()">{{ personalityName() }}</h2>
+            <h2 class="truncate text-base font-bold" [style.color]="accent()">{{ personalityName() }}</h2>
           } @else {
             <h2 class="inline-flex items-center gap-1 text-base font-semibold text-(--color-text-primary)">
               Expressions
@@ -162,7 +162,7 @@ import { utilityRoleUnavailableMessage } from '../../../core/utils/utility-role-
             >
               <div
                 #slotKey
-                class="w-full border-b border-border-base bg-(--color-surface-input) px-2 py-1 text-center text-[0.8125rem] font-medium text-(--color-text-primary) truncate"
+                class="w-full border-b border-border-base bg-(--color-surface-input) px-2 py-1 text-center text-compact font-medium text-(--color-text-primary) truncate"
                 [uiTooltip]="slot.expressionKey"
                 truncatedOnly
                 [truncationTarget]="slotKey"
@@ -177,21 +177,21 @@ import { utilityRoleUnavailableMessage } from '../../../core/utils/utility-role-
                     decoding="async"
                   />
                 } @else {
-                  <div class="flex h-full w-full items-center justify-center text-[0.6875rem] text-(--color-text-muted)">
+                  <div class="flex h-full w-full items-center justify-center text-xs text-(--color-text-muted)">
                     No image
                   </div>
                 }
                 <div class="absolute inset-0 flex flex-col items-center justify-center gap-1 bg-black/55 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
                   <button
                     type="button"
-                    class="rounded-md border border-border-base bg-(--color-surface-base) px-2 py-1 text-[0.6875rem] font-semibold tracking-wide text-(--color-text-primary)"
+                    class="rounded-md border border-border-base bg-(--color-surface-base) px-2 py-1 text-xs font-semibold tracking-wide text-(--color-text-primary)"
                     uiTooltip="Pick a different image for this expression"
                     (click)="onAssign(slot)"
                   >REPLACE</button>
                   @if (slot.imageId) {
                     <button
                       type="button"
-                      class="rounded-md border border-white/25 bg-black/25 px-2 py-1 text-[0.625rem] text-white"
+                      class="rounded-md border border-white/25 bg-black/25 px-2 py-1 text-2xs text-white"
                       uiTooltip="Remove the image but keep the expression"
                       (click)="onClear(slot)"
                     >CLEAR</button>
@@ -210,7 +210,7 @@ import { utilityRoleUnavailableMessage } from '../../../core/utils/utility-role-
               </div>
               <input
                 type="text"
-                class="w-full rounded-none border-x-0 border-b-0 border-t border-border-base bg-(--color-surface-input) px-2 py-1.5 text-[0.6875rem] text-(--color-text-primary) outline-none focus:border-(--color-accent) focus:ring-1 focus:ring-(--color-accent)"
+                class="w-full rounded-none border-x-0 border-b-0 border-t border-border-base bg-(--color-surface-input) px-2 py-1.5 text-xs text-(--color-text-primary) outline-none focus:border-(--color-accent) focus:ring-1 focus:ring-(--color-accent)"
                 [placeholder]="'Label / when to use (optional)'"
                 [attr.aria-label]="'When to use ' + slot.expressionKey"
                 uiTooltip="Tells the app when to pick this expression"
@@ -221,7 +221,7 @@ import { utilityRoleUnavailableMessage } from '../../../core/utils/utility-role-
               @if (slot.expressionKey !== 'thinking') {
                 <button
                   type="button"
-                  class="absolute right-1 top-1 rounded bg-black/45 px-1 text-[0.625rem] text-white opacity-0 transition-opacity group-hover:opacity-100"
+                  class="absolute right-1 top-1 rounded bg-black/45 px-1 text-2xs text-white opacity-0 transition-opacity group-hover:opacity-100"
                   [attr.aria-label]="'Remove ' + slot.expressionKey"
                   uiTooltip="Delete this expression"
                   (click)="onRemove(slot)"
@@ -323,14 +323,14 @@ import { utilityRoleUnavailableMessage } from '../../../core/utils/utility-role-
                   decoding="async"
                 />
               } @else {
-                <span class="inline-flex h-full w-full items-center justify-center text-[0.625rem] font-semibold text-(--color-text-secondary)">
+                <span class="inline-flex h-full w-full items-center justify-center text-2xs font-semibold text-(--color-text-secondary)">
                   {{ (personalityName() || 'P').charAt(0).toUpperCase() }}
                 </span>
               }
             </span>
             <div class="min-w-0">
               <div [id]="galleryLabelId" class="truncate text-sm font-bold text-(--color-text-primary)">Replace "{{ activeKey() }}"</div>
-              <div class="mt-0.5 text-[0.6875rem] text-(--color-text-secondary)">Sorted by most recent activity. Pick any image to use in its place.</div>
+              <div class="mt-0.5 text-xs text-(--color-text-secondary)">Sorted by most recent activity. Pick any image to use in its place.</div>
             </div>
           </div>
           <div class="ml-auto flex items-center gap-2">
@@ -361,7 +361,7 @@ import { utilityRoleUnavailableMessage } from '../../../core/utils/utility-role-
           </span>
           <input
             type="search"
-            class="w-full bg-transparent pl-5 text-[0.8125rem] text-(--color-text-primary) outline-none placeholder:text-(--color-text-secondary)"
+            class="w-full bg-transparent pl-5 text-compact text-(--color-text-primary) outline-none placeholder:text-(--color-text-secondary)"
             [ngModel]="galleryQuery()"
             (ngModelChange)="galleryQuery.set($event)"
             placeholder="Search image titles and prompts…"
@@ -393,7 +393,7 @@ import { utilityRoleUnavailableMessage } from '../../../core/utils/utility-role-
                     decoding="async"
                   />
                   <div class="flex items-center gap-1.5 px-2 py-1.5">
-                    <span class="truncate text-[0.6875rem] font-semibold text-(--color-text-primary)">{{ image.name }}</span>
+                    <span class="truncate text-xs font-semibold text-(--color-text-primary)">{{ image.name }}</span>
                   </div>
                 </button>
               </li>
@@ -402,7 +402,7 @@ import { utilityRoleUnavailableMessage } from '../../../core/utils/utility-role-
         }
       </div>
       <div modal-footer class="flex w-full items-center justify-between gap-2">
-        <span class="text-[0.6875rem] text-(--color-text-muted)">{{ filteredGalleryImages().length }} images</span>
+        <span class="text-xs text-(--color-text-muted)">{{ filteredGalleryImages().length }} images</span>
         <button
           type="button"
           class="rounded-md border border-border-base px-3 py-1.5 text-xs text-(--color-text-secondary)"

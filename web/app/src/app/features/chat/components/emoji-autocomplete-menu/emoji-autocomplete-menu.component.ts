@@ -73,7 +73,7 @@ import { EmojiSuggestion } from '../../helpers/emoji-shortcode.helpers';
     }
 
     .emoji-menu__glyph {
-      font-size: 1.125rem;
+      font-size: var(--text-md);
       line-height: 1;
       width: 1.5rem;
       text-align: center;
@@ -81,7 +81,7 @@ import { EmojiSuggestion } from '../../helpers/emoji-shortcode.helpers';
 
     .emoji-menu__colons {
       color: var(--color-text-secondary);
-      font-size: 0.8125rem;
+      font-size: var(--text-compact);
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;

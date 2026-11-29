@@ -38,7 +38,7 @@
   box-shadow: 0 10px 30px rgb(0 0 0 / 0.18);
   color: var(--color-text-secondary);
   display: grid;
-  font-size: 0.8125rem;
+  font-size: var(--text-compact);
   font-weight: 400;
   gap: 0.375rem;
   letter-spacing: normal;

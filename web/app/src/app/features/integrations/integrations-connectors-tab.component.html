@@ -43,12 +43,12 @@
               <div class="flex items-start justify-between gap-3">
                 <div class="min-w-0">
                   <h3 class="text-sm font-semibold text-gray-900 dark:text-white">{{ server.name }}</h3>
-                  <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">{{ server.description }}</p>
+                  <p class="text-xs text-text-muted dark:text-gray-400 mt-1">{{ server.description }}</p>
                   @if (server.error_message) {
                     <div
                       tabindex="0"
                       uiTooltip="Skipped in threads until you re-save its token"
-                      class="mt-2 inline-flex items-center gap-1 rounded-md bg-amber-100 px-2 py-1 text-[11px] font-medium text-amber-800 dark:bg-amber-900/40 dark:text-amber-200">
+                      class="mt-2 inline-flex items-center gap-1 rounded-md bg-amber-100 px-2 py-1 text-xs font-medium text-amber-800 dark:bg-amber-900/40 dark:text-amber-200">
                       <svg class="h-3.5 w-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-.01 6.938A9 9 0 1112 3a9 9 0 010 18z"/>
                       </svg>
@@ -59,14 +59,14 @@
                   <span
                     tabindex="0"
                     [uiTooltip]="server.default_enabled ? 'Attached automatically to new threads' : 'Not attached to new threads automatically'"
-                    class="inline-block mt-2 px-2 py-1 rounded-full text-[11px] font-medium"
+                    class="inline-block mt-2 px-2 py-1 rounded-full text-xs font-medium"
                 [ngClass]="server.default_enabled
                   ? 'bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-300'
                   : 'bg-gray-100 text-gray-700 dark:bg-gray-900/30 dark:text-gray-300'">
                     {{ server.default_enabled ? 'Default enabled' : 'Default disabled' }}
                   </span>
                   <span
-                    class="inline-block mt-2 ml-2 px-2 py-1 rounded-full text-[11px] font-medium"
+                    class="inline-block mt-2 ml-2 px-2 py-1 rounded-full text-xs font-medium"
                     [ngClass]="server.status === 'active'
                       ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/30 dark:text-emerald-300'
                       : 'bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-300'">
@@ -74,7 +74,7 @@
                   </span>
                   <app-entity-marketplace-outlet class="ml-2 mt-2 align-middle" kind="connector" [entityId]="server.id" />
                   @if (server.status_reason) {
-                    <p class="text-[11px] text-amber-700 dark:text-amber-300 mt-1">{{ server.status_reason }}</p>
+                    <p class="text-xs text-amber-700 dark:text-amber-300 mt-1">{{ server.status_reason }}</p>
                   }
                 </div>
                 <div class="flex flex-wrap items-start justify-end gap-2">
@@ -183,12 +183,12 @@
           }
         </div>
         @if (editingServer()) {
-          <p class="mt-1 text-[11px] text-gray-500 dark:text-gray-400">
+          <p class="mt-1 text-xs text-text-muted dark:text-gray-400">
             Leave empty for no token change. Use the trash icon to explicitly unset the saved token.
           </p>
         }
         @if (formClearAuthentication()) {
-          <p class="mt-1 text-[11px] text-amber-700 dark:text-amber-300">
+          <p class="mt-1 text-xs text-amber-700 dark:text-amber-300">
             Token will be unset on save.
           </p>
         }
@@ -217,15 +217,15 @@
               </div>
             }
             @case ('error') {
-              <p class="text-[11px] text-amber-700 dark:text-amber-300">
+              <p class="text-xs text-amber-700 dark:text-amber-300">
                 Couldn't load this server's redirect URI. Ask whoever runs your WhatIff server for its MCP OAuth callback address.
               </p>
             }
             @default {
-              <p class="text-[11px] text-gray-500 dark:text-gray-400">Loading redirect URI...</p>
+              <p class="text-xs text-text-muted dark:text-gray-400">Loading redirect URI...</p>
             }
           }
-          <p class="mt-1 text-[11px] text-gray-500 dark:text-gray-400">
+          <p class="mt-1 text-xs text-text-muted dark:text-gray-400">
             Fill in the provider's details below and save, then select Authenticate on the connector to sign in.
           </p>
         </div>
@@ -291,7 +291,7 @@
       @if (editingServer()) {
         <div class="pt-2 border-t border-gray-200 dark:border-gray-700">
           <label class="block text-xs font-medium text-gray-700 dark:text-gray-300 mb-1">Also attach to skills</label>
-          <p class="text-[11px] text-gray-500 dark:text-gray-400 mb-2">
+          <p class="text-xs text-text-muted dark:text-gray-400 mb-2">
             When a linked skill runs, in a thread or a job, this connector is available too.
           </p>
           <div class="max-h-40 overflow-y-auto space-y-1 rounded-lg border border-gray-200 dark:border-gray-600 p-2 bg-gray-50 dark:bg-gray-900/40">
@@ -305,7 +305,7 @@
               </label>
             }
             @if (rituals().length === 0) {
-              <div class="text-xs text-gray-500 dark:text-gray-400 px-1">No skills yet.</div>
+              <div class="text-xs text-text-muted dark:text-gray-400 px-1">No skills yet.</div>
             }
           </div>
         </div>

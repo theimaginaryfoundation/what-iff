@@ -29,7 +29,7 @@ import { ChangeDetectionStrategy, Component, input, output } from '@angular/core
 
     .search__label {
       color: var(--color-text-muted);
-      font-size: 0.75rem;
+      font-size: var(--text-xs);
       font-weight: 600;
       text-transform: uppercase;
     }
@@ -58,7 +58,7 @@ import { ChangeDetectionStrategy, Component, input, output } from '@angular/core
 
     p {
       color: var(--color-text-muted);
-      font-size: 0.75rem;
+      font-size: var(--text-xs);
       margin: 0;
     }
   `],

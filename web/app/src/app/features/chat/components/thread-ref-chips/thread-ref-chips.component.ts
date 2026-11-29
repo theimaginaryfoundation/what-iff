@@ -59,7 +59,7 @@ const VISIBLE_CHIPS_DESKTOP = 5;
 
     .composer__thread-refs-label {
       color: var(--color-text-muted);
-      font-size: 0.6875rem;
+      font-size: var(--text-xs);
       font-weight: 600;
     }
 
@@ -71,7 +71,7 @@ const VISIBLE_CHIPS_DESKTOP = 5;
       border-radius: 999px;
       color: var(--color-text-secondary);
       display: inline-flex;
-      font-size: 0.6875rem;
+      font-size: var(--text-xs);
       font-weight: 600;
       gap: 0.25rem;
       max-width: 100%;
@@ -90,7 +90,7 @@ const VISIBLE_CHIPS_DESKTOP = 5;
       border: 0;
       color: var(--color-text-muted);
       cursor: pointer;
-      font-size: 0.875rem;
+      font-size: var(--text-sm);
       line-height: 1;
       padding: 0 0.125rem;
     }
@@ -101,7 +101,7 @@ const VISIBLE_CHIPS_DESKTOP = 5;
 
     .composer__thread-more {
       color: var(--color-text-muted);
-      font-size: 0.6875rem;
+      font-size: var(--text-xs);
       font-weight: 700;
     }
 
@@ -114,7 +114,7 @@ const VISIBLE_CHIPS_DESKTOP = 5;
       border: 0;
       color: var(--color-text-muted);
       cursor: pointer;
-      font-size: 0.6875rem;
+      font-size: var(--text-xs);
       margin-left: auto;
       padding: 0.125rem 0.25rem;
     }

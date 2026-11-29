@@ -15,7 +15,7 @@
   color: var(--text-primary);
   display: flex;
   flex-wrap: wrap;
-  font-size: 0.8rem;
+  font-size: var(--text-compact);
   gap: 0.6rem 0.75rem;
   padding: 0.6rem 0.85rem;
 }
@@ -60,7 +60,7 @@
   border: 0;
   color: var(--text-secondary);
   cursor: pointer;
-  font-size: 1.1rem;
+  font-size: var(--text-md);
   line-height: 1;
   padding: 0.2rem 0.35rem;
 }

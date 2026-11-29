@@ -30,7 +30,7 @@
 
 .memories-shell__copy h1 {
   margin: 0 0 0.25rem;
-  font-size: 1.25rem;
+  font-size: var(--text-lg);
   line-height: 1.5rem;
   font-weight: 700;
   color: var(--color-text-primary);
@@ -45,7 +45,7 @@
 .memories-shell__copy p {
   margin: 0;
   color: var(--color-text-secondary);
-  font-size: 0.8125rem;
+  font-size: var(--text-compact);
 }
 
 .memories-shell__tabs {
@@ -64,7 +64,7 @@
   background: transparent;
   color: var(--color-text-secondary);
   cursor: pointer;
-  font-size: 0.875rem;
+  font-size: var(--text-sm);
   font-weight: 500;
   margin-bottom: -1px;
   padding: 0.75rem 0.15rem;
@@ -100,12 +100,12 @@
   }
 
   .memories-shell__tab {
-    font-size: 0.75rem;
+    font-size: var(--text-xs);
     padding: 0.5rem 0;
   }
 
   .memories-shell__copy h1 {
-    font-size: 1.125rem;
+    font-size: var(--text-md);
   }
 }
 

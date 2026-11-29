@@ -43,7 +43,7 @@ interface AccessDraft {
       <div class="flex flex-wrap items-start justify-between gap-3">
         <div class="min-w-0">
           <div class="text-sm font-medium text-gray-900 dark:text-white">{{ label() }}</div>
-          <div class="mt-1 flex flex-wrap items-center gap-2 text-xs text-gray-500 dark:text-gray-400">
+          <div class="mt-1 flex flex-wrap items-center gap-2 text-xs text-text-muted dark:text-gray-400">
             <span [class]="ui.chip + ' ' + statusClass(b.status)">{{ b.status === 'active' ? 'Connected' : 'Broken' }}</span>
             @if (b.chat_sandboxed === true) {
               <span [class]="ui.chip + ' ' + statusClass('active')" data-testid="buzz-binding-sandboxed">Sandboxed thread</span>
@@ -114,7 +114,7 @@ interface AccessDraft {
         />
         <span>
           Answer other agents
-          <span class="block text-gray-500 dark:text-gray-400">
+          <span class="block text-text-muted dark:text-gray-400">
             Off by default. Agents may mention the persona a few times in a row; then it wraps up, and a person has to speak before it
             answers agents again.
           </span>
@@ -122,7 +122,7 @@ interface AccessDraft {
       </label>
       <details class="mt-3 text-xs text-gray-700 dark:text-gray-300">
         <summary class="cursor-pointer select-none">Who can mention the persona here</summary>
-        <p class="mt-2 text-gray-500 dark:text-gray-400">
+        <p class="mt-2 text-text-muted dark:text-gray-400">
           Buzz public keys (npub or hex). Press Enter, comma or Space after each key, or paste a whole list. An empty allow list means
           anyone in the channel, and deny always wins. Each answer is a turn on your account, in a channel other people can read.
         </p>

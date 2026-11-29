@@ -14,14 +14,14 @@
 
   small {
     color: var(--color-text-secondary);
-    font-size: 0.75rem;
+    font-size: var(--text-xs);
     line-height: 1.4;
   }
 }
 
 .bg-step__label {
   color: var(--color-text-primary);
-  font-size: 0.8125rem;
+  font-size: var(--text-compact);
   font-weight: 650;
 }
 
@@ -30,7 +30,7 @@ select {
   border: 1px solid var(--border);
   border-radius: 0.4rem;
   color: var(--text-primary);
-  font-size: 0.8125rem;
+  font-size: var(--text-compact);
   margin-top: 0.125rem;
   outline: none;
   padding: 0.55rem 0.65rem;
@@ -44,7 +44,7 @@ select {
 
 .bg-step__off {
   color: var(--warning);
-  font-size: 0.75rem;
+  font-size: var(--text-xs);
   line-height: 1.4;
 }
 
@@ -53,7 +53,7 @@ select {
   border: 1px solid color-mix(in srgb, var(--cta) 25%, transparent);
   border-radius: 0.5rem;
   color: var(--color-text-secondary);
-  font-size: 0.78rem;
+  font-size: var(--text-xs);
   line-height: 1.5;
   margin: 0.25rem 0 0;
   padding: 0.6rem 0.75rem;
@@ -66,6 +66,6 @@ select {
 
 .bg-step__error {
   color: var(--danger);
-  font-size: 0.8125rem;
+  font-size: var(--text-compact);
   margin: 0;
 }

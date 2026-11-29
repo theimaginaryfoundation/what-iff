@@ -16,7 +16,7 @@
 .section-body {
   background: var(--color-surface-base);
   color: var(--color-text-secondary);
-  font-size: 0.875rem;
+  font-size: var(--text-sm);
   margin: 0;
   overflow-x: auto;
   padding: 1rem;

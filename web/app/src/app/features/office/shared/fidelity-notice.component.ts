@@ -29,7 +29,7 @@ import { ChangeDetectionStrategy, Component, input, output } from '@angular/core
       border-bottom: 1px solid var(--border);
       color: var(--text-primary);
       display: flex;
-      font-size: 0.8125rem;
+      font-size: var(--text-compact);
       gap: 0.75rem;
       padding: 0.5rem 1rem;
     }
@@ -48,7 +48,7 @@ import { ChangeDetectionStrategy, Component, input, output } from '@angular/core
       border: none;
       color: var(--text-secondary);
       cursor: pointer;
-      font-size: 1.1rem;
+      font-size: var(--text-md);
       line-height: 1;
       padding: 0 0.25rem;
     }

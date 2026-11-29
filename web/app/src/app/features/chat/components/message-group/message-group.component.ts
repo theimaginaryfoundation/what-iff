@@ -160,7 +160,7 @@ interface AssistantVisual {
       align-items: center;
       color: var(--color-text-muted);
       display: flex;
-      font-size: 0.625rem;
+      font-size: var(--text-2xs);
       font-weight: 600;
       gap: 0.3125rem;
       letter-spacing: 0.04em;
@@ -204,7 +204,7 @@ interface AssistantVisual {
       border-radius: 0.75rem;
       color: var(--assistant-accent, var(--color-accent));
       display: inline-flex;
-      font-size: 1.875rem;
+      font-size: var(--text-2xl);
       font-weight: 800;
       height: 9.125rem;
       justify-content: center;
@@ -250,7 +250,7 @@ interface AssistantVisual {
       background: linear-gradient(to top, rgb(0 0 0 / 0.75) 0%, rgb(0 0 0 / 0) 100%);
       color: #fff;
       display: flex;
-      font-size: 0.75rem;
+      font-size: var(--text-xs);
       font-weight: 700;
       inset: auto 0 0 0;
       justify-content: center;
@@ -281,7 +281,7 @@ interface AssistantVisual {
 
     .message-group__avatar-popout-fallback-name {
       color: color-mix(in srgb, var(--assistant-accent, var(--color-accent)) 72%, var(--color-text-secondary));
-      font-size: 0.75rem;
+      font-size: var(--text-xs);
       font-weight: 600;
       text-align: center;
     }
@@ -304,7 +304,7 @@ interface AssistantVisual {
       color: var(--color-text-secondary);
       display: flex;
       flex-wrap: wrap;
-      font-size: 0.6875rem;
+      font-size: var(--text-xs);
       gap: 0.5rem;
       justify-content: space-between;
       line-height: 1.35;
@@ -331,7 +331,7 @@ interface AssistantVisual {
       border: 1px solid var(--color-border-base);
       color: var(--color-text-primary);
       flex-shrink: 0;
-      font-size: 0.6875rem;
+      font-size: var(--text-xs);
       font-weight: 600;
       padding: 0.25rem 0.625rem;
     }
@@ -364,7 +364,7 @@ interface AssistantVisual {
       border-radius: 999px;
       color: var(--color-text-muted);
       font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', 'Courier New', monospace;
-      font-size: 0.6875rem;
+      font-size: var(--text-xs);
       padding: 0.25rem 0.625rem;
       text-align: center;
       white-space: nowrap;
@@ -414,7 +414,7 @@ interface AssistantVisual {
       }
 
       .message-group__avatar-main {
-        font-size: 0.75rem;
+        font-size: var(--text-xs);
         height: clamp(2.75rem, 32vw, 4.25rem);
         width: clamp(2.125rem, 24vw, 3.25rem);
       }

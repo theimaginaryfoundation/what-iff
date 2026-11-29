@@ -13,7 +13,7 @@
   color: var(--text-primary);
   display: block;
   font: inherit;
-  font-size: 0.8125rem;
+  font-size: var(--text-compact);
   line-height: 1.4;
   min-height: 2.5rem;
   padding: 0.4rem 0.55rem;
@@ -46,7 +46,7 @@
   border-radius: 0.35rem;
   color: var(--text-primary);
   cursor: pointer;
-  font-size: 0.8125rem;
+  font-size: var(--text-compact);
   padding: 0.3rem 0.5rem;
 
   &--active,

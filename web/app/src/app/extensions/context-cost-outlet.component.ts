@@ -34,7 +34,7 @@ import { InputAPICostEstimate } from '../features/chat/helpers/api-pricing.helpe
     `
       .gauge__cost {
         color: var(--color-text-secondary);
-        font-size: 0.8rem;
+        font-size: var(--text-compact);
         font-weight: 600;
         margin-left: auto;
       }

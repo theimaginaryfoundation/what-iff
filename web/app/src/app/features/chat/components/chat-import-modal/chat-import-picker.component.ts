@@ -50,9 +50,9 @@ import { CheckboxComponent } from '../../../../shared/ui/checkbox/checkbox.compo
   `,
   styles: [`
     .import__picker { display: flex; flex-direction: column; gap: 0.625rem; }
-    .import__picker-lead { color: var(--color-text-secondary); font-size: 0.8125rem; margin: 0; }
-    .import__picker-empty { color: var(--color-text-muted); font-size: 0.8125rem; margin: 0.5rem 0; text-align: center; }
-    .import__picker-count { color: var(--color-text-muted); font-size: 0.75rem; font-weight: 600; margin: 0; }
+    .import__picker-lead { color: var(--color-text-secondary); font-size: var(--text-compact); margin: 0; }
+    .import__picker-empty { color: var(--color-text-muted); font-size: var(--text-compact); margin: 0.5rem 0; text-align: center; }
+    .import__picker-count { color: var(--color-text-muted); font-size: var(--text-xs); font-weight: 600; margin: 0; }
     .import__picker-list { display: flex; flex-direction: column; gap: 0.375rem; list-style: none; margin: 0; max-height: 18rem; overflow-y: auto; padding: 0; }
     .import__picker-row {
       align-items: center;
@@ -69,12 +69,12 @@ import { CheckboxComponent } from '../../../../shared/ui/checkbox/checkbox.compo
     .import__picker-row--on { background: color-mix(in srgb, var(--color-accent) 12%, transparent); border-color: var(--color-accent); }
     .import__picker-row--disabled { cursor: not-allowed; opacity: 0.5; }
     .import__picker-info { display: flex; flex-direction: column; gap: 0.0625rem; min-width: 0; flex: 1; }
-    .import__picker-name { color: var(--color-text-primary); font-size: 0.8125rem; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .import__picker-meta { color: var(--color-text-muted); font-size: 0.6875rem; }
-    .import__picker-badge { background: color-mix(in srgb, var(--color-accent) 18%, transparent); border-radius: 999px; color: var(--color-accent); flex: none; font-size: 0.625rem; font-weight: 700; padding: 0.125rem 0.5rem; text-transform: uppercase; }
+    .import__picker-name { color: var(--color-text-primary); font-size: var(--text-compact); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .import__picker-meta { color: var(--color-text-muted); font-size: var(--text-xs); }
+    .import__picker-badge { background: color-mix(in srgb, var(--color-accent) 18%, transparent); border-radius: 999px; color: var(--color-accent); flex: none; font-size: var(--text-2xs); font-weight: 700; padding: 0.125rem 0.5rem; text-transform: uppercase; }
 
     .import__progress { align-items: center; display: flex; flex-direction: column; gap: 0.75rem; padding: 1.5rem 0; }
-    .import__progress-label { color: var(--color-text-primary); font-size: 0.875rem; font-weight: 600; margin: 0; }
+    .import__progress-label { color: var(--color-text-primary); font-size: var(--text-sm); font-weight: 600; margin: 0; }
     .import__spinner {
       border: 3px solid var(--color-surface-muted);
       border-top-color: var(--color-accent);

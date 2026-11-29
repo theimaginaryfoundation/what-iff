@@ -93,7 +93,7 @@ import { MessageImageAttachmentsComponent } from './message-image-attachments.co
         border: 0;
         color: var(--color-text-secondary);
         cursor: pointer;
-        font-size: 0.75rem;
+        font-size: var(--text-xs);
       }
 
       .message-attachment__open {

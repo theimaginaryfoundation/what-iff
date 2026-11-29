@@ -4,7 +4,7 @@
 
 .merge-history-header h1 {
   margin: 0.5rem 0 0.25rem;
-  font-size: 1.25rem;
+  font-size: var(--text-lg);
   font-weight: 700;
   color: var(--color-text-primary);
 }
@@ -18,12 +18,12 @@
 .merge-history-header p {
   margin: 0;
   color: var(--color-text-secondary);
-  font-size: 0.8125rem;
+  font-size: var(--text-compact);
 }
 
 .merge-history-header__back {
   color: var(--color-text-secondary);
-  font-size: 0.8125rem;
+  font-size: var(--text-compact);
   text-decoration: none;
 }
 
@@ -33,7 +33,7 @@
 
 .merge-history-embedded-header h2 {
   margin: 0 0 0.25rem;
-  font-size: 1rem;
+  font-size: var(--text-base);
   font-weight: 600;
   color: var(--color-text-primary);
 }
@@ -41,7 +41,7 @@
 .merge-history-embedded-header p {
   margin: 0 0 0.5rem;
   color: var(--color-text-secondary);
-  font-size: 0.8125rem;
+  font-size: var(--text-compact);
 }
 
 .merge-history-status,
@@ -50,7 +50,7 @@
   border: 1px solid var(--color-border-base);
   background: var(--color-surface-card);
   padding: 1rem;
-  font-size: 0.875rem;
+  font-size: var(--text-sm);
 }
 
 .merge-history-error {
@@ -99,7 +99,7 @@
   align-items: center;
   border-radius: 999px;
   padding: 0.125rem 0.5rem;
-  font-size: 0.6875rem;
+  font-size: var(--text-xs);
   font-weight: 600;
   letter-spacing: 0.02em;
   text-transform: uppercase;
@@ -130,7 +130,7 @@
 .merge-history-item__content {
   margin: 0 0 0.5rem;
   color: var(--color-text-primary);
-  font-size: 0.875rem;
+  font-size: var(--text-sm);
   line-height: 1.45;
 }
 
@@ -138,7 +138,7 @@
   display: flex;
   gap: 0.5rem;
   color: var(--color-text-secondary);
-  font-size: 0.6875rem;
+  font-size: var(--text-xs);
 }
 
 .merge-history-item__actions {
@@ -154,7 +154,7 @@
 .merge-history-item__expand {
   border-radius: 0.375rem;
   padding: 0.375rem 0.625rem;
-  font-size: 0.75rem;
+  font-size: var(--text-xs);
   font-weight: 500;
 }
 
@@ -173,7 +173,7 @@
 .merge-history-item__sources-title,
 .merge-history-item__result-label {
   margin: 0 0 0.5rem;
-  font-size: 0.6875rem;
+  font-size: var(--text-xs);
   font-weight: 700;
   letter-spacing: 0.04em;
   text-transform: uppercase;
@@ -182,7 +182,7 @@
 
 .merge-history-item__sources-empty {
   margin: 0 0 0.75rem;
-  font-size: 0.8125rem;
+  font-size: var(--text-compact);
   color: var(--color-text-secondary);
 }
 
@@ -216,7 +216,7 @@
   align-items: center;
   border-radius: 999px;
   padding: 0.125rem 0.5rem;
-  font-size: 0.625rem;
+  font-size: var(--text-2xs);
   font-weight: 600;
   letter-spacing: 0.02em;
   text-transform: uppercase;
@@ -239,7 +239,7 @@
 
 .merge-history-source__content {
   margin: 0;
-  font-size: 0.8125rem;
+  font-size: var(--text-compact);
   line-height: 1.45;
   color: var(--color-text-primary);
 }
@@ -249,7 +249,7 @@
   border: none;
   background: transparent;
   padding: 0;
-  font-size: 0.75rem;
+  font-size: var(--text-xs);
   color: var(--color-text-secondary);
   text-decoration: underline;
   cursor: pointer;
@@ -257,7 +257,7 @@
 
 .merge-history-item__result-content {
   margin: 0;
-  font-size: 0.8125rem;
+  font-size: var(--text-compact);
   line-height: 1.45;
   color: var(--color-text-primary);
 }
@@ -285,7 +285,7 @@
   align-items: center;
   justify-content: center;
   gap: 0.75rem;
-  font-size: 0.8125rem;
+  font-size: var(--text-compact);
   color: var(--color-text-secondary);
 }
 

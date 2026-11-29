@@ -9,7 +9,7 @@
   border-radius: 0.625rem;
   color: var(--text-primary);
   display: grid;
-  font-size: 0.78rem;
+  font-size: var(--text-xs);
   gap: 0.85rem;
   margin: 0;
   padding: 0.75rem 0.9rem;
@@ -21,7 +21,7 @@ legend {
 
 small {
   color: var(--text-secondary);
-  font-size: 0.76rem;
+  font-size: var(--text-xs);
 }
 
 .background-models__field {
@@ -31,7 +31,7 @@ small {
 
 .background-models__label {
   color: var(--text-secondary);
-  font-size: 0.76rem;
+  font-size: var(--text-xs);
   font-weight: 650;
 }
 
@@ -40,7 +40,7 @@ select {
   border: 1px solid var(--border);
   border-radius: 0.4rem;
   color: var(--text-primary);
-  font-size: 0.82rem;
+  font-size: var(--text-compact);
   outline: none;
   padding: 0.55rem 0.65rem;
   width: 100%;
@@ -58,7 +58,7 @@ select {
 
 .background-models__note {
   color: var(--text-secondary);
-  font-size: 0.76rem;
+  font-size: var(--text-xs);
   margin: 0;
 }
 
@@ -75,7 +75,7 @@ select {
 .background-models__option {
   color: var(--text-secondary);
   display: grid;
-  font-size: 0.74rem;
+  font-size: var(--text-xs);
   gap: 0.25rem;
 }
 

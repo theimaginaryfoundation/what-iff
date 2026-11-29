@@ -13,7 +13,7 @@
 .providers__intro,
 small {
   color: var(--text-secondary);
-  font-size: 0.76rem;
+  font-size: var(--text-xs);
   margin: 0;
 }
 
@@ -35,7 +35,7 @@ small {
 
 .providers__empty {
   color: var(--text-secondary);
-  font-size: 0.82rem;
+  font-size: var(--text-compact);
   padding: 0.75rem 0.9rem;
 }
 
@@ -72,7 +72,7 @@ small {
 
   strong {
     color: var(--text-primary);
-    font-size: 0.86rem;
+    font-size: var(--text-sm);
   }
 }
 
@@ -87,7 +87,7 @@ small {
 .providers__hint {
   color: var(--text-primary);
   font-family: var(--font-mono, ui-monospace, monospace);
-  font-size: 0.8rem;
+  font-size: var(--text-compact);
 }
 
 // A connection none of whose models are in use yet.
@@ -134,7 +134,7 @@ small {
 
   strong {
     color: var(--text-primary);
-    font-size: 0.86rem;
+    font-size: var(--text-sm);
   }
 }
 

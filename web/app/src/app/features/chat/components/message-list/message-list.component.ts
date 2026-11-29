@@ -113,7 +113,7 @@ interface AssistantVisual {
 
     .message-list__system {
       color: var(--color-text-muted);
-      font-size: 0.75rem;
+      font-size: var(--text-xs);
       justify-self: center;
     }
 
@@ -144,7 +144,7 @@ interface AssistantVisual {
       border-radius: 999px;
       color: var(--color-text-muted);
       font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', 'Courier New', monospace;
-      font-size: 0.6875rem;
+      font-size: var(--text-xs);
       padding: 0.25rem 0.625rem;
       white-space: nowrap;
     }

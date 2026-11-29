@@ -64,7 +64,7 @@ import { TooltipDirective } from '../../../../shared/ui/tooltip/tooltip.directiv
       border-radius: 0.5rem;
       color: var(--color-text-muted);
       display: flex;
-      font-size: 0.6875rem;
+      font-size: var(--text-xs);
       font-weight: 600;
       justify-content: space-between;
       letter-spacing: 0.02em;
@@ -88,7 +88,7 @@ import { TooltipDirective } from '../../../../shared/ui/tooltip/tooltip.directiv
     .tool-call-group__step {
       border-top: 1px solid var(--color-border-base);
       color: var(--color-text-muted);
-      font-size: 0.6875rem;
+      font-size: var(--text-xs);
       font-weight: 600;
       letter-spacing: 0.02em;
       margin: 0;
@@ -109,7 +109,7 @@ import { TooltipDirective } from '../../../../shared/ui/tooltip/tooltip.directiv
 
     .tool-call-group__chevron {
       display: inline-block;
-      font-size: 0.875rem;
+      font-size: var(--text-sm);
       line-height: 1;
       transform: rotate(0deg);
       transition: transform 150ms ease;

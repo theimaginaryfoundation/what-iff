@@ -53,7 +53,7 @@ import { CheckboxComponent } from '../../../../shared/ui/checkbox/checkbox.compo
     label {
       color: var(--color-text-muted);
       display: grid;
-      font-size: 0.75rem;
+      font-size: var(--text-xs);
       gap: 0.25rem;
     }
 

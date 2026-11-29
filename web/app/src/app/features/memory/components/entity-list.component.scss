@@ -11,7 +11,7 @@
 }
 
 .entity-list__summary {
-  font-size: 0.8125rem;
+  font-size: var(--text-compact);
   color: var(--color-text-secondary);
 }
 
@@ -21,13 +21,13 @@
 }
 
 .entity-list__empty {
-  font-size: 0.875rem;
+  font-size: var(--text-sm);
   margin: 1rem 0;
 }
 
 .entity-list__error {
   color: var(--color-danger, #dc2626);
-  font-size: 0.8125rem;
+  font-size: var(--text-compact);
   margin: 0;
 }
 
@@ -57,7 +57,7 @@
   border: none;
   background: transparent;
   color: var(--color-text-primary);
-  font-size: 0.875rem;
+  font-size: var(--text-sm);
   outline: none;
 }
 
@@ -65,7 +65,7 @@
   display: flex;
   align-items: center;
   gap: 0.4rem;
-  font-size: 0.75rem;
+  font-size: var(--text-xs);
   color: var(--color-text-secondary);
 }
 
@@ -75,7 +75,7 @@
   color: var(--color-text-primary);
   border-radius: 0.5rem;
   padding: 0.4rem 0.5rem;
-  font-size: 0.8125rem;
+  font-size: var(--text-compact);
   max-width: 14rem;
 }
 
@@ -108,7 +108,7 @@
 
 .entity-card__title {
   margin: 0;
-  font-size: 0.9375rem;
+  font-size: var(--text-base);
   font-weight: 600;
   color: var(--color-text-primary);
   overflow-wrap: anywhere;
@@ -116,7 +116,7 @@
 
 .entity-card__scope {
   --level-color: #0891b2;
-  font-size: 0.6875rem;
+  font-size: var(--text-xs);
   font-weight: 600;
   padding: 0.1rem 0.45rem;
   border-radius: 999px;
@@ -130,14 +130,14 @@
 
 .entity-card__updated {
   margin-left: auto;
-  font-size: 0.75rem;
+  font-size: var(--text-xs);
   color: var(--color-text-muted);
 }
 
 .entity-card__body {
   margin: 0;
   overflow-wrap: anywhere;
-  font-size: 0.875rem;
+  font-size: var(--text-sm);
   line-height: 1.5;
   color: var(--color-text-primary);
 }
@@ -170,7 +170,7 @@
   color: var(--color-text-primary);
   padding: 0.6rem 0.7rem;
   font: inherit;
-  font-size: 0.875rem;
+  font-size: var(--text-sm);
   line-height: 1.5;
 }
 
@@ -189,7 +189,7 @@
   color: var(--color-text-secondary);
   border-radius: 0.5rem;
   padding: 0.35rem 0.7rem;
-  font-size: 0.75rem;
+  font-size: var(--text-xs);
   font-weight: 500;
   cursor: pointer;
 }
@@ -212,14 +212,14 @@
 
 .entity-card__count {
   margin-right: auto;
-  font-size: 0.75rem;
+  font-size: var(--text-xs);
   color: var(--color-text-muted);
 }
 
 .entity-card__count--over,
 .entity-card__confirm {
   color: var(--color-danger, #dc2626);
-  font-size: 0.75rem;
+  font-size: var(--text-xs);
 }
 
 .entity-list__pagination {
@@ -227,6 +227,6 @@
   align-items: center;
   justify-content: center;
   gap: 0.5rem;
-  font-size: 0.75rem;
+  font-size: var(--text-xs);
   color: var(--color-text-secondary);
 }

@@ -204,23 +204,23 @@ const MAX_RADIO_CHOICES = 6;
     }
     @keyframes prompt-pulse { 50% { opacity: 0.35; } }
     @media (prefers-reduced-motion: reduce) { .prompt__dot { animation: none; } }
-    .prompt__title { font-size: 0.8125rem; font-weight: 600; margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .prompt__expiry { color: var(--text-muted); flex: none; font-size: 0.75rem; margin-left: auto; padding-right: 0.375rem; }
+    .prompt__title { font-size: var(--text-compact); font-weight: 600; margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .prompt__expiry { color: var(--text-muted); flex: none; font-size: var(--text-xs); margin-left: auto; padding-right: 0.375rem; }
     .prompt__body { display: grid; gap: 0.5rem; padding: 0.25rem 0.75rem 0.75rem; }
     .prompt__body--scroll { gap: 0.75rem; max-height: min(46vh, 24rem); overflow-y: auto; }
-    .prompt__action { font-size: 0.9375rem; font-weight: 500; margin: 0; }
-    .prompt__message { color: var(--text-secondary); font-size: 0.875rem; margin: 0; white-space: pre-wrap; }
-    .prompt__add-note { background: none; border: 0; color: var(--accent); cursor: pointer; font-size: 0.8125rem; justify-self: start; padding: 0; }
+    .prompt__action { font-size: var(--text-base); font-weight: 500; margin: 0; }
+    .prompt__message { color: var(--text-secondary); font-size: var(--text-sm); margin: 0; white-space: pre-wrap; }
+    .prompt__add-note { background: none; border: 0; color: var(--accent); cursor: pointer; font-size: var(--text-compact); justify-self: start; padding: 0; }
     .prompt__add-note:hover { text-decoration: underline; }
     .prompt__add-note:focus-visible { border-radius: 0.25rem; outline: 2px solid var(--focus-ring); outline-offset: 2px; }
     .prompt__field { display: grid; gap: 0.25rem; }
-    .prompt__field-label { color: var(--text-secondary); font-size: 0.8125rem; font-weight: 500; }
+    .prompt__field-label { color: var(--text-secondary); font-size: var(--text-compact); font-weight: 500; }
     .prompt__choices { display: grid; gap: 0.0625rem; margin-inline: -0.5rem; }
-    .prompt__check { align-items: center; display: flex; font-size: 0.875rem; gap: 0.625rem; }
-    .prompt__hint { color: var(--text-muted); font-size: 0.75rem; margin: 0; }
-    .prompt__error { color: var(--danger); font-size: 0.8125rem; margin: 0; }
-    .prompt__link { display: grid; font-size: 0.875rem; gap: 0.125rem; margin: 0; overflow-wrap: anywhere; }
-    .prompt__link-url { color: var(--text-muted); font-size: 0.8125rem; }
+    .prompt__check { align-items: center; display: flex; font-size: var(--text-sm); gap: 0.625rem; }
+    .prompt__hint { color: var(--text-muted); font-size: var(--text-xs); margin: 0; }
+    .prompt__error { color: var(--danger); font-size: var(--text-compact); margin: 0; }
+    .prompt__link { display: grid; font-size: var(--text-sm); gap: 0.125rem; margin: 0; overflow-wrap: anywhere; }
+    .prompt__link-url { color: var(--text-muted); font-size: var(--text-compact); }
   `],
 })
 export class AgentPromptCardComponent {

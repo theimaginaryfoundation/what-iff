@@ -27,7 +27,7 @@
   border-radius: 5px;
   box-sizing: border-box;
   color: var(--color-text-primary);
-  font-size: 11px;
+  font-size: var(--text-xs);
   min-height: 36px;
   outline: none;
   padding: 5px 8px 5px 26px;
@@ -57,7 +57,7 @@
   align-items: center;
   gap: 6px;
   color: var(--color-text-secondary);
-  font-size: 11px;
+  font-size: var(--text-xs);
   padding: 7px 9px;
   text-align: left;
   width: 100%;
@@ -76,7 +76,7 @@
   color: var(--color-accent-config, var(--color-accent));
   display: inline-flex;
   flex: 0 0 auto;
-  font-size: 10px;
+  font-size: var(--text-2xs);
   font-weight: 700;
   height: 18px;
   justify-content: center;
@@ -102,7 +102,7 @@
 
 .mode-card__association-picker-empty {
   color: var(--color-text-muted);
-  font-size: 12px;
+  font-size: var(--text-xs);
   padding: 7px 9px;
 }
 
@@ -111,7 +111,7 @@
   border: 1px solid var(--color-border-base);
   border-radius: 6px;
   color: var(--color-text-secondary);
-  font-size: 11px;
+  font-size: var(--text-xs);
   justify-self: end;
   padding: 4px 8px;
 }

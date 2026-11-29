@@ -4,7 +4,7 @@
     <!-- Header -->
     <div class="mb-8">
       <h1 class="text-2xl font-bold text-gray-900 dark:text-white">Image Gallery</h1>
-      <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">
+      <p class="mt-1 text-sm text-text-muted dark:text-gray-400">
         Your uploaded and AI-generated images
       </p>
     </div>
@@ -40,7 +40,7 @@
             d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z"/>
         </svg>
         <h3 class="text-lg font-medium text-gray-700 dark:text-gray-300">No images yet</h3>
-        <p class="text-sm text-gray-500 dark:text-gray-400 mt-1">
+        <p class="text-sm text-text-muted dark:text-gray-400 mt-1">
           Images you upload or generate in chats will appear here.
         </p>
       </div>
@@ -78,7 +78,7 @@
           <button
             (click)="goToPage(currentPage() - 1)"
             [disabled]="currentPage() === 1"
-            class="p-2 rounded-lg text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-800 disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer">
+            class="p-2 rounded-lg text-text-muted dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-800 disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer">
             <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7"/>
             </svg>
@@ -102,7 +102,7 @@
           <button
             (click)="goToPage(currentPage() + 1)"
             [disabled]="currentPage() === totalPages"
-            class="p-2 rounded-lg text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-800 disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer">
+            class="p-2 rounded-lg text-text-muted dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-800 disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer">
             <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/>
             </svg>
@@ -191,9 +191,9 @@
               <div class="absolute right-0 top-full mt-1 w-64 bg-gray-900 border border-gray-700 rounded-lg shadow-xl z-10 overflow-hidden">
                 <p class="text-xs text-gray-400 px-3 py-2 border-b border-gray-700">Recent threads</p>
                 @if (isLoadingThreads()) {
-                  <div class="px-3 py-4 text-center text-xs text-gray-500">Loading…</div>
+                  <div class="px-3 py-4 text-center text-xs text-text-muted">Loading…</div>
                 } @else if (recentThreads().length === 0) {
-                  <div class="px-3 py-4 text-center text-xs text-gray-500">No threads found</div>
+                  <div class="px-3 py-4 text-center text-xs text-text-muted">No threads found</div>
                 } @else {
                   @for (thread of recentThreads(); track thread.id) {
                     <button
@@ -242,7 +242,7 @@
             class="max-h-[80vh] max-w-full object-contain rounded-xl"
             [class.opacity-0]="isModalLoading()"/>
         } @else {
-          <div class="flex flex-col items-center gap-3 text-gray-500 py-12">
+          <div class="flex flex-col items-center gap-3 text-text-muted py-12">
             <svg class="w-12 h-12" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5"
                 d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z"/>

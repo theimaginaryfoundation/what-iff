@@ -43,14 +43,14 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 12px;
+  font-size: var(--text-xs);
   font-weight: 600;
 }
 
 /* Matches the app's mobile-nav breakpoint and the Search… label's mobile size. */
 @media (max-width: 1023px) {
   .app-sidebar-profile__name {
-    font-size: 1rem;
+    font-size: var(--text-base);
   }
 }
 

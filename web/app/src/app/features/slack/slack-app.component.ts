@@ -35,9 +35,9 @@ import { slackStatusClass, slackStatusLabel } from './slack-ui';
         <div class="min-w-0">
           <h3 class="text-sm font-semibold text-gray-900 dark:text-white">
             {{ personaName() }}
-            <span class="font-normal text-gray-500 dark:text-gray-400">in {{ a.team_name || a.team_id }}</span>
+            <span class="font-normal text-text-muted dark:text-gray-400">in {{ a.team_name || a.team_id }}</span>
           </h3>
-          <div class="mt-1 flex flex-wrap items-center gap-2 text-xs text-gray-500 dark:text-gray-400">
+          <div class="mt-1 flex flex-wrap items-center gap-2 text-xs text-text-muted dark:text-gray-400">
             <span [class]="ui.chip + ' ' + statusClass(a.status)" data-testid="slack-app-status">{{ statusLabel(a.status) }}</span>
             <span data-testid="slack-app-bot">&#64;{{ a.bot_name }}</span>
             @if (a.team_url) {

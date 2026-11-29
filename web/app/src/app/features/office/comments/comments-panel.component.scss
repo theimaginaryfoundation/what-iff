@@ -23,7 +23,7 @@
 .comments__title {
   color: var(--text-primary);
   flex: 1 1 auto;
-  font-size: 0.875rem;
+  font-size: var(--text-sm);
   font-weight: 600;
   margin: 0;
 }
@@ -33,14 +33,14 @@
   border: 0;
   color: var(--accent);
   cursor: pointer;
-  font-size: 0.75rem;
+  font-size: var(--text-xs);
   padding: 0.2rem 0.3rem;
 }
 
 .comments__status {
   border-bottom: 1px solid var(--border);
   color: var(--text-secondary);
-  font-size: 0.75rem;
+  font-size: var(--text-xs);
   margin: 0;
   padding: 0.35rem 0.75rem;
 
@@ -60,7 +60,7 @@
 
 .comments__empty {
   color: var(--text-secondary);
-  font-size: 0.8125rem;
+  font-size: var(--text-compact);
   margin: 0.5rem 0.25rem;
 }
 
@@ -93,7 +93,7 @@
   border-left: 3px solid #f2c94c;
   color: var(--text-secondary);
   display: -webkit-box;
-  font-size: 0.75rem;
+  font-size: var(--text-xs);
   margin: 0;
   overflow: hidden;
   padding-left: 0.45rem;
@@ -107,7 +107,7 @@
   border: 0;
   color: var(--accent);
   cursor: pointer;
-  font-size: 0.75rem;
+  font-size: var(--text-xs);
   padding: 0;
 }
 
@@ -139,7 +139,7 @@
 
 .comment__author {
   color: var(--text-primary);
-  font-size: 0.8125rem;
+  font-size: var(--text-compact);
   font-weight: 600;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -148,7 +148,7 @@
 
 .comment__time {
   color: var(--text-muted);
-  font-size: 0.6875rem;
+  font-size: var(--text-xs);
 }
 
 .comment__tools {
@@ -190,7 +190,7 @@
 
 .comment__text {
   color: var(--text-primary);
-  font-size: 0.8125rem;
+  font-size: var(--text-compact);
   line-height: 1.45;
   margin: 0;
   overflow-wrap: anywhere;

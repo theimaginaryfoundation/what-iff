@@ -115,7 +115,7 @@ import { listenForOutsideClick } from '../../../../../shared/ui';
         border-radius: 0.75rem;
         color: var(--color-text-primary);
         cursor: pointer;
-        font-size: 0.8125rem;
+        font-size: var(--text-compact);
         min-height: 2.25rem;
         padding: 0.25rem 0.75rem;
         text-align: left;
@@ -145,7 +145,7 @@ import { listenForOutsideClick } from '../../../../../shared/ui';
       .picker__option {
         border-radius: 0.5rem;
         cursor: pointer;
-        font-size: 0.8125rem;
+        font-size: var(--text-compact);
         min-height: 2rem;
         padding: 0.25rem 0.5rem;
       }
@@ -165,7 +165,7 @@ import { listenForOutsideClick } from '../../../../../shared/ui';
         border: 1px solid var(--color-border-base);
         border-radius: 999px;
         flex: none;
-        font-size: 0.6875rem;
+        font-size: var(--text-xs);
         font-weight: 600;
         line-height: 1;
         padding: 0.3125rem 0.625rem;

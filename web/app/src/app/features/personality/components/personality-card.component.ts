@@ -60,7 +60,7 @@ import { EntityMarketplaceOutletComponent } from '../../../extensions/entity-mar
               <app-entity-marketplace-outlet kind="personality" [entityId]="personality().id" />
               @if (vm().isDefault) {
                 <span
-                  class="inline-flex items-center rounded-md bg-[var(--persona-accent)]/85 px-2 py-1 text-[0.625rem] font-semibold uppercase tracking-wide text-white"
+                  class="inline-flex items-center rounded-md bg-[var(--persona-accent)]/85 px-2 py-1 text-2xs font-semibold uppercase tracking-wide text-white"
                   uiTooltip="New threads start with this personality"
                   placement="bottom"
                 >Default</span>
@@ -68,7 +68,7 @@ import { EntityMarketplaceOutletComponent } from '../../../extensions/entity-mar
               @if (!vm().isDefault) {
                 <button
                   type="button"
-                  class="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-black/35 text-[0.75rem] text-white/85 opacity-0 backdrop-blur-[8px] transition group-hover:opacity-100 hover:bg-black/55 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-white/70"
+                  class="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-black/35 text-xs text-white/85 opacity-0 backdrop-blur-[8px] transition group-hover:opacity-100 hover:bg-black/55 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-white/70"
                   uiTooltip="Make default: new threads start with this personality"
                   placement="bottom"
                   [attr.aria-label]="'Make ' + vm().name + ' default'"
@@ -86,7 +86,7 @@ import { EntityMarketplaceOutletComponent } from '../../../extensions/entity-mar
             <h3
               #cardTitle
               [id]="titleId"
-              class="truncate text-[1.0625rem] font-bold leading-tight text-white"
+              class="truncate text-base font-bold leading-tight text-white"
               [uiTooltip]="vm().name"
               truncatedOnly
               [truncationTarget]="cardTitle"

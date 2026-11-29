@@ -42,7 +42,7 @@
       </div>
     } @else {
       <!-- Placeholder -->
-      <div class="text-gray-500 dark:text-gray-400 text-sm py-1"
+      <div class="text-text-muted dark:text-gray-400 text-sm py-1"
            [class.text-gray-400]="disabled"
            [class.dark:text-text-muted]="disabled">
         {{ isFocused() ? 'Press keys to set hotkey combination...' : (placeholder || 'Click to set hotkey combination') }}
@@ -52,7 +52,7 @@
 
   <!-- Help Text -->
   @if (showHelp && !disabled) {
-    <div class="text-xs text-gray-500 dark:text-gray-400 space-y-1">
+    <div class="text-xs text-text-muted dark:text-gray-400 space-y-1">
       <p>• Press and hold a combination of keys to set the hotkey</p>
       <p>• Must include Ctrl, Alt, or Cmd/Win + at least one other key</p>
       <p>• Valid examples: Ctrl+Shift+G, Alt+R, Cmd+K</p>

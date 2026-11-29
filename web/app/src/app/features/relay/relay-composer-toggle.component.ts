@@ -91,7 +91,7 @@ export interface RelayComposerSource<B extends RelayComposerBinding> {
         border: 1px solid color-mix(in srgb, var(--color-warning) 40%, var(--color-border-base));
         border-radius: 0.5rem;
         color: var(--color-text-primary);
-        font-size: 0.75rem;
+        font-size: var(--text-xs);
         margin: 0 0 0.5rem;
         padding: 0.5rem 0.75rem;
       }
@@ -101,7 +101,7 @@ export interface RelayComposerSource<B extends RelayComposerBinding> {
       }
       .error {
         color: var(--color-danger);
-        font-size: 0.75rem;
+        font-size: var(--text-xs);
         margin: 0 0 0.5rem;
       }
       .toggle {
@@ -118,7 +118,7 @@ export interface RelayComposerSource<B extends RelayComposerBinding> {
         color: var(--color-text-muted);
         cursor: pointer;
         display: inline-flex;
-        font-size: 0.75rem;
+        font-size: var(--text-xs);
         gap: 0.5rem;
         padding: 0.3rem 0.75rem 0.3rem 0.5rem;
         transition:

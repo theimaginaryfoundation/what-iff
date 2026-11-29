@@ -94,7 +94,7 @@ export interface RelayIdKind {
         border-radius: 999px;
         color: var(--color-accent);
         display: inline-flex;
-        font-size: 0.75rem;
+        font-size: var(--text-xs);
         font-variant-numeric: tabular-nums;
         font-weight: 600;
         gap: 0.125rem;
@@ -111,7 +111,7 @@ export interface RelayIdKind {
         border: 0;
         color: inherit;
         cursor: pointer;
-        font-size: 0.875rem;
+        font-size: var(--text-sm);
         line-height: 1;
         opacity: 0.75;
         padding: 0 0.125rem;
@@ -126,7 +126,7 @@ export interface RelayIdKind {
         border: 0;
         color: var(--color-text-primary);
         flex: 1;
-        font-size: 0.8125rem;
+        font-size: var(--text-compact);
         min-width: 8rem;
         outline: 0;
         padding: 0.25rem 0.125rem;
@@ -134,7 +134,7 @@ export interface RelayIdKind {
 
       .chips__error {
         color: var(--color-danger);
-        font-size: 0.75rem;
+        font-size: var(--text-xs);
         margin: 0.25rem 0 0;
       }
     `,

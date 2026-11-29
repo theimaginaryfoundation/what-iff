@@ -55,15 +55,15 @@ export interface PromptChoicePick {
     .choice--on, .choice--on:hover { background: var(--accent-bg); }
     .choice__control { align-items: center; display: inline-flex; height: 1.25rem; }
     .choice__text { display: grid; gap: 0.0625rem; min-width: 0; }
-    .choice__label { color: var(--text-primary); font-size: 0.875rem; line-height: 1.25rem; overflow-wrap: anywhere; }
+    .choice__label { color: var(--text-primary); font-size: var(--text-sm); line-height: 1.25rem; overflow-wrap: anywhere; }
     .choice__tag {
       color: var(--accent);
-      font-size: 0.6875rem;
+      font-size: var(--text-xs);
       font-weight: 600;
       margin-left: 0.25rem;
       white-space: nowrap;
     }
-    .choice__desc { color: var(--text-muted); font-size: 0.8125rem; line-height: 1.125rem; }
+    .choice__desc { color: var(--text-muted); font-size: var(--text-compact); line-height: 1.125rem; }
   `],
 })
 export class AgentPromptChoiceComponent {

@@ -72,27 +72,27 @@
             <h2 class="text-lg font-semibold text-gray-900 dark:text-white mb-4">Details</h2>
             <div class="space-y-3 text-sm">
               <div class="flex justify-between gap-4">
-                <span class="text-gray-500 dark:text-gray-400">ID</span>
+                <span class="text-text-muted dark:text-gray-400">ID</span>
                 <span class="text-gray-900 dark:text-white font-mono break-all">{{ job()?.id }}</span>
               </div>
               <div class="flex justify-between gap-4">
-                <span class="text-gray-500 dark:text-gray-400">Schedule type</span>
+                <span class="text-text-muted dark:text-gray-400">Schedule type</span>
                 <span class="text-gray-900 dark:text-white">{{ job()?.schedule_type }}</span>
               </div>
               <div class="flex justify-between gap-4">
-                <span class="text-gray-500 dark:text-gray-400">Timezone</span>
+                <span class="text-text-muted dark:text-gray-400">Timezone</span>
                 <span class="text-gray-900 dark:text-white">{{ job()?.timezone }}</span>
               </div>
               <div class="flex justify-between gap-4">
-                <span class="text-gray-500 dark:text-gray-400">Next run</span>
+                <span class="text-text-muted dark:text-gray-400">Next run</span>
                 <span class="text-gray-900 dark:text-white">{{ formatDate($safeNavigationMigration(job()?.next_run_at)) }}</span>
               </div>
               <div class="flex justify-between gap-4">
-                <span class="text-gray-500 dark:text-gray-400">Last run</span>
+                <span class="text-text-muted dark:text-gray-400">Last run</span>
                 <span class="text-gray-900 dark:text-white">{{ formatDate($safeNavigationMigration(job()?.last_run_at)) }}</span>
               </div>
               <div class="flex justify-between gap-4">
-                <span class="text-gray-500 dark:text-gray-400">Run count</span>
+                <span class="text-text-muted dark:text-gray-400">Run count</span>
                 <span class="text-gray-900 dark:text-white">{{ job()?.run_count }}</span>
               </div>
               @if (job()?.last_error) {
@@ -125,12 +125,12 @@
                     placeholder="Search chats (min 3 chars)"
                     />
                   @if (showChatSearchHint()) {
-                    <div class="text-xs text-gray-500 dark:text-gray-400 mt-2 px-1">
+                    <div class="text-xs text-text-muted dark:text-gray-400 mt-2 px-1">
                       Type at least 3 characters to search.
                     </div>
                   }
                   @if (isLoadingChats()) {
-                    <div class="text-xs text-gray-500 dark:text-gray-400 mt-2 px-1">
+                    <div class="text-xs text-text-muted dark:text-gray-400 mt-2 px-1">
                       Loading chats…
                     </div>
                   }
@@ -188,7 +188,7 @@
                 </span>
               }
               @if (attachedRituals().length === 0) {
-                <span class="text-sm text-gray-500 dark:text-gray-400">No skills attached.</span>
+                <span class="text-sm text-text-muted dark:text-gray-400">No skills attached.</span>
               }
             </div>
             <!-- Add skill dropdown -->
@@ -206,7 +206,7 @@
                     class="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-gray-50 dark:bg-gray-700 text-gray-900 dark:text-white px-3 py-2 text-sm focus:ring-indigo-500 focus:border-indigo-500"
                     placeholder="Search skills…"/>
                   @if (isLoadingRituals()) {
-                    <div class="text-xs text-gray-500 mt-2 px-1">Loading…</div>
+                    <div class="text-xs text-text-muted mt-2 px-1">Loading…</div>
                   }
                   <ul class="max-h-48 overflow-auto mt-2 space-y-1">
                     @for (r of ritualOptions(); track r) {
@@ -219,7 +219,7 @@
                     }
                     @if (!isLoadingRituals() && ritualOptions().length === 0) {
                       <li
-                      class="text-xs text-gray-500 dark:text-gray-400 px-2 py-1.5">No results</li>
+                      class="text-xs text-text-muted dark:text-gray-400 px-2 py-1.5">No results</li>
                     }
                   </ul>
                 </div>
@@ -357,7 +357,7 @@
               <div class="mt-4 p-4 rounded-lg bg-gray-50 dark:bg-gray-700/40">
                 <div class="text-sm font-medium text-gray-900 dark:text-white">Preview</div>
                 <div class="text-sm text-gray-700 dark:text-gray-300 mt-1">{{ preview()?.human_summary }}</div>
-                <div class="text-xs text-gray-500 dark:text-gray-400 mt-2">
+                <div class="text-xs text-text-muted dark:text-gray-400 mt-2">
                   type: {{ preview()?.schedule_type }} · tz: {{ preview()?.timezone }}
                 </div>
                 <div class="mt-3">

@@ -20,7 +20,7 @@
   </div>
 
   <div>
-    <p id="confirmation-modal-message" class="text-sm text-gray-500 dark:text-gray-400 whitespace-pre-wrap">
+    <p id="confirmation-modal-message" class="text-sm text-text-muted dark:text-gray-400 whitespace-pre-wrap">
       {{ confirmationService.message() }}
     </p>
   </div>
@@ -30,7 +30,7 @@
       <button (click)="onCancel()"
               [disabled]="confirmationService.isLoading()"
               type="button"
-              class="text-gray-500 bg-white hover:bg-gray-100 focus:ring-4 focus:outline-none focus:ring-gray-300 rounded-lg border border-gray-200 text-sm font-medium px-5 py-2.5 hover:text-gray-900 focus:z-10 dark:bg-gray-700 dark:text-gray-300 dark:border-gray-500 dark:hover:text-white dark:hover:bg-gray-600 dark:focus:ring-gray-600 disabled:opacity-50 disabled:cursor-not-allowed">
+              class="text-text-muted bg-white hover:bg-gray-100 focus:ring-4 focus:outline-none focus:ring-gray-300 rounded-lg border border-gray-200 text-sm font-medium px-5 py-2.5 hover:text-gray-900 focus:z-10 dark:bg-gray-700 dark:text-gray-300 dark:border-gray-500 dark:hover:text-white dark:hover:bg-gray-600 dark:focus:ring-gray-600 disabled:opacity-50 disabled:cursor-not-allowed">
         {{ confirmationService.cancelText() }}
       </button>
     }

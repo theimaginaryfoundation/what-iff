@@ -105,8 +105,8 @@ Render it only while the count is above 0 (both adopters do).
 
 ## Type sizes
 
-- New font sizes come from the type ramp in `src/styles/typography.scss`: `var(--text-sm)` in styles, `text-sm` in templates. The steps are `2xs` 10px, `xs` 12px, `compact` 13px, `sm` 14px, `base` 16px, `md` 18px, `lg` 20px, `xl` 24px, `2xl` 30px, `3xl` 36px. Note that `text-lg`, `text-xl`, `text-2xl` and `text-3xl` follow this ramp, not Tailwind's defaults.
-- Avoid raw `px` and ad-hoc `rem` font sizes and `text-[…]` arbitrary sizes. Older screens still have plenty; moving them onto the ramp (with a CI check) is a separate, coordinated change.
+- Every font size comes from the type ramp in `src/styles/typography.scss`: `var(--text-sm)` in styles, `text-sm` in templates. The steps are `2xs` 10px, `xs` 12px, `compact` 13px, `sm` 14px, `base` 16px, `md` 18px, `lg` 20px, `xl` 24px, `2xl` 30px, `3xl` 36px. Note that `text-lg`, `text-xl`, `text-2xl` and `text-3xl` follow this ramp, not Tailwind's defaults.
+- No raw `px` or ad-hoc `rem` font sizes, and no `text-[…]` arbitrary sizes. `npm run lint:font-sizes` (run in CI) enforces this. Exempt: glyphs inside fixed-size badges below the ramp, display glyphs above it (both still in `rem`), and relative units (`em`, `%`).
 - Readable text starts at `--text-xs`. `--text-2xs` is for counters and badges only.
-- Size text in `rem` so it follows the **Text size** preference (Settings → Profile), which scales the root font size per device. `px` font sizes ignore it. Breakpoints stay in `px`, so a larger text size doesn't switch a tablet into the phone layout the way browser zoom does. Check new UI at Larger as well as Default.
+- Everything is `rem`, so it follows the **Text size** preference (Settings → Profile), which scales the root font size per device. Breakpoints stay in `px`, so a larger text size doesn't switch a tablet into the phone layout the way browser zoom does. Check new UI at Larger as well as Default.
 - Text inside a fixed-width column (the 320px side panel, cards) must be able to wrap: give long user content `overflow-wrap: anywhere`, and give flex and grid children `min-width: 0` so one long URL can't widen the column.

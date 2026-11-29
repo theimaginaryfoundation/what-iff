@@ -28,7 +28,7 @@ import { TooltipDirective } from '../../../shared/ui/tooltip/tooltip.directive';
         border: 1px dashed color-mix(in srgb, var(--provenance-color) 55%, var(--color-border-base));
         border-radius: 999px;
         color: var(--provenance-color);
-        font-size: 0.6875rem;
+        font-size: var(--text-xs);
         font-weight: 600;
         line-height: 1.2;
         max-width: 14rem;

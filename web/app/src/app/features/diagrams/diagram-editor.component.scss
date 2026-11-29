@@ -26,13 +26,13 @@
 
 .diagram-editor__bar-label {
   color: var(--text-secondary);
-  font-size: 0.75rem;
+  font-size: var(--text-xs);
   margin-right: 0.25rem;
 }
 
 .diagram-editor__bar-error {
   color: var(--danger);
-  font-size: 0.75rem;
+  font-size: var(--text-xs);
   margin-left: 0.5rem;
 }
 
@@ -57,7 +57,7 @@
 
 .diagram-editor__status {
   color: var(--text-secondary);
-  font-size: 0.875rem;
+  font-size: var(--text-sm);
   inset: 0;
   padding: 1rem;
   position: absolute;

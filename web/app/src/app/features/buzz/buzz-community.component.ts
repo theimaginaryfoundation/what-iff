@@ -32,7 +32,7 @@ type Editor = 'invite' | 'attestation' | null;
       <div class="flex flex-wrap items-start justify-between gap-3 p-4">
         <div class="min-w-0">
           <h4 class="text-sm font-semibold text-gray-900 dark:text-white">{{ c.name }}</h4>
-          <div class="mt-1 flex flex-wrap items-center gap-2 text-xs text-gray-500 dark:text-gray-400">
+          <div class="mt-1 flex flex-wrap items-center gap-2 text-xs text-text-muted dark:text-gray-400">
             <span [class]="ui.chip + ' ' + statusClass(c.status)" data-testid="buzz-community-status">{{ statusLabel(c.status) }}</span>
             <span class="break-all">{{ c.relay_url }}</span>
             @if (c.attested) {

@@ -105,7 +105,7 @@ import { formatToolPayload, summarizeToolCall, toolCallDisplayName, toolCallFail
     .tool-call__side {
       color: var(--color-text-muted);
       flex-shrink: 0;
-      font-size: 0.625rem;
+      font-size: var(--text-2xs);
       gap: 0.5rem;
       font-family: 'Outfit', sans-serif;
     }
@@ -137,7 +137,7 @@ import { formatToolPayload, summarizeToolCall, toolCallDisplayName, toolCallFail
 
     .tool-call__name {
       color: var(--color-text-primary);
-      font-size: 0.6875rem;
+      font-size: var(--text-xs);
       font-weight: 600;
       text-transform: lowercase;
       white-space: nowrap;
@@ -145,18 +145,18 @@ import { formatToolPayload, summarizeToolCall, toolCallDisplayName, toolCallFail
 
     .tool-call__summary {
       color: var(--color-text-muted);
-      font-size: 0.6875rem;
+      font-size: var(--text-xs);
       overflow-wrap: anywhere;
       white-space: normal;
     }
 
     .tool-call__status {
-      font-size: 0.625rem;
+      font-size: var(--text-2xs);
     }
 
     .tool-call__chevron {
       display: inline-block;
-      font-size: 0.875rem;
+      font-size: var(--text-sm);
       line-height: 1;
       transform: rotate(0deg);
       transition: transform 150ms ease;
@@ -181,7 +181,7 @@ import { formatToolPayload, summarizeToolCall, toolCallDisplayName, toolCallFail
 
     .tool-call__section-label {
       color: var(--color-text-muted);
-      font-size: 0.625rem;
+      font-size: var(--text-2xs);
       font-weight: 600;
       letter-spacing: 0.04em;
       margin: 0;
@@ -196,7 +196,7 @@ import { formatToolPayload, summarizeToolCall, toolCallDisplayName, toolCallFail
       overflow-y: auto;
       padding: 0.5rem 0.625rem;
       color: var(--color-text-secondary);
-      font-size: 0.75rem;
+      font-size: var(--text-xs);
       margin: 0;
       overflow-x: auto;
       overflow-wrap: anywhere;
@@ -207,7 +207,7 @@ import { formatToolPayload, summarizeToolCall, toolCallDisplayName, toolCallFail
     .tool-call__details {
       justify-self: start;
       color: var(--color-accent);
-      font-size: 0.6875rem;
+      font-size: var(--text-xs);
       text-decoration: underline;
       text-underline-offset: 2px;
     }

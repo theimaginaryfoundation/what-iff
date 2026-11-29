@@ -63,7 +63,7 @@ const VIEWPORT_GUTTER = 8;
 
     .attachment-preview__empty {
       color: var(--color-text-muted);
-      font-size: 0.75rem;
+      font-size: var(--text-xs);
     }
   `],
   host: {

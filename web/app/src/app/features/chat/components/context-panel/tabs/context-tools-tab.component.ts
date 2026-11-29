@@ -203,7 +203,7 @@ type ToolContextTab = 'available' | 'history';
 
       h3 {
         margin: 0;
-        font-size: 0.75rem;
+        font-size: var(--text-xs);
         text-transform: uppercase;
         letter-spacing: 0.06em;
         color: var(--color-text-muted);
@@ -221,7 +221,7 @@ type ToolContextTab = 'available' | 'history';
         color: var(--color-text-muted);
         cursor: pointer;
         flex: 1;
-        font-size: 0.625rem;
+        font-size: var(--text-2xs);
         font-weight: 700;
         padding: 0.3125rem 0;
       }
@@ -233,7 +233,7 @@ type ToolContextTab = 'available' | 'history';
 
       h4 {
         margin: 0 0 0.35rem;
-        font-size: 0.8rem;
+        font-size: var(--text-compact);
         color: var(--color-text-muted);
         text-transform: uppercase;
       }
@@ -272,13 +272,13 @@ type ToolContextTab = 'available' | 'history';
       }
 
       .tool-item span {
-        font-size: 0.8125rem;
+        font-size: var(--text-compact);
         font-weight: 600;
       }
 
       .tool-item small {
         color: var(--color-text-muted);
-        font-size: 0.75rem;
+        font-size: var(--text-xs);
       }
 
       .visually-hidden {
@@ -310,14 +310,14 @@ type ToolContextTab = 'available' | 'history';
         border: 1px solid var(--color-border-base);
         border-radius: 0.75rem;
         color: var(--color-text-primary);
-        font-size: 0.8125rem;
+        font-size: var(--text-compact);
         padding: 0.5rem 0.75rem;
         width: 100%;
       }
 
       .finder__count {
         color: var(--color-text-muted);
-        font-size: 0.75rem;
+        font-size: var(--text-xs);
         margin: 0.25rem 0 0;
       }
 
@@ -338,17 +338,17 @@ type ToolContextTab = 'available' | 'history';
 
       .history-item time {
         color: var(--color-text-muted);
-        font-size: 0.625rem;
+        font-size: var(--text-2xs);
         text-transform: uppercase;
       }
 
       .history-item strong {
-        font-size: 0.8125rem;
+        font-size: var(--text-compact);
       }
 
       .history-item span {
         color: var(--color-text-secondary);
-        font-size: 0.75rem;
+        font-size: var(--text-xs);
         overflow-wrap: anywhere;
       }
 
@@ -361,7 +361,7 @@ type ToolContextTab = 'available' | 'history';
 
       .label {
         color: var(--color-text-muted);
-        font-size: 0.75rem;
+        font-size: var(--text-xs);
         font-weight: 700;
         text-transform: uppercase;
       }
@@ -373,7 +373,7 @@ type ToolContextTab = 'available' | 'history';
 
       .mcp-section {
         color: var(--color-text-secondary);
-        font-size: 0.8125rem;
+        font-size: var(--text-compact);
       }
 
       .mcp-grid {
@@ -400,34 +400,34 @@ type ToolContextTab = 'available' | 'history';
 
       .skill-name code {
         color: var(--color-text-muted);
-        font-size: 0.7rem;
+        font-size: var(--text-xs);
         margin-left: 0.25rem;
       }
 
       .mcp-grid button {
         border: 1px solid var(--color-border-base);
         border-radius: 0.45rem;
-        font-size: 0.72rem;
+        font-size: var(--text-xs);
         padding: 0.2rem 0.45rem;
       }
 
       .state {
         color: var(--color-text-muted);
         margin: 0;
-        font-size: 0.85rem;
+        font-size: var(--text-sm);
       }
 
       .error {
         color: var(--color-danger);
         margin: 0;
-        font-size: 0.85rem;
+        font-size: var(--text-sm);
       }
 
       .link {
         background: transparent;
         border: 0;
         color: var(--color-accent);
-        font-size: 0.8rem;
+        font-size: var(--text-compact);
         justify-self: start;
         padding: 0;
       }

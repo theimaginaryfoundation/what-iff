@@ -111,6 +111,12 @@ jobs:
         working-directory: web/app
         run: npm run e2e:check-visual-coverage
 
+      # Font sizes come from the type ramp (src/styles/typography.scss) so they follow the
+      # Text size preference and stay on the scale. Static, like the checks above.
+      - name: Check font sizes use the type ramp
+        working-directory: web/app
+        run: npm run lint:font-sizes
+
       # The design review report reads git history and committed baselines,
       # so its failure mode is a wrong answer rather than a crash — a broken
       # merge-base calculation still renders a perfectly plausible report of

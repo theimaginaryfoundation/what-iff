@@ -41,7 +41,7 @@ type BindingFlag = 'allow_unrestricted' | 'inbound_enabled' | 'answer_agents';
               <span class="ml-1 font-normal" [class]="ui.hint">private</span>
             }
           </div>
-          <div class="mt-1 flex flex-wrap items-center gap-2 text-xs text-gray-500 dark:text-gray-400">
+          <div class="mt-1 flex flex-wrap items-center gap-2 text-xs text-text-muted dark:text-gray-400">
             <span [class]="ui.chip + ' ' + statusClass(b.status)" data-testid="slack-binding-status">{{
               b.status === 'active' ? 'Connected' : 'Broken'
             }}</span>
@@ -112,7 +112,7 @@ type BindingFlag = 'allow_unrestricted' | 'inbound_enabled' | 'answer_agents';
         />
         <span>
           Answer other apps' bots
-          <span class="block text-gray-500 dark:text-gray-400">
+          <span class="block text-text-muted dark:text-gray-400">
             Off by default. Bots may mention the persona a few times in a row; then it wraps up, and a person has to speak before it answers
             bots again.
           </span>
@@ -120,7 +120,7 @@ type BindingFlag = 'allow_unrestricted' | 'inbound_enabled' | 'answer_agents';
       </label>
       <details class="mt-3 text-xs text-gray-700 dark:text-gray-300">
         <summary class="cursor-pointer select-none">Who can mention the persona here</summary>
-        <p class="mt-2 text-gray-500 dark:text-gray-400">
+        <p class="mt-2 text-text-muted dark:text-gray-400">
           Slack member ids (open a profile, ⋮, Copy member ID). Press Enter, comma or Space after each id, or paste a whole list. An empty
           allow list means anyone in the channel, and deny always wins. Each answer is a turn on your account, in a channel other people can
           read.

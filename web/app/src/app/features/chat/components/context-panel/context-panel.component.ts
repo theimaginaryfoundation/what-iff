@@ -154,7 +154,7 @@ import { TooltipDirective } from '../../../../shared/ui/tooltip/tooltip.directiv
         color: var(--color-text-secondary);
         display: flex;
         flex-shrink: 0;
-        font-size: 0.625rem;
+        font-size: var(--text-2xs);
         font-weight: 700;
         justify-content: space-between;
         letter-spacing: 0.06em;
@@ -200,7 +200,7 @@ import { TooltipDirective } from '../../../../shared/ui/tooltip/tooltip.directiv
 
         .context-panel__header {
           color: var(--color-text-primary);
-          font-size: 0.875rem;
+          font-size: var(--text-sm);
           padding-block: 0.5rem;
           padding-inline: 0.75rem;
         }
