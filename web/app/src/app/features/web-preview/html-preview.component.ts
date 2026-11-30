@@ -18,7 +18,7 @@ import { SiteFrameComponent } from './site-frame.component';
   host: { style: 'display: block; height: 100%;' },
   template: `
     @if (hasSite) {
-      <app-site-frame [file]="file()" [html]="html()" />
+      <app-site-frame [file]="file()" [html]="live() ? html() : null" />
     } @else {
       <app-html-page-frame [file]="file()" [html]="html()" />
     }
@@ -29,4 +29,10 @@ export class HtmlPreviewComponent {
   readonly file = input.required<FileAttachment>();
   /** The page's text as it is now, an editor's unsaved text included. */
   readonly html = input.required<string>();
+  /**
+   * Whether html is an editor's live text, served in place of the stored page. A viewer's is
+   * not: the site serves the stored file, so the page reloads when it changes elsewhere (an
+   * agent or job editing it), as it does for the files it uses.
+   */
+  readonly live = input(false);
 }
