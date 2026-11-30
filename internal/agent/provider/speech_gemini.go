@@ -67,7 +67,9 @@ type geminiInteractionRequest struct {
 type geminiInteractionInput struct {
 	Type    string                     `json:"type"`
 	Content []geminiInteractionContent `json:"content,omitempty"`
-	FileURI string                     `json:"file_uri,omitempty"`
+	// An audio input names an uploaded file by its URI and type ({"type":"audio"}).
+	URI      string `json:"uri,omitempty"`
+	MIMEType string `json:"mime_type,omitempty"`
 }
 
 type geminiInteractionContent struct {
@@ -167,7 +169,7 @@ func (c *geminiSpeechClient) Transcribe(ctx context.Context, req TranscriptionRe
 	}
 	body := geminiInteractionRequest{
 		Model: req.Model,
-		Input: []geminiInteractionInput{{Type: "file", FileURI: file.URI}},
+		Input: []geminiInteractionInput{{Type: "audio", URI: file.URI, MIMEType: req.Format.MIMEType()}},
 	}
 	var out geminiInteraction
 	if err := c.postJSON(ctx, c.nativeBase+"/interactions", c.headers(), body, &out); err != nil {
