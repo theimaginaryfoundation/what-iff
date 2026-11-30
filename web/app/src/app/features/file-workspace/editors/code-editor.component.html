@@ -56,6 +56,7 @@
           class="code-editor__page"
           [file]="file()"
           [html]="previewText()"
+          [live]="true"
           (pageMessage)="onPageMessage($event)"
           (scriptServed)="pageComments.scriptsChanged()"
         />

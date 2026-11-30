@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { cssReferences, pageReferences, rewriteCss, rewritePage, serializePage, servedType, siblingName } from './page-assets';
+import { cssReferences, pageLinks, pageReferences, rewriteCss, rewritePage, serializePage, servedType, siblingName } from './page-assets';
 
 const parse = (html: string) => new DOMParser().parseFromString(html, 'text/html');
 
@@ -66,6 +66,15 @@ describe('page references', () => {
     expect(html).toContain('src="blob:logo"');
     expect(html).toContain('srcset="blob:logo 1x, big.png 2x"');
     expect(html).toContain('src="gone.png"');
+  });
+});
+
+describe('page links', () => {
+  it('lists relative links, not fragments, absolute paths or other schemes', () => {
+    const doc = parse(`<a href="about.html">About</a><a href="./docs/intro.html?x=1#top">Intro</a>
+      <a href="#section">Jump</a><a href="/root.html">Root</a><a href="https://example.com">Out</a>
+      <a href="mailto:a@b.c">Mail</a><map><area href="about.html"></map>`);
+    expect(pageLinks(doc)).toEqual(['about.html', './docs/intro.html']);
   });
 });
 

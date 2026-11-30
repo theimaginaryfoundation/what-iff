@@ -106,6 +106,7 @@ export class HtmlPageFrameComponent {
     const parts: string[] = [];
     if (page.missing.length) parts.push(`Not in this folder: ${list(page.missing)}.`);
     if (page.skipped.length) parts.push(`Not loaded, as a page on its own loads at most a few hundred files: ${list(page.skipped)}.`);
+    if (page.links.length) parts.push(`Links to other pages don't open from a page on its own: ${list(page.links)}.`);
     return parts.join(' ') || null;
   });
 
