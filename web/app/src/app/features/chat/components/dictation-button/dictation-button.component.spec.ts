@@ -8,6 +8,7 @@ import { SpeechService } from '../../../../core/services/speech.service';
 import { ChatSendGate } from '../../services/chat-send-gate';
 import { RecorderDeps } from './clip-recorder';
 import { DictationButtonComponent } from './dictation-button.component';
+import { TalkKeyService, defaultTalkKey } from './talk-key';
 
 /** A browser whose microphone and Web Audio are stand-ins. */
 function fakeBrowser(opts: { deny?: boolean } = {}) {
@@ -117,6 +118,112 @@ describe('DictationButtonComponent', () => {
     expect(clip.seconds).toBeCloseTo(4.2);
     expect(chatId).toBe('chat-1');
     expect(browser.track.stop).toHaveBeenCalled();
+  });
+
+  describe('the talk key', () => {
+    let clock = 0;
+    const flush = () => new Promise(r => setTimeout(r));
+    const key = (type: 'keydown' | 'keyup', init: KeyboardEventInit = {}) => {
+      const k = TestBed.inject(TalkKeyService).key();
+      const event = new KeyboardEvent(type, {
+        code: k.code,
+        key: k.code === 'Space' ? ' ' : k.code,
+        ctrlKey: type === 'keydown' && k.ctrl,
+        altKey: type === 'keydown' && k.alt,
+        shiftKey: type === 'keydown' && k.shift,
+        metaKey: type === 'keydown' && k.meta,
+        cancelable: true,
+        ...init,
+      });
+      document.dispatchEvent(event);
+      return event;
+    };
+    async function setup() {
+      localStorage.removeItem('whatiff.talk-key');
+      const browser = await render(MODEL);
+      TestBed.inject(TalkKeyService).reset();
+      clock = 0;
+      component.now = () => clock;
+      return browser;
+    }
+
+    it('records while held and transcribes when let go, typing nothing', async () => {
+      const browser = await setup();
+      const texts: string[] = [];
+      component.transcribed.subscribe(t => texts.push(t));
+      const down = key('keydown');
+      expect(down.defaultPrevented).toBe(true);
+      expect(component.state()).toBe('starting');
+      browser.grant();
+      await flush();
+      expect(component.state()).toBe('recording');
+      expect(key('keydown', { repeat: true }).defaultPrevented).toBe(true);
+      browser.advance(2000);
+      clock = 2000;
+      key('keyup');
+      await flush();
+      expect(texts).toEqual(['Pick up milk']);
+      expect(component.state()).toBe('idle');
+    });
+
+    it('keeps recording after a tap, until the next press', async () => {
+      const browser = await setup();
+      key('keydown');
+      browser.grant();
+      await flush();
+      clock = 120;
+      key('keyup');
+      await flush();
+      expect(component.state()).toBe('recording');
+      browser.advance(5000);
+      clock = 5000;
+      key('keydown');
+      await flush();
+      key('keyup');
+      expect(speech.transcribe).toHaveBeenCalledTimes(1);
+      expect(component.state()).toBe('idle');
+    });
+
+    it('gives the microphone back when let go while the browser is still asking', async () => {
+      const browser = await setup();
+      key('keydown');
+      clock = 900;
+      key('keyup');
+      browser.grant();
+      await flush();
+      expect(component.state()).toBe('idle');
+      expect(browser.track.stop).toHaveBeenCalled();
+      expect(speech.transcribe).not.toHaveBeenCalled();
+    });
+
+    it('lets go when the window loses the keyboard mid-hold, as the release will not come', async () => {
+      const browser = await setup();
+      key('keydown');
+      browser.grant();
+      await flush();
+      browser.advance(1500);
+      window.dispatchEvent(new Event('blur'));
+      await flush();
+      expect(speech.transcribe).toHaveBeenCalledTimes(1);
+    });
+
+    it('takes only its own key, with exactly its modifiers, and the one chosen in Settings', async () => {
+      await setup();
+      const plain = new KeyboardEvent('keydown', { code: 'Space', key: ' ', cancelable: true });
+      document.dispatchEvent(plain);
+      expect(plain.defaultPrevented).toBe(false);
+      expect(component.state()).toBe('idle');
+
+      TestBed.inject(TalkKeyService).set({ ...defaultTalkKey(false), code: 'KeyD', shift: true });
+      expect(key('keydown').defaultPrevented).toBe(true);
+      expect(component.state()).toBe('starting');
+      component.discard();
+    });
+
+    it('names the key in the button’s label', async () => {
+      await setup();
+      expect(button()!.getAttribute('aria-label')).toContain(`hold ${TestBed.inject(TalkKeyService).label()} to talk`);
+    });
   });
 
   it('discards on Escape, sending nothing', async () => {

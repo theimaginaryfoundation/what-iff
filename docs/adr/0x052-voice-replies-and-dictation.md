@@ -309,6 +309,11 @@ With a dictation model set, the composer gets a **microphone** button beside Sen
 
 - Pressing it asks for microphone permission the first time, then records, showing a timer and a level meter.
 - Pressing it again stops and transcribes; **Escape** cancels and discards the clip.
+- On a keyboard, the **talk key** does the same without the mouse: holding it records until it is let go (then transcribes); a tap (under 300 ms) starts a recording that goes on until the next press.
+  It defaults to ⌥Space on a Mac and Ctrl+Space elsewhere, which no OS takes out of the box (⌘Space and ⌃Space are the Mac's Spotlight and input sources, Alt+Space is Windows' window menu, and the page never sees those).
+  It is a physical key (`KeyboardEvent.code`), as Option changes the character a Mac types, and it is kept per device in Settings, as which keys an OS leaves free differs; a key that would type, or a skill's hotkey, is refused.
+  A hold ends when the key or one of its modifiers comes up, or when the window loses the keyboard (switching away, the tab hidden), as that release would never arrive; let go while the browser is still asking for the microphone, nothing is recorded.
+  Settings shows it only on a device with a keyboard and a fine pointer.
 - The transcript is inserted at the caret, and the composer keeps focus. Dictation never sends: the person reads, edits, and sends as usual.
 - Recording stops any reply that is playing, and nothing autoplays while it records.
 - A clip is limited to the model's `max_input` or five minutes, whichever is shorter; recording stops at the limit and says so.
