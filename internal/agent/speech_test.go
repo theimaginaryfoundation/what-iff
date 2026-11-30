@@ -211,6 +211,8 @@ func TestWAVSeconds(t *testing.T) {
 		"block align inconsistent": forge(32, 1, true),
 		"rate out of range":        forge(24, 1, false),
 		"no fmt chunk":             append([]byte("RIFF\x00\x00\x00\x00WAVEdata\x00\x00\x00\x00"), make([]byte, 64)...),
+		// A chunk before fmt claiming 4 GB: past the end, however it is added up.
+		"chunk size past the end": append([]byte("RIFF\x00\x00\x00\x00WAVELIST\xff\xff\xff\xff"), wavClip(1)[12:]...),
 	} {
 		_, ok := wavSeconds(b)
 		require.False(t, ok, name)

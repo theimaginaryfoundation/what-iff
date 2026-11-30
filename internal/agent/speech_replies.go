@@ -243,6 +243,9 @@ func (a *Agent) runSpeechWorker(ctx context.Context, userID uuid.UUID, l speechL
 	if errors.Is(err, datastore.ErrSpeechLeaseLost) {
 		return // another worker has the track now, or it's gone
 	}
+	if err != nil && ctx.Err() == nil {
+		a.logger.Warn("speech track failed", zap.String("track_id", l.trackID.String()), zap.String("code", code), zap.Error(err))
+	}
 	if ctx.Err() != nil && status != models.SpeechTrackComplete {
 		// Shutting down, whatever step it cut short, is not the track's end: leave it open for
 		// the next request to resume.
@@ -262,14 +265,15 @@ const speechInterrupted = "cancelled"
 // and says how the track ends. It resumes from the text its segments read, not their
 // number, so a track cut differently before (by the live speaker, or by older rules)
 // carries on where it stopped; segments the text no longer starts with are withdrawn.
-// ErrSpeechLeaseLost means another worker took the track: it writes nothing more.
+// ErrSpeechLeaseLost means another worker took the track: it writes nothing more. Any
+// other error is what failed the track, for the log; the status and code still say how it ends.
 func (a *Agent) synthesizeTrack(ctx context.Context, userID uuid.UUID, l speechLease, v voice, spoken string) (models.SpeechTrackStatus, string, error) {
 	track, err := a.ds.GetSpeechTrack(ctx, userID, l.trackID)
 	if errors.Is(err, datastore.ErrSpeechTrackNotFound) {
 		return "", "", datastore.ErrSpeechLeaseLost
 	}
 	if err != nil {
-		return models.SpeechTrackFailed, "internal_error", nil
+		return models.SpeechTrackFailed, "internal_error", err
 	}
 	said := make([]string, len(track.Segments))
 	for i, seg := range track.Segments {
@@ -286,7 +290,7 @@ func (a *Agent) synthesizeTrack(ctx context.Context, userID uuid.UUID, l speechL
 	}
 	client, err := provider.NewSpeechClient(v.target.spec.Adapter, v.target.endpoint)
 	if err != nil {
-		return models.SpeechTrackFailed, "internal_error", nil
+		return models.SpeechTrackFailed, "internal_error", err
 	}
 	format := preferredSpeechFormat(v.target.spec)
 	// The characters already synthesised for this track (a worker taking over one whose
@@ -305,7 +309,7 @@ func (a *Agent) synthesizeTrack(ctx context.Context, userID uuid.UUID, l speechL
 		}
 		decision, allowed, err := a.checkSpeechQuota(ctx, userID)
 		if err != nil {
-			return models.SpeechTrackFailed, "internal_error", nil
+			return models.SpeechTrackFailed, "internal_error", err
 		}
 		if !allowed {
 			return models.SpeechTrackStopped, models.ErrCodeQuotaExceeded, nil
@@ -330,7 +334,7 @@ func (a *Agent) synthesizeTrack(ctx context.Context, userID uuid.UUID, l speechL
 			return "", "", datastore.ErrSpeechLeaseLost
 		case err != nil:
 			a.deleteSpeechFiles(context.WithoutCancel(ctx), []string{key})
-			return models.SpeechTrackFailed, "internal_error", nil
+			return models.SpeechTrackFailed, "internal_error", err
 		}
 		trackChars += usage.Characters
 		a.recordSpeech(ctx, decision, userID, track.ChatID, v, usage, trackChars)

@@ -174,8 +174,9 @@ func (h *Handler) Transcribe(w http.ResponseWriter, r *http.Request) {
 		handlerutils.RespondWithError(w, h.logger, http.StatusRequestEntityTooLarge, models.ErrCodeClipTooLong, err.Error(), nil)
 	case handlerutils.RespondIfUtilityRoleUnavailable(w, h.logger, err):
 	case handlerutils.RespondIfProviderNotConfigured(w, h.logger, err):
-	case errors.Is(err, r.Context().Err()):
-		// The person cancelled; nobody is waiting for an answer.
+	case r.Context().Err() != nil:
+		// The request ended (the person cancelled or left): nobody is waiting for an answer,
+		// and net/http closes the connection.
 	default:
 		handlerutils.RespondWithError(w, h.logger, http.StatusBadGateway, models.ErrCodeBadGateway, "Couldn't transcribe that recording. Try again.", err)
 	}
@@ -325,7 +326,8 @@ func (h *Handler) Preview(w http.ResponseWriter, r *http.Request) {
 		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, err.Error(), nil)
 	case errors.Is(err, agent.ErrVoiceUnavailable):
 		handlerutils.RespondWithError(w, h.logger, http.StatusConflict, models.ErrCodeVoiceUnavailable, err.Error(), nil)
-	case errors.Is(err, r.Context().Err()):
+	case r.Context().Err() != nil:
+		// The request ended (the person cancelled or left): nobody is waiting for the audio.
 	default:
 		handlerutils.RespondWithError(w, h.logger, http.StatusBadGateway, models.ErrCodeBadGateway, "Couldn't make the preview. Try again.", err)
 	}

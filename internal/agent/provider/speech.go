@@ -113,7 +113,9 @@ func orDefault(v, fallback string) string {
 
 // maxSpeechAudioBytes caps an audio answer or download. A segment is at most a
 // model's MaxInputChars: about two minutes of speech, under 6 MB even as Gemini's
-// 24 kHz WAV, and base64 in a JSON answer adds a third.
+// 24 kHz WAV, and base64 in a JSON answer adds a third, so about 8 MB at most. The
+// cap is twice that; an answer over it is refused with an error naming the cap, not
+// cut short. A model whose segments could be longer needs a lower MaxInputChars.
 const maxSpeechAudioBytes = 16 << 20
 
 // speechHTTP is the HTTP plumbing the speech clients share, on top of the image
