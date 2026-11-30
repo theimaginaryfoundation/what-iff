@@ -700,6 +700,8 @@ let nextPreviewId = 0;
       .composer__body {
         margin-inline: auto;
         max-width: min(100%, 720px);
+        /* A grid item, so without this it is at least as wide as the controls row's content. */
+        min-width: 0;
         position: relative;
         width: 100%;
       }
@@ -808,7 +810,15 @@ let nextPreviewId = 0;
         display: flex;
         flex-shrink: 0;
         gap: 0.375rem;
+        min-width: 0;
         padding: 0.3125rem 0.5rem;
+      }
+
+      /* The pickers give up width (their labels ellipsize) before Send and + do, so a narrow phone
+         at a larger text size keeps every control on screen. */
+      .composer__controls-row > app-model-picker,
+      .composer__controls-row > app-turn-settings-picker {
+        min-width: 0;
       }
 
       .composer__pending-skills {

@@ -32,6 +32,8 @@ import { ModelService } from '../../core/services/model.service';
 import { PersonalityService } from '../../core/services/personality.service';
 import { ProviderKeysService } from '../../core/services/provider-keys.service';
 import { ThemeMode, ThemeService } from '../../core/services/theme.service';
+import { TextSizeService } from '../../core/services/text-size.service';
+import { isTextSize } from '../../core/services/text-size.helpers';
 import { UserPreferencesService } from '../../core/services/user-preferences.service';
 import { hasDefaultModel } from '../../core/utils/default-model';
 import { isConnectionGroup } from '../chat/helpers/model-picker.helpers';
@@ -59,6 +61,7 @@ export class ProfileSettingsModalComponent {
   private readonly externalAuth = inject(ExternalAuthProvider);
   private readonly fb = inject(FormBuilder);
   private readonly themeService = inject(ThemeService);
+  private readonly textSizeService = inject(TextSizeService);
   private readonly preferencesService = inject(UserPreferencesService);
   private readonly modelService = inject(ModelService);
   private readonly personalityService = inject(PersonalityService);
@@ -120,6 +123,7 @@ export class ProfileSettingsModalComponent {
   }
   readonly personalities = signal<readonly Personality[]>([]);
   readonly themeMode = signal<ThemeMode>('system');
+  readonly textSize = this.textSizeService.size;
   /**
    * IANA names offered in the Timezone select. A saved value the browser doesn't list is added on
    * load so the select can still show it.
@@ -213,6 +217,12 @@ export class ProfileSettingsModalComponent {
     this.themeMode.set(mode);
     this.themeService.setTheme(mode, true);
     this.message.set({ type: 'success', text: 'Theme preference updated.' });
+  }
+
+  onTextSizeChange(size: string): void {
+    if (!isTextSize(size) || this.textSize() === size) return;
+    this.textSizeService.setSize(size);
+    this.message.set({ type: 'success', text: 'Text size updated on this device.' });
   }
 
   async onDefaultModelChange(modelId: string): Promise<void> {
