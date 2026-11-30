@@ -2,7 +2,7 @@ import { FileAttachment } from '../../core/models/file-attachment.model';
 import { CompileError, assetModule, compiledAs, importCandidates, jsxDevRuntime } from './compile';
 import { factoryAt, factoryModule, rewriteFactoryImports } from './factory-sites';
 import { Compiler, compilerFor } from './compiler';
-import { FolderFiles } from './folder-files.service';
+import { FolderFiles, MAX_LISTED } from './folder-files.service';
 import { packageVersions, rewriteBareImports } from './module-imports';
 import { servedType } from './page-assets';
 import { PAGE_BRIDGE_SCRIPT } from './page-bridge';
@@ -210,6 +210,9 @@ export class SiteProject {
   private notHere(path: string, place: { folder: string; name: string }): string {
     if (!this.root && place.folder) {
       return `${path} is not served: a page at the top level of your files is shown with the top level's own files only. Put the project in a folder to give it folders of its own.`;
+    }
+    if (this.folders.capped(place.folder)) {
+      return `${path} was not found among the first ${MAX_LISTED} files of its folder, which is all a page is served from one folder.`;
     }
     return `${path} is not in this project.`;
   }

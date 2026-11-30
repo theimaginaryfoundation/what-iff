@@ -17,6 +17,7 @@ function folders(tree: Tree, versions: Record<string, number> = {}) {
   const fake = {
     list: vi.fn(async (folder: string) => new Map(Object.keys(tree[folder] ?? {}).map(name => [name, file(folder, name)]))),
     download: vi.fn(async (f: FileAttachment) => new Blob([tree[f.folder ?? '']![f.name]!])),
+    capped: vi.fn((_folder: string) => false),
   };
   return fake as typeof fake & FolderFiles;
 }

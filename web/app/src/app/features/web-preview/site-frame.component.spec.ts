@@ -22,6 +22,7 @@ describe('SiteFrameComponent', () => {
     const folders = {
       list: vi.fn(async () => stored),
       download: vi.fn(async () => new Blob(['<h1>stored</h1>'])),
+      capped: vi.fn(() => false),
     };
     TestBed.configureTestingModule({
       imports: [SiteFrameComponent],
@@ -110,7 +111,7 @@ describe('SiteFrameComponent', () => {
       providers: [
         provideZonelessChangeDetection(),
         { provide: PREVIEW_URL, useValue: SITE },
-        { provide: FolderFiles, useValue: { list, download: vi.fn(async () => new Blob(['x'])) } },
+        { provide: FolderFiles, useValue: { list, download: vi.fn(async () => new Blob(['x'])), capped: () => false } },
       ],
     });
     fixture = TestBed.createComponent(SiteFrameComponent);

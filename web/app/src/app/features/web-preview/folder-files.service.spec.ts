@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { FileAttachment } from '../../core/models/file-attachment.model';
 import { FileAttachmentService } from '../../core/services/file-attachment.service';
 import { ImageGalleryService } from '../../core/services/image-gallery.service';
-import { FolderFiles } from './folder-files.service';
+import { FolderFiles, MAX_LISTED } from './folder-files.service';
 
 const file = (id: string, name: string, folder = '') => ({ id, name, folder }) as FileAttachment;
 
@@ -43,5 +43,24 @@ describe('FolderFiles', () => {
     now = 10_000;
     await folders.conversation('c1');
     expect(listChatContextFiles).toHaveBeenCalledTimes(3);
+  });
+
+  it('says when a folder has more files than it lists', async () => {
+    let total = MAX_LISTED + 1;
+    const listImages = vi.fn((page: number, size: number) =>
+      of({ results: Array.from({ length: size }, (_, i) => file(`f${page}-${i}`, `f${page}-${i}.txt`, 'big')), total_count: total, page }),
+    );
+    TestBed.configureTestingModule({
+      providers: [
+        { provide: FileAttachmentService, useValue: {} },
+        { provide: ImageGalleryService, useValue: { listImages } },
+      ],
+    });
+    const folders = TestBed.inject(FolderFiles);
+    expect((await folders.list('big')).size).toBe(MAX_LISTED);
+    expect(folders.capped('big')).toBe(true);
+    total = MAX_LISTED;
+    await folders.list('big', true);
+    expect(folders.capped('big')).toBe(false);
   });
 });
