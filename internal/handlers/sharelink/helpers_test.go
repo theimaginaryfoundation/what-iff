@@ -2,6 +2,8 @@ package sharelink
 
 import (
 	"context"
+	"go.uber.org/zap"
+	"go.uber.org/zap/zaptest/observer"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -84,6 +86,28 @@ func TestVisitorAddress(t *testing.T) {
 	req.Header.Set(ProxySecretHeader, "s3cret")
 	got, _ = visitorAddress(req, "CloudFront-Viewer-Address", "s3cret")
 	require.Equal(t, netip.MustParsePrefix("203.0.113.7/32"), got)
+	// Through the proxy with no address it can read: not the proxy's own, shared by every visitor.
+	for _, bad := range []string{"", "not an address"} {
+		req.Header.Set("CloudFront-Viewer-Address", bad)
+		_, ok := visitorAddress(req, "CloudFront-Viewer-Address", "s3cret")
+		require.False(t, ok, bad)
+	}
+}
+
+func TestNewHandler_WarnsOfAnAddressHeaderTrustedWithoutTheProxySecret(t *testing.T) {
+	for _, tc := range []struct {
+		header, secret string
+		warns          bool
+	}{
+		{"CloudFront-Viewer-Address", "", true},
+		{"X-Forwarded-For", "", true},
+		{"CloudFront-Viewer-Address", "s3cret", false},
+		{"", "", false},
+	} {
+		core, logs := observer.New(zap.WarnLevel)
+		NewHandler(&fakeStore{}, nil, zap.New(core), Config{Secret: "s", ClientIPHeader: tc.header, ProxySecret: tc.secret})
+		require.Equal(t, tc.warns, logs.Len() > 0, tc.header+" "+tc.secret)
+	}
 }
 
 func TestSession(t *testing.T) {

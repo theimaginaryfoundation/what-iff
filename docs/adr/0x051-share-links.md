@@ -64,6 +64,8 @@ And a passcode can be guessed, so guessing has to be slow and costly.
 - **Only the share site's own requests are tries**: an unlock must send JSON (which a page of another origin cannot without a preflight the API refuses) and, where the browser says where it came from (`Sec-Fetch-Site`), come from the same origin; anything else is 403 before it counts, so no other site, and no shared web app on the web apps site, can spend a visitor's tries and get their address banned.
 - **The visitor's address is the connection's**, unless the deployment names a header its proxy sets and a visitor cannot (`CLIENT_IP_HEADER`, such as CloudFront's `CloudFront-Viewer-Address`); a header anyone can send (`X-Forwarded-For` as a client wrote it) is never trusted.
   Where the API can also be reached without that proxy, the proxy sends a secret (`X-Client-IP-Proxy-Secret`, `CLIENT_IP_PROXY_SECRET`) and the header is trusted only on a request that carries it; a request without it counts as the connection's address, so going around the proxy gains nothing.
+  A request that carries the secret but no address the server can read is refused (400), rather than counted as the connection's, which is the proxy's own and shared by every visitor.
+  Naming the header without the secret is allowed, as a deployment reachable only through its proxy needs none, but the server warns at start: anyone who can reach the API another way can set the header on every try.
 - 71 bits cannot be guessed at 5 tries an hour per address; the limits are there so that guessing is pointless, not merely slow.
 
 ### 5. The share site

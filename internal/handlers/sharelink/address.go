@@ -25,6 +25,11 @@ func visitorAddress(r *http.Request, header, secret string) (netip.Prefix, bool)
 		if addr, ok := parseAddress(r.Header.Get(header)); ok {
 			return prefixOf(addr), true
 		}
+		if secret != "" {
+			// Through the proxy, which should have said where the visitor is: the connection's
+			// address is the proxy's own, shared by every visitor, so it would ban them all together.
+			return netip.Prefix{}, false
+		}
 	}
 	if addr, ok := parseAddress(r.RemoteAddr); ok {
 		return prefixOf(addr), true

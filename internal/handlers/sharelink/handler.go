@@ -64,9 +64,14 @@ var forgeableHeaders = map[string]bool{"x-forwarded-for": true, "x-real-ip": tru
 
 // NewHandler makes the share link handler; files gives the store a file's bytes are read from.
 func NewHandler(ds Store, files func() storage.FileStore, logger *zap.Logger, cfg Config) *Handler {
-	if cfg.ClientIPHeader != "" && cfg.ProxySecret == "" && forgeableHeaders[strings.ToLower(cfg.ClientIPHeader)] {
-		logger.Warn("CLIENT_IP_HEADER names a header visitors can set themselves, and CLIENT_IP_PROXY_SECRET is not set: share-link unlock limits can be dodged by setting it",
-			zap.String("client_ip_header", cfg.ClientIPHeader))
+	if cfg.ClientIPHeader != "" && cfg.ProxySecret == "" {
+		// Even a header only the proxy sets (CloudFront-Viewer-Address) can be forged by anyone who
+		// reaches the API another way (the load balancer, the origin), on every try.
+		what := "CLIENT_IP_HEADER is trusted without CLIENT_IP_PROXY_SECRET: anyone who can reach the API other than through the proxy can set it on every try and never be banned from unlocking share links"
+		if forgeableHeaders[strings.ToLower(cfg.ClientIPHeader)] {
+			what = "CLIENT_IP_HEADER names a header visitors can set themselves, and CLIENT_IP_PROXY_SECRET is not set: share-link unlock limits can be dodged by setting it"
+		}
+		logger.Warn(what, zap.String("client_ip_header", cfg.ClientIPHeader))
 	}
 	return &Handler{
 		ds:             ds,
