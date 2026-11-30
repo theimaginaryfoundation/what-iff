@@ -56,6 +56,7 @@ import { TurnSettingsPickerComponent } from '../turn-settings-picker/turn-settin
 import { ThreadPickerPopoverComponent } from '../thread-picker-popover/thread-picker-popover.component';
 import { ThreadRefChipsComponent } from '../thread-ref-chips/thread-ref-chips.component';
 import { THREAD_DRAG_MIME, isThreadDrag } from '../../helpers/thread-drag.helpers';
+import { DictationButtonComponent } from '../dictation-button/dictation-button.component';
 import { EmojiAutocompleteMenuComponent } from '../emoji-autocomplete-menu/emoji-autocomplete-menu.component';
 import { SlashMenuComponent } from '../slash-menu/slash-menu.component';
 import {
@@ -109,6 +110,7 @@ let nextPreviewId = 0;
     ThreadRefChipsComponent,
     AttachmentPreviewComponent,
     EmojiAutocompleteMenuComponent,
+    DictationButtonComponent,
     SlashMenuComponent,
     BoltIconComponent,
     FileIconComponent,
@@ -557,6 +559,8 @@ let nextPreviewId = 0;
             </div>
 
             <div style="flex: 1"></div>
+
+            <app-dictation-button [chatId]="chatId()" [disabled]="composerDisabled()" (transcribed)="insertDictation($event)" />
 
             @if (isGenerating()) {
               @if (steering() && draft().trim()) {
@@ -2152,6 +2156,22 @@ export class ChatComposerComponent {
     const ch = emojiCharFromData(event.emoji);
     if (!ch) return;
     this.insertAtCursor(ch);
+  }
+
+  /**
+   * Inserts a dictated transcript at the caret (ADR 0x052 §10), set off from the words around it
+   * by a space. It is never sent: the person reads and edits it first.
+   */
+  insertDictation(text: string): void {
+    const ta = this.textareaRef()?.nativeElement;
+    const value = this.draft();
+    const start = ta?.selectionStart ?? value.length;
+    const end = ta?.selectionEnd ?? value.length;
+    const before = value.slice(0, start);
+    const after = value.slice(end);
+    const lead = before && !/\s$/.test(before) ? ' ' : '';
+    const trail = after && !/^\s/.test(after) ? ' ' : '';
+    this.insertAtCursor(lead + text.trim() + trail);
   }
 
   private insertAtCursor(insert: string): void {
