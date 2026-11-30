@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { FileAttachment } from '../../core/models/file-attachment.model';
 import { FileAttachmentService } from '../../core/services/file-attachment.service';
 import { ImageGalleryService } from '../../core/services/image-gallery.service';
-import { PageFiles } from './page-files.service';
+import { MAX_PAGE_BYTES, PageFiles } from './page-files.service';
 
 const page = { id: 'page', name: 'index.html', folder: 'site', file_type: 'text/html' } as FileAttachment;
 
@@ -45,7 +45,7 @@ describe('PageFiles', () => {
   it('returns a page that names no file as it is, without a request', async () => {
     const { pages, gallery } = setup({});
     const html = '<p>Hello</p><script>document.body.append("hi")</script>';
-    await expect(pages.build(page, html)).resolves.toEqual({ html, missing: [], skipped: [] });
+    await expect(pages.build(page, html)).resolves.toEqual({ html, missing: [], skipped: [], links: [] });
     expect(gallery.listImages).not.toHaveBeenCalled();
   });
 
@@ -69,6 +69,14 @@ describe('PageFiles', () => {
     const [, base, bg] = /@import "([^"]+)"; body \{ background: url\(([^)]+)\) \}/.exec(styles.text)!;
     expect(decoded(base)).toEqual({ type: 'text/css', text: 'h1 { color: red }' });
     expect(decoded(bg)).toEqual({ type: 'image/png', text: 'png' });
+  });
+
+  it('holds a file stored without a size to the budget once it is downloaded', async () => {
+    const { pages } = setup({ 'big.js': 'x'.repeat(MAX_PAGE_BYTES + 1), 'small.js': 'ok' });
+    const built = await pages.build(page, '<script src="big.js"></script><script src="small.js"></script>');
+    expect(built.skipped).toEqual(['big.js']);
+    expect(built.html).toContain('src="big.js"');
+    expect(built.html).not.toContain('src="small.js"');
   });
 
   it('lists the folder once while rebuilt quickly, and downloads each file version once', async () => {
