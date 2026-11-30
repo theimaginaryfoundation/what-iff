@@ -5,7 +5,7 @@ import { of, throwError } from 'rxjs';
 import { Model } from '../../../core/models/model.model';
 import { Personality } from '../../../core/models/personality.model';
 import { ModelService } from '../../../core/services/model.service';
-import { SpeechPlayerService } from '../../../core/services/speech-player.service';
+import { NO_AUDIO, SpeechPlayerService } from '../../../core/services/speech-player.service';
 import { SpeechService } from '../../../core/services/speech.service';
 import { PersonalityVoiceComponent, orderVoiceModels } from './personality-voice.component';
 
@@ -54,7 +54,7 @@ describe('PersonalityVoiceComponent', () => {
   let fixture: ComponentFixture<PersonalityVoiceComponent>;
   let component: PersonalityVoiceComponent;
   let speech: { setVoice: ReturnType<typeof vi.fn>; clearVoice: ReturnType<typeof vi.fn>; preview: ReturnType<typeof vi.fn> };
-  let player: { playAudio: ReturnType<typeof vi.fn>; stop: ReturnType<typeof vi.fn> };
+  let player: { playAudio: ReturnType<typeof vi.fn>; stop: ReturnType<typeof vi.fn>; audioAvailable: () => boolean };
   const ADA = { id: 'p1', name: 'Ada', voice: null } as unknown as Personality;
 
   async function render(personality: Personality, models: Model[] = [GEMINI, QWEN]) {
@@ -63,7 +63,7 @@ describe('PersonalityVoiceComponent', () => {
       clearVoice: vi.fn(() => of({ ...personality, voice: null })),
       preview: vi.fn(() => of(new ArrayBuffer(4))),
     };
-    player = { playAudio: vi.fn(() => Promise.resolve()), stop: vi.fn() };
+    player = { playAudio: vi.fn(() => Promise.resolve()), stop: vi.fn(), audioAvailable: () => true };
     await TestBed.configureTestingModule({
       imports: [PersonalityVoiceComponent],
       providers: [
@@ -91,8 +91,8 @@ describe('PersonalityVoiceComponent', () => {
     const saved: Personality[] = [];
     component.changed.subscribe(p => saved.push(p));
     await component.save();
-    expect(speech.setVoice).toHaveBeenCalledWith('p1', { model_id: 'q', voice: 'Emily_v3.1', style: 'warm' });
-    expect(saved[0].voice).toEqual({ model_id: 'q', voice: 'Emily_v3.1', style: 'warm' });
+    expect(speech.setVoice).toHaveBeenCalledWith('p1', { model_id: 'q', voice: 'Emily_v3.1', style: 'warm', autoplay: false });
+    expect(saved[0].voice).toEqual({ model_id: 'q', voice: 'Emily_v3.1', style: 'warm', autoplay: false });
     expect(component.editing()).toBe(false);
   });
 
@@ -108,8 +108,18 @@ describe('PersonalityVoiceComponent', () => {
     component.edit();
     component.sample.set('Testing, one two.');
     await component.preview();
-    expect(speech.preview).toHaveBeenCalledWith({ model_id: 'q', voice: 'Emily_v3.1', style: '' }, 'Testing, one two.');
+    expect(speech.preview).toHaveBeenCalledWith({ model_id: 'q', voice: 'Emily_v3.1', style: '', autoplay: false }, 'Testing, one two.');
     expect(player.playAudio).toHaveBeenCalled();
+  });
+
+  it("doesn't make a billed preview this browser can't play", async () => {
+    await render(ADA);
+    player.audioAvailable = () => false;
+    component.edit();
+    component.sample.set('Testing, one two.');
+    await component.preview();
+    expect(speech.preview).not.toHaveBeenCalled();
+    expect(component.error()).toBe(NO_AUDIO);
   });
 
   it('sends no style to a model that takes none', async () => {
@@ -117,7 +127,7 @@ describe('PersonalityVoiceComponent', () => {
     component.edit();
     component.style.set('ignored');
     await component.save();
-    expect(speech.setVoice).toHaveBeenCalledWith('p1', { model_id: 'k', voice: 'af_bella', style: '' });
+    expect(speech.setVoice).toHaveBeenCalledWith('p1', { model_id: 'k', voice: 'af_bella', style: '', autoplay: false });
   });
 
   it('says when the saved voice is no longer available', async () => {
@@ -125,6 +135,13 @@ describe('PersonalityVoiceComponent', () => {
     expect(component.unusable()).toBe(true);
     component.edit();
     expect(component.modelId()).toBe('q'); // an unusable voice opens on the default
+  });
+
+  it('turns reading aloud on arrival on and off, keeping the voice', async () => {
+    const voice = { model_id: 'q', voice: 'Emily_v3.1', style: 'warm', autoplay: false };
+    await render({ ...ADA, voice } as Personality);
+    await component.setAutoplay(true);
+    expect(speech.setVoice).toHaveBeenCalledWith('p1', { ...voice, autoplay: true });
   });
 
   it('removes the voice', async () => {
