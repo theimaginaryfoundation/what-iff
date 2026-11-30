@@ -8,13 +8,18 @@ import { apiErrorMessage, hasErrorCode } from '../../../../core/utils/api-error.
 import { TooltipDirective } from '../../../../shared/ui/tooltip/tooltip.directive';
 import { ChatSendGate } from '../../services/chat-send-gate';
 import { ClipRecorder, RecorderDeps, RecordingCancelled, browserRecorderDeps, canDictate } from './clip-recorder';
+import { TalkKeyService, talkKeyDown, talkKeyUp } from './talk-key';
+
+/** A press of the talk key shorter than this is a tap: it starts a recording that keeps going. */
+export const TALK_TAP_MS = 300;
 
 /** Where a dictation is. */
 export type DictationState = 'idle' | 'starting' | 'recording' | 'transcribing';
 
 /**
  * The composer's microphone (ADR 0x052 §10): press to record, press again to transcribe; Escape
- * discards. The transcript goes to the composer, never straight to the chat: the person reads and
+ * discards. On a keyboard, holding the talk key (TalkKeyService) records until it is let go, and
+ * tapping it records until the next press. The transcript goes to the composer, never straight to the chat: the person reads and
  * edits it first. Shown only with a dictation model and a browser that can record.
  */
 @Component({
@@ -22,7 +27,13 @@ export type DictationState = 'idle' | 'starting' | 'recording' | 'transcribing';
   standalone: true,
   imports: [TooltipDirective],
   changeDetection: ChangeDetectionStrategy.OnPush,
-  host: { '(document:keydown.escape)': 'onEscape($event)' },
+  host: {
+    '(document:keydown.escape)': 'onEscape($event)',
+    '(document:keydown)': 'onKeyDown($event)',
+    '(document:keyup)': 'onKeyUp($event)',
+    '(window:blur)': 'onFocusLost()',
+    '(document:visibilitychange)': 'onVisibilityChange()',
+  },
   template: `
     @if (available()) {
       <span class="dictation" [class.dictation--recording]="state() === 'recording'">
@@ -163,6 +174,7 @@ export class DictationButtonComponent implements OnInit {
   private readonly sendGate = inject(ChatSendGate, { optional: true });
   private readonly player = inject(SpeechPlayerService);
   private readonly destroyRef = inject(DestroyRef);
+  private readonly talkKey = inject(TalkKeyService);
 
   readonly chatId = input<string | null>(null);
   readonly disabled = input(false);
@@ -199,7 +211,7 @@ export class DictationButtonComponent implements OnInit {
       case 'transcribing':
         return 'Transcribing…';
       default:
-        return 'Dictate a message';
+        return `Dictate a message (hold ${this.talkKey.label()} to talk)`;
     }
   });
 
@@ -208,6 +220,10 @@ export class DictationButtonComponent implements OnInit {
   /** The chat the recording is for: a transcript that comes back after a chat switch is dropped. */
   private recordingChatId: string | null = null;
   private ticker: ReturnType<typeof setInterval> | null = null;
+  /** When the talk key went down, while it is held. */
+  private heldSince: number | null = null;
+  /** The clock, replaced in tests. */
+  now: () => number = () => Date.now();
 
   private destroyed = false;
 
@@ -238,6 +254,50 @@ export class DictationButtonComponent implements OnInit {
       event.stopPropagation();
       this.discard();
     }
+  }
+
+  /**
+   * The talk key going down: starts a recording (held, or tapped), or stops one a tap started.
+   * Its own key repeats are swallowed, and so is the key, so it never types into the composer.
+   */
+  onKeyDown(event: KeyboardEvent): void {
+    if (event.defaultPrevented || !this.available() || !talkKeyDown(event, this.talkKey.key())) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.repeat || this.heldSince !== null) return;
+    if (this.state() === 'recording') {
+      void this.finish();
+      return;
+    }
+    if (this.state() !== 'idle' || this.startDisabled()) return;
+    this.heldSince = this.now();
+    void this.begin();
+  }
+
+  /** The talk key (or one of its modifiers) coming up: a hold stops and transcribes; a tap goes on. */
+  onKeyUp(event: KeyboardEvent): void {
+    if (this.heldSince === null || !talkKeyUp(event, this.talkKey.key())) return;
+    event.preventDefault();
+    const heldFor = this.now() - this.heldSince;
+    this.heldSince = null;
+    if (heldFor >= TALK_TAP_MS) this.letGo();
+  }
+
+  /** The page lost the keyboard while the key was held: its release won't come, so it is let go. */
+  onFocusLost(): void {
+    if (this.heldSince === null) return;
+    this.heldSince = null;
+    this.letGo();
+  }
+
+  onVisibilityChange(): void {
+    if (document.visibilityState === 'hidden') this.onFocusLost();
+  }
+
+  /** A hold ended: what was said is transcribed; let go before the microphone came, nothing was. */
+  private letGo(): void {
+    if (this.state() === 'recording') void this.finish();
+    else if (this.state() === 'starting') this.discard();
   }
 
   async begin(): Promise<void> {
