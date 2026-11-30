@@ -264,6 +264,7 @@ export class McpAppFrameComponent {
           theme: this.themes.theme(),
           styleVariables: this.styleVariables(),
           toolName: view.tool_name,
+          tool: view.tool,
           maxHeight: MAX_HEIGHT_PX,
           locale: this.document.defaultView?.navigator.language,
           timeZone: safeTimeZone(),
