@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
+	"github.com/theimaginaryfoundation/what-iff/internal/netguard"
 )
 
 // fakeWAV and fakeMP3 are enough of each container for sniffAudioFormat.
@@ -363,7 +364,8 @@ func TestQwen_Synthesize(t *testing.T) {
 			"usage":{"input_tokens":9,"output_tokens":120,"characters":11}}`))
 	}))
 	defer srv.Close()
-	c := newSpeechClient(t, models.SpeechAdapterQwen, SpeechEndpoint{Provider: models.ModelProviderQwen, BaseURL: srv.URL + "/compatible-mode/v1", Key: "q-key", HTTP: srv.Client()})
+	// The link is on this test server (loopback), so downloads use its client too.
+	c := newSpeechClient(t, models.SpeechAdapterQwen, SpeechEndpoint{Provider: models.ModelProviderQwen, BaseURL: srv.URL + "/compatible-mode/v1", Key: "q-key", HTTP: srv.Client(), Downloads: srv.Client()})
 
 	audio, usage, err := c.Synthesize(context.Background(), SpeechRequest{Model: "qwen-audio-3.1-tts-flash", Text: "Good night.", Voice: "Emily_v3.1", Style: "a whisper", Format: models.AudioFormatMP3})
 	require.NoError(t, err)
@@ -376,6 +378,25 @@ func TestQwen_Synthesize(t *testing.T) {
 	require.Equal(t, "Bearer q-key", seen[0].header.Get("Authorization"))
 	require.JSONEq(t, `{"model":"qwen-audio-3.1-tts-flash","input":{"text":"Good night.","voice":"Emily_v3.1","format":"mp3","sample_rate":24000,"instruction":"a whisper"}}`, string(seen[0].body))
 	require.Equal(t, "/audio/result.mp3", seen[1].path)
+}
+
+func TestQwen_SynthesizeFetchesAudioLinksOnlyFromPublicAddresses(t *testing.T) {
+	var srv *httptest.Server
+	fetched := false
+	srv = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/audio/result.mp3" {
+			fetched = true
+			_, _ = w.Write(fakeMP3)
+			return
+		}
+		_, _ = w.Write([]byte(`{"output":{"audio":{"url":"` + srv.URL + `/audio/result.mp3"}}}`))
+	}))
+	defer srv.Close()
+	// The provider's own client may reach it, but its answer's link is to loopback.
+	c := newSpeechClient(t, models.SpeechAdapterQwen, SpeechEndpoint{Provider: models.ModelProviderQwen, BaseURL: srv.URL + "/compatible-mode/v1", HTTP: srv.Client()})
+	_, _, err := c.Synthesize(context.Background(), SpeechRequest{Model: "m", Text: "x", Voice: "v"})
+	require.ErrorIs(t, err, netguard.ErrNonPublicAddress)
+	require.False(t, fetched)
 }
 
 func TestQwen_SynthesizeRefusesAPlainHTTPLink(t *testing.T) {

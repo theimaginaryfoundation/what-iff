@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
+	"github.com/theimaginaryfoundation/what-iff/internal/netguard"
 )
 
 // Speech synthesis and transcription (ADR 0x052 §3).
@@ -86,11 +87,25 @@ type SpeechEndpoint struct {
 	// attaches the account's or deployment's key by host.
 	Key  string
 	HTTP *http.Client
+	// Downloads fetches an audio file the provider answered with a link to
+	// (Qwen's synthesis). Nil is publicDownloads: public addresses only, and
+	// no credentials, as the link is the provider's answer, not its endpoint.
+	Downloads *http.Client
 }
+
+// publicDownloads fetches a provider's audio links. A provider's answer could
+// name any host, so every connection must reach a public address (checked
+// after DNS, per dial), redirects stay on the link's origin, and HTTP's
+// credential transport is not used.
+var publicDownloads = netguard.NewHTTPClient(netguard.PublicOnlyControl, 2*time.Minute)
 
 // NewSpeechClient returns the client for adapter at ep.
 func NewSpeechClient(adapter models.SpeechAdapter, ep SpeechEndpoint) (SpeechClient, error) {
-	base := speechHTTP{imageHTTPClient: imageHTTPClient{client: ep.HTTP}, provider: ep.Provider}
+	downloads := ep.Downloads
+	if downloads == nil {
+		downloads = publicDownloads
+	}
+	base := speechHTTP{imageHTTPClient: imageHTTPClient{client: ep.HTTP}, provider: ep.Provider, downloads: downloads}
 	switch adapter {
 	case models.SpeechAdapterOpenAIAudio:
 		return &openAIAudioClient{speechHTTP: base, baseURL: ep.BaseURL, key: ep.Key}, nil
@@ -123,6 +138,8 @@ const maxSpeechAudioBytes = 16 << 20
 type speechHTTP struct {
 	imageHTTPClient
 	provider models.ModelProvider
+	// downloads fetches audio links (SpeechEndpoint.Downloads).
+	downloads *http.Client
 }
 
 // speechError names the provider in a failed call and keeps the body short.
@@ -261,13 +278,16 @@ func (h speechHTTP) sendFull(ctx context.Context, method, endpoint, contentType 
 }
 
 // downloadAudio fetches an audio file a provider answered with a link to. Only
-// https is followed, as for images.
+// https is followed, as for images, and only to a public address, through
+// h.downloads rather than the provider's client (see publicDownloads).
 func (h speechHTTP) downloadAudio(ctx context.Context, rawURL string) ([]byte, error) {
 	u, err := url.Parse(strings.TrimSpace(rawURL))
 	if err != nil || u.Scheme != "https" || u.Host == "" {
 		return nil, errors.New("refusing a non-https audio link")
 	}
-	return h.send(ctx, http.MethodGet, u.String(), "", nil, nil)
+	d := h
+	d.client = h.downloads
+	return d.send(ctx, http.MethodGet, u.String(), "", nil, nil)
 }
 
 func bearer(key string) map[string]string {
