@@ -274,11 +274,14 @@ func wavSeconds(b []byte) (float64, bool) {
 	byteRate := 0
 	for off := 12; off+8 <= len(b); {
 		id := string(b[off : off+4])
-		size := int(binary.LittleEndian.Uint32(b[off+4 : off+8]))
+		// The declared size is checked against what is left as a uint64, which no uint32 size
+		// can overflow, before it is used as an offset.
+		size := uint64(binary.LittleEndian.Uint32(b[off+4 : off+8]))
 		body := off + 8
+		left := uint64(len(b) - body)
 		switch id {
 		case "fmt ":
-			if size < 16 || body+16 > len(b) {
+			if size < 16 || left < 16 {
 				return 0, false
 			}
 			tag := binary.LittleEndian.Uint16(b[body : body+2])
@@ -299,10 +302,10 @@ func wavSeconds(b []byte) (float64, bool) {
 			}
 			return float64(len(b)-body) / float64(byteRate), true
 		}
-		if size < 0 || body+size+size%2 > len(b) {
+		if size+size%2 > left {
 			return 0, false
 		}
-		off = body + size + size%2
+		off = body + int(size+size%2)
 	}
 	return 0, false
 }
