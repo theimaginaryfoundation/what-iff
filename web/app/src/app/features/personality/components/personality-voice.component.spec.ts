@@ -5,7 +5,7 @@ import { of, throwError } from 'rxjs';
 import { Model } from '../../../core/models/model.model';
 import { Personality } from '../../../core/models/personality.model';
 import { ModelService } from '../../../core/services/model.service';
-import { SpeechPlayerService } from '../../../core/services/speech-player.service';
+import { NO_AUDIO, SpeechPlayerService } from '../../../core/services/speech-player.service';
 import { SpeechService } from '../../../core/services/speech.service';
 import { PersonalityVoiceComponent, orderVoiceModels } from './personality-voice.component';
 
@@ -54,7 +54,7 @@ describe('PersonalityVoiceComponent', () => {
   let fixture: ComponentFixture<PersonalityVoiceComponent>;
   let component: PersonalityVoiceComponent;
   let speech: { setVoice: ReturnType<typeof vi.fn>; clearVoice: ReturnType<typeof vi.fn>; preview: ReturnType<typeof vi.fn> };
-  let player: { playAudio: ReturnType<typeof vi.fn>; stop: ReturnType<typeof vi.fn> };
+  let player: { playAudio: ReturnType<typeof vi.fn>; stop: ReturnType<typeof vi.fn>; audioAvailable: () => boolean };
   const ADA = { id: 'p1', name: 'Ada', voice: null } as unknown as Personality;
 
   async function render(personality: Personality, models: Model[] = [GEMINI, QWEN]) {
@@ -63,7 +63,7 @@ describe('PersonalityVoiceComponent', () => {
       clearVoice: vi.fn(() => of({ ...personality, voice: null })),
       preview: vi.fn(() => of(new ArrayBuffer(4))),
     };
-    player = { playAudio: vi.fn(() => Promise.resolve()), stop: vi.fn() };
+    player = { playAudio: vi.fn(() => Promise.resolve()), stop: vi.fn(), audioAvailable: () => true };
     await TestBed.configureTestingModule({
       imports: [PersonalityVoiceComponent],
       providers: [
@@ -110,6 +110,16 @@ describe('PersonalityVoiceComponent', () => {
     await component.preview();
     expect(speech.preview).toHaveBeenCalledWith({ model_id: 'q', voice: 'Emily_v3.1', style: '', autoplay: false }, 'Testing, one two.');
     expect(player.playAudio).toHaveBeenCalled();
+  });
+
+  it("doesn't make a billed preview this browser can't play", async () => {
+    await render(ADA);
+    player.audioAvailable = () => false;
+    component.edit();
+    component.sample.set('Testing, one two.');
+    await component.preview();
+    expect(speech.preview).not.toHaveBeenCalled();
+    expect(component.error()).toBe(NO_AUDIO);
   });
 
   it('sends no style to a model that takes none', async () => {

@@ -43,8 +43,8 @@ export class SpeechPlayerService {
   /** Which chats' personalities have a voice, as the chat page learns them. */
   private readonly chatVoices = signal<Readonly<Record<string, boolean>>>({});
 
-  /** Stands in for the browser's AudioContext in tests. */
-  createContext: () => AudioContext = () => new AudioContext();
+  /** Stands in for the browser's AudioContext in tests; null where the browser has no Web Audio. */
+  createContext: () => AudioContext | null = () => (this.audioAvailable() ? new AudioContext() : null);
   /** Waits between polls; tests make it immediate. */
   wait: (ms: number) => Promise<void> = ms => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -68,13 +68,19 @@ export class SpeechPlayerService {
     return !!chatId && !!this.chatVoices()[chatId];
   }
 
+  /** Whether this browser can play audio at all: some webviews have no Web Audio. */
+  audioAvailable(): boolean {
+    return typeof AudioContext !== 'undefined';
+  }
+
   /**
    * Makes sure audio can start. Browsers only let a page start sound after a gesture, so this is
-   * called from one (a click on Listen, Send or the microphone).
+   * called from one (a click on Listen, Send or the microphone). Null where there is no Web Audio.
    */
-  unlock(): AudioContext {
+  unlock(): AudioContext | null {
     if (!this.context || this.context.state === 'closed') {
       this.context = this.createContext();
+      if (!this.context) return null;
     }
     if (this.context.state === 'suspended') {
       void this.context.resume();
@@ -97,6 +103,10 @@ export class SpeechPlayerService {
     this.stop();
     const session = this.session;
     const context = this.unlock();
+    if (!context) {
+      this.error.set({ messageId, text: NO_AUDIO });
+      return;
+    }
     this.error.set(null);
     this.loading.set(messageId);
     try {
@@ -118,6 +128,7 @@ export class SpeechPlayerService {
     this.stop();
     const session = this.session;
     const context = this.unlock();
+    if (!context) return;
     const key = track.message_id ?? `track:${track.id}`;
     this.error.set(null);
     this.loading.set(key);
@@ -218,6 +229,7 @@ export class SpeechPlayerService {
     this.stop();
     const session = this.session;
     const context = this.unlock();
+    if (!context) throw new Error(NO_AUDIO);
     const buffer = await context.decodeAudioData(data);
     if (session !== this.session) return;
     this.schedule(context, buffer, context.currentTime);
@@ -266,6 +278,9 @@ function trackFailure(track: SpeechTrack): string {
   }
   return "Couldn't read the rest of this reply aloud.";
 }
+
+/** Said where the browser has no Web Audio. */
+export const NO_AUDIO = "This browser can't play audio.";
 
 function playFailure(err: unknown): string {
   if (err instanceof Error && err.message === 'stalled') {

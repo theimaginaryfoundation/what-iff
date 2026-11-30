@@ -27,6 +27,7 @@ describe('SpeechAutoplayService', () => {
     loading: ReturnType<typeof signal<string | null>>;
     unlock: ReturnType<typeof vi.fn>;
     soundReady: () => boolean;
+    audioAvailable: () => boolean;
     playTrack: ReturnType<typeof vi.fn>;
   };
   let visibility: DocumentVisibilityState;
@@ -46,6 +47,7 @@ describe('SpeechAutoplayService', () => {
       loading: signal<string | null>(null),
       unlock: vi.fn(() => player.unlocked.set(true)),
       soundReady: () => player.unlocked(),
+      audioAvailable: () => true,
       playTrack: vi.fn(() => Promise.resolve()),
     };
     Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => visibility });
@@ -85,6 +87,15 @@ describe('SpeechAutoplayService', () => {
     await autoplay.tapToPlay();
     expect(player.unlock).toHaveBeenCalled();
     expect(player.playTrack).toHaveBeenCalled();
+  });
+
+  it('claims nothing and offers no tap where the browser has no Web Audio', () => {
+    player.unlocked.set(false);
+    player.audioAvailable = () => false;
+    autoplay.setOpenChat('c1');
+    autoplay.onTurnTrack('c1', 't1');
+    expect(speech.claim).not.toHaveBeenCalled();
+    expect(autoplay.tapToListen()).toBeNull();
   });
 
   it('leaves a reply that arrived while away pending, and plays it on return', async () => {

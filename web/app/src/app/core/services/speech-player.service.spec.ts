@@ -4,7 +4,7 @@ import { TestBed } from '@angular/core/testing';
 import { of, throwError } from 'rxjs';
 
 import { SpeechTrack } from '../models/speech.model';
-import { SpeechPlayerService } from './speech-player.service';
+import { NO_AUDIO, SpeechPlayerService } from './speech-player.service';
 import { SpeechService } from './speech.service';
 
 /** An AudioContext whose clock the test moves, recording what was scheduled when. */
@@ -64,6 +64,17 @@ describe('SpeechPlayerService', () => {
     expect(speech.track).toHaveBeenCalledTimes(2);
     expect(player.playing()).toBeNull();
     expect(player.error()).toBeNull();
+  });
+
+  it('says so, and asks for nothing, where the browser has no Web Audio', async () => {
+    player.createContext = () => null;
+    expect(player.unlock()).toBeNull();
+    await player.play('m1');
+    expect(player.error()).toEqual({ messageId: 'm1', text: NO_AUDIO });
+    expect(speech.listen).not.toHaveBeenCalled();
+    await player.playTrack(track('open', 0));
+    expect(speech.track).not.toHaveBeenCalled();
+    await expect(player.playAudio(new ArrayBuffer(4))).rejects.toThrow(NO_AUDIO);
   });
 
   it('gives up on a track that stops getting segments, rather than polling forever', async () => {

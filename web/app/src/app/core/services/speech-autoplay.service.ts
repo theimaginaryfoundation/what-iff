@@ -141,6 +141,11 @@ export class SpeechAutoplayService {
   }
 
   private async tryClaim(trackId: string, chatId: string): Promise<void> {
+    if (!this.player.audioAvailable()) {
+      // Nothing here can play it, not even after a tap: leave it pending for another client.
+      this.handled.delete(trackId);
+      return;
+    }
     if (this.canPlayNow(chatId)) {
       await this.claimAndPlay(trackId);
       return;

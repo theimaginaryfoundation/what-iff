@@ -7,7 +7,7 @@ import { Model } from '../../../core/models/model.model';
 import { Personality } from '../../../core/models/personality.model';
 import { PersonalityVoice, voicePreviewSample } from '../../../core/models/speech.model';
 import { ModelService } from '../../../core/services/model.service';
-import { SpeechPlayerService } from '../../../core/services/speech-player.service';
+import { NO_AUDIO, SpeechPlayerService } from '../../../core/services/speech-player.service';
 import { SpeechService } from '../../../core/services/speech.service';
 import { apiErrorMessage } from '../../../core/utils/api-error.helpers';
 import { modelTierCompactLabel, modelTierRank } from '../../../core/utils/model-display.helpers';
@@ -342,6 +342,11 @@ export class PersonalityVoiceComponent implements OnInit {
   }
 
   async preview(): Promise<void> {
+    // A preview is billed: don't make audio this browser can't play.
+    if (!this.player.audioAvailable()) {
+      this.error.set(NO_AUDIO);
+      return;
+    }
     this.previewing.set(true);
     this.error.set('');
     try {
