@@ -16,10 +16,11 @@ import { UserPreferencesService } from '../../core/services/user-preferences.ser
 import type { Model } from '../../core/models/model.model';
 import type { UserPreferences } from '../../core/models/user.model';
 import { ProviderKeysService } from '../../core/services/provider-keys.service';
+import { UtilityModelsService } from '../../core/services/utility-models.service';
 import { ProviderAccess } from '../../core/models/provider-key.model';
 
 describe('ProfileSettingsModalComponent (open-source profile-only)', () => {
-  let modelService: { getModels: ReturnType<typeof vi.fn>; models$: Subject<Model[]> };
+  let modelService: { getModels: ReturnType<typeof vi.fn>; getAudioModels: ReturnType<typeof vi.fn>; models$: Subject<Model[]> };
   let preferencesService: {
     getUserPreferences: ReturnType<typeof vi.fn>;
     updateUserPreferences: ReturnType<typeof vi.fn>;
@@ -109,6 +110,7 @@ describe('ProfileSettingsModalComponent (open-source profile-only)', () => {
           { id: 'model-2', name: 'model-two', display_name: 'Model Two', description: '', tool_support: true },
         ]),
       ),
+      getAudioModels: vi.fn().mockReturnValue(of([])),
     };
     personalityService = {
       listPersonalities: vi.fn().mockReturnValue(
@@ -142,6 +144,8 @@ describe('ProfileSettingsModalComponent (open-source profile-only)', () => {
         { provide: ExternalAuthProvider, useFactory: () => externalAuth },
         { provide: LoggerService, useValue: logger },
         { provide: ProviderKeysService, useValue: providerKeys },
+        // The background and dictation model sections load their roles; none here.
+        { provide: UtilityModelsService, useValue: { get: () => of({ accounts_choose: false, roles: [], speech_roles: [] }) } },
       ],
     }).compileComponents();
   });
