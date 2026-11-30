@@ -51,6 +51,7 @@ And a thread is anchored on a range of the file's text, which the server carries
 - **It is on a registrable domain of its own, not a host under the app's.** A page runs whatever the project holds, with script access to its own origin; a host under the app's domain is the same *site*, and a page there can read cookies the app keeps on its domain (a sign-in shared with another of the deployment's apps keeps the session in one) and set cookies the app reads.
   A deployment puts it on a domain that holds nothing else of its, as `googleusercontent.com` is for Google.
   The app's `previewUrl` names it; a URL on the app's site (the same last two labels of its host, which refuses a little more than the public suffix list would, never less), or plain http off localhost, leaves projects off and an `.html` file renders on its own (§1).
+  Its origin is its own, too: one shared with another site the app frames (the diagram editor, notebooks) would let a page read that site's storage and script its frames in the same tab, so the app refuses it, except on a loopback host, where local development serves them all from one dev server.
 - The app frames the host page with a random key (`index.html?t=<key>`), one per opening of a page.
   Once the host page's service worker is ready it says so; the app answers with a `MessagePort` and the entry path, and the host page opens the user's page in a frame of its own at `p/<key>/<path>`.
 - **Nothing is kept on the site.** Every request under `p/<key>/` reaches the worker, which asks the host page that owns the key, which asks the app over its port; the app finds the file (§2) and answers with its bytes and type, or a 404.
@@ -58,7 +59,8 @@ And a thread is anchored on a range of the file's text, which the server carries
   The host page empties the origin's local and session storage, IndexedDB and cache storage when it starts, as the page it shows may be another project's; the origin is one for every project, so this also empties the storage of a preview open in another tab at the same time.
   A request waits up to 60 seconds for its answer (504 after), long enough for the first TypeScript file of a session, which waits for the compiler (§4).
   A request for one range of a file (a video seeking) is answered with that range (206).
-- The page is reloaded when the text being edited changes, and when a file it used changed elsewhere: while it is shown, the app lists the folders it served from every few seconds and compares each served file's content version; a file that was missing and now exists counts too (§6).
+- The page is reloaded when the text being edited changes, and when a file it used changed elsewhere: while it is shown, the app lists the folders it served from and compares each served file's content version; a file that was missing and now exists counts too (§6).
+  Only the editor serves its text in place of the stored page; a viewer serves the stored page, so the page reloads when its own file changes elsewhere too.
   The page's own state (scroll, typed input) is lost, which is accepted.
 - The user's page shares the host page's origin (a worker serves only same-origin documents), so its frame's sandbox does not keep it from the host page: a page can reach the host page, its port to the app, and any other frame of the site in the same tab, another preview's included.
   So nothing on the site is trusted: the app checks every request and every message it is sent (a pick names a file the page loaded, a picture must be a PNG, a path must be in the project), and a page that took over its host page gets no more than it could already fetch.
@@ -147,7 +149,9 @@ An element thread has up to two anchors, each best effort, and falls to the whol
 ### 6. Keeping the page current
 
 - New text in the editor (once typing pauses) is served in place of the stored page, which reloads.
-- While a preview is shown, the app lists the folders it served from every few seconds and reloads the page when a file it used has a new `content_version`, or a missing one appears, so an agent's edit shows without a click (§3).
+- While a preview is shown, the app lists the folders it served from and reloads the page when a file it used has a new `content_version`, or a missing one appears, so an agent's edit shows without a click (§3).
+  It checks after 3 seconds, and each check that finds nothing new doubles the wait, up to 30 seconds; a change, or another page loading, starts it at 3 again.
+  A missing file is looked for only in a folder something was served from, so a page asking for paths in many empty folders can't make each check list them all; and nothing is checked while the tab is hidden.
   A file it used includes a partial a stylesheet imported, and the project's `package.json` (§4); a compiled stylesheet is compiled again when one of its partials changed.
   What the page used is recorded afresh each time a page loads, so a file the page no longer loads does not reload it.
   Gallery lists carry each file's content version for this, as diagram tiles need it for their preview (ADR 0x049 §8).

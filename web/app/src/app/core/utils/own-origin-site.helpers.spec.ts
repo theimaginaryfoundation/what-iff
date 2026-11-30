@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { siteOf, usableOtherSite, usableOwnOriginSite } from './own-origin-site.helpers';
+import { apartFrom, siteOf, usableOtherSite, usableOwnOriginSite } from './own-origin-site.helpers';
 
 describe('usableOwnOriginSite', () => {
   afterEach(() => vi.restoreAllMocks());
@@ -37,5 +37,21 @@ describe('usableOtherSite', () => {
     expect(siteOf('preview.dev.Example.com.')).toBe('example.com');
     expect(siteOf('127.0.0.1')).toBe('127.0.0.1');
     expect(siteOf('localhost')).toBe('localhost');
+  });
+});
+
+describe('apartFrom', () => {
+  it('refuses an origin another framed site uses, except on a loopback host', () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const diagrams = 'https://usercontent.example/diagrams/index.html';
+    expect(apartFrom('https://usercontent.example/preview/index.html', [diagrams, null], 'p')).toBeNull();
+    expect(apartFrom('https://webapps.usercontent.example/index.html', [diagrams, undefined], 'p')).toBe(
+      'https://webapps.usercontent.example/index.html',
+    );
+    expect(apartFrom('http://127.0.0.1:4200/preview/index.html', ['http://127.0.0.1:4200/diagrams/index.html'], 'p')).toBe(
+      'http://127.0.0.1:4200/preview/index.html',
+    );
+    expect(apartFrom(null, [diagrams], 'p')).toBeNull();
   });
 });
