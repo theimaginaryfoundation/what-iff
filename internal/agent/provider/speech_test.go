@@ -245,7 +245,7 @@ func TestGemini_Transcribe(t *testing.T) {
 	var interaction map[string]any
 	require.NoError(t, json.Unmarshal(seen[3].body, &interaction))
 	require.Equal(t, "gemini-3.5-transcribe", interaction["model"])
-	require.Equal(t, []any{map[string]any{"type": "file", "file_uri": srv.URL + "/v1beta/files/abc"}}, interaction["input"])
+	require.Equal(t, []any{map[string]any{"type": "audio", "uri": srv.URL + "/v1beta/files/abc", "mime_type": "audio/webm"}}, interaction["input"])
 	require.Equal(t, http.MethodDelete, seen[4].method, "the upload is deleted")
 	for _, r := range seen {
 		require.Equal(t, "g-key", r.header.Get("x-goog-api-key"), r.path)
