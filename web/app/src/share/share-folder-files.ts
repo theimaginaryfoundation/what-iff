@@ -58,6 +58,15 @@ export class ShareFolderFiles {
     this.downloads.clear();
   }
 
+  /**
+   * Forgets the share `key` once the view showing it goes, with what it read of it, so nothing of
+   * one share is held for, or answered to, another. A share another view took up since is kept.
+   */
+  release(key: string): void {
+    if (this.key !== key) return;
+    this.use('', null);
+  }
+
   /** The share's files, by path in its project. */
   async all(fresh = false): Promise<SharedFile[]> {
     if (this.single) return [];

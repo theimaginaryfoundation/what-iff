@@ -96,6 +96,19 @@ describe('ShareFolderFiles', () => {
     expect(api.content).toHaveBeenCalledWith('k'.repeat(22));
     expect((await files.list('elsewhere')).size).toBe(0);
   });
+
+  it('forgets a share once its view goes, but not one another view took up since', async () => {
+    const api = { files: vi.fn(async () => []), file: vi.fn(), content: vi.fn(async () => new Blob(['y'])) };
+    const files = setup(api);
+    const a = 'a'.repeat(22);
+    const b = 'b'.repeat(22);
+    files.use(a, f('page.html', 'text/html'));
+    files.use(b, f('other.html', 'text/html'));
+    files.release(a);
+    expect([...(await files.list(SHARE_ROOT)).keys()]).toEqual(['other.html']); // b took it up since: kept
+    files.release(b);
+    expect((await files.list(SHARE_ROOT)).size).toBe(0);
+  });
 });
 
 describe('ShareApiService', () => {

@@ -170,7 +170,10 @@ export class SharedWebAppComponent {
   private generation = 0;
 
   constructor() {
-    inject(DestroyRef).onDestroy(() => (this.alive = false));
+    inject(DestroyRef).onDestroy(() => {
+      this.alive = false;
+      this.files.release(this.shareKey());
+    });
     effect(() => {
       const key = this.shareKey();
       const view = this.view();

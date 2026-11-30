@@ -37,7 +37,7 @@ async function setup(
   download: (file: FileAttachment) => Promise<Blob> = async () => new Blob(['x']),
   previewUrl: string | null = 'https://webapps.test/index.html',
 ) {
-  const files = { use: vi.fn(), all: vi.fn(async () => listing), download: vi.fn(download) };
+  const files = { use: vi.fn(), release: vi.fn(), all: vi.fn(async () => listing), download: vi.fn(download) };
   await TestBed.configureTestingModule({
     imports: [SharedWebAppComponent],
     providers: [

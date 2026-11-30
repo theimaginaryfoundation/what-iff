@@ -13,7 +13,7 @@ import { SharedFileViewComponent } from './shared-file-view.component';
 const key = 'k'.repeat(22);
 
 async function setup(view: Partial<SharedView>, download: () => Promise<Blob> = async () => new Blob(['# Shared notes'])) {
-  const files = { use: vi.fn(), download: vi.fn(download) };
+  const files = { use: vi.fn(), release: vi.fn(), download: vi.fn(download) };
   await TestBed.configureTestingModule({
     imports: [SharedFileViewComponent],
     providers: [
