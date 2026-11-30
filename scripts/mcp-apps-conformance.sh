@@ -17,7 +17,7 @@ for tool in go curl npx; do
   command -v "$tool" >/dev/null 2>&1 || { echo "❌ required tool missing: $tool" >&2; exit 1; }
 done
 
-: "${MCPJAM_CLI_VERSION:?set MCPJAM_CLI_VERSION (the Makefile pins it)}"
+: "${MCPJAM_CLI_VERSION:?set MCPJAM_CLI_VERSION (the Makefile pins it; run make mcp-apps-conformance)}"
 
 WORKDIR="$(mktemp -d)"
 SERVER_PID=""
@@ -47,11 +47,16 @@ URL="http://127.0.0.1:${PORT}/mcp"
 SERVER_PID=$!
 
 # The server only answers POST; a GET returning 405 means it is listening.
+ready=""
 for _ in $(seq 1 50); do
-  [ "$(curl -s -o /dev/null -w '%{http_code}' "$URL")" = "405" ] && break
+  if [ "$(curl -s -o /dev/null -w '%{http_code}' "$URL")" = "405" ]; then
+    ready=1
+    break
+  fi
   kill -0 "$SERVER_PID" 2>/dev/null || { cat "${WORKDIR}/server.log" >&2; exit 1; }
   sleep 0.1
 done
+[ -n "$ready" ] || { echo "❌ demo server not ready at $URL after 5s" >&2; cat "${WORKDIR}/server.log" >&2; exit 1; }
 
 # Run npx from the scratch dir so it never resolves a package from this repo.
 cd "$WORKDIR"
