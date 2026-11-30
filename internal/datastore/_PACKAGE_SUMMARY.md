@@ -55,7 +55,7 @@ Application **repository layer** over Ent: CRUD, ownership checks, pagination, v
     `ListAgentEntities` with `Archived` lists them for the Memories panel, `RestoreAgentEntity` brings one back (`ErrAgentEntityExists` when a live page has taken the name), and the UI's `DeleteAgentEntity` removes a row for good.
     **Gallery folders** are a normalized path string on `file_attachments.folder` (a label; the `s3_key` never changes), indexed with the owner.
     `FileAttachmentFilters.Folder` matches one folder exactly and `FolderPrefix` matches a folder and everything beneath it (the trailing `/` keeps `charts` from matching `charts-old`).
-    `fileattachment_folders.go` holds `ListGalleryFolders` (files of one `models.GalleryKind` directly in each folder), `MoveFileAttachmentsToFolder` and `MoveGalleryFolder` (a rename that carries every folder beneath it).
+    `fileattachment_folders.go` holds `ListGalleryFolders` (files of one `models.GalleryKind` directly in each folder), `MoveFileAttachmentsToFolder` and `MoveGalleryFolder` (a rename that carries every folder beneath it, and the root folder of a web app shared from any of them, ADR 0x051).
     Images and every other file (chat uploads, code-interpreter output, personality documents) share one folder tree; moves act on any kind.
     Those act only on the owner's gallery files, so reference copies are excluded, and an id naming a copy moves the original it shares an object with.
     `FileAttachmentFilters.Kind` narrows a list to images (`image/*`) or to every other file; empty or `all` does not narrow.

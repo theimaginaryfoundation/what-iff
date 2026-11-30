@@ -27,7 +27,9 @@ And a passcode can be guessed, so guessing has to be slow and costly.
 - **An HTML file in a gallery folder is shared as a web app**: the page and every file of its project, the page's folder and the folders inside it (ADR 0x050 §2).
   A page at the gallery's top level is shared as a single file: the top level is the user's whole gallery, never a project.
 - **A link is live**: it shows the file, or the project's files, as they are when it is opened, so an edit reaches it and a file added to a shared web app's folder is shared with it; the Share dialog says so.
-  The project follows the page: moving its folder moves the share, moving the page to the top level makes it a single-file share, deleting the page deletes the share.
+  The project follows the page, but never past the folder it was shared from, which the link keeps: renaming or moving that folder moves the share, moving the page into a folder inside it narrows the share to there, and moving the page to the top level makes it a single-file share.
+  Moving the page up or out of that folder stops the share serving it as a web app (410, "its owner can share it again"): its folder now holds more than was shared, and the visitor already has the passcode.
+  Deleting the page deletes the share.
 - **The link is random**: `https://<share site>/s/<key>`, the key 128 random bits in base64url (22 characters), made when the item is shared and unique.
   It names neither the user nor the file; the server finds the share by its key.
   Stopping sharing deletes the share, and sharing again makes a new key, so an old link never comes back.

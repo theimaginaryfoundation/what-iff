@@ -67,6 +67,7 @@ func createFileAttachmentTestSchema(t *testing.T, db *sql.DB) {
 			file_attachment_id uuid NOT NULL UNIQUE REFERENCES file_attachments(id) ON DELETE CASCADE,
 			passcode_ciphertext text NOT NULL DEFAULT '',
 			passcode_generation integer NOT NULL DEFAULT 1,
+			root_folder text NOT NULL DEFAULT '',
 			created_at datetime NOT NULL,
 			updated_at datetime NOT NULL
 		)`,

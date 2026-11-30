@@ -236,10 +236,18 @@ func (h *Handler) GetSharedFile(w http.ResponseWriter, r *http.Request) {
 	h.writeFile(w, r, item, file)
 }
 
-// webAppRoot is a shared web app's folder: the page's folder now (the share follows the page).
+// webAppRoot is a shared web app's folder: the page's folder now (the share follows the page),
+// but never wider than the folder it was shared from. A page moved into a folder inside it is
+// served from there; one moved up or out of it is not served as a web app at all, as its folder
+// now holds more than was shared.
 func (h *Handler) webAppRoot(w http.ResponseWriter, item *models.SharedItem) (string, bool) {
 	if !models.SharesAsWebApp(item.File) {
 		handlerutils.RespondWithError(w, h.logger, http.StatusNotFound, handlerutils.CodeNotSet, "This share is a single file", nil)
+		return "", false
+	}
+	if item.RootFolder != "" && !models.FolderIsWithin(item.File.Folder, item.RootFolder) {
+		handlerutils.RespondWithError(w, h.logger, http.StatusGone, handlerutils.CodeNotSet,
+			"This page moved out of the folder it was shared from; its owner can share it again", nil)
 		return "", false
 	}
 	return item.File.Folder, true

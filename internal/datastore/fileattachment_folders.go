@@ -10,6 +10,7 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/ent"
 	entfileattachment "github.com/theimaginaryfoundation/what-iff/ent/fileattachment"
 	"github.com/theimaginaryfoundation/what-iff/ent/predicate"
+	"github.com/theimaginaryfoundation/what-iff/ent/sharelink"
 	"github.com/theimaginaryfoundation/what-iff/ent/user"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"go.uber.org/zap"
@@ -234,6 +235,29 @@ func (d *Datastore) MoveGalleryFolder(ctx context.Context, userID uuid.UUID, fro
 				return 0, rollbackWith(tx, d.logger, err)
 			}
 			total += n
+		}
+	}
+	// A web app shared from the folder, or one inside it, is bound to where it moved (ADR 0x051 §7).
+	// Not to the top level: a share's bound is a folder, and its page there is a single file.
+	links, err := tx.ShareLink.Query().
+		Where(
+			sharelink.HasFileAttachmentWith(entfileattachment.HasOwnerWith(user.ID(userID))),
+			sharelink.Or(sharelink.RootFolderEQ(from), sharelink.RootFolderHasPrefix(from+"/")),
+		).
+		All(ctx)
+	if err != nil {
+		return 0, rollbackWith(tx, d.logger, err)
+	}
+	for _, link := range links {
+		dest := to + link.RootFolder[len(from):]
+		if to == "" && dest != "" {
+			dest = dest[1:]
+		}
+		if dest == "" {
+			continue
+		}
+		if err := tx.ShareLink.UpdateOne(link).SetRootFolder(dest).Exec(ctx); err != nil {
+			return 0, rollbackWith(tx, d.logger, err)
 		}
 	}
 	if err := tx.Commit(); err != nil {

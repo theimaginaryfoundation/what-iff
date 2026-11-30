@@ -66,6 +66,7 @@ func TestShareLinks_OwnerLifecycle(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, userID, item.OwnerID)
 	require.Equal(t, 1, item.PasscodeGeneration)
+	require.Equal(t, "site", item.RootFolder, "the folder it was shared from, kept")
 	passcode, err := ds.SharePasscode(item)
 	require.NoError(t, err)
 	require.Equal(t, link.Passcode, passcode)
@@ -204,4 +205,35 @@ func TestShareUnlockAttemptsAndBans(t *testing.T) {
 	until, _, err = ds.ShareBan(ctx, "a")
 	require.NoError(t, err)
 	require.False(t, until.IsZero(), "a ban still running stays")
+}
+
+// A web app's bound moves with its folder, not with the page: renaming the folder keeps the share,
+// moving the page up out of it doesn't widen it.
+func TestShareLinks_RootFolderMovesWithItsFolder(t *testing.T) {
+	ds, cleanup := newFileAttachmentTestDatastore(t)
+	defer cleanup()
+	ctx := context.Background()
+	userID := createFATestUser(t, ds)
+	page, err := ds.CreateFileAttachment(ctx, userID, models.FileAttachment{Name: "index.html", FileType: "text/html", S3Key: "users/u/i.html", Folder: "site/app"})
+	require.NoError(t, err)
+	link, _, err := ds.CreateShareLink(ctx, userID, page.ID, false)
+	require.NoError(t, err)
+	root := func() string {
+		item, err := ds.SharedItemByKey(ctx, link.Key)
+		require.NoError(t, err)
+		return item.RootFolder
+	}
+	require.Equal(t, "site/app", root())
+
+	_, err = ds.MoveGalleryFolder(ctx, userID, "site", "archive/site")
+	require.NoError(t, err)
+	require.Equal(t, "archive/site/app", root(), "the folder moved, and the share with it")
+
+	_, err = ds.MoveFileAttachmentsToFolder(ctx, userID, []uuid.UUID{page.ID}, "archive")
+	require.NoError(t, err)
+	require.Equal(t, "archive/site/app", root(), "the page moved up: the bound stays")
+
+	_, err = ds.MoveGalleryFolder(ctx, userID, "archive/site/app", "")
+	require.NoError(t, err)
+	require.Equal(t, "archive/site/app", root(), "never to the top level")
 }

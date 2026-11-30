@@ -40,6 +40,11 @@ func (ShareLink) Fields() []ent.Field {
 		// a new passcode (or turning one on) signs everyone out.
 		field.Int("passcode_generation").
 			Default(1),
+		// The folder a web app was shared from (ADR 0x051 §7): the link serves no file outside it,
+		// so moving the page up a folder doesn't widen the share. It moves only with the folder
+		// itself (MoveGalleryFolder). Empty for a single file.
+		field.String("root_folder").
+			Default(""),
 		field.Time("created_at").
 			Default(time.Now).
 			Immutable(),

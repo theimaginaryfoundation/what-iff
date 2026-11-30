@@ -117,10 +117,15 @@ func (d *Datastore) CreateShareLink(ctx context.Context, userID, fileID uuid.UUI
 	if err != nil {
 		return nil, false, err
 	}
+	root := ""
+	if models.SharesAsWebApp(toFileAttachmentModel(file)) {
+		root = file.Folder
+	}
 	row, err := d.dbClient.ShareLink.Create().
 		SetKey(key).
 		SetFileAttachmentID(file.ID).
 		SetPasscodeCiphertext(ciphertext).
+		SetRootFolder(root).
 		Save(ctx)
 	if ent.IsConstraintError(err) {
 		// Shared at the same moment by another request: that link is the file's.
@@ -276,6 +281,7 @@ func (d *Datastore) SharedItemByKey(ctx context.Context, key string) (*models.Sh
 		File:               toFileAttachmentModel(file),
 		PasscodeCiphertext: row.PasscodeCiphertext,
 		PasscodeGeneration: row.PasscodeGeneration,
+		RootFolder:         row.RootFolder,
 	}, nil
 }
 

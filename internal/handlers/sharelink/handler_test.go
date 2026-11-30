@@ -28,6 +28,7 @@ type fakeStore struct {
 	shared   *models.FileAttachment
 	passcode string
 	gen      int
+	root     string // the folder the share was made from
 }
 
 func (f *fakeStore) SharedItemByKey(_ context.Context, key string) (*models.SharedItem, error) {
@@ -38,7 +39,7 @@ func (f *fakeStore) SharedItemByKey(_ context.Context, key string) (*models.Shar
 	if f.passcode != "" {
 		ct = "sealed"
 	}
-	return &models.SharedItem{Key: key, OwnerID: f.owner, File: f.shared, PasscodeCiphertext: ct, PasscodeGeneration: f.gen}, nil
+	return &models.SharedItem{Key: key, OwnerID: f.owner, File: f.shared, PasscodeCiphertext: ct, PasscodeGeneration: f.gen, RootFolder: f.root}, nil
 }
 func (f *fakeStore) SharePasscode(*models.SharedItem) (string, error) { return f.passcode, nil }
 func (f *fakeStore) SharedProjectFiles(_ context.Context, owner uuid.UUID, root string) ([]models.FileAttachment, error) {
@@ -105,6 +106,7 @@ func setup(t *testing.T) (*fakeStore, http.Handler) {
 		},
 	}
 	s.shared = &s.files[0]
+	s.root = "site"
 	files := memFiles{"site/index.html": []byte("<h1>hi</h1>"), "site/css/app.css": []byte("h1{}"), "other/secret.txt": []byte("secret")}
 	h := NewHandler(s, func() storage.FileStore { return files }, zap.NewNop(), Config{Secret: "test-secret"})
 	r := mux.NewRouter()
@@ -185,6 +187,30 @@ func TestSharedWebApp_LockedUntilUnlocked_AndConfinedToItsFolder(t *testing.T) {
 	s.files[1].S3Key = "gone"
 	rec = call(h, "GET", base+"/files/css/app.css", "", cookie)
 	require.Equal(t, http.StatusNotFound, rec.Code)
+}
+
+// Moving a shared page up a folder doesn't widen what the link serves; moving it deeper narrows it.
+func TestSharedWebApp_NeverServesPastTheFolderItWasSharedFrom(t *testing.T) {
+	s, h := setup(t)
+	s.passcode = ""
+	base := "/api/shared/" + testKey
+
+	s.files[0].Folder = "" // to the top level: a single file now, never the gallery
+	require.Equal(t, http.StatusNotFound, call(h, "GET", base+"/files", "").Code)
+
+	s.files[0].Folder = "si" // up and out of site
+	s.files = append(s.files, models.FileAttachment{ID: uuid.New(), Folder: "si", Name: "private.txt", S3Key: "si/private.txt"})
+	s.shared = &s.files[0]
+	rec := call(h, "GET", base+"/files", "")
+	require.Equal(t, http.StatusGone, rec.Code)
+	require.Contains(t, rec.Body.String(), "moved out of the folder it was shared from")
+	require.Equal(t, http.StatusGone, call(h, "GET", base+"/files/private.txt", "").Code)
+
+	s.files[0].Folder = "site/css" // deeper: served from there
+	rec = call(h, "GET", base+"/files", "")
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.Contains(t, rec.Body.String(), `"app.css"`)
+	require.NotContains(t, rec.Body.String(), "secret")
 }
 
 func TestSharedFile_SingleFileShareHasNoProject(t *testing.T) {

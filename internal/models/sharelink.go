@@ -46,6 +46,8 @@ type SharedItem struct {
 	// PasscodeCiphertext is the encrypted passcode; empty when the link needs none.
 	PasscodeCiphertext string
 	PasscodeGeneration int
+	// RootFolder is the folder a web app was shared from: nothing outside it is served.
+	RootFolder string
 }
 
 // ErrShareLinkNotFound is returned when a file has no share link, or a key names none.
