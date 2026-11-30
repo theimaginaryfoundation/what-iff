@@ -252,6 +252,64 @@ func TestGemini_Transcribe(t *testing.T) {
 	}
 }
 
+// Audio up to the cap is taken whole; one byte over is refused, never cut short.
+func TestSpeechAnswerCap(t *testing.T) {
+	for _, tc := range []struct {
+		size    int
+		wantErr bool
+	}{{maxSpeechAudioBytes, false}, {maxSpeechAudioBytes + 1, true}} {
+		body := append([]byte("ID3"), make([]byte, tc.size-3)...)
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "audio/mpeg")
+			_, _ = w.Write(body)
+		}))
+		c := newSpeechClient(t, models.SpeechAdapterOpenAIAudio, SpeechEndpoint{Provider: models.ModelProviderOpenAI, BaseURL: srv.URL + "/v1", HTTP: srv.Client()})
+		audio, _, err := c.Synthesize(context.Background(), SpeechRequest{Model: "m", Text: "x", Voice: "v"})
+		srv.Close()
+		if tc.wantErr {
+			require.ErrorContains(t, err, "larger than")
+			continue
+		}
+		require.NoError(t, err)
+		require.Len(t, audio.Data, tc.size)
+	}
+}
+
+// A Gemini answer with no text part is an error; an empty one is a silent clip.
+func TestGemini_TranscribeNeedsATextPart(t *testing.T) {
+	for _, tc := range []struct {
+		name, steps string
+		wantErr     bool
+	}{
+		{"no text part", `[{"type":"model_output","content":[]}]`, true},
+		{"no steps", `[]`, true},
+		{"silence", `[{"type":"model_output","content":[{"type":"text","text":"  "}]}]`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var srv *httptest.Server
+			srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case r.URL.Path == "/upload/v1beta/files" && r.Header.Get("X-Goog-Upload-Command") == "start":
+					w.Header().Set("X-Goog-Upload-URL", srv.URL+"/upload/v1beta/files?upload_id=u1")
+				case r.URL.Path == "/upload/v1beta/files":
+					_, _ = w.Write([]byte(`{"file":{"name":"files/abc","uri":"` + srv.URL + `/v1beta/files/abc","state":"ACTIVE"}}`))
+				case r.URL.Path == "/v1beta/interactions":
+					_, _ = w.Write([]byte(`{"steps":` + tc.steps + `}`))
+				}
+			}))
+			defer srv.Close()
+			c := newSpeechClient(t, models.SpeechAdapterGemini, SpeechEndpoint{Provider: models.ModelProviderGoogle, BaseURL: srv.URL + "/v1beta/openai/", Key: "g-key", HTTP: srv.Client()})
+			text, _, err := c.Transcribe(context.Background(), TranscriptionRequest{Model: "gemini-3.5-transcribe", Audio: []byte("clip"), Format: models.AudioFormatWAV})
+			if tc.wantErr {
+				require.ErrorIs(t, err, errNoTranscript)
+				return
+			}
+			require.NoError(t, err)
+			require.Empty(t, text)
+		})
+	}
+}
+
 // An upload URL on another host is refused: the key would go with the clip.
 func TestGemini_TranscribeRefusesUploadURLOnAnotherHost(t *testing.T) {
 	var elsewhere atomic.Int32
