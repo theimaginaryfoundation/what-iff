@@ -1,7 +1,9 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input } from '@angular/core';
 
 import { ChatMessage } from '../../../../core/models/message.model';
+import { SpeechAutoplayService } from '../../../../core/services/speech-autoplay.service';
 import { SpeechPlayerService } from '../../../../core/services/speech-player.service';
+import { CHAT_PENDING_ASSISTANT_MESSAGE_ID } from '../../chat.constants';
 import { TooltipDirective } from '../../../../shared/ui/tooltip/tooltip.directive';
 
 /** Where a reply's audio is. */
@@ -123,11 +125,20 @@ export type SpeechStatus = 'generating' | 'playing' | 'failed';
 })
 export class SpeechStatusComponent {
   private readonly player = inject(SpeechPlayerService);
+  private readonly autoplay = inject(SpeechAutoplayService);
 
   readonly message = input.required<ChatMessage>();
 
-  /** The keys the player may know this reply's audio by. */
-  private readonly keys = computed(() => [this.message().id]);
+  /**
+   * The keys the player may know this reply's audio by: its id, and its turn's track until the
+   * track knows its reply (autoplay plays a reply as it streams, before it is saved).
+   */
+  private readonly keys = computed(() => {
+    const m = this.message();
+    const streaming = m.id === CHAT_PENDING_ASSISTANT_MESSAGE_ID;
+    const track = this.autoplay.trackKeyFor(m.chat_id, streaming ? null : m.id);
+    return track ? [m.id, track] : [m.id];
+  });
 
   readonly status = computed<SpeechStatus | null>(() => {
     if (this.message().origin !== 'Assistant') return null;

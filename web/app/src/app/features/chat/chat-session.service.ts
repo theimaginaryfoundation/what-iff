@@ -87,7 +87,7 @@ export class ChatSessionService implements OnDestroy {
       this.refreshThread(chatId);
     },
     watchIntervalMs: CHAT_ACTIVE_TURN_WATCH_INTERVAL_MS,
-    onSpeechTrack: (chatId, trackId) => this.speechAutoplay.onTurnTrack(chatId, trackId),
+    onSpeechTrack: (chatId, trackId, messageId) => this.speechAutoplay.onTurnTrack(chatId, trackId, messageId),
     canWatch: () => this.document.visibilityState !== 'hidden' && !this._loading(),
   });
   /**

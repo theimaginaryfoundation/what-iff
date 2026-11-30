@@ -78,6 +78,15 @@ describe('SpeechAutoplayService', () => {
     expect(player.playTrack).not.toHaveBeenCalled();
   });
 
+  it('knows a turn’s track by its chat while it streams, and by its reply once saved', () => {
+    autoplay.onTurnTrack('c1', 't1');
+    expect(autoplay.trackKeyFor('c1', null)).toBe('track:t1');
+    expect(autoplay.trackKeyFor('c2', null)).toBeNull();
+    autoplay.onTurnTrack('c1', 't1', 'm1');
+    expect(autoplay.trackKeyFor('c1', 'm1')).toBe('track:t1');
+    expect(autoplay.trackKeyFor('c1', null)).toBeNull();
+  });
+
   it('waits for a tap before any sound is unlocked', async () => {
     player.unlocked.set(false);
     autoplay.setOpenChat('c1');

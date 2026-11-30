@@ -47,7 +47,7 @@ export interface AssistantTurnDeps {
    * Called when the active turn's job carries a speech track: the chat reads replies aloud as they
    * arrive, and the reply can be claimed and heard as it streams (ADR 0x052 §9).
    */
-  onSpeechTrack?: (chatId: string, trackId: string) => void;
+  onSpeechTrack?: (chatId: string, trackId: string, messageId: string | null) => void;
 }
 
 /**
@@ -441,7 +441,7 @@ export class AssistantTurn {
     if (this._activeChatJobId() === job.id) {
       this._activeJobPhase.set(job.status);
       const chatId = this.deps.activeThreadId();
-      if (job.speech_track_id && chatId) this.deps.onSpeechTrack?.(chatId, job.speech_track_id);
+      if (job.speech_track_id && chatId) this.deps.onSpeechTrack?.(chatId, job.speech_track_id, job.result_id ?? null);
       // The progress payload is rewritten only when the timeline changes, while polls come every
       // second; a long Advanced run's payload (up to 60 calls and a plan) is not re-parsed when it
       // is the same string as last time.

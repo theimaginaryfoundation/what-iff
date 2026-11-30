@@ -147,6 +147,12 @@ describe('SpeechPlayerService', () => {
     expect(audio.started).toHaveLength(1);
   });
 
+  it('says a claimed track failed under the reply it learned it was for', async () => {
+    speech.track.mockReturnValueOnce(of({ ...track('stopped', 1, 'a'), message_id: 'm9', error_code: 'quota_exceeded' }));
+    await player.playTrack(track('open', 1, 'a'));
+    expect(player.error()).toEqual({ messageId: 'm9', text: "You're out of credits for voice replies." });
+  });
+
   it('is quiet about a claimed track that is gone (its turn failed)', async () => {
     speech.segment.mockReturnValue(throwError(() => new HttpErrorResponse({ status: 404 })));
     speech.track.mockReturnValue(throwError(() => new HttpErrorResponse({ status: 404 })));

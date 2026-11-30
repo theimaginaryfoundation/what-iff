@@ -38,6 +38,8 @@ export class SpeechAutoplayService {
   private readonly settings = signal<Readonly<Record<string, ChatAutoplay>>>({});
   /** Tracks this client has handled, so a turn's polls don't claim one twice; the newest kept. */
   private readonly handled = new Set<string>();
+  /** Recent turns' tracks, newest last: their chat, and their reply once it is saved. */
+  private readonly turnTracks = signal<readonly { trackId: string; chatId: string; messageId: string | null }[]>([]);
 
   constructor() {
     // Every gesture, not just the first: one also resumes sound the browser suspended since.
@@ -86,11 +88,37 @@ export class SpeechAutoplayService {
     }
   }
 
-  /** The turn this client watches carries a track: the reply can be heard as it streams. */
-  onTurnTrack(chatId: string, trackId: string): void {
+  /**
+   * The turn this client watches carries a track: the reply can be heard as it streams. messageId
+   * is the turn's reply, once it is saved.
+   */
+  onTurnTrack(chatId: string, trackId: string, messageId: string | null = null): void {
+    this.noteTurnTrack(chatId, trackId, messageId);
     if (this.handled.has(trackId)) return;
     this.markHandled(trackId);
     void this.tryClaim(trackId, chatId);
+  }
+
+  /**
+   * The player's key for a turn's track before it knows its reply (`track:<id>`): for the reply
+   * still streaming in the chat (messageId null), or for a saved reply whose turn it was. The
+   * reply's audio status follows its track from the first moment (SpeechStatusComponent).
+   */
+  trackKeyFor(chatId: string, messageId: string | null): string | null {
+    const tracks = this.turnTracks();
+    for (let i = tracks.length - 1; i >= 0; i--) {
+      const t = tracks[i];
+      if (t.chatId === chatId && t.messageId === messageId) return `track:${t.trackId}`;
+    }
+    return null;
+  }
+
+  private noteTurnTrack(chatId: string, trackId: string, messageId: string | null): void {
+    const tracks = this.turnTracks();
+    const known = tracks.find(t => t.trackId === trackId);
+    if (known && (known.messageId === messageId || messageId === null)) return;
+    const next = [...tracks.filter(t => t.trackId !== trackId), { trackId, chatId, messageId: messageId ?? known?.messageId ?? null }];
+    this.turnTracks.set(next.slice(-20));
   }
 
   /** Plays the newest reply waiting in the chat, and skips the older ones. */

@@ -52,6 +52,8 @@ export class SpeechPlayerService {
   private sources: AudioBufferSourceNode[] = [];
   /** Bumped by every play and stop, so a run that was superseded ends quietly. */
   private session = 0;
+  /** What the track being followed is known by now: `track:<id>` until it knows its reply. */
+  private followedKey: string | null = null;
 
   constructor() {
     // Leaving the page stops playback. A stand-in router in a test may have no events.
@@ -130,16 +132,19 @@ export class SpeechPlayerService {
     const context = this.unlock();
     if (!context) return;
     const key = track.message_id ?? `track:${track.id}`;
+    this.followedKey = key;
     this.error.set(null);
     this.loading.set(key);
     try {
       await this.follow(session, context, key, track);
     } catch (err) {
       if (session !== this.session) return;
+      // Under what it is known by now: its reply, if it learned it while playing.
+      const failed = this.followedKey ?? key;
       this.stop();
       // A track that's gone was a turn that failed: there was nothing to read, which isn't an error.
       if (err instanceof HttpErrorResponse && err.status === 404) return;
-      this.error.set({ messageId: key, text: playFailure(err) });
+      this.error.set({ messageId: failed, text: playFailure(err) });
     }
   }
 
@@ -169,6 +174,7 @@ export class SpeechPlayerService {
       }
       if (track.message_id && key !== track.message_id) {
         key = track.message_id;
+        this.followedKey = key;
         if (this.loading()) this.loading.set(key);
         if (this.playing()) this.playing.set(key);
       }
