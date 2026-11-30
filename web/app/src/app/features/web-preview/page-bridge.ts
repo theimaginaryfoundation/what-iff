@@ -173,6 +173,8 @@ export const PAGE_BRIDGE_SCRIPT = String.raw`(function () {
   var UTILITY = /^(-?(p|m)[trblxyse]?|w|h|min|max|size|text|bg|from|to|via|flex|grid|gap|items|justify|content|self|place|rounded|border|ring|shadow|outline|font|leading|tracking|space|inset|top|left|right|bottom|start|end|z|opacity|col|row|order|overflow|object|cursor|select|transition|duration|ease|delay|animate|transform|scale|rotate|translate|skew|origin|fill|stroke|underline|line|decoration|list|whitespace|break|truncate|sr|not|hidden|block|inline|table|contents|absolute|relative|fixed|sticky|static|visible|invisible|container|aspect|columns|basis|grow|shrink|float|clear|isolate|mix|blur|brightness|contrast|drop|grayscale|invert|saturate|sepia|backdrop|appearance|pointer|resize|scroll|snap|touch|will|accent|caret)(-|$)/;
   /** A selector longer than this is cut to its last steps (the server keeps at most 1000 characters). */
   var MAX_SELECTOR = 900;
+  /** The longest attribute value a selector names an element by. */
+  var MAX_ATTR_VALUE = 200;
   function generated(value) {
     return !/^[A-Za-z][\w-]{0,60}$/.test(value) || /\d{4,}/.test(value) || /^[a-f0-9]{6,}$/i.test(value) ||
       /^(r|radix|headlessui|mui|ember|ng|react|vue|svelte|chakra|mantine)[-:_]/i.test(value) || /[_-][a-zA-Z0-9]{5,}$/.test(value) && /\d/.test(value);
@@ -202,7 +204,9 @@ export const PAGE_BRIDGE_SCRIPT = String.raw`(function () {
     }
     for (var i = 0; i < STABLE_ATTRS.length; i++) {
       var v = el.getAttribute(STABLE_ATTRS[i]);
-      if (!v) continue;
+      // A long value (an aria-label holding a paragraph) would make a selector past what the
+      // server keeps, which drops the element's anchor: the next way of naming it is used instead.
+      if (!v || v.length > MAX_ATTR_VALUE) continue;
       var s = tag + attrSelector(STABLE_ATTRS[i], v);
       if (unique(s, el)) { used[STABLE_ATTRS[i]] = v; return { selector: s, used: used }; }
     }

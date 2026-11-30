@@ -42,6 +42,33 @@ export function usableOtherSite(url: string | null | undefined, appOrigin: strin
   return usable;
 }
 
+/**
+ * `url`, unless it shares an origin with one of `others` (sites that run code of their own, such
+ * as the diagram editor or notebooks): a page served there could read their storage and script
+ * their frames in the same tab. A loopback host (local development, where they share one dev
+ * server) is warned about and kept.
+ */
+export function apartFrom(url: string | null, others: readonly (string | null | undefined)[], what: string): string | null {
+  if (!url) return null;
+  const origin = new URL(url).origin;
+  const shared = others.some(other => {
+    if (!other) return false;
+    try {
+      return new URL(other).origin === origin;
+    } catch {
+      return false;
+    }
+  });
+  if (!shared) return url;
+  const host = new URL(url).hostname;
+  if (host === 'localhost' || host === '[::1]' || /^127\./.test(host)) {
+    console.warn(`${what} shares an origin with another site the app frames; allowed on a loopback host only.`);
+    return url;
+  }
+  console.error(`${what} must have an origin of its own, not one it shares with the diagram editor or notebooks; it stays off.`);
+  return null;
+}
+
 /** A host's site, as usableOtherSite approximates it. */
 export function siteOf(hostname: string): string {
   const host = hostname.toLowerCase().replace(/\.$/, '');

@@ -51,6 +51,7 @@ And a thread is anchored on a range of the file's text, which the server carries
 - **It is on a registrable domain of its own, not a host under the app's.** A page runs whatever the project holds, with script access to its own origin; a host under the app's domain is the same *site*, and a page there can read cookies the app keeps on its domain (a sign-in shared with another of the deployment's apps keeps the session in one) and set cookies the app reads.
   A deployment puts it on a domain that holds nothing else of its, as `googleusercontent.com` is for Google.
   The app's `previewUrl` names it; a URL on the app's site (the same last two labels of its host, which refuses a little more than the public suffix list would, never less), or plain http off localhost, leaves projects off and an `.html` file renders on its own (§1).
+  Its origin is its own, too: one shared with another site the app frames (the diagram editor, notebooks) would let a page read that site's storage and script its frames in the same tab, so the app refuses it, except on a loopback host, where local development serves them all from one dev server.
 - The app frames the host page with a random key (`index.html?t=<key>`), one per opening of a page.
   Once the host page's service worker is ready it says so; the app answers with a `MessagePort` and the entry path, and the host page opens the user's page in a frame of its own at `p/<key>/<path>`.
 - **Nothing is kept on the site.** Every request under `p/<key>/` reaches the worker, which asks the host page that owns the key, which asks the app over its port; the app finds the file (§2) and answers with its bytes and type, or a 404.
@@ -58,7 +59,8 @@ And a thread is anchored on a range of the file's text, which the server carries
   The host page empties the origin's local and session storage, IndexedDB and cache storage when it starts, as the page it shows may be another project's; the origin is one for every project, so this also empties the storage of a preview open in another tab at the same time.
   A request waits up to 60 seconds for its answer (504 after), long enough for the first TypeScript file of a session, which waits for the compiler (§4).
   A request for one range of a file (a video seeking) is answered with that range (206).
-- The page is reloaded when the text being edited changes, and when a file it used changed elsewhere: while it is shown, the app lists the folders it served from every few seconds and compares each served file's content version; a file that was missing and now exists counts too (§6).
+- The page is reloaded when the text being edited changes, and when a file it used changed elsewhere: while it is shown, the app lists the folders it served from and compares each served file's content version; a file that was missing and now exists counts too (§6).
+  Only the editor serves its text in place of the stored page; a viewer serves the stored page, so the page reloads when its own file changes elsewhere too.
   The page's own state (scroll, typed input) is lost, which is accepted.
 - The user's page shares the host page's origin (a worker serves only same-origin documents), so its frame's sandbox does not keep it from the host page: a page can reach the host page, its port to the app, and any other frame of the site in the same tab, another preview's included.
   So nothing on the site is trusted: the app checks every request and every message it is sent (a pick names a file the page loaded, a picture must be a PNG, a path must be in the project), and a page that took over its host page gets no more than it could already fetch.
@@ -84,7 +86,9 @@ And a thread is anchored on a range of the file's text, which the server carries
 - **TypeScript, JSX and SCSS are compiled in the browser.** Where the page asks for a `.ts`, `.mts`, `.tsx` or `.jsx` file, the app compiles it with `esbuild-wasm` before answering; a `.scss` or `.sass` file, with `sass`.
   Each file is compiled on its own, as a dev server does, not bundled: its imports stay imports, which the page asks for in turn.
   JSX uses the automatic runtime of `react`, or of `preact` when the project depends on Preact and not React, and the compiled module's bare imports are rewritten as any module's are.
-  Both run in a worker of the app's own (loaded from the app's origin, as the code editor's are), off the app's thread: a file that takes longer than 30 seconds (an endless `@while`) stops the worker, its error is served, and the next file starts a new one.
+  Both run in a worker of the app's own (loaded from the app's origin, as the code editor's are), off the app's thread: a file that compiles for longer than 30 seconds (an endless `@while`) stops the worker, its error is served, and the next file starts a new one.
+  The 30 seconds are the file's own: they start once the compiler has loaded and the worker begins it (not while the compiler downloads or other files go first), and stop while it waits for a file it imports.
+  An error is kept as the file's output until the file changes only when it is the file's own (a syntax error, the file running too long); a file cut short because another one stopped the worker, or because the compiler crashed or never started, is compiled again next time.
   They load the first time a page needs them, and esbuild starts loading as soon as a page names a TypeScript or JSX script, so a project of plain HTML, CSS and JavaScript loads neither.
   esbuild's WebAssembly is served with the app under its version (`assets/esbuild/<version>/`), as esbuild refuses a binary of another version and a browser may hold an old one under a fixed name.
   Compiled files are kept by file version, a few hundred at most.
@@ -137,17 +141,20 @@ An element thread has up to two anchors, each best effort, and falls to the whol
   A click on a mark chooses its thread, and choosing one in the panel scrolls the page to it; right-clicking a marked element (or its mark) offers Reply and Delete, as every other format has.
 - The same works while editing: Pick on page, over the page beside the source, starts a thread from it; the page file's threads are written with the next save, a script's at once.
 - Threads on CSS and script files stay where they are: in the code editor.
-- **Mentioning the agent on a page's element grants it the page's project folder.** A mention lets the chat's agent change the file the thread is on (ADR 0x046); on a page, what the comment asks for may be in any of the files the page is made of (a stylesheet, another script), which the user may have uploaded rather than the agent made.
-  So a mention in a thread on an element sends the page's folder with the comment, and the server, once it has checked the commented file is in it, grants each file in that folder and the folders inside it (not a skill's files), as separate grants the user can revoke one by one, and tells the agent it may change them.
-  It grants the files there when the comment is sent; one added later is not granted (the agent's own new files are its own).
-  A folder of more than 200 files is not one page's project: only the commented file is granted, and the agent is told to ask.
+- **Mentioning the agent on a page's element grants it the files the page loaded.** A mention lets the chat's agent change the file the thread is on (ADR 0x046); on a page, what the comment asks for may be in any of the files the page is made of (a stylesheet, another script), which the user may have uploaded rather than the agent made.
+  So a mention in a thread on an element sends the page's folder and the files the page loaded with the comment, and the server, once it has checked the commented file is in the folder, grants those of the loaded files that are in the folder or the folders inside it (originals, not a skill's files), as separate grants the user can revoke one by one, and tells the agent how many it may change.
+  Not the whole folder: the page may be an agent's or imported, and a folder such as `documents/` holds far more than the page; granting only what it loaded keeps a comment on one page from handing over the rest.
+  It grants the files when the comment is sent, in one write per grant; one added later is not granted (the agent's own new files are its own).
+  A page that loaded more than 200 files is not given whole: only the commented file is granted, and the agent is told to ask.
   A page at the top level has no project folder (§2), and grants only the commented file.
 - Agents comment with `file_comments` as on any text file, quoting the tag or the code; `add` takes `selector` (and `page`, the HTML file, when it is not `file`) for an element, alone or beside a quote, and `list` says which element of which page a thread is on.
 
 ### 6. Keeping the page current
 
 - New text in the editor (once typing pauses) is served in place of the stored page, which reloads.
-- While a preview is shown, the app lists the folders it served from every few seconds and reloads the page when a file it used has a new `content_version`, or a missing one appears, so an agent's edit shows without a click (§3).
+- While a preview is shown, the app lists the folders it served from and reloads the page when a file it used has a new `content_version`, or a missing one appears, so an agent's edit shows without a click (§3).
+  It checks after 3 seconds, and each check that finds nothing new doubles the wait, up to 30 seconds; a change, or another page loading, starts it at 3 again.
+  A missing file is looked for only in a folder something was served from, so a page asking for paths in many empty folders can't make each check list them all; and nothing is checked while the tab is hidden.
   A file it used includes a partial a stylesheet imported, and the project's `package.json` (§4); a compiled stylesheet is compiled again when one of its partials changed.
   What the page used is recorded afresh each time a page loads, so a file the page no longer loads does not reload it.
   Gallery lists carry each file's content version for this, as diagram tiles need it for their preview (ADR 0x049 §8).

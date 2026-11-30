@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import { FileAttachment } from '../../core/models/file-attachment.model';
-import { FolderFiles } from './folder-files.service';
+import { FolderFiles, MAX_LISTED } from './folder-files.service';
 import { factoryPath } from './factory-sites';
 import { MAX_SERVED_BYTES, SiteProject } from './site-project';
 
@@ -29,6 +29,7 @@ function folders(tree: Tree) {
       return out;
     }),
     download: vi.fn(async (f: FileAttachment) => new Blob([tree[f.folder ?? '']![f.name]!.text])),
+    capped: vi.fn((_folder: string) => false),
   };
   return fake as typeof fake & FolderFiles;
 }
@@ -129,6 +130,26 @@ describe('SiteProject', () => {
 
     tree['site']['data.json'] = { text: '[]' };
     expect(await project.changed()).toBe(true);
+  });
+
+  it('looks for missing paths only in folders it served from, so a page cannot widen every poll', async () => {
+    const tree: Tree = { site: { 'index.html': { text: 'a' } }, 'site/empty': {} };
+    const files = folders(tree);
+    const project = new SiteProject(files, 'site', new Map(), parse);
+    await project.get('index.html');
+    for (let i = 0; i < 5; i++) await project.get(`far${i}/x.js`);
+    files.list.mockClear();
+    expect(await project.changed()).toBe(false);
+    expect(files.list.mock.calls.map(c => c[0])).toEqual(['site']);
+  });
+
+  it("says when a file wasn't found because its folder has more files than a page is served", async () => {
+    const files = folders({ site: { 'index.html': { text: 'a' } } });
+    files.capped.mockImplementation((folder: string) => folder === 'site');
+    const project = new SiteProject(files, 'site', new Map(), parse);
+    expect((await project.get('late.png')).message).toBe(
+      `late.png was not found among the first ${MAX_LISTED} files of its folder, which is all a page is served from one folder.`,
+    );
   });
 
   it('does not count the page being edited as changed elsewhere', async () => {

@@ -4,7 +4,7 @@
 // file that takes forever stops the worker, not the app. Loaded from the app's own origin, as the
 // Monaco workers are.
 
-import { CompileError, compileScript, compileStyle, warmUpEsbuild } from './compile';
+import { CompileError, compileScript, compileStyle, warmUpEsbuild, warmUpSass } from './compile';
 import type { FromCompileWorker, ToCompileWorker } from './compiler';
 
 const reads = new Map<number, (text: string | null) => void>();
@@ -29,6 +29,9 @@ addEventListener('message', (event: MessageEvent<ToCompileWorker>) => {
 });
 
 async function compile(data: Extract<ToCompileWorker, { type: 'compile' }>): Promise<void> {
+  // The compiler first, then the file's clock starts (compiler.ts): its download isn't the file's time.
+  await (data.op === 'script' ? warmUpEsbuild(data.options.wasmBase) : warmUpSass());
+  post({ type: 'started', id: data.id });
   try {
     const text =
       data.op === 'script'

@@ -48,7 +48,7 @@ describe('PageFiles', () => {
     const { pages, gallery } = setup({});
     const html = '<p>Hello</p><script>document.body.append("hi")</script>';
     const built = await pages.build(page, html);
-    expect(built).toMatchObject({ missing: [], skipped: [] });
+    expect(built).toMatchObject({ missing: [], skipped: [], links: [] });
     // Its policy first, ahead of every script.
     expect(built.html).toMatch(
       /^<meta http-equiv="Content-Security-Policy" content="default-src 'none'; [^"]*"><script>\(function \(\) \{/,
@@ -84,6 +84,14 @@ describe('PageFiles', () => {
     const [, base, bg] = /@import "([^"]+)"; body \{ background: url\(([^)]+)\) \}/.exec(styles.text)!;
     expect(decoded(base)).toEqual({ type: 'text/css', text: 'h1 { color: red }' });
     expect(decoded(bg)).toEqual({ type: 'image/png', text: 'png' });
+  });
+
+  it('holds a file stored without a size to the budget once it is downloaded', async () => {
+    const { pages } = setup({ 'big.js': 'x'.repeat(MAX_PAGE_BYTES + 1), 'small.js': 'ok' });
+    const built = await pages.build(page, '<script src="big.js"></script><script src="small.js"></script>');
+    expect(built.skipped).toEqual(['big.js']);
+    expect(built.html).toContain('src="big.js"');
+    expect(built.html).not.toContain('src="small.js"');
   });
 
   it('lists the folder once while rebuilt quickly, and downloads each file version once', async () => {

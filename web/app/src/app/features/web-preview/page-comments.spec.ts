@@ -96,6 +96,7 @@ describe('PageComments', () => {
 
   it('starts a thread on the element alone when a script made it, or another file declares it', async () => {
     const { comments, state } = await setup();
+    comments.togglePick();
     comments.handle({
       type: 'picked',
       selector: 'li',
@@ -108,8 +109,17 @@ describe('PageComments', () => {
     await vi.waitFor(() =>
       expect(state.draft()).toMatchObject({ range: null, quote: 'On the page · li “Two”', element: { selector: 'li' } }),
     );
+    comments.togglePick();
     comments.handle({ type: 'picked', selector: 'p', fingerprint: { tag: 'p' }, src: 'other-file:0-3', created: null, label: 'p' });
     await vi.waitFor(() => expect(state.draft()).toMatchObject({ range: null, element: { selector: 'p' } }));
+  });
+
+  it("ignores a pick the user didn't start, which page code could post to open a draft", async () => {
+    const { comments, state, openPanel } = await setup();
+    comments.handle({ type: 'picked', selector: 'p', fingerprint: { tag: 'p' }, src: 'page-1:6-21', created: null, label: 'p' });
+    await new Promise(resolve => setTimeout(resolve));
+    expect(state.draft()).toBeNull();
+    expect(openPanel).not.toHaveBeenCalled();
   });
 
   it('cannot pick where the user may not comment, and leaves picking on a second click or Esc', async () => {
@@ -155,6 +165,7 @@ describe('PageComments', () => {
   it('takes a picked range only while it still names the element’s tag in the text shown', async () => {
     const { comments, state } = await setup();
     // The page was served from text where 6-21 was the h1; here it is something else.
+    comments.togglePick();
     comments.handle({ type: 'picked', selector: 'p', fingerprint: { tag: 'p' }, src: 'page-1:6-21', created: null, label: 'p' });
     await vi.waitFor(() => expect(state.draft()).toMatchObject({ range: null, element: { selector: 'p' } }));
   });
@@ -179,6 +190,7 @@ describe('PageComments', () => {
       () => project,
       () => state,
     );
+    raced.togglePick();
     raced.handle({
       type: 'picked',
       selector: 'li',
@@ -187,6 +199,7 @@ describe('PageComments', () => {
       created: { path: 'a.js', line: 1, column: 1 },
       label: 'first',
     });
+    raced.togglePick();
     raced.handle({ type: 'picked', selector: '#title', fingerprint: { tag: 'h1' }, src: 'page-1:6-21', created: null, label: 'second' });
     await vi.waitFor(() => expect(state.draft()).toMatchObject({ element: { selector: '#title' } }));
     release();
@@ -221,6 +234,7 @@ describe('PageComments', () => {
           scriptState!.autosave(),
         )),
     );
+    comments.togglePick();
     comments.handle({
       type: 'picked',
       selector: '#data > li:nth-of-type(2)',
@@ -296,6 +310,7 @@ describe('PageComments', () => {
       },
     );
     // The h1's data-wi-src is its JSX tag in App.tsx.
+    comments.togglePick();
     comments.handle({
       type: 'picked',
       selector: 'h1.t',
@@ -312,6 +327,7 @@ describe('PageComments', () => {
     comments.cancelDraft();
 
     // A li list.ts made, called from line 5 of its compiled module: line 2 of list.ts.
+    comments.togglePick();
     comments.handle({
       type: 'picked',
       selector: 'li',
@@ -325,6 +341,7 @@ describe('PageComments', () => {
     comments.cancelDraft();
 
     // A call site the map does not place: the thread is on the element alone, in the page's file.
+    comments.togglePick();
     comments.handle({
       type: 'picked',
       selector: 'li',

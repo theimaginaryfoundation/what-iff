@@ -46,8 +46,10 @@ type commentMessageRequest struct {
 	Quote     string                        `json:"quote"`
 	Earlier   []filecomments.MentionComment `json:"earlier"`
 	// ProjectFolder is the gallery folder of the page a comment on a page's element is about (ADR
-	// 0x050 §5): the page is made of the files in it, so mentioning the agent lets it change them all.
-	ProjectFolder string `json:"project_folder,omitempty"`
+	// 0x050 §5), and PageFiles the files the page loaded: mentioning the agent lets it change those
+	// of them in the folder, as the element may be made by any of them.
+	ProjectFolder string      `json:"project_folder,omitempty"`
+	PageFiles     []uuid.UUID `json:"page_files,omitempty"`
 }
 
 // CreateChatMessage creates a new chat message from the user and initiates the agent processing

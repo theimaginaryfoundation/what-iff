@@ -57,7 +57,7 @@ describe('TextViewerComponent', () => {
         {
           provide: PageFiles,
           useValue: {
-            build: vi.fn(async (_file: FileAttachment, html: string) => ({ html, missing: [], skipped: [] })),
+            build: vi.fn(async (_file: FileAttachment, html: string) => ({ html, missing: [], skipped: [], links: [] })),
           },
         },
       ],

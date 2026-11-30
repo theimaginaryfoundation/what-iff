@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FileAttachment } from '../../core/models/file-attachment.model';
 import { FolderFiles } from './folder-files.service';
 import { PREVIEW_URL } from './preview-site.config';
-import { SITE_LOAD_TIMEOUT_MS, SITE_POLL_MS, SiteFrameComponent } from './site-frame.component';
+import { SITE_LOAD_TIMEOUT_MS, SITE_POLL_MAX_MS, SITE_POLL_MS, SiteFrameComponent } from './site-frame.component';
 
 const SITE = 'https://preview.example.test/index.html';
 const ORIGIN = 'https://preview.example.test';
@@ -22,6 +22,7 @@ describe('SiteFrameComponent', () => {
     const folders = {
       list: vi.fn(async () => stored),
       download: vi.fn(async () => new Blob(['<h1>stored</h1>'])),
+      capped: vi.fn(() => false),
     };
     TestBed.configureTestingModule({
       imports: [SiteFrameComponent],
@@ -99,16 +100,18 @@ describe('SiteFrameComponent', () => {
     await vi.waitFor(() => expect(reloads).toEqual([{ type: 'reload' }]));
   });
 
-  it('reloads the page when a file it used changed elsewhere', async () => {
-    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  /** A frame on fake timeouts over a folder whose fresh listings are counted. */
+  async function polledFrame(): Promise<{ port: MessagePort; fresh: () => number }> {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     TestBed.resetTestingModule();
     stored = new Map([['index.html', page]]);
+    const list = vi.fn(async (_folder: string, _fresh?: boolean) => stored);
     TestBed.configureTestingModule({
       imports: [SiteFrameComponent],
       providers: [
         provideZonelessChangeDetection(),
         { provide: PREVIEW_URL, useValue: SITE },
-        { provide: FolderFiles, useValue: { list: vi.fn(async () => stored), download: vi.fn(async () => new Blob(['x'])) } },
+        { provide: FolderFiles, useValue: { list, download: vi.fn(async () => new Blob(['x'])), capped: () => false } },
       ],
     });
     fixture = TestBed.createComponent(SiteFrameComponent);
@@ -118,11 +121,40 @@ describe('SiteFrameComponent', () => {
     ready();
     const port = initMessages[0].port;
     await ask(port, { type: 'get', id: 1, path: 'index.html' });
+    return { port, fresh: () => list.mock.calls.filter(c => c[1] === true).length };
+  }
+
+  it('reloads the page when a file it used changed elsewhere', async () => {
+    const { port } = await polledFrame();
     const seen: unknown[] = [];
     port.onmessage = event => seen.push(event.data);
     stored = new Map([['index.html', { ...page, content_version: 2 }]]);
-    vi.advanceTimersByTime(SITE_POLL_MS);
+    await vi.advanceTimersByTimeAsync(SITE_POLL_MS);
     await vi.waitFor(() => expect(seen).toEqual([{ type: 'reload' }]));
+  });
+
+  it('checks less often while nothing changes, up to a limit', async () => {
+    const { fresh } = await polledFrame();
+    await vi.advanceTimersByTimeAsync(SITE_POLL_MS);
+    expect(fresh()).toBe(1);
+    await vi.advanceTimersByTimeAsync(SITE_POLL_MS);
+    expect(fresh()).toBe(1);
+    await vi.advanceTimersByTimeAsync(SITE_POLL_MS);
+    expect(fresh()).toBe(2);
+    // Waits of 12 s, 24 s, then SITE_POLL_MAX_MS: four more checks in the next two minutes.
+    await vi.advanceTimersByTimeAsync(SITE_POLL_MAX_MS * 4);
+    expect(fresh()).toBe(6);
+  });
+
+  it('skips checks while the tab is hidden, and stops them when the frame goes', async () => {
+    const { fresh } = await polledFrame();
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    await vi.advanceTimersByTimeAsync(SITE_POLL_MS * 4);
+    expect(fresh()).toBe(0);
+    visibility.mockRestore();
+    fixture.destroy();
+    await vi.advanceTimersByTimeAsync(SITE_POLL_MAX_MS * 2);
+    expect(fresh()).toBe(0);
   });
 
   it('says so when the site does not answer', () => {

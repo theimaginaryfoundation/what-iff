@@ -8,6 +8,8 @@ import { ImageGalleryService } from '../../core/services/image-gallery.service';
 /** How many of a folder's files are listed (pages of LIST_PAGE). */
 const LIST_PAGE = 200;
 const MAX_LIST_PAGES = 5;
+/** The most files of one folder a page can be served: the rest are never listed. */
+export const MAX_LISTED = LIST_PAGE * MAX_LIST_PAGES;
 /** How long a folder's listing is reused: a page rebuilt while typing lists its folder once. */
 const LISTING_TTL_MS = 5_000;
 /** How many downloaded files are kept, by file version. */
@@ -26,6 +28,8 @@ export class FolderFiles {
   private readonly listings = new Map<string, { at: number; files: Promise<Map<string, FileAttachment>> }>();
   /** Downloaded files by id and content version, least recently used first. */
   private readonly downloads = new Map<string, Promise<Blob>>();
+  /** Folders whose last listing was cut short at MAX_LISTED. */
+  private readonly cappedFolders = new Set<string>();
   /** The clock, replaced in tests. */
   now = () => Date.now();
 
@@ -76,16 +80,25 @@ export class FolderFiles {
     return blob;
   }
 
+  /** Whether the folder's last listing stopped at MAX_LISTED files with more left unlisted. */
+  capped(folder: string): boolean {
+    return this.cappedFolders.has(folder);
+  }
+
   private async listFolder(folder: string): Promise<Map<string, FileAttachment>> {
     const byName = new Map<string, FileAttachment>();
+    let more = false;
     for (let n = 1; n <= MAX_LIST_PAGES; n++) {
       const list = await firstValueFrom(this.gallery.listImages(n, LIST_PAGE, { folder, kind: 'all' }));
       for (const file of list.results) {
         const kept = byName.get(file.name);
         if (!kept || (file.created_at ?? '') > (kept.created_at ?? '')) byName.set(file.name, file);
       }
-      if (n * LIST_PAGE >= list.total_count || !list.results.length) break;
+      more = n * LIST_PAGE < list.total_count && list.results.length > 0;
+      if (!more) break;
     }
+    if (more) this.cappedFolders.add(folder);
+    else this.cappedFolders.delete(folder);
     return byName;
   }
 }

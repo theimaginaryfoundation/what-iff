@@ -3,7 +3,7 @@ import { resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { CompileError } from './compile';
-import { FromCompileWorker, ToCompileWorker, WorkerCompiler } from './compiler';
+import { CompileInterrupted, FromCompileWorker, ToCompileWorker, WorkerCompiler } from './compiler';
 
 /** A worker that records what it is sent; `reply` answers as the compile worker would. */
 class FakeWorker {
@@ -58,22 +58,59 @@ describe('WorkerCompiler', () => {
     await expect(js).rejects.toBeInstanceOf(CompileError);
   });
 
-  it('stops a worker that takes too long, failing what it was compiling, and starts a new one next time', async () => {
-    vi.useFakeTimers();
-    const { compiler, workers } = setup(1000);
-    const endless = compiler.style('@while true {}', 'loop.scss', 'scss', async () => null);
-    const caught = endless.then(
+  const settled = (p: Promise<string>) =>
+    p.then(
       () => new Error('compiled'),
       (e: Error) => e,
     );
+
+  it('stops a worker whose file compiles too long: that file fails, the others are only interrupted', async () => {
+    vi.useFakeTimers();
+    const { compiler, workers } = setup(1000);
+    const endless = settled(compiler.style('@while true {}', 'loop.scss', 'scss', async () => null));
+    const other = settled(compiler.script('let a = 1', 'App.tsx', 'tsx', { jsxImportSource: 'react' }));
+    const [loop, app] = workers[0]!.sent as Extract<ToCompileWorker, { type: 'compile' }>[];
+    workers[0]!.reply({ type: 'started', id: loop!.id });
+    workers[0]!.reply({ type: 'started', id: app!.id });
     vi.advanceTimersByTime(1000);
-    const error = await caught;
+    const error = await endless;
     expect(error).toBeInstanceOf(CompileError);
     expect(error.message).toContain('loop.scss: compiling took longer than 1 s');
+    const interrupted = await other;
+    expect(interrupted).toBeInstanceOf(CompileInterrupted);
+    expect(interrupted).not.toBeInstanceOf(CompileError);
+    expect(interrupted.message).toBe('App.tsx: another file stopped the compiler; reload to try again');
     expect(workers[0]!.terminated).toBe(true);
 
     void compiler.script('', 'b.ts', 'ts', { jsxImportSource: 'react' });
     expect(workers).toHaveLength(2);
+  });
+
+  it("doesn't count the wait before the worker starts a file, or while it waits for an import", async () => {
+    vi.useFakeTimers();
+    const { compiler, workers } = setup(1000);
+    let answerRead: (text: string | null) => void = () => undefined;
+    const css = compiler.style("@use 'vars';", 'app.scss', 'scss', () => new Promise(resolve => (answerRead = resolve)));
+    const job = workers[0]!.sent[0] as Extract<ToCompileWorker, { type: 'compile' }>;
+    vi.advanceTimersByTime(5000); // the compiler downloading, files ahead of it
+    workers[0]!.reply({ type: 'started', id: job.id });
+    vi.advanceTimersByTime(600);
+    workers[0]!.reply({ type: 'read', id: job.id, readId: 1, path: '_vars.scss' });
+    vi.advanceTimersByTime(5000); // the app finding the import
+    answerRead('$c: red;');
+    await vi.advanceTimersByTimeAsync(300);
+    workers[0]!.reply({ type: 'done', id: job.id, text: 'h1{color:red}' });
+    await expect(css).resolves.toBe('h1{color:red}');
+    expect(workers[0]!.terminated).toBe(false);
+  });
+
+  it('stops a worker that never starts a file, as interrupted', async () => {
+    vi.useFakeTimers();
+    const workers: FakeWorker[] = [];
+    const compiler = new WorkerCompiler('w/', () => (workers.push(new FakeWorker()), workers.at(-1) as unknown as Worker), 1000, 3000);
+    const stuck = settled(compiler.script('', 'a.ts', 'ts', { jsxImportSource: 'react' }));
+    vi.advanceTimersByTime(3000);
+    expect(await stuck).toBeInstanceOf(CompileInterrupted);
   });
 });
 

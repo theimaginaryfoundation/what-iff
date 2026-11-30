@@ -271,6 +271,10 @@ preview-site: ## Build the preview site for web projects into web/preview/dist (
 	@python3 -c "import json,sys; origins=[o.strip() for o in sys.argv[1].split(',') if o.strip()]; open('web/preview/dist/config.js','w').write('// Written by make preview-site (ADR 0x050 §3).\nwindow.WHATIFF_PREVIEW_HOST_ORIGINS = ' + json.dumps(origins) + ';\n')" '$(PREVIEW_HOST_ORIGINS)'
 	@echo "✅ preview site in web/preview/dist (host origins: $(PREVIEW_HOST_ORIGINS))"
 
+.PHONY: preview-site-test
+preview-site-test: ## Test the preview site's worker and host page (node --test, no deps, no browser)
+	@node --test --test-force-exit web/preview/site/*.test.mjs
+
 .PHONY: jupyterlite-serve
 jupyterlite-serve: ## Serve the built JupyterLite site on :4203 for local development
 	@python3 -m http.server 4203 --bind 127.0.0.1 --directory $(JUPYTERLITE_DIR)/dist

@@ -122,6 +122,12 @@ export class MentionQueue {
   }
 }
 
+/** A page's folder and the files it loaded (ADR 0x050 §5). */
+export interface PageGrant {
+  folder: string;
+  files: string[];
+}
+
 /**
  * Comments that mention the agent (ADR 0x046). A comment on a file opened in a chat can mention
  * the chat's agent; posting it sends the agent a message whose text is the comment's, with what
@@ -173,17 +179,18 @@ export class CommentAgentService {
   }
 
   /**
-   * The hooks for the comments of a file (read when a comment is posted). `projectFolder` is the
-   * folder of the page the file's element threads are on, when it is shown as one (ADR 0x050 §5).
+   * The hooks for the comments of a file (read when a comment is posted). `page` is the page the
+   * file's element threads are on, when it is shown as one (ADR 0x050 §5): its folder and the
+   * files it loaded, which a mention on an element grants the agent.
    */
-  hooks(file: () => { id: string; name: string }, projectFolder?: () => string | null): CommentAgentHooks {
+  hooks(file: () => { id: string; name: string }, page?: () => PageGrant | null): CommentAgentHooks {
     const queue = new MentionQueue();
     return {
       people: people => this.withAgent(people),
       posted: (thread, commentId, quote) => {
         // Who the agent is and which file, as they are now; sent once the save lands.
         const onPage = !!(thread as { element?: unknown }).element;
-        const send = this.sender(file(), thread, commentId, quote, (onPage && projectFolder?.()) || undefined);
+        const send = this.sender(file(), thread, commentId, quote, (onPage && page?.()) || undefined);
         if (send) queue.add(send);
       },
       mark: () => queue.mark(),
@@ -214,7 +221,7 @@ export class CommentAgentService {
     thread: CommentThread<unknown>,
     commentId: string,
     quote: string,
-    projectFolder?: string,
+    page?: PageGrant,
   ): (() => Promise<boolean>) | null {
     const agent = this.agent();
     const host = this.host();
@@ -227,7 +234,7 @@ export class CommentAgentService {
       comment_id: comment.id,
       quote,
       earlier: thread.comments.slice(0, at).map(c => ({ author_name: c.authorName, text: c.text })),
-      ...(projectFolder ? { project_folder: projectFolder } : {}),
+      ...(page ? { project_folder: page.folder, page_files: page.files } : {}),
     };
     const ref: CommentRef = { file_id: file.id, file_name: file.name, thread_id: thread.id, comment_id: comment.id, quote };
     // The chat it is posted in: the mention waits for a save, and the chat shown may change meanwhile.

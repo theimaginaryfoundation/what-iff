@@ -232,10 +232,13 @@ export class PageComments {
         this.send(this.marksAction());
         void this.refreshScripts().then(() => this.loadScripts());
         break;
-      case 'picked':
+      case 'picked': {
+        // Only a pick the user started: page code can post this too, and would open a draft at will.
+        const asked = this.picking();
         this.picking.set(false);
-        if (this.canComment() && this.onPage()) void this.startOnPick(event);
+        if (asked && this.canComment() && this.onPage()) void this.startOnPick(event);
         break;
+      }
       case 'pick-cancelled':
         this.picking.set(false);
         break;

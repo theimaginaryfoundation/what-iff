@@ -2,7 +2,7 @@ import { FileAttachment } from '../../core/models/file-attachment.model';
 import { CompileError, assetModule, compiledAs, importCandidates, jsxDevRuntime } from './compile';
 import { factoryAt, factoryModule, rewriteFactoryImports } from './factory-sites';
 import { Compiler, compilerFor } from './compiler';
-import { FolderFiles } from './folder-files.service';
+import { FolderFiles, MAX_LISTED } from './folder-files.service';
 import { packageVersions, rewriteBareImports } from './module-imports';
 import { servedType } from './page-assets';
 import { PAGE_BRIDGE_SCRIPT } from './page-bridge';
@@ -158,12 +158,17 @@ export class SiteProject {
   async changed(): Promise<boolean> {
     // Each folder and the conversation are listed once, now, however many paths share them.
     const lookups = this.lookups(true);
+    const servedFolders = new Set([this.root]);
     for (const [path, was] of this.served) {
+      servedFolders.add(was.folder);
       if (this.unsaved.has(path)) continue;
       const now = await this.find(was, lookups);
       if (!now || versionOf(now) !== was.version) return true;
     }
+    // A missing path is looked for only in a folder something was served from: a page asking
+    // for paths in many folders that hold nothing of it can't make every poll list them all.
     for (const was of this.missing.values()) {
+      if (!servedFolders.has(was.folder)) continue;
       if (await this.find(was, lookups)) return true;
     }
     return false;
@@ -205,6 +210,9 @@ export class SiteProject {
   private notHere(path: string, place: { folder: string; name: string }): string {
     if (!this.root && place.folder) {
       return `${path} is not served: a page at the top level of your files is shown with the top level's own files only. Put the project in a folder to give it folders of its own.`;
+    }
+    if (this.folders.capped(place.folder)) {
+      return `${path} was not found among the first ${MAX_LISTED} files of its folder, which is all a page is served from one folder.`;
     }
     return `${path} is not in this project.`;
   }
@@ -287,7 +295,11 @@ export class SiteProject {
     }
     if (!entry) {
       const fresh = this.compile(path, new TextDecoder().decode(bytes), file?.id ?? null);
-      fresh.catch(() => this.compiled.get(key) === fresh && this.compiled.delete(key));
+      // Only the file's own errors are kept as its output; anything else is tried again next time.
+      fresh.then(
+        out => out.passing && this.compiled.get(key) === fresh && this.compiled.delete(key),
+        () => this.compiled.get(key) === fresh && this.compiled.delete(key),
+      );
       entry = fresh;
     }
     // Most recently used last.
@@ -335,11 +347,17 @@ export class SiteProject {
       });
       return { text: css, contentType: 'text/css; charset=utf-8', imports };
     } catch (error) {
-      const message = error instanceof CompileError ? error.message : `${path}: ${String(error)}`;
+      const own = error instanceof CompileError;
+      const message = own
+        ? error.message
+        : error instanceof Error && error.message.startsWith(path)
+          ? error.message
+          : `${path}: ${String(error)}`;
       if (how.kind === 'script') {
         return {
           text: `const message = ${JSON.stringify(message)};\nconsole.error(message);\nthrow new Error(message);\n`,
           contentType: 'text/javascript; charset=utf-8',
+          passing: !own,
         };
       }
       return {
@@ -347,6 +365,7 @@ export class SiteProject {
         contentType: 'text/css; charset=utf-8',
         // Fixing the partial the error is in, or adding the one it could not find, compiles it again.
         imports,
+        passing: !own,
       };
     }
   }
@@ -450,6 +469,8 @@ interface Compiled {
   text: string;
   contentType: string;
   imports?: ReadonlyMap<string, string>;
+  /** An error that wasn't the file's own (the compiler was stopped or failed to load): not kept. */
+  passing?: boolean;
 }
 
 /** The version a stylesheet's import had when it was not there. */
