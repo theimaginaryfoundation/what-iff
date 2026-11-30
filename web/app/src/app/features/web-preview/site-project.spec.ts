@@ -131,6 +131,17 @@ describe('SiteProject', () => {
     expect(await project.changed()).toBe(true);
   });
 
+  it('looks for missing paths only in folders it served from, so a page cannot widen every poll', async () => {
+    const tree: Tree = { site: { 'index.html': { text: 'a' } }, 'site/empty': {} };
+    const files = folders(tree);
+    const project = new SiteProject(files, 'site', new Map(), parse);
+    await project.get('index.html');
+    for (let i = 0; i < 5; i++) await project.get(`far${i}/x.js`);
+    files.list.mockClear();
+    expect(await project.changed()).toBe(false);
+    expect(files.list.mock.calls.map(c => c[0])).toEqual(['site']);
+  });
+
   it('does not count the page being edited as changed elsewhere', async () => {
     const tree: Tree = { site: { 'index.html': { text: 'stored' } } };
     const unsaved = new Map([['index.html', { text: 'typed', file: 'page-id' }]]);

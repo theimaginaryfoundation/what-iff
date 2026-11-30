@@ -27,6 +27,8 @@ import { SiteProject } from './site-project';
 export const SITE_LOAD_TIMEOUT_MS = 20_000;
 /** How often the project's files are checked for changes made elsewhere (an agent's edit). */
 export const SITE_POLL_MS = 3_000;
+/** The longest wait between checks: each check that finds nothing new doubles the wait up to it. */
+export const SITE_POLL_MAX_MS = 30_000;
 
 /** Messages from the site's host page (web/preview/site/host.js). */
 type HostMessage =
@@ -126,6 +128,8 @@ export class SiteFrameComponent {
   private readonly unsaved = new Map<string, { text: string; file: string }>();
   private loadTimer: ReturnType<typeof setTimeout> | null = null;
   private polling = false;
+  /** How long until the next check for changes (SITE_POLL_MS, backing off to SITE_POLL_MAX_MS). */
+  private pollWait = SITE_POLL_MS;
 
   constructor() {
     // A different page (or folder) is a new site: new key, new project.
@@ -148,10 +152,19 @@ export class SiteFrameComponent {
     const onMessage = (event: MessageEvent) => this.onWindowMessage(event);
     const view = this.document.defaultView!;
     view.addEventListener('message', onMessage);
-    const poll = view.setInterval(() => void this.poll(), SITE_POLL_MS);
+    let pollTimer: number | null = null;
+    let destroyed = false;
+    const schedule = () => {
+      pollTimer = view.setTimeout(async () => {
+        await this.poll();
+        if (!destroyed) schedule();
+      }, this.pollWait);
+    };
+    schedule();
     inject(DestroyRef).onDestroy(() => {
+      destroyed = true;
       view.removeEventListener('message', onMessage);
-      view.clearInterval(poll);
+      if (pollTimer !== null) view.clearTimeout(pollTimer);
       this.close();
     });
   }
@@ -167,6 +180,7 @@ export class SiteFrameComponent {
     // esbuild's WebAssembly is served with the app, by version (§4; angular.json).
     const compiler = compilerFor(new URL('assets/esbuild/', this.document.baseURI).href);
     this.project = new SiteProject(this.folders, file.folder ?? '', this.unsaved, parse, conversation, compiler);
+    this.pollWait = SITE_POLL_MS;
     this.unreachable.set(false);
     this.failure.set(null);
     this.loadTimer = setTimeout(() => this.unreachable.set(true), SITE_LOAD_TIMEOUT_MS);
@@ -244,7 +258,13 @@ export class SiteFrameComponent {
     if (!this.port || !project || this.polling || this.document.visibilityState !== 'visible') return;
     this.polling = true;
     try {
-      if ((await project.changed()) && this.project === project) this.port?.postMessage({ type: 'reload' });
+      if ((await project.changed()) && this.project === project) {
+        this.port?.postMessage({ type: 'reload' });
+        this.pollWait = SITE_POLL_MS;
+      } else {
+        // Nothing new: check less often, so a page left open costs less the longer it sits.
+        this.pollWait = Math.min(this.pollWait * 2, SITE_POLL_MAX_MS);
+      }
     } catch {
       // A failed check is tried again on the next tick.
     } finally {

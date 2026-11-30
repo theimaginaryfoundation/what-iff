@@ -158,12 +158,17 @@ export class SiteProject {
   async changed(): Promise<boolean> {
     // Each folder and the conversation are listed once, now, however many paths share them.
     const lookups = this.lookups(true);
+    const servedFolders = new Set([this.root]);
     for (const [path, was] of this.served) {
+      servedFolders.add(was.folder);
       if (this.unsaved.has(path)) continue;
       const now = await this.find(was, lookups);
       if (!now || versionOf(now) !== was.version) return true;
     }
+    // A missing path is looked for only in a folder something was served from: a page asking
+    // for paths in many folders that hold nothing of it can't make every poll list them all.
     for (const was of this.missing.values()) {
+      if (!servedFolders.has(was.folder)) continue;
       if (await this.find(was, lookups)) return true;
     }
     return false;
