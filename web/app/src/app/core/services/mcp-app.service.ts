@@ -16,6 +16,16 @@ export interface McpAppView {
   prefers_border?: boolean;
   tool_input: unknown;
   tool_result?: unknown;
+  /** The tool's definition on its connector, when it still lists it. */
+  tool?: McpAppToolDefinition;
+}
+
+/** An MCP Tool definition, as the view is told about it in ui/initialize (hostContext.toolInfo). */
+export interface McpAppToolDefinition {
+  name: string;
+  title?: string;
+  description?: string;
+  inputSchema: Record<string, unknown>;
 }
 
 /**
