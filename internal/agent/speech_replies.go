@@ -290,7 +290,10 @@ func (a *Agent) synthesizeTrack(ctx context.Context, userID uuid.UUID, l speechL
 	}
 	format := preferredSpeechFormat(v.target.spec)
 	// The characters already synthesised for this track (a worker taking over one whose
-	// worker went away), so billing rounds the track's total once.
+	// worker went away), so billing rounds the track's total once. Only the segments still
+	// there are counted: rounds the live speaker withdrew were paid for but aren't here, so
+	// a takeover can round the track's total up one credit more than reading it in one go
+	// would have. That is the most it can be off by, so it is left as it is.
 	trackChars := 0
 	for _, t := range said {
 		trackChars += utf8.RuneCountInString(t)
