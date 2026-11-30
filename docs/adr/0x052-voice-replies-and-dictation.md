@@ -224,6 +224,8 @@ One player for the whole app: starting a reply stops whatever was playing.
 Segments are decoded and scheduled back to back with Web Audio, so there is no gap between them.
 Leaving the thread stops playback, as does starting dictation.
 Each assistant message whose chat has a usable voice gets a **Listen** button beside Copy, which becomes **Stop** while it plays.
+The reply itself says where its audio is, however it was asked for (Listen, or autoplay, §9): a badge under its text reads **Generating audio…** from the moment the audio is asked for until it starts, **Playing audio** while it plays, and **Couldn't generate audio** (why, in its tooltip) when it fails, and goes once playback ends.
+It is always shown, unlike the actions beside Copy, which show on hover, so a reply waiting to be read never looks as if nothing is happening.
 
 ### 8. Speaking while the reply streams
 

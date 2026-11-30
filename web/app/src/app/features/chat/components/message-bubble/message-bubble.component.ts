@@ -1,4 +1,5 @@
 import { ListenButtonComponent } from '../listen-button/listen-button.component';
+import { SpeechStatusComponent } from '../speech-status/speech-status.component';
 import { McpAppFrameComponent } from '../mcp-app-frame/mcp-app-frame.component';
 import {
   ChangeDetectionStrategy,
@@ -51,6 +52,7 @@ function jobChip(run: JobRun, liveLabel: string | null): JobChip {
   standalone: true,
   imports: [
     ListenButtonComponent,
+    SpeechStatusComponent,
     BubbleResizeDirective,
     AgentRunNotesComponent,
     McpAppFrameComponent,
@@ -141,6 +143,7 @@ function jobChip(run: JobRun, liveLabel: string | null): JobChip {
           />
         }
       </div>
+      <app-speech-status [message]="message()" />
       @for (call of appCalls(); track call.id) {
         <app-mcp-app-frame [chatId]="message().chat_id" [toolCall]="call" />
       }
