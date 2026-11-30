@@ -6,7 +6,7 @@ import { FileAttachment } from '../../core/models/file-attachment.model';
 import { FileAttachmentService } from '../../core/services/file-attachment.service';
 import { bytesToBase64 } from '../../core/utils/base64';
 import { ImageGalleryService } from '../../core/services/image-gallery.service';
-import { cssReferences, isStylesheet, pageReferences, rewriteCss, rewritePage, serializePage, servedType } from './page-assets';
+import { cssReferences, isStylesheet, pageLinks, pageReferences, rewriteCss, rewritePage, serializePage, servedType } from './page-assets';
 
 /** How many of the folder's files are listed to find the page's (pages of LIST_PAGE). */
 const LIST_PAGE = 200;
@@ -27,6 +27,8 @@ export interface BuiltPage {
   missing: string[];
   /** Names left unresolved because the page asked for more than a lone page may load. */
   skipped: string[];
+  /** Other pages the page links to by a relative URL, which a lone page can't open. */
+  links: string[];
 }
 
 /**
@@ -51,7 +53,8 @@ export class PageFiles {
     const view = this.document.defaultView;
     const doc = new (view?.DOMParser ?? DOMParser)().parseFromString(html, 'text/html');
     const wanted = [...pageReferences(doc)];
-    if (!wanted.length) return { html, missing: [], skipped: [] };
+    const links = pageLinks(doc);
+    if (!wanted.length) return { html, missing: [], skipped: [], links };
 
     const folder = await this.folderFiles(page);
     const fetched = new Map<string, { file: FileAttachment; blob: Blob; css?: string }>();
@@ -68,11 +71,17 @@ export class PageFiles {
         missing.add(name);
         continue;
       }
-      if (fetched.size >= MAX_PAGE_FILES || bytes >= MAX_PAGE_BYTES) {
+      // Its size from the listing, before downloading it: one huge file is never fetched.
+      if (fetched.size >= MAX_PAGE_FILES || bytes + (file.size_bytes ?? 0) > MAX_PAGE_BYTES) {
         skipped.push(name);
         continue;
       }
       const blob = await this.download(file);
+      // And its real size after: a file stored without one is held to the budget too.
+      if (bytes + blob.size > MAX_PAGE_BYTES) {
+        skipped.push(name);
+        continue;
+      }
       bytes += blob.size;
       const entry: { file: FileAttachment; blob: Blob; css?: string } = { file, blob };
       if (isStylesheet(name)) {
@@ -97,7 +106,7 @@ export class PageFiles {
       if (entry.css !== undefined) urls.set(name, dataUrl('text/css', new TextEncoder().encode(rewriteCss(entry.css, urls))));
     }
     rewritePage(doc, urls);
-    return { html: serializePage(doc), missing: [...missing], skipped };
+    return { html: serializePage(doc), missing: [...missing], skipped, links };
   }
 
   /** A file's bytes, fetched once per version while it stays among the recent ones. */
