@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { FileAttachment } from '../../core/models/file-attachment.model';
 import { FolderFiles } from './folder-files.service';
-import { inlineCompiler } from './compiler';
+import { Compiler, CompileInterrupted, inlineCompiler } from './compiler';
 import { SiteProject } from './site-project';
 
 // esbuild's WebAssembly does not load under jsdom: its transform is stood in for; sass runs.
@@ -51,6 +51,23 @@ describe('SiteProject compiling (§4)', () => {
     const out = text((await project.get('main.ts', 'script')).body);
     expect(out).toContain('throw new Error(message)');
     expect(out).toContain('main.ts:1:5: Expected \\";\\"');
+  });
+
+  it('serves a compile the compiler cut short, but compiles the file again next time', async () => {
+    let calls = 0;
+    const compiler = {
+      script: vi.fn(async () => {
+        calls++;
+        if (calls === 1) throw new CompileInterrupted('App.tsx: another file stopped the compiler; reload to try again');
+        return 'export default 1;';
+      }),
+      style: vi.fn(),
+      warmUp: vi.fn(),
+    } as unknown as Compiler;
+    const project = new SiteProject(folders({ site: { 'App.tsx': 'x' } }), 'site', new Map(), parse, null, compiler);
+    expect(text((await project.get('App.tsx', 'script')).body)).toContain('another file stopped the compiler');
+    expect(text((await project.get('App.tsx', 'script')).body)).toContain('export default 1;');
+    expect(calls).toBe(2);
   });
 
   it('compiles SCSS as a stylesheet, and as a module when a script imports it', async () => {

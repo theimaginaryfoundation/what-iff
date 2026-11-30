@@ -86,7 +86,9 @@ And a thread is anchored on a range of the file's text, which the server carries
 - **TypeScript, JSX and SCSS are compiled in the browser.** Where the page asks for a `.ts`, `.mts`, `.tsx` or `.jsx` file, the app compiles it with `esbuild-wasm` before answering; a `.scss` or `.sass` file, with `sass`.
   Each file is compiled on its own, as a dev server does, not bundled: its imports stay imports, which the page asks for in turn.
   JSX uses the automatic runtime of `react`, or of `preact` when the project depends on Preact and not React, and the compiled module's bare imports are rewritten as any module's are.
-  Both run in a worker of the app's own (loaded from the app's origin, as the code editor's are), off the app's thread: a file that takes longer than 30 seconds (an endless `@while`) stops the worker, its error is served, and the next file starts a new one.
+  Both run in a worker of the app's own (loaded from the app's origin, as the code editor's are), off the app's thread: a file that compiles for longer than 30 seconds (an endless `@while`) stops the worker, its error is served, and the next file starts a new one.
+  The 30 seconds are the file's own: they start once the compiler has loaded and the worker begins it (not while the compiler downloads or other files go first), and stop while it waits for a file it imports.
+  An error is kept as the file's output until the file changes only when it is the file's own (a syntax error, the file running too long); a file cut short because another one stopped the worker, or because the compiler crashed or never started, is compiled again next time.
   They load the first time a page needs them, and esbuild starts loading as soon as a page names a TypeScript or JSX script, so a project of plain HTML, CSS and JavaScript loads neither.
   esbuild's WebAssembly is served with the app under its version (`assets/esbuild/<version>/`), as esbuild refuses a binary of another version and a browser may hold an old one under a fixed name.
   Compiled files are kept by file version, a few hundred at most.

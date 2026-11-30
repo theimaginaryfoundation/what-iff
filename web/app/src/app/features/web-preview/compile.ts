@@ -190,6 +190,21 @@ const SCHEME = 'project:';
 const toUrl = (path: string) => new URL(`${SCHEME}/${path}`);
 const toPath = (url: URL) => decodeURIComponent(url.pathname.replace(/^\//, ''));
 
+/** sass, loaded once (a failed load is not kept, so the next file tries again). */
+function loadSass(): Promise<Sass> {
+  sass ??= import('sass');
+  sass.catch(() => (sass = null));
+  return sass;
+}
+
+/** Loads sass now, so a stylesheet's compile time doesn't count its download. */
+export function warmUpSass(): Promise<void> {
+  return loadSass().then(
+    () => undefined,
+    () => undefined,
+  );
+}
+
 /**
  * The stylesheet as CSS. `@use`, `@forward` and `@import` of other project files are resolved by
  * `read` (a path's text, or null), as sass would on disk: partials (`_name.scss`), the extension
@@ -201,9 +216,7 @@ export async function compileStyle(
   syntax: 'scss' | 'indented',
   read: (path: string) => Promise<string | null>,
 ): Promise<string> {
-  sass ??= import('sass');
-  sass.catch(() => (sass = null));
-  const mod = await sass;
+  const mod = await loadSass();
   const found = new Map<string, string>();
   const find = async (path: string): Promise<string | null> => {
     if (found.has(path)) return path;

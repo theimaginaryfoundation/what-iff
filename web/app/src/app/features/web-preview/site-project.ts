@@ -295,7 +295,11 @@ export class SiteProject {
     }
     if (!entry) {
       const fresh = this.compile(path, new TextDecoder().decode(bytes), file?.id ?? null);
-      fresh.catch(() => this.compiled.get(key) === fresh && this.compiled.delete(key));
+      // Only the file's own errors are kept as its output; anything else is tried again next time.
+      fresh.then(
+        out => out.passing && this.compiled.get(key) === fresh && this.compiled.delete(key),
+        () => this.compiled.get(key) === fresh && this.compiled.delete(key),
+      );
       entry = fresh;
     }
     // Most recently used last.
@@ -343,11 +347,17 @@ export class SiteProject {
       });
       return { text: css, contentType: 'text/css; charset=utf-8', imports };
     } catch (error) {
-      const message = error instanceof CompileError ? error.message : `${path}: ${String(error)}`;
+      const own = error instanceof CompileError;
+      const message = own
+        ? error.message
+        : error instanceof Error && error.message.startsWith(path)
+          ? error.message
+          : `${path}: ${String(error)}`;
       if (how.kind === 'script') {
         return {
           text: `const message = ${JSON.stringify(message)};\nconsole.error(message);\nthrow new Error(message);\n`,
           contentType: 'text/javascript; charset=utf-8',
+          passing: !own,
         };
       }
       return {
@@ -355,6 +365,7 @@ export class SiteProject {
         contentType: 'text/css; charset=utf-8',
         // Fixing the partial the error is in, or adding the one it could not find, compiles it again.
         imports,
+        passing: !own,
       };
     }
   }
@@ -458,6 +469,8 @@ interface Compiled {
   text: string;
   contentType: string;
   imports?: ReadonlyMap<string, string>;
+  /** An error that wasn't the file's own (the compiler was stopped or failed to load): not kept. */
+  passing?: boolean;
 }
 
 /** The version a stylesheet's import had when it was not there. */
