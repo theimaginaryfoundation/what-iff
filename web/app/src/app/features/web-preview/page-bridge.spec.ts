@@ -90,6 +90,21 @@ describe('the page bridge script', () => {
     expect(document.documentElement.style.cursor).toBe('help');
   });
 
+  it('names an element by a short stable attribute, never by a long one the server would drop', async () => {
+    const long = 'A label that runs on '.repeat(20);
+    document.body.insertAdjacentHTML('beforeend', `<a aria-label="${long}" class="cta">Go</a><a aria-label="Close">x</a>`);
+    for (const [el, want] of [
+      [document.querySelector('a.cta')!, 'a.cta'],
+      [document.querySelector('a[aria-label="Close"]')!, 'a[aria-label="Close"]'],
+    ] as const) {
+      app({ type: 'pick' });
+      posted.length = 0;
+      el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+      await frame();
+      expect(posted[0]).toMatchObject({ type: 'picked', selector: want });
+    }
+  });
+
   it('records where a script made elements only for what it inserted, not their neighbours', async () => {
     const list = document.getElementById('list')!;
     list.insertAdjacentHTML('beforeend', '<li id="added">Four</li>');
