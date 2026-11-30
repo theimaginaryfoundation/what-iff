@@ -269,6 +269,27 @@ func TestGate_HoldsUnderConcurrency(t *testing.T) {
 	}
 	wg.Wait()
 	require.LessOrEqual(t, int(checked.Load()), failuresBeforeBan, "at most the allowed wrong guesses are checked, however many arrive at once")
-	until, _, _ := g.ShareBan(context.Background(), "a")
-	require.True(t, until.After(now), "and the address is banned")
+	until, strikes, _ := g.ShareBan(context.Background(), "a")
+	require.Equal(t, now.Add(firstBan), until, "for an hour: tries racing the ban don't make it a repeat")
+	require.Equal(t, 1, strikes)
+}
+
+// Wrong tries that land while a ban is on (sent at once, before it was written) leave it as it is.
+func TestGate_ATryDuringABanDoesNotRepeatIt(t *testing.T) {
+	g := &memGate{}
+	ctx := context.Background()
+	now := time.Unix(1_800_000_000, 0)
+	require.NoError(t, g.SetShareBan(ctx, "a", now.Add(firstBan), 1))
+	ban, err := banFor(ctx, g, "a", now.Add(firstBan), 1, now.Add(time.Minute))
+	require.NoError(t, err)
+	require.Equal(t, firstBan-time.Minute, ban)
+	until, strikes, _ := g.ShareBan(ctx, "a")
+	require.Equal(t, now.Add(firstBan), until)
+	require.Equal(t, 1, strikes)
+
+	// After it ends, another within a day is the repeat.
+	later := now.Add(firstBan + time.Minute)
+	ban, err = banFor(ctx, g, "a", now.Add(firstBan), 1, later)
+	require.NoError(t, err)
+	require.Equal(t, repeatBan, ban)
 }

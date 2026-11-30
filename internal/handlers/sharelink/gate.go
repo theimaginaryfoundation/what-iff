@@ -103,8 +103,13 @@ func failuresSince(banEnded, now time.Time) time.Time {
 	return since
 }
 
-// banFor bans the address: for an hour, or a day when its last ban ended within a day.
+// banFor bans the address: for an hour, or a day when its last ban ended within a day. A ban that
+// is still on (another of several tries sent at once wrote it) is that one: what is left of it,
+// not a repeat, which would turn a double-click into a day.
 func banFor(ctx context.Context, s gateStore, addr string, lastEnded time.Time, strikes int, now time.Time) (time.Duration, error) {
+	if lastEnded.After(now) {
+		return lastEnded.Sub(now), nil
+	}
 	ban, next := firstBan, 1
 	if strikes > 0 && now.Sub(lastEnded) < repeatWindow {
 		ban, next = repeatBan, strikes+1
