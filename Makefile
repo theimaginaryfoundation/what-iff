@@ -448,6 +448,12 @@ check-skill-symlinks: ## Verify .claude/skills/ symlinks match .agents/skills/ a
 mock-e2e: ## Hermetic backend end-to-end test (isolated DB, mock LLM)
 	@./scripts/mock-e2e.sh
 
+MCPJAM_CLI_VERSION ?= 7.0.0
+
+.PHONY: mcp-apps-conformance
+mcp-apps-conformance: ## MCPJam MCP Apps conformance against cmd/mcp-demo-server (MCPJAM_REPORTER=junit-xml for CI)
+	@MCPJAM_CLI_VERSION=$(MCPJAM_CLI_VERSION) ./scripts/mcp-apps-conformance.sh
+
 # =============================================================================
 # TEMPORARY: local replay of the PR CI checks (GitHub Actions minutes are
 # scarce). Remove together with scripts/ci-local.sh and .claude/skills/ci-local
