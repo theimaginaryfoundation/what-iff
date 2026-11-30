@@ -409,6 +409,23 @@ describe('ProfileSettingsModalComponent (open-source profile-only)', () => {
     expect(component.currentUser()?.email).toBe('testuser@example.com');
   });
 
+  it('applies a picked text size to this device and ignores values outside the list', async () => {
+    const fixture = TestBed.createComponent(ProfileSettingsModalComponent);
+    const component = fixture.componentInstance;
+    await openAndWaitForProfile(fixture);
+
+    const select = fixture.nativeElement.querySelector('[data-testid="text-size-select"]') as HTMLSelectElement;
+    select.value = 'larger';
+    select.dispatchEvent(new Event('change'));
+    expect(component.textSize()).toBe('larger');
+
+    component.onTextSizeChange('huge');
+    expect(component.textSize()).toBe('larger');
+
+    component.onTextSizeChange('default');
+    expect(component.textSize()).toBe('default');
+  });
+
   it('places Export Data at the end of the settings form and opens Import & Export', async () => {
     const fixture = TestBed.createComponent(ProfileSettingsModalComponent);
     await openAndWaitForProfile(fixture);

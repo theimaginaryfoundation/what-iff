@@ -33,6 +33,9 @@
             @if (errorNeedsKey()) {
               <button type="button" class="ml-1 font-semibold underline" (click)="addProviderKey()">Add key</button>
             }
+            @if (errorNeedsBackgroundModel()) {
+              <button type="button" class="ml-1 font-semibold underline" (click)="chooseBackgroundModel()">Background models</button>
+            }
           </div>
         </div>
       </div>
@@ -151,7 +154,7 @@
 
                 <div class="ml-auto flex shrink-0 items-center gap-2">
                   @if (generatedNames().length > 1) {
-                    <span class="text-xs text-gray-400 dark:text-gray-500">{{ (selectedNameIndex() % generatedNames().length) + 1 }}/{{ generatedNames().length }}</span>
+                    <span class="text-xs text-gray-400 dark:text-text-muted">{{ (selectedNameIndex() % generatedNames().length) + 1 }}/{{ generatedNames().length }}</span>
                     <button (click)="prevName()"
                             class="p-1.5 rounded-md border border-gray-300 dark:border-gray-600 text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors"
                             aria-label="Previous generated name"
@@ -363,7 +366,7 @@
               @if (imageStyleSelection() !== 'none') {
                 <div>
                   <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-                    Reference Image <span class="font-normal text-gray-400 dark:text-gray-500">(optional)</span>
+                    Reference Image <span class="font-normal text-gray-400 dark:text-text-muted">(optional)</span>
                   </label>
                   <p class="text-xs text-gray-500 dark:text-gray-400 mb-3">
                     Upload a visual reference to use as the portrait instead of generating one. Expressions will use this image as a style guide.
@@ -430,7 +433,7 @@
 
               <div class="flex items-center gap-2">
                 @if (isSaving()) {
-                  <span class="text-xs text-gray-400 dark:text-gray-500">Saving...</span>
+                  <span class="text-xs text-gray-400 dark:text-text-muted">Saving...</span>
                 }
 
                 @if (isLastPage()) {

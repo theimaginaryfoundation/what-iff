@@ -8,6 +8,8 @@
   border-radius: 1rem;
   display: grid;
   gap: 1.25rem;
+  // One column no wider than the card; the implicit column sized to content and ran off phones.
+  grid-template-columns: minmax(0, 1fr);
   margin: 0 auto;
   max-width: 44rem;
   padding: 2rem;
@@ -83,6 +85,7 @@
   border-top: 1px solid var(--color-border-default);
   display: grid;
   gap: 0.75rem;
+  grid-template-columns: minmax(0, 1fr);
   padding-top: 1.25rem;
 }
 
