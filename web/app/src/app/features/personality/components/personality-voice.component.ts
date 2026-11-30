@@ -38,7 +38,12 @@ export function orderVoiceModels(models: readonly Model[]): Model[] {
   imports: [VoiceCostOutletComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <section class="voice" aria-labelledby="personality-voice-heading" data-testid="personality-voice">
+    <section
+      class="voice"
+      [class.voice--borderless]="borderless()"
+      aria-labelledby="personality-voice-heading"
+      data-testid="personality-voice"
+    >
       <h2 id="personality-voice-heading">Voice</h2>
       @if (loaded() && models().length === 0) {
         <p class="voice__note" data-testid="voice-none">
@@ -158,6 +163,15 @@ export function orderVoiceModels(models: readonly Model[]): Model[] {
       font-weight: 600;
       margin: 0;
     }
+    .voice--borderless {
+      background: none;
+      border: 0;
+      gap: 0.5rem;
+      padding: 0;
+    }
+    .voice--borderless h2 {
+      font-size: 0.875rem;
+    }
     .voice__note,
     .voice__summary,
     small {
@@ -227,6 +241,8 @@ export class PersonalityVoiceComponent implements OnInit {
   private readonly player = inject(SpeechPlayerService);
 
   readonly personality = input.required<Personality>();
+  /** Without its card, as a section of a form that has its own (the edit modal). */
+  readonly borderless = input(false);
   /** The personality after its voice was saved or removed. */
   readonly changed = output<Personality>();
 
