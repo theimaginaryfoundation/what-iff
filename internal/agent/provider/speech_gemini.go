@@ -174,15 +174,21 @@ func (c *geminiSpeechClient) Transcribe(ctx context.Context, req TranscriptionRe
 		return "", TranscriptionUsage{}, c.speechError("transcription", err)
 	}
 	var text strings.Builder
+	answered := false
 	for _, step := range out.Steps {
 		if step.Type != "model_output" && step.Type != "" {
 			continue
 		}
 		for _, part := range step.Content {
 			if part.Type == "text" {
+				answered = true
 				text.WriteString(part.Text)
 			}
 		}
+	}
+	// Empty text is an answer (a silent clip); no text part at all is not.
+	if !answered {
+		return "", TranscriptionUsage{}, c.speechError("transcription", errNoTranscript)
 	}
 	return strings.TrimSpace(text.String()), TranscriptionUsage{InputTokens: out.Usage.InputTokens, OutputTokens: out.Usage.OutputTokens}, nil
 }
