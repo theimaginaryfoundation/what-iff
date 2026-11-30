@@ -158,6 +158,9 @@ func (d *Datastore) CreateChat(ctx context.Context, userID uuid.UUID, chat model
 		Only(ctx)
 	if err != nil {
 		d.logger.Error(i18n.T1("query.failed", "Entity", "user preferences"), zap.Error(err))
+		if rerr := tx.Rollback(); rerr != nil {
+			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+		}
 		return nil, err
 	}
 
@@ -804,6 +807,7 @@ func (d *Datastore) ListChats(ctx context.Context, userID uuid.UUID, pageNum, pa
 				chatmessage.HasChatWith(entchat.IDIn(chatIDs...)),
 				chatmessage.OriginEQ(chatmessage.Origin(models.MessageOriginAssistant)),
 				chatmessage.ReadStatusEQ(chatmessage.ReadStatusUnread),
+				chatmessage.SupersededAtIsNil(),
 			).
 			GroupBy(chatmessage.ChatColumn).
 			Aggregate(ent.Count()).
