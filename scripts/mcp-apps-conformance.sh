@@ -49,7 +49,7 @@ SERVER_PID=$!
 # The server only answers POST; a GET returning 405 means it is listening.
 ready=""
 for _ in $(seq 1 50); do
-  if [ "$(curl -s -o /dev/null -w '%{http_code}' "$URL")" = "405" ]; then
+  if [ "$(curl -s --max-time 1 -o /dev/null -w '%{http_code}' "$URL")" = "405" ]; then
     ready=1
     break
   fi
