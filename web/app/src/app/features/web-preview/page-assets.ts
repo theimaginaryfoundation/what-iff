@@ -107,6 +107,21 @@ export function pageReferences(doc: Document): Set<string> {
   return names;
 }
 
+/**
+ * The other pages and files a page links to by a relative URL (`about.html`, `docs/intro.html`).
+ * In a lone page these resolve against the app's own address, not the page's folder, so they
+ * can't open: the frame's notice names them.
+ */
+export function pageLinks(doc: Document): string[] {
+  const out = new Set<string>();
+  for (const el of Array.from(doc.querySelectorAll('a[href], area[href]'))) {
+    const href = (el.getAttribute('href') ?? '').trim();
+    if (!href || href.startsWith('#') || href.startsWith('/') || /^[a-z][a-z0-9+.-]*:/i.test(href)) continue;
+    out.add(href.replace(/[?#].*$/, ''));
+  }
+  return [...out].filter(Boolean);
+}
+
 /** Swaps the page's sibling references for the URLs in `urls`, in place; a name without one is left. */
 export function rewritePage(doc: Document, urls: ReadonlyMap<string, string>): void {
   const swap = (ref: string | null) => {
