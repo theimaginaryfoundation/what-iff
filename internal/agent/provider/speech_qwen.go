@@ -3,6 +3,7 @@ package provider
 import (
 	"context"
 	"encoding/base64"
+	"net/url"
 	"strings"
 	"unicode/utf8"
 
@@ -75,7 +76,7 @@ func (c *qwenSpeechClient) Synthesize(ctx context.Context, req SpeechRequest) (S
 		}
 		data = decoded
 	case out.Output.Audio.URL != "":
-		downloaded, err := c.downloadAudio(ctx, out.Output.Audio.URL)
+		downloaded, err := c.downloadAudio(ctx, qwenAudioLink(out.Output.Audio.URL))
 		if err != nil {
 			return SpeechAudio{}, SpeechUsage{}, c.speechError("speech download", err)
 		}
@@ -159,4 +160,21 @@ func qwenLanguage(tag string) string {
 		tag = tag[:i]
 	}
 	return tag
+}
+
+// qwenAudioLink is the link DashScope answers synthesis with, on https. It answers with a plain
+// http link to its own object storage (a signed URL on *.aliyuncs.com, the signature not covering
+// the scheme), which serves the same object over https; downloadAudio follows https only, so that
+// link is upgraded. Any other link is left as it is, and an http one is still refused.
+func qwenAudioLink(raw string) string {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Scheme != "http" {
+		return raw
+	}
+	host := strings.ToLower(u.Hostname())
+	if host != "aliyuncs.com" && !strings.HasSuffix(host, ".aliyuncs.com") {
+		return raw
+	}
+	u.Scheme = "https"
+	return u.String()
 }
