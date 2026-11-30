@@ -392,9 +392,28 @@ func TestGetMemoriesBestEffort_DegradesOnError(t *testing.T) {
 		},
 	}
 
-	memories, liveMemories, failed := a.getMemoriesBestEffort(context.Background(), uuid.New(), uuid.New(), uuid.New(), "hi", false)
+	memories, liveMemories, userNameLine, failed := a.getMemoriesBestEffort(context.Background(), uuid.New(), uuid.New(), uuid.New(), "hi", false)
 	assert.True(t, failed)
 	assert.Equal(t, []string{}, memories)
+	assert.Nil(t, liveMemories)
+	assert.Empty(t, userNameLine, "a failed retrieval records no user-name line")
+}
+
+func TestGetMemoriesBestEffort_KeepsTheTurnsOwnLinesOnError(t *testing.T) {
+	t.Parallel()
+
+	a := &Agent{
+		logger: zap.NewNop(),
+		testHooks: agentTestHooks{
+			GetMemoriesOverride: func(ctx context.Context, userID uuid.UUID, chatID uuid.UUID, personalityID uuid.UUID, userMessage string) ([]string, error) {
+				return []string{"The user's name is sam"}, fmt.Errorf("no key for the memory model")
+			},
+		},
+	}
+
+	memories, liveMemories, _, failed := a.getMemoriesBestEffort(context.Background(), uuid.New(), uuid.New(), uuid.New(), "hi", false)
+	assert.True(t, failed, "the memories still failed to load")
+	assert.Equal(t, []string{"The user's name is sam"}, memories)
 	assert.Nil(t, liveMemories)
 }
 
@@ -410,8 +429,9 @@ func TestGetMemoriesBestEffort_PassesThroughOnSuccess(t *testing.T) {
 		},
 	}
 
-	memories, liveMemories, failed := a.getMemoriesBestEffort(context.Background(), uuid.New(), uuid.New(), uuid.New(), "hi", false)
+	memories, liveMemories, userNameLine, failed := a.getMemoriesBestEffort(context.Background(), uuid.New(), uuid.New(), uuid.New(), "hi", false)
 	assert.False(t, failed)
 	assert.Equal(t, []string{"m1"}, memories)
 	assert.Nil(t, liveMemories)
+	assert.Empty(t, userNameLine, "the test override adds no user-name line")
 }
