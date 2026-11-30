@@ -336,6 +336,20 @@ func TestGeminiSpeechCredentialPaths(t *testing.T) {
 	}, GeminiSpeechCredentialPaths(""))
 }
 
+// DashScope answers with an http link to its own storage, which serves it on https too.
+func TestQwenAudioLink(t *testing.T) {
+	signed := "http://dashscope-result-sgp.oss-ap-southeast-1.aliyuncs.com/a/b.wav?Expires=1&OSSAccessKeyId=k&Signature=s%2B"
+	require.Equal(t, "https://dashscope-result-sgp.oss-ap-southeast-1.aliyuncs.com/a/b.wav?Expires=1&OSSAccessKeyId=k&Signature=s%2B", qwenAudioLink(signed))
+	for _, other := range []string{
+		"https://dashscope-result-sgp.oss-ap-southeast-1.aliyuncs.com/a.wav",
+		"http://evil.example/a.wav",
+		"http://aliyuncs.com.evil.example/a.wav",
+		"ftp://x.aliyuncs.com/a.wav",
+	} {
+		require.Equal(t, other, qwenAudioLink(other), "left as it is (downloadAudio refuses the http ones)")
+	}
+}
+
 func TestQwen_Synthesize(t *testing.T) {
 	fake := &fakeProvider{}
 	var srv *httptest.Server
