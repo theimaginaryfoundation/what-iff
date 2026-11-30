@@ -40,6 +40,8 @@ export interface McpAppBridgeDeps {
 export interface McpAppHostContext {
   theme: 'light' | 'dark';
   toolName: string;
+  /** The tool's full definition, when the connector still lists it. */
+  tool?: McpAppToolInfo;
   maxHeight: number;
   locale?: string;
   timeZone?: string;
@@ -155,7 +157,7 @@ export class McpAppBridge {
         locale: c.locale,
         timeZone: c.timeZone,
         platform: 'web',
-        toolInfo: { tool: { name: c.toolName } },
+        toolInfo: { tool: toolDefinition(c.toolName, c.tool) },
       },
     };
   }
@@ -173,6 +175,31 @@ export class McpAppBridge {
   private notify(method: string, params: unknown): void {
     this.deps.post({ jsonrpc: '2.0', method, params });
   }
+}
+
+/** A tool definition as hostContext.toolInfo.tool carries it: an MCP Tool. */
+export interface McpAppToolInfo {
+  name: string;
+  title?: string;
+  description?: string;
+  inputSchema?: Record<string, unknown>;
+}
+
+/**
+ * The tool for hostContext.toolInfo. The ext-apps SDK validates the whole ui/initialize result and
+ * treats toolInfo.tool as an MCP Tool, whose inputSchema is a required object schema: without one
+ * App.connect() throws and the view never renders. So the schema is always present and typed
+ * "object", even when the connector's definition is missing or odd.
+ */
+export function toolDefinition(toolName: string, tool?: McpAppToolInfo): McpAppToolInfo & { inputSchema: Record<string, unknown> } {
+  const given = tool?.inputSchema;
+  const schema = given && typeof given === 'object' && !Array.isArray(given) ? given : {};
+  return {
+    name: tool?.name || toolName,
+    ...(tool?.title ? { title: tool.title } : {}),
+    ...(tool?.description ? { description: tool.description } : {}),
+    inputSchema: { ...schema, type: 'object' },
+  };
 }
 
 class RpcFailure extends Error {

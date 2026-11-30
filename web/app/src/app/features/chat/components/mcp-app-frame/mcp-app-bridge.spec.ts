@@ -1,4 +1,4 @@
-import { JsonRpcMessage, McpAppBridge, McpAppBridgeDeps, isWebUrl } from './mcp-app-bridge';
+import { JsonRpcMessage, McpAppBridge, McpAppBridgeDeps, isWebUrl, toolDefinition } from './mcp-app-bridge';
 
 function setup(result: unknown = { content: [{ type: 'text', text: 'ok' }] }) {
   const posted: JsonRpcMessage[] = [];
@@ -14,6 +14,31 @@ function setup(result: unknown = { content: [{ type: 'text', text: 'ok' }] }) {
 }
 
 describe('McpAppBridge', () => {
+  // The ext-apps SDK's App.connect() validates hostContext.toolInfo.tool as an MCP Tool and gives up
+  // (blank view) when it has no object inputSchema; Tomorrow.io's app did exactly that.
+  it('tells the view its tool as a valid MCP Tool, with an object inputSchema', async () => {
+    const { bridge, posted } = setup();
+    await bridge.handle({ jsonrpc: '2.0', id: 1, method: 'ui/initialize', params: {} });
+    expect((posted[0].result as { hostContext: { toolInfo: unknown } }).hostContext.toolInfo).toEqual({
+      tool: { name: 'show_chart', inputSchema: { type: 'object' } },
+    });
+  });
+
+  it("passes on the connector's tool definition when it has one", async () => {
+    const posted: JsonRpcMessage[] = [];
+    const deps = { callTool: vi.fn(), openLink: vi.fn(), proposeMessage: vi.fn(), resize: vi.fn(), post: (m: JsonRpcMessage) => posted.push(m) };
+    const tool = { name: 'show_chart', title: 'Show chart', description: 'Charts a series.', inputSchema: { type: 'object', properties: { series: { type: 'string' } } } };
+    const bridge = new McpAppBridge(deps, { theme: 'dark', toolName: 'show_chart', maxHeight: 800, tool }, {}, undefined);
+    await bridge.handle({ jsonrpc: '2.0', id: 1, method: 'ui/initialize', params: {} });
+    expect((posted[0].result as { hostContext: { toolInfo: { tool: unknown } } }).hostContext.toolInfo.tool).toEqual(tool);
+  });
+
+  it('always types the tool schema as an object', () => {
+    expect(toolDefinition('t', { name: 't', inputSchema: { properties: {} } }).inputSchema).toEqual({ properties: {}, type: 'object' });
+    expect(toolDefinition('t', { name: 't', inputSchema: [] as unknown as Record<string, unknown> }).inputSchema).toEqual({ type: 'object' });
+    expect(toolDefinition('fallback').name).toBe('fallback');
+  });
+
   it('initializes, then sends the tool input and result once', async () => {
     const { bridge, posted } = setup();
     await bridge.handle({ jsonrpc: '2.0', id: 1, method: 'ui/initialize', params: {} });
