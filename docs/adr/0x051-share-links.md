@@ -81,6 +81,20 @@ And a passcode can be guessed, so guessing has to be slow and costly.
   The web apps site and the share site are on one registrable domain, so they are the same site to a browser and a shared web app's requests to the share site carry the visitor's cookies; the policy keeps such a page from loading another share the visitor unlocked as a script or an image, and a response of another origin is opaque to it.
   It can set a cookie of the same name on the parent domain, which is not an unlock (its HMAC does not hold), so the server tries every cookie of that name.
 - The site's response headers: no framing by anyone (`frame-ancestors 'none'`), scripts from itself only, frames only of the web apps site, no referrer, and no indexing (also in the page's own `<meta>`), as a link is a secret.
+  As a deployment sends them:
+
+  ```
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline';
+    img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self';
+    worker-src 'self'; frame-src <web apps origin>; object-src 'none'; base-uri 'self'; form-action 'self';
+    frame-ancestors 'none'
+  Referrer-Policy: no-referrer
+  X-Robots-Tag: noindex, nofollow
+  X-Content-Type-Options: nosniff
+  ```
+
+  `'wasm-unsafe-eval'` is the in-browser compile of a TSX web app (ADR 0x050 §4), whose esbuild is WebAssembly; `'unsafe-inline'` styles are the app's components'; `connect-src 'self'` holds because the API is routed under the site's own origin (`/api/shared`).
+  The page carries the part of it a `<meta>` can (no plugins, `<base>` and forms to the site only, scripts from the site and its WebAssembly) as a backstop where a deployment's headers are missing; framing can only be refused by the header.
 - Unlike the app (ADR 0x050 §3), the share site takes a web apps site on its own registrable domain: it only needs another origin, as the site holds nothing a page could take.
 - Locally, `npm run start:share` serves it on `localhost:4204`, with `/api/shared` passed to the API; the web apps site of local development (`127.0.0.1:4200/preview/`) accepts it as a parent.
 

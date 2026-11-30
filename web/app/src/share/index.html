@@ -2,6 +2,15 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
+    <!--
+      A backstop to the site's response headers (ADR 0x051 §5), which carry the full policy and the
+      framing rule a <meta> can't: no plugins, no <base> elsewhere, forms only to the site, and
+      scripts from the site alone ('wasm-unsafe-eval' for the in-browser compile of a TSX web app).
+    -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="object-src 'none'; base-uri 'self'; form-action 'self'; script-src 'self' 'wasm-unsafe-eval'"
+    />
     <title>Shared with What Iff</title>
     <base href="/" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
