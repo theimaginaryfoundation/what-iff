@@ -366,6 +366,12 @@ func (d *Datastore) RecordShareUnlockAttempt(ctx context.Context, addressKey str
 	if err != nil {
 		return uuid.Nil, err
 	}
+	// The deletes run at most once every sharePruneEvery (by the tries' times), by whichever try
+	// claims the turn, not on every try.
+	last := d.lastSharePrune.Load()
+	if at.UnixNano()-last < int64(d.sharePruneEvery) || !d.lastSharePrune.CompareAndSwap(last, at.UnixNano()) {
+		return row.ID, nil
+	}
 	if _, err := d.dbClient.ShareUnlockAttempt.Delete().Where(shareunlockattempt.AtLT(at.Add(-keep))).Exec(ctx); err != nil {
 		return row.ID, err
 	}

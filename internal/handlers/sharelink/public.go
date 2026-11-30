@@ -1,6 +1,8 @@
 package sharelink
 
 import (
+	"bytes"
+	"context"
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
@@ -16,6 +18,7 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/handlerutils"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"github.com/theimaginaryfoundation/what-iff/internal/storage"
+	"go.uber.org/zap"
 )
 
 // sharedView is what a visitor is told about a share once it is open to them.
@@ -109,9 +112,18 @@ func (h *Handler) Unlock(w http.ResponseWriter, r *http.Request) {
 		h.tooMany(w, wait)
 		return
 	}
+	// A try the server could not check (a failed read, a passcode it can't decrypt after a key
+	// rotation) is the server's failure, not a wrong guess: it is taken back, or visitors would ban
+	// themselves trying a link that can't be unlocked.
+	failed := func(err error) {
+		if cerr := h.ds.ClearShareUnlockFailure(context.WithoutCancel(ctx), id); cerr != nil {
+			h.logger.Warn("could not take back an unlock try the server failed", zap.Error(cerr))
+		}
+		handlerutils.RespondWithError(w, h.logger, http.StatusInternalServerError, handlerutils.CodeNotSet, "Failed to check the passcode", err)
+	}
 	item, err := h.ds.SharedItemByKey(ctx, mux.Vars(r)["key"])
 	if err != nil && !errors.Is(err, models.ErrShareLinkNotFound) {
-		handlerutils.RespondWithError(w, h.logger, http.StatusInternalServerError, handlerutils.CodeNotSet, "Failed to check the passcode", err)
+		failed(err)
 		return
 	}
 	right := false
@@ -122,7 +134,7 @@ func (h *Handler) Unlock(w http.ResponseWriter, r *http.Request) {
 	case item != nil:
 		passcode, err := h.ds.SharePasscode(item)
 		if err != nil {
-			handlerutils.RespondWithError(w, h.logger, http.StatusInternalServerError, handlerutils.CodeNotSet, "Failed to check the passcode", err)
+			failed(err)
 			return
 		}
 		right = passcode != "" && subtle.ConstantTimeCompare([]byte(body.Passcode), []byte(passcode)) == 1
@@ -283,8 +295,8 @@ func (h *Handler) writeFile(w http.ResponseWriter, r *http.Request, item *models
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Content-Security-Policy", "sandbox; default-src 'none'")
 	w.Header().Set("X-Content-Version", strconv.Itoa(f.ContentVersion))
-	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(data)
+	// Ranges (a video seeking) and HEAD, from the bytes read; Content-Type is set already.
+	http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(data))
 }
 
 // noStore keeps a share's answers out of every cache: they depend on the visitor's cookie, and a

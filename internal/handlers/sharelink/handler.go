@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
+	"net/http"
 	"strings"
 	"time"
 
@@ -93,11 +94,19 @@ func derive(secret, use string) []byte {
 
 // RegisterRoutes adds the owner's routes (signed in).
 func (h *Handler) RegisterRoutes(r *mux.Router) {
-	r.HandleFunc("/share-links", h.ListShareLinks).Methods("GET")
-	r.HandleFunc("/share-links/files/{fileId}", h.GetShareLink).Methods("GET")
-	r.HandleFunc("/share-links/files/{fileId}", h.PutShareLink).Methods("PUT")
-	r.HandleFunc("/share-links/files/{fileId}", h.PatchShareLink).Methods("PATCH")
-	r.HandleFunc("/share-links/files/{fileId}", h.DeleteShareLink).Methods("DELETE")
+	r.HandleFunc("/share-links", uncached(h.ListShareLinks)).Methods("GET")
+	r.HandleFunc("/share-links/files/{fileId}", uncached(h.GetShareLink)).Methods("GET")
+	r.HandleFunc("/share-links/files/{fileId}", uncached(h.PutShareLink)).Methods("PUT")
+	r.HandleFunc("/share-links/files/{fileId}", uncached(h.PatchShareLink)).Methods("PATCH")
+	r.HandleFunc("/share-links/files/{fileId}", uncached(h.DeleteShareLink)).Methods("DELETE")
+}
+
+// uncached keeps an owner's answer out of every cache: it carries the link's passcode in plain text.
+func uncached(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		next(w, r)
+	}
 }
 
 // keyPattern is a share key as the routes take it: 22 base64url characters.
@@ -108,7 +117,7 @@ const keyPattern = "{key:[A-Za-z0-9_-]{22}}"
 func (h *Handler) RegisterPublicRoutes(r *mux.Router) {
 	r.HandleFunc("/shared/"+keyPattern, h.GetShared).Methods("GET")
 	r.HandleFunc("/shared/"+keyPattern+"/unlock", h.Unlock).Methods("POST")
-	r.HandleFunc("/shared/"+keyPattern+"/content", h.GetSharedContent).Methods("GET")
+	r.HandleFunc("/shared/"+keyPattern+"/content", h.GetSharedContent).Methods("GET", "HEAD")
 	r.HandleFunc("/shared/"+keyPattern+"/files", h.ListSharedFiles).Methods("GET")
-	r.HandleFunc("/shared/"+keyPattern+"/files/{path:.+}", h.GetSharedFile).Methods("GET")
+	r.HandleFunc("/shared/"+keyPattern+"/files/{path:.+}", h.GetSharedFile).Methods("GET", "HEAD")
 }

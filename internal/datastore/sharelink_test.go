@@ -192,8 +192,15 @@ func TestShareUnlockAttemptsAndBans(t *testing.T) {
 	require.True(t, until.Equal(now.Add(day)))
 	require.Equal(t, 2, strikes)
 
-	// Recording a try deletes tries, and bans that ended, older than keep.
+	// Recording a try deletes tries, and bans that ended, older than keep: at most once a minute,
+	// so first a try that comes too soon after the last deletes nothing.
 	require.NoError(t, ds.SetShareBan(ctx, "old", now.Add(-2*day), 1))
+	_, err = ds.RecordShareUnlockAttempt(ctx, "b", now.Add(-20*time.Second), time.Hour)
+	require.NoError(t, err)
+	n, _, err = ds.ShareUnlockAttempts(ctx, "a", now.Add(-day), true)
+	require.NoError(t, err)
+	require.Equal(t, 1, n, "within the minute: nothing deleted yet")
+	ds.sharePruneEvery = 0
 	_, err = ds.RecordShareUnlockAttempt(ctx, "b", now, time.Hour)
 	require.NoError(t, err)
 	n, _, err = ds.ShareUnlockAttempts(ctx, "a", now.Add(-day), true)

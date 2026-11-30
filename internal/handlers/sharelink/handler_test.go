@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -29,6 +30,7 @@ type fakeStore struct {
 	passcode string
 	gen      int
 	root     string // the folder the share was made from
+	sealed   error  // what decrypting the passcode fails with, if it does
 }
 
 func (f *fakeStore) SharedItemByKey(_ context.Context, key string) (*models.SharedItem, error) {
@@ -41,7 +43,7 @@ func (f *fakeStore) SharedItemByKey(_ context.Context, key string) (*models.Shar
 	}
 	return &models.SharedItem{Key: key, OwnerID: f.owner, File: f.shared, PasscodeCiphertext: ct, PasscodeGeneration: f.gen, RootFolder: f.root}, nil
 }
-func (f *fakeStore) SharePasscode(*models.SharedItem) (string, error) { return f.passcode, nil }
+func (f *fakeStore) SharePasscode(*models.SharedItem) (string, error) { return f.passcode, f.sealed }
 func (f *fakeStore) SharedProjectFiles(_ context.Context, owner uuid.UUID, root string) ([]models.FileAttachment, error) {
 	var out []models.FileAttachment
 	for _, file := range f.files {
@@ -211,6 +213,50 @@ func TestSharedWebApp_NeverServesPastTheFolderItWasSharedFrom(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code)
 	require.Contains(t, rec.Body.String(), `"app.css"`)
 	require.NotContains(t, rec.Body.String(), "secret")
+}
+
+// A new passcode (regenerated, or turned off and on again) starts a new generation: a cookie from
+// before it no longer opens the share.
+func TestShared_ACookieFromAnEarlierPasscodeIsLocked(t *testing.T) {
+	s, h := setup(t)
+	base := "/api/shared/" + testKey
+	rec := call(h, "POST", base+"/unlock", `{"passcode":"Abc123Def456"}`)
+	require.Equal(t, http.StatusNoContent, rec.Code)
+	cookie := rec.Result().Cookies()[0]
+	require.Equal(t, http.StatusOK, call(h, "GET", base, "", cookie).Code)
+	s.gen = 2
+	rec = call(h, "GET", base, "", cookie)
+	require.Equal(t, http.StatusUnauthorized, rec.Code)
+	require.JSONEq(t, `{"locked":true}`, rec.Body.String())
+	require.Equal(t, http.StatusUnauthorized, call(h, "GET", base+"/files/index.html", "", cookie).Code)
+}
+
+// A banned address is refused even with the right passcode, and told when to try again.
+func TestUnlock_ABannedAddressWaitsEvenWithTheRightPasscode(t *testing.T) {
+	_, h := setup(t)
+	base := "/api/shared/" + testKey
+	for i := 0; i < failuresBeforeBan; i++ {
+		call(h, "POST", base+"/unlock", `{"passcode":"wrong"}`)
+	}
+	rec := call(h, "POST", base+"/unlock", `{"passcode":"Abc123Def456"}`)
+	require.Equal(t, http.StatusTooManyRequests, rec.Code)
+	require.NotEmpty(t, rec.Header().Get("Retry-After"))
+	require.Empty(t, rec.Result().Cookies(), "no session for a banned address")
+}
+
+// A passcode the server can't decrypt (its key rotated) is the server's failure: the try isn't
+// counted against the visitor.
+func TestUnlock_APasscodeThatCannotBeReadIsNotAWrongGuess(t *testing.T) {
+	s, h := setup(t)
+	base := "/api/shared/" + testKey
+	s.sealed = errors.New("cipher: message authentication failed")
+	for i := 0; i < failuresBeforeBan+2; i++ {
+		require.Equal(t, http.StatusInternalServerError, call(h, "POST", base+"/unlock", `{"passcode":"Abc123Def456"}`).Code)
+	}
+	s.sealed = nil
+	rec := call(h, "POST", base+"/unlock", `{"passcode":"wrong"}`)
+	require.Equal(t, http.StatusUnauthorized, rec.Code)
+	require.Contains(t, rec.Body.String(), `"attempts_left":4`, "none of the failed reads counted")
 }
 
 func TestSharedFile_SingleFileShareHasNoProject(t *testing.T) {

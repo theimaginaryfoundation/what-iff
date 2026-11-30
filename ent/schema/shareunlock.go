@@ -64,3 +64,10 @@ func (ShareBan) Fields() []ent.Field {
 			Default(1),
 	}
 }
+
+// Indexes: the tries' pruning deletes bans that ended before a time.
+func (ShareBan) Indexes() []ent.Index {
+	return []ent.Index{
+		index.Fields("until"),
+	}
+}
