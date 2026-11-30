@@ -85,8 +85,10 @@ export class ShareApiService {
       const body = (error.error ?? {}) as { attempts_left?: number; retry_after?: number };
       if (error.status === 401) return { state: 'wrong', attemptsLeft: typeof body.attempts_left === 'number' ? body.attempts_left : null };
       if (error.status === 429) {
-        const header = Number(error.headers?.get('Retry-After'));
-        return { state: 'banned', retryAfterSeconds: body.retry_after ?? (Number.isFinite(header) ? header : 60) };
+        // Number(null) is 0: a missing header is no answer, not "now".
+        const raw = error.headers?.get('Retry-After');
+        const header = raw === null || raw === undefined ? NaN : Number(raw);
+        return { state: 'banned', retryAfterSeconds: body.retry_after ?? (Number.isFinite(header) && header > 0 ? header : 60) };
       }
       return error.status === 404 ? { state: 'missing' } : { state: 'error' };
     }

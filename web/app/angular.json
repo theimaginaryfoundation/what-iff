@@ -364,6 +364,18 @@
               }
             },
             "docker": {
+              "budgets": [
+                {
+                  "type": "initial",
+                  "maximumWarning": "1.5MB",
+                  "maximumError": "2.5MB"
+                },
+                {
+                  "type": "anyComponentStyle",
+                  "maximumWarning": "4kB",
+                  "maximumError": "30kB"
+                }
+              ],
               "outputHashing": "all",
               "fileReplacements": [
                 {

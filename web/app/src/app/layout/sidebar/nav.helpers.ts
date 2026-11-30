@@ -11,6 +11,8 @@ import {
   WrenchIconComponent,
 } from '../../shared/ui/icons/icons';
 import { extraConfigNavItems } from '../../extensions/nav-items';
+import { environment } from '../../../environments/environment';
+import { shareSiteUrl } from '../../core/services/share-link.service';
 
 /**
  * Sidebar nav modes. Mirrors Concept D's left-sidebar `navMode` state. Mode is
@@ -112,10 +114,11 @@ export function appNavItems(): ReadonlyArray<NavItem> {
 }
 
 /**
- * Config-mode nav. Jobs is always included. `extraConfigItems` is appended last.
+ * Config-mode nav. Jobs is always included; Shared only where the build names a share site, as
+ * nothing can be shared without one. `extraConfigItems` is appended last.
  */
-export function configNavItems(): ReadonlyArray<NavItem> {
-  const items: NavItem[] = [...CONFIG_BASE_ITEMS];
+export function configNavItems(sharing = !!shareSiteUrl(environment.shareUrl)): ReadonlyArray<NavItem> {
+  const items: NavItem[] = CONFIG_BASE_ITEMS.filter(item => sharing || item.id !== 'shared');
   items.push(...extraConfigItems);
   return items;
 }

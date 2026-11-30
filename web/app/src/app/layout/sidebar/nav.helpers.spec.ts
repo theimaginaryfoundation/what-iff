@@ -32,6 +32,11 @@ describe('nav.helpers', () => {
       expect(ids.slice(BASE_IDS.length)).toEqual(extraIds());
     });
 
+    it('leaves Shared out where the build names no share site', () => {
+      expect(configNavItems(false).map(i => i.id)).not.toContain('shared');
+      expect(configNavItems(true).map(i => i.id)).toContain('shared');
+    });
+
     it('appends extraConfigItems after the base set', () => {
       const fake: NavItem = {
         id: 'features',

@@ -132,6 +132,10 @@ describe('ShareApiService', () => {
     const banned = api.unlock(key, 'nope');
     http.expectOne(`/api/shared/${key}/unlock`).flush({ retry_after: 3600 }, { status: 429, statusText: 'Too Many Requests' });
     expect(await banned).toEqual({ state: 'banned', retryAfterSeconds: 3600 });
+    // Neither a body nor a Retry-After header: a minute, not "now".
+    const unsaid = api.unlock(key, 'nope');
+    http.expectOne(`/api/shared/${key}/unlock`).flush(null, { status: 429, statusText: 'Too Many Requests' });
+    expect(await unsaid).toEqual({ state: 'banned', retryAfterSeconds: 60 });
   });
 
   it('reads a share’s files, and says when an unlock finds no share or fails', async () => {

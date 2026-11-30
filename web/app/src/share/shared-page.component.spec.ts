@@ -88,6 +88,31 @@ describe('SharedPageComponent', () => {
     expect(missing.el.textContent).toContain('This link does not work');
   });
 
+  it('counts a ban down, and offers the passcode again once it is over', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
+    try {
+      const { el, settle } = await setup({
+        open: vi.fn().mockResolvedValue({ state: 'locked' }),
+        unlock: vi.fn().mockResolvedValue({ state: 'banned', retryAfterSeconds: 120 }),
+      });
+      const input = el.querySelector('#share-passcode') as HTMLInputElement;
+      input.value = 'x';
+      input.dispatchEvent(new Event('input'));
+      await settle();
+      el.querySelector('form')!.dispatchEvent(new Event('submit'));
+      await settle();
+      expect(el.textContent).toContain('in 2 minutes');
+      vi.advanceTimersByTime(60_000);
+      await settle();
+      expect(el.textContent).toContain('in 1 minute');
+      vi.advanceTimersByTime(90_000);
+      await settle();
+      expect(el.querySelector('#share-passcode')).not.toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('offers to try again when the share cannot be opened, and says when the browser kept the share closed', async () => {
     const open = vi.fn().mockResolvedValueOnce({ state: 'error' }).mockResolvedValue({ state: 'locked' });
     const { el, settle } = await setup({ open, unlock: vi.fn().mockResolvedValue({ state: 'unlocked' }) });

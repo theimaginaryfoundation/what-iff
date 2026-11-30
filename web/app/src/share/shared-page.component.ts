@@ -100,16 +100,28 @@ export class SharedPageComponent {
     const page = this.page();
     return page.state === 'open' ? page.view : null;
   });
+  /** The time, kept current while the page waits out a block, so what it says counts down. */
+  private readonly now = signal(Date.now());
   readonly waitText = computed(() => {
     const page = this.page();
     if (page.state !== 'banned') return '';
-    const minutes = Math.max(1, Math.ceil((page.until - Date.now()) / 60_000));
+    const minutes = Math.max(1, Math.ceil((page.until - this.now()) / 60_000));
     return minutes >= 90 ? `in about ${Math.round(minutes / 60)} hours` : `in ${minutes} minute${minutes === 1 ? '' : 's'}`;
   });
   private alive = true;
 
   constructor() {
-    inject(DestroyRef).onDestroy(() => (this.alive = false));
+    const tick = setInterval(() => {
+      const page = this.page();
+      if (page.state !== 'banned') return;
+      this.now.set(Date.now());
+      // The block is over: the passcode can be tried again.
+      if (this.now() >= page.until) this.page.set({ state: 'locked' });
+    }, 30_000);
+    inject(DestroyRef).onDestroy(() => {
+      this.alive = false;
+      clearInterval(tick);
+    });
     // Another key (the router can reuse this page for another share) is another share.
     effect(() => {
       this.key();
@@ -150,6 +162,7 @@ export class SharedPageComponent {
         );
         return;
       case 'banned':
+        this.now.set(Date.now());
         this.page.set({ state: 'banned', until: Date.now() + result.retryAfterSeconds * 1000 });
         return;
       default:
