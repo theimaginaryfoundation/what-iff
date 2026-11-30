@@ -1,12 +1,4 @@
-import {
-  ChangeDetectionStrategy,
-  Component,
-  computed,
-  DestroyRef,
-  inject,
-  OnInit,
-  signal,
-} from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, DestroyRef, inject, OnInit, signal } from '@angular/core';
 import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router } from '@angular/router';
 import { catchError, firstValueFrom, of, switchMap } from 'rxjs';
@@ -27,14 +19,8 @@ import { UserPreferencesService } from '../../core/services/user-preferences.ser
 import { GeneratePersonalityModalService } from '../../core/services/generate-personality-modal.service';
 import { UserPreferences } from '../../core/models/user.model';
 import { NULL_PERSONALITY_ID } from '../../core/constants/app.constants';
-import {
-  PersonalityCardActionEvent,
-  PersonalityCardGridComponent,
-} from './components/personality-card-grid.component';
-import {
-  PersonalityFilterValue,
-  PersonalitySortMode,
-} from './components/personality-filter-bar.component';
+import { PersonalityCardActionEvent, PersonalityCardGridComponent } from './components/personality-card-grid.component';
+import { PersonalityFilterValue, PersonalitySortMode } from './components/personality-filter-bar.component';
 import { ModalComponent } from '../../shared/ui/modal/modal.component';
 import { SparkleIconComponent } from '../../shared/ui/icons/icons';
 import { HelpHintComponent } from '../../shared/ui/help-hint/help-hint.component';
@@ -42,10 +28,7 @@ import { RemoteSyncWaiting, PersonalityWelcomeComponent } from './personality-we
 import { RemoteSyncService } from '../remote-sync/remote-sync.service';
 import { PersonalityEditModalComponent } from './detail/personality-edit-modal.component';
 import { PersonalityEditorSessionService } from './services/personality-editor-session.service';
-import {
-  TEXT_LIMIT_HARD_MAX,
-  TEXT_LIMIT_WARNING_THRESHOLD,
-} from '../../core/constants/text-limits.constants';
+import { TEXT_LIMIT_HARD_MAX, TEXT_LIMIT_WARNING_THRESHOLD } from '../../core/constants/text-limits.constants';
 
 const DEFAULT_PAGE_SIZE = 24;
 
@@ -127,17 +110,11 @@ export class PersonalitiesPageComponent implements OnInit {
   private readonly promptLimitLabel = TEXT_LIMIT_HARD_MAX.toLocaleString();
   readonly createErrorMessage = signal<string | null>(null);
   readonly createPromptCharacterCount = computed(() => this.createForm().system_prompt.length);
-  readonly createPromptCharacterCountLabel = computed(() =>
-    this.createPromptCharacterCount().toLocaleString(),
-  );
+  readonly createPromptCharacterCountLabel = computed(() => this.createPromptCharacterCount().toLocaleString());
   readonly createPromptIsNearLimit = computed(
-    () =>
-      this.createPromptCharacterCount() >= TEXT_LIMIT_WARNING_THRESHOLD &&
-      !this.createPromptIsOverLimit(),
+    () => this.createPromptCharacterCount() >= TEXT_LIMIT_WARNING_THRESHOLD && !this.createPromptIsOverLimit(),
   );
-  readonly createPromptIsOverLimit = computed(
-    () => this.createPromptCharacterCount() > TEXT_LIMIT_HARD_MAX,
-  );
+  readonly createPromptIsOverLimit = computed(() => this.createPromptCharacterCount() > TEXT_LIMIT_HARD_MAX);
   readonly createLimitWarningOpen = signal(false);
   readonly createPromptHardLimitLabel = TEXT_LIMIT_HARD_MAX.toLocaleString();
   readonly createPromptWarningLimitLabel = TEXT_LIMIT_WARNING_THRESHOLD.toLocaleString();
@@ -222,20 +199,18 @@ export class PersonalitiesPageComponent implements OnInit {
     const query = this.filters().query.trim();
     if (query) filters.name = query;
 
-    this.personalityService
-      .listPersonalities(this.currentPage(), this.pageSize(), filters)
-      .subscribe({
-        next: (response: PaginatedPersonalityResponse) => {
-          this.personalities.set(response.results ?? []);
-          this.totalCount.set(response.total_count ?? 0);
-          this.isLoading.set(false);
-          this.openPendingEditor();
-        },
-        error: err => {
-          console.error('Failed to load personalities', err);
-          this.isLoading.set(false);
-        },
-      });
+    this.personalityService.listPersonalities(this.currentPage(), this.pageSize(), filters).subscribe({
+      next: (response: PaginatedPersonalityResponse) => {
+        this.personalities.set(response.results ?? []);
+        this.totalCount.set(response.total_count ?? 0);
+        this.isLoading.set(false);
+        this.openPendingEditor();
+      },
+      error: err => {
+        console.error('Failed to load personalities', err);
+        this.isLoading.set(false);
+      },
+    });
   }
 
   onFiltersChanged(value: PersonalityFilterValue): void {
@@ -292,6 +267,12 @@ export class PersonalitiesPageComponent implements OnInit {
   onEditSaved(updated: Personality): void {
     this.personalities.update(list => list.map(item => (item.id === updated.id ? updated : item)));
     this.closeEditModal();
+  }
+
+  /** The voice saved on its own route while editing: the list's copy follows, nothing else changes. */
+  onEditVoiceChanged(updated: Personality): void {
+    const voice = updated.voice ?? null;
+    this.personalities.update(list => list.map(item => (item.id === updated.id ? { ...item, voice } : item)));
   }
 
   private openPendingEditor(): void {
@@ -357,9 +338,7 @@ export class PersonalitiesPageComponent implements OnInit {
       return;
     }
     if (this.createPromptIsOverLimit()) {
-      this.createErrorMessage.set(
-        `System prompt cannot exceed ${this.createPromptHardLimitLabel} characters.`,
-      );
+      this.createErrorMessage.set(`System prompt cannot exceed ${this.createPromptHardLimitLabel} characters.`);
       return;
     }
     if (this.createPromptIsNearLimit() && !this.createLimitWarningAcknowledged()) {

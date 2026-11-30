@@ -152,7 +152,7 @@ A personality gains an optional voice, set and cleared on its own route (`PUT` a
 | `voice_style` | Free text, up to 500 characters: how this personality sounds ("warm, unhurried, a dry Scottish lilt; smiles through the jokes"). Sent as the model's style instruction; hidden when the model takes none. |
 | `voice_autoplay` | Whether this personality's replies are read aloud as they arrive (decision 9). Off by default. |
 
-The personality page gets a **Voice** section: model, voice, style, autoplay, and a **preview**.
+The personality editor, full page and quick-edit modal alike, gets a **Voice** section: model, voice, style, autoplay, and a **preview**.
 The preview speaks a sample line in the unsaved settings, so the person hears a change before keeping it.
 The sample is prefilled ("Hi, I'm {name}. This is how I'll sound when I read my replies to you.") and can be replaced with any text up to 300 characters.
 A preview is `POST /speech/preview` with the model, voice, style and text; it is billed like any other synthesis (decision 11) and is not stored.
@@ -224,6 +224,8 @@ One player for the whole app: starting a reply stops whatever was playing.
 Segments are decoded and scheduled back to back with Web Audio, so there is no gap between them.
 Leaving the thread stops playback, as does starting dictation.
 Each assistant message whose chat has a usable voice gets a **Listen** button beside Copy, which becomes **Stop** while it plays.
+The reply itself says where its audio is, however it was asked for (Listen, or autoplay, §9): a badge under its text reads **Generating audio…** from the moment the audio is asked for until it starts, **Playing audio** while it plays, and **Couldn't generate audio** (why, in its tooltip) when it fails, and goes once playback ends.
+It is always shown, unlike the actions beside Copy, which show on hover, so a reply waiting to be read never looks as if nothing is happening.
 
 ### 8. Speaking while the reply streams
 
