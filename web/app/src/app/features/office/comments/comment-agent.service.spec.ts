@@ -76,19 +76,22 @@ describe('CommentAgentService', () => {
     ]);
   });
 
-  it('sends a mention on a page’s element with the page’s folder, whose files it grants, and not one on its text', () => {
+  it('sends a mention on a page’s element with the page’s folder and the files it loaded, and not one on its text', () => {
     register();
     const ask = newComment('t1', ME, { text: '@Iris make it blue', mentions: [{ id: IRIS.id, name: 'Iris' }] });
     const file = { id: 'f-1', name: 'app.js' };
     const hooks = service.hooks(
       () => file,
-      () => 'site',
+      () => ({ folder: 'site', files: ['f-1', 'f-2'] }),
     );
     const onElement = { id: 't1', anchor: null, comments: [ask], element: { selector: 'h1', fingerprint: { tag: 'h1' } } };
     hooks.posted(onElement, 't1', '<h1>');
     hooks.posted({ id: 't2', anchor: null, comments: [{ ...ask, id: 't2' }] }, 't2', '');
     hooks.saved(hooks.mark());
-    expect(sent.map(s => s.comment.project_folder)).toEqual(['site', undefined]);
+    expect(sent.map(s => [s.comment.project_folder, s.comment.page_files])).toEqual([
+      ['site', ['f-1', 'f-2']],
+      [undefined, undefined],
+    ]);
   });
 
   it('reloads an open file the agent commented on, once per reply', () => {

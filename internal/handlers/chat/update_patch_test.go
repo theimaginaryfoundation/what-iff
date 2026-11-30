@@ -128,12 +128,29 @@ func (f *fakeStore) UndoFileEditGrant(ctx context.Context, userID uuid.UUID, cha
 	}
 	return nil
 }
-func (f *fakeStore) FolderFileIDs(_ context.Context, _ uuid.UUID, folder string, limit int) ([]uuid.UUID, error) {
-	ids := f.folderFiles[folder]
-	if len(ids) > limit+1 {
-		ids = ids[:limit+1]
+func (f *fakeStore) PageFilesWithin(_ context.Context, _ uuid.UUID, folder string, ids []uuid.UUID, limit int) ([]uuid.UUID, error) {
+	in := map[uuid.UUID]bool{}
+	for _, id := range f.folderFiles[folder] {
+		in[id] = true
 	}
-	return ids, nil
+	var out []uuid.UUID
+	for _, id := range ids {
+		if in[id] && len(out) < limit {
+			out = append(out, id)
+		}
+	}
+	return out, nil
+}
+func (f *fakeStore) GrantFileEdits(ctx context.Context, userID, chatID uuid.UUID, ids []uuid.UUID) ([]models.FileEditGrantChange, error) {
+	var out []models.FileEditGrantChange
+	for _, id := range ids {
+		change, err := f.GrantFileEdit(ctx, userID, chatID, id)
+		if err != nil {
+			return out, err
+		}
+		out = append(out, change)
+	}
+	return out, nil
 }
 func (f *fakeStore) ListFileEditGrants(_ context.Context, _, chatID uuid.UUID) ([]models.FileEditGrant, error) {
 	var out []models.FileEditGrant

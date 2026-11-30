@@ -25,7 +25,7 @@ import { PageBridgeEvent } from '../../web-preview/page-bridge';
 import { PageSnapshot } from '../../web-preview/page-snapshot';
 import { FileAttachmentService } from '../../../core/services/file-attachment.service';
 import { FilePreview } from '../file-preview';
-import { CommentAgentService } from '../../office/comments/comment-agent.service';
+import { CommentAgentService, PageGrant } from '../../office/comments/comment-agent.service';
 import { CommentPeopleService } from '../../office/comments/comment-people.service';
 import { CommentsPanelComponent } from '../../office/comments/comments-panel.component';
 import { CommentsPanelState } from '../../office/comments/comments-panel-state.service';
@@ -114,7 +114,7 @@ export class TextViewerComponent {
     () => this.saver?.showCurrentContent(),
     this.commentAgent.hooks(
       () => this.file(),
-      () => this.pageFolder(),
+      () => this.pageGrant(),
     ),
   );
   private readonly panel = inject(CommentsPanelState);
@@ -160,15 +160,17 @@ export class TextViewerComponent {
         () => void this.pageComments.reload(file.id),
         this.commentAgent.hooks(
           () => file,
-          () => this.pageFolder(),
+          () => this.pageGrant(),
         ),
       );
       return state;
     },
   );
-  /** The folder of the page shown, whose files a mention on one of its elements grants the agent. */
-  private pageFolder(): string | null {
-    return this.preview()?.pageProject()?.folder ?? null;
+  /** The page shown: its folder and the files it loaded, which a mention on one of its elements grants the agent. */
+  private pageGrant(): PageGrant | null {
+    const project = this.preview()?.pageProject();
+    if (!project) return null;
+    return { folder: project.folder, files: [...new Set([...project.servedFiles().values()].map(f => f.id))] };
   }
   private map: CommentTextMap | null = null;
   /** A thread chosen while the text was shown formatted, to show once the raw text is. */

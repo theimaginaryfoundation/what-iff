@@ -141,10 +141,11 @@ An element thread has up to two anchors, each best effort, and falls to the whol
   A click on a mark chooses its thread, and choosing one in the panel scrolls the page to it; right-clicking a marked element (or its mark) offers Reply and Delete, as every other format has.
 - The same works while editing: Pick on page, over the page beside the source, starts a thread from it; the page file's threads are written with the next save, a script's at once.
 - Threads on CSS and script files stay where they are: in the code editor.
-- **Mentioning the agent on a page's element grants it the page's project folder.** A mention lets the chat's agent change the file the thread is on (ADR 0x046); on a page, what the comment asks for may be in any of the files the page is made of (a stylesheet, another script), which the user may have uploaded rather than the agent made.
-  So a mention in a thread on an element sends the page's folder with the comment, and the server, once it has checked the commented file is in it, grants each file in that folder and the folders inside it (not a skill's files), as separate grants the user can revoke one by one, and tells the agent it may change them.
-  It grants the files there when the comment is sent; one added later is not granted (the agent's own new files are its own).
-  A folder of more than 200 files is not one page's project: only the commented file is granted, and the agent is told to ask.
+- **Mentioning the agent on a page's element grants it the files the page loaded.** A mention lets the chat's agent change the file the thread is on (ADR 0x046); on a page, what the comment asks for may be in any of the files the page is made of (a stylesheet, another script), which the user may have uploaded rather than the agent made.
+  So a mention in a thread on an element sends the page's folder and the files the page loaded with the comment, and the server, once it has checked the commented file is in the folder, grants those of the loaded files that are in the folder or the folders inside it (originals, not a skill's files), as separate grants the user can revoke one by one, and tells the agent how many it may change.
+  Not the whole folder: the page may be an agent's or imported, and a folder such as `documents/` holds far more than the page; granting only what it loaded keeps a comment on one page from handing over the rest.
+  It grants the files when the comment is sent, in one write per grant; one added later is not granted (the agent's own new files are its own).
+  A page that loaded more than 200 files is not given whole: only the commented file is granted, and the agent is told to ask.
   A page at the top level has no project folder (§2), and grants only the commented file.
 - Agents comment with `file_comments` as on any text file, quoting the tag or the code; `add` takes `selector` (and `page`, the HTML file, when it is not `file`) for an element, alone or beside a quote, and `list` says which element of which page a thread is on.
 
