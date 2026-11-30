@@ -45,6 +45,7 @@ import { BuiltPage, PageFiles } from './page-files.service';
         sandbox="allow-scripts"
         referrerpolicy="no-referrer"
         [srcdoc]="trusted()"
+        (load)="loads = loads + 1"
       ></iframe>
     } @else if (!failed()) {
       <p class="html-page__placeholder" role="status">Loading the page…</p>
@@ -123,6 +124,7 @@ export class HtmlPageFrameComponent {
     const onMessage = (event: MessageEvent) => {
       if (event.source !== this.frame()?.nativeElement.contentWindow) return;
       const message = readBridgeEvent((event.data as { wiBridge?: unknown } | null)?.wiBridge);
+      if (message?.type === 'ready') this.readies++;
       if (message) this.pageMessage.emit(message);
     };
     window.addEventListener('message', onMessage);
@@ -132,8 +134,17 @@ export class HtmlPageFrameComponent {
     });
   }
 
-  /** Tells the page's bridge script something. */
+  /** Documents the frame has loaded, and our bridge script's "ready"s: one each per page of ours. */
+  loads = 0;
+  private readies = 0;
+
+  /**
+   * Tells the page's bridge script something. The frame's origin is opaque, so the message goes to
+   * '*'; it goes only while the frame shows our page (a "ready" for every load), not after the
+   * page took its frame to another site, which would be sent the page's marks.
+   */
   sendToPage(action: PageBridgeAction): void {
+    if (this.readies < this.loads) return;
     this.frame()?.nativeElement.contentWindow?.postMessage({ wiApp: action }, '*');
   }
 
