@@ -85,7 +85,15 @@ Application **repository layer** over Ent: CRUD, ownership checks, pagination, v
     `GetDisabledConnectionModel` and `ModelRowExists` let a chat or job tell a model turned off, or gone with its connection, from a retired catalog model.
     An account's default model (`user_preferences.default_model`) is optional: a new account gets the catalog's default (`resolveDefaultModelTx`: the admin-marked one, then `DEFAULT_MODEL_NAME`, then any catalog model, never a connection's), and none on an install without a catalog, until it enables a model.
     `CreateChat` without a model and with no default stores none; the chat's turns use the account's default once it has one.
+    Background notices (`background_notices.go`) record background work on a chat that failed or fell back, one per chat and step: `SettleBackgroundNotices` applies a checkpoint's outcome step by step, so one write that fails doesn't undo the others (a failed step's notice created or counted in its own transaction, a succeeded step's deleted), `ListBackgroundNotices` returns the undismissed ones, and `DismissBackgroundNotice` hides one until its cause (the code, provider or model) changes.
+    Utility model settings (`utilitymodels.go`, ADR 0x027 section 6) choose the model for a utility role at a scope, or switch it off (no `model_id`): the deployment's (no `user_id`) or an account's.
+    `ListUtilityModelSettings` returns the deployment's with the account's, `SetUtilityModel` replaces a role's choice (a nil model switches it off) and `ClearUtilityModel` removes it, leaving the role to the next scope or not set; no route clears an account's.
+    An account may choose only a model it can use (`assertUserCanUseModelTx`), and the deployment, whose choice applies to every account, only a catalog model; deleting the model or the account deletes the setting.
+    A choice of a model may carry a reasoning effort and a service tier; Off carries neither, which a second CHECK constraint holds in the database too.
+    A setting that can't exist (an unknown role, scope, effort or tier, a scope with the wrong owner, or Off with an effort or tier) is refused with `ErrInvalidUtilitySetting` before anything is written or cleared.
+    The table's CHECK constraint holds the scope-owner rule in the database too.
     `assertUserCanUseModelTx` treats a connection's model as nonexistent to anyone but the connection's owner, so it can't be set on another account's chat, job or preference.
+    `CheckUserCanUseModel` runs the same check outside a write (read-only transaction), for a caller that names a model without storing it (a turn's `TurnOptions.ModelID`).
   - Safety violations: `safety_violation_event.go`.
   - Tool call persistence: `toolcall.go`.
 - **`CheckUserPassword`** reports whether a password is the account's current one (false for identity-provider accounts); it backs `reauth`'s default confirmation.
@@ -130,6 +138,19 @@ Application **repository layer** over Ent: CRUD, ownership checks, pagination, v
 - **Context X-ray column:** `chat_message.context_breakdown` is a typed **`jsonb`** column (`field.JSON` over `*models.ContextBreakdown`); ent handles (un)marshalling, so `toChatMessageModel` just surfaces it (guarding empty snapshots) and `SetChatMessageContextBreakdown` sets the pointer (assistant rows only; best-effort).
   It is a scalar column rather than a `ChatMessageContextItem` row on purpose — context items are re-fed into the model context, and this snapshot must not be.
   It's a value object (write-once, read-with-parent, never queried by field), so no child table; `jsonb` (not text) keeps DB-side JSON queries open and the embedded `version` guards shape evolution.
+- **Memory-save flag:** `chat_message.exclude_from_memory` (nullable bool) marks the messages of a turn sent with memory saving off (`models.TurnOptions.MemorySave`).
+  `CreateChatMessage` writes it only when true, so every ordinary message keeps NULL, and `toChatMessageModel` reads NULL as false.
+  Copies keep it: the remote-sync fork (`copyMessagesInto`) carries the column as-is, and the account-backup restore sets it from the optional `exclude_from_memory` field (absent in older backups, so unflagged).
+  The hand-written SQLite test schemas list it, or get it from `ensureChatMessageTestColumns`.
+- **Superseded messages** (`chatmessage_supersede.go`): `chat_message.superseded_at` (nullable time) marks a message taken back, `superseded_by` (nullable uuid) the reply that replaced it on a regenerate.
+  Every chat-message read filters `superseded_at IS NULL`: `listChatMessages` (unless `ChatMessageFilters.IncludeSuperseded`, which nothing sets yet), the counts behind `ChatHasMessages` / `GetChatMessageCount`, `FirstChatMessageSentAtSince`, the unread counts, `GetLatestMessagesForChats`, the rehydration transcript, the chat/account/SFT exports and the checkpoint's tool-call reads.
+  `GetChatMessage` by id still returns a superseded message.
+  `SupersedeTurn` and `RegenerateTurn` act on the latest turn only (`ErrTurnNotLatest`), and settle by run: a turn's runs are its turn jobs (`chat_message`, and `agent_job_run` on the sync path) whose reference is the user message, and its replies are the `result_id`s those runs recorded (only a turn with no run, imported history, falls back to the assistant messages after it, except a scheduled run's).
+  Both, and `SettleTurnReply`, lock the user message row first (`lockRowForUpdate`; no clause on SQLite), so per turn they run one at a time: `RegenerateTurn` re-checks there that no run is unfinished (`ErrTurnRunning`) and creates the new run's job in the same transaction; `SupersedeTurn` returns the turn's unfinished runs for the caller to stop.
+  `SettleTurnReply` (and `finalizeChatJobWithPartial`, which takes the lock before it writes the chat row) supersedes a reply whose turn was taken back or whose run is no longer the turn's newest, records it on its run otherwise, and links `superseded_by` from the replies a regenerate replaced.
+  Both clear `chat.response_id`.
+  The bookmark lists (`ListChatMessageBookmarks`, `ListChatMessageBookmarksPage`) leave superseded messages out too.
+  The hand-written SQLite test schemas get both columns from `ensureChatMessageTestColumns` or list them.
 - **DB metric semantics:** one sample per logical ent call as the caller sees it (scanning included).
   Eager-loaded edges are folded into their parent query, and a `CreateBulk` is one `create` sample: ent re-enters every builder's hooks with the caller's own context, so nested creates on the same context are skipped (two concurrent creates sharing one context can fold into one sample, a deliberate undercount).
   ent NotFound from `First`/`Only` is produced after the query returns, so an empty result is a successful `query`; NotFound from `UpdateOne`/`DeleteOne` is `error.type=not_found`, and constraint violations are `client_error`.
@@ -279,6 +300,8 @@ Application **repository layer** over Ent: CRUD, ownership checks, pagination, v
 ## Testing
 
 - `chat_checkpoint_test.go`, `chatmessage_test.go`, `chatmessage_mark_read_test.go` — message and checkpoint behavior.
+- `background_notices_test.go` — a notice's life: counted, invisible to another account, dismissed and staying so for the same cause, shown again for a new code or for the same code from another provider or model, one failed write not undoing the rest, cleared by success, and gone with its chat.
+- `utilitymodels_test.go` — the deployment's and an account's settings side by side (never another account's), replacing and clearing a choice, Off replacing a model and a model replacing Off, an effort and tier kept and refused when unknown or on Off, what each scope may choose, and the cascades from a deleted model or account.
 - `model_connection_test.go` — the catalog excludes connection models, a user sees only their own, and the usage check refuses another account's.
 - `turnsettings_test.go` — threads store only explicit values, `InheritedTurnSettings` reads the personality and account default, explicit-only chat writes, and preference update semantics for the turn settings.
 - `memory_test.go`, `memory2_test.go`, `filechunk_test.go` — retrieval (including **`ListMemories`** excluding Summary unless `level=summary`), ZIP export/import helpers, full import count/persist coverage, and chunks.
