@@ -7,6 +7,8 @@ import { provideMarkdown } from 'ngx-markdown';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { TextViewerComponent } from '../app/features/file-workspace/viewers/text-viewer.component';
+import { loadViewer } from '../app/features/file-workspace/viewers/registry';
+import { previewKindFor } from '../app/features/gallery/helpers/file-preview.helpers';
 import { FileAttachmentService } from '../app/core/services/file-attachment.service';
 import { CommentAgentService } from '../app/features/office/comments/comment-agent.service';
 
@@ -187,6 +189,78 @@ describe('the share site’s stand-ins', () => {
     await new Promise(r => setTimeout(r, 20));
     fixture.detectChanges();
     expect((fixture.nativeElement as HTMLElement).textContent).toContain('Hello');
+    http.verify();
+  });
+
+  // Every kind the share site shows, through the viewer the app uses for it: none may send a request
+  // on the share site's origin, where only the share's own routes answer.
+  const SAMPLES: [string, string, BlobPart][] = [
+    ['notes.txt', 'text/plain', 'plain'],
+    ['notes.md', 'text/markdown', '# Hello'],
+    ['chart.mmd', 'text/plain', 'graph TD; A-->B'],
+    ['page.html', 'text/html', '<h1>Hi</h1>'],
+    ['data.csv', 'text/csv', 'a,b\n1,2\n'],
+    ['book.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', ''],
+    ['brief.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', ''],
+    ['deck.pptx', 'application/vnd.openxmlformats-officedocument.presentationml.presentation', ''],
+    [
+      'nb.ipynb',
+      'application/x-ipynb+json',
+      JSON.stringify({ cells: [{ cell_type: 'markdown', source: ['# Hi'], metadata: {} }], metadata: {}, nbformat: 4, nbformat_minor: 5 }),
+    ],
+    ['dot.png', 'image/png', new Uint8Array([0x89, 0x50, 0x4e, 0x47])],
+    ['paper.pdf', 'application/pdf', '%PDF-1.4'],
+  ];
+  for (const [name, type, content] of SAMPLES) {
+    it(`show ${name} without one request to any API`, async () => {
+      const file = sharedAttachment(f(name, type));
+      const load = loadViewer(previewKindFor(file));
+      expect(load, `${name} has a viewer`).not.toBeNull();
+      const viewer = await load!;
+      TestBed.configureTestingModule({
+        imports: [viewer],
+        providers: [
+          provideZonelessChangeDetection(),
+          provideHttpClient(),
+          provideHttpClientTesting(),
+          provideRouter([]),
+          provideMarkdown(),
+          ...readOnlyViewerProviders(),
+        ],
+      });
+      const http = TestBed.inject(HttpTestingController);
+      const fixture = TestBed.createComponent(viewer);
+      fixture.componentRef.setInput('file', file);
+      fixture.componentRef.setInput('blob', new Blob([content], { type }));
+      fixture.detectChanges();
+      await fixture.whenStable();
+      await new Promise(r => setTimeout(r, 20));
+      fixture.detectChanges();
+      http.verify();
+    });
+  }
+
+  it('show a web app’s code, code only, without one request to any API', async () => {
+    const { CodeEditorComponent } = await import('../app/features/file-workspace/editors/code-editor.component');
+    TestBed.configureTestingModule({
+      imports: [CodeEditorComponent],
+      providers: [
+        provideZonelessChangeDetection(),
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        provideRouter([]),
+        ...readOnlyViewerProviders(),
+      ],
+    });
+    const http = TestBed.inject(HttpTestingController);
+    const fixture = TestBed.createComponent(CodeEditorComponent);
+    fixture.componentRef.setInput('file', sharedAttachment(f('app.tsx', 'text/plain')));
+    fixture.componentRef.setInput('blob', new Blob(['export default () => <h1/>;']));
+    fixture.componentRef.setInput('readOnly', true);
+    fixture.componentRef.setInput('codeOnly', true);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    await new Promise(r => setTimeout(r, 20));
     http.verify();
   });
 

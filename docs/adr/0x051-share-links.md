@@ -133,6 +133,7 @@ And a passcode can be guessed, so guessing has to be slow and costly.
 
 - People without accounts can see what users make; what they see is current, so an owner shares a folder's future files too.
 - Deployments gain one more static site, a route from it to the API, and a header to name the visitor's address; the web apps site accepts the share site as a parent.
+  The public image builds it with `docker build --target share` (from `web/app`, with `PREVIEW_URL` as for the app); the default target is the app alone.
 - The database gains shares, unlock attempts and bans; attempts are pruned as they age.
 - The share site reuses the app's viewers, so a viewer that reaches for the user's session (comments, the agent) must work without it.
 
