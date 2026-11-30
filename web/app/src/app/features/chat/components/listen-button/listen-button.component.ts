@@ -7,6 +7,7 @@ import { TooltipDirective } from '../../../../shared/ui/tooltip/tooltip.directiv
 /**
  * Listen / Stop on a reply whose chat's personality has a voice (ADR 0x052 §7). Hidden
  * otherwise. It reads the reply's final round; the narration before tool calls stays unread.
+ * Where the audio is (generating, playing, failed) shows on the reply (SpeechStatusComponent).
  */
 @Component({
   selector: 'app-listen-button',
@@ -24,11 +25,8 @@ import { TooltipDirective } from '../../../../shared/ui/tooltip/tooltip.directiv
         [uiTooltip]="active() ? 'Stop reading aloud' : 'Read this reply aloud'"
         (click)="toggle()"
       >
-        {{ loading() ? 'Loading…' : active() ? 'Stop' : 'Listen' }}
+        {{ active() ? 'Stop' : 'Listen' }}
       </button>
-      @if (error(); as text) {
-        <span class="listen__error" role="alert" data-testid="listen-error">{{ text }}</span>
-      }
     }
   `,
   styles: `
@@ -47,10 +45,6 @@ import { TooltipDirective } from '../../../../shared/ui/tooltip/tooltip.directiv
     .listen--on {
       color: var(--text-primary);
     }
-    .listen__error {
-      color: var(--color-danger);
-      font-size: 0.72rem;
-    }
   `,
 })
 export class ListenButtonComponent {
@@ -61,10 +55,6 @@ export class ListenButtonComponent {
   readonly shown = computed(() => this.message().origin === 'Assistant' && this.player.chatHasVoice(this.message().chat_id));
   readonly loading = computed(() => this.player.loading() === this.message().id);
   readonly active = computed(() => this.loading() || this.player.playing() === this.message().id);
-  readonly error = computed(() => {
-    const e = this.player.error();
-    return e && e.messageId === this.message().id ? e.text : null;
-  });
 
   toggle(): void {
     if (this.active()) {

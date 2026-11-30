@@ -42,6 +42,7 @@ import { TooltipDirective } from '../../shared/ui/tooltip/tooltip.directive';
 import { BackgroundModelsComponent } from './background-models/background-models.component';
 import { DictationModelComponent } from './voice/dictation-model.component';
 import { OfferedVoicesComponent } from './voice/offered-voices.component';
+import { TalkKeySettingComponent } from './voice/talk-key-setting.component';
 import { ProfileSettingsModalService, ProfileSettingsTab } from './profile-settings-modal.service';
 import { ProvidersSectionComponent } from './providers/providers-section.component';
 
@@ -60,6 +61,7 @@ import { ProvidersSectionComponent } from './providers/providers-section.compone
     BackgroundModelsComponent,
     DictationModelComponent,
     OfferedVoicesComponent,
+    TalkKeySettingComponent,
   ],
   templateUrl: './profile-settings-modal.component.html',
   styleUrl: './profile-settings-modal.component.scss',
