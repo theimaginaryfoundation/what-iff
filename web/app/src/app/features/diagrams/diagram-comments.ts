@@ -87,7 +87,6 @@ export class DiagramComments {
 
   /** Chooses a thread from the panel: its element is selected and shown in the editor. */
   selectThread(threadId: string): void {
-    if (typeof threadId !== 'string') return; // a DOM select event (TextCommentsState.select)
     this.state.select(threadId);
     const cell = this.state.threads().find(t => t.id === threadId)?.cell;
     if (cell) this.send({ action: 'whatiff-reveal', cell: cell.id, ...(cell.page ? { page: cell.page } : {}) });

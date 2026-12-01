@@ -433,9 +433,6 @@ export class TextCommentsState {
   }
 
   select(threadId: string): void {
-    // The panel's (select) output shares its name with the DOM's select event, which bubbles up
-    // from its comment box when text in it is selected: that is not a thread chosen.
-    if (typeof threadId !== 'string') return;
     this.draft.set(null);
     this.activeId.set(threadId);
     const at = this.positions().get(threadId);

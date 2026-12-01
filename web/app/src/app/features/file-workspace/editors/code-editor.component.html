@@ -83,7 +83,7 @@
         [people]="isHtml() ? pageComments.people() : comments.people()"
         [replyRequest]="replyRequest()"
         emptyHint="Select text, or put the cursor in a word, and choose Comment to start a thread."
-        (select)="selectThread($event)"
+        (selectThread)="selectThread($event)"
         (create)="isHtml() ? pageComments.create($event) : comments.create($event)"
         (cancelDraft)="isHtml() ? pageComments.cancelDraft() : comments.cancelDraft()"
         (reply)="isHtml() ? pageComments.reply($event) : comments.reply($event)"

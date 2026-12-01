@@ -168,11 +168,9 @@ describe('TextCommentsState', () => {
     expect(state.available()).toBe(false);
   });
 
-  it('starts a thread on a diagram element, and keeps it when the comment box’s text is selected', () => {
+  it('starts a thread on a diagram element', () => {
     const state = new TextCommentsState({} as TextCommentsService, me, () => undefined);
     state.startOnCell({ id: 'a', page: 'p1' }, 'User');
-    // A DOM select event bubbling to the panel's (select) output is not a thread chosen.
-    state.select(new Event('select') as unknown as string);
     expect(state.draft()).toMatchObject({ cell: { id: 'a', page: 'p1' }, quote: 'User' });
     state.create({ text: 'Who?', mentions: [] });
     expect(state.threads()[0]).toMatchObject({ anchor: null, cell: { id: 'a', page: 'p1' }, quote: 'User' });

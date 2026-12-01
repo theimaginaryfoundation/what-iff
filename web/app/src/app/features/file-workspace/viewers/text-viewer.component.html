@@ -138,7 +138,7 @@
               ? 'Choose Comment, then click an element of the page to start a thread on it.'
               : 'Select text, or put the cursor in a word, and choose Comment to start a thread.'
           "
-          (select)="selectThread($event)"
+          (selectThread)="selectThread($event)"
           (create)="pageMode() ? pageComments.create($event) : comments.create($event)"
           (cancelDraft)="pageMode() ? pageComments.cancelDraft() : comments.cancelDraft()"
           (reply)="pageMode() ? pageComments.reply($event) : comments.reply($event)"
