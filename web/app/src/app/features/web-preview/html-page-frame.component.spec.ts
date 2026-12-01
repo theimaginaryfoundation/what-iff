@@ -16,7 +16,9 @@ describe('HtmlPageFrameComponent', () => {
         provideZonelessChangeDetection(),
         {
           provide: PageFiles,
-          useValue: { build: vi.fn(async (_f: FileAttachment, html: string) => ({ html, missing: [], skipped: [], links: [] })) },
+          useValue: {
+            build: vi.fn(async (_f: FileAttachment, html: string) => ({ html, missing: [], skipped: [], links: [], key: 'k1' })),
+          },
         },
       ],
     });
@@ -33,12 +35,18 @@ describe('HtmlPageFrameComponent', () => {
     const win = { postMessage: post } as unknown as Window;
     Object.defineProperty(iframe, 'contentWindow', { value: win });
     const frame = fixture.componentInstance;
-    const ready = () =>
-      window.dispatchEvent(new MessageEvent('message', { data: { wiBridge: { type: 'ready', path: null } }, source: win }));
+    const ready = (key = 'k1') =>
+      window.dispatchEvent(new MessageEvent('message', { data: { wiBridge: { type: 'ready', path: null, key } }, source: win }));
 
     // The frame loads its page (jsdom may have fired that load itself already).
     await new Promise(resolve => setTimeout(resolve, 20));
     if (frame.loads === 0) iframe.dispatchEvent(new Event('load'));
+    frame.sendToPage({ type: 'pick' });
+    expect(post).not.toHaveBeenCalled();
+
+    // A "ready" without this build's key is not our bridge's.
+    ready('');
+    ready('other');
     frame.sendToPage({ type: 'pick' });
     expect(post).not.toHaveBeenCalled();
 
@@ -48,6 +56,11 @@ describe('HtmlPageFrameComponent', () => {
 
     // The page sent its frame elsewhere: a load with no bridge of ours to say it is ready.
     iframe.dispatchEvent(new Event('load'));
+    frame.sendToPage({ type: 'marks', marks: [] });
+    expect(post).toHaveBeenCalledTimes(1);
+
+    // The site it went to says "ready" without the key; still nothing.
+    ready('');
     frame.sendToPage({ type: 'marks', marks: [] });
     expect(post).toHaveBeenCalledTimes(1);
   });

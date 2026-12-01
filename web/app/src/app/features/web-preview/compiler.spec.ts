@@ -69,9 +69,9 @@ describe('WorkerCompiler', () => {
     const { compiler, workers } = setup(1000);
     const endless = settled(compiler.style('@while true {}', 'loop.scss', 'scss', async () => null));
     const other = settled(compiler.script('let a = 1', 'App.tsx', 'tsx', { jsxImportSource: 'react' }));
-    const [loop, app] = workers[0]!.sent as Extract<ToCompileWorker, { type: 'compile' }>[];
+    const [loop] = workers[0]!.sent as Extract<ToCompileWorker, { type: 'compile' }>[];
+    // The worker works on one file at a time: App.tsx waits behind loop.scss.
     workers[0]!.reply({ type: 'started', id: loop!.id });
-    workers[0]!.reply({ type: 'started', id: app!.id });
     vi.advanceTimersByTime(1000);
     const error = await endless;
     expect(error).toBeInstanceOf(CompileError);
@@ -101,6 +101,23 @@ describe('WorkerCompiler', () => {
     await vi.advanceTimersByTimeAsync(300);
     workers[0]!.reply({ type: 'done', id: job.id, text: 'h1{color:red}' });
     await expect(css).resolves.toBe('h1{color:red}');
+    expect(workers[0]!.terminated).toBe(false);
+  });
+
+  it('keeps waiting for a file queued behind others while the worker gets through them', async () => {
+    vi.useFakeTimers();
+    const workers: FakeWorker[] = [];
+    const compiler = new WorkerCompiler('w/', () => (workers.push(new FakeWorker()), workers.at(-1) as unknown as Worker), 1000, 3000);
+    const files = ['a.ts', 'b.ts', 'c.ts', 'd.ts'].map(path => compiler.script('', path, 'ts', { jsxImportSource: 'react' }));
+    const jobs = workers[0]!.sent as Extract<ToCompileWorker, { type: 'compile' }>[];
+    // Each file takes most of its time; the last one starts long after the start wait would end.
+    for (const job of jobs) {
+      vi.advanceTimersByTime(900);
+      workers[0]!.reply({ type: 'started', id: job.id });
+      vi.advanceTimersByTime(900);
+      workers[0]!.reply({ type: 'done', id: job.id, text: job.path });
+    }
+    await expect(Promise.all(files)).resolves.toEqual(['a.ts', 'b.ts', 'c.ts', 'd.ts']);
     expect(workers[0]!.terminated).toBe(false);
   });
 

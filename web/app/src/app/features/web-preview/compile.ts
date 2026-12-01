@@ -53,12 +53,14 @@ function loadEsbuild(wasmBase: string): Promise<Esbuild> {
   return esbuild;
 }
 
+/** esbuild, loaded and started; rejects when it can't be (the compile worker says so for the file). */
+export function startEsbuild(wasmBase: string): Promise<void> {
+  return loadEsbuild(wasmBase).then(() => undefined);
+}
+
 /** Starts loading esbuild now, so the first file a page asks for does not wait for its download. */
 export function warmUpEsbuild(wasmBase: string): Promise<void> {
-  return loadEsbuild(wasmBase).then(
-    () => undefined,
-    () => undefined,
-  );
+  return startEsbuild(wasmBase).catch(() => undefined);
 }
 
 /**
@@ -197,12 +199,9 @@ function loadSass(): Promise<Sass> {
   return sass;
 }
 
-/** Loads sass now, so a stylesheet's compile time doesn't count its download. */
-export function warmUpSass(): Promise<void> {
-  return loadSass().then(
-    () => undefined,
-    () => undefined,
-  );
+/** sass, loaded; rejects when it can't be (the compile worker says so for the file). */
+export function startSass(): Promise<void> {
+  return loadSass().then(() => undefined);
 }
 
 /**

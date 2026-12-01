@@ -138,7 +138,7 @@ describe('PageComments', () => {
 
   it('shows the marks again to a page that reloaded, and chooses a thread from its mark', async () => {
     const { comments, state, sent, openPanel } = await setup([{ id: 'tag', anchor: { ...TAG }, quote: '<h1 id="title">', comments: [] }]);
-    comments.handle({ type: 'ready', path: 'index.html' });
+    comments.handle({ type: 'ready', path: 'index.html', key: '' });
     expect(sent).toEqual([{ type: 'marks', marks: [{ id: 'tag', state: 'open', src: 'page-1:6-21' }] }]);
     comments.handle({ type: 'select', id: 'tag' });
     expect(state.activeId()).toBe('tag');
@@ -149,7 +149,7 @@ describe('PageComments', () => {
 
   it('marks nothing and picks nothing on another page the user followed a link to', async () => {
     const { comments, state, sent } = await setup([{ id: 'tag', anchor: { ...TAG }, quote: '<h1 id="title">', comments: [] }]);
-    comments.handle({ type: 'ready', path: 'about.html' });
+    comments.handle({ type: 'ready', path: 'about.html', key: '' });
     expect(sent).toEqual([{ type: 'marks', marks: [] }]);
     expect(comments.marks()).toEqual([]);
     comments.togglePick();
@@ -158,7 +158,7 @@ describe('PageComments', () => {
     await Promise.resolve();
     expect(state.draft()).toBeNull();
     // Back on the page: its marks again.
-    comments.handle({ type: 'ready', path: 'index.html' });
+    comments.handle({ type: 'ready', path: 'index.html', key: '' });
     expect(comments.marks()).toHaveLength(1);
   });
 

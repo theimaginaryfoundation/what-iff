@@ -124,7 +124,9 @@ export class HtmlPageFrameComponent {
     const onMessage = (event: MessageEvent) => {
       if (event.source !== this.frame()?.nativeElement.contentWindow) return;
       const message = readBridgeEvent((event.data as { wiBridge?: unknown } | null)?.wiBridge);
-      if (message?.type === 'ready') this.readies++;
+      // Our bridge's "ready" carries the key the page's build gave it, once per document; the page's
+      // own scripts and a site it took its frame to don't have the key (pageBridgeScript).
+      if (message?.type === 'ready' && message.key && message.key === this.built()?.key) this.readies++;
       if (message) this.pageMessage.emit(message);
     };
     window.addEventListener('message', onMessage);
@@ -140,8 +142,8 @@ export class HtmlPageFrameComponent {
 
   /**
    * Tells the page's bridge script something. The frame's origin is opaque, so the message goes to
-   * '*'; it goes only while the frame shows our page (a "ready" for every load), not after the
-   * page took its frame to another site, which would be sent the page's marks.
+   * '*'; it goes only while the frame shows our page (a keyed "ready" for every load), not after
+   * the page took its frame to another site, which would be sent the page's marks.
    */
   sendToPage(action: PageBridgeAction): void {
     if (this.readies < this.loads) return;
