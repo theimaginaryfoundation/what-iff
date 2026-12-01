@@ -1,7 +1,8 @@
+import { SpeechService } from '../../../../core/services/speech.service';
 import type { MockedObject } from 'vitest';
 import { RITUAL_SKILL_FIELD_DEFAULTS } from '../../../../core/models/ritual.model';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { provideZonelessChangeDetection } from '@angular/core';
+import { provideZonelessChangeDetection, signal } from '@angular/core';
 import { provideHttpClient, withXhr } from '@angular/common/http';
 import { of } from 'rxjs';
 
@@ -101,6 +102,7 @@ describe('ChatComposerComponent', () => {
         { provide: RitualService, useValue: ritualService },
         { provide: ImageGalleryService, useValue: imageGallery },
         { provide: MoodService, useValue: moodService },
+        { provide: SpeechService, useValue: { dictation: signal(null), loadDictation: () => Promise.resolve({ available: false }) } },
       ],
     }).compileComponents();
 
@@ -113,6 +115,17 @@ describe('ChatComposerComponent', () => {
       fixture.detectChanges();
     });
     fixture.detectChanges();
+  });
+
+  it('inserts a dictated transcript at the caret, set off by spaces, without sending', () => {
+    const sent = vi.fn();
+    fixture.componentInstance.send.subscribe(sent);
+    const ta = fixture.nativeElement.querySelector('textarea') as HTMLTextAreaElement;
+    ta.value = 'hello';
+    ta.setSelectionRange(5, 5);
+    fixture.componentInstance.insertDictation('  buy milk ');
+    expect(ta.value).toBe('hello buy milk');
+    expect(sent).not.toHaveBeenCalled();
   });
 
   it('sends on Enter', () => {

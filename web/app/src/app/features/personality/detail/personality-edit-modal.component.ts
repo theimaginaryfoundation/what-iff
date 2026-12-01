@@ -7,6 +7,7 @@ import {
   effect,
   inject,
   input,
+  linkedSignal,
   output,
   signal,
   viewChild,
@@ -17,12 +18,7 @@ import { FormsModule } from '@angular/forms';
 import { Router } from '@angular/router';
 import { finalize, take } from 'rxjs/operators';
 
-import {
-  Personality,
-  PersonalityThumbnailCircle,
-  PromptDefaults,
-  UpdatePersonalityRequest,
-} from '../../../core/models/personality.model';
+import { Personality, PersonalityThumbnailCircle, PromptDefaults, UpdatePersonalityRequest } from '../../../core/models/personality.model';
 import { FileAttachmentService } from '../../../core/services/file-attachment.service';
 import { ImageGalleryService } from '../../../core/services/image-gallery.service';
 import { ConfirmationService } from '../../../core/services/confirmation.service';
@@ -30,30 +26,20 @@ import { PersonalityService } from '../../../core/services/personality.service';
 import { FileAttachment } from '../../../core/models/file-attachment.model';
 import { ModalComponent, ModalDismissReason } from '../../../shared/ui/modal/modal.component';
 import { AuthImagePipe } from '../../../core/pipes/auth-image.pipe';
-import {
-  ArrowRightIconComponent,
-  BellIconComponent,
-  BrainIconComponent,
-  ExpandIconComponent,
-} from '../../../shared/ui/icons/icons';
+import { ArrowRightIconComponent, BellIconComponent, BrainIconComponent, ExpandIconComponent } from '../../../shared/ui/icons/icons';
 import { PersonalityAttachmentsListComponent } from './personality-attachments-list.component';
 import { PersonalityPortraitFocusEditorComponent } from './personality-portrait-focus-editor.component';
 import { PersonalityTurnSettingsFieldsComponent } from '../components/personality-turn-settings-fields.component';
 import { TooltipDirective } from '../../../shared/ui/tooltip/tooltip.directive';
-import {
-  TEXT_LIMIT_HARD_MAX,
-  TEXT_LIMIT_WARNING_THRESHOLD,
-} from '../../../core/constants/text-limits.constants';
-import {
-  PersonalityEditDraft,
-  PersonalityEditorSessionService,
-} from '../services/personality-editor-session.service';
+import { TEXT_LIMIT_HARD_MAX, TEXT_LIMIT_WARNING_THRESHOLD } from '../../../core/constants/text-limits.constants';
+import { PersonalityEditDraft, PersonalityEditorSessionService } from '../services/personality-editor-session.service';
 
 const PORTRAIT_EDITOR_WIDTH = 200;
 const PORTRAIT_EDITOR_HEIGHT = 267;
 const THUMBNAIL_PREVIEW_SIZE = 96;
 
 import { EntityMarketplaceOutletComponent } from '../../../extensions/entity-marketplace-outlet.component';
+import { PersonalityVoiceComponent } from '../components/personality-voice.component';
 
 @Component({
   selector: 'app-personality-edit-modal',
@@ -67,6 +53,7 @@ import { EntityMarketplaceOutletComponent } from '../../../extensions/entity-mar
     PersonalityAttachmentsListComponent,
     PersonalityPortraitFocusEditorComponent,
     PersonalityTurnSettingsFieldsComponent,
+    PersonalityVoiceComponent,
     BellIconComponent,
     BrainIconComponent,
     ArrowRightIconComponent,
@@ -111,7 +98,7 @@ import { EntityMarketplaceOutletComponent } from '../../../extensions/entity-mar
                   [style.border-color]="value.accent_color || 'rgb(194,87,42)'"
                 >
                   @if (coverImageUrl(); as url) {
-                    @if ((url | authImage | async); as previewUrl) {
+                    @if (url | authImage | async; as previewUrl) {
                       <div
                         class="absolute left-0 top-0 h-[16.6875rem] w-[12.5rem]"
                         [style.transform]="thumbnailPreviewTransform()"
@@ -121,42 +108,48 @@ import { EntityMarketplaceOutletComponent } from '../../../extensions/entity-mar
                       </div>
                     }
                   } @else {
-                    <div class="flex h-full w-full items-center justify-center bg-(--color-surface-input) text-xs text-(--color-text-muted)">No image</div>
+                    <div
+                      class="flex h-full w-full items-center justify-center bg-(--color-surface-input) text-xs text-(--color-text-muted)"
+                    >
+                      No image
+                    </div>
                   }
                 </div>
                 <div class="flex w-full flex-col gap-2">
-                  <input
-                    #coverFileInput
-                    type="file"
-                    accept="image/*"
-                    class="hidden"
-                    (change)="onCoverFileSelected($event)"
-                  />
+                  <input #coverFileInput type="file" accept="image/*" class="hidden" (change)="onCoverFileSelected($event)" />
                   <button
                     type="button"
                     class="w-full rounded-md border border-border-base bg-(--color-surface-input) px-3 py-1.5 text-xs text-(--color-text-secondary) hover:bg-(--color-surface-card)"
                     [disabled]="coverUploading()"
                     uiTooltip="Upload an image to use as the portrait"
                     (click)="uploadCoverPhoto()"
-                  >{{ coverUploading() ? 'Uploading…' : 'Upload photo' }}</button>
+                  >
+                    {{ coverUploading() ? 'Uploading…' : 'Upload photo' }}
+                  </button>
                   <button
                     type="button"
                     class="w-full rounded-md border border-border-base bg-(--color-surface-input) px-3 py-1.5 text-xs text-(--color-text-secondary) hover:bg-(--color-surface-card)"
                     uiTooltip="Use an image from your gallery as the portrait"
                     (click)="loadGallery()"
-                  >Select from gallery</button>
+                  >
+                    Select from gallery
+                  </button>
                   <button
                     type="button"
                     class="w-full rounded-md border border-border-base bg-(--color-surface-input) px-3 py-1.5 text-xs text-(--color-text-secondary) hover:bg-(--color-surface-card)"
                     uiTooltip="Set the portraits shown next to replies, in the gallery"
                     (click)="manageExpressions()"
-                  >Manage expressions</button>
+                  >
+                    Manage expressions
+                  </button>
                   <button
                     type="button"
                     class="w-full rounded-md border border-red-600/40 bg-red-500/15 px-3 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-500/25 dark:text-red-300 dark:hover:bg-red-500/20"
                     [disabled]="deleting() || saving()"
                     (click)="confirmDelete()"
-                  >{{ deleting() ? 'Deleting…' : 'Delete personality' }}</button>
+                  >
+                    {{ deleting() ? 'Deleting…' : 'Delete personality' }}
+                  </button>
                 </div>
                 @if (galleryOpen()) {
                   <section class="rounded-lg border border-border-base bg-(--color-surface-elevated) p-3">
@@ -219,7 +212,9 @@ import { EntityMarketplaceOutletComponent } from '../../../extensions/entity-mar
                   (ngModelChange)="setDraftField('accent_color', $event)"
                 />
               </div>
-              <span class="text-[11px] text-(--color-text-muted)">Tints this personality's cards, borders and thread view. Pick a preset or a custom color.</span>
+              <span class="text-[11px] text-(--color-text-muted)"
+                >Tints this personality's cards, borders and thread view. Pick a preset or a custom color.</span
+              >
             </div>
 
             <label class="flex flex-col gap-1">
@@ -279,7 +274,10 @@ import { EntityMarketplaceOutletComponent } from '../../../extensions/entity-mar
                           [ngModel]="value.scratchpad_update_prompt"
                           (ngModelChange)="setDraftField('scratchpad_update_prompt', $event)"
                         ></textarea>
-                        <span class="text-[11px] text-(--color-text-muted)">Leave blank to use the system default. Overrides the prompt the agent receives when writing a scratchpad checkpoint.</span>
+                        <span class="text-[11px] text-(--color-text-muted)"
+                          >Leave blank to use the system default. Overrides the prompt the agent receives when writing a scratchpad
+                          checkpoint.</span
+                        >
                       }
                     </label>
                   </div>
@@ -288,16 +286,15 @@ import { EntityMarketplaceOutletComponent } from '../../../extensions/entity-mar
             </div>
           </section>
 
-          <section
-            class="flex items-start gap-3 rounded-xl border border-(--color-border-default) bg-(--color-surface-elevated) p-3"
-          >
+          <section class="flex items-start gap-3 rounded-xl border border-(--color-border-default) bg-(--color-surface-elevated) p-3">
             <span class="mt-0.5 shrink-0 text-amber-400" aria-hidden="true">
               <ui-bell-icon [size]="18" />
             </span>
             <div class="min-w-0 flex-1">
               <p class="text-sm font-semibold text-(--color-text-primary)">Auto-pin new User memories</p>
               <p class="mt-1 text-xs leading-relaxed text-(--color-text-secondary)">
-                When enabled, new User-scoped memories created while this personality is active will automatically be pinned to this personality, making them accessible only to this personality.
+                When enabled, new User-scoped memories created while this personality is active will automatically be pinned to this
+                personality, making them accessible only to this personality.
               </p>
             </div>
             <button
@@ -327,6 +324,10 @@ import { EntityMarketplaceOutletComponent } from '../../../extensions/entity-mar
             />
           </section>
 
+          @if (voiced(); as current) {
+            <app-personality-voice [personality]="current" [borderless]="true" (changed)="onVoiceChanged($event)" />
+          }
+
           @if (personality(); as current) {
             <div class="flex flex-col gap-1">
               <span class="text-xs font-semibold text-(--color-text-secondary)">Attached files</span>
@@ -352,13 +353,17 @@ import { EntityMarketplaceOutletComponent } from '../../../extensions/entity-mar
             type="button"
             class="rounded-lg border border-border-base bg-transparent px-3 py-1.5 text-sm font-medium text-(--color-text-primary) hover:bg-(--color-surface-elevated)"
             (click)="cancel()"
-          >Cancel</button>
+          >
+            Cancel
+          </button>
           <button
             type="button"
             class="rounded-lg bg-(--color-accent) px-3 py-1.5 text-sm font-semibold text-white hover:brightness-95 disabled:cursor-not-allowed disabled:opacity-60"
             [disabled]="saving() || deleting() || !draft() || systemPromptOverLimit()"
             (click)="save()"
-          >{{ saving() ? 'Saving…' : 'Save changes' }}</button>
+          >
+            {{ saving() ? 'Saving…' : 'Save changes' }}
+          </button>
         </div>
       </div>
     </ui-modal>
@@ -370,25 +375,26 @@ import { EntityMarketplaceOutletComponent } from '../../../extensions/entity-mar
       (dismiss)="systemPromptWarningOpen.set(false)"
     >
       <div modal-header>
-        <h2 [id]="systemPromptWarningTitleId" class="text-base font-semibold text-(--color-text-primary)">
-          Large prompt warning
-        </h2>
+        <h2 [id]="systemPromptWarningTitleId" class="text-base font-semibold text-(--color-text-primary)">Large prompt warning</h2>
       </div>
       <p class="text-sm text-(--color-text-secondary)">
-        This system prompt is over {{ systemPromptWarningLimitLabel }} characters and may reduce response quality.
-        Save anyway?
+        This system prompt is over {{ systemPromptWarningLimitLabel }} characters and may reduce response quality. Save anyway?
       </p>
       <div modal-footer class="flex justify-end gap-2">
         <button
           type="button"
           class="rounded-lg border border-border-base bg-transparent px-3 py-1.5 text-sm font-medium text-(--color-text-primary) hover:bg-(--color-surface-elevated)"
           (click)="systemPromptWarningOpen.set(false)"
-        >Cancel</button>
+        >
+          Cancel
+        </button>
         <button
           type="button"
           class="rounded-lg bg-(--color-accent) px-3 py-1.5 text-sm font-semibold text-white hover:brightness-95"
           (click)="confirmWarningAndSave()"
-        >Save anyway</button>
+        >
+          Save anyway
+        </button>
       </div>
     </ui-modal>
   `,
@@ -402,6 +408,14 @@ export class PersonalityEditModalComponent {
   readonly saved = output<Personality>();
   readonly deleted = output<string>();
   readonly expandRequested = output<void>();
+  /** The voice was saved or removed on its own route (ADR 0x052 §5); nothing else was saved. */
+  readonly voiceChanged = output<Personality>();
+
+  /**
+   * The personality as the voice section knows it: the one being edited, with any voice saved
+   * since it opened. Kept here, not passed back in, as a new personality restarts the draft.
+   */
+  readonly voiced = linkedSignal(() => this.personality());
 
   private readonly personalityService = inject(PersonalityService);
   private readonly imageGallery = inject(ImageGalleryService);
@@ -459,7 +473,7 @@ export class PersonalityEditModalComponent {
     if (!circle || circle.r <= 0) return null;
     const radiusPx = circle.r * Math.min(PORTRAIT_EDITOR_WIDTH, PORTRAIT_EDITOR_HEIGHT);
     if (radiusPx <= 0) return null;
-    const scale = (THUMBNAIL_PREVIEW_SIZE / 2) / radiusPx;
+    const scale = THUMBNAIL_PREVIEW_SIZE / 2 / radiusPx;
     const tx = THUMBNAIL_PREVIEW_SIZE / 2 - circle.cx * PORTRAIT_EDITOR_WIDTH * scale;
     const ty = THUMBNAIL_PREVIEW_SIZE / 2 - circle.cy * PORTRAIT_EDITOR_HEIGHT * scale;
     return `translate(${tx.toFixed(2)}px, ${ty.toFixed(2)}px) scale(${scale.toFixed(4)})`;
@@ -638,17 +652,20 @@ export class PersonalityEditModalComponent {
     if (opening && !this.promptDefaults() && !this.promptDefaultsLoading()) {
       this.promptDefaultsLoading.set(true);
       this.promptDefaultsError.set(false);
-      this.personalityService.getPromptDefaults().pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
-        next: defaults => {
-          this.promptDefaults.set(defaults);
-          this.promptDefaultsLoading.set(false);
-        },
-        error: err => {
-          console.error('Failed to load prompt defaults', err);
-          this.promptDefaultsLoading.set(false);
-          this.promptDefaultsError.set(true);
-        },
-      });
+      this.personalityService
+        .getPromptDefaults()
+        .pipe(takeUntilDestroyed(this.destroyRef))
+        .subscribe({
+          next: defaults => {
+            this.promptDefaults.set(defaults);
+            this.promptDefaultsLoading.set(false);
+          },
+          error: err => {
+            console.error('Failed to load prompt defaults', err);
+            this.promptDefaultsLoading.set(false);
+            this.promptDefaultsError.set(true);
+          },
+        });
     }
   }
 
@@ -707,6 +724,13 @@ export class PersonalityEditModalComponent {
     });
   }
 
+  onVoiceChanged(updated: Personality): void {
+    const current = this.voiced();
+    if (!current) return;
+    this.voiced.set({ ...current, voice: updated.voice ?? null });
+    this.voiceChanged.emit(updated);
+  }
+
   confirmWarningAndSave(): void {
     this.systemPromptWarningAcknowledged.set(true);
     this.systemPromptWarningOpen.set(false);
@@ -714,10 +738,7 @@ export class PersonalityEditModalComponent {
   }
 }
 
-function thumbnailCirclesEqual(
-  a: PersonalityThumbnailCircle | null,
-  b: PersonalityThumbnailCircle | null,
-): boolean {
+function thumbnailCirclesEqual(a: PersonalityThumbnailCircle | null, b: PersonalityThumbnailCircle | null): boolean {
   if (a === b) return true;
   if (!a || !b) return false;
   return a.cx === b.cx && a.cy === b.cy && a.r === b.r;
