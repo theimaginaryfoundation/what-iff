@@ -2,6 +2,7 @@ package tools
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 )
@@ -45,8 +46,15 @@ const UpdatePersonalityToolDescription = `Change your own personality: the one y
 
 Use it when the user asks you to change how you behave for good, rename yourself, or relabel your expressions, or agrees to a change you suggested. For notes and preferences that should carry over, prefer update_scratchpad; this tool is for your actual instructions.
 
-- system_prompt replaces your whole system prompt. Start from your current prompt (it is in your instructions) and send all of it with the changes made, not just the changed part.
-- Only the fields you send change; leave the others out (or empty).
+Your personality prompt is only the text written for this personality: who you are, how you speak, what you care about. The rest of your instructions (how What Iff works, your tools, memory, formatting and safety) comes with every personality automatically and is not part of it. Never copy any of that into your prompt; edits that do are refused.
+
+To change your prompt, edit it in place rather than rewriting it:
+- prompt_edits replaces text: each find must match a passage of your personality prompt exactly once (copy it word for word, with enough of it to be unique); replace is the new text, or empty to delete it. Edits apply in order.
+- prompt_append adds a new paragraph at the end.
+- system_prompt replaces the whole prompt. Use it only when the user asks you to rewrite yourself from scratch, and never with prompt_edits or prompt_append.
+If a find doesn't match, the error shows your current personality prompt so you can try again.
+
+Only the fields you send change; leave the others out (or empty).
 - expression_labels relabels expressions you already have, by key; an empty label clears it.
 
 The user always sees exactly what will change (a before and after of your prompt) and must approve before anything is saved. If they decline, or don't answer in time, nothing changes: do not call it again for the same change unless they ask you to. An approved prompt change can be undone from the personality's prompt history.`
@@ -56,9 +64,32 @@ var UpdatePersonalityToolSpec = FunctionToolSpec{
 	Name:        "update_personality",
 	Description: UpdatePersonalityToolDescription,
 	Properties: map[string]interface{}{
+		"prompt_edits": map[string]interface{}{
+			"type":        "array",
+			"description": "Find-and-replace edits to your personality prompt, applied in order.",
+			"items": map[string]interface{}{
+				"type": "object",
+				"properties": map[string]interface{}{
+					"find": map[string]interface{}{
+						"type":        "string",
+						"description": "A passage of your personality prompt, copied exactly; it must occur once.",
+					},
+					"replace": map[string]interface{}{
+						"type":        "string",
+						"description": "The text to put in its place; empty deletes it.",
+					},
+				},
+				"required":             []string{"find", "replace"},
+				"additionalProperties": false,
+			},
+		},
+		"prompt_append": map[string]interface{}{
+			"type":        "string",
+			"description": "A paragraph to add at the end of your personality prompt.",
+		},
 		"system_prompt": map[string]interface{}{
 			"type":        "string",
-			"description": "Your new full system prompt, replacing the current one.",
+			"description": "A whole new personality prompt, replacing the current one. Only when the user asks for a rewrite from scratch.",
 		},
 		"name": map[string]interface{}{
 			"type":        "string",
@@ -128,10 +159,20 @@ type ExpressionLabelChange struct {
 	Label string
 }
 
+// PromptEdit is one find-and-replace on the personality prompt.
+type PromptEdit struct {
+	Find    string
+	Replace string
+}
+
 // UpdatePersonalityArgs is a parsed update_personality call. A nil field is left unchanged.
 type UpdatePersonalityArgs struct {
-	Name               *string
+	Name *string
+	// SystemPrompt replaces the whole prompt; PromptEdits and PromptAppend edit it in place. A
+	// call has one or the other (the parser refuses both).
 	SystemPrompt       *string
+	PromptEdits        []PromptEdit
+	PromptAppend       *string
 	AccentColor        *string
 	ExpressionsEnabled *bool
 	ExpressionLabels   []ExpressionLabelChange
@@ -139,18 +180,63 @@ type UpdatePersonalityArgs struct {
 
 // Empty reports whether the call changes nothing.
 func (a UpdatePersonalityArgs) Empty() bool {
-	return a.Name == nil && a.SystemPrompt == nil && a.AccentColor == nil && a.ExpressionsEnabled == nil && len(a.ExpressionLabels) == 0
+	return a.Name == nil && !a.ChangesPrompt() && a.AccentColor == nil && a.ExpressionsEnabled == nil && len(a.ExpressionLabels) == 0
+}
+
+// ChangesPrompt reports whether the call touches the prompt, by replacement or edit.
+func (a UpdatePersonalityArgs) ChangesPrompt() bool {
+	return a.SystemPrompt != nil || len(a.PromptEdits) > 0 || a.PromptAppend != nil
 }
 
 // maxExpressionLabelChanges bounds one call's relabels.
 const maxExpressionLabelChanges = 32
 
+// maxPromptEdits bounds one call's find-and-replace edits.
+const maxPromptEdits = 20
+
+// ErrPromptEditNoMatch is the error ApplyPromptEdits wraps when a find is not in the prompt.
+var ErrPromptEditNoMatch = errors.New("no match")
+
+// ApplyPromptEdits applies a call's in-place edits to prompt: each find, in order, must occur
+// exactly once in the text as edited so far; then append, if any, is added as a new paragraph.
+// The error names the edit (prompt_edits[i]) so the model can fix that one.
+func ApplyPromptEdits(prompt string, edits []PromptEdit, appendText *string) (string, error) {
+	out := prompt
+	for i, e := range edits {
+		switch n := strings.Count(out, e.Find); {
+		case n == 0:
+			return "", fmt.Errorf("prompt_edits[%d]: %w for find %q", i, ErrPromptEditNoMatch, abbreviate(e.Find, 80))
+		case n > 1:
+			return "", fmt.Errorf("prompt_edits[%d]: find %q occurs %d times in your personality prompt; include more of the surrounding text so it matches once", i, abbreviate(e.Find, 80), n)
+		}
+		out = strings.Replace(out, e.Find, e.Replace, 1)
+	}
+	if appendText != nil {
+		out = strings.TrimRight(out, " \t\n") + "\n\n" + *appendText
+	}
+	return strings.TrimSpace(out), nil
+}
+
+// abbreviate shortens s to at most n runes for an error message.
+func abbreviate(s string, n int) string {
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	return string(r[:n]) + "…"
+}
+
 // ParseUpdatePersonalityArgs reads update_personality input. An empty string means "leave it", as
 // models fill in fields they aren't using; so does a missing expressions value.
 func ParseUpdatePersonalityArgs(raw []byte) (UpdatePersonalityArgs, error) {
 	var in struct {
-		Name             string `json:"name"`
-		SystemPrompt     string `json:"system_prompt"`
+		Name         string `json:"name"`
+		SystemPrompt string `json:"system_prompt"`
+		PromptEdits  []struct {
+			Find    string `json:"find"`
+			Replace string `json:"replace"`
+		} `json:"prompt_edits"`
+		PromptAppend     string `json:"prompt_append"`
 		AccentColor      string `json:"accent_color"`
 		Expressions      string `json:"expressions"`
 		ExpressionLabels []struct {
@@ -167,6 +253,24 @@ func ParseUpdatePersonalityArgs(raw []byte) (UpdatePersonalityArgs, error) {
 	}
 	if v := strings.TrimSpace(in.SystemPrompt); v != "" {
 		out.SystemPrompt = &v
+	}
+	if len(in.PromptEdits) > maxPromptEdits {
+		return UpdatePersonalityArgs{}, fmt.Errorf("at most %d prompt_edits at once", maxPromptEdits)
+	}
+	for i, e := range in.PromptEdits {
+		// The find is matched as written, less surrounding blank space (models often add a
+		// trailing newline); the replacement is trimmed alike, so "" deletes the passage.
+		find := strings.TrimSpace(e.Find)
+		if find == "" {
+			return UpdatePersonalityArgs{}, fmt.Errorf("prompt_edits[%d] has an empty find; copy the passage of your personality prompt to change", i)
+		}
+		out.PromptEdits = append(out.PromptEdits, PromptEdit{Find: find, Replace: strings.TrimSpace(e.Replace)})
+	}
+	if v := strings.TrimSpace(in.PromptAppend); v != "" {
+		out.PromptAppend = &v
+	}
+	if out.SystemPrompt != nil && (len(out.PromptEdits) > 0 || out.PromptAppend != nil) {
+		return UpdatePersonalityArgs{}, fmt.Errorf("send either system_prompt (a whole new prompt) or prompt_edits / prompt_append (changes to the current one), not both")
 	}
 	if v := strings.TrimSpace(in.AccentColor); v != "" {
 		out.AccentColor = &v
@@ -198,7 +302,7 @@ func ParseUpdatePersonalityArgs(raw []byte) (UpdatePersonalityArgs, error) {
 		out.ExpressionLabels = append(out.ExpressionLabels, ExpressionLabelChange{Key: key, Label: strings.TrimSpace(l.Label)})
 	}
 	if out.Empty() {
-		return UpdatePersonalityArgs{}, fmt.Errorf("nothing to change: send at least one of system_prompt, name, accent_color, expressions or expression_labels")
+		return UpdatePersonalityArgs{}, fmt.Errorf("nothing to change: send at least one of prompt_edits, prompt_append, system_prompt, name, accent_color, expressions or expression_labels")
 	}
 	return out, nil
 }

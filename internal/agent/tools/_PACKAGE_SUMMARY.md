@@ -73,7 +73,7 @@ Provider-neutral function tool catalog plus concrete tool implementations, JSON 
 
 ## Non-obvious decisions
 
-- **Personality tools (`personality_tools.go`):** specs and argument parsing for `create_personality` and `update_personality`.
+- **Personality tools (`personality_tools.go`):** specs and argument parsing for `create_personality` and `update_personality`; `ApplyPromptEdits` applies `update_personality`'s find/replace and append edits.
   An empty string means "leave it" (models fill in unused fields); field rules are the shared `models.NormalizeAndValidatePersonality`, applied by the agent.
 - **Plan tool (ADR 0x026, `update_plan.go`):** `UpdatePlanToolSpec` is deliberately not in the catalog: the agent offers it only on Advanced-loop turns, where the plan's open items are what keep the loop going.
   `ParseUpdatePlanArgs` validates the whole-list replacement (at most `MaxPlanItems`, known statuses, trimmed content).

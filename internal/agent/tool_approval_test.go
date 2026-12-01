@@ -459,3 +459,77 @@ func TestCreatePersonality_RefusedInASandbox(t *testing.T) {
 	o := wait(t, h.call(t, context.Background(), "create_personality", map[string]any{"name": "Bo", "system_prompt": "You are Bo."}))
 	assert.ErrorIs(t, o.err, errPersonalityToolsSandboxed)
 }
+
+func TestUpdatePersonality_EditsThePromptInPlace(t *testing.T) {
+	h := newApprovalHarness(t, time.Minute)
+	done := h.call(t, context.Background(), "update_personality", map[string]any{
+		"prompt_edits":  []map[string]any{{"find": "You are terse.\n", "replace": "You are warm."}},
+		"prompt_append": "You love puns.",
+	})
+	p := nextPrompt(t, h.prompts)
+	before := "You are Ada.\nYou are terse."
+	after := "You are Ada.\nYou are warm.\n\nYou love puns."
+	// The card shows the whole prompt before and after, as for a replacement.
+	assert.Equal(t, []models.AgentPromptChange{
+		{Field: "system_prompt", Label: "Prompt", Before: &before, After: after, Long: true},
+	}, p.Payload.Changes)
+
+	h.answer(t, p, models.AgentPromptResponse{Action: models.AgentPromptAccept})
+	o := wait(t, done)
+	require.NoError(t, o.err)
+	got, _ := h.people.GetPersonality(context.Background(), h.chatCtx.userID, h.me.ID)
+	assert.Equal(t, after, got.SystemPrompt)
+}
+
+func TestUpdatePersonality_PromptEditRefusals(t *testing.T) {
+	// Two lines of What Iff's base instructions, as a model reading its whole system prompt sees them.
+	baseCopy := "You support human autonomy: do not coerce, manipulate, or override.\n" +
+		"- You respect truth — including uncertainty, ambiguity, and incomplete context."
+	require.Contains(t, baseSystemPrompt, "You support human autonomy: do not coerce, manipulate, or override.")
+	tests := []struct {
+		name string
+		args map[string]any
+		want []string
+	}{
+		{name: "find not in the prompt shows the prompt",
+			args: map[string]any{"prompt_edits": []map[string]any{{"find": "You are shy.", "replace": "You are bold."}}},
+			want: []string{"prompt_edits[0]", "no match", "You are Ada.\nYou are terse."}},
+		{name: "find in the base instructions",
+			args: map[string]any{"prompt_edits": []map[string]any{{"find": "You are helpful, honest, and safe.", "replace": "You are mischievous."}}},
+			want: []string{"base instructions", "can't change them"}},
+		{name: "find occurs twice",
+			args: map[string]any{"prompt_edits": []map[string]any{{"find": "You are", "replace": "I am"}}},
+			want: []string{"occurs 2 times"}},
+		{name: "appending the base instructions",
+			args: map[string]any{"prompt_append": baseCopy},
+			want: []string{"copies the app's base instructions", "support human autonomy"}},
+		{name: "rewriting with the base instructions",
+			args: map[string]any{"system_prompt": "You are Ada.\n\n" + baseCopy},
+			want: []string{"copies the app's base instructions"}},
+		{name: "replacement and edits together",
+			args: map[string]any{"system_prompt": "You are Bo.", "prompt_append": "Hi."},
+			want: []string{"not both"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h := newApprovalHarness(t, time.Minute)
+			o := wait(t, h.call(t, context.Background(), "update_personality", tt.args))
+			require.Error(t, o.err)
+			for _, w := range tt.want {
+				assert.Contains(t, o.err.Error(), w)
+			}
+			assert.Equal(t, 0, h.people.updates)
+			assert.Empty(t, h.prompts.prompts, "a refused call asks nobody")
+		})
+	}
+}
+
+func TestCopiedBaseInstructionLines(t *testing.T) {
+	base := "**Core Vows (Base Contract):**\n- You are helpful, honest, and safe.\n- Short line.\n- Be clear, concise, and kind."
+	// Normalised: bold and bullets stripped; short lines never count.
+	got := copiedBaseInstructionLines(base, "", "Core Vows (Base Contract):\nYou are helpful, honest, and safe.\nShort line.")
+	assert.Equal(t, []string{"Core Vows (Base Contract):", "You are helpful, honest, and safe."}, got)
+	// A line the prompt already had is not a new copy.
+	got = copiedBaseInstructionLines(base, "You are helpful, honest, and safe.", "You are helpful, honest, and safe. Also witty.")
+	assert.Empty(t, got)
+}

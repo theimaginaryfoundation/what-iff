@@ -7,6 +7,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	agenttools "github.com/theimaginaryfoundation/what-iff/internal/agent/tools"
@@ -186,6 +187,15 @@ func (a *Agent) prepareUpdatePersonality(ctx context.Context, chatCtx *chatConte
 		}
 		return nil, fmt.Errorf("could not read your personality: %w", err)
 	}
+	if args.ChangesPrompt() {
+		// Resolve edits into the whole new prompt now, against the text the person will see as
+		// "before"; execute saves exactly that (or nothing, if the prompt moved on meanwhile).
+		next, err := resolvePersonalityPrompt(current.SystemPrompt, a.baseSystemPromptForChat(ctx, chatCtx.chat), args)
+		if err != nil {
+			return nil, err
+		}
+		args.SystemPrompt, args.PromptEdits, args.PromptAppend = &next, nil, nil
+	}
 	plan := &personalityUpdatePlan{personalityID: personalityID, before: current, args: args}
 
 	next := applyPersonalityUpdate(*current, args)
@@ -223,6 +233,77 @@ func (a *Agent) prepareUpdatePersonality(ctx context.Context, chatCtx *chatConte
 			return a.executeUpdatePersonality(ctx, store, chatCtx, plan, approval)
 		},
 	}, nil
+}
+
+// resolvePersonalityPrompt works out the personality prompt a call leaves: its replacement, or the
+// current prompt with its edits applied. It refuses text copied from the app's base instructions
+// (base), which every personality gets anyway: a model that sees its whole system prompt can't
+// tell where the base ends and its own prompt starts, and tends to paste the lot.
+func resolvePersonalityPrompt(current, base string, args agenttools.UpdatePersonalityArgs) (string, error) {
+	next := current
+	if args.SystemPrompt != nil {
+		next = *args.SystemPrompt
+	} else {
+		var err error
+		next, err = agenttools.ApplyPromptEdits(current, args.PromptEdits, args.PromptAppend)
+		if errors.Is(err, agenttools.ErrPromptEditNoMatch) {
+			return "", promptEditMissError(err, current, base, args.PromptEdits)
+		}
+		if err != nil {
+			return "", err
+		}
+	}
+	if copied := copiedBaseInstructionLines(base, current, next); len(copied) >= minCopiedBaseLines {
+		return "", fmt.Errorf("your new prompt copies the app's base instructions (for example %q). Those come with every personality automatically and are not part of your personality prompt: leave them out and send only what is specific to you", copied[0])
+	}
+	return next, nil
+}
+
+// promptEditMissError explains a find that matched nothing. A passage from the base instructions
+// gets its own answer; otherwise the model is shown its personality prompt to copy from.
+func promptEditMissError(err error, current, base string, edits []agenttools.PromptEdit) error {
+	for _, e := range edits {
+		if !strings.Contains(current, e.Find) && strings.Contains(base, e.Find) {
+			return fmt.Errorf("%w. That passage is in the app's base instructions, which come with every personality: they are not part of your personality prompt and you can't change them", err)
+		}
+	}
+	return fmt.Errorf("%w. Copy the passage exactly from your current personality prompt, which is:\n<<<\n%s\n>>>", err, abbreviateRunes(current, maxPromptInError))
+}
+
+// maxPromptInError bounds the personality prompt quoted back in a missed edit's error.
+const maxPromptInError = 12000
+
+// Base-instruction copy check: a base line counts once normalised (bullets and bold stripped) and
+// at least minBaseLineRunes long, and a prompt is refused when minCopiedBaseLines of them appear
+// in it that were not there before. One shared sentence can be chance; two lines are a paste.
+const (
+	minBaseLineRunes   = 24
+	minCopiedBaseLines = 2
+)
+
+// copiedBaseInstructionLines lists the base prompt's lines that next contains and current did not.
+func copiedBaseInstructionLines(base, current, next string) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, raw := range strings.Split(base, "\n") {
+		line := strings.TrimSpace(strings.Trim(strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(raw), "-*#>")), "*"))
+		if utf8.RuneCountInString(line) < minBaseLineRunes || seen[line] {
+			continue
+		}
+		seen[line] = true
+		if strings.Contains(next, line) && !strings.Contains(current, line) {
+			out = append(out, line)
+		}
+	}
+	return out
+}
+
+func abbreviateRunes(s string, n int) string {
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	return string(r[:n]) + "\n…(cut)"
 }
 
 // applyPersonalityUpdate returns p with the call's fields set. Everything else is kept, as the

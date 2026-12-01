@@ -82,6 +82,9 @@ The personality tools are the first users:
 
 - `create_personality` takes a name, a system prompt and an optional accent colour. There is no description field on personalities.
 - `update_personality` changes only the personality the chat speaks as. It can change the prompt, name, accent colour, expressions on/off, and the labels of existing expressions.
+- `update_personality` edits the prompt in place rather than taking it whole (changed after QA, 2026-12): `prompt_edits` (find/replace, each find matching exactly once) and `prompt_append`. A whole `system_prompt` is kept for a rewrite from scratch, and can't be combined with edits.
+  Resending the full prompt was fragile, and a model asked to "start from your current prompt" can't tell its personality's text from the base instructions it also sees. In QA it pasted the base prompt into its own.
+  So new text that copies two or more lines of the base instructions is refused. A find that misses gets the personality prompt back to copy from, and a find in the base instructions is told those can't be changed.
 - Both validate with the REST handlers' rules (`models.NormalizeAndValidatePersonality`). Both save through the REST paths: a prompt edit lands in the prompt history, where it can be reverted.
 - Both write an audit-log entry (category `personality`, action `agent_create` / `agent_update`, with the approval's prompt id).
 - Both are `SandboxNever` (a sandbox sees no account content) and `Loadable`. They are user-toggleable in the Tools tab, and a build's allowlist or a Mode's tool gating applies to them like any catalog tool.
