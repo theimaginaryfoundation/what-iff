@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/openai/openai-go/v3"
+	"github.com/theimaginaryfoundation/what-iff/internal/openaierr"
 	"github.com/theimaginaryfoundation/what-iff/internal/telemetry"
 	"github.com/tidwall/gjson"
 )
@@ -158,7 +159,7 @@ func chatCompletionsNew(ctx context.Context, tel *telemetry.Telemetry, providerN
 	resp, err := client.Chat.Completions.New(ctx, params)
 	call.endChatCompletion(resp, err)
 	if err != nil {
-		return nil, err
+		return nil, openaierr.WithDetail(err)
 	}
 	return resp, nil
 }
@@ -170,7 +171,7 @@ func chatCompletionsStream(ctx context.Context, tel *telemetry.Telemetry, provid
 	hooks.call = call
 	resp, err := streamChatCompletionCapturing(ctx, client, params, hooks)
 	call.endChatCompletion(resp, err)
-	return resp, err
+	return resp, openaierr.WithDetail(err)
 }
 
 // ChatCompletionReasoning returns the non-standard reasoning_content from the first
