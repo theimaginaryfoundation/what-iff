@@ -1,7 +1,21 @@
-import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, input, signal, untracked } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  DestroyRef,
+  ElementRef,
+  computed,
+  effect,
+  inject,
+  input,
+  output,
+  signal,
+  untracked,
+  viewChild,
+} from '@angular/core';
 import { DomSanitizer } from '@angular/platform-browser';
 
 import { FileAttachment } from '../../core/models/file-attachment.model';
+import { PageBridgeAction, PageBridgeEvent, readBridgeEvent } from './page-bridge';
 import { BuiltPage, PageFiles } from './page-files.service';
 
 /**
@@ -25,11 +39,13 @@ import { BuiltPage, PageFiles } from './page-files.service';
     }
     @if (built(); as page) {
       <iframe
+        #frame
         class="html-page__frame"
         [title]="'Page: ' + file().name"
         sandbox="allow-scripts"
         referrerpolicy="no-referrer"
         [srcdoc]="trusted()"
+        (load)="loads = loads + 1"
       ></iframe>
     } @else if (!failed()) {
       <p class="html-page__placeholder" role="status">Loading the page…</p>
@@ -76,6 +92,9 @@ export class HtmlPageFrameComponent {
   readonly file = input.required<FileAttachment>();
   /** The page's HTML, as it is now (an editor's unsaved text included). */
   readonly html = input.required<string>();
+  /** What the page's bridge script reports (ADR 0x050 §5). */
+  readonly pageMessage = output<PageBridgeEvent>();
+  private readonly frame = viewChild<ElementRef<HTMLIFrameElement>>('frame');
 
   readonly built = signal<BuiltPage | null>(null);
   readonly failed = signal(false);
@@ -101,7 +120,34 @@ export class HtmlPageFrameComponent {
       const generation = ++this.generation;
       untracked(() => void this.build(file, html, generation));
     });
-    inject(DestroyRef).onDestroy(() => this.generation++);
+    // The frame's origin is opaque, so its window is what identifies it.
+    const onMessage = (event: MessageEvent) => {
+      if (event.source !== this.frame()?.nativeElement.contentWindow) return;
+      const message = readBridgeEvent((event.data as { wiBridge?: unknown } | null)?.wiBridge);
+      // Our bridge's "ready" carries the key the page's build gave it, once per document; the page's
+      // own scripts and a site it took its frame to don't have the key (pageBridgeScript).
+      if (message?.type === 'ready' && message.key && message.key === this.built()?.key) this.readies++;
+      if (message) this.pageMessage.emit(message);
+    };
+    window.addEventListener('message', onMessage);
+    inject(DestroyRef).onDestroy(() => {
+      this.generation++;
+      window.removeEventListener('message', onMessage);
+    });
+  }
+
+  /** Documents the frame has loaded, and our bridge script's "ready"s: one each per page of ours. */
+  loads = 0;
+  private readies = 0;
+
+  /**
+   * Tells the page's bridge script something. The frame's origin is opaque, so the message goes to
+   * '*'; it goes only while the frame shows our page (a keyed "ready" for every load), not after
+   * the page took its frame to another site, which would be sent the page's marks.
+   */
+  sendToPage(action: PageBridgeAction): void {
+    if (this.readies < this.loads) return;
+    this.frame()?.nativeElement.contentWindow?.postMessage({ wiApp: action }, '*');
   }
 
   private async build(file: FileAttachment, html: string, generation: number): Promise<void> {
