@@ -39,6 +39,9 @@ In-process MCP runtime client for connector tool discovery and invocation.
   Redirects are followed only within the same origin, so a bearer token or request body is never replayed to another host or downgraded to http.
 - Discovery and execution use JSON-RPC method calls (`initialize`, `tools/list`, `tools/call`) with best-effort `notifications/initialized`.
 - `initialize` asks for protocol `2025-11-25` and advertises elicitation (form and url) and the MCP Apps extension; the version the server picks is kept with the session and sent as `MCP-Protocol-Version`.
+- Session state (`Mcp-Session-Id`, protocol version) lasts one turn, but the tool list is cached across turns, so `rpcCallTool` runs `initialize` itself when this turn's state has no session for the server (`ensureSession`).
+  Stateful servers refuse calls without a session ("Session ID is required").
+  A 404 to a call that carried a session ID means the server ended it: the client starts a new session and calls once more.
 - A reply that is an SSE stream is read event by event, not to the end first: a server request on it (elicitation) must be answered with a POST before the response arrives.
   `tools/call` runs on a client with no overall timeout, bounded instead by `streamIdleTimeout` (60s) of silence, which is paused while the person answers, and by the caller's context.
 - A tool whose visibility leaves out `model` (an MCP App's helper) is never in the discovered list and is refused by name; only `CallAppTool` reaches it.
@@ -49,6 +52,9 @@ In-process MCP runtime client for connector tool discovery and invocation.
 - Model-visible output is the result's text.
   Labeled structured JSON is used only when there is no text: the spec has servers repeat structured data as text, so appending it doubles tokens (2x to 9x measured on real replies).
   It is always kept on `CallToolResult.StructuredContent`.
+  Non-empty output can accompany a non-nil error from either string-returning method, so callers must always check the error.
+  JSON `null` is treated as absent structured content.
+  Error rendering trims whitespace without changing the complete stored output.
 
 ## Testing
 
@@ -57,6 +63,14 @@ In-process MCP runtime client for connector tool discovery and invocation.
 - `apps_test.go` covers app-only tools hidden from the model, which tools a view may call, reading a view, `_meta.ui` parsing, and the CSP (sanitised domains, no smuggled directives).
 - `client_test.go` also covers the nil-client default refusing a loopback server; `loopback_test.go` holds the loopback client the other tests use.
 - `tool_result_test.go` covers structured output (text wins, structured fallback), tool-level errors, raw fallback, and detailed versus string-returning calls.
+- `connector_roundtrip_test.go` exercises discovery, session headers, create/read/update/read, rejection, and verified cleanup over JSON and SSE, including legacy JSON-in-text results.
+  Fault cases detect stale writes, unflagged errors, mutations after rejection, wrong targets, missing capabilities, ownership changes, and failed cleanup.
+- `connector_scenario_test.go` supplies the shared scenario runner; `connector_plan_test.go` loads plans and validates each field before connecting.
+  `connector_scenario_validation_test.go` verifies preflight checks, JSON-safe variables, and the whole-report privacy contract.
+- `connector_diagnostics_test.go` retains underlying errors while rendering safe categories, status codes and JSON offsets.
+  `connector_diagnostics_validation_test.go` verifies useful diagnostics without exposing file paths, malformed values, endpoints or response bodies.
+- `connector_live_test.go` is excluded unless built with `mcp_live` and additionally requires explicit environment configuration for writes.
+  See [connector verification](../../../docs/mcp-connector-verification.md) for Make targets, plan format, local receipts, and scope.
 
 ## Related
 

@@ -21,6 +21,7 @@ import (
 	openaioption "github.com/openai/openai-go/v3/option"
 
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
+	"github.com/theimaginaryfoundation/what-iff/internal/openaierr"
 	"github.com/theimaginaryfoundation/what-iff/internal/telemetry"
 )
 
@@ -46,6 +47,12 @@ type ListedModel struct {
 	// both; most OpenAI-compatible servers report neither.
 	ToolSupport   *bool `json:"tool_support,omitempty"`
 	VisionSupport *bool `json:"vision_support,omitempty"`
+	// Kind is set for a speech or transcription model (ADR 0x052); empty is chat.
+	Kind models.ModelKind `json:"kind,omitempty"`
+	// Voices are a speech model's voices, and Style whether it takes a style
+	// instruction, from the known speech models table or the enabled row.
+	Voices []models.SpeechVoice `json:"voices,omitempty"`
+	Style  *bool                `json:"style,omitempty"`
 }
 
 // reportedCapabilities is the part of an OpenAI-compatible model entry that
@@ -180,7 +187,8 @@ func (l *Lister) List(ctx context.Context, t Target) ([]ListedModel, error) {
 	}
 	if err != nil {
 		ce := connectErrorFor(err, t.BadKeyStatus)
-		ce.Err = redactKey(ce.Err, t.Key)
+		// The provider's reason, for the log; redacted after, since it can echo the key.
+		ce.Err = redactKey(openaierr.WithDetail(ce.Err), t.Key)
 		return nil, ce
 	}
 	if t.OllamaDetails {

@@ -15,6 +15,8 @@ ARG ENABLE_GALLERY_EXPRESSION_ASSIGNMENT=false
 ARG DOCS_URL=https://whatiff.chat/docs.html
 ARG JUPYTERLITE_URL=
 ARG DIAGRAMS_URL=
+ARG PREVIEW_URL=
+ARG SHARE_URL=
 # Build provenance written to /version.json (scripts/write-version.mjs).
 # .git is dockerignored, so COMMIT must come from a build arg here — pass it
 # as e.g. --build-arg COMMIT=$(git rev-parse HEAD). BUILT_AT must be RFC
@@ -34,14 +36,34 @@ RUN sed -i "s|__API_URL__|${API_URL}|g" src/environments/environment.docker.ts &
     sed -i "s|__ENABLE_GALLERY_EXPRESSION_ASSIGNMENT__|${ENABLE_GALLERY_EXPRESSION_ASSIGNMENT}|g" src/environments/environment.docker.ts && \
     sed -i "s|__DOCS_URL__|${DOCS_URL}|g" src/environments/environment.docker.ts && \
     sed -i "s|__JUPYTERLITE_URL__|${JUPYTERLITE_URL}|g" src/environments/environment.docker.ts && \
-    sed -i "s|__DIAGRAMS_URL__|${DIAGRAMS_URL}|g" src/environments/environment.docker.ts
+    sed -i "s|__DIAGRAMS_URL__|${DIAGRAMS_URL}|g" src/environments/environment.docker.ts && \
+    sed -i "s|__PREVIEW_URL__|${PREVIEW_URL}|g" src/environments/environment.docker.ts && \
+    sed -i "s|__SHARE_URL__|${SHARE_URL}|g" src/environments/environment.docker.ts && \
+    sed -i "s|__PREVIEW_URL__|${PREVIEW_URL}|g" src/share/share-environment.docker.ts
 
+# The share site (ADR 0x051 §5) is a static site of its own, on its own origin: built only for the
+# `share` target (docker build --target share), so the app's image doesn't pay for it.
+FROM builder AS share-builder
+RUN npm run build:share:docker
+
+FROM nginx:1.27-alpine AS share
+COPY nginx.conf /etc/nginx/conf.d/default.conf
+COPY --from=share-builder /app/dist/share/browser /usr/share/nginx/html
+EXPOSE 80
+CMD ["nginx", "-g", "daemon off;"]
+
+FROM builder AS app-builder
+# Build args are per stage: these are the builder's, again.
+ARG VERSION=dev
+ARG COMMIT=unknown
+ARG BUILT_AT=
+ARG OVERLAY_COMMIT=
 RUN env VERSION="${VERSION}" COMMIT="${COMMIT}" BUILT_AT="${BUILT_AT}" OVERLAY_COMMIT="${OVERLAY_COMMIT}" npm run build:docker
 
 FROM nginx:1.27-alpine
 
 COPY nginx.conf /etc/nginx/conf.d/default.conf
-COPY --from=builder /app/dist/what-iff/browser /usr/share/nginx/html
+COPY --from=app-builder /app/dist/what-iff/browser /usr/share/nginx/html
 
 EXPOSE 80
 

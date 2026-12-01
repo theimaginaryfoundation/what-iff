@@ -163,7 +163,11 @@ func (a *OpenAIAdapter) AppendToolResults(results []ToolResult) {
 	}
 
 	for _, r := range results {
-		messages = append(messages, responses.ResponseInputItemParamOfFunctionCallOutput(r.ID, toolResultOutput(r)))
+		// The SDK constructor no longer takes the call ID (it became optional in the
+		// schema), but the API still needs it to pair the output with its call.
+		output := responses.ResponseInputItemParamOfFunctionCallOutput(toolResultOutput(r))
+		output.OfFunctionCallOutput.CallID = openai.String(r.ID)
+		messages = append(messages, output)
 		if !toolResultHasImageBytes(r.Images) {
 			continue
 		}

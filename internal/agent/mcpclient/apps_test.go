@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -36,10 +37,10 @@ func appServer(t *testing.T, calls *[]string) *httptest.Server {
 			w.WriteHeader(http.StatusAccepted)
 		case "tools/list":
 			reply(map[string]any{"tools": []map[string]any{
-				{"name": "show_chart", "inputSchema": map[string]any{"type": "object"}, "_meta": map[string]any{"ui": map[string]any{"resourceUri": "ui://charts/view"}}},
+				{"name": "show_chart", "title": "Show chart", "description": "Charts a series.", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{"series": map[string]any{"type": "string"}}, "required": []any{"series"}}, "_meta": map[string]any{"ui": map[string]any{"resourceUri": "ui://charts/view"}}},
 				{"name": "refresh_data", "inputSchema": map[string]any{"type": "object"}, "_meta": map[string]any{"ui": map[string]any{"visibility": []any{"app"}}}},
 				{"name": "delete_all", "inputSchema": map[string]any{"type": "object"}, "_meta": map[string]any{"ui": map[string]any{"visibility": []any{"model"}}}},
-				{"name": "legacy", "inputSchema": map[string]any{"type": "object"}, "_meta": map[string]any{"ui/resourceUri": "ui://charts/legacy"}},
+				{"name": "legacy", "_meta": map[string]any{"ui/resourceUri": "ui://charts/legacy"}},
 			}})
 		case "tools/call":
 			var p struct {
@@ -120,6 +121,89 @@ func TestApps_ReadAppResource(t *testing.T) {
 
 	_, err = c.ReadAppResource(context.Background(), server, "https://evil.example.com", nil)
 	assert.Error(t, err)
+}
+
+func TestApps_AppToolDefinition(t *testing.T) {
+	var calls []string
+	srv := appServer(t, &calls)
+	c := New(loopbackHTTPClient(), nil)
+	server := &models.MCPServer{ID: uuid.New(), Name: "charts", ServerURL: srv.URL}
+
+	def, ok, err := c.AppToolDefinition(context.Background(), server, "show_chart", nil)
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, "show_chart", def.Name)
+	assert.Equal(t, "Show chart", def.Title)
+	assert.Equal(t, "Charts a series.", def.Description)
+	assert.Equal(t, "object", def.InputSchema["type"])
+	assert.Contains(t, def.InputSchema, "properties")
+
+	// The ext-apps SDK rejects a whole ui/initialize result whose tool has no object inputSchema,
+	// so a tool listed without one still gets {"type":"object"}.
+	def, ok, err = c.AppToolDefinition(context.Background(), server, "legacy", nil)
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, map[string]any{"type": "object"}, def.InputSchema)
+
+	// App-only tools are known too (a view may have been opened by one).
+	_, ok, err = c.AppToolDefinition(context.Background(), server, "refresh_data", nil)
+	require.NoError(t, err)
+	assert.True(t, ok)
+
+	_, ok, err = c.AppToolDefinition(context.Background(), server, "nope", nil)
+	require.NoError(t, err)
+	assert.False(t, ok)
+}
+
+// The view endpoint reads the resource and then looks up the tool's definition. On a discovery-cache
+// miss the lookup lists tools, and with a shared SessionState it stays in the resource read's session.
+func TestApps_ResourceReadAndToolLookupShareASession(t *testing.T) {
+	minted := 0
+	seen := map[string]string{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer r.Body.Close()
+		var req struct {
+			ID     string `json:"id"`
+			Method string `json:"method"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		session := r.Header.Get(mcpSessionHeader)
+		if req.Method == "initialize" && session == "" {
+			minted++
+			session = "sess-" + strconv.Itoa(minted)
+		}
+		if session != "" {
+			w.Header().Set(mcpSessionHeader, session)
+		}
+		seen[req.Method] = r.Header.Get(mcpSessionHeader)
+		reply := func(result any) {
+			_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": result})
+		}
+		switch req.Method {
+		case "initialize":
+			reply(map[string]any{"protocolVersion": ProtocolVersion})
+		case "notifications/initialized":
+			w.WriteHeader(http.StatusAccepted)
+		case "resources/read":
+			reply(map[string]any{"contents": []map[string]any{{"uri": "ui://charts/view", "mimeType": MCPAppMIMEType, "text": "<html></html>"}}})
+		case "tools/list":
+			reply(map[string]any{"tools": []map[string]any{{"name": "show_chart", "inputSchema": map[string]any{"type": "object"}}}})
+		}
+	}))
+	t.Cleanup(srv.Close)
+	c := New(loopbackHTTPClient(), nil)
+	server := &models.MCPServer{ID: uuid.New(), Name: "charts", ServerURL: srv.URL}
+	sessions := make(SessionState)
+
+	_, err := c.ReadAppResource(context.Background(), server, "ui://charts/view", sessions)
+	require.NoError(t, err)
+	_, ok, err := c.AppToolDefinition(context.Background(), server, "show_chart", sessions)
+	require.NoError(t, err)
+	require.True(t, ok)
+
+	assert.Equal(t, 1, minted, "one session for both requests")
+	assert.Equal(t, "sess-1", seen["resources/read"])
+	assert.Equal(t, "sess-1", seen["tools/list"])
 }
 
 func TestParseToolUIMeta(t *testing.T) {

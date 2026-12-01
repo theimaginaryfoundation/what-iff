@@ -82,7 +82,7 @@ Render it only while the count is above 0 (both adopters do).
 
 | Need | Use |
 | --- | --- |
-| Button / icon-only button | `ui-button` (`variant`: primary, secondary, ghost, danger; `size`: md, sm, or xs for surfaces with many actions, such as cards and toolbars — it grows back to a 36px target on touch screens; `loading`) / `ui-icon-button` (`ariaLabel` required; `size`: md or xs) |
+| Button / icon-only button | `ui-button` (`variant`: primary, secondary, ghost, danger; `size`: md, sm, or xs for surfaces with many actions, such as cards and toolbars — it grows back to a 36px target on touch screens; `loading`; `ariaLabel` when the text alone does not say what it acts on, such as a "Copy" beside a link) / `ui-icon-button` (`ariaLabel` required; `size`: md or xs) |
 | Toggle chip / filter pill | `ui-tag` (`selected`, `(toggle)`) |
 | Status pill | `ui-badge` (`intent`: neutral, info, success, warning, danger) |
 | Surface | `ui-card` (`variant`: flat, elevated) |
@@ -101,3 +101,12 @@ Render it only while the count is above 0 (both adopters do).
 - Use the theme tokens (`src/styles/tokens.scss` lists the names, `themes.scss` has the light and dark values): `var(--text-primary)`, `var(--bg-card)`, `var(--accent)`, and so on. In SCSS, the Tailwind bridge names such as `var(--color-accent)` and `var(--color-border-base)` work too, and so do Tailwind classes like `bg-surface-card` and `text-text-primary`.
 - Prefer tokens over hard-coded hex colours and per-element `dark:` Tailwind variants (older screens still have some). The tokens already switch between light and dark, so a new screen needs no dark-mode-specific styling.
 - When one surface needs its own colour, give it its own token in `themes.scss` rather than changing a shared one. For example, the user chat bubble reads `--user-bubble`, not `--accent`.
+- Secondary text uses `--text-secondary`; quieter text (timestamps, hints, counters) uses `--text-muted`. Both meet 4.5:1 on `--bg-base` and `--bg-card` in dark. In light, `--text-muted` is 4.4:1 on `--bg-base`, so keep muted body text on cards there. Don't use Tailwind greys (`text-gray-500` and friends) for text; `text-text-muted` is the same colour in light and passes in dark.
+
+## Type sizes
+
+- New font sizes come from the type ramp in `src/styles/typography.scss`: `var(--text-sm)` in styles, `text-sm` in templates. The steps are `2xs` 10px, `xs` 12px, `compact` 13px, `sm` 14px, `base` 16px, `md` 18px, `lg` 20px, `xl` 24px, `2xl` 30px, `3xl` 36px. Note that `text-lg`, `text-xl`, `text-2xl` and `text-3xl` follow this ramp, not Tailwind's defaults.
+- Avoid raw `px` and ad-hoc `rem` font sizes and `text-[…]` arbitrary sizes. Older screens still have plenty; moving them onto the ramp (with a CI check) is a separate, coordinated change.
+- Readable text starts at `--text-xs`. `--text-2xs` is for counters and badges only.
+- Size text in `rem` so it follows the **Text size** preference (Settings → Profile), which scales the root font size per device. `px` font sizes ignore it. Breakpoints stay in `px`, so a larger text size doesn't switch a tablet into the phone layout the way browser zoom does. Large and Larger are 125% and 150% (112.5% and 125% on phones, under 600px wide or a touch screen under 500px tall). Check new UI at Larger as well as Default, on a phone and in the 320px side panel. A grid with one column needs `grid-template-columns: minmax(0, 1fr)`, or its implicit column grows to its content and runs off a phone.
+- Text inside a fixed-width column (the 320px side panel, cards) must be able to wrap: give long user content `overflow-wrap: anywhere`, and give flex and grid children `min-width: 0` so one long URL can't widen the column.

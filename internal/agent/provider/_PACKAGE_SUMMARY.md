@@ -8,6 +8,9 @@ Maps **`ModelContext`** (ordered prompt segments) to OpenAI Responses and Anthro
 
 - **`ModelContext` / `ModelContextSegment`:** Segment kinds (including dedicated mode prompt segment) and append/insert helpers (`InsertBeforeLastUserMessage` for optional developer lines immediately before the final user turn).
   **`StripUserMessageImages`** clears multimodal payloads when reusing a context for APIs that only accept text (e.g. expression picker + strict JSON schema on Responses API).
+- **Speech (`speech*.go`, ADR 0x052 §3):** `SpeechClient` synthesises one piece of text (`Synthesize`, verbatim, in a voice, with an optional style) and transcribes one clip (`Transcribe`); `NewSpeechClient` picks the client for a model's `models.SpeechAdapter` at a `SpeechEndpoint` (base URL, an optional key for a connection's own, and the HTTP client).
+  `openai_audio` is OpenAI's `/audio/speech` and multipart `/audio/transcriptions` (OpenAI, Mistral and Z.AI transcription, OpenRouter, Ollama, Custom); `mistral` is Mistral's `/audio/speech` (`voice_id`, base64 JSON answer); `gemini` is the native v1beta Interactions API (style as a `speech_metadata` annotation, WAV out) and, for transcription, a Files API upload that is deleted afterwards; `qwen` is DashScope's native `SpeechSynthesizer` (style as `instruction`, the answer's https link fetched through `publicDownloads`, a `netguard` client that reaches public addresses only and carries no credentials) and Qwen3 ASR over compatible-mode chat with an `input_audio` data URI.
+  Synthesis retries 429 and 503 like image generation; an upload is never retried; failures name the provider; `GeminiSpeechCredentialPaths` are the native paths that need the `x-goog-api-key` rule.
 - **Image edits (`image_edit.go`, ADR 0x047):** `ImageEditor` is an optional `ImageGenerator` interface for generations conditioned on input images, each with an `ImageRole`, plus an optional white-on-black mask for the base image.
   `editInstructions` tells the model what each input is (markup is instructions, never drawn).
   OpenAI sends every image to the edit endpoint with the mask turned into its alpha form (`alphaMaskPNG`); Gemini, which has no mask parameter, gets a guide image with the area tinted magenta (`maskGuidePNG`).
@@ -133,7 +136,7 @@ Maps **`ModelContext`** (ordered prompt segments) to OpenAI Responses and Anthro
 ## Dependencies
 
 - **Inbound:** `internal/agent` (message handling, loops), `internal/agentjobs/schedule` (schedule parsing via `UtilityCaller`).
-- **Outbound:** `internal/datastore` (OpenAI provider for some ops), OpenAI and Anthropic SDKs, `go.uber.org/zap`.
+- **Outbound:** `internal/datastore` (OpenAI provider for some ops), OpenAI and Anthropic SDKs, `internal/openaierr`, `internal/netguard` (the public-only client for provider audio links), `go.uber.org/zap`.
 
 ## Mock directives
 
@@ -177,6 +180,14 @@ Maps **`ModelContext`** (ordered prompt segments) to OpenAI Responses and Anthro
   `response.failed` and `error` return descriptive errors carrying the provider's code/message/response-id.
   Only a stream that ends with `stream.Err()==nil` and none of those events is treated as a truncated/dropped stream.
   Capturing only `response.completed` was the root cause of the opaque "stream finished without response.completed event" (issue #132).
+- **openai-go must be v3.51 or later.**
+  Earlier `ssestream` decoders dispatched a frame with no `data:` line (an SSE `: keepalive` comment sent during a long reasoning silence, or a bare `event:` line) as an empty event, so `json.Unmarshal` failed the turn with "unexpected end of JSON input".
+  Pinned by `TestResponsesNewStreaming_DataLessFramesAreIgnored`.
+- **Provider error text comes from `internal/openaierr`.**
+  From v3.51, openai-go's `Error()` is a bare status ("OpenAI API error: 400 Bad Request"), without the body.
+  The matchers that read provider wording (`parseSafetyViolation`, `IsContextOverflowError`, `isOpenAISummaryVerificationError`) read `openaierr.Text(err)`, and `retryLLMCall`, the Chat Completions calls and the image calls return `openaierr.WithDetail(err)`, so logs and stored errors still say what the provider said.
+  `openai_error_text_test.go` uses errors the SDK builds from a real response; a hand-made error would hide a regression.
+  `ResponseInputItemParamOfFunctionCallOutput` no longer takes the call ID either, so `AppendToolResults` sets `CallID` itself.
 - **One retry layer per call (`retry.go`).**
   OpenAI Responses (`callWithRetry`, streaming and not) and Claude streaming retry in `retryLLMCall`: at most `llmMaxAttempts` (3) attempts, 65s/100s waits after a 429 and 5s/30s after a 5xx or connection error, shortened by a smaller `Retry-After`/`Retry-After-Ms`.
   Every request inside the loop passes `option.WithMaxRetries(0)`, so the SDK doesn't retry underneath it (before, one call could make about 9 HTTP attempts).

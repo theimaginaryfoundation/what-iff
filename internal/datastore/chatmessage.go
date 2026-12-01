@@ -67,6 +67,7 @@ func toChatMessageModel(e *ent.ChatMessage) *models.ChatMessage {
 		ExcludeFromMemory:     e.ExcludeFromMemory != nil && *e.ExcludeFromMemory,
 		SupersededAt:          e.SupersededAt,
 		SupersededBy:          e.SupersededBy,
+		FinalRoundOffset:      e.FinalRoundOffset,
 	}
 
 	if e.Edges.GenerationMood != nil {
@@ -350,6 +351,9 @@ func (d *Datastore) CreateChatMessage(ctx context.Context, userID uuid.UUID, cha
 	if len(chatMessage.CommentRefs) > 0 {
 		create.SetCommentRefs(chatMessage.CommentRefs)
 	}
+	if off := chatMessage.FinalRoundOffset; off > 0 && off <= len(chatMessage.Message) {
+		create.SetFinalRoundOffset(off)
+	}
 	if chatMessage.ModelReasoning != nil {
 		if r := strings.TrimSpace(*chatMessage.ModelReasoning); r != "" {
 			create.SetModelReasoning(r)
@@ -488,6 +492,9 @@ func (d *Datastore) UpdateChatMessage(ctx context.Context, userID uuid.UUID, cha
 
 	if !exists {
 		d.logger.Error(i18n.T2("chat.message.not_found_or_unauthorized", "ChatMessageID", chatMessage.ID.String(), "UserID", userID.String()))
+		if rerr := tx.Rollback(); rerr != nil {
+			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+		}
 		return nil, ErrChatMessageNotFound
 	}
 

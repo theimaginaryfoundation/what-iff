@@ -2,6 +2,8 @@ package provider
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/openai/openai-go/v3/responses"
@@ -160,4 +162,52 @@ func TestResponsesNewStreaming_CompletedStillWorks(t *testing.T) {
 	require.NotNil(t, resp)
 	require.Equal(t, "resp_ok", resp.ID)
 	require.Equal(t, "Hi there", ProcessResponseOutput(resp))
+}
+
+// rawSSEServer writes each chunk verbatim, so a test can send frames sseServer can't
+// express (comments, data-less events).
+func rawSSEServer(t *testing.T, chunks []string) *httptest.Server {
+	t.Helper()
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		flusher, ok := w.(http.Flusher)
+		require.True(t, ok, "test server response writer must support flushing")
+		for _, c := range chunks {
+			_, _ = w.Write([]byte(c))
+			flusher.Flush()
+		}
+	}))
+}
+
+// A frame with no data line (an SSE comment used as a keep-alive during a long silence,
+// or a bare event line) dispatches nothing under the SSE spec. openai-go before the
+// decoder fix handed its empty payload to json.Unmarshal and failed the turn with
+// "unexpected end of JSON input".
+func TestResponsesNewStreaming_DataLessFramesAreIgnored(t *testing.T) {
+	for name, frame := range map[string]string{
+		"keep-alive comment": ": keepalive\n\n",
+		"bare event line":    "event: ping\n\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv := rawSSEServer(t, []string{
+				frame,
+				"data: " + `{"type":"response.output_text.delta","delta":"Hi","sequence_number":1}` + "\n\n",
+				frame,
+				"data: " + `{"type":"response.completed","sequence_number":2,"response":` +
+					responseTextJSON("resp_ka", "Hi") + `}` + "\n\n",
+				frame,
+			})
+			defer srv.Close()
+
+			resp, _, err := newTestOpenAIProvider(srv.URL).responsesNewStreaming(
+				context.Background(),
+				responses.ResponseNewParams{Model: "test"},
+				nil, nil,
+				nil,
+			)
+			require.NoError(t, err)
+			require.Equal(t, "resp_ka", resp.ID)
+			require.Equal(t, "Hi", ProcessResponseOutput(resp))
+		})
+	}
 }

@@ -202,6 +202,22 @@ describe('ThreadListPanelComponent', () => {
         expect(service.deleteThread).not.toHaveBeenCalled();
     });
 
+    // An output named like a DOM event also binds that native event, and `select` bubbles from text inputs.
+    it('does not open a thread when text in the rename box is selected', () => {
+        const opened: unknown[] = [];
+        component.selectThread.subscribe(id => opened.push(id));
+        // Double-click the name to rename, as a user would.
+        (fixture.nativeElement.querySelector('.thread-row__main') as HTMLButtonElement).dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+        fixture.detectChanges();
+        const input = fixture.nativeElement.querySelector('.thread-row__name-input') as HTMLInputElement;
+        expect(input, 'rename input').toBeTruthy();
+
+        input.dispatchEvent(new Event('select', { bubbles: true }));
+        fixture.detectChanges();
+
+        expect(opened).toEqual([]);
+    });
+
     it('keeps star toggling wired to the thread service', () => {
         vi.spyOn(service, 'togglePinned').mockResolvedValue();
 

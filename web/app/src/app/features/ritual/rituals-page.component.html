@@ -212,6 +212,6 @@
 <app-persona-picker-dialog
   [open]="personaPickerOpen()"
   [title]="'New chat with personality'"
-  (select)="onPersonaPickedForCall($event)"
+  (personalityPicked)="onPersonaPickedForCall($event)"
   (cancel)="closePersonaPicker()"
   (create)="closePersonaPicker()" />

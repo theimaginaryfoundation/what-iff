@@ -151,6 +151,8 @@ import { TooltipDirective } from '../../../../shared/ui/tooltip/tooltip.directiv
     `
       .context-panel {
         display: grid;
+        /* Never wider than the panel/sheet, whatever the text size. */
+        grid-template-columns: minmax(0, 1fr);
         grid-template-rows: auto minmax(0, 1fr);
         height: 100%;
         min-height: 0;
@@ -226,6 +228,8 @@ import { TooltipDirective } from '../../../../shared/ui/tooltip/tooltip.directiv
           display: flex;
           gap: 0.5rem;
           justify-content: center;
+          /* Last resort if the tabs still can't fit at their 44px minimum. */
+          overflow-x: auto;
           padding: 0.625rem 0.75rem;
         }
 
@@ -235,11 +239,12 @@ import { TooltipDirective } from '../../../../shared/ui/tooltip/tooltip.directiv
           border-radius: 0.625rem;
           color: var(--color-text-secondary);
           display: inline-flex;
-          flex: 0 0 auto;
+          /* Shrink toward the 44px touch target at larger text sizes instead of overflowing. */
+          flex: 0 1 2.75rem;
           height: 2.75rem;
           justify-content: center;
+          min-width: 44px;
           padding: 0;
-          width: 2.75rem;
         }
 
         .context-panel__primary-tab-label {

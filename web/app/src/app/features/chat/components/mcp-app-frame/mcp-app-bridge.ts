@@ -5,9 +5,9 @@
  *
  * Supported: ui/initialize, ui/notifications/initialized (then tool-input and tool-result are
  * sent), tools/call (proxied to the view's own connector), ui/open-link (after the person
- * confirms), ui/message (put in the composer for the person to send), size-changed, logging and
- * ping. ui/update-model-context is accepted and ignored for now; display modes other than inline
- * and resources/read are not offered.
+ * confirms), ui/message (put in the composer for the person to send), ui/update-model-context (saved
+ * for the model's next turns, each update replacing the last), size-changed, logging and ping.
+ * Display modes other than inline and resources/read are not offered.
  */
 
 export const MCP_APPS_PROTOCOL_VERSION = '2026-01-26';
@@ -28,6 +28,8 @@ export interface McpAppBridgeDeps {
   openLink(url: string): Promise<boolean>;
   /** Proposes text as the user's next message. */
   proposeMessage(text: string): void;
+  /** Saves what the view wants the model to know on later turns, replacing its last update. */
+  updateModelContext?(context: McpAppModelContext): Promise<unknown>;
   /** The view's content height changed. */
   resize(height: number): void;
   /** Sends a message into the frame. */
@@ -40,6 +42,8 @@ export interface McpAppBridgeDeps {
 export interface McpAppHostContext {
   theme: 'light' | 'dark';
   toolName: string;
+  /** The tool's full definition, when the connector still lists it. */
+  tool?: McpAppToolInfo;
   maxHeight: number;
   locale?: string;
   timeZone?: string;
@@ -47,9 +51,19 @@ export interface McpAppHostContext {
   styleVariables?: Record<string, string>;
 }
 
+/** A ui/update-model-context update: the spec's two optional fields. */
+export interface McpAppModelContext {
+  content?: unknown[];
+  structuredContent?: Record<string, unknown>;
+}
+
 export class McpAppBridge {
   private initialized = false;
   private toolSent = false;
+  /** The last model context saved, so a view repeating itself costs no request. */
+  private lastModelContext: string | null = null;
+  /** Saves run one at a time, so the server keeps the view's newest update, not the last to arrive. */
+  private modelContextSaves: Promise<unknown> = Promise.resolve();
 
   constructor(
     private readonly deps: McpAppBridgeDeps,
@@ -122,6 +136,7 @@ export class McpAppBridge {
         return {};
       }
       case 'ui/update-model-context':
+        await this.updateModelContext(p);
         return {};
       case 'ui/request-display-mode':
         return { mode: 'inline' };
@@ -140,6 +155,24 @@ export class McpAppBridge {
     }
   }
 
+  private async updateModelContext(p: Record<string, unknown>): Promise<void> {
+    const { content, structuredContent } = p;
+    if (content !== undefined && !Array.isArray(content)) throw new RpcFailure(-32602, 'content must be an array of content blocks');
+    if (structuredContent !== undefined && !isPlainObject(structuredContent)) throw new RpcFailure(-32602, 'structuredContent must be an object');
+    const update: McpAppModelContext = {
+      ...(content !== undefined ? { content } : {}),
+      ...(structuredContent !== undefined ? { structuredContent: structuredContent as Record<string, unknown> } : {}),
+    };
+    const save = this.modelContextSaves.catch(() => undefined).then(async () => {
+      const key = JSON.stringify(update);
+      if (key === this.lastModelContext || !this.deps.updateModelContext) return;
+      await this.deps.updateModelContext(update);
+      this.lastModelContext = key;
+    });
+    this.modelContextSaves = save;
+    await save;
+  }
+
   private initializeResult(): unknown {
     const c = this.context;
     return {
@@ -155,7 +188,7 @@ export class McpAppBridge {
         locale: c.locale,
         timeZone: c.timeZone,
         platform: 'web',
-        toolInfo: { tool: { name: c.toolName } },
+        toolInfo: { tool: toolDefinition(c.toolName, c.tool) },
       },
     };
   }
@@ -175,10 +208,39 @@ export class McpAppBridge {
   }
 }
 
+/** A tool definition as hostContext.toolInfo.tool carries it: an MCP Tool. */
+export interface McpAppToolInfo {
+  name: string;
+  title?: string;
+  description?: string;
+  inputSchema?: Record<string, unknown>;
+}
+
+/**
+ * The tool for hostContext.toolInfo. The ext-apps SDK validates the whole ui/initialize result and
+ * treats toolInfo.tool as an MCP Tool, whose inputSchema is a required object schema: without one
+ * App.connect() throws and the view never renders. So the schema is always present and typed
+ * "object", even when the connector's definition is missing or odd.
+ */
+export function toolDefinition(toolName: string, tool?: McpAppToolInfo): McpAppToolInfo & { inputSchema: Record<string, unknown> } {
+  const given = tool?.inputSchema;
+  const schema = given && typeof given === 'object' && !Array.isArray(given) ? given : {};
+  return {
+    name: tool?.name || toolName,
+    ...(tool?.title ? { title: tool.title } : {}),
+    ...(tool?.description ? { description: tool.description } : {}),
+    inputSchema: { ...schema, type: 'object' },
+  };
+}
+
 class RpcFailure extends Error {
   constructor(readonly code: number, message: string) {
     super(message);
   }
+}
+
+function isPlainObject(value: unknown): boolean {
+  return !!value && typeof value === 'object' && !Array.isArray(value);
 }
 
 function isJsonRpc(raw: unknown): raw is JsonRpcMessage {

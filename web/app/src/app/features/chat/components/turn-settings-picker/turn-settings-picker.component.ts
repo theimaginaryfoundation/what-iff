@@ -171,7 +171,7 @@ export type TurnSettingsMode = TurnSettingValues & { name: string };
         gap: 0.25rem;
         height: 2.25rem;
         line-height: 1;
-        max-width: 12rem;
+        max-width: min(12rem, 100%);
         padding: 0 0.5rem;
         white-space: nowrap;
       }
