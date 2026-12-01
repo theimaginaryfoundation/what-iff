@@ -1,0 +1,32 @@
+<section class="rounded-xl border border-(--color-border-default) bg-(--color-surface-card) p-6">
+  <h2 class="text-lg font-semibold text-(--color-text-primary)">Export your files</h2>
+  <p class="mt-1 text-sm text-(--color-text-secondary)">
+    {{ copy().description }}
+  </p>
+
+  <div class="mt-5">
+    <button
+      type="button"
+      class="rounded-lg bg-(--cta) px-4 py-2 text-sm font-semibold text-(--cta-text) disabled:cursor-not-allowed disabled:opacity-50"
+      [disabled]="running()"
+      (click)="requestFilesExport()"
+    >
+      {{ running() ? "Preparing files…" : "Export files" }}
+    </button>
+  </div>
+
+  @if (message()) {
+    <div
+      class="mt-4 rounded-lg border px-4 py-3 text-sm"
+      role="status"
+      [class.border-(--color-border-default)]="phase() !== 'failed' && phase() !== 'complete'"
+      [class.text-(--color-text-secondary)]="phase() !== 'failed' && phase() !== 'complete'"
+      [class.border-emerald-500]="phase() === 'complete'"
+      [class.text-emerald-800]="phase() === 'complete'"
+      [class.border-red-500]="phase() === 'failed'"
+      [class.text-red-700]="phase() === 'failed'"
+    >
+      {{ message() }}
+    </div>
+  }
+</section>

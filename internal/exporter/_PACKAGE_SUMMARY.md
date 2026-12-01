@@ -18,7 +18,10 @@ source UUIDs for clone-style restore.
   An imported SillyTavern card's passthrough blob rides along as `character_card` so account import keeps it.
 - `personalities/{id}/sillytavern.json` — the personality as a `chara_card_v2` document (`WriteSillyTavernCards`, built by `internal/stcard` with the account's username as `creator`).
   It is a courtesy export for other tools; account import reads `personality.json`, not this file.
-- `files/manifest.json` — inventory of the user's S3 objects (keys/sizes/etags); no bytes.
+- `files/manifest.json` — inventory of the user's S3 objects (keys/sizes/etags); no bytes (those are in the files export).
+- The files export's projection (`filesbundle.go`): `FileExportCategoryOf` classifies each file row, and `FileExportPath` places it in a part (category directory, sanitized folder and name, id prefix; never outside the archive).
+  `ShouldDeflate` picks deflate for text and store for media, and `StorageAreaOf`/`StorageTally` build the summary comparing stored objects with exported ones.
+  The manifest shapes (`FilesManifestHeader`, `FilesManifestEntry`, `FilesExportSummary`) and the not-included list (`FilesNotIncluded`) live here.
 - `manifest.json` — schema version, export time, account, per-section counts.
   The conversation count is what `conversations.json` holds (`ConversationsWriter.Written`): chats with no exportable message are omitted from both.
 

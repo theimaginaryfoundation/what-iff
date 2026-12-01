@@ -44,8 +44,12 @@
 - **`ReadAttachment`** is a file attachment's bytes: its `s3_key`, else (rows stored before keys were recorded) the key `FileKeyForAttachment` derives; the download route and `internal/filecomments` read files through it.
 - **Key layout:** `users/{id}/images/…` for gallery/Claude; `users/{id}/images/thumbs/…` for thumbnails; `users/{id}/chats/{chatId}/…` for non-image file-search assets; `users/{id}/personalities/…` for personality attachments; `users/{id}/agent/…` for agent-authored files; `users/{id}/files/…` (`FileKeyForUserFile`) for gallery imports of non-images and for every new version a file workspace save writes (ADR 0x043 §3).
   Version keys carry a fresh object id, never the attachment id, so a row's `s3_key` moves between objects and a reference row keeps the version it was made from.
+- **Streaming reads and walks** (`objectread.go`): `StreamDownloader` (`OpenObject`) opens an object as a stream with its size, and `ObjectWalker` (`WalkObjects`) visits a prefix page by page without the `ListObjects` 10,000-object cap.
+  Both are optional interfaces reached through the `OpenStream` and `WalkObjects` helpers; `OpenStream` falls back to `DownloadFile` for stores without it, and `WalkObjects` to `ListObjects` (or `ErrWalkUnsupported`).
+  The files export uses them so it never holds an object or a full listing in memory.
 - **Instrumented store keeps the optional interfaces:** `Instrument` returns a type that implements `ObjectLister`/`Presigner` exactly when the wrapped store does, so the account export's type assertions still work.
-  It always implements `StreamUploader` (timed as `put_object`), streaming through when the wrapped store can.
+  It always implements `StreamUploader` (timed as `put_object`) and `StreamDownloader` (timed as `get_object` up to the open), streaming through when the wrapped store can.
+  A lister is also an `ObjectWalker` (timed as `list_objects`).
   Presigning is local signing with no network call, so it is not timed; a missing object is still `(nil, nil)` and counts as a successful `get_object`.
 - **Local fallback:** when `S3_FILE_BUCKET` is unset, `NewFileStore` returns a `localFileStore` backed by `$TMPDIR/chat-app-files/` (or `LOCAL_FILE_STORE_DIR`).
   Not suitable for multi-instance deployments.

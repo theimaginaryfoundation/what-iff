@@ -79,6 +79,8 @@ type Handler struct {
 	// lifecycleCtx is cancelled when the server shuts down; background imports derive from it so
 	// a shutdown interrupts them instead of leaving them running. Nil means Background.
 	lifecycleCtx context.Context
+	// files is the files export (POST /account/files-export); nil without a datastore.
+	files *filesExports
 }
 
 // NewHandler builds the handler. openAIConfigured enables memory-embedding regeneration on import;
@@ -99,6 +101,9 @@ func NewHandler(ds *datastore.Datastore, logger *zap.Logger, fileStore storage.F
 		imports:       make(chan struct{}, maxConcurrentAccountImports),
 		importTimeout: importJobTimeout,
 	}
+	if ds != nil {
+		h.files = newFilesExports(ds)
+	}
 	if openAIConfigured {
 		var opts []option.RequestOption
 		if httpClient != nil {
@@ -117,6 +122,8 @@ func (h *Handler) RegisterRoutes(router *mux.Router) {
 	r := router.PathPrefix("/account").Subrouter()
 	r.HandleFunc("/export", h.EnqueueExport).Methods("POST")
 	r.HandleFunc("/export/{id}", h.GetExport).Methods("GET")
+	r.HandleFunc("/files-export", h.EnqueueFilesExport).Methods("POST")
+	r.HandleFunc("/files-export/{id}", h.GetFilesExport).Methods("GET")
 	r.HandleFunc("/import", h.ImportAccount).Methods("POST")
 	r.HandleFunc("/import/{id}", h.GetImport).Methods("GET")
 	r.HandleFunc("/activity", h.GetActivity).Methods("GET")

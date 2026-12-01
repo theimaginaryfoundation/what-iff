@@ -18,6 +18,7 @@ import { XIconComponent } from '../../shared/ui/icons/icons';
 import { ExportDeliveryService } from '../../extensions/export-delivery.service';
 import { TooltipDirective } from '../../shared/ui/tooltip/tooltip.directive';
 import { CheckboxComponent } from '../../shared/ui/checkbox/checkbox.component';
+import { FilesExportCardComponent } from './files-export-card.component';
 
 type ExportPhase = 'idle' | 'queued' | 'building' | 'uploading' | 'complete' | 'failed';
 type ImportPhase = 'idle' | 'inspecting' | 'review' | 'queued' | 'uploading' | 'validating' | 'importing' | 'complete' | 'failed';
@@ -33,7 +34,7 @@ const TERMINAL_JOB_STATES = ['complete', 'failed', 'cancelled'];
 @Component({
   selector: 'app-data-portability-page',
   standalone: true,
-  imports: [CheckboxComponent, ChatImportModalComponent, XIconComponent, TooltipDirective],
+  imports: [CheckboxComponent, ChatImportModalComponent, FilesExportCardComponent, XIconComponent, TooltipDirective],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './data-portability-page.component.html',
 })
@@ -375,6 +376,12 @@ export class DataPortabilityPageComponent {
         return 'Account restore';
       case 'import_failed':
         return 'Account restore failed';
+      case 'files_requested':
+        return 'Files export requested';
+      case 'files_completed':
+        return 'Files export';
+      case 'files_failed':
+        return 'Files export failed';
       default:
         return entry.action;
     }

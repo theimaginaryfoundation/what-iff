@@ -153,9 +153,10 @@ func (s *Server) setupRoutes() {
 	// in-process workers, so any left non-terminal can never finish; mark them failed instead of
 	// leaving them "processing" forever (a client that resumes progress would otherwise poll them
 	// indefinitely). The 1h staleness bound is well past the 30m import timeout, so a live import on
-	// another instance (whose progress writes keep updated_at fresh) is never clobbered.
+	// another instance (whose progress writes keep updated_at fresh) is never clobbered. A files
+	// export runs longer but refreshes its job at least every 5 minutes, queued or building.
 	if n, rerr := dataStore.FailInterruptedJobs(context.Background(),
-		[]string{models.JobTypeAccountImport, models.JobTypeAccountExport},
+		[]string{models.JobTypeAccountImport, models.JobTypeAccountExport, models.JobTypeAccountFilesExport},
 		time.Now().Add(-time.Hour),
 		"Interrupted by a server restart"); rerr != nil {
 		s.logger.Warn("startup: failed to reconcile interrupted import/export jobs", zap.Error(rerr))

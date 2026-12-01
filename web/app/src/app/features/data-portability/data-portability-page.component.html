@@ -3,8 +3,8 @@
     <div>
       <h1 class="text-2xl font-bold text-(--color-text-primary)">Import &amp; Export</h1>
       <p class="mt-1 text-sm text-(--color-text-secondary)">
-        Export your account for safekeeping, or bring data into this account. Exports and restores cover your conversations,
-        personalities, and memories. Uploaded file contents (images, attachments) are not included.
+        Export your account for safekeeping, or bring data into this account. Account exports and restores cover your
+        conversations, personalities, and memories. Your files (images, attachments) export separately, below.
       </p>
     </div>
     <button
@@ -52,6 +52,9 @@
       </div>
     }
   </section>
+
+  <!-- ===================== Files export ===================== -->
+  <app-files-export-card (finished)="loadActivity()" />
 
   <!-- ============= Import: restore a WhatIff export ============= -->
   <section class="rounded-xl border border-(--color-border-default) bg-(--color-surface-card) p-6">
