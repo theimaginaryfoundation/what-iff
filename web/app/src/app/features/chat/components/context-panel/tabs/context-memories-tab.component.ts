@@ -304,6 +304,12 @@ type MemoryContextTab = 'thread' | 'global';
         overflow: visible;
       }
 
+      /* Scrolling a focused edit/delete into view ignores the sticky actions below, so keep a
+         footer's height clear under each item or keyboard focus lands behind it (WCAG 2.4.11). */
+      .memory-item {
+        scroll-margin-bottom: 6rem;
+      }
+
       .memory-actions {
         background: var(--bg-card, var(--color-surface-card));
         /* Sit on the sheet's bottom edge, over the panel body's 0.75rem bottom padding, so list
