@@ -49,6 +49,7 @@ func toChatModel(e *ent.Chat) *models.Chat {
 		IsAutoMood:      e.IsAutoMood,
 		Archived:        &arch,
 		IsFavorite:      &fav,
+		VoiceAutoplay:   e.VoiceAutoplay,
 		CreatedAt:       e.CreatedAt,
 		UpdatedAt:       e.UpdatedAt,
 	}
@@ -1197,6 +1198,13 @@ func (d *Datastore) SetChatActiveMood(ctx context.Context, userID, chatID uuid.U
 		}
 		if !exists {
 			return ErrMoodNotFound
+		}
+	}
+
+	if modelID != nil && *modelID != uuid.Nil {
+		// The mood's model is checked like any chat model: a chat model, and one this account may use.
+		if err := d.CheckUserCanUseModel(ctx, userID, *modelID); err != nil {
+			return err
 		}
 	}
 
