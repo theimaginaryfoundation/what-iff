@@ -23,6 +23,8 @@ HTTP API for **users** — profile, preferences, registration/login-adjacent flo
   `WithImageGenerationProviders` (set by `internal/server` from the key resolver, asked per request) is echoed as the read-only `image_generation_providers` on GET/PUT `/user/preferences`, so the settings UI offers only vendors the caller has a key for.
 - **Account deletion purges stored files.**
   With a store from `WithFileStore`, `DeleteUser` removes everything under `users/{id}/` and the account's `exports/{id}/` bundles after the row delete (`storage.PurgeUserObjects`), best effort.
+  With `WithAccountPurger` (the server always sets it), `DeleteUser` instead runs the full account purge of `internal/accountdeletion`, which also covers tables no cascade reaches.
+  It is the immediate deletion, kept for test clean-up and API clients; the app's own flow is the scheduled one under `/api/account/deletion`.
 
 ## Testing
 

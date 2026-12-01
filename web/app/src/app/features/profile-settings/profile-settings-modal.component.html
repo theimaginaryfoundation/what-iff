@@ -251,6 +251,8 @@
             <strong>Export Data</strong>
             <button class="profile-settings__button" type="button" (click)="goToData()">Export</button>
           </div>
+
+          <app-delete-account-section (exportFirst)="goToData()" (scheduled)="close()" />
         }
       </section>
     }

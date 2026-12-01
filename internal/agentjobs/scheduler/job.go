@@ -241,6 +241,14 @@ func (m *Manager) executeAgentJobWithOptions(ctx context.Context, userID, agentJ
 		recordRun(ctx, runOutcomeSkippedInactive)
 		return
 	}
+	// An account scheduled for deletion is locked (internal/accountdeletion): its jobs pause,
+	// without recording a failed run, and pick up again if the owner restores the account.
+	if owner, err := m.ds.GetUserByID(ctx, userID); err == nil && owner != nil && owner.DeletionScheduledFor != nil {
+		m.logger.Info("skipping agent job run: account scheduled for deletion",
+			zap.String("agent_job_id", agentJobID.String()))
+		recordRun(ctx, runOutcomeSkippedInactive)
+		return
+	}
 	// The run sends the prompt with its parameter values filled in (ADR 0x044). Saves keep an
 	// active job's values complete, so this only guards a paused job run by hand, which the API
 	// already refuses, and a race with an edit.

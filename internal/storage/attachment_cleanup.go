@@ -2,6 +2,8 @@ package storage
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"path"
 	"strings"
 
@@ -197,8 +199,15 @@ func PurgeUserObjects(ctx context.Context, logger *zap.Logger, store FileStore, 
 }
 
 // purgePrefix deletes every object under prefix, counting into res. It returns an error only when
-// the prefix cannot be listed.
+// the prefix cannot be listed. A store that pages (ObjectPageLister) is walked one page at a time,
+// so memory stays bounded however many objects the prefix holds; any other lister is read whole.
 func purgePrefix(ctx context.Context, logger *zap.Logger, store FileStore, lister ObjectLister, prefix string, res *ReleaseResult) error {
+	if pager, ok := lister.(ObjectPageLister); ok {
+		err := purgePrefixPaged(ctx, logger, store, pager, prefix, res)
+		if !errors.Is(err, ErrPagingUnsupported) {
+			return err
+		}
+	}
 	objs, err := lister.ListObjects(ctx, prefix)
 	if err != nil {
 		return err
@@ -207,14 +216,72 @@ func purgePrefix(ctx context.Context, logger *zap.Logger, store FileStore, liste
 		if !strings.HasPrefix(o.Key, prefix) {
 			continue
 		}
-		if err := store.DeleteFile(ctx, o.Key); err != nil {
-			res.Failed++
-			logger.Warn("account cleanup: object delete failed", zap.String("key", o.Key), zap.Error(err))
-			continue
-		}
-		res.Deleted++
+		deleteObject(ctx, logger, store, o.Key, res)
 	}
 	return nil
+}
+
+// purgePageSize is how many keys one page of a paged purge holds: S3's own page size.
+const purgePageSize = 1000
+
+func purgePrefixPaged(ctx context.Context, logger *zap.Logger, store FileStore, pager ObjectPageLister, prefix string, res *ReleaseResult) error {
+	// Deleted keys drop out of the next listing by themselves; the cursor only has to step past
+	// the ones whose delete failed, so a stuck object cannot make the walk loop forever.
+	startAfter := ""
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		page, err := pager.ListObjectPage(ctx, prefix, startAfter, purgePageSize)
+		if err != nil {
+			return err
+		}
+		if len(page) == 0 {
+			return nil
+		}
+		for _, o := range page {
+			if strings.HasPrefix(o.Key, prefix) {
+				deleteObject(ctx, logger, store, o.Key, res)
+			}
+			startAfter = o.Key
+		}
+	}
+}
+
+func deleteObject(ctx context.Context, logger *zap.Logger, store FileStore, key string, res *ReleaseResult) {
+	if err := store.DeleteFile(ctx, key); err != nil {
+		res.Failed++
+		logger.Warn("account cleanup: object delete failed", zap.String("key", key), zap.Error(err))
+		return
+	}
+	res.Deleted++
+}
+
+// PurgeAccountObjects deletes everything stored under the account's prefixes (users/{id}/ and
+// exports/{id}/) and reports what it did. Unlike PurgeUserObjects it fails when a prefix cannot
+// be listed or an object cannot be deleted, so a caller that retries (the scheduled account
+// purge) knows the account still has objects; it never falls back to attachment rows.
+func PurgeAccountObjects(ctx context.Context, logger *zap.Logger, store FileStore, userID uuid.UUID) (ReleaseResult, error) {
+	var res ReleaseResult
+	if store == nil {
+		return res, nil
+	}
+	if logger == nil {
+		logger = zap.NewNop()
+	}
+	lister, ok := store.(ObjectLister)
+	if !ok {
+		return res, errors.New("file store cannot list objects, so the account's files cannot be found")
+	}
+	for _, prefix := range []string{UserObjectPrefix(userID), UserExportPrefix(userID)} {
+		if err := purgePrefix(ctx, logger, store, lister, prefix, &res); err != nil {
+			return res, fmt.Errorf("purge %s: %w", prefix, err)
+		}
+	}
+	if res.Failed > 0 {
+		return res, fmt.Errorf("%d of the account's objects could not be deleted", res.Failed)
+	}
+	return res, nil
 }
 
 // UserObjectPrefix is the key prefix the user's uploaded and generated files live under.

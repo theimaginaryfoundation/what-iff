@@ -3,6 +3,7 @@ package user
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 	"time"
@@ -48,6 +49,9 @@ type Handler struct {
 	// imageGenerationProviders lists the image vendors the caller holds a key for,
 	// reported with the user's preferences. Nil reports none.
 	imageGenerationProviders func(ctx context.Context) []string
+	// purgeAccount, when set, is how DeleteUser deletes the account: the same full purge the
+	// scheduled deletion runs (internal/accountdeletion), covering tables no cascade reaches.
+	purgeAccount func(ctx context.Context, userID uuid.UUID) error
 }
 
 // NewHandler creates a new Handler instance.
@@ -64,6 +68,13 @@ func NewHandler(store userStore, logger *zap.Logger, allowedEmails []string, env
 // image_generation_providers on the preferences responses are found for a request.
 func (h *Handler) WithImageGenerationProviders(providers func(ctx context.Context) []string) *Handler {
 	h.imageGenerationProviders = providers
+	return h
+}
+
+// WithAccountPurger makes DeleteUser delete the account through purge (the account-deletion
+// purge) instead of the user row's cascades.
+func (h *Handler) WithAccountPurger(purge func(ctx context.Context, userID uuid.UUID) error) *Handler {
+	h.purgeAccount = purge
 	return h
 }
 
@@ -290,6 +301,21 @@ func (h *Handler) DeleteUser(w http.ResponseWriter, r *http.Request) {
 	userID, ok := middleware.GetUserIDFromContext(r.Context())
 	if !ok {
 		handlerutils.RespondWithError(w, h.logger, http.StatusUnauthorized, handlerutils.CodeNotSet, "Unauthorized", nil)
+		return
+	}
+
+	// Immediate deletion, kept for test clean-up and API clients: no code, no grace period. The
+	// app's own flow is the scheduled one under /account/deletion.
+	if h.purgeAccount != nil {
+		if _, err := h.store.GetUserByID(r.Context(), userID); errors.Is(err, datastore.ErrUserNotFound) {
+			handlerutils.RespondWithError(w, h.logger, http.StatusNotFound, handlerutils.CodeNotSet, "User not found", nil)
+			return
+		}
+		if err := h.purgeAccount(context.WithoutCancel(r.Context()), userID); err != nil {
+			handlerutils.RespondWithError(w, h.logger, http.StatusInternalServerError, handlerutils.CodeNotSet, "Error deleting user account", err)
+			return
+		}
+		handlerutils.RespondWithJSON(w, h.logger, http.StatusOK, map[string]string{"message": "User account deleted successfully"})
 		return
 	}
 

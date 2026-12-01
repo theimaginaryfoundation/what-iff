@@ -17,6 +17,14 @@ export const routes: Routes = [
     children: authChildRoutes
   },
   {
+    // The restore screen of an account scheduled for deletion: outside the app layout, since a
+    // locked account can load nothing else (core/interceptors/account-lock.interceptor.ts).
+    path: 'account-deletion',
+    canActivate: [authGuard],
+    loadComponent: () => import('./features/account-deletion/pending-deletion-page.component')
+      .then(m => m.PendingDeletionPageComponent)
+  },
+  {
     path: '',
     component: AppLayoutComponent,
     canActivateChild: [authGuard, personalitySetupGuard],

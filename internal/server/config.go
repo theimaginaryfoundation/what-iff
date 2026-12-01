@@ -93,6 +93,12 @@ type Config struct {
 	MCPOAuthSweepInterval        time.Duration
 	MCPOAuthRefreshAhead         time.Duration
 	MCPOAuthMaxFailures          int
+	// AccountDeletionGracePeriod is how long a confirmed account deletion waits before the purge
+	// (ACCOUNT_DELETION_GRACE_PERIOD, default 14 days, i.e. 336h).
+	AccountDeletionGracePeriod time.Duration
+	// AccountDeletionPurgeInterval is how often each instance looks for due deletions
+	// (ACCOUNT_DELETION_PURGE_INTERVAL, default 10m).
+	AccountDeletionPurgeInterval time.Duration
 	AllowedEmails                []string
 	RequireBilling               bool // Feature flag to enable/disable billing
 	// EnableAgentJobsScheduler starts the in-process AgentJob scheduler (single-server MVP).
@@ -251,6 +257,8 @@ func NewConfig() *Config {
 			mcpOAuthSweepInterval = parsed
 		}
 	}
+	accountDeletionGrace := positiveDurationEnv("ACCOUNT_DELETION_GRACE_PERIOD", 14*24*time.Hour)
+	accountDeletionPurgeInterval := positiveDurationEnv("ACCOUNT_DELETION_PURGE_INTERVAL", 10*time.Minute)
 	mcpOAuthRefreshAhead := 15 * time.Minute
 	if v := strings.TrimSpace(os.Getenv("MCP_OAUTH_REFRESH_AHEAD")); v != "" {
 		if parsed, err := time.ParseDuration(v); err == nil && parsed > 0 {
@@ -401,6 +409,8 @@ func NewConfig() *Config {
 		MCPOAuthSweepInterval:               mcpOAuthSweepInterval,
 		MCPOAuthRefreshAhead:                mcpOAuthRefreshAhead,
 		MCPOAuthMaxFailures:                 mcpOAuthMaxFailures,
+		AccountDeletionGracePeriod:          accountDeletionGrace,
+		AccountDeletionPurgeInterval:        accountDeletionPurgeInterval,
 		AllowedEmails:                       allowedEmails,
 		RequireBilling:                      requireBilling,
 		EnableAgentJobsScheduler:            enableAgentJobsScheduler,
@@ -449,4 +459,15 @@ func getenvFirst(keys ...string) string {
 		}
 	}
 	return ""
+}
+
+// positiveDurationEnv reads a Go duration from name, keeping def when it is unset, unparsable or
+// not positive.
+func positiveDurationEnv(name string, def time.Duration) time.Duration {
+	if v := strings.TrimSpace(os.Getenv(name)); v != "" {
+		if parsed, err := time.ParseDuration(v); err == nil && parsed > 0 {
+			return parsed
+		}
+	}
+	return def
 }

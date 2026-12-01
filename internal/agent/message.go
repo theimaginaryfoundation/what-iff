@@ -745,6 +745,9 @@ func (a *Agent) HandleUserMessage(ctx context.Context, request models.ChatMessag
 	ctx = metering.WithTurnSource(ctx, turnSource)
 	// Extract user ID from context
 	userID, _ := middleware.GetUserIDFromContext(ctx)
+	if err := a.refuseLockedAccount(ctx, userID); err != nil {
+		return nil, err
+	}
 	// A turn that names a model the sender cannot use fails here, before anything is stored
 	// (ErrTurnModelUnavailable), rather than as a failed job or on the chat's model.
 	if id := request.TurnOptions.TurnModelID(); id != nil {

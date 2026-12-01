@@ -14,6 +14,7 @@ import (
 	"github.com/openai/openai-go/v3"
 	"github.com/openai/openai-go/v3/option"
 	"github.com/theimaginaryfoundation/what-iff/ent"
+	"github.com/theimaginaryfoundation/what-iff/internal/accountdeletion"
 	"github.com/theimaginaryfoundation/what-iff/internal/accountkeys"
 	"github.com/theimaginaryfoundation/what-iff/internal/agent"
 	"github.com/theimaginaryfoundation/what-iff/internal/agent/embedding"
@@ -26,6 +27,7 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
 	"github.com/theimaginaryfoundation/what-iff/internal/email"
 	"github.com/theimaginaryfoundation/what-iff/internal/featuregate"
+	accountdeletionhandler "github.com/theimaginaryfoundation/what-iff/internal/handlers/accountdeletion"
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/accountexport"
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/agentjob"
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/chat"
@@ -307,7 +309,8 @@ func (s *Server) setupRoutes() {
 	// cmd/api-server, same as the meter; it reads its own credentials from the
 	// environment. When absent, NewAgent falls back to pushnotify.NoopNotifier.
 	if pushnotify.New != nil {
-		agentCfg.PushNotifier = pushnotify.New(dataStore, s.logger)
+		// Locked accounts (scheduled for deletion) get no pushes.
+		agentCfg.PushNotifier = pushnotify.SkipLockedAccounts(pushnotify.New(dataStore, s.logger), dataStore, s.logger)
 	}
 	// Optional feature-entitlement gate (linked privately; nil in the open-source
 	// build, where every feature is available). Registered via a blank import in
@@ -361,8 +364,15 @@ func (s *Server) setupRoutes() {
 	}
 
 	// Create handlers
+	// The account purge (internal/accountdeletion): the scheduled deletion's runner and the
+	// immediate DELETE /user/delete both delete an account through it.
+	accountPurger := accountdeletion.NewPurger(dataStore, fileStore, s.logger)
 	userHandler := user.NewHandler(dataStore, s.logger, s.config.AllowedEmails, s.config.Environment).
 		WithFileStore(fileStore).
+		WithAccountPurger(func(ctx context.Context, userID uuid.UUID) error {
+			_, err := accountPurger.Purge(ctx, userID, nil, nil)
+			return err
+		}).
 		WithImageGenerationProviders(func(ctx context.Context) []string { return imageGenerationProviders(ctx, keyResolver) })
 	jobHandler := job.NewHandlerWithCanceller(dataStore, agent, s.logger)
 	memoryHandler := memory.NewHandler(dataStore, s.logger, keyResolver.Configured(models.ModelProviderOpenAI), providerHTTPClient)
@@ -379,6 +389,13 @@ func (s *Server) setupRoutes() {
 			exportSender = email.Instrument(snd, telemetry.DependencySES)
 		}
 	}
+	// Self-service account deletion (internal/accountdeletion): the owner's flow, and the runner
+	// that purges accounts whose grace period is over. Every instance runs one; row claims keep
+	// two from purging the same account.
+	accountdeletion.InitHooks(accountdeletion.Deps{DataStore: dataStore, Logger: s.logger})
+	accountDeletionService := accountdeletion.NewService(dataStore, exportSender, s.logger, s.config.AccountDeletionGracePeriod)
+	accountDeletionHandler := accountdeletionhandler.NewHandler(accountDeletionService, s.logger)
+	go accountdeletion.NewRunner(dataStore, accountPurger, s.logger, s.config.AccountDeletionPurgeInterval).Run(s.lifecycleCtx)
 	accountExportHandler := accountexport.NewHandler(dataStore, s.logger, fileStore, exportSender, keyResolver.Configured(models.ModelProviderOpenAI), providerHTTPClient, s.lifecycleCtx)
 	oauthService := mcpoauth.New(dataStore, mcpHTTPClient, s.logger, mcpoauth.Config{
 		RedirectURL:         s.config.MCPOAuthRedirectURL,
@@ -458,6 +475,7 @@ func (s *Server) setupRoutes() {
 	agentJobHandler.RegisterRoutes(authRouter)
 	memoryHandler.RegisterRoutes(authRouter)
 	accountExportHandler.RegisterRoutes(authRouter)
+	accountDeletionHandler.RegisterRoutes(authRouter)
 	mcpServerHandler.RegisterRoutes(authRouter)
 	modelRouter := apiRouter.PathPrefix("/model").Subrouter()
 	modelRouter.Use(middleware.OptionalAuthMiddleware(s.db, dataStore, s.logger))
