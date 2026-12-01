@@ -53,10 +53,11 @@ func createAccountBackupTestSchema(t *testing.T, db *sql.DB) {
 			tool_support bool NOT NULL DEFAULT false,
 			vision_support bool NULL,
 			reasoning_support_override text NULL,
-			base_credits_per_slab integer NOT NULL DEFAULT 1,
+			base_credits_per_slab integer NOT NULL DEFAULT 1, credits_per_1k_chars real NOT NULL DEFAULT 0, credits_per_minute real NOT NULL DEFAULT 0,
 			subscription_tier text NOT NULL DEFAULT 'high',
 			deleted bool NOT NULL DEFAULT false,
 			is_default bool NOT NULL DEFAULT false,
+			kind text NOT NULL DEFAULT 'chat', speech_voices json NULL,
 			-- The provider connection serving the model (ADR 0x027); these tests
 			-- use only catalog models, so it stays NULL and needs no foreign key.
 			connection_id uuid NULL
@@ -138,7 +139,8 @@ func createAccountBackupTestSchema(t *testing.T, db *sql.DB) {
 			comment_refs json,
 			chat_messages uuid NOT NULL,
 			chat_message_generation_mood uuid,
-			chat_message_generation_expression uuid
+			chat_message_generation_expression uuid,
+			final_round_offset integer NOT NULL DEFAULT 0
 		)`,
 		`CREATE TABLE chat_message_context_items (
 			id uuid PRIMARY KEY,
