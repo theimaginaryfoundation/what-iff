@@ -1,7 +1,6 @@
 package provider
 
 import (
-	"encoding/base64"
 	"fmt"
 	"strings"
 
@@ -60,7 +59,7 @@ func appendOpenAIResponseInputImages(parts responses.ResponseInputMessageContent
 		if len(im.RawBytes) == 0 {
 			continue
 		}
-		dataURL := fmt.Sprintf("data:%s;base64,%s", normalizeImageMediaType(im.MediaType), base64.StdEncoding.EncodeToString(im.RawBytes))
+		dataURL := imageDataURL(normalizeImageMediaType(im.MediaType), im.RawBytes)
 		img := &responses.ResponseInputImageParam{
 			Detail:   responses.ResponseInputImageDetailAuto,
 			ImageURL: openai.String(dataURL),
@@ -97,6 +96,25 @@ func openAIAcceptsImage(im UserMessageImage) bool {
 	}
 	_, ok := openAISupportedImageMediaTypes[mt]
 	return ok
+}
+
+// OpenAIRejectedImages counts the images SanitizeImagesForOpenAIInput drops from ctx: those
+// with no bytes to send inline, and those of a media type the Responses API rejects.
+func OpenAIRejectedImages(ctx *ModelContext) (noData, unsupportedType int) {
+	if ctx == nil {
+		return 0, 0
+	}
+	for _, seg := range ctx.Segments {
+		for _, im := range seg.UserImages {
+			switch {
+			case len(im.RawBytes) == 0:
+				noData++
+			case !openAIAcceptsImage(im):
+				unsupportedType++
+			}
+		}
+	}
+	return noData, unsupportedType
 }
 
 // SanitizeImagesForOpenAIInput returns a clone of ctx whose image attachments are safe to
@@ -194,6 +212,10 @@ func RenderOpenAIInputItems(ctx *ModelContext) []responses.ResponseInputItemUnio
 				fmt.Sprintf("Conversation checkpoint summary:\n%s", seg.Content),
 				RoleDeveloper,
 			))
+		case SegmentKindPreContext, SegmentKindPostContext:
+			// Developer messages, where the builder put them: pre after the scratchpad and
+			// summary (the cached prefix), post just before the new turn.
+			out = append(out, responses.ResponseInputItemParamOfMessage(seg.Content, RoleDeveloper))
 		case SegmentKindHistoryTurn:
 			appendOpenAIHistoryTurn(&out, seg)
 		case SegmentKindExpressionPortrait:

@@ -293,6 +293,29 @@ describe('ChatSessionService', () => {
         expect(service.pendingAssistantDraftReasoning()).toBe('Fresh start');
     });
 
+    it('sends a follow-up to the running turn and keeps following it (ADR 0x042)', async () => {
+        const activeJob$ = new Subject<any>();
+        jobService.pollJob.mockReturnValue(activeJob$ as any);
+        service.setActive('chat-1');
+        expect(isChatSendSucceeded(await service.sendMessage('research this'))).toBe(true);
+        activeJob$.next({ id: 'job-1', user_id: 'user-1', status: 'processing', job_type: 'chat_message', reference: 'user-msg', created_at: '', updated_at: '' });
+        expect(service.canSteer()).toBe(true);
+
+        messageService.sendMessage.mockClear();
+        jobService.pollJob.mockClear();
+        const result = await service.sendMessage('also check the 2025 numbers');
+
+        expect(isChatSendSucceeded(result)).toBe(true);
+        expect(messageService.sendMessage).toHaveBeenCalledWith('chat-1', expect.objectContaining({ message: 'also check the 2025 numbers', steer: true }));
+        expect(jobService.pollJob).not.toHaveBeenCalled();
+        expect(service.isGenerating()).toBe(true);
+        expect(service.draft()).toBe('');
+
+        // Files wait for the reply to finish.
+        expect((await service.sendMessage('see file', [{ id: 'f', name: 'a.png' } as never])).status).toBe('skipped');
+        activeJob$.complete();
+    });
+
     it('stops reporting generating once core inference completes, before post-inference phases', async () => {
         const activeJob$ = new Subject<any>();
         jobService.pollJob.mockReturnValue(activeJob$ as any);
@@ -802,6 +825,62 @@ describe('ChatSessionService', () => {
         expect(draftService.saveDraft).toHaveBeenCalledWith('chat-1', 'hello');
         expect(jobService.pollJob).not.toHaveBeenCalled();
         expect(streamingService.startStreaming).not.toHaveBeenCalled();
+    });
+
+    describe('sendComment (ADR 0x046)', () => {
+        const comment = { file_id: 'f1', thread_id: 't1', comment_id: 'c1', quote: 'plan', earlier: [] };
+        const ref = { file_id: 'f1', file_name: 'plan.md', thread_id: 't1', comment_id: 'c1', quote: 'plan' };
+
+        it('sends the comment as a message with its thread, leaving the draft alone', async () => {
+            service.setActive('chat-1');
+            service.draft.set('half typed');
+
+            expect(await service.sendComment('chat-1', ' @Scribe why? ', comment, ref)).toEqual({ status: 'sent' });
+            expect(messageService.sendMessage).toHaveBeenCalledWith('chat-1', { message: '@Scribe why?', origin: 'User', comment }, ref);
+            expect(jobService.pollJob).toHaveBeenCalledWith('job-1', 'chat-1', CHAT_JOB_POLL_INTERVAL_MS);
+            expect(service.draft()).toBe('half typed');
+        });
+
+        it('is a follow-up while a reply is running', async () => {
+            const activeJob$ = new Subject<any>();
+            jobService.pollJob.mockReturnValue(activeJob$ as any);
+            service.setActive('chat-1');
+            await service.sendMessage('research this');
+            activeJob$.next({ id: 'job-1', user_id: 'user-1', status: 'processing', job_type: 'chat_message', reference: 'user-msg', created_at: '', updated_at: '' });
+            messageService.sendMessage.mockClear();
+            jobService.pollJob.mockClear();
+
+            expect(await service.sendComment('chat-1', '@Scribe also this', comment, ref)).toEqual({ status: 'sent' });
+            expect(messageService.sendMessage).toHaveBeenCalledWith('chat-1', expect.objectContaining({ comment, steer: true }), ref);
+            expect(jobService.pollJob).not.toHaveBeenCalled();
+            expect(service.isGenerating()).toBe(true);
+            activeJob$.complete();
+        });
+
+        it('shows why a failed send failed and keeps the draft', async () => {
+            service.setActive('chat-1');
+            service.draft.set('half typed');
+            messageService.sendMessage.mockReturnValue(throwError(() => new Error('network down')));
+
+            expect((await service.sendComment('chat-1', '@Scribe why?', comment, ref)).status).toBe('failed');
+            expect(service.error()).toBe('network down');
+            expect(service.draft()).toBe('half typed');
+            expect(service.isGenerating()).toBe(false);
+        });
+
+        it('sends nothing without text', async () => {
+            service.setActive('chat-1');
+            expect((await service.sendComment('chat-1', '   ', comment, ref)).status).toBe('skipped');
+            expect(messageService.sendMessage).not.toHaveBeenCalled();
+        });
+
+        it('sends a comment posted in another chat to that chat, leaving this one as it is', async () => {
+            service.setActive('chat-1');
+            expect(await service.sendComment('chat-0', '@Scribe why?', comment, ref)).toEqual({ status: 'sent' });
+            expect(messageService.sendMessage).toHaveBeenCalledWith('chat-0', { message: '@Scribe why?', origin: 'User', comment }, ref);
+            expect(jobService.pollJob).not.toHaveBeenCalled();
+            expect(service.isGenerating()).toBe(false);
+        });
     });
 
     it('prepends the context prefix to the payload only, never to the saved/restored draft', async () => {

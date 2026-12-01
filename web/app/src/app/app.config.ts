@@ -5,6 +5,7 @@ import { MARKED_EXTENSIONS, SANITIZE, provideMarkdown } from 'ngx-markdown';
 
 import { routes } from './app.routes';
 import { latexMathExtension } from './core/utils/latex-math.helpers';
+import { mermaidExtension } from './core/utils/mermaid.helpers';
 import { authInterceptor } from './core/interceptors/auth.interceptor';
 import { extraHttpInterceptors } from './extensions/http-interceptors';
 import { ExternalAuthProvider } from './core/auth/external-auth.provider';
@@ -14,6 +15,7 @@ import { accessGateProviders } from './extensions/access-gate.providers';
 import { integrationTabProviders } from './extensions/integration-tabs.providers';
 import { threadAutomationProviders } from './extensions/thread-automations.providers';
 import { RemoteSyncWakeService } from './features/remote-sync/remote-sync-wake.service';
+import { MermaidDiagramOpener } from './features/diagrams/mermaid-to-drawio';
 
 export const appConfig: ApplicationConfig = {
   providers: [
@@ -24,7 +26,10 @@ export const appConfig: ApplicationConfig = {
     provideHttpClient(withXhr(), withInterceptors([authInterceptor, ...extraHttpInterceptors])),
     provideMarkdown({
       sanitize: { provide: SANITIZE, useValue: SecurityContext.HTML },
-      markedExtensions: [{ provide: MARKED_EXTENSIONS, useFactory: latexMathExtension, multi: true }],
+      markedExtensions: [
+        { provide: MARKED_EXTENSIONS, useFactory: latexMathExtension, multi: true },
+        { provide: MARKED_EXTENSIONS, useFactory: mermaidExtension, multi: true },
+      ],
     }),
     ...externalAuthProviders,
     ...chatSendGateProviders,
@@ -45,5 +50,12 @@ export const appConfig: ApplicationConfig = {
       deps: [RemoteSyncWakeService],
       useFactory: (wake: RemoteSyncWakeService) => () => wake.start(),
     },
-  ]
+    {
+      // "Edit" on drawn Mermaid diagrams opens them as draw.io diagrams, where there is an editor (ADR 0x049).
+      provide: APP_INITIALIZER,
+      multi: true,
+      deps: [MermaidDiagramOpener],
+      useFactory: (opener: MermaidDiagramOpener) => () => opener.start(),
+    },
+  ],
 };

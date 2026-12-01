@@ -24,6 +24,9 @@ const (
 	FileAttachmentSourceImported FileAttachmentSource = "imported"
 )
 
+// AgentFileMaxBytes caps one agent-authored file, whoever writes it.
+const AgentFileMaxBytes = 1 << 20
+
 // FileAttachment represents a file that has been uploaded and attached to the system
 type FileAttachment struct {
 	ID     uuid.UUID `json:"id"`
@@ -41,12 +44,18 @@ type FileAttachment struct {
 	// FileContent is ephemeral base64 image data used only while forwarding a tool result
 	// into a model vision request. Persisted attachment bytes live exclusively in S3.
 	FileContent string `json:"-"`
+	// Thumbnail is an ephemeral JPEG thumbnail a tool made of an image it produced (generate_image).
+	// When set, the rest of the turn shows the model this instead of the full image, and saving the
+	// reply stores it as the image's thumbnail rather than decoding the image again (what-iff#419).
+	Thumbnail []byte `json:"-"`
 	// ContextOnly marks an existing file a tool fetched for the model to look at (find_context's
 	// fetch mode) rather than something the reply produced. The reply shows it, so the person sees
 	// what the model saw, but as a reference row sharing the original's stored object
 	// (Datastore.CreateContextReference): no new upload, no gallery copy (the gallery leaves these
 	// rows out), and the Discord relay does not post it.
 	ContextOnly bool `json:"-"`
+	// OriginalID is the file this row is a chat copy of (ADR 0x045); nil for an original.
+	OriginalID *uuid.UUID `json:"-"`
 	// S3Key is the canonical object key for the full-resolution file. Set at
 	// upload time so that renaming the display Name never breaks retrieval.
 	S3Key string `json:"s3_key,omitempty"`
@@ -72,8 +81,15 @@ type FileAttachment struct {
 	SkillID *uuid.UUID `json:"skill_id,omitempty"`
 	// SizeBytes is the stored object's size, set for skill bundle files (ADR 0x035 §3).
 	SizeBytes *int64 `json:"size_bytes,omitempty"`
-	// UpdatedAt is when an agent last changed the content; nil for a file never changed.
+	// UpdatedAt is when the content was last changed, by an agent or by the user saving in the
+	// file workspace; nil for a file never changed.
 	UpdatedAt *time.Time `json:"updated_at,omitempty"`
+	// ContentVersion is the file workspace's concurrency token (ADR 0x043 §3): bumped by every
+	// content write. A save sends the version it loaded as If-Match and a mismatch is refused.
+	ContentVersion int `json:"content_version,omitempty"`
+	// ContentSHA256 is the hex SHA-256 of the stored object, set by every content write; empty for
+	// a row uploaded before that and never changed.
+	ContentSHA256 string `json:"content_sha256,omitempty"`
 	// ChunkStatus is the search-chunking state ("pending", "chunked", "failed"); "" for a file
 	// never chunked, such as an agent file.
 	ChunkStatus string `json:"-"`

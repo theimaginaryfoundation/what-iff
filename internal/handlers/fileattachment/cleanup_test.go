@@ -23,6 +23,22 @@ type memRows struct {
 	rows map[uuid.UUID]models.FileAttachment
 }
 
+func (m *memRows) CommentFileID(_ context.Context, _ uuid.UUID, id uuid.UUID) (uuid.UUID, error) {
+	return id, nil
+}
+
+func (m *memRows) GetFileCommentSet(context.Context, uuid.UUID, uuid.UUID) (*models.FileCommentSet, error) {
+	return nil, nil
+}
+
+func (m *memRows) PutFileCommentSet(context.Context, uuid.UUID, uuid.UUID, models.FileCommentSet, int) (int, error) {
+	return 1, nil
+}
+
+func (m *memRows) GetChat(context.Context, uuid.UUID, uuid.UUID) (*models.Chat, error) {
+	return &models.Chat{}, nil
+}
+
 func newMemRows(rows ...models.FileAttachment) *memRows {
 	m := &memRows{rows: map[uuid.UUID]models.FileAttachment{}}
 	for _, r := range rows {
@@ -69,6 +85,12 @@ func (m *memRows) ExistingFileAttachmentIDs(_ context.Context, ids []uuid.UUID) 
 	}
 	return out, nil
 }
+
+func (m *memRows) SwapFileObject(context.Context, uuid.UUID, uuid.UUID, string, string, datastore.SwapFileObjectOptions) (bool, error) {
+	return false, errors.New("not used here")
+}
+
+func (m *memRows) ClearFileChunks(context.Context, uuid.UUID) error { return nil }
 
 func newLocalStore(t *testing.T) storage.FileStore {
 	t.Helper()

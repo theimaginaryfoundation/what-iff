@@ -40,9 +40,15 @@ const (
 	AttrOutcome = attribute.Key("outcome")
 	AttrStage   = attribute.Key("stage")
 	AttrReason  = attribute.Key("reason")
-	AttrTool    = attribute.Key("tool")
-	AttrSegment = attribute.Key("segment")
-	AttrKind    = attribute.Key("kind")
+	// AttrUtilityRole and AttrUtilityScope label utility-model fallbacks.
+	AttrUtilityRole  = attribute.Key("role")
+	AttrUtilityScope = attribute.Key("scope")
+	AttrTool         = attribute.Key("tool")
+	AttrSegment      = attribute.Key("segment")
+	AttrKind         = attribute.Key("kind")
+	// AttrVariant and AttrSource label image reads (ImageResolves); see files.go for their values.
+	AttrVariant = attribute.Key("variant")
+	AttrSource  = attribute.Key("source")
 )
 
 // Dependency names for AttrDependency. Add new ones here so dashboards can rely on the set.
@@ -63,7 +69,9 @@ const (
 	DependencyQwen      = "qwen"
 	DependencyXiaomi    = "xiaomi"
 	DependencyLocalLLM  = "local_llm"
-	DependencyOther     = "other"
+	// DependencyOpenRouter labels calls through an OpenRouter provider connection.
+	DependencyOpenRouter = "openrouter"
+	DependencyOther      = "other"
 )
 
 // Token types for AttrGenAITokenType. "input" and "output" are semconv; cached input and

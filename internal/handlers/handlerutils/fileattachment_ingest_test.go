@@ -113,7 +113,7 @@ func TestProcessUploadBuffersAFileWithoutHTTP(t *testing.T) {
 	require.Equal(t, []byte("hello"), onDisk, "the caller gets the buffered file to store and chunk")
 }
 
-func TestProcessUploadNormalizesImagesToPNG(t *testing.T) {
+func TestProcessUploadNormalizesImages(t *testing.T) {
 	attachment, tempPath, err := ProcessUpload(context.Background(), uuid.New(), bytes.NewReader(pngBytes(t)), "pic.png")
 	require.NoError(t, err)
 	defer os.Remove(tempPath)

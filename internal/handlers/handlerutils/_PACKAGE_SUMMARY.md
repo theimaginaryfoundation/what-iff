@@ -9,7 +9,8 @@
 - **`fileattachment.go`:** Utilities for reading uploads and binding to models (see tests for expected behavior).
   It also owns the upload metrics for every upload path (chat, personality, image gallery), through `telemetry.Global()`.
   `UploadFileAttachment` is the multipart wrapper over `ProcessUpload`, which holds the steps that need no HTTP: type check, buffering to a temp file (at most `MaxUploadBytes`, 30 MB; exported so callers that already hold the bytes can check up front), and image normalization; the temp file is the bytes the caller then stores.
-  Image normalization (`imageutil.NormalizeForUpload`) re-encodes every accepted image (PNG, JPEG, GIF, WebP) as PNG capped at 2048px, so a WebP upload is stored, thumbnailed and sent to vendors as PNG.
+  Image normalization (`imageutil.NormalizeForUpload`) re-encodes every accepted image (PNG, JPEG, GIF, WebP) capped at 2048px (ADR 0x047 §9): a JPEG stays JPEG (quality 90, EXIF orientation applied), anything else becomes a compact PNG (`imageutil.CompactPNG`: exact palette up to 256 colours, near-lossless otherwise).
+  So a WebP upload is stored, thumbnailed and sent to vendors as PNG, and the file is renamed to match.
   `ProcessUpload` returns an `*UploadError` (the status and message a client sees; it wraps `ErrUnsupportedFileType` or `ErrFileTooLarge` where they apply), and `RespondWithUploadError` writes one.
   `StoreChatAttachment` is the storage half for a chat upload: the record, the object-store key (images under the gallery path with a thumbnail, other files under the chat), and chunking.
   The chat upload handler and the plugin attachment seam (`internal/server/plugin_attachments.go`) both call it.
@@ -53,6 +54,7 @@
 
 - **Error details:** `RespondWithErrorDetails` is `RespondWithError` plus `models.ErrorResponse.Details`, for a specific code whose contract includes structured details; the envelope is still built only in `httpresponse.go`.
 - **Missing provider key:** `RespondIfProviderNotConfigured` answers an error caused by `providerkeys.NotConfiguredError` with 409, code `provider_not_configured` and `details.provider`, and reports whether it did; handlers call it before their generic failure response.
+- **Background work that can't run:** `RespondIfUtilityRoleUnavailable` does the same for `models.UtilityRoleUnavailableError`: 409, code `utility_model_not_set`, `utility_role_off` or `utility_model_unavailable`, and `details.role`.
 
 ## Testing
 

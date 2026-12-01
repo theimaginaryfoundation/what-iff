@@ -61,6 +61,9 @@ func (ChatMessage) Fields() []ent.Field {
 		field.JSON("agent_run", &modeltypes.AgentRun{}).
 			Optional().
 			Comment("Structured record of an Advanced-loop turn (ADR 0x026): its steps, plan and end reason. Display and continuation only; NULL on Standard turns."),
+		field.JSON("job_run", &modeltypes.JobRun{}).
+			Optional().
+			Comment("The agent job a scheduled run's reply was written for, with the prompt it ran (ADR 0x040). Display only: never replayed into model context. NULL on every other message."),
 		field.Text("last_error_message").
 			Optional().
 			Nillable().
@@ -76,9 +79,30 @@ func (ChatMessage) Fields() []ent.Field {
 		field.JSON("context_breakdown", &modeltypes.ContextBreakdown{}).
 			Optional().
 			Comment("jsonb snapshot (modeltypes.ContextBreakdown) of the model-context segment/token composition captured at generation time for this assistant message; used by the Context X-ray UI. jsonb (not text) keeps DB-side JSON queries open; a version field inside guards shape evolution."),
+		field.JSON("comment_refs", []modeltypes.CommentRef{}).
+			Optional().
+			Comment("Document comments the message is about (ADR 0x046): on a user message the comment that sent it, on an assistant message the comments it made or replied to. Shown as links to the thread."),
+		// Where the reply's final round starts in message (ADR 0x052 §6), in bytes: text
+		// before it was written before a tool call, and is not read aloud. Zero for a
+		// reply with no tool rounds, and for every message before speech.
+		field.Int("final_round_offset").
+			Default(0).
+			NonNegative(),
 		field.Bool("bookmarked").
 			Default(false).
 			Comment("User-flagged bookmark for navigating long threads; either origin can be bookmarked."),
+		field.Bool("exclude_from_memory").
+			Optional().
+			Nillable().
+			Comment("Set to true on both messages of a turn sent with memory saving off (models.TurnOptions.MemorySave): a checkpoint whose conversation includes a flagged message extracts no memories from it. NULL on every ordinary message. A column, not turn state in memory, because extraction runs at a later checkpoint, possibly in another process."),
+		field.Time("superseded_at").
+			Optional().
+			Nillable().
+			Comment("When the message was taken back (agent.SupersedeTurn, or the reply of a regenerated turn). A superseded message is kept as a past version but left out of the model's context, history listings and later memory extraction. NULL on every live message."),
+		field.UUID("superseded_by", uuid.UUID{}).
+			Optional().
+			Nillable().
+			Comment("The reply that replaced this one when its turn was regenerated, set once the new reply is saved. NULL when nothing replaced it (a turn taken back outright) and on every live message."),
 	}
 }
 

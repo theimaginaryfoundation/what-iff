@@ -87,6 +87,10 @@ func toolContextPolicyFor(toolName string) toolContextPolicy {
 		// File reads can be long (up to ~24k chars) and both go stale once the agent writes again;
 		// keep them for a while, then re-read.
 		return toolContextPolicy{persist: true, ttlTurns: agentStoreReadTTLTurns}
+	case tools.DiagramToolSpec.Name:
+		// A diagram list can be long and goes stale with the next change, like a file read; a
+		// change's ack is small but names elements a later list shows anyway.
+		return toolContextPolicy{persist: true, ttlTurns: agentStoreReadTTLTurns}
 	case tools.LoadSkillToolSpec.Name:
 		// A load_skill result carries the skill's instructions for the rest of its own turn. From
 		// the next turn the skills segment carries them for as long as the skill stays loaded, so
@@ -95,6 +99,12 @@ func toolContextPolicyFor(toolName string) toolContextPolicy {
 		return toolContextPolicy{persist: false}
 	case tools.UnloadSkillToolSpec.Name:
 		return toolContextPolicy{persist: false}
+	case discordPostToolName, slackPostToolName, buzzPostToolName:
+		// Relay post acks: kept so the model knows which earlier replies it posted (and does not
+		// post one twice), but replayed in the past tense (relayPostReplay), because the result
+		// as returned speaks of "the reply you are writing now" and a later turn read it as
+		// applying to its own reply (#389).
+		return toolContextPolicy{persist: true, ttlTurns: noTTL}
 	case tools.ToolNameWebSearch, tools.ToolNameFetchPage:
 		// Web search snapshots and fetched pages go stale; keep for a handful of turns. Pages can
 		// be long (up to ~20k chars), so they must not fall through to the no-expiry default.

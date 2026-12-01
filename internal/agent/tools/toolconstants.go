@@ -61,34 +61,42 @@ Notes:
 - Quality controls cost and detail. Choose the level appropriate to the request; higher quality yields more detail.
 - Use aspect_ratio to match the subject: square for icons/avatars/logos, landscape for scenes/banners, portrait for characters/posters. Defaults to square.
 - To create multiple variations, either set count > 1 or call this tool multiple times with different prompts.
-- Use folder to file the images in a gallery folder (e.g. "charts/oura") instead of leaving them at the top level of the gallery. Folders are created as you use them. Use it for recurring output you do not want cluttering the gallery.`
+- Use folder to file the images in a gallery folder (e.g. "charts/oura") instead of leaving them at the top level of the gallery. Folders are created as you use them. Use it for recurring output you do not want cluttering the gallery.
+
+Editing and reference images:
+- To change an existing image, build on one, or follow a sketch, pass reference_images: images you can see in this conversation, by file name (including ones you generated earlier in this turn). Give each a role:
+  - base: the image to edit. The result keeps it except where asked to change. At most one.
+  - markup: a copy of the image the user drew on (circles, arrows, scribbles, notes) to show where and what to change. The marks are instructions; the tool tells the image model never to draw them.
+  - sketch: the user's rough drawing. The result follows its composition, rendered properly.
+  - reference: a subject, character or style to carry over.
+- mask_image: a mask for the base image, white where it may change and black where it must stay. Use it when the user painted an area to change (files described as a mask). A reference with role "mask" works the same. Always pass the image the mask belongs to as the base: the mask's description names it, and if that image is not in the conversation, ask the user to attach it.
+- The result's inputs list every image as it was sent, mask included; check it matches what you meant.
+- Files the user made in the markup tool say what they are in their description (for example "Mask for photo.png" or "photo.png with the user's markup drawn on it").
+- For an edit, write the prompt as the change to make ("replace the sky with a starry night"), not a description of the whole image. Without aspect_ratio an edit keeps the base image's shape.
+- Not every image provider can edit. If the result says the user's provider cannot, tell the user how to switch (Settings → Image generation) instead of retrying.`
 
 const CreateAgentJobToolDescription = `Schedule a future reminder / follow-up / check-in / task for the current user.
 
-This tool schedules exactly ONE job per tool call.
+This tool schedules exactly ONE job per tool call. When it fires, the job runs as a turn in a conversation the user sees, so write its prompt so that turn makes sense to them.
 
 When to use
-Call this tool when BOTH are true:
-
-1) The user refers to a future time (e.g., "in an hour", "tomorrow", "next week", a clock time, or "every day at 7am"), AND
-2) They are asking you to act at that time (remind / ping / message / follow up / check in / ask them something).
-
-Examples that SHOULD trigger this tool (even if "agent job" or "schedule" isn't mentioned):
+Schedule a job whenever one would be useful to the user: when they ask for one, and when it follows naturally from what you're doing together. For example:
 - "Remind me in an hour to stretch."
 - "Send me a message tomorrow about the report."
-- "In two hours, check in whether I've done X."
 - "Every day at 7am, remind me to do Y."
-- "Once a week on Monday, ask me if I finished Z."
+- They say the results come in on Friday: a Friday check-in to go over them.
+- You've started something that needs a look later (a deploy, a long-running task, a reply they're waiting on): a follow-up when it's due.
 
-If the request is vague but clearly about a future reminder (e.g., "remind me about this later", "follow up at some point"), ask the user to pick a time before calling the tool.
+When the user asked for it, schedule it. When it's your idea, or the time, the wording or how often it should run is unclear, ask first: with ask_user when you have it (an approval saying what you'd schedule and when, or a question with the likely times as options), otherwise in your reply. Don't pester: offer a job when it would really help, not after every message.
 
-If the what of the reminder is unclear (e.g., "remind me later about this" with no context), briefly clarify or infer a short summary from recent conversation, and include that in the prompt.
+If the request is clearly about later but has no time (e.g., "remind me about this later"), ask for one, or offer a sensible default.
 
-If the user is only describing plans and not asking you to act later (e.g., "I should do this in an hour", "Tomorrow I'll work on Y"), do NOT schedule unless they confirm they want a reminder.
+If the what is unclear (e.g., "remind me later about this" with no context), infer a short summary from the conversation and put it in the prompt.
 
-Do NOT use this tool for general planning/scheduling advice (e.g., "Help me plan my week", "What's a good schedule for X?") unless the user then asks for a specific reminder.
-
-Do NOT use this tool for reminders that are only for you or other agents; it is only for reminders sent to the user.
+Be careful with jobs that make jobs:
+- When you are running as a scheduled job yourself, don't create another job unless that job's instructions ask for it (a snooze, a follow-up it was set up to arrange).
+- Never write a job prompt that tells the future run to schedule further jobs; to repeat something, create one recurring job instead of a chain of one-off jobs.
+- Before creating a job, check list (kind="jobs") for one that already covers it, and change that one (update_agent_job) instead of adding a duplicate.
 
 When a reminder you created fires and the user replies with "remind me again in X" or "snooze this to Y", use this tool again to schedule the new reminder.
 
@@ -132,7 +140,10 @@ User: "Remind me in an hour to take a break from coding." →
 }
 
 Schedule times are interpreted using the user's saved timezone (no timezone argument needed).
-`
+
+
+Parameters
+Only when the user asks for a configurable job (one with inputs they want to change without rewriting the prompt, or one meant to be shared): write {{name}} placeholders in the prompt, define each in parameters, and fill them with parameter_values. A job with a parameter that has no value is saved with status "needs_values" and won't run until the user fills it in.`
 
 var UpdateScratchpadToolSpec = FunctionToolSpec{
 	Name:        "update_scratchpad",
@@ -199,8 +210,66 @@ var GenerateImageToolSpec = FunctionToolSpec{
 			"type":        "string",
 			"description": "Optional gallery folder to file the images in, e.g. 'charts' or 'charts/oura' ('/' nests; case-insensitive). Omit to leave them at the top level.",
 		},
+		"reference_images": map[string]interface{}{
+			"type":        "array",
+			"description": "Optional input images (up to 3) that turn the request into an edit or a generation from references. See the tool description for roles.",
+			"maxItems":    3,
+			"items": map[string]interface{}{
+				"type": "object",
+				"properties": map[string]interface{}{
+					"image": map[string]interface{}{"type": "string", "description": "The image's file name as shown in this conversation (or its id)."},
+					"role":  map[string]interface{}{"type": "string", "enum": []string{"base", "markup", "sketch", "reference", "mask"}, "description": "What the image is for. Defaults to reference. mask is the same as passing the image as mask_image."},
+				},
+				"required": []string{"image"},
+			},
+		},
+		"mask_image": map[string]interface{}{
+			"type":        "string",
+			"description": "Optional file name of a mask for the base image: white marks the area that may change, black the area to keep.",
+		},
 	},
 	Required: []string{"prompt"},
+}
+
+// jobParametersSchema / jobParameterValuesSchema describe job parameters (ADR 0x044) for the
+// create and update job tools.
+var jobParametersSchema = map[string]interface{}{
+	"type":        "array",
+	"description": "Definitions for the prompt's {{name}} placeholders. Every placeholder in the prompt needs one; a definition the prompt doesn't use is allowed.",
+	"items": map[string]interface{}{
+		"type": "object",
+		"properties": map[string]interface{}{
+			"name":        map[string]interface{}{"type": "string", "description": "The placeholder name: a letter or underscore, then letters, digits or underscores."},
+			"label":       map[string]interface{}{"type": "string", "description": "What the job's form shows; defaults to the name."},
+			"description": map[string]interface{}{"type": "string", "description": "Optional help text for the field."},
+			"type": map[string]interface{}{
+				"type":        "string",
+				"enum":        []string{"single_select", "multi_select", "text", "list"},
+				"description": "single_select: one of options. multi_select: one or more of options. text: one free value. list: any number of free values.",
+			},
+			"options": map[string]interface{}{"type": "array", "items": map[string]interface{}{"type": "string"}, "description": "The choices, for single_select and multi_select."},
+			"format": map[string]interface{}{
+				"type":        "string",
+				"enum":        []string{"comma", "bullets"},
+				"description": "multi_select and list only: comma joins the values on one line (default for multi_select); bullets makes a Markdown bullet list (default for list).",
+			},
+		},
+		"required": []string{"name", "type"},
+	},
+}
+
+var jobParameterValuesSchema = map[string]interface{}{
+	"type":        "array",
+	"description": "Values for the job's parameters, by name: value for text and single_select, items for multi_select and list. A job can't run until every parameter has a value.",
+	"items": map[string]interface{}{
+		"type": "object",
+		"properties": map[string]interface{}{
+			"name":  map[string]interface{}{"type": "string"},
+			"value": map[string]interface{}{"type": "string", "description": "For text and single_select (one of the options)."},
+			"items": map[string]interface{}{"type": "array", "items": map[string]interface{}{"type": "string"}, "description": "For multi_select (options) and list."},
+		},
+		"required": []string{"name"},
+	},
 }
 
 var CreateAgentJobToolSpec = FunctionToolSpec{
@@ -238,6 +307,8 @@ var CreateAgentJobToolSpec = FunctionToolSpec{
 			"type":        "string",
 			"description": "Where the job runs: \"current\" for this conversation, the id of another conversation (from list kind=\"conversations\"; not a sandboxed one), or \"new\" (the default when omitted) for a dedicated thread made on its first run.",
 		},
+		"parameters":       jobParametersSchema,
+		"parameter_values": jobParameterValuesSchema,
 	},
 	Required: []string{"schedule_input", "prompt"},
 }
@@ -255,6 +326,8 @@ Notes:
 - model_override: a model name or id; "" goes back to the default model.
 - skill_ids replaces the job's skills with exactly this list; [] removes them all.
 - status: "paused" stops the job from running until it is set back to "active".
+- parameters replaces the job's parameter definitions. parameter_values sets the named values and keeps the others; an empty value clears one.
+- A job with a parameter that has no value has status "needs_values" and can't run or be set to "active" until it gets one.
 - The result shows the job as it now stands.`
 
 var UpdateAgentJobToolSpec = FunctionToolSpec{
@@ -295,6 +368,8 @@ var UpdateAgentJobToolSpec = FunctionToolSpec{
 			"enum":        []string{"active", "paused"},
 			"description": "\"paused\" to stop the job running, \"active\" to resume it.",
 		},
+		"parameters":       jobParametersSchema,
+		"parameter_values": jobParameterValuesSchema,
 	},
 	Required: []string{"job_id"},
 }

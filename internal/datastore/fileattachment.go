@@ -44,6 +44,7 @@ func toFileAttachmentModel(e *ent.FileAttachment) *models.FileAttachment {
 		S3Key:       e.S3Key,
 		Folder:      e.Folder,
 		ContextOnly: e.ContextOnly,
+		OriginalID:  e.OriginalID,
 		CreatedAt:   e.CreatedAt,
 
 		Origin:                 models.FileOrigin(e.Origin),
@@ -52,6 +53,8 @@ func toFileAttachmentModel(e *ent.FileAttachment) *models.FileAttachment {
 		CreatedByPersonalityID: e.CreatedByPersonalityID,
 		CreatedByChatID:        e.CreatedByChatID,
 		UpdatedAt:              e.UpdatedAt,
+		ContentVersion:         e.ContentVersion,
+		ContentSHA256:          e.ContentSha256,
 	}
 
 	if e.FileID != "" {
@@ -209,6 +212,9 @@ func (d *Datastore) CreateFileAttachment(ctx context.Context, userID uuid.UUID, 
 
 	if fileAttachment.S3Key != "" {
 		create.SetS3Key(fileAttachment.S3Key)
+	}
+	if fileAttachment.OriginalID != nil {
+		create.SetOriginalID(*fileAttachment.OriginalID)
 	}
 
 	if fileAttachment.Folder != "" {
@@ -729,6 +735,14 @@ func (d *Datastore) DeleteFileAttachment(ctx context.Context, userID, id uuid.UU
 		return ErrFileAttachmentNotFound
 	}
 
+	if err := handOverCopies(ctx, tx, userID, id, nil); err != nil {
+		d.logger.Error("failed to hand a file's copies to a new original", zap.Error(err))
+		if rerr := tx.Rollback(); rerr != nil {
+			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+		}
+		return err
+	}
+
 	// Delete file attachment
 	err = tx.FileAttachment.DeleteOneID(id).Exec(ctx)
 	if err != nil {
@@ -767,63 +781,6 @@ func (d *Datastore) SetFileAttachmentS3Key(ctx context.Context, userID, id uuid.
 	return nil
 }
 
-// UpdateFileAttachmentName renames the display name of a file attachment. The S3 key
-// is left unchanged so existing objects remain retrievable.
-func (d *Datastore) UpdateFileAttachmentName(ctx context.Context, userID, id uuid.UUID, name string) (*models.FileAttachment, error) {
-	tx, err := d.dbClient.Tx(ctx)
-	if err != nil {
-		d.logger.Error(i18n.T("tx.start_failed"), zap.Error(err))
-		return nil, err
-	}
-	defer func() {
-		if v := recover(); v != nil {
-			tx.Rollback()
-			panic(v)
-		}
-	}()
-
-	exists, err := tx.FileAttachment.Query().
-		Where(entfileattachment.ID(id), entfileattachment.HasOwnerWith(user.ID(userID))).
-		Exist(ctx)
-	if err != nil {
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-		}
-		return nil, err
-	}
-	if !exists {
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-		}
-		return nil, ErrFileAttachmentNotFound
-	}
-
-	updated, err := tx.FileAttachment.UpdateOneID(id).SetName(name).Save(ctx)
-	if err != nil {
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-		}
-		return nil, err
-	}
-
-	result, err := tx.FileAttachment.Query().
-		Where(entfileattachment.ID(updated.ID)).
-		WithOwner().
-		WithChatMessage(func(q *ent.ChatMessageQuery) { q.WithChat() }).
-		Only(ctx)
-	if err != nil {
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-		}
-		return nil, err
-	}
-
-	if err := tx.Commit(); err != nil {
-		return nil, err
-	}
-	return toFileAttachmentModel(result), nil
-}
-
 // CreateFileAttachmentReference creates a lightweight file_attachment row that
 // references the same S3 object as srcID. Used when attaching a gallery image
 // to a new chat without copying the S3 object.
@@ -833,12 +790,18 @@ func (d *Datastore) CreateFileAttachmentReference(ctx context.Context, userID, s
 		return nil, err
 	}
 
+	// A copy of a copy is a copy of the same original.
+	original := src.ID
+	if src.OriginalID != nil {
+		original = *src.OriginalID
+	}
 	ref := models.FileAttachment{
-		UserID:   userID,
-		Name:     src.Name,
-		FileType: src.FileType,
-		FileID:   src.FileID,
-		S3Key:    src.S3Key,
+		UserID:     userID,
+		Name:       src.Name,
+		FileType:   src.FileType,
+		FileID:     src.FileID,
+		S3Key:      src.S3Key,
+		OriginalID: &original,
 	}
 	if ref.S3Key == "" {
 		ref.S3Key = d.legacyReferenceKey(userID, src)

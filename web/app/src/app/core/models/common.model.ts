@@ -43,6 +43,12 @@ export type SpecificErrorCode =
   | 'quota_exceeded'
   | 'system_prompt_too_long'
   | 'provider_not_configured'
+  | 'utility_model_not_set'
+  | 'utility_role_off'
+  | 'utility_model_unavailable'
+  | 'model_wrong_kind'
+  | 'audio_format_unsupported'
+  | 'clip_too_long'
   | 'reauthentication_required'
   | 'provider_unreachable'
   | 'provider_key_rejected'
@@ -50,7 +56,12 @@ export type SpecificErrorCode =
   | 'provider_unavailable'
   | 'custom_address_not_allowed'
   | 'provider_connection_exists'
-  | 'buzz_terms_required';
+  | 'buzz_terms_required'
+  | 'default_model_in_use'
+  | 'no_model_selected'
+  | 'mcp_oauth_not_required'
+  | 'mcp_oauth_client_id_required'
+  | 'mcp_oauth_discovery_failed';
 
 export interface PaginatedResponse<T> {
   results: T[];

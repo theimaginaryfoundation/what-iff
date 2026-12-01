@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"mime"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
+	"github.com/theimaginaryfoundation/what-iff/internal/netguard"
 	"go.uber.org/zap"
 )
 
@@ -37,6 +39,8 @@ type ConnectorTool struct {
 	Description     string
 	Properties      map[string]any
 	Required        []string
+	// UIResourceURI is the tool's MCP App view (ui://), when it has one (ADR 0x042).
+	UIResourceURI string
 }
 
 type DiscoveryResult struct {
@@ -44,37 +48,46 @@ type DiscoveryResult struct {
 	Errors map[uuid.UUID]string
 }
 
-type CallToolResult struct {
-	Output               string
-	GeneratedAttachments []*models.FileAttachment
-}
-
 type Client struct {
 	httpClient *http.Client
-	logger     *zap.Logger
-	ttl        time.Duration
+	// streamClient makes tools/call requests: the same transport without an overall timeout,
+	// since a streamed call may wait on the person (elicitation). An idle timeout bounds it instead.
+	streamClient *http.Client
+	logger       *zap.Logger
+	ttl          time.Duration
 
 	mu    sync.RWMutex
 	cache map[string]cacheEntry
 }
 
 type cacheEntry struct {
-	tools   []ConnectorTool
+	// tools are the tools the model may call (a tool visible only to apps is left out).
+	tools []ConnectorTool
+	// meta is every tool's MCP App metadata by its own name, app-only tools included.
+	meta map[string]toolUIMeta
+	// defs is every tool's definition by its own name, for an MCP App view's toolInfo.
+	defs    map[string]AppToolDefinition
 	expires time.Time
 }
 
+// New builds a client. A nil httpClient means a public-addresses-only one
+// (netguard.PublicOnlyControl): connector URLs are user-chosen, so the default fails closed, and
+// only an explicit client (a local-development opt-in, or a test's loopback server) widens it.
 func New(httpClient *http.Client, logger *zap.Logger) *Client {
 	if httpClient == nil {
-		httpClient = &http.Client{Timeout: 15 * time.Second}
+		httpClient = netguard.NewHTTPClient(netguard.PublicOnlyControl, 15*time.Second)
 	}
 	if logger == nil {
 		logger = zap.NewNop()
 	}
+	streamClient := *httpClient
+	streamClient.Timeout = 0
 	return &Client{
-		httpClient: httpClient,
-		logger:     logger,
-		ttl:        defaultDiscoveryTTL,
-		cache:      make(map[string]cacheEntry),
+		httpClient:   httpClient,
+		streamClient: &streamClient,
+		logger:       logger,
+		ttl:          defaultDiscoveryTTL,
+		cache:        make(map[string]cacheEntry),
 	}
 }
 
@@ -168,9 +181,18 @@ func (c *Client) discoverConnectorTools(ctx context.Context, userID uuid.UUID, s
 
 	prefix := connectorPrefix(server)
 	out := make([]ConnectorTool, 0, len(rawTools))
+	meta := make(map[string]toolUIMeta, len(rawTools))
+	defs := make(map[string]AppToolDefinition, len(rawTools))
 	for _, t := range rawTools {
 		name := strings.TrimSpace(t.Name)
 		if name == "" {
+			continue
+		}
+		ui := parseToolUIMeta(t.Meta)
+		meta[name] = ui
+		defs[name] = appToolDefinition(t)
+		if !ui.visibleTo("model") {
+			// An MCP App's helper tool, for its view to call: never offered to the model.
 			continue
 		}
 		fullName := "mcp__" + prefix + "__" + sanitizeForToolName(name)
@@ -184,12 +206,15 @@ func (c *Client) discoverConnectorTools(ctx context.Context, userID uuid.UUID, s
 			Description:     mcpToolDescription(server, t),
 			Properties:      props,
 			Required:        req,
+			UIResourceURI:   ui.ResourceURI,
 		})
 	}
 
 	c.mu.Lock()
 	c.cache[cacheKey] = cacheEntry{
 		tools:   out,
+		meta:    meta,
+		defs:    defs,
 		expires: now.Add(c.ttl),
 	}
 	c.mu.Unlock()
@@ -202,7 +227,7 @@ func (c *Client) CallToolByFullName(ctx context.Context, servers []*models.MCPSe
 	if err != nil {
 		return "", err
 	}
-	return result.Output, nil
+	return result.Output, result.Err()
 }
 
 func (c *Client) CallToolByFullNameWithSessionState(ctx context.Context, servers []*models.MCPServer, fullName string, rawArgs json.RawMessage, sessions SessionState) (string, error) {
@@ -210,7 +235,7 @@ func (c *Client) CallToolByFullNameWithSessionState(ctx context.Context, servers
 	if err != nil {
 		return "", err
 	}
-	return result.Output, nil
+	return result.Output, result.Err()
 }
 
 func (c *Client) CallToolByFullNameDetailed(ctx context.Context, servers []*models.MCPServer, fullName string, rawArgs json.RawMessage) (CallToolResult, error) {
@@ -234,13 +259,25 @@ func (c *Client) CallToolByFullNameWithSessionStateDetailed(ctx context.Context,
 		return CallToolResult{}, err
 	}
 	original := toolName
+	uiResource := ""
 	for _, t := range tools {
 		if t.FullName == fullName {
 			original = t.Name
+			uiResource = t.UIResourceURI
 			break
 		}
 	}
-	return c.callToolRPC(ctx, server, original, rawArgs, sessions)
+	if c.appOnlyTool(server, original) {
+		return CallToolResult{}, fmt.Errorf("tool %q is only for its MCP App, not for the model", original)
+	}
+	res, err := c.callToolRPC(ctx, server, original, rawArgs, sessions)
+	if err != nil {
+		return res, err
+	}
+	res.ToolName = original
+	res.UIResourceURI = uiResource
+	res.ServerID = server.ID
+	return res, nil
 }
 
 func findServerByPrefix(servers []*models.MCPServer, prefix string) *models.MCPServer {
@@ -341,14 +378,17 @@ type rpcResponse struct {
 }
 
 type rpcError struct {
-	Code    int    `json:"code"`
-	Message string `json:"message"`
+	Code    int             `json:"code"`
+	Message string          `json:"message"`
+	Data    json.RawMessage `json:"data,omitempty"`
 }
 
 type mcpToolDefinition struct {
 	Name        string         `json:"name"`
+	Title       string         `json:"title,omitempty"`
 	Description string         `json:"description"`
 	InputSchema map[string]any `json:"inputSchema"`
+	Meta        map[string]any `json:"_meta,omitempty"`
 }
 
 func (c *Client) listToolsRPC(ctx context.Context, server *models.MCPServer, sessions SessionState) ([]mcpToolDefinition, error) {
@@ -369,16 +409,23 @@ func (c *Client) listToolsRPC(ctx context.Context, server *models.MCPServer, ses
 }
 
 func (c *Client) initializeRPC(ctx context.Context, server *models.MCPServer, sessions SessionState) error {
-	_, err := c.rpcCall(ctx, server, "initialize", map[string]any{
-		"protocolVersion": "2024-11-05",
+	result, err := c.rpcCall(ctx, server, "initialize", map[string]any{
+		"protocolVersion": ProtocolVersion,
 		"clientInfo": map[string]any{
 			"name":    "what-iff",
 			"version": "1.0.0",
 		},
-		"capabilities": map[string]any{},
+		"capabilities": clientCapabilities(),
 	}, sessions)
 	if err != nil {
 		return err
+	}
+	// Later requests carry the version the server chose (it may be older than ours).
+	var init struct {
+		ProtocolVersion string `json:"protocolVersion"`
+	}
+	if json.Unmarshal(result, &init) == nil {
+		setProtocolVersion(sessions, server, init.ProtocolVersion)
 	}
 	// Best-effort notification: some servers expect this, others ignore it.
 	_ = c.rpcNotify(ctx, server, "notifications/initialized", map[string]any{}, sessions)
@@ -395,49 +442,26 @@ func (c *Client) callToolRPC(ctx context.Context, server *models.MCPServer, tool
 		// such as empty strings are not transformed by intermediate map decoding.
 		args = json.RawMessage(trimmed)
 	}
-	result, err := c.rpcCall(ctx, server, "tools/call", map[string]any{
+	params := map[string]any{
 		"name":      toolName,
 		"arguments": args,
-	}, sessions)
+	}
+	result, err := c.rpcCallTool(ctx, server, params, sessions, toolName)
 	if err != nil {
-		return CallToolResult{}, err
-	}
-	if parsed, ok := c.parseToolCallResult(result); ok {
-		return parsed, nil
-	}
-	return CallToolResult{Output: string(result)}, nil
-}
-
-func (c *Client) parseToolCallResult(result json.RawMessage) (CallToolResult, bool) {
-	var parsed struct {
-		Content []map[string]any `json:"content"`
-	}
-	if err := json.Unmarshal(result, &parsed); err != nil || len(parsed.Content) == 0 {
-		return CallToolResult{}, false
-	}
-
-	callResult := CallToolResult{
-		GeneratedAttachments: make([]*models.FileAttachment, 0),
-	}
-	var textParts []string
-	for _, block := range parsed.Content {
-		blockType := strings.ToLower(strings.TrimSpace(anyString(block["type"])))
-		switch blockType {
-		case "text":
-			if text := strings.TrimSpace(anyString(block["text"])); text != "" {
-				textParts = append(textParts, text)
-			}
-		case "image", "audio", "blob":
-			if att := c.attachmentFromContentBlock(blockType, block); att != nil {
-				callResult.GeneratedAttachments = append(callResult.GeneratedAttachments, att)
-			}
+		// A server that needs the person to do something on its own site first (sign in, enter a
+		// key) refuses the call with URL elicitations to complete; once they have, try once more.
+		if c.completeURLElicitations(ctx, server, toolName, err) {
+			result, err = c.rpcCallTool(ctx, server, params, sessions, toolName)
+		}
+		if err != nil {
+			return CallToolResult{}, err
 		}
 	}
-	callResult.Output = strings.Join(textParts, "\n")
-	if callResult.Output != "" || len(callResult.GeneratedAttachments) > 0 {
-		return callResult, true
+	if parsed, ok := c.parseToolCallResult(result); ok {
+		parsed.Raw = result
+		return parsed, nil
 	}
-	return CallToolResult{}, false
+	return CallToolResult{Output: string(result), Raw: result}, nil
 }
 
 func (c *Client) attachmentFromContentBlock(blockType string, block map[string]any) *models.FileAttachment {
@@ -523,21 +547,9 @@ func (c *Client) rpcNotify(ctx context.Context, server *models.MCPServer, method
 	if err != nil {
 		return err
 	}
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimSpace(server.ServerURL), bytes.NewReader(payload))
+	httpReq, err := c.newRPCRequest(ctx, server, payload, sessions)
 	if err != nil {
 		return err
-	}
-	httpReq.Header.Set("Content-Type", "application/json")
-	httpReq.Header.Set("Accept", streamableAccept)
-	if sessionID := getSessionID(sessions, server); sessionID != "" {
-		httpReq.Header.Set(mcpSessionHeader, sessionID)
-	}
-	token, err := authHeaderForServer(server, time.Now().UTC())
-	if err != nil {
-		return err
-	}
-	if token != "" {
-		httpReq.Header.Set("Authorization", token)
 	}
 	resp, err := c.httpClient.Do(httpReq)
 	if err != nil {
@@ -550,7 +562,86 @@ func (c *Client) rpcNotify(ctx context.Context, server *models.MCPServer, method
 	return nil
 }
 
+// RPCError is a JSON-RPC error the server answered a request with.
+type RPCError struct {
+	Method  string
+	Code    int
+	Message string
+	Data    json.RawMessage
+}
+
+func (e *RPCError) Error() string {
+	return fmt.Sprintf("mcp rpc %s failed: %s (%d)", e.Method, e.Message, e.Code)
+}
+
 func (c *Client) rpcCall(ctx context.Context, server *models.MCPServer, method string, params any, sessions SessionState) (json.RawMessage, error) {
+	return c.rpcExchange(ctx, c.httpClient, nil, server, method, params, sessions, "")
+}
+
+// StatusError is an HTTP status outside 2xx answering an MCP request.
+type StatusError struct {
+	Method string
+	Status int
+	Detail string
+}
+
+func (e *StatusError) Error() string {
+	if e.Detail != "" {
+		return fmt.Sprintf("mcp server returned status %d for %s: %s", e.Status, e.Method, e.Detail)
+	}
+	return fmt.Sprintf("mcp server returned status %d for %s", e.Status, e.Method)
+}
+
+// ensureSession runs the initialize handshake for server once per SessionState. Sessions last
+// one turn, but the tool list is cached across turns, so a turn whose tools came from the cache
+// has not initialized yet; a server with sessions (Mcp-Session-Id) refuses calls made without one.
+func (c *Client) ensureSession(ctx context.Context, server *models.MCPServer, sessions SessionState) {
+	if sessions == nil || getSessionID(sessions, server) != "" || getProtocolVersion(sessions, server) != "" {
+		return
+	}
+	if err := c.initializeRPC(ctx, server, sessions); err != nil {
+		c.logger.Debug("mcp initialize failed before tools/call; calling anyway", zap.String("server_id", server.ID.String()), zap.Error(err))
+	}
+}
+
+// clearSession forgets server's session so the next ensureSession starts a new one.
+func clearSession(sessions SessionState, server *models.MCPServer) {
+	if sessions == nil {
+		return
+	}
+	delete(sessions, sessionKeyForServer(server))
+	delete(sessions, protocolVersionKey(server))
+}
+
+// rpcCallTool makes a tools/call in an initialized session. A 404 to a call that carried a
+// session ID means the server ended that session (MCP transports spec): start a new one and
+// call once more.
+func (c *Client) rpcCallTool(ctx context.Context, server *models.MCPServer, params any, sessions SessionState, toolName string) (json.RawMessage, error) {
+	c.ensureSession(ctx, server, sessions)
+	hadSession := getSessionID(sessions, server) != ""
+	result, err := c.rpcCallToolOnce(ctx, server, params, sessions, toolName)
+	var statusErr *StatusError
+	if hadSession && errors.As(err, &statusErr) && statusErr.Status == http.StatusNotFound {
+		clearSession(sessions, server)
+		c.ensureSession(ctx, server, sessions)
+		return c.rpcCallToolOnce(ctx, server, params, sessions, toolName)
+	}
+	return result, err
+}
+
+// rpcCallToolOnce makes one tools/call: on the client without an overall timeout, bounded instead
+// by streamIdleTimeout of silence (paused while the person answers an elicitation) and by ctx.
+func (c *Client) rpcCallToolOnce(ctx context.Context, server *models.MCPServer, params any, sessions SessionState, toolName string) (json.RawMessage, error) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	idle := newIdleTimer(streamIdleTimeout, cancel)
+	defer idle.stop()
+	return c.rpcExchange(ctx, c.streamClient, idle, server, "tools/call", params, sessions, toolName)
+}
+
+// rpcExchange sends one request and reads its response: a JSON body, or an SSE stream read event
+// by event, answering the server's own requests on the way (readStreamedResponse).
+func (c *Client) rpcExchange(ctx context.Context, client *http.Client, idle *idleTimer, server *models.MCPServer, method string, params any, sessions SessionState, toolName string) (json.RawMessage, error) {
 	req := rpcRequest{
 		JSONRPC: "2.0",
 		ID:      uuid.NewString(),
@@ -561,24 +652,15 @@ func (c *Client) rpcCall(ctx context.Context, server *models.MCPServer, method s
 	if err != nil {
 		return nil, err
 	}
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimSpace(server.ServerURL), bytes.NewReader(payload))
+	httpReq, err := c.newRPCRequest(ctx, server, payload, sessions)
 	if err != nil {
 		return nil, err
 	}
-	httpReq.Header.Set("Content-Type", "application/json")
-	httpReq.Header.Set("Accept", streamableAccept)
-	if sessionID := getSessionID(sessions, server); sessionID != "" {
-		httpReq.Header.Set(mcpSessionHeader, sessionID)
-	}
-	token, err := authHeaderForServer(server, time.Now().UTC())
+	resp, err := client.Do(httpReq)
 	if err != nil {
-		return nil, err
-	}
-	if token != "" {
-		httpReq.Header.Set("Authorization", token)
-	}
-	resp, err := c.httpClient.Do(httpReq)
-	if err != nil {
+		if idle.fired() {
+			return nil, fmt.Errorf("mcp server sent nothing for %s", streamIdleTimeout)
+		}
 		return nil, err
 	}
 	defer resp.Body.Close()
@@ -590,22 +672,27 @@ func (c *Client) rpcCall(ctx context.Context, server *models.MCPServer, method s
 		if err != nil {
 			return nil, err
 		}
-		detail := strings.TrimSpace(string(body))
-		if detail != "" {
-			return nil, fmt.Errorf("mcp server returned status %d for %s: %s", resp.StatusCode, method, truncateForError(detail, 1024))
+		return nil, &StatusError{Method: method, Status: resp.StatusCode, Detail: truncateForError(strings.TrimSpace(string(body)), 1024)}
+	}
+	var rpcResp rpcResponse
+	if strings.Contains(strings.ToLower(resp.Header.Get("Content-Type")), "text/event-stream") {
+		stream := &streamCall{c: c, server: server, sessions: sessions, toolName: toolName, handler: elicitationHandlerFrom(ctx), idle: idle}
+		rpcResp, err = stream.readStreamedResponse(ctx, resp.Body)
+		if err != nil {
+			return nil, err
 		}
-		return nil, fmt.Errorf("mcp server returned status %d for %s", resp.StatusCode, method)
-	}
-	body, err := readBoundedBody(resp.Body, maxRPCResponseBytes)
-	if err != nil {
-		return nil, err
-	}
-	rpcResp, err := parseRPCResponse(body, resp.Header.Get("Content-Type"))
-	if err != nil {
-		return nil, err
+	} else {
+		body, err := readBoundedBody(resp.Body, maxRPCResponseBytes)
+		if err != nil {
+			return nil, err
+		}
+		rpcResp, err = parseRPCResponse(body, resp.Header.Get("Content-Type"))
+		if err != nil {
+			return nil, err
+		}
 	}
 	if rpcResp.Error != nil {
-		return nil, fmt.Errorf("mcp rpc %s failed: %s (%d)", method, rpcResp.Error.Message, rpcResp.Error.Code)
+		return nil, &RPCError{Method: method, Code: rpcResp.Error.Code, Message: rpcResp.Error.Message, Data: rpcResp.Error.Data}
 	}
 	return rpcResp.Result, nil
 }
