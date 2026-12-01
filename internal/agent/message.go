@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/theimaginaryfoundation/what-iff/internal/agent/filechunker"
 	"github.com/theimaginaryfoundation/what-iff/internal/agent/mcpclient"
@@ -147,6 +148,9 @@ type Agent struct {
 	// imageGenerators are the image vendors this deployment can call, keyed by
 	// vendor; the user's preference picks one (imageGeneratorForUser).
 	imageGenerators map[models.ModelProvider]provider.ImageGenerator
+	// speechEndpoints are where each built-in provider's speech calls go (ADR 0x052),
+	// through the credentialed client; a connection model's go to its connection.
+	speechEndpoints map[models.ModelProvider]provider.SpeechEndpoint
 	// keyResolver answers which vendors the caller holds a key for; nil (an Agent
 	// built without NewAgent) treats every registered image generator as usable.
 	keyResolver providerkeys.Resolver
@@ -411,6 +415,7 @@ func NewAgent(ds *datastore.Datastore, logger *zap.Logger, tel *telemetry.Teleme
 	}
 
 	a.imageGenerators = buildImageGenerators(cfg, a)
+	a.speechEndpoints = buildSpeechEndpoints(cfg)
 	a.keyResolver = cfg.KeyResolver
 	a.connections = cfg.Connections
 	a.connectionClient = cfg.ConnectionHTTPClient
@@ -1317,9 +1322,29 @@ func (a *Agent) generateAssistantForMessage(ctx context.Context, userID uuid.UUI
 	}
 	a.recordModelContextSegmentEstimates(ctx, modelContext)
 
+	// A chat that reads replies aloud as they arrive gets the reply's track now, so the
+	// client watching the turn can claim it and hear the reply as it streams (ADR 0x052 §8).
+	live := a.beginTurnSpeech(ctx, userID, chatJob, chatCtx)
+	ctx = withLiveSpeech(ctx, live)
+	if live != nil {
+		defer func() {
+			// A panic is recovered further up; the speaker still has to hear the turn is over,
+			// or it waits for it as long as the process lives.
+			if r := recover(); r != nil {
+				live.end(context.WithoutCancel(ctx), nil)
+				panic(r)
+			}
+		}()
+	}
+
 	agentMessage, result, err := a.dispatchAssistantGeneration(ctx, userID, chatJob, chatMessage, chatCtx, modelContext)
 	if err == nil && agentMessage != nil {
 		a.persistContextBreakdown(ctx, userID, agentMessage, chatCtx, modelContext, result)
+	}
+	if err != nil {
+		live.end(ctx, nil)
+	} else {
+		live.end(ctx, agentMessage)
 	}
 	return agentMessage, result, err
 }
@@ -1395,6 +1420,7 @@ func (a *Agent) runGeneration(ctx context.Context, userID uuid.UUID, chatJob *mo
 			zap.String("provider", opts.provider), zap.String("model", chatCtx.model))
 	}
 	draftBuffer := newJobDraftDeltaBuffer(a.lifecycleCtx, a.ds, a.logger, chatJob, jobDraftDeltaFlushMinChars, jobDraftDeltaFlushMaxWait)
+	liveSpeechFrom(ctx).attach(draftBuffer)
 	adapter.SetTextDeltaHandler(draftBuffer.HandleDelta)
 	defer draftBuffer.Flush()
 	// Stream reasoning live too, so always-on reasoning models (GLM, MiMo) show
@@ -1440,8 +1466,9 @@ func (a *Agent) runGeneration(ctx context.Context, userID uuid.UUID, chatJob *mo
 	if result == nil {
 		return nil, nil, fmt.Errorf("%s agent loop returned nil response with no error", opts.provider)
 	}
-	if streamed := strings.TrimSpace(draftBuffer.allText); streamed != "" {
+	if streamed, finalStart := draftBuffer.streamed(); streamed != "" {
 		result.Text = streamed
+		result.FinalRoundStart = finalStart
 	}
 	return a.finishGeneration(ctx, userID, chatMessage, chatCtx, adapter, opts, result, toolCalls, generatedAttachments)
 }
@@ -1812,6 +1839,7 @@ func (a *Agent) generateAssistantForMessageLocal(ctx context.Context, userID uui
 
 	adapter := provider.NewLocalAdapter(a.LocalProvider, params, functionTools, policy.disabledTools)
 	draftBuffer := newJobDraftDeltaBuffer(a.lifecycleCtx, a.ds, a.logger, chatJob, jobDraftDeltaFlushMinChars, jobDraftDeltaFlushMaxWait)
+	liveSpeechFrom(ctx).attach(draftBuffer)
 	adapter.SetTextDeltaHandler(draftBuffer.HandleDelta)
 	defer draftBuffer.Flush()
 	chatCtx.toolProgress = a.newChatToolProgress(chatJob, func() {
@@ -1830,8 +1858,9 @@ func (a *Agent) generateAssistantForMessageLocal(ctx context.Context, userID uui
 	if result == nil {
 		return nil, nil, fmt.Errorf("local model agent loop returned nil response with no error")
 	}
-	if streamed := strings.TrimSpace(draftBuffer.allText); streamed != "" {
+	if streamed, finalStart := draftBuffer.streamed(); streamed != "" {
 		result.Text = streamed
+		result.FinalRoundStart = finalStart
 	}
 	chatCtx.webSearchCount = a.turnWebSearchCount(adapter, toolCalls)
 
@@ -2218,6 +2247,13 @@ type jobDraftDeltaBuffer struct {
 	// breakBeforeNext is set at a tool-round boundary so the next round's text starts a new
 	// paragraph instead of running on from the previous round's ("…anything.Tool report").
 	breakBeforeNext bool
+	// finalRoundStart is where the latest round's text starts in allText, in bytes: the end of
+	// the text so far at each boundary, past the paragraph break once the next round writes.
+	// The reply's final round is read aloud from here (ADR 0x052 §6).
+	finalRoundStart int
+	// rounds counts the tool-round boundaries so far, so a reader can tell a round that
+	// turned out not to be the last.
+	rounds int
 }
 
 func newJobDraftDeltaBuffer(
@@ -2303,7 +2339,9 @@ func (b *jobDraftDeltaBuffer) HandleDelta(delta string) {
 	b.mu.Lock()
 	if b.breakBeforeNext {
 		b.breakBeforeNext = false
-		delta = paragraphBreakBefore(b.allText, delta) + delta
+		brk := paragraphBreakBefore(b.allText, delta)
+		b.finalRoundStart = len(b.allText) + len(brk)
+		delta = brk + delta
 	}
 	b.pending += delta
 	b.allText += delta
@@ -2343,7 +2381,47 @@ func (b *jobDraftDeltaBuffer) MarkRoundBoundary() {
 	}
 	b.mu.Lock()
 	b.breakBeforeNext = b.allText != ""
+	b.finalRoundStart = len(b.allText)
+	b.rounds++
 	b.mu.Unlock()
+}
+
+// liveText is the text streamed so far, where the latest round starts in it, and how
+// many round boundaries there have been: what a reply read aloud as it streams follows.
+func (b *jobDraftDeltaBuffer) liveText() (text string, roundStart, rounds int) {
+	if b == nil {
+		return "", 0, 0
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.allText, b.finalRoundStart, b.rounds
+}
+
+// streamed is the reply's text as streamed, trimmed as it is saved, and where its final
+// round starts in that text; "" when nothing streamed.
+func (b *jobDraftDeltaBuffer) streamed() (string, int) {
+	if b == nil {
+		return "", 0
+	}
+	b.mu.Lock()
+	all, start := b.allText, b.finalRoundStart
+	b.mu.Unlock()
+	return trimWithOffset(all, start)
+}
+
+// trimWithOffset trims text as strings.TrimSpace does and moves offset with it, kept
+// within the trimmed text.
+func trimWithOffset(text string, offset int) (string, int) {
+	lead := len(text) - len(strings.TrimLeftFunc(text, unicode.IsSpace))
+	trimmed := strings.TrimSpace(text)
+	offset -= lead
+	if offset < 0 {
+		offset = 0
+	}
+	if offset > len(trimmed) {
+		offset = len(trimmed)
+	}
+	return trimmed, offset
 }
 
 // paragraphBreakBefore is the separator needed between prior text and next so they read as
@@ -2928,13 +3006,14 @@ func isTruncationStopReason(stopReason string) bool {
 // excludeFromMemory flags the reply of a turn kept out of memory (chatContext.memorySaveOff).
 func (a *Agent) saveAgentResponse(ctx context.Context, userID, chatID uuid.UUID, result *provider.GenerateResponse, toolCalls []*models.ToolCall, generatedAttachments []*models.FileAttachment, generationModel string, generationPersonality string, generationMoodID *uuid.UUID, agentRun *models.AgentRun, excludeFromMemory bool) (*models.ChatMessage, error) {
 	agentMessage, err := a.ds.CreateChatMessage(ctx, userID, models.ChatMessage{
-		ChatID:         chatID,
-		Message:        result.Text,
-		Origin:         models.MessageOriginAssistant,
-		ResponseID:     &result.ID,
-		Tokens:         result.OutputTokens,
-		ModelReasoning: nonEmptyStringPtr(result.Reasoning),
-		AgentRun:       agentRun,
+		ChatID:           chatID,
+		Message:          result.Text,
+		FinalRoundOffset: result.FinalRoundStart,
+		Origin:           models.MessageOriginAssistant,
+		ResponseID:       &result.ID,
+		Tokens:           result.OutputTokens,
+		ModelReasoning:   nonEmptyStringPtr(result.Reasoning),
+		AgentRun:         agentRun,
 		// A scheduled run's reply records its job (ADR 0x040); nil on every other turn.
 		JobRun:                models.JobRunFromContext(ctx),
 		GenerationModel:       generationModel,

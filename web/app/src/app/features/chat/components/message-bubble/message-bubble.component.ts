@@ -1,3 +1,5 @@
+import { ListenButtonComponent } from '../listen-button/listen-button.component';
+import { SpeechStatusComponent } from '../speech-status/speech-status.component';
 import { McpAppFrameComponent } from '../mcp-app-frame/mcp-app-frame.component';
 import {
   ChangeDetectionStrategy,
@@ -49,6 +51,8 @@ function jobChip(run: JobRun, liveLabel: string | null): JobChip {
   selector: 'app-message-bubble',
   standalone: true,
   imports: [
+    ListenButtonComponent,
+    SpeechStatusComponent,
     BubbleResizeDirective,
     AgentRunNotesComponent,
     McpAppFrameComponent,
@@ -139,6 +143,7 @@ function jobChip(run: JobRun, liveLabel: string | null): JobChip {
           />
         }
       </div>
+      <app-speech-status [message]="message()" />
       @for (call of appCalls(); track call.id) {
         <app-mcp-app-frame [chatId]="message().chat_id" [toolCall]="call" />
       }
@@ -174,6 +179,7 @@ function jobChip(run: JobRun, liveLabel: string | null): JobChip {
               <span>{{ shortTime(message().sent_at) }}</span>
             </time>
             <button type="button" class="bubble__copy" (click)="copy.emit(message())">Copy</button>
+            <app-listen-button [message]="message()" />
             <button
               type="button"
               class="bubble__bookmark"
