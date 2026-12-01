@@ -122,6 +122,8 @@ type Agent struct {
 	moveFilesTool  *tools.MoveFilesTool
 	entityTool     *tools.EntityTool
 	agentFileTool  *tools.AgentFileTool
+	// archiveMemoryTool is archive_memory (ADR 0x036).
+	archiveMemoryTool *tools.ArchiveMemoryTool
 	// fileCommentsTool reads and writes comments on the user's files (ADR 0x046).
 	fileCommentsTool *tools.FileCommentsTool
 	// diagramTool changes draw.io diagrams by element (ADR 0x049), through agentFileTool.
@@ -322,6 +324,7 @@ func NewAgent(ds *datastore.Datastore, logger *zap.Logger, tel *telemetry.Teleme
 		moveFilesTool:                tools.NewMoveFilesTool(ds, logger),
 		entityTool:                   tools.NewEntityTool(ds, logger),
 		agentFileTool:                tools.NewAgentFileTool(ds, fileStore, logger),
+		archiveMemoryTool:            tools.NewArchiveMemoryTool(ds, logger),
 		fileCommentsTool:             tools.NewFileCommentsTool(ds, fileStore, logger),
 		mcpClient:                    mcpclient.New(cfg.MCPHTTPClient, logger),
 		chunkPipeline:                newChunkPipelineForMode(cfg.LLMBackend != "vendor", &oaiClient, ds, logger),
