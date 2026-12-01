@@ -40,12 +40,20 @@ const (
 	advancedCompactMinGrowth   = 16_000
 )
 
-// advancedLoopInstructions are added (as developer context) to every Advanced turn.
-const advancedLoopInstructions = `You are working in extended mode: you can take many steps and tool calls to finish this request, so do the work thoroughly rather than stopping early.
+// advancedLoopInstructions are added (as developer context) to every Advanced turn. The checklist
+// paragraph is left out when update_plan is not offered (a build's allowlist leaves it out).
+func advancedLoopInstructions(planOffered bool) string {
+	if !planOffered {
+		return advancedLoopIntro + "\n\n" + advancedLoopFinalReply
+	}
+	return advancedLoopIntro + "\n\n" + advancedLoopPlan + "\n\n" + advancedLoopFinalReply
+}
 
-For work that takes several steps, keep a checklist with update_plan: write the steps, mark one in_progress while you work on it, and mark each completed or cancelled as you go. You will be asked to continue while any item is pending or in_progress.
-
-Text you write before your final reply is shown to the user as your working notes, not as the answer. When everything is done, write the final reply so it stands on its own (it is the only part kept as your answer) and call no more tools.`
+const (
+	advancedLoopIntro      = `You are working in extended mode: you can take many steps and tool calls to finish this request, so do the work thoroughly rather than stopping early.`
+	advancedLoopPlan       = `For work that takes several steps, keep a checklist with update_plan: write the steps, mark one in_progress while you work on it, and mark each completed or cancelled as you go. You will be asked to continue while any item is pending or in_progress.`
+	advancedLoopFinalReply = `Text you write before your final reply is shown to the user as your working notes, not as the answer. When everything is done, write the final reply so it stands on its own (it is the only part kept as your answer) and call no more tools.`
+)
 
 // advancedLoopConfig bounds an Advanced run. Read from the environment on each run so an
 // operator can tune it without a restart of the code path (tests set the fields directly).
@@ -167,6 +175,14 @@ type advancedLoopHooks struct {
 	config        advancedLoopConfig
 }
 
+// advancedContextUsage is how an Advanced run bounded its context, as the Context X-ray reports
+// it: the input size past which it would compact before another step (advancedRun.compactCeiling
+// at the end of the run) and how many times it compacted.
+type advancedContextUsage struct {
+	ceilingTokens int64
+	compactions   int
+}
+
 // advancedRun is one Advanced run's state. It, and the chatContext it updates (calls,
 // recordedCalls, plan, planVersion), are owned by the turn's agent-loop goroutine: nothing else
 // reads or writes them while the run is in progress (the live timeline goes through
@@ -201,6 +217,8 @@ type advancedRun struct {
 	// fixedReply reports that the reply is quotaStop's note, not the model's: the last call's text
 	// then stays a note in the run record.
 	fixedReply bool
+	// compactions counts the times the run replaced its context with a work log (compact).
+	compactions int
 }
 
 // handleAdvancedLoop runs the Advanced loop on adapter, which must implement provider.Continuer.
@@ -212,6 +230,7 @@ func (a *Agent) handleAdvancedLoop(ctx context.Context, chatCtx *chatContext, ad
 		hooks.configure(adapter)
 	}
 	result, err := run.loop(ctx)
+	chatCtx.advancedContext = advancedContextUsage{ceilingTokens: run.compactCeiling(), compactions: run.compactions}
 	if err != nil {
 		run.endReason = models.AgentRunEndFailed
 		if errors.Is(err, context.Canceled) || ctx.Err() != nil {
@@ -296,11 +315,37 @@ func (r *advancedRun) loop(ctx context.Context) (*provider.GenerateResponse, err
 		}
 		r.overflowCompacted = false
 		r.pendingToolResults = capped
+		if r.chatCtx.awaitingUser {
+			// Nobody answered ask_user (ADR 0x042): the run ends asking in its reply rather than
+			// carrying on without the answer.
+			r.end(models.AgentRunEndNeedsInput)
+			if !capped {
+				r.last = res
+				return res, nil
+			}
+			return r.finish(ctx)
+		}
 
 		if capped {
 			// The inner round cap ended the step mid-work: that is progress, not a stall.
 			r.stalls = 0
 		} else {
+			// The person sent a follow-up while the model was answering (ADR 0x042): that answer
+			// becomes a working note and the run goes on with their message, whatever the plan
+			// says, rather than finishing without it. Not when a limit has been reached: the
+			// message then stays queued and runs as the next turn.
+			if r.limitReached(step) == "" && ctx.Err() == nil {
+				if texts := r.a.takeSteering(ctx, r.chatCtx); len(texts) > 0 {
+					r.last = res
+					if r.hooks.transcript != nil {
+						r.lastCall = r.hooks.transcript.currentCall()
+					}
+					r.stalls = 0
+					r.saveDraft()
+					r.adapter.(provider.Continuer).ContinueWith(steerUserTurn(texts))
+					continue
+				}
+			}
 			r.last = res
 			if r.hooks.transcript != nil {
 				r.lastCall = r.hooks.transcript.currentCall()
@@ -342,10 +387,11 @@ func (r *advancedRun) judgeAnswer(madeToolCalls bool, planBefore int) models.Age
 }
 
 // limitReached checks the limits between steps: the time limit and the step limit. The quota is
-// checked before every model call instead (beforeCall).
+// checked before every model call instead (beforeCall). Time spent waiting on the person to answer
+// a prompt (ADR 0x042) does not count toward the time limit.
 func (r *advancedRun) limitReached(step int) models.AgentRunEnd {
 	switch {
-	case time.Since(r.start) > r.hooks.config.maxDuration:
+	case time.Since(r.start)-r.chatCtx.promptWaited > r.hooks.config.maxDuration:
 		return models.AgentRunEndDuration
 	case step >= r.hooks.config.maxSteps:
 		return models.AgentRunEndStepLimit
@@ -548,13 +594,45 @@ func (r *advancedRun) shouldCompact() bool {
 	if len(usage) < 2 {
 		return false
 	}
-	last := usage[len(usage)-1].InputTokens
-	growth := last - usage[0].InputTokens
-	if r.hooks.config.compactTokens > 0 && growth > r.hooks.config.compactTokens {
-		return true
+	ceiling := advancedCompactCeiling(usage[0].InputTokens, r.hooks.config.compactTokens, r.hooks.contextWindow)
+	return ceiling > 0 && usage[len(usage)-1].InputTokens > ceiling
+}
+
+// compactCeiling is the call input past which the run compacts before its next step, for the
+// adapter in use now (0 when the run cannot compact or the adapter reports no usage yet). The
+// Context X-ray shows it as an Advanced turn's budget (ContextBreakdown.RunBudgetTokens).
+func (r *advancedRun) compactCeiling() int64 {
+	if r.hooks.rebuild == nil || r.hooks.modelContext == nil {
+		return 0
 	}
-	window := r.hooks.contextWindow
-	return window > 0 && float64(last) > advancedCompactWindowShare*float64(window) && growth > advancedCompactMinGrowth
+	rep, ok := r.adapter.(provider.UsageReporter)
+	if !ok {
+		return 0
+	}
+	usage := rep.CallUsage()
+	if len(usage) == 0 || usage[0].InputTokens <= 0 {
+		return 0
+	}
+	return advancedCompactCeiling(usage[0].InputTokens, r.hooks.config.compactTokens, r.hooks.contextWindow)
+}
+
+// advancedCompactCeiling is shouldCompact's rule as one input size: a call whose input is above
+// it makes the run compact. first is the adapter's first call (the turn's own context, plus the
+// work log after a compaction). The growth rule fires past first+compactTokens; the window rule
+// past advancedCompactWindowShare of the window, and only with advancedCompactMinGrowth of
+// growth to remove. 0 means no rule applies (no growth limit and an unknown window).
+func advancedCompactCeiling(first, compactTokens, window int64) int64 {
+	ceiling := int64(0)
+	if compactTokens > 0 {
+		ceiling = first + compactTokens
+	}
+	if window > 0 {
+		byWindow := max(int64(advancedCompactWindowShare*float64(window)), first+advancedCompactMinGrowth)
+		if ceiling == 0 || byWindow < ceiling {
+			ceiling = byWindow
+		}
+	}
+	return ceiling
 }
 
 // compact replaces the adapter with a fresh one built from the original request plus a work log
@@ -576,6 +654,7 @@ func (r *advancedRun) compact(ctx context.Context, step int) error {
 		r.hooks.configure(next)
 	}
 	r.adapter = next
+	r.compactions++
 	r.a.logger.Info("advanced loop compacted its context", zap.Int("step", step), zap.Int("tool_calls", len(r.toolCalls)))
 	return nil
 }
@@ -592,6 +671,12 @@ func (r *advancedRun) workLog(step int) string {
 	fmt.Fprintf(&b, "You are partway through the user's latest message below, in extended mode (step %d). Earlier work was compacted to save space; here is what you have done so far. Continue from here without repeating finished work.\n", step)
 	if len(r.chatCtx.plan) > 0 {
 		fmt.Fprintf(&b, "\nYour plan:\n%s\n", formatPlan(r.chatCtx.plan))
+	}
+	if len(r.chatCtx.steerNotes) > 0 {
+		b.WriteString("\nMessages the user sent while you were working (from them, not from a tool):\n")
+		for _, t := range r.chatCtx.steerNotes {
+			fmt.Fprintf(&b, "- %s\n", agenttools.TruncateRunes(t, 1000))
+		}
 	}
 	if r.hooks.transcript != nil {
 		if notes := r.hooks.transcript.textSince(0); notes != "" {

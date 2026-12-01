@@ -29,7 +29,22 @@ export interface ContextBreakdown {
   version?: number;
   segments: ContextSegmentStat[];
   total_tokens: number;
+  /** The thread's checkpoint ceiling: past it (measured by checkpoint_input_tokens), older turns get summarized. */
   budget_tokens: number;
+  /**
+   * What the checkpoint compares to budget_tokens: total_tokens on a Standard turn, the first
+   * call's input on an Advanced one. Absent on older snapshots.
+   */
+  checkpoint_input_tokens?: number;
+  /** The loop the turn ran. Absent on older snapshots. */
+  agent_loop?: 'standard' | 'advanced' | (string & {});
+  /**
+   * Advanced turns: the run's own ceiling. A call past it makes the run compact its earlier steps
+   * before the next one. total_tokens (the final call) is read against this, not budget_tokens.
+   */
+  run_budget_tokens?: number;
+  /** Advanced turns: how many times the run compacted its context. */
+  run_compactions?: number;
   model?: string;
   provider?: string;
   captured_at: string;
@@ -74,6 +89,15 @@ export interface AgentRun {
   end_reason?: AgentRunEndReason;
 }
 
+/** The agent job a scheduled run is for (ADR 0x040). */
+export interface JobRun {
+  agent_job_id: string;
+  /** The job's title when it ran; absent for an untitled job. */
+  title?: string;
+  /** The job's prompt as it ran. It is never saved as a message. */
+  prompt?: string;
+}
+
 export interface ChatMessage {
   id: string;
   chat_id: string;
@@ -94,6 +118,13 @@ export interface ChatMessage {
   generation_expression_reasoning?: string | null;
   /** Client-only, on the pending-reply placeholder: why the reply has not started (shown instead of the dots). */
   pending_status?: string;
+  /** Client-only, on the pending-reply placeholder: whose turn it is when not the user's (a job's run). */
+  pending_label?: string;
+  /**
+   * The agent job a scheduled run's reply was written for, with the prompt it ran (ADR 0x040). On
+   * the pending-reply placeholder, the client sets it from the run's ticket.
+   */
+  job_run?: JobRun | null;
   /** Reasoning/thinking the model reported for this assistant turn (GLM, MiMo). Display-only. */
   model_reasoning?: string | null;
   /** Advanced turns only (ADR 0x026): the run's notes, plan and end reason. Replaces model_reasoning there. */
@@ -102,6 +133,8 @@ export interface ChatMessage {
   attachments?: FileAttachment[];
   rituals?: Ritual[];
   tool_calls?: ToolCall[];
+  /** Document comments the message is about (ADR 0x046): the one that sent it, or the agent's. */
+  comment_refs?: CommentRef[];
   /** Set when async generation failed for this user turn; cleared after a successful reply. */
   last_error_message?: string | null;
   /** Stable code for last_error_message when it has one (e.g. provider_not_configured). */
@@ -129,6 +162,29 @@ export interface ChatMessageFilters {
   max_date?: string;
 }
 
+/** A document comment a chat message is about (ADR 0x046), shown as a link to its thread. */
+export interface CommentRef {
+  file_id: string;
+  file_name: string;
+  thread_id: string;
+  /** The comment within the thread (the thread's id for its first comment). */
+  comment_id?: string;
+  /** What the thread is on, short; empty for the whole file. */
+  quote?: string;
+}
+
+/**
+ * The document comment a message is sent from (ADR 0x046): its text is the message, and what the
+ * thread is on and the thread before it reach the agent without being shown.
+ */
+export interface CommentMessage {
+  file_id: string;
+  thread_id: string;
+  comment_id: string;
+  quote: string;
+  earlier: { author_name: string; text: string }[];
+}
+
 export interface CreateChatMessageRequest {
   message: string;
   origin: MessageOrigin;
@@ -137,6 +193,13 @@ export interface CreateChatMessageRequest {
   rituals?: Ritual[];
   // IANA timezone name from the browser (e.g. "America/Los_Angeles")
   client_timezone?: string;
+  /**
+   * Sent while the user's turn in this chat is still running (ADR 0x042): that turn takes it in at
+   * its next step; if it finishes first, the message runs as its own turn.
+   */
+  steer?: boolean;
+  /** The message is a document comment that mentioned the agent (ADR 0x046). */
+  comment?: CommentMessage;
 }
 
 export interface ChatMessageResponse {

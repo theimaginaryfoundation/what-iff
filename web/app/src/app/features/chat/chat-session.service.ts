@@ -1,3 +1,4 @@
+import { DOCUMENT } from '@angular/common';
 import { Injectable, OnDestroy, Signal, WritableSignal, computed, effect, inject, isDevMode, signal, untracked } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { firstValueFrom, Subscription, finalize } from 'rxjs';
@@ -11,13 +12,15 @@ import { JobService } from '../../core/services/job.service';
 import { MessageService } from '../../core/services/message.service';
 import { Chat, DEFAULT_THREAD_NAME, PatchChatRequest } from '../../core/models/chat.model';
 import { FileAttachment, PendingFileAttachment } from '../../core/models/file-attachment.model';
-import { ChatMessage } from '../../core/models/message.model';
+import { ChatMessage, CommentMessage, CommentRef } from '../../core/models/message.model';
 import { Model } from '../../core/models/model.model';
 import { Ritual } from '../../core/models/ritual.model';
 import { AgentLoop, ReasoningEffort, TurnSettingValues, TurnSettingsPatch } from '../../core/models/turn-settings.model';
 import { apiErrorMessage } from '../../core/utils/api-error.helpers';
+import { AgentPromptResponse } from '../../core/models/job.model';
 import {
   AUTOSAVE_DEBOUNCE_MS,
+  CHAT_ACTIVE_TURN_WATCH_INTERVAL_MS,
   CODE_BLOCK_CHUNK_SIZE,
   MESSAGE_JUMP_PAGE_SIZE,
   MESSAGE_LIST_PAGE_SIZE,
@@ -27,6 +30,7 @@ import {
 import { isHttpErrorResponse } from './helpers/chat-send.helpers';
 import { ChatSendMessageOptions, ChatSendMessageResult } from './chat-send-result';
 import { ChatSendGate } from './services/chat-send-gate';
+import { SpeechAutoplayService } from '../../core/services/speech-autoplay.service';
 import { AssistantTurn } from './assistant-turn';
 
 const TURN_SETTING_KEYS = ['reasoning_effort', 'agent_loop'] as const satisfies readonly (keyof TurnSettingsPatch)[];
@@ -40,6 +44,8 @@ export class ChatSessionService implements OnDestroy {
   private readonly draftService = inject(DraftMessageService);
   private readonly jobService = inject(JobService);
   private readonly sendGate = inject(ChatSendGate);
+  private readonly speechAutoplay = inject(SpeechAutoplayService);
+  private readonly document = inject(DOCUMENT);
 
   private readonly _thread = signal<Chat | null>(null);
   private readonly _model = signal<Model | null>(null);
@@ -60,6 +66,11 @@ export class ChatSessionService implements OnDestroy {
   private autosaveTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly subscriptions = new Subscription();
   /**
+   * Counts turns that fully ended on the active thread, post-processing included: a checkpoint
+   * may have run, so what it found (background notices) is worth reading again.
+   */
+  readonly settledTurns = signal(0);
+  /**
    * The active thread's in-flight reply: job polling, pending draft, streaming, cancel and
    * resume-on-entry. New behaviour in those areas belongs in AssistantTurn, not here; this
    * service only decides when a turn starts and resets it on thread switches.
@@ -71,7 +82,13 @@ export class ChatSessionService implements OnDestroy {
     sendGate: this.sendGate,
     activeThreadId: () => this.activeThreadId,
     reportError: message => this._error.set(message),
-    onJobSettled: chatId => this.refreshThread(chatId),
+    onJobSettled: chatId => {
+      this.settledTurns.update(n => n + 1);
+      this.refreshThread(chatId);
+    },
+    watchIntervalMs: CHAT_ACTIVE_TURN_WATCH_INTERVAL_MS,
+    onSpeechTrack: (chatId, trackId, messageId) => this.speechAutoplay.onTurnTrack(chatId, trackId, messageId),
+    canWatch: () => this.document.visibilityState !== 'hidden' && !this._loading(),
   });
   /**
    * A tab-return sync that arrived while this tab's reply was still landing. Replayed once that
@@ -93,6 +110,8 @@ export class ChatSessionService implements OnDestroy {
   readonly waitingOn = this.turn.waitingOn;
   /** The in-flight Advanced turn's step and plan, or null. */
   readonly advancedProgress = this.turn.advancedProgress;
+  /** The question the in-flight turn is waiting on the person to answer (ADR 0x042), or null. */
+  readonly pendingPrompt = this.turn.pendingPrompt;
   readonly pendingAssistantDraftReasoning = this.turn.pendingAssistantDraftReasoning;
   readonly draft: WritableSignal<string> = signal('');
   readonly model: Signal<Model | null> = this._model.asReadonly();
@@ -103,6 +122,12 @@ export class ChatSessionService implements OnDestroy {
   readonly composerBusy = computed(() => this.isGenerating());
   /** True while a chat_message job is in flight (after send) but not yet finished. */
   readonly assistantJobPending = this.turn.jobPending;
+  /** The scheduled job's (or webhook's) run being followed in this thread, or null (ADR 0x039). */
+  readonly jobRun = this.turn.jobRun;
+  /** True while that run is generating: the composer says so instead of just holding the send. */
+  readonly jobRunActive = this.turn.jobRunActive;
+  /** True while a send would reach the user's running turn as a follow-up (ADR 0x042). */
+  readonly canSteer = this.turn.canSteer;
   readonly hasMoreOlderMessages = signal(false);
   readonly loadingOlderMessages = signal(false);
   private readonly _contextCheckpointToken = signal(0);
@@ -135,9 +160,7 @@ export class ChatSessionService implements OnDestroy {
       codeBlockChunkSize: CODE_BLOCK_CHUNK_SIZE,
     });
 
-    this.subscriptions.add(
-      this.messageService.messages$.subscribe(() => this.maybeBumpCheckpointToken()),
-    );
+    this.subscriptions.add(this.messageService.messages$.subscribe(() => this.maybeBumpCheckpointToken()));
 
     effect(() => {
       const chatId = this.activeThreadId;
@@ -418,11 +441,13 @@ export class ChatSessionService implements OnDestroy {
   }
 
   async createThread(opts: { personalityId?: string; modelId?: string } = {}): Promise<Chat> {
-    const chat = await firstValueFrom(this.chatService.createChat({
-      name: DEFAULT_THREAD_NAME,
-      personality_id: opts.personalityId,
-      model_id: opts.modelId,
-    }));
+    const chat = await firstValueFrom(
+      this.chatService.createChat({
+        name: DEFAULT_THREAD_NAME,
+        personality_id: opts.personalityId,
+        model_id: opts.modelId,
+      }),
+    );
     this.chatService.setLastChatId(chat.id);
     return chat;
   }
@@ -442,8 +467,13 @@ export class ChatSessionService implements OnDestroy {
     const message = text.trim();
     // `_thread` still holds the previous thread until the new one's getChat resolves; never
     // let a send in that window post to the thread the user just navigated away from.
-    if (!chat || !this.isActiveThread(chat.id) || !message || this.isGenerating()) {
+    if (!chat || !this.isActiveThread(chat.id) || !message) {
       return { status: 'skipped' };
+    }
+    if (this.isGenerating()) {
+      // Mid-turn, a text message goes to the running turn as a follow-up (ADR 0x042); files wait.
+      if (!this.canSteer() || attachments.length > 0) return { status: 'skipped' };
+      return this.sendFollowUp(chat.id, message, options);
     }
 
     this.turn.beginSend();
@@ -454,18 +484,18 @@ export class ChatSessionService implements OnDestroy {
 
     let response;
     try {
-      response = await firstValueFrom(this.messageService.sendMessage(chat.id, {
-        message: `${options.contextPrefix ?? ''}${message}`,
-        origin: 'User',
-        attachments: toUploadedAttachments(attachments),
-        rituals: ritualPayload,
-      }));
+      response = await firstValueFrom(
+        this.messageService.sendMessage(chat.id, {
+          message: `${options.contextPrefix ?? ''}${message}`,
+          origin: 'User',
+          attachments: toUploadedAttachments(attachments),
+          rituals: ritualPayload,
+        }),
+      );
     } catch (error) {
       // The composer stays editable while the POST is in flight, so the user may have started
       // the next message already; put the failed text back in front of it rather than over it.
-      const typedAhead = this.isActiveThread(chat.id)
-        ? this.draft()
-        : (this.draftService.getDraft(chat.id)?.message ?? '');
+      const typedAhead = this.isActiveThread(chat.id) ? this.draft() : (this.draftService.getDraft(chat.id)?.message ?? '');
       const restored = restoreFailedSend(message, typedAhead);
       this.draftService.saveDraft(chat.id, restored);
       if (!isHttpErrorResponse(error)) {
@@ -489,6 +519,76 @@ export class ChatSessionService implements OnDestroy {
     }
     this._error.set(null);
     this.turn.sendAccepted(chat.id, response.id, response.job_id);
+    return { status: 'sent' };
+  }
+
+  /** Shows an error about the chat that did not come from a request this service made. */
+  reportError(message: string): void {
+    this._error.set(message);
+  }
+
+  /**
+   * Sends a document comment that mentioned the agent as a message (ADR 0x046): its text is the
+   * comment's, and the composer's draft is left as it is. While a turn runs it is a follow-up to it.
+   */
+  async sendComment(chatId: string, text: string, comment: CommentMessage, ref: CommentRef): Promise<ChatSendMessageResult> {
+    const chat = this._thread();
+    const message = text.trim();
+    if (!message) return { status: 'skipped' };
+    // Posted in a chat that is no longer the one shown: sent there, without this chat's turn state.
+    if (!chat || chat.id !== chatId || !this.isActiveThread(chatId)) {
+      try {
+        await firstValueFrom(this.messageService.sendMessage(chatId, { message, origin: 'User', comment }, ref));
+        return { status: 'sent' };
+      } catch (error) {
+        return { status: 'failed', error };
+      }
+    }
+    const steer = this.isGenerating();
+    if (!steer) this.turn.beginSend();
+    let response;
+    try {
+      response = await firstValueFrom(
+        this.messageService.sendMessage(chat.id, { message, origin: 'User', comment, ...(steer ? { steer: true } : {}) }, ref),
+      );
+    } catch (error) {
+      if (!this.isActiveThread(chat.id)) return { status: 'failed', error };
+      if (!steer) this.turn.sendFailed();
+      this._error.set(apiErrorMessage(error, 'Could not send the comment to the agent'));
+      return { status: 'failed', error };
+    }
+    if (!this.isActiveThread(chat.id)) return { status: 'sent' };
+    this._error.set(null);
+    if (!steer) this.turn.sendAccepted(chat.id, response.id, response.job_id);
+    return { status: 'sent' };
+  }
+
+  /**
+   * Sends a follow-up while the user's turn runs (ADR 0x042). It is saved and shown like any
+   * message; the running turn reads it at its next step, or, if that turn finishes first, it runs
+   * as the next turn (picked up by the active-turn watch). The running turn stays the one followed.
+   */
+  private async sendFollowUp(chatId: string, message: string, options: ChatSendMessageOptions): Promise<ChatSendMessageResult> {
+    this.draft.set('');
+    this.draftService.clearDraft(chatId);
+    try {
+      await firstValueFrom(
+        this.messageService.sendMessage(chatId, {
+          message: `${options.contextPrefix ?? ''}${message}`,
+          origin: 'User',
+          steer: true,
+        }),
+      );
+    } catch (error) {
+      const typedAhead = this.isActiveThread(chatId) ? this.draft() : (this.draftService.getDraft(chatId)?.message ?? '');
+      const restored = restoreFailedSend(message, typedAhead);
+      this.draftService.saveDraft(chatId, restored);
+      if (!this.isActiveThread(chatId)) return { status: 'failed', error };
+      this.draft.set(restored);
+      this._error.set(apiErrorMessage(error, 'Failed to send message'));
+      return { status: 'failed', error };
+    }
+    if (this.isActiveThread(chatId)) this._error.set(null);
     return { status: 'sent' };
   }
 
@@ -522,19 +622,49 @@ export class ChatSessionService implements OnDestroy {
     this.turn.cancelGeneration();
   }
 
+  /**
+   * Sends the answer to the question the in-flight turn is waiting on (ADR 0x042). The card hides
+   * at once; on failure it comes back and the error is shown (a 409 means the turn stopped
+   * waiting: it expired, was answered in another tab, or the turn ended).
+   */
+  answerPrompt(promptId: string, response: AgentPromptResponse): void {
+    const threadId = this.activeThreadId;
+    if (!threadId) return;
+    this.turn.markPromptAnswered(promptId, true);
+    this.subscriptions.add(
+      this.messageService
+        .answerPrompt(threadId, promptId, response)
+        .pipe(take(1))
+        .subscribe({
+          error: err => {
+            if (!this.isActiveThread(threadId)) return;
+            if (err?.status === 409) {
+              this._error.set('That question is no longer waiting for an answer.');
+              return;
+            }
+            this.turn.markPromptAnswered(promptId, false);
+            this._error.set(apiErrorMessage(err, 'Failed to send your answer'));
+          },
+        }),
+    );
+  }
+
   /** Refetches the active thread's metadata (name, model, personality) without touching messages. */
   private refreshThread(threadId: string): void {
     this.subscriptions.add(
-      this.chatService.getChat(threadId).pipe(take(1)).subscribe({
-        next: chat => {
-          if (!this.isActiveThread(threadId)) return;
-          this._thread.set(chat);
-          this.threadList.rememberOpenedThread(chat);
-        },
-        error: () => {
-          // Best-effort: the next focus sync catches up.
-        },
-      }),
+      this.chatService
+        .getChat(threadId)
+        .pipe(take(1))
+        .subscribe({
+          next: chat => {
+            if (!this.isActiveThread(threadId)) return;
+            this._thread.set(chat);
+            this.threadList.rememberOpenedThread(chat);
+          },
+          error: () => {
+            // Best-effort: the next focus sync catches up.
+          },
+        }),
     );
   }
 
@@ -565,27 +695,30 @@ export class ChatSessionService implements OnDestroy {
       model_name: model.name,
     });
     this.subscriptions.add(
-      this.chatService.patchChat(chat.id, { model_id: model.id }).pipe(take(1)).subscribe({
-        next: updated => {
-          if (this._thread()?.id !== requestChatId || this._model()?.id !== requestModelId) {
-            return;
-          }
-          this._thread.set({
-            ...updated,
-            model_id: updated.model_id ?? model.id,
-            model_name: updated.model_name ?? model.name,
-          });
-          this._model.set(null);
-        },
-        error: (error: unknown) => {
-          if (this._thread()?.id !== requestChatId || this._model()?.id !== requestModelId) {
-            return;
-          }
-          this._thread.set(previousThread);
-          this._model.set(previousModel);
-          this._error.set('Failed to update model. Please try again.');
-        },
-      }),
+      this.chatService
+        .patchChat(chat.id, { model_id: model.id })
+        .pipe(take(1))
+        .subscribe({
+          next: updated => {
+            if (this._thread()?.id !== requestChatId || this._model()?.id !== requestModelId) {
+              return;
+            }
+            this._thread.set({
+              ...updated,
+              model_id: updated.model_id ?? model.id,
+              model_name: updated.model_name ?? model.name,
+            });
+            this._model.set(null);
+          },
+          error: (error: unknown) => {
+            if (this._thread()?.id !== requestChatId || this._model()?.id !== requestModelId) {
+              return;
+            }
+            this._thread.set(previousThread);
+            this._model.set(previousModel);
+            this._error.set('Failed to update model. Please try again.');
+          },
+        }),
     );
   }
 
@@ -634,25 +767,28 @@ export class ChatSessionService implements OnDestroy {
     }
     this._thread.set(optimistic);
     this.subscriptions.add(
-      this.chatService.patchChat(chat.id, patch).pipe(take(1)).subscribe({
-        next: updated => {
-          const current = this._thread();
-          if (!current || current.id !== chat.id) return;
-          this._thread.set({ ...updated, reasoning_effort: current.reasoning_effort ?? null, agent_loop: current.agent_loop ?? null });
-        },
-        error: (err: unknown) => {
-          const current = this._thread();
-          if (!current || current.id !== chat.id) return;
-          const reverted: Chat = { ...current };
-          for (const key of keys) {
-            if ((current[key] ?? null) !== (optimistic[key] ?? null)) continue;
-            if (key === 'reasoning_effort') reverted.reasoning_effort = previous.reasoning_effort;
-            else reverted.agent_loop = previous.agent_loop;
-          }
-          this._thread.set(reverted);
-          this._error.set(apiErrorMessage(err, 'Failed to update thread settings. Please try again.'));
-        },
-      }),
+      this.chatService
+        .patchChat(chat.id, patch)
+        .pipe(take(1))
+        .subscribe({
+          next: updated => {
+            const current = this._thread();
+            if (!current || current.id !== chat.id) return;
+            this._thread.set({ ...updated, reasoning_effort: current.reasoning_effort ?? null, agent_loop: current.agent_loop ?? null });
+          },
+          error: (err: unknown) => {
+            const current = this._thread();
+            if (!current || current.id !== chat.id) return;
+            const reverted: Chat = { ...current };
+            for (const key of keys) {
+              if ((current[key] ?? null) !== (optimistic[key] ?? null)) continue;
+              if (key === 'reasoning_effort') reverted.reasoning_effort = previous.reasoning_effort;
+              else reverted.agent_loop = previous.agent_loop;
+            }
+            this._thread.set(reverted);
+            this._error.set(apiErrorMessage(err, 'Failed to update thread settings. Please try again.'));
+          },
+        }),
     );
   }
 
@@ -686,10 +822,7 @@ export class ChatSessionService implements OnDestroy {
   setActiveMood(moodId: string | null): void {
     const chat = this._thread();
     if (!chat || !this.isActiveThread(chat.id)) return;
-    const patch =
-      moodId === null
-        ? { clear_active_mood: true }
-        : { active_mood_id: moodId, is_auto_mood: false };
+    const patch = moodId === null ? { clear_active_mood: true } : { active_mood_id: moodId, is_auto_mood: false };
     this.subscriptions.add(
       this.chatService.patchChat(chat.id, patch).subscribe({
         next: updated => {
@@ -755,9 +888,7 @@ export class ChatSessionService implements OnDestroy {
 }
 
 function toUploadedAttachments(attachments: readonly PendingFileAttachment[]): FileAttachment[] | undefined {
-  const uploaded = attachments
-    .map(item => item.attachment)
-    .filter((attachment): attachment is FileAttachment => attachment !== undefined);
+  const uploaded = attachments.map(item => item.attachment).filter((attachment): attachment is FileAttachment => attachment !== undefined);
   return uploaded.length ? uploaded : undefined;
 }
 

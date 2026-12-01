@@ -54,6 +54,11 @@ func (Chat) Fields() []ent.Field {
 			Optional().
 			Validate(modeltypes.ValidateChatTags).
 			Comment("User-defined labels for this chat thread; max 10 tags with max 10 characters per tag"),
+		// Whether this chat's replies are read aloud as they arrive (ADR 0x052 §9): NULL follows
+		// the personality's voice_autoplay.
+		field.Bool("voice_autoplay").
+			Optional().
+			Nillable(),
 		field.Bool("is_favorite").
 			Default(false).
 			Comment("Whether this thread is marked as a user favorite"),
@@ -95,6 +100,9 @@ func (Chat) Edges() []ent.Edge {
 		edge.To("safety_violation_events", SafetyViolationEvent.Type).
 			Annotations(entsql.OnDelete(entsql.SetNull)),
 		edge.To("mcp_servers", MCPServer.Type),
+		// Files of the user's this chat's agent may change (ADR 0x046).
+		edge.To("file_edit_grants", FileEditGrant.Type).
+			Annotations(entsql.OnDelete(entsql.Cascade)),
 		edge.To("model", Model.Type).
 			Unique(),
 		edge.To("personality", Personality.Type).

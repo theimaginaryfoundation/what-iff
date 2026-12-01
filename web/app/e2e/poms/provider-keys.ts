@@ -1,4 +1,7 @@
 import type { Locator, Page } from '@playwright/test';
+import type { components } from '../sdk/schema.d.ts';
+
+type UtilityRole = components['schemas']['UtilityRole'];
 
 /**
  * The first-run "add your OpenAI key" prompt (provider-key-prompt.component).
@@ -12,6 +15,24 @@ export class ProviderKeyPrompt {
   constructor(private readonly page: Page) {
     this.root = page.getByRole('dialog').filter({ has: page.getByRole('heading', { name: 'Add your OpenAI key to get started' }) });
     this.addKeyButton = this.root.getByRole('button', { name: 'Add your OpenAI key' });
+  }
+}
+
+/**
+ * The first-run prompt's background-models step (background-models-step.component): one
+ * select per role with nothing chosen, and the button that saves them all.
+ */
+export class BackgroundModelsStep {
+  readonly root: Locator;
+  readonly saveButton: Locator;
+
+  constructor(private readonly page: Page) {
+    this.root = page.getByRole('dialog').filter({ has: page.getByRole('heading', { name: 'Choose your background models' }) });
+    this.saveButton = this.root.getByTestId('background-models-step-save');
+  }
+
+  select(role: UtilityRole): Locator {
+    return this.root.getByTestId(`onboarding-background-model-${role}`);
   }
 }
 
@@ -40,6 +61,8 @@ export class ProvidersTab {
   readonly connectOpenAIButton: Locator;
   /** The add/edit form, while it is open. */
   readonly form: Locator;
+  /** A connection's model chooser (model-chooser.component), while it is open. */
+  readonly chooser: Locator;
 
   constructor(private readonly page: Page) {
     this.tab = page.getByRole('button', { name: 'Providers' });
@@ -50,6 +73,7 @@ export class ProvidersTab {
     // The form's dialog sits inside the settings dialog in the DOM, so it is
     // found by its own name (its title) rather than by what it contains.
     this.form = page.getByRole('dialog', { name: /^(Add a provider|Edit .+)$/ });
+    this.chooser = page.getByRole('dialog', { name: / models$/ });
   }
 
   /** A connection's row, by the preset it was made from. */
@@ -72,8 +96,27 @@ export class ProvidersTab {
     await this.form.getByRole('button', { name: /Connect and list models|^Save$/ }).click();
   }
 
-  /** Closes the form from its result. */
+  /** Closes the form from its result: "Done", or "Later" where it offers to choose the models it found. */
   async done(): Promise<void> {
-    await this.form.getByRole('button', { name: 'Done' }).click();
+    await this.form.getByRole('button', { name: /^(Done|Later)$/ }).click();
+  }
+
+  /** From the form's result, goes on to choose the connection's models. */
+  async chooseModelsFromForm(): Promise<void> {
+    await this.form.getByRole('button', { name: 'Choose models' }).click();
+  }
+
+  /** Types into the chooser's search. */
+  async searchModels(text: string): Promise<void> {
+    await this.chooser.getByRole('searchbox', { name: 'Search models' }).fill(text);
+  }
+
+  /** A model's checkbox in the chooser, by the name it shows. */
+  modelCheckbox(name: string): Locator {
+    return this.chooser.getByRole('checkbox', { name, exact: false });
+  }
+
+  async saveModels(): Promise<void> {
+    await this.chooser.getByRole('button', { name: 'Save' }).click();
   }
 }

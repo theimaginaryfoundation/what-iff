@@ -7,6 +7,7 @@ import (
 
 	"github.com/theimaginaryfoundation/what-iff/internal/agent/mcpclient"
 	"github.com/theimaginaryfoundation/what-iff/internal/agent/provider"
+	"github.com/theimaginaryfoundation/what-iff/internal/agent/tools"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"github.com/theimaginaryfoundation/what-iff/internal/telemetry"
 	"go.uber.org/zap"
@@ -105,9 +106,13 @@ func (a *Agent) runToolRounds(
 		}
 		allToolCalls = append(allToolCalls, modelToolCalls...)
 		allGeneratedAttachments = append(allGeneratedAttachments, generatedAttachments...)
-		adapter.AppendToolResults(toolResults)
+		// Follow-ups the person sent meanwhile go in after this round's results (ADR 0x042).
+		appendToolResultsWithSteering(adapter, toolResults, a.takeSteering(ctx, chatCtx))
 
-		if round == maxToolCallRounds-1 {
+		// A question went unanswered (ADR 0x042): stop calling tools and have the model ask in its
+		// reply, as at the round cap. An Advanced step ends here with the results pending, and the
+		// run wraps up (advancedRun.loop).
+		if round == maxToolCallRounds-1 || (chatCtx != nil && chatCtx.awaitingUser) {
 			if opts.endStepAtCap {
 				return nil, allToolCalls, allGeneratedAttachments, true, nil
 			}
@@ -163,7 +168,7 @@ func (a *Agent) executeToolUses(ctx context.Context, chatCtx *chatContext, round
 		results[i], generatedAttachments[i], toolErrs[i] = a.executeToolUseWithRecovery(ctx, chatCtx, use)
 		progress.Finished(results[i])
 		a.notifyToolUseGeneratedAttachments(chatCtx, use, generatedAttachments[i])
-		results[i].Images = toolResultImagesFromAttachments(generatedAttachments[i])
+		results[i].Images = append(results[i].Images, toolResultImagesFromAttachments(generatedAttachments[i])...)
 	}
 
 	modelToolCalls := make([]*models.ToolCall, len(results))
@@ -179,6 +184,7 @@ func (a *Agent) executeToolUses(ctx context.Context, chatCtx *chatContext, round
 			tc.ToolError = r.Output
 		} else {
 			tc.ToolOutput = r.Output
+			tc.App = chatCtx.takeMCPApp(uses[i].ID)
 		}
 		modelToolCalls[i] = tc
 	}
@@ -212,6 +218,11 @@ var errToolPanicked = errors.New("tool panicked")
 // stored on the tool call's ToolError, which is how the person sees what happened.)
 //
 // Every other failure (dispatch refusals, handler errors, transport errors) is unchanged.
+//
+// err is the call's toolErr from executeToolUseWithRecovery, which is dispatchToolUse's error. For
+// an MCP tool that reported a failure, that is the *mcpclient.ToolReportedError from
+// CallToolResult.Err() (dispatchMCPToolUse), so errors.As finds it here
+// (TestToolReportedFailureIsLoggedAsWarnWithoutItsText drives that path end to end).
 func (a *Agent) logToolFailure(chatCtx *chatContext, round int, use provider.ToolUse, r provider.ToolResult, err error) {
 	var reported *mcpclient.ToolReportedError
 	if !errors.As(err, &reported) {
@@ -239,7 +250,9 @@ func (a *Agent) logToolFailure(chatCtx *chatContext, round int, use provider.Too
 
 // executeToolUseWithRecovery executes a single tool use with panic recovery, timing it on
 // telemetry.ToolDuration under a bounded tool label (see toolMetricName). toolErr is why the call
-// failed (nil on success); the result carries the model-facing text.
+// failed (nil on success): dispatchToolUse's error as returned, so its type survives (an MCP
+// tool's own failure stays a *mcpclient.ToolReportedError), or errToolPanicked. The result carries
+// the model-facing text.
 func (a *Agent) executeToolUseWithRecovery(ctx context.Context, chatCtx *chatContext, use provider.ToolUse) (result provider.ToolResult, attachments []*models.FileAttachment, toolErr error) {
 	result.ID = use.ID
 	done := a.metrics().Time(ctx, telemetry.ToolDuration, telemetry.AttrTool.String(toolMetricName(use.Name)))
@@ -261,7 +274,8 @@ func (a *Agent) executeToolUseWithRecovery(ctx context.Context, chatCtx *chatCon
 			}
 		}()
 
-		output, generatedAttachments, err := a.dispatchToolUse(ctx, chatCtx, use)
+		callCtx, shown := tools.WithResultImages(withToolUseID(ctx, use.ID))
+		output, generatedAttachments, err := a.dispatchToolUse(callCtx, chatCtx, use)
 		toolErr = err
 		if err != nil {
 			result.IsErr = true
@@ -269,6 +283,7 @@ func (a *Agent) executeToolUseWithRecovery(ctx context.Context, chatCtx *chatCon
 		} else {
 			result.Output = output
 			attachments = generatedAttachments
+			result.Images = shownToolImages(chatCtx, shown.Images())
 		}
 	}()
 

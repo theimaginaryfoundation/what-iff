@@ -240,6 +240,9 @@ func (d *Datastore) CreateMemory(ctx context.Context, userID uuid.UUID, mem mode
 	newMem, err := memCreate.Save(ctx)
 	if err != nil {
 		d.logger.Error(i18n.T1("create.failed", "Entity", "memory"), zap.Error(err))
+		if rerr := tx.Rollback(); rerr != nil {
+			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+		}
 		return nil, err
 	}
 
@@ -250,6 +253,9 @@ func (d *Datastore) CreateMemory(ctx context.Context, userID uuid.UUID, mem mode
 			Save(ctx)
 		if err != nil {
 			d.logger.Error(i18n.T1("create.failed", "Entity", "embedding"), zap.Error(err))
+			if rerr := tx.Rollback(); rerr != nil {
+				d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+			}
 			return nil, err
 		}
 	}
@@ -877,13 +883,10 @@ func (d *Datastore) ListMemories(ctx context.Context, userID uuid.UUID, pageNum,
 	}()
 
 	// Build query with user authorization (no eager-load edges here: WithChat() before
-	// Count() can skew totals for User-scoped rows that have no chat edge).
+	// Count() can skew totals for User-scoped rows that have no chat edge). The owner is
+	// matched on the column itself so the (owner, status, created_at|updated_at) indexes apply.
 	query := tx.Memory.Query().
-		Where(
-			memory.HasOwnerWith(
-				user.ID(userID),
-			),
-		)
+		Where(memory.OwnerID(userID))
 
 	if filters.Status != nil {
 		query = query.Where(memory.StatusEQ(memory.Status(*filters.Status)))
@@ -916,6 +919,9 @@ func (d *Datastore) ListMemories(ctx context.Context, userID uuid.UUID, pageNum,
 		case models.MemoryLevelSummary:
 			query = query.Where(memory.ScopeEQ(memory.ScopeSummary))
 		default:
+			if rerr := tx.Rollback(); rerr != nil {
+				d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+			}
 			return nil, fmt.Errorf("%w: invalid memory level filter: %s", ErrInvalidRequestBody, *filters.Level)
 		}
 	} else {
