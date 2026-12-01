@@ -25,6 +25,8 @@ type agentTestHooks struct {
 	PromptTimeout time.Duration
 	// SteerStore replaces the datastore behind steering (ADR 0x042).
 	SteerStore steerStore
+	// PersonalityStore replaces the datastore behind create_personality / update_personality.
+	PersonalityStore personalityToolStore
 }
 
 func (h agentTestHooks) anySet() bool {
@@ -34,7 +36,8 @@ func (h agentTestHooks) anySet() bool {
 		h.ImageGenerationPreference != nil ||
 		h.PromptStore != nil ||
 		h.PromptTimeout != 0 ||
-		h.SteerStore != nil
+		h.SteerStore != nil ||
+		h.PersonalityStore != nil
 }
 
 // assertNoTestHooksInProduction panics if any test hook is set outside of `go test`.

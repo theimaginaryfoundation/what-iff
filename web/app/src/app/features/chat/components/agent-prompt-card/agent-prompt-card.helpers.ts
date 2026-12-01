@@ -1,5 +1,6 @@
 import {
   AgentPromptPayload,
+  AgentPromptSource,
   AgentPromptQuestion,
   AgentPromptResponse,
   ElicitationProperty,
@@ -230,7 +231,8 @@ export function linkHost(url: string | undefined): string | null {
 }
 
 /** The card's heading. */
-export function promptHeading(payload: AgentPromptPayload, source: 'agent' | 'mcp_elicitation'): string {
+export function promptHeading(payload: AgentPromptPayload, source: AgentPromptSource): string {
+  if (source === 'tool_approval') return 'Approval required';
   if (payload.kind === 'approval') return 'Approval needed';
   if (source === 'mcp_elicitation') return payload.server_name ? `${payload.server_name} is asking` : 'A connector is asking';
   return (payload.questions?.length ?? 0) > 1 ? 'A few questions' : 'A question';

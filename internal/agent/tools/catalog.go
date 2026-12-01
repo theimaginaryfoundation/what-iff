@@ -27,6 +27,11 @@ type FunctionToolDefinition struct {
 	// checkpoint finds them unused. For heavy tools whose schemas cost tokens on every request but
 	// that most turns never call.
 	Loadable bool
+	// RequiresApproval tools change something the person must OK first (ADR 0x042, enforced
+	// approvals). The dispatcher, not the tool or the model, shows the person the exact change and
+	// runs the tool only once they approve it. Such a tool is offered only on a turn someone can
+	// answer, and it runs only through the approval gate: a plain handler of that name is refused.
+	RequiresApproval bool
 }
 
 var functionToolCatalog = []FunctionToolDefinition{
@@ -61,6 +66,9 @@ var functionToolCatalog = []FunctionToolDefinition{
 	// backend is configured.
 	{Spec: WebSearchFunctionToolSpec, AgentDefault: true, SandboxPolicy: SandboxDefaultOff, Loadable: true},
 	{Spec: FetchPageToolSpec, AgentDefault: true, SandboxPolicy: SandboxDefaultOff, Loadable: true},
+	// Personalities (enforced approvals): never in a sandbox, which sees no account content.
+	{Spec: CreatePersonalityToolSpec, HumanDescription: "Create a new personality, after you approve its name and prompt.", UserGuide: "Ask for a new personality and describe who they should be. You see the exact name and prompt before anything is created, and nothing happens until you approve it.", AgentDefault: true, UserToggleable: true, SandboxPolicy: SandboxNever, Loadable: true, RequiresApproval: true},
+	{Spec: UpdatePersonalityToolSpec, HumanDescription: "Change this personality's own prompt, name or expression labels, after you approve the exact change.", UserGuide: "Ask the personality to change how it behaves for good, rename itself or relabel its expressions. You see a before and after of every change and nothing is saved until you approve it. Prompt changes can be undone from the prompt history.", AgentDefault: true, UserToggleable: true, SandboxPolicy: SandboxNever, Loadable: true, RequiresApproval: true},
 	{Spec: RecallToolSpec, HumanDescription: "Search or read your memories, files, thread summaries and past threads.", UserGuide: "Ask a question about past threads, memories or files and get an answer with sources. It can also read a whole thread or file, look back over a time range (\"last week\"), show a thread's bookmarks, or explain where a memory came from.", AgentDefault: true, UserToggleable: true, SandboxPolicy: SandboxAllowed},
 }
 
@@ -110,6 +118,28 @@ func loadableToolSummary(def FunctionToolDefinition) string {
 		return d[:i+1]
 	}
 	return d
+}
+
+// ToolRequiresApproval reports whether the named catalog tool may only run through the approval
+// gate (FunctionToolDefinition.RequiresApproval).
+func ToolRequiresApproval(name string) bool {
+	for _, def := range mergedFunctionToolCatalog() {
+		if def.Spec.Name == name {
+			return def.RequiresApproval
+		}
+	}
+	return false
+}
+
+// ApprovalRequiredToolNames lists the catalog tools that need the person's approval to run.
+func ApprovalRequiredToolNames() []string {
+	var out []string
+	for _, def := range mergedFunctionToolCatalog() {
+		if def.RequiresApproval {
+			out = append(out, def.Spec.Name)
+		}
+	}
+	return out
 }
 
 func UserToggleableFunctionToolSpecs() []FunctionToolSpec {

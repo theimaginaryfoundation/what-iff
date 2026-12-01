@@ -71,7 +71,9 @@ func toolContextPolicyFor(toolName string) toolContextPolicy {
 		tools.ChangeMoodToolSpec.Name,
 		tools.CreateAgentJobToolSpec.Name,
 		tools.UpdateAgentJobToolSpec.Name,
-		tools.EntityWriteToolSpec.Name:
+		tools.EntityWriteToolSpec.Name,
+		tools.CreatePersonalityToolSpec.Name,
+		tools.UpdatePersonalityToolSpec.Name:
 		// Write/side-effect confirmations: small acknowledgements. Persisting them adds
 		// little value and their effect is captured elsewhere (scratchpad, memories,
 		// mood, jobs). Drop from cross-turn context.

@@ -24,6 +24,8 @@ var sandboxedToolSurface = map[string]struct {
 	agenttools.MoveFilesToolSpec.Name:         {false, "sorts the owner's account-wide gallery images into folders"},
 	agenttools.CreateAgentJobToolSpec.Name:    {false, "schedules a job in a new ordinary chat and can attach the owner's skills and their MCP servers"},
 	agenttools.UpdateAgentJobToolSpec.Name:    {false, "changes the owner's jobs, which run outside the sandbox and can attach skills and MCP servers"},
+	agenttools.CreatePersonalityToolSpec.Name: {false, "creates a personality in the owner's account, outside the sandbox"},
+	agenttools.UpdatePersonalityToolSpec.Name: {false, "changes the owner's personality, which every other thread with it shares"},
 	agenttools.AgentFileReadToolSpec.Name:     {false, "reads the owner's account-wide files"},
 	agenttools.FileCommentsToolSpec.Name:      {false, "reads and writes comments on the owner's files"},
 	agenttools.AgentFileWriteToolSpec.Name:    {false, "writes files into the owner's account-wide file area"},
@@ -117,7 +119,9 @@ func TestSandboxedChatToolSurface_ExactOfferedSets(t *testing.T) {
 
 	offered := func(sandboxed bool, showMood bool, userDisabled ...string) []string {
 		chat := &models.Chat{ID: uuid.New(), UserID: uuid.New(), ToolsEnabled: true, ContextScope: sandboxScope(sandboxed), DisabledTools: userDisabled}
-		policy := a.buildTurnToolPolicy(context.Background(), &chatContext{chat: chat}, chat.UserID, &models.ChatMessage{})
+		// An interactive web turn: someone can answer, so the approval-required tools are offered.
+		chatCtx := &chatContext{chat: chat, promptJob: &models.Job{ID: uuid.New(), UserID: chat.UserID, JobType: JobTypeChatMessage}}
+		policy := a.buildTurnToolPolicy(context.Background(), chatCtx, chat.UserID, &models.ChatMessage{})
 		policy.showMoodTools = showMood
 		return sortedNames(policy.offeredAgentToolNames())
 	}
@@ -149,6 +153,15 @@ func TestSandboxedChatToolSurface_ExactOfferedSets(t *testing.T) {
 	for _, showMood := range []bool{false, true} {
 		require.Equal(t, wantUnsandboxed(showMood), offered(false, showMood), "ordinary chat, mood tools %v", showMood)
 		require.Equal(t, wantSandboxed(showMood), offered(true, showMood), "sandboxed chat, mood tools %v", showMood)
+	}
+
+	// A turn nobody can answer (a job run, a webhook, a relay-driven turn) loses the tools that
+	// need the person's approval, sandbox or not.
+	noHuman := &models.Chat{ID: uuid.New(), UserID: uuid.New(), ToolsEnabled: true}
+	policy := a.buildTurnToolPolicy(context.Background(), &chatContext{chat: noHuman}, noHuman.UserID, &models.ChatMessage{})
+	for _, name := range agenttools.ApprovalRequiredToolNames() {
+		require.Contains(t, offered(false, false), name)
+		require.NotContains(t, sortedNames(policy.offeredAgentToolNames()), name)
 	}
 
 	// The concrete difference, spelled out: a sandboxed chat loses exactly these three.

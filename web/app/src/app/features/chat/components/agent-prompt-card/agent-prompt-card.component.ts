@@ -3,6 +3,7 @@ import { DatePipe } from '@angular/common';
 
 import { AgentPrompt, AgentPromptResponse } from '../../../../core/models/job.model';
 import { ButtonComponent, CheckboxComponent, IconButtonComponent, XIconComponent } from '../../../../shared/ui';
+import { AgentPromptChangesComponent } from './agent-prompt-changes.component';
 import { AgentPromptChoiceComponent } from './agent-prompt-choice.component';
 import { AgentPromptQuestionsComponent } from './agent-prompt-questions.component';
 import {
@@ -27,7 +28,7 @@ const MAX_RADIO_CHOICES = 6;
 @Component({
   selector: 'app-agent-prompt-card',
   standalone: true,
-  imports: [AgentPromptChoiceComponent, AgentPromptQuestionsComponent, ButtonComponent, CheckboxComponent, DatePipe, IconButtonComponent, XIconComponent],
+  imports: [AgentPromptChangesComponent, AgentPromptChoiceComponent, AgentPromptQuestionsComponent, ButtonComponent, CheckboxComponent, DatePipe, IconButtonComponent, XIconComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   styleUrl: './agent-prompt-card.shared.scss',
   template: `
@@ -51,10 +52,13 @@ const MAX_RADIO_CHOICES = 6;
 
       @switch (p.payload.kind) {
         @case ('approval') {
-          <div class="prompt__body">
+          <div class="prompt__body" [class.prompt__body--scroll]="!!p.payload.changes?.length">
             <p class="prompt__action">{{ p.payload.title }}</p>
             @if (p.payload.message) {
               <p class="prompt__message">{{ p.payload.message }}</p>
+            }
+            @if (p.payload.changes?.length) {
+              <app-agent-prompt-changes [changes]="p.payload.changes!" />
             }
             @if (noteOpen()) {
               <textarea
@@ -70,6 +74,9 @@ const MAX_RADIO_CHOICES = 6;
             }
           </div>
           <footer class="prompt__footer">
+            @if (p.source === 'tool_approval') {
+              <p class="prompt__footer-note" data-testid="agent-prompt-enforced">What Iff always asks before this. Nothing changes unless you approve.</p>
+            }
             <ui-button size="xs" variant="ghost" (activate)="emit({ action: 'decline', note: note() })" data-testid="agent-prompt-deny">Deny</ui-button>
             <ui-button size="xs" variant="primary" (activate)="emit({ action: 'accept', note: note() })" data-testid="agent-prompt-approve">Approve</ui-button>
           </footer>
@@ -208,6 +215,8 @@ const MAX_RADIO_CHOICES = 6;
     .prompt__expiry { color: var(--text-muted); flex: none; font-size: 0.75rem; margin-left: auto; padding-right: 0.375rem; }
     .prompt__body { display: grid; gap: 0.5rem; padding: 0.25rem 0.75rem 0.75rem; }
     .prompt__body--scroll { gap: 0.75rem; max-height: min(46vh, 24rem); overflow-y: auto; }
+    /* An enforced approval's change can be a whole prompt: give it more room. */
+    .prompt__body--scroll:has(app-agent-prompt-changes) { max-height: min(60vh, 36rem); }
     .prompt__action { font-size: 0.9375rem; font-weight: 500; margin: 0; }
     .prompt__message { color: var(--text-secondary); font-size: 0.875rem; margin: 0; white-space: pre-wrap; }
     .prompt__add-note { background: none; border: 0; color: var(--accent); cursor: pointer; font-size: 0.8125rem; justify-self: start; padding: 0; }

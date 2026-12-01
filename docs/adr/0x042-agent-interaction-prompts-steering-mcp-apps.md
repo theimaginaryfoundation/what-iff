@@ -66,9 +66,26 @@ The result the model reads is JSON: the answers, `approved` with the note, `decl
 - The header's ✕ dismisses without answering: `decline` for the agent's questions, `cancel` for an MCP elicitation, whose own footer keeps an explicit Decline.
 - Actions use the compact `xs` button size; the radio is the shared `ui-radio`, and the tabs are `ui-tabs` at `size="sm"`.
 
-**Approval gating is agent-asked only for now (Gori's call).**
-Enforced gating, where the app asks before certain tools run (MCP tools by annotation, built-in side-effect tools such as Discord/Slack posts and agent jobs), is the stretch goal and is not built here.
-It would reuse this mechanism with a third `source`.
+**Approval gating started agent-asked only (Gori's call); enforced approvals followed (2026-12).**
+Enforced gating means the app, not the agent, asks before certain tools run. It reuses this mechanism with a third `source`, `tool_approval`:
+
+- A catalog tool is marked `RequiresApproval` (`internal/agent/tools/catalog.go`). Today that is `create_personality` and `update_personality`.
+- The dispatcher (`dispatchToolUse`) runs such a tool through the gate (`internal/agent/tool_approval.go`), never through a plain handler: a handler registered under an approval-required name is refused.
+- The gate first *prepares* the call: it validates the arguments and works out the exact change without making it. A bad call fails here as an ordinary tool error, and nobody is asked.
+- It then shows an approval card built from the prepared change (`payload.changes`: field, label, before, after), not from the model's description of it, and blocks like `ask_user`.
+- Approve runs the tool. Decline, dismiss, Stop or no answer in time returns a result saying nothing changed and not to retry unasked; the tool never runs. No answer also ends the turn (`awaitingUser`).
+- It fails closed. A turn nobody can answer (agent-job runs, webhooks, relay-driven turns, sub-agents: no `promptJob`) is not offered these tools (`disableApprovalToolsWithoutHuman` in `buildTurnToolPolicy`), and the gate refuses if one is called anyway.
+- An approved update re-reads what it changes before saving. If a field moved on while the person decided, it saves nothing (`conflict`): they approved that change, not one over different text.
+- The card shows the change in full: long text (a prompt) whole for a create and as a line diff for an update; short values as before → after. A footer says What Iff always asks before this.
+
+The personality tools are the first users:
+
+- `create_personality` takes a name, a system prompt and an optional accent colour. There is no description field on personalities.
+- `update_personality` changes only the personality the chat speaks as. It can change the prompt, name, accent colour, expressions on/off, and the labels of existing expressions.
+- Both validate with the REST handlers' rules (`models.NormalizeAndValidatePersonality`). Both save through the REST paths: a prompt edit lands in the prompt history, where it can be reverted.
+- Both write an audit-log entry (category `personality`, action `agent_create` / `agent_update`, with the approval's prompt id).
+- Both are `SandboxNever` (a sandbox sees no account content) and `Loadable`. They are user-toggleable in the Tools tab, and a build's allowlist or a Mode's tool gating applies to them like any catalog tool.
+- Left out on purpose: model, provider, reasoning effort and agent loop (cost), connectors and skills, voice, portrait, expression images, image style and the scratchpad (which has its own tool).
 
 ### 3. Follow-ups while a turn runs (steering)
 
@@ -160,7 +177,7 @@ Mock turns now also offer the turn-only tools and the chat's MCP tools (a chat w
 
 ## Not done yet
 
-- **Enforced tool approvals** (§2), the stretch goal.
+- **Enforced tool approvals** (§2) cover the personality tools only. MCP tools (by annotation) and the other built-in side-effect tools (relay posts, agent jobs) could opt in by joining the gate.
 - **Live MCP Apps.** Views render on the saved reply only, not while the turn is still running (live timeline rows have no saved tool-call id).
 - **MCP Apps:** the separate-origin sandbox proxy; `ui/update-model-context` into the next turn; fullscreen/pip; `resources/read` from the view; the `permissions` (camera, microphone…) allow list; the view in Advanced runs' collapsed notes.
 - **Elicitation** in sub-agents and agent jobs (cancelled today), and `notifications/elicitation/complete`, which is ignored; the person confirms instead.
