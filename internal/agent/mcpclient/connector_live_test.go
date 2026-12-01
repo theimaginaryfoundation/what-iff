@@ -7,11 +7,13 @@ import (
 	"encoding/json"
 	"net/url"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
+	"github.com/theimaginaryfoundation/what-iff/internal/netguard"
 )
 
 func liveConnector(t *testing.T) (*Client, *models.MCPServer) {
@@ -24,7 +26,11 @@ func liveConnector(t *testing.T) (*Client, *models.MCPServer) {
 	if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
 		t.Fatal("MCP_SMOKE_URL must be an HTTP(S) endpoint")
 	}
-	return New(nil, nil), &models.MCPServer{
+	// Like the server, dial public addresses only unless MCP_ALLOW_LOCALHOST_CONNECTIONS=true, which
+	// also allows loopback (a connector running on this machine).
+	allowLoopback := strings.TrimSpace(os.Getenv("MCP_ALLOW_LOCALHOST_CONNECTIONS")) == "true"
+	httpClient := netguard.NewHTTPClient(netguard.Control(allowLoopback), 30*time.Second)
+	return New(httpClient, nil), &models.MCPServer{
 		ID: uuid.New(), Name: "live-smoke", ServerURL: endpoint,
 		AuthMode: models.MCPServerAuthModeHeader, AuthToken: os.Getenv("MCP_SMOKE_AUTH_HEADER"),
 		Status: models.MCPServerStatusActive,

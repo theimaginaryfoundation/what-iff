@@ -47,7 +47,7 @@ func TestConnectorScenario_JSONSafeVariables(t *testing.T) {
 
 func TestConnectorScenario_ReceiptOmitsArgumentsAndBodies(t *testing.T) {
 	server := newConnectorScenarioServer(t, "", false, nil)
-	report, err := runConnectorScenario(context.Background(), New(nil, nil), server, testConnectorScenario())
+	report, err := runConnectorScenario(context.Background(), New(loopbackHTTPClient(), nil), server, testConnectorScenario())
 	require.NoError(t, err)
 	encoded, err := json.Marshal(report)
 	require.NoError(t, err)

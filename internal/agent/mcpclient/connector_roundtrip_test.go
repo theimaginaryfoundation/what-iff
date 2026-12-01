@@ -37,7 +37,7 @@ func TestConnectorRoundTrip(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			t.Parallel() // Each subtest owns its connector, document and session state.
 			server := newConnectorScenarioServer(t, mode, mode == "SSE", nil)
-			report, err := runConnectorScenario(context.Background(), New(nil, nil), server, testConnectorScenario())
+			report, err := runConnectorScenario(context.Background(), New(loopbackHTTPClient(), nil), server, testConnectorScenario())
 			require.NoError(t, err)
 			require.Equal(t, "doc-1", report.CreatedID)
 			require.Equal(t, "verified", report.Cleanup)
@@ -64,7 +64,7 @@ func TestConnectorRoundTrip_Failures(t *testing.T) {
 	} {
 		t.Run(tt.fault, func(t *testing.T) {
 			server := newConnectorScenarioServer(t, tt.fault, false, nil)
-			report, err := runConnectorScenario(context.Background(), New(nil, nil), server, testConnectorScenario())
+			report, err := runConnectorScenario(context.Background(), New(loopbackHTTPClient(), nil), server, testConnectorScenario())
 			require.ErrorContains(t, err, tt.wantError)
 			require.Equal(t, tt.cleanup, report.Cleanup)
 			var phases []string
@@ -91,7 +91,7 @@ func TestConnectorRoundTrip_CleanupAfterCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	server := newConnectorScenarioServer(t, "", false, cancel)
-	report, err := runConnectorScenario(ctx, New(nil, nil), server, testConnectorScenario())
+	report, err := runConnectorScenario(ctx, New(loopbackHTTPClient(), nil), server, testConnectorScenario())
 	require.Error(t, err)
 	require.Equal(t, "verified", report.Cleanup, "cleanup must use its own bounded context")
 }

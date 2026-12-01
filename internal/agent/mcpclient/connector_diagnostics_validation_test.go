@@ -53,7 +53,7 @@ func TestConnectorDiscoveryDiagnostics(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 	server := &models.MCPServer{ID: uuid.New(), ServerURL: srv.URL, Status: models.MCPServerStatusActive}
-	report, err := runConnectorScenario(context.Background(), New(nil, nil), server, testConnectorScenario())
+	report, err := runConnectorScenario(context.Background(), New(loopbackHTTPClient(), nil), server, testConnectorScenario())
 	require.EqualError(t, err, "discovery failed (HTTP 401)")
 	require.Error(t, errors.Unwrap(err), "the original discovery error remains available")
 	require.NotContains(t, err.Error(), srv.URL)

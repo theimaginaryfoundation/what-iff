@@ -136,7 +136,9 @@ func runConnectorScenario(ctx context.Context, client *Client, server *models.MC
 		}()
 	} else {
 		report.Cleanup = "unknown_created_id"
-		return report, fmt.Errorf("create: missing created document ID; reconcile this run before retrying")
+		// Keep the create failure (transport error or unexpected isError) when there is one; it is
+		// already a connectorDiagnostic, so the report stays safe.
+		return report, errors.Join(err, fmt.Errorf("create: missing created document ID; reconcile this run before retrying"))
 	}
 	if err != nil {
 		return report, err

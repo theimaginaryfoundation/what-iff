@@ -140,7 +140,7 @@ func TestParseToolCallResult_RawFallback(t *testing.T) {
 }
 
 func TestParseToolCallResult_NullKeepsAttachments(t *testing.T) {
-	result, ok := New(nil, nil).parseToolCallResult(json.RawMessage(`{"structuredContent":null,"content":[{"type":"blob","data":"aGVsbG8=","mimeType":"text/plain"}]}`))
+	result, ok := New(loopbackHTTPClient(), nil).parseToolCallResult(json.RawMessage(`{"structuredContent":null,"content":[{"type":"blob","data":"aGVsbG8=","mimeType":"text/plain"}]}`))
 	require.True(t, ok)
 	require.Empty(t, result.Output)
 	require.Empty(t, result.StructuredContent)

@@ -9,6 +9,9 @@ The same scenario runner is available behind the `mcp_live` build tag for an exp
 Set `MCP_SMOKE_URL` to the HTTP MCP endpoint configured for the connector.
 If authentication is needed, load its complete existing `Authorization` header into `MCP_SMOKE_AUTH_HEADER` through your local secret mechanism.
 Neither value belongs in the plan or a committed file.
+Like the server, the live tests dial public addresses only.
+For a connector running on this machine (for example a local Foundry instance), also set `MCP_ALLOW_LOCALHOST_CONNECTIONS=true`, which allows loopback addresses as well.
+Private network (LAN) addresses stay refused.
 
 ```sh
 make test-mcp-inventory
