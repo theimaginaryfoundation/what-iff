@@ -7979,6 +7979,48 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+  /chat/{chatId}/tool-calls/{toolCallId}/app/model-context:
+    put:
+      summary: Save what an MCP App view tells the model
+      description: >-
+        An MCP App view's ui/update-model-context (ADR 0x042). Replaces the view's last update;
+        the chat's later turns carry it to the model as context. A body with neither field clears it.
+        Unknown fields are dropped; at most 16 KB.
+      tags: [Chat Messages]
+      parameters:
+        - name: chatId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: toolCallId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MCPAppModelContext'
+      responses:
+        '204':
+          description: Saved
+        '400':
+          description: Invalid body (wrong shape or too large)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: No such tool call in this chat, or it has no app
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /webhooks/chat/{chatId}/messages:
     post:
       summary: Send webhook message to chat
@@ -14127,6 +14169,21 @@ components:
           type: object
           additionalProperties: true
           description: The tool's raw CallToolResult (absent when it was too large to keep).
+        model_context:
+          $ref: '#/components/schemas/MCPAppModelContext'
+    MCPAppModelContext:
+      type: object
+      description: What an MCP App view last told the model (ui/update-model-context).
+      properties:
+        content:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+          description: MCP content blocks; text blocks reach the model.
+        structuredContent:
+          type: object
+          additionalProperties: true
     MCPAppView:
       type: object
       properties:

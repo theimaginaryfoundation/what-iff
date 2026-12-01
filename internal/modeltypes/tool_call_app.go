@@ -19,4 +19,8 @@ type ToolCallApp struct {
 	// Result is the tool's CallToolResult as the server sent it (content, structuredContent),
 	// capped; empty when it was too large to keep.
 	Result json.RawMessage `json:"result,omitempty"`
+	// ModelContext is what the view last told the model through ui/update-model-context:
+	// {"content": [...], "structuredContent": {...}} as the view sent it. Each update replaces the
+	// last; later turns carry it as context (mcpAppModelContexts).
+	ModelContext json.RawMessage `json:"model_context,omitempty"`
 }

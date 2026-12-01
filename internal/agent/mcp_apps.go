@@ -140,3 +140,62 @@ func (a *Agent) CallMCPAppTool(ctx context.Context, userID, chatID, toolCallID u
 	}
 	return a.mcpClient.CallAppTool(ctx, server, name, args, nil)
 }
+
+// MaxMCPAppModelContextBytes caps what one view may tell the model (ui/update-model-context).
+const MaxMCPAppModelContextBytes = 16 << 10
+
+// ErrInvalidMCPAppModelContext: the view's model context is not {content?: [...], structuredContent?: {...}} or is too large.
+var ErrInvalidMCPAppModelContext = errors.New("model context must be {content?: array, structuredContent?: object} within the size limit")
+
+// UpdateMCPAppModelContext saves what a tool call's view wants the model to know, replacing what
+// it said before (MCP Apps ui/update-model-context). Later turns carry it as context. An update
+// with neither content nor structuredContent clears it.
+func (a *Agent) UpdateMCPAppModelContext(ctx context.Context, userID, chatID, toolCallID uuid.UUID, raw json.RawMessage) error {
+	normalized, err := normalizeMCPAppModelContext(raw)
+	if err != nil {
+		return err
+	}
+	if a.ds == nil {
+		return ErrMCPAppUnavailable
+	}
+	tc, err := a.ds.GetChatToolCall(ctx, userID, chatID, toolCallID)
+	if err != nil {
+		return err
+	}
+	if tc.App == nil || tc.App.ResourceURI == "" {
+		return ErrNoMCPApp
+	}
+	return a.ds.SetToolCallAppModelContext(ctx, userID, chatID, toolCallID, normalized)
+}
+
+// normalizeMCPAppModelContext keeps only the spec's two fields, checked for shape and size;
+// nil when there is nothing in them.
+func normalizeMCPAppModelContext(raw json.RawMessage) (json.RawMessage, error) {
+	if len(raw) > MaxMCPAppModelContextBytes {
+		return nil, ErrInvalidMCPAppModelContext
+	}
+	var in struct {
+		Content           []map[string]any `json:"content"`
+		StructuredContent map[string]any   `json:"structuredContent"`
+	}
+	if len(raw) > 0 {
+		if err := json.Unmarshal(raw, &in); err != nil {
+			return nil, ErrInvalidMCPAppModelContext
+		}
+	}
+	if len(in.Content) == 0 && len(in.StructuredContent) == 0 {
+		return nil, nil
+	}
+	out := map[string]any{}
+	if len(in.Content) > 0 {
+		out["content"] = in.Content
+	}
+	if len(in.StructuredContent) > 0 {
+		out["structuredContent"] = in.StructuredContent
+	}
+	b, err := json.Marshal(out)
+	if err != nil || len(b) > MaxMCPAppModelContextBytes {
+		return nil, ErrInvalidMCPAppModelContext
+	}
+	return b, nil
+}

@@ -360,6 +360,7 @@ func (b *messageContextBuilder) buildHistoryContext(ctx context.Context, userID 
 	// only add noise. Ages are measured in assistant turns within this window. Appended
 	// after the (cacheable) history turns so the block never fragments the cache prefix.
 	appendPersistedToolResults(modelCtx, selectPersistedToolResults(assistantTurnsFromHistory(history)))
+	appendMCPAppModelContexts(modelCtx, mcpAppModelContexts(history))
 
 	return modelCtx, carryOver, history, nil
 }
