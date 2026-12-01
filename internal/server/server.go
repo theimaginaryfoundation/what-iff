@@ -43,6 +43,7 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/ritual"
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/role"
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/search"
+	"github.com/theimaginaryfoundation/what-iff/internal/handlers/sharelink"
 	speechhandler "github.com/theimaginaryfoundation/what-iff/internal/handlers/speech"
 	toolshandler "github.com/theimaginaryfoundation/what-iff/internal/handlers/tools"
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/user"
@@ -121,7 +122,10 @@ func (s *Server) setupMiddleware() {
 	// with the same label cardinality as our custom metric. We only need latency here;
 	// use a noop MeterProvider for the middleware so traces stay on the real tracer
 	// while metricsMiddleware remains the sole HTTP histogram source.
-	s.router.Use(otelmux.Middleware("chat-api", otelmux.WithMeterProvider(noopmetric.NewMeterProvider())))
+	s.router.Use(otelmux.Middleware("chat-api",
+		otelmux.WithMeterProvider(noopmetric.NewMeterProvider()),
+		otelmux.WithFilter(traced),
+	))
 	s.router.Use(s.metricsMiddleware)
 	s.router.PathPrefix("/").Methods(http.MethodOptions).HandlerFunc(s.handlePreflight)
 	s.router.Use(s.corsMiddleware)
@@ -431,6 +435,13 @@ func (s *Server) setupRoutes() {
 	webhookRouter.Use(middleware.WebhookAuthMiddleware(dataStore, s.logger))
 	webhookHandler.RegisterWebhookRoutes(webhookRouter)
 	mcpServerHandler.RegisterPublicRoutes(apiRouter)
+	// Share links (ADR 0x051): the share site's visitors read shared files without signing in.
+	shareLinkHandler := sharelink.NewHandler(dataStore, agent.FileStore, s.logger, sharelink.Config{
+		Secret:         os.Getenv("JWT_SECRET"),
+		ClientIPHeader: s.config.ClientIPHeader,
+		ProxySecret:    s.config.ClientIPProxySecret,
+	})
+	shareLinkHandler.RegisterPublicRoutes(apiRouter)
 
 	// Protected routes
 	authRouter := apiRouter.NewRoute().Subrouter()
@@ -480,6 +491,7 @@ func (s *Server) setupRoutes() {
 	utilitymodel.NewHandler(dataStore, keyResolver, s.logger).RegisterRoutes(authRouter)
 	toolsHandler.RegisterRoutes(authRouter)
 	searchHandler.RegisterRoutes(authRouter)
+	shareLinkHandler.RegisterRoutes(authRouter)
 
 	// The /api/v1 surface. Authentication only — every route mounted here
 	// applies its own authorization.
@@ -782,4 +794,11 @@ func agentFlavor(f providerconnections.Flavor) (agent.ConnectionFlavor, error) {
 		return agent.ConnectionFlavorAnthropic, nil
 	}
 	return "", fmt.Errorf("provider connection speaks an unknown flavor %q", f)
+}
+
+// traced reports whether a request is traced. A share link's public routes are not: their path
+// holds the link's key (/api/shared/{key}/…), the only credential of a link without a passcode,
+// and a span records the path, with the client's address, for the tracing backend (ADR 0x051).
+func traced(r *http.Request) bool {
+	return !strings.HasPrefix(r.URL.Path, "/api/shared/")
 }

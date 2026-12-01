@@ -26,15 +26,18 @@ import { SiteFrameComponent } from './site-frame.component';
         (scriptServed)="scriptServed.emit($event)"
       />
     } @else {
-      <app-html-page-frame [file]="file()" [html]="html()" (pageMessage)="pageMessage.emit($event)" />
+      <app-html-page-frame [file]="file()" [html]="html() ?? ''" (pageMessage)="pageMessage.emit($event)" />
     }
   `,
 })
 export class HtmlPreviewComponent {
   readonly hasSite = !!inject(PREVIEW_URL);
   readonly file = input.required<FileAttachment>();
-  /** The page's text as it is now, an editor's unsaved text included. */
-  readonly html = input.required<string>();
+  /**
+   * The page's text as it is now, an editor's unsaved text included; null where there is none to
+   * give (the page on its own then renders empty).
+   */
+  readonly html = input.required<string | null>();
   /**
    * Whether html is an editor's live text, served in place of the stored page. A viewer's is
    * not: the site serves the stored file, so the page reloads when it changes elsewhere (an
