@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"entgo.io/ent"
+	"entgo.io/ent/dialect/entsql"
 	"entgo.io/ent/schema/edge"
 	"entgo.io/ent/schema/field"
 	"entgo.io/ent/schema/index"
@@ -68,16 +69,32 @@ func (FileAttachment) Fields() []ent.Field {
 		field.UUID("created_by_chat_id", uuid.UUID{}).
 			Optional().
 			Nillable().
-			Comment("Conversation the agent created the file in; the owner for agent edits when there is no personality."),
+			Comment("Conversation the agent created the file in (always set since ADR 0x043, so a conversation's files can be listed); the owner for agent edits when there is no personality."),
 		field.Time("updated_at").
 			Optional().
 			Nillable().
-			Comment("When an agent last changed the content. Null for files never changed after upload."),
+			Comment("When the content was last changed, by an agent's file tools or by the user saving in the file workspace (ADR 0x043). Null for files never changed after upload."),
 		field.Int64("size_bytes").
 			Optional().
 			Nillable().
 			NonNegative().
-			Comment("Bytes in the stored object. Set for skill bundle files, so the bundle's 30 MB limit is checked without reading objects (ADR 0x035 §3); null on other rows."),
+			Comment("Bytes in the stored object. Set for skill bundle files (ADR 0x035 §3) and by every content write (ADR 0x043); null on rows uploaded before that and never changed."),
+		// The file workspace's optimistic concurrency token (ADR 0x043 §3): every content write
+		// bumps it, a save sends the version it loaded as If-Match, and a mismatch is a 412.
+		field.Int("content_version").
+			Default(1).
+			Positive().
+			Comment("Bumped by every content write. A save sends the version it loaded back as If-Match; a mismatch is refused."),
+		// A chat copy of a gallery file (Datastore.CreateFileAttachmentReference) is the same file:
+		// it names its original, so what belongs to the file, such as its comments (ADR 0x045), is
+		// found through any of its rows however their content moves.
+		field.UUID("original_id", uuid.UUID{}).
+			Optional().
+			Nillable().
+			Comment("The file this row is a chat copy of; null for an original (and for copies made before the column, until they are resolved)."),
+		field.String("content_sha256").
+			Optional().
+			Comment("Hex SHA-256 of the stored object, set by every content write (ADR 0x043); empty on rows uploaded before that and never changed. Lets a container compare its copy without reading the object."),
 	}
 }
 
@@ -100,6 +117,13 @@ func (FileAttachment) Edges() []ent.Edge {
 			Ref("files").
 			Unique().
 			Field("skill_id"),
+		// Comments on a text or code file (ADR 0x045), which go with the file.
+		edge.To("comment_set", FileCommentSet.Type).
+			Unique().
+			Annotations(entsql.OnDelete(entsql.Cascade)),
+		// Chats whose agent may change the file (ADR 0x046).
+		edge.To("edit_grants", FileEditGrant.Type).
+			Annotations(entsql.OnDelete(entsql.Cascade)),
 	}
 }
 

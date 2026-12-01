@@ -49,16 +49,54 @@ const (
 	// Specific — stable contracts clients may branch on. These three predate
 	// this ADR and keep their original spelling. The handler packages still
 	// define their own copies; those collapse onto these in phase 2.
-	ErrCodeMessageTooLong      = "message_too_long"
-	ErrCodeQuotaExceeded       = "quota_exceeded"
+	ErrCodeMessageTooLong = "message_too_long"
+	ErrCodeQuotaExceeded  = "quota_exceeded"
+	// ErrCodeModelWrongKind is a model chosen for a use its kind doesn't serve: a voice
+	// or dictation model for chat, or a chat model for dictation (ADR 0x052).
+	ErrCodeModelWrongKind = "model_wrong_kind"
+	// ErrCodeAudioFormatUnsupported is a dictated clip in a format the dictation model
+	// doesn't take; the client records WAV for that model instead (ADR 0x052 §10).
+	ErrCodeAudioFormatUnsupported = "audio_format_unsupported"
+	// ErrCodeClipTooLong is a dictated clip longer or larger than the dictation model takes.
+	ErrCodeClipTooLong = "clip_too_long"
+	// ErrCodeVoiceUnavailable is a reply that can't be read aloud: its personality has no
+	// voice, or the voice's model is gone, unusable, or no longer offers it (ADR 0x052).
+	ErrCodeVoiceUnavailable    = "voice_unavailable"
 	ErrCodeSystemPromptTooLong = "system_prompt_too_long"
 	// ErrCodeBuzzTermsRequired: a Buzz community has join terms the owner has not yet
 	// accepted for the persona; details.policy carries them (ADR 0x028).
 	ErrCodeBuzzTermsRequired = "buzz_terms_required"
+	// ErrCodeJobParametersInvalid: a job's prompt, parameter definitions or values don't fit
+	// together (ADR 0x044). Answered with 400; details is {"undefined_placeholders": [...],
+	// "problems": [...]}.
+	ErrCodeJobParametersInvalid = "job_parameters_invalid"
+	// ErrCodeJobNeedsValues: the job can't be activated or run until every parameter has a value
+	// (ADR 0x044). Answered with 409; details is {"missing_parameters": [...]}.
+	ErrCodeJobNeedsValues = "job_needs_values"
+
+	// ErrCodeMCPOAuthNotRequired: an MCP server whose sign-in was to be discovered didn't
+	// ask for any (issue #517); it needs no authentication, or a token.
+	ErrCodeMCPOAuthNotRequired = "mcp_oauth_not_required"
+	// ErrCodeMCPOAuthClientIDRequired: an MCP server's sign-in was discovered, but its
+	// authorization server can't register this app by itself: a client ID has to be typed in.
+	ErrCodeMCPOAuthClientIDRequired = "mcp_oauth_client_id_required"
+	// ErrCodeMCPOAuthDiscoveryFailed: an MCP server's sign-in settings couldn't be read from
+	// it; the message says why, and they can be entered by hand.
+	ErrCodeMCPOAuthDiscoveryFailed = "mcp_oauth_discovery_failed"
 
 	// ErrCodeProviderNotConfigured: the request needed a model provider the
 	// account has no key for. Details is {"provider": "<name>"}.
 	ErrCodeProviderNotConfigured = "provider_not_configured"
+	// ErrCodeUtilityModelNotSet: the request needed background work whose utility role has no
+	// model chosen. Details is {"role": "<role>"}.
+	ErrCodeUtilityModelNotSet = "utility_model_not_set"
+	// ErrCodeUtilityRoleOff: the request needed background work whose utility role is switched
+	// off. Details is {"role": "<role>"}.
+	ErrCodeUtilityRoleOff = "utility_role_off"
+	// ErrCodeUtilityModelUnavailable: the request needed background work whose utility role's
+	// chosen model can't be used any more (turned off, its connection gone, or experimental after
+	// the account opted out). Details is {"role": "<role>"}.
+	ErrCodeUtilityModelUnavailable = "utility_model_unavailable"
 	// ErrCodeReauthenticationRequired: the action needs the account owner to
 	// confirm it (for example with the current password), and that confirmation
 	// was missing or wrong. Answered with 403, not 401: the session is valid.
@@ -89,6 +127,20 @@ const (
 	// "window_seconds": s, "retry_at": "<RFC 3339>"}; retry_at is omitted when the
 	// server cannot tell when the window frees a slot.
 	ErrCodeJobRunLimitReached = "job_run_limit_reached"
+	// ErrCodeDefaultModelInUse: the change would take away the account's default
+	// model (disabling it, or removing its connection); it chooses another
+	// default first.
+	ErrCodeDefaultModelInUse = "default_model_in_use"
+	// ErrCodeConnectionNameTaken: the account already has a provider connection
+	// by that name (ignoring case); it picks another.
+	ErrCodeConnectionNameTaken = "connection_name_taken"
+	// ErrCodeModelNameTaken: another of the connection's models, or the
+	// deployment's own model of that provider, has that name (ignoring case).
+	ErrCodeModelNameTaken = "model_name_taken"
+	// ErrCodeNoModelSelected: the account has no model to run the turn on: the
+	// chat names none and the account has no default, since it has not enabled
+	// one yet.
+	ErrCodeNoModelSelected = "no_model_selected"
 )
 
 // AllErrorCodes is every code this API can emit. It is the source the
@@ -119,6 +171,13 @@ var AllErrorCodes = []string{
 	ErrCodeSystemPromptTooLong,
 	ErrCodeBuzzTermsRequired,
 	ErrCodeProviderNotConfigured,
+	ErrCodeUtilityModelNotSet,
+	ErrCodeUtilityRoleOff,
+	ErrCodeUtilityModelUnavailable,
+	ErrCodeModelWrongKind,
+	ErrCodeAudioFormatUnsupported,
+	ErrCodeClipTooLong,
+	ErrCodeVoiceUnavailable,
 	ErrCodeReauthenticationRequired,
 	ErrCodeProviderUnreachable,
 	ErrCodeProviderKeyRejected,
@@ -127,6 +186,13 @@ var AllErrorCodes = []string{
 	ErrCodeCustomAddressNotAllowed,
 	ErrCodeProviderConnectionExists,
 	ErrCodeJobRunLimitReached,
+	ErrCodeDefaultModelInUse,
+	ErrCodeConnectionNameTaken,
+	ErrCodeModelNameTaken,
+	ErrCodeNoModelSelected,
+	ErrCodeMCPOAuthNotRequired,
+	ErrCodeMCPOAuthClientIDRequired,
+	ErrCodeMCPOAuthDiscoveryFailed,
 }
 
 // genericErrorCodes maps HTTP statuses to their generic code.

@@ -33,6 +33,9 @@ type Job struct {
 	// provider_not_configured), so clients can branch on it rather than on Error.
 	ErrorCode string     `json:"error_code,omitempty"`
 	ResultID  *uuid.UUID `json:"result_id,omitempty"`
+	// SpeechTrackID is the reply's speech track when the turn's chat reads replies aloud as
+	// they arrive (ADR 0x052 §9): the client watching the turn claims and plays it.
+	SpeechTrackID *uuid.UUID `json:"speech_track_id,omitempty"`
 	// DraftDeltas are incremental assistant text chunks emitted while inference is in progress.
 	DraftDeltas []string `json:"draft_deltas,omitempty"`
 	// DraftReasoning are incremental model reasoning chunks emitted while inference is in
@@ -41,7 +44,13 @@ type Job struct {
 	DraftReasoning []string `json:"draft_reasoning,omitempty"`
 	// Progress is an optional JSON-encoded payload for long-running jobs (e.g. chat import counts).
 	// Clients should treat it as opaque and parse per job_type.
-	Progress  string    `json:"progress,omitempty"`
+	Progress string `json:"progress,omitempty"`
+	// JobRun is the agent job a scheduled run's queue ticket runs for, with its prompt (ADR 0x040);
+	// nil on every other job.
+	JobRun *JobRun `json:"job_run,omitempty"`
+	// Steer marks a chat_message sent while an earlier turn was running (ADR 0x042): the running
+	// turn takes it in at its next step, or it runs as its own turn once that one finishes.
+	Steer     bool      `json:"steer,omitempty"`
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
 }

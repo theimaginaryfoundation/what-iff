@@ -11,6 +11,7 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/ent"
 	"github.com/theimaginaryfoundation/what-iff/internal/agent"
 	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
+	"github.com/theimaginaryfoundation/what-iff/internal/filecomments"
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/handlerutils"
 	"github.com/theimaginaryfoundation/what-iff/internal/metering"
 	"github.com/theimaginaryfoundation/what-iff/internal/middleware"
@@ -28,6 +29,22 @@ type createChatMessageRequest struct {
 	Attachments    []*models.FileAttachment `json:"attachments,omitempty"`
 	Rituals        []*models.Ritual         `json:"rituals,omitempty"`
 	ClientTimezone string                   `json:"client_timezone,omitempty"`
+	// Steer: sent while a turn in the chat is still running, for that turn to take in at its next
+	// step (ADR 0x042); it runs as its own turn if the running one finishes first.
+	Steer bool `json:"steer,omitempty"`
+	// Comment: the message is a document comment that mentioned the agent (ADR 0x046); Message
+	// is the comment's text.
+	Comment *commentMessageRequest `json:"comment,omitempty"`
+}
+
+// commentMessageRequest is the document comment a message was sent from: where it is, and the
+// thread before it as the comments panel shows it.
+type commentMessageRequest struct {
+	FileID    uuid.UUID                     `json:"file_id"`
+	ThreadID  string                        `json:"thread_id"`
+	CommentID string                        `json:"comment_id"`
+	Quote     string                        `json:"quote"`
+	Earlier   []filecomments.MentionComment `json:"earlier"`
 }
 
 // CreateChatMessage creates a new chat message from the user and initiates the agent processing
@@ -70,6 +87,16 @@ func (h *Handler) CreateChatMessage(w http.ResponseWriter, r *http.Request) {
 		ResponseID:  req.ResponseID,
 		Attachments: req.Attachments,
 		Rituals:     req.Rituals,
+		Steer:       req.Steer,
+	}
+	undoComment := func() {}
+	if req.Comment != nil {
+		undo, status, err := h.attachComment(r.Context(), &msg, req.Comment)
+		if err != nil {
+			handlerutils.RespondWithError(w, h.logger, status, handlerutils.CodeNotSet, err.Error(), nil)
+			return
+		}
+		undoComment = undo
 	}
 
 	// Call the agent to handle the message. Prefer client timezone when provided.
@@ -79,12 +106,15 @@ func (h *Handler) CreateChatMessage(w http.ResponseWriter, r *http.Request) {
 		ctx = context.WithValue(ctx, middleware.ClientTimezoneKey, req.ClientTimezone)
 	}
 	if h.messageAgent == nil {
+		undoComment()
 		handlerutils.RespondWithError(w, h.logger, http.StatusInternalServerError, handlerutils.CodeNotSet, "Message agent not configured", nil)
 		return
 	}
 
 	response, err := h.messageAgent.HandleUserMessage(metering.WithTurnSource(ctx, metering.TurnSourceApp), msg)
 	if err != nil {
+		// The comment was not sent, so the agent was not asked to change its file.
+		undoComment()
 		if errors.Is(err, agent.ErrQuotaExceeded) {
 			handlerutils.RespondWithError(w, h.logger, http.StatusTooManyRequests, models.ErrCodeQuotaExceeded,
 				"You've used all of your free trial credits. Please subscribe to continue chatting.", nil)
@@ -118,7 +148,7 @@ func (h *Handler) RetryChatMessage(w http.ResponseWriter, r *http.Request) {
 		handlerutils.RespondWithError(w, h.logger, http.StatusInternalServerError, handlerutils.CodeNotSet, "Message agent not configured", nil)
 		return
 	}
-	resp, err := h.messageAgent.RetryUserChatMessage(r.Context(), chatID, messageID)
+	resp, err := h.messageAgent.RetryUserChatMessage(metering.WithTurnSource(r.Context(), metering.TurnSourceApp), chatID, messageID)
 	if err != nil {
 		if errors.Is(err, datastore.ErrChatMessageNotFound) {
 			handlerutils.RespondWithError(w, h.logger, http.StatusNotFound, handlerutils.CodeNotSet, "Chat message not found", err)
@@ -184,9 +214,10 @@ func (h *Handler) GetActiveChatMessageJob(w http.ResponseWriter, r *http.Request
 	})
 }
 
-// GetActiveChatJob GET /chat/{chatId}/active-job — the newest non-terminal chat_message job for
-// any user turn in this chat. Lets a client that returns to a thread pick a running turn back up
-// without guessing which user message is still unanswered. 204 when nothing is in flight.
+// GetActiveChatJob GET /chat/{chatId}/active-job — the turn job to follow in this chat
+// (datastore.FindActiveTurnJobForChat): a user's turn, or a scheduled job's or webhook's run. Lets
+// a client that returns to or watches a thread pick a running turn up without guessing which user
+// message is still unanswered. 204 when nothing is in flight.
 func (h *Handler) GetActiveChatJob(w http.ResponseWriter, r *http.Request) {
 	userID, ok := middleware.GetUserIDFromContext(r.Context())
 	if !ok {
@@ -198,7 +229,7 @@ func (h *Handler) GetActiveChatJob(w http.ResponseWriter, r *http.Request) {
 		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Invalid chat ID", err)
 		return
 	}
-	j, err := h.ds.FindLatestActiveChatJob(r.Context(), userID, chatID)
+	j, err := h.ds.FindActiveTurnJobForChat(r.Context(), userID, chatID)
 	if err != nil {
 		handlerutils.RespondWithError(w, h.logger, http.StatusInternalServerError, handlerutils.CodeNotSet, "Failed to look up job", err)
 		return
@@ -207,8 +238,11 @@ func (h *Handler) GetActiveChatJob(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
-	resp := models.ActiveChatMessageJobResponse{JobID: j.ID, Status: j.Status}
-	if messageID, err := uuid.Parse(j.Reference); err == nil {
+	resp := models.ActiveChatMessageJobResponse{JobID: j.ID, Status: j.Status, JobType: j.JobType, JobRun: j.JobRun}
+	// A scheduled or webhook background run is keyed by the chat itself: it answers no saved message.
+	// This checks the reference, not the job type: a sync webhook run is an agent_job_run too, but
+	// keyed by the user message it answers, and the client follows it as a plain turn.
+	if messageID, err := uuid.Parse(j.Reference); err == nil && messageID != chatID {
 		resp.MessageID = &messageID
 	}
 	handlerutils.RespondWithJSON(w, h.logger, http.StatusOK, resp)

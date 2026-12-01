@@ -30,7 +30,9 @@ import { environment } from '../../../environments/environment';
 import { GalleryFilters, toGalleryTileVm } from './helpers/gallery-vm.helpers';
 import { AssignAsExpressionFlowComponent } from './components/assign-as-expression-flow.component';
 import {
-  GalleryFileImportRequest, GalleryImportModalComponent, GalleryImportPersonalityOption,
+  GalleryFileImportRequest,
+  GalleryImportModalComponent,
+  GalleryImportPersonalityOption,
 } from './components/gallery-import-modal.component';
 import { GalleryPersonalityOption } from './components/gallery-filter-bar.component';
 import { GalleryFolderToolsComponent } from './components/gallery-folder-tools.component';
@@ -38,7 +40,8 @@ import { GalleryGridComponent } from './components/gallery-grid.component';
 import { GalleryListComponent } from './components/gallery-list.component';
 import { GalleryLayout } from './helpers/gallery-list.helpers';
 import { ImageDetailModalComponent } from './components/image-detail-modal.component';
-import { FileViewerComponent } from './components/file-viewer.component';
+import { FileWorkspaceComponent } from '../file-workspace/file-workspace.component';
+import { FileWorkspaceService } from '../file-workspace/file-workspace.service';
 import { PersonalityExpressionsManagerComponent } from '../personality/detail/personality-expressions-manager.component';
 import { PersonalityMediaJobBannerComponent } from '../personality/components/personality-media-job-banner.component';
 import { mediaJobFinished$ } from './helpers/gallery-job-refresh.helpers';
@@ -63,7 +66,7 @@ type GallerySort = 'created';
     GalleryListComponent,
     GalleryFolderToolsComponent,
     ImageDetailModalComponent,
-    FileViewerComponent,
+    FileWorkspaceComponent,
     GalleryImportModalComponent,
     AssignAsExpressionFlowComponent,
     PersonalityExpressionsManagerComponent,
@@ -77,10 +80,12 @@ type GallerySort = 'created';
 })
 export class GalleryPageComponent implements OnInit {
   readonly view = inject(GalleryViewService);
+  readonly workspace = inject(FileWorkspaceService);
   private readonly galleryService = inject(ImageGalleryService);
   private readonly chatService = inject(ChatService);
   private readonly personalityService = inject(PersonalityService);
   private readonly fileAttachmentService = inject(FileAttachmentService);
+  private readonly previewUrl = (id: string, size: 'thumbnail' | 'full') => this.fileAttachmentService.previewUrl(id, size);
   private readonly confirmationService = inject(ConfirmationService);
   private readonly mediaJobs = inject(PersonalityMediaJobService);
   private readonly route = inject(ActivatedRoute);
@@ -111,7 +116,7 @@ export class GalleryPageComponent implements OnInit {
 
   readonly personalities = signal<Personality[]>([]);
   readonly mode = signal<GalleryMode>('gallery');
-  readonly pageTitle = computed(() => this.mode() === 'gallery' ? 'Gallery' : 'Expression Manager');
+  readonly pageTitle = computed(() => (this.mode() === 'gallery' ? 'Gallery' : 'Expression Manager'));
   readonly sort = signal<GallerySort>('created');
   readonly sortDescending = signal(true);
   readonly expressionsByPersonality = signal<Record<string, readonly PersonalityExpression[]>>({});
@@ -136,9 +141,7 @@ export class GalleryPageComponent implements OnInit {
   });
   readonly sortedImages = computed(() => {
     const direction = this.sortDescending() ? -1 : 1;
-    return [...this.view.filteredImages()].sort(
-      (a, b) => (Date.parse(a.created_at) - Date.parse(b.created_at)) * direction,
-    );
+    return [...this.view.filteredImages()].sort((a, b) => (Date.parse(a.created_at) - Date.parse(b.created_at)) * direction);
   });
   /** What an empty grid says: a new folder is a prompt to fill it, not a failed search. */
   readonly emptyMessage = computed(() => {
@@ -159,13 +162,13 @@ export class GalleryPageComponent implements OnInit {
   readonly tiles = computed(() => {
     const namesById = this.personalityNames();
     return this.sortedImages().map(image =>
-      toGalleryTileVm(image, this.galleryService.getImageUrl.bind(this.galleryService), namesById),
+      toGalleryTileVm(image, this.galleryService.getImageUrl.bind(this.galleryService), namesById, this.previewUrl),
     );
   });
   readonly selectedTile = computed(() => {
     const selected = this.view.selectedImage();
     if (!selected) return null;
-    return toGalleryTileVm(selected, this.galleryService.getImageUrl.bind(this.galleryService), this.personalityNames());
+    return toGalleryTileVm(selected, this.galleryService.getImageUrl.bind(this.galleryService), this.personalityNames(), this.previewUrl);
   });
   readonly selectedIndex = computed(() => {
     const selectedId = this.view.selectedImageId();
@@ -199,11 +202,7 @@ export class GalleryPageComponent implements OnInit {
       id: personality.id,
       name: personality.name,
       accentColor: personality.accent_color ?? null,
-      coverImageUrl: personalityCoverUrl(
-        personality,
-        [],
-        this.galleryService.getImageUrl.bind(this.galleryService),
-      ),
+      coverImageUrl: personalityCoverUrl(personality, [], this.galleryService.getImageUrl.bind(this.galleryService)),
       thumbnailCircle: personality.thumbnail_circle ?? null,
     })),
   );
@@ -233,26 +232,26 @@ export class GalleryPageComponent implements OnInit {
     this.view.loadFolders();
     this.loadPersonalities();
     this.refreshWhenImageJobsFinish();
-    this.route.queryParamMap
-      .pipe(takeUntilDestroyed(this.destroyRef))
-      .subscribe(params => {
-        const mode = params.get('mode');
-        if (mode === 'gallery' || mode === 'expressions') {
-          this.setMode(mode);
-        }
+    this.route.queryParamMap.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(params => {
+      const mode = params.get('mode');
+      if (mode === 'gallery' || mode === 'expressions') {
+        this.setMode(mode);
+      }
 
-        const personalityId = params.get('personality_id') || params.get('personalityId');
-        if (personalityId) {
-          this.view.setSelectedPersonalityIds([personalityId]);
-        }
+      const personalityId = params.get('personality_id') || params.get('personalityId');
+      if (personalityId) {
+        this.view.setSelectedPersonalityIds([personalityId]);
+      }
+      // A link to a comment opens its file at the thread, with or without a personality filter.
+      this.workspace.followCommentLink(params.get('file'), params.get('comment'));
 
-        const imageId = params.get('image');
-        if (imageId) {
-          this.view.openDetail(imageId);
-        }
+      const imageId = params.get('image');
+      if (imageId) {
+        this.view.openDetail(imageId);
+      }
 
-        this.showFile(params.get('file'));
-      });
+      this.showFile(params.get('file'));
+    });
   }
 
   onFilterChange(partial: Partial<GalleryFilters>): void {
@@ -309,21 +308,15 @@ export class GalleryPageComponent implements OnInit {
     if (personality.expressions_enabled === enabled) return;
     this.setExpressionsToggleUpdating(personality.id, true);
     const previous = personality;
-    this.personalities.update(rows =>
-      rows.map(row => row.id === personality.id ? { ...row, expressions_enabled: enabled } : row),
-    );
+    this.personalities.update(rows => rows.map(row => (row.id === personality.id ? { ...row, expressions_enabled: enabled } : row)));
     const request = buildPersonalityUpdateRequest(personality, { expressions_enabled: enabled });
     this.personalityService.updatePersonality(personality.id, request).subscribe({
       next: updated => {
-        this.personalities.update(rows =>
-          rows.map(row => row.id === updated.id ? updated : row),
-        );
+        this.personalities.update(rows => rows.map(row => (row.id === updated.id ? updated : row)));
         this.setExpressionsToggleUpdating(personality.id, false);
       },
       error: async () => {
-        this.personalities.update(rows =>
-          rows.map(row => row.id === personality.id ? previous : row),
-        );
+        this.personalities.update(rows => rows.map(row => (row.id === personality.id ? previous : row)));
         this.setExpressionsToggleUpdating(personality.id, false);
         await this.confirmationService.alert({
           title: 'Update failed',
@@ -460,7 +453,7 @@ export class GalleryPageComponent implements OnInit {
 
   async onDeleteFile(file: FileAttachment): Promise<void> {
     const personality = file.personality_id
-      ? this.personalityNames()[file.personality_id] ?? file.personalities?.[0]?.name ?? 'its personality'
+      ? (this.personalityNames()[file.personality_id] ?? file.personalities?.[0]?.name ?? 'its personality')
       : null;
     const confirmed = await this.confirmationService.confirm({
       title: 'Delete file',
@@ -490,6 +483,41 @@ export class GalleryPageComponent implements OnInit {
         });
       },
     });
+  }
+
+  /** A save in the workspace: the row's new version replaces the loaded one. */
+  onFileChanged(file: FileAttachment): void {
+    if (this.view.images().some(row => row.id === file.id)) {
+      this.view.upsertImage(file);
+    }
+    this.openFile.update(current =>
+      current?.id === file.id ? { ...current, ...file, chat_id: file.chat_id ?? current.chat_id } : current,
+    );
+  }
+
+  /** Save As from the gallery: an import into the chosen folder, then the new file opens. */
+  onSaveAs(payload: { name: string; folder: string; blob: Blob }): void {
+    const file = new File([payload.blob], payload.name, { type: payload.blob.type });
+    this.galleryService.importImage(file, { folder: payload.folder }).subscribe({
+      next: created => {
+        this.view.upsertImage(created);
+        this.view.loadFolders();
+        this.router.navigate([], { queryParams: { file: created.id }, queryParamsHandling: 'merge' });
+      },
+      error: async () => {
+        await this.confirmationService.alert({
+          title: 'Save failed',
+          message: 'Could not save the new file. Please try again.',
+          type: 'danger',
+        });
+      },
+    });
+  }
+
+  /** Edit from the lightbox: the image opens in the workspace, which offers the image editor. */
+  onEditImage(imageId: string): void {
+    this.view.closeDetail();
+    this.router.navigate([], { queryParams: { image: null, file: imageId }, queryParamsHandling: 'merge' });
   }
 
   onRenameFile(payload: { id: string; name: string }): void {
@@ -584,20 +612,20 @@ export class GalleryPageComponent implements OnInit {
 
   onImportFile(request: GalleryFileImportRequest): void {
     this.importSubmitting.set(true);
-    const import$ = request.scope === 'global'
-      ? this.galleryService.importImage(request.file, {
-          title: request.title,
-          description: request.description,
-          // An import lands in the folder being viewed, so it is where you expect it.
-          folder: this.view.browsingFolders() ? this.view.currentFolder() : '',
-        })
-      : request.personalityId
-        ? this.fileAttachmentService.uploadPersonalityFileAttachment(
-            request.personalityId,
-            request.file,
-            { title: request.title, description: request.description },
-          )
-        : null;
+    const import$ =
+      request.scope === 'global'
+        ? this.galleryService.importImage(request.file, {
+            title: request.title,
+            description: request.description,
+            // An import lands in the folder being viewed, so it is where you expect it.
+            folder: this.view.browsingFolders() ? this.view.currentFolder() : '',
+          })
+        : request.personalityId
+          ? this.fileAttachmentService.uploadPersonalityFileAttachment(request.personalityId, request.file, {
+              title: request.title,
+              description: request.description,
+            })
+          : null;
     if (!import$) {
       this.importSubmitting.set(false);
       void this.confirmationService.alert({
@@ -669,9 +697,7 @@ export class GalleryPageComponent implements OnInit {
         const rows = response.results ?? [];
         this.personalities.set(rows);
         const knownIds = new Set(rows.map(row => row.id));
-        this.expressionsByPersonality.update(current =>
-          Object.fromEntries(Object.entries(current).filter(([id]) => knownIds.has(id))),
-        );
+        this.expressionsByPersonality.update(current => Object.fromEntries(Object.entries(current).filter(([id]) => knownIds.has(id))));
         this.expressionLoadingByPersonality.update(current =>
           Object.fromEntries(Object.entries(current).filter(([id]) => knownIds.has(id))),
         );
@@ -712,13 +738,8 @@ export class GalleryPageComponent implements OnInit {
   }
 
   expressionAvatarFor(personality: Personality): string | null {
-    return personalityCoverUrl(
-      personality,
-      [],
-      this.galleryService.getImageUrl.bind(this.galleryService),
-    );
+    return personalityCoverUrl(personality, [], this.galleryService.getImageUrl.bind(this.galleryService));
   }
-
 }
 
 /** The nearest ancestor that scrolls (the app's main pane), else the document's own scroller. */

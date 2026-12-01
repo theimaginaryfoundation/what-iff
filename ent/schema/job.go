@@ -38,6 +38,11 @@ func (Job) Fields() []ent.Field {
 		field.String("error_code").
 			Optional().
 			Comment("Stable code for the failure when it has one (models error codes), so clients can branch on it; empty otherwise"),
+		// The reply's speech track when the turn's chat reads replies aloud as they arrive
+		// (ADR 0x052 §9), so the client watching the turn can claim and play it.
+		field.UUID("speech_track_id", uuid.UUID{}).
+			Optional().
+			Nillable(),
 		field.UUID("result_id", uuid.UUID{}).
 			Optional().
 			Nillable().
@@ -51,9 +56,15 @@ func (Job) Fields() []ent.Field {
 		field.JSON("draft_agent_run", &modeltypes.AgentRunDraft{}).
 			Optional().
 			Comment("An Advanced run in progress (ADR 0x026), written at every step boundary so a failed, stopped or interrupted run still becomes a partial message; cleared with the drafts."),
+		field.JSON("job_run", &modeltypes.JobRun{}).
+			Optional().
+			Comment("The agent job a scheduled run's queue ticket (agent_job_run) runs for, with its prompt (ADR 0x040), so a client following the run can name it. NULL on every other job."),
 		field.Text("progress").
 			Optional().
 			Comment("Optional JSON-encoded progress payload for long-running jobs (e.g. chat import imported/skipped/total counts)"),
+		field.Bool("steer").
+			Default(false).
+			Comment("A chat_message sent while an earlier turn in the chat was still running (ADR 0x042): that turn delivers it at its next step and cancels this job; if it finishes first, this job runs as a normal turn"),
 	}
 }
 

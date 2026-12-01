@@ -78,6 +78,9 @@ func setToolCallFields(create *ent.ToolCallCreate, tc *models.ToolCall) {
 	if tc.Step > 0 {
 		create.SetStep(tc.Step)
 	}
+	if tc.App != nil {
+		create.SetApp(tc.App)
+	}
 }
 
 // attachJobDraftToolCallsTx moves every draft tool call of jobID onto messageID.
@@ -116,6 +119,7 @@ func (d *Datastore) consumeDraftAgentRunToMessageTx(
 	terminalStatus job.Status,
 	generationModel, generationPersonality string,
 	generationMoodID *uuid.UUID,
+	jobRun *modeltypes.JobRun,
 ) (*uuid.UUID, error) {
 	if draft == nil {
 		return nil, nil
@@ -155,6 +159,10 @@ func (d *Datastore) consumeDraftAgentRunToMessageTx(
 		SetReadStatus(entchatmessage.ReadStatusUnread).
 		SetChatID(chatID).
 		SetAgentRun(&run)
+	if jobRun != nil {
+		// A scheduled run's partial reply still records its job (ADR 0x040).
+		createMsg.SetJobRun(jobRun)
+	}
 	if generationModel != "" {
 		createMsg.SetGenerationModel(generationModel)
 	}
