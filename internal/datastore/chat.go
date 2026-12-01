@@ -49,6 +49,7 @@ func toChatModel(e *ent.Chat) *models.Chat {
 		IsAutoMood:      e.IsAutoMood,
 		Archived:        &arch,
 		IsFavorite:      &fav,
+		VoiceAutoplay:   e.VoiceAutoplay,
 		CreatedAt:       e.CreatedAt,
 		UpdatedAt:       e.UpdatedAt,
 	}
@@ -158,6 +159,9 @@ func (d *Datastore) CreateChat(ctx context.Context, userID uuid.UUID, chat model
 		Only(ctx)
 	if err != nil {
 		d.logger.Error(i18n.T1("query.failed", "Entity", "user preferences"), zap.Error(err))
+		if rerr := tx.Rollback(); rerr != nil {
+			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+		}
 		return nil, err
 	}
 
@@ -804,6 +808,7 @@ func (d *Datastore) ListChats(ctx context.Context, userID uuid.UUID, pageNum, pa
 				chatmessage.HasChatWith(entchat.IDIn(chatIDs...)),
 				chatmessage.OriginEQ(chatmessage.Origin(models.MessageOriginAssistant)),
 				chatmessage.ReadStatusEQ(chatmessage.ReadStatusUnread),
+				chatmessage.SupersededAtIsNil(),
 			).
 			GroupBy(chatmessage.ChatColumn).
 			Aggregate(ent.Count()).
@@ -1193,6 +1198,13 @@ func (d *Datastore) SetChatActiveMood(ctx context.Context, userID, chatID uuid.U
 		}
 		if !exists {
 			return ErrMoodNotFound
+		}
+	}
+
+	if modelID != nil && *modelID != uuid.Nil {
+		// The mood's model is checked like any chat model: a chat model, and one this account may use.
+		if err := d.CheckUserCanUseModel(ctx, userID, *modelID); err != nil {
+			return err
 		}
 	}
 

@@ -30,6 +30,7 @@ import {
 import { isHttpErrorResponse } from './helpers/chat-send.helpers';
 import { ChatSendMessageOptions, ChatSendMessageResult } from './chat-send-result';
 import { ChatSendGate } from './services/chat-send-gate';
+import { SpeechAutoplayService } from '../../core/services/speech-autoplay.service';
 import { AssistantTurn } from './assistant-turn';
 
 const TURN_SETTING_KEYS = ['reasoning_effort', 'agent_loop'] as const satisfies readonly (keyof TurnSettingsPatch)[];
@@ -43,6 +44,7 @@ export class ChatSessionService implements OnDestroy {
   private readonly draftService = inject(DraftMessageService);
   private readonly jobService = inject(JobService);
   private readonly sendGate = inject(ChatSendGate);
+  private readonly speechAutoplay = inject(SpeechAutoplayService);
   private readonly document = inject(DOCUMENT);
 
   private readonly _thread = signal<Chat | null>(null);
@@ -64,6 +66,11 @@ export class ChatSessionService implements OnDestroy {
   private autosaveTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly subscriptions = new Subscription();
   /**
+   * Counts turns that fully ended on the active thread, post-processing included: a checkpoint
+   * may have run, so what it found (background notices) is worth reading again.
+   */
+  readonly settledTurns = signal(0);
+  /**
    * The active thread's in-flight reply: job polling, pending draft, streaming, cancel and
    * resume-on-entry. New behaviour in those areas belongs in AssistantTurn, not here; this
    * service only decides when a turn starts and resets it on thread switches.
@@ -75,8 +82,12 @@ export class ChatSessionService implements OnDestroy {
     sendGate: this.sendGate,
     activeThreadId: () => this.activeThreadId,
     reportError: message => this._error.set(message),
-    onJobSettled: chatId => this.refreshThread(chatId),
+    onJobSettled: chatId => {
+      this.settledTurns.update(n => n + 1);
+      this.refreshThread(chatId);
+    },
     watchIntervalMs: CHAT_ACTIVE_TURN_WATCH_INTERVAL_MS,
+    onSpeechTrack: (chatId, trackId, messageId) => this.speechAutoplay.onTurnTrack(chatId, trackId, messageId),
     canWatch: () => this.document.visibilityState !== 'hidden' && !this._loading(),
   });
   /**

@@ -10,8 +10,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/openai/openai-go/v3"
-	"github.com/openai/openai-go/v3/responses"
+	"github.com/theimaginaryfoundation/what-iff/internal/agent/provider"
 	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
 	"github.com/theimaginaryfoundation/what-iff/internal/memoryutil"
 	"github.com/theimaginaryfoundation/what-iff/internal/middleware"
@@ -201,12 +200,7 @@ func (a *Agent) runThreadRehydration(ctx context.Context, userID, chatID, jobID 
 	// on are split, and the older part of them is folded into the existing summary.
 	prior, err := a.ds.GetChatSummary(ctx, userID, chatID)
 	if errors.Is(err, datastore.ErrChatNotFound) {
-		// Deleted since the transcript was read: nothing to persist to, and nothing wrong.
-		a.logger.Info("thread rehydration: chat gone before summarizing", zap.String("chat_id", chatID.String()))
-		if _, err := a.ds.UpdateJobStatus(ctx, userID, jobID, models.JobStatusComplete, ""); err != nil {
-			a.logger.Warn("thread rehydration: failed to complete job", zap.String("job_id", jobID.String()), zap.Error(err))
-		}
-		return telemetry.JobOutcomeSuccess
+		return a.completeRehydrationOfGoneChat(ctx, userID, chatID, jobID)
 	}
 	if err != nil {
 		a.failRehydration(ctx, userID, chatID, jobID, fmt.Sprintf("load summary: %v", err))
@@ -252,8 +246,17 @@ func (a *Agent) runThreadRehydration(ctx context.Context, userID, chatID, jobID 
 		}
 		a.logger.Debug("mock/local mode: using deterministic rehydration summary", zap.String("chat_id", chatID.String()))
 	} else {
-		var err error
-		summary, err = a.summarizeImportedThread(ctx, userID, priorSummary, summarizeMsgs)
+		// The chat's own summary instructions, as its checkpoints use: a catch-up rewrites the
+		// summary they wrote.
+		instructions, err := a.checkpointSummaryInstructionsForChatID(ctx, userID, chatID)
+		if errors.Is(err, datastore.ErrChatNotFound) {
+			return a.completeRehydrationOfGoneChat(ctx, userID, chatID, jobID)
+		}
+		if err != nil {
+			a.failRehydration(ctx, userID, chatID, jobID, fmt.Sprintf("load chat: %v", err))
+			return telemetry.JobOutcomeFailed
+		}
+		summary, err = a.summarizeImportedThread(ctx, userID, instructions, priorSummary, summarizeMsgs)
 		if err != nil {
 			a.failRehydration(ctx, userID, chatID, jobID, fmt.Sprintf("summarize: %v", err))
 			return telemetry.JobOutcomeFailed
@@ -297,6 +300,16 @@ func (a *Agent) runThreadRehydration(ctx context.Context, userID, chatID, jobID 
 		zap.Int("summarized_messages", len(summarizeMsgs)),
 		zap.Int("kept_turns", rehydrationKeepTurns),
 		zap.Time("window_start", windowStart))
+	return telemetry.JobOutcomeSuccess
+}
+
+// completeRehydrationOfGoneChat ends a rehydration whose chat was deleted while it ran: there is
+// nothing to persist to, and nothing wrong, so the job completes.
+func (a *Agent) completeRehydrationOfGoneChat(ctx context.Context, userID, chatID, jobID uuid.UUID) string {
+	a.logger.Info("thread rehydration: chat gone before summarizing", zap.String("chat_id", chatID.String()))
+	if _, err := a.ds.UpdateJobStatus(ctx, userID, jobID, models.JobStatusComplete, ""); err != nil {
+		a.logger.Warn("thread rehydration: failed to complete job", zap.String("job_id", jobID.String()), zap.Error(err))
+	}
 	return telemetry.JobOutcomeSuccess
 }
 
@@ -380,15 +393,20 @@ func buildTranscript(msgs []models.ChatMessage) string {
 // summarizeImportedThread produces a single compact summary of the pre-window transcript. For long
 // threads it map-reduces: summarize message chunks, then roll the partial summaries up into one.
 // prior, when set, is the thread's existing summary of everything before msgs: the result covers
-// both (a catch-up after remote sync appended messages past the summary).
-func (a *Agent) summarizeImportedThread(ctx context.Context, userID uuid.UUID, prior string, msgs []models.ChatMessage) (string, error) {
+// both (a catch-up after remote sync appended messages past the summary). instructions are the
+// summary's ("" is What Iff's own, checkpointConversationSummaryInstructions); the map step's
+// section summaries keep rehydrationChunkInstructions.
+func (a *Agent) summarizeImportedThread(ctx context.Context, userID uuid.UUID, instructions, prior string, msgs []models.ChatMessage) (string, error) {
 	transcript := buildTranscript(msgs)
 	if strings.TrimSpace(transcript) == "" {
 		return "", fmt.Errorf("empty transcript")
 	}
+	if instructions == "" {
+		instructions = checkpointConversationSummaryInstructions
+	}
 
 	if len(transcript) <= rehydrationSinglePassChars {
-		return a.summarizeText(ctx, userID, checkpointConversationSummaryInstructions, withPriorSummary(prior, transcript), rehydrationSummaryMaxTokens)
+		return a.summarizeText(ctx, userID, instructions, withPriorSummary(prior, transcript), rehydrationSummaryMaxTokens)
 	}
 
 	// Map: chunk by message boundaries within a character budget and summarize each chunk.
@@ -404,7 +422,7 @@ func (a *Agent) summarizeImportedThread(ctx context.Context, userID uuid.UUID, p
 
 	// Reduce: roll the section summaries up into one cohesive summary.
 	rollupInput := fmt.Sprintf("The following are ordered section summaries of one long conversation. Produce a single cohesive summary as instructed.\n\n%s", strings.Join(partials, "\n\n"))
-	return a.summarizeText(ctx, userID, checkpointConversationSummaryInstructions, withPriorSummary(prior, rollupInput), rehydrationSummaryMaxTokens)
+	return a.summarizeText(ctx, userID, instructions, withPriorSummary(prior, rollupInput), rehydrationSummaryMaxTokens)
 }
 
 // withPriorSummary puts a thread's existing summary ahead of what continues it, so one summary
@@ -461,7 +479,7 @@ func chunkMessagesByChars(msgs []models.ChatMessage, maxChars int) [][]models.Ch
 // every failure is logged and never fails the rehydration job. Per product design, this seeds the
 // user's memory store so an import leaves them with ~10-20 memories per rehydrated thread.
 func (a *Agent) extractAndStoreImportedMemories(ctx context.Context, userID, chatID uuid.UUID, msgs []models.ChatMessage) {
-	if a.OpenAIProvider == nil || a.memoryTool == nil {
+	if a.memoryTool == nil {
 		return
 	}
 	// Mock/local mode: memory mining is inference + embeddings — deliberately skipped.
@@ -541,69 +559,52 @@ func (a *Agent) extractAndStoreImportedMemories(ctx context.Context, userID, cha
 }
 
 // extractMemoriesFromTranscript runs one structured-JSON memory-extraction call over a plain
-// role-tagged transcript using the fixed archival model. Unlike the live path it does not chain off a
+// role-tagged transcript on the memory role's model. Unlike the live path it does not chain off a
 // PreviousResponseID; the transcript is the direct input.
 func (a *Agent) extractMemoriesFromTranscript(ctx context.Context, userID uuid.UUID, transcript string) ([]models.ExtractedMemory, error) {
 	if strings.TrimSpace(transcript) == "" {
 		return nil, nil
 	}
-	params := responses.ResponseNewParams{
-		Model:            archivalOpenAIModel,
-		SafetyIdentifier: openai.String(userID.String()),
-		MaxOutputTokens:  openai.Int(importMemoryExtractMaxTokens),
-		Instructions:     openai.String(importMemoryExtractionInstructions),
-		Input: responses.ResponseNewParamsInputUnion{
-			OfString: openai.String(transcript),
+	raw, err := a.CallUtility(ctx, provider.UtilityRequest{
+		Role:            provider.UtilityRoleMemory,
+		CallPath:        telemetry.CallPathMemory,
+		Instructions:    importMemoryExtractionInstructions,
+		Input:           transcript,
+		MaxOutputTokens: importMemoryExtractMaxTokens,
+		SafetyUserID:    userID.String(),
+		Schema: &provider.UtilitySchema{
+			Name:        "MemoryExtraction",
+			Description: "Memory Extraction JSON",
+			Schema:      memoryExtractionSchema,
 		},
-		Text: responses.ResponseTextConfigParam{
-			Format: responses.ResponseFormatTextConfigUnionParam{
-				OfJSONSchema: &responses.ResponseFormatTextJSONSchemaConfigParam{
-					Name:        "MemoryExtraction",
-					Schema:      memoryExtractionSchema,
-					Strict:      openai.Bool(true),
-					Description: openai.String("Memory Extraction JSON"),
-					Type:        "json_schema",
-				},
-			},
-		},
-	}
-	resp, err := a.OpenAIProvider.CallWithRetry(telemetry.WithCallPath(ctx, telemetry.CallPathMemory), params)
+	})
 	if err != nil {
-		return nil, fmt.Errorf("openai memory extraction: %w", err)
+		return nil, fmt.Errorf("memory extraction: %w", err)
 	}
 	var out models.ExtractedMemoryResponse
-	if err := json.Unmarshal([]byte(resp.OutputText()), &out); err != nil {
+	if err := json.Unmarshal([]byte(raw), &out); err != nil {
 		return nil, fmt.Errorf("unmarshal memory extraction: %w", err)
 	}
 	return out.Memories, nil
 }
 
-// summarizeText runs a one-shot summarization with the given instructions over input text using the
-// fixed archival OpenAI model (the app's primary provider). Returns an error if no OpenAI provider is
-// configured; there is no secondary provider for archival summarization.
+// summarizeText runs a one-shot summarization with the given instructions over input text on the
+// memory role's model.
 func (a *Agent) summarizeText(ctx context.Context, userID uuid.UUID, instructions, input string, maxTokens int) (string, error) {
-	pathCtx := telemetry.WithCallPath(ctx, telemetry.CallPathConversationSummary)
-
-	if a.OpenAIProvider != nil {
-		params := responses.ResponseNewParams{
-			Model:            archivalOpenAIModel,
-			SafetyIdentifier: openai.String(userID.String()),
-			MaxOutputTokens:  openai.Int(int64(maxTokens)),
-			Instructions:     openai.String(instructions),
-			Input: responses.ResponseNewParamsInputUnion{
-				OfString: openai.String(input),
-			},
-		}
-		resp, err := a.OpenAIProvider.CallWithRetry(pathCtx, params)
-		if err != nil {
-			return "", fmt.Errorf("openai summarize: %w", err)
-		}
-		summary := strings.TrimSpace(resp.OutputText())
-		if summary == "" {
-			return "", fmt.Errorf("openai summarize returned empty summary")
-		}
-		return summary, nil
+	summary, err := a.CallUtility(ctx, provider.UtilityRequest{
+		Role:            provider.UtilityRoleMemory,
+		CallPath:        telemetry.CallPathConversationSummary,
+		Instructions:    instructions,
+		Input:           input,
+		MaxOutputTokens: int64(maxTokens),
+		SafetyUserID:    userID.String(),
+	})
+	if err != nil {
+		return "", fmt.Errorf("summarize: %w", err)
 	}
-
-	return "", fmt.Errorf("no summarization provider configured")
+	summary = strings.TrimSpace(summary)
+	if summary == "" {
+		return "", fmt.Errorf("summarize returned empty summary")
+	}
+	return summary, nil
 }

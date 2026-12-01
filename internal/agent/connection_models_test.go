@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"sync"
 	"testing"
 
@@ -20,6 +21,7 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/ent"
 	"github.com/theimaginaryfoundation/what-iff/ent/migrate"
 	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
+	"github.com/theimaginaryfoundation/what-iff/internal/middleware"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 )
 
@@ -44,7 +46,10 @@ type connectionFixture struct {
 func newConnectionFixture(t *testing.T) *connectionFixture {
 	t.Helper()
 	ctx := context.Background()
-	db, err := sql.Open("sqlite3", "file:"+uuid.NewString()+"?mode=memory&_fk=1")
+	// A file in WAL mode: every connection sees the same database (a private in-memory one is
+	// new and empty on each, so a connection dropped by a cancelled query lost it), readers
+	// don't block the background workers' writes, and writers wait their turn.
+	db, err := sql.Open("sqlite3", "file:"+filepath.Join(t.TempDir(), "agent.db")+"?_fk=1&_journal_mode=WAL&_busy_timeout=10000&_txlock=immediate")
 	require.NoError(t, err)
 	// The tables from the ent schema, so they match any build's (a build may add
 	// columns to users), keeping only the foreign keys among them.
@@ -53,7 +58,7 @@ func newConnectionFixture(t *testing.T) *connectionFixture {
 	// The migrator writes to the shared table definitions, and these tests run
 	// in parallel: one fixture creates its tables at a time.
 	schemaMu.Lock()
-	err = migrator.Create(ctx, schemaTables(migrate.UsersTable, migrate.ProviderConnectionsTable, migrate.ModelsTable, migrate.UserPreferencesTable)...)
+	err = migrator.Create(ctx, schemaTables(migrate.UsersTable, migrate.ProviderConnectionsTable, migrate.ModelsTable, migrate.UserPreferencesTable, migrate.UtilityModelSettingsTable, migrate.ChatsTable, migrate.BackgroundNoticesTable)...)
 	schemaMu.Unlock()
 	require.NoError(t, err)
 	client := ent.NewClient(ent.Driver(entsql.OpenDB(dialect.SQLite, db)))
@@ -123,6 +128,12 @@ func TestResolveModelByReference_ConnectionModelsAreTheOwners(t *testing.T) {
 	require.Error(t, err, "nor by ID")
 	_, err = f.a.resolveModelByReference(ctx, f.aliceModel.ID.String(), modelResolverOptions{})
 	require.Error(t, err, "without an account, no connection model is found")
+
+	voice, err := f.ent.Model.Create().SetName("catalog-voice").SetDisplayName("Voice").SetDescription("").
+		SetProvider("openai").SetKind("speech").SetSpeechVoices([]models.SpeechVoice{{ID: "v", Name: "V"}}).Save(ctx)
+	require.NoError(t, err)
+	_, err = f.a.resolveModelByReference(ctx, voice.ID.String(), byName)
+	require.Error(t, err, "a voice's id names no chat model")
 }
 
 func TestSubagentCapabilitiesFor_ConnectionModels(t *testing.T) {
@@ -162,7 +173,7 @@ func TestCallSubagent_ConnectionModelUsesItsConnection(t *testing.T) {
 
 	caps, err := f.a.subagentCapabilitiesFor(ctx, f.alice, f.aliceModel.ID, f.aliceModel.Name)
 	require.NoError(t, err)
-	out, err := f.a.callSubagentModelWithCaps(ctx, f.alice, caps, f.aliceModel.Name, buildSubagentModelContext("", "", "hi"), nil, false)
+	out, err := f.a.callSubagentModelWithCaps(ctx, f.alice, caps, f.aliceModel.Name, buildSubagentModelContext("", "", "", "hi"), nil, false)
 
 	require.NoError(t, err)
 	require.Equal(t, "hello from ollama", out.Output)
@@ -180,7 +191,7 @@ func TestCallSubagent_ConnectionWithoutKeySendsNone(t *testing.T) {
 
 	caps, err := f.a.subagentCapabilitiesFor(ctx, f.alice, f.aliceModel.ID, f.aliceModel.Name)
 	require.NoError(t, err)
-	_, err = f.a.callSubagentModelWithCaps(ctx, f.alice, caps, f.aliceModel.Name, buildSubagentModelContext("", "", "hi"), nil, false)
+	_, err = f.a.callSubagentModelWithCaps(ctx, f.alice, caps, f.aliceModel.Name, buildSubagentModelContext("", "", "", "hi"), nil, false)
 
 	require.NoError(t, err)
 	require.Equal(t, "", rec.authHdrs[0])
@@ -207,7 +218,7 @@ func TestCallSubagent_AnthropicConnectionUsesMessages(t *testing.T) {
 
 	caps, err := f.a.subagentCapabilitiesFor(ctx, f.alice, f.aliceModel.ID, f.aliceModel.Name)
 	require.NoError(t, err)
-	out, err := f.a.callSubagentModelWithCaps(ctx, f.alice, caps, f.aliceModel.Name, buildSubagentModelContext("", "", "hi"), nil, false)
+	out, err := f.a.callSubagentModelWithCaps(ctx, f.alice, caps, f.aliceModel.Name, buildSubagentModelContext("", "", "", "hi"), nil, false)
 
 	require.NoError(t, err)
 	require.Equal(t, "hello from custom", out.Output)
@@ -245,6 +256,53 @@ func TestJobModel(t *testing.T) {
 	got, err = f.a.jobModel(ctx, f.catalog.ID)
 	require.NoError(t, err)
 	require.Nil(t, got, "a retired catalog model keeps the old behaviour")
+}
+
+// A turn's model passes the check choosing a chat's model runs; unlike a job's, a model that fails
+// it fails the send (ErrTurnModelUnavailable) and never falls back to the chat's model.
+func TestTurnModel(t *testing.T) {
+	t.Parallel()
+	f := newConnectionFixture(t)
+	ctx := context.Background()
+
+	got, err := f.a.turnModel(ctx, f.alice, f.catalog.ID)
+	require.NoError(t, err)
+	require.Equal(t, f.catalog.ID, got.ID)
+	got, err = f.a.turnModel(ctx, f.alice, f.aliceModel.ID)
+	require.NoError(t, err)
+	require.Equal(t, f.aliceModel.ID, got.ID, "the account's own connection model")
+
+	_, err = f.a.turnModel(ctx, f.alice, f.bobModel.ID)
+	require.ErrorIs(t, err, ErrTurnModelUnavailable, "another account's connection model")
+	require.ErrorIs(t, err, datastore.ErrModelNotFound)
+	_, err = f.a.turnModel(ctx, f.alice, uuid.New())
+	require.ErrorIs(t, err, ErrTurnModelUnavailable, "an unknown id")
+	_, err = f.a.turnModel(ctx, f.alice, uuid.Nil)
+	require.ErrorIs(t, err, ErrTurnModelUnavailable, "the nil id")
+
+	_, err = f.ent.Model.UpdateOneID(f.catalog.ID).SetDeleted(true).Save(ctx)
+	require.NoError(t, err)
+	_, err = f.a.turnModel(ctx, f.alice, f.catalog.ID)
+	require.ErrorIs(t, err, ErrTurnModelUnavailable, "a retired catalog model")
+	_, err = f.ent.Model.UpdateOneID(f.aliceModel.ID).SetDeleted(true).Save(ctx)
+	require.NoError(t, err)
+	_, err = f.a.turnModel(ctx, f.alice, f.aliceModel.ID)
+	require.ErrorIs(t, err, ErrTurnModelUnavailable, "a connection model the account turned off")
+}
+
+// HandleUserMessage refuses a turn whose model the sender cannot use before it stores anything
+// (the fixture has no message or job tables, so getting further would fail differently).
+func TestHandleUserMessage_RefusesUnavailableTurnModel(t *testing.T) {
+	t.Parallel()
+	f := newConnectionFixture(t)
+	ctx := middleware.ContextWithUser(context.Background(), f.alice, "")
+	bobs := f.bobModel.ID
+	_, err := f.a.HandleUserMessage(ctx, models.ChatMessage{
+		ChatID:      uuid.New(),
+		Message:     "hi",
+		TurnOptions: &models.TurnOptions{ModelID: &bobs},
+	})
+	require.ErrorIs(t, err, ErrTurnModelUnavailable)
 }
 
 // A chat on a connection model the account turned off keeps that model, so the

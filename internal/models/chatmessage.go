@@ -62,7 +62,23 @@ type AdditionalContextItem struct {
 type ChatMessage struct {
 	// Steer is request-only (not stored on the message): the message was sent while an earlier turn
 	// in the chat was still running, for that turn to take in (ADR 0x042). See Job.Steer.
-	Steer                 bool              `json:"-"`
+	Steer bool `json:"-"`
+	// TurnOptions is request-only too, and never stored: per-turn settings for the turn this
+	// message starts (see TurnOptions). Nil on every ordinary message.
+	TurnOptions *TurnOptions `json:"-"`
+	// ExcludeFromMemory is set (stored, never in the API) on both messages of a turn sent with
+	// memory saving off (TurnOptions.MemorySave false): a checkpoint whose conversation includes a
+	// flagged message extracts no memories. A partial reply saved when such a turn is stopped or
+	// fails is not flagged; its user message is. False on every ordinary message.
+	ExcludeFromMemory bool `json:"-"`
+	// SupersededAt is set (stored, never in the API) when the message was taken back: its turn was
+	// superseded, or it is the reply of a turn that was regenerated (see agent.SupersedeTurn and
+	// agent.RegenerateTurn). A superseded message is kept as a past version, but it is left out of
+	// the model's context, history listings and later memory extraction. Nil on a live message.
+	SupersededAt *time.Time `json:"-"`
+	// SupersededBy is the reply that replaced this one when its turn was regenerated, set once the
+	// new reply is saved; nil when nothing replaced it (a turn taken back outright).
+	SupersededBy          *uuid.UUID        `json:"-"`
 	ID                    uuid.UUID         `json:"id"`
 	ChatID                uuid.UUID         `json:"chat_id"`
 	Message               string            `json:"message"`
@@ -95,6 +111,10 @@ type ChatMessage struct {
 	// CommentRefs are the document comments the message is about (ADR 0x046): on a user's message
 	// the comment it was sent from, on the agent's the comments it made or replied to.
 	CommentRefs []modeltypes.CommentRef `json:"comment_refs,omitempty"`
+	// FinalRoundOffset is where an assistant reply's final round starts in Message, in
+	// bytes (ADR 0x052 §6): the text before it was written before a tool call, and is
+	// shown but not read aloud. Zero for a reply with no tool rounds.
+	FinalRoundOffset int `json:"final_round_offset,omitempty"`
 	// ContextBreakdown is a snapshot of the model context assembled for this assistant turn
 	// (segment-by-segment token estimates + budget). Set on assistant messages when captured
 	// at generation time; nil on user messages and older assistant messages.
@@ -161,6 +181,10 @@ type ChatMessageFilters struct {
 	// message in the chat, a full pass over a long chat. Set it when the caller only needs the
 	// page; an empty NextCursor already says nothing older remains.
 	SkipTotal bool `json:"-"`
+	// IncludeSuperseded also lists messages that were taken back (ChatMessage.SupersededAt). Off by
+	// default, so a superseded message is hidden everywhere messages are listed, the model's
+	// history included; nothing sets it yet (how past versions are shown is decided later).
+	IncludeSuperseded bool `json:"-"`
 }
 
 type ChatMessageResponse struct {

@@ -445,6 +445,9 @@ h1 {
 .chat-page__conversation-column {
   display: grid;
   flex: 1;
+  // One column, never wider than the screen. Without it the implicit column took the composer's
+  // min-content width, so at a larger text size on a phone the send button went off-screen.
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr) auto auto auto;
   height: 100%;
   min-width: 0;

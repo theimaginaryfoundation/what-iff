@@ -53,10 +53,11 @@ func createAccountBackupTestSchema(t *testing.T, db *sql.DB) {
 			tool_support bool NOT NULL DEFAULT false,
 			vision_support bool NULL,
 			reasoning_support_override text NULL,
-			base_credits_per_slab integer NOT NULL DEFAULT 1,
+			base_credits_per_slab integer NOT NULL DEFAULT 1, credits_per_1k_chars real NOT NULL DEFAULT 0, credits_per_minute real NOT NULL DEFAULT 0,
 			subscription_tier text NOT NULL DEFAULT 'high',
 			deleted bool NOT NULL DEFAULT false,
 			is_default bool NOT NULL DEFAULT false,
+			kind text NOT NULL DEFAULT 'chat', speech_voices json NULL,
 			-- The provider connection serving the model (ADR 0x027); these tests
 			-- use only catalog models, so it stays NULL and needs no foreign key.
 			connection_id uuid NULL
@@ -138,7 +139,8 @@ func createAccountBackupTestSchema(t *testing.T, db *sql.DB) {
 			comment_refs json,
 			chat_messages uuid NOT NULL,
 			chat_message_generation_mood uuid,
-			chat_message_generation_expression uuid
+			chat_message_generation_expression uuid,
+			final_round_offset integer NOT NULL DEFAULT 0
 		)`,
 		`CREATE TABLE chat_message_context_items (
 			id uuid PRIMARY KEY,
@@ -546,6 +548,47 @@ func TestAdminImportAccountBackup_ChatMessageMissingRefChat(t *testing.T) {
 	exists, err := ds.dbClient.ChatMessage.Query().Where(chatmessage.ID(msgID)).Exist(ctx)
 	require.NoError(t, err)
 	require.False(t, exists)
+}
+
+// A restored message keeps the memory-save flag, so the restored chat's next checkpoint skips
+// extraction as the original's would; a line without the field (every older backup) restores
+// unflagged, with the column left NULL.
+func TestAdminImportAccountBackup_KeepsExcludeFromMemory(t *testing.T) {
+	ds, cleanup := newAccountBackupTestDatastore(t)
+	defer cleanup()
+	ctx := context.Background()
+
+	userID := uuid.New()
+	createAccountBackupTestUser(t, ds, userID)
+	createAccountBackupTestModelAndPreference(t, ds, userID)
+
+	now := time.Now().UTC().Truncate(time.Second)
+	chatID, flaggedID, plainID := uuid.New(), uuid.New(), uuid.New()
+	plainLine := accountBackupJSONL(t, models.AccountBackupChatMessage{
+		ID: plainID, ChatID: chatID, Message: "plain", Origin: models.MessageOriginAssistant,
+		ReadStatus: "read", SentAt: now.Add(time.Second),
+	})
+	require.NotContains(t, plainLine, "exclude_from_memory", "an unflagged message writes no field")
+
+	zr := buildZipReaderForTest(t, map[string]string{
+		"manifest.json": `{"format_version":1}`,
+		"chats.jsonl": accountBackupJSONL(t, models.AccountBackupChat{
+			ID: chatID, Name: "Chat", CreatedAt: now, UpdatedAt: now,
+		}),
+		"chat_messages.jsonl": accountBackupJSONL(t, models.AccountBackupChatMessage{
+			ID: flaggedID, ChatID: chatID, Message: "secret", Origin: models.MessageOriginUser,
+			ReadStatus: "read", SentAt: now, ExcludeFromMemory: true,
+		}) + "\n" + plainLine,
+	})
+
+	result, err := ds.AdminImportAccountBackup(ctx, userID, zr, nil)
+	require.NoError(t, err)
+	require.Equal(t, 2, result.Sections["chat_messages"].Created)
+
+	flagged := ds.dbClient.ChatMessage.GetX(ctx, flaggedID)
+	require.NotNil(t, flagged.ExcludeFromMemory)
+	require.True(t, *flagged.ExcludeFromMemory)
+	require.Nil(t, ds.dbClient.ChatMessage.GetX(ctx, plainID).ExcludeFromMemory)
 }
 
 func TestAdminImportAccountBackup_PersonalityMoodMissingRef(t *testing.T) {

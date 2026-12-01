@@ -37,6 +37,9 @@ func newAccountExportTestDatastore(t *testing.T) *Datastore {
 			origin text NOT NULL,
 			read_status text NOT NULL,
 			bookmarked boolean NOT NULL DEFAULT 0,
+			exclude_from_memory boolean,
+			superseded_at datetime,
+			superseded_by uuid,
 			response_id text,
 			sent_at datetime NOT NULL,
 			tokens integer,
@@ -53,7 +56,8 @@ func newAccountExportTestDatastore(t *testing.T) *Datastore {
 			comment_refs json,
 			chat_messages uuid NOT NULL,
 			chat_message_generation_mood uuid,
-			chat_message_generation_expression uuid
+			chat_message_generation_expression uuid,
+			final_round_offset integer NOT NULL DEFAULT 0
 		)`)
 	require.NoError(t, err)
 	return ds
