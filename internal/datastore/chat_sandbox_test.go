@@ -36,9 +36,12 @@ func TestChat_ContextScope_DefaultUpdateAndScratchpadGate(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, updated.IsSandboxed())
 
+	// A chat that is not sandboxed has no sandbox scratchpad to write.
+	require.ErrorIs(t, ds.UpdateSandboxScratchpad(ctx, userID, chatID, personalityID, "x"), ErrChatNotSandboxed)
+
 	// The datastore itself writes any explicit scope (the HTTP handlers are what refuse to sandbox
 	// an existing chat); from here on the chat is a sandbox, and the loader stops handing out the
-	// scratchpad.
+	// personality's scratchpad.
 	updated, err = ds.UpdateChat(ctx, userID, models.Chat{ID: chatID, Name: "renamed", PersonalityID: personalityID, ContextScope: models.ContextScopeSandbox, SetContextScope: true})
 	require.NoError(t, err)
 	require.True(t, updated.IsSandboxed())
@@ -47,15 +50,36 @@ func TestChat_ContextScope_DefaultUpdateAndScratchpadGate(t *testing.T) {
 	chat, err = ds.GetChat(ctx, userID, chatID)
 	require.NoError(t, err)
 	require.True(t, chat.IsSandboxed())
-	require.Empty(t, chat.Scratchpad)
+	require.Empty(t, chat.Scratchpad, "a new sandbox starts with an empty scratchpad of its own")
 	require.Equal(t, personalityID, chat.PersonalityID, "the rest of the chat is unchanged")
 
-	// The context view of a sandboxed chat has no scratchpad either (and the handler refuses a
-	// save), so nothing in the sandbox reads or writes the personality's notes.
+	// It keeps its own scratchpad, through the same chat-level write the checkpoint uses; the
+	// personality's notes are untouched.
+	require.NoError(t, ds.UpdateChatScratchpad(ctx, userID, chat, "sandbox notes"))
+	chat, err = ds.GetChat(ctx, userID, chatID)
+	require.NoError(t, err)
+	require.Equal(t, "sandbox notes", chat.Scratchpad)
+	p, err := ds.dbClient.Personality.Get(ctx, personalityID)
+	require.NoError(t, err)
+	require.Equal(t, "the personality's private notes", p.Scratchpad, "a sandbox never writes the personality's scratchpad")
+
+	// The context view shows the sandbox's own scratchpad.
 	chatContext, err := ds.GetChatContext(ctx, userID, chatID)
 	require.NoError(t, err)
-	require.Empty(t, chatContext.ActiveScratchpad)
+	require.Equal(t, "sandbox notes", chatContext.ActiveScratchpad)
 	require.NotEmpty(t, chatContext.ChatID)
+
+	// Another personality in the same sandbox has its own scratchpad; switching back finds the first.
+	otherPersonalityID := uuid.New()
+	createTestPersonality(t, ds, otherPersonalityID, userID)
+	require.NoError(t, ds.dbClient.Chat.UpdateOneID(chatID).SetPersonalityID(otherPersonalityID).Exec(ctx))
+	chat, err = ds.GetChat(ctx, userID, chatID)
+	require.NoError(t, err)
+	require.Empty(t, chat.Scratchpad, "a personality switch does not carry the sandbox notes across")
+	require.NoError(t, ds.dbClient.Chat.UpdateOneID(chatID).SetPersonalityID(personalityID).Exec(ctx))
+	chat, err = ds.GetChat(ctx, userID, chatID)
+	require.NoError(t, err)
+	require.Equal(t, "sandbox notes", chat.Scratchpad)
 
 	// Later updates that do not mention the scope keep it.
 	updated, err = ds.UpdateChat(ctx, userID, models.Chat{ID: chatID, Name: "again", PersonalityID: personalityID})
@@ -72,13 +96,16 @@ func TestChat_ContextScope_DefaultUpdateAndScratchpadGate(t *testing.T) {
 	_, err = ds.UpdateChat(ctx, userID, models.Chat{ID: chatID, Name: "again", PersonalityID: personalityID, ContextScope: "project", SetContextScope: true})
 	require.ErrorIs(t, err, ErrInvalidRequestBody)
 
-	// Leaving the sandbox restores the scratchpad.
+	// Leaving the sandbox restores the personality's scratchpad and drops the sandbox's own.
 	_, err = ds.UpdateChat(ctx, userID, models.Chat{ID: chatID, Name: "again", PersonalityID: personalityID, SetContextScope: true})
 	require.NoError(t, err)
 	chat, err = ds.GetChat(ctx, userID, chatID)
 	require.NoError(t, err)
 	require.False(t, chat.IsSandboxed())
 	require.Equal(t, "the personality's private notes", chat.Scratchpad)
+	left, err := ds.dbClient.SandboxScratchpad.Query().Count(ctx)
+	require.NoError(t, err)
+	require.Zero(t, left, "leaving the sandbox deletes its scratchpads")
 }
 
 // A chat created sandboxed starts with the registered default-off tools in its disabled_tools,

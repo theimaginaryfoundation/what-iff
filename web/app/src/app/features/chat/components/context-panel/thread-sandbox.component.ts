@@ -12,7 +12,7 @@ import { ContextPanelService } from '../../services/context-panel.service';
 
 /** What a sandboxed thread can and cannot do. Shared by the help hint and the on-state note. */
 export const SANDBOX_COPY =
-  'A sandboxed thread reads only itself: no memories made elsewhere, no other conversations, no scratchpad, no account-wide files, jobs, skills or personalities, and only files uploaded to it. Memories it creates stay in this thread. It starts with no connectors and with web search, page fetching, image generation and sub-agents switched off; turn any of those on in the Tools tab, or attach a connector, if this thread should have them. It is never given your name and never picks moods automatically.';
+  'A sandboxed thread reads only itself: no memories made elsewhere, no other conversations, no shared personality scratchpad (it keeps its own for this thread), no account-wide files, jobs, skills or personalities, and only files uploaded to it. Memories it creates stay in this thread. It starts with no connectors and with web search, page fetching, image generation and sub-agents switched off; turn any of those on in the Tools tab, or attach a connector, if this thread should have them. It is never given your name and never picks moods automatically.';
 
 /** Why the sandbox cannot be turned on later: shown in the off state. */
 export const SANDBOX_CREATE_ONLY_NOTE =
@@ -131,7 +131,7 @@ export class ThreadSandboxComponent {
     const confirmed = await this.confirmation.confirm({
       title: 'Turn off sandbox?',
       message:
-        "This thread will be able to read your memories, other conversations, scratchpad and account-wide files, jobs, skills and personalities, and will use the full tool set. Everything said in it so far, by anyone who could talk to it, becomes part of what your personality learns from. This can't be undone: a thread can only be sandboxed when it is created.",
+        "This thread will be able to read your memories, other conversations, scratchpad and account-wide files, jobs, skills and personalities, and will use the full tool set. Everything said in it so far, by anyone who could talk to it, becomes part of what your personality learns from. The scratchpad this thread kept for itself is deleted; it uses the personality's scratchpad from now on. This can't be undone: a thread can only be sandboxed when it is created.",
       confirmText: 'Turn off sandbox',
       type: 'warning',
     });

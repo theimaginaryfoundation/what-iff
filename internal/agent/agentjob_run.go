@@ -325,7 +325,14 @@ func (a *Agent) handleEphemeralPrompt(
 		if err == nil && personality != nil {
 			chatCtx.chat.PersonalityID = personality.ID
 			chatCtx.chat.SystemPrompt = personality.SystemPrompt
-			if !chatCtx.chat.IsSandboxed() { // see datastore.toChatModel: no scratchpad in a sandboxed chat
+			if chatCtx.chat.IsSandboxed() {
+				// A sandboxed chat reads its own scratchpad for the personality, never the personality's.
+				chatCtx.chat.Scratchpad, err = a.ds.GetSandboxScratchpad(ctx, userID, chatCtx.chat.ID, personality.ID)
+				if err != nil {
+					a.logger.Warn("failed to load sandbox scratchpad for job personality", zap.Error(err))
+					chatCtx.chat.Scratchpad = ""
+				}
+			} else {
 				chatCtx.chat.Scratchpad = personality.Scratchpad
 			}
 		}

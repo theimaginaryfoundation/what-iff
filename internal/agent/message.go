@@ -3435,8 +3435,8 @@ func (a *Agent) runCheckpointOpenAI(ctx context.Context, userID uuid.UUID, chatM
 	var newScratchpadContent string
 	var newScratchpadResponseID *string
 	hasScratchpad := false
-	// A sandboxed chat never touches the personality-wide scratchpad; memory extraction still
-	// runs, off the turn's own response instead of the scratchpad update's (see checkpointSteps).
+	// A sandboxed chat updates its own sandbox scratchpad, never the personality-wide one; if that
+	// fails, memory extraction still runs, off the turn's own response (see checkpointSteps).
 	sandboxed := chatCtx.chat.IsSandboxed()
 	if runScratchpad, _ := checkpointSteps(chatCtx.chat, false); runScratchpad {
 		doneScratchpad := a.timeTurnStage(ctx, turnStageCheckpointScratchpad)
@@ -3460,7 +3460,7 @@ func (a *Agent) runCheckpointOpenAI(ctx context.Context, userID uuid.UUID, chatM
 	// delta (old vs new) without advancing the user thread pointer. If scratchpad generation
 	// failed, intentionally defer both extraction and roll-forward dedupe to the next checkpoint:
 	// compaction requires that delta, and a later checkpoint safely retries it.
-	if sandboxed {
+	if sandboxed && !hasScratchpad {
 		newScratchpadResponseID = agentMessage.ResponseID
 	}
 	if _, runExtraction := checkpointSteps(chatCtx.chat, hasScratchpad); runExtraction && a.checkpointMayExtractMemories(chatCtx, chatMessage.ChatID) {
@@ -3520,7 +3520,7 @@ func (a *Agent) runCheckpointClaude(ctx context.Context, userID uuid.UUID, chatM
 	var scratchpadCtx *provider.ModelContext
 	runScratchpad, _ := checkpointSteps(chatCtx.chat, false)
 	if runScratchpad || chatCtx.chat.IsSandboxed() {
-		// Sandboxed chats skip the scratchpad step but still extract memories from this context.
+		// Sandboxed chats extract memories from this context even when their scratchpad step fails.
 		scratchpadCtx = archivalCtx.Clone()
 	}
 	if runScratchpad {

@@ -3,6 +3,7 @@ package chat
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -438,21 +439,27 @@ func (h *Handler) PatchChatContext(w http.ResponseWriter, r *http.Request) {
 		handlerutils.RespondWithError(w, h.logger, http.StatusInternalServerError, handlerutils.CodeNotSet, "Failed to patch chat context", err)
 		return
 	}
-	if chat.IsSandboxed() {
-		// The scratchpad is shared by every thread of the personality; a sandbox neither reads
-		// nor writes it, from a turn or from the context panel.
-		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "A sandboxed thread has no scratchpad", nil)
-		return
-	}
 	if chat.PersonalityID == uuid.Nil {
 		handlerutils.RespondWithError(w, h.logger, http.StatusNotFound, handlerutils.CodeNotSet, "Chat personality not found", datastore.ErrPersonalityNotFound)
 		return
 	}
 
-	_, err = h.ds.UpdatePersonalityScratchpad(r.Context(), userID, models.Personality{
-		ID:         chat.PersonalityID,
-		Scratchpad: *req.ActiveScratchpad,
-	})
+	if chat.IsSandboxed() {
+		// The personality's scratchpad is shared by every thread of the personality, so a sandbox
+		// saves to its own scratchpad for this personality instead.
+		err = h.ds.UpdateSandboxScratchpad(r.Context(), userID, chat.ID, chat.PersonalityID, *req.ActiveScratchpad)
+	} else {
+		_, err = h.ds.UpdatePersonalityScratchpad(r.Context(), userID, models.Personality{
+			ID:         chat.PersonalityID,
+			Scratchpad: *req.ActiveScratchpad,
+		})
+	}
+	if errors.Is(err, datastore.ErrChatNotSandboxed) {
+		// The thread left the sandbox between the load and the save; saving the sandbox's text to
+		// the personality's scratchpad is not what was asked, so refuse.
+		handlerutils.RespondWithError(w, h.logger, http.StatusConflict, handlerutils.CodeNotSet, "The thread has left the sandbox; reload its context", err)
+		return
+	}
 	if ent.IsNotFound(err) || err == datastore.ErrPersonalityNotFound {
 		handlerutils.RespondWithError(w, h.logger, http.StatusNotFound, handlerutils.CodeNotSet, "Personality not found", err)
 		return

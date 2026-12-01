@@ -20,7 +20,7 @@ var sandboxedToolSurface = map[string]struct {
 	offered bool
 	why     string
 }{
-	agenttools.UpdateScratchpadToolSpec.Name:  {false, "writes the personality-wide scratchpad shared with the owner's other chats"},
+	agenttools.UpdateScratchpadToolSpec.Name:  {true, "writes this chat's own sandbox scratchpad, never the personality-wide one"},
 	agenttools.MoveFilesToolSpec.Name:         {false, "sorts the owner's account-wide gallery images into folders"},
 	agenttools.CreateAgentJobToolSpec.Name:    {false, "schedules a job in a new ordinary chat and can attach the owner's skills and their MCP servers"},
 	agenttools.UpdateAgentJobToolSpec.Name:    {false, "changes the owner's jobs, which run outside the sandbox and can attach skills and MCP servers"},
@@ -151,10 +151,10 @@ func TestSandboxedChatToolSurface_ExactOfferedSets(t *testing.T) {
 		require.Equal(t, wantSandboxed(showMood), offered(true, showMood), "sandboxed chat, mood tools %v", showMood)
 	}
 
-	// The concrete difference, spelled out: a sandboxed chat loses exactly these three.
+	// The concrete difference, spelled out.
 	require.Contains(t, offered(false, false), agenttools.CreateAgentJobToolSpec.Name)
 	require.NotContains(t, offered(true, false), agenttools.CreateAgentJobToolSpec.Name)
-	require.NotContains(t, offered(true, false), agenttools.UpdateScratchpadToolSpec.Name)
+	require.Contains(t, offered(true, false), agenttools.UpdateScratchpadToolSpec.Name, "a sandbox keeps its own scratchpad")
 	require.NotContains(t, offered(true, false), agenttools.MoveFilesToolSpec.Name)
 	require.NotContains(t, offered(true, false, "list"), "list", "the user's own disabled_tools still apply on top")
 }

@@ -35,17 +35,6 @@ func (t *ScratchpadTool) UpdateScratchpadTool(ctx context.Context, chat *models.
 		return marshalToolResult(result, "update_scratchpad")
 	}
 
-	// The scratchpad is shared by every conversation of the personality, so a sandboxed chat
-	// can neither read it nor leave anything in it.
-	if chat.IsSandboxed() {
-		result := updateScratchpadToolResult{
-			PersonalityID: chat.PersonalityID.String(),
-			Success:       false,
-			Error:         sandboxedNote("The scratchpad"),
-		}
-		return marshalToolResult(result, "update_scratchpad")
-	}
-
 	// Validate content is not empty (including whitespace-only)
 	trimmedContent, valid := validateNonEmptyString(updateArgs.Content)
 	if !valid {
@@ -66,6 +55,29 @@ func (t *ScratchpadTool) UpdateScratchpadTool(ctx context.Context, chat *models.
 			Error:         "scratchpad is not available for this personality",
 		}
 		return marshalToolResult(result, "update_scratchpad")
+	}
+
+	// The personality's scratchpad is shared by every conversation of the personality, so a
+	// sandboxed chat writes its own scratchpad for the personality instead.
+	if chat.IsSandboxed() {
+		if err := t.datastore.UpdateSandboxScratchpad(ctx, chat.UserID, chat.ID, chat.PersonalityID, trimmedContent); err != nil {
+			t.logger.Error("failed to update sandbox scratchpad",
+				zap.String("chat_id", chat.ID.String()),
+				zap.String("personality_id", chat.PersonalityID.String()),
+				zap.Int("content_length", len(trimmedContent)),
+				zap.Error(err))
+			result := updateScratchpadToolResult{
+				PersonalityID: chat.PersonalityID.String(),
+				Success:       false,
+				Error:         fmt.Sprintf("failed to update scratchpad: %v", err),
+			}
+			return marshalToolResult(result, "update_scratchpad")
+		}
+		return marshalToolResult(updateScratchpadToolResult{
+			PersonalityID: chat.PersonalityID.String(),
+			Success:       true,
+			ContentLength: len(trimmedContent),
+		}, "update_scratchpad")
 	}
 
 	// Update the personality scratchpad in the datastore

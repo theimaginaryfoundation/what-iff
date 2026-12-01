@@ -71,6 +71,10 @@ type CompactionEventInput struct {
 	NewScratchpad      string
 	// HasScratchpad is false when the checkpoint had no personality (so no scratchpad snapshots are
 	// recorded). It disambiguates "scratchpad was genuinely empty" from "no scratchpad step ran".
-	HasScratchpad  bool
-	LoadedMemories []CompactionLoadedMemory
+	HasScratchpad bool
+	// SandboxScratchpad marks the scratchpad as a sandboxed chat's own (SandboxScratchpad), not the
+	// personality's: its snapshots are keyed by chat and personality, and revert writes it back
+	// to the sandbox.
+	SandboxScratchpad bool
+	LoadedMemories    []CompactionLoadedMemory
 }

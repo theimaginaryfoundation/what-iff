@@ -36,14 +36,16 @@ func (a *Agent) beginCompactionEvent(
 	}
 
 	input := models.CompactionEventInput{
-		ChatID:         chatID,
-		Provider:       providerName,
-		Reason:         reason,
-		OldSummary:     chatCtx.chat.CheckpointSummary,
-		OldScratchpad:  chatCtx.chat.Scratchpad,
-		NewScratchpad:  newScratchpad,
-		HasScratchpad:  hasScratchpad,
-		LoadedMemories: loadedMemoriesSnapshot(inferenceModelContext, chatCtx.liveMemories),
+		ChatID:        chatID,
+		Provider:      providerName,
+		Reason:        reason,
+		OldSummary:    chatCtx.chat.CheckpointSummary,
+		OldScratchpad: chatCtx.chat.Scratchpad,
+		NewScratchpad: newScratchpad,
+		HasScratchpad: hasScratchpad,
+		// A sandboxed chat's scratchpad is its own (SandboxScratchpad), snapshotted per chat.
+		SandboxScratchpad: chatCtx.chat.IsSandboxed(),
+		LoadedMemories:    loadedMemoriesSnapshot(inferenceModelContext, chatCtx.liveMemories),
 	}
 	if chatCtx.chat.PersonalityID != uuid.Nil {
 		pid := chatCtx.chat.PersonalityID
