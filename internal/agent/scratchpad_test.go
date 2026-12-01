@@ -62,3 +62,13 @@ func TestBuildUpdateScratchpadPromptUsesPersonalityOverride(t *testing.T) {
 	require.Contains(t, out, custom)
 	require.Contains(t, out, scratchpadUpdatePostamble)
 }
+
+func TestWithLatestScratchpad(t *testing.T) {
+	const prompt = "update your scratchpad"
+	require.Equal(t, prompt, withLatestScratchpad(prompt, "same", "same"), "nothing appended: prompt unchanged")
+	require.Equal(t, prompt, withLatestScratchpad(prompt, "", "old"), "an empty stored scratchpad adds nothing")
+
+	got := withLatestScratchpad(prompt, "old\n\nappended note", "old")
+	require.Contains(t, got, "CURRENT SCRATCHPAD:\nold\n\nappended note")
+	require.True(t, strings.HasSuffix(got, prompt), "the update instructions stay last")
+}

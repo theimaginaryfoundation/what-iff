@@ -18,7 +18,10 @@ import (
 // record cannot be written — callers treat a nil ID as "not logging this compaction".
 //
 // hasScratchpad is false when the checkpoint had no personality (so no scratchpad step ran); it keeps
-// "scratchpad was genuinely empty" distinct from "no scratchpad captured".
+// "scratchpad was genuinely empty" distinct from "no scratchpad captured". oldScratchpad is the
+// stored scratchpad the rewrite started from (ScratchpadUpdate.Previous), so reverting the event
+// restores notes update_scratchpad appended during the turn; with no scratchpad step it is
+// ignored and the turn's starting scratchpad is recorded.
 func (a *Agent) beginCompactionEvent(
 	ctx context.Context,
 	userID uuid.UUID,
@@ -28,6 +31,7 @@ func (a *Agent) beginCompactionEvent(
 	providerName string,
 	reason string,
 	assistantMessageID uuid.UUID,
+	oldScratchpad string,
 	newScratchpad string,
 	hasScratchpad bool,
 ) *uuid.UUID {
@@ -35,12 +39,15 @@ func (a *Agent) beginCompactionEvent(
 		return nil
 	}
 
+	if !hasScratchpad {
+		oldScratchpad = chatCtx.chat.Scratchpad
+	}
 	input := models.CompactionEventInput{
 		ChatID:         chatID,
 		Provider:       providerName,
 		Reason:         reason,
 		OldSummary:     chatCtx.chat.CheckpointSummary,
-		OldScratchpad:  chatCtx.chat.Scratchpad,
+		OldScratchpad:  oldScratchpad,
 		NewScratchpad:  newScratchpad,
 		HasScratchpad:  hasScratchpad,
 		LoadedMemories: loadedMemoriesSnapshot(inferenceModelContext, chatCtx.liveMemories),

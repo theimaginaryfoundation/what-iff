@@ -15,7 +15,7 @@ Provider-neutral function tool catalog plus concrete tool implementations, JSON 
 - **Provider projection:** `OpenAIToolUnionParam` / `OpenAIFunctionTools` build OpenAI Responses function tools; Claude projection is built by `internal/agent` via `provider.ClaudeFunctionTool`.
 - **Implementations:** Per-tool structs with `Execute`-style handlers, e.g.:
   - `VectorStoreMemoryTool` — memory search (`memory.go`).
-  - `ScratchpadTool` — update scratchpad (`scratchpad.go`, `update_scratchpad.go`); read-only scratchpad tool was removed because scratchpad is already injected into context.
+  - `ScratchpadTool` — `update_scratchpad` appends one note to the personality scratchpad (`scratchpad.go`, `update_scratchpad.go`); it never replaces it. The checkpoint rewrite condenses it back under `provider.ScratchpadMaxContentLength` tokens; between checkpoints `ScratchpadNoteMaxChars` (per note) and `ScratchpadMaxChars` (hard ceiling, refused as "scratchpad is full") bound it. The read-only scratchpad tool was removed because the scratchpad is already injected into context.
   - `list` — unified resource listing (`list.go`, `list_kinds.go`; tests in `list_test.go`).
   - `create_memory`, `generate_image`, `create_agent_job` — named files for those flows.
     `UpdateAgentJobToolSpec` (`update_agent_job`) sits beside the create spec in `toolconstants.go`; its handler is in `internal/agent`.
