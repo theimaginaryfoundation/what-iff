@@ -12139,6 +12139,68 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/chat/{chatId}/tool-calls/{toolCallId}/app/model-context": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Save what an MCP App view tells the model
+         * @description An MCP App view's ui/update-model-context (ADR 0x042). Replaces the view's last update; the chat's later turns carry it to the model as context. A body with neither field clears it. Unknown fields are dropped; at most 16 KB.
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    chatId: string;
+                    toolCallId: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["MCPAppModelContext"];
+                };
+            };
+            responses: {
+                /** @description Saved */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Invalid body (wrong shape or too large) */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description No such tool call in this chat, or it has no app */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/webhooks/chat/{chatId}/messages": {
         parameters: {
             query?: never;
@@ -18606,6 +18668,17 @@ export interface components {
             tool_name?: string;
             /** @description The tool's raw CallToolResult (absent when it was too large to keep). */
             result?: {
+                [key: string]: unknown;
+            };
+            model_context?: components["schemas"]["MCPAppModelContext"];
+        };
+        /** @description What an MCP App view last told the model (ui/update-model-context). */
+        MCPAppModelContext: {
+            /** @description MCP content blocks; text blocks reach the model. */
+            content?: {
+                [key: string]: unknown;
+            }[];
+            structuredContent?: {
                 [key: string]: unknown;
             };
         };

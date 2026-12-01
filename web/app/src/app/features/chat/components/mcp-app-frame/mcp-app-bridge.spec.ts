@@ -6,6 +6,7 @@ function setup(result: unknown = { content: [{ type: 'text', text: 'ok' }] }) {
     callTool: vi.fn(async (name: string) => ({ content: [{ type: 'text', text: `ran ${name}` }] })),
     openLink: vi.fn(async () => true),
     proposeMessage: vi.fn(),
+    updateModelContext: vi.fn(async () => ({})),
     resize: vi.fn(),
     post: m => posted.push(m),
   };
@@ -118,5 +119,44 @@ describe('McpAppBridge', () => {
   it('recognises web urls', () => {
     expect(isWebUrl('https://a.example')).toBe(true);
     expect(isWebUrl('data:text/html,hi')).toBe(false);
+  });
+
+  it('saves ui/update-model-context, skipping an identical repeat', async () => {
+    const { bridge, deps, posted } = setup();
+    const params = { content: [{ type: 'text', text: 'Viewing Tuesday' }], structuredContent: { day: 'tue' } };
+    await bridge.handle({ jsonrpc: '2.0', id: 1, method: 'ui/update-model-context', params });
+    await bridge.handle({ jsonrpc: '2.0', id: 2, method: 'ui/update-model-context', params });
+    expect(deps.updateModelContext).toHaveBeenCalledTimes(1);
+    expect(deps.updateModelContext).toHaveBeenCalledWith(params);
+    expect(posted.map(m => m.result)).toEqual([{}, {}]);
+  });
+
+  it('rejects a malformed model context, and reports a failed save', async () => {
+    const { bridge, deps, posted } = setup();
+    await bridge.handle({ jsonrpc: '2.0', id: 1, method: 'ui/update-model-context', params: { content: 'text' } });
+    await bridge.handle({ jsonrpc: '2.0', id: 2, method: 'ui/update-model-context', params: { structuredContent: [1] } });
+    expect(posted.map(m => m.error?.code)).toEqual([-32602, -32602]);
+    vi.mocked(deps.updateModelContext!).mockRejectedValueOnce(new Error('offline'));
+    await bridge.handle({ jsonrpc: '2.0', id: 3, method: 'ui/update-model-context', params: { content: [] } });
+    expect(posted[2].error).toEqual({ code: -32000, message: 'offline' });
+    // The failed update was not remembered, so the retry is sent.
+    await bridge.handle({ jsonrpc: '2.0', id: 4, method: 'ui/update-model-context', params: { content: [] } });
+    expect(deps.updateModelContext).toHaveBeenCalledTimes(2);
+  });
+
+  it('saves model context updates in the order the view sent them', async () => {
+    const { bridge, deps } = setup();
+    const saved: string[] = [];
+    let releaseFirst!: () => void;
+    vi.mocked(deps.updateModelContext!)
+      .mockImplementationOnce(async ctx => { await new Promise<void>(r => (releaseFirst = r)); saved.push(JSON.stringify(ctx)); })
+      .mockImplementationOnce(async ctx => { saved.push(JSON.stringify(ctx)); });
+    const first = bridge.handle({ jsonrpc: '2.0', id: 1, method: 'ui/update-model-context', params: { structuredContent: { n: 1 } } });
+    const second = bridge.handle({ jsonrpc: '2.0', id: 2, method: 'ui/update-model-context', params: { structuredContent: { n: 2 } } });
+    await vi.waitFor(() => expect(deps.updateModelContext).toHaveBeenCalledTimes(1));
+    expect(saved).toEqual([]);
+    releaseFirst();
+    await Promise.all([first, second]);
+    expect(saved).toEqual(['{"structuredContent":{"n":1}}', '{"structuredContent":{"n":2}}']);
   });
 });

@@ -128,7 +128,10 @@ The claimed job's worker sees the cancel (`watchChatJobCancel`) and exits withou
   - `ui/open-link` (http/https only, after the person confirms in the app's dialog, which names the host);
   - `ui/message`, which goes **into the composer for the person to send**, never straight to the agent;
   - `size-changed`, logging and `ping`.
-  `ui/update-model-context` is accepted and ignored. Only `inline` display is offered.
+  - `ui/update-model-context`, saved through **`PUT …/app/model-context`** on `ToolCall.App.model_context` (each update replaces the view's last; identical repeats are skipped in the browser).
+    Later turns carry it after the persisted tool results, framed as the connector's report about what the person sees, not as instructions, while the tool call is in the post-checkpoint history.
+
+  Only `inline` display is offered.
 - Views render under the saved reply and load when they scroll near the screen.
   Each sits in a card with a header (the tool's name, the connector, and a button to fold it away), a placeholder until the view finishes its handshake (or 1.5 s after its document loads), and a retry on errors.
   The frame's `color-scheme` follows the chat's theme, so a view that follows the theme it is given is transparent over the card rather than painted an opaque page color.
