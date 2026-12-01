@@ -205,6 +205,46 @@ func (d *Datastore) MoveGalleryFolder(ctx context.Context, userID uuid.UUID, fro
 		}
 	}()
 
+	// A web app shared from the folder, or one inside it, is bound to where it moves (ADR 0x051 §7),
+	// but only where that folder is new: moved into a folder that already holds files, it would
+	// widen the share to them, so such a link keeps the folder it had, which is now gone, and
+	// answers 410 until it is shared anew. Not to the top level either: a share's bound is a
+	// folder, and its page there is a single file. Worked out before the files move.
+	links, err := tx.ShareLink.Query().
+		Where(
+			sharelink.HasFileAttachmentWith(entfileattachment.HasOwnerWith(user.ID(userID))),
+			sharelink.Or(sharelink.RootFolderEQ(from), sharelink.RootFolderHasPrefix(from+"/")),
+		).
+		All(ctx)
+	if err != nil {
+		return 0, rollbackWith(tx, d.logger, err)
+	}
+	rebind := make(map[*ent.ShareLink]string, len(links))
+	for _, link := range links {
+		dest := to + link.RootFolder[len(from):]
+		if to == "" && dest != "" {
+			dest = dest[1:]
+		}
+		if dest == "" {
+			continue
+		}
+		// Files there that aren't the ones moving (moving site/app to site, site/app's own files
+		// are under site already).
+		occupied, err := tx.FileAttachment.Query().
+			Where(galleryMutableFiles(userID, models.GalleryKindAll)...).
+			Where(
+				entfileattachment.Or(entfileattachment.FolderEQ(dest), entfileattachment.FolderHasPrefix(dest+"/")),
+				entfileattachment.Not(entfileattachment.Or(entfileattachment.FolderEQ(from), entfileattachment.FolderHasPrefix(from+"/"))),
+			).
+			Exist(ctx)
+		if err != nil {
+			return 0, rollbackWith(tx, d.logger, err)
+		}
+		if !occupied {
+			rebind[link] = dest
+		}
+	}
+
 	total := 0
 	for pass := 0; pass < maxFolderMovePasses; pass++ {
 		folders, err := tx.FileAttachment.Query().
@@ -237,25 +277,7 @@ func (d *Datastore) MoveGalleryFolder(ctx context.Context, userID uuid.UUID, fro
 			total += n
 		}
 	}
-	// A web app shared from the folder, or one inside it, is bound to where it moved (ADR 0x051 §7).
-	// Not to the top level: a share's bound is a folder, and its page there is a single file.
-	links, err := tx.ShareLink.Query().
-		Where(
-			sharelink.HasFileAttachmentWith(entfileattachment.HasOwnerWith(user.ID(userID))),
-			sharelink.Or(sharelink.RootFolderEQ(from), sharelink.RootFolderHasPrefix(from+"/")),
-		).
-		All(ctx)
-	if err != nil {
-		return 0, rollbackWith(tx, d.logger, err)
-	}
-	for _, link := range links {
-		dest := to + link.RootFolder[len(from):]
-		if to == "" && dest != "" {
-			dest = dest[1:]
-		}
-		if dest == "" {
-			continue
-		}
+	for link, dest := range rebind {
 		if err := tx.ShareLink.UpdateOne(link).SetRootFolder(dest).Exec(ctx); err != nil {
 			return 0, rollbackWith(tx, d.logger, err)
 		}

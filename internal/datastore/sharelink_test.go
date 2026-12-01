@@ -290,3 +290,40 @@ func TestShareLinks_ASingleFileLinkStaysASingleFile(t *testing.T) {
 	require.False(t, got.WebApp())
 	require.Empty(t, got.RootFolder)
 }
+
+// Moving a shared web app's folder into one that already holds files would widen the share to
+// them, so the link keeps the folder it had, now gone, and its page is out of bounds (410).
+func TestShareLinks_AFolderMergedIntoAnotherDoesNotWidenTheShare(t *testing.T) {
+	ds, cleanup := newFileAttachmentTestDatastore(t)
+	defer cleanup()
+	ctx := context.Background()
+	userID := createFATestUser(t, ds)
+	page, err := ds.CreateFileAttachment(ctx, userID, models.FileAttachment{Name: "index.html", FileType: "text/html", S3Key: "users/u/i.html", Folder: "site/app"})
+	require.NoError(t, err)
+	_, err = ds.CreateFileAttachment(ctx, userID, models.FileAttachment{Name: "secret.txt", FileType: "text/plain", S3Key: "users/u/s.txt", Folder: "private"})
+	require.NoError(t, err)
+	link, _, err := ds.CreateShareLink(ctx, userID, page.ID, false)
+	require.NoError(t, err)
+	require.True(t, link.WebApp)
+
+	// Into a folder of its own parent, which holds only it: nothing more is shared, so it follows.
+	_, err = ds.MoveGalleryFolder(ctx, userID, "site/app", "site")
+	require.NoError(t, err)
+	got, err := ds.SharedItemByKey(ctx, link.Key)
+	require.NoError(t, err)
+	require.Equal(t, "site", got.RootFolder)
+	require.True(t, got.InBounds())
+
+	// Into a folder that already has files: the link stays bound to "site", which is gone.
+	_, err = ds.MoveGalleryFolder(ctx, userID, "site", "private")
+	require.NoError(t, err)
+	got, err = ds.SharedItemByKey(ctx, link.Key)
+	require.NoError(t, err)
+	require.Equal(t, "private", got.File.Folder)
+	require.Equal(t, "site", got.RootFolder)
+	require.True(t, got.WebApp())
+	require.False(t, got.InBounds(), "served as nothing (410), not as private/**")
+	owned, err := ds.ShareLinkForFile(ctx, userID, page.ID)
+	require.NoError(t, err)
+	require.True(t, owned.Unavailable)
+}
