@@ -79,7 +79,7 @@ type archiveMemoryResult struct {
 }
 
 // Archive executes an archive_memory call. external is true on a turn whose memories are external
-// (a Discord relay thread): people outside the account are speaking, so only an external memory
+// (a relay thread: Discord, Buzz or Slack): people outside the account are speaking, so only an external memory
 // may be archived there, never one of the owner's own. A refusal is reported to the model as an
 // error result, not returned as a Go error, like the other tools.
 func (t *ArchiveMemoryTool) Archive(ctx context.Context, chat *models.Chat, external bool, args []byte) (string, error) {

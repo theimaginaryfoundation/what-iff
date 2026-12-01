@@ -56,4 +56,7 @@ func TestFormatMemoryForContext_ArchivedMemory(t *testing.T) {
 	merged := FormatMemoryForContext(&models.Memory{Content: "y", CreatedAt: created, Status: models.MemoryStatusInactive})
 	require.Contains(t, merged, "archived(not in active memory until the user restores it)")
 	require.Equal(t, "y", StripMemoryContextMetadata(merged))
+	// Archive marks left on an active memory (stale data) are not shown: only status says archived.
+	stale := FormatMemoryForContext(&models.Memory{Content: "z", CreatedAt: created, Status: models.MemoryStatusActive, ArchivedAt: &archived})
+	require.NotContains(t, stale, "archived")
 }

@@ -55,7 +55,7 @@ The memory's own state is checked atomically in the datastore, under a row lock:
 - a checkpoint summary is refused (checkpoints rewrite it);
 - a memory already archived (by an agent, by the user, or by a merge) is refused, saying which.
 
-In a Discord relay thread (an external-provenance turn), people outside the account are talking to the agent, so only an external memory may be archived there, never one of the owner's own.
+In a relay thread (Discord, Buzz or Slack: an external-provenance turn), people outside the account are talking to the agent, so only an external memory may be archived there, never one of the owner's own. It may be any external memory the thread recalls, not only one learned in this thread: relays the owner connects to the same thread share one conversational corpus, so a memory learned in one of them is theirs to correct in another. Archiving is recoverable, which keeps this low-risk.
 A sandboxed conversation is not offered the tool, and the handler refuses there too.
 
 ### 4. Archive exactly as a merge does, and record who did it

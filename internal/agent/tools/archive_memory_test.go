@@ -142,7 +142,7 @@ func TestArchiveMemory_Refusals(t *testing.T) {
 	}
 }
 
-// On an external (Discord relay) turn, a memory learned from the people in the thread may go.
+// On an external (relay thread) turn, a memory learned from the people in the thread may go.
 func TestArchiveMemory_ExternalTurnArchivesExternalMemory(t *testing.T) {
 	chat := &models.Chat{ID: uuid.New(), UserID: uuid.New()}
 	mem := &models.Memory{ID: uuid.New(), Scope: MemoryScopeChat, ChatID: chat.ID, Provenance: models.MemoryProvenanceExternal}

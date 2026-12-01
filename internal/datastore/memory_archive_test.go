@@ -198,3 +198,41 @@ func TestArchiveMemory_ReplayLookupsSkipArchivedMemories(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, map[uuid.UUID]struct{}{kept: {}}, inChat)
 }
+
+// A fold undo that brings back a member an agent archived after the fold leaves an ordinary active
+// memory: no archive marks, the archive event closed, and the agent free to archive it again.
+func TestArchiveMemory_FoldUndoReactivatingClearsTheArchive(t *testing.T) {
+	ds, userID, chatID := newFoldTestDatastore(t)
+	ctx := context.Background()
+	survivorID := insertFoldTestMemory(t, ds, userID, foldTestMemory{content: "Likes tea", confidence: 0.75, embedding: foldTestVector(1)})
+	absorbed := insertFoldTestMemory(t, ds, userID, foldTestMemory{content: "Drinks oolong", confidence: 0.6, embedding: foldTestVector(2)})
+
+	// 1. A fold absorbs the memory.
+	_, err := ds.PersistMemoryMergeGroup(ctx, userID, chatID, foldTestGroup("Likes tea, especially oolong"), 3,
+		&survivorID, []uuid.UUID{absorbed}, foldTestVector(9), uuid.Nil, nil, nil)
+	require.NoError(t, err)
+	fold := foldTestEvent(t, ds, userID, survivorID)
+
+	// 2. The user unarchives it; 3. an agent archives it.
+	active := models.MemoryStatusActive
+	_, err = ds.UpdateMemory(ctx, userID, absorbed, models.MemoryPatch{Status: &active})
+	require.NoError(t, err)
+	archive, err := ds.ArchiveMemory(ctx, userID, absorbed, models.MemoryArchival{ChatID: &chatID})
+	require.NoError(t, err)
+
+	// 4. The user undoes the fold, which restores the memory's pre-fold status (active).
+	_, err = ds.UndoMemoryMergeEvent(ctx, userID, fold.ID)
+	require.NoError(t, err)
+
+	mem, err := ds.GetMemory(ctx, userID, absorbed)
+	require.NoError(t, err)
+	require.Equal(t, models.MemoryStatusActive, mem.Status)
+	require.Nil(t, mem.ArchivedAt)
+	require.Nil(t, mem.ArchivedByChatID)
+
+	_, err = ds.UndoMemoryMergeEvent(ctx, userID, archive.ID)
+	require.ErrorIs(t, err, ErrMemoryMergeAlreadyReverted, "the archive event was closed")
+
+	_, err = ds.ArchiveMemory(ctx, userID, absorbed, models.MemoryArchival{ChatID: &chatID})
+	require.NoError(t, err, "an active memory can be archived again")
+}

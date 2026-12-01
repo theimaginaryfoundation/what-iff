@@ -107,8 +107,9 @@ func (d *Datastore) ArchiveMemory(ctx context.Context, userID, memoryID uuid.UUI
 
 // memoryNotArchivableReason is why mem cannot be archived by an agent, or "" when it can.
 func memoryNotArchivableReason(mem *ent.Memory) string {
+	// The archive marks mean something only while the memory is inactive (ADR 0x036).
 	switch {
-	case mem.ArchivedAt != nil:
+	case mem.Status != memory.StatusActive && mem.ArchivedAt != nil:
 		return fmt.Sprintf("an agent already archived it on %s", mem.ArchivedAt.UTC().Format(time.RFC3339))
 	case mem.Status != memory.StatusActive:
 		return "it is already out of active memory (the user archived it, or a merge folded it into another memory)"

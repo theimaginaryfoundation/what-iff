@@ -48,7 +48,7 @@ func FormatMemoryForContext(mem *models.Memory) string {
 	if mem.Provenance.IsExternal() {
 		meta += " " + ExternalProvenanceNote(mem.SourceSpeaker)
 	}
-	if mem.ArchivedAt != nil {
+	if mem.Status == models.MemoryStatusInactive && mem.ArchivedAt != nil {
 		meta += fmt.Sprintf(" archived=%s(by an agent; not in active memory until the user restores it)", mem.ArchivedAt.UTC().Format(time.RFC3339))
 	} else if mem.Status == models.MemoryStatusInactive {
 		meta += " archived(not in active memory until the user restores it)"

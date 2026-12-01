@@ -1192,10 +1192,22 @@ func (d *Datastore) restoreAbsorbedMemoriesTx(ctx context.Context, tx *ent.Tx, u
 			// Without a recorded prior status, only undo the fold's own effect.
 			q = q.Where(memory.StatusEQ(memory.StatusInactive))
 		}
-		if _, err := q.SetStatus(status).SetUpdatedAt(now).Save(ctx); err != nil {
+		q = q.SetStatus(status).SetUpdatedAt(now)
+		if status == memory.StatusActive {
+			// An active memory carries no agent-archive marks (ADR 0x036): a member an agent
+			// archived after this fold comes back as an ordinary active memory, and its archive
+			// event is closed so Merge history can't undo it on top of the fold undo.
+			q = q.ClearArchivedAt().ClearArchivedByPersonalityID().ClearArchivedByChatID()
+		}
+		if _, err := q.Save(ctx); err != nil {
 			return err
 		}
 		if status == memory.StatusActive {
+			for _, id := range ids {
+				if err := closeArchiveEventsTx(ctx, tx, userID, id, now); err != nil {
+					return err
+				}
+			}
 			reactivated = append(reactivated, ids...)
 		}
 	}

@@ -54,7 +54,7 @@ func (b *messageContextBuilder) activeMemoryFilter(ctx context.Context, userID u
 		return nil
 	}
 	return func(it models.AdditionalContextItem) bool {
-		if it.Type != models.AdditionalContextTypeMemory || it.MemoryID == nil {
+		if it.Type != models.AdditionalContextTypeMemory || it.MemoryID == nil || *it.MemoryID == uuid.Nil {
 			return true
 		}
 		_, ok := active[*it.MemoryID]
