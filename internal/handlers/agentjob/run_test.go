@@ -387,3 +387,33 @@ func TestRetryAtText(t *testing.T) {
 		}
 	}
 }
+
+// A run of the same job already executing (on any instance) answers 409 job_already_running.
+func TestRunAgentJobNow_AlreadyRunningReturnsConflict(t *testing.T) {
+	t.Parallel()
+
+	userID := uuid.New()
+	jobID := uuid.New()
+	provider := &fakeAgentJobRunProvider{
+		job: &models.AgentJob{ID: jobID, UserID: userID, Status: models.AgentJobStatusActive},
+	}
+	runner := &fakeAgentJobRunner{err: agentjobscheduler.ErrJobAlreadyRunning}
+	h := NewHandler(provider, nil, runner, zap.NewNop())
+	w := httptest.NewRecorder()
+
+	h.RunAgentJobNow(w, runNowRequest(userID, jobID))
+
+	if w.Code != http.StatusConflict {
+		t.Fatalf("expected status %d, got %d: %s", http.StatusConflict, w.Code, w.Body.String())
+	}
+	var resp models.ErrorResponse
+	if err := json.NewDecoder(w.Body).Decode(&resp); err != nil {
+		t.Fatalf("failed to decode response: %v", err)
+	}
+	if resp.Code != models.ErrCodeJobAlreadyRunning {
+		t.Fatalf("expected code %q, got %q", models.ErrCodeJobAlreadyRunning, resp.Code)
+	}
+	if resp.Message != "This job is already running. Try again when it finishes." {
+		t.Fatalf("unexpected message %q", resp.Message)
+	}
+}

@@ -18,7 +18,7 @@ HTTP API for **agent jobs** — async/scheduled assistant work: CRUD, prompt/tit
 ## Non-obvious decisions
 
 - Schedule strings and timezones interact with `internal/agentjobs/schedule` — keep error messages aligned with UI.
-- **Run now** (`run.go`): 202 when accepted; 429 `job_run_limit_reached` when the scheduler's `*RunLimitError` says the user is over the job run window (`details`: `limit`, `window_seconds`, `retry_at` when known, plus `Retry-After`); 503 "AgentJob scheduler is not enabled" without a runner, and "AgentJob scheduler is not active" only for `ErrSchedulerNotActive` ([ADR 0x053](../../../docs/adr/0x053-manual-job-runs-on-any-instance.md)).
+- **Run now** (`run.go`): 202 when accepted; 429 `job_run_limit_reached` when the scheduler's `*RunLimitError` says the user is over the job run window (`details`: `limit`, `window_seconds`, `retry_at` when known, plus `Retry-After`); 409 `job_already_running` when a run of the job is already executing on any instance; 503 "AgentJob scheduler is not enabled" without a runner, and "AgentJob scheduler is not active" only for `ErrSchedulerNotActive` ([ADR 0x053](../../../docs/adr/0x053-manual-job-runs-on-any-instance.md)).
 - **Job parameters (ADR 0x044):** create and update carry `parameters` and `parameter_values`.
   Update saves the prompt, definitions and values in one `UpdateAgentJobParameters` call, since each is only valid against the others; the datastore checks them and sets the status.
   `params.go` maps the errors: a `*params.ValidationError` answers 400 `job_parameters_invalid` with it as details, and a missing value answers 409 `job_needs_values` with `missing_parameters`.

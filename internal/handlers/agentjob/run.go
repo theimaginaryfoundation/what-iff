@@ -85,6 +85,11 @@ func (h *Handler) RunAgentJobNow(w http.ResponseWriter, r *http.Request) {
 			h.respondRunLimitReached(w, limitErr)
 			return
 		}
+		if errors.Is(err, agentjobscheduler.ErrJobAlreadyRunning) {
+			handlerutils.RespondWithError(w, h.logger, http.StatusConflict, models.ErrCodeJobAlreadyRunning,
+				"This job is already running. Try again when it finishes.", nil)
+			return
+		}
 		if errors.Is(err, agentjobscheduler.ErrSchedulerNotActive) {
 			handlerutils.RespondWithError(w, h.logger, http.StatusServiceUnavailable, handlerutils.CodeNotSet, "AgentJob scheduler is not active", nil)
 			return

@@ -6159,7 +6159,8 @@ export interface paths {
          * @description Triggers immediate asynchronous execution of an AgentJob without changing its schedule.
          *     Any API instance serves it while the scheduler is running there (leader or follower).
          *     A run is refused with 429 `job_run_limit_reached` when the user has used up the per-user
-         *     job run window (10 per 30 minutes), checked before the run is accepted.
+         *     job run window (10 per 30 minutes), checked before the run is accepted, and with 409
+         *     `job_already_running` when a run of the same job is already executing on any instance.
          */
         post: {
             parameters: {
@@ -6212,7 +6213,10 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
-                /** @description The job has a parameter with no value (code job_needs_values; details.missing_parameters lists them) */
+                /**
+                 * @description The job has a parameter with no value (code job_needs_values; details.missing_parameters
+                 *     lists them), or a run of the same job is already executing (code job_already_running).
+                 */
                 409: {
                     headers: {
                         [name: string]: unknown;
@@ -19439,7 +19443,7 @@ export interface components {
          *       on a generic code — use the HTTP status instead.
          * @enum {string}
          */
-        ErrorCode: "bad_request" | "unauthorized" | "forbidden" | "not_found" | "method_not_allowed" | "conflict" | "payload_too_large" | "unprocessable_entity" | "too_many_requests" | "internal_error" | "bad_gateway" | "service_unavailable" | "gateway_timeout" | "client_error" | "server_error" | "message_too_long" | "quota_exceeded" | "system_prompt_too_long" | "buzz_terms_required" | "provider_not_configured" | "utility_model_not_set" | "utility_role_off" | "utility_model_unavailable" | "model_wrong_kind" | "audio_format_unsupported" | "clip_too_long" | "voice_unavailable" | "reauthentication_required" | "provider_unreachable" | "provider_key_rejected" | "provider_incompatible" | "provider_unavailable" | "custom_address_not_allowed" | "provider_connection_exists" | "job_run_limit_reached" | "default_model_in_use" | "connection_name_taken" | "model_name_taken" | "no_model_selected" | "mcp_oauth_not_required" | "mcp_oauth_client_id_required" | "mcp_oauth_discovery_failed";
+        ErrorCode: "bad_request" | "unauthorized" | "forbidden" | "not_found" | "method_not_allowed" | "conflict" | "payload_too_large" | "unprocessable_entity" | "too_many_requests" | "internal_error" | "bad_gateway" | "service_unavailable" | "gateway_timeout" | "client_error" | "server_error" | "message_too_long" | "quota_exceeded" | "system_prompt_too_long" | "buzz_terms_required" | "provider_not_configured" | "utility_model_not_set" | "utility_role_off" | "utility_model_unavailable" | "model_wrong_kind" | "audio_format_unsupported" | "clip_too_long" | "voice_unavailable" | "reauthentication_required" | "provider_unreachable" | "provider_key_rejected" | "provider_incompatible" | "provider_unavailable" | "custom_address_not_allowed" | "provider_connection_exists" | "job_run_limit_reached" | "job_already_running" | "default_model_in_use" | "connection_name_taken" | "model_name_taken" | "no_model_selected" | "mcp_oauth_not_required" | "mcp_oauth_client_id_required" | "mcp_oauth_discovery_failed";
         /** @description A single hit inside a search section. */
         SearchResult: {
             /**

@@ -32,6 +32,10 @@ func (e *RunLimitError) Error() string {
 // Is makes errors.Is(err, ErrRunLimitReached) hold for any *RunLimitError.
 func (e *RunLimitError) Is(target error) bool { return target == ErrRunLimitReached }
 
+// ErrJobAlreadyRunning is returned by RunAgentJobNow when a run of the same job is already
+// executing, on this instance or another one (its datastore claim is held).
+var ErrJobAlreadyRunning = errors.New("agent job is already running")
+
 // RunAgentJobNow triggers an agent job execution asynchronously outside normal schedule recurrence.
 //
 // It works on every instance while the manager is running, leader or follower: a manual run needs
@@ -46,8 +50,9 @@ func (e *RunLimitError) Is(target error) bool { return target == ErrRunLimitReac
 // best effort: it counts runs that have recorded usage, not runs accepted and still executing, so
 // concurrent clicks near the limit can all be accepted (scheduled runs have the same gap).
 //
-// The run itself claims the job in the datastore before it executes (claimAgentJobRun), so it is
-// skipped if a run of the same job is already executing on any instance.
+// It also claims the job in the datastore (acquireAgentJobRunClaim) before accepting the run, and
+// returns ErrJobAlreadyRunning when a run of the same job is already executing on any instance, so
+// the user is told instead of the run being skipped silently later. The run keeps that claim.
 func (m *Manager) RunAgentJobNow(ctx context.Context, userID, id uuid.UUID) error {
 	if m == nil || !m.running.Load() {
 		return ErrSchedulerNotActive
@@ -56,12 +61,25 @@ func (m *Manager) RunAgentJobNow(ctx context.Context, userID, id uuid.UUID) erro
 		return err
 	}
 
+	m.mu.RLock()
+	runningHere := m.inFlight[id]
+	m.mu.RUnlock()
+	if runningHere {
+		recordRun(ctx, runOutcomeSkippedOverlap)
+		return ErrJobAlreadyRunning
+	}
 	execCtx := context.WithoutCancel(ctx)
+	release, err := m.acquireAgentJobRunClaim(execCtx, userID, id)
+	if err != nil {
+		return err
+	}
+
 	go m.executeAgentJobDetached(execCtx, userID, id, executionOptions{
 		allowPaused:        true,
 		manual:             true,
 		deferredRetryCount: 0,
 		recurrenceHint:     recurrenceBucketUnknown,
+		claimRelease:       release,
 	})
 	return nil
 }

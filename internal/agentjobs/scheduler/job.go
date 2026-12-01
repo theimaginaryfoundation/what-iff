@@ -45,6 +45,9 @@ type executionOptions struct {
 	manual             bool
 	deferredRetryCount int
 	recurrenceHint     recurrenceBucket
+	// claimRelease is set when the caller (RunAgentJobNow) already holds the job's run claim: the
+	// run uses it instead of claiming again, and calls it when done (or when it does not run).
+	claimRelease func()
 }
 
 func (m *Manager) cleanupScheduledAgentJob(agentJobID uuid.UUID) {
@@ -197,6 +200,9 @@ func (m *Manager) executeAgentJobWithOptions(ctx context.Context, userID, agentJ
 	m.mu.Lock()
 	if m.inFlight[agentJobID] {
 		m.mu.Unlock()
+		if opts.claimRelease != nil {
+			opts.claimRelease()
+		}
 		m.logger.Info("skipping overlapping agent job execution", zap.String("agent_job_id", agentJobID.String()))
 		recordRun(ctx, runOutcomeSkippedOverlap)
 		return
@@ -213,9 +219,12 @@ func (m *Manager) executeAgentJobWithOptions(ctx context.Context, userID, agentJ
 	// request (ADR 0x053), so the job is also claimed in the datastore, which every instance sees.
 	// The job is loaded after the claim, so a thread made by the previous run is seen here and
 	// resolveAgentJobChat never makes a second one.
-	release, claimed := m.claimAgentJobRun(ctx, userID, agentJobID)
-	if !claimed {
-		return
+	release := opts.claimRelease
+	if release == nil {
+		var claimed bool
+		if release, claimed = m.claimAgentJobRun(ctx, userID, agentJobID); !claimed {
+			return
+		}
 	}
 	defer release()
 

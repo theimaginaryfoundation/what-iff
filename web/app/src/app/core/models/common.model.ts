@@ -58,6 +58,7 @@ export type SpecificErrorCode =
   | 'provider_connection_exists'
   | 'buzz_terms_required'
   | 'job_run_limit_reached'
+  | 'job_already_running'
   | 'default_model_in_use'
   | 'no_model_selected'
   | 'mcp_oauth_not_required'

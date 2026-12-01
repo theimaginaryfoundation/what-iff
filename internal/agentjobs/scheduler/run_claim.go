@@ -26,6 +26,13 @@ const (
 // risk running twice). On success it renews the claim in the background until the returned
 // release is called, which stops renewing and drops the claim.
 func (m *Manager) claimAgentJobRun(ctx context.Context, userID, agentJobID uuid.UUID) (release func(), claimed bool) {
+	release, err := m.acquireAgentJobRunClaim(ctx, userID, agentJobID)
+	return release, err == nil
+}
+
+// acquireAgentJobRunClaim is claimAgentJobRun with the reason it failed: ErrJobAlreadyRunning
+// when another run holds the claim, datastore.ErrAgentJobNotFound, or the datastore error.
+func (m *Manager) acquireAgentJobRunClaim(ctx context.Context, userID, agentJobID uuid.UUID) (func(), error) {
 	lease, renewEvery := m.runClaimLease, m.runClaimRenewInterval
 	if lease <= 0 {
 		lease = runClaimLease
@@ -40,19 +47,19 @@ func (m *Manager) claimAgentJobRun(ctx context.Context, userID, agentJobID uuid.
 	switch {
 	case errors.Is(err, datastore.ErrAgentJobNotFound):
 		recordRun(ctx, runOutcomeSkippedInactive)
-		return nil, false
+		return nil, err
 	case err != nil:
 		m.logger.Error("failed to claim agent job run",
 			zap.String("agent_job_id", agentJobID.String()),
 			zap.Error(err),
 		)
 		recordRun(ctx, runOutcomeLoadFailed)
-		return nil, false
+		return nil, err
 	case !ok:
 		m.logger.Info("skipping agent job run: a run of this job is executing on another instance",
 			zap.String("agent_job_id", agentJobID.String()))
 		recordRun(ctx, runOutcomeSkippedOverlap)
-		return nil, false
+		return nil, ErrJobAlreadyRunning
 	}
 
 	renewCtx, stopRenewing := context.WithCancel(context.WithoutCancel(ctx))
@@ -88,5 +95,5 @@ func (m *Manager) claimAgentJobRun(ctx context.Context, userID, agentJobID uuid.
 				zap.Error(err),
 			)
 		}
-	}, true
+	}, nil
 }

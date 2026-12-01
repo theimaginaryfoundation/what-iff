@@ -99,3 +99,36 @@ func TestExecuteAgentJob_SkippedWithoutTheClaim(t *testing.T) {
 	require.EqualValues(t, 1, free.gets.Load())
 	require.Equal(t, 1, free.releaseRuns, "the run releases its claim when it ends")
 }
+
+// Run now on a job that is already running, on another instance or this one, is refused up front
+// with ErrJobAlreadyRunning, so the user is told instead of the run being skipped silently. A free
+// job is accepted, and the run releases the claim Run now took for it.
+func TestRunAgentJobNow_RefusedWhileTheJobIsRunning(t *testing.T) {
+	userID, jobID := uuid.New(), uuid.New()
+
+	elsewhere := &countingJobStore{}
+	elsewhere.claims = map[uuid.UUID]fakeRunClaim{jobID: {id: uuid.New(), until: time.Now().Add(time.Minute)}}
+	err := runningManager(elsewhere).RunAgentJobNow(context.Background(), userID, jobID)
+	require.ErrorIs(t, err, ErrJobAlreadyRunning)
+	require.Zero(t, elsewhere.gets.Load(), "a refused run never starts")
+
+	here := &countingJobStore{}
+	m := runningManager(here)
+	m.mu.Lock()
+	m.inFlight[jobID] = true
+	m.mu.Unlock()
+	require.ErrorIs(t, m.RunAgentJobNow(context.Background(), userID, jobID), ErrJobAlreadyRunning)
+	here.mu.Lock()
+	_, claimed := here.claims[jobID]
+	here.mu.Unlock()
+	require.False(t, claimed, "a run already going here is caught before any claim is taken")
+
+	free := &countingJobStore{}
+	require.NoError(t, runningManager(free).RunAgentJobNow(context.Background(), userID, jobID))
+	require.Eventually(t, func() bool {
+		free.mu.Lock()
+		defer free.mu.Unlock()
+		_, held := free.claims[jobID]
+		return free.gets.Load() == 1 && !held
+	}, 5*time.Second, 10*time.Millisecond, "the accepted run uses Run now's claim and releases it")
+}

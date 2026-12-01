@@ -3666,7 +3666,8 @@ paths:
         Triggers immediate asynchronous execution of an AgentJob without changing its schedule.
         Any API instance serves it while the scheduler is running there (leader or follower).
         A run is refused with 429 `job_run_limit_reached` when the user has used up the per-user
-        job run window (10 per 30 minutes), checked before the run is accepted.
+        job run window (10 per 30 minutes), checked before the run is accepted, and with 409
+        `job_already_running` when a run of the same job is already executing on any instance.
       tags: [AgentJob Management]
       parameters:
         - name: id
@@ -3700,7 +3701,9 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '409':
-          description: The job has a parameter with no value (code job_needs_values; details.missing_parameters lists them)
+          description: |
+            The job has a parameter with no value (code job_needs_values; details.missing_parameters
+            lists them), or a run of the same job is already executing (code job_already_running).
           content:
             application/json:
               schema:
@@ -16784,6 +16787,7 @@ components:
         - custom_address_not_allowed
         - provider_connection_exists
         - job_run_limit_reached
+        - job_already_running
         - default_model_in_use
         - connection_name_taken
         - model_name_taken

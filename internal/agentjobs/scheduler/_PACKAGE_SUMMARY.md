@@ -34,6 +34,7 @@
   A manual run that still meets the limit when it executes is skipped with a chat message, never deferred.
 - **One run per job (`run_claim.go`, ADR 0x053):** every run claims its job in the datastore (`ClaimAgentJobRun`) before it loads it, so a job never runs on two instances at once; without the claim the run is skipped (`skipped_overlap`, or `load_failed` when the claim cannot be read).
   The claim is a 5-minute lease renewed every minute while the run executes and released when it ends; `inFlight` remains as the in-process first check.
+  `RunAgentJobNow` takes the claim itself before accepting (`acquireAgentJobRunClaim`) and hands it to the run (`executionOptions.claimRelease`); a job already running returns `ErrJobAlreadyRunning`, which the handler answers with 409 `job_already_running`.
 - **Execution window:** 10 runs per user per sliding 30 minutes, counted by `CountRecentSuccessfulAgentJobExecutions` (one per run, not per `job_run` billing event; zero in the open-source build).
 - **Stopped runs:** the thread's Stop cancels a scheduled run's turn (ADR 0x039).
   The run returns an error wrapping `agent.ErrTurnStopped`, which `runStopped` tells apart: `last_error` reads `StoppedRunText`, no failure message is posted to the thread, a one-off job ends `complete` rather than `failed`, and the run counts as `stopped`.
@@ -47,7 +48,7 @@
 
 ## Testing
 
-- `run_claim_test.go` — the run claim: shared by two managers over one store, per job, a lapsed claim taken over, renewal during a long run, and a run without the claim skipped before it loads the job.
+- `run_claim_test.go` — the run claim: shared by two managers over one store, per job, a lapsed claim taken over, renewal during a long run, a run without the claim skipped before it loads the job, and Run now refused up front while the job is running.
 - `run_now_test.go` — manual runs: accepted on a follower, refused with `ErrSchedulerNotActive` only when not running, a rate-limited run is a `*RunLimitError` (never `ErrSchedulerNotActive`), reset-time arithmetic.
 - `manager_test.go`, `job_test.go` — scheduling and execution behavior with fakes/mocks; `job_test.go` also covers the last error a stopped run records.
 - `metrics_test.go` — run outcomes (overlap, inactive, load failure, chat resolve failure, congestion skip and defer) and lateness rules, via `telemetrytest.UseGlobal` (not parallel).
