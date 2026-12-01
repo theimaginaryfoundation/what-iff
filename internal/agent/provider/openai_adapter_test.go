@@ -100,12 +100,12 @@ func TestOpenAIAdapter_AppendToolResults_PreservesInputAndAppendsOutputs(t *test
 	require.Equal(t, "hello", list[0].OfMessage.Content.OfString.Value)
 
 	require.NotNil(t, list[1].OfFunctionCallOutput)
-	require.Equal(t, "call_1", list[1].OfFunctionCallOutput.CallID)
+	require.Equal(t, "call_1", list[1].OfFunctionCallOutput.CallID.Value)
 	require.True(t, list[1].OfFunctionCallOutput.Output.OfString.Valid())
 	require.Equal(t, "first out", list[1].OfFunctionCallOutput.Output.OfString.Value)
 
 	require.NotNil(t, list[2].OfFunctionCallOutput)
-	require.Equal(t, "call_2", list[2].OfFunctionCallOutput.CallID)
+	require.Equal(t, "call_2", list[2].OfFunctionCallOutput.CallID.Value)
 	require.True(t, list[2].OfFunctionCallOutput.Output.OfString.Valid())
 	require.Equal(t, "unknown error occurred", list[2].OfFunctionCallOutput.Output.OfString.Value)
 }
@@ -125,7 +125,7 @@ func TestOpenAIAdapter_AppendToolResults_ContinuationDropsInitialInput(t *testin
 	list := a.params.Input.OfInputItemList
 	require.Len(t, list, 1)
 	require.NotNil(t, list[0].OfFunctionCallOutput)
-	require.Equal(t, "call_1", list[0].OfFunctionCallOutput.CallID)
+	require.Equal(t, "call_1", list[0].OfFunctionCallOutput.CallID.Value)
 	require.Equal(t, "new tool output", list[0].OfFunctionCallOutput.Output.OfString.Value)
 }
 
@@ -137,7 +137,7 @@ func TestOpenAIAdapter_AppendToolResults_EmptyStartingInput(t *testing.T) {
 	list := a.params.Input.OfInputItemList
 	require.Len(t, list, 1)
 	require.NotNil(t, list[0].OfFunctionCallOutput)
-	require.Equal(t, "only", list[0].OfFunctionCallOutput.CallID)
+	require.Equal(t, "only", list[0].OfFunctionCallOutput.CallID.Value)
 }
 
 func TestOpenAIAdapter_AppendToolResults_InjectsGeneratedImagesOnUserTurn(t *testing.T) {

@@ -116,7 +116,7 @@ export const IMAGE_GENERATION_PROVIDER_LABELS: Record<ImageGenerationProvider, s
   qwen: 'Qwen (Qwen-Image)',
 };
 
-/** The API's answer to a browser timezone report (ADR 0x053). */
+/** The API's answer to a browser timezone report (ADR 0x054). */
 export interface CurrentTimezoneReport {
   current_timezone?: string;
   /** Set while following is paused; the report was not applied. */

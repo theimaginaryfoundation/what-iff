@@ -88,6 +88,14 @@ func (AgentJob) Fields() []ent.Field {
 		field.JSON("parameter_values", modeltypes.JobParameterValues{}).
 			Optional().
 			Comment("The owner's parameter values by name (ADR 0x044); never published"),
+		field.UUID("run_claim_id", uuid.UUID{}).
+			Optional().
+			Nillable().
+			Comment("Claim held by the run executing now, on whichever instance (ADR 0x053); nil when none"),
+		field.Time("run_claimed_until").
+			Optional().
+			Nillable().
+			Comment("When run_claim_id lapses unless renewed; a claim past it is free to take (a crashed run)"),
 	}, turnSettingFields("agent job")...)
 }
 

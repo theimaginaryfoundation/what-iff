@@ -1,4 +1,4 @@
-# ADR 0x053: Recurring jobs that follow the user's timezone
+# ADR 0x054: Recurring jobs that follow the user's timezone
 
 - **Status:** Accepted
 - **Date:** 2026-10-22 (revised 2026-10-28 after review: sections 4–7)

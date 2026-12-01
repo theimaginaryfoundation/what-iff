@@ -29,9 +29,9 @@ export interface McpAppToolDefinition {
 }
 
 /**
- * MCP Apps (ADR 0x042): loads a tool call's view and runs the tools the view calls on its own
- * connector. Also carries text a view asks to send as the user's message (ui/message) to the chat
- * page, which puts it in the composer for the person to send.
+ * MCP Apps (ADR 0x042): loads a tool call's view, runs the tools the view calls on its own
+ * connector and saves what the view tells the model. Also carries text a view asks to send as the
+ * user's message (ui/message) to the chat page, which puts it in the composer for the person to send.
  */
 @Injectable({ providedIn: 'root' })
 export class McpAppService {
@@ -47,6 +47,15 @@ export class McpAppService {
 
   callTool(chatId: string, toolCallId: string, name: string, args: unknown): Observable<unknown> {
     return this.http.post(`${this.apiUrl}/${chatId}/tool-calls/${toolCallId}/app/tools/call`, { name, arguments: args ?? {} });
+  }
+
+  /** Replaces what the view told the model (ui/update-model-context); later turns carry it. */
+  updateModelContext(
+    chatId: string,
+    toolCallId: string,
+    context: { content?: unknown[]; structuredContent?: Record<string, unknown> },
+  ): Observable<unknown> {
+    return this.http.put(`${this.apiUrl}/${chatId}/tool-calls/${toolCallId}/app/model-context`, context);
   }
 
   proposeMessage(text: string): void {

@@ -183,6 +183,12 @@ export interface CommentMessage {
   comment_id: string;
   quote: string;
   earlier: { author_name: string; text: string }[];
+  /**
+   * The gallery folder of the page a thread on a page's element is on (ADR 0x050 §5), and the files
+   * the page loaded: the agent mentioned may change those of them in the folder.
+   */
+  project_folder?: string;
+  page_files?: string[];
 }
 
 export interface CreateChatMessageRequest {

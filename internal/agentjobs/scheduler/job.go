@@ -40,11 +40,17 @@ const (
 )
 
 type executionOptions struct {
-	allowPaused        bool
+	allowPaused bool
+	// manual marks a RunAgentJobNow run: it is never deferred when over the limit (see
+	// handleSchedulerCongestion) and has no planned time for lateness.
+	manual             bool
 	deferredRetryCount int
 	recurrenceHint     recurrenceBucket
 	// catchUp marks a run in place of a slot a timezone change skipped (no planned time).
 	catchUp bool
+	// claimRelease is set when the caller (RunAgentJobNow) already holds the job's run claim: the
+	// run uses it instead of claiming again, and calls it when done (or when it does not run).
+	claimRelease func()
 }
 
 func (m *Manager) cleanupScheduledAgentJob(agentJobID uuid.UUID) {
@@ -176,24 +182,6 @@ func (m *Manager) executeAgentJob(ctx context.Context, userID, agentJobID uuid.U
 	})
 }
 
-// RunAgentJobNow triggers an agent job execution asynchronously outside normal schedule recurrence.
-func (m *Manager) RunAgentJobNow(ctx context.Context, userID, id uuid.UUID) error {
-	m.mu.RLock()
-	schedulerActive := m.sched != nil
-	m.mu.RUnlock()
-	if !schedulerActive {
-		return ErrSchedulerNotActive
-	}
-
-	execCtx := context.WithoutCancel(ctx)
-	go m.executeAgentJobDetached(execCtx, userID, id, executionOptions{
-		allowPaused:        true,
-		deferredRetryCount: 0,
-		recurrenceHint:     recurrenceBucketUnknown,
-	})
-	return nil
-}
-
 // executeAgentJobDetached is executeAgentJobWithOptions for a run on its own goroutine (Execute,
 // RunAgentJobNow). Quartz recovers a panic in a job it runs itself, but nothing would recover one
 // here, and it would take the process down with it; a panicking run is logged instead. (inFlight is
@@ -215,6 +203,9 @@ func (m *Manager) executeAgentJobWithOptions(ctx context.Context, userID, agentJ
 	m.mu.Lock()
 	if m.inFlight[agentJobID] {
 		m.mu.Unlock()
+		if opts.claimRelease != nil {
+			opts.claimRelease()
+		}
 		m.logger.Info("skipping overlapping agent job execution", zap.String("agent_job_id", agentJobID.String()))
 		recordRun(ctx, runOutcomeSkippedOverlap)
 		return
@@ -226,6 +217,19 @@ func (m *Manager) executeAgentJobWithOptions(ctx context.Context, userID, agentJ
 		delete(m.inFlight, agentJobID)
 		m.mu.Unlock()
 	}()
+
+	// inFlight only sees this instance's runs. Manual runs execute on whichever instance took the
+	// request (ADR 0x053), so the job is also claimed in the datastore, which every instance sees.
+	// The job is loaded after the claim, so a thread made by the previous run is seen here and
+	// resolveAgentJobChat never makes a second one.
+	release := opts.claimRelease
+	if release == nil {
+		var claimed bool
+		if release, claimed = m.claimAgentJobRun(ctx, userID, agentJobID); !claimed {
+			return
+		}
+	}
+	defer release()
 
 	job, err := m.ds.GetAgentJob(ctx, userID, agentJobID)
 	if err != nil {
@@ -394,6 +398,7 @@ func (m *Manager) executeAgentJobWithOptions(ctx context.Context, userID, agentJ
 //   - short recurrence (<=10m): skip immediately and post a system skip message.
 //   - medium recurrence (>10m && <=20m): allow one deferred retry (+5m), then skip.
 //   - long recurrence (>20m): allow two deferred retries (+5m each), then skip.
+//   - manual run (RunAgentJobNow): skip immediately, whatever the recurrence.
 //
 // It returns true when the current execution should stop (either deferred or skipped).
 func (m *Manager) handleSchedulerCongestion(
@@ -420,6 +425,16 @@ func (m *Manager) handleSchedulerCongestion(
 	}
 	if executions < schedulerMaxExecutionsPerWindow {
 		return false
+	}
+
+	// A manual run is never deferred: RunAgentJobNow already refused it if the user was over the
+	// limit, so it only gets here when another run took the last slot in between. Deferring would
+	// need the quartz scheduler, which only the leader has, and would replay a run the user asked
+	// for now minutes later (as a scheduled run, which skips a paused job).
+	if opts.manual {
+		recordRun(ctx, runOutcomeSkippedCongestion)
+		m.postSchedulerMessage(ctx, userID, chatID, schedulerManualSkipMessage)
+		return true
 	}
 
 	bucket := opts.recurrenceHint

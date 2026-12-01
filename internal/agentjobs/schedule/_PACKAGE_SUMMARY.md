@@ -7,7 +7,7 @@
 ## Responsibilities
 
 - Parse schedule input, validate timezone and recurrence, compute `nextRunAt` (see `parse.go` and related).
-- **How a recurring schedule reads in the timezone it runs in now (`timezone.go`, [ADR 0x053](../../../docs/adr/0x053-jobs-follow-user-timezone.md)):** `CronTrigger`, `NextRunAt`, `LostSlotOnMove` and `StoreNextRun`.
+- **How a recurring schedule reads in the timezone it runs in now (`timezone.go`, [ADR 0x054](../../../docs/adr/0x054-jobs-follow-user-timezone.md)):** `CronTrigger`, `NextRunAt`, `LostSlotOnMove` and `StoreNextRun`.
   They are pure and shared by the scheduler, the job handlers and the agent's job tools, so all of them compute the same next run.
   For a job that follows the user and has moved since it last ran, the trigger skips slots that already ran, but only before the job's next regular run in the zone it left (`nextRunInOldZone`), and fails instead of returning one if it cannot get past them.
   `StoreNextRun` leaves an unreadable schedule to the scheduler (which pauses the job and says why); only a failed write is an error.

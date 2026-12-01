@@ -16,7 +16,7 @@ import { ThreadRowComponent } from './thread-row.component';
           <app-thread-row
             [thread]="thread"
             [active]="activeThreadId() === thread.id"
-            (select)="select.emit($event)"
+            (selectThread)="selectThread.emit($event)"
             (rename)="rename.emit($event)"
             (togglePin)="togglePin.emit($event)"
             (editTags)="editTags.emit($event)"
@@ -52,7 +52,8 @@ export class ThreadGroupSectionComponent {
   readonly group = input.required<ThreadGroup>();
   readonly activeThreadId = input<string | null>(null);
 
-  readonly select = output<string>();
+  /** Not `select`: an output named like a DOM event also binds that native event, which bubbles from text inputs. */
+  readonly selectThread = output<string>();
   readonly rename = output<{ thread: Chat; name: string }>();
   readonly togglePin = output<Chat>();
   readonly editTags = output<Chat>();

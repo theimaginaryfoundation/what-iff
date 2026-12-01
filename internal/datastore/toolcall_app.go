@@ -2,6 +2,7 @@ package datastore
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 
 	"github.com/google/uuid"
@@ -34,4 +35,19 @@ func (d *Datastore) GetChatToolCall(ctx context.Context, userID, chatID, id uuid
 		return nil, err
 	}
 	return toToolCallModel(row), nil
+}
+
+// SetToolCallAppModelContext replaces what a tool call's MCP App view told the model
+// (ui/update-model-context, ADR 0x042). The tool call must belong to the account's chat and have an App.
+func (d *Datastore) SetToolCallAppModelContext(ctx context.Context, userID, chatID, id uuid.UUID, modelContext json.RawMessage) error {
+	tc, err := d.GetChatToolCall(ctx, userID, chatID, id)
+	if err != nil {
+		return err
+	}
+	if tc.App == nil {
+		return ErrToolCallNotFound
+	}
+	app := *tc.App
+	app.ModelContext = modelContext
+	return d.dbClient.ToolCall.UpdateOneID(id).SetApp(&app).Exec(ctx)
 }

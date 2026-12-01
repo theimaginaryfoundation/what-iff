@@ -56,6 +56,17 @@
         @if (showGalleryLink()) {
           <a class="file-workspace__link" [routerLink]="['/gallery']" [queryParams]="{ file: file().id }">Open in gallery</a>
         }
+        @if (projectPage(); as page) {
+          <button
+            type="button"
+            class="file-workspace__link"
+            [uiTooltip]="'Show ' + page.name + ', the page this file is part of'"
+            placement="bottom"
+            (click)="openProjectPage()"
+          >
+            Open page
+          </button>
+        }
       </p>
     </div>
 
@@ -81,6 +92,18 @@
             (click)="startMarkup()"
           >
             Mark up
+          </button>
+        }
+        @if (canShare()) {
+          <button
+            type="button"
+            class="file-workspace__button"
+            uiTooltip="Make a link that people without an account can view this with"
+            placement="bottom"
+            (click)="shareOpen.set(true)"
+          >
+            <ui-link-icon [size]="14" />
+            Share
           </button>
         }
         @if (editable()) {
@@ -263,4 +286,8 @@
       <button type="button" class="file-workspace__button file-workspace__button--primary" (click)="submitSaveAs()">Save</button>
     </div>
   </ui-modal>
+}
+
+@if (shareOpen()) {
+  <app-share-dialog [file]="file()" (closed)="shareOpen.set(false)" />
 }

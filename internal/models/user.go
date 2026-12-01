@@ -33,7 +33,7 @@ type UserResponse struct {
 	Timezone        string    `json:"timezone,omitempty"`
 	CurrentTimezone string    `json:"current_timezone,omitempty"`
 	// TimezoneFollowingPausedAt is set while following the user's timezone is paused because their
-	// devices kept reporting different zones (ADR 0x053).
+	// devices kept reporting different zones (ADR 0x054).
 	TimezoneFollowingPausedAt *time.Time `json:"timezone_following_paused_at,omitempty"`
 	Role                      string     `json:"role"`
 	Status                    string     `json:"status"`
@@ -92,7 +92,7 @@ type AdminUpdateUserRequest struct {
 	Status    string `json:"status,omitempty"`
 }
 
-// TimezoneChange is one change of a user's browser-reported timezone (ADR 0x053).
+// TimezoneChange is one change of a user's browser-reported timezone (ADR 0x054).
 type TimezoneChange = modeltypes.TimezoneChange
 
 // CurrentTimezoneReport is the answer to a browser timezone report: the timezone jobs that follow

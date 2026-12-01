@@ -128,7 +128,7 @@ describe('authInterceptor with AuthService, an expired session at startup', () =
     configure([
       { provide: Router, useValue: router },
       { provide: LoggerService, useValue: { error: vi.fn() } },
-      // A signed-in user starts the browser timezone report (ADR 0x053); that request isn't what
+      // A signed-in user starts the browser timezone report (ADR 0x054); that request isn't what
       // these tests are about.
       { provide: CurrentTimezoneService, useValue: { start: vi.fn(), stop: vi.fn() } },
     ]);

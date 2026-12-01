@@ -367,7 +367,7 @@ func (d *Datastore) GetUserByID(ctx context.Context, userID uuid.UUID) (*models.
 	return toUserModel(u), nil
 }
 
-// SetUserCurrentTimezone records the IANA timezone the user's browser reports (ADR 0x053). It
+// SetUserCurrentTimezone records the IANA timezone the user's browser reports (ADR 0x054). It
 // writes only when the zone changes. Each change is kept for a day; when the day's changes look
 // like devices disagreeing rather than travel (modeltypes.TimezoneFlapping) and the user has a job
 // that follows their timezone, following is paused instead: current_timezone is cleared, so those
