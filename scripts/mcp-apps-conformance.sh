@@ -6,7 +6,7 @@
 # Builds the demo server, starts it on a free loopback port, runs
 # `mcpjam apps conformance` (pinned by MCPJAM_CLI_VERSION, telemetry off),
 # and stops the server. MCPJAM_REPORTER=junit-xml|json-summary switches to
-# structured output on stdout for CI.
+# structured output on stdout. The workflow uses the default human output.
 #
 # Requires: go, curl, npx.
 set -euo pipefail

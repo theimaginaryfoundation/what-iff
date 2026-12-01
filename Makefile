@@ -451,7 +451,7 @@ mock-e2e: ## Hermetic backend end-to-end test (isolated DB, mock LLM)
 MCPJAM_CLI_VERSION ?= 7.0.0
 
 .PHONY: mcp-apps-conformance
-mcp-apps-conformance: ## MCPJam MCP Apps conformance against cmd/mcp-demo-server (MCPJAM_REPORTER=junit-xml for CI)
+mcp-apps-conformance: ## MCPJam MCP Apps conformance against cmd/mcp-demo-server (MCPJAM_REPORTER=junit-xml for a JUnit report on stdout)
 	@MCPJAM_CLI_VERSION=$(MCPJAM_CLI_VERSION) ./scripts/mcp-apps-conformance.sh
 
 # =============================================================================
