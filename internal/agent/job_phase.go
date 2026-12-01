@@ -69,10 +69,17 @@ func (a *Agent) persistInferencePhase(ctx context.Context, chatJob *models.Job, 
 // carries everything the run did (tool results, notes) that the thread's next turn will not, so
 // its first call is used: otherwise a long run would checkpoint a thread that is not long.
 func turnContextTokens(chatCtx *chatContext, result *provider.GenerateResponse) int64 {
+	return turnContextTokensFrom(chatCtx, result.InputTokens)
+}
+
+// turnContextTokensFrom is turnContextTokens given the final call's input. The Context X-ray
+// reports the same figure (ContextBreakdown.CheckpointInputTokens), so its checkpoint gauge reads
+// what checkpointing reads.
+func turnContextTokensFrom(chatCtx *chatContext, finalInputTokens int64) int64 {
 	if chatCtx != nil && chatCtx.turnSettings.Advanced() && len(chatCtx.calls) > 0 && chatCtx.calls[0].InputTokens > 0 {
 		return chatCtx.calls[0].InputTokens
 	}
-	return result.InputTokens
+	return finalInputTokens
 }
 
 // persistUserTurnAndChatAfterInference updates user-turn tokens/context and chat continuity after inference.
@@ -81,7 +88,9 @@ func (a *Agent) persistUserTurnAndChatAfterInference(ctx context.Context, userID
 	if persistUserTurnUpdate && chatMessage != nil && result != nil {
 		chatMessage.Tokens = turnContextTokens(chatCtx, result)
 		if chatCtx != nil {
-			chatMessage.AdditionalContext = additionalContextItemsFromChatContext(chatCtx)
+			// The turn's recalled memories replace the message's; what the message was sent with
+			// (the document comment it came from) stays.
+			chatMessage.AdditionalContext = append(sentWithMessage(chatMessage.AdditionalContext), additionalContextItemsFromChatContext(chatCtx)...)
 		}
 		if _, err := a.ds.UpdateChatMessage(ctx, userID, *chatMessage); err != nil {
 			a.logger.Warn("failed to update user message tokens after inference", zap.Error(err))
@@ -137,6 +146,7 @@ func (a *Agent) applyExpressionPhase(ctx context.Context, userID uuid.UUID, chat
 		pickCtx, cancelPick := context.WithTimeout(ctx, expressionPickTimeout)
 		exprID, reasoning, err = a.PickGenerationExpression(pickCtx, userID, pid, inferenceModelCtx, userTurn, agentMessage.Message)
 		cancelPick()
+		a.recordTurnUtility(ctx, userID, chatCtx.chat.ID, models.BackgroundStepExpressionPick, err)
 		if err != nil {
 			a.logger.Warn("expression picker failed", zap.Error(err))
 		}

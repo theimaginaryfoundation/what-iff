@@ -8,6 +8,7 @@ import { firstValueFrom } from 'rxjs';
 import { PersonalityService } from '../../core/services/personality.service';
 import { Personality } from '../../core/models/personality.model';
 import { ConfirmationService } from '../../core/services/confirmation.service';
+import { saveCheckbox } from '../../core/utils/checkbox.helpers';
 import { ChatService } from '../../core/services/chat.service';
 import { Chat, isSandboxed } from '../../core/models/chat.model';
 import {
@@ -15,6 +16,7 @@ import {
   DiscordBot,
   DiscordChannel,
   DiscordGuild,
+  DISCORD_USER_IDS,
   DiscordService,
   EMPTY_ALLOW_NOTE,
   UNRESTRICTED_WARNING,
@@ -22,7 +24,8 @@ import {
   needsRelayAcknowledgement,
 } from './discord.service';
 import { DiscordBindingThreadComponent } from './discord-binding-thread.component';
-import { DiscordIdChipsComponent } from './discord-id-chips.component';
+import { RelayIdChipsComponent } from '../relay/relay-id-chips.component';
+import { CheckboxComponent } from '../../shared/ui/checkbox/checkbox.component';
 
 /** Per-bot "connect a channel" form state. */
 interface ConnectForm {
@@ -55,7 +58,7 @@ interface AccessDraft {
 @Component({
   selector: 'app-discord-tab',
   standalone: true,
-  imports: [DatePipe, FormsModule, RouterLink, DiscordBindingThreadComponent, DiscordIdChipsComponent],
+  imports: [CheckboxComponent, DatePipe, FormsModule, RouterLink, DiscordBindingThreadComponent, RelayIdChipsComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="space-y-6" data-testid="discord-tab">
@@ -187,6 +190,16 @@ interface AccessDraft {
               >
                 Replace token
               </button>
+              @if (bot.status === 'intent_disabled') {
+                <button
+                  class="rounded-lg border border-gray-300 px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50 dark:border-gray-600 dark:text-gray-200 dark:hover:bg-gray-700"
+                  [disabled]="busy()"
+                  (click)="checkAgain(bot)"
+                  data-testid="discord-bot-check-again"
+                >
+                  Check again
+                </button>
+              }
               <button
                 class="rounded-lg border border-gray-300 px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50 dark:border-gray-600 dark:text-gray-200 dark:hover:bg-gray-700"
                 [disabled]="busy()"
@@ -247,12 +260,11 @@ interface AccessDraft {
                     }
                     @if (b.chat_sandboxed === false) {
                       <label class="mt-2 flex max-w-xl items-start gap-2 text-xs text-amber-900 dark:text-amber-200">
-                        <input
-                          type="checkbox"
+                        <ui-checkbox
                           class="mt-0.5"
                           [checked]="b.allow_unrestricted"
-                          (change)="setAcknowledged(b, $any($event.target).checked)"
-                          data-testid="discord-binding-ack"
+                          (change)="setAcknowledged(b, $any($event.target))"
+                          testId="discord-binding-ack"
                         />
                         <span>
                           This thread is not sandboxed. {{ unrestrictedWarning }}
@@ -263,8 +275,23 @@ interface AccessDraft {
                   </div>
                   <div class="flex flex-wrap items-center gap-2">
                     <label class="inline-flex items-center gap-2 text-xs text-gray-700 dark:text-gray-300">
-                      <input type="checkbox" [checked]="b.inbound_enabled" (change)="setInbound(b, $any($event.target).checked)" />
+                      <ui-checkbox
+                        [checked]="b.inbound_enabled"
+                        (change)="setInbound(b, $any($event.target))"
+                        testId="discord-binding-inbound"
+                      />
                       Answer when tagged
+                    </label>
+                    <label
+                      class="inline-flex items-center gap-2 text-xs text-gray-700 dark:text-gray-300"
+                      title="Off by default. Bots may tag the persona a few times in a row, then a person has to speak again."
+                    >
+                      <ui-checkbox
+                        [checked]="b.answer_agents"
+                        (change)="setAnswerAgents(b, $any($event.target))"
+                        testId="discord-binding-agents"
+                      />
+                      Answer other bots
                     </label>
                     @if (b.status === 'broken') {
                       <button
@@ -298,7 +325,8 @@ interface AccessDraft {
                   <div class="mt-2 grid grid-cols-1 gap-3 md:grid-cols-2">
                     <div>
                       <span class="mb-1 block text-gray-600 dark:text-gray-400">Allow</span>
-                      <app-discord-id-chips
+                      <app-relay-id-chips
+                        [kind]="userIds"
                         label="Allowed Discord user ids"
                         placeholder="Anyone, until you add an id…"
                         [ids]="draft(b).allow"
@@ -307,7 +335,8 @@ interface AccessDraft {
                     </div>
                     <div>
                       <span class="mb-1 block text-gray-600 dark:text-gray-400">Deny</span>
-                      <app-discord-id-chips
+                      <app-relay-id-chips
+                        [kind]="userIds"
                         label="Denied Discord user ids"
                         placeholder="Nobody blocked…"
                         [ids]="draft(b).deny"
@@ -379,7 +408,8 @@ interface AccessDraft {
                   </label>
                   <div class="block text-xs text-gray-600 dark:text-gray-400">
                     <span class="mb-1 block">Only these Discord user ids may tag it (optional)</span>
-                    <app-discord-id-chips
+                    <app-relay-id-chips
+                      [kind]="userIds"
                       label="Allowed Discord user ids"
                       placeholder="Anyone, until you add an id…"
                       [ids]="form.allowIds"
@@ -405,12 +435,11 @@ interface AccessDraft {
                       where other people can read them. Sandboxing the thread first is safer.
                     </p>
                     <label class="mt-2 flex items-start gap-2">
-                      <input
-                        type="checkbox"
+                      <ui-checkbox
                         class="mt-0.5"
                         [ngModel]="form.ackUnrestricted"
                         (ngModelChange)="patchForm(bot.id, { ackUnrestricted: $event })"
-                        data-testid="discord-ack-unrestricted"
+                        testId="discord-ack-unrestricted"
                       />
                       <span>I understand: {{ unrestrictedWarning }}</span>
                     </label>
@@ -440,6 +469,7 @@ export class DiscordTabComponent implements OnInit {
   private readonly chats = inject(ChatService);
 
   readonly unrestrictedWarning = UNRESTRICTED_WARNING;
+  readonly userIds = DISCORD_USER_IDS;
   readonly emptyAllowNote = EMPTY_ALLOW_NOTE;
 
   readonly loading = signal(true);
@@ -491,7 +521,16 @@ export class DiscordTabComponent implements OnInit {
   }
 
   botStatusLabel(status: DiscordBot['status']): string {
-    return status === 'active' ? 'Active' : status === 'disabled' ? 'Paused' : 'Token rejected';
+    switch (status) {
+      case 'active':
+        return 'Active';
+      case 'disabled':
+        return 'Paused';
+      case 'intent_disabled':
+        return 'Message Content off';
+      default:
+        return 'Token rejected';
+    }
   }
 
   statusClass(status: string): string {
@@ -525,6 +564,14 @@ export class DiscordTabComponent implements OnInit {
     await this.run(
       async () => this.replaceBot(await firstValueFrom(this.discord.updateBot(bot.id, { token: token.trim() }))),
       'Could not replace the token.',
+    );
+  }
+
+  /** Re-reads the bot from Discord once the owner has fixed its Message Content setting. */
+  async checkAgain(bot: DiscordBot): Promise<void> {
+    await this.run(
+      async () => this.replaceBot(await firstValueFrom(this.discord.updateBot(bot.id, { refresh: true }))),
+      'Could not check the bot again.',
     );
   }
 
@@ -632,10 +679,21 @@ export class DiscordTabComponent implements OnInit {
     }, 'Could not connect the channel.');
   }
 
-  async setInbound(b: DiscordBinding, on: boolean): Promise<void> {
-    await this.run(
-      async () => this.replaceBinding(await firstValueFrom(this.discord.updateBinding(b.id, { inbound_enabled: on }))),
-      'Could not update the channel.',
+  async setInbound(b: DiscordBinding, box: HTMLInputElement): Promise<void> {
+    await saveCheckbox(box, on =>
+      this.run(
+        async () => this.replaceBinding(await firstValueFrom(this.discord.updateBinding(b.id, { inbound_enabled: on }))),
+        'Could not update the channel.',
+      ),
+    );
+  }
+
+  async setAnswerAgents(b: DiscordBinding, box: HTMLInputElement): Promise<void> {
+    await saveCheckbox(box, on =>
+      this.run(
+        async () => this.replaceBinding(await firstValueFrom(this.discord.updateBinding(b.id, { answer_agents: on }))),
+        'Could not update the channel.',
+      ),
     );
   }
 
@@ -644,10 +702,12 @@ export class DiscordTabComponent implements OnInit {
     this.replaceBinding(updated);
   }
 
-  async setAcknowledged(b: DiscordBinding, on: boolean): Promise<void> {
-    await this.run(
-      async () => this.replaceBinding(await firstValueFrom(this.discord.updateBinding(b.id, { allow_unrestricted: on }))),
-      'Could not update the channel.',
+  async setAcknowledged(b: DiscordBinding, box: HTMLInputElement): Promise<void> {
+    await saveCheckbox(box, on =>
+      this.run(
+        async () => this.replaceBinding(await firstValueFrom(this.discord.updateBinding(b.id, { allow_unrestricted: on }))),
+        'Could not update the channel.',
+      ),
     );
   }
 
@@ -721,13 +781,16 @@ export class DiscordTabComponent implements OnInit {
     }));
   }
 
-  private async run(fn: () => Promise<void>, fallback: string): Promise<void> {
+  /** Runs fn with the busy flag up; reports whether it succeeded (a failure is shown as the tab's error). */
+  private async run(fn: () => Promise<void>, fallback: string): Promise<boolean> {
     this.busy.set(true);
     this.error.set(null);
     try {
       await fn();
+      return true;
     } catch (e) {
       this.fail(e, fallback);
+      return false;
     } finally {
       this.busy.set(false);
     }

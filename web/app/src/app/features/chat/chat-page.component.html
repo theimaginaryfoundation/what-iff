@@ -163,6 +163,17 @@
             </button>
             <button
               type="button"
+              uiTooltip="Files: what the personality can see and work on in this thread"
+              placement="right"
+              aria-label="Open files"
+              [class.chat-page__context-rail-button--active]="contextPanel.visible() && contextPanel.activeTab() === 'files'"
+              [attr.aria-current]="(contextPanel.visible() && contextPanel.activeTab() === 'files') ? 'true' : null"
+              (click)="openContextPanel('files')"
+            >
+              <ui-file-icon [size]="14" />
+            </button>
+            <button
+              type="button"
               uiTooltip="Context: what was sent to the model for a reply"
               placement="right"
               aria-label="Open context breakdown"
@@ -203,8 +214,14 @@
             (retryUserMessage)="retryUserMessageFromList($event)"
             (loadOlder)="session.loadOlderMessages()"
           />
+          @if (session.pendingPrompt(); as prompt) {
+            <app-agent-prompt-card [prompt]="prompt" (answer)="session.answerPrompt(prompt.id, $event)" />
+          }
+          <app-background-notices [chatId]="session.thread()?.id ?? null" [settled]="session.settledTurns()" />
           <app-chat-send-outlet />
           <app-discord-composer-toggle />
+          <app-buzz-composer-toggle />
+          <app-slack-composer-toggle />
           <app-chat-composer
             [draft]="session.draft()"
             [attachments]="pendingAttachments()"
@@ -226,8 +243,10 @@
             [composerPlaceholder]="sendGate.composerPlaceholder(selectedPersonalityName())"
             [disabled]="session.thread()?.archived === true || sendGate.blocked()"
             [busy]="session.composerBusy()"
+            [busyNotice]="composerBusyNotice()"
             [modelPickerDisabled]="session.composerBusy() || session.thread()?.archived === true"
             [isGenerating]="session.isGenerating()"
+            [canSteer]="session.canSteer()"
             [generationRetryTarget]="retryableUserTurn()"
             (draftChange)="session.draft.set($event)"
             (send)="send($event)"
@@ -239,6 +258,7 @@
             (threadReferencesCleared)="contextPanel.clearComposerThreadReferences()"
             (threadReferencesReplaced)="contextPanel.setComposerThreadReferences($event)"
             (galleryAttachment)="onGalleryAttachment($event)"
+            (sketchRequested)="sketchOpen.set(true)"
             (attachmentRemoved)="onAttachmentRemoved($event)"
             (modelSelected)="session.setModel($event)"
             (reasoningEffortSelected)="session.setReasoningEffort($event)"
@@ -297,3 +317,5 @@
     </section>
   </div>
 }
+
+<app-sketch-overlay [open]="sketchOpen()" [chatId]="session.thread()?.id ?? null" (closed)="sketchOpen.set(false)" />

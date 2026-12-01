@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/openai/openai-go/v3"
 	"github.com/openai/openai-go/v3/option"
 	"github.com/theimaginaryfoundation/what-iff/ent"
@@ -42,15 +43,19 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/ritual"
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/role"
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/search"
+	speechhandler "github.com/theimaginaryfoundation/what-iff/internal/handlers/speech"
 	toolshandler "github.com/theimaginaryfoundation/what-iff/internal/handlers/tools"
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/user"
+	"github.com/theimaginaryfoundation/what-iff/internal/handlers/utilitymodel"
 	versionhandler "github.com/theimaginaryfoundation/what-iff/internal/handlers/version"
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/webhook"
 	"github.com/theimaginaryfoundation/what-iff/internal/mcpoauth"
 	"github.com/theimaginaryfoundation/what-iff/internal/metering"
 	"github.com/theimaginaryfoundation/what-iff/internal/middleware"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
+	"github.com/theimaginaryfoundation/what-iff/internal/netguard"
 	"github.com/theimaginaryfoundation/what-iff/internal/plugins"
+	"github.com/theimaginaryfoundation/what-iff/internal/providerconnections"
 	"github.com/theimaginaryfoundation/what-iff/internal/providerkeys"
 	"github.com/theimaginaryfoundation/what-iff/internal/pushnotify"
 	"github.com/theimaginaryfoundation/what-iff/internal/reauth"
@@ -120,6 +125,14 @@ func (s *Server) setupMiddleware() {
 	s.router.Use(s.metricsMiddleware)
 	s.router.PathPrefix("/").Methods(http.MethodOptions).HandlerFunc(s.handlePreflight)
 	s.router.Use(s.corsMiddleware)
+	// mux runs router middleware only on a matched route, so an unmatched path (a route a plugin
+	// switched off never registered, e.g. /api/buzz with the relay off) would answer without CORS
+	// headers, and a cross-origin browser would see a network error instead of the 404 the web
+	// app reads as "off".
+	s.router.NotFoundHandler = s.corsMiddleware(http.NotFoundHandler())
+	s.router.MethodNotAllowedHandler = s.corsMiddleware(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+	}))
 }
 
 func (s *Server) setupRoutes() {
@@ -222,7 +235,22 @@ func (s *Server) setupRoutes() {
 	// inside the instrumentation so a timed-out attempt is recorded with error.type=timeout.
 	callTimeouts := s.llmCallTimeouts()
 	providerHTTPClient = provider.WithCallTimeouts(providerHTTPClient, callTimeouts)
+	// Listing a provider connection's models sends the key being tested, so it
+	// stays off the credential transport, which would replace that key with the
+	// account's stored one. It keeps the network block, timeouts and
+	// instrumentation (ADR 0x027).
+	listingHTTPClient := telemetry.InstrumentHTTPClient(provider.WithCallTimeouts(baseHTTPClient, callTimeouts), s.dependencyHosts()...)
 	providerHTTPClient = telemetry.InstrumentHTTPClient(providerHTTPClient, s.dependencyHosts()...)
+	connectionStore := providerconnections.NewStore(s.db, dataStore)
+	connectionPresets := providerconnections.Presets(s.config.builtinProviderURLs(), s.config.LocalServerHost)
+	connections := providerconnections.NewResolver(connectionStore, connectionPresets)
+
+	// Connector URLs and OAuth token endpoints are user-chosen, so their requests reach public
+	// addresses only, plus loopback when MCP_ALLOW_LOCALHOST_CONNECTIONS is set for local
+	// development. This is user-chosen egress governed by netguard, not provider egress, so it
+	// stays off the provider transport (and its deny-network block under mock/local backends):
+	// connector calls already egressed in those modes, and MCP OAuth now does the same.
+	mcpHTTPClient := telemetry.InstrumentHTTPClient(netguard.NewHTTPClient(netguard.Control(s.config.MCPAllowLocalhostConnections), 20*time.Second))
 
 	agentCfg := agent.AgentConfig{
 		LifecycleContext: s.lifecycleCtx,
@@ -242,6 +270,13 @@ func (s *Server) setupRoutes() {
 		DeepSeekBaseURL:    s.config.DeepSeekBaseURL,
 		QwenBaseURL:        s.config.QwenBaseURL,
 		XiaomiBaseURL:      s.config.XiaomiBaseURL,
+
+		// A connection model's calls go to the address and with the key its
+		// connection holds, so they stay off the credential transport too.
+		Connections:          agent.ConnectionResolverFunc(connectionEndpoint(connections)),
+		ConnectionHTTPClient: listingHTTPClient,
+
+		MCPHTTPClient: mcpHTTPClient,
 	}
 	if s.config.LLMBackend == "vendor" {
 		// ErrNotConfigured (no PARALLEL_API_KEY) leaves vendor-native search in place; any
@@ -345,22 +380,27 @@ func (s *Server) setupRoutes() {
 		}
 	}
 	accountExportHandler := accountexport.NewHandler(dataStore, s.logger, fileStore, exportSender, keyResolver.Configured(models.ModelProviderOpenAI), providerHTTPClient, s.lifecycleCtx)
-	oauthService := mcpoauth.New(dataStore, providerHTTPClient, s.logger, mcpoauth.Config{
+	oauthService := mcpoauth.New(dataStore, mcpHTTPClient, s.logger, mcpoauth.Config{
 		RedirectURL:         s.config.MCPOAuthRedirectURL,
 		PostAuthRedirectURL: s.config.MCPOAuthPostAuthURL,
 		AllowedRedirects:    s.config.MCPOAuthAllowedRedirects,
+		ClientMetadataURL:   s.config.MCPOAuthClientMetadataURL,
+		AllowLocalhost:      s.config.MCPAllowLocalhostConnections,
 	})
 	go mcpoauth.NewSweeper(oauthService, s.config.MCPOAuthSweepInterval, s.config.MCPOAuthRefreshAhead, s.config.MCPOAuthMaxFailures).Run(s.lifecycleCtx)
-	mcpServerHandler := mcpserver.NewHandler(dataStore, mcpclient.New(nil, s.logger), oauthService, s.logger, mcpserver.Config{
+	mcpServerHandler := mcpserver.NewHandler(dataStore, mcpclient.New(mcpHTTPClient, s.logger), oauthService, s.logger, mcpserver.Config{
 		AllowLocalhostConnections: s.config.MCPAllowLocalhostConnections,
 	})
 	modelHandler := model.NewHandler(dataStore, s.logger)
 	personalityHandler := personality.NewHandler(dataStore, s.logger, agent)
+	speechHandler := speechhandler.NewHandler(agent, s.logger)
+	// Deletes the audio of replies nobody plays (ADR 0x052 §7).
+	go agent.SweepSpeech(s.lifecycleCtx, time.Hour)
 	chatHandler := chat.NewHandler(dataStore, s.logger, agent, chat.HandlerConfig{
 		RequireBilling: s.config.RequireBilling,
 	})
 	agentJobHandler := agentjob.NewHandler(dataStore, agent, s.agentJobScheduler, s.logger)
-	ritualHandler := ritual.NewHandler(dataStore, s.logger)
+	ritualHandler := ritual.NewHandler(dataStore, agent.FileStore(), s.logger)
 	fileAttachmentHandler := fileattachment.NewHandler(dataStore, s.logger, agent)
 	imageGalleryHandler := imagegallery.NewHandler(dataStore, s.logger, agent.FileStore(), agent)
 	moodHandler := moodhandler.NewHandler(dataStore, s.logger, agent.FileStore())
@@ -423,12 +463,21 @@ func (s *Server) setupRoutes() {
 	modelRouter.Use(middleware.OptionalAuthMiddleware(s.db, dataStore, s.logger))
 	modelRouter.HandleFunc("", modelHandler.ListModels).Methods("GET")
 	personalityHandler.RegisterRoutes(authRouter)
+	speechHandler.RegisterRoutes(authRouter)
 	ritualHandler.RegisterRoutes(authRouter)
 	fileAttachmentHandler.RegisterRoutes(authRouter)
 	imageGalleryHandler.RegisterRoutes(authRouter)
 	moodHandler.RegisterRoutes(authRouter)
-	mountAccountKeyRoutes(authRouter, keyResolver, accountKeys)
+	connectionsHandler := providerconnections.NewHandler(
+		connectionStore,
+		providerconnections.NewLister(listingHTTPClient, s.config.LLMBackend == "mock"),
+		connectionPresets,
+		reauth.New(dataStore),
+		s.logger,
+	)
+	mountAccountKeyRoutes(authRouter, keyResolver, accountKeys, connectionsHandler)
 	provideraccess.NewHandler(keyResolver, s.logger).RegisterRoutes(authRouter)
+	utilitymodel.NewHandler(dataStore, keyResolver, s.logger).RegisterRoutes(authRouter)
 	toolsHandler.RegisterRoutes(authRouter)
 	searchHandler.RegisterRoutes(authRouter)
 
@@ -457,6 +506,7 @@ func (s *Server) setupRoutes() {
 		CreateEmbedding: pluginEmbedder(keyResolver.Configured(models.ModelProviderOpenAI), providerHTTPClient),
 		Lifecycle:       s.lifecycleCtx,
 		Turns:           agentTurnStarter{agent: agent},
+		TurnRevisions:   agentTurnStarter{agent: agent},
 		Attachments:     newAgentAttachmentIngester(agent, dataStore),
 	})
 
@@ -492,14 +542,20 @@ func (s *Server) dependencyHosts() []telemetry.HTTPTransportOption {
 	}
 }
 
-// mountAccountKeyRoutes serves the routes an account manages its own keys
-// through, but only when the resolver takes keys from accounts. A deployment
-// that supplies its own keys has nothing for an account to manage.
-func mountAccountKeyRoutes(router *mux.Router, resolver providerkeys.Resolver, keys *accountkeys.Keys) bool {
+// routeRegistrar mounts a package's routes.
+type routeRegistrar interface{ RegisterRoutes(*mux.Router) }
+
+// mountAccountKeyRoutes serves the routes an account manages its own keys and
+// provider connections through, but only when the resolver takes keys from
+// accounts. A deployment that supplies its own keys has nothing for an account
+// to manage.
+func mountAccountKeyRoutes(router *mux.Router, resolver providerkeys.Resolver, routes ...routeRegistrar) bool {
 	if !resolver.AccountsSupplyKeys() {
 		return false
 	}
-	keys.RegisterRoutes(router)
+	for _, r := range routes {
+		r.RegisterRoutes(router)
+	}
 	return true
 }
 
@@ -579,8 +635,8 @@ func (s *Server) corsMiddleware(next http.Handler) http.Handler {
 
 		// Keep in sync with handlePreflight (and any frontend usage).
 		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
-		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
-		w.Header().Set("Access-Control-Expose-Headers", "Content-Disposition, Content-Length, Content-Type")
+		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, If-Match")
+		w.Header().Set("Access-Control-Expose-Headers", "Content-Disposition, Content-Length, Content-Type, ETag")
 
 		if r.Method == "OPTIONS" {
 			w.WriteHeader(http.StatusOK)
@@ -601,7 +657,7 @@ func (s *Server) handlePreflight(w http.ResponseWriter, r *http.Request) {
 	}
 
 	w.Header().Set("Access-Control-Allow-Methods", "DELETE, GET, HEAD, OPTIONS, PATCH, POST, PUT")
-	w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
+	w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, If-Match")
 	w.WriteHeader(http.StatusOK)
 }
 
@@ -697,4 +753,33 @@ func (s *Server) recordHTTP(ctx context.Context, method, route string, status in
 		telemetry.AttrHTTPRoute.String(route),
 		telemetry.AttrHTTPStatusClass.String(telemetry.HTTPStatusClass(status)),
 	)
+}
+
+// connectionEndpoint adapts the provider-connection resolver to the agent's
+// view of a connection, so neither package imports the other.
+func connectionEndpoint(r *providerconnections.Resolver) func(ctx context.Context, userID, connectionID uuid.UUID) (agent.ConnectionEndpoint, error) {
+	return func(ctx context.Context, userID, connectionID uuid.UUID) (agent.ConnectionEndpoint, error) {
+		ep, err := r.Endpoint(ctx, userID, connectionID)
+		if err != nil {
+			return agent.ConnectionEndpoint{}, err
+		}
+		flavor, err := agentFlavor(ep.Flavor)
+		if err != nil {
+			return agent.ConnectionEndpoint{}, err
+		}
+		return agent.ConnectionEndpoint{Preset: ep.Preset, Flavor: flavor, BaseURL: ep.BaseURL, Key: ep.Key}, nil
+	}
+}
+
+// agentFlavor maps a connection's flavor to the agent's, one case per flavor,
+// so a flavor added to one package and not the other fails a turn clearly
+// instead of being sent down the wrong API.
+func agentFlavor(f providerconnections.Flavor) (agent.ConnectionFlavor, error) {
+	switch f {
+	case providerconnections.FlavorOpenAI:
+		return agent.ConnectionFlavorOpenAI, nil
+	case providerconnections.FlavorAnthropic:
+		return agent.ConnectionFlavorAnthropic, nil
+	}
+	return "", fmt.Errorf("provider connection speaks an unknown flavor %q", f)
 }

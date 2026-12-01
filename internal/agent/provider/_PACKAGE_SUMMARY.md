@@ -8,6 +8,19 @@ Maps **`ModelContext`** (ordered prompt segments) to OpenAI Responses and Anthro
 
 - **`ModelContext` / `ModelContextSegment`:** Segment kinds (including dedicated mode prompt segment) and append/insert helpers (`InsertBeforeLastUserMessage` for optional developer lines immediately before the final user turn).
   **`StripUserMessageImages`** clears multimodal payloads when reusing a context for APIs that only accept text (e.g. expression picker + strict JSON schema on Responses API).
+- **Speech (`speech*.go`, ADR 0x052 §3):** `SpeechClient` synthesises one piece of text (`Synthesize`, verbatim, in a voice, with an optional style) and transcribes one clip (`Transcribe`); `NewSpeechClient` picks the client for a model's `models.SpeechAdapter` at a `SpeechEndpoint` (base URL, an optional key for a connection's own, and the HTTP client).
+  `openai_audio` is OpenAI's `/audio/speech` and multipart `/audio/transcriptions` (OpenAI, Mistral and Z.AI transcription, OpenRouter, Ollama, Custom); `mistral` is Mistral's `/audio/speech` (`voice_id`, base64 JSON answer); `gemini` is the native v1beta Interactions API (style as a `speech_metadata` annotation, WAV out) and, for transcription, a Files API upload that is deleted afterwards; `qwen` is DashScope's native `SpeechSynthesizer` (style as `instruction`, the answer's https link fetched through `publicDownloads`, a `netguard` client that reaches public addresses only and carries no credentials) and Qwen3 ASR over compatible-mode chat with an `input_audio` data URI.
+  Synthesis retries 429 and 503 like image generation; an upload is never retried; failures name the provider; `GeminiSpeechCredentialPaths` are the native paths that need the `x-goog-api-key` rule.
+- **Image edits (`image_edit.go`, ADR 0x047):** `ImageEditor` is an optional `ImageGenerator` interface for generations conditioned on input images, each with an `ImageRole`, plus an optional white-on-black mask for the base image.
+  `editInstructions` tells the model what each input is (markup is instructions, never drawn).
+  OpenAI sends every image to the edit endpoint with the mask turned into its alpha form (`alphaMaskPNG`); Gemini, which has no mask parameter, gets a guide image with the area tinted magenta (`maskGuidePNG`).
+  `PrepareEdit` checks a request and builds that vendor's form of the mask once; `EditImage` takes the prepared request, so a request for several images decodes and encodes the mask once, and a bad mask is caught before the caller bills it.
+  z.ai and Qwen do not edit yet.
+- **Utility requests** (`utility.go`, `utility_params.go`): `UtilityRequest` describes a background call in provider-neutral terms: role, instructions, an optional conversation (`Context`, or a stored `PreviousResponseID`), `History` turns typed by `UtilityMessageRole` (user or developer), and last `Input`, the user turn that asks for the work, with an optional image; plus an optional JSON `UtilitySchema`, output cap, safety id and `UtilityServiceTier` (default, priority or flex; the type is `models.UtilityServiceTier`, and the agent sets it from the role's choice, not the call site).
+  `Validate` holds a request to its rules (a known role, turn roles and tier; at most one of `Context` and `PreviousResponseID`; an ask, meaning `Input` with text or an image; a base64 `data:` image), returning `ErrInvalidUtilityRequest`, so no field is silently left out.
+  `UtilityResponsesParams`, `UtilityClaudeParams` and `UtilityChatCompletionParams` render it for each API; the Responses rendering matches what each call site built by hand before, except that a lone user turn goes as plain string input, which the API treats the same as a one-message list, and a conversation sent as `Context` drops images the API rejects (`SanitizeImagesForOpenAIInput`), as the checkpoint summary already did; `OpenAIRejectedImages` counts those drops (no bytes to inline, or a rejected media type) so a caller can report them.
+  APIs without a developer role get developer turns as system text: Anthropic as system blocks after the instructions, Chat Completions merged with the instructions and a conversation's own system messages (system prompt, scratchpad, summary) into one leading system message, since some of those APIs take a system message only first.
+  An image-only turn sends no empty text part (Anthropic rejects one), and no rendering carries sampling settings.
 - **OpenAI:** `RenderOpenAIInputItems`, `ModelContext.BuildOpenAIResponseParams`, `OpenAIProvider`, `OpenAIAdapter`, `ProcessResponseOutput` (assistant text extraction / dedup), `BuildOpenAITools`, image generation helpers, file-attachment upload helpers.
   **`SegmentKindUserMessage` with `RoleDeveloper` and images** (expression continuity portrait) is rendered as **two** input items—developer text plus a **user** message carrying `input_image`, because the Responses API allows images only under the user role for message parts.
 - **Claude:** `BuildClaudeParams`, `ClaudeProvider`, `ClaudeAdapter`, `ClaudeFunctionTool`, `ExtractClaudeText`, `ExtractClaudeBetaText`, `UnmarshalClaudeTextJSON`.
@@ -27,7 +40,14 @@ Maps **`ModelContext`** (ordered prompt segments) to OpenAI Responses and Anthro
 - **Gemini (OpenAI Chat Completions compatible):** Gemini models (`provider = "google"`) use a **separate** `GeminiProvider` + `GeminiAdapter` + `BuildGeminiParams`/`renderGeminiMessages` built on the openai-go **Chat Completions** API (not the Responses API), pointed at `DefaultGeminiBaseURL`.
   **`BuildOpenAIChatCompletionParams`** / `renderGeminiMessages` are also shared by Mistral, DeepSeek, Qwen, and Xiaomi.
   The agent renders from a **`PrepareForTextOnly`** clone on every provider path when the model row's **`vision_support`** is false (see `visionRenderContext` in `internal/agent`).
-  `renderGeminiMessages` maps developer-ish segments (`SegmentKindToolResult`, `SegmentKindAttachmentContext`, mood/developer context) to **user** messages; expression portrait and final user turns support multimodal `RawBytes` when vision is enabled.
+  `renderGeminiMessages` maps developer-ish segments (`SegmentKindToolResult`, `SegmentKindAttachmentContext`, mood, skills, skills index and developer context) to **user** messages; expression portrait and final user turns support multimodal `RawBytes` when vision is enabled.
+- **Every segment kind must have a case in all three renderer switches** (`renderClaudeContext`, `RenderOpenAIInputItems`, `renderGeminiMessages`); a missing case drops the segment silently while the Context X-ray still counts it.
+  `model_context_render_kinds_test.go` reads every `ModelContextSegmentKind` constant from `model_context.go` and fails when a renderer leaves one out.
+- **Per-turn context** (`SegmentKindPreContext`, `SegmentKindPostContext`; `models.TurnOptions` in `internal/agent`): pre is the last system block on Claude, a developer message on the Responses API and a system message on Chat Completions, after the summary and scratchpad so it shares the cached prefix.
+  Post is a developer message on the Responses API and a user message on Claude and Chat Completions (no developer role there), immediately before the user message.
+  `InsertBeforeLastUserMessage` inserts above a post-context segment, so post context stays adjacent to the user message whatever is inserted later.
+  `WithoutTurnContext` returns the context without both kinds (the same pointer when it has neither), for post-turn work that stores what it derives.
+  `model_context_turn_test.go` pins the placement per renderer.
   When a text-delta handler is attached, Gemini and the other Chat Completions providers stream via `streamChatCompletion`, which accumulates content, tool calls, and final usage; function tools use `OpenAIChatCompletionFunctionTool` / `GeminiFunctionTool`.
   **Streamed tool calls carry no raw JSON** (the accumulator rebuilds them from deltas), so `geminiToolCallToParam` reconstructs the request param from the decoded fields (`geminiToolCallParamFromFields`) rather than the SDK's `ToParam()`, whose empty raw-JSON override otherwise fails to marshal ("unexpected end of JSON input") on the next round — the failure image-gen turns reliably hit, since every Gemini turn streams and image-gen is a guaranteed single tool call.
   The accumulator also drops Google's non-standard `extra_content.google.thought_signature`, which Google **requires** echoed back on the assistant tool-call turn (else a 400 "Function call is missing a thought_signature").
@@ -39,6 +59,7 @@ Maps **`ModelContext`** (ordered prompt segments) to OpenAI Responses and Anthro
   User-authored text never arms the filter and is never rewritten.
 - **User-attached images (chat):** `ModelContextSegment.UserImages` + `AppendUserMessage`.
   Every renderer sends **`UserMessageImage.RawBytes`** inline: OpenAI Responses as an `input_image` data URL, Claude as a base64 block, the Chat Completions vendors as a data URL (the chat path fills the bytes via **`loadImageBytesForVision`**).
+  All of them encode through **`encodeImageBase64`** / **`imageDataURL`** (`image_encoding.go`), which allocate the encoded string once instead of `EncodeToString` plus a `Sprintf` copy (what-iff#419).
   An image without bytes is left out; **`renderClaudeContext`** keeps that turn text-only.
 - **Xiaomi MiMo (Chat Completions):** `XiaomiAdapter` always reasons, streams it as the non-standard `reasoning_content`, and honors **neither** `budget_tokens` nor `reasoning_effort` — only `thinking: {"type":"disabled"}`.
   The adapter raises `MaxCompletionTokens` to `ReasoningMaxOutputTokens`, and when a call finishes with `finish_reason: "length"` and no reply text it is discarded and re-issued once with thinking disabled (which then stays off for the rest of the turn).
@@ -65,6 +86,8 @@ Maps **`ModelContext`** (ordered prompt segments) to OpenAI Responses and Anthro
 - **Context overflow:** `IsContextOverflowError` (`context_overflow.go`) recognises each provider's "input does not fit the window" refusal, which the Advanced loop recovers from by compacting.
 - **Advanced-loop adapter interfaces (ADR 0x026):** every adapter `runGeneration` drives embeds `usageLog` (optional `UsageReporter.CallUsage`, each call's input/cached/cache-write/output/reasoning tokens, including a call discarded by a truncation retry) and implements `Continuer.ContinueWith`, which records the last final reply in the adapter's history (OpenAI: already server-side via `previous_response_id`) and appends a user turn.
   The local adapter does neither.
+- **`UserNoteAppender` (`user_note.go`, ADR 0x042):** every built-in adapter can add a user turn right after the tool results it just appended (`AppendUserNote`); a follow-up the person sends mid-turn (steering) goes in that way.
+  Claude adds a user message (merged with the tool-result turn), OpenAI Responses a user item after the function outputs, the Chat Completions adapters a user message after the tool messages (the shape `ForceFinalResponse` already sends).
 - **`GenerateResponse`:** Normalized completion type from either provider.
   Carries **`StopReason`** — the provider's own verbatim account of why generation ended (`end_turn`, `max_tokens`, `refusal`, `incomplete`, …), sourced from `Message.StopReason` on Anthropic and from `IncompleteDetails.Reason` (falling back to `Status`) on the Responses API, and from `finish_reason` on the Xiaomi Chat Completions adapter (`length` = truncated).
   The agent's empty-turn guard reads it to surface a clearer truncation message.
@@ -112,8 +135,13 @@ Maps **`ModelContext`** (ordered prompt segments) to OpenAI Responses and Anthro
 
 ## Dependencies
 
-- **Inbound:** `internal/agent` (message handling, loops), `internal/agentjobs/schedule` (schedule parsing via `CallWithRetry`).
-- **Outbound:** `internal/datastore` (OpenAI provider for some ops), OpenAI and Anthropic SDKs, `go.uber.org/zap`.
+- **Inbound:** `internal/agent` (message handling, loops), `internal/agentjobs/schedule` (schedule parsing via `UtilityCaller`).
+- **Outbound:** `internal/datastore` (OpenAI provider for some ops), OpenAI and Anthropic SDKs, `internal/netguard` (the public-only client for provider audio links), `go.uber.org/zap`.
+
+## Mock directives
+
+- In echo mode the mock reads `/mock-tool <name> <json>` and `/mock-wait <duration>` lines from the user message (`mock_directives.go`): one tool call per round, then it answers with the rest of the message and a summary of the results.
+  Used to drive tools (ask_user, MCP tools) locally and in e2e without a real model (ADR 0x042).
 
 ## Non-obvious decisions
 
@@ -180,6 +208,7 @@ Maps **`ModelContext`** (ordered prompt segments) to OpenAI Responses and Anthro
 - `mistral_content_test.go` — Mistral thinking chunks in streamed and non-streamed content, and chunk replay on tool rounds.
   `call_timeouts_test.go` — each limit against `httptest` servers (slow response, stalled and endless streams), a healthy stream outliving `Request`, caller cancel staying a cancel, and a stalled Claude stream timing out after one attempt.
   `deny_transport_test.go` — proves an `httptest` server is never reached, including through a real openai-go client built on the deny client.
+- `utility_params_test.go` — each request shape's Responses rendering against the hand-built params it replaced, a conversation continued from a `ModelContext`, the Messages and Chat Completions renderings (developer turns, images, structured output), no sampling settings on any API, and data URL splitting.
 - `model_context_test.go`, `model_context_hydrate_test.go`, `model_context_openai_test.go` — segment assembly, hydration helpers, OpenAI/Claude rendering (including Claude text fallback when image bytes absent).
 - `model_context_breakdown_test.go` — `SegmentBreakdown` aggregation, first-appearance ordering, cacheable-any / image counting, and nil-receiver/nil-counter guards.
 - `openai_test.go`, `openai_tools_test.go`, `claude_test.go`, `claude_adapter_test.go`, `claude_adapter_more_test.go` — output shape and tool compatibility (including Beta MCP adapter mode).

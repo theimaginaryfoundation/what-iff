@@ -17,7 +17,9 @@ import {
   UsageStats,
   UsagePeriod
 } from '../models/user.model';
+import { ConfirmationService } from './confirmation.service';
 import { LoggerService } from './logger.service';
+import { UnsavedChangesService } from './unsaved-changes.service';
 import { ThemeService, THEME_STORAGE_KEY } from './theme.service';
 import { CurrentTimezoneService } from './current-timezone.service';
 import { getPasswordPolicyDescription } from '../utils/password-policy';
@@ -85,30 +87,34 @@ export class AuthService {
 
   private loadUserProfile(): void {
     // Use setTimeout to break the circular dependency by deferring the HTTP call
-    setTimeout(() => {
-      this.getUserProfile().subscribe({
-        next: (user) => {
-          this.setAuthState(user);
-        },
-        error: () => {
+    setTimeout(() => this.verifySession(), 0);
+  }
+
+  /**
+   * Loads the profile for the stored session, and signs out only when the
+   * server rejects it. A request the browser cancelled (the page navigating
+   * away mid-load) or a server error says nothing about the tokens; clearing
+   * them then signed people out on a reload. An expired access token is
+   * refreshed by the interceptor, which signs out itself if that fails.
+   */
+  private verifySession(): void {
+    this.http.get<UserResponse>(`${this.apiUrl}/profile`).subscribe({
+      next: (user) => this.setAuthState(user),
+      error: (error: unknown) => {
+        if (error instanceof HttpErrorResponse && (error.status === 401 || error.status === 403)) {
           this.clearAuthState();
+        } else {
+          this.logger.error('Could not load the profile; keeping the session', error);
         }
-      });
-    }, 0);
+      }
+    });
   }
 
   // Public method to manually check auth state when needed
   public checkAuthState(): void {
     const accessToken = this.getAccessToken();
     if (accessToken) {
-      this.getUserProfile().subscribe({
-        next: (user) => {
-          this.setAuthState(user);
-        },
-        error: () => {
-          this.clearAuthState();
-        }
-      });
+      this.verifySession();
     }
   }
 
@@ -334,6 +340,10 @@ export class AuthService {
   }
 
   async logoutPreferred(provider?: AuthProvider): Promise<void> {
+    // Signing out with unsaved edits would strand them: nothing can be saved once signed out.
+    if (this.injector.get(UnsavedChangesService).hasPending()) {
+      if (!(await this.injector.get(ConfirmationService).confirmDiscardChanges())) return;
+    }
     const resolvedProvider = this.resolveAuthProvider(provider);
 
     if (resolvedProvider === 'cognito' && this.cognitoProviderAvailable) {
@@ -616,6 +626,9 @@ export class AuthService {
           }),
           import('./personality-presence.service').then(({ PersonalityPresenceService }) => {
             this.injector.get(PersonalityPresenceService).clearCache();
+          }),
+          import('./speech.service').then(({ SpeechService }) => {
+            this.injector.get(SpeechService).clearCache();
           })
         ]).catch(() => {
           // Ignore if services can't be loaded

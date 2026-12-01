@@ -8,7 +8,7 @@ import { detectBrowserTimezone } from '../utils/timezone.helpers';
 
 /**
  * Tells the API which timezone the browser is in, so jobs set to follow the user run at the same
- * local time on a trip (ADR 0x027). Best effort: it reports when a user signs in and whenever the
+ * local time on a trip (ADR 0x053). Best effort: it reports when a user signs in and whenever the
  * tab becomes visible again, and only when the zone differs from the one the API last heard.
  *
  * When the user's devices keep reporting different zones, the API pauses following and says so;

@@ -7,7 +7,7 @@ const DISMISSED_KEY = 'timezoneFollowingPausedNoticeDismissed';
 
 /**
  * Tells the user that following their timezone was paused because their devices kept reporting
- * different zones (ADR 0x027), with a way to resume. Dismissing hides it for that pause only.
+ * different zones (ADR 0x053), with a way to resume. Dismissing hides it for that pause only.
  */
 @Component({
   selector: 'app-timezone-paused-notice',

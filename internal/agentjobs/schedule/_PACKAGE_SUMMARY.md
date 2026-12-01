@@ -7,7 +7,7 @@
 ## Responsibilities
 
 - Parse schedule input, validate timezone and recurrence, compute `nextRunAt` (see `parse.go` and related).
-- **How a recurring schedule reads in the timezone it runs in now (`timezone.go`, [ADR 0x027](../../../docs/adr/0x027-jobs-follow-user-timezone.md)):** `CronTrigger`, `NextRunAt`, `LostSlotOnMove` and `StoreNextRun`.
+- **How a recurring schedule reads in the timezone it runs in now (`timezone.go`, [ADR 0x053](../../../docs/adr/0x053-jobs-follow-user-timezone.md)):** `CronTrigger`, `NextRunAt`, `LostSlotOnMove` and `StoreNextRun`.
   They are pure and shared by the scheduler, the job handlers and the agent's job tools, so all of them compute the same next run.
   For a job that follows the user and has moved since it last ran, the trigger skips slots that already ran, but only before the job's next regular run in the zone it left (`nextRunInOldZone`), and fails instead of returning one if it cannot get past them.
   `StoreNextRun` leaves an unreadable schedule to the scheduler (which pauses the job and says why); only a failed write is an error.
@@ -19,12 +19,12 @@
 
 ## Non-obvious decisions
 
-- **Manual `ResponseNewParams`** for one-off LLM schedule interpretation is called out in the architecture doc as an acceptable pattern — if this package invokes the model, keep that doc link accurate.
+- **Schedule interpretation is a utility call:** `Parse` sends a `provider.UtilityRequest` on the simple role through a `provider.UtilityCaller` (the agent), which picks the model and its API.
 
 ## Testing
 
 - `parse_test.go` — cron minimum-interval validation.
-- `parse_no_temperature_test.go` — `Parse` sends the utility model with no temperature (recording `openAICaller`).
+- `parse_request_test.go` — `Parse` asks the simple role for the `AgentJobSchedule` structured output (recording `UtilityCaller`).
 
 ## Related documentation
 

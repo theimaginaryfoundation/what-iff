@@ -77,11 +77,30 @@ func (r DeploymentResolver) Configured(provider models.ModelProvider) bool {
 func (DeploymentResolver) AccountsSupplyKeys() bool { return false }
 
 // New chooses the resolver the server uses, given the deployment's configured
-// keys and the keys accounts store themselves. Keys come from the deployment's
-// configuration until accounts can add their own in the app. A build that
-// always supplies keys itself replaces New in an init().
-var New = func(deployment DeploymentResolver, _ Resolver) Resolver {
-	return deployment
+// keys and the keys accounts store themselves. By default it is AccountKeys:
+// each account brings its own keys, added in the app. A build that always
+// supplies keys itself sets New in an init().
+var New = AccountKeys
+
+// AccountsSupplyKeys reports whether this build takes keys from accounts: what
+// New chooses, asked before the server builds its real resolvers, as boot's
+// one-time conversions do.
+func AccountsSupplyKeys() bool {
+	return New(DeploymentResolver{}, accountsProbe{}).AccountsSupplyKeys()
+}
+
+// accountsProbe stands in for the account resolver when asking New which way
+// this build goes; nothing calls its keys.
+type accountsProbe struct{}
+
+func (accountsProbe) Key(context.Context, models.ModelProvider) string { return "" }
+func (accountsProbe) Configured(models.ModelProvider) bool             { return true }
+func (accountsProbe) AccountsSupplyKeys() bool                         { return true }
+
+// AccountKeys is New's default: requests carry the requesting account's own
+// key, and the deployment's configured keys are not used.
+func AccountKeys(_ DeploymentResolver, accounts Resolver) Resolver {
+	return accounts
 }
 
 // NotConfiguredError reports that a request to a provider was not sent because
@@ -101,26 +120,10 @@ func (e *NotConfiguredError) Error() string {
 // retried as if it were a dropped connection.
 func (e *NotConfiguredError) HTTPStatusCode() int { return 401 }
 
-// vendorNames are the names a person would know a provider's key by.
-var vendorNames = map[models.ModelProvider]string{
-	models.ModelProviderOpenAI:    "OpenAI",
-	models.ModelProviderAnthropic: "Anthropic",
-	models.ModelProviderZAI:       "z.ai",
-	models.ModelProviderGoogle:    "Google Gemini",
-	models.ModelProviderMistral:   "Mistral",
-	models.ModelProviderDeepSeek:  "DeepSeek",
-	models.ModelProviderQwen:      "Qwen",
-	models.ModelProviderXiaomi:    "Xiaomi MiMo",
-}
-
 // Message states the missing key in words a person can act on. It states the
 // fact only; what to do about it is for the client to say.
 func (e *NotConfiguredError) Message() string {
-	name, ok := vendorNames[e.Provider]
-	if !ok {
-		name = string(e.Provider)
-	}
-	return "No " + name + " API key is set."
+	return "No " + e.Provider.DisplayName() + " API key is set."
 }
 
 // FailureText is what to record when err ends a job or a chat turn: Message

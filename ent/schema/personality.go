@@ -68,6 +68,22 @@ func (Personality) Fields() []ent.Field {
 		field.String("image_style").
 			Default("auto").
 			Comment("Preferred image generation style (e.g. 'auto', 'anime', 'none'). Used for portrait and expression grid generation."),
+		// The personality's voice (ADR 0x052 §5): a speech model, one of the voices it
+		// offers, and how the personality sounds. No model means no voice. Plain ids:
+		// a voice whose model went away is unusable, and the page says so.
+		field.UUID("voice_model_id", uuid.UUID{}).
+			Optional().
+			Nillable(),
+		field.String("voice").
+			Optional().
+			Default(""),
+		field.Text("voice_style").
+			Optional().
+			Default(""),
+		// Whether the personality's replies are read aloud as they arrive, by default; a
+		// chat can override it (ADR 0x052 §9).
+		field.Bool("voice_autoplay").
+			Default(false),
 	}, turnSettingFields("personality")...)
 }
 
@@ -93,6 +109,9 @@ func (Personality) Edges() []ent.Edge {
 		// from. Separate table so hot-path personality reads never load it.
 		edge.To("card", PersonalityCard.Type).
 			Unique().
+			Annotations(entsql.OnDelete(entsql.Cascade)),
+		// Entities pinned to this personality (ADR 0x034) go with it; global ones stay.
+		edge.To("agent_entities", AgentEntity.Type).
 			Annotations(entsql.OnDelete(entsql.Cascade)),
 	}
 }

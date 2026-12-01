@@ -8,7 +8,6 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"net/netip"
 	"net/url"
 	"strings"
 	"time"
@@ -21,6 +20,7 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/mcpoauth"
 	"github.com/theimaginaryfoundation/what-iff/internal/middleware"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
+	"github.com/theimaginaryfoundation/what-iff/internal/netguard"
 	"go.uber.org/zap"
 )
 
@@ -68,6 +68,7 @@ func (h *Handler) RegisterRoutes(router *mux.Router) {
 		mcpRouter.HandleFunc("", h.ListMCPServers).Methods("GET")
 		mcpRouter.HandleFunc("/test-connection", h.TestMCPServerConnection).Methods("POST")
 		mcpRouter.HandleFunc("/oauth/config", h.GetMCPServerOAuthConfig).Methods("GET")
+		mcpRouter.HandleFunc("/oauth/discover", h.DiscoverMCPServerOAuth).Methods("POST")
 		mcpRouter.HandleFunc("/{id}/oauth/start", h.StartMCPServerOAuth).Methods("POST")
 		mcpRouter.HandleFunc("/{id}", h.GetMCPServer).Methods("GET")
 		mcpRouter.HandleFunc("/{id}", h.UpdateMCPServer).Methods("PUT")
@@ -80,6 +81,7 @@ func (h *Handler) RegisterPublicRoutes(router *mux.Router) {
 	for _, prefix := range []string{"/mcp-servers", "/mcp-server"} {
 		mcpRouter := router.PathPrefix(prefix).Subrouter()
 		mcpRouter.HandleFunc("/oauth/callback", h.HandleMCPServerOAuthCallback).Methods("GET")
+		mcpRouter.HandleFunc("/oauth/client-metadata.json", h.ServeClientMetadataDocument).Methods("GET")
 	}
 }
 
@@ -96,6 +98,10 @@ type createMCPServerRequest struct {
 	OAuthClientSecret string   `json:"oauth_client_secret"`
 	OAuthScopes       []string `json:"oauth_scopes"`
 	OAuthPKCEPolicy   string   `json:"oauth_pkce_policy"`
+	// OAuthAuto sets an oauth connector up from its server URL (issue #517): its sign-in is
+	// read from the server and a client is registered, unless oauth_client_id is given. The
+	// endpoint, scope and PKCE fields are then ignored.
+	OAuthAuto bool `json:"oauth_auto"`
 }
 
 type testMCPServerConnectionRequest struct {
@@ -139,11 +145,15 @@ func (h *Handler) CreateMCPServer(w http.ResponseWriter, r *http.Request) {
 		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "name, description, and server_url are required", nil)
 		return
 	}
+	if err := validateConnectionTestURL(r.Context(), serverURL, h.config.AllowLocalhostConnections, h.resolveHostIPs); err != nil {
+		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, err.Error(), nil)
+		return
+	}
 	if authMode != models.MCPServerAuthModeHeader && authMode != models.MCPServerAuthModeOAuth {
 		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "auth_mode must be 'header' or 'oauth'", nil)
 		return
 	}
-	if authMode == models.MCPServerAuthModeOAuth {
+	if authMode == models.MCPServerAuthModeOAuth && !req.OAuthAuto {
 		if strings.TrimSpace(req.OAuthAuthURL) == "" || strings.TrimSpace(req.OAuthTokenURL) == "" || strings.TrimSpace(req.OAuthClientID) == "" {
 			handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "oauth_auth_url, oauth_token_url, and oauth_client_id are required for oauth mode", nil)
 			return
@@ -152,9 +162,13 @@ func (h *Handler) CreateMCPServer(w http.ResponseWriter, r *http.Request) {
 			handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "oauth_pkce_policy must be required, supported, or not_supported", nil)
 			return
 		}
+		if err := h.validateOAuthURLs(r.Context(), req.OAuthAuthURL, req.OAuthTokenURL); err != nil {
+			handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, err.Error(), nil)
+			return
+		}
 	}
 
-	server, err := h.provider.CreateMCPServer(r.Context(), userID, models.MCPServer{
+	newServer := models.MCPServer{
 		Name:              name,
 		Description:       description,
 		ServerURL:         serverURL,
@@ -167,7 +181,19 @@ func (h *Handler) CreateMCPServer(w http.ResponseWriter, r *http.Request) {
 		OAuthClientSecret: strings.TrimSpace(req.OAuthClientSecret),
 		OAuthScopes:       normalizeScopes(req.OAuthScopes),
 		OAuthPKCEPolicy:   pkcePolicy,
-	})
+	}
+	if authMode == models.MCPServerAuthModeOAuth {
+		newServer.OAuthClientRegistration = models.MCPOAuthRegistrationManual
+		if req.OAuthAuto {
+			secret, ok := h.autoConfigure(w, r, &newServer, req.OAuthClientID, req.OAuthClientSecret, nil)
+			if !ok {
+				return
+			}
+			newServer.OAuthClientSecret = secret
+		}
+	}
+
+	server, err := h.provider.CreateMCPServer(r.Context(), userID, newServer)
 	if err != nil {
 		h.logger.Error("failed to create mcp server", zap.String("user_id", userID.String()), zap.Error(err))
 		handlerutils.RespondWithError(w, h.logger, http.StatusInternalServerError, handlerutils.CodeNotSet, "Failed to create MCP server", err)
@@ -226,7 +252,12 @@ func (h *Handler) TestMCPServerConnection(w http.ResponseWriter, r *http.Request
 		}
 		testServer.AuthToken = strings.TrimSpace(current.AuthToken)
 		testServer.AuthMode = strings.TrimSpace(current.AuthMode)
-		testServer.OAuthAccessToken = strings.TrimSpace(current.OAuthAccessToken)
+		// The OAuth token was issued for the saved server (its RFC 8707 audience), so it goes only
+		// to that server: a URL edited in the form but not saved yet is tested as not signed in.
+		if sameMCPResource(serverURL, current.ServerURL) {
+			testServer.OAuthAccessToken = strings.TrimSpace(current.OAuthAccessToken)
+			testServer.OAuthAccessTokenExpiresAt = current.OAuthAccessTokenExpiresAt
+		}
 	}
 	if req.Authentication.IsSet {
 		if req.Authentication.Value != nil {
@@ -238,7 +269,8 @@ func (h *Handler) TestMCPServerConnection(w http.ResponseWriter, r *http.Request
 	if mode := strings.TrimSpace(req.AuthMode); mode != "" {
 		testServer.AuthMode = mode
 	}
-	if strings.TrimSpace(testServer.AuthMode) == models.MCPServerAuthModeOAuth {
+	if strings.TrimSpace(testServer.AuthMode) == models.MCPServerAuthModeOAuth && (req.ConnectorID == nil || testServer.OAuthAccessToken == "") {
+		// A signed-in OAuth connector is tested with its token; one not signed in yet can't be.
 		handlerutils.RespondWithJSON(w, h.logger, http.StatusOK, testMCPServerConnectionResponse{
 			Pass:      false,
 			ToolCount: 0,
@@ -354,6 +386,9 @@ type updateMCPServerRequest struct {
 	OAuthClientSecret nullableStringField `json:"oauth_client_secret,omitempty"`
 	OAuthScopes       *[]string           `json:"oauth_scopes,omitempty"`
 	OAuthPKCEPolicy   *string             `json:"oauth_pkce_policy,omitempty"`
+	// OAuthAuto reads the connector's sign-in from its server URL again and gets a client for
+	// it (issue #517), as on create; the endpoint, scope and PKCE fields are then ignored.
+	OAuthAuto bool `json:"oauth_auto,omitempty"`
 }
 
 type nullableStringField struct {
@@ -435,10 +470,53 @@ func (h *Handler) UpdateMCPServer(w http.ResponseWriter, r *http.Request) {
 	if req.OAuthPKCEPolicy != nil {
 		updated.OAuthPKCEPolicy = strings.TrimSpace(*req.OAuthPKCEPolicy)
 	}
+	if !req.OAuthAuto && updated.OAuthIssuer != "" && updated.ServerURL != current.ServerURL {
+		// A discovered connector moved to another server: its sign-in is read from that one.
+		req.OAuthAuto = true
+	}
+	if !req.OAuthAuto && updated.OAuthIssuer != "" &&
+		(updated.OAuthAuthURL != current.OAuthAuthURL || updated.OAuthTokenURL != current.OAuthTokenURL || updated.OAuthClientID != current.OAuthClientID) {
+		clearDiscovered(&updated)
+		if updated.OAuthClientID != current.OAuthClientID {
+			// A client typed in sends its secret in the form; the registered client's method went with it.
+			updated.OAuthTokenAuthMethod = ""
+		}
+	}
+	if req.OAuthAuto && updated.AuthMode == models.MCPServerAuthModeOAuth {
+		clientID, clientSecret := "", ""
+		if req.OAuthClientID != nil {
+			clientID = strings.TrimSpace(*req.OAuthClientID)
+		}
+		if req.OAuthClientSecret.IsSet && req.OAuthClientSecret.Value != nil {
+			clientSecret = strings.TrimSpace(*req.OAuthClientSecret.Value)
+		}
+		secret, ok := h.autoConfigure(w, r, &updated, clientID, clientSecret, current)
+		if !ok {
+			return
+		}
+		keepSecret := secret == "" && updated.OAuthClientRegistration == models.MCPOAuthRegistrationManual &&
+			updated.OAuthClientID == current.OAuthClientID
+		if !keepSecret {
+			// The client's secret goes with its client: a new one, or none. The person's own client,
+			// unchanged and sent without a secret, keeps the one it has.
+			req.OAuthClientSecret = nullableStringField{IsSet: true}
+			if secret != "" {
+				req.OAuthClientSecret.Value = &secret
+			}
+		}
+	}
 
 	if updated.Name == "" || updated.Description == "" || updated.ServerURL == "" {
 		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "name, description, and server_url are required", nil)
 		return
+	}
+	// Checked only when the address changes, so a connector saved before this check existed
+	// can still be renamed; the client's dial guard refuses non-public addresses regardless.
+	if updated.ServerURL != current.ServerURL {
+		if err := validateConnectionTestURL(r.Context(), updated.ServerURL, h.config.AllowLocalhostConnections, h.resolveHostIPs); err != nil {
+			handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, err.Error(), nil)
+			return
+		}
 	}
 	if strings.TrimSpace(updated.AuthMode) == "" {
 		updated.AuthMode = models.MCPServerAuthModeHeader
@@ -458,6 +536,13 @@ func (h *Handler) UpdateMCPServer(w http.ResponseWriter, r *http.Request) {
 		if !validPKCEPolicy(updated.OAuthPKCEPolicy) {
 			handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "oauth_pkce_policy must be required, supported, or not_supported", nil)
 			return
+		}
+		// Like server_url, checked only when something about them changes.
+		if updated.AuthMode != current.AuthMode || updated.OAuthAuthURL != current.OAuthAuthURL || updated.OAuthTokenURL != current.OAuthTokenURL {
+			if err := h.validateOAuthURLs(r.Context(), updated.OAuthAuthURL, updated.OAuthTokenURL); err != nil {
+				handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, err.Error(), nil)
+				return
+			}
 		}
 	}
 
@@ -574,7 +659,15 @@ func (h *Handler) HandleMCPServerOAuthCallback(w http.ResponseWriter, r *http.Re
 	code := strings.TrimSpace(r.URL.Query().Get("code"))
 	oauthErr := strings.TrimSpace(r.URL.Query().Get("error"))
 	oauthErrDesc := strings.TrimSpace(r.URL.Query().Get("error_description"))
-	redirectURL, _, _, err := h.oauth.HandleCallback(r.Context(), state, code, oauthErr, oauthErrDesc)
+	result, err := h.oauth.HandleCallback(r.Context(), mcpoauth.CallbackParams{
+		State: state, Code: code, Error: oauthErr, ErrorDescription: oauthErrDesc,
+		Iss: strings.TrimSpace(r.URL.Query().Get("iss")),
+	})
+	redirectURL := result.RedirectURL
+	if err == nil && result.Success {
+		// Authenticate first, then enumerate: the connector's tools are listed now that it can be asked.
+		h.listToolsAfterSignInBriefly(r.Context(), result.UserID, result.ConnectorID)
+	}
 	if err != nil {
 		if strings.TrimSpace(redirectURL) != "" {
 			http.Redirect(w, r, redirectURL, http.StatusFound)
@@ -657,9 +750,34 @@ func normalizeScopes(in []string) []string {
 	return out
 }
 
+// validateOAuthURLs checks a connector's OAuth endpoints with the server_url policy. The token
+// URL is fetched by the server; the authorization URL is only visited by the browser, but the
+// same rule keeps both on https and off internal hosts.
+func (h *Handler) validateOAuthURLs(ctx context.Context, authURL, tokenURL string) error {
+	if err := validateMCPURL(ctx, "oauth_auth_url", authURL, h.config.AllowLocalhostConnections, h.resolveHostIPs); err != nil {
+		return err
+	}
+	return validateMCPURL(ctx, "oauth_token_url", tokenURL, h.config.AllowLocalhostConnections, h.resolveHostIPs)
+}
+
+// validateConnectionTestURL checks server_url; see validateMCPURL.
 func validateConnectionTestURL(
 	ctx context.Context,
 	rawURL string,
+	allowLocalhost bool,
+	resolveHostIPs func(context.Context, string) ([]net.IPAddr, error),
+) error {
+	return validateMCPURL(ctx, "server_url", rawURL, allowLocalhost, resolveHostIPs)
+}
+
+// validateMCPURL is the early, friendly check on a user-chosen MCP address (field names it in
+// errors). It applies the same policy the client enforces at connect time
+// (netguard.Control(allowLocalhost)): public addresses, plus loopback when local connections are
+// allowed. Plain http is accepted only for loopback. Path is intentionally unrestricted: self-hosted
+// MCP servers may expose JSON-RPC under non-root routes.
+func validateMCPURL(
+	ctx context.Context,
+	field, rawURL string,
 	allowLocalhost bool,
 	resolveHostIPs func(context.Context, string) ([]net.IPAddr, error),
 ) error {
@@ -668,65 +786,67 @@ func validateConnectionTestURL(
 	}
 	parsed, err := url.Parse(strings.TrimSpace(rawURL))
 	if err != nil || parsed == nil {
-		return fmt.Errorf("server_url must be a valid absolute URL")
+		return fmt.Errorf("%s must be a valid absolute URL", field)
 	}
 	if parsed.Scheme != "http" && parsed.Scheme != "https" {
-		return fmt.Errorf("server_url must use http or https")
+		return fmt.Errorf("%s must use http or https", field)
 	}
-	if strings.TrimSpace(parsed.Host) == "" {
-		return fmt.Errorf("server_url host is required")
-	}
-	// Path is intentionally unrestricted: self-hosted MCP servers may expose
-	// JSON-RPC under non-root routes. Risk is mitigated by scheme/host policy
-	// here plus transport safeguards (timeouts/body limits) in the MCP client.
 	host := strings.TrimSpace(parsed.Hostname())
 	if host == "" {
-		return fmt.Errorf("server_url host is required")
+		return fmt.Errorf("%s host is required", field)
 	}
 
-	if isLocalhostName(host) {
-		if !allowLocalhost {
-			return fmt.Errorf("localhost MCP URLs are disabled by server policy")
-		}
-		return nil
+	ips, err := hostIPs(ctx, host, resolveHostIPs)
+	if err != nil {
+		return fmt.Errorf("%s host could not be resolved", field)
 	}
 
-	if ip, err := netip.ParseAddr(host); err == nil {
-		if err := validateResolvedIP(ip, allowLocalhost); err != nil {
-			return err
-		}
-	} else if parsedIP := net.ParseIP(host); parsedIP != nil {
-		if addr, ok := netip.AddrFromSlice(parsedIP); ok {
-			if err := validateResolvedIP(addr.Unmap(), allowLocalhost); err != nil {
-				return err
+	allLoopback := true
+	for _, ip := range ips {
+		switch {
+		case ip.IsLoopback():
+			if !allowLocalhost {
+				return fmt.Errorf("localhost MCP URLs are disabled by server policy")
 			}
-		}
-	} else {
-		ips, err := resolveHostIPs(ctx, host)
-		if err != nil {
-			return fmt.Errorf("server_url host could not be resolved")
-		}
-		if len(ips) == 0 {
-			return fmt.Errorf("server_url host could not be resolved")
-		}
-		for _, ipAddr := range ips {
-			if ipAddr.IP == nil {
-				continue
-			}
-			addr, ok := netip.AddrFromSlice(ipAddr.IP)
-			if !ok {
-				continue
-			}
-			if err := validateResolvedIP(addr.Unmap(), allowLocalhost); err != nil {
-				return err
-			}
+		case netguard.IsPublicIP(ip):
+			allLoopback = false
+		default:
+			return fmt.Errorf("private network MCP URLs are not allowed")
 		}
 	}
-
-	if parsed.Scheme != "https" {
-		return fmt.Errorf("server_url must use https for non-local hosts")
+	if parsed.Scheme != "https" && !allLoopback {
+		return fmt.Errorf("%s must use https for non-loopback addresses", field)
 	}
 	return nil
+}
+
+// hostIPs is every address host stands for: both loopbacks for a localhost name, the literal itself
+// for an IP, otherwise what it resolves to.
+func hostIPs(
+	ctx context.Context,
+	host string,
+	resolveHostIPs func(context.Context, string) ([]net.IPAddr, error),
+) ([]net.IP, error) {
+	if isLocalhostName(host) {
+		return []net.IP{net.IPv4(127, 0, 0, 1), net.IPv6loopback}, nil
+	}
+	if ip := net.ParseIP(host); ip != nil {
+		return []net.IP{ip}, nil
+	}
+	addrs, err := resolveHostIPs(ctx, host)
+	if err != nil {
+		return nil, err
+	}
+	ips := make([]net.IP, 0, len(addrs))
+	for _, a := range addrs {
+		if a.IP != nil {
+			ips = append(ips, a.IP)
+		}
+	}
+	if len(ips) == 0 {
+		return nil, fmt.Errorf("no addresses for %s", host)
+	}
+	return ips, nil
 }
 
 func isLocalhostName(host string) bool {
@@ -734,15 +854,10 @@ func isLocalhostName(host string) bool {
 	return h == "localhost" || strings.HasSuffix(h, ".localhost")
 }
 
-func validateResolvedIP(ip netip.Addr, allowLocalhost bool) error {
-	if ip.IsLoopback() {
-		if !allowLocalhost {
-			return fmt.Errorf("localhost MCP URLs are disabled by server policy")
-		}
-		return nil
-	}
-	if ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsMulticast() || ip.IsUnspecified() {
-		return fmt.Errorf("private network MCP URLs are not allowed")
-	}
-	return nil
+// sameMCPResource reports whether a and b are the same MCP server once canonicalised
+// (mcpoauth.CanonicalResource), so a token issued for one may be sent to the other.
+func sameMCPResource(a, b string) bool {
+	ca, errA := mcpoauth.CanonicalResource(a)
+	cb, errB := mcpoauth.CanonicalResource(b)
+	return errA == nil && errB == nil && ca == cb
 }

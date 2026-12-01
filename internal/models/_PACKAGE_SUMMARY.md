@@ -8,10 +8,11 @@
 
 - Request/response structs for chats, messages, memories, personalities, rituals, models, jobs, agent jobs (including schedule types), billing-related payloads, file attachments, MCP servers, users, quotas, etc.
 - **Defaults and validation helpers** where present (e.g. `model_defaults.go` for model configuration).
-- **Provider keys** (`provider_key.go`): `ModelProviders` lists every provider, `ModelProvider.Known` checks one, `ProviderKeySummary` describes a stored key without it, and `ProviderAccess` reports where an account's keys come from (`KeysFromDeployment`/`KeysFromAccount`) and which providers it has a key for.
+- **Provider keys** (`provider_key.go`): `ModelProviders` lists every provider, `ModelProvider.Known` checks one, `ModelProvider.DisplayName` names one the way a person would know it, `ProviderKeySummary` describes a stored key without it, and `ProviderAccess` reports where an account's keys come from (`KeysFromDeployment`/`KeysFromAccount`) and which providers it has a key for.
 - **Gallery folder paths (`folder.go`):** `NormalizeFolder` is the one definition of a valid folder path, used by the gallery API and the agent tools (trimmed, lower-cased, `/` or `\` separate, no `.` or `..`, at most 8 levels and 255 characters), plus `FolderIsWithin` and `FolderCount`.
   `GalleryKind` (`images`, `files`, `all`) narrows the gallery and its folder counts; `ParseGalleryKind` reads an empty value as `images`, so clients that do not ask keep the image-only list.
   `ExpressionFolder` gives the folder a personality's generated expression images are filed under (`expressions/<name>`, always one level, always valid), so they do not crowd the top level of the gallery.
+  `ReservedSkillsFolder` (`skills`) holds skill bundles (ADR 0x035 §3); `IsReservedFolder` matches it and anything beneath, ignoring case, and `ErrReservedFolder` is what the datastore and tools return for any other write there.
 - Keeps handler payloads decoupled from Ent generated types (handlers map to/from Ent in datastore or thin adapters).
 
 ## Key types and entry points
@@ -23,12 +24,33 @@
   Two title helpers sit alongside them and are easy to confuse: `TruncateImportTitle` shortens a title to `MaxImportTitleLen` **runes** purely so it can be quoted inside a warning string, while `NormalizeImportedTitle` prepares a title for **persistence** — trimming blank and zero-width characters, substituting a caller-supplied fallback, and fitting `MaxChatTitleBytes`, which mirrors the byte-counted `MaxLen(200)` validator on `Chat.name`.
 - **`model_defaults_test.go`** — documents expected defaults for model DTOs.
 - **Context X-ray (`contextbreakdown.go`):** `ContextBreakdown` + `ContextSegmentStat` describe the per-turn model-context composition surfaced on `ChatMessage.ContextBreakdown` (assistant rows).
-  `ContextBudgetTokens` (30k) is the display denominator, mirroring the agent's `checkpointMaxLastInputTokens` compaction ceiling.
+  `BudgetTokens` is the thread's checkpoint ceiling as the agent resolves it for the chat (`resolveContextBudget`), and `CheckpointInputTokens` is the input it is compared to (an Advanced turn's first call, otherwise the total).
+  An Advanced turn also carries `AgentLoop`, `RunBudgetTokens` (the run's own compaction ceiling, which its total is read against) and `RunCompactions` (#397).
   The total uses vendor-reported input usage when available; named context/tool estimates are cl100k and `vendor_prompt_other` reconciles vendor framing, image input, and other un-attributable usage.
 - **Webhook surface (`webhook_token.go`, `webhook_message.go`):** `WebhookScope` (`messages:write`, `chat:read`) with `NormalizeWebhookScopes` (validates a request; empty means the write-only default) and `EffectiveWebhookScopes` (a token stored with no scopes, i.e. created before scopes existed, is write-only).
   `WebhookMessage` and `WebhookPersonality` are the allow-listed shapes the webhook read routes return, built by `NewWebhookMessage` and `NewWebhookPersonality`; they deliberately omit tool calls, model reasoning, thumbnails, storage keys and a persona's prompt and scratchpad.
+- **Speech models (`speech.go`, ADR 0x052):** `ModelKind` (`chat`, `speech`, `transcription`) says what a model does; `Model.EffectiveKind` reads an empty one as chat.
+  The known speech models table (`KnownSpeechModels`, `LookupKnownSpeechModel`) gives what a provider's listing doesn't: each model's kind, `SpeechAdapter`, voices, style support, input limits and audio formats.
+  It is kept by hand and has no OpenAI synthesis model, since those shut down 2027-01-06.
+  `ResolveSpeechModel` decides a new model's kind and voices (the table's for a model it knows), and `NormalizeSpeechVoices` checks a voice list; both connection and catalog models go through them.
+- **Per-turn options (`turn_options.go`):** `TurnOptions` (pre/post context, a one-turn model id, an output cap) rides on `ChatMessage.TurnOptions`, which is request-only (`json:"-"`, no column) like `ChatMessage.Steer`.
+  Pre context is trusted as system instruction and post context as developer/user text, so an extension passes only text it vouches for; `HasContext` reports either, and `MinTurnMaxOutputTokens` is the cap's floor.
+  Nil on every ordinary message; the nil-safe accessors (`TurnPreContext` and the rest) let callers read it without a check.
+  `MemoryRecall` / `MemorySave` (`*bool`, nil = usual) switch memory recall and saving off for one turn; `RecallsMemory` / `SavesMemory` read them.
+  `ChatMessage.ExcludeFromMemory` is the one stored trace of a turn: set on both messages of a save-off turn (`chat_message.exclude_from_memory`, nullable), never in the API (`json:"-"`).
+- **Superseded messages:** `ChatMessage.SupersededAt` / `SupersededBy` (`json:"-"`) mark a message taken back and the reply that replaced it (agent `SupersedeTurn` / `RegenerateTurn`).
+  `ChatMessageFilters.IncludeSuperseded` (`json:"-"`) lists them too; off by default, so they are hidden wherever messages are listed.
+- **Utility roles (`utility.go`):** `UtilityRole` (`memory`, `memory_merge`, `simple`, `personality`) groups background work that runs on the same model (ADR 0x027 section 6).
+  `UtilityRoleUnavailableError` is work that didn't run because its role is off (`ErrUtilityRoleOff`), has no model (`ErrUtilityRoleNotSet`) or has only models that can't be used (`ErrUtilityModelUnavailable`, wrapping the cause); the error codes `utility_model_not_set`, `utility_role_off` and `utility_model_unavailable` name them to clients.
+  A `BackgroundStep` knows its role (`Role`), so notices can be shown by role.
+  A `UtilityModelSetting` chooses a model, with an optional reasoning effort and `UtilityServiceTier`, or switches its role off (`Off`, no `ModelID`); `UtilityChoice` is how the API reports one scope's.
+  `UsesOpenAIResponsesAPI` (`model_defaults.go`) reports a catalog model on OpenAI's own Responses API, the only one that takes a service tier or continues a stored conversation.
+  `UtilityRoles` lists them in display order and `Valid` checks one.
+  They live here, not in `agent/provider`, so code that can't import the agent, such as the datastore, can name a role.
+  `transcription` (dictation, ADR 0x052) is a role too, listed apart in `SpeechUtilityRoles` since it is optional and nothing asks for it; `UtilityRole.ModelKind` is the model kind each role runs on.
 - **Error envelope (`error.go`):** `ErrorResponse` plus the error-code registry — `ErrCode*` constants and `GenericErrorCode(status)`.
   This is the single source of truth for the taxonomy; the `ErrorCode` enum in `openapi.yaml` mirrors it and must be updated alongside.
+  Adding a provider connection that fails answers with `provider_unreachable`, `provider_key_rejected`, `provider_incompatible` or `provider_unavailable`, `custom_address_not_allowed` when the deployment does not let accounts choose an address, `provider_connection_exists` for a second connection to a built-in provider, and `default_model_in_use` when a change would take away the account's default model (ADR 0x027).
 
 ## Dependencies
 
@@ -59,19 +81,23 @@
   `TurnSettingKeys` / `KeepOmittedTurnSettings` let a PUT route keep a setting its body omitted.
   The per-provider model-family tables (which models always think, take a budget, reject `none`, take Qwen's `reasoning_effort`, and so on) live in `reasoning_models.go`, read by both `ReasoningSupportFor` and the provider mappings.
   `ReasoningSupportFor(provider, name)` derives a model's effort support from code (none/optional/toggle/always), so admin-added models are covered; an admin's `Model.ReasoningSupportOverride` wins over it (`ReasoningSupportWithOverride`); `EffectiveReasoningEffort` maps a selection onto it.
+  `NativeReasoningEffort` is the level a model reasons at when nothing is sent (from the same tables; off where the docs state none), and `ReasoningEffortAboveNative` keeps an effort only above it, for metering.
   `WithJobTurnSettings` / `CopyJobTurnSettings` carry an agent job's values on the run's context.
+  `WithJobRun` / `JobRunFromContext` / `CopyJobRun` (`job_run.go`) carry the agent job a scheduled run is for (`JobRun`, an alias of `modeltypes.JobRun`), which its ticket and reply record as `job_run` (ADR 0x040).
   `Chat.SetReasoningEffort` / `SetAgentLoop` mark explicit changes on `UpdateChat`, like `SetContextScope`.
   `ChatTurnProgress` carries an Advanced run's `Step` and `Plan` (`PlanItem`).
   `agent_run.go` aliases the saved run types from `modeltypes` (`AgentRun`, versioned, with per-step ordered `AgentRunEvent`s; `AgentRunEnd`; `AgentRunDraft`), which `ChatMessage.AgentRun` and the job's draft use.
   The model tables fail closed: a model they do not list gets no reasoning control.
   `ContextWindowFor` (`context_window.go`) gives a model's context window by name prefix (`DefaultContextWindow` when unknown; a family's smallest member), for Advanced compaction.
 - **Discord relay:** `discord.go` holds the relay's models (`DiscordBot`, `DiscordBinding`, `DiscordMessageLink`, and the server-only `DiscordBotCredentials`, which carries the decrypted token and never leaves the server).
+- **Remote sync:** `remote_sync.go` holds the settings, run results and apply inputs and outcomes (ADR 0x033); `RemoteSyncAccount` carries the decrypted token and never leaves the server.
+  `ConversationImportHash` (`chat_import.go`) is the import dedup key shared by chat import, account import and remote sync.
 
 ## Testing
 
 - `model_defaults_test.go` — default model configuration.
 - `reasoning_test.go` — turn-setting precedence, reasoning support per model, effective effort, JSON/validation, and the job-settings context.
-- `provider_key_test.go` — `ModelProviders` matches the `ModelProvider` enum in `openapi.yaml`, and `Known`.
+- `provider_key_test.go` — `ModelProviders` matches the `ModelProvider` enum in `openapi.yaml`, `Known`, and that every provider has a display name.
 - `error_test.go` — status-to-code mapping, class fallbacks, and generic-code uniqueness.
 - `mcpserver_test.go` — MCP server model validation or serialization.
 

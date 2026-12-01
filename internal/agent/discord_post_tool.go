@@ -23,6 +23,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/theimaginaryfoundation/what-iff/internal/agent/tools"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
+	"github.com/theimaginaryfoundation/what-iff/internal/relaykit"
 )
 
 const discordPostToolName = "post_to_discord"
@@ -46,6 +47,64 @@ var discordPostToolSpec = tools.FunctionToolSpec{
 type discordToolStore interface {
 	ListDiscordBindingsForPersonality(ctx context.Context, userID, personalityID uuid.UUID) ([]models.DiscordBinding, error)
 	SetDiscordPendingPost(ctx context.Context, userID, bindingID, chatID uuid.UUID, source models.DiscordPendingPostSource) error
+	IsExternalRelayChat(ctx context.Context, userID, chatID uuid.UUID) (bool, error)
+}
+
+// relayChecker tells whether a chat is a relay thread of either relay
+// (datastore.IsExternalRelayChat).
+type relayChecker interface {
+	IsExternalRelayChat(ctx context.Context, userID, chatID uuid.UUID) (bool, error)
+}
+
+// relayScoped reports whether a chat may post only to the channels bound to it: a sandboxed
+// chat, or a relay thread of either relay, sandboxed or not. People outside the account speak
+// in a relay thread, so a Discord stranger must not reach the persona's Buzz channels, nor a
+// Buzz member its Discord ones. A failed lookup scopes the chat (fail closed).
+func relayScoped(ctx context.Context, store relayChecker, chat *models.Chat) bool {
+	if chat.IsSandboxed() {
+		return true
+	}
+	external, err := store.IsExternalRelayChat(ctx, chat.UserID, chat.ID)
+	return external || err != nil
+}
+
+// relayPostResult is what a post_to_* tool (Discord, Slack, Buzz) returns on the turn it is
+// called. It names the one reply it covers, so that it cannot be read as a standing
+// instruction about later replies (#389).
+func relayPostResult(toolName, where string) string {
+	return fmt.Sprintf("The reply you are writing now will be posted to %s when you finish it. Write it now, as it should appear there. "+
+		"This covers only this one reply: to post a later reply, call %s again on that turn.", where, toolName)
+}
+
+// relayPostPlatforms names the platform of each post_to_* tool.
+var relayPostPlatforms = map[string]string{
+	discordPostToolName: "Discord",
+	slackPostToolName:   "Slack",
+	buzzPostToolName:    "Buzz",
+}
+
+// relayPostReplay is what a later turn sees in place of a post_to_* result carried forward
+// from an earlier turn (formatPersistedToolResult). The result as stored speaks of "the reply
+// you are writing now", which on a later turn reads as if the current reply were bound for
+// the channel (#389), so it is restated in the past tense. It is built from the call's input
+// rather than its output so that results stored before the rewording read the same way.
+// ok is false for any other tool.
+func relayPostReplay(tc *models.ToolCall) (string, bool) {
+	platform, ok := relayPostPlatforms[tc.ToolName]
+	if !ok {
+		return "", false
+	}
+	var args struct {
+		Channel string `json:"channel"`
+	}
+	_ = json.Unmarshal([]byte(tc.ToolInput), &args)
+	where := platform
+	if ch := strings.TrimSpace(args.Channel); ch != "" {
+		where = ch + " on " + platform
+	}
+	return fmt.Sprintf("That call marked the reply of its own turn for posting to %s. "+
+		"It does not apply to this turn: the reply you are writing now is not posted by it. "+
+		"Call %s again if this reply should be posted too.", where, tc.ToolName), true
 }
 
 // discordToolStoreFor is how the tool reaches storage; tests replace it.
@@ -137,14 +196,7 @@ func discordChannelsFor(ctx context.Context, store discordToolStore, chat *model
 	if err != nil {
 		return nil
 	}
-	// A relay thread (any chat a binding points at) is driven by people outside the account
-	// too, so, like a sandboxed chat, it reaches only its own channel(s).
-	ownOnly := chat.IsSandboxed()
-	for _, b := range bindings {
-		if b.ChatID == chat.ID {
-			ownOnly = true
-		}
-	}
+	ownOnly := relayScoped(ctx, store, chat)
 	var usable []models.DiscordBinding
 	for _, b := range bindings {
 		if b.Status != models.DiscordBindingActive {
@@ -211,7 +263,7 @@ func discordDeveloperContext(bindings []models.DiscordBinding, chat *models.Chat
 	}
 	for _, bd := range bindings {
 		if chat != nil && bd.ChatID == chat.ID {
-			b.WriteString(" This thread is the relay for " + channelLabel(bd, false) + ": messages from Discord appear here as \"name (Discord, #channel): text\", and your replies to them are posted back to Discord automatically, where other people can read them.")
+			b.WriteString(" This thread is the relay for " + channelLabel(bd, false) + ": messages from Discord appear here as \"name (Discord, #channel): text\", and your replies to them are posted back to Discord automatically, where other people can read them." + relaykit.ContinuationNote)
 			break
 		}
 	}
@@ -258,7 +310,7 @@ func discordPost(ctx context.Context, store discordToolStore, chat *models.Chat,
 	if err := store.SetDiscordPendingPost(ctx, chat.UserID, b.ID, chat.ID, models.DiscordPostFromTool); err != nil {
 		return "", fmt.Errorf("could not schedule the post: %w", err)
 	}
-	return fmt.Sprintf("Your reply will be posted to %s when you finish it. Write it now, as it should appear there.", ls[match[0]]), nil
+	return relayPostResult(discordPostToolName, ls[match[0]]), nil
 }
 
 func normalizeChannel(s string) string {

@@ -116,11 +116,41 @@ export const IMAGE_GENERATION_PROVIDER_LABELS: Record<ImageGenerationProvider, s
   qwen: 'Qwen (Qwen-Image)',
 };
 
-/** The API's answer to a browser timezone report (ADR 0x027). */
+/** The API's answer to a browser timezone report (ADR 0x053). */
 export interface CurrentTimezoneReport {
   current_timezone?: string;
   /** Set while following is paused; the report was not applied. */
   timezone_following_paused_at?: string | null;
   /** True when this report is the one that paused following. */
   paused_now?: boolean;
+}
+
+/** The image vendors a person can choose between, labelled: the ones this deployment has keys for. */
+export function imageGenerationProviderOptions(
+  preferences: UserPreferences | null | undefined,
+): { id: ImageGenerationProvider; label: string }[] {
+  return (preferences?.image_generation_providers ?? []).map(id => ({ id, label: IMAGE_GENERATION_PROVIDER_LABELS[id] ?? id }));
+}
+
+/** The vendor images actually use: the stored pick when it is offered, else the first offered (the server's fallback). */
+export function effectiveImageGenerationProvider(preferences: UserPreferences | null | undefined): ImageGenerationProvider | '' {
+  const offered = preferences?.image_generation_providers ?? [];
+  const chosen = preferences?.image_generation_provider;
+  return chosen && offered.includes(chosen) ? chosen : (offered[0] ?? '');
+}
+
+/** The image vendors that can edit images and take masks and reference images (ADR 0x047). */
+export const IMAGE_EDITING_PROVIDERS: readonly ImageGenerationProvider[] = ['openai', 'google'];
+
+/**
+ * Why the agent will not be able to use markup, or null when it will: images are not set up, or the
+ * vendor images use cannot edit. Requests never move to another vendor, so the person is told here.
+ */
+export function imageEditingUnavailableReason(preferences: UserPreferences | null | undefined): string | null {
+  if (!preferences) return null;
+  const provider = effectiveImageGenerationProvider(preferences);
+  if (!provider) return 'Image generation is not set up here, so the agent cannot redraw from your markup.';
+  if (IMAGE_EDITING_PROVIDERS.includes(provider)) return null;
+  const name = IMAGE_GENERATION_PROVIDER_LABELS[provider] ?? provider;
+  return `Your image generation provider, ${name}, cannot edit images, so the agent cannot redraw from this markup. Choose OpenAI or Google under Settings → Image generation to use it.`;
 }

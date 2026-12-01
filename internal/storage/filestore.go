@@ -69,6 +69,39 @@ func FileKeyForAttachment(userID, attachmentID uuid.UUID, filename, fileType str
 	return FileKeyFallback(userID, attachmentID, filename)
 }
 
+// FileKeyForUserFile constructs the S3 object key for one version of a user's file that is not an
+// image: a gallery import, or the new object a save in the file workspace writes (ADR 0x043 §3).
+// Each version is stored under a new objectID and the row's s3_key swapped to it, like agent files.
+// Format: users/{userID}/files/{objectID_filename}
+func FileKeyForUserFile(userID, objectID uuid.UUID, filename string) string {
+	return path.Join("users", userID.String(), "files", filenameWithFallback(sanitizeFilename(filename), objectID.String()))
+}
+
+// FileKeyForAgentFile constructs the S3 object key for one version of an agent-authored file
+// (ADR 0x034). Each change is stored under a new objectID and the row's s3_key swapped to it, so a
+// reader never sees a half-written object and a reference copy keeps the version it was made from.
+// Format: users/{userID}/agent/{objectID_filename}
+func FileKeyForAgentFile(userID, objectID uuid.UUID, filename string) string {
+	return path.Join("users", userID.String(), "agent", filenameWithFallback(sanitizeFilename(filename), objectID.String()))
+}
+
+// AgentFileKeyPrefix is the key prefix every one of userID's agent files is stored under.
+func AgentFileKeyPrefix(userID uuid.UUID) string {
+	return path.Join("users", userID.String(), "agent") + "/"
+}
+
+// FileKeyForSkillFile constructs the S3 object key for one version of a skill bundle file
+// (ADR 0x035 §3). Replacing a file stores a new object and swaps the row's key.
+// Format: users/{userID}/skills/{skillID}/{objectID_filename}
+func FileKeyForSkillFile(userID, skillID, objectID uuid.UUID, filename string) string {
+	return path.Join("users", userID.String(), "skills", skillID.String(), filenameWithFallback(sanitizeFilename(filename), objectID.String()))
+}
+
+// SkillFileKeyPrefix is the key prefix every one of userID's skill bundle files is stored under.
+func SkillFileKeyPrefix(userID uuid.UUID) string {
+	return path.Join("users", userID.String(), "skills") + "/"
+}
+
 // FileKeyForImageThumbnail constructs the S3 object key for a JPEG thumbnail.
 // Thumbnails are always stored as JPEG regardless of the original format.
 // Format: users/{userID}/images/thumbs/{attachmentID}.jpg
@@ -259,4 +292,33 @@ func NewFileStore(ctx context.Context, bucketName, region string, logger *zap.Lo
 		bucketName: bucketName,
 		logger:     logger,
 	}, nil
+}
+
+// AttachmentObject names a file attachment's stored object: its canonical key, and what the
+// key of a row stored before keys were recorded is derived from.
+type AttachmentObject struct {
+	UserID, ID            uuid.UUID
+	S3Key, Name, FileType string
+	ChatID, PersonalityID *uuid.UUID
+}
+
+// ReadAttachment is the attachment's stored bytes: its canonical key, else (for rows stored
+// before keys were recorded) the key derived from it; empty when neither holds any.
+func ReadAttachment(ctx context.Context, fs FileStore, a AttachmentObject) ([]byte, error) {
+	keys := make([]string, 0, 2)
+	if k := strings.TrimSpace(a.S3Key); k != "" {
+		keys = append(keys, k)
+	}
+	// FileKeyForAttachment takes the CHAT id, not the chat message id.
+	keys = append(keys, FileKeyForAttachment(a.UserID, a.ID, a.Name, a.FileType, a.ChatID, a.PersonalityID))
+	for _, key := range keys {
+		blob, err := fs.DownloadFile(ctx, key)
+		if err != nil {
+			return nil, err
+		}
+		if len(blob) != 0 {
+			return blob, nil
+		}
+	}
+	return nil, nil
 }

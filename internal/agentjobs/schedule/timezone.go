@@ -11,7 +11,7 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 )
 
-// This file holds how a recurring job's schedule reads when its timezone moves (ADR 0x027). It is
+// This file holds how a recurring job's schedule reads when its timezone moves (ADR 0x053). It is
 // pure, so the scheduler, the job handlers and the agent's job tools all compute the same times.
 
 // maxSkippedSlots bounds how many fire times a slot guard passes over. The cutoff is at most a

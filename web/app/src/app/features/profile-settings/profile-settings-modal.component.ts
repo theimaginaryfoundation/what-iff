@@ -1,6 +1,6 @@
 import { CommonModule } from '@angular/common';
 import { ChangeDetectionStrategy, Component, computed, effect, inject, signal } from '@angular/core';
-import { toSignal } from '@angular/core/rxjs-interop';
+import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import { AbstractControl, FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { Router } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
@@ -17,48 +17,77 @@ import {
   parseReasoningEffort,
 } from '../../core/models/turn-settings.model';
 import {
-  IMAGE_GENERATION_PROVIDER_LABELS,
   ImageGenerationProvider,
   UpdatePasswordRequest,
   UpdateUserRequest,
   UserPreferences,
   UserPreferencesUpdateRequest,
   UserResponse,
+  effectiveImageGenerationProvider,
+  imageGenerationProviderOptions,
 } from '../../core/models/user.model';
 import { AuthService } from '../../core/services/auth.service';
 import { LoggerService } from '../../core/services/logger.service';
 import { ModelService } from '../../core/services/model.service';
 import { PersonalityService } from '../../core/services/personality.service';
+import { ProviderKeysService } from '../../core/services/provider-keys.service';
 import { ThemeMode, ThemeService } from '../../core/services/theme.service';
+import { TextSizeService } from '../../core/services/text-size.service';
+import { isTextSize } from '../../core/services/text-size.helpers';
 import { UserPreferencesService } from '../../core/services/user-preferences.service';
+import { hasDefaultModel } from '../../core/utils/default-model';
+import { isConnectionGroup } from '../chat/helpers/model-picker.helpers';
 import { TIMEZONE_MAX_LENGTH, detectBrowserTimezone, listTimezones, timezoneValidator } from '../../core/utils/timezone.helpers';
 import { ModalComponent } from '../../shared/ui/modal/modal.component';
-import { UserIconComponent } from '../../shared/ui/icons/icons';
+import { ShieldIconComponent, UserIconComponent } from '../../shared/ui/icons/icons';
 import { TooltipDirective } from '../../shared/ui/tooltip/tooltip.directive';
+import { BackgroundModelsComponent } from './background-models/background-models.component';
+import { DictationModelComponent } from './voice/dictation-model.component';
+import { OfferedVoicesComponent } from './voice/offered-voices.component';
+import { TalkKeySettingComponent } from './voice/talk-key-setting.component';
 import { ProfileSettingsModalService, ProfileSettingsTab } from './profile-settings-modal.service';
+import { ProvidersSectionComponent } from './providers/providers-section.component';
 
 /** Profile & Settings modal: account identity, appearance, defaults, and password. */
 @Component({
   selector: 'app-profile-settings-modal',
   standalone: true,
-  imports: [CommonModule, ModalComponent, ReactiveFormsModule, UserIconComponent, TooltipDirective],
+  imports: [
+    CommonModule,
+    ModalComponent,
+    ReactiveFormsModule,
+    UserIconComponent,
+    ShieldIconComponent,
+    TooltipDirective,
+    ProvidersSectionComponent,
+    BackgroundModelsComponent,
+    DictationModelComponent,
+    OfferedVoicesComponent,
+    TalkKeySettingComponent,
+  ],
   templateUrl: './profile-settings-modal.component.html',
   styleUrl: './profile-settings-modal.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class ProfileSettingsModalComponent {
   readonly modal = inject(ProfileSettingsModalService);
+  private readonly providerKeys = inject(ProviderKeysService);
   private readonly authService = inject(AuthService);
   private readonly externalAuth = inject(ExternalAuthProvider);
   private readonly fb = inject(FormBuilder);
   private readonly themeService = inject(ThemeService);
+  private readonly textSizeService = inject(TextSizeService);
   private readonly preferencesService = inject(UserPreferencesService);
   private readonly modelService = inject(ModelService);
   private readonly personalityService = inject(PersonalityService);
   private readonly router = inject(Router);
   private readonly logger = inject(LoggerService);
 
-  readonly tabs: Array<{ id: ProfileSettingsTab; label: string; icon: 'profile' }> = [{ id: 'profile', label: 'Profile', icon: 'profile' }];
+  /** The Providers tab appears only where accounts bring their own provider keys. */
+  readonly tabs = computed<Array<{ id: ProfileSettingsTab; label: string; icon: 'profile' | 'providers' }>>(() => [
+    { id: 'profile', label: 'Profile', icon: 'profile' },
+    ...(this.providerKeys.accountsSupplyKeys() ? [{ id: 'providers' as const, label: 'Providers', icon: 'providers' as const }] : []),
+  ]);
 
   readonly profileForm = this.fb.group({
     email: ['', [Validators.required, Validators.email, Validators.maxLength(255)]],
@@ -83,15 +112,9 @@ export class ProfileSettingsModalComponent {
   readonly currentUser = signal<UserResponse | null>(null);
   readonly preferences = signal<UserPreferences | null>(null);
   /** Image vendors to choose between; the picker is hidden when there is no choice. */
-  readonly imageGenerationProviders = computed(() =>
-    (this.preferences()?.image_generation_providers ?? []).map(id => ({ id, label: IMAGE_GENERATION_PROVIDER_LABELS[id] ?? id })),
-  );
-  /** The vendor images actually use: the stored pick when available, else the first offered (the server's fallback). */
-  readonly imageGenerationProvider = computed(() => {
-    const offered = this.preferences()?.image_generation_providers ?? [];
-    const chosen = this.preferences()?.image_generation_provider;
-    return chosen && offered.includes(chosen) ? chosen : (offered[0] ?? '');
-  });
+  readonly imageGenerationProviders = computed(() => imageGenerationProviderOptions(this.preferences()));
+  /** The vendor images actually use (effectiveImageGenerationProvider). */
+  readonly imageGenerationProvider = computed(() => effectiveImageGenerationProvider(this.preferences()));
   readonly models = signal<readonly Model[]>([]);
   /**
    * True when the saved default model is not one the model list offers (retired or no longer
@@ -101,10 +124,21 @@ export class ProfileSettingsModalComponent {
   readonly defaultModelUnlisted = computed(() => {
     const id = this.preferences()?.default_model_id;
     const models = this.models();
-    return !!id && models.length > 0 && !models.some((model) => model.id === id);
+    return this.hasDefaultModel() && models.length > 0 && !models.some(model => model.id === id);
   });
+  /**
+   * False until the account has a default model: on an install without a model catalog that is
+   * until it enables a model on one of its connections (ADR 0x027).
+   */
+  readonly hasDefaultModel = computed(() => hasDefaultModel(this.preferences()));
+
+  /** A model as the default-model list shows it: with the connection serving it, as the picker does. */
+  modelOptionLabel(model: Model): string {
+    return isConnectionGroup(model) && model.connection_name ? `${model.display_name} · ${model.connection_name}` : model.display_name;
+  }
   readonly personalities = signal<readonly Personality[]>([]);
   readonly themeMode = signal<ThemeMode>('system');
+  readonly textSize = this.textSizeService.size;
   /**
    * IANA names offered in the Timezone select. A saved value the browser doesn't list is added on
    * load so the select can still show it.
@@ -146,11 +180,25 @@ export class ProfileSettingsModalComponent {
   });
 
   constructor() {
+    // Choosing models elsewhere (the Providers tab's chooser) re-fetches the
+    // account's models and preferences; follow them, so the Profile tab never
+    // shows "None yet", or a default list missing the models just enabled.
+    this.modelService.models$.pipe(takeUntilDestroyed()).subscribe(models => {
+      if (this.hasLoadedForOpen) {
+        this.models.set(models);
+      }
+    });
+    this.preferencesService.preferences$.pipe(takeUntilDestroyed()).subscribe(preferences => {
+      if (preferences && this.hasLoadedForOpen) {
+        this.preferences.set(preferences);
+      }
+    });
     effect(() => {
       if (this.modal.openState()) {
         if (!this.hasLoadedForOpen) {
           this.hasLoadedForOpen = true;
           void this.loadProfile();
+          this.providerKeys.refreshAccess().subscribe();
         }
       } else {
         this.hasLoadedForOpen = false;
@@ -184,6 +232,12 @@ export class ProfileSettingsModalComponent {
     this.themeMode.set(mode);
     this.themeService.setTheme(mode, true);
     this.message.set({ type: 'success', text: 'Theme preference updated.' });
+  }
+
+  onTextSizeChange(size: string): void {
+    if (!isTextSize(size) || this.textSize() === size) return;
+    this.textSizeService.setSize(size);
+    this.message.set({ type: 'success', text: 'Text size updated on this device.' });
   }
 
   async onDefaultModelChange(modelId: string): Promise<void> {
@@ -327,7 +381,10 @@ export class ProfileSettingsModalComponent {
 
   private async savePreferences(
     patch: Partial<
-      Pick<UserPreferencesUpdateRequest, 'default_model_id' | 'default_personality_id' | 'image_generation_provider' | 'reasoning_effort' | 'agent_loop'>
+      Pick<
+        UserPreferencesUpdateRequest,
+        'default_model_id' | 'default_personality_id' | 'image_generation_provider' | 'reasoning_effort' | 'agent_loop'
+      >
     >,
     successMessage: string,
   ): Promise<void> {

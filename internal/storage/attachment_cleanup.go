@@ -64,6 +64,8 @@ func ReleaseAttachmentObjects(ctx context.Context, logger *zap.Logger, store Fil
 
 	var shared, thumbs []string
 	seen := map[string]bool{}
+	// rowsOf are the rows each key was released for, to ask whether it may have a preview.
+	rowsOf := map[string][]*models.FileAttachment{}
 	for i := range atts {
 		if surviving[atts[i].ID] {
 			logger.Warn("attachment cleanup: row still exists after delete, keeping its objects",
@@ -72,6 +74,7 @@ func ReleaseAttachmentObjects(ctx context.Context, logger *zap.Logger, store Fil
 			continue
 		}
 		for _, k := range attachmentReleaseKeys(userID, &atts[i]) {
+			rowsOf[k] = append(rowsOf[k], &atts[i])
 			if !seen[k] {
 				seen[k] = true
 				shared = append(shared, k)
@@ -92,21 +95,24 @@ func ReleaseAttachmentObjects(ctx context.Context, logger *zap.Logger, store Fil
 		shared = nil
 	}
 
-	del := func(key string) {
+	del := func(key string) bool {
 		if err := store.DeleteFile(ctx, key); err != nil {
 			res.Failed++
 			logger.Warn("attachment cleanup: object delete failed",
 				zap.String("user_id", userID.String()), zap.String("key", key), zap.Error(err))
-			return
+			return false
 		}
 		res.Deleted++
+		return true
 	}
 	for _, k := range shared {
 		if referenced[k] {
 			res.Kept++
 			continue
 		}
-		del(k)
+		if del(k) && mayHavePreview(k, rowsOf[k]...) {
+			DeletePreviews(ctx, logger, store, k)
+		}
 	}
 	for _, k := range thumbs {
 		del(k)
@@ -117,6 +123,38 @@ func ReleaseAttachmentObjects(ctx context.Context, logger *zap.Logger, store Fil
 			zap.Int("deleted", res.Deleted), zap.Int("kept", res.Kept), zap.Int("failed", res.Failed))
 	}
 	return res
+}
+
+// ReleaseReplacedObject deletes key, the object a still-existing row pointed at before its s3_key
+// was swapped to a new version (agent file edits, ADR 0x034), unless another row (a reference copy)
+// still stores it. Best effort, like ReleaseAttachmentObjects: it reports whether the object was
+// deleted and only logs failures.
+//
+// row is the file whose object key was (nil for one that cannot be a diagram, such as a skill
+// file): it decides, with key, whether a preview goes too.
+func ReleaseReplacedObject(ctx context.Context, logger *zap.Logger, store FileStore, refs AttachmentKeyRefs, key string, row *models.FileAttachment) bool {
+	if store == nil || refs == nil || strings.TrimSpace(key) == "" {
+		return false
+	}
+	if logger == nil {
+		logger = zap.NewNop()
+	}
+	referenced, err := refs.ReferencedFileAttachmentKeys(ctx, []string{key})
+	if err != nil {
+		logger.Warn("attachment cleanup: reference check failed, keeping replaced object", zap.String("key", key), zap.Error(err))
+		return false
+	}
+	if referenced[key] {
+		return false
+	}
+	if err := store.DeleteFile(ctx, key); err != nil {
+		logger.Warn("attachment cleanup: replaced object delete failed", zap.String("key", key), zap.Error(err))
+		return false
+	}
+	if mayHavePreview(key, row) {
+		DeletePreviews(ctx, logger, store, key)
+	}
+	return true
 }
 
 // PurgeUserObjects deletes everything stored for an account after it has been deleted: the

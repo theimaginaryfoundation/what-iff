@@ -36,6 +36,9 @@ var (
 	ErrAgentJobNotFound     = errors.New("agent job not found")
 	ErrInvalidAgentJob      = errors.New("invalid agent job")
 	ErrInvalidAgentSchedule = errors.New("invalid agent job schedule")
+	// ErrAgentJobNeedsValues wraps a *params.MissingError: the job can't be active or run until
+	// every parameter has a value (ADR 0x044).
+	ErrAgentJobNeedsValues = errors.New("agent job needs parameter values")
 
 	// Chat-related errors
 	ErrChatNotFound                            = errors.New("chat not found")
@@ -70,6 +73,8 @@ var (
 
 	// Ritual-related errors
 	ErrRitualNotFound = errors.New("ritual not found")
+	// ErrRitualSlugTaken means another of the owner's skills already has the requested slug.
+	ErrRitualSlugTaken = errors.New("ritual slug already in use")
 
 	// MCP server-related errors
 	ErrMCPServerNotFound         = errors.New("mcp server not found")

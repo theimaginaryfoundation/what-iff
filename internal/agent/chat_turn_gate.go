@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"go.uber.org/zap"
 )
@@ -50,8 +51,9 @@ var (
 	// chatTurnHeartbeatInterval is how often a live turn refreshes its job's updated_at.
 	chatTurnHeartbeatInterval = 30 * time.Second
 	// chatTurnStaleAfter is how long a pending/processing job may go without a write before the
-	// gate treats its worker as dead: four missed heartbeats.
-	chatTurnStaleAfter = 2 * time.Minute
+	// gate treats its worker as dead (datastore.TurnJobStaleAfter, which the active-job lookup
+	// shares, so the two agree on which turn is running).
+	chatTurnStaleAfter = datastore.TurnJobStaleAfter
 	// chatTurnWaitTimeout bounds how long a turn queues behind live earlier turns (a dead one stops
 	// blocking after chatTurnStaleAfter). Queued turns heartbeat too, so this need not stay below
 	// the stale bound; it only has to cover a few long inferences ahead in the queue.
@@ -82,7 +84,7 @@ type chatTurnStore interface {
 	ListPendingTurnJobsForChat(ctx context.Context, userID, chatID, excludeJobID uuid.UUID) ([]*models.Job, error)
 	CreateJob(ctx context.Context, userID uuid.UUID, job models.Job) (*models.Job, error)
 	UpdateJobStatus(ctx context.Context, userID, id uuid.UUID, status models.JobStatus, errorMsg string) (*models.Job, error)
-	FinalizeAdvancedDraft(ctx context.Context, userID, jobID, chatID uuid.UUID, cancelled bool, failureMessage string) (bool, error)
+	FinalizeAdvancedDraft(ctx context.Context, userID, jobID, chatID uuid.UUID, cancelled bool, failureMessage, failureCode string) (bool, error)
 	JobStatus(ctx context.Context, userID, jobID uuid.UUID) (models.JobStatus, error)
 	FinishTurnJobIfActive(ctx context.Context, userID, jobID uuid.UUID, replied bool, failMsg string) (models.JobStatus, error)
 	TouchJob(ctx context.Context, userID, id uuid.UUID) error
@@ -358,7 +360,7 @@ func (a *Agent) FailInFlightTurns(ctx context.Context) {
 // turn is ended as before (a Standard turn's failure banner offers a retry).
 func finishInterruptedTurn(ctx context.Context, store chatTurnStore, jobID uuid.UUID, turn inFlightTurn, status models.JobStatus, msg string) error {
 	if status == models.JobStatusFailed && turn.chatID != uuid.Nil {
-		if handled, err := store.FinalizeAdvancedDraft(ctx, turn.userID, jobID, turn.chatID, false, msg); err == nil && handled {
+		if handled, err := store.FinalizeAdvancedDraft(ctx, turn.userID, jobID, turn.chatID, false, msg, ""); err == nil && handled {
 			return nil
 		}
 	}
@@ -405,6 +407,8 @@ func (a *Agent) beginEphemeralChatTurn(ctx context.Context, userID, chatID uuid.
 		Reference:   chatID.String(),
 		Status:      models.JobStatusPending,
 		DraftDeltas: []string{},
+		// The job the run is for, so a client following the ticket can name it (ADR 0x040).
+		JobRun: models.JobRunFromContext(ctx),
 	})
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to queue turn: %w", err)

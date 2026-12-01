@@ -33,6 +33,7 @@ func toToolCallModel(e *ent.ToolCall) *models.ToolCall {
 		ToolOutput:    e.ToolOutput,
 		ToolError:     e.ToolError,
 		Step:          e.Step,
+		App:           e.App,
 		CreatedAt:     e.CreatedAt,
 		UpdatedAt:     e.UpdatedAt,
 	}
@@ -75,9 +76,10 @@ func (d *Datastore) createToolCallsBulk(ctx context.Context, tx *ent.Tx, chatMes
 }
 
 // ChatToolNamesUsedSince returns the distinct names of the tools called by the chat's messages
-// sent at or after since (every message when since is nil). A call that failed still counts.
+// sent at or after since (every message when since is nil). A call that failed still counts; a
+// call by a superseded (taken-back) message does not.
 func (d *Datastore) ChatToolNamesUsedSince(ctx context.Context, userID, chatID uuid.UUID, since *time.Time) (map[string]struct{}, error) {
-	msgPreds := []predicate.ChatMessage{chatmessage.HasChatWith(entchat.ID(chatID), entchat.HasOwnerWith(user.ID(userID)))}
+	msgPreds := []predicate.ChatMessage{chatmessage.HasChatWith(entchat.ID(chatID), entchat.HasOwnerWith(user.ID(userID))), chatmessage.SupersededAtIsNil()}
 	if since != nil {
 		msgPreds = append(msgPreds, chatmessage.SentAtGTE(*since))
 	}
@@ -92,6 +94,30 @@ func (d *Datastore) ChatToolNamesUsedSince(ctx context.Context, userID, chatID u
 	out := make(map[string]struct{}, len(names))
 	for _, n := range names {
 		out[n] = struct{}{}
+	}
+	return out, nil
+}
+
+// ChatToolInputsSince returns the recorded inputs of every call to toolName by the chat's
+// messages sent at or after since (every message when since is nil), oldest first, leaving out
+// superseded (taken-back) messages. The checkpoint skill step reads load_skill calls this way to
+// learn which skills the segment loaded.
+func (d *Datastore) ChatToolInputsSince(ctx context.Context, userID, chatID uuid.UUID, since *time.Time, toolName string) ([]string, error) {
+	msgPreds := []predicate.ChatMessage{chatmessage.HasChatWith(entchat.ID(chatID), entchat.HasOwnerWith(user.ID(userID))), chatmessage.SupersededAtIsNil()}
+	if since != nil {
+		msgPreds = append(msgPreds, chatmessage.SentAtGTE(*since))
+	}
+	rows, err := d.dbClient.ToolCall.Query().
+		Where(toolcall.ToolName(toolName), toolcall.HasChatMessageWith(msgPreds...)).
+		Order(ent.Asc(toolcall.FieldCreatedAt)).
+		Select(toolcall.FieldToolInput).
+		All(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]string, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, row.ToolInput)
 	}
 	return out, nil
 }

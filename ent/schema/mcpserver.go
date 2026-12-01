@@ -2,6 +2,7 @@ package schema
 
 import (
 	"entgo.io/ent"
+	"entgo.io/ent/dialect/entsql"
 	"entgo.io/ent/schema/edge"
 	"entgo.io/ent/schema/field"
 	"entgo.io/ent/schema/index"
@@ -47,6 +48,27 @@ func (MCPServer) Fields() []ent.Field {
 		field.String("oauth_pkce_policy").
 			Optional().
 			Default("supported"),
+		// Set when the OAuth settings were discovered from the server (issue #517): the
+		// canonical MCP server URL sent as the RFC 8707 resource parameter, the authorization
+		// server's issuer (credentials belong to one issuer, and the callback's iss is checked
+		// against it), whether that server always returns iss (RFC 9207), and how the client
+		// was registered. All empty for a connector whose OAuth settings were typed in.
+		field.String("oauth_resource").
+			Optional().
+			Default(""),
+		field.String("oauth_issuer").
+			Optional().
+			Default(""),
+		field.Bool("oauth_iss_param_supported").
+			Default(false),
+		field.String("oauth_client_registration").
+			Optional().
+			Default("").
+			Comment("How the OAuth client was set up: manual, metadata_document (CIMD) or dynamic (RFC 7591); empty is manual"),
+		field.String("oauth_token_auth_method").
+			Optional().
+			Default("").
+			Comment("How the token endpoint takes the client secret: client_secret_basic (HTTP Basic) or client_secret_post; empty is client_secret_post"),
 		field.String("oauth_access_token").
 			Optional().
 			Sensitive(),
@@ -96,7 +118,10 @@ func (MCPServer) Edges() []ent.Edge {
 			Ref("mcp_servers"),
 		edge.From("rituals", Ritual.Type).
 			Ref("mcp_servers"),
-		edge.To("oauth_sessions", MCPOAuthSession.Type),
+		// A server's OAuth sessions (and their tokens) go with it. Without the cascade the FK
+		// refused the delete of any server that had completed OAuth.
+		edge.To("oauth_sessions", MCPOAuthSession.Type).
+			Annotations(entsql.OnDelete(entsql.Cascade)),
 	}
 }
 

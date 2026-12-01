@@ -29,6 +29,9 @@ type createAgentJobRequest struct {
 	ModelID       *string `json:"model_id,omitempty"`
 	// FollowUserTimezone runs a recurring schedule in the user's current timezone.
 	FollowUserTimezone bool `json:"follow_user_timezone,omitempty"`
+	// Parameters and ParameterValues are the job's parameters (ADR 0x044).
+	Parameters      []modeltypes.JobParameter     `json:"parameters,omitempty"`
+	ParameterValues modeltypes.JobParameterValues `json:"parameter_values,omitempty"`
 	// TurnSettingValues override everything else for this job's runs (ADR 0x026).
 	models.TurnSettingValues
 }
@@ -111,6 +114,9 @@ func (h *Handler) CreateAgentJob(w http.ResponseWriter, r *http.Request) {
 		Status:             models.AgentJobStatusActive,
 		NextRunAt:          nextRunAt,
 		RunCount:           0,
+
+		Parameters:      req.Parameters,
+		ParameterValues: req.ParameterValues,
 	}
 	if err := req.TurnSettingValues.Validate(); err != nil {
 		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, err.Error(), nil)
@@ -153,6 +159,9 @@ func (h *Handler) CreateAgentJob(w http.ResponseWriter, r *http.Request) {
 	}
 
 	created, err := h.provider.CreateAgentJob(r.Context(), userID, newJob)
+	if h.respondIfParamsError(w, err) {
+		return
+	}
 	if errors.Is(err, datastore.ErrChatNotFound) {
 		handlerutils.RespondWithError(w, h.logger, http.StatusNotFound, handlerutils.CodeNotSet, "Chat not found", nil)
 		return

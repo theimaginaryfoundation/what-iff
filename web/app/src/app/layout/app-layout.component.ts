@@ -29,6 +29,8 @@ import { CommandPaletteService } from '../core/services/command-palette.service'
 import { KeyboardShortcutService, ShortcutHandle } from '../core/services/keyboard-shortcut.service';
 import { NavService } from '../core/services/nav.service';
 import { RightPanelService } from '../core/services/right-panel.service';
+import { FileWorkspacePanelComponent } from '../features/file-workspace/file-workspace-panel.component';
+import { FileWorkspaceService } from '../features/file-workspace/file-workspace.service';
 import { SearchApiService } from '../core/services/search-api.service';
 import { ThemeService } from '../core/services/theme.service';
 import { GeneratePersonalityModalService } from '../core/services/generate-personality-modal.service';
@@ -42,6 +44,7 @@ import { ContextPanelService } from '../features/chat/services/context-panel.ser
 import { PersonaPickerDialogComponent } from '../features/personality/picker/persona-picker-dialog.component';
 import { PersonalityGenerateComponent } from '../features/personality/personality-generate/personality-generate.component';
 import { ProfileSettingsModalHostComponent } from '../features/profile-settings/profile-settings-modal-host.component';
+import { ProviderKeyPromptComponent } from '../features/provider-keys/provider-key-prompt.component';
 import { HelpExtensionOutletComponent } from '../extensions/help-extension-outlet.component';
 import { RightPanelHostComponent } from './right-panel/right-panel-host.component';
 import { AppSidebarComponent } from './sidebar/app-sidebar.component';
@@ -71,6 +74,7 @@ import { TimezonePausedNoticeComponent } from './timezone-paused-notice/timezone
   selector: 'app-layout',
   standalone: true,
   imports: [
+    FileWorkspacePanelComponent,
     AppSidebarComponent,
     CommandPaletteComponent,
     ContextPanelComponent,
@@ -79,6 +83,7 @@ import { TimezonePausedNoticeComponent } from './timezone-paused-notice/timezone
     PersonaPickerDialogComponent,
     PersonalityGenerateComponent,
     ProfileSettingsModalHostComponent,
+    ProviderKeyPromptComponent,
     RightPanelHostComponent,
     RouterOutlet,
     SheetComponent,
@@ -117,6 +122,7 @@ export class AppLayoutComponent implements OnInit, OnDestroy {
   /** Path (no query or fragment) of the last completed navigation; see closeMobileSidebarOnPathChange. */
   private lastPath = AppLayoutComponent.pathOf(this.router.url);
   readonly rightPanelService = inject(RightPanelService);
+  readonly workspace = inject(FileWorkspaceService);
   readonly rightPanelContext = inject(ContextPanelService);
   private readonly document = inject(DOCUMENT);
   private readonly mobileMenu = viewChild<ElementRef<HTMLButtonElement>>('mobileMenu');

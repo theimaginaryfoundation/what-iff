@@ -33,11 +33,26 @@ type Store interface {
 	MarkAllChatMessagesRead(ctx context.Context, userID uuid.UUID) (int, error)
 	SetChatMessageBookmarked(ctx context.Context, userID, messageID uuid.UUID, bookmarked bool) (*models.ChatMessage, error)
 	ListChatMessageBookmarks(ctx context.Context, userID, chatID uuid.UUID) ([]*models.ChatMessage, error)
+	ListBackgroundNotices(ctx context.Context, userID, chatID uuid.UUID) ([]models.BackgroundNotice, error)
+	DismissBackgroundNotice(ctx context.Context, userID, chatID, id uuid.UUID) error
 	CreateFileAttachment(ctx context.Context, userID uuid.UUID, fileAttachment models.FileAttachment) (*models.FileAttachment, error)
+	// GetFileAttachment finds the file a document comment sent to the agent is on (ADR 0x046).
+	GetFileAttachment(ctx context.Context, userID, id uuid.UUID) (*models.FileAttachment, error)
+	// GrantFileEdit lets the chat's agent change the file a comment mentioning it is on (ADR 0x046),
+	// and says what it changed, so a send that fails can put it back (UndoFileEditGrant).
+	GrantFileEdit(ctx context.Context, userID, chatID, fileID uuid.UUID) (models.FileEditGrantChange, error)
+	UndoFileEditGrant(ctx context.Context, userID uuid.UUID, change models.FileEditGrantChange) error
+	ListFileEditGrants(ctx context.Context, userID, chatID uuid.UUID) ([]models.FileEditGrant, error)
+	HasFileEditGrant(ctx context.Context, userID, chatID, fileID uuid.UUID) (bool, error)
+	RevokeFileEdit(ctx context.Context, userID, chatID, fileID uuid.UUID) error
 	DeleteFileAttachment(ctx context.Context, userID, id uuid.UUID) error
 	SetFileAttachmentS3Key(ctx context.Context, userID, id uuid.UUID, s3Key string) error
 	GetAvailableRituals(ctx context.Context, userID, chatID uuid.UUID, pageNum, pageSize int, filters models.RitualFilters) (*models.PaginatedResponse, error)
 	ListChatMCPServers(ctx context.Context, userID, chatID uuid.UUID) ([]*models.MCPServer, error)
+	// Loaded skills (ADR 0x035 §4): the skills the agent loaded in a thread with load_skill.
+	ListChatLoadedSkillIDs(ctx context.Context, userID, chatID uuid.UUID) ([]uuid.UUID, error)
+	RemoveChatLoadedSkills(ctx context.Context, userID, chatID uuid.UUID, ritualIDs []uuid.UUID) ([]uuid.UUID, error)
+	GetRitualsByIDs(ctx context.Context, userID uuid.UUID, ritualIDs []uuid.UUID) ([]*models.Ritual, error)
 	ListAvailableChatMCPServers(ctx context.Context, userID, chatID uuid.UUID, pageNum, pageSize int, filters models.MCPServerFilters) (*models.PaginatedResponse, error)
 	AddMCPServerToChat(ctx context.Context, userID, chatID, mcpServerID uuid.UUID) error
 	RemoveMCPServerFromChat(ctx context.Context, userID, chatID, mcpServerID uuid.UUID) error
@@ -59,5 +74,5 @@ type Store interface {
 	GetUserByID(ctx context.Context, userID uuid.UUID) (*models.UserResponse, error)
 
 	FindLatestActiveChatMessageJob(ctx context.Context, userID, userMessageID uuid.UUID) (*models.Job, error)
-	FindLatestActiveChatJob(ctx context.Context, userID, chatID uuid.UUID) (*models.Job, error)
+	FindActiveTurnJobForChat(ctx context.Context, userID, chatID uuid.UUID) (*models.Job, error)
 }

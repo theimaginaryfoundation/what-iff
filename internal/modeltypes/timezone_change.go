@@ -5,7 +5,7 @@ import (
 	"time"
 )
 
-// TimezoneChange is one change of a user's browser-reported timezone (ADR 0x027), kept for a day
+// TimezoneChange is one change of a user's browser-reported timezone (ADR 0x053), kept for a day
 // so the server can tell travel from devices that keep disagreeing.
 type TimezoneChange struct {
 	// Timezone is the zone the user's timezone changed to.

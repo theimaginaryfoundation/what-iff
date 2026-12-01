@@ -14,6 +14,16 @@ import (
 type fakeDiscordToolStore struct {
 	bindings []models.DiscordBinding
 	pending  []uuid.UUID
+	external bool // the chat is another relay's thread
+}
+
+func (f *fakeDiscordToolStore) IsExternalRelayChat(_ context.Context, _, chatID uuid.UUID) (bool, error) {
+	for _, b := range f.bindings {
+		if b.ChatID == chatID {
+			return true, nil
+		}
+	}
+	return f.external, nil
 }
 
 func (f *fakeDiscordToolStore) ListDiscordBindingsForPersonality(context.Context, uuid.UUID, uuid.UUID) ([]models.DiscordBinding, error) {
@@ -79,6 +89,9 @@ func TestDiscordPostMarksTheChosenChannel(t *testing.T) {
 		require.NoError(t, err, arg)
 		assert.Equal(t, []uuid.UUID{ops.ID}, store.pending, arg)
 		assert.Contains(t, out, "#ops")
+		// The result names the one reply it covers (#389).
+		assert.Contains(t, out, "This covers only this one reply")
+		assert.Contains(t, out, "call post_to_discord again")
 	}
 }
 

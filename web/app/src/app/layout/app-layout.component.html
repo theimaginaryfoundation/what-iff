@@ -37,13 +37,19 @@
     }
     <router-outlet />
   </main>
-  @if (showRightPanel() && rightPanelService.visible()) {
-    <app-right-panel-host class="app-layout__right-panel" />
+  @if (showRightPanel() && (rightPanelService.visible() || workspace.dockedOpen())) {
+    <app-right-panel-host class="app-layout__right-panel" [class.app-layout__right-panel--workspace]="workspace.dockedOpen()" />
   }
 </div>
+@if (showMobileSheet() && workspace.floatingOpen()) {
+  @defer (on immediate) {
+    <app-file-workspace-panel />
+  }
+}
 <app-command-palette />
 <app-profile-settings-modal-host />
 <app-timezone-paused-notice />
+<app-provider-key-prompt />
 <app-help-extension-outlet />
 
 @if (showMobileSheet()) {
@@ -106,7 +112,7 @@
 
         <div class="flex items-center gap-2">
           @if (generateFlow.isSaving()) {
-            <span class="text-xs text-gray-400 dark:text-gray-500">Saving...</span>
+            <span class="text-xs text-gray-400 dark:text-text-muted">Saving...</span>
           }
 
           @if (generateFlow.isLastPage()) {

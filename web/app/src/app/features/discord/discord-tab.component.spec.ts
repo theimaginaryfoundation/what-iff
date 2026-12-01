@@ -1,6 +1,7 @@
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
-import { of } from 'rxjs';
+import { HttpErrorResponse } from '@angular/common/http';
+import { of, throwError } from 'rxjs';
 
 import { ChatService } from '../../core/services/chat.service';
 import { ConfirmationService } from '../../core/services/confirmation.service';
@@ -31,6 +32,7 @@ const binding: DiscordBinding = {
   inbound_enabled: true,
   allow_user_ids: [],
   deny_user_ids: [],
+  answer_agents: false,
   allow_unrestricted: false,
   status: 'active',
   created_at: '',
@@ -44,15 +46,16 @@ async function settle(): Promise<void> {
 describe('DiscordTabComponent', () => {
   let discord: Record<string, ReturnType<typeof vi.fn>>;
 
-  async function create(bindings: DiscordBinding[] = [binding]) {
+  async function create(bindings: DiscordBinding[] = [binding], bots: DiscordBot[] = [bot]) {
     discord = {
-      listBots: vi.fn(() => of([bot])),
+      listBots: vi.fn(() => of(bots)),
       listBindings: vi.fn(() => of(bindings)),
       addBot: vi.fn(() => of({ ...bot, id: 'bot2', personality_id: 'p2', bot_username: 'Echo' })),
       listGuilds: vi.fn(() => of([{ id: 'g', name: 'Home' }])),
       listChannels: vi.fn(() => of([{ id: 'c', name: 'general' }])),
       addBinding: vi.fn(() => of({ ...binding, id: 'b-new' })),
       updateBinding: vi.fn((_id: string, body: Partial<DiscordBinding>) => of({ ...bindings[0], ...body })),
+      updateBot: vi.fn(() => of({ ...bot, last_error: null })),
     };
     TestBed.configureTestingModule({
       imports: [DiscordTabComponent],
@@ -106,6 +109,27 @@ describe('DiscordTabComponent', () => {
     expect(el.textContent).toContain('as Vix');
     expect(el.querySelector('a[href^="https://discord.com/oauth2/authorize"]')).toBeTruthy();
     expect(el.querySelector('[data-testid=discord-binding]')?.textContent).toContain('#general · Home');
+  });
+
+  it('shows a bot Discord refused the Message Content intent for, and checks it again', async () => {
+    const reason = 'Discord refused the Message Content intent.';
+    const fixture = await create([binding], [{ ...bot, status: 'intent_disabled', last_error: reason }]);
+    const el = fixture.nativeElement as HTMLElement;
+    expect(el.textContent).toContain('Message Content off');
+    expect(el.textContent).toContain(reason);
+
+    (el.querySelector('[data-testid=discord-bot-check-again]') as HTMLButtonElement).click();
+    await settle();
+    fixture.detectChanges();
+
+    expect(discord['updateBot']).toHaveBeenCalledWith('bot1', { refresh: true });
+    expect(el.textContent).toContain('Active');
+    expect(el.querySelector('[data-testid=discord-bot-check-again]')).toBeNull();
+  });
+
+  it('offers Check again only for a refused intent', async () => {
+    const fixture = await create();
+    expect((fixture.nativeElement as HTMLElement).querySelector('[data-testid=discord-bot-check-again]')).toBeNull();
   });
 
   it('only offers personas that have no bot yet, and adds a bot', async () => {
@@ -221,11 +245,39 @@ describe('DiscordTabComponent', () => {
       expect(discord['updateBinding']).toHaveBeenCalledWith('b1', { allow_unrestricted: true });
     });
 
+    it.each([
+      ['discord-binding-ack', { chat_sandboxed: false, allow_unrestricted: false }, false],
+      ['discord-binding-inbound', { inbound_enabled: true }, true],
+      ['discord-binding-agents', { answer_agents: true }, true],
+    ] as const)('puts %s back and says why when the save fails', async (testId, fields, saved) => {
+      const fixture = await create([{ ...binding, ...fields }]);
+      discord['updateBinding'].mockReturnValue(
+        throwError(() => new HttpErrorResponse({ status: 500, error: { message: 'Relay is down' } })),
+      );
+      const box = q(fixture, testId) as HTMLInputElement;
+      box.checked = !saved;
+      box.dispatchEvent(new Event('change'));
+      await settle();
+      fixture.detectChanges();
+      expect(box.checked).toBe(saved);
+      expect(fixture.nativeElement.textContent).toContain('Relay is down');
+    });
+
     it('marks a sandboxed binding and offers no acknowledgement for it', async () => {
       const fixture = await create([{ ...binding, chat_sandboxed: true }]);
       expect(q(fixture, 'discord-binding-sandboxed')).toBeTruthy();
       expect(q(fixture, 'discord-binding-ack')).toBeNull();
     });
+  });
+
+  it('answers other bots only once the owner turns it on', async () => {
+    const fixture = await create();
+    const box = (fixture.nativeElement as HTMLElement).querySelector('[data-testid=discord-binding-agents]') as HTMLInputElement;
+    expect(box.checked).toBe(false);
+    box.checked = true;
+    box.dispatchEvent(new Event('change'));
+    await settle();
+    expect(discord['updateBinding']).toHaveBeenCalledWith('b1', { answer_agents: true });
   });
 
   describe('empty allow list', () => {

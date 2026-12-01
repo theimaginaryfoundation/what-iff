@@ -10,7 +10,6 @@ import (
 	"image"
 	_ "image/gif" // register GIF decoder
 	"image/jpeg"
-	"image/png"
 	"io"
 	"path/filepath"
 
@@ -22,29 +21,48 @@ import (
 )
 
 const (
-	DefaultThumbnailMaxPx       = 256
-	DefaultUploadImageMaxPx     = 2048
-	NormalizedUploadContentType = "image/png"
+	DefaultThumbnailMaxPx   = 256
+	DefaultUploadImageMaxPx = 2048
+	// UploadJPEGQuality is the quality a JPEG upload is re-encoded at: high enough
+	// that the second generation of loss does not show.
+	UploadJPEGQuality = 90
 )
 
 // NormalizeForUpload decodes an accepted image from input, scales it down when
-// its longest edge exceeds maxPx, and encodes the result as PNG to output. It
-// returns the canonical PNG filename. Images that already fit keep their
-// original dimensions; normalization never upscales.
-func NormalizeForUpload(input io.Reader, output io.Writer, fileName string, maxPx int) (string, error) {
+// its longest edge exceeds maxPx, and re-encodes it to output. It returns the
+// renamed filename and its content type. Images that already fit keep their
+// original dimensions; normalization never upscales. Re-encoding also drops
+// metadata such as EXIF, after applying a JPEG's orientation to its pixels.
+//
+// The format follows the input (ADR 0x047 §9):
+//   - a JPEG stays a JPEG (quality UploadJPEGQuality): it is already lossy, and
+//     storing its pixels as PNG would only make it several times larger;
+//   - everything else (PNG, GIF, WebP) becomes a compact PNG; see CompactPNG.
+func NormalizeForUpload(input io.Reader, output io.Writer, fileName string, maxPx int) (string, string, error) {
 	if maxPx <= 0 {
 		maxPx = DefaultUploadImageMaxPx
 	}
 
-	src, _, err := image.Decode(input)
+	// Only a JPEG's EXIF header is needed as bytes, and it sits at the start of the
+	// file, so the head is kept and the rest is decoded as it streams.
+	head := make([]byte, exifHeadBytes)
+	n, err := io.ReadFull(input, head)
+	if err != nil && err != io.ErrUnexpectedEOF && err != io.EOF {
+		return "", "", fmt.Errorf("read image for upload: %w", err)
+	}
+	head = head[:n]
+	src, format, err := image.Decode(io.MultiReader(bytes.NewReader(head), input))
 	if err != nil {
-		return "", fmt.Errorf("decode image for upload: %w", err)
+		return "", "", fmt.Errorf("decode image for upload: %w", err)
+	}
+	if format == "jpeg" {
+		src = applyOrientation(src, jpegOrientation(head))
 	}
 
 	bounds := src.Bounds()
 	srcW, srcH := bounds.Dx(), bounds.Dy()
 	if srcW == 0 || srcH == 0 {
-		return "", fmt.Errorf("image has zero dimension (%dx%d)", srcW, srcH)
+		return "", "", fmt.Errorf("image has zero dimension (%dx%d)", srcW, srcH)
 	}
 
 	dst := src
@@ -55,10 +73,17 @@ func NormalizeForUpload(input io.Reader, output io.Writer, fileName string, maxP
 		dst = resized
 	}
 
-	if err := png.Encode(output, dst); err != nil {
-		return "", fmt.Errorf("encode upload image as PNG: %w", err)
+	base := fileName[:len(fileName)-len(filepath.Ext(fileName))]
+	if format == "jpeg" {
+		if err := jpeg.Encode(output, dst, &jpeg.Options{Quality: UploadJPEGQuality}); err != nil {
+			return "", "", fmt.Errorf("encode upload image as JPEG: %w", err)
+		}
+		return base + ".jpg", "image/jpeg", nil
 	}
-	return fileName[:len(fileName)-len(filepath.Ext(fileName))] + ".png", nil
+	if err := encodeCompactPNG(output, dst); err != nil {
+		return "", "", fmt.Errorf("encode upload image as PNG: %w", err)
+	}
+	return base + ".png", "image/png", nil
 }
 
 func scaledDimensions(srcW, srcH, maxPx int) (int, int) {
@@ -102,15 +127,16 @@ func GenerateThumbnail(data []byte, maxPx int) ([]byte, error) {
 }
 
 // UploadBytesToGalleryPath uploads data to the canonical gallery path for an
-// image attachment and generates + uploads a thumbnail. Both are best-effort:
-// failures are logged but never returned.
+// image attachment, and its thumbnail: thumb when the caller already made one,
+// otherwise one generated here. Both are best-effort: failures are logged but
+// never returned.
 func UploadBytesToGalleryPath(
 	ctx context.Context,
 	fileStore storage.FileStore,
 	logger *zap.Logger,
 	userID, attachmentID uuid.UUID,
 	filename, contentType string,
-	data []byte,
+	data, thumb []byte,
 ) {
 	if fileStore == nil || len(data) == 0 {
 		return
@@ -123,12 +149,14 @@ func UploadBytesToGalleryPath(
 			zap.Error(err))
 	}
 
-	thumb, err := GenerateThumbnail(data, DefaultThumbnailMaxPx)
-	if err != nil {
-		logger.Warn("imageutil: failed to generate thumbnail",
-			zap.String("attachment_id", attachmentID.String()),
-			zap.Error(err))
-		return
+	if len(thumb) == 0 {
+		var err error
+		if thumb, err = GenerateThumbnail(data, DefaultThumbnailMaxPx); err != nil {
+			logger.Warn("imageutil: failed to generate thumbnail",
+				zap.String("attachment_id", attachmentID.String()),
+				zap.Error(err))
+			return
+		}
 	}
 	thumbKey := storage.FileKeyForImageThumbnail(userID, attachmentID)
 	if err := fileStore.UploadFile(ctx, thumbKey, thumb, "image/jpeg"); err != nil {

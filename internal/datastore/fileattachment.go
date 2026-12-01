@@ -44,11 +44,24 @@ func toFileAttachmentModel(e *ent.FileAttachment) *models.FileAttachment {
 		S3Key:       e.S3Key,
 		Folder:      e.Folder,
 		ContextOnly: e.ContextOnly,
+		OriginalID:  e.OriginalID,
 		CreatedAt:   e.CreatedAt,
+
+		Origin:                 models.FileOrigin(e.Origin),
+		SkillID:                e.SkillID,
+		SizeBytes:              e.SizeBytes,
+		CreatedByPersonalityID: e.CreatedByPersonalityID,
+		CreatedByChatID:        e.CreatedByChatID,
+		UpdatedAt:              e.UpdatedAt,
+		ContentVersion:         e.ContentVersion,
+		ContentSHA256:          e.ContentSha256,
 	}
 
 	if e.FileID != "" {
 		fileAttachmentModel.FileID = &e.FileID
+	}
+	if e.ChunkStatus != nil {
+		fileAttachmentModel.ChunkStatus = string(*e.ChunkStatus)
 	}
 
 	if e.Edges.ChatMessage != nil {
@@ -97,6 +110,9 @@ func classifyFileAttachmentSource(e *ent.FileAttachment) models.FileAttachmentSo
 			return models.FileAttachmentSourceGenerated
 		}
 		return models.FileAttachmentSourceImported
+	}
+	if e.Origin == entfileattachment.OriginAgent {
+		return models.FileAttachmentSourceGenerated
 	}
 	if strings.HasPrefix(strings.ToLower(e.FileType), models.ImageMIMEPrefix) &&
 		generatedUnlinkedImageName.MatchString(strings.TrimSpace(e.Name)) {
@@ -197,9 +213,17 @@ func (d *Datastore) CreateFileAttachment(ctx context.Context, userID uuid.UUID, 
 	if fileAttachment.S3Key != "" {
 		create.SetS3Key(fileAttachment.S3Key)
 	}
+	if fileAttachment.OriginalID != nil {
+		create.SetOriginalID(*fileAttachment.OriginalID)
+	}
 
 	if fileAttachment.Folder != "" {
 		folder, ferr := models.NormalizeFolder(fileAttachment.Folder)
+		if ferr == nil && models.IsReservedFolder(folder) && !fileAttachment.IsSkillFile() {
+			// Only a skill's own bundle files live under skills/ (ADR 0x035 §3); refusing here
+			// covers every writer (uploads, generated images, agent tools, imports).
+			ferr = models.ErrReservedFolder
+		}
 		if ferr != nil {
 			if rerr := tx.Rollback(); rerr != nil {
 				d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
@@ -223,6 +247,18 @@ func (d *Datastore) CreateFileAttachment(ctx context.Context, userID uuid.UUID, 
 
 	if fileAttachment.ContextOnly {
 		create.SetContextOnly(true)
+	}
+
+	if fileAttachment.Origin != "" {
+		create.SetOrigin(entfileattachment.Origin(fileAttachment.Origin))
+	}
+	if fileAttachment.IsSkillFile() {
+		create.SetNillableSkillID(fileAttachment.SkillID)
+		create.SetNillableSizeBytes(fileAttachment.SizeBytes)
+	}
+	if fileAttachment.AgentAuthored() {
+		create.SetNillableCreatedByPersonalityID(fileAttachment.CreatedByPersonalityID).
+			SetNillableCreatedByChatID(fileAttachment.CreatedByChatID)
 	}
 
 	entFileAttachment, err := create.Save(ctx)
@@ -485,6 +521,14 @@ func (d *Datastore) ListFileAttachments(ctx context.Context, userID uuid.UUID, p
 		))
 	}
 
+	if filters.Origin != "" {
+		query = query.Where(entfileattachment.OriginEQ(entfileattachment.Origin(filters.Origin)))
+	} else if !listingUnderSkillsFolder(filters) {
+		// Skill bundle files live under the reserved skills folder and are managed by the skill
+		// editor; a gallery listing leaves them out unless it looks inside that folder.
+		query = query.Where(entfileattachment.OriginNEQ(entfileattachment.OriginSkill))
+	}
+
 	if filters.ExcludeReferenceCopies {
 		query = query.Where(excludeReferenceCopies())
 	}
@@ -691,6 +735,14 @@ func (d *Datastore) DeleteFileAttachment(ctx context.Context, userID, id uuid.UU
 		return ErrFileAttachmentNotFound
 	}
 
+	if err := handOverCopies(ctx, tx, userID, id, nil); err != nil {
+		d.logger.Error("failed to hand a file's copies to a new original", zap.Error(err))
+		if rerr := tx.Rollback(); rerr != nil {
+			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+		}
+		return err
+	}
+
 	// Delete file attachment
 	err = tx.FileAttachment.DeleteOneID(id).Exec(ctx)
 	if err != nil {
@@ -729,63 +781,6 @@ func (d *Datastore) SetFileAttachmentS3Key(ctx context.Context, userID, id uuid.
 	return nil
 }
 
-// UpdateFileAttachmentName renames the display name of a file attachment. The S3 key
-// is left unchanged so existing objects remain retrievable.
-func (d *Datastore) UpdateFileAttachmentName(ctx context.Context, userID, id uuid.UUID, name string) (*models.FileAttachment, error) {
-	tx, err := d.dbClient.Tx(ctx)
-	if err != nil {
-		d.logger.Error(i18n.T("tx.start_failed"), zap.Error(err))
-		return nil, err
-	}
-	defer func() {
-		if v := recover(); v != nil {
-			tx.Rollback()
-			panic(v)
-		}
-	}()
-
-	exists, err := tx.FileAttachment.Query().
-		Where(entfileattachment.ID(id), entfileattachment.HasOwnerWith(user.ID(userID))).
-		Exist(ctx)
-	if err != nil {
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-		}
-		return nil, err
-	}
-	if !exists {
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-		}
-		return nil, ErrFileAttachmentNotFound
-	}
-
-	updated, err := tx.FileAttachment.UpdateOneID(id).SetName(name).Save(ctx)
-	if err != nil {
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-		}
-		return nil, err
-	}
-
-	result, err := tx.FileAttachment.Query().
-		Where(entfileattachment.ID(updated.ID)).
-		WithOwner().
-		WithChatMessage(func(q *ent.ChatMessageQuery) { q.WithChat() }).
-		Only(ctx)
-	if err != nil {
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-		}
-		return nil, err
-	}
-
-	if err := tx.Commit(); err != nil {
-		return nil, err
-	}
-	return toFileAttachmentModel(result), nil
-}
-
 // CreateFileAttachmentReference creates a lightweight file_attachment row that
 // references the same S3 object as srcID. Used when attaching a gallery image
 // to a new chat without copying the S3 object.
@@ -795,12 +790,18 @@ func (d *Datastore) CreateFileAttachmentReference(ctx context.Context, userID, s
 		return nil, err
 	}
 
+	// A copy of a copy is a copy of the same original.
+	original := src.ID
+	if src.OriginalID != nil {
+		original = *src.OriginalID
+	}
 	ref := models.FileAttachment{
-		UserID:   userID,
-		Name:     src.Name,
-		FileType: src.FileType,
-		FileID:   src.FileID,
-		S3Key:    src.S3Key,
+		UserID:     userID,
+		Name:       src.Name,
+		FileType:   src.FileType,
+		FileID:     src.FileID,
+		S3Key:      src.S3Key,
+		OriginalID: &original,
 	}
 	if ref.S3Key == "" {
 		ref.S3Key = d.legacyReferenceKey(userID, src)
@@ -881,4 +882,13 @@ func (d *Datastore) PersonalityHasSearchableFiles(ctx context.Context, personali
 		return false, err
 	}
 	return exists, nil
+}
+
+// listingUnderSkillsFolder reports whether a file listing is scoped to the reserved skills folder,
+// in which case the skill bundle files there are what the caller wants.
+func listingUnderSkillsFolder(filters models.FileAttachmentFilters) bool {
+	if filters.Folder != nil && models.IsReservedFolder(*filters.Folder) {
+		return true
+	}
+	return filters.FolderPrefix != nil && models.IsReservedFolder(*filters.FolderPrefix)
 }

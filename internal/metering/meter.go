@@ -122,10 +122,29 @@ type Usage struct {
 	// models.ActionTypeImageGeneration; empty means OpenAI, the only vendor before
 	// users could choose one.
 	ImageProvider string
+	// SpeechProvider is the provider (a models.ModelProvider, or a connection's preset) a
+	// speech synthesis or transcription ran on (ADR 0x052 §11), so an implementation can
+	// price providers separately. Only meaningful for models.ActionTypeSpeechSynthesis and
+	// models.ActionTypeTranscription; Model names the model.
+	SpeechProvider string
+	// SpeechCharacters is the text one synthesis read aloud, in characters. Only meaningful
+	// for models.ActionTypeSpeechSynthesis.
+	SpeechCharacters int
+	// SpeechTrackCharacters is how many characters the reply's speech track has had
+	// synthesised so far, this one included: a track is billed segment by segment, and an
+	// implementation that rounds up to whole credits can round the track's total once
+	// rather than every segment (charging the rise in the rounded total). Equal to
+	// SpeechCharacters for a one-off synthesis such as a voice preview.
+	SpeechTrackCharacters int
+	// AudioSeconds is the length of one transcribed clip. Only meaningful for
+	// models.ActionTypeTranscription.
+	AudioSeconds float64
 	// ReasoningEffort is the reasoning effort ("off"|"low"|"medium"|"high") the turn was run
-	// at when the user explicitly selected one and the model honours it (ADR 0x026). Empty
-	// when no effort was selected, including models that always reason by default, so an
-	// implementation that prices effort leaves those turns as they were.
+	// at when the user explicitly selected one, the model honours it, and it is above the
+	// model's native level (models.ReasoningEffortAboveNative; ADR 0x026). Empty when no effort
+	// was selected, and when the selection asks for no more than the model reasons at unasked
+	// (low on a model that defaults to medium), so an implementation that prices effort leaves
+	// those turns as they were and never charges more for a lower effort.
 	ReasoningEffort string
 	// AgentLoop is the loop the turn ran ("standard"|"advanced"; ADR 0x026). Empty means
 	// standard.
@@ -170,3 +189,8 @@ type CallUsage struct {
 // environment it needs at construction time. The core passes only the datastore
 // and logger, so no implementation settings cross this boundary.
 var New func(ds *datastore.Datastore, logger *zap.Logger) Meter
+
+// Linked reports whether this build links a metering implementation. Model
+// subscription tiers mean something only to a linked meter: NoopMeter ignores
+// them, so a build without one has no use for showing them.
+func Linked() bool { return New != nil }

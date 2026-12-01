@@ -39,3 +39,15 @@
   --font-sans:    'Outfit', system-ui, sans-serif;
   --font-display: 'Cormorant SC', serif;
 }
+
+// Type ramp steps that Tailwind has no default for, so `text-2xs`,
+// `text-compact` and `text-md` exist as utilities. The values match `styles/typography.scss`,
+// which is the canonical ramp (it also overrides Tailwind's own text-lg/xl/2xl/3xl).
+@theme {
+  --text-2xs: 0.625rem;
+  --text-2xs--line-height: calc(0.875 / 0.625);
+  --text-compact: 0.8125rem;
+  --text-compact--line-height: calc(1.25 / 0.8125);
+  --text-md: 1.125rem;
+  --text-md--line-height: calc(1.75 / 1.125);
+}

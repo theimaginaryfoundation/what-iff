@@ -1,5 +1,17 @@
 import { CommonModule, DOCUMENT } from '@angular/common';
-import { ChangeDetectionStrategy, Component, OnDestroy, OnInit, computed, effect, inject, signal, untracked, viewChild } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  DestroyRef,
+  OnDestroy,
+  OnInit,
+  computed,
+  effect,
+  inject,
+  signal,
+  untracked,
+  viewChild,
+} from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, NavigationEnd, Router } from '@angular/router';
 import { filter } from 'rxjs/operators';
@@ -11,9 +23,11 @@ import { FileAttachmentService } from '../../core/services/file-attachment.servi
 import { ImageGalleryService } from '../../core/services/image-gallery.service';
 import { ModelService } from '../../core/services/model.service';
 import { PersonalityService } from '../../core/services/personality.service';
+import { CommentAgentService, NewReplies, agentPersonId } from '../office/comments/comment-agent.service';
+import { CommentPerson } from '../office/comments/comment-threads';
 import { RitualService } from '../../core/services/ritual.service';
 import { Chat, isSandboxed } from '../../core/models/chat.model';
-import { ChatMessage, MessageBookmark } from '../../core/models/message.model';
+import { ChatMessage, CommentMessage, CommentRef, MessageBookmark } from '../../core/models/message.model';
 import {
   createPendingFileAttachment,
   FileAttachment,
@@ -25,41 +39,60 @@ import { UserPreferencesService } from '../../core/services/user-preferences.ser
 import { ToolCall } from '../../core/models/toolcall.model';
 import { ChatComposerComponent } from './components/chat-composer/chat-composer.component';
 import { MessageListComponent } from './components/message-list/message-list.component';
+import { AgentPromptCardComponent } from './components/agent-prompt-card/agent-prompt-card.component';
 import { ThreadBookmarksComponent } from './components/thread-bookmarks/thread-bookmarks.component';
 import { MessageService } from '../../core/services/message.service';
+import { McpAppService } from '../../core/services/mcp-app.service';
 import { PersonaPickerDialogComponent } from '../personality/picker/persona-picker-dialog.component';
 import { personalityCoverUrl } from '../personality/helpers/cover-image.helpers';
 import { startChatFailureAlert } from '../personality/helpers/start-chat-failure.helpers';
 import { ConfirmationService } from '../../core/services/confirmation.service';
 import { AuthImagePipe } from '../../core/pipes/auth-image.pipe';
 import { ToolCallDetailModalComponent } from './components/tool-call-detail-modal/tool-call-detail-modal.component';
+import { SketchOverlayComponent } from '../file-workspace/markup/sketch-overlay.component';
 import {
   appendLiveToolCallGroup,
   appendPendingAssistantGroup,
   groupMessages,
   lastUserTurnWithGenerationError,
+  needsJobRunPlaceholder,
   needsPendingAssistantPlaceholder,
   pendingAssistantPlaceholderMessage,
 } from './helpers/message-grouping.helpers';
 import { ChatSessionService } from './chat-session.service';
 import { isChatSendFailed, isChatSendSucceeded } from './chat-send-result';
 import { ChatSendGate } from './services/chat-send-gate';
+import { SpeechPlayerService } from '../../core/services/speech-player.service';
+import { SpeechAutoplayService } from '../../core/services/speech-autoplay.service';
 import { Mood } from '../../core/models/mood.model';
 import { InheritedTurnSettings, effectiveReasoningEffort, resolveEffectiveTurnSettings } from '../../core/models/turn-settings.model';
+import { BackgroundNoticesComponent } from './components/background-notices/background-notices.component';
 import { ChatSendOutletComponent } from '../../extensions/chat-send-outlet.component';
 import { DiscordComposerToggleComponent } from '../discord/discord-composer-toggle.component';
+import { BuzzComposerToggleComponent } from '../buzz/buzz-composer-toggle.component';
+import { SlackComposerToggleComponent } from '../slack/slack-composer-toggle.component';
 import { ThreadListService } from '../../core/services/thread-list.service';
 import { ThreadListPanelComponent } from './components/thread-list-panel/thread-list-panel.component';
 import { ContextPanelService, ContextPanelTab } from './services/context-panel.service';
+import { FileWorkspaceService } from '../file-workspace/file-workspace.service';
 import { ScratchpadService } from './services/scratchpad.service';
 import { ContextPanelToggleComponent } from './components/context-panel/context-panel-toggle.component';
 import { ThreadSandboxedChipComponent } from './components/thread-sandboxed-chip/thread-sandboxed-chip.component';
 import { HelpHintComponent } from '../../shared/ui/help-hint/help-hint.component';
 import { TooltipDirective } from '../../shared/ui/tooltip/tooltip.directive';
-import { BrainIconComponent, ChevDownIconComponent, EditIconComponent, FileIconComponent, LayersIconComponent, NoteIconComponent, WrenchIconComponent, XIconComponent } from '../../shared/ui/icons/icons';
+import {
+  BrainIconComponent,
+  ChevDownIconComponent,
+  EditIconComponent,
+  FileIconComponent,
+  LayersIconComponent,
+  NoteIconComponent,
+  WrenchIconComponent,
+  XIconComponent,
+} from '../../shared/ui/icons/icons';
 import { thumbnailCircleToCirclePreviewTransform } from '../../shared/ui/avatar/avatar-thumbnail.helpers';
 import { personalityAccent, personalityAccentSurface } from '../personality/helpers/personality-vm.helpers';
-import { chatTurnWaitingLabel } from './assistant-turn';
+import { JOB_RUN_COMPOSER_NOTICE, JOB_RUN_PENDING_LABEL, chatTurnWaitingLabel } from './assistant-turn';
 import { CHAT_PENDING_ASSISTANT_MESSAGE_ID } from './chat.constants';
 import { HOTKEY_RITUALS_LIMIT, HOTKEY_SEQUENCE_TIMEOUT } from '../../core/constants/app.constants';
 import { parseHotkey, normalizeKey } from '../../core/utils/hotkey.utils';
@@ -74,14 +107,19 @@ const DEFAULT_ASSISTANT_ACCENT = 'hsl(220 70% 50%)';
   selector: 'app-chat-page',
   standalone: true,
   imports: [
+    AgentPromptCardComponent,
     CommonModule,
+    BackgroundNoticesComponent,
     ChatSendOutletComponent,
     DiscordComposerToggleComponent,
+    BuzzComposerToggleComponent,
+    SlackComposerToggleComponent,
     ChatComposerComponent,
     MessageListComponent,
     ThreadBookmarksComponent,
     PersonaPickerDialogComponent,
     ToolCallDetailModalComponent,
+    SketchOverlayComponent,
     AuthImagePipe,
     ThreadListPanelComponent,
     ContextPanelToggleComponent,
@@ -93,6 +131,7 @@ const DEFAULT_ASSISTANT_ACCENT = 'hsl(220 70% 50%)';
     EditIconComponent,
     FileIconComponent,
     LayersIconComponent,
+    FileIconComponent,
     NoteIconComponent,
     WrenchIconComponent,
     XIconComponent,
@@ -106,6 +145,10 @@ export class ChatPageComponent implements OnInit, OnDestroy {
   readonly session = inject(ChatSessionService);
   readonly isSandboxed = isSandboxed;
   readonly sendGate = inject(ChatSendGate);
+  private readonly speechPlayer = inject(SpeechPlayerService);
+  private readonly speechAutoplay = inject(SpeechAutoplayService);
+  /** The chat on screen, for replies read aloud as they arrive (ADR 0x052 §9). */
+  private readonly trackOpenChat = effect(() => this.speechAutoplay.setOpenChat(this.session.thread()?.id ?? null));
   private readonly chatService = inject(ChatService);
   private readonly fileAttachmentService = inject(FileAttachmentService);
   private readonly imageGallery = inject(ImageGalleryService);
@@ -121,28 +164,34 @@ export class ChatPageComponent implements OnInit, OnDestroy {
   readonly threadList = inject(ThreadListService);
   readonly contextPanel = inject(ContextPanelService);
   private readonly scratchpad = inject(ScratchpadService);
+  private readonly mcpApps = inject(McpAppService);
 
   readonly models = toSignal(this.modelService.models$, { initialValue: [] });
+  /** What the composer says while a scheduled job's run holds the thread (ADR 0x039), else null. */
+  readonly composerBusyNotice = computed(() => (this.session.jobRunActive() ? JOB_RUN_COMPOSER_NOTICE : null));
   readonly groups = computed(() => {
     const messages = this.session.messages();
     let grouped = groupMessages(messages);
     const threadId = this.session.thread()?.id;
+    const jobRun = this.session.jobRun();
+    const jobPending = this.session.assistantJobPending();
     if (
       threadId &&
-      needsPendingAssistantPlaceholder(messages, this.session.assistantJobPending())
+      (jobRun
+        ? needsJobRunPlaceholder(messages, jobPending, jobRun.afterMessageId)
+        : needsPendingAssistantPlaceholder(messages, jobPending))
     ) {
-      const name =
-        this.selectedPersonalityName()?.trim() || this.session.thread()?.personality_name?.trim() || 'Assistant';
+      const name = this.selectedPersonalityName()?.trim() || this.session.thread()?.personality_name?.trim() || 'Assistant';
       const waiting = this.session.waitingOn();
       const pending = pendingAssistantPlaceholderMessage({
         chatId: threadId,
         draftText: this.session.pendingAssistantDraftText(),
         draftReasoning: this.session.pendingAssistantDraftReasoning(),
         pendingStatus: waiting ? chatTurnWaitingLabel(waiting) : undefined,
+        pendingLabel: jobRun?.job ? JOB_RUN_PENDING_LABEL : undefined,
+        jobRun: jobRun?.job ?? null,
         generationPersonality: name,
-        thinkingImageUrl: this.selectedPersonality()?.expressions_enabled === false
-          ? null
-          : this.thinkingExpressionThumbUrl(),
+        thinkingImageUrl: this.selectedPersonality()?.expressions_enabled === false ? null : this.thinkingExpressionThumbUrl(),
       });
       grouped = appendLiveToolCallGroup(grouped, pending, this.session.liveToolCalls(), this.session.advancedProgress());
       grouped = appendPendingAssistantGroup(grouped, pending);
@@ -152,9 +201,7 @@ export class ChatPageComponent implements OnInit, OnDestroy {
 
   /** User turn with a generation error and no assistant reply yet (composer retry affordance). */
   readonly retryableUserTurn = computed(() => lastUserTurnWithGenerationError(this.session.messages()));
-  readonly loadedToolCalls = computed(() =>
-    this.session.messages().flatMap(message => message.tool_calls ?? []),
-  );
+  readonly loadedToolCalls = computed(() => this.session.messages().flatMap(message => message.tool_calls ?? []));
   /** Complete bookmark list for the active thread (for the navigator), loaded from the API. */
   readonly bookmarks = signal<MessageBookmark[]>([]);
   private readonly messageList = viewChild(MessageListComponent);
@@ -185,6 +232,34 @@ export class ChatPageComponent implements OnInit, OnDestroy {
   readonly selectedPersonalityName = computed<string | null>(() => {
     return this.selectedPersonality()?.name ?? this.session.thread()?.personality_name ?? null;
   });
+
+  /** Comments on a file open in this chat can mention its agent, which sends them to it (ADR 0x046). */
+  private readonly commentAgentRegistration = (() => {
+    const unregister = inject(CommentAgentService).register({
+      chatId: computed(() => this.session.thread()?.id ?? null),
+      agent: computed<CommentPerson | null>(() => {
+        const thread = this.session.thread();
+        if (!thread) return null;
+        return { id: agentPersonId(thread.personality_id ?? null), name: this.selectedPersonalityName()?.trim() || 'Assistant' };
+      }),
+      sendComment: (chatId, text, comment, ref) => this.sendComment(chatId, text, comment, ref),
+    });
+    inject(DestroyRef).onDestroy(unregister);
+    return unregister;
+  })();
+
+  /** The chat's replies so far, so only a new one that commented on files refreshes their comments. */
+  private readonly newReplies = new NewReplies();
+  private readonly agentCommentsWatch = effect(() => {
+    const messages = this.session.messages();
+    // Switching threads loads another chat: its replies so far are the new baseline.
+    if (this.session.loading()) {
+      this.newReplies.reset();
+      return;
+    }
+    untracked(() => this.commentAgent.agentCommented(this.newReplies.filesCommentedOn(messages)));
+  });
+  private readonly commentAgent = inject(CommentAgentService);
   readonly selectedPersonalityAccentColor = computed<string | null>(() => {
     const personality = this.selectedPersonality();
     if (personality) {
@@ -209,11 +284,7 @@ export class ChatPageComponent implements OnInit, OnDestroy {
     ),
   );
   readonly selectedPersonalityAvatarUrl = computed(() =>
-    personalityCoverUrl(
-      this.selectedPersonality(),
-      [],
-      this.imageGallery.getImageUrl.bind(this.imageGallery),
-    ),
+    personalityCoverUrl(this.selectedPersonality(), [], this.imageGallery.getImageUrl.bind(this.imageGallery)),
   );
   readonly selectedPersonalityPortraitUrl = computed(() => {
     const personality = this.selectedPersonality();
@@ -223,8 +294,8 @@ export class ChatPageComponent implements OnInit, OnDestroy {
     }
     return personality.cover_image_url ?? this.selectedPersonalityAvatarUrl();
   });
-  readonly threadParticipantLabel = computed(() =>
-    this.selectedPersonalityName() ?? this.session.thread()?.personality_name ?? 'Pick personality',
+  readonly threadParticipantLabel = computed(
+    () => this.selectedPersonalityName() ?? this.session.thread()?.personality_name ?? 'Pick personality',
   );
   readonly personalityTriggerAriaLabel = computed(() => {
     const personality = this.selectedPersonalityName() ?? this.session.thread()?.personality_name ?? null;
@@ -278,9 +349,47 @@ export class ChatPageComponent implements OnInit, OnDestroy {
     // they've scrolled up to read history, the sync preserves their position and loaded pages.
     const nearBottom = this.messageList()?.isNearBottom() ?? true;
     this.session.syncActiveThread(nearBottom);
+    this.contextPanel.refreshFiles();
   };
   private readonly activeHotkeyListeners = new Map<string, (event: KeyboardEvent) => void>();
-  private readonly hotkeySequenceState = new Map<string, { keys: string[]; currentIndex: number; timeout?: ReturnType<typeof setTimeout> }>();
+  readonly workspace = inject(FileWorkspaceService);
+  /** The composer's Sketch page is open (ADR 0x047 §7). */
+  readonly sketchOpen = signal(false);
+  private readonly composer = viewChild(ChatComposerComponent);
+  // The Files tab adds files to the message being composed and asks for the gallery picker (ADR 0x043 §4).
+  private readonly adoptContextPanelAttachment = effect(() => {
+    if (this.contextPanel.composerAttachments().length === 0) return;
+    untracked(() => {
+      for (const attachment of this.contextPanel.consumeComposerAttachments()) this.onGalleryAttachment(attachment);
+    });
+  });
+  private readonly publishPendingAttachments = effect(() => {
+    const files = this.pendingAttachments().flatMap(item => (item.attachment ? [item.attachment] : []));
+    untracked(() => this.contextPanel.setComposerPending(files));
+  });
+  // The count is the service's, which outlives this page: only a request made while it is shown opens
+  // the canvas, not one from an earlier visit.
+  private handledSketchRequests = this.contextPanel.sketchRequests();
+  private readonly openSketchOnRequest = effect(() => {
+    const requests = this.contextPanel.sketchRequests();
+    if (requests === this.handledSketchRequests) return;
+    this.handledSketchRequests = requests;
+    untracked(() => this.sketchOpen.set(true));
+  });
+  private readonly openGalleryPickerOnRequest = effect(() => {
+    if (this.contextPanel.galleryPickerRequests() > 0) untracked(() => this.composer()?.openGalleryPicker());
+  });
+  // However a file opens (an attachment pill, a link, the thread's remembered file), the context
+  // panel makes way for it; the rail brings it back over the open file.
+  private readonly closeContextPanelForOpenFile = effect(() => {
+    if (this.workspace.fileId()) untracked(() => this.contextPanel.hideForOpenFile());
+  });
+  /** Threads whose remembered file was already restored this visit, so closing it is not undone. */
+  private readonly restoredWorkspaceFor = new Set<string>();
+  private readonly hotkeySequenceState = new Map<
+    string,
+    { keys: string[]; currentIndex: number; timeout?: ReturnType<typeof setTimeout> }
+  >();
 
   private readonly syncContextPanelChat = effect(() => {
     this.contextPanel.setActiveChat(this.session.thread());
@@ -418,19 +527,22 @@ export class ChatPageComponent implements OnInit, OnDestroy {
     }
 
     this.welcomeRequestInFlight = true;
-    this.chatService.createWelcomeMessage(pendingChatId).pipe(take(1)).subscribe({
-      next: response => {
-        if (response?.job_id) {
-          this.session.startAssistantJobPolling(response.job_id, pendingChatId);
-        }
-        this.pendingWelcomeChatId.set(null);
-        this.welcomeRequestInFlight = false;
-      },
-      error: () => {
-        this.pendingWelcomeChatId.set(null);
-        this.welcomeRequestInFlight = false;
-      },
-    });
+    this.chatService
+      .createWelcomeMessage(pendingChatId)
+      .pipe(take(1))
+      .subscribe({
+        next: response => {
+          if (response?.job_id) {
+            this.session.startAssistantJobPolling(response.job_id, pendingChatId);
+          }
+          this.pendingWelcomeChatId.set(null);
+          this.welcomeRequestInFlight = false;
+        },
+        error: () => {
+          this.pendingWelcomeChatId.set(null);
+          this.welcomeRequestInFlight = false;
+        },
+      });
   });
 
   private readonly loadHotkeyRituals = effect(onCleanup => {
@@ -440,17 +552,15 @@ export class ChatPageComponent implements OnInit, OnDestroy {
       this.hotkeyRituals.set([]);
       return;
     }
-    const sub = this.ritualService
-      .getAvailableRituals(threadId, 1, HOTKEY_RITUALS_LIMIT, { has_hotkeys: true })
-      .subscribe({
-        next: response => {
-          this.hotkeyRituals.set(response.results ?? []);
-          this.registerHotkeys();
-        },
-        error: () => {
-          this.hotkeyRituals.set([]);
-        },
-      });
+    const sub = this.ritualService.getAvailableRituals(threadId, 1, HOTKEY_RITUALS_LIMIT, { has_hotkeys: true }).subscribe({
+      next: response => {
+        this.hotkeyRituals.set(response.results ?? []);
+        this.registerHotkeys();
+      },
+      error: () => {
+        this.hotkeyRituals.set([]);
+      },
+    });
     onCleanup(() => sub.unsubscribe());
   });
 
@@ -466,8 +576,19 @@ export class ChatPageComponent implements OnInit, OnDestroy {
   private readonly syncActiveThreadPersonality = effect(onCleanup => {
     const personalityId = this.session.thread()?.personality_id;
     if (!personalityId) return;
+    const threadId = this.session.thread()?.id;
     const sub = this.personalityService.getPersonality(personalityId).subscribe({
-      next: personality => this.upsertPersonality(personality),
+      next: personality => {
+        this.upsertPersonality(personality);
+        // Replies get Listen when the personality has a voice (ADR 0x052).
+        if (threadId) {
+          this.speechPlayer.setChatVoice(threadId, !!personality.voice);
+          this.speechAutoplay.setChatAutoplay(threadId, {
+            personality: !!personality.voice?.autoplay,
+            override: this.session.thread()?.voice_autoplay ?? null,
+          });
+        }
+      },
     });
     onCleanup(() => sub.unsubscribe());
   });
@@ -475,16 +596,32 @@ export class ChatPageComponent implements OnInit, OnDestroy {
   ngOnInit(): void {
     this.sendGate.enterChat();
     this.sendGate.refresh();
+    // An MCP App asked to send a message (ui/message, ADR 0x042): it goes in the composer for the
+    // person to read and send, never straight to the agent.
     this.subscriptions.add(
-      this.router.events.pipe(
-        filter((event): event is NavigationEnd => event instanceof NavigationEnd),
-        filter(event => /^\/chat(\/|$)/.test(event.urlAfterRedirects.split('?')[0] ?? '')),
-      ).subscribe(() => {
-        this.sendGate.refresh();
-        this.reloadPersonalities();
+      this.mcpApps.composerText$.subscribe(text => {
+        const current = this.session.draft().trim();
+        this.session.draft.set(
+          current
+            ? `${current}
+
+${text}`
+            : text,
+        );
       }),
     );
-    this.contextPanel.setDesktopVisible(true);
+    this.subscriptions.add(
+      this.router.events
+        .pipe(
+          filter((event): event is NavigationEnd => event instanceof NavigationEnd),
+          filter(event => /^\/chat(\/|$)/.test(event.urlAfterRedirects.split('?')[0] ?? '')),
+        )
+        .subscribe(() => {
+          this.sendGate.refresh();
+          this.reloadPersonalities();
+        }),
+    );
+    this.contextPanel.restoreDesktopVisible();
     this.document.addEventListener('visibilitychange', this.onReturnToApp);
     const view = this.document.defaultView;
     view?.addEventListener('focus', this.onReturnToApp);
@@ -520,6 +657,8 @@ export class ChatPageComponent implements OnInit, OnDestroy {
     this.subscriptions.add(
       this.route.queryParamMap.subscribe(params => {
         this.checkpointMessageId.set(params.get('checkpoint')?.trim() || null);
+        this.syncWorkspaceWithRoute(params.get('file')?.trim() || null);
+        this.workspace.followCommentLink(params.get('file')?.trim() || null, params.get('comment')?.trim() || null);
         const galleryImageId = params.get('galleryImageId')?.trim();
         const welcomeFlag = params.get('welcome')?.trim().toLowerCase() === 'true';
         const routeChatId = this.route.snapshot.paramMap.get('id')?.trim();
@@ -551,6 +690,8 @@ export class ChatPageComponent implements OnInit, OnDestroy {
   }
 
   ngOnDestroy(): void {
+    this.speechAutoplay.setOpenChat(null);
+    if (this.workspace.host() === 'chat') this.workspace.hide();
     if (this.clearCopyFeedbackTimer) {
       clearTimeout(this.clearCopyFeedbackTimer);
       this.clearCopyFeedbackTimer = null;
@@ -559,7 +700,7 @@ export class ChatPageComponent implements OnInit, OnDestroy {
       clearTimeout(this.clearBookmarkJumpStatusTimer);
       this.clearBookmarkJumpStatusTimer = null;
     }
-    this.contextPanel.setDesktopVisible(false);
+    this.contextPanel.hideOnPageExit();
     this.document.removeEventListener('visibilitychange', this.onReturnToApp);
     const view = this.document.defaultView;
     view?.removeEventListener('focus', this.onReturnToApp);
@@ -630,10 +771,33 @@ export class ChatPageComponent implements OnInit, OnDestroy {
       return;
     }
     this.sendGate.sendSucceeded();
+    this.contextPanel.refreshFiles();
     // Only drop what went out: files attached while the POST was in flight belong to the next message.
     this.pendingAttachments.update(current => current.filter(attachment => !attachments.includes(attachment)));
     this.pendingRituals.set([]);
     this.contextPanel.clearComposerThreadReferences();
+  }
+
+  /**
+   * Sends a comment that mentions the agent (ADR 0x046) through the same gate as a message: a
+   * blocked chat does not send it, and a refusal (out of credits, no provider) shows as it does
+   * for a message.
+   */
+  private async sendComment(chatId: string, text: string, comment: CommentMessage, ref: CommentRef): Promise<boolean> {
+    if (this.sendGate.blocked()) {
+      // Said, not dropped silently: the comment is saved in the file, but the agent did not get it.
+      this.session.reportError('Your comment was saved, but it could not be sent to the agent: sending is blocked right now.');
+      return false;
+    }
+    const result = await this.session.sendComment(chatId, text, comment, ref);
+    this.sendGate.refresh();
+    if (isChatSendFailed(result)) {
+      this.sendGate.handleSendError(result.error);
+      return false;
+    }
+    if (!isChatSendSucceeded(result)) return false;
+    this.sendGate.sendSucceeded();
+    return true;
   }
 
   onPendingRitualsChange(next: readonly Ritual[]): void {
@@ -659,9 +823,7 @@ export class ChatPageComponent implements OnInit, OnDestroy {
     const chat = this.session.thread();
     if (!chat || files.length === 0) return;
 
-    const pending: PendingFileAttachment[] = files.map(file =>
-      createPendingFileAttachment({ file, isUploading: true }),
-    );
+    const pending: PendingFileAttachment[] = files.map(file => createPendingFileAttachment({ file, isUploading: true }));
     this.pendingAttachments.update(current => [...current, ...pending]);
 
     for (const item of pending) {
@@ -685,6 +847,8 @@ export class ChatPageComponent implements OnInit, OnDestroy {
   }
 
   onGalleryAttachment(attachment: FileAttachment): void {
+    // Already on the message (the same file added twice from the Files tab or gallery).
+    if (this.pendingAttachments().some(item => item.attachment?.id === attachment.id)) return;
     const pending = createPendingFileAttachment({
       clientKey: `attachment:${attachment.id}`,
       attachment,
@@ -694,9 +858,7 @@ export class ChatPageComponent implements OnInit, OnDestroy {
   }
 
   onAttachmentRemoved(key: string): void {
-    this.pendingAttachments.update(current =>
-      current.filter(item => pendingAttachmentKey(item) !== key),
-    );
+    this.pendingAttachments.update(current => current.filter(item => pendingAttachmentKey(item) !== key));
   }
 
   async copyMessage(message: ChatMessage): Promise<void> {
@@ -725,6 +887,27 @@ export class ChatPageComponent implements OnInit, OnDestroy {
     await this.router.navigate(['/chat', threadId]);
   }
 
+  /**
+   * The file workspace follows `?file=` (ADR 0x043 §1): the URL is what is open, so a link opens it
+   * and Back closes it. Without the parameter, the file last open in this thread is restored.
+   */
+  private syncWorkspaceWithRoute(fileId: string | null): void {
+    const chatId = this.route.snapshot.paramMap.get('id')?.trim() || null;
+    if (fileId) {
+      this.workspace.show('chat', fileId, { chatId });
+      return;
+    }
+    if (this.workspace.host() === 'chat') {
+      // Closed in this thread: forget it. Moving to another thread keeps the old thread's memory.
+      this.workspace.hide({ forget: this.workspace.chatId() === chatId });
+    }
+    const remembered = chatId ? this.workspace.rememberedFileFor(chatId) : null;
+    if (remembered && !this.restoredWorkspaceFor.has(chatId!)) {
+      this.restoredWorkspaceFor.add(chatId!);
+      this.workspace.requestOpen(remembered, { replaceUrl: true });
+    }
+  }
+
   openContextPanelMobile(): void {
     this.contextPanel.setDesktopVisible(true);
     this.contextPanel.openMobile();
@@ -739,7 +922,7 @@ export class ChatPageComponent implements OnInit, OnDestroy {
     }
     this.contextPanel.setActiveTab(tab);
     this.contextPanel.setDesktopVisible(true);
-    if (this.isMobileViewport()) {
+    if (this.contextPanel.isMobileViewport()) {
       this.contextPanel.openMobile();
     }
   }
@@ -748,7 +931,7 @@ export class ChatPageComponent implements OnInit, OnDestroy {
   openSandboxSettings(): void {
     this.contextPanel.setActiveTab('memories');
     this.contextPanel.setDesktopVisible(true);
-    if (this.isMobileViewport()) {
+    if (this.contextPanel.isMobileViewport()) {
       this.contextPanel.openMobile();
     }
   }
@@ -761,7 +944,7 @@ export class ChatPageComponent implements OnInit, OnDestroy {
     this.contextPanel.selectBreakdown(breakdown, message.id);
     this.contextPanel.setActiveTab('context');
     this.contextPanel.setDesktopVisible(true);
-    if (this.isMobileViewport()) {
+    if (this.contextPanel.isMobileViewport()) {
       this.contextPanel.openMobile();
     }
   }
@@ -852,9 +1035,7 @@ export class ChatPageComponent implements OnInit, OnDestroy {
       if (--remaining === 0) this.refreshBookmarks(chatId);
     };
     for (const id of ids) {
-      this.subscriptions.add(
-        this.messageService.setBookmark(chatId, id, false).subscribe({ next: done, error: done }),
-      );
+      this.subscriptions.add(this.messageService.setBookmark(chatId, id, false).subscribe({ next: done, error: done }));
     }
   }
 
@@ -918,17 +1099,15 @@ export class ChatPageComponent implements OnInit, OnDestroy {
       .slice(0, 2);
   }
 
-  assistantVisualForMessage = (message: ChatMessage): { avatarUrl: string | null; accentColor: string | null; accentSurface: string | null; expressionsEnabled: boolean } => {
+  assistantVisualForMessage = (
+    message: ChatMessage,
+  ): { avatarUrl: string | null; accentColor: string | null; accentSurface: string | null; expressionsEnabled: boolean } => {
     const generationPersonality = message.generation_personality?.trim();
     const personalityFromMessage = generationPersonality
-      ? this.personalityByNormalizedName().get(generationPersonality.toLowerCase()) ?? null
+      ? (this.personalityByNormalizedName().get(generationPersonality.toLowerCase()) ?? null)
       : null;
     const personality = personalityFromMessage ?? (!generationPersonality ? this.selectedPersonality() : null);
-    const avatarUrl = personalityCoverUrl(
-      personality,
-      [],
-      this.imageGallery.getImageUrl.bind(this.imageGallery),
-    );
+    const avatarUrl = personalityCoverUrl(personality, [], this.imageGallery.getImageUrl.bind(this.imageGallery));
     const accentColor = personality
       ? personalityAccent(personality)
       : generationPersonality
@@ -970,11 +1149,6 @@ export class ChatPageComponent implements OnInit, OnDestroy {
       this.copyFeedback.set(null);
       this.clearCopyFeedbackTimer = null;
     }, 1800);
-  }
-
-  private isMobileViewport(): boolean {
-    const view = this.document.defaultView;
-    return !!view?.matchMedia('(max-width: 1023px)').matches;
   }
 
   private async writeToClipboard(text: string): Promise<boolean> {
@@ -1065,10 +1239,12 @@ export class ChatPageComponent implements OnInit, OnDestroy {
 
   private isHotkeyMatch(event: KeyboardEvent, hotkeyString: string, ritualId: string): boolean {
     const parsedHotkey = parseHotkey(hotkeyString);
-    if (event.ctrlKey !== parsedHotkey.modifiers.ctrl ||
-        event.shiftKey !== parsedHotkey.modifiers.shift ||
-        event.altKey !== parsedHotkey.modifiers.alt ||
-        event.metaKey !== parsedHotkey.modifiers.meta) {
+    if (
+      event.ctrlKey !== parsedHotkey.modifiers.ctrl ||
+      event.shiftKey !== parsedHotkey.modifiers.shift ||
+      event.altKey !== parsedHotkey.modifiers.alt ||
+      event.metaKey !== parsedHotkey.modifiers.meta
+    ) {
       this.resetHotkeySequence(ritualId);
       return false;
     }

@@ -6,6 +6,17 @@ HTTP API for **chats** and **chat messages** — the primary surface for sending
 
 ## Responsibilities
 
+- **Agent prompts** (`prompts.go`, ADR 0x042): `POST /chat/{chatId}/prompts/{promptId}/answer` records the person's answer to a question the running turn asked (ask_user or an MCP elicitation) through `PromptAgent`; 404 for another chat's or account's prompt, 409 when it no longer waits, 400 for an answer that does not fit.
+- **Follow-ups** (ADR 0x042): `CreateChatMessage` takes `steer: true` for a message sent while a turn runs, which that turn takes in at its next step.
+- **Document comments sent to the agent** (ADR 0x046): `CreateChatMessage` takes `comment` for a message that is a comment mentioning the agent (`comment_message.go`).
+  The file must be the user's (404 otherwise); the chat's agent is granted the file (`GrantFileEdit`; what the grant changed is put back if the turn cannot start (`UndoFileEditGrant`)), and the message gets a `comment_refs` link to the thread and a `FILE_COMMENT` context item (`filecomments.MentionContext`) with what the thread is on and the thread before the comment.
+  `GET /chat/{chatId}/file-edit-grants`, and `GET`/`DELETE /chat/{chatId}/file-edit-grants/{fileId}`, list, read and revoke a chat agent's grants (`comment_message.go`).
+- **MCP Apps** (`mcp_apps.go`, ADR 0x042): `GET /chat/{chatId}/tool-calls/{toolCallId}/app` returns a tool call's view (HTML with its CSP, the tool's input and result, `Cache-Control: no-store`) and `POST .../app/tools/call` runs the view's tool calls on its own connector (403 for a tool not visible to apps), through `MCPAppAgent`.
+- **Background notices** (`background_notices.go`, ADR 0x027 section 6): `GET /chat/{chatId}/background-notices` lists the chat's background work that failed or fell back and that the account hasn't dismissed, and `POST /chat/{chatId}/background-notices/{noticeId}/dismiss` hides one until its cause changes.
+  A notice states the step, the role it runs on (`role`, from the step) and the cause; the client says what to do about it, and shows a role's notices together.
+- **Loaded skills** (`skills.go`, ADR 0x035): `GET /chat/{chatId}/loaded-skills` lists the skills the agent loaded in the thread with `load_skill` (mode and message skills are not loaded state) and `DELETE /chat/{chatId}/loaded-skills/{ritualId}` unloads one, for the thread's Tools panel.
+- **Files in context** (`contextfiles.go`, ADR 0x043 §4): `GET /chat/{chatId}/context-files` returns `agent.ContextFilesForChat` for the thread's Files tab, plus the container status the private build reports; without an agent it returns an empty list.
+
 - **`Handler`:** `RegisterRoutes` mounts `/api/chat/...` (under parent `/api` from server).
   Key routes: list/create/get/update/patch/delete chat, chat messages CRUD, `welcome-message`, `mark-read`, `mark-all-read` (all of the caller's chats, one all-or-nothing update), export, **`import`**, `available-rituals`, file attachments on a chat, `context` for debugging.
 - List chats accepts `search`, which the datastore applies to chat names and checkpoint summaries.
@@ -25,14 +36,17 @@ HTTP API for **chats** and **chat messages** — the primary surface for sending
   Client-side zip extraction merges ChatGPT shards matching `conversations.json` / `conversations-NNN.json` (thread-complete chunks) before upload.
   Metrics (through `telemetry.Global()`): the staged payload size goes on `whatiff.file.size` (operation `chat_import`), the background run is tracked as a `chat_import` job (`TrackJob`, including a panic outcome), `parse` and `insert` are timed on `whatiff.file.operation.duration`, and conversation counts by outcome go on `whatiff.file.operation.items`.
 - **File attachments (`fileattachment.go`):** upload metrics are recorded inside the shared `handlerutils` upload helpers, so this handler does not count uploads itself.
+  An optional `folder` form field files the upload in a gallery folder (Save As from the chat-hosted file workspace, ADR 0x043 §3); an invalid or reserved folder is a 400 and the temp file is abandoned.
+  A stored upload is announced through `internal/filechange` with the chat id, so the private build can seed it into the conversation's container.
 - **Export (`export.go`):** the streamed ZIP's byte count is recorded on `whatiff.file.size` (operation `chat_export`); latency is left to the HTTP server metric.
 - **Lazy rehydration trigger (`GetChat`):** When an unarchived imported thread (`source` set, no checkpoint yet) is opened, the handler calls `agent.EnqueueThreadRehydration` to summarize it **and seed long-term memories** in the background (see `internal/agent`).
   Unarchiving alone does not start it, so a bulk restore costs nothing until a thread is opened; archived threads open read-only and never start it.
   `POST /chat/{id}/rehydrate` (`RehydrateChat`) starts it explicitly for the post-import picker.
   The claim is atomic, so repeated opens start one job.
   The frontend's post-import picker reuses this path: selecting threads simply PATCHes `archived=false` on each, so no dedicated "prepare" endpoint exists.
-- **Resuming a running turn:** `GET /chat/{chatId}/active-job` (`GetActiveChatJob`) returns the newest non-terminal `chat_message` job for any user turn in the chat, plus the `message_id` it answers (204 when idle).
-  The web client calls it whenever it (re)enters a thread, since job polls are scoped to the active thread and this is how a turn that kept running while the user was elsewhere gets its typing placeholder back.
+- **Resuming a running turn:** `GET /chat/{chatId}/active-job` (`GetActiveChatJob`) returns the turn job to follow in the chat (`datastore.FindActiveTurnJobForChat`), with its `job_type`, the `message_id` it answers, and for a scheduled run its `job_run` (ADR 0x040; a webhook background run or the welcome has none) (204 when idle).
+  That is a user's turn (`chat_message`) or a scheduled job's or webhook's run (`agent_job_run`); a run keyed by the chat id answers no saved message, so it has no `message_id` (ADR 0x039).
+  The web client calls it whenever it (re)enters a thread and every few seconds while an idle thread is open, since job polls are scoped to the active thread and nothing pushes a new turn to the client.
   The older per-message `.../chat-message/{messageId}/active-job` remains for callers that already know the turn.
 - **`MessageAgent` interface:** Decouples `CreateChatMessage` from concrete `*agent.Agent` for tests.
 - **`WelcomeMessageAgent` interface:** Decouples welcome-message async prompt enqueueing from concrete `*agent.Agent`.
@@ -62,7 +76,9 @@ HTTP API for **chats** and **chat messages** — the primary surface for sending
 ## Testing
 
 - `update_patch_test.go`, `mark_read_test.go`, `export_test.go`, `free_tier_quota_test.go`, `chatmessage_quota_test.go` — HTTP and quota behavior (including list `archived` query parsing and PATCH `archived`).
+- `chat_retry_test.go` covers `GetActiveChatJob`: a user turn with its message, a scheduled run with no message and its `job_run`, a chat-keyed run with no `job_run`, 204, 400 and 500.
 - `welcome_message_test.go` covers onboarding welcome endpoint eligibility and job enqueue behavior.
+- `background_notices_test.go` — listing a chat's notices, nothing for another account's chat, dismissing (404 for another account's), and bad IDs and no account refused.
 - `import_metrics_test.go` checks the chat import job outcome (including a timed-out run), stage timings, payload size and item counts.
 - `import_test.go` exercises the async import pipeline end-to-end (202 handoff, OpenAI + Anthropic happy paths, terminal job status on datastore failure); `import_unit_test.go` and `anthropic_import_test.go` cover the parsers and format detection.
 

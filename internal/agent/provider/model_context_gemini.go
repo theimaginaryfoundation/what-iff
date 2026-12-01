@@ -1,7 +1,6 @@
 package provider
 
 import (
-	"encoding/base64"
 	"fmt"
 	"strings"
 
@@ -36,6 +35,13 @@ func renderGeminiMessages(ctx *ModelContext) []openai.ChatCompletionMessageParam
 			messages = append(messages, openai.SystemMessage("Current Scratchpad contents:\n"+seg.Content))
 		case SegmentKindCheckpointSummary:
 			messages = append(messages, openai.SystemMessage("Conversation checkpoint summary:\n"+seg.Content))
+		case SegmentKindPreContext:
+			// With the other system material, after the scratchpad and summary.
+			messages = append(messages, openai.SystemMessage(seg.Content))
+		case SegmentKindPostContext:
+			// No developer role here: a user message just before the new turn, as for the other
+			// developer context.
+			messages = append(messages, openai.UserMessage(seg.Content))
 		case SegmentKindHistoryTurn:
 			if seg.Role == RoleAssistant {
 				messages = append(messages, openai.AssistantMessage(seg.Content))
@@ -49,7 +55,7 @@ func renderGeminiMessages(ctx *ModelContext) []openai.ChatCompletionMessageParam
 			)
 		case SegmentKindUserMessage, SegmentKindExpressionPortrait:
 			appendGeminiUserTurn(&messages, seg.Content, seg.UserImages)
-		case SegmentKindDeveloperContext, SegmentKindMood, SegmentKindAttachmentContext, SegmentKindToolResult:
+		case SegmentKindDeveloperContext, SegmentKindMood, SegmentKindSkills, SegmentKindSkillsIndex, SegmentKindAttachmentContext, SegmentKindToolResult:
 			if strings.TrimSpace(seg.Content) == "" {
 				break
 			}
@@ -89,7 +95,7 @@ func geminiUserMessageParts(text string, images []UserMessageImage) []openai.Cha
 		if strings.TrimSpace(mt) == "" {
 			mt = "image/jpeg"
 		}
-		url := fmt.Sprintf("data:%s;base64,%s", mt, base64.StdEncoding.EncodeToString(im.RawBytes))
+		url := imageDataURL(mt, im.RawBytes)
 		parts = append(parts, openai.ImageContentPart(openai.ChatCompletionContentPartImageImageURLParam{
 			URL: url,
 		}))

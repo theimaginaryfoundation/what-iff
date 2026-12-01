@@ -237,6 +237,32 @@ local-llm-up: ## Start the Ollama server (if not running) and pull LOCAL_LLM_MOD
 web: $(WEB_DIR)/node_modules/.stamp ## Run the Angular dev server (:4200)
 	@cd $(WEB_DIR) && npm start
 
+# The JupyterLite site that runs notebooks (ADR 0x043 §11). It must be served from an origin other
+# than the app's; JUPYTERLITE_HOST_ORIGINS lists the app origins allowed to talk to it.
+JUPYTERLITE_DIR := web/jupyterlite
+JUPYTERLITE_HOST_ORIGINS ?= http://localhost:4200,http://127.0.0.1:4200
+
+.PHONY: jupyterlite
+jupyterlite: ## Build the JupyterLite site that runs notebooks into web/jupyterlite/dist
+	@test -d $(JUPYTERLITE_DIR)/.venv || python3 -m venv $(JUPYTERLITE_DIR)/.venv
+	@cd $(JUPYTERLITE_DIR) && .venv/bin/pip install -q -r requirements.txt
+	@cd $(JUPYTERLITE_DIR)/extension && npm ci --no-audit --no-fund && PATH="$(CURDIR)/$(JUPYTERLITE_DIR)/.venv/bin:$$PATH" npm run -s build
+	@cd $(JUPYTERLITE_DIR) && .venv/bin/jupyter lite build
+	@python3 -c "import json,sys; p='$(JUPYTERLITE_DIR)/dist/jupyter-lite.json'; d=json.load(open(p)); d['jupyter-config-data']['whatiffHostOrigins']='$(JUPYTERLITE_HOST_ORIGINS)'; json.dump(d,open(p,'w'),indent=2)"
+
+# The draw.io site the file workspace embeds for .drawio files (ADR 0x049): one pinned release,
+# checked against its SHA-256, served from an origin other than the app's.
+DRAWIO_VERSION := v32.6.10
+DRAWIO_SHA256 := a57b06b3b6a876a351dacfe65d027d9509319cd030e9bacf6ae04a034d66a38f
+
+.PHONY: diagrams-site
+diagrams-site: ## Build the draw.io site for .drawio files into web/diagrams/dist
+	@scripts/build-diagrams-site.sh $(DRAWIO_VERSION) $(DRAWIO_SHA256)
+
+.PHONY: jupyterlite-serve
+jupyterlite-serve: ## Serve the built JupyterLite site on :4203 for local development
+	@python3 -m http.server 4203 --bind 127.0.0.1 --directory $(JUPYTERLITE_DIR)/dist
+
 .PHONY: web-e2e
 web-e2e: $(WEB_DIR)/node_modules/.stamp ## Run Playwright frontend E2E tests (requires the API already running on :8080 — see web/app/e2e/README.md)
 	@cd $(WEB_DIR) && npm run e2e
@@ -421,6 +447,12 @@ check-skill-symlinks: ## Verify .claude/skills/ symlinks match .agents/skills/ a
 .PHONY: mock-e2e
 mock-e2e: ## Hermetic backend end-to-end test (isolated DB, mock LLM)
 	@./scripts/mock-e2e.sh
+
+MCPJAM_CLI_VERSION ?= 7.0.0
+
+.PHONY: mcp-apps-conformance
+mcp-apps-conformance: ## MCPJam MCP Apps conformance against cmd/mcp-demo-server (MCPJAM_REPORTER=junit-xml for a JUnit report on stdout)
+	@MCPJAM_CLI_VERSION=$(MCPJAM_CLI_VERSION) ./scripts/mcp-apps-conformance.sh
 
 # =============================================================================
 # TEMPORARY: local replay of the PR CI checks (GitHub Actions minutes are

@@ -12,6 +12,7 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/featuregate"
 	"github.com/theimaginaryfoundation/what-iff/internal/middleware"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
+	"github.com/theimaginaryfoundation/what-iff/internal/modeltypes"
 
 	"go.uber.org/zap"
 )
@@ -29,6 +30,9 @@ type createAgentJobToolArgs struct {
 	ThreadID         string   `json:"thread_id,omitempty"`
 	// FollowUserTimezone is set only when the user asks for the job to follow them when they travel.
 	FollowUserTimezone bool `json:"follow_user_timezone,omitempty"`
+	// Parameters define the prompt's {{name}} placeholders; ParameterValues fill them (ADR 0x044).
+	Parameters      []modeltypes.JobParameter `json:"parameters,omitempty"`
+	ParameterValues []jobParamValueArg        `json:"parameter_values,omitempty"`
 }
 
 type createAgentJobToolResult struct {
@@ -39,11 +43,15 @@ type createAgentJobToolResult struct {
 	RunAt        *time.Time                  `json:"run_at,omitempty"`
 	Timezone     string                      `json:"timezone,omitempty"`
 	// FollowsUserTimezone is true when the job follows the user's current timezone.
-	FollowsUserTimezone bool       `json:"follows_user_timezone,omitempty"`
-	HumanSummary        string     `json:"human_summary,omitempty"`
-	NextRunAt           *time.Time `json:"next_run_at,omitempty"`
-	ThreadID            string     `json:"thread_id,omitempty"`
-	Error               string     `json:"error,omitempty"`
+	FollowsUserTimezone bool                  `json:"follows_user_timezone,omitempty"`
+	HumanSummary        string                `json:"human_summary,omitempty"`
+	NextRunAt           *time.Time            `json:"next_run_at,omitempty"`
+	ThreadID            string                `json:"thread_id,omitempty"`
+	Status              models.AgentJobStatus `json:"status,omitempty"`
+	// MissingParameters are the parameters still without a value (ADR 0x044).
+	MissingParameters []string `json:"missing_parameters,omitempty"`
+	Note              string   `json:"note,omitempty"`
+	Error             string   `json:"error,omitempty"`
 }
 
 func (a *Agent) createAgentJobTool(ctx context.Context, chat *models.Chat, args []byte) (string, error) {
@@ -85,6 +93,11 @@ func (a *Agent) createAgentJobTool(ctx context.Context, chat *models.Chat, args 
 		})
 	}
 
+	paramValues, err := mergeJobParamValues(nil, toolArgs.ParameterValues)
+	if err != nil {
+		return marshalAgentJobToolResult(createAgentJobToolResult{Success: false, Error: err.Error()})
+	}
+
 	// Where the job runs: thread_id names a conversation ("current", an id, or "new");
 	// use_current_thread is the older way to say "current" and still works on its own.
 	threadArg := strings.TrimSpace(toolArgs.ThreadID)
@@ -117,7 +130,7 @@ func (a *Agent) createAgentJobTool(ctx context.Context, chat *models.Chat, args 
 	}
 
 	now := time.Now()
-	preview, err := schedule.Parse(ctx, a.OpenAIProvider, chat.UserID, scheduleInput, tz, now)
+	preview, err := schedule.Parse(ctx, a, chat.UserID, scheduleInput, tz, now)
 	if err != nil {
 		return marshalAgentJobToolResult(createAgentJobToolResult{
 			Success: false,
@@ -143,6 +156,9 @@ func (a *Agent) createAgentJobTool(ctx context.Context, chat *models.Chat, args 
 		Status:             models.AgentJobStatusActive,
 		NextRunAt:          nextRunAt,
 		RunCount:           0,
+
+		Parameters:      toolArgs.Parameters,
+		ParameterValues: paramValues,
 	}
 
 	newJob.ChatID = thread
@@ -152,6 +168,7 @@ func (a *Agent) createAgentJobTool(ctx context.Context, chat *models.Chat, args 
 		m, err := a.resolveModelByReference(ctx, chosenModel, modelResolverOptions{
 			AllowDisplayName: true,
 			AllowPrefixMatch: true,
+			UserID:           chat.UserID,
 		})
 		if err != nil {
 			return marshalAgentJobToolResult(createAgentJobToolResult{
@@ -164,6 +181,9 @@ func (a *Agent) createAgentJobTool(ctx context.Context, chat *models.Chat, args 
 	}
 
 	created, err := a.ds.CreateAgentJob(ctx, chat.UserID, newJob)
+	if msg := jobParamsToolError(err); msg != "" {
+		return marshalAgentJobToolResult(createAgentJobToolResult{Success: false, Error: msg})
+	}
 	if err != nil {
 		a.logger.Error("failed to create agent job via tool",
 			zap.String("user_id", chat.UserID.String()),
@@ -197,6 +217,10 @@ func (a *Agent) createAgentJobTool(ctx context.Context, chat *models.Chat, args 
 		FollowsUserTimezone: created.FollowUserTimezone,
 		HumanSummary:        preview.HumanSummary,
 		NextRunAt:           created.NextRunAt,
+		Status:              created.Status,
+
+		MissingParameters: created.MissingParameters,
+		Note:              missingParamsNote(created.MissingParameters),
 	}
 	if created.ChatID != nil {
 		result.ThreadID = created.ChatID.String()

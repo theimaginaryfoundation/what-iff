@@ -328,7 +328,8 @@ func newMCPLifecycleAgentFixture(t *testing.T, serverURL string) (*Agent, *chatC
 			context_scope text NOT NULL DEFAULT 'account',
 			user_chats uuid NOT NULL,
 			reasoning_effort text,
-			agent_loop text
+			agent_loop text,
+			voice_autoplay bool NULL
 		)`,
 		`CREATE TABLE mcp_servers (
 			id uuid PRIMARY KEY,
@@ -345,6 +346,11 @@ func newMCPLifecycleAgentFixture(t *testing.T, serverURL string) (*Agent, *chatC
 			oauth_client_secret text,
 			oauth_scopes json,
 			oauth_pkce_policy text NOT NULL DEFAULT 'supported',
+			oauth_resource text NOT NULL DEFAULT '',
+			oauth_issuer text NOT NULL DEFAULT '',
+			oauth_iss_param_supported bool NOT NULL DEFAULT false,
+			oauth_client_registration text NOT NULL DEFAULT '',
+			oauth_token_auth_method text NOT NULL DEFAULT '',
 			oauth_access_token text,
 			oauth_refresh_token text,
 			oauth_access_token_expires_at datetime,
@@ -373,10 +379,25 @@ func newMCPLifecycleAgentFixture(t *testing.T, serverURL string) (*Agent, *chatC
 			description text NOT NULL,
 			content text NOT NULL,
 			hotkeys text NOT NULL,
-			agent_job_rituals uuid,
-			mood_rituals uuid,
+			slug text NOT NULL DEFAULT '',
+			license text NOT NULL DEFAULT '',
+			compatibility text NOT NULL DEFAULT '',
+			metadata json,
+			allowed_tools json,
+			disable_model_invocation bool NOT NULL DEFAULT false,
+			user_invocable bool NOT NULL DEFAULT true,
 			ritual_personality uuid,
 			user_rituals uuid NOT NULL
+		)`,
+		`CREATE TABLE mood_rituals (
+			mood_id uuid NOT NULL,
+			ritual_id uuid NOT NULL,
+			PRIMARY KEY (mood_id, ritual_id)
+		)`,
+		`CREATE TABLE agent_job_rituals (
+			agent_job_id uuid NOT NULL,
+			ritual_id uuid NOT NULL,
+			PRIMARY KEY (agent_job_id, ritual_id)
 		)`,
 		`CREATE TABLE ritual_mcp_servers (
 			ritual_id uuid NOT NULL,
@@ -421,7 +442,7 @@ func newMCPLifecycleAgentFixture(t *testing.T, serverURL string) (*Agent, *chatC
 	agent := &Agent{
 		ds:        ds,
 		logger:    zap.NewNop(),
-		mcpClient: mcpclient.New(nil, nil),
+		mcpClient: mcpclient.New(loopbackMCPHTTPClient(), nil),
 	}
 	chatCtx := &chatContext{
 		userID: userID,

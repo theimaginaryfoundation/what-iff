@@ -617,7 +617,7 @@ func TestRecallFetchMemoryByID(t *testing.T) {
 }
 
 func TestRecallFetchByFilenameExactVsFuzzy(t *testing.T) {
-	exact := &models.FileAttachment{ID: uuid.New(), Name: "vix_steering_buckets.md"}
+	exact := &models.FileAttachment{ID: uuid.New(), Name: "vix_steering_buckets.md", ChunkStatus: "chunked"}
 	other := &models.FileAttachment{ID: uuid.New(), Name: "notes_about_vix.md"}
 
 	// Fuzzy-only match: the filter surfaces `other`, but its name isn't exact -> suggestion note.
@@ -719,7 +719,7 @@ func TestRecallFetchImageAttachesToContext(t *testing.T) {
 // Non-image files must still return chunks (not attachments), unaffected by the image path.
 func TestRecallFetchNonImageReturnsChunksNotAttachments(t *testing.T) {
 	faID := uuid.New()
-	fa := &models.FileAttachment{ID: faID, Name: "notes.md", FileType: "text/markdown"}
+	fa := &models.FileAttachment{ID: faID, Name: "notes.md", FileType: "text/markdown", ChunkStatus: "chunked"}
 	store := &fakeRecallStore{
 		fileByID:     map[uuid.UUID]*models.FileAttachment{faID: fa},
 		chunksForAtt: []datastore.FileChunkResult{{FileName: fa.Name, Sequence: 0, Content: "body"}},
@@ -1422,6 +1422,25 @@ func TestParseBookmarkFetchTargetAndBuilder(t *testing.T) {
 	require.Error(t, err)
 }
 
+// A bookmarked message that was taken back (superseded) is out of the conversation: fetching its
+// bookmark fails as for a message that is not there, and its text is not returned.
+func TestRecallFetchBookmark_RefusesASupersededMessage(t *testing.T) {
+	chat := recallTestChat()
+	live := &models.ChatMessage{ID: uuid.New(), ChatID: chat.ID, Message: "LIVE-TEXT", Bookmarked: true}
+	gone := time.Now()
+	taken := &models.ChatMessage{ID: uuid.New(), ChatID: chat.ID, Message: "TAKEN-BACK-TEXT", Bookmarked: true, SupersededAt: &gone}
+	rt := newTestRecallTool(&fakeRecallStore{messages: []*models.ChatMessage{live, taken}})
+
+	out, _, _, err := rt.Recall(context.Background(), chat, []byte(`{"mode":"fetch","target":"`+bookmarkFetchTarget(chat.ID, live.ID)+`"}`))
+	require.NoError(t, err)
+	require.Contains(t, out, "LIVE-TEXT")
+
+	out, _, _, err = rt.Recall(context.Background(), chat, []byte(`{"mode":"fetch","target":"`+bookmarkFetchTarget(chat.ID, taken.ID)+`"}`))
+	require.NoError(t, err)
+	require.NotContains(t, out, "TAKEN-BACK-TEXT")
+	require.NotEmpty(t, decodeRecall(t, out).Error)
+}
+
 func TestConversationWindow_UsesCursorBounds(t *testing.T) {
 	now := time.Now().UTC()
 	min := now.Add(-2 * time.Hour).Format(time.RFC3339Nano)
@@ -1433,4 +1452,29 @@ func TestConversationWindow_UsesCursorBounds(t *testing.T) {
 	require.NotNil(t, window.Max)
 	require.Equal(t, min, window.Min.UTC().Format(time.RFC3339Nano))
 	require.Equal(t, max, window.Max.UTC().Format(time.RFC3339Nano))
+}
+
+// A text file with no chunks (an agent file, or an upload not chunked yet) is read straight from the
+// object store; a chunked one still pages through chunks.
+func TestRecallFetchUnchunkedTextReadsTheObject(t *testing.T) {
+	userID := uuid.New()
+	journalKey := storage.AgentFileKeyPrefix(userID) + "journal.md"
+	agentFile := &models.FileAttachment{ID: uuid.New(), UserID: userID, Name: "journal.md", FileType: "text/markdown", S3Key: journalKey, Origin: models.FileOriginAgent}
+	pending := &models.FileAttachment{ID: uuid.New(), Name: "brief.txt", FileType: "text/plain", S3Key: "k/brief", ChunkStatus: "pending"}
+	rt := newTestRecallTool(&fakeRecallStore{
+		fileByID:     map[uuid.UUID]*models.FileAttachment{agentFile.ID: agentFile, pending.ID: pending},
+		chunksForAtt: []datastore.FileChunkResult{{FileName: "unexpected", Content: "chunk"}},
+	})
+	rt.fileStore = &memObjects{objs: map[string][]byte{journalKey: []byte("# Journal\n"), "k/brief": []byte("Ship it.")}}
+
+	for _, tc := range []struct {
+		fa   *models.FileAttachment
+		want string
+	}{{agentFile, "# Journal\n"}, {pending, "Ship it."}} {
+		out, _, _, err := rt.Recall(context.Background(), recallTestChat(), []byte(`{"mode":"fetch","target":"`+tc.fa.ID.String()+`"}`))
+		require.NoError(t, err)
+		res := decodeRecall(t, out)
+		require.Len(t, res.Chunks, 1, tc.fa.Name)
+		require.Equal(t, tc.want, res.Chunks[0].Text)
+	}
 }

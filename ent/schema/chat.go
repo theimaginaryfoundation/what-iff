@@ -54,6 +54,11 @@ func (Chat) Fields() []ent.Field {
 			Optional().
 			Validate(modeltypes.ValidateChatTags).
 			Comment("User-defined labels for this chat thread; max 10 tags with max 10 characters per tag"),
+		// Whether this chat's replies are read aloud as they arrive (ADR 0x052 §9): NULL follows
+		// the personality's voice_autoplay.
+		field.Bool("voice_autoplay").
+			Optional().
+			Nillable(),
 		field.Bool("is_favorite").
 			Default(false).
 			Comment("Whether this thread is marked as a user favorite"),
@@ -75,7 +80,7 @@ func (Chat) Fields() []ent.Field {
 			Comment("How much of the account the chat may read (models.ContextScope). 'account' (the default) reads everything, as any chat. 'sandbox' reads nothing outside itself: only memories created in it, no other conversations, scratchpad or account-wide files, jobs, skills or personalities, and it writes only Chat-scoped memories. Set at creation; a chat can leave the sandbox but never enter one later."),
 		field.String("rehydration_state").
 			Optional().
-			Comment("Lazy-summarization lifecycle for imported threads: ''/'pending'/'processing'/'ready'/'failed'. Empty means no rehydration needed (e.g. native threads)"),
+			Comment("Lazy-summarization lifecycle for imported threads: ''/'pending'/'processing'/'ready'/'failed', or 'stale' when remote sync appended more past the summary than a reply reads (the next use catches it up). Empty means no rehydration needed (e.g. native threads)"),
 	}, turnSettingFields("thread")...)
 }
 
@@ -95,6 +100,9 @@ func (Chat) Edges() []ent.Edge {
 		edge.To("safety_violation_events", SafetyViolationEvent.Type).
 			Annotations(entsql.OnDelete(entsql.SetNull)),
 		edge.To("mcp_servers", MCPServer.Type),
+		// Files of the user's this chat's agent may change (ADR 0x046).
+		edge.To("file_edit_grants", FileEditGrant.Type).
+			Annotations(entsql.OnDelete(entsql.Cascade)),
 		edge.To("model", Model.Type).
 			Unique(),
 		edge.To("personality", Personality.Type).

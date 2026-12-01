@@ -6,6 +6,7 @@ import (
 
 	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/handlerutils"
+	"github.com/theimaginaryfoundation/what-iff/internal/metering"
 	"github.com/theimaginaryfoundation/what-iff/internal/middleware"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 
@@ -17,13 +18,17 @@ import (
 type Handler struct {
 	ds     *datastore.Datastore
 	logger *zap.Logger
+	// tiersApply reports whether model subscription tiers mean anything here;
+	// when they do not, the list omits them. A field so tests can set it.
+	tiersApply func() bool
 }
 
 // NewHandler creates a new model handler instance
 func NewHandler(ds *datastore.Datastore, logger *zap.Logger) *Handler {
 	return &Handler{
-		ds:     ds,
-		logger: logger,
+		ds:         ds,
+		logger:     logger,
+		tiersApply: metering.Linked,
 	}
 }
 
@@ -37,6 +42,9 @@ func (h *Handler) RegisterRoutes(router *mux.Router) {
 // ListModels lists models. Authenticated users receive a catalog filtered by
 // enable_experimental_models; unauthenticated callers see the default catalog
 // (experimental providers hidden, same as enable_experimental_models=false).
+// Subscription tiers are included only where they apply (metering.Linked).
+// kind=speech or kind=transcription lists the voice or dictation models the
+// account can use instead (ADR 0x052); chat models are the default.
 func (h *Handler) ListModels(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 
@@ -44,15 +52,32 @@ func (h *Handler) ListModels(w http.ResponseWriter, r *http.Request) {
 		modelList []*models.Model
 		err       error
 	)
-	if userID, ok := middleware.GetUserIDFromContext(ctx); ok {
+	kind := models.ModelKind(r.URL.Query().Get("kind"))
+	userID, signedIn := middleware.GetUserIDFromContext(ctx)
+	switch {
+	case kind != "" && !kind.Valid():
+		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Unknown model kind", nil)
+		return
+	case kind.IsAudio() && !signedIn:
+		// Voice and dictation models are chosen in settings, which need an account.
+		modelList = []*models.Model{}
+	case kind.IsAudio():
+		modelList, err = h.ds.ListAudioModelsForUser(ctx, userID, kind)
+	case signedIn:
 		modelList, err = h.ds.ListModelsForUser(ctx, userID)
-	} else {
+	default:
 		modelList, err = h.ds.ListModelsDefault(ctx)
 	}
 	if err != nil {
 		h.logger.Error("failed to list models", zap.Error(err))
 		handlerutils.RespondWithError(w, h.logger, http.StatusInternalServerError, handlerutils.CodeNotSet, "Failed to list models", err)
 		return
+	}
+
+	if !h.tiersApply() {
+		for _, m := range modelList {
+			m.SubscriptionTier = ""
+		}
 	}
 
 	json.NewEncoder(w).Encode(modelList)
