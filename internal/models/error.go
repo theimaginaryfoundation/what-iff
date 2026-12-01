@@ -49,8 +49,19 @@ const (
 	// Specific — stable contracts clients may branch on. These three predate
 	// this ADR and keep their original spelling. The handler packages still
 	// define their own copies; those collapse onto these in phase 2.
-	ErrCodeMessageTooLong      = "message_too_long"
-	ErrCodeQuotaExceeded       = "quota_exceeded"
+	ErrCodeMessageTooLong = "message_too_long"
+	ErrCodeQuotaExceeded  = "quota_exceeded"
+	// ErrCodeModelWrongKind is a model chosen for a use its kind doesn't serve: a voice
+	// or dictation model for chat, or a chat model for dictation (ADR 0x052).
+	ErrCodeModelWrongKind = "model_wrong_kind"
+	// ErrCodeAudioFormatUnsupported is a dictated clip in a format the dictation model
+	// doesn't take; the client records WAV for that model instead (ADR 0x052 §10).
+	ErrCodeAudioFormatUnsupported = "audio_format_unsupported"
+	// ErrCodeClipTooLong is a dictated clip longer or larger than the dictation model takes.
+	ErrCodeClipTooLong = "clip_too_long"
+	// ErrCodeVoiceUnavailable is a reply that can't be read aloud: its personality has no
+	// voice, or the voice's model is gone, unusable, or no longer offers it (ADR 0x052).
+	ErrCodeVoiceUnavailable    = "voice_unavailable"
 	ErrCodeSystemPromptTooLong = "system_prompt_too_long"
 	// ErrCodeBuzzTermsRequired: a Buzz community has join terms the owner has not yet
 	// accepted for the persona; details.policy carries them (ADR 0x028).
@@ -62,6 +73,16 @@ const (
 	// ErrCodeJobNeedsValues: the job can't be activated or run until every parameter has a value
 	// (ADR 0x044). Answered with 409; details is {"missing_parameters": [...]}.
 	ErrCodeJobNeedsValues = "job_needs_values"
+
+	// ErrCodeMCPOAuthNotRequired: an MCP server whose sign-in was to be discovered didn't
+	// ask for any (issue #517); it needs no authentication, or a token.
+	ErrCodeMCPOAuthNotRequired = "mcp_oauth_not_required"
+	// ErrCodeMCPOAuthClientIDRequired: an MCP server's sign-in was discovered, but its
+	// authorization server can't register this app by itself: a client ID has to be typed in.
+	ErrCodeMCPOAuthClientIDRequired = "mcp_oauth_client_id_required"
+	// ErrCodeMCPOAuthDiscoveryFailed: an MCP server's sign-in settings couldn't be read from
+	// it; the message says why, and they can be entered by hand.
+	ErrCodeMCPOAuthDiscoveryFailed = "mcp_oauth_discovery_failed"
 
 	// ErrCodeProviderNotConfigured: the request needed a model provider the
 	// account has no key for. Details is {"provider": "<name>"}.
@@ -148,6 +169,10 @@ var AllErrorCodes = []string{
 	ErrCodeUtilityModelNotSet,
 	ErrCodeUtilityRoleOff,
 	ErrCodeUtilityModelUnavailable,
+	ErrCodeModelWrongKind,
+	ErrCodeAudioFormatUnsupported,
+	ErrCodeClipTooLong,
+	ErrCodeVoiceUnavailable,
 	ErrCodeReauthenticationRequired,
 	ErrCodeProviderUnreachable,
 	ErrCodeProviderKeyRejected,
@@ -159,6 +184,9 @@ var AllErrorCodes = []string{
 	ErrCodeConnectionNameTaken,
 	ErrCodeModelNameTaken,
 	ErrCodeNoModelSelected,
+	ErrCodeMCPOAuthNotRequired,
+	ErrCodeMCPOAuthClientIDRequired,
+	ErrCodeMCPOAuthDiscoveryFailed,
 }
 
 // genericErrorCodes maps HTTP statuses to their generic code.

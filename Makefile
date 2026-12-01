@@ -259,6 +259,22 @@ DRAWIO_SHA256 := a57b06b3b6a876a351dacfe65d027d9509319cd030e9bacf6ae04a034d66a38
 diagrams-site: ## Build the draw.io site for .drawio files into web/diagrams/dist
 	@scripts/build-diagrams-site.sh $(DRAWIO_VERSION) $(DRAWIO_SHA256)
 
+# The preview site that serves web projects (ADR 0x050 §3): our host page and service worker,
+# served from an origin other than the app's. PREVIEW_HOST_ORIGINS lists the app (and share site, ADR 0x051) origins that may
+# frame it (comma-separated); the checked-in web/preview/site/config.js is the local one.
+PREVIEW_HOST_ORIGINS ?= http://localhost:4200,http://localhost:4204
+
+.PHONY: preview-site
+preview-site: ## Build the preview site for web projects into web/preview/dist (PREVIEW_HOST_ORIGINS=...)
+	@rm -rf web/preview/dist && mkdir -p web/preview/dist
+	@cp web/preview/site/index.html web/preview/site/host.js web/preview/site/sw.js web/preview/dist/
+	@python3 -c "import json,sys; origins=[o.strip() for o in sys.argv[1].split(',') if o.strip()]; open('web/preview/dist/config.js','w').write('// Written by make preview-site (ADR 0x050 §3).\nwindow.WHATIFF_PREVIEW_HOST_ORIGINS = ' + json.dumps(origins) + ';\n')" '$(PREVIEW_HOST_ORIGINS)'
+	@echo "✅ preview site in web/preview/dist (host origins: $(PREVIEW_HOST_ORIGINS))"
+
+.PHONY: preview-site-test
+preview-site-test: ## Test the preview site's worker and host page (node --test, no deps, no browser)
+	@node --test --test-force-exit web/preview/site/*.test.mjs
+
 .PHONY: jupyterlite-serve
 jupyterlite-serve: ## Serve the built JupyterLite site on :4203 for local development
 	@python3 -m http.server 4203 --bind 127.0.0.1 --directory $(JUPYTERLITE_DIR)/dist
@@ -447,6 +463,12 @@ check-skill-symlinks: ## Verify .claude/skills/ symlinks match .agents/skills/ a
 .PHONY: mock-e2e
 mock-e2e: ## Hermetic backend end-to-end test (isolated DB, mock LLM)
 	@./scripts/mock-e2e.sh
+
+MCPJAM_CLI_VERSION ?= 7.0.0
+
+.PHONY: mcp-apps-conformance
+mcp-apps-conformance: ## MCPJam MCP Apps conformance against cmd/mcp-demo-server (MCPJAM_REPORTER=junit-xml for a JUnit report on stdout)
+	@MCPJAM_CLI_VERSION=$(MCPJAM_CLI_VERSION) ./scripts/mcp-apps-conformance.sh
 
 # =============================================================================
 # TEMPORARY: local replay of the PR CI checks (GitHub Actions minutes are

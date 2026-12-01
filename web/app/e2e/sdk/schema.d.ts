@@ -4722,11 +4722,13 @@ export interface paths {
         };
         /**
          * List available models
-         * @description Returns a list of active AI models that users can select from
+         * @description Returns the active chat models the caller can select. With `kind=speech` or `kind=transcription`, the voice or dictation models the account can use instead (ADR 0x052); those need an account, and are empty without one.
          */
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    kind?: components["schemas"]["ModelKind"];
+                };
                 header?: never;
                 path?: never;
                 cookie?: never;
@@ -4764,6 +4766,616 @@ export interface paths {
         };
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/speech/dictation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Whether the account can dictate, and on what model
+         * @description The account's dictation model (the `transcription` utility role, ADR 0x052): the formats it takes and the longest clip, so the composer records what it accepts. With none, `available` is false and `code` says why; the composer then shows no microphone.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The dictation model, or why there is none */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["DictationModel"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/speech/transcriptions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Transcribe a dictated clip
+         * @description Transcribes one clip on the account's dictation model, metered as one `transcription`. The clip is never stored. Clips are PCM WAV (16 kHz mono is what the composer records): the billed length is read from the audio data, so another format, or a header whose rates don't agree, is refused with `audio_format_unsupported`.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "multipart/form-data": {
+                        /** Format: binary */
+                        audio: string;
+                        /** @enum {string} */
+                        format: "wav";
+                        /**
+                         * Format: uuid
+                         * @description The chat the clip is for, for usage records; ignored unless it is the caller's.
+                         */
+                        chat_id?: string;
+                        /** @description An optional BCP-47 hint, such as the account's locale. */
+                        language?: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description The transcript */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            text: string;
+                        };
+                    };
+                };
+                /** @description No clip, or no known format (`audio_format_unsupported`) */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Dictation isn't available on this account */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description No dictation model can run (`utility_model_not_set`, `utility_role_off`, `utility_model_unavailable`, or `provider_not_configured`) */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Longer or larger than the model takes (`clip_too_long`) */
+                413: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Not a PCM WAV clip, or a dictation model that takes no WAV (`audio_format_unsupported`) */
+                415: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Out of credits (`quota_exceeded`) */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description The provider couldn't transcribe it */
+                502: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/speech/messages/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Read a reply aloud
+         * @description The reply's speech track in its chat's personality's voice, started if it isn't there yet (ADR 0x052 §7). Only the reply's final round is read. Poll the track while it is `open`; segments arrive in order.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The track */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SpeechTrack"];
+                    };
+                };
+                /** @description Message not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Not a reply, or no usable voice (`voice_unavailable`) */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/speech/tracks/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A speech track and its segments so far
+         * @description Polled while the track is `open`. A saved reply's track that has lost its worker (the instance it ran on went away) gets another, so polling always moves on; one that can't go on (its reply or voice gone) comes back `failed`.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The track */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SpeechTrack"];
+                    };
+                };
+                /** @description Track not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/speech/tracks/{id}/segments/{seq}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One segment's audio
+         * @description A segment can be withdrawn and made again at the same seq, so the audio is answered with an ETag naming its version and `Cache-Control: private, no-cache`: a client may keep it but asks each time, and an If-None-Match naming the version stored is answered 304.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: {
+                    "If-None-Match"?: string;
+                };
+                path: {
+                    id: string;
+                    seq: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The audio */
+                200: {
+                    headers: {
+                        ETag?: string;
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "audio/mpeg": string;
+                        "audio/wav": string;
+                    };
+                };
+                /** @description The client has this version already */
+                304: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Segment not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/speech/tracks/{id}/claim": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Claim a pending track to play aloud
+         * @description Moves a pending track to played for this client (ADR 0x052 §9). Only one client gets it; the rest are answered `claimed: false` and play nothing. A track more than a day old is skipped instead. Claimed after its turn, the track is made from the saved reply; during its turn, it is read as the reply streams.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The track, and whether this client got it */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            claimed: boolean;
+                            track: components["schemas"]["SpeechTrack"];
+                        };
+                    };
+                };
+                /** @description Track not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/speech/tracks/{id}/skip": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Skip a pending track
+         * @description It won't be read out on arrival, and keeps its Listen button.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Skipped */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/speech/chats/{id}/pending": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The chat's replies waiting to be read out on arrival
+         * @description Newest first. The client plays the newest, and skips the rest.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The pending tracks */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SpeechTrack"][];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/speech/chats/{id}/autoplay": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set whether a chat's replies are read aloud as they arrive
+         * @description Overrides the personality's default; null follows it again. When the chat no longer reads replies aloud, its pending tracks are skipped.
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        autoplay: boolean | null;
+                    };
+                };
+            };
+            responses: {
+                /** @description The chat */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Chat"];
+                    };
+                };
+                /** @description Chat not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/speech/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Try a voice
+         * @description Reads up to 300 characters aloud in a voice not yet saved, for the personality page. Billed like any synthesis; not stored.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["PersonalityVoice"] & {
+                        text: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description The audio */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "audio/mpeg": string;
+                        "audio/wav": string;
+                    };
+                };
+                /** @description No model, voice or text, or too much text */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description The voice can't be used (`voice_unavailable`) */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Out of credits (`quota_exceeded`) */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
         delete?: never;
         options?: never;
         head?: never;
@@ -5829,14 +6441,6 @@ export interface paths {
                         /** @description Optional hex accent color for this personality (for example */
                         accent_color?: string | null;
                         thumbnail_circle?: components["schemas"]["PersonalityThumbnailCircle"];
-                        /** @description Default autoplay behavior for TTS when using this personality. */
-                        tts_autoplay_default?: boolean;
-                        /** @description Voice preset used for TTS. */
-                        voice?: string;
-                        /** @description Optional voice-style instruction passed to TTS synthesis. */
-                        voice_style?: string;
-                        /** @description Voice speed multiplier used for TTS. */
-                        voice_speed?: number;
                     };
                 };
             };
@@ -6864,6 +7468,102 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/personality/{id}/voice": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set a personality's voice
+         * @description A speech model the account can use, one of the voices it offers, and a style (ADR 0x052 §5). Answers the personality.
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["PersonalityVoice"];
+                };
+            };
+            responses: {
+                /** @description The personality, with its voice */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Personality"];
+                    };
+                };
+                /** @description Not a voice the account can use, a voice the model doesn't offer, or an overlong style */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Personality not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        post?: never;
+        /** Clear a personality's voice */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The personality, without a voice */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Personality"];
+                    };
+                };
+                /** @description Personality not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/personality/{id}": {
         parameters: {
             query?: never;
@@ -6945,14 +7645,6 @@ export interface paths {
                         /** @description Optional hex accent color for this personality (for example */
                         accent_color?: string | null;
                         thumbnail_circle?: components["schemas"]["PersonalityThumbnailCircle"];
-                        /** @description Default autoplay behavior for TTS when using this personality. */
-                        tts_autoplay_default?: boolean;
-                        /** @description Voice preset used for TTS. */
-                        voice?: string;
-                        /** @description Optional voice-style instruction passed to TTS synthesis. */
-                        voice_style?: string;
-                        /** @description Voice speed multiplier used for TTS. */
-                        voice_speed?: number;
                     };
                 };
             };
@@ -9610,8 +10302,6 @@ export interface paths {
                          * @enum {string}
                          */
                         context_scope?: "account" | "sandbox";
-                        /** @description Optional per-chat TTS autoplay override. Null/omitted means inherit personality default. */
-                        tts_autoplay_override?: boolean | null;
                     };
                 };
             };
@@ -9645,258 +10335,6 @@ export interface paths {
                 };
                 /** @description Personality or model not found / not owned by user */
                 404: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["Error"];
-                    };
-                };
-            };
-        };
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/speech/stt/session": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Start STT session
-         * @description Starts a session for chunked speech-to-text uploads.
-         */
-        post: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
-                cookie?: never;
-            };
-            requestBody?: {
-                content: {
-                    "application/json": components["schemas"]["SpeechSTTSessionStartRequest"];
-                };
-            };
-            responses: {
-                /** @description STT session started */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["SpeechSTTSessionResponse"];
-                    };
-                };
-                /** @description Unauthorized */
-                401: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["Error"];
-                    };
-                };
-            };
-        };
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/speech/stt/session/{id}/chunk": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Upload STT audio chunk
-         * @description Uploads one audio chunk and returns transcript delta and accumulated transcript.
-         */
-        post: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path: {
-                    id: string;
-                };
-                cookie?: never;
-            };
-            requestBody: {
-                content: {
-                    "multipart/form-data": {
-                        /** Format: binary */
-                        audio?: string;
-                        duration_seconds?: number;
-                    };
-                };
-            };
-            responses: {
-                /** @description STT chunk transcribed */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["SpeechSTTSessionResponse"];
-                    };
-                };
-                /** @description Invalid request */
-                400: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["Error"];
-                    };
-                };
-                /** @description Unauthorized */
-                401: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["Error"];
-                    };
-                };
-                /** @description Session not found or expired */
-                404: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["Error"];
-                    };
-                };
-            };
-        };
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/speech/stt/session/{id}/finalize": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Finalize STT session
-         * @description Finalizes a chunked STT session and returns final transcript.
-         */
-        post: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path: {
-                    id: string;
-                };
-                cookie?: never;
-            };
-            requestBody?: {
-                content: {
-                    "application/json": components["schemas"]["SpeechSTTFinalizeRequest"];
-                };
-            };
-            responses: {
-                /** @description STT session finalized */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["SpeechSTTSessionResponse"];
-                    };
-                };
-                /** @description Unauthorized */
-                401: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["Error"];
-                    };
-                };
-                /** @description Session not found or expired */
-                404: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["Error"];
-                    };
-                };
-            };
-        };
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/speech/tts": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Stream text-to-speech audio
-         * @description Streams TTS audio chunks over server-sent events.
-         */
-        post: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
-                cookie?: never;
-            };
-            requestBody: {
-                content: {
-                    "application/json": components["schemas"]["SpeechTTSRequest"];
-                };
-            };
-            responses: {
-                /** @description SSE stream with `status`, `audio_chunk`, and `done` events. */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "text/event-stream": string;
-                    };
-                };
-                /** @description Invalid request */
-                400: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["Error"];
-                    };
-                };
-                /** @description Unauthorized */
-                401: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -10021,8 +10459,6 @@ export interface paths {
                          * @enum {string}
                          */
                         context_scope?: "account" | "sandbox";
-                        /** @description Optional per-chat TTS autoplay override. Null means inherit personality default. */
-                        tts_autoplay_override?: boolean | null;
                     };
                 };
             };
@@ -10166,8 +10602,6 @@ export interface paths {
                          * @enum {string}
                          */
                         context_scope?: "account" | "sandbox";
-                        /** @description Optional per-chat TTS autoplay override. Null means inherit personality default. */
-                        tts_autoplay_override?: boolean | null;
                     };
                 };
             };
@@ -12986,6 +13420,136 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/mcp-servers/oauth/discover": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Read how to sign in to an MCP server
+         * @description Reads a remote MCP server's sign-in settings from the server itself (issue #517), as the MCP authorization spec lays out: the 401 challenge's resource_metadata, else the well-known Protected Resource Metadata (RFC 9728); then the authorization server's metadata (RFC 8414 or OpenID Connect discovery), whose issuer must match and which must support PKCE with S256. A server without Protected Resource Metadata is read as its own authorization server. Nothing is registered or saved: creating or updating the connector with `oauth_auto` does that. Fetches go to public addresses only.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** Format: uri */
+                        server_url: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description The server's sign-in settings, and how a client would be got for it. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["MCPServerOAuthDiscovery"];
+                    };
+                };
+                /** @description Missing or disallowed server_url. */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description The sign-in couldn't be set up from the server. `mcp_oauth_not_required`: it didn't ask for any; `mcp_oauth_client_id_required`: its authorization server can't register this app (a client ID has to be typed in); `mcp_oauth_discovery_failed`: its settings couldn't be read (the message says why; they can be entered by hand). */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/mcp-servers/oauth/client-metadata.json": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * This deployment's OAuth Client ID Metadata Document
+         * @description Public. Where an MCP server's authorization server takes a URL as a client ID (Client ID Metadata Documents), connectors set up automatically use this document's URL as theirs, and the authorization server fetches it. Served only where the deployment has a public https address (MCP_OAUTH_CLIENT_METADATA_URL, or beside an https MCP_OAUTH_REDIRECT_URL); 404 otherwise.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The client metadata document. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** Format: uri */
+                            client_id?: string;
+                            client_name?: string;
+                            redirect_uris?: string[];
+                            grant_types?: string[];
+                            response_types?: string[];
+                            token_endpoint_auth_method?: string;
+                            application_type?: string;
+                            /** Format: uri */
+                            client_uri?: string;
+                        };
+                    };
+                };
+                /** @description This deployment has no public https address to serve it from. */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/mcp-servers/oauth/callback": {
         parameters: {
             query?: never;
@@ -12995,7 +13559,7 @@ export interface paths {
         };
         /**
          * OAuth callback for connector authentication
-         * @description Handles OAuth callback and redirects the browser back to the integrations view with status query params.
+         * @description Handles the OAuth callback and redirects the browser back to the integrations view with status query params. A connector set up automatically checks `iss` against its authorization server (RFC 9207). On success the connector's tools are listed, so its tool count and status are current.
          */
         get: {
             parameters: {
@@ -13004,6 +13568,8 @@ export interface paths {
                     code?: string;
                     error?: string;
                     error_description?: string;
+                    /** @description The authorization response's issuer (RFC 9207), when the provider sends one. */
+                    iss?: string;
                 };
                 header?: never;
                 path?: never;
@@ -13685,7 +14251,10 @@ export interface paths {
          */
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    /** @description `0` leaves out `container` (the thread's container status), which asks the container service; for a caller that only needs the files and asks often, as a preview polling for changes does (ADR 0x050 §6). */
+                    container?: "0";
+                };
                 header?: never;
                 path: {
                     chatId: string;
@@ -14266,14 +14835,16 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Get a diagram's preview
-         * @description A picture of the file as it is now (ADR 0x049 §8): the PNG the browser drew of a draw.io diagram, or its JPEG thumbnail (`size=thumbnail`). 404 when there is none of the current version: every save leaves the file without one until it is drawn again. The ETag changes whenever the picture is replaced, also at the same content_version; send it back as If-None-Match for a 304.
+         * Get a diagram's or web page's preview
+         * @description A picture of the file as it is now (ADR 0x049 §8, ADR 0x050 §8): the PNG the browser drew of a draw.io diagram or an HTML page, or its JPEG thumbnail (`size=thumbnail`). 404 when there is none of the current version: every save leaves the file without one until it is drawn again. The ETag changes whenever the picture is replaced, also at the same content_version; send it back as If-None-Match for a 304.
          */
         get: {
             parameters: {
                 query?: {
                     /** @description `full` (the default, PNG) or `thumbnail` (JPEG). */
                     size?: "full" | "thumbnail";
+                    /** @description `1`: answer 404 also when a file a web page's picture was drawn from (its `sources`) has changed or been deleted since, so the caller draws a new one (ADR 0x050 §8). */
+                    current?: "1";
                 };
                 header?: never;
                 path: {
@@ -14321,14 +14892,16 @@ export interface paths {
             };
         };
         /**
-         * Store a diagram's preview
-         * @description Stores a PNG of a draw.io diagram as it is at `version` (its content_version), with a thumbnail, beside the stored file (ADR 0x049 §8). The browser that drew the diagram sends it, after opening or saving it. At most 8 MB, 4096 pixels a side and 8 megapixels (8,388,608 pixels).
+         * Store a diagram's or web page's preview
+         * @description Stores a PNG of a draw.io diagram or an HTML page as it is at `version` (its content_version), with a thumbnail, beside the stored file (ADR 0x049 §8, ADR 0x050 §8). The browser that drew it sends it: a diagram after opening or saving it, a page once it has been shown and settled. At most 8 MB, 4096 pixels a side and 8 megapixels (8,388,608 pixels).
          */
         put: {
             parameters: {
                 query: {
                     /** @description The content_version the picture shows. */
                     version: number;
+                    /** @description For a web page: the other files the picture shows (its stylesheets, scripts, images), as `id:content_version` pairs separated by commas, at most 100 kept. A later read with `current=1` says there is no current picture once one of them changed. */
+                    sources?: string;
                 };
                 header?: never;
                 path: {
@@ -14349,7 +14922,7 @@ export interface paths {
                     };
                     content?: never;
                 };
-                /** @description Not a diagram, no version, or not a PNG of an allowed size */
+                /** @description Not a diagram or web page, no version, or not a PNG of an allowed size */
                 400: {
                     headers: {
                         [name: string]: unknown;
@@ -14531,6 +15104,632 @@ export interface paths {
                 };
             };
         };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/share-links": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The user's share links
+         * @description Every share link of the user's, newest first, with their passcodes (ADR 0x051 §2).
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The links */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            links?: components["schemas"]["ShareLink"][];
+                        };
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/share-links/files/{fileId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The file (any row of it; a chat copy names its original) */
+                fileId: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * A file's share link, and what sharing it shares
+         * @description The scope is worked out from the file's original, so a chat's copy of a page in a folder says it shares the folder (ADR 0x051 §1); link is null when the file is not shared.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description The file (any row of it; a chat copy names its original) */
+                    fileId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The scope and the link */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            scope: components["schemas"]["ShareScope"];
+                            link: components["schemas"]["ShareLink"] | null;
+                        };
+                    };
+                };
+                /** @description A skill's file, which cannot be shared */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Not the user's file */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        /**
+         * Share a file
+         * @description Makes the file's share link (ADR 0x051 §1), with a new passcode unless passcode_required is false; a file shared already keeps its link (200). An HTML file in a gallery folder is shared as a web app: the page and every file of its folder and the folders inside it. 409 when a passcode is asked for and the server has no TOKEN_ENCRYPTION_SECRET to keep it with; 400 for a skill's file.
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description The file (any row of it; a chat copy names its original) */
+                    fileId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        /** @default true */
+                        passcode_required?: boolean;
+                    };
+                };
+            };
+            responses: {
+                /** @description The file was shared already */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ShareLink"];
+                    };
+                };
+                /** @description The file is shared */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ShareLink"];
+                    };
+                };
+                /** @description The file cannot be shared */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Not the user's file */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description The server has no token key to keep passcodes with (it does not start without one) */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        post?: never;
+        /**
+         * Stop sharing a file
+         * @description The link stops working; sharing again makes a new one.
+         */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description The file (any row of it; a chat copy names its original) */
+                    fileId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The file is not shared (now, or already) */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description A skill's file */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Not the user's file */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        /**
+         * Change a share link's passcode
+         * @description passcode_required turns the passcode on (a new one) or off; new_passcode makes a new one. A new passcode signs out every visitor who unlocked the link.
+         */
+        patch: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description The file (any row of it; a chat copy names its original) */
+                    fileId: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        passcode_required?: boolean;
+                        new_passcode?: boolean;
+                    };
+                };
+            };
+            responses: {
+                /** @description The link */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ShareLink"];
+                    };
+                };
+                /** @description An invalid body, or a skill's file */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Not the user's file, or not shared */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description The server has no token key to keep passcodes with (it does not start without one) */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        trace?: never;
+    };
+    "/shared/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A share link's key (22 base64url characters) */
+                key: components["parameters"]["ShareKey"];
+            };
+            cookie?: never;
+        };
+        /**
+         * A shared item (public)
+         * @description What a share link opens, for the share site (ADR 0x051 §5), reached without signing in on the share site's own origin. A link that needs its passcode is 401 until unlocked, saying nothing about the item. Every answer here is private, no-store and Cross-Origin-Resource-Policy: same-origin.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description A share link's key (22 base64url characters) */
+                    key: components["parameters"]["ShareKey"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The item */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SharedView"];
+                    };
+                };
+                /** @description Locked */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            locked?: boolean;
+                        };
+                    };
+                };
+                /** @description No such link */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/shared/{key}/unlock": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A share link's key (22 base64url characters) */
+                key: components["parameters"]["ShareKey"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Unlock a shared item with its passcode (public)
+         * @description The right passcode is answered with the share's cookie (HttpOnly, Secure, SameSite=Strict, scoped to /api/shared/{key}, 12 hours). Tries are limited per address (an IPv4 address or an IPv6 /64) across all links: 10 a minute, and 5 wrong within 15 minutes ban the address for an hour (a day for the next ban within a day), right passcode or not (ADR 0x051 §4). Only the share site's own requests count: the body must be JSON, and a Sec-Fetch-Site other than same-origin is refused (403) before the try is counted.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description A share link's key (22 base64url characters) */
+                    key: components["parameters"]["ShareKey"];
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        passcode: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Unlocked (or the link needs no passcode) */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description An invalid body, or the visitor's address could not be read */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description A wrong passcode */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error?: string;
+                            attempts_left?: number;
+                        };
+                    };
+                };
+                /** @description Not the share site's own request (not JSON, or from another origin) */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description No such link */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Too many tries; Retry-After says when to try again */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error?: string;
+                            retry_after?: number;
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/shared/{key}/content": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A share link's key (22 base64url characters) */
+                key: components["parameters"]["ShareKey"];
+            };
+            cookie?: never;
+        };
+        /**
+         * A shared file's bytes (public)
+         * @description The file a link shares (a web app's page). Served as an attachment, nosniff, under a `sandbox; default-src 'none'` policy, so it never renders as the share site's own page.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description A share link's key (22 base64url characters) */
+                    key: components["parameters"]["ShareKey"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The bytes */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/octet-stream": string;
+                    };
+                };
+                /** @description Locked */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description No such link, or the file's stored bytes are gone */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/shared/{key}/files": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A share link's key (22 base64url characters) */
+                key: components["parameters"]["ShareKey"];
+            };
+            cookie?: never;
+        };
+        /**
+         * A shared web app's files (public)
+         * @description The files of the page's folder and the folders inside it, by their paths in the project, and nothing outside it (ADR 0x051 §7). 404 for a single-file link.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description A share link's key (22 base64url characters) */
+                    key: components["parameters"]["ShareKey"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The files */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            files?: components["schemas"]["SharedFile"][];
+                        };
+                    };
+                };
+                /** @description Locked */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description No such link, or not a web app (a link made for a single file never is) */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description The page is no longer in the folder it was shared from */
+                410: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/shared/{key}/files/{path}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A share link's key (22 base64url characters) */
+                key: components["parameters"]["ShareKey"];
+                /** @description A relative path in the project, in / separated segments; an empty segment, ., .., a backslash, a control character or a leading / is refused (400). */
+                path: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * One file of a shared web app (public)
+         * @description Served as /content is.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description A share link's key (22 base64url characters) */
+                    key: components["parameters"]["ShareKey"];
+                    /** @description A relative path in the project, in / separated segments; an empty segment, ., .., a backslash, a control character or a leading / is refused (400). */
+                    path: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The bytes */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/octet-stream": string;
+                    };
+                };
+                /** @description Not a path in the project */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Locked */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Not in the project, or the file's stored bytes are gone */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description The page is no longer in the folder it was shared from */
+                410: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -15884,6 +17083,10 @@ export interface components {
              * @description Credits charged per 15k-token slab for chat/job turns using this model
              */
             base_credits_per_slab: number;
+            /** @description Credits charged per 1,000 characters a speech model reads aloud (ADR 0x052), where a meter bills; absent when zero. */
+            credits_per_1k_chars?: number;
+            /** @description Credits charged per minute a transcription model transcribes (ADR 0x052), where a meter bills; absent when zero. */
+            credits_per_minute?: number;
             /**
              * @description The model's billing grade, lowest to highest. Present only where the deployment bills by tier; omitted where tiers have no effect.
              * @enum {string}
@@ -15900,6 +17103,13 @@ export interface components {
             connection_id?: string;
             /** @description That connection's name, as the account named it (e.g. "Desk Ollama"), in the account's model list; absent where connection_id is. */
             connection_name?: string;
+            kind?: components["schemas"]["ModelKind"];
+            /** @description The voices a speech model offers (ADR 0x052); absent for other kinds. */
+            speech_voices?: components["schemas"]["SpeechVoice"][];
+            /** @description Whether a speech model takes a style instruction. */
+            speech_style?: boolean;
+            /** @description All the voices a known speech model has, so one narrowed away can be offered again; absent for a model added by id, whose voices are typed. */
+            available_voices?: components["schemas"]["SpeechVoice"][];
         };
         /**
          * @example pending
@@ -15933,6 +17143,11 @@ export interface components {
          *     }
          */
         Job: {
+            /**
+             * Format: uuid
+             * @description The reply's speech track when the turn's chat reads replies aloud as they arrive (ADR 0x052 §9): the client watching the turn claims and plays it.
+             */
+            speech_track_id?: string;
             /** Format: uuid */
             id?: string;
             /** Format: uuid */
@@ -16150,6 +17365,8 @@ export interface components {
          *     }
          */
         Chat: {
+            /** @description Whether this chat's replies are read aloud as they arrive, overriding its personality's default (ADR 0x052 §9); null follows the personality. Set on `/speech/chats/{id}/autoplay`. */
+            voice_autoplay?: boolean | null;
             /** @description The thread's own reasoning effort. Null when the thread sets none; each turn then uses its personality's, then the account default (none of those in a sandboxed thread). An active mode's value overrides the thread's for a turn (not in a sandboxed thread), and an agent job's overrides everything. */
             reasoning_effort?: components["schemas"]["ReasoningEffort"] | null;
             /** @description The thread's own agent loop, resolved like reasoning_effort. Null when the thread sets none. */
@@ -16173,8 +17390,6 @@ export interface components {
             personality_name?: string;
             tags?: string[];
             is_favorite?: boolean;
-            /** @description Optional per-chat TTS autoplay override. Null means inherit personality default. */
-            tts_autoplay_override?: boolean | null;
             /** @description When true, the thread is in the archive and omitted from default list responses */
             archived?: boolean;
             /**
@@ -16186,32 +17401,6 @@ export interface components {
             created_at?: string;
             /** Format: date-time */
             updated_at?: string;
-        };
-        SpeechSTTSessionStartRequest: {
-            operation_id?: string;
-            /** Format: uuid */
-            chat_id?: string;
-            /** Format: uuid */
-            message_id?: string;
-        };
-        SpeechSTTFinalizeRequest: {
-            duration_seconds?: number;
-        };
-        SpeechSTTSessionResponse: {
-            session_id: string;
-            operation_id?: string;
-            transcript: string;
-            delta_text?: string;
-            duration_seconds?: number;
-            done: boolean;
-        };
-        SpeechTTSRequest: {
-            text: string;
-            voice?: string;
-            voice_speed?: number;
-            voice_style?: string;
-            /** @enum {string} */
-            playback_mode?: "manual" | "autoplay";
         };
         ChatContext: {
             /** Format: uuid */
@@ -16245,6 +17434,15 @@ export interface components {
             oauth_scopes?: string[];
             /** @enum {string} */
             oauth_pkce_policy?: "required" | "supported" | "not_supported";
+            /** @description Set when the sign-in was read from the server (issue */
+            oauth_resource?: string;
+            /** @description The authorization server the sign-in was read from; empty for settings typed in. */
+            oauth_issuer?: string;
+            /**
+             * @description How the OAuth client was set up; empty is manual.
+             * @enum {string}
+             */
+            oauth_client_registration?: "manual" | "metadata_document" | "dynamic";
             /** Format: date-time */
             oauth_access_token_expires_at?: string | null;
             /** Format: date-time */
@@ -16300,6 +17498,8 @@ export interface components {
             oauth_scopes?: string[];
             /** @enum {string} */
             oauth_pkce_policy?: "required" | "supported" | "not_supported";
+            /** @description Sets the oauth connector up from its server URL (issue #517): its sign-in is read from the server (see POST /mcp-servers/oauth/discover) and a client is got for it, by a Client ID Metadata Document or Dynamic Client Registration, unless oauth_client_id is given. The endpoint, scope and PKCE fields are then ignored. Fails with 422 and an mcp_oauth_* code when it can't be done. */
+            oauth_auto?: boolean;
             default_enabled: boolean;
         };
         /**
@@ -16328,6 +17528,8 @@ export interface components {
             oauth_scopes?: string[];
             /** @enum {string} */
             oauth_pkce_policy?: "required" | "supported" | "not_supported";
+            /** @description Reads the oauth connector's sign-in from its server URL again and sets it up from its server URL (issue #517): its sign-in is read from the server (see POST /mcp-servers/oauth/discover) and a client is got for it, by a Client ID Metadata Document or Dynamic Client Registration, unless oauth_client_id is given. The endpoint, scope and PKCE fields are then ignored. Fails with 422 and an mcp_oauth_* code when it can't be done. */
+            oauth_auto?: boolean;
             default_enabled?: boolean;
             ritual_ids?: string[];
         };
@@ -16361,6 +17563,34 @@ export interface components {
         StartMCPServerOAuthResponse: {
             /** Format: uri */
             authorization_url: string;
+        };
+        /** @description What an MCP server says about signing in to it (issue */
+        MCPServerOAuthDiscovery: {
+            /**
+             * Format: uri
+             * @description The canonical MCP server URL, sent as the RFC 8707 resource parameter.
+             */
+            resource: string;
+            resource_name?: string;
+            /** Format: uri */
+            issuer: string;
+            /** Format: uri */
+            authorization_endpoint: string;
+            /** Format: uri */
+            token_endpoint: string;
+            /** Format: uri */
+            registration_endpoint?: string;
+            scopes?: string[];
+            client_id_metadata_document_supported: boolean;
+            iss_parameter_supported: boolean;
+            token_endpoint_auth_methods?: string[];
+            /** @description The server has no Protected Resource Metadata and was read as its own authorization server. */
+            legacy?: boolean;
+            /**
+             * @description How a client will be got on save; manual means a client ID has to be typed in.
+             * @enum {string}
+             */
+            registration: "manual" | "metadata_document" | "dynamic";
         };
         MCPServerOAuthConfigResponse: {
             /**
@@ -16403,6 +17633,8 @@ export interface components {
          *     }
          */
         ChatMessage: {
+            /** @description Where an assistant reply's final round starts in `message`, in bytes (ADR 0x052): the text before it was written before a tool call, and is not read aloud. Absent for a reply with no tool rounds. */
+            final_round_offset?: number;
             /** Format: uuid */
             id?: string;
             /** Format: uuid */
@@ -16635,10 +17867,10 @@ export interface components {
             updated_at: string;
         };
         /**
-         * @description A group of background work that runs on one model. `memory`: memory extraction, the scratchpad, checkpoint summaries, recall and thread rehydration. `memory_merge`: folding duplicate memories together; off, only exact duplicates are folded. `simple`: tasks straightforward enough for any model, such as chat naming, expression and mood selection, schedule parsing and memory queries. `personality`: generating a personality.
+         * @description A group of background work that runs on one model. `transcription` is dictation (ADR 0x052) and runs on a transcription model; the rest run on chat models. `memory`: memory extraction, the scratchpad, checkpoint summaries, recall and thread rehydration. `memory_merge`: folding duplicate memories together; off, only exact duplicates are folded. `simple`: tasks straightforward enough for any model, such as chat naming, expression and mood selection, schedule parsing and memory queries. `personality`: generating a personality.
          * @enum {string}
          */
-        UtilityRole: "memory" | "memory_merge" | "simple" | "personality";
+        UtilityRole: "memory" | "memory_merge" | "simple" | "personality" | "transcription";
         /** @description One scope's choice for a role. */
         UtilityChoice: {
             /** @description Whether the role is switched off; `model_id` is then null. */
@@ -16669,7 +17901,10 @@ export interface components {
         UtilityModels: {
             /** @description Whether an account may choose its own models: only where accounts bring their own keys, and so pay for their background work. Where the deployment supplies the keys, it chooses; account choices are refused and not reported. */
             accounts_choose: boolean;
+            /** @description The roles background work needs, which onboarding asks for. */
             roles: components["schemas"]["UtilityRoleModel"][];
+            /** @description The roles that run on audio models (ADR 0x052): `transcription`, for dictation. Optional features, off until chosen, so they are listed apart. */
+            speech_roles?: components["schemas"]["UtilityRoleModel"][];
         };
         /** @description Exactly one of `model_id` and `off`; a reasoning effort and service tier go with a model only. */
         SetUtilityModelRequest: {
@@ -16747,6 +17982,79 @@ export interface components {
             /** @description Where to create a key, when known. */
             keys_url?: string;
         };
+        /**
+         * @description What a model does (ADR 0x052). Only chat models are offered for chat, subagents and the text utility roles; speech models are voices, and transcription models dictation.
+         * @enum {string}
+         */
+        ModelKind: "chat" | "speech" | "transcription";
+        /**
+         * @description An audio container: `webm` is Opus in WebM (Chromium and Firefox recordings), `mp4` is AAC in MP4 or M4A (Safari recordings).
+         * @enum {string}
+         */
+        AudioFormat: "mp3" | "wav" | "webm" | "mp4" | "ogg" | "flac";
+        PersonalityVoice: {
+            /**
+             * Format: uuid
+             * @description A speech model.
+             */
+            model_id: string;
+            /** @description One of the voices the model offers. */
+            voice: string;
+            /** @description How the personality sounds, for models that take a style instruction. */
+            style?: string;
+            /** @description Whether the personality's replies are read aloud as they arrive, by default; a chat can override it. */
+            autoplay?: boolean;
+        };
+        SpeechTrack: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            chat_id: string;
+            /** Format: uuid */
+            message_id?: string;
+            /**
+             * @description `open` while segments are still coming; `stopped` when credits ran out partway (asking again resumes it).
+             * @enum {string}
+             */
+            status: "open" | "complete" | "failed" | "stopped";
+            error_code?: string;
+            /**
+             * @description For a track its turn made to read aloud as it arrives: pending until one client claims it (played), or skipped. Absent for a track made by Listen.
+             * @enum {string}
+             */
+            autoplay?: "pending" | "played" | "skipped";
+            /** Format: date-time */
+            created_at?: string;
+            segments: {
+                /**
+                 * Format: uuid
+                 * @description Tells a segment from one that replaced it at the same place: a round read as it streamed is withdrawn when it turns out not to be the last.
+                 */
+                id: string;
+                seq: number;
+                format: components["schemas"]["AudioFormat"];
+                /** @description Zero where the container doesn't say; the player measures it. */
+                duration_ms: number;
+                size_bytes: number;
+            }[];
+        };
+        DictationModel: {
+            available: boolean;
+            /** @description Why dictation isn't available: `utility_model_not_set`, `utility_role_off`, `utility_model_unavailable`, or `forbidden`. */
+            code?: string;
+            model?: string;
+            display_name?: string;
+            /** @description Always `[wav]`; dictation sends PCM WAV only. */
+            formats?: components["schemas"]["AudioFormat"][];
+            /** @description The longest clip it takes, at most 300. */
+            max_seconds?: number;
+        };
+        SpeechVoice: {
+            /** @description The voice id the provider takes. */
+            id: string;
+            /** @description The name people see; defaults to the id. */
+            name: string;
+        };
         /** @description A model a provider offers. */
         ListedModel: {
             id: string;
@@ -16756,6 +18064,12 @@ export interface components {
             tool_support?: boolean;
             /** @description Whether it takes images, as the provider reports; absent when unknown. */
             vision_support?: boolean;
+            /** @description Set for a speech or transcription model: a built-in provider's known speech models are listed beside its chat models. Absent for chat. */
+            kind?: components["schemas"]["ModelKind"];
+            /** @description A speech model's voices. */
+            voices?: components["schemas"]["SpeechVoice"][];
+            /** @description Whether a speech model takes a free-text style instruction. */
+            style?: boolean;
         };
         /** @description One of a connection's models as the account sees it. */
         ConnectionModel: components["schemas"]["ListedModel"] & {
@@ -16772,6 +18086,10 @@ export interface components {
                 tool_support?: boolean;
                 /** @description Left out, an enabled model keeps its value, and a new one starts off. */
                 vision_support?: boolean;
+                /** @description For a model the known speech models table doesn't know, on an OpenRouter, Ollama or Custom connection: speech or transcription adds it by id without the listing. Ignored for a known model, which takes the table's kind; a kind, once set, stays. */
+                kind?: components["schemas"]["ModelKind"];
+                /** @description A speech model's offered voices. Left out, an enabled model keeps its own and a new one takes the table's; a new model the table doesn't know needs at least one. */
+                voices?: components["schemas"]["SpeechVoice"][];
             }[];
         };
         ProviderConnected: {
@@ -17046,16 +18364,89 @@ export interface components {
             text: string;
             mentions?: components["schemas"]["FileCommentMention"][];
         };
+        /** @description The element of a rendered page a thread is on (ADR 0x050 §5): its element anchor, beside the thread's code anchor (its range of the text, when it has one). Best effort: a page shows the thread on the element its selector finds when that still matches the fingerprint, and a thread with neither anchor is on the whole file. */
+        FileCommentElement: {
+            /**
+             * Format: uuid
+             * @description The HTML file the element is on
+             */
+            page: string;
+            /** @description A CSS selector for the element on that page */
+            selector: string;
+            /** @description What the element looked like when the thread was made */
+            fingerprint?: {
+                tag: string;
+                /** @description The start of its text */
+                text?: string;
+                /** @description The attributes its selector used */
+                attrs?: {
+                    [key: string]: string;
+                };
+            };
+        };
         FileCommentThread: {
             id: string;
             /** @description The range the thread is on, or null when it is on the whole file. */
             anchor: components["schemas"]["FileCommentRange"] | null;
             cell?: components["schemas"]["FileCommentCell"];
+            element?: components["schemas"]["FileCommentElement"];
             /** @description The text the thread is on (or was on, for a thread on the whole file); on a diagram, the label of the element it is on. */
             quote: string;
             resolved: boolean;
             /** @description The first comment, then the replies. */
             comments: components["schemas"]["FileComment"][];
+        };
+        /** @description A public link to one of the user's files, as its owner sees it (ADR 0x051). */
+        ShareLink: {
+            /** @description The link's own part, the share site's /s/{key} (22 base64url characters) */
+            key: string;
+            /** Format: uuid */
+            file_id: string;
+            file_name: string;
+            /** @description The file's gallery folder; a web app's project root */
+            folder?: string;
+            file_type: string;
+            /** @description The link shares the page's folder as a web app (made as one, and the file is still an HTML file in a folder); a link made for a single file stays one */
+            web_app: boolean;
+            /** @description A web app whose page moved up or out of the folder it was shared from; visitors get 410, and only a new link (stop sharing, then share) shares it again */
+            unavailable?: boolean;
+            passcode_required: boolean;
+            /** @description The 12-character passcode, when the link needs one */
+            passcode?: string;
+            /** @description The stored passcode could not be decrypted (the token key changed); make a new one */
+            passcode_unreadable?: boolean;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        /** @description What sharing a file shares, from its original (ADR 0x051 §1). */
+        ShareScope: {
+            file_name: string;
+            /** @description The file is shared with its folder */
+            web_app: boolean;
+            /** @description That folder, for a web app */
+            folder?: string;
+        };
+        /** @description What a share link opens, as a visitor sees it. */
+        SharedView: {
+            name: string;
+            file_type: string;
+            /** Format: int64 */
+            size_bytes?: number;
+            content_version: number;
+            web_app: boolean;
+            /** @description A web app's page, by its path in the project */
+            page?: string;
+            /** @description A web app's folder's own name */
+            project_name?: string;
+        };
+        SharedFile: {
+            path: string;
+            file_type: string;
+            /** Format: int64 */
+            size_bytes?: number;
+            content_version: number;
         };
         /** @description The document comment a message is sent from (ADR 0x046): a comment that mentioned the agent, whose text is the message. The chat shows a link to the thread; what the thread is on and the thread before the comment reach the agent with the message but are not shown. 404 when the file is not the user's, 400 without a thread. */
         CommentMessage: {
@@ -17071,6 +18462,10 @@ export interface components {
                 author_name?: string;
                 text?: string;
             }[];
+            /** @description For a thread on an element of a page shown as a site (ADR 0x050 §5), the gallery folder the page is in. The commented file must be in it (400 otherwise). Mentioning the agent then also lets it change the files of page_files that are in the folder and the folders inside it. The top level grants nothing more. */
+            project_folder?: string;
+            /** @description With project_folder: the files the page loaded. Only these, and only those in the folder, are granted; a page that loaded more than 200 grants only the commented file. */
+            page_files?: string[];
         };
         /** @description A document comment a chat message is about (ADR 0x046), shown as a link that opens the file at the thread. */
         CommentRef: {
@@ -17226,6 +18621,15 @@ export interface components {
             prefers_border?: boolean;
             tool_input: unknown;
             tool_result?: unknown;
+            /** @description The tool's MCP definition on its connector (absent when it no longer lists it), sent to the view as hostContext.toolInfo.tool. */
+            tool?: {
+                name: string;
+                title?: string;
+                description?: string;
+                inputSchema: {
+                    [key: string]: unknown;
+                };
+            };
         };
         AgentPromptPayload: {
             /** @enum {string} */
@@ -17335,6 +18739,8 @@ export interface components {
          *     }
          */
         Personality: {
+            /** @description The personality's voice (ADR 0x052), or absent for none. Set and cleared on `/personality/{id}/voice`; a personality PUT never changes it. */
+            voice?: components["schemas"]["PersonalityVoice"] | null;
             /** @description Reasoning effort for this personality's threads that set none of their own (over the account default; read at each turn). On update, omitting the field keeps it; null or an empty string clears it. */
             reasoning_effort?: components["schemas"]["ReasoningEffort"] | null;
             /** @description Agent loop for this personality's threads that set none of their own. On update, omitting the field keeps it; null or an empty string clears it. */
@@ -17358,14 +18764,6 @@ export interface components {
             accent_color?: string | null;
             /** @description Optional normalized portrait circle bounds used to focus circular thumbnails. */
             thumbnail_circle?: components["schemas"]["PersonalityThumbnailCircle"] | null;
-            /** @description Default TTS autoplay behavior for chats using this personality. */
-            tts_autoplay_default?: boolean;
-            /** @description Personality-level TTS voice preset. */
-            voice?: string;
-            /** @description Optional personality-level style instruction used for TTS synthesis. */
-            voice_style?: string;
-            /** @description Personality-level TTS speed multiplier. */
-            voice_speed?: number;
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */
@@ -18709,7 +20107,7 @@ export interface components {
          *       on a generic code — use the HTTP status instead.
          * @enum {string}
          */
-        ErrorCode: "bad_request" | "unauthorized" | "forbidden" | "not_found" | "method_not_allowed" | "conflict" | "payload_too_large" | "unprocessable_entity" | "too_many_requests" | "internal_error" | "bad_gateway" | "service_unavailable" | "gateway_timeout" | "client_error" | "server_error" | "message_too_long" | "quota_exceeded" | "system_prompt_too_long" | "buzz_terms_required" | "provider_not_configured" | "utility_model_not_set" | "utility_role_off" | "utility_model_unavailable" | "reauthentication_required" | "provider_unreachable" | "provider_key_rejected" | "provider_incompatible" | "provider_unavailable" | "custom_address_not_allowed" | "provider_connection_exists" | "default_model_in_use" | "connection_name_taken" | "model_name_taken" | "no_model_selected";
+        ErrorCode: "bad_request" | "unauthorized" | "forbidden" | "not_found" | "method_not_allowed" | "conflict" | "payload_too_large" | "unprocessable_entity" | "too_many_requests" | "internal_error" | "bad_gateway" | "service_unavailable" | "gateway_timeout" | "client_error" | "server_error" | "message_too_long" | "quota_exceeded" | "system_prompt_too_long" | "buzz_terms_required" | "provider_not_configured" | "utility_model_not_set" | "utility_role_off" | "utility_model_unavailable" | "model_wrong_kind" | "audio_format_unsupported" | "clip_too_long" | "voice_unavailable" | "reauthentication_required" | "provider_unreachable" | "provider_key_rejected" | "provider_incompatible" | "provider_unavailable" | "custom_address_not_allowed" | "provider_connection_exists" | "default_model_in_use" | "connection_name_taken" | "model_name_taken" | "no_model_selected" | "mcp_oauth_not_required" | "mcp_oauth_client_id_required" | "mcp_oauth_discovery_failed";
         /** @description A single hit inside a search section. */
         SearchResult: {
             /**
@@ -18914,6 +20312,8 @@ export interface components {
         };
     };
     parameters: {
+        /** @description A share link's key (22 base64url characters) */
+        ShareKey: string;
         DiscordBotID: string;
         DiscordChatID: string;
         BuzzID: string;

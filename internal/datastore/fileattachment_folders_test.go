@@ -330,3 +330,48 @@ func TestRenameGalleryFileByACopyRenamesTheOriginal(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "sleep-score.png", att.Name, "the gallery original carries the new name")
 }
+
+func TestListFileAttachmentsCarriesTheContentVersion(t *testing.T) {
+	f := newFolderFixture(t)
+	ctx := context.Background()
+	id := f.ids["notes.txt"]
+	att, err := f.ds.GetFileAttachment(ctx, f.user, id)
+	require.NoError(t, err)
+	swapped, err := f.ds.SwapFileObject(ctx, f.user, id, att.S3Key, att.S3Key+".v2", SwapFileObjectOptions{})
+	require.NoError(t, err)
+	require.True(t, swapped)
+
+	page, err := f.ds.ListFileAttachments(ctx, f.user, 1, 100, models.FileAttachmentFilters{Folder: strp("")})
+	require.NoError(t, err)
+	for _, row := range page.Results {
+		if file := row.(*models.FileAttachment); file.ID == id {
+			// A list is what tiles and previews key by version, so a save must show in it.
+			assert.Equal(t, att.ContentVersion+1, file.ContentVersion)
+			assert.False(t, file.UpdatedAt.IsZero())
+			return
+		}
+	}
+	t.Fatal("notes.txt was not listed")
+}
+
+// TestFileAttachmentVersions: many files' versions in one query (a page picture's sources, ADR 0x050
+// §8), only the user's own, with their folder for naming what changed.
+func TestFileAttachmentVersions(t *testing.T) {
+	f := newFolderFixture(t)
+	ctx := context.Background()
+	hrv, root := f.ids["hrv.png"], f.ids["root.png"]
+	got, err := f.ds.FileAttachmentVersions(ctx, f.user, []uuid.UUID{hrv, root, uuid.New()})
+	require.NoError(t, err)
+	require.Len(t, got, 2, "an id that is not one of the user's files is absent")
+	assert.Equal(t, "hrv.png", got[hrv].Name)
+	assert.Equal(t, "charts/oura", got[hrv].Folder)
+	assert.Equal(t, 1, got[hrv].ContentVersion)
+
+	other, err := f.ds.FileAttachmentVersions(ctx, uuid.New(), []uuid.UUID{hrv})
+	require.NoError(t, err)
+	assert.Empty(t, other, "another user's id reveals nothing")
+
+	none, err := f.ds.FileAttachmentVersions(ctx, f.user, nil)
+	require.NoError(t, err)
+	assert.Empty(t, none)
+}
