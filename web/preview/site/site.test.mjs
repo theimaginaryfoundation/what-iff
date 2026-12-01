@@ -17,7 +17,7 @@ class Channel extends MessageChannel {
   }
 }
 const SCOPE = 'https://preview.example.test/';
-const TOKEN = 'abcdefghijklmnop0123';
+const TOKEN = 'previewsitetoken';
 
 /**
  * Loads sw.js. `app(message)` answers what the host page would; `policy` is the site's header
