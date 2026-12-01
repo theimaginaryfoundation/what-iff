@@ -37,14 +37,17 @@ for (const viewport of VIEWPORTS) {
     await chatPage.openContextPanel();
     await chatPage.selectContextTab('Memories');
 
-    const firstItem = chatPage.contextPanel.locator('.memory-item').first();
-    await expect(firstItem).toContainText(memories[0].content as string);
+    // The tab lists newest first, so the item at the top of the list is the last one seeded.
+    // Look it up by its own text rather than by position.
+    const newest = memories[memories.length - 1].content as string;
+    const firstItem = chatPage.contextPanel.locator('.memory-item').filter({ hasText: newest });
+    await expect(firstItem).toBeVisible();
 
     const panel = await box(chatPage.contextPanel, 'Context panel');
-    const item = await box(firstItem, 'First memory item');
-    expect(item.height, 'The first memory item should have a real height').toBeGreaterThan(0);
-    expect(item.y, 'The first memory item should start inside the sheet').toBeGreaterThanOrEqual(panel.y - 1);
-    expect(item.y, 'The first memory item should start inside the sheet').toBeLessThan(panel.y + panel.height);
+    const item = await box(firstItem, 'Newest memory item');
+    expect(item.height, 'The newest memory item should have a real height').toBeGreaterThan(0);
+    expect(item.y, 'The newest memory item should start inside the sheet').toBeGreaterThanOrEqual(panel.y - 1);
+    expect(item.y, 'The newest memory item should start inside the sheet').toBeLessThan(panel.y + panel.height);
 
     const addMemory = chatPage.contextPanel.getByRole('button', { name: 'Add memory' });
     await expect(addMemory).toBeInViewport();
