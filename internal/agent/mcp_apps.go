@@ -155,15 +155,9 @@ func (a *Agent) UpdateMCPAppModelContext(ctx context.Context, userID, chatID, to
 	if err != nil {
 		return err
 	}
-	if a.ds == nil {
-		return ErrMCPAppUnavailable
-	}
-	tc, err := a.ds.GetChatToolCall(ctx, userID, chatID, toolCallID)
-	if err != nil {
+	// The same checks as the view's other requests: the account still has the app's connector.
+	if _, _, err := a.mcpAppCall(ctx, userID, chatID, toolCallID); err != nil {
 		return err
-	}
-	if tc.App == nil || tc.App.ResourceURI == "" {
-		return ErrNoMCPApp
 	}
 	return a.ds.SetToolCallAppModelContext(ctx, userID, chatID, toolCallID, normalized)
 }
@@ -171,7 +165,7 @@ func (a *Agent) UpdateMCPAppModelContext(ctx context.Context, userID, chatID, to
 // normalizeMCPAppModelContext keeps only the spec's two fields, checked for shape and size;
 // nil when there is nothing in them.
 func normalizeMCPAppModelContext(raw json.RawMessage) (json.RawMessage, error) {
-	if len(raw) > MaxMCPAppModelContextBytes {
+	if len(raw) > 4*MaxMCPAppModelContextBytes { // what it keeps is checked below
 		return nil, ErrInvalidMCPAppModelContext
 	}
 	var in struct {

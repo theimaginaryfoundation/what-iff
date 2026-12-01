@@ -121,7 +121,8 @@ func (h *Handler) UpdateMCPAppModelContext(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	var body json.RawMessage
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, agent.MaxMCPAppModelContextBytes)).Decode(&body); err != nil {
+	// Room for whitespace and keys the agent drops; it enforces the real limit on what it keeps.
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4*agent.MaxMCPAppModelContextBytes)).Decode(&body); err != nil {
 		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Invalid request body", err)
 		return
 	}

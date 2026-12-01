@@ -2,8 +2,10 @@ package agent
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
@@ -64,6 +66,23 @@ func TestMCPAppModelContexts(t *testing.T) {
 
 	long := `{"content":[{"type":"text","text":"` + strings.Repeat("y", maxMCPAppContextChars+10) + `"}]}`
 	assert.Contains(t, renderMCPAppModelContext(json.RawMessage(long)), "[truncated]")
+
+	// Oldest views drop out first once the total budget is spent.
+	var many []*models.ChatMessage
+	for i := 0; i < 6; i++ {
+		text := fmt.Sprintf("view %d ", i) + strings.Repeat("z", 2900) // about 2950 with its header: four fit in the budget
+		raw, _ := json.Marshal(map[string]any{"content": []map[string]string{{"type": "text", "text": text}}})
+		many = append(many, &models.ChatMessage{ToolCalls: []*models.ToolCall{{App: &models.ToolCallApp{ToolName: "v", ModelContext: raw}}}})
+	}
+	kept := mcpAppModelContexts(many)
+	require.Len(t, kept, 4)
+	assert.Contains(t, kept[len(kept)-1], "view 5", "newest kept, last in order")
+	assert.Contains(t, kept[0], "view 2", "oldest kept, first in order")
+	assert.False(t, strings.Contains(strings.Join(kept, ""), "view 1 "), "older views dropped")
+
+	// A cut never splits a character.
+	multi := `{"content":[{"type":"text","text":"` + strings.Repeat("é", maxMCPAppContextChars) + `"}]}`
+	assert.True(t, utf8.ValidString(renderMCPAppModelContext(json.RawMessage(multi))))
 
 	ctx := &provider.ModelContext{}
 	appendMCPAppModelContexts(ctx, got)

@@ -4,32 +4,48 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/theimaginaryfoundation/what-iff/internal/agent/provider"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 )
 
-// maxMCPAppContextChars caps one view's rendered context, so a chatty view can't crowd the turn.
-const maxMCPAppContextChars = 4000
+const (
+	// maxMCPAppContextChars caps one view's rendered context, so a chatty view can't crowd the turn.
+	maxMCPAppContextChars = 4000
+	// maxMCPAppContextTotalChars caps all views' context in one turn; the oldest views go first.
+	maxMCPAppContextTotalChars = 12000
+)
 
 // mcpAppModelContexts renders what the MCP App views in the history last told the model
-// (ui/update-model-context, ADR 0x042), oldest first. history is chronological.
+// (ui/update-model-context, ADR 0x042), oldest first. history is chronological. It walks newest
+// first, so when the total budget runs out the oldest views are the ones left out.
 func mcpAppModelContexts(history []*models.ChatMessage) []string {
 	var out []string
-	for _, msg := range history {
+	budget := maxMCPAppContextTotalChars
+	for i := len(history) - 1; i >= 0; i-- {
+		msg := history[i]
 		if msg == nil {
 			continue
 		}
-		for _, tc := range msg.ToolCalls {
+		for j := len(msg.ToolCalls) - 1; j >= 0; j-- {
+			tc := msg.ToolCalls[j]
 			if tc == nil || tc.App == nil || len(tc.App.ModelContext) == 0 {
 				continue
 			}
-			if text := renderMCPAppModelContext(tc.App.ModelContext); text != "" {
-				out = append(out, fmt.Sprintf("[%s app, shown under an earlier reply]\n%s", tc.App.ToolName, text))
+			text := renderMCPAppModelContext(tc.App.ModelContext)
+			if text == "" {
+				continue
 			}
+			entry := fmt.Sprintf("[%s app, shown under an earlier reply]\n%s", tc.App.ToolName, text)
+			if len(entry) > budget {
+				return reverseStrings(out)
+			}
+			budget -= len(entry)
+			out = append(out, entry)
 		}
 	}
-	return out
+	return reverseStrings(out)
 }
 
 // renderMCPAppModelContext is the update's text blocks, then its structuredContent as JSON.
@@ -55,7 +71,11 @@ func renderMCPAppModelContext(raw json.RawMessage) string {
 	}
 	text := strings.Join(parts, "\n")
 	if len(text) > maxMCPAppContextChars {
-		text = text[:maxMCPAppContextChars] + "\n… [truncated]"
+		cut := maxMCPAppContextChars
+		for cut > 0 && !utf8.RuneStart(text[cut]) {
+			cut--
+		}
+		text = text[:cut] + "\n… [truncated]"
 	}
 	return text
 }
