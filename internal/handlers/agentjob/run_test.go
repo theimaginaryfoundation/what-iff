@@ -283,7 +283,7 @@ func TestRunAgentJobNow_RateLimitedReturnsTooManyRequests(t *testing.T) {
 	if resp.Code != models.ErrCodeJobRunLimitReached {
 		t.Fatalf("expected code %q, got %q", models.ErrCodeJobRunLimitReached, resp.Code)
 	}
-	want := "Job run limit reached (10 runs per 30 minutes). Try again at " + retryAt.Format("15:04") + " UTC."
+	want := "Job run limit reached (10 runs per 30 minutes). Try again at " + retryAtText(retryAt, time.Now().UTC()) + "."
 	if resp.Message != want {
 		t.Fatalf("expected message %q, got %q", want, resp.Message)
 	}
@@ -362,5 +362,28 @@ func TestRunAgentJobNow_MissingParametersReturnsConflict(t *testing.T) {
 	}
 	if resp.Code != models.ErrCodeJobNeedsValues {
 		t.Fatalf("expected code %q, got %q", models.ErrCodeJobNeedsValues, resp.Code)
+	}
+}
+
+// The reset time in the message is rounded up to the next minute (a retry at the time shown is
+// past the reset) and names the date when the reset is on another day.
+func TestRetryAtText(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, 11, 3, 23, 50, 0, 0, time.UTC)
+	cases := []struct {
+		name    string
+		retryAt time.Time
+		want    string
+	}{
+		{"rounds seconds up", time.Date(2026, 11, 3, 23, 55, 50, 0, time.UTC), "23:56 UTC"},
+		{"whole minute stays", time.Date(2026, 11, 3, 23, 55, 0, 0, time.UTC), "23:55 UTC"},
+		{"rounds into the next day", time.Date(2026, 11, 3, 23, 59, 1, 0, time.UTC), "Nov 4, 00:00 UTC"},
+		{"after midnight names the date", time.Date(2026, 11, 4, 0, 12, 0, 0, time.UTC), "Nov 4, 00:12 UTC"},
+	}
+	for _, tc := range cases {
+		if got := retryAtText(tc.retryAt, now); got != tc.want {
+			t.Errorf("%s: retryAtText(%s) = %q, want %q", tc.name, tc.retryAt, got, tc.want)
+		}
 	}
 }

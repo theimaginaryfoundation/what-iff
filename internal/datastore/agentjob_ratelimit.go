@@ -18,6 +18,11 @@ var countRecentSuccessfulAgentJobExecutions func(ctx context.Context, d *Datasto
 // countRecentSuccessfulAgentJobExecutions counts started, oldest first. It is
 // optional even when the counter is linked: without it the scheduler still
 // limits runs but cannot say when the next one is allowed.
+//
+// It must return exactly the runs the counter counts, one time per run: group
+// usage events the same way (by metadata.turn_id, leaving out
+// job_type = 'subagent'). The scheduler derives the reset time from the length
+// of this list, so extra or missing entries give a wrong (or no) retry_at.
 var listRecentAgentJobExecutionTimes func(ctx context.Context, d *Datastore, userID uuid.UUID, since time.Time) ([]time.Time, error)
 
 // CountRecentSuccessfulAgentJobExecutions returns how many agent-job runs the
@@ -41,8 +46,9 @@ func (d *Datastore) CountRecentSuccessfulAgentJobExecutions(ctx context.Context,
 // ListRecentAgentJobExecutionTimes returns when each run counted by
 // CountRecentSuccessfulAgentJobExecutions started, oldest first. The scheduler
 // reads it only once a user is over the limit, to tell them when the window
-// frees a slot. Returns nil when no implementation is linked; callers treat
-// that as "reset time unknown".
+// frees a slot. It must list the same runs the count counts (one entry per run,
+// grouped by turn, subagent events left out). Returns nil when no
+// implementation is linked; callers treat that as "reset time unknown".
 func (d *Datastore) ListRecentAgentJobExecutionTimes(ctx context.Context, userID uuid.UUID, since time.Time) ([]time.Time, error) {
 	if listRecentAgentJobExecutionTimes == nil {
 		return nil, nil

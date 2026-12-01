@@ -47,17 +47,22 @@ const (
 	schedulerLongRecurrenceRetryLimit = 2
 	// schedulerRecurrenceSampleRuns bounds the cron sample size when deriving recurrence interval buckets.
 	schedulerRecurrenceSampleRuns = 64
-	// schedulerSkipMessage is sent when a run is skipped due to congestion/rate limiting.
-	schedulerSkipMessage = "I skipped this scheduled run because you reached the limit of 10 scheduled runs in 30 minutes. Please revise your schedules to run less frequently."
-	// schedulerManualSkipMessage is sent when a manual run loses the last slot in the window to
-	// another run after RunAgentJobNow accepted it.
-	schedulerManualSkipMessage = "I skipped this run because you reached the limit of 10 job runs in 30 minutes. Please try again later."
 	// schedulerSkipInfraMessage is sent when congestion guard infrastructure fails while over-limit.
 	schedulerSkipInfraMessage = "I skipped this scheduled run because the scheduler has encountered an error. Please try again in a few minutes."
 	// schedulerSystemGenerationPersonality tags hardcoded scheduler messages as system personality.
 	schedulerSystemGenerationPersonality = "system"
 	// schedulerSystemGenerationModel tags hardcoded scheduler messages as non-LLM generated.
 	schedulerSystemGenerationModel = "none"
+)
+
+var (
+	// schedulerSkipMessage is sent when a run is skipped due to congestion/rate limiting.
+	schedulerSkipMessage = fmt.Sprintf("I skipped this scheduled run because you reached the limit of %d scheduled runs in %d minutes. Please revise your schedules to run less frequently.",
+		schedulerMaxExecutionsPerWindow, int(schedulerExecutionWindow/time.Minute))
+	// schedulerManualSkipMessage is sent when a manual run loses the last slot in the window to
+	// another run after RunAgentJobNow accepted it.
+	schedulerManualSkipMessage = fmt.Sprintf("I skipped this run because you reached the limit of %d job runs in %d minutes. Please try again later.",
+		schedulerMaxExecutionsPerWindow, int(schedulerExecutionWindow/time.Minute))
 )
 
 // lockStore contains only distributed leadership coordination operations.
@@ -78,6 +83,8 @@ type executionStore interface {
 	ListRecentAgentJobExecutionTimes(ctx context.Context, userID uuid.UUID, since time.Time) ([]time.Time, error)
 	RecordAgentJobRun(ctx context.Context, userID, id uuid.UUID, lastRunAt time.Time, nextRunAt *time.Time, runError string, newStatus *models.AgentJobStatus) (*models.AgentJob, error)
 	SetAgentJobChat(ctx context.Context, userID, id uuid.UUID, chatID *uuid.UUID) (*models.AgentJob, error)
+	ClaimAgentJobRun(ctx context.Context, userID, id, claimID uuid.UUID, now, until time.Time) (bool, error)
+	ReleaseAgentJobRun(ctx context.Context, userID, id, claimID uuid.UUID) error
 	CreateChat(ctx context.Context, userID uuid.UUID, chat models.Chat) (*models.Chat, error)
 	GetUserByID(ctx context.Context, userID uuid.UUID) (*models.UserResponse, error)
 	CreateChatMessage(ctx context.Context, userID uuid.UUID, chatMessage models.ChatMessage) (*models.ChatMessage, error)
@@ -139,6 +146,11 @@ type Manager struct {
 	// whole of Run (leader or follower). Manual runs need only this (RunAgentJobNow), not the
 	// quartz scheduler, which only the leader has.
 	running atomic.Bool
+
+	// runClaimLease and runClaimRenewInterval override the run claim timings (run_claim.go) in
+	// tests; zero means the defaults.
+	runClaimLease         time.Duration
+	runClaimRenewInterval time.Duration
 }
 
 func NewManager(ds schedulerStore, a *agent.Agent, logger *zap.Logger, cfg Config) (*Manager, error) {
@@ -192,6 +204,7 @@ func (m *Manager) Start(ctx context.Context) {
 		return
 	}
 	if err := m.startLeader(ctx, nil); err != nil {
+		// running stays false: a manager whose start failed refuses manual runs.
 		m.logger.Error("agent job scheduler start failed", zap.Error(err))
 		return
 	}
@@ -199,9 +212,11 @@ func (m *Manager) Start(ctx context.Context) {
 }
 
 func (m *Manager) Stop(ctx context.Context) {
-	m.running.Store(false)
 	m.lifecycleMu.Lock()
 	defer m.lifecycleMu.Unlock()
+	// Cleared under lifecycleMu, like Start and Run set it, so a concurrent Start cannot leave it
+	// true after this Stop.
+	m.running.Store(false)
 	m.stopLeader(ctx, "stop-called")
 }
 
@@ -215,7 +230,9 @@ func (m *Manager) Run(ctx context.Context) {
 	}
 
 	// A follower serves manual runs too, so the manager counts as running from here until Stop.
+	m.lifecycleMu.Lock()
 	m.running.Store(true)
+	m.lifecycleMu.Unlock()
 	m.logger.Info("agent job scheduler distributed mode started",
 		zap.String("instance_id", m.cfg.InstanceID),
 		zap.Int64("lock_key", m.cfg.LockKey),

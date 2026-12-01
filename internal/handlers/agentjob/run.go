@@ -109,14 +109,31 @@ func (h *Handler) respondRunLimitReached(w http.ResponseWriter, limitErr *agentj
 		Limit:         limitErr.Limit,
 		WindowSeconds: int(limitErr.Window / time.Second),
 	}
-	message := fmt.Sprintf("Job run limit reached (%d runs per %d minutes). Try again later.", limitErr.Limit, int(limitErr.Window/time.Minute))
-	if limitErr.RetryAt != nil {
-		retryAt := limitErr.RetryAt.UTC().Truncate(time.Second)
+	message := fmt.Sprintf("Job run limit reached (%d runs per %d minutes).", limitErr.Limit, int(limitErr.Window/time.Minute))
+	if limitErr.RetryAt == nil {
+		message += " Try again later."
+	} else {
+		retryAt := limitErr.RetryAt.UTC()
 		details.RetryAt = &retryAt
-		message = fmt.Sprintf("Job run limit reached (%d runs per %d minutes). Try again at %s UTC.", limitErr.Limit, int(limitErr.Window/time.Minute), retryAt.Format("15:04"))
+		message += " Try again at " + retryAtText(retryAt, time.Now().UTC()) + "."
 		if wait := time.Until(retryAt); wait > 0 {
-			w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())+1))
+			// Whole seconds, rounded up, so a client that waits exactly Retry-After is past the reset.
+			w.Header().Set("Retry-After", strconv.Itoa(int((wait+time.Second-1)/time.Second)))
 		}
 	}
 	handlerutils.RespondWithErrorDetails(w, h.logger, http.StatusTooManyRequests, models.ErrCodeJobRunLimitReached, message, details, nil)
+}
+
+// retryAtText formats the reset time for the message. It rounds up to the next whole minute, so a
+// retry at the time shown is never still inside the window, and names the date when the reset is
+// not on today's (UTC) date.
+func retryAtText(retryAt, now time.Time) string {
+	shown := retryAt.Truncate(time.Minute)
+	if shown.Before(retryAt) {
+		shown = shown.Add(time.Minute)
+	}
+	if y, m, d := shown.Date(); y != now.Year() || m != now.Month() || d != now.Day() {
+		return shown.Format("Jan 2, 15:04") + " UTC"
+	}
+	return shown.Format("15:04") + " UTC"
 }

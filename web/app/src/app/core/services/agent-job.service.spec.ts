@@ -3,7 +3,7 @@ import { provideZonelessChangeDetection } from '@angular/core';
 import { provideHttpClient, withXhr } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { environment } from '@environments/environment';
-import { AgentJobService, runNowErrorMessage } from './agent-job.service';
+import { AgentJobService, retryAtLabel, runNowErrorMessage } from './agent-job.service';
 import { HttpErrorResponse } from '@angular/common/http';
 
 describe('AgentJobService', () => {
@@ -59,9 +59,20 @@ describe('AgentJobService', () => {
             { status: 429, statusText: 'Too Many Requests' },
         );
 
-        const time = new Date(retryAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-        expect(message).toBe(`Job run limit reached — try again at ${time}.`);
+        expect(message).toBe(`Job run limit reached — try again at ${retryAtLabel(new Date(retryAt), new Date())}.`);
         expect(message).not.toContain('not active');
+    });
+
+    it('logs a failed run like every other call', () => {
+        const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+        service.runNow('job-1').subscribe({ error: () => undefined });
+
+        httpMock.expectOne(`${environment.apiUrl}/agent-job/job-1/run`).flush(
+            { message: 'AgentJob scheduler is not active', code: 'service_unavailable' },
+            { status: 503, statusText: 'Service Unavailable' },
+        );
+
+        expect(consoleError).toHaveBeenCalledWith('AgentJob Service Error:', 'AgentJob scheduler is not active');
     });
 
     it('keeps the inactive-scheduler message distinct', () => {
@@ -85,7 +96,9 @@ describe('runNowErrorMessage', () => {
         });
 
     it('formats retry_at in the given locale', () => {
-        expect(runNowErrorMessage(limitError({ retry_at: '2026-11-03T15:05:00Z' }), 'en-US')).toMatch(
+        const retryAt = '2026-11-03T15:05:00Z';
+        const now = new Date(new Date(retryAt).getTime() - 5 * 60_000);
+        expect(runNowErrorMessage(limitError({ retry_at: retryAt }), 'en-US', now)).toMatch(
             /^Job run limit reached — try again at \d{1,2}:05\s?[AP]M\.$/,
         );
     });
@@ -97,5 +110,20 @@ describe('runNowErrorMessage', () => {
 
     it('uses the fallback when there is no envelope', () => {
         expect(runNowErrorMessage(new HttpErrorResponse({ status: 0, error: new ProgressEvent('error') }))).toBe('Failed to run job now');
+    });
+});
+
+describe('retryAtLabel', () => {
+    // Local-time dates, so the tests hold in any time zone.
+    const at = (h: number, m: number, sec = 0, day = 3) => new Date(2026, 10, day, h, m, sec);
+
+    it('rounds up to the next minute so the time shown is past the reset', () => {
+        expect(retryAtLabel(at(14, 5, 50), at(14, 0), 'en-US')).toMatch(/^2:06\s?PM$/);
+        expect(retryAtLabel(at(14, 5, 0), at(14, 0), 'en-US')).toMatch(/^2:05\s?PM$/);
+    });
+
+    it('names the date when the reset is on another day', () => {
+        expect(retryAtLabel(at(0, 12, 0, 4), at(23, 50), 'en-US')).toMatch(/^Nov 4, 12:12\s?AM$/);
+        expect(retryAtLabel(at(23, 59, 30), at(23, 50), 'en-US')).toMatch(/^Nov 4, 12:00\s?AM$/);
     });
 });

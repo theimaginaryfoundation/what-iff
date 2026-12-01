@@ -209,6 +209,16 @@ func (m *Manager) executeAgentJobWithOptions(ctx context.Context, userID, agentJ
 		m.mu.Unlock()
 	}()
 
+	// inFlight only sees this instance's runs. Manual runs execute on whichever instance took the
+	// request (ADR 0x053), so the job is also claimed in the datastore, which every instance sees.
+	// The job is loaded after the claim, so a thread made by the previous run is seen here and
+	// resolveAgentJobChat never makes a second one.
+	release, claimed := m.claimAgentJobRun(ctx, userID, agentJobID)
+	if !claimed {
+		return
+	}
+	defer release()
+
 	job, err := m.ds.GetAgentJob(ctx, userID, agentJobID)
 	if err != nil {
 		if err == datastore.ErrAgentJobNotFound {

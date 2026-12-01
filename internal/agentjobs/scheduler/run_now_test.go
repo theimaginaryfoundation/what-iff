@@ -60,14 +60,12 @@ func TestRunAgentJobNow_RateLimitedWithoutTimesHasNoRetryAt(t *testing.T) {
 	require.Nil(t, limitErr.RetryAt)
 }
 
-func TestRunAgentJobNow_CountFailureIsNotSchedulerNotActive(t *testing.T) {
+// The up-front limit check is congestion control, not billing: if the count cannot be read, the
+// manual run is accepted and the in-run congestion check decides.
+func TestRunAgentJobNow_CountFailureAcceptsTheRun(t *testing.T) {
 	m := runningManager(&congestionStoreStub{countErr: errors.New("db down")})
 
-	err := m.RunAgentJobNow(context.Background(), uuid.New(), uuid.New())
-
-	require.Error(t, err)
-	require.False(t, errors.Is(err, ErrSchedulerNotActive))
-	require.False(t, errors.Is(err, ErrRunLimitReached))
+	require.NoError(t, m.RunAgentJobNow(context.Background(), uuid.New(), uuid.New()))
 }
 
 func TestRunAgentJobNow_NotRunningIsSchedulerNotActive(t *testing.T) {

@@ -41,8 +41,13 @@ func (e *RunLimitError) Is(target error) bool { return target == ErrRunLimitReac
 // request that landed on a follower failed with ErrSchedulerNotActive.
 //
 // It returns ErrSchedulerNotActive only when the manager is not running here (not started, its
-// start failed, or it was stopped), and a *RunLimitError when the user is over the execution
-// window, which is checked here so the caller can say so instead of the run being skipped later.
+// start failed, or it was stopped), and a *RunLimitError when the user is already over the
+// execution window, so the caller can say so instead of the run being skipped later. That check is
+// best effort: it counts runs that have recorded usage, not runs accepted and still executing, so
+// concurrent clicks near the limit can all be accepted (scheduled runs have the same gap).
+//
+// The run itself claims the job in the datastore before it executes (claimAgentJobRun), so it is
+// skipped if a run of the same job is already executing on any instance.
 func (m *Manager) RunAgentJobNow(ctx context.Context, userID, id uuid.UUID) error {
 	if m == nil || !m.running.Load() {
 		return ErrSchedulerNotActive
@@ -62,14 +67,19 @@ func (m *Manager) RunAgentJobNow(ctx context.Context, userID, id uuid.UUID) erro
 }
 
 // checkManualRunLimit applies the execution-window limit handleSchedulerCongestion enforces, up
-// front, so a manual run over the limit is refused with a *RunLimitError. The congestion check
-// still runs when the run executes; it only fires here if another run took the last slot between
-// the two.
+// front, so a manual run already over the limit is refused with a *RunLimitError. It is best
+// effort (see RunAgentJobNow); the congestion check still runs when the run executes and has the
+// last word. If the count cannot be read, the run is let through and that check decides: this is
+// congestion control, not billing, so a read error must not block Run now.
 func (m *Manager) checkManualRunLimit(ctx context.Context, userID uuid.UUID, now time.Time) error {
 	since := now.Add(-schedulerExecutionWindow)
 	executions, err := m.ds.CountRecentSuccessfulAgentJobExecutions(ctx, userID, since)
 	if err != nil {
-		return fmt.Errorf("check agent job run limit: %w", err)
+		m.logger.Warn("failed to count agent job runs before a manual run; accepting it",
+			zap.String("user_id", userID.String()),
+			zap.Error(err),
+		)
+		return nil
 	}
 	if executions < schedulerMaxExecutionsPerWindow {
 		return nil
