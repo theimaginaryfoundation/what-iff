@@ -44,6 +44,7 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/role"
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/search"
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/sharelink"
+	speechhandler "github.com/theimaginaryfoundation/what-iff/internal/handlers/speech"
 	toolshandler "github.com/theimaginaryfoundation/what-iff/internal/handlers/tools"
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/user"
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/utilitymodel"
@@ -396,6 +397,9 @@ func (s *Server) setupRoutes() {
 	})
 	modelHandler := model.NewHandler(dataStore, s.logger)
 	personalityHandler := personality.NewHandler(dataStore, s.logger, agent)
+	speechHandler := speechhandler.NewHandler(agent, s.logger)
+	// Deletes the audio of replies nobody plays (ADR 0x052 §7).
+	go agent.SweepSpeech(s.lifecycleCtx, time.Hour)
 	chatHandler := chat.NewHandler(dataStore, s.logger, agent, chat.HandlerConfig{
 		RequireBilling: s.config.RequireBilling,
 	})
@@ -470,6 +474,7 @@ func (s *Server) setupRoutes() {
 	modelRouter.Use(middleware.OptionalAuthMiddleware(s.db, dataStore, s.logger))
 	modelRouter.HandleFunc("", modelHandler.ListModels).Methods("GET")
 	personalityHandler.RegisterRoutes(authRouter)
+	speechHandler.RegisterRoutes(authRouter)
 	ritualHandler.RegisterRoutes(authRouter)
 	fileAttachmentHandler.RegisterRoutes(authRouter)
 	imageGalleryHandler.RegisterRoutes(authRouter)
