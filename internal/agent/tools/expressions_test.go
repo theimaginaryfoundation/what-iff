@@ -49,27 +49,3 @@ func TestParseGenerateExpressionsArgs(t *testing.T) {
 		require.Error(t, err, name)
 	}
 }
-
-func TestParseKeepExpressionsArgs(t *testing.T) {
-	a, b, c := uuid.New(), uuid.New(), uuid.New()
-	args, err := ParseKeepExpressionsArgs([]byte(`{"keep":[{"candidate_id":"` + a.String() + `"},{"candidate_id":"` + b.String() + `","expression":"Very Smug"}],"discard":["` + c.String() + `"]}`))
-	require.NoError(t, err)
-	require.Equal(t, []KeepExpressionItem{{CandidateID: a}, {CandidateID: b, Key: "very-smug"}}, args.Keep)
-	require.Equal(t, []uuid.UUID{c}, args.Discard)
-
-	args, err = ParseKeepExpressionsArgs([]byte(`{"discard":["` + c.String() + `"]}`))
-	require.NoError(t, err)
-	require.Empty(t, args.Keep)
-
-	for name, raw := range map[string]string{
-		"nothing":            `{}`,
-		"bad id":             `{"keep":[{"candidate_id":"x"}]}`,
-		"kept twice":         `{"keep":[{"candidate_id":"` + a.String() + `"},{"candidate_id":"` + a.String() + `"}]}`,
-		"kept and discarded": `{"keep":[{"candidate_id":"` + a.String() + `"}],"discard":["` + a.String() + `"]}`,
-		"same name twice":    `{"keep":[{"candidate_id":"` + a.String() + `","expression":"x"},{"candidate_id":"` + b.String() + `","expression":"X"}]}`,
-		"bad name":           `{"keep":[{"candidate_id":"` + a.String() + `","expression":"!!"}]}`,
-	} {
-		_, err := ParseKeepExpressionsArgs([]byte(raw))
-		require.Error(t, err, name)
-	}
-}

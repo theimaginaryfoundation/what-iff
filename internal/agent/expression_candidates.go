@@ -62,7 +62,8 @@ type ExpressionCandidatesProgress struct {
 	Origin string `json:"origin,omitempty"`
 	// ChatID is the thread an agent run was started from.
 	ChatID *uuid.UUID `json:"chat_id,omitempty"`
-	// Requested is how many leading Expressions the agent asked for; the rest padded the grid.
+	// Requested is how many leading Expressions the agent asked for; the rest only padded the
+	// grid's prompt, and those cells are never uploaded, so Candidates holds the requested ones.
 	Requested int `json:"requested,omitempty"`
 	// SweptAt is set once the sweeper has deleted the run's unkept candidates.
 	SweptAt *time.Time `json:"swept_at,omitempty"`
@@ -89,6 +90,15 @@ type expressionCandidatesRun struct {
 	// onGenerated runs once, after the candidates are recorded on the job (the run succeeded and
 	// the person can see them). generate_expressions bills there, so a failed run costs nothing.
 	onGenerated func(ctx context.Context, candidates []ExpressionCandidate)
+}
+
+// uploadCount is how many of the grid's keys become candidates: the requested leading ones for an
+// agent run, all of them for the modal's.
+func (r expressionCandidatesRun) uploadCount(keys int) int {
+	if r.requested > 0 && r.requested < keys {
+		return r.requested
+	}
+	return keys
 }
 
 // progress is the run's Job.Progress payload; candidates are nil until the run completes.
@@ -181,11 +191,17 @@ func (a *Agent) enqueueExpressionCandidatesJob(ctx context.Context, userID, pers
 // candidates on the job's progress. If recording fails the uploads are deleted, since nothing
 // else would ever point at them.
 func (a *Agent) runExpressionCandidatesJob(ctx context.Context, userID, jobID, personalityID uuid.UUID, keys []string, referenceImageID *uuid.UUID, run expressionCandidatesRun) (uuid.UUID, error) {
-	generate := a.GenerateExpressionCandidates
-	if a.testHooks.GenerateExpressionCandidates != nil {
-		generate = a.testHooks.GenerateExpressionCandidates
+	upload := run.uploadCount(len(keys))
+	var candidates []ExpressionCandidate
+	var err error
+	if hook := a.testHooks.GenerateExpressionCandidates; hook != nil {
+		candidates, err = hook(ctx, userID, personalityID, keys, referenceImageID)
+		if len(candidates) > upload {
+			candidates = candidates[:upload]
+		}
+	} else {
+		candidates, err = a.generateExpressionCandidates(ctx, userID, personalityID, keys, referenceImageID, upload)
 	}
-	candidates, err := generate(ctx, userID, personalityID, keys, referenceImageID)
 	if err != nil {
 		return uuid.Nil, err
 	}
@@ -204,13 +220,23 @@ func (a *Agent) runExpressionCandidatesJob(ctx context.Context, userID, jobID, p
 }
 
 // GenerateExpressionCandidates generates a 3×3 grid for nine row-major keys and uploads each cell
-// as a personality-pinned gallery image, without touching expression slots. When referenceImageID
+// as a personality-pinned gallery image (generateExpressionCandidates with every cell uploaded), without touching expression slots. When referenceImageID
 // is set, the image is sent to both the likeness pass and the image model (falling back to
 // prompt-only generation if the reference call is rejected). On a mid-upload failure the
 // already-uploaded candidates are deleted so a failed run leaves nothing behind.
 // Cost matches GenerateDefaultExpressionGrid (~nano chat + one image at expressionGridImageQuality).
 // Not metered here: the Generate modal is free; generate_expressions bills its runs (onGenerated).
 func (a *Agent) GenerateExpressionCandidates(ctx context.Context, userID, personalityID uuid.UUID, keys []string, referenceImageID *uuid.UUID) ([]ExpressionCandidate, error) {
+	return a.generateExpressionCandidates(ctx, userID, personalityID, keys, referenceImageID, len(keys))
+}
+
+// generateExpressionCandidates renders the grid for all nine keys but uploads only the first
+// upload cells. An agent that asks for fewer than nine expressions gets just those: the grid needs
+// nine labels to draw, and the cells that only filled it are dropped rather than stored.
+func (a *Agent) generateExpressionCandidates(ctx context.Context, userID, personalityID uuid.UUID, keys []string, referenceImageID *uuid.UUID, upload int) ([]ExpressionCandidate, error) {
+	if upload <= 0 || upload > len(keys) {
+		upload = len(keys)
+	}
 	if err := a.checkExpressionGridConfigured(); err != nil {
 		return nil, err
 	}
@@ -239,8 +265,8 @@ func (a *Agent) GenerateExpressionCandidates(ctx context.Context, userID, person
 	}
 
 	folder := models.ExpressionFolder(person.Name)
-	out := make([]ExpressionCandidate, 0, len(keys))
-	for i, key := range keys {
+	out := make([]ExpressionCandidate, 0, upload)
+	for i, key := range keys[:upload] {
 		imgID, err := a.uploadExpressionCellAttachment(ctx, userID, personalityID, folder, key, cells[i])
 		if err != nil {
 			a.deleteExpressionCandidates(ctx, userID, out)

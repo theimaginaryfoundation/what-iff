@@ -29,7 +29,7 @@ import {
  * The chat card for a `generate_expressions` call: the portraits an agent generated for its
  * personality, each of which the person keeps (saved as that expression) or discards (deleted).
  * Saving uses the same calls as the Generate modal. The card reads the personality's expressions
- * on load, so it shows what was kept elsewhere (by the agent with keep_expressions, say). When the
+ * on load, so it shows what was kept elsewhere (in the personality's expressions, say). When the
  * tool returned before the run finished (`pending`), the card polls the run.
  */
 @Component({
@@ -99,9 +99,6 @@ import {
                     <span class="cell__kept">✓ {{ label(c.keptAs ?? c.key) }}</span>
                   } @else {
                     {{ label(c.key) }}
-                    @if (!c.requested) {
-                      <span class="cell__extra" uiTooltip="Not asked for: it filled the rest of the grid">extra</span>
-                    }
                   }
                 </p>
               </li>
@@ -142,7 +139,6 @@ import {
     .cell__btn:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
     .cell__label { color: var(--text-secondary); font-size: var(--text-xs); margin: 0; overflow-wrap: anywhere; padding: 0.25rem 0.375rem; text-align: center; }
     .cell__kept { color: var(--text-primary); font-weight: 600; }
-    .cell__extra { border: 1px solid var(--border); border-radius: 999px; color: var(--text-muted); font-size: var(--text-2xs); margin-inline-start: 0.25rem; padding: 0 0.3rem; }
     .card__footer { align-items: center; border-top: 1px solid var(--border); display: flex; flex-wrap: wrap; gap: 0.5rem; justify-content: flex-end; padding: 0.5rem 0.75rem; }
     .card__note { color: var(--text-muted); flex: 1 1 10rem; font-size: var(--text-xs); margin: 0; min-width: 0; }
   `],

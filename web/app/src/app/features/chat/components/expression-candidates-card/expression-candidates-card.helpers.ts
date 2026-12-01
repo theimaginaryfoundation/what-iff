@@ -13,21 +13,20 @@ export interface GenerateExpressionsOutput {
   personality_id?: string;
   personality_name?: string;
   job_id?: string;
-  candidates?: { candidate_id: string; expression: string; requested: boolean; replaces_existing?: boolean }[];
+  candidates?: { candidate_id: string; expression: string; replaces_existing?: boolean }[];
 }
 
 /**
  * Where a candidate stands on the card:
  * - `undecided`, `keep`, `discard`: the person's pending choice
- * - `kept`: assigned to an expression (on this card, the modal or by the agent)
- * - `gone`: deleted (discarded here or by the agent, or expired)
+ * - `kept`: assigned to an expression (on this card or in the personality's expressions)
+ * - `gone`: deleted (discarded here or elsewhere, or expired)
  */
 export type CandidateState = 'undecided' | 'keep' | 'discard' | 'kept' | 'gone';
 
 export interface CardCandidate {
   imageId: string;
   key: string;
-  requested: boolean;
   replacesExisting: boolean;
   state: CandidateState;
   /** Expression key the image is assigned to, when kept (may differ from `key` if renamed). */
@@ -52,23 +51,26 @@ export function candidatesFromOutput(out: GenerateExpressionsOutput): CardCandid
   return (out.candidates ?? []).map(c => ({
     imageId: c.candidate_id,
     key: c.expression,
-    requested: c.requested,
     replacesExisting: !!c.replaces_existing,
     state: 'undecided' as const,
   }));
 }
 
-/** Card candidates from a completed run's job progress (when the tool returned `pending`). */
+/**
+ * Card candidates from a completed run's job progress (when the tool returned `pending`). Only the
+ * expressions the agent asked for (`requested`) are shown; the rest of the grid only padded it.
+ */
 export function candidatesFromProgress(
   progress: ExpressionCandidatesProgress & { requested?: number },
   existing: readonly PersonalityExpression[],
 ): CardCandidate[] {
   const withImage = new Set(existing.filter(e => !!e.image_id).map(e => e.expression_key));
+  const all = progress.candidates ?? [];
   const requested = progress.requested ?? 0;
-  return (progress.candidates ?? []).map((c, i) => ({
+  const shown = requested > 0 ? all.slice(0, requested) : all;
+  return shown.map(c => ({
     imageId: c.image_id,
     key: c.expression_key,
-    requested: requested === 0 || i < requested,
     replacesExisting: withImage.has(c.expression_key),
     state: 'undecided' as const,
   }));

@@ -37,7 +37,6 @@ var sandboxedToolSurface = map[string]struct {
 	agenttools.RunSubagentToolSpec.Name:         {true, "default off; when on, own persona and no skills, and the sub-agent keeps the parent's sandbox"},
 	agenttools.GenerateImageToolSpec.Name:       {true, "default off; no account data read"},
 	agenttools.GenerateExpressionsToolSpec.Name: {false, "changes the personality, which the owner's other chats share, and spends the owner's credits"},
-	agenttools.KeepExpressionsToolSpec.Name:     {false, "changes the personality's expressions and deletes the owner's gallery images"},
 	agenttools.LoadToolsToolSpec.Name:           {true, "only connectors attached to this chat, and built-in tools the sandbox offers"},
 	agenttools.UnloadToolsToolSpec.Name:         {true, "only connectors attached to this chat"},
 	agenttools.LoadSkillToolSpec.Name:           {false, "skills are the owner's account data (their text and linked connectors); a sandbox sees none"},

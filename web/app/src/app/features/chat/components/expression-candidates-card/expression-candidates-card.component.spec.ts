@@ -22,7 +22,7 @@ function readyOutput(overrides: Record<string, unknown> = {}): string {
         personality_id: 'p-1',
         personality_name: 'Vix',
         job_id: 'job-1',
-        candidates: KEYS.map((k, i) => ({ candidate_id: img(i), expression: k, requested: i < 2, replaces_existing: k === 'happy' })),
+        candidates: KEYS.map((k, i) => ({ candidate_id: img(i), expression: k, replaces_existing: k === 'happy' })),
         instruction: 'ask the user',
         ...overrides,
     });
@@ -50,9 +50,9 @@ describe('expression candidates card helpers', () => {
 
     it('marks candidates kept wherever they were kept, and summarises', () => {
         const base = [
-            { imageId: 'a', key: 'happy', requested: true, replacesExisting: false, state: 'undecided' as const },
-            { imageId: 'b', key: 'sad', requested: true, replacesExisting: false, state: 'keep' as const },
-            { imageId: 'c', key: 'smug', requested: true, replacesExisting: false, state: 'gone' as const },
+            { imageId: 'a', key: 'happy', replacesExisting: false, state: 'undecided' as const },
+            { imageId: 'b', key: 'sad', replacesExisting: false, state: 'keep' as const },
+            { imageId: 'c', key: 'smug', replacesExisting: false, state: 'gone' as const },
         ];
         const out = applyExpressions(base, [expr('joyful', 'a')]);
         expect(out[0]).toMatchObject({ state: 'kept', keptAs: 'joyful' });
@@ -119,7 +119,7 @@ describe('ExpressionCandidatesCardComponent', () => {
         expect(byKey.get('content')?.state).toBe('kept');
         expect(byKey.get('thinking')?.state).toBe('gone');
         expect(byKey.get('smug')?.state).toBe('undecided');
-        expect(host.textContent).toContain('extra'); // padding cells are marked
+        expect(host.textContent).not.toContain('extra'); // no padding cells to mark
         expect(host.querySelector('[data-testid="expression-candidates-save"]')).toBeNull();
     });
 
@@ -152,7 +152,7 @@ describe('ExpressionCandidatesCardComponent', () => {
         expect(component.candidates()[0].state).toBe('undecided');
     });
 
-    it('polls a pending run and shows its candidates when it completes', async () => {
+    it('polls a pending run and shows its requested candidates when it completes', async () => {
         await setup(JSON.stringify({ status: 'pending', personality_id: 'p-1', personality_name: 'Vix', job_id: 'job-9' }));
         expect(mediaJobs.pollUntilTerminal).toHaveBeenCalledWith('job-9');
         expect(component.generating()).toBe(true);
@@ -166,9 +166,8 @@ describe('ExpressionCandidatesCardComponent', () => {
         });
         await fixture.whenStable();
         expect(component.generating()).toBe(false);
-        expect(component.candidates().length).toBe(9);
-        expect(component.candidates()[0].requested).toBe(true);
-        expect(component.candidates()[1].requested).toBe(false);
+        // Only the expression the agent asked for is shown; the rest of the grid only padded it.
+        expect(component.candidates().map(c => c.key)).toEqual(['smug']);
     });
 
     it('says when a pending run failed', async () => {

@@ -28,7 +28,7 @@ type agentTestHooks struct {
 	// GenerateExpressionCandidates replaces the image work of a candidate run (the grid render and
 	// uploads), so the job and billing around it can be tested without a provider.
 	GenerateExpressionCandidates func(ctx context.Context, userID, personalityID uuid.UUID, keys []string, referenceImageID *uuid.UUID) ([]ExpressionCandidate, error)
-	// ExpressionStore replaces the datastore behind generate_expressions / keep_expressions.
+	// ExpressionStore replaces the datastore behind generate_expressions.
 	ExpressionStore expressionToolStore
 }
 

@@ -13,11 +13,12 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 )
 
-// generate_expressions and keep_expressions: the agent side of the Generate-expressions flow. The
-// agent starts the same candidate run as the modal (enqueueExpressionCandidatesJob), tagged as its
-// own, and waits for it; the chat shows the candidates as a card where the person keeps or discards
-// each, and keep_expressions saves the ones the person chose. Unlike the modal, an agent's run is
-// billed as one image at the grid's quality, once it has delivered its candidates.
+// generate_expressions: the agent side of the Generate-expressions flow. The agent starts the same
+// candidate run as the modal (enqueueExpressionCandidatesJob), tagged as its own, and waits for it.
+// The chat shows the candidates as a card, and the card is the only place they are kept or
+// discarded: the agent has no tool for it, so it never chooses for the person and never asks over
+// the card. Unlike the modal, an agent's run is billed as one image at the grid's quality, once it
+// has delivered its candidates.
 
 // Timing of generate_expressions' wait for its run. Vars so tests can shorten them.
 var (
@@ -29,10 +30,8 @@ var (
 type expressionToolStore interface {
 	GetPersonality(ctx context.Context, userID, id uuid.UUID) (*models.Personality, error)
 	ListPersonalityExpressions(ctx context.Context, userID, personalityID uuid.UUID) ([]models.PersonalityExpression, error)
-	UpsertPersonalityExpression(ctx context.Context, userID, personalityID uuid.UUID, key string, req models.UpdatePersonalityExpressionRequest) (*models.PersonalityExpression, error)
 	GetFileAttachment(ctx context.Context, userID, id uuid.UUID) (*models.FileAttachment, error)
 	GetJob(ctx context.Context, userID, id uuid.UUID) (*models.Job, error)
-	FindExpressionCandidateJob(ctx context.Context, userID, personalityID, imageID uuid.UUID) (*models.Job, error)
 	EnqueueCandidates(ctx context.Context, userID, personalityID uuid.UUID, keys []string, referenceImageID *uuid.UUID, run expressionCandidatesRun) (*models.Job, error)
 	DeleteCandidates(ctx context.Context, userID uuid.UUID, imageIDs []uuid.UUID)
 	// For the sweeper (SweepExpressionCandidates).
@@ -70,8 +69,6 @@ func (a *Agent) expressionStore() expressionToolStore {
 type expressionToolCandidate struct {
 	CandidateID uuid.UUID `json:"candidate_id"`
 	Expression  string    `json:"expression"`
-	// Requested is false for a cell that only padded the grid.
-	Requested bool `json:"requested"`
 	// ReplacesExisting: the expression already has an image, which keeping this one replaces.
 	ReplacesExisting bool `json:"replaces_existing,omitempty"`
 }
@@ -199,9 +196,9 @@ func (a *Agent) generateExpressionsTool(ctx context.Context, chatCtx *chatContex
 
 func generateExpressionsReadyInstruction(personPresent bool) string {
 	if personPresent {
-		return "The candidates are on a card in the chat. Ask the user which to keep (ask_user with the expressions as multi-select options works well); don't choose for them. Then call keep_expressions with their choice, putting the ones they turned down in discard. They can also keep or discard on the card themselves."
+		return "The portraits are on a card in the chat, where the user keeps or discards each one. That card is how they choose: don't ask which to keep (no ask_user for it) and don't list them back. Say briefly that they're ready on the card."
 	}
-	return "Nobody is here to choose right now. Keep only expressions you were explicitly asked for, under the names you were given, and only where the personality has no image yet; otherwise leave the candidates on the card for the user and mention them in your reply. Unkept candidates are deleted after a few days."
+	return "Nobody is here to choose right now. The portraits wait on a card in the chat for the user to keep or discard; mention them in your reply. Unkept portraits are deleted after a few days."
 }
 
 // awaitExpressionCandidatesJob polls the run until it ends. It returns nil, nil when the turn is
@@ -266,9 +263,10 @@ func expressionKeysWithImages(rows []models.PersonalityExpression) map[string]uu
 	return out
 }
 
-// padExpressionGridKeys fills a request of fewer than nine keys up to the grid's nine: first with
-// default expressions the personality has no image for, then with the other defaults. The requested
-// keys stay first, in order.
+// padExpressionGridKeys fills a request of fewer than nine keys up to the grid's nine, which the
+// grid prompt needs: first with default expressions the personality has no image for, then with the
+// other defaults. The requested keys stay first, in order. The padding cells are drawn but never
+// uploaded (expressionCandidatesRun.uploadCount), so the person only sees what the agent asked for.
 func padExpressionGridKeys(requested []string, withImage map[string]uuid.UUID) []string {
 	keys := append([]string(nil), requested...)
 	used := make(map[string]struct{}, agenttools.ExpressionGridSize)
@@ -296,21 +294,15 @@ func padExpressionGridKeys(requested []string, withImage map[string]uuid.UUID) [
 // expressionToolCandidates lists a run's candidates for the model.
 func expressionToolCandidates(p ExpressionCandidatesProgress, withImage map[string]uuid.UUID) []expressionToolCandidate {
 	out := make([]expressionToolCandidate, 0, len(p.Candidates))
-	for i, c := range p.Candidates {
+	for _, c := range p.Candidates {
 		_, has := withImage[c.ExpressionKey]
 		out = append(out, expressionToolCandidate{
 			CandidateID:      c.ImageID,
 			Expression:       c.ExpressionKey,
-			Requested:        candidateRequested(p, i),
 			ReplacesExisting: has,
 		})
 	}
 	return out
-}
-
-// candidateRequested reports whether the i-th cell was asked for (a modal run asks for all nine).
-func candidateRequested(p ExpressionCandidatesProgress, i int) bool {
-	return p.Requested == 0 || i < p.Requested
 }
 
 func firstNonEmpty(vals ...string) string {

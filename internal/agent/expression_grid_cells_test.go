@@ -579,3 +579,27 @@ func (p progressWithCandidate) Match(v driver.Value) bool {
 	s, ok := v.(string)
 	return ok && IsExpressionCandidatesProgress(s) && strings.Contains(s, uuid.UUID(p).String())
 }
+
+func TestGenerateExpressionCandidates_UploadsOnlyTheFirstCells(t *testing.T) {
+	t.Parallel()
+	api := &fakeImageAPI{likenessText: "A knight.", genB64: gridPNGBase64(t, 60)}
+	store := newRecordingFileStore()
+	a, mock := newCandidatesTestAgent(t, api, store)
+
+	uid, pid := uuid.New(), uuid.New()
+	first, second := uuid.New(), uuid.New()
+	expectPersonalityLookup(mock, pid, "auto")
+	expectCreatePersonalityAttachment(mock, uid, pid, first)
+	mock.ExpectExec("UPDATE `file_attachments`").WillReturnResult(sqlmock.NewResult(0, 1))
+	expectCreatePersonalityAttachment(mock, uid, pid, second)
+	mock.ExpectExec("UPDATE `file_attachments`").WillReturnResult(sqlmock.NewResult(0, 1))
+
+	// The grid is drawn for all nine keys; only the two an agent asked for are stored.
+	got, err := a.generateExpressionCandidates(withTestUtilityModels(context.Background()), uid, pid, ExpressionGridKeys, nil, 2)
+	require.NoError(t, err)
+	require.Equal(t, []ExpressionCandidate{
+		{ExpressionKey: ExpressionGridKeys[0], ImageID: first},
+		{ExpressionKey: ExpressionGridKeys[1], ImageID: second},
+	}, got)
+	require.NoError(t, mock.ExpectationsWereMet())
+}

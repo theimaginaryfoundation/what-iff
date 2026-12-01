@@ -155,10 +155,6 @@ func (a *Agent) toolHandlers(chatCtx *chatContext) map[string]toolHandler {
 			out, err := a.generateExpressionsTool(ctx, chatCtx, input)
 			return out, nil, err
 		},
-		tools.KeepExpressionsToolSpec.Name: func(ctx context.Context, input []byte) (string, []*models.FileAttachment, error) {
-			out, err := a.keepExpressionsTool(ctx, chatCtx, input)
-			return out, nil, err
-		},
 		tools.WebSearchFunctionToolSpec.Name: func(ctx context.Context, input []byte) (string, []*models.FileAttachment, error) {
 			out, err := a.webSearchTool(ctx, input)
 			return out, nil, err

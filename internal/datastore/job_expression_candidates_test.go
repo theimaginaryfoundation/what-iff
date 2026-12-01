@@ -21,32 +21,6 @@ func createExpressionCandidateTestJob(t *testing.T, ds *Datastore, userID uuid.U
 	return j.ID
 }
 
-func TestFindExpressionCandidateJob(t *testing.T) {
-	ds, cleanup := newJobTestDatastore(t)
-	defer cleanup()
-	ctx := context.Background()
-	userID := createJobTestUser(t, ds)
-	other := createJobTestUser(t, ds)
-	pid, img := uuid.New(), uuid.New()
-	progress := `{"mode":"candidates","expressions":["happy"],"candidates":[{"expression_key":"happy","image_id":"` + img.String() + `"}]}`
-
-	want := createExpressionCandidateTestJob(t, ds, userID, pid.String(), progress, models.JobStatusComplete, time.Now())
-	createExpressionCandidateTestJob(t, ds, other, pid.String(), progress, models.JobStatusComplete, time.Now())
-
-	got, err := ds.FindExpressionCandidateJob(ctx, userID, pid, img)
-	require.NoError(t, err)
-	require.NotNil(t, got)
-	require.Equal(t, want, got.ID)
-
-	got, err = ds.FindExpressionCandidateJob(ctx, userID, uuid.New(), img)
-	require.NoError(t, err)
-	require.Nil(t, got, "another personality")
-
-	got, err = ds.FindExpressionCandidateJob(ctx, userID, pid, uuid.New())
-	require.NoError(t, err)
-	require.Nil(t, got, "another image")
-}
-
 func TestListSweepableExpressionCandidateJobs(t *testing.T) {
 	ds, cleanup := newJobTestDatastore(t)
 	defer cleanup()

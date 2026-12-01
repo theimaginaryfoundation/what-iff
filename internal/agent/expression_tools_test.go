@@ -60,13 +60,6 @@ func (s *fakeExpressionStore) ListPersonalityExpressions(context.Context, uuid.U
 	return out, nil
 }
 
-func (s *fakeExpressionStore) UpsertPersonalityExpression(_ context.Context, _, _ uuid.UUID, key string, req models.UpdatePersonalityExpressionRequest) (*models.PersonalityExpression, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.expressions[key] = *req.ImageID
-	return &models.PersonalityExpression{ExpressionKey: key, ImageID: req.ImageID}, nil
-}
-
 func (s *fakeExpressionStore) GetFileAttachment(_ context.Context, _, id uuid.UUID) (*models.FileAttachment, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -87,26 +80,13 @@ func (s *fakeExpressionStore) GetJob(_ context.Context, _, id uuid.UUID) (*model
 	return &cp, nil
 }
 
-func (s *fakeExpressionStore) FindExpressionCandidateJob(_ context.Context, _, _, imageID uuid.UUID) (*models.Job, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for _, j := range s.jobs {
-		if p, ok := ParseExpressionCandidatesProgress(j.Progress); ok {
-			if _, found := findExpressionCandidate(p, imageID); found {
-				return j, nil
-			}
-		}
-	}
-	return nil, nil
-}
-
 func (s *fakeExpressionStore) EnqueueCandidates(ctx context.Context, _, _ uuid.UUID, keys []string, ref *uuid.UUID, run expressionCandidatesRun) (*models.Job, error) {
 	s.enqueued = append(s.enqueued, keys)
 	s.enqueueRef = append(s.enqueueRef, ref)
 	if s.enqueue != nil {
 		return s.enqueue(keys, ref, run)
 	}
-	cands := s.addCandidateRun(keys, run)
+	cands := s.addCandidateRun(keys[:run.uploadCount(len(keys))], run)
 	j := s.addJob(models.JobStatusComplete, run.progress(keys, ref, cands))
 	run.onGenerated(ctx, cands)
 	return j, nil
@@ -210,16 +190,15 @@ func TestGenerateExpressionsTool_ReadyAndBilledOnce(t *testing.T) {
 	require.Equal(t, "ready", res.Status)
 	require.Equal(t, f.person.ID.String(), res.PersonalityID)
 	require.NotEmpty(t, res.JobID)
-	require.Len(t, res.Candidates, 9)
+	// The grid is drawn with nine labels, but only the two asked for become candidates.
+	require.Len(t, f.store.enqueued[0], 9)
+	require.NotContains(t, f.store.enqueued[0], "happy", "padding prefers expressions without an image")
+	require.Len(t, res.Candidates, 2)
 	require.Equal(t, "smug", res.Candidates[0].Expression)
 	require.Equal(t, "in-love", res.Candidates[1].Expression)
-	require.True(t, res.Candidates[0].Requested)
-	require.True(t, res.Candidates[1].Requested)
-	for _, c := range res.Candidates[2:] {
-		require.False(t, c.Requested, "padding cell %s", c.Expression)
-		require.NotEqual(t, "happy", c.Expression, "padding prefers expressions without an image")
-	}
-	require.Contains(t, res.Instruction, "ask_user")
+	// The card is how the user chooses: the agent is told not to ask over it.
+	require.Contains(t, res.Instruction, "card")
+	require.Contains(t, res.Instruction, "no ask_user")
 
 	// The cover image is the default reference.
 	require.Equal(t, f.person.CoverImageID, f.store.enqueueRef[0])
@@ -249,6 +228,8 @@ func TestGenerateExpressionsTool_TagsTheRunAsTheAgents(t *testing.T) {
 	require.Equal(t, f.chat.ID, *got.chatID)
 	require.Equal(t, 3, got.requested)
 	require.Len(t, f.store.enqueued[0], 9)
+	require.Equal(t, 3, got.uploadCount(9))
+	require.Equal(t, 9, expressionCandidatesRun{}.uploadCount(9), "the modal's runs keep all nine")
 }
 
 func TestGenerateExpressionsTool_Refusals(t *testing.T) {
@@ -385,6 +366,29 @@ func TestRunExpressionCandidatesJob_BillsOnlyAfterTheCandidatesAreRecorded(t *te
 	require.NoError(t, err)
 	require.Equal(t, pid, got)
 	require.Equal(t, [][]ExpressionCandidate{cands}, billed)
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+func TestRunExpressionCandidatesJob_KeepsOnlyTheRequestedCells(t *testing.T) {
+	ds, mock, cleanup := newTestDatastore(t)
+	defer cleanup()
+	a := newTestAgent(ds)
+	all := make([]ExpressionCandidate, 0, len(ExpressionGridKeys))
+	for _, k := range ExpressionGridKeys {
+		all = append(all, ExpressionCandidate{ExpressionKey: k, ImageID: uuid.New()})
+	}
+	a.testHooks.GenerateExpressionCandidates = func(context.Context, uuid.UUID, uuid.UUID, []string, *uuid.UUID) ([]ExpressionCandidate, error) {
+		return all, nil
+	}
+	mock.ExpectExec("UPDATE `jobs`").WillReturnResult(sqlmock.NewResult(0, 1))
+
+	var got []ExpressionCandidate
+	run := expressionCandidatesRun{origin: ExpressionCandidatesOriginAgent, requested: 2, onGenerated: func(_ context.Context, c []ExpressionCandidate) {
+		got = c
+	}}
+	_, err := a.runExpressionCandidatesJob(context.Background(), uuid.New(), uuid.New(), uuid.New(), ExpressionGridKeys, nil, run)
+	require.NoError(t, err)
+	require.Equal(t, all[:2], got)
 	require.NoError(t, mock.ExpectationsWereMet())
 }
 
