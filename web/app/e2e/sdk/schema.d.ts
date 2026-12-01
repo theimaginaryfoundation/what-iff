@@ -18249,10 +18249,20 @@ export interface components {
             personality_name?: string | null;
             flow_id?: string | null;
             /**
-             * @description For `expression_grid` jobs only: `default` assigns the default 3×3 grid; `candidates` is an unassigned candidate run owned by the expressions Generate modal.
+             * @description For `expression_grid` jobs only: `default` assigns the default 3×3 grid; `candidates` is an unassigned candidate run owned by the expressions Generate modal, or by a chat card when `expression_origin` is `agent`.
              * @enum {string}
              */
             expression_mode?: "default" | "candidates";
+            /**
+             * @description For `candidates` runs only: `agent` when an agent started the run in a chat with the `generate_expressions` tool. Its candidates are kept or discarded on the chat's card, not in the Generate modal. Absent for the modal's own runs.
+             * @enum {string}
+             */
+            expression_origin?: "agent";
+            /**
+             * Format: uuid
+             * @description For agent-started `candidates` runs, the thread the run was started from.
+             */
+            expression_chat_id?: string | null;
             error?: string;
         };
         PersonalityMediaJobConflict: {

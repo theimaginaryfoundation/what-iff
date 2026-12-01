@@ -20,6 +20,11 @@ type ActivePersonalityMediaJob struct {
 	// ExpressionMode distinguishes expression_grid runs: "default" (assigns the default grid) or
 	// "candidates" (unassigned candidates for the Generate modal). Empty for other job types.
 	ExpressionMode string `json:"expression_mode,omitempty"`
+	// ExpressionOrigin is "agent" for a candidates run an agent started in a chat
+	// (generate_expressions): its candidates are on a chat card, not the Generate modal.
+	ExpressionOrigin string `json:"expression_origin,omitempty"`
+	// ExpressionChatID is the thread an agent's candidates run was started from.
+	ExpressionChatID *string `json:"expression_chat_id,omitempty"`
 }
 
 // PersonalityMediaJobConflict is returned on HTTP 409 when a media job is already running.

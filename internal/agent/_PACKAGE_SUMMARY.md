@@ -325,6 +325,16 @@ Subpackages: `provider/` (model context & SDK mapping), `tools/` (per-tool imple
   An optional reference image grounds the likeness pass **and** is sent to the image model via `OpenAIProvider.EditImagePNGBase64WithQuality` (images edit endpoint, no mask); a rejected edit falls back to prompt-only generation.
   Failed runs delete already-uploaded candidates.
   Shares the per-user media-job slot.
+- **Agent expression tools:** `generate_expressions` and `keep_expressions` (`expression_tools.go`, `expression_keep_tool.go`) are the agent side of the candidates flow, for the thread's own personality.
+  `generate_expressions` takes 1 to 9 names, pads the grid with default expressions that have no image yet, and starts the same candidate run through `enqueueExpressionCandidatesJob`.
+  The run is tagged in its progress (`origin: "agent"`, `chat_id`, `requested`), which keeps the personality page's Generate modal from resuming it.
+  The tool waits for the run (`awaitExpressionCandidatesJob`, up to 5 minutes) and returns the candidates, or `pending` when the turn stops or the wait runs out; the run carries on detached either way.
+  The web app renders the result as a card where the person keeps or discards each candidate through the modal's own calls; `tool_progress.go` lets this one tool's live output past the 1000-rune preview cap, so the card shows while `ask_user` waits.
+  Billing: the Generate modal stays free, but an agent's run is gated by `meter.Check` and billed through `meter.Record` as one `image_generation` event at `expressionGridImageQuality` from OpenAI, in the run's `onGenerated` hook, so a failed run costs nothing.
+  `keep_expressions` saves chosen candidates through `UpsertPersonalityExpression` and deletes the ones turned down, never an image in use as an expression or the cover.
+  With nobody present (`chatContext.promptJob` nil: scheduled runs, relays) it only keeps requested candidates under their own names into empty slots, and deletes nothing.
+  Both are `SandboxNever` and loadable; both read and write through `expressionToolStore` so tests can use a fake.
+  `SweepExpressionCandidates` (`expression_candidates_sweep.go`, started hourly by the server) deletes an agent run's unkept candidates after 7 days, and leaves any the person kept, made the cover, moved, renamed or attached to a message.
 - **Expression portrait picker:** **`PickGenerationExpression`** forks the inference **`ModelContext`**, appends the assistant reply and task **user** turn, and uses **strict JSON schema** output (`expression_key` + `reasoning`) with **`GenerateSchema`**, **`Text.Format`**, and **`ProcessResponseOutput`**.
   On failure or unknown key, **no** portrait is selected (no default first slot).
   **`generation_expression_reasoning`** is persisted when set; continuity echoes it.

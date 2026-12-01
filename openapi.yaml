@@ -14739,7 +14739,20 @@ components:
           enum: [default, candidates]
           description: >-
             For `expression_grid` jobs only: `default` assigns the default 3×3 grid; `candidates` is an
-            unassigned candidate run owned by the expressions Generate modal.
+            unassigned candidate run owned by the expressions Generate modal, or by a chat card when
+            `expression_origin` is `agent`.
+        expression_origin:
+          type: string
+          enum: [agent]
+          description: >-
+            For `candidates` runs only: `agent` when an agent started the run in a chat with the
+            `generate_expressions` tool. Its candidates are kept or discarded on the chat's card, not
+            in the Generate modal. Absent for the modal's own runs.
+        expression_chat_id:
+          type: string
+          format: uuid
+          nullable: true
+          description: For agent-started `candidates` runs, the thread the run was started from.
         error:
           type: string
       required:

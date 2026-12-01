@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
@@ -55,6 +56,52 @@ type ExpressionCandidatesProgress struct {
 	Expressions      []string              `json:"expressions"`
 	ReferenceImageID *uuid.UUID            `json:"reference_image_id,omitempty"`
 	Candidates       []ExpressionCandidate `json:"candidates,omitempty"`
+	// Origin is ExpressionCandidatesOriginAgent for a run generate_expressions started; "" for the
+	// Generate modal's. An agent run's candidates are shown on a chat card, not in the modal, and
+	// the ones nobody keeps are swept (SweepExpressionCandidates).
+	Origin string `json:"origin,omitempty"`
+	// ChatID is the thread an agent run was started from.
+	ChatID *uuid.UUID `json:"chat_id,omitempty"`
+	// Requested is how many leading Expressions the agent asked for; the rest padded the grid.
+	Requested int `json:"requested,omitempty"`
+	// SweptAt is set once the sweeper has deleted the run's unkept candidates.
+	SweptAt *time.Time `json:"swept_at,omitempty"`
+}
+
+// ExpressionCandidatesOriginAgent tags a candidate run an agent started (generate_expressions).
+const ExpressionCandidatesOriginAgent = "agent"
+
+// ParseExpressionCandidatesProgress decodes a candidate run's Job.Progress; ok is false for any
+// other payload.
+func ParseExpressionCandidatesProgress(progress string) (ExpressionCandidatesProgress, bool) {
+	var p ExpressionCandidatesProgress
+	if progress == "" || json.Unmarshal([]byte(progress), &p) != nil || p.Mode != ExpressionCandidatesMode {
+		return ExpressionCandidatesProgress{}, false
+	}
+	return p, true
+}
+
+// expressionCandidatesRun is what an agent-started run adds to a candidate job.
+type expressionCandidatesRun struct {
+	origin    string
+	chatID    *uuid.UUID
+	requested int
+	// onGenerated runs once, after the candidates are recorded on the job (the run succeeded and
+	// the person can see them). generate_expressions bills there, so a failed run costs nothing.
+	onGenerated func(ctx context.Context, candidates []ExpressionCandidate)
+}
+
+// progress is the run's Job.Progress payload; candidates are nil until the run completes.
+func (r expressionCandidatesRun) progress(keys []string, referenceImageID *uuid.UUID, candidates []ExpressionCandidate) ExpressionCandidatesProgress {
+	return ExpressionCandidatesProgress{
+		Mode:             ExpressionCandidatesMode,
+		Expressions:      keys,
+		ReferenceImageID: referenceImageID,
+		Candidates:       candidates,
+		Origin:           r.origin,
+		ChatID:           r.chatID,
+		Requested:        r.requested,
+	}
 }
 
 // EnqueueExpressionCandidatesJob starts a background expression_grid job that generates nine
@@ -62,6 +109,11 @@ type ExpressionCandidatesProgress struct {
 // grounds both the likeness pass and the image model. The caller reviews the candidates and assigns
 // the keepers through the regular expression upsert endpoint.
 func (a *Agent) EnqueueExpressionCandidatesJob(ctx context.Context, userID, personalityID uuid.UUID, keys []string, referenceImageID *uuid.UUID) (*models.Job, error) {
+	return a.enqueueExpressionCandidatesJob(ctx, userID, personalityID, keys, referenceImageID, expressionCandidatesRun{})
+}
+
+// enqueueExpressionCandidatesJob is EnqueueExpressionCandidatesJob with the run's origin and hooks.
+func (a *Agent) enqueueExpressionCandidatesJob(ctx context.Context, userID, personalityID uuid.UUID, keys []string, referenceImageID *uuid.UUID, run expressionCandidatesRun) (*models.Job, error) {
 	if a == nil || a.ds == nil {
 		return nil, fmt.Errorf("expression candidates job: agent not configured")
 	}
@@ -97,11 +149,7 @@ func (a *Agent) EnqueueExpressionCandidatesJob(ctx context.Context, userID, pers
 	}
 
 	keys = append([]string(nil), keys...)
-	progress, err := json.Marshal(ExpressionCandidatesProgress{
-		Mode:             ExpressionCandidatesMode,
-		Expressions:      keys,
-		ReferenceImageID: referenceImageID,
-	})
+	progress, err := json.Marshal(run.progress(keys, referenceImageID, nil))
 	if err != nil {
 		return nil, fmt.Errorf("encode expression candidates progress: %w", err)
 	}
@@ -123,7 +171,7 @@ func (a *Agent) EnqueueExpressionCandidatesJob(ctx context.Context, userID, pers
 
 	jobID := newJob.ID
 	go a.runPersonalityMediaJob(detachedCtx, newJob, func(runCtx context.Context) (uuid.UUID, error) {
-		return a.runExpressionCandidatesJob(runCtx, userID, jobID, personalityID, keys, referenceImageID)
+		return a.runExpressionCandidatesJob(runCtx, userID, jobID, personalityID, keys, referenceImageID, run)
 	})
 
 	return newJob, nil
@@ -132,23 +180,25 @@ func (a *Agent) EnqueueExpressionCandidatesJob(ctx context.Context, userID, pers
 // runExpressionCandidatesJob is the background body of a candidate run: generate, then record the
 // candidates on the job's progress. If recording fails the uploads are deleted, since nothing
 // else would ever point at them.
-func (a *Agent) runExpressionCandidatesJob(ctx context.Context, userID, jobID, personalityID uuid.UUID, keys []string, referenceImageID *uuid.UUID) (uuid.UUID, error) {
-	candidates, err := a.GenerateExpressionCandidates(ctx, userID, personalityID, keys, referenceImageID)
+func (a *Agent) runExpressionCandidatesJob(ctx context.Context, userID, jobID, personalityID uuid.UUID, keys []string, referenceImageID *uuid.UUID, run expressionCandidatesRun) (uuid.UUID, error) {
+	generate := a.GenerateExpressionCandidates
+	if a.testHooks.GenerateExpressionCandidates != nil {
+		generate = a.testHooks.GenerateExpressionCandidates
+	}
+	candidates, err := generate(ctx, userID, personalityID, keys, referenceImageID)
 	if err != nil {
 		return uuid.Nil, err
 	}
-	done, err := json.Marshal(ExpressionCandidatesProgress{
-		Mode:             ExpressionCandidatesMode,
-		Expressions:      keys,
-		ReferenceImageID: referenceImageID,
-		Candidates:       candidates,
-	})
+	done, err := json.Marshal(run.progress(keys, referenceImageID, candidates))
 	if err == nil {
 		err = a.ds.UpdateJobProgress(ctx, userID, jobID, string(done))
 	}
 	if err != nil {
 		a.deleteExpressionCandidates(ctx, userID, candidates)
 		return uuid.Nil, fmt.Errorf("record expression candidates: %w", err)
+	}
+	if run.onGenerated != nil {
+		run.onGenerated(ctx, candidates)
 	}
 	return personalityID, nil
 }
@@ -158,7 +208,8 @@ func (a *Agent) runExpressionCandidatesJob(ctx context.Context, userID, jobID, p
 // is set, the image is sent to both the likeness pass and the image model (falling back to
 // prompt-only generation if the reference call is rejected). On a mid-upload failure the
 // already-uploaded candidates are deleted so a failed run leaves nothing behind.
-// Cost matches GenerateDefaultExpressionGrid (~nano chat + one medium image); not quota-metered.
+// Cost matches GenerateDefaultExpressionGrid (~nano chat + one image at expressionGridImageQuality).
+// Not metered here: the Generate modal is free; generate_expressions bills its runs (onGenerated).
 func (a *Agent) GenerateExpressionCandidates(ctx context.Context, userID, personalityID uuid.UUID, keys []string, referenceImageID *uuid.UUID) ([]ExpressionCandidate, error) {
 	if err := a.checkExpressionGridConfigured(); err != nil {
 		return nil, err

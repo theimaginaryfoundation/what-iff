@@ -471,6 +471,8 @@ export class PersonalityExpressionsManagerComponent implements OnInit {
           this.resumeGridPoll(job.job_id);
           return;
         }
+        // An agent's run belongs to its chat card; the banner says where it is.
+        if (job.expression_origin === 'agent') return;
         // A Generate-modal run: fetch the job for its names/reference and reopen the modal.
         this.jobs
           .getJob(job.job_id)

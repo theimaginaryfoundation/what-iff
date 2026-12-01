@@ -513,7 +513,7 @@ func TestRunExpressionCandidatesJob_RecordsCandidatesOnProgress(t *testing.T) {
 		WithArgs(sqlmock.AnyArg(), progressWithCandidate(ids[0]), sqlmock.AnyArg(), sqlmock.AnyArg()).
 		WillReturnResult(sqlmock.NewResult(0, 1))
 
-	resultID, err := a.runExpressionCandidatesJob(withTestUtilityModels(context.Background()), uid, jobID, pid, customGridKeys, nil)
+	resultID, err := a.runExpressionCandidatesJob(withTestUtilityModels(context.Background()), uid, jobID, pid, customGridKeys, nil, expressionCandidatesRun{})
 	require.NoError(t, err)
 	require.Equal(t, pid, resultID)
 	require.NoError(t, mock.ExpectationsWereMet())
@@ -537,7 +537,7 @@ func TestRunExpressionCandidatesJob_UnrecordedCandidatesAreDeleted(t *testing.T)
 		expectDeleteFileAttachment(mock, id)
 	}
 
-	_, err := a.runExpressionCandidatesJob(withTestUtilityModels(context.Background()), uid, uuid.New(), pid, ExpressionGridKeys, nil)
+	_, err := a.runExpressionCandidatesJob(withTestUtilityModels(context.Background()), uid, uuid.New(), pid, ExpressionGridKeys, nil, expressionCandidatesRun{})
 	require.ErrorContains(t, err, "record expression candidates")
 	require.NoError(t, mock.ExpectationsWereMet())
 }

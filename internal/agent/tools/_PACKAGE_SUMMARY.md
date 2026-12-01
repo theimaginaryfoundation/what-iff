@@ -19,6 +19,8 @@ Provider-neutral function tool catalog plus concrete tool implementations, JSON 
   - `list` — unified resource listing (`list.go`, `list_kinds.go`; tests in `list_test.go`).
   - `create_memory`, `generate_image`, `create_agent_job` — named files for those flows.
     `UpdateAgentJobToolSpec` (`update_agent_job`) sits beside the create spec in `toolconstants.go`; its handler is in `internal/agent`.
+  - `generate_expressions`, `keep_expressions` — specs and argument parsing for the agent's expression tools (`expressions.go`); `ExpressionKeyFromName` slugs a name the way the web app does.
+    The descriptions push the agent to ask the user which expressions to make and which to keep.
   - `move_files` — files gallery files (images, documents, any upload) in a folder or back at the top level (`move_files.go`; tests in `move_files_test.go`).
     A personality's documents stay attached to it; only the folder label changes.
   - `AgentFileTool` — `agent_file_write` and `agent_file_read` (ADR 0x034): loadable tools for an agent's own text files, stored as ordinary file attachments under `users/{uid}/agent/` and never chunked (`agent_files.go`, `agent_files_write.go`, `agent_files_read.go`, `agent_files_patch.go`; tests beside them).

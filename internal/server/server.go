@@ -396,6 +396,8 @@ func (s *Server) setupRoutes() {
 	speechHandler := speechhandler.NewHandler(agent, s.logger)
 	// Deletes the audio of replies nobody plays (ADR 0x052 §7).
 	go agent.SweepSpeech(s.lifecycleCtx, time.Hour)
+	// Deletes agent-generated expression candidates nobody kept.
+	go agent.SweepExpressionCandidates(s.lifecycleCtx, time.Hour)
 	chatHandler := chat.NewHandler(dataStore, s.logger, agent, chat.HandlerConfig{
 		RequireBilling: s.config.RequireBilling,
 	})
