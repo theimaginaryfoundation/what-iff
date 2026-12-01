@@ -4,7 +4,7 @@ import { Injectable, inject } from '@angular/core';
 import { FileAttachment } from '../../core/models/file-attachment.model';
 import { bytesToBase64 } from '../../core/utils/base64';
 import { FolderFiles } from './folder-files.service';
-import { PAGE_BRIDGE_SCRIPT } from './page-bridge';
+import { PAGE_BRIDGE_SCRIPT, pageBridgeScript } from './page-bridge';
 import { withSourcePositions } from './source-positions';
 import { cssReferences, isStylesheet, pageLinks, pageReferences, rewriteCss, rewritePage, serializePage, servedType } from './page-assets';
 
@@ -50,6 +50,8 @@ export interface BuiltPage {
   skipped: string[];
   /** Other pages the page links to by a relative URL, which a lone page can't open. */
   links: string[];
+  /** The key this build's bridge says "ready" with (pageBridgeScript). */
+  key: string;
 }
 
 /**
@@ -66,12 +68,13 @@ export class PageFiles {
 
   async build(page: FileAttachment, source: string): Promise<BuiltPage> {
     // Each element's source range and our bridge script first (ADR 0x050 §5).
-    const html = withPolicy(withSourcePositions(source, page.id, PAGE_BRIDGE_SCRIPT));
+    const key = [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2, '0')).join('');
+    const html = withPolicy(withSourcePositions(source, page.id, pageBridgeScript(key)));
     const view = this.document.defaultView;
     const doc = new (view?.DOMParser ?? DOMParser)().parseFromString(html, 'text/html');
     const wanted = [...pageReferences(doc)];
     const links = pageLinks(doc);
-    if (!wanted.length) return { html, missing: [], skipped: [], links };
+    if (!wanted.length) return { html, missing: [], skipped: [], links, key };
 
     const folder = await this.folders.list(page.folder ?? '');
     const fetched = new Map<string, { file: FileAttachment; blob: Blob; css?: string }>();
@@ -123,7 +126,7 @@ export class PageFiles {
       if (entry.css !== undefined) urls.set(name, dataUrl('text/css', new TextEncoder().encode(rewriteCss(entry.css, urls))));
     }
     rewritePage(doc, urls);
-    return { html: serializePage(doc), missing: [...missing], skipped, links };
+    return { html: serializePage(doc), missing: [...missing], skipped, links, key };
   }
 }
 

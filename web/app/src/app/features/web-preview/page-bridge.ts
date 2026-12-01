@@ -21,6 +21,11 @@
  */
 export const PAGE_BRIDGE_SCRIPT = String.raw`(function () {
   'use strict';
+  // The key the app gave this page when it built it (pageBridgeScript), so the app can tell our
+  // "ready" from one the page or a site it went to made up. It stays in this closure: this script's
+  // text, which the page could read it from, is emptied (it has run; that doesn't run it again).
+  var KEY = '';
+  try { if (document.currentScript) document.currentScript.textContent = ''; } catch (e) {}
   if (window.__whatiffBridge) return;
   window.__whatiffBridge = true;
   var SRC = 'data-wi-src';
@@ -562,15 +567,28 @@ export const PAGE_BRIDGE_SCRIPT = String.raw`(function () {
     else if (m.type === 'reveal') reveal(m.id);
     else if (m.type === 'snapshot') snapshot();
   });
-  function ready() { post({ type: 'ready', path: pagePath }); }
+  function ready() { post({ type: 'ready', path: pagePath, key: KEY }); }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', ready);
   else ready();
 })();`;
 
+/**
+ * PAGE_BRIDGE_SCRIPT with a key its "ready" carries: the app gives a lone page's frame a fresh one
+ * each time it builds the page, as anything in an opaque-origin frame can post a "ready", and only
+ * the bridge knows the key. Letters and digits only; it starts as PAGE_BRIDGE_SCRIPT does.
+ */
+export function pageBridgeScript(key: string): string {
+  if (!/^[A-Za-z0-9]*$/.test(key)) throw new Error('a bridge key is letters and digits');
+  return PAGE_BRIDGE_SCRIPT.replace("var KEY = '';", `var KEY = '${key}';`);
+}
+
 /** What the bridge reports (ADR 0x050 §5). */
 export type PageBridgeEvent =
-  /** The page loaded; `path` is its path in its project (null for a page shown on its own). */
-  | { type: 'ready'; path: string | null }
+  /**
+   * The page loaded; `path` is its path in its project (null for a page shown on its own), `key` the
+   * one its bridge was built with ('' for none).
+   */
+  | { type: 'ready'; path: string | null; key: string }
   | {
       type: 'picked';
       selector: string;
@@ -613,7 +631,7 @@ export function readBridgeEvent(data: unknown): PageBridgeEvent | null {
   const num = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
   switch (e['type']) {
     case 'ready':
-      return { type: 'ready', path: str(e['path']) ? e['path'] : null };
+      return { type: 'ready', path: str(e['path']) ? e['path'] : null, key: str(e['key']) ? e['key'] : '' };
     case 'picked': {
       const fp = e['fingerprint'] as Record<string, unknown> | null | undefined;
       const created = e['created'] as Record<string, unknown> | null | undefined;

@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
-import { PAGE_BRIDGE_SCRIPT, PageBridgeEvent, readBridgeEvent } from './page-bridge';
+import { PAGE_BRIDGE_SCRIPT, PageBridgeEvent, pageBridgeScript, readBridgeEvent } from './page-bridge';
 
 /**
  * The bridge script run in this test's document, as in a page: it talks to `window.parent`, which
@@ -27,7 +27,7 @@ describe('the page bridge script', () => {
       </ul>
       <h1 id="title" data-wi-src="f:0-15">Hello</h1>
       <button id="menu">Menu</button>`;
-    new Function(PAGE_BRIDGE_SCRIPT)();
+    new Function(pageBridgeScript('testkey'))();
   });
   afterAll(async () => {
     // No marks left to follow the document as the environment tears it down.
@@ -36,8 +36,26 @@ describe('the page bridge script', () => {
     window.removeEventListener('message', onMessage);
   });
 
-  it('says it is ready, and where (null for a page shown on its own)', async () => {
-    await vi.waitFor(() => expect(posted.find(e => e.type === 'ready')).toEqual({ type: 'ready', path: null }));
+  it('says it is ready, where (null for a page shown on its own), and with the key it was built with', async () => {
+    await vi.waitFor(() => expect(posted.find(e => e.type === 'ready')).toEqual({ type: 'ready', path: null, key: 'testkey' }));
+  });
+
+  it('empties its script element, so the page cannot read the key from it', () => {
+    const script = document.createElement('script');
+    script.textContent = pageBridgeScript('secretkey');
+    Object.defineProperty(document, 'currentScript', { configurable: true, get: () => script });
+    try {
+      new Function(script.textContent)();
+    } finally {
+      delete (document as unknown as { currentScript?: unknown }).currentScript;
+    }
+    expect(script.textContent).toBe('');
+  });
+
+  it('builds a keyed script that starts as the plain one, and takes only a letters-and-digits key', () => {
+    expect(pageBridgeScript('abc123').slice(0, 40)).toBe(PAGE_BRIDGE_SCRIPT.slice(0, 40));
+    expect(pageBridgeScript('')).toBe(PAGE_BRIDGE_SCRIPT);
+    expect(() => pageBridgeScript("a';alert(1)//")).toThrow();
   });
 
   it('marks, among elements that share a source range (the rows of one tag), the one the thread is on', async () => {
