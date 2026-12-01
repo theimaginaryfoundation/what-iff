@@ -47,6 +47,10 @@ func (User) Fields() []ent.Field {
 		field.JSON("current_timezone_changes", []modeltypes.TimezoneChange{}).
 			Optional().
 			Comment("Recent changes of current_timezone (last 24h), used to notice devices that keep disagreeing"),
+		field.Time("current_timezone_reported_at").
+			Optional().
+			Nillable().
+			Comment("When the browser made the report current_timezone came from; an older report is ignored so a slow request cannot undo a newer one"),
 		field.Time("timezone_following_paused_at").
 			Optional().
 			Nillable().

@@ -377,6 +377,16 @@ func (d *Datastore) GetUserByID(ctx context.Context, userID uuid.UUID) (*models.
 // conditional on the zone and pause state read, so two devices reporting at once cannot both
 // apply: the one that loses is dropped, and its device reports again on its next visibility change.
 func (d *Datastore) SetUserCurrentTimezone(ctx context.Context, userID uuid.UUID, tz string) (models.CurrentTimezoneReport, error) {
+	return d.SetUserCurrentTimezoneAt(ctx, userID, tz, time.Time{})
+}
+
+// SetUserCurrentTimezoneAt is SetUserCurrentTimezone for a report the browser made at reportedAt
+// (zero means now; a time in the future is taken as now). Reports are applied in the order they
+// were made, not the order they arrive: one made before the last report applied is ignored, so a
+// slow request cannot undo a newer report from another device or from the same tab. The answer then
+// carries the zone the API has, which tells the browser to report again on its next visibility
+// change. Devices' clocks can disagree, so across devices this is "newest by its own clock wins".
+func (d *Datastore) SetUserCurrentTimezoneAt(ctx context.Context, userID uuid.UUID, tz string, reportedAt time.Time) (models.CurrentTimezoneReport, error) {
 	tz = strings.TrimSpace(tz)
 	if tz == "" {
 		return models.CurrentTimezoneReport{}, ErrInvalidTimezone
@@ -390,7 +400,7 @@ func (d *Datastore) SetUserCurrentTimezone(ctx context.Context, userID uuid.UUID
 		d.logger.Error(i18n.T("tx.start_failed"), zap.Error(err))
 		return models.CurrentTimezoneReport{}, err
 	}
-	report, err := setUserCurrentTimezoneTx(ctx, tx, userID, tz, time.Now().UTC())
+	report, err := setUserCurrentTimezoneTx(ctx, tx, userID, tz, reportedAt, time.Now().UTC())
 	if err != nil {
 		_ = tx.Rollback()
 		if !errors.Is(err, ErrUserNotFound) {
@@ -405,7 +415,11 @@ func (d *Datastore) SetUserCurrentTimezone(ctx context.Context, userID uuid.UUID
 	return report, nil
 }
 
-func setUserCurrentTimezoneTx(ctx context.Context, tx *ent.Tx, userID uuid.UUID, tz string, now time.Time) (models.CurrentTimezoneReport, error) {
+func setUserCurrentTimezoneTx(ctx context.Context, tx *ent.Tx, userID uuid.UUID, tz string, reportedAt, now time.Time) (models.CurrentTimezoneReport, error) {
+	at := reportedAt.UTC()
+	if at.IsZero() || at.After(now) {
+		at = now
+	}
 	u, err := tx.User.Get(ctx, userID)
 	if ent.IsNotFound(err) {
 		return models.CurrentTimezoneReport{}, ErrUserNotFound
@@ -414,7 +428,24 @@ func setUserCurrentTimezoneTx(ctx context.Context, tx *ent.Tx, userID uuid.UUID,
 		return models.CurrentTimezoneReport{}, err
 	}
 	report := models.CurrentTimezoneReport{CurrentTimezone: u.CurrentTimezone, FollowingPausedAt: u.TimezoneFollowingPausedAt}
-	if u.TimezoneFollowingPausedAt != nil || u.CurrentTimezone == tz {
+	if u.TimezoneFollowingPausedAt != nil {
+		return report, nil
+	}
+	// A report made before the one applied last arrived late (a slow request, or another device
+	// reported since): it must not undo the newer one.
+	if u.CurrentTimezoneReportedAt != nil && at.Before(*u.CurrentTimezoneReportedAt) {
+		return report, nil
+	}
+	newer := user.Or(user.CurrentTimezoneReportedAtIsNil(), user.CurrentTimezoneReportedAtLTE(at))
+	if u.CurrentTimezone == tz {
+		// Same zone: only note that this is now the newest report, so an older one still in flight
+		// can't replace it.
+		if _, err := tx.User.Update().
+			Where(user.ID(userID), user.TimezoneFollowingPausedAtIsNil(), user.CurrentTimezoneEQ(tz), newer).
+			SetCurrentTimezoneReportedAt(at).
+			Save(ctx); err != nil {
+			return report, err
+		}
 		return report, nil
 	}
 
@@ -433,8 +464,9 @@ func setUserCurrentTimezoneTx(ctx context.Context, tx *ent.Tx, userID uuid.UUID,
 	}
 
 	update := tx.User.Update().
-		Where(user.ID(userID), user.TimezoneFollowingPausedAtIsNil()).
-		SetCurrentTimezoneChanges(changes)
+		Where(user.ID(userID), user.TimezoneFollowingPausedAtIsNil(), newer).
+		SetCurrentTimezoneChanges(changes).
+		SetCurrentTimezoneReportedAt(at)
 	if u.CurrentTimezone == "" {
 		update.Where(user.Or(user.CurrentTimezoneIsNil(), user.CurrentTimezoneEQ("")))
 	} else {

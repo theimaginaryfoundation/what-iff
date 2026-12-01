@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/theimaginaryfoundation/what-iff/internal/middleware"
@@ -42,6 +43,30 @@ func TestSetCurrentTimezone(t *testing.T) {
 				t.Fatalf("stored timezone = %q, want %q", store.currentTimezone, tc.wantTZ)
 			}
 		})
+	}
+}
+
+func TestSetCurrentTimezone_PassesWhenTheReportWasMade(t *testing.T) {
+	for _, tc := range []struct {
+		body string
+		want time.Time
+	}{
+		{body: `{"timezone":"UTC","reported_at":"2026-12-01T14:00:00Z"}`, want: time.Date(2026, 12, 1, 14, 0, 0, 0, time.UTC)},
+		{body: `{"timezone":"UTC"}`}, // older clients: the datastore takes it as now
+	} {
+		store := &mockUserStore{}
+		h := NewHandler(store, zap.NewNop(), nil, "test")
+		req := httptest.NewRequest(http.MethodPut, "/user/current-timezone", strings.NewReader(tc.body))
+		req = req.WithContext(context.WithValue(req.Context(), middleware.UserIDKey, uuid.New()))
+		w := httptest.NewRecorder()
+		h.SetCurrentTimezone(w, req)
+
+		if w.Code != http.StatusOK {
+			t.Fatalf("%s: status = %d, want 200: %s", tc.body, w.Code, w.Body.String())
+		}
+		if !store.lastReportedAt.Equal(tc.want) {
+			t.Fatalf("%s: reported_at = %v, want %v", tc.body, store.lastReportedAt, tc.want)
+		}
 	}
 }
 

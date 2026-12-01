@@ -201,6 +201,7 @@ Application **repository layer** over Ent: CRUD, ownership checks, pagination, v
 - **Jobs that follow the user:** `toAgentJobModel` sets `EffectiveTimezone` to the owner's `current_timezone` for a job with `follow_user_timezone`, else the job's `timezone`.
   Every agent-job query loads the owner edge for this.
   `SetUserCurrentTimezone` writes only when the zone changes, conditional on the zone it read so concurrent reports cannot both apply.
+  `SetUserCurrentTimezoneAt` applies reports in the order the browser made them: one older than `current_timezone_reported_at` is ignored, and a future time counts as now.
   It keeps a day of changes (`current_timezone_changes`); when they look like devices disagreeing (`modeltypes.TimezoneFlapping`) and the user has a following job, it pauses following (`timezone_following_paused_at`, `current_timezone` cleared) until `ResumeTimezoneFollowing`.
   `RecordAgentJobRun` also stores the run's timezone (`last_run_timezone`) for the scheduler's no-rerun guard.
 - **`SetAgentJobOverrides`:** `personality_id` must belong to the job owner; `model_id` must be a model the owner can use (the catalog, or one of its own connections' models).

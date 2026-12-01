@@ -26,6 +26,7 @@ HTTP API for **users** — profile, preferences, registration/login-adjacent flo
 
 - **Current timezone is separate from the profile timezone.**
   `PUT /user/current-timezone` (`current_timezone.go`) stores the zone the web app's browser reports (`users.current_timezone`), writing only on a change, and answers with the resulting `CurrentTimezoneReport`.
+  An optional `reported_at` says when the browser made the report; the datastore ignores one older than the last report applied (`SetUserCurrentTimezoneAt`).
   When the user's devices keep disagreeing, the datastore pauses following instead; the answer then carries `timezone_following_paused_at` (and `paused_now` on the report that paused it).
   `POST /user/current-timezone/resume` ends the pause.
   Jobs with `follow_user_timezone` run in it; the profile `timezone` is unchanged.
@@ -34,7 +35,7 @@ HTTP API for **users** — profile, preferences, registration/login-adjacent flo
 ## Testing
 
 - `user_test.go` — selected HTTP behaviors.
-- `current_timezone_test.go` — current timezone reporting: valid, unknown, empty, bad body, no user.
+- `current_timezone_test.go` — current timezone reporting: valid, unknown, empty, bad body, no user, and passing `reported_at` through.
 - `preferences_test.go` — image vendor list on preference responses; an unknown `image_generation_provider` is a 400.
 
 ## Related documentation

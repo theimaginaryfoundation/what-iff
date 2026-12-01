@@ -24,7 +24,7 @@ type userStore interface {
 	GetUserByCredentials(ctx context.Context, loginReq models.UserLoginRequest) (*models.UserResponse, *models.TokenPair, error)
 	GetUserByID(ctx context.Context, userID uuid.UUID) (*models.UserResponse, error)
 	UpdateUserProfile(ctx context.Context, userID uuid.UUID, updateReq models.UpdateUserRequest) (*models.UserResponse, error)
-	SetUserCurrentTimezone(ctx context.Context, userID uuid.UUID, tz string) (models.CurrentTimezoneReport, error)
+	SetUserCurrentTimezoneAt(ctx context.Context, userID uuid.UUID, tz string, reportedAt time.Time) (models.CurrentTimezoneReport, error)
 	ResumeTimezoneFollowing(ctx context.Context, userID uuid.UUID) error
 	UpdateUserPassword(ctx context.Context, userID uuid.UUID, passwordReq models.UpdatePasswordRequest) error
 	DeleteUser(ctx context.Context, userID uuid.UUID) error

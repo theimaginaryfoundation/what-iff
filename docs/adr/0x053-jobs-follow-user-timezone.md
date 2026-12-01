@@ -43,6 +43,12 @@ That was the main reason we had considered a manual override, and it does not ap
 Detection applies without asking.
 It is best effort, and we accept its limits: Discord and webhook messages carry no timezone and never change it, and a device with the wrong clock setting gives a wrong answer.
 Two devices in different zones each report theirs; section 7 covers what happens when they keep taking turns.
+
+Reports apply in the order they were made, not the order they arrive.
+Each one carries the time the browser made it (`reported_at`), and the server keeps the time of the report it applied last (`current_timezone_reported_at`).
+A report made before that one is ignored, so a slow request cannot undo a newer report from another device, and the answer carries the zone the server kept, so that browser reports again on its next visibility change.
+A time in the future counts as now, so a device whose clock runs ahead cannot lock out later reports; across devices, order is still each device's own clock, which we accept.
+Within one tab, `CurrentTimezoneService` sends one report at a time and checks the zone again once it answers, so its own reports never race.
 `"Local"` is rejected everywhere a timezone is accepted (`modeltypes.ValidTimezoneName`, used by the profile, current-timezone, job and schedule-parse paths): Go's `time.LoadLocation` accepts it, but it means the server's own zone.
 The profile `timezone` is not touched; it remains the user's home zone for everything else.
 

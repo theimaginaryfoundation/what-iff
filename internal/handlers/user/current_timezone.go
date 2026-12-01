@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/handlerutils"
@@ -13,6 +14,8 @@ import (
 
 type setCurrentTimezoneRequest struct {
 	Timezone string `json:"timezone"`
+	// ReportedAt is when the browser made the report; reports apply in that order (optional, now).
+	ReportedAt *time.Time `json:"reported_at,omitempty"`
 }
 
 // SetCurrentTimezone records the timezone the user's browser reports. Jobs that follow the user
@@ -31,7 +34,11 @@ func (h *Handler) SetCurrentTimezone(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	report, err := h.store.SetUserCurrentTimezone(r.Context(), userID, strings.TrimSpace(req.Timezone))
+	var reportedAt time.Time
+	if req.ReportedAt != nil {
+		reportedAt = *req.ReportedAt
+	}
+	report, err := h.store.SetUserCurrentTimezoneAt(r.Context(), userID, strings.TrimSpace(req.Timezone), reportedAt)
 	if err != nil {
 		switch {
 		case errors.Is(err, datastore.ErrInvalidTimezone):

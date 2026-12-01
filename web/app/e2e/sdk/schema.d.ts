@@ -523,6 +523,13 @@ export interface paths {
                     "application/json": {
                         /** @description IANA timezone, e.g. America/Los_Angeles */
                         timezone: string;
+                        /**
+                         * Format: date-time
+                         * @description When the browser made the report (default: now; a future time counts as now).
+                         *     Reports apply in the order they were made: one older than the last report
+                         *     applied is ignored, and the answer carries the zone the API kept.
+                         */
+                        reported_at?: string;
                     };
                 };
             };

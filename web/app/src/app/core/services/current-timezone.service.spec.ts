@@ -46,8 +46,36 @@ describe('CurrentTimezoneService', () => {
 
     const req = http.expectOne(url);
     expect(req.request.method).toBe('PUT');
-    expect(req.request.body).toEqual({ timezone: 'America/Los_Angeles' });
+    expect(req.request.body).toEqual({ timezone: 'America/Los_Angeles', reported_at: expect.any(String) });
+    expect(Number.isNaN(Date.parse(req.request.body.reported_at))).toBe(false);
     req.flush(null);
+  });
+
+  it('sends one report at a time and checks the zone again when it answers', () => {
+    service.start(user('America/New_York'));
+    const first = http.expectOne(url);
+
+    // The tab comes back in another zone while the first report is still in flight.
+    browserZone = 'Europe/London';
+    becomeVisible();
+    http.expectNone(url);
+
+    first.flush({ current_timezone: 'America/Los_Angeles' });
+    const second = http.expectOne(url);
+    expect(second.request.body.timezone).toBe('Europe/London');
+    second.flush({ current_timezone: 'Europe/London' });
+
+    becomeVisible();
+    http.expectNone(url);
+  });
+
+  it('reports again later when the API kept a newer zone than this report', () => {
+    service.start(user('America/New_York'));
+    // Another device reported since: the API ignores this older report and answers with its zone.
+    http.expectOne(url).flush({ current_timezone: 'Asia/Tokyo' });
+
+    becomeVisible();
+    expect(http.expectOne(url).request.body.timezone).toBe('America/Los_Angeles');
   });
 
   it('stays quiet when the API already has the browser timezone', () => {
@@ -113,7 +141,7 @@ describe('CurrentTimezoneService', () => {
     expect(service.resuming()).toBe(false);
     expect(service.followingPaused()).toBe(false);
     // The API forgot the zone on resume, so even the same zone is sent again.
-    expect(http.expectOne(url).request.body).toEqual({ timezone: 'America/Los_Angeles' });
+    expect(http.expectOne(url).request.body).toEqual({ timezone: 'America/Los_Angeles', reported_at: expect.any(String) });
   });
 
   it('removes its listener on sign-out', () => {

@@ -1282,6 +1282,47 @@ func TestSetUserCurrentTimezone(t *testing.T) {
 	require.ErrorIs(t, err, ErrUserNotFound)
 }
 
+func TestSetUserCurrentTimezoneAt_AppliesReportsInTheOrderTheyWereMade(t *testing.T) {
+	ds, cleanup := newAgentJobTestDatastore(t)
+	defer cleanup()
+	ctx := context.Background()
+	userID := createAgentJobTestUser(t, ds)
+
+	base := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
+	report, err := ds.SetUserCurrentTimezoneAt(ctx, userID, "America/New_York", base)
+	require.NoError(t, err)
+	require.Equal(t, "America/New_York", report.CurrentTimezone)
+
+	report, err = ds.SetUserCurrentTimezoneAt(ctx, userID, "America/Los_Angeles", base.Add(10*time.Minute))
+	require.NoError(t, err)
+	require.Equal(t, "America/Los_Angeles", report.CurrentTimezone)
+
+	// A report made between the two arrives last (a slow request): it must not undo the newer one,
+	// and the answer names the zone the API kept so the browser reports again later.
+	report, err = ds.SetUserCurrentTimezoneAt(ctx, userID, "Europe/London", base.Add(5*time.Minute))
+	require.NoError(t, err)
+	require.Equal(t, "America/Los_Angeles", report.CurrentTimezone)
+
+	// A same-zone report still becomes the newest, so an older different zone can't replace it.
+	_, err = ds.SetUserCurrentTimezoneAt(ctx, userID, "America/Los_Angeles", base.Add(20*time.Minute))
+	require.NoError(t, err)
+	report, err = ds.SetUserCurrentTimezoneAt(ctx, userID, "Asia/Tokyo", base.Add(15*time.Minute))
+	require.NoError(t, err)
+	require.Equal(t, "America/Los_Angeles", report.CurrentTimezone)
+
+	// A clock ahead of the server's counts as now, so it can't lock out later reports.
+	_, err = ds.SetUserCurrentTimezoneAt(ctx, userID, "America/Chicago", time.Now().Add(24*time.Hour))
+	require.NoError(t, err)
+	report, err = ds.SetUserCurrentTimezone(ctx, userID, "America/Denver")
+	require.NoError(t, err)
+	require.Equal(t, "America/Denver", report.CurrentTimezone)
+
+	u, err := ds.dbClient.User.Get(ctx, userID)
+	require.NoError(t, err)
+	require.Equal(t, "America/Denver", u.CurrentTimezone)
+	require.NotNil(t, u.CurrentTimezoneReportedAt)
+}
+
 func TestSetUserCurrentTimezone_FlappingPausesFollowing(t *testing.T) {
 	ds, cleanup := newAgentJobTestDatastore(t)
 	defer cleanup()

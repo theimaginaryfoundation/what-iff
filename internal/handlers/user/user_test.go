@@ -29,9 +29,11 @@ type mockUserStore struct {
 	currentTimezone   string
 	pauseOnReport     bool
 	resumed           bool
+	lastReportedAt    time.Time
 }
 
-func (m *mockUserStore) SetUserCurrentTimezone(_ context.Context, _ uuid.UUID, tz string) (models.CurrentTimezoneReport, error) {
+func (m *mockUserStore) SetUserCurrentTimezoneAt(_ context.Context, _ uuid.UUID, tz string, reportedAt time.Time) (models.CurrentTimezoneReport, error) {
+	m.lastReportedAt = reportedAt
 	if _, err := time.LoadLocation(tz); err != nil || tz == "" {
 		return models.CurrentTimezoneReport{}, datastore.ErrInvalidTimezone
 	}

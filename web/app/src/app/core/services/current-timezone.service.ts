@@ -23,6 +23,10 @@ export class CurrentTimezoneService {
   private active = false;
   /** The zone the API has (or is being sent); null when unknown. */
   private known: string | null = null;
+  /** A report is waiting for its answer. */
+  private inFlight = false;
+  /** The zone should be checked again once the report in flight answers. */
+  private recheck = false;
   private readonly onVisibilityChange = () => {
     if (this.document.visibilityState === 'visible') this.report();
   };
@@ -79,20 +83,49 @@ export class CurrentTimezoneService {
     });
   }
 
+  /**
+   * Reports one at a time: while a report is in flight, a newer visibility change only marks that
+   * the zone should be checked again once it answers, so this tab's reports can't arrive out of
+   * order. Each report also says when it was made, and the API ignores one older than the last it
+   * applied (another device's newer report, for instance).
+   */
   private report(): void {
     if (!this.active || this.pausedAt()) return;
+    if (this.inFlight) {
+      this.recheck = true;
+      return;
+    }
     const zone = detectBrowserTimezone();
     if (!zone || zone === this.known) return;
     this.known = zone;
-    this.http.put<CurrentTimezoneReport>(this.url, { timezone: zone }).subscribe({
-      next: report => {
-        if (report?.timezone_following_paused_at) this.pausedAt.set(report.timezone_following_paused_at);
-      },
-      // Best effort, no backoff on purpose: forget the zone so the next visibility change sends
-      // it again rather than assuming the API has it.
-      error: () => {
-        if (this.known === zone) this.known = null;
-      },
-    });
+    this.inFlight = true;
+    this.http
+      .put<CurrentTimezoneReport>(this.url, { timezone: zone, reported_at: new Date().toISOString() })
+      .subscribe({
+        next: report => {
+          if (report?.timezone_following_paused_at) {
+            this.pausedAt.set(report.timezone_following_paused_at);
+          } else if (report) {
+            // The zone the API kept: a report it ignored as older leaves its own, so the next
+            // visibility change sends this zone again instead of assuming the API has it.
+            this.known = (report.current_timezone ?? '').trim() || null;
+          }
+          this.settle();
+        },
+        // Best effort, no backoff on purpose: forget the zone so the next visibility change sends
+        // it again rather than assuming the API has it.
+        error: () => {
+          if (this.known === zone) this.known = null;
+          this.settle();
+        },
+      });
+  }
+
+  private settle(): void {
+    this.inFlight = false;
+    if (this.recheck) {
+      this.recheck = false;
+      this.report();
+    }
   }
 }
