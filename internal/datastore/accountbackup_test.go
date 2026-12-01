@@ -183,6 +183,8 @@ func createAccountBackupTestSchema(t *testing.T, db *sql.DB) {
 			model_id uuid,
 			parameters json,
 			parameter_values json,
+			run_claim_id uuid,
+			run_claimed_until datetime,
 			chat_agent_jobs uuid,
 			user_agent_jobs uuid NOT NULL,
 			reasoning_effort text,

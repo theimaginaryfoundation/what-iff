@@ -17,6 +17,8 @@ import (
 type congestionStoreStub struct {
 	countToReturn int
 	countErr      error
+	times         []time.Time
+	timesErr      error
 	messages      []models.ChatMessage
 }
 
@@ -36,12 +38,25 @@ func (s *congestionStoreStub) CountRecentSuccessfulAgentJobExecutions(ctx contex
 	return s.countToReturn, s.countErr
 }
 
+func (s *congestionStoreStub) ListRecentAgentJobExecutionTimes(ctx context.Context, userID uuid.UUID, since time.Time) ([]time.Time, error) {
+	return s.times, s.timesErr
+}
+
 func (s *congestionStoreStub) RecordAgentJobRun(ctx context.Context, userID, id uuid.UUID, lastRunAt time.Time, nextRunAt *time.Time, runError string, newStatus *models.AgentJobStatus) (*models.AgentJob, error) {
 	return nil, nil
 }
 
 func (s *congestionStoreStub) SetAgentJobChat(ctx context.Context, userID, id uuid.UUID, chatID *uuid.UUID) (*models.AgentJob, error) {
 	return nil, nil
+}
+
+// ClaimAgentJobRun always grants the claim: these tests run one job at a time.
+func (s *congestionStoreStub) ClaimAgentJobRun(ctx context.Context, userID, id, claimID uuid.UUID, now, until time.Time) (bool, error) {
+	return true, nil
+}
+
+func (s *congestionStoreStub) ReleaseAgentJobRun(ctx context.Context, userID, id, claimID uuid.UUID) error {
+	return nil
 }
 
 func (s *congestionStoreStub) CreateChat(ctx context.Context, userID uuid.UUID, chat models.Chat) (*models.Chat, error) {
