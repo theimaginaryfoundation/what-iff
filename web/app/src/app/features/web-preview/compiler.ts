@@ -3,9 +3,9 @@ import { CompileError, compileScript, compileStyle, warmUpEsbuild } from './comp
 /** How long one file may take to compile before its compiler is stopped. */
 export const COMPILE_TIMEOUT_MS = 30_000;
 /**
- * How long a file may wait for the worker to start it (the compiler's first download, files
- * ahead of it) before the worker is stopped. Waiting is not the file's fault, so what it was
- * compiling is not kept as failed.
+ * How long a file may wait for the worker to start it (the compiler's first download, or files
+ * ahead of it that make no progress) before the worker is stopped. Waiting is not the file's
+ * fault, so what it was compiling is not kept as failed.
  */
 export const COMPILE_START_TIMEOUT_MS = 120_000;
 
@@ -80,7 +80,9 @@ interface Pending {
  * compiles for longer than COMPILE_TIMEOUT_MS stops the worker, and the next file starts a new one.
  * Its clock runs only while the worker works on it: from when the worker says it started (the
  * compiler loaded, so its first download doesn't count), and not while it waits for a file it
- * imports. That file fails with a CompileError; the others the worker held fail CompileInterrupted.
+ * imports. The worker works on one file at a time, so only one clock runs at once and the file that
+ * ran too long is the one that fails with a CompileError; the others the worker held fail
+ * CompileInterrupted.
  */
 export class WorkerCompiler implements Compiler {
   private worker: Worker | null = null;
@@ -123,10 +125,23 @@ export class WorkerCompiler implements Compiler {
     const id = this.nextId++;
     const worker = this.ensureWorker();
     return new Promise<string>((resolve, reject) => {
-      const timer = setTimeout(() => this.stop(`${path}: the compiler didn't start in time; reload to try again`), this.startTimeoutMs);
-      this.pending.set(id, { path, resolve, reject, read, timer, left: this.timeoutMs, since: 0, started: false });
+      const pending: Pending = { path, resolve, reject, read, timer: null, left: this.timeoutMs, since: 0, started: false };
+      this.waitForStart(pending);
+      this.pending.set(id, pending);
       worker.postMessage(message(id));
     });
+  }
+
+  /**
+   * (Re)starts the clock on a file's wait for the worker to start it. The worker compiles one file at
+   * a time, so each word from it about another file restarts the wait of those queued behind.
+   */
+  private waitForStart(pending: Pending): void {
+    if (pending.timer) clearTimeout(pending.timer);
+    pending.timer = setTimeout(
+      () => this.stop(`${pending.path}: the compiler didn't start in time; reload to try again`),
+      this.startTimeoutMs,
+    );
   }
 
   /** Starts (or resumes) a file's compile clock. */
@@ -161,6 +176,7 @@ export class WorkerCompiler implements Compiler {
   private onMessage(worker: Worker, data: FromCompileWorker): void {
     const pending = this.pending.get(data.id);
     if (!pending || worker !== this.worker) return;
+    for (const [id, waiting] of this.pending) if (id !== data.id && !waiting.started) this.waitForStart(waiting);
     if (data.type === 'started') {
       this.run(data.id, pending);
       return;
