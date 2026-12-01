@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -187,8 +188,15 @@ func normalizeMCPAppModelContext(raw json.RawMessage) (json.RawMessage, error) {
 	if len(in.StructuredContent) > 0 {
 		out["structuredContent"] = in.StructuredContent
 	}
-	b, err := json.Marshal(out)
-	if err != nil || len(b) > MaxMCPAppModelContextBytes {
+	// Without HTML escaping, so <, > and & keep the size the view sent rather than growing sixfold.
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(out); err != nil {
+		return nil, ErrInvalidMCPAppModelContext
+	}
+	b := bytes.TrimRight(buf.Bytes(), "\n")
+	if len(b) > MaxMCPAppModelContextBytes {
 		return nil, ErrInvalidMCPAppModelContext
 	}
 	return b, nil

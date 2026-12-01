@@ -11,10 +11,10 @@ import (
 )
 
 const (
-	// maxMCPAppContextChars caps one view's rendered context, so a chatty view can't crowd the turn.
-	maxMCPAppContextChars = 4000
-	// maxMCPAppContextTotalChars caps all views' context in one turn; the oldest views go first.
-	maxMCPAppContextTotalChars = 12000
+	// maxMCPAppContextBytes caps one view's rendered context (cut on a character boundary).
+	maxMCPAppContextBytes = 4000
+	// maxMCPAppContextTotalBytes caps all views' context in one turn; the oldest views go first.
+	maxMCPAppContextTotalBytes = 12000
 )
 
 // mcpAppModelContexts renders what the MCP App views in the history last told the model
@@ -22,7 +22,7 @@ const (
 // first, so when the total budget runs out the oldest views are the ones left out.
 func mcpAppModelContexts(history []*models.ChatMessage) []string {
 	var out []string
-	budget := maxMCPAppContextTotalChars
+	budget := maxMCPAppContextTotalBytes
 	for i := len(history) - 1; i >= 0; i-- {
 		msg := history[i]
 		if msg == nil {
@@ -70,8 +70,8 @@ func renderMCPAppModelContext(raw json.RawMessage) string {
 		parts = append(parts, string(mc.StructuredContent))
 	}
 	text := strings.Join(parts, "\n")
-	if len(text) > maxMCPAppContextChars {
-		cut := maxMCPAppContextChars
+	if len(text) > maxMCPAppContextBytes {
+		cut := maxMCPAppContextBytes
 		for cut > 0 && !utf8.RuneStart(text[cut]) {
 			cut--
 		}

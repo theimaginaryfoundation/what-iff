@@ -41,6 +41,12 @@ func TestNormalizeMCPAppModelContext(t *testing.T) {
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"content":[{"type":"text","text":"3 rows selected"}],"structuredContent":{"rows":3}}`, string(got), "unknown keys dropped")
 
+	// HTML characters are not escaped, so an update under the limit as sent stays under it.
+	html := strings.Repeat("<b>&</b>", (MaxMCPAppModelContextBytes-100)/8)
+	got, err = normalizeMCPAppModelContext(json.RawMessage(`{"structuredContent":{"html":"` + html + `"}}`))
+	require.NoError(t, err)
+	assert.Contains(t, string(got), "<b>&</b>")
+
 	got, err = normalizeMCPAppModelContext(json.RawMessage(`{}`))
 	require.NoError(t, err)
 	assert.Nil(t, got, "empty clears")
@@ -64,7 +70,7 @@ func TestMCPAppModelContexts(t *testing.T) {
 	require.Len(t, got, 1)
 	assert.Equal(t, "[forecast app, shown under an earlier reply]\nViewing Tuesday\n{\"day\":\"tue\"}", got[0])
 
-	long := `{"content":[{"type":"text","text":"` + strings.Repeat("y", maxMCPAppContextChars+10) + `"}]}`
+	long := `{"content":[{"type":"text","text":"` + strings.Repeat("y", maxMCPAppContextBytes+10) + `"}]}`
 	assert.Contains(t, renderMCPAppModelContext(json.RawMessage(long)), "[truncated]")
 
 	// Oldest views drop out first once the total budget is spent.
@@ -81,7 +87,7 @@ func TestMCPAppModelContexts(t *testing.T) {
 	assert.False(t, strings.Contains(strings.Join(kept, ""), "view 1 "), "older views dropped")
 
 	// A cut never splits a character.
-	multi := `{"content":[{"type":"text","text":"` + strings.Repeat("é", maxMCPAppContextChars) + `"}]}`
+	multi := `{"content":[{"type":"text","text":"` + strings.Repeat("é", maxMCPAppContextBytes) + `"}]}`
 	assert.True(t, utf8.ValidString(renderMCPAppModelContext(json.RawMessage(multi))))
 
 	ctx := &provider.ModelContext{}
