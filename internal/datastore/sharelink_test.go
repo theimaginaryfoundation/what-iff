@@ -244,3 +244,49 @@ func TestShareLinks_RootFolderMovesWithItsFolder(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "archive/site/app", root(), "never to the top level")
 }
+
+// A link made for a single file never becomes a web app: not when its page moves into a folder,
+// nor when a file in a folder is renamed to a page (ADR 0x051 §1).
+func TestShareLinks_ASingleFileLinkStaysASingleFile(t *testing.T) {
+	ds, cleanup := newFileAttachmentTestDatastore(t)
+	defer cleanup()
+	ctx := context.Background()
+	userID := createFATestUser(t, ds)
+	_, err := ds.CreateFileAttachment(ctx, userID, models.FileAttachment{Name: "private.txt", FileType: "text/plain", S3Key: "users/u/p.txt", Folder: "documents"})
+	require.NoError(t, err)
+
+	item := func(key string) *models.SharedItem {
+		it, err := ds.SharedItemByKey(ctx, key)
+		require.NoError(t, err)
+		return it
+	}
+
+	// A page at the top level, shared, then moved into a folder.
+	report, err := ds.CreateFileAttachment(ctx, userID, models.FileAttachment{Name: "report.html", FileType: "text/html", S3Key: "users/u/r.html"})
+	require.NoError(t, err)
+	link, _, err := ds.CreateShareLink(ctx, userID, report.ID, false)
+	require.NoError(t, err)
+	require.False(t, link.WebApp)
+	_, err = ds.MoveFileAttachmentsToFolder(ctx, userID, []uuid.UUID{report.ID}, "documents")
+	require.NoError(t, err)
+	got := item(link.Key)
+	require.Equal(t, "documents", got.File.Folder)
+	require.True(t, models.SharesAsWebApp(got.File), "the file is a page in a folder now")
+	require.False(t, got.WebApp(), "but its link was made for a single file")
+	owned, err := ds.ShareLinkForFile(ctx, userID, report.ID)
+	require.NoError(t, err)
+	require.False(t, owned.WebApp)
+
+	// A text file in a folder, shared, then renamed to a page.
+	notes, err := ds.CreateFileAttachment(ctx, userID, models.FileAttachment{Name: "notes.txt", FileType: "text/plain", S3Key: "users/u/n.txt", Folder: "documents"})
+	require.NoError(t, err)
+	link, _, err = ds.CreateShareLink(ctx, userID, notes.ID, false)
+	require.NoError(t, err)
+	require.False(t, link.WebApp)
+	_, err = ds.UpdateFileAttachmentName(ctx, userID, notes.ID, "notes.html")
+	require.NoError(t, err)
+	got = item(link.Key)
+	require.Equal(t, "notes.html", got.File.Name)
+	require.False(t, got.WebApp())
+	require.Empty(t, got.RootFolder)
+}

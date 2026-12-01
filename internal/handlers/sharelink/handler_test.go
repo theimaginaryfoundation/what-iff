@@ -205,7 +205,7 @@ func TestSharedWebApp_NeverServesPastTheFolderItWasSharedFrom(t *testing.T) {
 	s.shared = &s.files[0]
 	rec := call(h, "GET", base+"/files", "")
 	require.Equal(t, http.StatusGone, rec.Code)
-	require.Contains(t, rec.Body.String(), "moved out of the folder it was shared from")
+	require.Contains(t, rec.Body.String(), "no longer in the folder it was shared from")
 	require.Equal(t, http.StatusGone, call(h, "GET", base+"/files/private.txt", "").Code)
 
 	s.files[0].Folder = "site/css" // deeper: served from there
@@ -213,6 +213,23 @@ func TestSharedWebApp_NeverServesPastTheFolderItWasSharedFrom(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code)
 	require.Contains(t, rec.Body.String(), `"app.css"`)
 	require.NotContains(t, rec.Body.String(), "secret")
+}
+
+// A link made for a single file (no folder it was shared from) never serves a project, though its
+// file is now a page in a folder: moved there from the top level, or renamed from notes.txt.
+func TestSharedFile_ASingleFileLinkNeverBecomesAWebApp(t *testing.T) {
+	s, h := setup(t)
+	s.passcode = ""
+	s.root = ""
+	base := "/api/shared/" + testKey
+	rec := call(h, "GET", base, "")
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.Contains(t, rec.Body.String(), `"web_app":false`)
+	require.Equal(t, http.StatusNotFound, call(h, "GET", base+"/files", "").Code)
+	require.Equal(t, http.StatusNotFound, call(h, "GET", base+"/files/css/app.css", "").Code)
+	rec = call(h, "GET", base+"/content", "")
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.Equal(t, "<h1>hi</h1>", rec.Body.String(), "the file itself is still shared")
 }
 
 // A new passcode (regenerated, or turned off and on again) starts a new generation: a cookie from

@@ -96,7 +96,10 @@ func (d *Datastore) ShareLinkForFile(ctx context.Context, userID, fileID uuid.UU
 }
 
 // CreateShareLink shares the user's file (any row of it), with a new passcode when withPasscode;
-// a file shared already keeps its link as it is. created says whether it made one.
+// a file shared already keeps its link as it is (its key, and the folder it was shared from), so
+// a link that no longer opens is shared anew only by stopping it first. created says whether it
+// made one. A page in a folder is shared as a web app bound to that folder; anything else as a
+// single file, which it stays wherever it moves (models.SharedItem.WebApp).
 func (d *Datastore) CreateShareLink(ctx context.Context, userID, fileID uuid.UUID, withPasscode bool) (link *models.ShareLink, created bool, err error) {
 	file, err := d.shareableFile(ctx, userID, fileID)
 	if err != nil {
@@ -212,7 +215,9 @@ func (d *Datastore) shareLinkModel(row *ent.ShareLink, file *ent.FileAttachment)
 	link := &models.ShareLink{Key: row.Key, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt, PasscodeRequired: row.PasscodeCiphertext != ""}
 	if file != nil {
 		link.FileID, link.FileName, link.Folder, link.FileType = file.ID, file.Name, file.Folder, file.FileType
-		link.WebApp = models.SharesAsWebApp(&models.FileAttachment{Name: file.Name, FileType: file.FileType, Folder: file.Folder})
+		page := &models.FileAttachment{Name: file.Name, FileType: file.FileType, Folder: file.Folder}
+		link.WebApp = models.LinkSharesWebApp(row.RootFolder, page)
+		link.Unavailable = link.WebApp && !models.FolderIsWithin(file.Folder, row.RootFolder)
 	}
 	if link.PasscodeRequired {
 		passcode, err := d.decryptTokenForRead(row.PasscodeCiphertext)

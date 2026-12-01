@@ -75,6 +75,13 @@ describe('SharedLinksPageComponent', () => {
     expect(el.querySelector('[role="alert"]')).toBeNull();
   });
 
+  it('flags a web app link that no longer opens, as its page moved out of its shared folder', async () => {
+    const { el } = await setup({ list: () => of([{ ...link('a', 'index.html'), unavailable: true }, link('b', 'other.html')]) });
+    const rows = el.querySelectorAll('li');
+    expect(rows[0]!.textContent).toContain('Page moved out of its shared folder');
+    expect(rows[1]!.textContent).not.toContain('Page moved out of its shared folder');
+  });
+
   it('says when it cannot load, and tries again', async () => {
     const list = vi
       .fn()

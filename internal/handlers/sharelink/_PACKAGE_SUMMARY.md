@@ -35,6 +35,8 @@ HTTP API for **share links** (ADR 0x051): the owner's routes to share a file and
 - **Keys are derived, not reused**: the cookie key and the address-hash key are HMACs of `JWT_SECRET` with their own labels.
 - **A web app follows its page, within the folder it was shared from**: the project root is the page's folder at each request, so moving the page deeper narrows the share and moving it to the top level makes it a single file.
   The link keeps the folder it was shared from (`RootFolder`, moved along with the folder by `MoveGalleryFolder`); a page moved up or out of it is 410, so its share never widens to a parent folder.
+  `MoveGalleryFolder` doesn't rebind a link to a folder that already holds other files (a merge), so such a link is 410 too.
+  A link made for a single file has no `RootFolder` and is never served as a web app (`SharedItem.WebApp`), even once its file is a page in a folder.
 
 ## Testing
 

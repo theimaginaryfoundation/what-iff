@@ -85,6 +85,19 @@ describe('ShareDialogComponent', () => {
     expect(root.textContent).not.toContain('Shares this page on its own');
   });
 
+  it('describes a link by what it was made as: a page shared on its own stays on its own in a folder', async () => {
+    const { root } = await setup({ scope: webApp, link: link({ web_app: false }) });
+    expect(root.textContent).toContain('Shares this page on its own, as it was shared before it was in a folder');
+    expect(root.textContent).not.toContain('every file in');
+  });
+
+  it('says when a web app link no longer opens, as its page moved out of the folder it was shared from', async () => {
+    const { root, button } = await setup({ link: link({ unavailable: true, folder: 'private' }) });
+    expect(root.textContent).toContain('the link no longer opens it');
+    expect(root.textContent).not.toContain('every file in');
+    expect(button('Stop sharing')).toBeDefined();
+  });
+
   it('asks before it stops sharing, and makes a new passcode', async () => {
     const { service, root, button, settle } = await setup({ link: link() });
     button('New passcode').click();

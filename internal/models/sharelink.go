@@ -16,9 +16,12 @@ type ShareLink struct {
 	FileName string `json:"file_name"`
 	Folder   string `json:"folder,omitempty"`
 	FileType string `json:"file_type"`
-	// WebApp is true when the link shares the page's folder as a web app (an HTML file in a
-	// folder); Folder is then the project's root.
-	WebApp           bool   `json:"web_app"`
+	// WebApp is true when the link shares the page's folder as a web app (it was made as one, and
+	// the file is still a page in a folder); Folder is then the project's root.
+	WebApp bool `json:"web_app"`
+	// Unavailable is true for a web app whose page moved up or out of the folder it was shared
+	// from: visitors are told the link no longer opens it (410), and only a new link shares it.
+	Unavailable      bool   `json:"unavailable,omitempty"`
 	PasscodeRequired bool   `json:"passcode_required"`
 	Passcode         string `json:"passcode,omitempty"`
 	// PasscodeUnreadable is true when the stored passcode could not be decrypted (the token key
@@ -46,8 +49,26 @@ type SharedItem struct {
 	// PasscodeCiphertext is the encrypted passcode; empty when the link needs none.
 	PasscodeCiphertext string
 	PasscodeGeneration int
-	// RootFolder is the folder a web app was shared from: nothing outside it is served.
+	// RootFolder is the folder a web app was shared from: nothing outside it is served. Empty for
+	// a link made for a single file, which never serves more than its file.
 	RootFolder string
+}
+
+// WebApp reports whether the link serves a web app: it was made as one (it has a RootFolder), and
+// its file is still a page in a folder. A link made for a single file stays one wherever its file
+// moves and whatever it is renamed to.
+func (s *SharedItem) WebApp() bool {
+	return LinkSharesWebApp(s.RootFolder, s.File)
+}
+
+// InBounds reports whether a web app link's page is still inside the folder it was shared from.
+func (s *SharedItem) InBounds() bool {
+	return s.File != nil && FolderIsWithin(s.File.Folder, s.RootFolder)
+}
+
+// LinkSharesWebApp reports whether a link bound to root serves f as a web app (SharedItem.WebApp).
+func LinkSharesWebApp(root string, f *FileAttachment) bool {
+	return root != "" && SharesAsWebApp(f)
 }
 
 // ErrShareLinkNotFound is returned when a file has no share link, or a key names none.

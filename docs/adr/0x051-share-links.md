@@ -26,9 +26,12 @@ And a passcode can be guessed, so guessing has to be slow and costly.
   A chat's copy of a file shares the original, as comments and edit grants do (ADR 0x045, 0x046).
 - **An HTML file in a gallery folder is shared as a web app**: the page and every file of its project, the page's folder and the folders inside it (ADR 0x050 §2).
   A page at the gallery's top level is shared as a single file: the top level is the user's whole gallery, never a project.
+  What a link shares is settled when it is made: a link made for a single file stays one wherever the file moves and whatever it is renamed to, so a page shared from the top level and then moved into a folder, or a `.txt` in a folder renamed to `.html`, never shares the folder; sharing it as a web app takes a new link.
 - **A link is live**: it shows the file, or the project's files, as they are when it is opened, so an edit reaches it and a file added to a shared web app's folder is shared with it; the Share dialog says so.
   The project follows the page, but never past the folder it was shared from, which the link keeps: renaming or moving that folder moves the share, moving the page into a folder inside it narrows the share to there, and moving the page to the top level makes it a single-file share.
-  Moving the page up or out of that folder stops the share serving it as a web app (410, "its owner can share it again"): its folder now holds more than was shared, and the visitor already has the passcode.
+  Moving that folder into one that already holds files would pour it into them, so such a move leaves the link bound to the folder as it was, which no longer exists.
+  Moving the page up or out of the folder it was shared from (or the folder's merge above) stops the link opening it (410): its folder now holds more than was shared, and the visitor already has the passcode.
+  The link keeps its key and its folder, so sharing the file again hands back the same link; the owner's dialog and Shared links page say the link no longer opens and that stopping it and sharing again makes a new one.
   Deleting the page deletes the share.
 - **The link is random**: `https://<share site>/s/<key>`, the key 128 random bits in base64url (22 characters), made when the item is shared and unique.
   It names neither the user nor the file; the server finds the share by its key.
@@ -109,6 +112,7 @@ And a passcode can be guessed, so guessing has to be slow and costly.
 ### 7. A shared web app
 
 - **The project is the page's folder and the folders inside it, and nothing else, enforced by the server**: a path is resolved only among the owner's gallery files whose folder is the share's folder or one inside it.
+  The server serves a project only for a link made as a web app (one that keeps the folder it was shared from) whose file is still a page inside that folder (§1).
   A path is relative, in `/`-separated segments; an empty segment, `.`, `..`, a backslash, a control character or a leading `/` is refused, never resolved, and folder segments are matched as the gallery keeps them (lower case, ADR 0x050 §2).
   A skill's files and chats' copies are never in it; the listing is the same set, so nothing a visitor sees or asks for comes from outside the folder.
   The share site's own paths are as the server answers them; it cannot widen what the server will serve.

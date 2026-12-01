@@ -50,6 +50,9 @@ import { folderLabel } from '../gallery/helpers/gallery-folder.helpers';
                   }
                   <span>{{ folderName(link) }}</span>
                   <span>{{ link.passcode_required ? 'Passcode' : 'Anyone with the link' }}</span>
+                  @if (link.unavailable) {
+                    <ui-badge intent="warning">Page moved out of its shared folder: stop sharing and share again</ui-badge>
+                  }
                   @if (link.passcode_unreadable) {
                     <ui-badge intent="warning">Passcode unreadable: open the file to make a new one</ui-badge>
                   }

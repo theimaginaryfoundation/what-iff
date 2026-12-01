@@ -15202,8 +15202,15 @@ export interface paths {
                     };
                     content?: never;
                 };
-                /** @description No such link, or not a web app */
+                /** @description No such link, or not a web app (a link made for a single file never is) */
                 404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description The page is no longer in the folder it was shared from */
+                410: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -15274,6 +15281,13 @@ export interface paths {
                 };
                 /** @description Not in the project, or the file's stored bytes are gone */
                 404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description The page is no longer in the folder it was shared from */
+                410: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -17880,8 +17894,10 @@ export interface components {
             /** @description The file's gallery folder; a web app's project root */
             folder?: string;
             file_type: string;
-            /** @description The link shares the page's folder as a web app (an HTML file in a folder) */
+            /** @description The link shares the page's folder as a web app (made as one, and the file is still an HTML file in a folder); a link made for a single file stays one */
             web_app: boolean;
+            /** @description A web app whose page moved up or out of the folder it was shared from; visitors get 410, and only a new link (stop sharing, then share) shares it again */
+            unavailable?: boolean;
             passcode_required: boolean;
             /** @description The 12-character passcode, when the link needs one */
             passcode?: string;

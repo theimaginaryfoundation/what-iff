@@ -7,8 +7,10 @@ export interface ShareLink {
   /** The file's gallery folder; for a web app, the project's root. */
   folder?: string;
   file_type: string;
-  /** The link shares the page's folder as a web app (an HTML file in a folder). */
+  /** The link shares the page's folder as a web app (made as one; a link made for a single file stays one). */
   web_app: boolean;
+  /** A web app whose page moved up or out of the folder it was shared from: the link no longer opens it. */
+  unavailable?: boolean;
   passcode_required: boolean;
   passcode?: string;
   /** The stored passcode could not be read (the server's key changed): make a new one. */

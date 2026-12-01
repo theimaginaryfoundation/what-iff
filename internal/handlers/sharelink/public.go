@@ -71,7 +71,7 @@ func (h *Handler) GetShared(w http.ResponseWriter, r *http.Request) {
 	}
 	f := item.File
 	view := sharedView{Name: f.Name, FileType: f.FileType, SizeBytes: f.SizeBytes, ContentVersion: f.ContentVersion}
-	if models.SharesAsWebApp(f) {
+	if item.WebApp() {
 		view.WebApp, view.Page = true, f.Name
 		view.ProjectName = f.Folder[strings.LastIndexByte(f.Folder, '/')+1:]
 	}
@@ -251,15 +251,16 @@ func (h *Handler) GetSharedFile(w http.ResponseWriter, r *http.Request) {
 // webAppRoot is a shared web app's folder: the page's folder now (the share follows the page),
 // but never wider than the folder it was shared from. A page moved into a folder inside it is
 // served from there; one moved up or out of it is not served as a web app at all, as its folder
-// now holds more than was shared.
+// now holds more than was shared. A link made for a single file has no folder, and never becomes
+// a web app (models.SharedItem.WebApp).
 func (h *Handler) webAppRoot(w http.ResponseWriter, item *models.SharedItem) (string, bool) {
-	if !models.SharesAsWebApp(item.File) {
+	if !item.WebApp() {
 		handlerutils.RespondWithError(w, h.logger, http.StatusNotFound, handlerutils.CodeNotSet, "This share is a single file", nil)
 		return "", false
 	}
-	if item.RootFolder != "" && !models.FolderIsWithin(item.File.Folder, item.RootFolder) {
+	if !item.InBounds() {
 		handlerutils.RespondWithError(w, h.logger, http.StatusGone, handlerutils.CodeNotSet,
-			"This page moved out of the folder it was shared from; its owner can share it again", nil)
+			"This page is no longer in the folder it was shared from, so this link no longer opens it", nil)
 		return "", false
 	}
 	return item.File.Folder, true

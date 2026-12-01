@@ -10190,7 +10190,9 @@ paths:
         '401':
           description: Locked
         '404':
-          description: No such link, or not a web app
+          description: No such link, or not a web app (a link made for a single file never is)
+        '410':
+          description: The page is no longer in the folder it was shared from
   /shared/{key}/files/{path}:
     parameters:
       - $ref: '#/components/parameters/ShareKey'
@@ -10221,6 +10223,8 @@ paths:
           description: Locked
         '404':
           description: Not in the project, or the file's stored bytes are gone
+        '410':
+          description: The page is no longer in the folder it was shared from
   /image-gallery:
     get:
       summary: List gallery files
@@ -13835,7 +13839,10 @@ components:
           type: string
         web_app:
           type: boolean
-          description: The link shares the page's folder as a web app (an HTML file in a folder)
+          description: The link shares the page's folder as a web app (made as one, and the file is still an HTML file in a folder); a link made for a single file stays one
+        unavailable:
+          type: boolean
+          description: A web app whose page moved up or out of the folder it was shared from; visitors get 410, and only a new link (stop sharing, then share) shares it again
         passcode_required:
           type: boolean
         passcode:

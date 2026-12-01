@@ -46,15 +46,25 @@ import { folderLabel } from '../gallery/helpers/gallery-folder.helpers';
         } @else if (state() === 'failed') {
           <p class="share-dialog__error" role="alert">{{ error() }}</p>
         } @else {
-          @if (scope()?.web_app) {
+          @if (link()?.unavailable) {
+            <p class="share-dialog__warning" role="alert">
+              This page moved out of the folder it was shared from, so the link no longer opens it. Stop sharing, then share it again for a
+              new link.
+            </p>
+          } @else if (webApp()) {
             <p class="share-dialog__text">
               Shares this page as a web app: every file in <strong>{{ folder() }}</strong> and the folders inside it, including files you
               add there later. Visitors see it as it is now, and can read its code.
             </p>
           } @else if (isPage()) {
             <p class="share-dialog__text">
-              Shares this page on its own. To share it with its stylesheets, scripts and images as a web app, move it into a folder with
-              them.
+              @if (link()?.folder) {
+                Shares this page on its own, as it was shared before it was in a folder. To share it as a web app, stop sharing, then share
+                it again.
+              } @else {
+                Shares this page on its own. To share it with its stylesheets, scripts and images as a web app, move it into a folder with
+                them.
+              }
             </p>
           } @else {
             <p class="share-dialog__text">
@@ -171,7 +181,12 @@ export class ShareDialogComponent {
 
   /** A page shared on its own (not in a folder). */
   readonly isPage = computed(() => previewKindFor(this.file()) === 'html');
-  readonly folder = computed(() => folderLabel(this.scope()?.folder ?? ''));
+  /** What the link shares once there is one (it keeps what it was made as), else what sharing would. */
+  readonly webApp = computed(() => {
+    const link = this.link();
+    return link ? link.web_app : !!this.scope()?.web_app;
+  });
+  readonly folder = computed(() => folderLabel((this.link() ? this.link()?.folder : this.scope()?.folder) ?? ''));
   readonly url = computed(() => {
     const link = this.link();
     return link ? this.links.urlOf(link) : '';
