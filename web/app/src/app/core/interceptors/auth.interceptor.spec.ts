@@ -8,6 +8,7 @@ import { firstValueFrom, of, throwError } from 'rxjs';
 import { environment } from '../../../environments/environment';
 import { ExternalAuthProvider, NoopExternalAuthProvider } from '../auth/external-auth.provider';
 import { AuthService } from '../services/auth.service';
+import { CurrentTimezoneService } from '../services/current-timezone.service';
 import { LoggerService } from '../services/logger.service';
 import { authInterceptor } from './auth.interceptor';
 
@@ -127,6 +128,9 @@ describe('authInterceptor with AuthService, an expired session at startup', () =
     configure([
       { provide: Router, useValue: router },
       { provide: LoggerService, useValue: { error: vi.fn() } },
+      // A signed-in user starts the browser timezone report (ADR 0x054); that request isn't what
+      // these tests are about.
+      { provide: CurrentTimezoneService, useValue: { start: vi.fn(), stop: vi.fn() } },
     ]);
     backend = TestBed.inject(HttpTestingController);
   });

@@ -27,6 +27,11 @@ type fakeDatastoreProvider struct {
 	acquireResults []acquireResult
 	acquireCalls   int
 	listCalls      int
+	// jobs is what ListAgentJobsForScheduler returns; nextRunWrites records SetAgentJobNextRunAt.
+	jobs          []*models.AgentJob
+	nextRunWrites map[uuid.UUID]time.Time
+	// gets, when set, receives the id of every GetAgentJob call (a run loading its job).
+	gets chan uuid.UUID
 
 	// claims is the run claim per job (ClaimAgentJobRun), shared by every Manager given this store,
 	// like the agent_jobs row is shared by every instance.
@@ -50,16 +55,31 @@ func (f *fakeDatastoreProvider) TryAcquireSchedulerLeaderLock(ctx context.Contex
 
 func (f *fakeDatastoreProvider) ListAgentJobsForScheduler(ctx context.Context) ([]*models.AgentJob, error) {
 	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.listCalls++
-	f.mu.Unlock()
-	return []*models.AgentJob{}, nil
+	return append([]*models.AgentJob{}, f.jobs...), nil
+}
+
+func (f *fakeDatastoreProvider) SetAgentJobNextRunAt(ctx context.Context, userID, id uuid.UUID, nextRunAt *time.Time) (*models.AgentJob, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.nextRunWrites == nil {
+		f.nextRunWrites = map[uuid.UUID]time.Time{}
+	}
+	if nextRunAt != nil {
+		f.nextRunWrites[id] = *nextRunAt
+	}
+	return nil, nil
 }
 
 func (f *fakeDatastoreProvider) GetAgentJob(ctx context.Context, userID, id uuid.UUID) (*models.AgentJob, error) {
+	if f.gets != nil {
+		f.gets <- id
+	}
 	return nil, datastore.ErrAgentJobNotFound
 }
 
-func (f *fakeDatastoreProvider) RecordAgentJobRun(ctx context.Context, userID, id uuid.UUID, lastRunAt time.Time, nextRunAt *time.Time, runError string, newStatus *models.AgentJobStatus) (*models.AgentJob, error) {
+func (f *fakeDatastoreProvider) RecordAgentJobRun(ctx context.Context, userID, id uuid.UUID, lastRunAt time.Time, lastRunTimezone string, nextRunAt *time.Time, runError string, newStatus *models.AgentJobStatus) (*models.AgentJob, error) {
 	return nil, nil
 }
 

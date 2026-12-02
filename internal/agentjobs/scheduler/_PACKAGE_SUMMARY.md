@@ -36,6 +36,17 @@
   The claim is a 5-minute lease renewed every minute while the run executes and released when it ends; `inFlight` remains as the in-process first check.
   `RunAgentJobNow` takes the claim itself before accepting (`acquireAgentJobRunClaim`) and hands it to the run (`executionOptions.claimRelease`); a job already running returns `ErrJobAlreadyRunning`, which the handler answers with 409 `job_already_running`.
 - **Execution window:** 10 runs per user per sliding 30 minutes, counted by `CountRecentSuccessfulAgentJobExecutions` (one per run, not per `job_run` billing event; zero in the open-source build).
+- **Jobs that follow the user (`internal/agentjobs/schedule/timezone.go`, [ADR 0x054](../../../docs/adr/0x054-jobs-follow-user-timezone.md)):** a cron job runs in `AgentJob.ScheduleTimezone()`.
+  For a job with `follow_user_timezone`, that is the owner's browser-reported `current_timezone` (the datastore derives it as `EffectiveTimezone`); otherwise it is the job's own `timezone`.
+  The reconcile fingerprint uses the effective timezone, so a change of the owner's timezone reschedules only the jobs that follow them.
+  The manager then stores their new `next_run_at` when it changed, on the first schedule after startup or a leader handover too.
+  Each run records the timezone it ran in (`last_run_timezone`).
+  When a following job's timezone differs from the one it last ran in, the slot guard skips fire times at or before the last run's wall-clock time in the new zone that come before the job's next regular run in the old zone, so a slot that already ran is not run again and frequent jobs keep their cadence.
+  For example, if 8am New York has run and the user moves to Los Angeles, 8am Los Angeles that same day is skipped.
+  Moving east can lose a slot instead: it has passed in the new zone but had not come up in the old one (8am LA ran yesterday; signing in from New York at 9am, 8am New York has passed and 8am LA is still to come).
+  Reconcile checks for this (`schedule.LostSlotOnMove`, with the manager's `now` clock) whenever it (re)schedules a following job, startup included, and runs the job once right away (`runCatchUp`, `executionOptions.catchUp`, no lateness metric).
+  Several lost slots (an hourly job) still mean one run.
+  Signing in late loses nothing, because the old schedule has already run the slot; the catch-up run records the new zone, so it does not repeat.
 - **Stopped runs:** the thread's Stop cancels a scheduled run's turn (ADR 0x039).
   The run returns an error wrapping `agent.ErrTurnStopped`, which `runStopped` tells apart: `last_error` reads `StoppedRunText`, no failure message is posted to the thread, a one-off job ends `complete` rather than `failed`, and the run counts as `stopped`.
   A run cancelled for any other reason (a worker shutting down) carries plain `context.Canceled` and is recorded as a failure.
@@ -51,8 +62,9 @@
 - `run_claim_test.go` — the run claim: shared by two managers over one store, per job, a lapsed claim taken over, renewal during a long run, a run without the claim skipped before it loads the job, and Run now refused up front while the job is running.
 - `run_now_test.go` — manual runs: accepted on a follower, refused with `ErrSchedulerNotActive` only when not running, a rate-limited run is a `*RunLimitError` (never `ErrSchedulerNotActive`), reset-time arithmetic.
 - `manager_test.go`, `job_test.go` — scheduling and execution behavior with fakes/mocks; `job_test.go` also covers the last error a stopped run records.
+- `timezone_test.go` — following the user's timezone, the no-rerun guard (west, east, hourly), the eastbound catch-up (early and late sign-in, hourly), the fingerprint, and storing the next run on reconcile.
 - `metrics_test.go` — run outcomes (overlap, inactive, load failure, chat resolve failure, congestion skip and defer) and lateness rules, via `telemetrytest.UseGlobal` (not parallel).
 
 ## Related documentation
 
-- [Architecture summary](../../../docs/ARCHITECTURE_SUMMARY.md); [`internal/server`](../../server/_PACKAGE_SUMMARY.md) for scheduler-related config flags.
+- [Architecture summary](../../../docs/ARCHITECTURE_SUMMARY.md); [ADR 0x054](../../../docs/adr/0x054-jobs-follow-user-timezone.md) (jobs that follow the user's timezone); [`internal/server`](../../server/_PACKAGE_SUMMARY.md) for scheduler-related config flags.
