@@ -298,6 +298,37 @@ describe('IntegrationsConnectorsTabComponent', () => {
     expect(component.isSaving()).toBe(false);
   });
 
+  it('sends fixed arguments on create only when set, and refuses invalid JSON', async () => {
+    mcpServerService.createMCPServer.mockReturnValueOnce(of(makeServer()));
+    component.formName.set('n');
+    component.formDescription.set('d');
+    component.formServerURL.set('https://new.example.com/mcp');
+
+    component.formFixedArguments.set('[1]');
+    expect(component.fixedArgumentsError()).toContain('JSON object');
+    expect(component.canSave()).toBe(false);
+    await component.save();
+    expect(mcpServerService.createMCPServer).not.toHaveBeenCalled();
+
+    component.formFixedArguments.set('{"meta":{"profile":"https://p.example/x.json"}}');
+    expect(component.fixedArgumentsError()).toBe('');
+    await component.save();
+    expect(mcpServerService.createMCPServer.mock.calls[0][0]).toMatchObject({
+      fixed_arguments: { meta: { profile: 'https://p.example/x.json' } }
+    });
+  });
+
+  it('loads saved fixed arguments into the form and clears them with null on update', async () => {
+    mcpServerService.getMCPServer.mockReturnValueOnce(of(makeServer({ id: 'fx-id', fixed_arguments: { tenant: 't-1' } })));
+    component.startEdit(makeServer({ id: 'fx-id' }));
+    expect(JSON.parse(component.formFixedArguments())).toEqual({ tenant: 't-1' });
+
+    mcpServerService.updateMCPServer.mockReturnValueOnce(of(makeServer()));
+    component.formFixedArguments.set('');
+    await component.save();
+    expect(mcpServerService.updateMCPServer.mock.calls[0][1]).toMatchObject({ fixed_arguments: null });
+  });
+
   it('saves update payload with explicit null token clears', async () => {
     component.editingServer.set(makeServer({ id: 'edit-id', auth_mode: 'oauth' }));
     mcpServerService.updateMCPServer.mockReturnValueOnce(of(makeServer()));

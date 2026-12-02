@@ -367,6 +367,29 @@
         </ui-help-hint>
       </div>
 
+      <details class="pt-2 border-t border-gray-200 dark:border-gray-700" [open]="formFixedArguments().trim() !== ''">
+        <summary class="cursor-pointer text-xs font-medium text-gray-700 dark:text-gray-300">Advanced</summary>
+        <div class="mt-2">
+          <div class="flex items-center gap-1 mb-1">
+            <label for="connector-fixed-arguments" class="text-xs font-medium text-gray-700 dark:text-gray-300">Fixed tool arguments (JSON)</label>
+            <ui-help-hint label="What are fixed tool arguments?" heading="Fixed tool arguments" guide="connectors" guideLabel="Read the connectors guide" align="end">
+              Some servers need a parameter that depends on your setup rather than the conversation, such as a tenant or
+              profile ID. Put it here as a JSON object and WhatIff adds it to every tool call to this connector, over
+              anything the model sends, and hides those parameters from the model. Leave it empty if the server needs none.
+            </ui-help-hint>
+          </div>
+          <textarea id="connector-fixed-arguments" [ngModel]="formFixedArguments()" (ngModelChange)="formFixedArguments.set($event); onFormValueChange()" rows="4" spellcheck="false"
+            placeholder='{"meta": {"profile": "https://..."}}'
+            class="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-gray-50 dark:bg-gray-700 text-gray-900 dark:text-white px-3 py-2 text-xs font-mono"></textarea>
+          @if (fixedArgumentsError()) {
+            <p class="mt-1 text-[11px] text-red-600 dark:text-red-400">{{ fixedArgumentsError() }}</p>
+          }
+          <p class="mt-1 text-[11px] text-gray-500 dark:text-gray-400">
+            Sent with every call and not encrypted. This is not a place for tokens or secrets: use the authentication fields.
+          </p>
+        </div>
+      </details>
+
       @if (editingServer()) {
         <div class="pt-2 border-t border-gray-200 dark:border-gray-700">
           <label class="block text-xs font-medium text-gray-700 dark:text-gray-300 mb-1">Also attach to skills</label>
