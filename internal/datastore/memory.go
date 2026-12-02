@@ -111,6 +111,12 @@ func toMemoryModel(e *ent.Memory) *models.Memory {
 	if e.PinnedPersonalityID != nil {
 		memoryModel.PinnedPersonalityID = e.PinnedPersonalityID
 	}
+	if e.ArchivedAt != nil {
+		archivedAt := e.ArchivedAt.UTC()
+		memoryModel.ArchivedAt = &archivedAt
+		memoryModel.ArchivedByPersonalityID = e.ArchivedByPersonalityID
+		memoryModel.ArchivedByChatID = e.ArchivedByChatID
+	}
 
 	// Add source chat details if available.
 	if e.Edges.Chat != nil {
@@ -240,6 +246,9 @@ func (d *Datastore) CreateMemory(ctx context.Context, userID uuid.UUID, mem mode
 	newMem, err := memCreate.Save(ctx)
 	if err != nil {
 		d.logger.Error(i18n.T1("create.failed", "Entity", "memory"), zap.Error(err))
+		if rerr := tx.Rollback(); rerr != nil {
+			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+		}
 		return nil, err
 	}
 
@@ -250,6 +259,9 @@ func (d *Datastore) CreateMemory(ctx context.Context, userID uuid.UUID, mem mode
 			Save(ctx)
 		if err != nil {
 			d.logger.Error(i18n.T1("create.failed", "Entity", "embedding"), zap.Error(err))
+			if rerr := tx.Rollback(); rerr != nil {
+				d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+			}
 			return nil, err
 		}
 	}
@@ -642,6 +654,16 @@ func (d *Datastore) UpdateMemory(ctx context.Context, userID, memoryID uuid.UUID
 		}
 	}
 
+	// Setting a memory an agent archived active again is the user restoring it: the archive marks go,
+	// and its archive event is closed so it cannot be undone later (ADR 0x036).
+	restoresArchival := existing.ArchivedAt != nil && normalizeMemoryStatus(nextStatus) == memory.StatusActive
+	if restoresArchival {
+		if err := closeArchiveEventsTx(ctx, tx, userID, memoryID, time.Now().UTC()); err != nil {
+			tx.Rollback()
+			return nil, err
+		}
+	}
+
 	update := tx.Memory.UpdateOneID(memoryID).
 		SetContent(nextContent).
 		SetScope(scope).
@@ -654,6 +676,9 @@ func (d *Datastore) UpdateMemory(ctx context.Context, userID, memoryID uuid.UUID
 	if nextProvenance == models.MemoryProvenanceUser {
 		// A memory confirmed as the owner's has no outside speaker.
 		update.ClearSourceSpeaker()
+	}
+	if restoresArchival {
+		update.ClearArchivedAt().ClearArchivedByPersonalityID().ClearArchivedByChatID()
 	}
 
 	if nextChatID != nil && *nextChatID != uuid.Nil {
@@ -913,6 +938,9 @@ func (d *Datastore) ListMemories(ctx context.Context, userID uuid.UUID, pageNum,
 		case models.MemoryLevelSummary:
 			query = query.Where(memory.ScopeEQ(memory.ScopeSummary))
 		default:
+			if rerr := tx.Rollback(); rerr != nil {
+				d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+			}
 			return nil, fmt.Errorf("%w: invalid memory level filter: %s", ErrInvalidRequestBody, *filters.Level)
 		}
 	} else {

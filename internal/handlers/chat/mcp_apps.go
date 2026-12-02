@@ -20,6 +20,7 @@ import (
 type MCPAppAgent interface {
 	MCPAppView(ctx context.Context, userID, chatID, toolCallID uuid.UUID) (*agent.MCPAppView, error)
 	CallMCPAppTool(ctx context.Context, userID, chatID, toolCallID uuid.UUID, name string, args json.RawMessage) (json.RawMessage, error)
+	UpdateMCPAppModelContext(ctx context.Context, userID, chatID, toolCallID uuid.UUID, modelContext json.RawMessage) error
 }
 
 const maxAppToolCallBytes = 256 << 10
@@ -52,6 +53,8 @@ func (h *Handler) respondMCPAppError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, datastore.ErrToolCallNotFound), errors.Is(err, agent.ErrNoMCPApp):
 		handlerutils.RespondWithError(w, h.logger, http.StatusNotFound, handlerutils.CodeNotSet, "App not found", err)
+	case errors.Is(err, agent.ErrInvalidMCPAppModelContext):
+		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, err.Error(), err)
 	case errors.Is(err, mcpclient.ErrToolNotForApps):
 		handlerutils.RespondWithError(w, h.logger, http.StatusForbidden, handlerutils.CodeNotSet, err.Error(), err)
 	case errors.Is(err, agent.ErrMCPAppUnavailable):
@@ -107,4 +110,25 @@ func (h *Handler) CallMCPAppTool(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(result)
+}
+
+// UpdateMCPAppModelContext PUT /chat/{chatId}/tool-calls/{toolCallId}/app/model-context — what the
+// view wants the model to know (MCP Apps ui/update-model-context): {content?, structuredContent?}.
+// Replaces the view's last update; an empty body object clears it. 204 on success.
+func (h *Handler) UpdateMCPAppModelContext(w http.ResponseWriter, r *http.Request) {
+	userID, chatID, toolCallID, ok := h.mcpAppIDs(w, r)
+	if !ok {
+		return
+	}
+	var body json.RawMessage
+	// Room for whitespace and keys the agent drops; it enforces the real limit on what it keeps.
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4*agent.MaxMCPAppModelContextBytes)).Decode(&body); err != nil {
+		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Invalid request body", err)
+		return
+	}
+	if err := h.appAgent.UpdateMCPAppModelContext(r.Context(), userID, chatID, toolCallID, body); err != nil {
+		h.respondMCPAppError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }

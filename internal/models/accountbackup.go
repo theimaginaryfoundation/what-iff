@@ -86,6 +86,9 @@ type AccountBackupChatMessage struct {
 	// ExcludeFromMemory marks a message of a turn sent with memory saving off
 	// (ChatMessage.ExcludeFromMemory); absent in older backups (= not flagged).
 	ExcludeFromMemory bool `json:"exclude_from_memory,omitempty"`
+	// FinalRoundOffset is where a reply's final round starts, the part read aloud
+	// (ChatMessage.FinalRoundOffset); absent in older backups (= all of it).
+	FinalRoundOffset int `json:"final_round_offset,omitempty"`
 }
 
 type AccountBackupChatMessageContextItem struct {
@@ -120,11 +123,13 @@ type AccountBackupAgentJob struct {
 	Schedule      *string              `json:"schedule,omitempty"`
 	RunAt         *time.Time           `json:"run_at,omitempty"`
 	Timezone      string               `json:"timezone"`
-	Status        AgentJobStatus       `json:"status"`
-	NextRunAt     *time.Time           `json:"next_run_at,omitempty"`
-	LastRunAt     *time.Time           `json:"last_run_at,omitempty"`
-	LastError     string               `json:"last_error,omitempty"`
-	RunCount      int                  `json:"run_count"`
+	// FollowUserTimezone is omitted by packets written before the field existed (false).
+	FollowUserTimezone bool           `json:"follow_user_timezone,omitempty"`
+	Status             AgentJobStatus `json:"status"`
+	NextRunAt          *time.Time     `json:"next_run_at,omitempty"`
+	LastRunAt          *time.Time     `json:"last_run_at,omitempty"`
+	LastError          string         `json:"last_error,omitempty"`
+	RunCount           int            `json:"run_count"`
 	// Parameters and ParameterValues are the job's parameters (ADR 0x044); a backup is the
 	// owner's own data, so it keeps the values too.
 	Parameters      []modeltypes.JobParameter     `json:"parameters,omitempty"`

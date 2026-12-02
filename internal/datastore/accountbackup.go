@@ -497,6 +497,9 @@ func (d *Datastore) importBackupChatMessages(ctx context.Context, targetUserID u
 		if rec.AgentRun != nil {
 			create.SetAgentRun(rec.AgentRun)
 		}
+		if off := rec.FinalRoundOffset; off > 0 && off <= len(rec.Message) {
+			create.SetFinalRoundOffset(off)
+		}
 		if rec.JobRun != nil {
 			create.SetJobRun(rec.JobRun)
 		}
@@ -671,6 +674,7 @@ func (d *Datastore) importBackupAgentJobs(ctx context.Context, targetUserID uuid
 			SetScheduleInput(rec.ScheduleInput).
 			SetScheduleType(agentjob.ScheduleType(rec.ScheduleType)).
 			SetTimezone(rec.Timezone).
+			SetFollowUserTimezone(rec.FollowUserTimezone).
 			SetStatus(agentjob.Status(status)).
 			SetRunCount(rec.RunCount).
 			SetCreatedAt(rec.CreatedAt).

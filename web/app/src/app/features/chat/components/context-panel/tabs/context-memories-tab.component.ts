@@ -120,6 +120,10 @@ type MemoryContextTab = 'thread' | 'global';
       flex-direction: column;
       gap: 0.625rem;
       min-height: 0;
+      /* Never wider than the panel. :host is a row flexbox, so without this the tab took the
+         min-content width of its widest memory: one long URL widened it past the 320px side
+         panel and clipped the tabs, cards and buttons. */
+      min-width: 0;
     }
 
     :host {
@@ -195,6 +199,7 @@ type MemoryContextTab = 'thread' | 'global';
       font-size: 0.75rem;
       line-height: 1.35;
       margin: 0;
+      overflow-wrap: anywhere;
     }
 
     .memory-meta {

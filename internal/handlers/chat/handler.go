@@ -98,6 +98,7 @@ func (h *Handler) RegisterRoutes(router *mux.Router) {
 	chatRouter.HandleFunc("/{chatId}/prompts/{promptId}/answer", h.AnswerPrompt).Methods("POST")
 	chatRouter.HandleFunc("/{chatId}/tool-calls/{toolCallId}/app", h.GetMCPAppView).Methods("GET")
 	chatRouter.HandleFunc("/{chatId}/tool-calls/{toolCallId}/app/tools/call", h.CallMCPAppTool).Methods("POST")
+	chatRouter.HandleFunc("/{chatId}/tool-calls/{toolCallId}/app/model-context", h.UpdateMCPAppModelContext).Methods("PUT")
 	chatRouter.HandleFunc("/{chatId}/chat-message", h.GetChatMessages).Methods("GET")
 	chatRouter.HandleFunc("/{chatId}/chat-message", h.CreateChatMessage).Methods("POST")
 	chatRouter.HandleFunc("/{chatId}/file-edit-grants", h.ListFileEditGrants).Methods("GET")

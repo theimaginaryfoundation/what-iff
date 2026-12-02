@@ -59,4 +59,26 @@ describe('focus trap helpers', () => {
 
         expect(document.activeElement).toBe(before);
     });
+
+    it('focuses the [data-autofocus] control instead of the first one', () => {
+        last.setAttribute('data-autofocus', '');
+        const handle = createFocusTrap(host);
+
+        expect(document.activeElement).toBe(last);
+
+        releaseFocusTrap(handle);
+    });
+
+    it('focuses the control inside a [data-autofocus] wrapper', () => {
+        const wrapper = document.createElement('label');
+        wrapper.setAttribute('data-autofocus', '');
+        const input = document.createElement('input');
+        wrapper.append(input);
+        host.append(wrapper);
+        const handle = createFocusTrap(host);
+
+        expect(document.activeElement).toBe(input);
+
+        releaseFocusTrap(handle);
+    });
 });

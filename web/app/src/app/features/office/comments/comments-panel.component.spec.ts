@@ -1,4 +1,4 @@
-import { provideZonelessChangeDetection } from '@angular/core';
+import { Component, provideZonelessChangeDetection } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 
 import { CommentThread, newComment } from './comment-threads';
@@ -109,7 +109,7 @@ describe('CommentsPanelComponent', () => {
   it('selects the thread a link to a comment asks for, once it has it', async () => {
     await render();
     const selected = vi.fn();
-    fixture.componentInstance.select.subscribe(selected);
+    fixture.componentInstance.selectThread.subscribe(selected);
     const state = TestBed.inject(CommentsPanelState);
     state.focusThread('elsewhere');
     fixture.detectChanges();
@@ -119,5 +119,36 @@ describe('CommentsPanelComponent', () => {
     expect(selected).toHaveBeenCalledWith('t1');
     expect(state.focus()).toBeNull();
     expect(state.open()).toBe(true);
+  });
+});
+
+// Every editor hosts the panel with a binding on its thread-picked output. An output named like a DOM
+// event also binds that native event, and `select` bubbles from the comment box when text in it is selected.
+@Component({
+  standalone: true,
+  imports: [CommentsPanelComponent],
+  template: `<app-comments-panel [threads]="threads" [me]="me" draftQuote="three features" (selectThread)="picked.push($event)" />`,
+})
+class PanelHostComponent {
+  readonly threads = threads();
+  readonly me = ME;
+  readonly picked: unknown[] = [];
+}
+
+describe('CommentsPanelComponent in a host', () => {
+  it('does not pick a thread when text in a comment box is selected', async () => {
+    await TestBed.configureTestingModule({
+      imports: [PanelHostComponent],
+      providers: [provideZonelessChangeDetection()],
+    }).compileComponents();
+    const fixture = TestBed.createComponent(PanelHostComponent);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    const textarea = (fixture.nativeElement as HTMLElement).querySelector('textarea');
+    expect(textarea, 'comment box').toBeTruthy();
+
+    textarea!.dispatchEvent(new Event('select', { bubbles: true }));
+
+    expect(fixture.componentInstance.picked).toEqual([]);
   });
 });

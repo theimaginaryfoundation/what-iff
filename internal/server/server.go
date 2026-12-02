@@ -43,6 +43,8 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/ritual"
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/role"
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/search"
+	"github.com/theimaginaryfoundation/what-iff/internal/handlers/sharelink"
+	speechhandler "github.com/theimaginaryfoundation/what-iff/internal/handlers/speech"
 	toolshandler "github.com/theimaginaryfoundation/what-iff/internal/handlers/tools"
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/user"
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/utilitymodel"
@@ -52,6 +54,7 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/metering"
 	"github.com/theimaginaryfoundation/what-iff/internal/middleware"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
+	"github.com/theimaginaryfoundation/what-iff/internal/netguard"
 	"github.com/theimaginaryfoundation/what-iff/internal/plugins"
 	"github.com/theimaginaryfoundation/what-iff/internal/providerconnections"
 	"github.com/theimaginaryfoundation/what-iff/internal/providerkeys"
@@ -119,7 +122,10 @@ func (s *Server) setupMiddleware() {
 	// with the same label cardinality as our custom metric. We only need latency here;
 	// use a noop MeterProvider for the middleware so traces stay on the real tracer
 	// while metricsMiddleware remains the sole HTTP histogram source.
-	s.router.Use(otelmux.Middleware("chat-api", otelmux.WithMeterProvider(noopmetric.NewMeterProvider())))
+	s.router.Use(otelmux.Middleware("chat-api",
+		otelmux.WithMeterProvider(noopmetric.NewMeterProvider()),
+		otelmux.WithFilter(traced),
+	))
 	s.router.Use(s.metricsMiddleware)
 	s.router.PathPrefix("/").Methods(http.MethodOptions).HandlerFunc(s.handlePreflight)
 	s.router.Use(s.corsMiddleware)
@@ -243,6 +249,13 @@ func (s *Server) setupRoutes() {
 	connectionPresets := providerconnections.Presets(s.config.builtinProviderURLs(), s.config.LocalServerHost)
 	connections := providerconnections.NewResolver(connectionStore, connectionPresets)
 
+	// Connector URLs and OAuth token endpoints are user-chosen, so their requests reach public
+	// addresses only, plus loopback when MCP_ALLOW_LOCALHOST_CONNECTIONS is set for local
+	// development. This is user-chosen egress governed by netguard, not provider egress, so it
+	// stays off the provider transport (and its deny-network block under mock/local backends):
+	// connector calls already egressed in those modes, and MCP OAuth now does the same.
+	mcpHTTPClient := telemetry.InstrumentHTTPClient(netguard.NewHTTPClient(netguard.Control(s.config.MCPAllowLocalhostConnections), 20*time.Second))
+
 	agentCfg := agent.AgentConfig{
 		LifecycleContext: s.lifecycleCtx,
 		HTTPClient:       providerHTTPClient,
@@ -266,6 +279,8 @@ func (s *Server) setupRoutes() {
 		// connection holds, so they stay off the credential transport too.
 		Connections:          agent.ConnectionResolverFunc(connectionEndpoint(connections)),
 		ConnectionHTTPClient: listingHTTPClient,
+
+		MCPHTTPClient: mcpHTTPClient,
 	}
 	if s.config.LLMBackend == "vendor" {
 		// ErrNotConfigured (no PARALLEL_API_KEY) leaves vendor-native search in place; any
@@ -369,21 +384,33 @@ func (s *Server) setupRoutes() {
 		}
 	}
 	accountExportHandler := accountexport.NewHandler(dataStore, s.logger, fileStore, exportSender, keyResolver.Configured(models.ModelProviderOpenAI), providerHTTPClient, s.lifecycleCtx)
-	oauthService := mcpoauth.New(dataStore, providerHTTPClient, s.logger, mcpoauth.Config{
+	oauthService := mcpoauth.New(dataStore, mcpHTTPClient, s.logger, mcpoauth.Config{
 		RedirectURL:         s.config.MCPOAuthRedirectURL,
 		PostAuthRedirectURL: s.config.MCPOAuthPostAuthURL,
 		AllowedRedirects:    s.config.MCPOAuthAllowedRedirects,
+		ClientMetadataURL:   s.config.MCPOAuthClientMetadataURL,
+		AllowLocalhost:      s.config.MCPAllowLocalhostConnections,
 	})
 	go mcpoauth.NewSweeper(oauthService, s.config.MCPOAuthSweepInterval, s.config.MCPOAuthRefreshAhead, s.config.MCPOAuthMaxFailures).Run(s.lifecycleCtx)
-	mcpServerHandler := mcpserver.NewHandler(dataStore, mcpclient.New(nil, s.logger), oauthService, s.logger, mcpserver.Config{
+	mcpServerHandler := mcpserver.NewHandler(dataStore, mcpclient.New(mcpHTTPClient, s.logger), oauthService, s.logger, mcpserver.Config{
 		AllowLocalhostConnections: s.config.MCPAllowLocalhostConnections,
 	})
 	modelHandler := model.NewHandler(dataStore, s.logger)
 	personalityHandler := personality.NewHandler(dataStore, s.logger, agent)
+	speechHandler := speechhandler.NewHandler(agent, s.logger)
+	// Deletes the audio of replies nobody plays (ADR 0x052 §7).
+	go agent.SweepSpeech(s.lifecycleCtx, time.Hour)
 	chatHandler := chat.NewHandler(dataStore, s.logger, agent, chat.HandlerConfig{
 		RequireBilling: s.config.RequireBilling,
 	})
-	agentJobHandler := agentjob.NewHandler(dataStore, agent, s.agentJobScheduler, s.logger)
+	// Passed only when it exists: a nil *Manager in the interface would not compare equal to nil,
+	// so with the scheduler disabled the handler would call into it instead of answering
+	// "not enabled".
+	var agentJobRunner agentjob.AgentJobRunner
+	if s.agentJobScheduler != nil {
+		agentJobRunner = s.agentJobScheduler
+	}
+	agentJobHandler := agentjob.NewHandler(dataStore, agent, agentJobRunner, s.logger)
 	ritualHandler := ritual.NewHandler(dataStore, agent.FileStore(), s.logger)
 	fileAttachmentHandler := fileattachment.NewHandler(dataStore, s.logger, agent)
 	imageGalleryHandler := imagegallery.NewHandler(dataStore, s.logger, agent.FileStore(), agent)
@@ -415,6 +442,13 @@ func (s *Server) setupRoutes() {
 	webhookRouter.Use(middleware.WebhookAuthMiddleware(dataStore, s.logger))
 	webhookHandler.RegisterWebhookRoutes(webhookRouter)
 	mcpServerHandler.RegisterPublicRoutes(apiRouter)
+	// Share links (ADR 0x051): the share site's visitors read shared files without signing in.
+	shareLinkHandler := sharelink.NewHandler(dataStore, agent.FileStore, s.logger, sharelink.Config{
+		Secret:         os.Getenv("JWT_SECRET"),
+		ClientIPHeader: s.config.ClientIPHeader,
+		ProxySecret:    s.config.ClientIPProxySecret,
+	})
+	shareLinkHandler.RegisterPublicRoutes(apiRouter)
 
 	// Protected routes
 	authRouter := apiRouter.NewRoute().Subrouter()
@@ -447,6 +481,7 @@ func (s *Server) setupRoutes() {
 	modelRouter.Use(middleware.OptionalAuthMiddleware(s.db, dataStore, s.logger))
 	modelRouter.HandleFunc("", modelHandler.ListModels).Methods("GET")
 	personalityHandler.RegisterRoutes(authRouter)
+	speechHandler.RegisterRoutes(authRouter)
 	ritualHandler.RegisterRoutes(authRouter)
 	fileAttachmentHandler.RegisterRoutes(authRouter)
 	imageGalleryHandler.RegisterRoutes(authRouter)
@@ -463,6 +498,7 @@ func (s *Server) setupRoutes() {
 	utilitymodel.NewHandler(dataStore, keyResolver, s.logger).RegisterRoutes(authRouter)
 	toolsHandler.RegisterRoutes(authRouter)
 	searchHandler.RegisterRoutes(authRouter)
+	shareLinkHandler.RegisterRoutes(authRouter)
 
 	// The /api/v1 surface. Authentication only — every route mounted here
 	// applies its own authorization.
@@ -765,4 +801,11 @@ func agentFlavor(f providerconnections.Flavor) (agent.ConnectionFlavor, error) {
 		return agent.ConnectionFlavorAnthropic, nil
 	}
 	return "", fmt.Errorf("provider connection speaks an unknown flavor %q", f)
+}
+
+// traced reports whether a request is traced. A share link's public routes are not: their path
+// holds the link's key (/api/shared/{key}/…), the only credential of a link without a passcode,
+// and a span records the path, with the client's address, for the tracing backend (ADR 0x051).
+func traced(r *http.Request) bool {
+	return !strings.HasPrefix(r.URL.Path, "/api/shared/")
 }

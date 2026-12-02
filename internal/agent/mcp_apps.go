@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -61,6 +62,9 @@ type MCPAppView struct {
 	PrefersBorder *bool           `json:"prefers_border,omitempty"`
 	ToolInput     json.RawMessage `json:"tool_input"`
 	ToolResult    json.RawMessage `json:"tool_result,omitempty"`
+	// Tool is the tool's definition on its connector, which the view is told about in
+	// ui/initialize; nil when the connector no longer lists it or could not be asked.
+	Tool *mcpclient.AppToolDefinition `json:"tool,omitempty"`
 }
 
 var (
@@ -98,7 +102,9 @@ func (a *Agent) MCPAppView(ctx context.Context, userID, chatID, toolCallID uuid.
 	if err != nil {
 		return nil, err
 	}
-	res, err := a.mcpClient.ReadAppResource(ctx, server, tc.App.ResourceURI, nil)
+	// One session for the resource read and the tool lookup, so a discovery-cache miss doesn't open a second.
+	sessions := make(mcpclient.SessionState)
+	res, err := a.mcpClient.ReadAppResource(ctx, server, tc.App.ResourceURI, sessions)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrMCPAppUnavailable, err)
 	}
@@ -106,6 +112,11 @@ func (a *Agent) MCPAppView(ctx context.Context, userID, chatID, toolCallID uuid.
 	input := json.RawMessage(tc.ToolInput)
 	if !json.Valid(input) {
 		input = json.RawMessage(`{}`)
+	}
+	// Best effort: the view still opens without its tool's definition (the chat sends a minimal one).
+	var tool *mcpclient.AppToolDefinition
+	if def, ok, err := a.mcpClient.AppToolDefinition(ctx, server, tc.App.ToolName, sessions); err == nil && ok {
+		tool = &def
 	}
 	return &MCPAppView{
 		ToolCallID:    tc.ID,
@@ -117,6 +128,7 @@ func (a *Agent) MCPAppView(ctx context.Context, userID, chatID, toolCallID uuid.
 		PrefersBorder: res.PrefersBorder,
 		ToolInput:     input,
 		ToolResult:    tc.App.Result,
+		Tool:          tool,
 	}, nil
 }
 
@@ -128,4 +140,64 @@ func (a *Agent) CallMCPAppTool(ctx context.Context, userID, chatID, toolCallID u
 		return nil, err
 	}
 	return a.mcpClient.CallAppTool(ctx, server, name, args, nil)
+}
+
+// MaxMCPAppModelContextBytes caps what one view may tell the model (ui/update-model-context).
+const MaxMCPAppModelContextBytes = 16 << 10
+
+// ErrInvalidMCPAppModelContext: the view's model context is not {content?: [...], structuredContent?: {...}} or is too large.
+var ErrInvalidMCPAppModelContext = errors.New("model context must be {content?: array, structuredContent?: object} within the size limit")
+
+// UpdateMCPAppModelContext saves what a tool call's view wants the model to know, replacing what
+// it said before (MCP Apps ui/update-model-context). Later turns carry it as context. An update
+// with neither content nor structuredContent clears it.
+func (a *Agent) UpdateMCPAppModelContext(ctx context.Context, userID, chatID, toolCallID uuid.UUID, raw json.RawMessage) error {
+	normalized, err := normalizeMCPAppModelContext(raw)
+	if err != nil {
+		return err
+	}
+	// The same checks as the view's other requests: the account still has the app's connector.
+	if _, _, err := a.mcpAppCall(ctx, userID, chatID, toolCallID); err != nil {
+		return err
+	}
+	return a.ds.SetToolCallAppModelContext(ctx, userID, chatID, toolCallID, normalized)
+}
+
+// normalizeMCPAppModelContext keeps only the spec's two fields, checked for shape and size;
+// nil when there is nothing in them.
+func normalizeMCPAppModelContext(raw json.RawMessage) (json.RawMessage, error) {
+	if len(raw) > 4*MaxMCPAppModelContextBytes { // what it keeps is checked below
+		return nil, ErrInvalidMCPAppModelContext
+	}
+	var in struct {
+		Content           []map[string]any `json:"content"`
+		StructuredContent map[string]any   `json:"structuredContent"`
+	}
+	if len(raw) > 0 {
+		if err := json.Unmarshal(raw, &in); err != nil {
+			return nil, ErrInvalidMCPAppModelContext
+		}
+	}
+	if len(in.Content) == 0 && len(in.StructuredContent) == 0 {
+		return nil, nil
+	}
+	out := map[string]any{}
+	if len(in.Content) > 0 {
+		out["content"] = in.Content
+	}
+	if len(in.StructuredContent) > 0 {
+		out["structuredContent"] = in.StructuredContent
+	}
+	// Without HTML escaping, so <, > and & keep the size the view sent rather than growing sixfold.
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(out); err != nil {
+		return nil, ErrInvalidMCPAppModelContext
+	}
+	b := bytes.TrimRight(buf.Bytes(), "\n")
+	if len(b) > MaxMCPAppModelContextBytes {
+		return nil, ErrInvalidMCPAppModelContext
+	}
+	return b, nil
 }

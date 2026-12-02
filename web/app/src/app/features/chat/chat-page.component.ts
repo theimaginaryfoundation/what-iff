@@ -62,6 +62,8 @@ import {
 import { ChatSessionService } from './chat-session.service';
 import { isChatSendFailed, isChatSendSucceeded } from './chat-send-result';
 import { ChatSendGate } from './services/chat-send-gate';
+import { SpeechPlayerService } from '../../core/services/speech-player.service';
+import { SpeechAutoplayService } from '../../core/services/speech-autoplay.service';
 import { Mood } from '../../core/models/mood.model';
 import { InheritedTurnSettings, effectiveReasoningEffort, resolveEffectiveTurnSettings } from '../../core/models/turn-settings.model';
 import { BackgroundNoticesComponent } from './components/background-notices/background-notices.component';
@@ -72,6 +74,7 @@ import { SlackComposerToggleComponent } from '../slack/slack-composer-toggle.com
 import { ThreadListService } from '../../core/services/thread-list.service';
 import { ThreadListPanelComponent } from './components/thread-list-panel/thread-list-panel.component';
 import { ContextPanelService, ContextPanelTab } from './services/context-panel.service';
+import { ThreadSandboxService } from './services/thread-sandbox.service';
 import { FileWorkspaceService } from '../file-workspace/file-workspace.service';
 import { ScratchpadService } from './services/scratchpad.service';
 import { ContextPanelToggleComponent } from './components/context-panel/context-panel-toggle.component';
@@ -85,6 +88,7 @@ import {
   FileIconComponent,
   LayersIconComponent,
   NoteIconComponent,
+  ShieldIconComponent,
   WrenchIconComponent,
   XIconComponent,
 } from '../../shared/ui/icons/icons';
@@ -131,6 +135,7 @@ const DEFAULT_ASSISTANT_ACCENT = 'hsl(220 70% 50%)';
     LayersIconComponent,
     FileIconComponent,
     NoteIconComponent,
+    ShieldIconComponent,
     WrenchIconComponent,
     XIconComponent,
   ],
@@ -143,6 +148,10 @@ export class ChatPageComponent implements OnInit, OnDestroy {
   readonly session = inject(ChatSessionService);
   readonly isSandboxed = isSandboxed;
   readonly sendGate = inject(ChatSendGate);
+  private readonly speechPlayer = inject(SpeechPlayerService);
+  private readonly speechAutoplay = inject(SpeechAutoplayService);
+  /** The chat on screen, for replies read aloud as they arrive (ADR 0x052 §9). */
+  private readonly trackOpenChat = effect(() => this.speechAutoplay.setOpenChat(this.session.thread()?.id ?? null));
   private readonly chatService = inject(ChatService);
   private readonly fileAttachmentService = inject(FileAttachmentService);
   private readonly imageGallery = inject(ImageGalleryService);
@@ -157,6 +166,7 @@ export class ChatPageComponent implements OnInit, OnDestroy {
   private readonly subscriptions = new Subscription();
   readonly threadList = inject(ThreadListService);
   readonly contextPanel = inject(ContextPanelService);
+  private readonly threadSandbox = inject(ThreadSandboxService);
   private readonly scratchpad = inject(ScratchpadService);
   private readonly mcpApps = inject(McpAppService);
 
@@ -570,8 +580,19 @@ export class ChatPageComponent implements OnInit, OnDestroy {
   private readonly syncActiveThreadPersonality = effect(onCleanup => {
     const personalityId = this.session.thread()?.personality_id;
     if (!personalityId) return;
+    const threadId = this.session.thread()?.id;
     const sub = this.personalityService.getPersonality(personalityId).subscribe({
-      next: personality => this.upsertPersonality(personality),
+      next: personality => {
+        this.upsertPersonality(personality);
+        // Replies get Listen when the personality has a voice (ADR 0x052).
+        if (threadId) {
+          this.speechPlayer.setChatVoice(threadId, !!personality.voice);
+          this.speechAutoplay.setChatAutoplay(threadId, {
+            personality: !!personality.voice?.autoplay,
+            override: this.session.thread()?.voice_autoplay ?? null,
+          });
+        }
+      },
     });
     onCleanup(() => sub.unsubscribe());
   });
@@ -673,6 +694,7 @@ ${text}`
   }
 
   ngOnDestroy(): void {
+    this.speechAutoplay.setOpenChat(null);
     if (this.workspace.host() === 'chat') this.workspace.hide();
     if (this.clearCopyFeedbackTimer) {
       clearTimeout(this.clearCopyFeedbackTimer);
@@ -909,12 +931,12 @@ ${text}`
     }
   }
 
-  /** Reveals the Memories tab, where the thread's sandbox is set (never toggles closed). */
-  openSandboxSettings(): void {
-    this.contextPanel.setActiveTab('memories');
-    this.contextPanel.setDesktopVisible(true);
-    if (this.contextPanel.isMobileViewport()) {
-      this.contextPanel.openMobile();
+  /** The header shield: asks to take this thread out of its sandbox (the same confirmation as the Memories panel). */
+  async removeFromSandbox(): Promise<void> {
+    const result = await this.threadSandbox.leave(this.session.thread());
+    // The owner just confirmed an irreversible change: a failed save must not pass silently.
+    if (result.status === 'failed') {
+      await this.confirmation.alert({ title: "Couldn't remove from sandbox", message: result.message, type: 'danger' });
     }
   }
 
