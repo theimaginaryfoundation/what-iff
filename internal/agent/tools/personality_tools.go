@@ -46,7 +46,7 @@ const UpdatePersonalityToolDescription = `Change your own personality: the one y
 
 Use it when the user asks you to change how you behave for good, rename yourself, or relabel your expressions, or agrees to a change you suggested. For notes and preferences that should carry over, prefer update_scratchpad; this tool is for your actual instructions.
 
-Your personality prompt is only the text written for this personality: who you are, how you speak, what you care about. The rest of your instructions (how What Iff works, your tools, memory, formatting and safety) comes with every personality automatically and is not part of it. Never copy any of that into your prompt; edits that do are refused.
+Your personality prompt is only the text written for this personality: who you are, how you speak, what you care about. The rest of your instructions (how WhatIff works, your tools, memory, formatting and safety) comes with every personality automatically and is not part of it. Never copy any of that into your prompt; edits that do are refused.
 
 To change your prompt, edit it in place rather than rewriting it:
 - prompt_edits replaces text: each find must match a passage of your personality prompt exactly once (copy it word for word, with enough of it to be unique); replace is the new text, or empty to delete it. Edits apply in order.

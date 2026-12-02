@@ -46,7 +46,7 @@ describe('AgentPromptCardComponent', () => {
       },
     });
     expect(host.textContent).toContain('Approval required');
-    expect(host.querySelector('[data-testid=agent-prompt-enforced]')).not.toBeNull();
+    expect(host.querySelector('[data-testid=agent-prompt-enforced]')?.textContent?.trim()).toBe('WhatIff will always ask you before updating a personality.');
     const prompt = host.querySelector('[data-field=system_prompt]')!;
     expect(prompt.querySelector('.line--removed')?.textContent).toContain('You are terse.');
     expect(prompt.querySelector('.line--added')?.textContent).toContain('You are warm.');

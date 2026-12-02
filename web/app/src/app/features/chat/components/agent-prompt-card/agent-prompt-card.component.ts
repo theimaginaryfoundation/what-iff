@@ -13,6 +13,7 @@ import {
   formResponse,
   initialFormValues,
   linkHost,
+  enforcedApprovalNote,
   promptHeading,
 } from './agent-prompt-card.helpers';
 
@@ -75,7 +76,7 @@ const MAX_RADIO_CHOICES = 6;
           </div>
           <footer class="prompt__footer">
             @if (p.source === 'tool_approval') {
-              <p class="prompt__footer-note" data-testid="agent-prompt-enforced">What Iff always asks before this. Nothing changes unless you approve.</p>
+              <p class="prompt__footer-note" data-testid="agent-prompt-enforced">{{ enforcedNote() }}</p>
             }
             <ui-button size="xs" variant="ghost" (activate)="emit({ action: 'decline', note: note() })" data-testid="agent-prompt-deny">Deny</ui-button>
             <ui-button size="xs" variant="primary" (activate)="emit({ action: 'accept', note: note() })" data-testid="agent-prompt-approve">Approve</ui-button>
@@ -240,6 +241,7 @@ export class AgentPromptCardComponent {
   private readonly injector = inject(Injector);
 
   readonly heading = computed(() => promptHeading(this.prompt().payload, this.prompt().source));
+  readonly enforcedNote = computed(() => enforcedApprovalNote(this.prompt().payload.tool_name));
   readonly maxRadioChoices = MAX_RADIO_CHOICES;
   readonly note = signal('');
   readonly noteOpen = signal(false);

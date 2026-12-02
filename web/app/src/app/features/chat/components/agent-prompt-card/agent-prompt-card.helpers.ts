@@ -237,3 +237,18 @@ export function promptHeading(payload: AgentPromptPayload, source: AgentPromptSo
   if (source === 'mcp_elicitation') return payload.server_name ? `${payload.server_name} is asking` : 'A connector is asking';
   return (payload.questions?.length ?? 0) > 1 ? 'A few questions' : 'A question';
 }
+
+/**
+ * The footer of an enforced approval (source `tool_approval`): the app, not the agent, asks before
+ * these tools run, so it says so in its own name, for the tool at hand.
+ */
+export function enforcedApprovalNote(toolName: string | undefined): string {
+  switch (toolName) {
+    case 'update_personality':
+      return 'WhatIff will always ask you before updating a personality.';
+    case 'create_personality':
+      return 'WhatIff will always ask you before creating a personality.';
+    default:
+      return 'WhatIff will always ask you before this runs.';
+  }
+}

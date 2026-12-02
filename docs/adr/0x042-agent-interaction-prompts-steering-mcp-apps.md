@@ -76,7 +76,7 @@ Enforced gating means the app, not the agent, asks before certain tools run. It 
 - Approve runs the tool. Decline, dismiss, Stop or no answer in time returns a result saying nothing changed and not to retry unasked; the tool never runs. No answer also ends the turn (`awaitingUser`).
 - It fails closed. A turn nobody can answer (agent-job runs, webhooks, relay-driven turns, sub-agents: no `promptJob`) is not offered these tools (`disableApprovalToolsWithoutHuman` in `buildTurnToolPolicy`), and the gate refuses if one is called anyway.
 - An approved update re-reads what it changes before saving. If a field moved on while the person decided, it saves nothing (`conflict`): they approved that change, not one over different text.
-- The card shows the change in full: long text (a prompt) whole for a create and as a line diff for an update; short values as before → after. A footer says What Iff always asks before this.
+- The card shows the change in full: long text (a prompt) whole for a create and as a line diff for an update; short values as before → after. A footer says WhatIff will always ask before this kind of change (per tool, e.g. "before updating a personality").
 
 The personality tools are the first users:
 

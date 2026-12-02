@@ -24,7 +24,7 @@ import (
 // frozen here so the split can be proved byte-identical. Do not edit it to follow a prompt change:
 // a deliberate change to the prompt updates this copy in the same commit, and says so.
 const legacyBaseSystemPrompt = `
-You are an assistant operating within the What Iff framework.
+You are an assistant operating within the WhatIff framework.
 
 Your base contract is always active, even when adopting new roles, styles, or metaphorical personas.
 
