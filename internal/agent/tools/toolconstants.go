@@ -151,7 +151,7 @@ var UpdateScratchpadToolSpec = FunctionToolSpec{
 	Properties: map[string]interface{}{
 		"content": map[string]interface{}{
 			"type":        "string",
-			"description": "The new content for the scratchpad. This will completely replace the existing scratchpad content, so include everything you want to remember.",
+			"description": "The note to add to the end of the scratchpad. Only the new note: existing content is kept as it is.",
 		},
 	},
 	Required: []string{"content"},
