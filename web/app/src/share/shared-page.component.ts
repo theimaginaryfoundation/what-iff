@@ -162,8 +162,10 @@ export class SharedPageComponent {
         );
         return;
       case 'banned':
-        this.now.set(Date.now());
-        this.page.set({ state: 'banned', until: Date.now() + result.retryAfterSeconds * 1000 });
+        // One clock read for both, or a tick between them makes a 60-minute ban read "61 minutes".
+        const at = Date.now();
+        this.now.set(at);
+        this.page.set({ state: 'banned', until: at + result.retryAfterSeconds * 1000 });
         return;
       default:
         this.page.set({ state: result.state });
