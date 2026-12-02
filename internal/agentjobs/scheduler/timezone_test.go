@@ -234,7 +234,7 @@ func TestReconcile_FirstScheduleCorrectsAStaleNextRun(t *testing.T) {
 		t.Fatalf("stored next run = %v (written %v), want Monday 8:00 in Los Angeles", next, ok)
 	}
 }
-
+
 func TestReconcile_RunsOnceForASlotLostMovingEast(t *testing.T) {
 	ds := &fakeDatastoreProvider{gets: make(chan uuid.UUID, 4)}
 	m, err := NewManager(ds, nil, zap.NewNop(), Config{})
