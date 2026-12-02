@@ -81,9 +81,9 @@ func (d *Datastore) AppendPersonalityScratchpad(ctx context.Context, userID, per
 // RewritePersonalityScratchpad saves a checkpoint rewrite that was generated from base, the
 // scratchpad as read before the rewrite began. Notes appended while the rewrite was being
 // generated are kept: when the stored scratchpad still starts with base, whatever follows base
-// is appended to rewritten, to be condensed by the next checkpoint. A stored scratchpad that no
-// longer starts with base (replaced in the meantime) is overwritten, as UpdatePersonalityScratchpad
-// would. Either way the previous version goes onto ScratchpadHistory.
+// is appended to rewritten, to be condensed by the next checkpoint. Base is compared without its
+// trailing whitespace, which an append trims. A stored scratchpad that no longer starts with base
+// (replaced in the meantime) is overwritten, as UpdatePersonalityScratchpad would. Either way the previous version goes onto ScratchpadHistory.
 func (d *Datastore) RewritePersonalityScratchpad(ctx context.Context, userID, personalityID uuid.UUID, base, rewritten string) (*models.Personality, error) {
 	tx, err := d.dbClient.Tx(ctx)
 	if err != nil {
@@ -119,11 +119,21 @@ func (d *Datastore) RewritePersonalityScratchpad(ctx context.Context, userID, pe
 }
 
 // rewrittenKeepingLateNotes is rewritten plus whatever was appended to stored after base was read.
+//
+// An append stores base without its trailing whitespace (JoinScratchpadNote), so base is compared
+// trimmed: a note appended to "facts" followed by blank lines, spaces or CRLF is stored as
+// "facts", a blank line, then the note. What follows the trimmed base must start a new line or be
+// nothing: "facts" edited to "factsheet" is a replacement, not a note.
 func rewrittenKeepingLateNotes(stored, base, rewritten string) string {
+	base = strings.TrimRight(base, " \t\r\n")
 	if !strings.HasPrefix(stored, base) {
 		return rewritten
 	}
-	late := strings.TrimSpace(strings.TrimPrefix(stored, base))
+	rest := strings.TrimPrefix(stored, base)
+	if base != "" && rest != "" && !strings.HasPrefix(rest, "\n") && !strings.HasPrefix(rest, "\r\n") {
+		return rewritten
+	}
+	late := strings.TrimSpace(rest)
 	if late == "" {
 		return rewritten
 	}

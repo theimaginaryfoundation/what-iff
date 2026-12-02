@@ -24,6 +24,12 @@ func TestRewrittenKeepingLateNotes(t *testing.T) {
 		{name: "late note kept", stored: "base\n\nlate", base: "base", rewritten: "new", want: "new\n\nlate"},
 		{name: "late note on empty base", stored: "late", base: "", rewritten: "new", want: "new\n\nlate"},
 		{name: "replaced meanwhile is overwritten", stored: "user edit", base: "base", rewritten: "new", want: "new"},
+		// An append trims base's trailing whitespace before joining (JoinScratchpadNote).
+		{name: "late note after base with trailing newlines", stored: JoinScratchpadNote("base\n\n\n", "late"), base: "base\n\n\n", rewritten: "new", want: "new\n\nlate"},
+		{name: "late note after base with trailing spaces", stored: JoinScratchpadNote("base  ", "late"), base: "base  ", rewritten: "new", want: "new\n\nlate"},
+		{name: "late note after CRLF base", stored: JoinScratchpadNote("base\r\n", "late"), base: "base\r\n", rewritten: "new", want: "new\n\nlate"},
+		{name: "base unchanged but for trailing whitespace", stored: "base\n", base: "base\n\n", rewritten: "new", want: "new"},
+		{name: "base extended on the same line is a replacement", stored: "baseline facts", base: "base", rewritten: "new", want: "new"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
