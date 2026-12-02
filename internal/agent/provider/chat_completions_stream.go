@@ -94,8 +94,17 @@ func streamChatCompletionCapturing(
 	var finalUsage openai.CompletionUsage
 	var sawUsage bool
 	var parsedText strings.Builder
+	toolCallSlots := map[int64]*toolCallSlotter{}
 	for stream.Next() {
 		chunk := stream.Current()
+		for i := range chunk.Choices {
+			slots := toolCallSlots[chunk.Choices[i].Index]
+			if slots == nil {
+				slots = newToolCallSlotter()
+				toolCallSlots[chunk.Choices[i].Index] = slots
+			}
+			slots.assign(chunk.Choices[i].Delta.ToolCalls)
+		}
 		acc.AddChunk(chunk)
 		if chunkCarriesUsage(chunk.Usage) {
 			finalUsage = chunk.Usage
@@ -215,4 +224,73 @@ func chatCompletionTokenUsage(resp *openai.ChatCompletion) (promptTokens, comple
 		return 0, 0
 	}
 	return resp.Usage.PromptTokens, resp.Usage.CompletionTokens
+}
+
+// toolCallSlotter gives each streamed tool call its own slot before the chunk
+// reaches ChatCompletionAccumulator, which files tool-call deltas by their
+// `index` and appends name and arguments within a slot.
+//
+// Google's OpenAI-compatible endpoint omits `index` altogether: it sends each
+// parallel tool call complete, in its own chunk, with only an `id`. Decoded, a
+// missing index is 0, so the accumulator appended every call after the first
+// onto the first: names like "fetch_pageweb_search", arguments "{…}{…}", and a
+// 400 on the next request when that turn was replayed. Verified against
+// gemini-4-hydrogen and gemini-3.8-flash on 2026-12-02.
+//
+// The rules, in order, for each delta:
+//   - a new `id` starts a new call (a repeated one goes back to its call);
+//   - otherwise an `index` names its call, as OpenAI sends it on every delta;
+//   - with neither, the delta continues the call before it.
+//
+// For a provider that sends contiguous 0-based indices this changes nothing:
+// the slots it assigns are those same indices.
+type toolCallSlotter struct {
+	next    int64
+	current int64
+	byID    map[string]int64
+	byIndex map[int64]int64
+}
+
+func newToolCallSlotter() *toolCallSlotter {
+	return &toolCallSlotter{current: -1, byID: map[string]int64{}, byIndex: map[int64]int64{}}
+}
+
+// assign rewrites each delta's Index to its call's slot.
+func (s *toolCallSlotter) assign(deltas []openai.ChatCompletionChunkChoiceDeltaToolCall) {
+	for j := range deltas {
+		tc := &deltas[j]
+		hasIndex := gjson.Get(tc.RawJSON(), "index").Exists()
+		tc.Index = s.slot(tc.ID, tc.Index, hasIndex)
+	}
+}
+
+func (s *toolCallSlotter) slot(id string, index int64, hasIndex bool) int64 {
+	switch {
+	case id != "":
+		slot, seen := s.byID[id]
+		if !seen {
+			slot = s.newSlot()
+			s.byID[id] = slot
+		}
+		if hasIndex {
+			s.byIndex[index] = slot
+		}
+		s.current = slot
+	case hasIndex:
+		slot, seen := s.byIndex[index]
+		if !seen {
+			slot = s.newSlot()
+			s.byIndex[index] = slot
+		}
+		s.current = slot
+	case s.current < 0:
+		s.current = s.newSlot()
+	}
+	return s.current
+}
+
+func (s *toolCallSlotter) newSlot() int64 {
+	slot := s.next
+	s.next++
+	return slot
 }
