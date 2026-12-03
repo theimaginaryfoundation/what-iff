@@ -92,6 +92,16 @@ describe('ThreadListService', () => {
         expect(service.filteredThreads()[0].is_favorite).toBe(true);
     });
 
+    it('adopts a thread saved elsewhere, and never adds one it does not hold', async () => {
+        await service.refresh();
+
+        service.applyChatUpdate(makeChat({ id: 'a', name: 'Alpha', context_scope: 'account' }));
+        service.applyChatUpdate(makeChat({ id: 'z', name: 'Not listed' }));
+
+        expect(service.loadedThreads().find(t => t.id === 'a')?.context_scope).toBe('account');
+        expect(service.loadedThreads().map(t => t.id)).toEqual(['a', 'b']);
+    });
+
     it('rolls back optimistic delete on failure', async () => {
         await service.refresh();
         chatService.deleteChat.mockReturnValue(throwError(() => new Error('boom')));

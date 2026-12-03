@@ -21,7 +21,12 @@ var (
 const scratchpadMaxTokens = 3072
 
 type ScratchpadUpdate struct {
-	Content    string
+	// Content is the scratchpad as saved: the rewrite, plus any notes update_scratchpad appended
+	// while it was being generated.
+	Content string
+	// Previous is the stored scratchpad the rewrite started from (read fresh, so it includes
+	// notes appended this turn); the compaction event snapshots it as the old scratchpad.
+	Previous   string
 	ResponseID *string
 }
 
@@ -48,7 +53,7 @@ func (a *Agent) updateScratchpad(ctx context.Context, userID uuid.UUID, response
 		a.logger.Error("failed to get personality by ID", zap.Error(err))
 		return ScratchpadUpdate{}, fmt.Errorf("failed to get personality by ID: %w", err)
 	}
-	prompt := buildUpdateScratchpadPrompt(personalityModel, a.defaultScratchpadUpdatePromptFor(ctx, chatCtx.chat))
+	prompt := withLatestScratchpad(buildUpdateScratchpadPrompt(personalityModel, a.defaultScratchpadUpdatePromptFor(ctx, chatCtx.chat)), personalityModel.Scratchpad, chatCtx.chat.Scratchpad)
 
 	// callUtility rather than CallUtility: memory extraction continues from this reply's
 	// stored response, so it needs the response ID.
@@ -83,24 +88,19 @@ func (a *Agent) updateScratchpad(ctx context.Context, userID uuid.UUID, response
 		}
 	}
 
-	// Update the personality scratchpad in the database
-	personality := models.Personality{
-		ID:         chatCtx.chat.PersonalityID,
-		Scratchpad: updatedScratchpad,
-	}
-
-	_, err = a.ds.UpdatePersonalityScratchpad(ctx, userID, personality)
+	saved, err := a.ds.RewritePersonalityScratchpad(ctx, userID, chatCtx.chat.PersonalityID, personalityModel.Scratchpad, updatedScratchpad)
 	if err != nil {
 		a.logger.Error("failed to save updated scratchpad", zap.Error(err))
 		return ScratchpadUpdate{}, fmt.Errorf("failed to save updated scratchpad: %w", err)
 	}
+	updatedScratchpad = saved.Scratchpad
 
 	a.logger.Info("successfully updated personality scratchpad",
 		zap.String("personality_id", chatCtx.chat.PersonalityID.String()),
 		zap.Int("scratchpad_length", len(updatedScratchpad)))
 	// Memory extraction continues from this response; with no ID it would run without the
 	// conversation, so report none and let it refuse.
-	update := ScratchpadUpdate{Content: updatedScratchpad}
+	update := ScratchpadUpdate{Content: updatedScratchpad, Previous: personalityModel.Scratchpad}
 	if reply.ResponseID != "" {
 		update.ResponseID = &reply.ResponseID
 	}
@@ -154,7 +154,7 @@ func (a *Agent) updateScratchpadClaude(ctx context.Context, userID uuid.UUID, ch
 		a.logger.Error("failed to get personality by ID", zap.Error(err))
 		return ScratchpadUpdate{}, fmt.Errorf("failed to get personality by ID: %w", err)
 	}
-	prompt := buildUpdateScratchpadPrompt(personalityModel, a.defaultScratchpadUpdatePromptFor(ctx, chatCtx.chat))
+	prompt := withLatestScratchpad(buildUpdateScratchpadPrompt(personalityModel, a.defaultScratchpadUpdatePromptFor(ctx, chatCtx.chat)), personalityModel.Scratchpad, chatCtx.chat.Scratchpad)
 
 	reply, err := a.callUtility(ctx, provider.UtilityRequest{
 		Role:            provider.UtilityRoleMemory,
@@ -185,20 +185,18 @@ func (a *Agent) updateScratchpadClaude(ctx context.Context, userID uuid.UUID, ch
 		}
 	}
 
-	_, err = a.ds.UpdatePersonalityScratchpad(ctx, userID, models.Personality{
-		ID:         chatCtx.chat.PersonalityID,
-		Scratchpad: updatedScratchpad,
-	})
+	saved, err := a.ds.RewritePersonalityScratchpad(ctx, userID, chatCtx.chat.PersonalityID, personalityModel.Scratchpad, updatedScratchpad)
 	if err != nil {
 		return ScratchpadUpdate{}, fmt.Errorf("failed to save updated scratchpad: %w", err)
 	}
+	updatedScratchpad = saved.Scratchpad
 
 	a.logger.Info("successfully updated personality scratchpad (Claude)",
 		zap.String("personality_id", chatCtx.chat.PersonalityID.String()),
 		zap.Int("scratchpad_length", len(updatedScratchpad)))
 	// ResponseID is intentionally nil — the Claude path passes scratchpad content
 	// explicitly to memory extraction rather than chaining via a response ID.
-	return ScratchpadUpdate{Content: updatedScratchpad}, nil
+	return ScratchpadUpdate{Content: updatedScratchpad, Previous: personalityModel.Scratchpad}, nil
 }
 
 // summarizeScratchpadClaude compresses an overlong scratchpad for the Claude archival path.
@@ -233,6 +231,16 @@ func buildUpdateScratchpadPrompt(personality *models.Personality, defaultPrompt 
 		userMessage = scratchpadInitialPrompt
 	}
 	return fmt.Sprintf("%s\n\n%s", userMessage, scratchpadUpdatePostamble)
+}
+
+// withLatestScratchpad gives the scratchpad-update prompt the stored scratchpad when it differs
+// from the one the conversation context was built with (seen): update_scratchpad appends notes
+// during a turn, and those are otherwise visible to the rewrite only as tool calls, if at all.
+func withLatestScratchpad(prompt, stored, seen string) string {
+	if strings.TrimSpace(stored) == "" || stored == seen {
+		return prompt
+	}
+	return fmt.Sprintf("Notes have been added to your scratchpad since this conversation began. Its current saved content, including those notes, is below; start your update from it, folding the notes in.\n\nCURRENT SCRATCHPAD:\n%s\n\n%s", stored, prompt)
 }
 
 func scratchpadPromptOrDefault(personality *models.Personality, defaultPrompt string) string {

@@ -107,3 +107,15 @@ func TestUnmatchedRoutesCarryCORSHeaders(t *testing.T) {
 		})
 	}
 }
+
+// A share link's public routes carry its key in the path, so they are never traced.
+func TestTraced_LeavesShareLinksOut(t *testing.T) {
+	for path, want := range map[string]bool{
+		"/api/shared/AAAAAAAAAAAAAAAAAAAAAA":                  false,
+		"/api/shared/AAAAAAAAAAAAAAAAAAAAAA/files/index.html": false,
+		"/api/share-links/files/abc":                          true,
+		"/api/chat":                                           true,
+	} {
+		require.Equal(t, want, traced(httptest.NewRequest(http.MethodGet, path, nil)), path)
+	}
+}

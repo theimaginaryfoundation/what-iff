@@ -493,6 +493,139 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/user/current-timezone": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Report the user's current timezone
+         * @description Records the IANA timezone the user's browser is in. Jobs with follow_user_timezone run in it,
+         *     so they keep their local time while the user travels. The user's own timezone is unchanged.
+         *     Writes only when the value differs from the stored one. When the day's changes look like
+         *     devices disagreeing (four changes, or back and forth between two zones) and the user has a
+         *     job that follows their timezone, following is paused instead: the current timezone is
+         *     cleared, following jobs use their own timezone, and reports are ignored until
+         *     POST /user/current-timezone/resume (ADR 0x054).
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** @description IANA timezone, e.g. America/Los_Angeles */
+                        timezone: string;
+                        /**
+                         * Format: date-time
+                         * @description When the browser made the report (default: now; a future time counts as now).
+                         *     Reports apply in the order they were made: one older than the last report
+                         *     applied is ignored, and the answer carries the zone the API kept.
+                         */
+                        reported_at?: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Report handled */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @description The timezone following jobs run in now (empty while paused) */
+                            current_timezone?: string;
+                            /**
+                             * Format: date-time
+                             * @description Set while following is paused; the report was not applied
+                             */
+                            timezone_following_paused_at?: string;
+                            /** @description True when this report paused following */
+                            paused_now?: boolean;
+                        };
+                    };
+                };
+                /** @description Missing or invalid timezone ("Local" is not accepted) */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/user/current-timezone/resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resume following the user's timezone
+         * @description Ends a pause of following the user's timezone and forgets recent changes; the browser's next report sets it again.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Following resumed */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/user/password": {
         parameters: {
             query?: never;
@@ -6156,7 +6289,11 @@ export interface paths {
         put?: never;
         /**
          * Run agent job now
-         * @description Triggers immediate asynchronous execution of an AgentJob without changing its schedule
+         * @description Triggers immediate asynchronous execution of an AgentJob without changing its schedule.
+         *     Any API instance serves it while the scheduler is running there (leader or follower).
+         *     A run is refused with 429 `job_run_limit_reached` when the user has used up the per-user
+         *     job run window (10 per 30 minutes), checked before the run is accepted, and with 409
+         *     `job_already_running` when a run of the same job is already executing on any instance.
          */
         post: {
             parameters: {
@@ -6209,7 +6346,10 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
-                /** @description The job has a parameter with no value (code job_needs_values; details.missing_parameters lists them) */
+                /**
+                 * @description The job has a parameter with no value (code job_needs_values; details.missing_parameters
+                 *     lists them), or a run of the same job is already executing (code job_already_running).
+                 */
                 409: {
                     headers: {
                         [name: string]: unknown;
@@ -6218,7 +6358,24 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
-                /** @description Scheduler unavailable */
+                /**
+                 * @description Job run limit reached (`code: job_run_limit_reached`). `details` is a
+                 *     JobRunLimitDetails; `Retry-After` (seconds) is set when `details.retry_at` is.
+                 */
+                429: {
+                    headers: {
+                        /** @description Seconds until the window allows another run, when known. */
+                        "Retry-After"?: number;
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["JobRunLimitReached"];
+                    };
+                };
+                /**
+                 * @description The scheduler is not enabled on this deployment, or not running on the instance that
+                 *     took the request (not started, failed to start, or shutting down).
+                 */
                 503: {
                     headers: {
                         [name: string]: unknown;
@@ -7933,7 +8090,7 @@ export interface paths {
         put?: never;
         /**
          * Undo a memory merge event
-         * @description Reverts one merge log entry. Undoing a fold_live restores the survivor's prior confidence, chain metadata and, when the fold rewrote it, its content and embedding, and returns every absorbed memory to its prior status. Undoing a link withdraws the cross-reference; undoing a legacy create deletes the created survivor.
+         * @description Reverts one merge log entry. Undoing a fold_live restores the survivor's prior confidence, chain metadata and, when the fold rewrote it, its content and embedding, and returns every absorbed memory to its prior status. Undoing a link withdraws the cross-reference; undoing a legacy create deletes the created survivor. Undoing an archive restores the memory an agent archived (404 when the user has since deleted it).
          */
         post: {
             parameters: {
@@ -12302,6 +12459,68 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/chat/{chatId}/tool-calls/{toolCallId}/app/model-context": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Save what an MCP App view tells the model
+         * @description An MCP App view's ui/update-model-context (ADR 0x042). Replaces the view's last update; the chat's later turns carry it to the model as context. A body with neither field clears it. Unknown fields are dropped; at most 16 KB.
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    chatId: string;
+                    toolCallId: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["MCPAppModelContext"];
+                };
+            };
+            responses: {
+                /** @description Saved */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Invalid body (wrong shape or too large) */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description No such tool call in this chat, or it has no app */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/webhooks/chat/{chatId}/messages": {
         parameters: {
             query?: never;
@@ -14414,7 +14633,10 @@ export interface paths {
          */
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    /** @description `0` leaves out `container` (the thread's container status), which asks the container service; for a caller that only needs the files and asks often, as a preview polling for changes does (ADR 0x050 §6). */
+                    container?: "0";
+                };
                 header?: never;
                 path: {
                     chatId: string;
@@ -14995,14 +15217,16 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Get a diagram's preview
-         * @description A picture of the file as it is now (ADR 0x049 §8): the PNG the browser drew of a draw.io diagram, or its JPEG thumbnail (`size=thumbnail`). 404 when there is none of the current version: every save leaves the file without one until it is drawn again. The ETag changes whenever the picture is replaced, also at the same content_version; send it back as If-None-Match for a 304.
+         * Get a diagram's or web page's preview
+         * @description A picture of the file as it is now (ADR 0x049 §8, ADR 0x050 §8): the PNG the browser drew of a draw.io diagram or an HTML page, or its JPEG thumbnail (`size=thumbnail`). 404 when there is none of the current version: every save leaves the file without one until it is drawn again. The ETag changes whenever the picture is replaced, also at the same content_version; send it back as If-None-Match for a 304.
          */
         get: {
             parameters: {
                 query?: {
                     /** @description `full` (the default, PNG) or `thumbnail` (JPEG). */
                     size?: "full" | "thumbnail";
+                    /** @description `1`: answer 404 also when a file a web page's picture was drawn from (its `sources`) has changed or been deleted since, so the caller draws a new one (ADR 0x050 §8). */
+                    current?: "1";
                 };
                 header?: never;
                 path: {
@@ -15050,14 +15274,16 @@ export interface paths {
             };
         };
         /**
-         * Store a diagram's preview
-         * @description Stores a PNG of a draw.io diagram as it is at `version` (its content_version), with a thumbnail, beside the stored file (ADR 0x049 §8). The browser that drew the diagram sends it, after opening or saving it. At most 8 MB, 4096 pixels a side and 8 megapixels (8,388,608 pixels).
+         * Store a diagram's or web page's preview
+         * @description Stores a PNG of a draw.io diagram or an HTML page as it is at `version` (its content_version), with a thumbnail, beside the stored file (ADR 0x049 §8, ADR 0x050 §8). The browser that drew it sends it: a diagram after opening or saving it, a page once it has been shown and settled. At most 8 MB, 4096 pixels a side and 8 megapixels (8,388,608 pixels).
          */
         put: {
             parameters: {
                 query: {
                     /** @description The content_version the picture shows. */
                     version: number;
+                    /** @description For a web page: the other files the picture shows (its stylesheets, scripts, images), as `id:content_version` pairs separated by commas, at most 100 kept. A later read with `current=1` says there is no current picture once one of them changed. */
+                    sources?: string;
                 };
                 header?: never;
                 path: {
@@ -15078,7 +15304,7 @@ export interface paths {
                     };
                     content?: never;
                 };
-                /** @description Not a diagram, no version, or not a PNG of an allowed size */
+                /** @description Not a diagram or web page, no version, or not a PNG of an allowed size */
                 400: {
                     headers: {
                         [name: string]: unknown;
@@ -15260,6 +15486,632 @@ export interface paths {
                 };
             };
         };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/share-links": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The user's share links
+         * @description Every share link of the user's, newest first, with their passcodes (ADR 0x051 §2).
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The links */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            links?: components["schemas"]["ShareLink"][];
+                        };
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/share-links/files/{fileId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The file (any row of it; a chat copy names its original) */
+                fileId: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * A file's share link, and what sharing it shares
+         * @description The scope is worked out from the file's original, so a chat's copy of a page in a folder says it shares the folder (ADR 0x051 §1); link is null when the file is not shared.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description The file (any row of it; a chat copy names its original) */
+                    fileId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The scope and the link */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            scope: components["schemas"]["ShareScope"];
+                            link: components["schemas"]["ShareLink"] | null;
+                        };
+                    };
+                };
+                /** @description A skill's file, which cannot be shared */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Not the user's file */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        /**
+         * Share a file
+         * @description Makes the file's share link (ADR 0x051 §1), with a new passcode unless passcode_required is false; a file shared already keeps its link (200). An HTML file in a gallery folder is shared as a web app: the page and every file of its folder and the folders inside it. 409 when a passcode is asked for and the server has no TOKEN_ENCRYPTION_SECRET to keep it with; 400 for a skill's file.
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description The file (any row of it; a chat copy names its original) */
+                    fileId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        /** @default true */
+                        passcode_required?: boolean;
+                    };
+                };
+            };
+            responses: {
+                /** @description The file was shared already */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ShareLink"];
+                    };
+                };
+                /** @description The file is shared */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ShareLink"];
+                    };
+                };
+                /** @description The file cannot be shared */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Not the user's file */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description The server has no token key to keep passcodes with (it does not start without one) */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        post?: never;
+        /**
+         * Stop sharing a file
+         * @description The link stops working; sharing again makes a new one.
+         */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description The file (any row of it; a chat copy names its original) */
+                    fileId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The file is not shared (now, or already) */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description A skill's file */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Not the user's file */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        /**
+         * Change a share link's passcode
+         * @description passcode_required turns the passcode on (a new one) or off; new_passcode makes a new one. A new passcode signs out every visitor who unlocked the link.
+         */
+        patch: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description The file (any row of it; a chat copy names its original) */
+                    fileId: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        passcode_required?: boolean;
+                        new_passcode?: boolean;
+                    };
+                };
+            };
+            responses: {
+                /** @description The link */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ShareLink"];
+                    };
+                };
+                /** @description An invalid body, or a skill's file */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Not the user's file, or not shared */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description The server has no token key to keep passcodes with (it does not start without one) */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        trace?: never;
+    };
+    "/shared/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A share link's key (22 base64url characters) */
+                key: components["parameters"]["ShareKey"];
+            };
+            cookie?: never;
+        };
+        /**
+         * A shared item (public)
+         * @description What a share link opens, for the share site (ADR 0x051 §5), reached without signing in on the share site's own origin. A link that needs its passcode is 401 until unlocked, saying nothing about the item. Every answer here is private, no-store and Cross-Origin-Resource-Policy: same-origin.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description A share link's key (22 base64url characters) */
+                    key: components["parameters"]["ShareKey"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The item */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SharedView"];
+                    };
+                };
+                /** @description Locked */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            locked?: boolean;
+                        };
+                    };
+                };
+                /** @description No such link */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/shared/{key}/unlock": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A share link's key (22 base64url characters) */
+                key: components["parameters"]["ShareKey"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Unlock a shared item with its passcode (public)
+         * @description The right passcode is answered with the share's cookie (HttpOnly, Secure, SameSite=Strict, scoped to /api/shared/{key}, 12 hours). Tries are limited per address (an IPv4 address or an IPv6 /64) across all links: 10 a minute, and 5 wrong within 15 minutes ban the address for an hour (a day for the next ban within a day), right passcode or not (ADR 0x051 §4). Only the share site's own requests count: the body must be JSON, and a Sec-Fetch-Site other than same-origin is refused (403) before the try is counted.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description A share link's key (22 base64url characters) */
+                    key: components["parameters"]["ShareKey"];
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        passcode: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Unlocked (or the link needs no passcode) */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description An invalid body, or the visitor's address could not be read */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description A wrong passcode */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error?: string;
+                            attempts_left?: number;
+                        };
+                    };
+                };
+                /** @description Not the share site's own request (not JSON, or from another origin) */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description No such link */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Too many tries; Retry-After says when to try again */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error?: string;
+                            retry_after?: number;
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/shared/{key}/content": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A share link's key (22 base64url characters) */
+                key: components["parameters"]["ShareKey"];
+            };
+            cookie?: never;
+        };
+        /**
+         * A shared file's bytes (public)
+         * @description The file a link shares (a web app's page). Served as an attachment, nosniff, under a `sandbox; default-src 'none'` policy, so it never renders as the share site's own page.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description A share link's key (22 base64url characters) */
+                    key: components["parameters"]["ShareKey"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The bytes */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/octet-stream": string;
+                    };
+                };
+                /** @description Locked */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description No such link, or the file's stored bytes are gone */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/shared/{key}/files": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A share link's key (22 base64url characters) */
+                key: components["parameters"]["ShareKey"];
+            };
+            cookie?: never;
+        };
+        /**
+         * A shared web app's files (public)
+         * @description The files of the page's folder and the folders inside it, by their paths in the project, and nothing outside it (ADR 0x051 §7). 404 for a single-file link.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description A share link's key (22 base64url characters) */
+                    key: components["parameters"]["ShareKey"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The files */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            files?: components["schemas"]["SharedFile"][];
+                        };
+                    };
+                };
+                /** @description Locked */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description No such link, or not a web app (a link made for a single file never is) */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description The page is no longer in the folder it was shared from */
+                410: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/shared/{key}/files/{path}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A share link's key (22 base64url characters) */
+                key: components["parameters"]["ShareKey"];
+                /** @description A relative path in the project, in / separated segments; an empty segment, ., .., a backslash, a control character or a leading / is refused (400). */
+                path: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * One file of a shared web app (public)
+         * @description Served as /content is.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description A share link's key (22 base64url characters) */
+                    key: components["parameters"]["ShareKey"];
+                    /** @description A relative path in the project, in / separated segments; an empty segment, ., .., a backslash, a control character or a leading / is refused (400). */
+                    path: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The bytes */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/octet-stream": string;
+                    };
+                };
+                /** @description Not a path in the project */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Locked */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Not in the project, or the file's stored bytes are gone */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description The page is no longer in the folder it was shared from */
+                410: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -16259,6 +17111,13 @@ export interface components {
             last_name?: string;
             /** @description IANA timezone (e.g. America/New_York) for scheduling */
             timezone?: string;
+            /** @description IANA timezone the user's browser last reported (best effort). Jobs with follow_user_timezone run in it. */
+            current_timezone?: string;
+            /**
+             * Format: date-time
+             * @description Set while following the user's timezone is paused because their devices kept reporting different zones.
+             */
+            timezone_following_paused_at?: string;
             /**
              * @description User role for authorization
              * @enum {string}
@@ -16741,6 +17600,8 @@ export interface components {
          *       "schedule": "0 0 8 ? * *",
          *       "run_at": null,
          *       "timezone": "America/Los_Angeles",
+         *       "follow_user_timezone": false,
+         *       "effective_timezone": "America/Los_Angeles",
          *       "status": "active",
          *       "next_run_at": "2026-02-24T16:00:00Z",
          *       "last_run_at": null,
@@ -16769,6 +17630,10 @@ export interface components {
             /** Format: date-time */
             run_at?: string | null;
             timezone?: string;
+            /** @description When true, a recurring schedule runs in the user's current timezone (when known) instead of timezone. */
+            follow_user_timezone?: boolean;
+            /** @description Timezone the schedule runs in right now — the user's current timezone for a job that follows it, else timezone. */
+            effective_timezone?: string;
             status?: components["schemas"]["AgentJobStatus"];
             /** Format: date-time */
             next_run_at?: string | null;
@@ -16869,6 +17734,8 @@ export interface components {
             schedule_input?: string | null;
             /** @description Optional IANA timezone (used when schedule_input is provided) */
             timezone?: string | null;
+            /** @description When present, sets whether a recurring schedule runs in the user's current timezone. */
+            follow_user_timezone?: boolean;
             /** @description Replaces the job's parameter definitions. Preserved when absent. */
             parameters?: components["schemas"]["AgentJobParameter"][];
             /** @description Replaces the job's parameter values. Preserved when absent. */
@@ -17895,16 +18762,89 @@ export interface components {
             text: string;
             mentions?: components["schemas"]["FileCommentMention"][];
         };
+        /** @description The element of a rendered page a thread is on (ADR 0x050 §5): its element anchor, beside the thread's code anchor (its range of the text, when it has one). Best effort: a page shows the thread on the element its selector finds when that still matches the fingerprint, and a thread with neither anchor is on the whole file. */
+        FileCommentElement: {
+            /**
+             * Format: uuid
+             * @description The HTML file the element is on
+             */
+            page: string;
+            /** @description A CSS selector for the element on that page */
+            selector: string;
+            /** @description What the element looked like when the thread was made */
+            fingerprint?: {
+                tag: string;
+                /** @description The start of its text */
+                text?: string;
+                /** @description The attributes its selector used */
+                attrs?: {
+                    [key: string]: string;
+                };
+            };
+        };
         FileCommentThread: {
             id: string;
             /** @description The range the thread is on, or null when it is on the whole file. */
             anchor: components["schemas"]["FileCommentRange"] | null;
             cell?: components["schemas"]["FileCommentCell"];
+            element?: components["schemas"]["FileCommentElement"];
             /** @description The text the thread is on (or was on, for a thread on the whole file); on a diagram, the label of the element it is on. */
             quote: string;
             resolved: boolean;
             /** @description The first comment, then the replies. */
             comments: components["schemas"]["FileComment"][];
+        };
+        /** @description A public link to one of the user's files, as its owner sees it (ADR 0x051). */
+        ShareLink: {
+            /** @description The link's own part, the share site's /s/{key} (22 base64url characters) */
+            key: string;
+            /** Format: uuid */
+            file_id: string;
+            file_name: string;
+            /** @description The file's gallery folder; a web app's project root */
+            folder?: string;
+            file_type: string;
+            /** @description The link shares the page's folder as a web app (made as one, and the file is still an HTML file in a folder); a link made for a single file stays one */
+            web_app: boolean;
+            /** @description A web app whose page moved up or out of the folder it was shared from; visitors get 410, and only a new link (stop sharing, then share) shares it again */
+            unavailable?: boolean;
+            passcode_required: boolean;
+            /** @description The 12-character passcode, when the link needs one */
+            passcode?: string;
+            /** @description The stored passcode could not be decrypted (the token key changed); make a new one */
+            passcode_unreadable?: boolean;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        /** @description What sharing a file shares, from its original (ADR 0x051 §1). */
+        ShareScope: {
+            file_name: string;
+            /** @description The file is shared with its folder */
+            web_app: boolean;
+            /** @description That folder, for a web app */
+            folder?: string;
+        };
+        /** @description What a share link opens, as a visitor sees it. */
+        SharedView: {
+            name: string;
+            file_type: string;
+            /** Format: int64 */
+            size_bytes?: number;
+            content_version: number;
+            web_app: boolean;
+            /** @description A web app's page, by its path in the project */
+            page?: string;
+            /** @description A web app's folder's own name */
+            project_name?: string;
+        };
+        SharedFile: {
+            path: string;
+            file_type: string;
+            /** Format: int64 */
+            size_bytes?: number;
+            content_version: number;
         };
         /** @description The document comment a message is sent from (ADR 0x046): a comment that mentioned the agent, whose text is the message. The chat shows a link to the thread; what the thread is on and the thread before the comment reach the agent with the message but are not shown. 404 when the file is not the user's, 400 without a thread. */
         CommentMessage: {
@@ -17920,6 +18860,10 @@ export interface components {
                 author_name?: string;
                 text?: string;
             }[];
+            /** @description For a thread on an element of a page shown as a site (ADR 0x050 §5), the gallery folder the page is in. The commented file must be in it (400 otherwise). Mentioning the agent then also lets it change the files of page_files that are in the folder and the folders inside it. The top level grants nothing more. */
+            project_folder?: string;
+            /** @description With project_folder: the files the page loaded. Only these, and only those in the folder, are granted; a page that loaded more than 200 grants only the commented file. */
+            page_files?: string[];
         };
         /** @description A document comment a chat message is about (ADR 0x046), shown as a link that opens the file at the thread. */
         CommentRef: {
@@ -18060,6 +19004,17 @@ export interface components {
             tool_name?: string;
             /** @description The tool's raw CallToolResult (absent when it was too large to keep). */
             result?: {
+                [key: string]: unknown;
+            };
+            model_context?: components["schemas"]["MCPAppModelContext"];
+        };
+        /** @description What an MCP App view last told the model (ui/update-model-context). */
+        MCPAppModelContext: {
+            /** @description MCP content blocks; text blocks reach the model. */
+            content?: {
+                [key: string]: unknown;
+            }[];
+            structuredContent?: {
                 [key: string]: unknown;
             };
         };
@@ -18597,10 +19552,25 @@ export interface components {
              */
             pinned_personality_id?: string | null;
             /**
-             * @description Lifecycle status (inactive rows are retired merge sources)
+             * @description Lifecycle status (inactive rows are archived by the user, retired merge sources, or archived by an agent; see archived_at)
              * @enum {string}
              */
             status?: "active" | "inactive";
+            /**
+             * Format: date-time
+             * @description Set while an agent's archive_memory archive stands (ADR 0x036). The memory is then inactive and kept. Setting the memory active again (PATCH status, the Archived view's Unarchive) restores it, clears these fields and closes its archive event.
+             */
+            archived_at?: string | null;
+            /**
+             * Format: uuid
+             * @description The personality of the conversation that archived the memory, if it had one.
+             */
+            archived_by_personality_id?: string | null;
+            /**
+             * Format: uuid
+             * @description The conversation that archived the memory.
+             */
+            archived_by_chat_id?: string | null;
             provenance: components["schemas"]["MemoryProvenance"];
             /** @description For an external memory, the Discord display name it came from, when known (unverified) */
             source_speaker?: string;
@@ -19272,10 +20242,10 @@ export interface components {
             /** Format: uuid */
             survivor_memory_id: string;
             /**
-             * @description create = new survivor row from a merge; fold_live = updated an existing live memory in place and retired absorbers; link = cross-referenced related-but-distinct memories under a shared link_group_id without deleting or de-indexing any rows.
+             * @description create = new survivor row from a merge; fold_live = updated an existing live memory in place and retired absorbers; link = cross-referenced related-but-distinct memories under a shared link_group_id without deleting or de-indexing any rows; archive = an agent archived survivor_memory_id with archive_memory (the row is kept, inactive, and restorable; see archival).
              * @enum {string}
              */
-            merge_type: "create" | "fold_live" | "link";
+            merge_type: "create" | "fold_live" | "link" | "archive";
             content: string;
             duplicates_folded: number;
             /** Format: uuid */
@@ -19286,6 +20256,7 @@ export interface components {
              */
             compaction_event_id?: string | null;
             source_members?: components["schemas"]["MemoryMergeSourceMember"][];
+            archival?: components["schemas"]["MemoryArchival"];
             /** Format: date-time */
             reverted_at?: string | null;
             /** Format: date-time */
@@ -19293,6 +20264,21 @@ export interface components {
             /** Format: date-time */
             updated_at: string;
         };
+        /** @description Set on an archive event (ADR 0x036) — where an agent archived the memory from, and why. */
+        MemoryArchival: {
+            /**
+             * Format: uuid
+             * @description The personality of the archiving conversation; absent when it had none.
+             */
+            personality_id?: string | null;
+            /**
+             * Format: uuid
+             * @description The conversation that archived the memory.
+             */
+            chat_id?: string | null;
+            /** @description The reason the agent gave, if any (at most 500 characters). */
+            reason?: string;
+        } | null;
         MemoryMergeSourceMember: {
             content: string;
             scope: string;
@@ -19547,6 +20533,28 @@ export interface components {
             /** @description Optional structured metadata for clients */
             details?: unknown;
         };
+        /** @description Details of a job_run_limit_reached error (POST /agent-job/{id}/run). */
+        JobRunLimitDetails: {
+            /**
+             * @description Runs allowed per window, per user.
+             * @example 10
+             */
+            limit: number;
+            /**
+             * @description Length of the sliding window in seconds.
+             * @example 1800
+             */
+            window_seconds: number;
+            /**
+             * Format: date-time
+             * @description When the window next allows a run. Omitted when the server cannot tell.
+             */
+            retry_at?: string;
+        };
+        /** @description The error envelope (code job_run_limit_reached) with the limit and reset time in details */
+        JobRunLimitReached: components["schemas"]["Error"] & {
+            details?: components["schemas"]["JobRunLimitDetails"];
+        };
         /**
          * @description Stable machine-readable error identifier. Always present on an error response.
          *
@@ -19561,7 +20569,7 @@ export interface components {
          *       on a generic code — use the HTTP status instead.
          * @enum {string}
          */
-        ErrorCode: "bad_request" | "unauthorized" | "forbidden" | "not_found" | "method_not_allowed" | "conflict" | "payload_too_large" | "unprocessable_entity" | "too_many_requests" | "internal_error" | "bad_gateway" | "service_unavailable" | "gateway_timeout" | "client_error" | "server_error" | "message_too_long" | "quota_exceeded" | "system_prompt_too_long" | "buzz_terms_required" | "provider_not_configured" | "utility_model_not_set" | "utility_role_off" | "utility_model_unavailable" | "model_wrong_kind" | "audio_format_unsupported" | "clip_too_long" | "voice_unavailable" | "reauthentication_required" | "provider_unreachable" | "provider_key_rejected" | "provider_incompatible" | "provider_unavailable" | "custom_address_not_allowed" | "provider_connection_exists" | "default_model_in_use" | "connection_name_taken" | "model_name_taken" | "no_model_selected" | "mcp_oauth_not_required" | "mcp_oauth_client_id_required" | "mcp_oauth_discovery_failed";
+        ErrorCode: "bad_request" | "unauthorized" | "forbidden" | "not_found" | "method_not_allowed" | "conflict" | "payload_too_large" | "unprocessable_entity" | "too_many_requests" | "internal_error" | "bad_gateway" | "service_unavailable" | "gateway_timeout" | "client_error" | "server_error" | "message_too_long" | "quota_exceeded" | "system_prompt_too_long" | "buzz_terms_required" | "provider_not_configured" | "utility_model_not_set" | "utility_role_off" | "utility_model_unavailable" | "model_wrong_kind" | "audio_format_unsupported" | "clip_too_long" | "voice_unavailable" | "reauthentication_required" | "provider_unreachable" | "provider_key_rejected" | "provider_incompatible" | "provider_unavailable" | "custom_address_not_allowed" | "provider_connection_exists" | "job_run_limit_reached" | "job_already_running" | "default_model_in_use" | "connection_name_taken" | "model_name_taken" | "no_model_selected" | "mcp_oauth_not_required" | "mcp_oauth_client_id_required" | "mcp_oauth_discovery_failed";
         /** @description A single hit inside a search section. */
         SearchResult: {
             /**
@@ -19766,6 +20774,8 @@ export interface components {
         };
     };
     parameters: {
+        /** @description A share link's key (22 base64url characters) */
+        ShareKey: string;
         DiscordBotID: string;
         DiscordChatID: string;
         BuzzID: string;

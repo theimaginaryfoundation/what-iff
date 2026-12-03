@@ -27,6 +27,18 @@ type fakeDatastoreProvider struct {
 	acquireResults []acquireResult
 	acquireCalls   int
 	listCalls      int
+	// jobs is what ListAgentJobsForScheduler returns; nextRunWrites records SetAgentJobNextRunAt.
+	jobs          []*models.AgentJob
+	nextRunWrites map[uuid.UUID]time.Time
+	// gets, when set, receives the id of every GetAgentJob call (a run loading its job).
+	gets chan uuid.UUID
+
+	// claims is the run claim per job (ClaimAgentJobRun), shared by every Manager given this store,
+	// like the agent_jobs row is shared by every instance.
+	claims      map[uuid.UUID]fakeRunClaim
+	claimErr    error
+	claimCalls  int
+	releaseRuns int
 }
 
 func (f *fakeDatastoreProvider) TryAcquireSchedulerLeaderLock(ctx context.Context, lockKey int64) (datastore.SchedulerLeaderLock, bool, error) {
@@ -43,16 +55,31 @@ func (f *fakeDatastoreProvider) TryAcquireSchedulerLeaderLock(ctx context.Contex
 
 func (f *fakeDatastoreProvider) ListAgentJobsForScheduler(ctx context.Context) ([]*models.AgentJob, error) {
 	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.listCalls++
-	f.mu.Unlock()
-	return []*models.AgentJob{}, nil
+	return append([]*models.AgentJob{}, f.jobs...), nil
+}
+
+func (f *fakeDatastoreProvider) SetAgentJobNextRunAt(ctx context.Context, userID, id uuid.UUID, nextRunAt *time.Time) (*models.AgentJob, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.nextRunWrites == nil {
+		f.nextRunWrites = map[uuid.UUID]time.Time{}
+	}
+	if nextRunAt != nil {
+		f.nextRunWrites[id] = *nextRunAt
+	}
+	return nil, nil
 }
 
 func (f *fakeDatastoreProvider) GetAgentJob(ctx context.Context, userID, id uuid.UUID) (*models.AgentJob, error) {
+	if f.gets != nil {
+		f.gets <- id
+	}
 	return nil, datastore.ErrAgentJobNotFound
 }
 
-func (f *fakeDatastoreProvider) RecordAgentJobRun(ctx context.Context, userID, id uuid.UUID, lastRunAt time.Time, nextRunAt *time.Time, runError string, newStatus *models.AgentJobStatus) (*models.AgentJob, error) {
+func (f *fakeDatastoreProvider) RecordAgentJobRun(ctx context.Context, userID, id uuid.UUID, lastRunAt time.Time, lastRunTimezone string, nextRunAt *time.Time, runError string, newStatus *models.AgentJobStatus) (*models.AgentJob, error) {
 	return nil, nil
 }
 
@@ -60,8 +87,44 @@ func (f *fakeDatastoreProvider) CountRecentSuccessfulAgentJobExecutions(ctx cont
 	return 0, nil
 }
 
+func (f *fakeDatastoreProvider) ListRecentAgentJobExecutionTimes(ctx context.Context, userID uuid.UUID, since time.Time) ([]time.Time, error) {
+	return nil, nil
+}
+
 func (f *fakeDatastoreProvider) SetAgentJobChat(ctx context.Context, userID, id uuid.UUID, chatID *uuid.UUID) (*models.AgentJob, error) {
 	return nil, nil
+}
+
+func (f *fakeDatastoreProvider) ClaimAgentJobRun(ctx context.Context, userID, id, claimID uuid.UUID, now, until time.Time) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.claimCalls++
+	if f.claimErr != nil {
+		return false, f.claimErr
+	}
+	if f.claims == nil {
+		f.claims = map[uuid.UUID]fakeRunClaim{}
+	}
+	if held, ok := f.claims[id]; ok && held.id != claimID && held.until.After(now) {
+		return false, nil
+	}
+	f.claims[id] = fakeRunClaim{id: claimID, until: until}
+	return true, nil
+}
+
+func (f *fakeDatastoreProvider) ReleaseAgentJobRun(ctx context.Context, userID, id, claimID uuid.UUID) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.releaseRuns++
+	if held, ok := f.claims[id]; ok && held.id == claimID {
+		delete(f.claims, id)
+	}
+	return nil
+}
+
+type fakeRunClaim struct {
+	id    uuid.UUID
+	until time.Time
 }
 
 func (f *fakeDatastoreProvider) CreateChat(ctx context.Context, userID uuid.UUID, chat models.Chat) (*models.Chat, error) {

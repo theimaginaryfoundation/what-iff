@@ -34,10 +34,17 @@ func (p *promptAgentStub) AnswerPrompt(_ context.Context, _, chatID, promptID uu
 }
 
 type appAgentStub struct {
-	viewErr error
-	callErr error
-	name    string
-	args    json.RawMessage
+	viewErr      error
+	callErr      error
+	contextErr   error
+	name         string
+	args         json.RawMessage
+	modelContext json.RawMessage
+}
+
+func (a *appAgentStub) UpdateMCPAppModelContext(_ context.Context, _, _, _ uuid.UUID, modelContext json.RawMessage) error {
+	a.modelContext = modelContext
+	return a.contextErr
 }
 
 func (a *appAgentStub) MCPAppView(_ context.Context, _, _, toolCallID uuid.UUID) (*agent.MCPAppView, error) {
@@ -123,6 +130,15 @@ func TestMCPAppEndpoints(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, serveAs(t, h, http.MethodGet, base, nil).Code)
 	stub.viewErr = agent.ErrMCPAppUnavailable
 	assert.Equal(t, http.StatusBadGateway, serveAs(t, h, http.MethodGet, base, nil).Code)
+
+	w = serveAs(t, h, http.MethodPut, base+"/model-context", []byte(`{"content":[{"type":"text","text":"Tuesday"}]}`))
+	assert.Equal(t, http.StatusNoContent, w.Code, w.Body.String())
+	assert.JSONEq(t, `{"content":[{"type":"text","text":"Tuesday"}]}`, string(stub.modelContext))
+	assert.Equal(t, http.StatusBadRequest, serveAs(t, h, http.MethodPut, base+"/model-context", []byte(`{`)).Code)
+	stub.contextErr = agent.ErrInvalidMCPAppModelContext
+	assert.Equal(t, http.StatusBadRequest, serveAs(t, h, http.MethodPut, base+"/model-context", []byte(`{"content":"x"}`)).Code)
+	stub.contextErr = agent.ErrNoMCPApp
+	assert.Equal(t, http.StatusNotFound, serveAs(t, h, http.MethodPut, base+"/model-context", []byte(`{}`)).Code)
 
 	h.appAgent = nil
 	assert.Equal(t, http.StatusServiceUnavailable, serveAs(t, h, http.MethodGet, base, nil).Code)

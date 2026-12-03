@@ -151,7 +151,7 @@ var UpdateScratchpadToolSpec = FunctionToolSpec{
 	Properties: map[string]interface{}{
 		"content": map[string]interface{}{
 			"type":        "string",
-			"description": "The new content for the scratchpad. This will completely replace the existing scratchpad content, so include everything you want to remember.",
+			"description": "The note to add to the end of the scratchpad. Only the new note: existing content is kept as it is.",
 		},
 	},
 	Required: []string{"content"},
@@ -307,6 +307,10 @@ var CreateAgentJobToolSpec = FunctionToolSpec{
 			"type":        "string",
 			"description": "Where the job runs: \"current\" for this conversation, the id of another conversation (from list kind=\"conversations\"; not a sandboxed one), or \"new\" (the default when omitted) for a dedicated thread made on its first run.",
 		},
+		"follow_user_timezone": map[string]interface{}{
+			"type":        "boolean",
+			"description": "Only when the user asks for it: true makes a recurring job follow them when they travel, running at the same local time in whatever timezone they are in now (an 8am check-in stays at 8am on a trip). Leave it out otherwise; never set it on your own.",
+		},
 		"parameters":       jobParametersSchema,
 		"parameter_values": jobParameterValuesSchema,
 	},
@@ -326,6 +330,7 @@ Notes:
 - model_override: a model name or id; "" goes back to the default model.
 - skill_ids replaces the job's skills with exactly this list; [] removes them all.
 - status: "paused" stops the job from running until it is set back to "active".
+- follow_user_timezone: set only when the user asks for a job to follow them (or stop following them) when they travel.
 - parameters replaces the job's parameter definitions. parameter_values sets the named values and keeps the others; an empty value clears one.
 - A job with a parameter that has no value has status "needs_values" and can't run or be set to "active" until it gets one.
 - The result shows the job as it now stands.`
@@ -367,6 +372,10 @@ var UpdateAgentJobToolSpec = FunctionToolSpec{
 			"type":        "string",
 			"enum":        []string{"active", "paused"},
 			"description": "\"paused\" to stop the job running, \"active\" to resume it.",
+		},
+		"follow_user_timezone": map[string]interface{}{
+			"type":        "boolean",
+			"description": "Only when the user asks: true makes the job follow them when they travel (same local time in their current timezone), false pins it to its own timezone again.",
 		},
 		"parameters":       jobParametersSchema,
 		"parameter_values": jobParameterValuesSchema,

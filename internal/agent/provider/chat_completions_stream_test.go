@@ -10,6 +10,7 @@ import (
 	"github.com/openai/openai-go/v3"
 	"github.com/openai/openai-go/v3/option"
 	"github.com/stretchr/testify/require"
+	"github.com/tidwall/gjson"
 )
 
 // retryingClient is newTestClient with retries switched on, matching how the
@@ -260,4 +261,89 @@ func TestStreamChatCompletion_DoesRetryWhenFailurePrecedesTheBody(t *testing.T) 
 	require.NotNil(t, resp)
 	require.EqualValues(t, 2, requests.Load(),
 		"a pre-body 500 must be retried, or the sibling test proves nothing")
+}
+
+// toolCallFrame is one chunk carrying the given tool-call deltas (a JSON array body).
+func toolCallFrame(deltas string) string {
+	return `{"id":"cmpl-tc","object":"chat.completion.chunk","created":1,"model":"test",` +
+		`"choices":[{"index":0,"delta":{"role":"assistant","tool_calls":[` + deltas + `]},"finish_reason":null}]}`
+}
+
+// Google's OpenAI-compatible endpoint sends parallel tool calls one complete call per chunk, with
+// an id and no index (recorded from gemini-4-hydrogen, signature shortened). Each must stay its
+// own call: before, both landed in slot 0 as "web_searchfetch_page" with arguments "{…}{…}".
+func TestStreamChatCompletion_SplitsParallelToolCallsWithoutIndex(t *testing.T) {
+	t.Parallel()
+	frames := []string{
+		toolCallFrame(`{"extra_content":{"google":{"thought_signature":"sig-1"}},"function":{"arguments":"{\"query\":\"andromeda galaxy distance\"}","name":"web_search"},"id":"call_9604021867884571247","type":"function"}`),
+		toolCallFrame(`{"function":{"arguments":"{\"url\":\"https://example.com\"}","name":"fetch_page"},"id":"call_9604021867884569422","type":"function"}`),
+		`{"id":"cmpl-tc","object":"chat.completion.chunk","created":1,"model":"test","choices":[{"index":0,"delta":{"role":"assistant"},"finish_reason":"stop"}]}`,
+	}
+	srv := sseServer(t, frames)
+	defer srv.Close()
+
+	signatures := map[int64]string{}
+	resp, err := streamChatCompletionCapturing(t.Context(), newTestClient(srv.URL), openai.ChatCompletionNewParams{Model: "test"},
+		chatCompletionStreamHooks{onToolCallDelta: func(index int64, raw string) {
+			if sig := gjson.Get(raw, "extra_content.google.thought_signature").String(); sig != "" {
+				signatures[index] = sig
+			}
+		}})
+	require.NoError(t, err)
+
+	toolUses := extractChatCompletionToolUses(resp)
+	require.Len(t, toolUses, 2)
+	require.Equal(t, "web_search", toolUses[0].Name)
+	require.Equal(t, "call_9604021867884571247", toolUses[0].ID)
+	require.JSONEq(t, `{"query":"andromeda galaxy distance"}`, string(toolUses[0].Input))
+	require.Equal(t, "fetch_page", toolUses[1].Name)
+	require.Equal(t, "call_9604021867884569422", toolUses[1].ID)
+	require.JSONEq(t, `{"url":"https://example.com"}`, string(toolUses[1].Input))
+	// The signature stays with the call that carried it (the replay re-attaches it by slot).
+	require.Equal(t, map[int64]string{0: "sig-1"}, signatures)
+}
+
+// OpenAI's own shape: every delta has an index, the id only the first, and arguments arrive in
+// pieces, here interleaved across two calls. Slots must match the indices, unchanged.
+func TestStreamChatCompletion_KeepsIndexedToolCallFragmentsTogether(t *testing.T) {
+	t.Parallel()
+	frames := []string{
+		toolCallFrame(`{"index":0,"id":"call_a","type":"function","function":{"name":"web_search","arguments":""}}`),
+		toolCallFrame(`{"index":1,"id":"call_b","type":"function","function":{"name":"fetch_page","arguments":"{\"url\":"}}`),
+		toolCallFrame(`{"index":0,"function":{"arguments":"{\"query\":\"m31\"}"}}`),
+		toolCallFrame(`{"index":1,"function":{"arguments":"\"https://example.com\"}"}}`),
+	}
+	srv := sseServer(t, frames)
+	defer srv.Close()
+
+	resp, err := streamChatCompletion(t.Context(), newTestClient(srv.URL), openai.ChatCompletionNewParams{Model: "test"}, nil)
+	require.NoError(t, err)
+
+	toolUses := extractChatCompletionToolUses(resp)
+	require.Len(t, toolUses, 2)
+	require.Equal(t, "call_a", toolUses[0].ID)
+	require.Equal(t, "web_search", toolUses[0].Name)
+	require.JSONEq(t, `{"query":"m31"}`, string(toolUses[0].Input))
+	require.Equal(t, "call_b", toolUses[1].ID)
+	require.Equal(t, "fetch_page", toolUses[1].Name)
+	require.JSONEq(t, `{"url":"https://example.com"}`, string(toolUses[1].Input))
+}
+
+// A delta with neither id nor index continues the call before it.
+func TestStreamChatCompletion_ContinuesToolCallWithoutIDOrIndex(t *testing.T) {
+	t.Parallel()
+	frames := []string{
+		toolCallFrame(`{"id":"call_a","type":"function","function":{"name":"web_search","arguments":"{\"query\":"}}`),
+		toolCallFrame(`{"function":{"arguments":"\"m31\"}"}}`),
+	}
+	srv := sseServer(t, frames)
+	defer srv.Close()
+
+	resp, err := streamChatCompletion(t.Context(), newTestClient(srv.URL), openai.ChatCompletionNewParams{Model: "test"}, nil)
+	require.NoError(t, err)
+
+	toolUses := extractChatCompletionToolUses(resp)
+	require.Len(t, toolUses, 1)
+	require.Equal(t, "web_search", toolUses[0].Name)
+	require.JSONEq(t, `{"query":"m31"}`, string(toolUses[0].Input))
 }

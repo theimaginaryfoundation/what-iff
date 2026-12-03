@@ -11,6 +11,7 @@ import (
 	"github.com/reugn/go-quartz/quartz"
 	"github.com/theimaginaryfoundation/what-iff/internal/agent/provider"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
+	"github.com/theimaginaryfoundation/what-iff/internal/modeltypes"
 	"github.com/theimaginaryfoundation/what-iff/internal/telemetry"
 
 	"github.com/google/uuid"
@@ -64,7 +65,7 @@ func Parse(ctx context.Context, caller provider.UtilityCaller, userID uuid.UUID,
 		timezone = "UTC"
 	}
 	loc, err := time.LoadLocation(timezone)
-	if err != nil || loc == nil {
+	if err != nil || loc == nil || !modeltypes.ValidTimezoneName(timezone) {
 		return nil, fmt.Errorf("invalid timezone %q", timezone)
 	}
 
