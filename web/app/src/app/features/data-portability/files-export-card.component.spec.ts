@@ -5,7 +5,7 @@ import { of, throwError } from 'rxjs';
 import { AccountExportService } from '../../core/services/account-export.service';
 import { ConfirmationService } from '../../core/services/confirmation.service';
 import { ExportDeliveryService } from '../../extensions/export-delivery.service';
-import { FilesExportCardComponent, filesExportCopy, filesExportStatusLine } from './files-export-card.component';
+import { FilesExportCardComponent, completedMessage, filesExportCopy, filesExportStatusLine } from './files-export-card.component';
 
 describe('FilesExportCardComponent', () => {
   let confirmation: { confirm: ReturnType<typeof vi.fn> };
@@ -122,5 +122,17 @@ describe('filesExportStatusLine', () => {
     expect(filesExportStatusLine('building', null)).toBe('Gathering your files…');
     expect(filesExportStatusLine('building', { counts: { files: 40 }, bytes: 2048 })).toBe('Archiving your files… 40 so far (2 KB).');
     expect(filesExportStatusLine('uploading', { counts: { files: 40 } })).toBe('Finishing your files export…');
+  });
+});
+
+describe('completedMessage', () => {
+  it('says there was nothing to export instead of promising links', () => {
+    expect(completedMessage({ counts: { files: 0, missing: 2 }, message: 'You have no stored files to export.' }, 'Check your email.')).toBe(
+      'You have no stored files to export.',
+    );
+  });
+
+  it('follows the delivery line with one size: the files themselves', () => {
+    expect(completedMessage({ counts: { files: 1 }, parts: 1, bytes: 1536 }, 'Ready.')).toBe('Ready. 1 file, 2 KB.');
   });
 });

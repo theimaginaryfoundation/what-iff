@@ -2,7 +2,7 @@ import { ChangeDetectionStrategy, Component, DestroyRef, computed, inject, outpu
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { switchMap, takeWhile, timer } from 'rxjs';
 
-import { AccountExportService } from '../../core/services/account-export.service';
+import { AccountExportService, TERMINAL_JOB_STATES } from '../../core/services/account-export.service';
 import { ConfirmationService } from '../../core/services/confirmation.service';
 import { ExportDeliveryService } from '../../extensions/export-delivery.service';
 import { readableSize } from '../chat/components/chat-import-modal/chat-import-modal.utils';
@@ -28,8 +28,6 @@ export interface FilesExportProgress {
   parts?: number;
   bytes?: number;
 }
-
-const TERMINAL_JOB_STATES = ['complete', 'failed', 'cancelled'];
 
 /**
  * The files export on the Import & Export screen: the bytes of the user's files, exported apart
@@ -120,7 +118,12 @@ export class FilesExportCardComponent {
   }
 }
 
-/** The files copy from the delivery swap-point, or delivery-neutral copy when the overlay has none. */
+/**
+ * The files copy from the delivery swap-point, or delivery-neutral copy when the overlay has none.
+ * The parameter is typed structurally rather than as ExportDeliveryCopy on purpose: an overlay
+ * replaces that file wholesale, and its interface may predate `files`. The completed line is
+ * followed by a generated summary (counts, size, parts), so overlay copy should not repeat them.
+ */
 export function filesExportCopy(copy: { completed: string; files?: FilesExportCopy }): FilesExportCopy {
   if (copy.files) return copy.files;
   return {
@@ -140,8 +143,10 @@ export function filesExportStatusLine(phase: FilesExportPhase, progress: FilesEx
   return `Archiving your files… ${files} so far${size}.`;
 }
 
-function completedMessage(progress: FilesExportProgress | null, completed: string): string {
+/** What a finished export says: the delivery line and a summary, or that there was nothing to export. */
+export function completedMessage(progress: FilesExportProgress | null, completed: string): string {
   const files = progress?.counts?.files;
+  if (files === 0) return progress?.message || 'You have no stored files to export.';
   const parts = progress?.parts ?? progress?.counts?.parts ?? 1;
   if (files === undefined) return progress?.message || completed;
   const missing = progress?.counts?.missing ?? 0;

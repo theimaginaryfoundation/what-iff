@@ -26,7 +26,8 @@ const (
 	ExportKindFiles ExportKind = "files"
 )
 
-// ExportPart is one downloadable part of a multi-part export.
+// ExportPart is one downloadable part of a multi-part export. SizeBytes is the part's download
+// (ZIP) size.
 type ExportPart struct {
 	Number    int
 	URL       string
@@ -45,8 +46,12 @@ type ExportReadyData struct {
 	// sender that renders only BundleURL delivers just part 1, so a files-aware sender must list
 	// all of them. Empty for the account export, which is a single archive.
 	Parts []ExportPart
-	// TotalBytes is the files export's total size across its parts (0 for the account export).
+	// TotalBytes is the size of the exported files themselves (0 for the account export). Each
+	// part's SizeBytes is its download size instead, which is smaller where text was compressed.
 	TotalBytes int64
+	// MissingCount is how many files of a files export had no stored object: listed in the
+	// manifest as missing, with no bytes. 0 for the account export.
+	MissingCount int
 }
 
 // Sender delivers export notifications. Implementations: a private transport (e.g. SES)

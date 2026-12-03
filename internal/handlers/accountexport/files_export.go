@@ -15,7 +15,6 @@ import (
 	"github.com/gorilla/mux"
 	"go.uber.org/zap"
 
-	"github.com/theimaginaryfoundation/what-iff/ent"
 	"github.com/theimaginaryfoundation/what-iff/internal/email"
 	"github.com/theimaginaryfoundation/what-iff/internal/exporter"
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/handlerutils"
@@ -105,9 +104,13 @@ func (f *filesExports) release(userID uuid.UUID) {
 	f.mu.Unlock()
 }
 
+// User-facing job and error messages. They state facts only: how the links reach the user
+// (email, or the API log on a self-hosted install) is the frontend's delivery copy.
 const (
-	msgFilesExportRunning = "A files export is already in progress. You'll get its link when it is ready."
+	msgFilesExportRunning = "A files export is already in progress."
 	msgFilesExportRecent  = "A files export was requested recently; please wait before requesting another."
+	msgFilesExportReady   = "Files export ready."
+	msgFilesExportNothing = "You have no stored files to export."
 )
 
 // EnqueueFilesExport creates a pending files-export Job and builds it in the background. Returns
@@ -135,6 +138,9 @@ func (h *Handler) EnqueueFilesExport(w http.ResponseWriter, r *http.Request) {
 		}
 	}()
 
+	// The in-process claim above covers this task; this covers other tasks. A request racing
+	// one on another task between this check and CreateJob can still slip through: rare, and
+	// harmless beyond one extra export, so there is no unique constraint behind it.
 	active, err := fe.store.HasActiveJobOfType(r.Context(), userID, models.JobTypeAccountFilesExport)
 	if err != nil {
 		handlerutils.RespondWithError(w, h.logger, http.StatusInternalServerError, handlerutils.CodeNotSet, "Failed to check running exports", err)
@@ -204,7 +210,7 @@ func (h *Handler) GetFilesExport(w http.ResponseWriter, r *http.Request) {
 	}
 	job, err := h.files.store.GetJob(r.Context(), userID, id)
 	if err != nil {
-		if ent.IsNotFound(err) {
+		if isJobNotFound(err) {
 			handlerutils.RespondWithError(w, h.logger, http.StatusNotFound, handlerutils.CodeNotSet, "Export not found", err)
 			return
 		}
@@ -296,7 +302,7 @@ func (h *Handler) runFilesExport(ctx context.Context, userID, jobID uuid.UUID) {
 	switch {
 	case errors.Is(buildErr, errFilesExportTooLarge):
 		h.logger.Warn("files export: over the part limit", zap.String("job_id", jobID.String()))
-		fail(buildErr, fmt.Sprintf("Your files are larger than the export limit (%d parts of %s); please contact support", fe.limits.maxParts, humanBytes(fe.limits.partMaxBytes)))
+		fail(buildErr, fmt.Sprintf("Your files are larger than the export limit of %d parts of %s each.", fe.limits.maxParts, humanBytes(fe.limits.partMaxBytes)))
 		return
 	case buildErr != nil:
 		h.logger.Error("files export: build failed", zap.String("job_id", jobID.String()), zap.Error(buildErr))
@@ -307,16 +313,11 @@ func (h *Handler) runFilesExport(ctx context.Context, userID, jobID uuid.UUID) {
 		fail(uploadErr, "Failed to store files export")
 		return
 	}
-	var total int64
 	for _, p := range parts {
-		total += p.Size
 		metrics.RecordFileSize(ctx, telemetry.FileOpAccountFilesExport, telemetry.FileKind("application/zip"), p.Size)
 	}
 	metrics.RecordFileItems(ctx, telemetry.FileOpAccountFilesExport, telemetry.FileItemFile, telemetry.FileItemExported, summary.Files)
 	counts := map[string]int{"files": summary.Files, "missing": summary.Missing, "parts": len(parts)}
-	h.setFilesProgress(ctx, userID, jobID, models.AccountExportProgress{
-		Phase: models.AccountExportPhaseUploading, Counts: counts, Parts: len(parts), Bytes: summary.Bytes,
-	})
 
 	removeParts := func() {
 		for _, p := range parts {
@@ -325,6 +326,21 @@ func (h *Handler) runFilesExport(ctx context.Context, userID, jobID uuid.UUID) {
 			}
 		}
 	}
+
+	// Nothing to download: no archive and no email, just the answer on the job.
+	if summary.Files == 0 {
+		removeParts()
+		counts["parts"] = 0
+		outcome = telemetry.JobOutcomeSuccess
+		h.completeFilesExport(ctx, userID, jobID, models.AccountExportProgress{
+			Phase: models.AccountExportPhaseComplete, Counts: counts, Message: msgFilesExportNothing,
+		}, "files export found no stored files", map[string]any{"job_id": jobID.String(), "files": 0, "missing": summary.Missing})
+		return
+	}
+
+	h.setFilesProgress(ctx, userID, jobID, models.AccountExportProgress{
+		Phase: models.AccountExportPhaseUploading, Counts: counts, Parts: len(parts), Bytes: summary.Bytes,
+	})
 
 	links := make([]email.ExportPart, 0, len(parts))
 	var expiresAt time.Time
@@ -342,13 +358,14 @@ func (h *Handler) runFilesExport(ctx context.Context, userID, jobID uuid.UUID) {
 
 	doneEmail := metrics.TimeFileStage(ctx, telemetry.FileOpAccountFilesExport, telemetry.FileStageEmail)
 	err = h.sender.SendExportReady(ctx, userEmail, email.ExportReadyData{
-		Username:   username,
-		BundleURL:  links[0].URL,
-		ExpiresAt:  expiresAt,
-		FilesCount: summary.Files,
-		Kind:       email.ExportKindFiles,
-		Parts:      links,
-		TotalBytes: total,
+		Username:     username,
+		BundleURL:    links[0].URL,
+		ExpiresAt:    expiresAt,
+		FilesCount:   summary.Files,
+		Kind:         email.ExportKindFiles,
+		Parts:        links,
+		TotalBytes:   summary.Bytes,
+		MissingCount: summary.Missing,
 	})
 	doneEmail(err)
 	if err != nil {
@@ -360,28 +377,37 @@ func (h *Handler) runFilesExport(ctx context.Context, userID, jobID uuid.UUID) {
 	}
 
 	outcome = telemetry.JobOutcomeSuccess
-	h.setFilesProgress(ctx, userID, jobID, models.AccountExportProgress{
+	// The message states the fact only; how the links reach the user is the frontend's delivery
+	// copy (emailed on hosted builds, logged on a self-hosted one).
+	h.completeFilesExport(ctx, userID, jobID, models.AccountExportProgress{
 		Phase:   models.AccountExportPhaseComplete,
 		Counts:  counts,
 		Parts:   len(parts),
 		Bytes:   summary.Bytes,
-		Message: "Files export ready — the download link has been emailed to you.",
-	})
-	if _, err := fe.store.UpdateJobStatus(ctx, userID, jobID, models.JobStatusComplete, ""); err != nil {
-		h.logger.Warn("files export: mark complete failed", zap.String("job_id", jobID.String()), zap.Error(err))
-	}
-	fe.store.AuditAccountExport(ctx, userID, "files_completed", "files export delivered", map[string]any{
+		Message: msgFilesExportReady,
+	}, "files export delivered", map[string]any{
 		"job_id":  jobID.String(),
 		"files":   summary.Files,
 		"missing": summary.Missing,
 		"parts":   len(parts),
-		"size":    humanBytes(total),
+		"size":    humanBytes(summary.Bytes),
 	})
 	h.logger.Info("files export complete", zap.String("job_id", jobID.String()),
-		zap.Int("files", summary.Files), zap.Int("parts", len(parts)), zap.Int64("bytes", total))
+		zap.Int("files", summary.Files), zap.Int("parts", len(parts)), zap.Int64("bytes", summary.Bytes))
 }
 
-// waitFilesSlot takes a build slot, refreshing the queued job while it waits.
+// completeFilesExport records a finished export: its final progress, the job's status and the
+// files_completed audit entry.
+func (h *Handler) completeFilesExport(ctx context.Context, userID, jobID uuid.UUID, p models.AccountExportProgress, auditMsg string, auditMeta map[string]any) {
+	h.setFilesProgress(ctx, userID, jobID, p)
+	if _, err := h.files.store.UpdateJobStatus(ctx, userID, jobID, models.JobStatusComplete, ""); err != nil {
+		h.logger.Warn("files export: mark complete failed", zap.String("job_id", jobID.String()), zap.Error(err))
+	}
+	h.files.store.AuditAccountExport(ctx, userID, "files_completed", auditMsg, auditMeta)
+}
+
+// waitFilesSlot takes a build slot, refreshing the queued job while it waits. The refreshes are
+// best effort: one that fails is logged and the wait goes on (the job is not failed for it).
 func (h *Handler) waitFilesSlot(ctx context.Context, userID, jobID uuid.UUID) error {
 	fe := h.files
 	select {

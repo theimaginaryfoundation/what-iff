@@ -21,10 +21,10 @@
       role="status"
       [class.border-(--color-border-default)]="phase() !== 'failed' && phase() !== 'complete'"
       [class.text-(--color-text-secondary)]="phase() !== 'failed' && phase() !== 'complete'"
-      [class.border-emerald-500]="phase() === 'complete'"
-      [class.text-emerald-800]="phase() === 'complete'"
-      [class.border-red-500]="phase() === 'failed'"
-      [class.text-red-700]="phase() === 'failed'"
+      [class.border-(--color-success)]="phase() === 'complete'"
+      [class.text-(--color-success-text)]="phase() === 'complete'"
+      [class.border-(--color-danger)]="phase() === 'failed'"
+      [class.text-(--color-danger-text)]="phase() === 'failed'"
     >
       {{ message() }}
     </div>

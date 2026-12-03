@@ -4,6 +4,8 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -388,7 +390,7 @@ func fixtureRows(t *testing.T, store *filesTestStore, userID uuid.UUID) (rows []
 		PersonalityID: &personalityID, Source: models.FileAttachmentSourceGenerated}, png)
 	id = uuid.New()
 	add(models.FileAttachment{ID: id, Name: "plan.md", FileType: "text/markdown", S3Key: storage.FileKeyForAgentFile(userID, id, "plan.md"),
-		Origin: models.FileOriginAgent, Folder: "notes/../../escape", Source: models.FileAttachmentSourceGenerated}, text)
+		Origin: models.FileOriginAgent, Folder: "notes/../../escape", Source: models.FileAttachmentSourceGenerated, CreatedByChatID: &chatID}, text)
 	// Legacy: no s3_key, so the object is found at the derived chat key.
 	add(models.FileAttachment{Name: "report.txt", FileType: "text/plain", ChatID: &chatID, Source: models.FileAttachmentSourceImported}, text)
 	id = uuid.New()
@@ -441,6 +443,11 @@ func TestFilesArchive_WritesEveryCategoryWithManifest(t *testing.T) {
 		zf, body := zipEntry(t, zr, e.Path)
 		assert.Equal(t, contents[e.ID], body, e.Name)
 		assert.Equal(t, int64(len(body)), e.SizeBytes)
+		sum := sha256.Sum256(body)
+		assert.Equal(t, hex.EncodeToString(sum[:]), e.SHA256, "every archived file carries the checksum of its bytes")
+		if e.Category == exporter.FileCategoryAgentFile {
+			require.NotNil(t, e.ChatID, "an agent file names the conversation it was written in")
+		}
 		if strings.HasPrefix(e.MimeType, "text/") {
 			assert.Equal(t, zip.Deflate, zf.Method, "%s is compressible", e.Name)
 		} else {

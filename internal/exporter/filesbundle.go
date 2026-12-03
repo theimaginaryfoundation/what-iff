@@ -44,7 +44,9 @@ const (
 	FileEntryMissing  = "missing"  // the row exists but its stored object does not
 )
 
-// FilesManifestEntry is one file in a part's manifest.json.
+// FilesManifestEntry is one file in a part's manifest.json. SizeBytes and SHA256 describe the
+// archived bytes when Status is "included"; for a "missing" entry there are none, so SizeBytes is
+// only the row's recorded size (0 when it never had one) and SHA256 is empty. Check Status.
 type FilesManifestEntry struct {
 	ID            string     `json:"id"`
 	Name          string     `json:"name"`
@@ -139,6 +141,10 @@ const (
 // storageAreas are the areas file rows' objects live in (exported), in report order.
 var storageAreas = []string{"images", "chats", "personalities", "files", "agent", "skills", StorageAreaRoot}
 
+// storageAreaReportOrder is the order the summary lists areas in: exported areas first, then the
+// excluded ones.
+var storageAreaReportOrder = append(append([]string{}, storageAreas...), StorageAreaOther, StorageAreaThumbnails, StorageAreaPreviews, StorageAreaSpeech)
+
 // excludedStorageAreas are areas the export leaves out, with the reason the summary gives.
 var excludedStorageAreas = map[string]string{
 	StorageAreaThumbnails: "Thumbnails; not exported.",
@@ -208,9 +214,8 @@ func (t *StorageTally) AddExported(area string, size int64) {
 // Summary returns the areas in report order, with notes. withStored is false when the store could
 // not be listed; the stored columns are then left at zero and no unreferenced count is given.
 func (t *StorageTally) Summary(withStored bool) []StorageAreaSummary {
-	order := append(append([]string{}, storageAreas...), StorageAreaOther, StorageAreaThumbnails, StorageAreaPreviews, StorageAreaSpeech)
-	out := make([]StorageAreaSummary, 0, len(order))
-	for _, name := range order {
+	out := make([]StorageAreaSummary, 0, len(storageAreaReportOrder))
+	for _, name := range storageAreaReportOrder {
 		a, ok := t.areas[name]
 		if !ok {
 			continue

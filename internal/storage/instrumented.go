@@ -121,6 +121,12 @@ func (s instrumentedLister) ListObjects(ctx context.Context, prefix string) ([]O
 	return out, err
 }
 
+var (
+	_ StreamUploader   = instrumentedStore{}
+	_ StreamDownloader = instrumentedStore{}
+	_ ObjectWalker     = instrumentedLister{}
+)
+
 // WalkObjects is timed as list_objects over the whole walk.
 func (s instrumentedLister) WalkObjects(ctx context.Context, prefix string, fn func(ObjectInfo) error) error {
 	done := s.time(ctx, opListObjects)

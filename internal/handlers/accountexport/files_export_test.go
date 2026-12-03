@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
 
+	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
 	"github.com/theimaginaryfoundation/what-iff/internal/email"
 	"github.com/theimaginaryfoundation/what-iff/internal/middleware"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
@@ -73,7 +74,7 @@ func (s *fakeFilesStore) GetJob(_ context.Context, userID, id uuid.UUID) (*model
 	defer s.mu.Unlock()
 	j, ok := s.jobs[id]
 	if !ok || j.UserID != userID {
-		return nil, errors.New("not found")
+		return nil, datastore.ErrJobNotFound
 	}
 	out := *j
 	return &out, nil
@@ -195,6 +196,9 @@ func TestFilesExport_BuildsEmailsEveryPartAndAudits(t *testing.T) {
 	assert.Equal(t, email.ExportKindFiles, mail.Kind)
 	require.Len(t, mail.Parts, p.Parts)
 	assert.Equal(t, mail.Parts[0].URL, mail.BundleURL)
+	assert.Equal(t, p.Bytes, mail.TotalBytes, "the email and the card report the same size: the files' own bytes")
+	assert.Equal(t, 1, mail.MissingCount)
+	assert.Equal(t, msgFilesExportReady, p.Message, "the job states the fact; delivery wording is the frontend's")
 	for i, part := range mail.Parts {
 		assert.Equal(t, i+1, part.Number)
 		assert.Contains(t, part.URL, "/files-export-")
@@ -320,6 +324,45 @@ func (panicStore) OpenObject(context.Context, string) (io.ReadCloser, int64, err
 	panic("store exploded")
 }
 
+func TestFilesExport_NoStoredFilesSendsNothing(t *testing.T) {
+	userID := uuid.New()
+	store := newFilesTestStore(t)
+	ds := newFakeFilesStore()
+	ds.rows = []models.FileAttachment{{ID: uuid.New(), Name: "gone.png", FileType: "image/png", S3Key: "users/x/images/gone.png", CreatedAt: time.Now()}}
+	sender := &captureSender{}
+	h := newFilesHandler(t, store, ds, sender, nil)
+
+	job := decodeJob(t, postFilesExport(t, h, userID))
+	h.files.wg.Wait()
+
+	done := ds.job(job.ID)
+	assert.Equal(t, models.JobStatusComplete, done.Status)
+	p := jobProgress(t, done)
+	assert.Equal(t, msgFilesExportNothing, p.Message)
+	assert.Equal(t, 0, p.Counts["files"])
+	assert.Equal(t, 1, p.Counts["missing"])
+	assert.Empty(t, sender.sent, "no email for an export with nothing to download")
+	assert.Empty(t, store.uploadedKeys(), "and no archive left behind")
+	assert.Equal(t, []string{"files_requested", "files_completed"}, ds.auditActions())
+}
+
+func TestFilesExport_OverTheLimitStatesTheFact(t *testing.T) {
+	userID := uuid.New()
+	store := newFilesTestStore(t)
+	ds := newFakeFilesStore()
+	ds.rows, _ = fixtureRows(t, store, userID)
+	h := newFilesHandler(t, store, ds, &captureSender{}, nil)
+	h.files.limits = filesArchiveLimits{partMaxBytes: 1000, maxParts: 1}
+
+	job := decodeJob(t, postFilesExport(t, h, userID))
+	h.files.wg.Wait()
+
+	failed := ds.job(job.ID)
+	assert.Equal(t, models.JobStatusFailed, failed.Status)
+	assert.Equal(t, "Your files are larger than the export limit of 1 parts of 1000 B each.", jobProgress(t, failed).Message)
+	assert.NotContains(t, failed.Error, "support")
+}
+
 func TestGetFilesExport_OnlyFilesExportJobs(t *testing.T) {
 	userID := uuid.New()
 	ds := newFakeFilesStore()
@@ -336,4 +379,5 @@ func TestGetFilesExport_OnlyFilesExportJobs(t *testing.T) {
 	}
 	assert.Equal(t, http.StatusOK, get(files.ID))
 	assert.Equal(t, http.StatusNotFound, get(account.ID))
+	assert.Equal(t, http.StatusNotFound, get(uuid.New()), "an unknown id is a 404, not a 500")
 }

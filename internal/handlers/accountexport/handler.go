@@ -8,6 +8,7 @@ package accountexport
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"sync"
 	"time"
@@ -160,7 +161,7 @@ func (h *Handler) GetImport(w http.ResponseWriter, r *http.Request) {
 	}
 	job, err := h.ds.GetJob(r.Context(), userID, id)
 	if err != nil {
-		if ent.IsNotFound(err) {
+		if isJobNotFound(err) {
 			handlerutils.RespondWithError(w, h.logger, http.StatusNotFound, handlerutils.CodeNotSet, "Import not found", err)
 			return
 		}
@@ -238,7 +239,7 @@ func (h *Handler) GetExport(w http.ResponseWriter, r *http.Request) {
 	}
 	job, err := h.ds.GetJob(r.Context(), userID, id)
 	if err != nil {
-		if ent.IsNotFound(err) {
+		if isJobNotFound(err) {
 			handlerutils.RespondWithError(w, h.logger, http.StatusNotFound, handlerutils.CodeNotSet, "Export not found", err)
 			return
 		}
@@ -268,6 +269,12 @@ func (h *Handler) createEmbeddings(ctx context.Context, inputs []string) ([][]fl
 		return nil, errMemoryImportUnavailable
 	}
 	return embedding.CreateEmbeddings(ctx, h.oaiClient, inputs)
+}
+
+// isJobNotFound reports whether GetJob found no job of the user's with that id. The datastore
+// returns ErrJobNotFound; an ent not-found is accepted too.
+func isJobNotFound(err error) bool {
+	return errors.Is(err, datastore.ErrJobNotFound) || ent.IsNotFound(err)
 }
 
 // cooldownLimiter enforces a per-user minimum interval between export requests.

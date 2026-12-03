@@ -7,6 +7,12 @@ import { Job } from '../models/job.model';
 
 export const ACTIVE_ACCOUNT_IMPORT_JOB_STORAGE_KEY = 'whatiff.active-account-import-job';
 
+/**
+ * Job statuses after which an export or import job never changes, so polling stops. Mirrors the
+ * terminal `models.JobStatus` values on the server (complete, failed, cancelled).
+ */
+export const TERMINAL_JOB_STATES: readonly string[] = ['complete', 'failed', 'cancelled'];
+
 export interface AccountImportResult {
   conversations?: { imported: number; skipped: number; errors?: string[] };
   memories?: {

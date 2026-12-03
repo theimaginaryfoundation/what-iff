@@ -5,9 +5,12 @@ import (
 	"bufio"
 	"compress/flate"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash"
 	"io"
 	"os"
 	"strings"
@@ -108,6 +111,9 @@ type filesArchiver struct {
 	tally      *exporter.StorageTally
 	listed     bool
 	userPrefix string
+	// hasher and sumBuf checksum each file as it is copied; reused across files.
+	hasher hash.Hash
+	sumBuf [sha256.Size]byte
 	// runCtx is run's context, for addFile (which the datastore calls without one).
 	runCtx context.Context
 	// uploadFailure is set when a part's upload failed while rolling to the next part, so run
@@ -133,6 +139,7 @@ type archivePart struct {
 func (a *filesArchiver) run(ctx context.Context) (parts []filesArchivePart, summary exporter.FilesExportSummary, buildErr, uploadErr error) {
 	a.runCtx = ctx
 	a.buf = make([]byte, filesExportCopyBuffer)
+	a.hasher = sha256.New()
 	a.tally = exporter.NewStorageTally()
 	a.userPrefix = storage.UserObjectPrefix(a.userID)
 	a.summary = exporter.FilesExportSummary{ByCategory: map[string]exporter.CategoryTally{}, NotIncluded: exporter.FilesNotIncluded}
@@ -190,7 +197,9 @@ func (a *filesArchiver) walkStorage(ctx context.Context) {
 		a.listed = true
 	case errors.Is(err, storage.ErrWalkUnsupported):
 	default:
-		a.logger.Warn("files export: storage listing failed; summary will omit stored totals", zap.Error(err))
+		// Non-fatal by design: the listing only feeds the summary's stored-vs-exported counts, and
+		// the files themselves come from the file rows.
+		a.logger.Warn("files export: storage listing failed; continuing without the summary's stored totals", zap.Error(err))
 		a.tally = exporter.NewStorageTally()
 	}
 }
@@ -251,17 +260,23 @@ func (a *filesArchiver) addFile(f models.FileAttachment) error {
 	if err != nil {
 		return err
 	}
-	// The wrappers hide WriterTo/ReaderFrom so the copy always goes through a.buf.
-	n, err := io.CopyBuffer(writerOnly{w}, readerOnly{rc}, a.buf)
+	// The copy also hashes what it archives, so every entry carries a checksum (the row's own
+	// content_sha256 is only set by content edits). The wrappers hide WriterTo/ReaderFrom so the
+	// copy always goes through a.buf.
+	a.hasher.Reset()
+	n, err := io.CopyBuffer(io.MultiWriter(w, a.hasher), readerOnly{rc}, a.buf)
 	if err != nil {
 		return fmt.Errorf("copy %s: %w", f.ID, err)
 	}
+	// A short read is a truncated object (the store reported one size and delivered less);
+	// archiving it would silently ship a corrupt file, so the export fails instead.
 	if size >= 0 && n != size {
 		return fmt.Errorf("copy %s: read %d of %d bytes", f.ID, n, size)
 	}
 
 	entry.Status = exporter.FileEntryIncluded
 	entry.SizeBytes = n
+	entry.SHA256 = hex.EncodeToString(a.hasher.Sum(a.sumBuf[:0]))
 	a.cur.files++
 	a.summary.Files++
 	a.summary.Bytes += n
@@ -500,10 +515,14 @@ func manifestEntryOf(f models.FileAttachment, category string) exporter.FilesMan
 		SkillID:       f.SkillID,
 		CreatedAt:     f.CreatedAt,
 		UpdatedAt:     f.UpdatedAt,
-		SHA256:        f.ContentSHA256,
 	}
 	if f.SizeBytes != nil {
 		e.SizeBytes = *f.SizeBytes
+	}
+	// An agent file is not on a message, but it was written in a conversation: name that one, so
+	// the file can still be found by chat.
+	if e.ChatID == nil && f.CreatedByChatID != nil && *f.CreatedByChatID != uuid.Nil {
+		e.ChatID = f.CreatedByChatID
 	}
 	return e
 }
@@ -546,7 +565,10 @@ func (w *pooledFlateWriter) Close() error {
 		return errors.New("compressor already closed")
 	}
 	err := w.fw.Close()
-	fastFlatePool.Put(w.fw)
+	if err == nil {
+		// A compressor whose Close failed is dropped rather than reused.
+		fastFlatePool.Put(w.fw)
+	}
 	w.fw = nil
 	return err
 }

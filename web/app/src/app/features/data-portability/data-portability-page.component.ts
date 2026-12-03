@@ -9,6 +9,7 @@ import {
   AccountImportProgress,
   AccountImportResult,
   AccountImportSelection,
+  TERMINAL_JOB_STATES,
 } from '../../core/services/account-export.service';
 import { ConfirmationService } from '../../core/services/confirmation.service';
 import { PersonalityService } from '../../core/services/personality.service';
@@ -22,8 +23,6 @@ import { FilesExportCardComponent } from './files-export-card.component';
 
 type ExportPhase = 'idle' | 'queued' | 'building' | 'uploading' | 'complete' | 'failed';
 type ImportPhase = 'idle' | 'inspecting' | 'review' | 'queued' | 'uploading' | 'validating' | 'importing' | 'complete' | 'failed';
-
-const TERMINAL_JOB_STATES = ['complete', 'failed', 'cancelled'];
 
 /**
  * The unified Import & Export ("your data") screen. Account export + restore-from-export, promoted

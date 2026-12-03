@@ -52,6 +52,10 @@ Authenticated user account portability: ZIP export by email, a separate files ex
 - **Files export coverage.**
   Every file row is exported once per stored object (reference copies and context-only rows share their original's object), categorised by `exporter.FileExportCategoryOf`; a row whose object is gone is listed as `missing`.
   The last part's summary compares the objects stored under each area of `users/{id}/` with those exported, and lists what is deliberately not included (`exporter.FilesNotIncluded`).
+  Each included entry's `sha256` is computed while the file is copied (the row's `content_sha256` is only set by content edits), and an agent file with no message names the chat it was written in.
+  An account with no stored files gets no archive and no email: the job completes with "You have no stored files to export."
+  Job and error messages state facts only ("Files export ready.", the part limit); how links are delivered is the frontend's delivery copy, so a self-hosted install never reads "emailed".
+  "Size" is the files' own bytes everywhere (job `bytes`, audit `size`, email `TotalBytes`); only each emailed part carries its ZIP download size.
 - **Export runs in bounded memory, whatever the account's size.**
   `streamAccountZip` writes the ZIP into one end of an `io.Pipe` while `storage.UploadStream` reads the other (S3 multipart parts), so the archive is never held whole.
   Conversations stream into `conversations.json` one chat at a time (`ForEachExportConversation` + `exporter.ConversationsWriter`), and `ExportMemories` writes the nested `memories.zip` straight into its archive entry.
