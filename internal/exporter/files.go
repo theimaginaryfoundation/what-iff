@@ -24,7 +24,7 @@ const filesManifestFile = "files/manifest.json"
 
 const filesManifestNote = "Inventory of the binary files (images/attachments) stored for this " +
 	"account. The file bytes are not included in this export; this is a record of what exists. " +
-	"Direct file download is planned as a follow-up."
+	"The files themselves are in the separate files export (Import & Export, Export files)."
 
 // WriteFilesManifest projects the file listing to files/manifest.json. Objects are sorted by key so
 // the manifest is deterministic across exports.

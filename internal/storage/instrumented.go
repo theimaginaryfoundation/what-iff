@@ -23,7 +23,9 @@ const (
 //
 // The optional ObjectLister and Presigner interfaces are preserved, so callers' type
 // assertions keep working. Presigning is local signing with no network call, so it is passed
-// through untimed. The wrapper is always a StreamUploader (UploadStream, timed as put_object).
+// through untimed. The wrapper is always a StreamUploader (UploadStream, timed as put_object) and a
+// StreamDownloader (OpenObject, timed as get_object up to the open); a lister is also an
+// ObjectWalker.
 func Instrument(fs FileStore) FileStore {
 	if fs == nil {
 		return nil
@@ -91,6 +93,15 @@ func (s instrumentedStore) DownloadFile(ctx context.Context, key string) ([]byte
 	return data, err
 }
 
+// OpenObject is timed as get_object up to the open (the body streams afterwards). It streams when
+// the wrapped store does, so every instrumented store is a StreamDownloader.
+func (s instrumentedStore) OpenObject(ctx context.Context, key string) (io.ReadCloser, int64, error) {
+	done := s.time(ctx, opGetObject)
+	rc, size, err := OpenStream(ctx, s.inner, key)
+	done(err)
+	return rc, size, err
+}
+
 func (s instrumentedStore) DeleteFile(ctx context.Context, key string) error {
 	done := s.time(ctx, opDeleteObject)
 	err := s.inner.DeleteFile(ctx, key)
@@ -120,6 +131,20 @@ func (s instrumentedLister) ListObjectPage(ctx context.Context, prefix, startAft
 	out, err := pager.ListObjectPage(ctx, prefix, startAfter, max)
 	done(err)
 	return out, err
+}
+
+var (
+	_ StreamUploader   = instrumentedStore{}
+	_ StreamDownloader = instrumentedStore{}
+	_ ObjectWalker     = instrumentedLister{}
+)
+
+// WalkObjects is timed as list_objects over the whole walk.
+func (s instrumentedLister) WalkObjects(ctx context.Context, prefix string, fn func(ObjectInfo) error) error {
+	done := s.time(ctx, opListObjects)
+	err := WalkObjects(ctx, s.inner, prefix, fn)
+	done(err)
+	return err
 }
 
 type instrumentedPresigner struct {

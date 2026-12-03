@@ -16,12 +16,43 @@ import (
 	"go.uber.org/zap"
 )
 
+// ExportKind says which export an ExportReadyData announces.
+type ExportKind string
+
+const (
+	// ExportKindAccount is the account export: conversations, personalities and memories, with a
+	// files inventory. The zero value reads as this, so existing senders keep working.
+	ExportKindAccount ExportKind = ""
+	// ExportKindFiles is the files export: the bytes of the user's files, in one or more parts.
+	ExportKindFiles ExportKind = "files"
+)
+
+// ExportPart is one downloadable part of a multi-part export. SizeBytes is the part's download
+// (ZIP) size.
+type ExportPart struct {
+	Number    int
+	URL       string
+	SizeBytes int64
+}
+
 // ExportReadyData is the template data for the "your export is ready" email.
 type ExportReadyData struct {
 	Username   string
 	BundleURL  string
 	ExpiresAt  time.Time
 	FilesCount int
+	// Kind is which export this is; the account export leaves it empty.
+	Kind ExportKind
+	// Parts lists every part of a files export, in order; BundleURL is the first part's URL. A
+	// sender that renders only BundleURL delivers just part 1, so a files-aware sender must list
+	// all of them. Empty for the account export, which is a single archive.
+	Parts []ExportPart
+	// TotalBytes is the size of the exported files themselves (0 for the account export). Each
+	// part's SizeBytes is its download size instead, which is smaller where text was compressed.
+	TotalBytes int64
+	// MissingCount is how many files of a files export had no stored object: listed in the
+	// manifest as missing, with no bytes. 0 for the account export.
+	MissingCount int
 }
 
 // AccountDeletionCodeData is the template data for the account-deletion verification code.
@@ -72,9 +103,18 @@ var New func(logger *zap.Logger) Sender
 type NoopSender struct{ Logger *zap.Logger }
 
 func (n NoopSender) SendExportReady(_ context.Context, to string, data ExportReadyData) error {
-	if n.Logger != nil {
+	if n.Logger == nil {
+		return nil
+	}
+	if len(data.Parts) == 0 {
 		n.Logger.Info("export-ready email (noop; no email transport configured)",
-			zap.String("to", to), zap.String("bundle_url", data.BundleURL))
+			zap.String("to", to), zap.String("kind", string(data.Kind)), zap.String("bundle_url", data.BundleURL))
+		return nil
+	}
+	for _, p := range data.Parts {
+		n.Logger.Info("export-ready email (noop; no email transport configured)",
+			zap.String("to", to), zap.String("kind", string(data.Kind)),
+			zap.Int("part", p.Number), zap.Int("parts", len(data.Parts)), zap.String("bundle_url", p.URL))
 	}
 	return nil
 }

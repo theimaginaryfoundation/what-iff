@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
 
 	"github.com/google/uuid"
@@ -51,28 +50,9 @@ func (h *Handler) UpdatePersonalityWithPromptHistory(w http.ResponseWriter, r *h
 		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Invalid request body", err)
 		return
 	}
-	if req.Name == "" {
-		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Personality name is required", nil)
+	if !h.validatePersonalityRequest(w, &req) {
 		return
 	}
-	if req.SystemPrompt == "" {
-		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "System prompt is required", nil)
-		return
-	}
-	if handlerutils.UTF16CodeUnitCount(req.SystemPrompt) > handlerutils.TextLimitHardMax {
-		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, models.ErrCodeSystemPromptTooLong,
-			fmt.Sprintf("System prompt exceeds maximum length of %d characters", handlerutils.TextLimitHardMax), nil)
-		return
-	}
-	if err := normalizeAndValidateStyling(&req); err != nil {
-		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, err.Error(), nil)
-		return
-	}
-	if err := req.TurnSettingValues.Validate(); err != nil {
-		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, err.Error(), nil)
-		return
-	}
-	req.TurnSettingValues = req.TurnSettingValues.Normalized()
 	req.ID = personalityID
 
 	updated, err := store.UpdatePersonalityWithPromptHistory(r.Context(), userID, req)

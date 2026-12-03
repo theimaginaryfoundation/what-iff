@@ -15,6 +15,7 @@ import {
   setOwnText,
   skipQuestion,
   toggleOption,
+  enforcedApprovalNote,
 } from './agent-prompt-card.helpers';
 
 const single: AgentPromptQuestion = { id: 'q1', question: 'Which?', options: [{ label: 'A' }, { label: 'B' }] };
@@ -130,5 +131,11 @@ describe('agent prompt card helpers', () => {
     expect(promptHeading({ kind: 'approval' }, 'agent')).toBe('Approval needed');
     expect(promptHeading({ kind: 'form', server_name: 'GitHub' }, 'mcp_elicitation')).toBe('GitHub is asking');
     expect(promptHeading({ kind: 'questions', questions: [single, multi] }, 'agent')).toBe('A few questions');
+  });
+
+  it('names the change in an enforced approval footer', () => {
+    expect(enforcedApprovalNote('update_personality')).toBe('WhatIff will always ask you before updating a personality.');
+    expect(enforcedApprovalNote('create_personality')).toBe('WhatIff will always ask you before creating a personality.');
+    expect(enforcedApprovalNote(undefined)).toBe('WhatIff will always ask you before this runs.');
   });
 });

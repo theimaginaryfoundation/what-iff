@@ -186,6 +186,8 @@ func (a *Agent) buildTurnToolPolicy(ctx context.Context, chatCtx *chatContext, u
 	}
 	// A turn kept out of memory is not offered create_memory either (models.TurnOptions.MemorySave).
 	disableMemoryWriteTools(chatCtx, disabledTools)
+	// Approval-required tools only where someone can approve them (enforced approvals, ADR 0x042).
+	disableApprovalToolsWithoutHuman(chatCtx, disabledTools)
 	policy := turnToolPolicy{
 		toolsEnabled:  chatCtx.chat.ToolsEnabled,
 		disabledTools: disabledTools,
@@ -208,6 +210,19 @@ func (a *Agent) buildTurnToolPolicy(ctx context.Context, chatCtx *chatContext, u
 	applyWebSearchPolicy(&policy, a.webSearch)
 
 	return policy
+}
+
+// disableApprovalToolsWithoutHuman leaves out the tools that need the person's approval
+// (tools.ApprovalRequiredToolNames) on a turn nobody can answer: scheduled and webhook runs,
+// relay-driven turns. The gate refuses them there too; this keeps the model from being offered
+// what it can't use.
+func disableApprovalToolsWithoutHuman(chatCtx *chatContext, disabledTools map[string]bool) {
+	if chatCtx != nil && chatCtx.promptJob != nil {
+		return
+	}
+	for _, name := range agenttools.ApprovalRequiredToolNames() {
+		disabledTools[name] = true
+	}
 }
 
 // applyWebSearchPolicy decides between first-party and vendor-native web search for a turn.

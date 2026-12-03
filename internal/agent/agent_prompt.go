@@ -111,6 +111,8 @@ var errNoPromptTarget = errors.New("nobody can answer a question in this convers
 type promptOutcome struct {
 	status   models.AgentPromptStatus
 	response *models.AgentPromptResponse
+	// promptID is the prompt's row (uuid.Nil when none was created).
+	promptID uuid.UUID
 }
 
 // answered reports whether the person answered (with any action).
@@ -169,7 +171,7 @@ func (a *Agent) awaitPrompt(ctx context.Context, chatCtx *chatContext, source mo
 		select {
 		case <-ctx.Done():
 			a.closePrompt(job.UserID, prompt.ID, models.AgentPromptCancelled)
-			return promptOutcome{status: models.AgentPromptCancelled}, ctx.Err()
+			return promptOutcome{status: models.AgentPromptCancelled, promptID: prompt.ID}, ctx.Err()
 		case <-deadline.C:
 			// An answer can land between the last poll and the deadline; closing is conditional,
 			// so read the row again when it was no longer pending.
@@ -179,7 +181,7 @@ func (a *Agent) awaitPrompt(ctx context.Context, chatCtx *chatContext, source mo
 				}
 			}
 			chatCtx.awaitingUser = true
-			return promptOutcome{status: models.AgentPromptExpired}, nil
+			return promptOutcome{status: models.AgentPromptExpired, promptID: prompt.ID}, nil
 		case <-wake:
 		case <-ticker.C:
 		}
@@ -204,7 +206,7 @@ func (a *Agent) readPrompt(ctx context.Context, store agentPromptStore, userID, 
 	if p.Status == models.AgentPromptPending {
 		return promptOutcome{}, false
 	}
-	return promptOutcome{status: p.Status, response: p.Response}, true
+	return promptOutcome{status: p.Status, response: p.Response, promptID: id}, true
 }
 
 // closePrompt ends a pending prompt on a context of its own (the turn's may be cancelled), and
