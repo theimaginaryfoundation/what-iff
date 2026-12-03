@@ -25,6 +25,7 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/database"
 	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
 	"github.com/theimaginaryfoundation/what-iff/internal/email"
+	"github.com/theimaginaryfoundation/what-iff/internal/exportlink"
 	"github.com/theimaginaryfoundation/what-iff/internal/featuregate"
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/accountexport"
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/agentjob"
@@ -449,6 +450,13 @@ func (s *Server) setupRoutes() {
 		ProxySecret:    s.config.ClientIPProxySecret,
 	})
 	shareLinkHandler.RegisterPublicRoutes(apiRouter)
+	// Emailed export download links: the signed token in the path is the credential.
+	if links := exportlink.New(os.Getenv("JWT_SECRET"), s.config.PublicAPIURL); links != nil {
+		accountExportHandler.UseDownloadLinks(links)
+	} else {
+		s.logger.Info("PUBLIC_API_URL not set: export emails carry presigned URLs, which expire with the credentials that signed them")
+	}
+	accountExportHandler.RegisterPublicRoutes(apiRouter)
 
 	// Protected routes
 	authRouter := apiRouter.NewRoute().Subrouter()
@@ -806,6 +814,8 @@ func agentFlavor(f providerconnections.Flavor) (agent.ConnectionFlavor, error) {
 // traced reports whether a request is traced. A share link's public routes are not: their path
 // holds the link's key (/api/shared/{key}/…), the only credential of a link without a passcode,
 // and a span records the path, with the client's address, for the tracing backend (ADR 0x051).
+// An export download link (/api/export-download/{token}) is left out for the same reason.
 func traced(r *http.Request) bool {
-	return !strings.HasPrefix(r.URL.Path, "/api/shared/")
+	return !strings.HasPrefix(r.URL.Path, "/api/shared/") &&
+		!strings.HasPrefix(r.URL.Path, "/api"+exportlink.RoutePrefix)
 }

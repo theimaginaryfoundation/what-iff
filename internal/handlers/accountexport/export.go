@@ -304,19 +304,6 @@ func (h *Handler) listUserFiles(ctx context.Context, prefix string) ([]exporter.
 	return out, nil
 }
 
-// presignBundle returns a presigned download URL and its expiry.
-func (h *Handler) presignBundle(ctx context.Context, key string) (string, time.Time, error) {
-	signer, ok := h.fileStore.(storage.Presigner)
-	if !ok {
-		return "", time.Time{}, fmt.Errorf("file store does not support presigned URLs")
-	}
-	url, err := signer.PresignGetObject(ctx, key, presignTTL)
-	if err != nil {
-		return "", time.Time{}, err
-	}
-	return url, time.Now().Add(presignTTL), nil
-}
-
 func (h *Handler) setProgress(ctx context.Context, userID, jobID uuid.UUID, p models.AccountExportProgress) {
 	b, err := json.Marshal(p)
 	if err != nil {

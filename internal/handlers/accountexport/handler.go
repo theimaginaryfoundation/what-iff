@@ -22,6 +22,7 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/agent/embedding"
 	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
 	"github.com/theimaginaryfoundation/what-iff/internal/email"
+	"github.com/theimaginaryfoundation/what-iff/internal/exportlink"
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/handlerutils"
 	"github.com/theimaginaryfoundation/what-iff/internal/middleware"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
@@ -79,6 +80,15 @@ type Handler struct {
 	// lifecycleCtx is cancelled when the server shuts down; background imports derive from it so
 	// a shutdown interrupts them instead of leaving them running. Nil means Background.
 	lifecycleCtx context.Context
+	// links mints the emailed download links (UseDownloadLinks); nil emails presigned URLs.
+	links *exportlink.Signer
+	// auditor records export activity read by the activity log; ds in production, nil-safe.
+	auditor exportAuditor
+}
+
+// exportAuditor is the audit write the download route makes (*datastore.Datastore).
+type exportAuditor interface {
+	AuditAccountExport(ctx context.Context, userID uuid.UUID, action, message string, metadata map[string]any)
 }
 
 // NewHandler builds the handler. openAIConfigured enables memory-embedding regeneration on import;
@@ -98,6 +108,9 @@ func NewHandler(ds *datastore.Datastore, logger *zap.Logger, fileStore storage.F
 		importLimiter: newCooldownLimiter(importCooldown),
 		imports:       make(chan struct{}, maxConcurrentAccountImports),
 		importTimeout: importJobTimeout,
+	}
+	if ds != nil {
+		h.auditor = ds
 	}
 	if openAIConfigured {
 		var opts []option.RequestOption

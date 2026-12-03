@@ -103,6 +103,10 @@ type Config struct {
 	// X-Client-IP-Proxy-Secret header for ClientIPHeader to be trusted: set it where the API can be
 	// reached other than through the proxy that sets the address header.
 	ClientIPProxySecret string
+	// PublicAPIURL (PUBLIC_API_URL) is the API's public address as a browser reaches it, e.g.
+	// https://app.example.com/api. When set, export emails carry links to this API that redirect
+	// to a fresh presigned URL, instead of presigned URLs that die with the signing credentials.
+	PublicAPIURL string
 	// EnableAgentJobsScheduler starts the in-process AgentJob scheduler (single-server MVP).
 	EnableAgentJobsScheduler bool
 	// AgentJobsSchedulerDistributed enables Postgres-backed leader election so only one
@@ -413,6 +417,7 @@ func NewConfig() *Config {
 		RequireBilling:                      requireBilling,
 		ClientIPHeader:                      strings.TrimSpace(os.Getenv("CLIENT_IP_HEADER")),
 		ClientIPProxySecret:                 os.Getenv("CLIENT_IP_PROXY_SECRET"),
+		PublicAPIURL:                        strings.TrimSpace(os.Getenv("PUBLIC_API_URL")),
 		EnableAgentJobsScheduler:            enableAgentJobsScheduler,
 		AgentJobsSchedulerDistributed:       agentJobsSchedulerDistributed,
 		AgentJobsSchedulerLockKey:           agentJobsSchedulerLockKey,

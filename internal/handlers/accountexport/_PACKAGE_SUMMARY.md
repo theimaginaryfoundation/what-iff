@@ -11,7 +11,8 @@ Authenticated user account portability: ZIP export by email and additive ZIP imp
   `/account/import` lists which personalities/conversations to restore, plus a memories on/off toggle).
 
 ## Key types and entry points
-- `Handler` — registers `/api/account/export`, `/api/account/import`, and `/api/account/activity`.
+- `Handler` — registers `/api/account/export`, `/api/account/import`, and `/api/account/activity`, and (public, `RegisterPublicRoutes`) `/api/export-download/{token}`.
+- `DownloadExport` (`download.go`) — serves an emailed download link: verifies the `exportlink` token, then redirects to a 15-minute presigned URL, or serves the ZIP from a local store.
 - `EnqueueExport`, `GetExport`, `ImportAccount`, `GetImport`, `GetActivity` — HTTP entry points.
 - `GetActivity` returns the user's recent import/export audit rows (`ListAccountActivity`) for the
   screen's activity log — account exports (`account_export`), account restores (`account_import`),
@@ -25,6 +26,12 @@ Authenticated user account portability: ZIP export by email and additive ZIP imp
 
 ## Non-obvious decisions
 - Export download URLs are emailed only and never stored on the `Job` response.
+- **Emailed links outlive the signing credentials.**
+  A presigned S3 URL dies when the credentials that signed it expire, and ECS task-role credentials rotate every few hours, well inside the promised 24 hours.
+  With `PUBLIC_API_URL` set (`UseDownloadLinks`), `presignBundle` emails an API link holding a signed token (object key + expiry, `internal/exportlink`) instead.
+  Opening it presigns afresh for 15 minutes and redirects, so the pod never proxies the bytes; on a local store it serves the file with `http.ServeContent`, so a self-hosted install's logged link works too.
+  The token is still the only credential and still only emailed; the route checks the key is an `exports/{userID}/*.zip` object, answers 410 when the link has expired or the export is gone, records `downloaded` in the owner's activity log, and is kept out of traces.
+  Without `PUBLIC_API_URL`, emails carry presigned URLs as before.
 - The import `selection` is optional and backward-compatible: absent ⇒ import everything; present ⇒
   authoritative (only listed personalities/conversations restore, empty ⇒ none). Unselected
   personalities are skipped without inflating the `skipped` count (the user opted out, they were not
