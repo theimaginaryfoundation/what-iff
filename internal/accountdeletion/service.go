@@ -77,8 +77,8 @@ type Store interface {
 	GetUserByID(ctx context.Context, userID uuid.UUID) (*models.UserResponse, error)
 	GetAccountDeletion(ctx context.Context, userID uuid.UUID) (*models.AccountDeletionRecord, error)
 	StoreAccountDeletionCode(ctx context.Context, userID uuid.UUID, emailHash, codeHash string, sentAt, expiresAt time.Time) error
-	RecordAccountDeletionCodeFailure(ctx context.Context, userID uuid.UUID) error
-	ScheduleAccountDeletion(ctx context.Context, userID uuid.UUID, codeHash string, requestedAt, scheduledFor time.Time) (*models.AccountDeletionRecord, error)
+	TakeAccountDeletionCodeAttempt(ctx context.Context, userID uuid.UUID, maxAttempts int, now time.Time) error
+	ScheduleAccountDeletion(ctx context.Context, userID uuid.UUID, codeHash string, maxAttempts int, requestedAt, scheduledFor time.Time) (*models.AccountDeletionRecord, error)
 	MergeAccountDeletionRefs(ctx context.Context, userID uuid.UUID, refs map[string]string) error
 	RestoreAccountDeletion(ctx context.Context, userID uuid.UUID, now time.Time) (*models.AccountDeletionRecord, error)
 	ScheduleAccountDeletionDirect(ctx context.Context, userID uuid.UUID, emailHash string, requestedAt, scheduledFor time.Time, claimOwner string, claimUntil time.Time) (*models.AccountDeletionRecord, error)
@@ -126,6 +126,9 @@ func (s *Service) WithEmailHashSecret(secret string) *Service {
 	return s
 }
 
+// msgSelfServiceUnavailable is the reason Status gives when a self-service hook fails.
+const msgSelfServiceUnavailable = "Account deletion is unavailable right now. Please try again later."
+
 // GracePeriod is how long a confirmed deletion waits.
 func (s *Service) GracePeriod() time.Duration { return s.grace }
 
@@ -142,8 +145,12 @@ func (s *Service) Status(ctx context.Context, userID uuid.UUID) (*models.Account
 		EmailHint:    maskEmail(u.Email),
 		SelfService:  true,
 	}
+	// A failing hook (a partner or billing outage) must not break the settings screen: it shows
+	// deletion as unavailable for now. SendCode and Confirm still refuse on the error.
 	if allowed, reason, err := s.selfService(ctx, userID); err != nil {
-		return nil, err
+		s.logger.Warn("account deletion: self-service check failed; showing deletion as unavailable",
+			zap.String("user_id", userID.String()), zap.Error(err))
+		out.SelfService, out.Reason = false, msgSelfServiceUnavailable
 	} else if !allowed {
 		out.SelfService, out.Reason = false, reason
 	}
@@ -237,16 +244,21 @@ func (s *Service) Confirm(ctx context.Context, userID uuid.UUID, code string) (*
 		rec.CodeExpiresAt == nil || !rec.CodeExpiresAt.After(now) || rec.CodeAttempts >= MaxCodeAttempts {
 		return nil, ErrCodeInvalid
 	}
+	// Spend an attempt before comparing, in one conditional update, so parallel guesses can't all
+	// pass the check above: each needs its own attempt, and none is left after MaxCodeAttempts.
+	if err := s.store.TakeAccountDeletionCodeAttempt(ctx, userID, MaxCodeAttempts, now); err != nil {
+		if errors.Is(err, datastore.ErrAccountDeletionNotFound) {
+			return nil, ErrCodeInvalid
+		}
+		return nil, err
+	}
 	want := codeHash(userID, code)
 	if code == "" || subtle.ConstantTimeCompare([]byte(want), []byte(rec.CodeHash)) != 1 {
-		if err := s.store.RecordAccountDeletionCodeFailure(ctx, userID); err != nil && !errors.Is(err, datastore.ErrAccountDeletionNotFound) {
-			s.logger.Warn("account deletion: could not count a wrong code", zap.String("user_id", userID.String()), zap.Error(err))
-		}
 		return nil, ErrCodeInvalid
 	}
 
 	scheduledFor := now.Add(s.grace).UTC()
-	scheduled, err := s.store.ScheduleAccountDeletion(ctx, userID, want, now.UTC(), scheduledFor)
+	scheduled, err := s.store.ScheduleAccountDeletion(ctx, userID, want, MaxCodeAttempts, now.UTC(), scheduledFor)
 	if err != nil {
 		if errors.Is(err, datastore.ErrAccountDeletionNotFound) {
 			return nil, ErrCodeInvalid

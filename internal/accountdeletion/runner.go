@@ -135,7 +135,9 @@ func (r *Runner) purgeOne(ctx context.Context, rec *models.AccountDeletionRecord
 		retryAt := r.now().Add(retryDelay(rec.PurgeAttempts))
 		log.Error("account deletion: purge failed; will retry", zap.Time("retry_at", retryAt), zap.Error(err))
 		// A fresh context: ctx may be the one that ended, and the claim should still be parked.
-		if ferr := r.store.FailAccountDeletionPurge(context.WithoutCancel(ctx), rec.ID, r.owner, err.Error(), retryAt); ferr != nil {
+		if ferr := r.store.FailAccountDeletionPurge(context.WithoutCancel(ctx), rec.ID, r.owner, err.Error(), retryAt); errors.Is(ferr, datastore.ErrAccountDeletionClaimLost) {
+			log.Warn("account deletion: claim lost before the failure was recorded; another instance owns the row now")
+		} else if ferr != nil {
 			log.Error("account deletion: recording the failure failed", zap.Error(ferr))
 		}
 		return false

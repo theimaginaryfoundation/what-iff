@@ -2,10 +2,13 @@ package accountdeletion
 
 import (
 	"context"
+	"errors"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/theimaginaryfoundation/what-iff/internal/email"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
@@ -148,6 +151,58 @@ func TestHookCanRefuseSelfService(t *testing.T) {
 	var refused *NotSelfServiceError
 	_, err = svc.SendCode(ctx, id)
 	require.ErrorAs(t, err, &refused)
+}
+
+func TestParallelWrongCodesCannotExceedTheCap(t *testing.T) {
+	ctx := context.Background()
+	client, ds := newPurgeTestDB(t)
+	id := seedAccount(t, client, "racer")
+	sender := &recordingSender{}
+	svc := NewService(ds, sender, zap.NewNop(), 0)
+	_, err := svc.SendCode(ctx, id)
+	require.NoError(t, err)
+	code := sender.codes[0]
+
+	const guesses = 4 * MaxCodeAttempts
+	var wg sync.WaitGroup
+	for i := 0; i < guesses; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, err := svc.Confirm(ctx, id, wrongCode(code))
+			assert.ErrorIs(t, err, ErrCodeInvalid)
+		}()
+	}
+	wg.Wait()
+
+	rec, err := ds.GetAccountDeletion(ctx, id)
+	require.NoError(t, err)
+	require.Equal(t, MaxCodeAttempts, rec.CodeAttempts, "every guess spends an attempt, and none past the cap")
+	_, err = svc.Confirm(ctx, id, code)
+	require.ErrorIs(t, err, ErrCodeInvalid, "the right code no longer works")
+}
+
+func TestFailingSelfServiceHookDoesNotBreakStatus(t *testing.T) {
+	resetHooksForTest()
+	t.Cleanup(resetHooksForTest)
+	ctx := context.Background()
+	client, ds := newPurgeTestDB(t)
+	id := seedAccount(t, client, "outage")
+	hookErr := errors.New("partner API down")
+	RegisterHook(Hook{
+		Name: "tenant",
+		SelfService: func(context.Context, uuid.UUID) (bool, string, error) {
+			return false, "", hookErr
+		},
+	})
+	svc := NewService(ds, &recordingSender{}, zap.NewNop(), 0)
+	st, err := svc.Status(ctx, id)
+	require.NoError(t, err, "the settings screen still loads")
+	require.False(t, st.SelfService)
+	require.Equal(t, msgSelfServiceUnavailable, st.Reason)
+
+	_, err = svc.SendCode(ctx, id)
+	require.ErrorIs(t, err, hookErr, "starting a deletion still refuses")
 }
 
 func wrongCode(code string) string {

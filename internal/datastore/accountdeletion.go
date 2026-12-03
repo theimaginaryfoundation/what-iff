@@ -128,10 +128,19 @@ func (d *Datastore) StoreAccountDeletionCode(ctx context.Context, userID uuid.UU
 	})
 }
 
-// RecordAccountDeletionCodeFailure counts a wrong code against the request awaiting verification.
-func (d *Datastore) RecordAccountDeletionCodeFailure(ctx context.Context, userID uuid.UUID) error {
+// TakeAccountDeletionCodeAttempt spends one of the request's code attempts before the code is
+// compared, in a single conditional UPDATE: only while the request awaits verification, has fewer
+// than maxAttempts spent, and its code is unexpired at now. Counting before comparing, atomically,
+// means parallel guesses can't all pass the check: each one needs its own row update, and the
+// cap stops them. ErrAccountDeletionNotFound when no attempt is left (or there is no code).
+func (d *Datastore) TakeAccountDeletionCodeAttempt(ctx context.Context, userID uuid.UUID, maxAttempts int, now time.Time) error {
 	n, err := d.dbClient.AccountDeletion.Update().
-		Where(accountdeletion.UserID(userID), accountdeletion.StatusEQ(accountdeletion.StatusAwaitingVerification)).
+		Where(
+			accountdeletion.UserID(userID),
+			accountdeletion.StatusEQ(accountdeletion.StatusAwaitingVerification),
+			accountdeletion.CodeAttemptsLT(maxAttempts),
+			accountdeletion.CodeExpiresAtGT(now.UTC()),
+		).
 		AddCodeAttempts(1).
 		Save(ctx)
 	if err != nil {
@@ -144,9 +153,10 @@ func (d *Datastore) RecordAccountDeletionCodeFailure(ctx context.Context, userID
 }
 
 // ScheduleAccountDeletion turns the verified request into a scheduled deletion and locks the
-// account, in one transaction. codeHash must still be the stored one, so two confirms racing
-// with the same code schedule once and the loser gets ErrAccountDeletionNotFound.
-func (d *Datastore) ScheduleAccountDeletion(ctx context.Context, userID uuid.UUID, codeHash string, requestedAt, scheduledFor time.Time) (*models.AccountDeletionRecord, error) {
+// account, in one transaction. codeHash must still be the stored one, the code unexpired at
+// requestedAt and no more than maxAttempts spent (the confirming attempt is one of them), so two
+// confirms racing with the same code schedule once and the loser gets ErrAccountDeletionNotFound.
+func (d *Datastore) ScheduleAccountDeletion(ctx context.Context, userID uuid.UUID, codeHash string, maxAttempts int, requestedAt, scheduledFor time.Time) (*models.AccountDeletionRecord, error) {
 	requestedAt, scheduledFor = requestedAt.UTC(), scheduledFor.UTC()
 	var out *ent.AccountDeletion
 	err := d.inTx(ctx, func(tx *ent.Tx) error {
@@ -155,6 +165,8 @@ func (d *Datastore) ScheduleAccountDeletion(ctx context.Context, userID uuid.UUI
 				accountdeletion.UserID(userID),
 				accountdeletion.StatusEQ(accountdeletion.StatusAwaitingVerification),
 				accountdeletion.CodeHash(codeHash),
+				accountdeletion.CodeAttemptsLTE(maxAttempts),
+				accountdeletion.CodeExpiresAtGT(requestedAt),
 			).
 			SetStatus(accountdeletion.StatusScheduled).
 			SetRequestedAt(requestedAt).
@@ -413,18 +425,25 @@ func (d *Datastore) FinishAccountDeletionPurge(ctx context.Context, id uuid.UUID
 }
 
 // FailAccountDeletionPurge records why owner's attempt failed and holds the row until retryAt,
-// when any instance may claim it again.
+// when any instance may claim it again. A claim another instance took over is
+// ErrAccountDeletionClaimLost: nothing was recorded, and that instance owns the row now.
 func (d *Datastore) FailAccountDeletionPurge(ctx context.Context, id uuid.UUID, owner, reason string, retryAt time.Time) error {
 	retryAt = retryAt.UTC()
 	if len(reason) > 1000 {
 		reason = reason[:1000]
 	}
-	_, err := d.dbClient.AccountDeletion.Update().
+	n, err := d.dbClient.AccountDeletion.Update().
 		Where(accountdeletion.ID(id), accountdeletion.ClaimedBy(owner)).
 		SetClaimedUntil(retryAt).
 		SetLastError(reason).
 		Save(ctx)
-	return err
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return ErrAccountDeletionClaimLost
+	}
+	return nil
 }
 
 // DeleteUserRow deletes the user row itself. The account purge calls it last, after it has

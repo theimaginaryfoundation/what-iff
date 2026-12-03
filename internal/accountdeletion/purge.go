@@ -56,20 +56,21 @@ type PurgeStats struct {
 // still exists, then its stored objects, then its rows table by table in batches, and last the user
 // row, whose cascades take whatever small rows remain. rec carries the refs earlier hooks recorded;
 // it may be nil for an immediate deletion that was never scheduled. keepAlive, when set, runs
-// between batches; an error from it (a lost claim) stops the purge.
+// before each hook, between pages of stored objects and between batches, so a long purge renews
+// its claim throughout; an error from it (a lost claim) stops the purge.
 func (p *Purger) Purge(ctx context.Context, userID uuid.UUID, rec *models.AccountDeletionRecord, keepAlive func(context.Context) error) (PurgeStats, error) {
 	stats := PurgeStats{Rows: map[string]int64{}}
 	if keepAlive == nil {
 		keepAlive = func(context.Context) error { return nil }
 	}
-	if err := p.runPurgeHooks(ctx, userID, rec); err != nil {
+	if err := p.runPurgeHooks(ctx, userID, rec, keepAlive); err != nil {
 		return stats, err
 	}
 	if err := keepAlive(ctx); err != nil {
 		return stats, err
 	}
 
-	objects, err := storage.PurgeAccountObjects(ctx, p.logger, p.files, userID)
+	objects, err := storage.PurgeAccountObjects(ctx, p.logger, p.files, userID, keepAlive)
 	stats.Objects = objects.Deleted
 	if err != nil {
 		return stats, fmt.Errorf("stored objects: %w", err)
@@ -98,7 +99,7 @@ func (p *Purger) Purge(ctx context.Context, userID uuid.UUID, rec *models.Accoun
 	return stats, nil
 }
 
-func (p *Purger) runPurgeHooks(ctx context.Context, userID uuid.UUID, rec *models.AccountDeletionRecord) error {
+func (p *Purger) runPurgeHooks(ctx context.Context, userID uuid.UUID, rec *models.AccountDeletionRecord, keepAlive func(context.Context) error) error {
 	hooks := registeredHooks()
 	if len(hooks) == 0 {
 		return nil
@@ -122,6 +123,11 @@ func (p *Purger) runPurgeHooks(ctx context.Context, userID uuid.UUID, rec *model
 	for _, h := range hooks {
 		if h.OnPurge == nil || ev.Refs[purgeHookDoneRef(h.Name)] != "" {
 			continue
+		}
+		// Renew the claim before each hook: a slow one (a billing API) must not run while
+		// another instance has re-claimed the row and runs it too.
+		if err := keepAlive(ctx); err != nil {
+			return err
 		}
 		refs, err := h.OnPurge(ctx, ev)
 		if err != nil {

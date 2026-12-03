@@ -255,4 +255,39 @@ func TestClaimIsExclusive(t *testing.T) {
 	_, err = ds.ClaimDueAccountDeletion(ctx, later.Add(2*claimLease), "pod-b", later.Add(3*claimLease))
 	require.NoError(t, err)
 	require.ErrorIs(t, ds.ExtendAccountDeletionClaim(ctx, first.ID, "pod-a", later.Add(4*claimLease)), datastore.ErrAccountDeletionClaimLost)
+	require.ErrorIs(t, ds.FailAccountDeletionPurge(ctx, first.ID, "pod-a", "boom", later.Add(4*claimLease)), datastore.ErrAccountDeletionClaimLost,
+		"a lost claim records nothing and says so")
+	require.NoError(t, ds.FailAccountDeletionPurge(ctx, first.ID, "pod-b", "boom", later.Add(4*claimLease)))
+}
+
+func TestPurgeRenewsTheClaimBeforeEachHook(t *testing.T) {
+	resetHooksForTest()
+	t.Cleanup(resetHooksForTest)
+	ctx := context.Background()
+	client, ds := newPurgeTestDB(t)
+	id := seedAccount(t, client, "hooked")
+
+	var calls []string
+	for _, name := range []string{"billing", "identity"} {
+		RegisterHook(Hook{Name: name, OnPurge: func(context.Context, Event) (map[string]string, error) {
+			calls = append(calls, name)
+			return nil, nil
+		}})
+	}
+	keepAlive := func(context.Context) error {
+		calls = append(calls, "keepAlive")
+		return nil
+	}
+	_, err := NewPurger(ds, nil, zap.NewNop()).Purge(ctx, id, nil, keepAlive)
+	require.NoError(t, err)
+	require.Equal(t, []string{"keepAlive", "billing", "keepAlive", "identity"}, calls[:4], "the claim is renewed before every hook")
+
+	// A claim lost before a hook stops the purge before that hook runs.
+	calls = nil
+	other := seedAccount(t, client, "lost")
+	_, err = NewPurger(ds, nil, zap.NewNop()).Purge(ctx, other, nil, func(context.Context) error {
+		return datastore.ErrAccountDeletionClaimLost
+	})
+	require.ErrorIs(t, err, datastore.ErrAccountDeletionClaimLost)
+	require.Empty(t, calls)
 }
