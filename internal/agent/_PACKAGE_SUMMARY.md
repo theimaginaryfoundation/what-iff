@@ -350,6 +350,25 @@ Subpackages: `provider/` (model context & SDK mapping), `tools/` (per-tool imple
   An optional reference image grounds the likeness pass **and** is sent to the image model via `OpenAIProvider.EditImagePNGBase64WithQuality` (images edit endpoint, no mask); a rejected edit falls back to prompt-only generation.
   Failed runs delete already-uploaded candidates.
   Shares the per-user media-job slot.
+- **Agent expression tool:** `generate_expressions` (`expression_tools.go`) is the agent side of the candidates flow, for the thread's own personality.
+  It takes 1 to 9 names.
+  The grid prompt needs nine labels, so it pads with default expressions, but only the requested cells are uploaded (`expressionCandidatesRun.uploadCount`): the person sees just what the agent asked for.
+  It starts the same candidate run through `enqueueExpressionCandidatesJob`, tagged in its progress (`origin: "agent"`, `chat_id`, `requested`), which keeps the personality page's Generate modal from resuming it.
+  The tool waits for the run (`awaitExpressionCandidatesJob`, up to 5 minutes) and returns the candidates, or `pending` when the turn stops or the wait runs out; the run carries on detached either way.
+  The web app renders the result as a card where the person keeps or discards each candidate through the modal's own calls.
+  The card is the only way to keep one: there is no agent tool for it, and the result tells the agent not to ask over the card.
+  `tool_progress.go` lets this one tool's live output past the 1000-rune preview cap so the card can parse it.
+  Billing: the Generate modal stays free, but an agent's run is gated by `meter.Check` and billed through `meter.Record` as one `image_generation` event at `expressionGridImageQuality` from OpenAI, in the run's `onGenerated` hook, so a failed run costs nothing.
+  It is `SandboxNever` and loadable, and reads and writes through `expressionToolStore` so tests can use a fake.
+  It is offered only on an interactive turn (`disableLiveUserOnlyToolsWithoutHuman`, like the approval tools): a scheduled run, webhook or relay turn has nobody to choose on the card, and the handler refuses there too.
+  With a ready result it shows the model each candidate's thumbnail (`tools.AddResultImage`), so the agent can say how they came out.
+  On later turns its carried-over result is replaced by where each candidate stands now (`withExpressionCandidateStates`, `expression_candidates_replay.go`): kept (as which expression), discarded, or not decided yet, read fresh on every build.
+  A stopped standard turn saves no tool calls, so the run (which carries on) would have no card: `ChatExpressionRuns` (`expression_chat_runs.go`) turns the chat's agent runs into what `GET /chat/{chatId}/expression-runs` lists, and the web app shows a card for each run no tool call shows.
+  The agent is not told about such a run on later turns, as there is no result to replay.
+  That is how the agent learns what the person chose on the card.
+  `SweepExpressionCandidates` (`expression_candidates_sweep.go`, started hourly by the server) deletes the unkept candidates of tagged runs (`origin` agent or modal) after 7 days, and leaves any the person kept, made the cover, moved, renamed or attached to a message.
+  Untagged modal runs from before tagging are never swept.
+  A run is marked `swept_at` only when every delete went through (`deleteExpressionImages` reports failures), so a failed delete is retried on the next pass.
 - **Expression portrait picker:** **`PickGenerationExpression`** forks the inference **`ModelContext`**, appends the assistant reply and task **user** turn, and uses **strict JSON schema** output (`expression_key` + `reasoning`) with **`GenerateSchema`**, **`Text.Format`**, and **`ProcessResponseOutput`**.
   On failure or unknown key, **no** portrait is selected (no default first slot).
   **`generation_expression_reasoning`** is persisted when set; continuity echoes it.

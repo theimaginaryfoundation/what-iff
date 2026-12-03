@@ -186,6 +186,8 @@ func (a *Agent) buildTurnToolPolicy(ctx context.Context, chatCtx *chatContext, u
 	}
 	// A turn kept out of memory is not offered create_memory either (models.TurnOptions.MemorySave).
 	disableMemoryWriteTools(chatCtx, disabledTools)
+	// Tools whose result the person acts on in the chat only where the person is (generate_expressions).
+	disableLiveUserOnlyToolsWithoutHuman(chatCtx, disabledTools)
 	// Approval-required tools only where someone can approve them (enforced approvals, ADR 0x042).
 	disableApprovalToolsWithoutHuman(chatCtx, disabledTools)
 	policy := turnToolPolicy{

@@ -34,6 +34,7 @@ type Store interface {
 	SetChatMessageBookmarked(ctx context.Context, userID, messageID uuid.UUID, bookmarked bool) (*models.ChatMessage, error)
 	ListChatMessageBookmarks(ctx context.Context, userID, chatID uuid.UUID) ([]*models.ChatMessage, error)
 	ListBackgroundNotices(ctx context.Context, userID, chatID uuid.UUID) ([]models.BackgroundNotice, error)
+	ListChatExpressionCandidateJobs(ctx context.Context, userID, chatID uuid.UUID, limit int) ([]*models.Job, error)
 	DismissBackgroundNotice(ctx context.Context, userID, chatID, id uuid.UUID) error
 	CreateFileAttachment(ctx context.Context, userID uuid.UUID, fileAttachment models.FileAttachment) (*models.FileAttachment, error)
 	// GetFileAttachment finds the file a document comment sent to the agent is on (ADR 0x046).

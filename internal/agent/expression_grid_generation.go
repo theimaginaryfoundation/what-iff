@@ -19,6 +19,10 @@ import (
 	"go.uber.org/zap"
 )
 
+// expressionGridImageQuality is the tier every expression grid renders at (one image per grid).
+// generate_expressions bills its runs at this quality, so the price follows any change here.
+const expressionGridImageQuality = provider.ImageQualityMedium
+
 // imageStyleNone aliases models.ImageStyleNone for use within this package.
 const imageStyleNone = models.ImageStyleNone
 
@@ -238,7 +242,7 @@ func (a *Agent) generateExpressionGridCells(ctx context.Context, person *models.
 	var b64PNG string
 	if ref.sendToImageModel && len(ref.bytes) > 0 {
 		refPrompt := truncateExpressionGridPrompt(fullPrompt + "\n\n" + expressionGridReferenceInstructions)
-		b64PNG, err = a.OpenAIProvider.EditImagePNGBase64WithQuality(ctx, refPrompt, provider.ImageQualityMedium, ref.bytes, ref.mime)
+		b64PNG, err = a.OpenAIProvider.EditImagePNGBase64WithQuality(ctx, refPrompt, expressionGridImageQuality, ref.bytes, ref.mime)
 		if err != nil {
 			// The reference is best-effort: a rejected edit (model/format/moderation) should not
 			// sink the run, so fall back to prompt-only generation (likeness already saw the image).
@@ -248,7 +252,7 @@ func (a *Agent) generateExpressionGridCells(ctx context.Context, person *models.
 		}
 	}
 	if b64PNG == "" {
-		b64PNG, err = a.OpenAIProvider.GenerateImagePNGBase64WithQuality(ctx, fullPrompt, provider.ImageQualityMedium)
+		b64PNG, err = a.OpenAIProvider.GenerateImagePNGBase64WithQuality(ctx, fullPrompt, expressionGridImageQuality)
 		if err != nil {
 			return nil, fmt.Errorf("generate grid image: %w", err)
 		}
@@ -311,7 +315,7 @@ func (a *Agent) uploadExpressionCellAttachment(ctx context.Context, userID, pers
 	}
 	// Stored compact, like every generated image (ADR 0x047 §9).
 	pngBytes = imageutil.CompactPNGForStorage(pngBytes)
-	name := fmt.Sprintf("expression-%s.png", expressionKey)
+	name := expressionCellFileName(expressionKey)
 
 	created, err := a.ds.CreateFileAttachment(ctx, userID, models.FileAttachment{
 		Name:          name,
@@ -360,6 +364,11 @@ func (a *Agent) uploadExpressionCellAttachment(ctx context.Context, userID, pers
 	}
 
 	return created.ID, nil
+}
+
+// expressionCellFileName is the gallery file name a generated expression cell is stored under.
+func expressionCellFileName(expressionKey string) string {
+	return fmt.Sprintf("expression-%s.png", expressionKey)
 }
 
 func imageToRGBA(img image.Image) *image.RGBA {

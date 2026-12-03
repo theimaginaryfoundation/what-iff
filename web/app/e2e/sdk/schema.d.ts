@@ -12202,6 +12202,65 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/chat/{chatId}/expression-runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * An agent's expression runs in a chat
+         * @description The chat's newest `generate_expressions` runs (at most 20, newest first) that are still generating or have portraits to keep: failed, cancelled and swept runs are left out. The web app shows a candidates card for each run that no tool call in the thread already shows. A turn stopped while the tool waited, or before its reply was saved, saves no tool call, but its run carries on.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    chatId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The chat's runs; empty for another account's chat */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ChatExpressionRun"][];
+                    };
+                };
+                /** @description Invalid chat ID */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/chat/{chatId}/background-notices/{noticeId}/dismiss": {
         parameters: {
             query?: never;
@@ -18590,6 +18649,24 @@ export interface components {
             /** @description The agent job a scheduled run is for (ADR 0x040). Set by GET /chat/{chatId}/active-job for a scheduled run only: a webhook background run or the onboarding welcome is an agent_job_run with no message_id too, but has none. */
             job_run?: components["schemas"]["JobRun"];
         };
+        /** @description An agent's generate_expressions run in a chat. */
+        ChatExpressionRun: {
+            /** Format: uuid */
+            job_id: string;
+            /** @enum {string} */
+            status: "pending" | "processing" | "complete";
+            /** Format: uuid */
+            personality_id: string;
+            personality_name?: string;
+            /** @description The run's portraits once it is complete; empty before. */
+            candidates: {
+                /** Format: uuid */
+                candidate_id: string;
+                expression: string;
+            }[];
+            /** Format: date-time */
+            created_at: string;
+        };
         BackgroundNotice: {
             /** Format: uuid */
             id: string;
@@ -19734,10 +19811,20 @@ export interface components {
             personality_name?: string | null;
             flow_id?: string | null;
             /**
-             * @description For `expression_grid` jobs only: `default` assigns the default 3×3 grid; `candidates` is an unassigned candidate run owned by the expressions Generate modal.
+             * @description For `expression_grid` jobs only: `default` assigns the default 3×3 grid; `candidates` is an unassigned candidate run owned by the expressions Generate modal, or by a chat card when `expression_origin` is `agent`.
              * @enum {string}
              */
             expression_mode?: "default" | "candidates";
+            /**
+             * @description For `candidates` runs only: `agent` when an agent started the run in a chat with the `generate_expressions` tool (its candidates are kept or discarded on the chat's card, not in the Generate modal), `modal` for the Generate modal's own runs. Absent on modal runs started before runs were tagged.
+             * @enum {string}
+             */
+            expression_origin?: "agent" | "modal";
+            /**
+             * Format: uuid
+             * @description For agent-started `candidates` runs, the thread the run was started from.
+             */
+            expression_chat_id?: string | null;
             error?: string;
         };
         PersonalityMediaJobConflict: {
