@@ -74,6 +74,7 @@ func toUserModel(u *ent.User) *models.UserResponse {
 		EnableExperimentalModels:  u.EnableExperimentalModels,
 		CreatedAt:                 u.CreatedAt,
 		UpdatedAt:                 u.UpdatedAt,
+		DeletionScheduledFor:      u.DeletionScheduledFor,
 	}
 
 	// Get primary role from many-to-many relationship

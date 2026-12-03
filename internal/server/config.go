@@ -1,6 +1,7 @@
 package server
 
 import (
+	"fmt"
 	"os"
 	"strconv"
 	"strings"
@@ -93,6 +94,12 @@ type Config struct {
 	MCPOAuthSweepInterval        time.Duration
 	MCPOAuthRefreshAhead         time.Duration
 	MCPOAuthMaxFailures          int
+	// AccountDeletionGracePeriod is how long a confirmed account deletion waits before the purge
+	// (ACCOUNT_DELETION_GRACE_PERIOD, default 14 days, i.e. 336h).
+	AccountDeletionGracePeriod time.Duration
+	// AccountDeletionPurgeInterval is how often each instance looks for due deletions
+	// (ACCOUNT_DELETION_PURGE_INTERVAL, default 10m).
+	AccountDeletionPurgeInterval time.Duration
 	AllowedEmails                []string
 	RequireBilling               bool // Feature flag to enable/disable billing
 	// ClientIPHeader names a header the deployment's proxy sets to the visitor's address and a
@@ -259,6 +266,12 @@ func NewConfig() *Config {
 			mcpOAuthSweepInterval = parsed
 		}
 	}
+	// Floors keep a mistyped value ("1ms") from purging before anyone can restore, or from
+	// polling the database in a tight loop.
+	accountDeletionGrace := atLeast("ACCOUNT_DELETION_GRACE_PERIOD",
+		positiveDurationEnv("ACCOUNT_DELETION_GRACE_PERIOD", 14*24*time.Hour), time.Minute)
+	accountDeletionPurgeInterval := atLeast("ACCOUNT_DELETION_PURGE_INTERVAL",
+		positiveDurationEnv("ACCOUNT_DELETION_PURGE_INTERVAL", 10*time.Minute), 10*time.Second)
 	mcpOAuthRefreshAhead := 15 * time.Minute
 	if v := strings.TrimSpace(os.Getenv("MCP_OAUTH_REFRESH_AHEAD")); v != "" {
 		if parsed, err := time.ParseDuration(v); err == nil && parsed > 0 {
@@ -409,6 +422,8 @@ func NewConfig() *Config {
 		MCPOAuthSweepInterval:               mcpOAuthSweepInterval,
 		MCPOAuthRefreshAhead:                mcpOAuthRefreshAhead,
 		MCPOAuthMaxFailures:                 mcpOAuthMaxFailures,
+		AccountDeletionGracePeriod:          accountDeletionGrace,
+		AccountDeletionPurgeInterval:        accountDeletionPurgeInterval,
 		AllowedEmails:                       allowedEmails,
 		RequireBilling:                      requireBilling,
 		ClientIPHeader:                      strings.TrimSpace(os.Getenv("CLIENT_IP_HEADER")),
@@ -459,4 +474,31 @@ func getenvFirst(keys ...string) string {
 		}
 	}
 	return ""
+}
+
+// positiveDurationEnv reads a Go duration from name, keeping def when it is unset, unparsable or
+// not positive.
+func positiveDurationEnv(name string, def time.Duration) time.Duration {
+	if v := strings.TrimSpace(os.Getenv(name)); v != "" {
+		if parsed, err := time.ParseDuration(v); err == nil && parsed > 0 {
+			return parsed
+		}
+	}
+	return def
+}
+
+// atLeast raises d to min, warning on stderr (config loads before the logger) when it does.
+func atLeast(name string, d, min time.Duration) time.Duration {
+	if d < min {
+		fmt.Fprintf(os.Stderr, "%s=%s is below the minimum; using %s\n", name, d, min)
+		return min
+	}
+	return d
+}
+
+// immediateAccountDeletionAllowed reports whether DELETE /api/user/delete may delete an account at
+// once, skipping the emailed code and the grace period: only in regression deployments
+// (REGRESSION_MODE, dev) and ENV=test (CI e2e, whose clean-up uses it).
+func (c *Config) immediateAccountDeletionAllowed() bool {
+	return c.RegressionMode || strings.EqualFold(strings.TrimSpace(c.Environment), "test")
 }

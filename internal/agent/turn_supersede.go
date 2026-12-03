@@ -103,6 +103,9 @@ func (a *Agent) RegenerateTurn(ctx context.Context, userMessageID uuid.UUID, opt
 	if err != nil {
 		return nil, err
 	}
+	if err := a.refuseLockedAccount(detachedCtx, userID); err != nil {
+		return nil, err
+	}
 	turn, err := a.ds.CheckTurnRevisable(detachedCtx, userID, userMessageID)
 	if err != nil {
 		return nil, err

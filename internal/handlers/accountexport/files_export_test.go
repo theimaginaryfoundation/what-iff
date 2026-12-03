@@ -121,8 +121,9 @@ func (s *fakeFilesStore) auditActions() []string {
 	return append([]string(nil), s.audits...)
 }
 
-// captureSender records the export emails.
+// captureSender records the export emails. NoopSender covers the rest of email.Sender.
 type captureSender struct {
+	email.NoopSender
 	mu   sync.Mutex
 	sent []email.ExportReadyData
 	err  error

@@ -404,8 +404,13 @@ paths:
 
   /user/delete:
     delete:
-      summary: Delete user account
-      description: Permanently deletes the current user's account
+      summary: Delete user account immediately
+      description: |
+        Permanently deletes the current user's account at once, with no emailed code and no grace
+        period, through the same purge a scheduled deletion runs, and leaves the same tombstone.
+        Served only by test and regression deployments (`ENV=test` or `REGRESSION_MODE=true`), for
+        test clean-up; everywhere else it answers `403` and accounts are deleted through
+        `/account/deletion`.
       tags: [User Management]
       responses:
         '200':
@@ -420,6 +425,12 @@ paths:
                     example: "User account deleted successfully"
         '401':
           description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Immediate deletion is off in this deployment; use `/account/deletion`
           content:
             application/json:
               schema:
@@ -5709,6 +5720,155 @@ paths:
                 $ref: '#/components/schemas/Error'
         '500':
           description: Internal server error (response may be partial if headers were already sent)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /account/deletion:
+    get:
+      summary: Account deletion status
+      description: |
+        Where the account is in self-service deletion: `none`, `awaiting_verification` (a code
+        was emailed), or `scheduled` (confirmed; the account is locked until `scheduled_for`,
+        then purged). A locked account may still call every `/account/deletion` route,
+        `GET /user/profile` and the account export (`POST /account/export`,
+        `GET /account/export/{id}`); any other authenticated route answers `403` with code
+        `account_pending_deletion`.
+      tags: [Account Deletion]
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: The deletion status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccountDeletionStatus'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    post:
+      summary: Confirm account deletion
+      description: |
+        Confirms the deletion with the code `POST /account/deletion/code` emailed. The account is
+        locked at once and purged after the grace period (14 days by default) unless the owner
+        restores it with `POST /account/deletion/restore`. The purge deletes all of the
+        account's data and stored files and keeps only a tombstone with no content.
+      tags: [Account Deletion]
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ConfirmAccountDeletionRequest'
+      responses:
+        '200':
+          description: Deletion scheduled; the account is locked
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccountDeletionStatus'
+        '400':
+          description: The code is wrong, expired or used up (`account_deletion_code_invalid`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: This account's deletion is managed elsewhere (`account_deletion_not_self_service`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: The account is already scheduled for deletion
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /account/deletion/code:
+    post:
+      summary: Email an account-deletion code
+      description: |
+        Emails a six-digit code to the account's address. The code works for 15 minutes and for
+        five tries; asking again replaces it, at most once a minute. A deployment without an email
+        transport logs the code in the server log instead.
+      tags: [Account Deletion]
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Code sent
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccountDeletionStatus'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: This account's deletion is managed elsewhere (`account_deletion_not_self_service`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: The account is already scheduled for deletion
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: A code was sent less than a minute ago
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /account/deletion/restore:
+    post:
+      summary: Restore an account scheduled for deletion
+      description: Cancels the scheduled deletion and unlocks the account.
+      tags: [Account Deletion]
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Restored
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccountDeletionStatus'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: No deletion is scheduled
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '410':
+          description: The purge has started; the account can no longer be restored
           content:
             application/json:
               schema:
@@ -11724,6 +11884,54 @@ components:
         username: "johndoe"
         password: "securepassword123"
 
+    AccountDeletionStatus:
+      type: object
+      properties:
+        status:
+          type: string
+          enum: [none, awaiting_verification, scheduled, purged]
+        scheduled_for:
+          type: string
+          format: date-time
+          description: When the account will be purged; set while scheduled
+        requested_at:
+          type: string
+          format: date-time
+          description: When the deletion was confirmed; set while scheduled
+        code_expires_at:
+          type: string
+          format: date-time
+          description: When the emailed code stops working; set while awaiting verification
+        email_hint:
+          type: string
+          description: The masked address codes go to, e.g. `g***@example.com`
+        grace_days:
+          type: integer
+          description: Whole days a confirmed deletion waits before the purge (0 when the grace period is under a day)
+        grace_seconds:
+          type: integer
+          format: int64
+          description: The grace period exactly, in seconds; clients word it from this
+        self_service:
+          type: boolean
+          description: False when this account cannot delete itself here; `reason` says why
+        reason:
+          type: string
+      required:
+        - status
+        - grace_days
+        - grace_seconds
+        - self_service
+
+    ConfirmAccountDeletionRequest:
+      type: object
+      properties:
+        code:
+          type: string
+          description: The six-digit code from the email
+      required:
+        - code
+
     UserResponse:
       type: object
       properties:
@@ -11768,6 +11976,10 @@ components:
         updated_at:
           type: string
           format: date-time
+        deletion_scheduled_for:
+          type: string
+          format: date-time
+          description: Set while the account is scheduled for deletion and locked; the client shows only the restore screen
       required:
         - id
         - username
@@ -17602,6 +17814,9 @@ components:
         - clip_too_long
         - voice_unavailable
         - reauthentication_required
+        - account_pending_deletion
+        - account_deletion_code_invalid
+        - account_deletion_not_self_service
         - provider_unreachable
         - provider_key_rejected
         - provider_incompatible
