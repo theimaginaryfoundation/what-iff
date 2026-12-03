@@ -30,8 +30,9 @@ func claudeToolName(t anthropic.ToolUnionParam) string {
 // ClaudeFunctionTool builds an Anthropic function tool param from a provider-neutral
 // function spec. Tool selection stays in the agent layer; this only handles SDK shape.
 func ClaudeFunctionTool(name, description string, properties map[string]interface{}, required []string, strict bool) anthropic.ToolUnionParam {
-	// Strict tools are rejected unless every nested object schema sets
-	// additionalProperties: false, so apply it everywhere, as the beta path does.
+	// Sanitizing drops schema keywords Anthropic doesn't support. Closing then sets
+	// additionalProperties: false on every nested object schema, which strict tools
+	// require; it applies to every tool, as on the beta path.
 	sanitizedProperties := closeObjectSchemaProperties(sanitizeClaudeSchemaProperties(properties))
 	if required == nil {
 		required = []string{}
@@ -790,7 +791,8 @@ func patchBetaToolInputSchema(schema *anthropic.BetaToolInputSchemaParam) {
 
 // closeObjectSchemaProperties returns a copy of a properties map (name → schema) with
 // ensureObjectSchemaAdditionalProperties applied to each schema. It copies rather than
-// mutating because callers pass maps owned by shared package-level tool specs.
+// mutating because callers pass maps owned by shared package-level tool specs. A nil
+// map comes back empty, not nil, so input_schema always encodes "properties": {}.
 func closeObjectSchemaProperties(properties map[string]interface{}) map[string]interface{} {
 	out := make(map[string]interface{}, len(properties))
 	for name, schema := range properties {

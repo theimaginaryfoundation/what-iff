@@ -3,8 +3,10 @@ package agent
 import (
 	"encoding/json"
 	"fmt"
+	"sort"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	agenttools "github.com/theimaginaryfoundation/what-iff/internal/agent/tools"
 )
@@ -26,14 +28,17 @@ func TestClaudeFunctionToolsCloseEveryObjectSchema(t *testing.T) {
 		require.NotNil(t, decoded.InputSchema, "tool %s has no input_schema", decoded.Name)
 		var open []string
 		collectOpenObjectSchemas("input_schema", decoded.InputSchema, &open)
-		require.Empty(t, open, "tool %s has object schemas without additionalProperties: false", decoded.Name)
+		sort.Strings(open)
+		assert.Empty(t, open, "tool %s has object schemas without additionalProperties: false", decoded.Name)
 	}
 }
 
 // collectOpenObjectSchemas walks decoded JSON and records every object schema that
 // doesn't set additionalProperties: false. It visits every key on purpose, since an
-// object schema can sit under properties, items, anyOf and so on; scalars end the walk.
-// Paths are best-effort labels for the failure message, not JSONPath.
+// object schema can sit under properties, items, anyOf and so on.
+// Paths are best-effort labels for the failure message, not JSONPath; the caller sorts
+// them, since map iteration order is random. Input is decoded JSON, so any value that
+// is not a map or slice is a scalar and ends the walk.
 func collectOpenObjectSchemas(path string, v any, open *[]string) {
 	switch val := v.(type) {
 	case map[string]any:
