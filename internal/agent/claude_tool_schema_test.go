@@ -21,12 +21,17 @@ func TestClaudeFunctionToolsCloseEveryObjectSchema(t *testing.T) {
 			InputSchema map[string]any `json:"input_schema"`
 		}
 		require.NoError(t, json.Unmarshal(raw, &decoded))
+		require.NotNil(t, decoded.InputSchema, "tool %s has no input_schema", decoded.Name)
 		var open []string
 		collectOpenObjectSchemas("input_schema", decoded.InputSchema, &open)
 		require.Empty(t, open, "tool %s has object schemas without additionalProperties: false", decoded.Name)
 	}
 }
 
+// collectOpenObjectSchemas walks decoded JSON and records every object schema that
+// doesn't set additionalProperties: false. It visits every key on purpose, since an
+// object schema can sit under properties, items, anyOf and so on; scalars end the walk.
+// Paths are best-effort labels for the failure message, not JSONPath.
 func collectOpenObjectSchemas(path string, v any, open *[]string) {
 	switch val := v.(type) {
 	case map[string]any:

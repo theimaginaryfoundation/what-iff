@@ -32,7 +32,7 @@ func claudeToolName(t anthropic.ToolUnionParam) string {
 func ClaudeFunctionTool(name, description string, properties map[string]interface{}, required []string, strict bool) anthropic.ToolUnionParam {
 	// Strict tools are rejected unless every nested object schema sets
 	// additionalProperties: false, so apply it everywhere, as the beta path does.
-	sanitizedProperties, _ := ensureObjectSchemaAdditionalProperties(sanitizeClaudeSchemaProperties(properties)).(map[string]interface{})
+	sanitizedProperties := closeObjectSchemaProperties(sanitizeClaudeSchemaProperties(properties))
 	if required == nil {
 		required = []string{}
 	}
@@ -786,6 +786,16 @@ func patchBetaToolInputSchema(schema *anthropic.BetaToolInputSchemaParam) {
 	if schema.Properties != nil {
 		schema.Properties = ensureObjectSchemaAdditionalProperties(schema.Properties)
 	}
+}
+
+// closeObjectSchemaProperties applies ensureObjectSchemaAdditionalProperties to each
+// property schema of a tool's input_schema.
+func closeObjectSchemaProperties(properties map[string]interface{}) map[string]interface{} {
+	out := make(map[string]interface{}, len(properties))
+	for name, schema := range properties {
+		out[name] = ensureObjectSchemaAdditionalProperties(schema)
+	}
+	return out
 }
 
 // ensureObjectSchemaAdditionalProperties walks a JSON-schema-shaped value and sets
