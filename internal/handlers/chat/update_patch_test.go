@@ -22,6 +22,7 @@ import (
 func boolPtr(b bool) *bool { return &b }
 
 type fakeStore struct {
+	folderFiles               map[string][]uuid.UUID
 	getChatFn                 func(ctx context.Context, userID, id uuid.UUID) (*models.Chat, error)
 	getChatContextFn          func(ctx context.Context, userID, chatID uuid.UUID) (*models.ChatContext, error)
 	updateScratchpadFn        func(ctx context.Context, userID uuid.UUID, personality models.Personality) (*models.Personality, error)
@@ -126,6 +127,30 @@ func (f *fakeStore) UndoFileEditGrant(ctx context.Context, userID uuid.UUID, cha
 		return f.RevokeFileEdit(ctx, userID, change.ChatID, change.FileID)
 	}
 	return nil
+}
+func (f *fakeStore) PageFilesWithin(_ context.Context, _ uuid.UUID, folder string, ids []uuid.UUID, limit int) ([]uuid.UUID, error) {
+	in := map[uuid.UUID]bool{}
+	for _, id := range f.folderFiles[folder] {
+		in[id] = true
+	}
+	var out []uuid.UUID
+	for _, id := range ids {
+		if in[id] && len(out) < limit {
+			out = append(out, id)
+		}
+	}
+	return out, nil
+}
+func (f *fakeStore) GrantFileEdits(ctx context.Context, userID, chatID uuid.UUID, ids []uuid.UUID) ([]models.FileEditGrantChange, error) {
+	var out []models.FileEditGrantChange
+	for _, id := range ids {
+		change, err := f.GrantFileEdit(ctx, userID, chatID, id)
+		if err != nil {
+			return out, err
+		}
+		out = append(out, change)
+	}
+	return out, nil
 }
 func (f *fakeStore) ListFileEditGrants(_ context.Context, _, chatID uuid.UUID) ([]models.FileEditGrant, error) {
 	var out []models.FileEditGrant

@@ -18,6 +18,7 @@ How accounts reach model providers (ADR 0x027): the `provider_connections` table
 - **Listing (`listing.go`):** `Lister.List` reads a provider's models through its OpenAI-compatible `GET {base}/models` or Anthropic-compatible `GET {base}/v1/models`, sorted by id.
   Anthropic pages are walked by hand, going on only while `has_more` is true and the cursor moved (the SDK's auto-pager never checks that, so a server ignoring `after_id` would be asked until the timeout); every listing stops at 50 pages or 5,000 models.
   A failure is a `ConnectError` with a stable code: `provider_unreachable` (network or timeout), `provider_key_rejected` (401/403), `provider_unavailable` (5xx or 429) or `provider_incompatible` (anything else, such as a 404 or a page that is not JSON).
+  Its cause carries the provider's error fields (`openaierr.WithDetail`, since openai-go's own text is a bare status) and has the tested key redacted after, since a provider can echo it.
   Under the mock LLM backend it answers a fixed list and sends nothing.
 - **Routes (`routes.go`):** on the authenticated router, mounted with the key routes only when accounts supply keys.
   `GET /provider-connections`, `POST /provider-connections` (lists first, stores only on success, answers with the connection and its models), `GET /provider-connections/presets`, `PATCH` and `DELETE /provider-connections/{id}`, `GET /provider-connections/{id}/models` (the live listing with which models are enabled) and `PUT /provider-connections/{id}/models` (enable and disable).

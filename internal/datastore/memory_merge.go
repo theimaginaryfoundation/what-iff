@@ -937,7 +937,11 @@ func toMemoryMergeEventModel(row *ent.MemoryMergeEvent) *models.MemoryMergeEvent
 	if len(row.SourceMembers) > 0 {
 		event.SourceMembers = sourceMembersToModel(row.SourceMembers)
 	}
-	if row.Snapshot != nil {
+	if row.Snapshot != nil && row.Snapshot.Archival != nil {
+		// An archive event's snapshot holds only the archival; there is no fold state to show.
+		r := row.Snapshot.Archival
+		event.Archival = &models.MemoryArchival{PersonalityID: r.PersonalityID, ChatID: r.ChatID, Reason: r.Reason}
+	} else if row.Snapshot != nil {
 		event.Snapshot = &models.MemoryMergeUndoSnapshot{
 			PriorConfidence:          row.Snapshot.PriorConfidence,
 			PriorChainMetadataWasNil: row.Snapshot.PriorChainMetadataWasNil,
@@ -997,6 +1001,11 @@ func (d *Datastore) UndoMemoryMergeEvent(ctx context.Context, userID, eventID uu
 		}
 	case entmerge.MergeTypeLink:
 		if err := undoLinkGroup(ctx, tx, userID, event); err != nil {
+			_ = tx.Rollback()
+			return nil, err
+		}
+	case entmerge.MergeTypeArchive:
+		if err := undoArchiveMemory(ctx, tx, userID, event); err != nil {
 			_ = tx.Rollback()
 			return nil, err
 		}
@@ -1183,10 +1192,22 @@ func (d *Datastore) restoreAbsorbedMemoriesTx(ctx context.Context, tx *ent.Tx, u
 			// Without a recorded prior status, only undo the fold's own effect.
 			q = q.Where(memory.StatusEQ(memory.StatusInactive))
 		}
-		if _, err := q.SetStatus(status).SetUpdatedAt(now).Save(ctx); err != nil {
+		q = q.SetStatus(status).SetUpdatedAt(now)
+		if status == memory.StatusActive {
+			// An active memory carries no agent-archive marks (ADR 0x036): a member an agent
+			// archived after this fold comes back as an ordinary active memory, and its archive
+			// event is closed so Merge history can't undo it on top of the fold undo.
+			q = q.ClearArchivedAt().ClearArchivedByPersonalityID().ClearArchivedByChatID()
+		}
+		if _, err := q.Save(ctx); err != nil {
 			return err
 		}
 		if status == memory.StatusActive {
+			for _, id := range ids {
+				if err := closeArchiveEventsTx(ctx, tx, userID, id, now); err != nil {
+					return err
+				}
+			}
 			reactivated = append(reactivated, ids...)
 		}
 	}
