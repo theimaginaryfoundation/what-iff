@@ -30,7 +30,9 @@ func claudeToolName(t anthropic.ToolUnionParam) string {
 // ClaudeFunctionTool builds an Anthropic function tool param from a provider-neutral
 // function spec. Tool selection stays in the agent layer; this only handles SDK shape.
 func ClaudeFunctionTool(name, description string, properties map[string]interface{}, required []string, strict bool) anthropic.ToolUnionParam {
-	sanitizedProperties := sanitizeClaudeSchemaProperties(properties)
+	// Strict tools are rejected unless every nested object schema sets
+	// additionalProperties: false, so apply it everywhere, as the beta path does.
+	sanitizedProperties, _ := ensureObjectSchemaAdditionalProperties(sanitizeClaudeSchemaProperties(properties)).(map[string]interface{})
 	if required == nil {
 		required = []string{}
 	}
