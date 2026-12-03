@@ -243,7 +243,10 @@ func (s *Server) setupRoutes() {
 	// stays off the credential transport, which would replace that key with the
 	// account's stored one. It keeps the network block, timeouts and
 	// instrumentation (ADR 0x027).
-	listingHTTPClient := telemetry.InstrumentHTTPClient(provider.WithCallTimeouts(baseHTTPClient, callTimeouts), s.dependencyHosts()...)
+	// With PROVIDER_CONNECTIONS_PUBLIC_ONLY it reaches public addresses only.
+	listingHTTPClient := telemetry.InstrumentHTTPClient(
+		provider.WithCallTimeouts(connectionBaseHTTPClient(baseHTTPClient, s.config.ProviderConnectionsPublicOnly), callTimeouts),
+		s.dependencyHosts()...)
 	providerHTTPClient = telemetry.InstrumentHTTPClient(providerHTTPClient, s.dependencyHosts()...)
 	connectionStore := providerconnections.NewStore(s.db, dataStore)
 	connectionPresets := providerconnections.Presets(s.config.builtinProviderURLs(), s.config.LocalServerHost)
@@ -486,9 +489,10 @@ func (s *Server) setupRoutes() {
 	fileAttachmentHandler.RegisterRoutes(authRouter)
 	imageGalleryHandler.RegisterRoutes(authRouter)
 	moodHandler.RegisterRoutes(authRouter)
+	connectionLister := providerconnections.NewLister(listingHTTPClient, s.config.LLMBackend == "mock")
 	connectionsHandler := providerconnections.NewHandler(
 		connectionStore,
-		providerconnections.NewLister(listingHTTPClient, s.config.LLMBackend == "mock"),
+		connectionLister,
 		connectionPresets,
 		reauth.New(dataStore),
 		s.logger,
@@ -527,6 +531,8 @@ func (s *Server) setupRoutes() {
 		Turns:           agentTurnStarter{agent: agent},
 		TurnRevisions:   agentTurnStarter{agent: agent},
 		Attachments:     newAgentAttachmentIngester(agent, dataStore),
+		ProviderConnections: providerconnections.NewProvisioner(
+			connectionStore, connectionLister, connectionPresets, keyResolver.AccountsSupplyKeys()),
 	})
 
 	// Register role routes (protected with admin role middleware)
@@ -576,6 +582,20 @@ func mountAccountKeyRoutes(router *mux.Router, resolver providerkeys.Resolver, r
 		r.RegisterRoutes(router)
 	}
 	return true
+}
+
+// connectionBaseHTTPClient is the client requests to a provider connection's
+// own address are built on. Under a non-vendor LLM_BACKEND base is the
+// deny-network client, kept as it is for every provider. Otherwise, with
+// publicOnly, it connects to public addresses only and follows redirects only
+// within the same origin (netguard), so an address an account chose can't
+// reach this deployment's own network (ADR 0x027); without it, base (nil, the
+// default client).
+func connectionBaseHTTPClient(base *http.Client, publicOnly bool) *http.Client {
+	if base != nil || !publicOnly {
+		return base
+	}
+	return netguard.NewHTTPClient(netguard.PublicOnlyControl, 0)
 }
 
 // pluginEmbedder builds the embedding function handed to plugins through

@@ -23,6 +23,7 @@ import (
 	"github.com/gorilla/mux"
 	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
+	"github.com/theimaginaryfoundation/what-iff/internal/providerconnections"
 	"github.com/theimaginaryfoundation/what-iff/internal/storage"
 	"go.uber.org/zap"
 )
@@ -69,6 +70,13 @@ type Deps struct {
 	// The attachment it returns goes on the UserTurn's message. It is nil when the
 	// server was built without an agent; callers must check before use.
 	Attachments AttachmentIngester
+	// ProviderConnections manages a user's provider connections (ADR 0x027) for
+	// a plugin that provisions them on the user's behalf, from a backend that
+	// holds its users' keys, say. It checks a connection exactly as the routes
+	// do and keeps to the deployment's address policy. Where the deployment
+	// supplies the keys, it refuses connections to the built-in providers,
+	// whose models would run on the deployment's keys.
+	ProviderConnections *providerconnections.Provisioner
 }
 
 // UserTurn is one message to answer as if the user had sent it in the app.
