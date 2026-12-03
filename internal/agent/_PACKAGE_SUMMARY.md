@@ -422,6 +422,12 @@ Subpackages: `provider/` (model context & SDK mapping), `tools/` (per-tool imple
   A job id as its `filter` reads that one job in full (whole prompt, model, skills, parameters and values, any status), which is how the model sees a prompt before rewriting it.
   Auto mood selection does not run in a sandboxed chat (`autoMoodSelectionSkipped`); its `change_mood` picks only its own personality's modes, refuses `model_override`, and mood rituals are not loaded.
   In every chat, dispatch refuses a tool the model was not offered that turn (`setOfferedTools`, recorded on every generation path including the sub-agent loops).
+- **Content moderation seam (`moderation_seam.go`, ADR 0x055):** `moderateTurnText`, unset here, lets another build check a turn's text and refuse the turn; nil checks nothing.
+  Input is checked before anything is stored or started on a new send (`HandleUserMessage`), a retry and a regenerate (before any reply is taken back), and, for a run nothing checked first (`HandleUserMessageSync`, any later path), as the run starts (`moderateRunInput`, person's messages only; `ChatMessage.ModerationChecked` stops a second check).
+  Output is checked with the reply's final text in `finishGeneration` and the local-model path, before `saveAgentResponse`.
+  A block is a `*models.ContentBlockedError` (`ErrContentBlocked`); a seam error is `ErrModerationUnavailable` (fail closed is the build's choice).
+  A failed run records `content_blocked` / `moderation_unavailable` on its job (`failureCode`) and keeps no partial reply (`failsWithoutPartial`); a streamed draft may already have been read.
+  The app's send and retry routes and the webhook user mode answer 451 / 503 through `handlerutils.RespondIfModerationRefused`.
 - **Tool allowlist seam (`tool_allowlist_seam.go`):** `toolAllowlistForChat`, unset here, lets another build give a chat turn a fixed set of tools by name; nil means no restriction.
   `buildTurnToolPolicy` applies it after every other rule and before the tools-enabled early return, disabling each catalog tool it leaves out, so vendor-native web search follows `web_search`.
   The turn-only tools (`turnOnlyToolSpecs`) and MCP tools are filtered by `restrictToAllowlist` where their specs are assembled, on every path (including the Responses and mock paths); MCP tools are admitted only by full name.

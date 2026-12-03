@@ -121,6 +121,18 @@ func (s instrumentedLister) ListObjects(ctx context.Context, prefix string) ([]O
 	return out, err
 }
 
+// ListObjectPage is timed as list_objects. It pages when the wrapped store does.
+func (s instrumentedLister) ListObjectPage(ctx context.Context, prefix, startAfter string, max int) ([]ObjectInfo, error) {
+	pager, ok := s.lister.(ObjectPageLister)
+	if !ok {
+		return nil, ErrPagingUnsupported
+	}
+	done := s.time(ctx, opListObjects)
+	out, err := pager.ListObjectPage(ctx, prefix, startAfter, max)
+	done(err)
+	return out, err
+}
+
 var (
 	_ StreamUploader   = instrumentedStore{}
 	_ StreamDownloader = instrumentedStore{}

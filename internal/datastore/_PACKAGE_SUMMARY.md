@@ -8,6 +8,11 @@ Application **repository layer** over Ent: CRUD, ownership checks, pagination, v
 
 - **`Datastore`** (`datastore.go`): holds `*ent.Client`, `*sql.DB` for raw queries, logger, optional **`telemetry.Metrics`** (for datastore counters such as context-item persist failures), and **`tokenCrypto`** for encrypting OAuth/API tokens at rest (`token_crypto.go`).
 - **Per-domain files** (each adds methods on `Datastore`):
+  - `accountdeletion.go` (`internal/accountdeletion`): the `account_deletions` row (code request, scheduled deletion, then tombstone) and the `users.deletion_scheduled_for` lock.
+    `ScheduleAccountDeletion` and `RestoreAccountDeletion` change the row and the lock in one transaction; restore is refused once the purge is due or claimed.
+    `ClaimDueAccountDeletion` claims a due row with a conditional update, so of several instances exactly one purges an account.
+    `ExecPurgeBatch` runs one batched DELETE the purge builds in the database's dialect, and `RefuseIfAccountPendingDeletion` is the lock check background paths use.
+    Times are stored in UTC so the due and claim comparisons also hold on SQLite.
   - `agent_prompt.go` (ADR 0x042): agent prompts a running turn waits on; `AnswerAgentPrompt` and `CloseAgentPrompt` are conditional on the prompt still pending, so two answers (or an answer and the expiry) cannot both land.
   - `job_steer.go` (ADR 0x042): `ClaimSteerMessages` takes the follow-ups queued behind a running turn, claiming each steer job with a conditional update (ended cancelled, `delivered_to_running_turn`).
   - `toolcall_app.go` (ADR 0x042): `GetChatToolCall` loads a saved tool call of the account's chat (an MCP App's view is served through it); `setToolCallFields` saves `ToolCall.App`; `SetToolCallAppModelContext` replaces the App's `model_context`.

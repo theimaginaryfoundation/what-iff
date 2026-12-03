@@ -75,6 +75,13 @@ func (User) Fields() []ent.Field {
 		field.String("refresh_token_id").
 			Optional().
 			Sensitive(),
+		// Set while the account is scheduled for deletion (internal/accountdeletion): the account
+		// is locked until then, and the purge runs after it. Restoring clears it. Kept on the user
+		// row, which every authenticated request already loads, so the lock costs no extra query.
+		field.Time("deletion_scheduled_for").
+			Optional().
+			Nillable().
+			Comment("When the account's scheduled deletion runs; null when none is scheduled"),
 	}, userPrivateFields()...)
 }
 

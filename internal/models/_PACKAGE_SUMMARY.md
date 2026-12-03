@@ -37,6 +37,7 @@
   It is kept by hand and has no OpenAI synthesis model, since those shut down 2027-01-06.
   `ResolveSpeechModel` decides a new model's kind and voices (the table's for a model it knows), and `NormalizeSpeechVoices` checks a voice list; both connection and catalog models go through them.
 - **Per-turn options (`turn_options.go`):** `TurnOptions` (pre/post context, a one-turn model id, an output cap) rides on `ChatMessage.TurnOptions`, which is request-only (`json:"-"`, no column) like `ChatMessage.Steer`.
+- **Moderation refusals (`moderation.go`, ADR 0x055):** `ContentBlockedError` (stage, categories, strikes, limit, suspended; `errors.Is` `ErrContentBlocked`) and `ErrModerationUnavailable` are what the agent's moderation seam returns; `ContentBlockedDetails` is the `content_blocked` error's `details`, and `ChatMessage.ModerationChecked` is request-only like `TurnOptions`.
   Pre context is trusted as system instruction and post context as developer/user text, so an extension passes only text it vouches for; `HasContext` reports either, and `MinTurnMaxOutputTokens` is the cap's floor.
   Nil on every ordinary message; the nil-safe accessors (`TurnPreContext` and the rest) let callers read it without a check.
   `MemoryRecall` / `MemorySave` (`*bool`, nil = usual) switch memory recall and saving off for one turn; `RecallsMemory` / `SavesMemory` read them.

@@ -101,6 +101,15 @@ const (
 	// confirm it (for example with the current password), and that confirmation
 	// was missing or wrong. Answered with 403, not 401: the session is valid.
 	ErrCodeReauthenticationRequired = "reauthentication_required"
+	// ErrCodeAccountPendingDeletion: the account is scheduled for deletion and locked. Every
+	// authenticated route but the deletion status/restore ones answers it with 403; the client
+	// shows the restore screen. Details is {"scheduled_for": "<RFC 3339>"}.
+	ErrCodeAccountPendingDeletion = "account_pending_deletion"
+	// ErrCodeAccountDeletionCodeInvalid: the account-deletion code was wrong, expired or used up.
+	ErrCodeAccountDeletionCodeInvalid = "account_deletion_code_invalid"
+	// ErrCodeAccountDeletionNotSelfService: this account's deletion is managed elsewhere (for
+	// example by the partner that provisioned it), so it cannot be requested here.
+	ErrCodeAccountDeletionNotSelfService = "account_deletion_not_self_service"
 
 	// Why a provider connection could not be made: listing the provider's
 	// models failed (ADR 0x027). Details is {"preset": "<id>"}.
@@ -144,6 +153,15 @@ const (
 	// chat names none and the account has no default, since it has not enabled
 	// one yet.
 	ErrCodeNoModelSelected = "no_model_selected"
+	// ErrCodeContentBlocked: the deployment's content moderation refused the
+	// turn (451): the message was not stored, or the run failed without saving
+	// its reply. Details is {"stage": "input"|"output", "categories": [...],
+	// "strikes": n, "strike_limit": n, "suspended": bool}; a deployment that
+	// counts no strikes sends 0 for both.
+	ErrCodeContentBlocked = "content_blocked"
+	// ErrCodeModerationUnavailable: the deployment refuses turns it cannot
+	// check, and its content moderation could not run (503). Retry later.
+	ErrCodeModerationUnavailable = "moderation_unavailable"
 )
 
 // AllErrorCodes is every code this API can emit. It is the source the
@@ -182,6 +200,9 @@ var AllErrorCodes = []string{
 	ErrCodeClipTooLong,
 	ErrCodeVoiceUnavailable,
 	ErrCodeReauthenticationRequired,
+	ErrCodeAccountPendingDeletion,
+	ErrCodeAccountDeletionCodeInvalid,
+	ErrCodeAccountDeletionNotSelfService,
 	ErrCodeProviderUnreachable,
 	ErrCodeProviderKeyRejected,
 	ErrCodeProviderIncompatible,
@@ -194,6 +215,8 @@ var AllErrorCodes = []string{
 	ErrCodeConnectionNameTaken,
 	ErrCodeModelNameTaken,
 	ErrCodeNoModelSelected,
+	ErrCodeContentBlocked,
+	ErrCodeModerationUnavailable,
 	ErrCodeMCPOAuthNotRequired,
 	ErrCodeMCPOAuthClientIDRequired,
 	ErrCodeMCPOAuthDiscoveryFailed,

@@ -748,12 +748,27 @@ func (a *Agent) HandleUserMessage(ctx context.Context, request models.ChatMessag
 	ctx = metering.WithTurnSource(ctx, turnSource)
 	// Extract user ID from context
 	userID, _ := middleware.GetUserIDFromContext(ctx)
+	if err := a.refuseLockedAccount(ctx, userID); err != nil {
+		return nil, err
+	}
 	// A turn that names a model the sender cannot use fails here, before anything is stored
 	// (ErrTurnModelUnavailable), rather than as a failed job or on the chat's model.
 	if id := request.TurnOptions.TurnModelID(); id != nil {
 		if _, err := a.turnModel(ctx, userID, *id); err != nil {
 			return nil, err
 		}
+	}
+
+	// The build's moderation check (if any) runs before anything is stored: a blocked message is
+	// not saved and starts nothing (ContentBlockedError).
+	if err := a.moderate(ctx, ModerationCheck{
+		Stage:  ModerationStageInput,
+		Path:   ModerationPathSend,
+		UserID: userID,
+		ChatID: request.ChatID,
+		Text:   request.Message,
+	}); err != nil {
+		return nil, err
 	}
 
 	// A client may still send a retired system ritual; it has no row to link to.
@@ -769,6 +784,7 @@ func (a *Agent) HandleUserMessage(ctx context.Context, request models.ChatMessag
 	}
 	// Request-only, never stored: carried to the turn in memory (nil on an ordinary send).
 	chatMessage.TurnOptions = request.TurnOptions
+	chatMessage.ModerationChecked = moderateTurnText != nil
 
 	// Create a job for asynchronous processing
 	newJob, err := a.ds.CreateJob(ctx, userID, models.Job{
@@ -891,6 +907,9 @@ func (a *Agent) RetryUserChatMessage(ctx context.Context, chatID, messageID uuid
 		}, nil
 	}
 
+	if err := a.moderateSavedUserMessage(detachedCtx, userID, msg, ModerationPathRetry); err != nil {
+		return nil, err
+	}
 	return a.rerunUserMessage(detachedCtx, userID, msg, "retry")
 }
 
@@ -1143,6 +1162,14 @@ func (a *Agent) handleUserMessage(ctx context.Context, chatJob *models.Job, chat
 		zap.String("user_id", chatJob.UserID.String()),
 		zap.String("chat_message_id", chatMessage.ID.String()))
 
+	// A run whose start did not check its message (a scheduled or synchronous run) checks it here.
+	if err := a.moderateRunInput(ctx, chatJob, chatMessage); err != nil {
+		a.logger.Info("moderation refused the run's message",
+			zap.String("job_id", chatJob.ID.String()), zap.Error(err))
+		a.setJobStatusFailed(ctx, chatJob, err)
+		return nil, err
+	}
+
 	// Turn gate: wait until earlier turns in this chat have finished, so this one builds its context
 	// on their replies and never races their writes to shared chat/personality state (#254).
 	releaseTurn, err := a.awaitUserChatTurn(ctx, chatJob, chatMessage.ChatID)
@@ -1234,6 +1261,12 @@ func (a *Agent) handleUserMessage(ctx context.Context, chatJob *models.Job, chat
 			}
 			a.recordCancelledChatUsage(persistCtx, chatJob, chatMessage, chatCtx, modelContext, qd, err, resultID)
 			return nil, context.Canceled
+		}
+		if failsWithoutPartial(err) {
+			// A reply moderation refused is not kept, not even the part that streamed.
+			a.logger.Info("moderation refused the reply", zap.String("job_id", chatJob.ID.String()), zap.Error(err))
+			a.setJobStatusFailed(ctx, chatJob, err)
+			return nil, err
 		}
 		a.logger.Error("failed to generate assistant response", zap.Error(err))
 		a.setJobStatusFailedWithPartial(ctx, chatJob, chatMessage, chatCtx, err)
@@ -1494,6 +1527,10 @@ func (a *Agent) finishGeneration(ctx context.Context, userID uuid.UUID, chatMess
 	// really happened and the provider will bill for it, so it stays counted even though
 	// the turn is about to fail. Only the blank assistant row is prevented.
 	if err := a.assertGenerationProducedOutput(opts.provider, chatCtx, result, generatedAttachments); err != nil {
+		return nil, nil, err
+	}
+
+	if err := a.moderateReply(ctx, userID, chatMessage, chatCtx, result.Text); err != nil {
 		return nil, nil, err
 	}
 
@@ -1872,6 +1909,10 @@ func (a *Agent) generateAssistantForMessageLocal(ctx context.Context, userID uui
 
 	// See runGeneration: guard after metrics so a failed turn still counts its work.
 	if err := a.assertGenerationProducedOutput("local model", chatCtx, result, generatedAttachments); err != nil {
+		return nil, nil, err
+	}
+
+	if err := a.moderateReply(ctx, userID, chatMessage, chatCtx, result.Text); err != nil {
 		return nil, nil, err
 	}
 

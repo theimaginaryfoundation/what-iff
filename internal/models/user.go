@@ -41,6 +41,9 @@ type UserResponse struct {
 	Theme                     string     `json:"theme,omitempty"`
 	CreatedAt                 time.Time  `json:"created_at"`
 	UpdatedAt                 time.Time  `json:"updated_at"`
+	// DeletionScheduledFor is set while the account is scheduled for deletion and locked
+	// (internal/accountdeletion). The client shows only the restore screen while it is set.
+	DeletionScheduledFor *time.Time `json:"deletion_scheduled_for,omitempty"`
 }
 
 // TokenPair represents a pair of access and refresh tokens

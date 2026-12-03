@@ -23,6 +23,8 @@
     It first confirms the rows are actually gone (`ExistingFileAttachmentIDs`), so a cascade that did not fire never strips a surviving row.
     Best effort: failures are logged and counted, never returned.
   - `PurgeUserObjects` removes the whole `users/{id}/` prefix and the account's export bundles under `exports/{id}/` (`UserExportPrefix`; `accountexport` writes there via `ExportBundleRoot`) after account deletion.
+  - `PurgeAccountObjects` does the same for the account purge (`internal/accountdeletion`) but fails on any listing or delete error, so the purge retries.
+    Both walk a store that implements `ObjectPageLister` (S3 and local) one page of keys at a time, so memory stays bounded however many objects an account has.
     It falls back to releasing the known rows when the store cannot list `users/{id}/`.
 - **Streaming upload** (`stream.go`): `StreamUploader` and the `UploadStream` helper store an object read from an `io.Reader` without holding it whole.
   S3 uploads it in 8 MiB multipart parts (one part's buffer in memory; a single-part object is a plain `PutObject`) and aborts the multipart upload on any failure, on its own context so a timed-out job still cleans up.

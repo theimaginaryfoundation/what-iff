@@ -3,6 +3,7 @@ package user
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 	"time"
@@ -50,6 +51,12 @@ type Handler struct {
 	// imageGenerationProviders lists the image vendors the caller holds a key for,
 	// reported with the user's preferences. Nil reports none.
 	imageGenerationProviders func(ctx context.Context) []string
+	// purgeAccount, when set, is how DeleteUser deletes the account: the same full purge the
+	// scheduled deletion runs (internal/accountdeletion), covering tables no cascade reaches.
+	purgeAccount func(ctx context.Context, userID uuid.UUID) error
+	// immediateDeletionOff refuses DeleteUser: outside test and regression deployments an
+	// account is deleted only through the verified flow under /account/deletion.
+	immediateDeletionOff bool
 }
 
 // NewHandler creates a new Handler instance.
@@ -66,6 +73,14 @@ func NewHandler(store userStore, logger *zap.Logger, allowedEmails []string, env
 // image_generation_providers on the preferences responses are found for a request.
 func (h *Handler) WithImageGenerationProviders(providers func(ctx context.Context) []string) *Handler {
 	h.imageGenerationProviders = providers
+	return h
+}
+
+// WithImmediateDeletion makes DeleteUser delete the account through purge (the account-deletion
+// purge) when allowed, and refuse it with 403 when not.
+func (h *Handler) WithImmediateDeletion(purge func(ctx context.Context, userID uuid.UUID) error, allowed bool) *Handler {
+	h.purgeAccount = purge
+	h.immediateDeletionOff = !allowed
 	return h
 }
 
@@ -294,6 +309,27 @@ func (h *Handler) DeleteUser(w http.ResponseWriter, r *http.Request) {
 	userID, ok := middleware.GetUserIDFromContext(r.Context())
 	if !ok {
 		handlerutils.RespondWithError(w, h.logger, http.StatusUnauthorized, handlerutils.CodeNotSet, "Unauthorized", nil)
+		return
+	}
+
+	// Immediate deletion: no code, no grace period. Served only in test and regression
+	// deployments (e2e clean-up); everywhere else an account is deleted through the verified,
+	// restorable flow under /account/deletion.
+	if h.immediateDeletionOff {
+		handlerutils.RespondWithError(w, h.logger, http.StatusForbidden, handlerutils.CodeNotSet,
+			"Deleting an account needs a code sent to its email: use Profile & Settings > Delete account", nil)
+		return
+	}
+	if h.purgeAccount != nil {
+		if err := h.purgeAccount(r.Context(), userID); err != nil {
+			if errors.Is(err, datastore.ErrUserNotFound) {
+				handlerutils.RespondWithError(w, h.logger, http.StatusNotFound, handlerutils.CodeNotSet, "User not found", nil)
+				return
+			}
+			handlerutils.RespondWithError(w, h.logger, http.StatusInternalServerError, handlerutils.CodeNotSet, "Error deleting user account", err)
+			return
+		}
+		handlerutils.RespondWithJSON(w, h.logger, http.StatusOK, map[string]string{"message": "User account deleted successfully"})
 		return
 	}
 

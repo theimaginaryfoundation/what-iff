@@ -29,6 +29,8 @@ export interface UserResponse {
   theme?: 'light' | 'dark' | 'system';
   created_at: string;
   updated_at: string;
+  /** Set while the account is scheduled for deletion and locked; only the restore screen works. */
+  deletion_scheduled_for?: string;
 }
 
 export interface LoginResponse {

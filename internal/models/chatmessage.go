@@ -66,6 +66,9 @@ type ChatMessage struct {
 	// TurnOptions is request-only too, and never stored: per-turn settings for the turn this
 	// message starts (see TurnOptions). Nil on every ordinary message.
 	TurnOptions *TurnOptions `json:"-"`
+	// ModerationChecked is in-memory only: the build's moderation check (if any) already passed
+	// this message on the path that started its run, so the run does not check it again.
+	ModerationChecked bool `json:"-"`
 	// ExcludeFromMemory is set (stored, never in the API) on both messages of a turn sent with
 	// memory saving off (TurnOptions.MemorySave false): a checkpoint whose conversation includes a
 	// flagged message extracts no memories. A partial reply saved when such a turn is stopped or
