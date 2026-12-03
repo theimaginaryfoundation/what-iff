@@ -185,7 +185,7 @@ func TestPresignBundle_EmailsAppLinksWhenConfigured(t *testing.T) {
 	got, err := links.Verify(strings.TrimPrefix(url, "https://app.test/api"+exportlink.RoutePrefix))
 	require.NoError(t, err)
 	assert.Equal(t, key, got)
-	assert.WithinDuration(t, time.Now().Add(presignTTL), expires, time.Minute, "the link keeps the promised 24 hours")
+	assert.WithinDuration(t, time.Now().Add(72*time.Hour), expires, time.Minute, "emailed links last three days")
 }
 
 func TestExportOwner(t *testing.T) {

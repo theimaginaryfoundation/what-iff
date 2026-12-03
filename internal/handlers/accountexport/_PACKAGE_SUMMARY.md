@@ -27,7 +27,7 @@ Authenticated user account portability: ZIP export by email and additive ZIP imp
 ## Non-obvious decisions
 - Export download URLs are emailed only and never stored on the `Job` response.
 - **Emailed links outlive the signing credentials.**
-  A presigned S3 URL dies when the credentials that signed it expire, and ECS task-role credentials rotate every few hours, well inside the promised 24 hours.
+  A presigned S3 URL dies when the credentials that signed it expire, and ECS task-role credentials rotate every few hours, well inside the promised 72 hours (`presignTTL`, for both exports).
   With `PUBLIC_API_URL` set (`UseDownloadLinks`), `presignBundle` emails an API link holding a signed token (object key + expiry, `internal/exportlink`) instead.
   Opening it presigns afresh for 15 minutes and redirects, so the pod never proxies the bytes; on a local store it serves the file with `http.ServeContent`, so a self-hosted install's logged link works too.
   The token is still the only credential and still only emailed; the route checks the key is an `exports/{userID}/*.zip` object, answers 410 when the link has expired or the export is gone, records `downloaded` in the owner's activity log, and is kept out of traces.

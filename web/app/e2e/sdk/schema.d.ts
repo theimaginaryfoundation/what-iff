@@ -9112,7 +9112,7 @@ export interface paths {
         };
         /**
          * Open an emailed export download link (public)
-         * @description The link an account or files export email carries when the deployment sets PUBLIC_API_URL. The token is signed by the server, names one export object and expires with the link (24 hours); it is the only credential, so no sign-in is needed, and it is only ever sent by email. A valid link redirects (302) to a freshly presigned storage URL that lives 15 minutes, or, on a local file store, serves the ZIP itself. Answers are no-store and no-referrer, and the path is kept out of traces. A use without a Range header is recorded as `downloaded` in the owner's account activity.
+         * @description The link an account or files export email carries when the deployment sets PUBLIC_API_URL. The token is signed by the server, names one export object and expires with the link (72 hours); it is the only credential, so no sign-in is needed, and it is only ever sent by email. A valid link redirects (302) to a freshly presigned storage URL that lives 15 minutes, or, on a local file store, serves the ZIP itself. Answers are no-store and no-referrer, and the path is kept out of traces. A use without a Range header is recorded as `downloaded` in the owner's account activity.
          */
         get: {
             parameters: {
