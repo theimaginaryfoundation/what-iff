@@ -65,3 +65,19 @@ export function parseExpressionCandidatesProgress(progress: string | undefined |
     return null;
   }
 }
+
+/**
+ * An agent's generate_expressions run in a chat (`GET /chat/{chatId}/expression-runs`). The chat
+ * shows a candidates card for a run no tool call in the thread shows: a turn stopped mid-tool, or
+ * before its reply was saved, saves no tool call, but its run carries on.
+ */
+export interface ChatExpressionRun {
+  job_id: string;
+  status: 'pending' | 'processing' | 'complete';
+  personality_id: string;
+  personality_name?: string;
+  /** The portraits once the run is complete; empty before. */
+  candidates: { candidate_id: string; expression: string }[];
+  created_at: string;
+}
+

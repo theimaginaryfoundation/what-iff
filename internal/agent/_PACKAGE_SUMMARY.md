@@ -357,6 +357,8 @@ Subpackages: `provider/` (model context & SDK mapping), `tools/` (per-tool imple
   It is offered only on an interactive turn (`disableLiveUserOnlyToolsWithoutHuman`, like the approval tools): a scheduled run, webhook or relay turn has nobody to choose on the card, and the handler refuses there too.
   With a ready result it shows the model each candidate's thumbnail (`tools.AddResultImage`), so the agent can say how they came out.
   On later turns its carried-over result is replaced by where each candidate stands now (`withExpressionCandidateStates`, `expression_candidates_replay.go`): kept (as which expression), discarded, or not decided yet, read fresh on every build.
+  A stopped standard turn saves no tool calls, so the run (which carries on) would have no card: `ChatExpressionRuns` (`expression_chat_runs.go`) turns the chat's agent runs into what `GET /chat/{chatId}/expression-runs` lists, and the web app shows a card for each run no tool call shows.
+  The agent is not told about such a run on later turns, as there is no result to replay.
   That is how the agent learns what the person chose on the card.
   `SweepExpressionCandidates` (`expression_candidates_sweep.go`, started hourly by the server) deletes the unkept candidates of tagged runs (`origin` agent or modal) after 7 days, and leaves any the person kept, made the cover, moved, renamed or attached to a message.
   Untagged modal runs from before tagging are never swept.

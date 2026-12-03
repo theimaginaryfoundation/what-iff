@@ -7718,6 +7718,46 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
 
+  /chat/{chatId}/expression-runs:
+    get:
+      summary: An agent's expression runs in a chat
+      description: >-
+        The chat's newest `generate_expressions` runs (at most 20, newest first) that are still
+        generating or have portraits to keep: failed, cancelled and swept runs are left out. The
+        web app shows a candidates card for each run that no tool call in the thread already
+        shows. A turn stopped while the tool waited, or before its reply was saved, saves no tool
+        call, but its run carries on.
+      tags: [Chat Management]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: chatId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: The chat's runs; empty for another account's chat
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ChatExpressionRun'
+        '400':
+          description: Invalid chat ID
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /chat/{chatId}/background-notices/{noticeId}/dismiss:
     post:
       summary: Dismiss a background notice
@@ -13427,6 +13467,37 @@ components:
             for a scheduled run only: a webhook background run or the onboarding welcome is an
             agent_job_run with no message_id too, but has none.
 
+    ChatExpressionRun:
+      type: object
+      description: An agent's generate_expressions run in a chat.
+      properties:
+        job_id:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum: [pending, processing, complete]
+        personality_id:
+          type: string
+          format: uuid
+        personality_name:
+          type: string
+        candidates:
+          type: array
+          description: The run's portraits once it is complete; empty before.
+          items:
+            type: object
+            properties:
+              candidate_id:
+                type: string
+                format: uuid
+              expression:
+                type: string
+            required: [candidate_id, expression]
+        created_at:
+          type: string
+          format: date-time
+      required: [job_id, status, personality_id, candidates, created_at]
     BackgroundNotice:
       type: object
       required: [id, chat_id, step, code, count, created_at, updated_at]

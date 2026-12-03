@@ -45,3 +45,32 @@ func TestListSweepableExpressionCandidateJobs(t *testing.T) {
 	require.Equal(t, modal, jobs[1].ID)
 	require.Equal(t, userID, jobs[0].UserID)
 }
+
+func TestListChatExpressionCandidateJobs(t *testing.T) {
+	ds, cleanup := newJobTestDatastore(t)
+	defer cleanup()
+	ctx := context.Background()
+	userID := createJobTestUser(t, ds)
+	other := createJobTestUser(t, ds)
+	chatID := uuid.New()
+	inChat := `{"mode":"candidates","origin":"agent","chat_id":"` + chatID.String() + `"}`
+
+	older := createExpressionCandidateTestJob(t, ds, userID, uuid.NewString(), inChat, models.JobStatusComplete, time.Now())
+	newer := createExpressionCandidateTestJob(t, ds, userID, uuid.NewString(), inChat, models.JobStatusProcessing, time.Now())
+	// Not listed: another chat, the modal, another account.
+	createExpressionCandidateTestJob(t, ds, userID, uuid.NewString(), `{"mode":"candidates","origin":"agent","chat_id":"`+uuid.NewString()+`"}`, models.JobStatusComplete, time.Now())
+	createExpressionCandidateTestJob(t, ds, userID, uuid.NewString(), `{"mode":"candidates","origin":"modal","chat_id":"`+chatID.String()+`"}`, models.JobStatusComplete, time.Now())
+	createExpressionCandidateTestJob(t, ds, other, uuid.NewString(), inChat, models.JobStatusComplete, time.Now())
+
+	jobs, err := ds.ListChatExpressionCandidateJobs(ctx, userID, chatID, 10)
+	require.NoError(t, err)
+	got := []uuid.UUID{}
+	for _, j := range jobs {
+		got = append(got, j.ID)
+	}
+	require.ElementsMatch(t, []uuid.UUID{older, newer}, got)
+
+	jobs, err = ds.ListChatExpressionCandidateJobs(ctx, userID, chatID, 1)
+	require.NoError(t, err)
+	require.Len(t, jobs, 1)
+}

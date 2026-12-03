@@ -63,6 +63,8 @@ type ExpressionCandidatesProgress struct {
 	Origin string `json:"origin,omitempty"`
 	// ChatID is the thread an agent run was started from.
 	ChatID *uuid.UUID `json:"chat_id,omitempty"`
+	// PersonalityName names the personality an agent run was for, for the chat card's heading.
+	PersonalityName string `json:"personality_name,omitempty"`
 	// Requested is how many leading Expressions the agent asked for; the rest only padded the
 	// grid's prompt, and those cells are never uploaded, so Candidates holds the requested ones.
 	Requested int `json:"requested,omitempty"`
@@ -88,9 +90,10 @@ func ParseExpressionCandidatesProgress(progress string) (ExpressionCandidatesPro
 
 // expressionCandidatesRun is what an agent-started run adds to a candidate job.
 type expressionCandidatesRun struct {
-	origin    string
-	chatID    *uuid.UUID
-	requested int
+	origin          string
+	chatID          *uuid.UUID
+	personalityName string
+	requested       int
 	// onGenerated runs once, after the candidates are recorded on the job (the run succeeded and
 	// the person can see them). generate_expressions bills there, so a failed run costs nothing.
 	onGenerated func(ctx context.Context, candidates []ExpressionCandidate)
@@ -114,6 +117,7 @@ func (r expressionCandidatesRun) progress(keys []string, referenceImageID *uuid.
 		Candidates:       candidates,
 		Origin:           r.origin,
 		ChatID:           r.chatID,
+		PersonalityName:  r.personalityName,
 		Requested:        r.requested,
 	}
 }

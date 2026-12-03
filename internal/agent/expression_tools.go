@@ -172,9 +172,10 @@ func (a *Agent) generateExpressionsTool(ctx context.Context, chatCtx *chatContex
 	chatID := chat.ID
 	source := metering.TurnSourceFromContext(ctx)
 	run := expressionCandidatesRun{
-		origin:    ExpressionCandidatesOriginAgent,
-		chatID:    &chatID,
-		requested: len(args.Keys),
+		origin:          ExpressionCandidatesOriginAgent,
+		chatID:          &chatID,
+		personalityName: person.Name,
+		requested:       len(args.Keys),
 		onGenerated: func(runCtx context.Context, _ []ExpressionCandidate) {
 			a.billExpressionGrid(runCtx, qd, chat.UserID, chatID, person.ID, source)
 		},
