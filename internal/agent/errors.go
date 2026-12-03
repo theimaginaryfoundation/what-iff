@@ -32,6 +32,10 @@ func failureCode(err error) string {
 		return models.ErrCodeQuotaExceeded
 	case errors.Is(err, ErrNoModelSelected):
 		return models.ErrCodeNoModelSelected
+	case errors.Is(err, ErrContentBlocked):
+		return models.ErrCodeContentBlocked
+	case errors.Is(err, ErrModerationUnavailable):
+		return models.ErrCodeModerationUnavailable
 	}
 	return ""
 }

@@ -37,6 +37,13 @@ func TestAgentTurnStarterRejectsARevisionWithoutAUserOrMessage(t *testing.T) {
 	assert.ErrorIs(t, err, errTurnMissingTarget)
 }
 
+func TestAgentCompleterRejectsACompletionWithoutAUser(t *testing.T) {
+	// A nil agent proves the guard runs before any agent call.
+	var s plugins.Completer = agentTurnStarter{}
+	_, err := s.Complete(context.Background(), models.CompletionRequest{ModelID: uuid.New()})
+	assert.ErrorIs(t, err, errTurnMissingTarget)
+}
+
 func TestAgentAttachmentIngesterRejectsAFileWithoutAUserChatNameOrBytes(t *testing.T) {
 	// A nil agent and datastore prove the guards run before either is touched.
 	s := agentAttachmentIngester{}

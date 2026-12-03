@@ -547,6 +547,7 @@ func (s *Server) setupRoutes() {
 		AccountDeletion: accountDeletionService,
 		TurnRevisions:   agentTurnStarter{agent: agent},
 		Attachments:     newAgentAttachmentIngester(agent, dataStore),
+		Completions:     agentTurnStarter{agent: agent},
 	})
 
 	// Register role routes (protected with admin role middleware)
