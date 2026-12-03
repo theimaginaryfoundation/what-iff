@@ -1,6 +1,35 @@
 package models
 
-import "time"
+import (
+	"time"
+
+	"github.com/google/uuid"
+)
+
+// JobTypeExpressionGrid is the job type of expression-grid runs (the default grid and candidate
+// runs). The agent package re-exports it; the datastore queries by it.
+const JobTypeExpressionGrid = "expression_grid"
+
+// Markers of an expression candidates run in its Job.Progress JSON (agent.ExpressionCandidatesProgress),
+// which the datastore matches as substrings because the progress is opaque text. They are the
+// exact output of encoding/json for those fields; the agent package tests that a serialised
+// progress contains them, so renaming a field there fails a test instead of silently emptying
+// the queries.
+const ExpressionRunSweptMarker = `"swept_at"`
+
+// Origins of an expression candidates run (its progress "origin").
+const (
+	// ExpressionRunOriginAgent: started by an agent with generate_expressions.
+	ExpressionRunOriginAgent = "agent"
+	// ExpressionRunOriginModal: started by the personality page's Generate modal.
+	ExpressionRunOriginModal = "modal"
+)
+
+// ExpressionRunOriginMarker matches a run of the given origin ("agent" or "modal").
+func ExpressionRunOriginMarker(origin string) string { return `"origin":"` + origin + `"` }
+
+// ExpressionRunChatMarker matches a run started from chatID.
+func ExpressionRunChatMarker(chatID uuid.UUID) string { return `"chat_id":"` + chatID.String() + `"` }
 
 // PersonalityMediaJobResponse is returned when a personality generation/media job is enqueued (HTTP 202).
 type PersonalityMediaJobResponse struct {

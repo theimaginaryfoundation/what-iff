@@ -2,7 +2,7 @@ import { AsyncPipe } from '@angular/common';
 import { ChangeDetectionStrategy, Component, computed, DestroyRef, effect, inject, input, signal, untracked } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { forkJoin, Observable, of } from 'rxjs';
-import { catchError, map, switchMap } from 'rxjs/operators';
+import { catchError, finalize, map, switchMap } from 'rxjs/operators';
 
 import { parseExpressionCandidatesProgress } from '../../../../core/models/personality-media-job.model';
 import { PersonalityExpression } from '../../../../core/models/personality.model';
@@ -235,20 +235,24 @@ export class ExpressionCandidatesCardComponent {
             catchError(() => of({ outcomes, rows: null })),
           ),
         ),
+        // However the save ends (even an unexpected error), the card is usable again.
+        finalize(() => this.saving.set(false)),
         takeUntilDestroyed(this.destroyRef),
       )
-      .subscribe(({ outcomes, rows }) => {
-        this.candidates.update(cur => applySaveOutcomes(cur, outcomes, rows));
-        this.saving.set(false);
-        const failed = outcomes.filter(o => !o.done).length;
-        if (failed) {
-          const saved = outcomes.length - failed;
-          this.error.set(
-            saved
-              ? `${saved} saved, but ${failed} couldn't be. They're still marked; save again to retry.`
-              : "Couldn't save your choices. They're still marked; save again to retry.",
-          );
-        }
+      .subscribe({
+        next: ({ outcomes, rows }) => {
+          this.candidates.update(cur => applySaveOutcomes(cur, outcomes, rows));
+          const failed = outcomes.filter(o => !o.done).length;
+          if (failed) {
+            const saved = outcomes.length - failed;
+            this.error.set(
+              saved
+                ? `${saved} saved, but ${failed} couldn't be. They're still marked; save again to retry.`
+                : "Couldn't save your choices. They're still marked; save again to retry.",
+            );
+          }
+        },
+        error: () => this.error.set("Couldn't save your choices. They're still marked; save again to retry."),
       });
   }
 

@@ -9,7 +9,7 @@ import (
 // Background job types for personality tooling.
 // Kept separate from chat_message / agent_job_run in message.go.
 const (
-	JobTypeExpressionGrid        = "expression_grid"
+	JobTypeExpressionGrid        = models.JobTypeExpressionGrid
 	JobTypePersonalityPortrait   = "personality_portrait"
 	JobTypePersonalityGeneration = "personality_generation"
 )

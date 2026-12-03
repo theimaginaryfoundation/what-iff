@@ -73,10 +73,10 @@ type ExpressionCandidatesProgress struct {
 }
 
 // ExpressionCandidatesOriginAgent tags a candidate run an agent started (generate_expressions).
-const ExpressionCandidatesOriginAgent = "agent"
+const ExpressionCandidatesOriginAgent = models.ExpressionRunOriginAgent
 
 // ExpressionCandidatesOriginModal tags a candidate run the Generate modal started.
-const ExpressionCandidatesOriginModal = "modal"
+const ExpressionCandidatesOriginModal = models.ExpressionRunOriginModal
 
 // ParseExpressionCandidatesProgress decodes a candidate run's Job.Progress; ok is false for any
 // other payload.

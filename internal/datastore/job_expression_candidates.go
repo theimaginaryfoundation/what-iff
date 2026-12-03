@@ -11,8 +11,8 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 )
 
-// expressionGridJobType mirrors agent.JobTypeExpressionGrid (the datastore can't import agent).
-const expressionGridJobType = "expression_grid"
+// expressionGridJobType is models.JobTypeExpressionGrid, which agent.JobTypeExpressionGrid also is.
+const expressionGridJobType = models.JobTypeExpressionGrid
 
 // ListChatExpressionCandidateJobs lists the user's newest (up to limit) agent-started candidate runs
 // from chatID, newest first. The marker is the progress JSON's "chat_id"
@@ -25,8 +25,8 @@ func (d *Datastore) ListChatExpressionCandidateJobs(ctx context.Context, userID,
 		Where(
 			job.HasOwnerWith(user.ID(userID)),
 			job.JobTypeEQ(expressionGridJobType),
-			job.ProgressContains(`"origin":"agent"`),
-			job.ProgressContains(`"chat_id":"`+chatID.String()+`"`),
+			job.ProgressContains(models.ExpressionRunOriginMarker(models.ExpressionRunOriginAgent)),
+			job.ProgressContains(models.ExpressionRunChatMarker(chatID)),
 		).
 		Order(job.ByCreatedAt(sql.OrderDesc())).
 		Limit(limit).
@@ -56,8 +56,11 @@ func (d *Datastore) ListSweepableExpressionCandidateJobs(ctx context.Context, cu
 			job.JobTypeEQ(expressionGridJobType),
 			job.StatusEQ(job.StatusComplete),
 			job.UpdatedAtLT(cutoff),
-			job.Or(job.ProgressContains(`"origin":"agent"`), job.ProgressContains(`"origin":"modal"`)),
-			job.Not(job.ProgressContains(`"swept_at"`)),
+			job.Or(
+				job.ProgressContains(models.ExpressionRunOriginMarker(models.ExpressionRunOriginAgent)),
+				job.ProgressContains(models.ExpressionRunOriginMarker(models.ExpressionRunOriginModal)),
+			),
+			job.Not(job.ProgressContains(models.ExpressionRunSweptMarker)),
 		).
 		Order(job.ByUpdatedAt()).
 		Limit(limit).
