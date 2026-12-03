@@ -54,11 +54,13 @@
 
 - **Error details:** `RespondWithErrorDetails` is `RespondWithError` plus `models.ErrorResponse.Details`, for a specific code whose contract includes structured details; the envelope is still built only in `httpresponse.go`.
 - **Missing provider key:** `RespondIfProviderNotConfigured` answers an error caused by `providerkeys.NotConfiguredError` with 409, code `provider_not_configured` and `details.provider`, and reports whether it did; handlers call it before their generic failure response.
+- **Moderation refusals (ADR 0x055):** `RespondIfModerationRefused` answers a turn refused by the deployment's content moderation with 451 `content_blocked` and `models.ContentBlockedDetails`, or 503 `moderation_unavailable`, and reports whether it did.
 - **Background work that can't run:** `RespondIfUtilityRoleUnavailable` does the same for `models.UtilityRoleUnavailableError`: 409, code `utility_model_not_set`, `utility_role_off` or `utility_model_unavailable`, and `details.role`.
 
 ## Testing
 
 - `provider_errors_test.go` — the 409 envelope through wrapping, with no transport detail in the body; other errors are left to the caller.
+- `moderation_errors_test.go` — the 451 envelope with its details through wrapping, the 503 with no cause in the body, other errors left alone.
 - `fileattachment_test.go` — multipart and edge cases.
 - `fileattachment_ingest_test.go` — `ProcessUpload` without HTTP (type, size, normalization including WebP to PNG, provider failure) and `StoreChatAttachment` (key routing, thumbnail, rollback, cleanup).
 - `fileattachment_failures_test.go` — the failure paths: unparseable/partial multipart, unreadable source, undecodable image, an unsaved S3 key, and what `TriggerAsyncFileChunking` does with files it will not chunk.

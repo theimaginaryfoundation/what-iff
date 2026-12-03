@@ -7621,6 +7621,22 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '451':
+          description: >-
+            The deployment's content moderation refused the message (`content_blocked`); nothing
+            was stored. `details` is ContentBlockedDetails.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: >-
+            Content moderation could not run and the deployment refuses turns it cannot check
+            (`moderation_unavailable`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
 
   /chat/{chatId}/chat-message/{messageId}/bookmark:
     patch:
@@ -7827,6 +7843,22 @@ paths:
                 $ref: '#/components/schemas/Error'
         '404':
           description: Chat message not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '451':
+          description: >-
+            The deployment's content moderation refused the message (`content_blocked`); no run
+            was started. `details` is ContentBlockedDetails.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: >-
+            Content moderation could not run and the deployment refuses turns it cannot check
+            (`moderation_unavailable`).
           content:
             application/json:
               schema:
@@ -17480,9 +17512,37 @@ components:
         - connection_name_taken
         - model_name_taken
         - no_model_selected
+        - content_blocked
+        - moderation_unavailable
         - mcp_oauth_not_required
         - mcp_oauth_client_id_required
         - mcp_oauth_discovery_failed
+
+    ContentBlockedDetails:
+      type: object
+      description: >-
+        `details` of a `content_blocked` error (ADR 0x055): what the deployment's content moderation
+        refused. A deployment that counts no strikes sends 0 for `strikes` and `strike_limit`.
+      required: [stage, categories, strikes, strike_limit, suspended]
+      properties:
+        stage:
+          type: string
+          enum: [input, output]
+          description: "`input`: the user's message; `output`: the reply, which was not saved."
+        categories:
+          type: array
+          items:
+            type: string
+          description: What the text was blocked for, in the deployment's own vocabulary.
+        strikes:
+          type: integer
+          description: Standing violations the sender has.
+        strike_limit:
+          type: integer
+          description: Violations allowed before the account is held back; 0 for no limit.
+        suspended:
+          type: boolean
+          description: The account is held back; every turn is refused until it is reviewed.
 
     # Cross-resource search schemas (GET /search)
     SearchResult:
