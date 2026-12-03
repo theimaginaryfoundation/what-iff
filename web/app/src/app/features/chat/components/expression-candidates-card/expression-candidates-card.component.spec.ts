@@ -145,6 +145,41 @@ describe('ExpressionCandidatesCardComponent', () => {
         expect(component.pendingCount()).toBe(0);
     });
 
+    it('keeps what went through when part of a save fails, and leaves the rest marked to retry', async () => {
+        await setup(readyOutput());
+        personalities.upsertExpression.mockImplementation((_p: string, key: string, req: { image_id: string }) => {
+            if (key === 'in-love') return throwError(() => ({ status: 500 }));
+            expressions.push(expr(key, req.image_id));
+            return of({ expression_key: key });
+        });
+        gallery.deleteImage.mockImplementation((id: string) => (id === img(5) ? throwError(() => ({ status: 500 })) : of(undefined)));
+        component.choose(img(0), 'keep');
+        component.choose(img(1), 'keep');
+        component.choose(img(5), 'discard');
+        component.choose(img(6), 'discard');
+
+        component.save();
+        await fixture.whenStable();
+
+        const byId = new Map(component.candidates().map(c => [c.imageId, c.state]));
+        expect(byId.get(img(0))).toBe('kept');
+        expect(byId.get(img(1))).toBe('keep');
+        expect(byId.get(img(5))).toBe('discard');
+        expect(byId.get(img(6))).toBe('gone');
+        expect(component.error()).toBe("2 saved, but 2 couldn't be. They're still marked; save again to retry.");
+        expect(component.saving()).toBe(false);
+    });
+
+    it("still shows what was saved when the expressions can't be re-read", async () => {
+        await setup(readyOutput());
+        personalities.listExpressions.mockReturnValue(throwError(() => ({ status: 500 })));
+        component.choose(img(0), 'keep');
+        component.save();
+        await fixture.whenStable();
+        expect(component.candidates()[0]).toMatchObject({ state: 'kept', keptAs: 'smug' });
+        expect(component.error()).toBeNull();
+    });
+
     it('toggling the same choice again undoes it', async () => {
         await setup(readyOutput());
         component.choose(img(0), 'keep');

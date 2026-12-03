@@ -54,13 +54,14 @@ var sandboxedToolSurface = map[string]struct {
 // condition holds (a configured service, an existing binding), so the exact-set test below does not
 // expect them from a bare agent. Additional builds register their own conditional tools here.
 var conditionalSandboxedTools = map[string]struct{}{
-	agenttools.WebSearchFunctionToolSpec.Name: {},
-	agenttools.FetchPageToolSpec.Name:         {},
-	agenttools.LoadSkillToolSpec.Name:         {}, // only when the chat has skills in scope
-	agenttools.UnloadSkillToolSpec.Name:       {},
-	discordPostToolName:                       {}, // only where the persona's bot has a connected channel
-	buzzPostToolName:                          {}, // only where the persona has a bound Buzz channel
-	slackPostToolName:                         {}, // only where the persona's Slack app has a bound channel
+	agenttools.WebSearchFunctionToolSpec.Name:   {},
+	agenttools.FetchPageToolSpec.Name:           {},
+	agenttools.LoadSkillToolSpec.Name:           {}, // only when the chat has skills in scope
+	agenttools.UnloadSkillToolSpec.Name:         {},
+	agenttools.GenerateExpressionsToolSpec.Name: {}, // only on an interactive turn (someone to keep or discard on the card)
+	discordPostToolName:                         {}, // only where the persona's bot has a connected channel
+	buzzPostToolName:                            {}, // only where the persona has a bound Buzz channel
+	slackPostToolName:                           {}, // only where the persona's Slack app has a bound channel
 }
 
 func sortedNames(set map[string]struct{}) []string {

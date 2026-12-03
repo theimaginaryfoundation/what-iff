@@ -15390,11 +15390,12 @@ components:
             `expression_origin` is `agent`.
         expression_origin:
           type: string
-          enum: [agent]
+          enum: [agent, modal]
           description: >-
             For `candidates` runs only: `agent` when an agent started the run in a chat with the
-            `generate_expressions` tool. Its candidates are kept or discarded on the chat's card, not
-            in the Generate modal. Absent for the modal's own runs.
+            `generate_expressions` tool (its candidates are kept or discarded on the chat's card, not
+            in the Generate modal), `modal` for the Generate modal's own runs. Absent on modal runs
+            started before runs were tagged.
         expression_chat_id:
           type: string
           format: uuid

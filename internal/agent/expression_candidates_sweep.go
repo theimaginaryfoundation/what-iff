@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"runtime/debug"
 	"time"
 
 	"github.com/google/uuid"
@@ -42,7 +43,7 @@ func (a *Agent) SweepExpressionCandidates(ctx context.Context, every time.Durati
 func (a *Agent) sweepExpressionCandidatesOnce(ctx context.Context, now time.Time) {
 	defer func() {
 		if r := recover(); r != nil {
-			a.logger.Error("expression candidate sweeper panicked", zap.Any("panic", r))
+			a.logger.Error("expression candidate sweeper panicked", zap.Any("panic", r), zap.ByteString("stack", debug.Stack()))
 		}
 	}()
 	if a == nil || (a.ds == nil && a.testHooks.ExpressionStore == nil) {
@@ -116,7 +117,10 @@ func (a *Agent) sweepExpressionCandidateJob(ctx context.Context, store expressio
 		}
 	}
 	if len(toDelete) > 0 {
-		store.DeleteCandidates(ctx, userID, toDelete)
+		if err := store.DeleteCandidates(ctx, userID, toDelete); err != nil {
+			// Not marked swept: the next pass retries, and finds only what is still there.
+			return fmt.Errorf("delete unkept candidates (run left unswept for a retry): %w", err)
+		}
 	}
 
 	swept := now.UTC()

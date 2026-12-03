@@ -5,6 +5,7 @@ import { forkJoin, Observable, of } from 'rxjs';
 import { catchError, map, switchMap } from 'rxjs/operators';
 
 import { parseExpressionCandidatesProgress } from '../../../../core/models/personality-media-job.model';
+import { PersonalityExpression } from '../../../../core/models/personality.model';
 import { ToolCallView } from '../../../../core/models/toolcall.model';
 import { AuthImagePipe } from '../../../../core/pipes/auth-image.pipe';
 import { ImageGalleryService } from '../../../../core/services/image-gallery.service';
@@ -216,33 +217,38 @@ export class ExpressionCandidatesCardComponent {
     this.error.set(null);
     this.saving.set(true);
 
-    const upserts: Observable<unknown>[] = keepers.map(c => this.personalities.upsertExpression(pid, c.key, { image_id: c.imageId }));
-    const deletes: Observable<boolean>[] = discards.map(c =>
-      this.gallery.deleteImage(c.imageId).pipe(
+    // Each change succeeds or fails on its own, so one failure doesn't hide the others' success.
+    const ok = (o: Observable<unknown>) =>
+      o.pipe(
         map(() => true),
         catchError(() => of(false)),
-      ),
-    );
-    forkJoin([upserts.length ? forkJoin(upserts) : of([]), deletes.length ? forkJoin(deletes) : of([])])
+      );
+    const ops: Observable<SaveOutcome>[] = [
+      ...keepers.map(c => ok(this.personalities.upsertExpression(pid, c.key, { image_id: c.imageId })).pipe(map(done => ({ c, done })))),
+      ...discards.map(c => ok(this.gallery.deleteImage(c.imageId)).pipe(map(done => ({ c, done })))),
+    ];
+    forkJoin(ops)
       .pipe(
-        switchMap(() => this.personalities.listExpressions(pid)),
+        switchMap(outcomes =>
+          this.personalities.listExpressions(pid).pipe(
+            map(rows => ({ outcomes, rows })),
+            catchError(() => of({ outcomes, rows: null })),
+          ),
+        ),
         takeUntilDestroyed(this.destroyRef),
       )
-      .subscribe({
-        next: rows => {
-          const discarded = new Set(discards.map(c => c.imageId));
-          this.candidates.update(cur =>
-            applyExpressions(
-              cur.map(c => (discarded.has(c.imageId) ? { ...c, state: 'gone' as const } : c)),
-              rows,
-            ),
+      .subscribe(({ outcomes, rows }) => {
+        this.candidates.update(cur => applySaveOutcomes(cur, outcomes, rows));
+        this.saving.set(false);
+        const failed = outcomes.filter(o => !o.done).length;
+        if (failed) {
+          const saved = outcomes.length - failed;
+          this.error.set(
+            saved
+              ? `${saved} saved, but ${failed} couldn't be. They're still marked; save again to retry.`
+              : "Couldn't save your choices. They're still marked; save again to retry.",
           );
-          this.saving.set(false);
-        },
-        error: err => {
-          this.saving.set(false);
-          this.error.set(err?.error?.message ?? err?.message ?? 'Could not save the expressions.');
-        },
+        }
       });
   }
 
@@ -311,4 +317,31 @@ export class ExpressionCandidatesCardComponent {
         error: () => undefined,
       });
   }
+}
+
+/** One change a save made: keeping or discarding `c`, and whether it went through. */
+interface SaveOutcome {
+  c: CardCandidate;
+  done: boolean;
+}
+
+/**
+ * Where the candidates stand after a save: a discard that went through is gone, a keep that went
+ * through is kept, and anything that failed keeps its pending choice for a retry. With the
+ * personality's expressions (`rows`) the kept ones are read from them, so a keep made elsewhere in
+ * the meantime shows too.
+ */
+export function applySaveOutcomes(
+  candidates: readonly CardCandidate[],
+  outcomes: readonly SaveOutcome[],
+  rows: readonly PersonalityExpression[] | null,
+): CardCandidate[] {
+  const byId = new Map(outcomes.map(o => [o.c.imageId, o]));
+  const next = candidates.map(c => {
+    const o = byId.get(c.imageId);
+    if (!o?.done) return c;
+    if (c.state === 'discard') return { ...c, state: 'gone' as const };
+    return rows ? c : { ...c, state: 'kept' as const, keptAs: c.key };
+  });
+  return rows ? applyExpressions(next, rows) : next;
 }

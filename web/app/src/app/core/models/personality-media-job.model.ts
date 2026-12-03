@@ -20,7 +20,7 @@ export interface ActivePersonalityMediaJob {
    * For `candidates` runs: `agent` when an agent started the run in a chat (generate_expressions).
    * Its candidates are kept or discarded on that chat's card, not in the Generate modal.
    */
-  expression_origin?: 'agent';
+  expression_origin?: 'agent' | 'modal';
   /** The thread an agent-started candidates run belongs to. */
   expression_chat_id?: string | null;
   error?: string;
@@ -47,8 +47,8 @@ export interface ExpressionCandidatesProgress {
   expressions: string[];
   reference_image_id?: string;
   candidates?: ExpressionCandidate[];
-  /** `agent` for a run an agent started with generate_expressions. */
-  origin?: 'agent';
+  /** `agent` for a run an agent started with generate_expressions, `modal` for the Generate modal's. */
+  origin?: 'agent' | 'modal';
   chat_id?: string;
   /** How many leading `expressions` the agent asked for; the rest filled the grid. */
   requested?: number;

@@ -11,10 +11,11 @@ import (
 // expressionGridJobType mirrors agent.JobTypeExpressionGrid (the datastore can't import agent).
 const expressionGridJobType = "expression_grid"
 
-// ListSweepableExpressionCandidateJobs lists up to limit completed agent-started candidate runs
-// (any user) last updated before cutoff that have not been swept yet. The markers are the progress
-// JSON's "origin":"agent" and "swept_at" (agent.ExpressionCandidatesProgress), written without
-// spaces by encoding/json.
+// ListSweepableExpressionCandidateJobs lists up to limit completed candidate runs (any user) last
+// updated before cutoff that have not been swept yet: runs tagged with an origin, agent or modal.
+// Older untagged modal runs are left alone, so candidates from before tagging began are never swept.
+// The markers are the progress JSON's "origin" and "swept_at" (agent.ExpressionCandidatesProgress),
+// written without spaces by encoding/json.
 func (d *Datastore) ListSweepableExpressionCandidateJobs(ctx context.Context, cutoff time.Time, limit int) ([]*models.Job, error) {
 	if limit <= 0 {
 		limit = 100
@@ -24,7 +25,7 @@ func (d *Datastore) ListSweepableExpressionCandidateJobs(ctx context.Context, cu
 			job.JobTypeEQ(expressionGridJobType),
 			job.StatusEQ(job.StatusComplete),
 			job.UpdatedAtLT(cutoff),
-			job.ProgressContains(`"origin":"agent"`),
+			job.Or(job.ProgressContains(`"origin":"agent"`), job.ProgressContains(`"origin":"modal"`)),
 			job.Not(job.ProgressContains(`"swept_at"`)),
 		).
 		Order(job.ByUpdatedAt()).

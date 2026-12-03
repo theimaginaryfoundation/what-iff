@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	agenttools "github.com/theimaginaryfoundation/what-iff/internal/agent/tools"
 	"sync"
 	"testing"
 	"time"
@@ -31,6 +33,8 @@ type fakeExpressionStore struct {
 	enqueueRef []*uuid.UUID
 	deleted    []uuid.UUID
 	sweepable  []*models.Job
+	// failDelete makes DeleteCandidates fail for these ids (they stay).
+	failDelete map[uuid.UUID]bool
 }
 
 func newFakeExpressionStore(person *models.Personality) *fakeExpressionStore {
@@ -115,13 +119,29 @@ func (s *fakeExpressionStore) addJob(status models.JobStatus, p ExpressionCandid
 	return j
 }
 
-func (s *fakeExpressionStore) DeleteCandidates(_ context.Context, _ uuid.UUID, ids []uuid.UUID) {
+func (s *fakeExpressionStore) DeleteCandidates(_ context.Context, _ uuid.UUID, ids []uuid.UUID) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	var errs []error
 	for _, id := range ids {
+		if s.failDelete[id] {
+			errs = append(errs, fmt.Errorf("delete %s: storage unavailable", id))
+			continue
+		}
 		delete(s.files, id)
 		s.deleted = append(s.deleted, id)
 	}
+	return errors.Join(errs...)
+}
+
+// CandidateThumbnail returns a tiny fake JPEG for every candidate that still exists.
+func (s *fakeExpressionStore) CandidateThumbnail(_ context.Context, _, id uuid.UUID) ([]byte, string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.files[id]; !ok {
+		return nil, ""
+	}
+	return []byte("jpeg:" + id.String()), "image/jpeg"
 }
 
 func (s *fakeExpressionStore) ListSweepableExpressionCandidateJobs(context.Context, time.Time, int) ([]*models.Job, error) {
@@ -308,11 +328,38 @@ func TestGenerateExpressionsTool_StillRunningReturnsPending(t *testing.T) {
 	require.Contains(t, res.Instruction, "Don't generate again")
 }
 
-func TestGenerateExpressionsTool_NobodyPresentInstruction(t *testing.T) {
+func TestGenerateExpressionsTool_NeedsThePersonThere(t *testing.T) {
 	f := newExpressionToolFixture(t)
 	out, err := f.a.generateExpressionsTool(context.Background(), f.chatCtx(false), []byte(`{"expressions":["happy"]}`))
 	require.NoError(t, err)
-	require.Contains(t, decodeGenerateResult(t, out).Instruction, "Nobody is here")
+	res := decodeGenerateResult(t, out)
+	require.Equal(t, "refused", res.Status)
+	require.Contains(t, res.Error, "needs the user here")
+	require.Empty(t, f.store.enqueued, "nothing started")
+	require.Empty(t, f.meter.checks, "nothing gated or billed")
+
+	// And it isn't offered on such a turn in the first place.
+	disabled := map[string]bool{}
+	disableLiveUserOnlyToolsWithoutHuman(f.chatCtx(false), disabled)
+	require.True(t, disabled[agenttools.GenerateExpressionsToolSpec.Name])
+	disabled = map[string]bool{}
+	disableLiveUserOnlyToolsWithoutHuman(f.chatCtx(true), disabled)
+	require.Empty(t, disabled)
+}
+
+func TestGenerateExpressionsTool_ShowsTheModelTheThumbnails(t *testing.T) {
+	f := newExpressionToolFixture(t)
+	ctx, shown := agenttools.WithResultImages(context.Background())
+	out, err := f.a.generateExpressionsTool(ctx, f.chatCtx(true), []byte(`{"expressions":["smug","sad","angry"]}`))
+	require.NoError(t, err)
+	res := decodeGenerateResult(t, out)
+	images := shown.Images()
+	require.Len(t, images, 3, "one thumbnail per candidate")
+	for i, c := range res.Candidates {
+		require.Equal(t, "jpeg:"+c.CandidateID.String(), string(images[i].Data), "in candidate order")
+		require.Equal(t, "image/jpeg", images[i].MediaType)
+	}
+	require.Contains(t, res.Instruction, "thumbnails follow")
 }
 
 func TestPadExpressionGridKeys(t *testing.T) {

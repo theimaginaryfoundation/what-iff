@@ -4,7 +4,7 @@ import { ChatTurnAdvancedProgress } from '../../../../core/models/job.model';
 import { ToolCall, ToolCallView } from '../../../../core/models/toolcall.model';
 import { AdvancedRunProgressComponent } from '../advanced-run-progress/advanced-run-progress.component';
 import { ExpressionCandidatesCardComponent } from '../expression-candidates-card/expression-candidates-card.component';
-import { GENERATE_EXPRESSIONS_TOOL } from '../expression-candidates-card/expression-candidates-card.helpers';
+import { GENERATE_EXPRESSIONS_TOOL, parseGenerateExpressionsOutput } from '../expression-candidates-card/expression-candidates-card.helpers';
 import { ToolCallComponent } from '../tool-call/tool-call.component';
 import { TooltipDirective } from '../../../../shared/ui/tooltip/tooltip.directive';
 
@@ -167,7 +167,11 @@ export class ToolCallGroupComponent {
   /** Finished generate_expressions calls, shown as their candidates card below the timeline. */
   readonly cardCalls = computed(() =>
     this.toolCalls().filter(
-      call => call.tool_name === GENERATE_EXPRESSIONS_TOOL && call.status !== 'running' && !!call.tool_output && !call.tool_error,
+      call =>
+        call.tool_name === GENERATE_EXPRESSIONS_TOOL &&
+        call.status !== 'running' &&
+        !call.tool_error &&
+        parseGenerateExpressionsOutput(call.tool_output) !== null,
     ),
   );
 

@@ -31,7 +31,8 @@ func TestListSweepableExpressionCandidateJobs(t *testing.T) {
 	agent := `{"mode":"candidates","expressions":["happy"],"origin":"agent"}`
 
 	want := createExpressionCandidateTestJob(t, ds, userID, uuid.NewString(), agent, models.JobStatusComplete, old)
-	// Not sweepable: recent, the modal's own run, already swept, failed.
+	modal := createExpressionCandidateTestJob(t, ds, userID, uuid.NewString(), `{"mode":"candidates","expressions":["happy"],"origin":"modal"}`, models.JobStatusComplete, old.Add(time.Hour))
+	// Not sweepable: recent, an untagged (pre-tagging) modal run, already swept, failed.
 	createExpressionCandidateTestJob(t, ds, userID, uuid.NewString(), agent, models.JobStatusComplete, time.Now())
 	createExpressionCandidateTestJob(t, ds, userID, uuid.NewString(), `{"mode":"candidates","expressions":["happy"]}`, models.JobStatusComplete, old)
 	createExpressionCandidateTestJob(t, ds, userID, uuid.NewString(), `{"mode":"candidates","origin":"agent","swept_at":"2026-01-01T00:00:00Z"}`, models.JobStatusComplete, old)
@@ -39,7 +40,8 @@ func TestListSweepableExpressionCandidateJobs(t *testing.T) {
 
 	jobs, err := ds.ListSweepableExpressionCandidateJobs(ctx, cutoff, 10)
 	require.NoError(t, err)
-	require.Len(t, jobs, 1)
-	require.Equal(t, want, jobs[0].ID)
+	require.Len(t, jobs, 2)
+	require.Equal(t, want, jobs[0].ID, "oldest first")
+	require.Equal(t, modal, jobs[1].ID)
 	require.Equal(t, userID, jobs[0].UserID)
 }

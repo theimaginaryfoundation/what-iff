@@ -11,6 +11,7 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
 	"github.com/theimaginaryfoundation/what-iff/internal/metering"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
+	"github.com/theimaginaryfoundation/what-iff/internal/storage"
 )
 
 // generate_expressions: the agent side of the Generate-expressions flow. The agent starts the same
@@ -19,6 +20,22 @@ import (
 // discarded: the agent has no tool for it, so it never chooses for the person and never asks over
 // the card. Unlike the modal, an agent's run is billed as one image at the grid's quality, once it
 // has delivered its candidates.
+
+// liveUserOnlyTools are offered only on a turn the person is there for (an interactive web turn,
+// one with a promptJob): their result is something the person acts on in the chat, so a scheduled
+// run, a webhook or a relay-driven turn would leave it waiting for nobody.
+var liveUserOnlyTools = []string{agenttools.GenerateExpressionsToolSpec.Name}
+
+// disableLiveUserOnlyToolsWithoutHuman leaves liveUserOnlyTools out of a turn nobody is there for.
+// The handlers refuse there too.
+func disableLiveUserOnlyToolsWithoutHuman(chatCtx *chatContext, disabledTools map[string]bool) {
+	if chatCtx != nil && chatCtx.promptJob != nil {
+		return
+	}
+	for _, name := range liveUserOnlyTools {
+		disabledTools[name] = true
+	}
+}
 
 // Timing of generate_expressions' wait for its run. Vars so tests can shorten them.
 var (
@@ -33,7 +50,11 @@ type expressionToolStore interface {
 	GetFileAttachment(ctx context.Context, userID, id uuid.UUID) (*models.FileAttachment, error)
 	GetJob(ctx context.Context, userID, id uuid.UUID) (*models.Job, error)
 	EnqueueCandidates(ctx context.Context, userID, personalityID uuid.UUID, keys []string, referenceImageID *uuid.UUID, run expressionCandidatesRun) (*models.Job, error)
-	DeleteCandidates(ctx context.Context, userID uuid.UUID, imageIDs []uuid.UUID)
+	// DeleteCandidates deletes candidate images, reporting any it could not delete.
+	DeleteCandidates(ctx context.Context, userID uuid.UUID, imageIDs []uuid.UUID) error
+	// CandidateThumbnail is a candidate's small preview (nil when it can't be read), shown to the
+	// model with the result.
+	CandidateThumbnail(ctx context.Context, userID, imageID uuid.UUID) ([]byte, string)
 	// For the sweeper (SweepExpressionCandidates).
 	ListSweepableExpressionCandidateJobs(ctx context.Context, cutoff time.Time, limit int) ([]*models.Job, error)
 	UpdateJobProgress(ctx context.Context, userID, id uuid.UUID, progress string) error
@@ -50,12 +71,19 @@ func (s agentExpressionStore) EnqueueCandidates(ctx context.Context, userID, per
 	return s.a.enqueueExpressionCandidatesJob(ctx, userID, personalityID, keys, referenceImageID, run)
 }
 
-func (s agentExpressionStore) DeleteCandidates(ctx context.Context, userID uuid.UUID, imageIDs []uuid.UUID) {
-	candidates := make([]ExpressionCandidate, 0, len(imageIDs))
-	for _, id := range imageIDs {
-		candidates = append(candidates, ExpressionCandidate{ImageID: id})
+func (s agentExpressionStore) DeleteCandidates(ctx context.Context, userID uuid.UUID, imageIDs []uuid.UUID) error {
+	return s.a.deleteExpressionImages(ctx, userID, imageIDs)
+}
+
+func (s agentExpressionStore) CandidateThumbnail(ctx context.Context, userID, imageID uuid.UUID) ([]byte, string) {
+	if s.a.fileStore == nil {
+		return nil, ""
 	}
-	s.a.deleteExpressionCandidates(ctx, userID, candidates)
+	att, err := s.GetFileAttachment(ctx, userID, imageID)
+	if err != nil || att == nil {
+		return nil, ""
+	}
+	return storage.ResolveAttachmentImageBytes(ctx, s.a.logger, s.a.fileStore, userID, att, true)
 }
 
 func (a *Agent) expressionStore() expressionToolStore {
@@ -100,6 +128,9 @@ func (a *Agent) generateExpressionsTool(ctx context.Context, chatCtx *chatContex
 	chat := chatCtx.chat
 	if chat.IsSandboxed() {
 		return expressionToolRefusal("generate_expressions is not available in a sandboxed conversation")
+	}
+	if chatCtx.promptJob == nil {
+		return expressionToolRefusal("generate_expressions needs the user here in the chat to keep or discard the portraits; suggest it in your reply instead")
 	}
 	args, err := agenttools.ParseGenerateExpressionsArgs(input)
 	if err != nil {
@@ -190,15 +221,32 @@ func (a *Agent) generateExpressionsTool(ctx context.Context, chatCtx *chatContex
 	}
 	base.Status = "ready"
 	base.Candidates = expressionToolCandidates(progress, withImage)
-	base.Instruction = generateExpressionsReadyInstruction(chatCtx.promptJob != nil)
+	shown := a.showExpressionCandidates(ctx, store, chat.UserID, progress.Candidates)
+	base.Instruction = generateExpressionsReadyInstruction(shown)
 	return marshalToolJSON(base)
 }
 
-func generateExpressionsReadyInstruction(personPresent bool) string {
-	if personPresent {
-		return "The portraits are on a card in the chat, where the user keeps or discards each one. That card is how they choose: don't ask which to keep (no ask_user for it) and don't list them back. Say briefly that they're ready on the card."
+// showExpressionCandidates adds each candidate's thumbnail to the tool result for the model to look
+// at (models without vision drop them), in candidate order, and reports whether any were added.
+func (a *Agent) showExpressionCandidates(ctx context.Context, store expressionToolStore, userID uuid.UUID, candidates []ExpressionCandidate) bool {
+	shown := false
+	for _, c := range candidates {
+		data, mime := store.CandidateThumbnail(ctx, userID, c.ImageID)
+		if len(data) == 0 {
+			continue
+		}
+		agenttools.AddResultImage(ctx, data, mime)
+		shown = true
 	}
-	return "Nobody is here to choose right now. The portraits wait on a card in the chat for the user to keep or discard; mention them in your reply. Unkept portraits are deleted after a few days."
+	return shown
+}
+
+func generateExpressionsReadyInstruction(imagesShown bool) string {
+	s := "The portraits are on a card in the chat, where the user keeps or discards each one. That card is how they choose: don't ask which to keep (no ask_user for it) and don't list them back. Say briefly that they're ready on the card."
+	if imagesShown {
+		s += " Their thumbnails follow this result, in the order of candidates, so you can say something about how they came out."
+	}
+	return s + " On later turns this result is updated with what the user kept or discarded."
 }
 
 // awaitExpressionCandidatesJob polls the run until it ends. It returns nil, nil when the turn is

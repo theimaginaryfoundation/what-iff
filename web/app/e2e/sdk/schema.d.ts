@@ -19209,10 +19209,10 @@ export interface components {
              */
             expression_mode?: "default" | "candidates";
             /**
-             * @description For `candidates` runs only: `agent` when an agent started the run in a chat with the `generate_expressions` tool. Its candidates are kept or discarded on the chat's card, not in the Generate modal. Absent for the modal's own runs.
+             * @description For `candidates` runs only: `agent` when an agent started the run in a chat with the `generate_expressions` tool (its candidates are kept or discarded on the chat's card, not in the Generate modal), `modal` for the Generate modal's own runs. Absent on modal runs started before runs were tagged.
              * @enum {string}
              */
-            expression_origin?: "agent";
+            expression_origin?: "agent" | "modal";
             /**
              * Format: uuid
              * @description For agent-started `candidates` runs, the thread the run was started from.

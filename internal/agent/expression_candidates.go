@@ -56,9 +56,10 @@ type ExpressionCandidatesProgress struct {
 	Expressions      []string              `json:"expressions"`
 	ReferenceImageID *uuid.UUID            `json:"reference_image_id,omitempty"`
 	Candidates       []ExpressionCandidate `json:"candidates,omitempty"`
-	// Origin is ExpressionCandidatesOriginAgent for a run generate_expressions started; "" for the
-	// Generate modal's. An agent run's candidates are shown on a chat card, not in the modal, and
-	// the ones nobody keeps are swept (SweepExpressionCandidates).
+	// Origin is ExpressionCandidatesOriginAgent for a run generate_expressions started and
+	// ExpressionCandidatesOriginModal for the Generate modal's ("" on modal runs from before
+	// tagging). An agent run's candidates are shown on a chat card, not in the modal. The ones
+	// nobody keeps from a tagged run are swept (SweepExpressionCandidates); untagged runs never are.
 	Origin string `json:"origin,omitempty"`
 	// ChatID is the thread an agent run was started from.
 	ChatID *uuid.UUID `json:"chat_id,omitempty"`
@@ -71,6 +72,9 @@ type ExpressionCandidatesProgress struct {
 
 // ExpressionCandidatesOriginAgent tags a candidate run an agent started (generate_expressions).
 const ExpressionCandidatesOriginAgent = "agent"
+
+// ExpressionCandidatesOriginModal tags a candidate run the Generate modal started.
+const ExpressionCandidatesOriginModal = "modal"
 
 // ParseExpressionCandidatesProgress decodes a candidate run's Job.Progress; ok is false for any
 // other payload.
@@ -119,7 +123,7 @@ func (r expressionCandidatesRun) progress(keys []string, referenceImageID *uuid.
 // grounds both the likeness pass and the image model. The caller reviews the candidates and assigns
 // the keepers through the regular expression upsert endpoint.
 func (a *Agent) EnqueueExpressionCandidatesJob(ctx context.Context, userID, personalityID uuid.UUID, keys []string, referenceImageID *uuid.UUID) (*models.Job, error) {
-	return a.enqueueExpressionCandidatesJob(ctx, userID, personalityID, keys, referenceImageID, expressionCandidatesRun{})
+	return a.enqueueExpressionCandidatesJob(ctx, userID, personalityID, keys, referenceImageID, expressionCandidatesRun{origin: ExpressionCandidatesOriginModal})
 }
 
 // enqueueExpressionCandidatesJob is EnqueueExpressionCandidatesJob with the run's origin and hooks.
@@ -279,21 +283,48 @@ func (a *Agent) generateExpressionCandidates(ctx context.Context, userID, person
 
 // deleteExpressionCandidates best-effort removes uploaded candidate images (stored objects + row).
 func (a *Agent) deleteExpressionCandidates(ctx context.Context, userID uuid.UUID, candidates []ExpressionCandidate) {
+	ids := make([]uuid.UUID, 0, len(candidates))
 	for _, c := range candidates {
-		if att, err := a.ds.GetFileAttachment(ctx, userID, c.ImageID); err == nil && att != nil && a.fileStore != nil {
+		ids = append(ids, c.ImageID)
+	}
+	if err := a.deleteExpressionImages(ctx, userID, ids); err != nil {
+		a.logger.Warn("expression candidates: failed to delete candidates after failure", zap.Error(err))
+	}
+}
+
+// deleteExpressionImages deletes candidate images (stored object, thumbnail and row) and reports
+// every one it could not delete. An image already gone counts as deleted. When the stored object
+// can't be deleted the row is kept, so a later attempt still finds it; when the row can't be read,
+// the row delete is still tried (the object may then be left behind) and the failure reported.
+func (a *Agent) deleteExpressionImages(ctx context.Context, userID uuid.UUID, imageIDs []uuid.UUID) error {
+	var errs []error
+	for _, id := range imageIDs {
+		att, err := a.ds.GetFileAttachment(ctx, userID, id)
+		switch {
+		case errors.Is(err, datastore.ErrFileAttachmentNotFound) || (err == nil && att == nil):
+			continue
+		case err != nil:
+			// The stored object can't be found without the row; still try the row, as before, and
+			// report the failure.
+			errs = append(errs, fmt.Errorf("load %s: %w", id, err))
+			if err := a.ds.DeleteFileAttachment(ctx, userID, id); err != nil {
+				errs = append(errs, fmt.Errorf("delete %s: %w", id, err))
+			}
+			continue
+		}
+		if a.fileStore != nil {
 			if att.S3Key != "" {
 				if err := a.fileStore.DeleteFile(ctx, att.S3Key); err != nil {
-					a.logger.Warn("expression candidates: failed to delete candidate object",
-						zap.String("s3_key", att.S3Key),
-						zap.Error(err))
+					errs = append(errs, fmt.Errorf("delete object of %s: %w", id, err))
+					continue
 				}
 			}
-			_ = a.fileStore.DeleteFile(ctx, storage.FileKeyForImageThumbnail(userID, c.ImageID))
+			// The thumbnail is derived and may never have been made; a miss is not a failure.
+			_ = a.fileStore.DeleteFile(ctx, storage.FileKeyForImageThumbnail(userID, id))
 		}
-		if err := a.ds.DeleteFileAttachment(ctx, userID, c.ImageID); err != nil {
-			a.logger.Warn("expression candidates: failed to delete candidate after failure",
-				zap.String("image_id", c.ImageID.String()),
-				zap.Error(err))
+		if err := a.ds.DeleteFileAttachment(ctx, userID, id); err != nil {
+			errs = append(errs, fmt.Errorf("delete %s: %w", id, err))
 		}
 	}
+	return errors.Join(errs...)
 }
