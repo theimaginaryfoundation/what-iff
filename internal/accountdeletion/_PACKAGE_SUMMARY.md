@@ -8,13 +8,15 @@ Self-service account deletion, Google-style: the owner confirms with a code emai
 
 - **`Service`:** the owner's flow, served by `internal/handlers/accountdeletion` under `/api/account/deletion`.
   `Status`, `SendCode` (a six-digit code through the `email.Sender` seam, 15 minutes, five tries, at most one a minute), `Confirm` (schedules the deletion and locks the account), `Restore` (clears the request and the lock entirely).
+  `Confirm` spends an attempt in one conditional update before comparing the code, so parallel guesses can't exceed the five tries.
+  A failing `SelfService` hook makes `Status` show deletion as unavailable rather than failing; `SendCode` and `Confirm` still refuse.
 - **`Purger`:** deletes one account.
   Purge hooks first (while the user row still exists), then the stored objects under `users/{id}/` and `exports/{id}/` (paged, `storage.PurgeAccountObjects`), then every table in `PurgeSteps` in batches of `DefaultBatchSize`, and last the user row, whose cascades take what is left.
   Idempotent: an attempt cut short is simply run again.
 - **Without a code (`direct.go`):** `DeleteNow` is the immediate `DELETE /api/user/delete`, served only where `ENV=test` or `REGRESSION_MODE` (e2e clean-up); it records, purges and tombstones in one call.
   `ScheduleWithoutCode` schedules a deletion for a caller entitled to decide for the account (a partner deleting a user it provisioned, through `plugins.Deps.AccountDeletion`); it is restorable like any other.
 - **`Runner`:** every instance runs one.
-  Each tick tidies expired code requests and claims due deletions one at a time with a conditional update on the `account_deletions` row (`claimed_by`, `claimed_until`), renews the claim between batches, and parks a failed attempt with backoff.
+  Each tick tidies expired code requests and claims due deletions one at a time with a conditional update on the `account_deletions` row (`claimed_by`, `claimed_until`), renews the claim before each purge hook, each page of stored objects and each batch, and parks a failed attempt with backoff.
 - **Inventory (`inventory.go`):** `PurgeSteps` lists the tables the purge deletes directly, `NotUserData` the tables that hold no account's data, and `CheckInventory` fails for any table in `ent/migrate.Tables` neither covers nor reaches through an `ON DELETE CASCADE` key.
 - **Hooks (`hooks.go`):** `RegisterHook` / `RegisterHookFactory` attach a build's side effects: `SelfService` (refuse self-service deletion), `OnSchedule`, `OnRestore`, `OnPurge`.
   A failed `OnSchedule` is kept on the request (`ScheduleHookFailedRef`); a failed `OnRestore` is written to the audit log, since the request row is gone by then.
