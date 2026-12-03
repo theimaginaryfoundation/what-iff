@@ -11766,6 +11766,24 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
+                /** @description The deployment's content moderation refused the message (`content_blocked`); nothing was stored. `details` is ContentBlockedDetails. */
+                451: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Content moderation could not run and the deployment refuses turns it cannot check (`moderation_unavailable`). */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
             };
         };
         delete?: never;
@@ -12087,8 +12105,26 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
+                /** @description The deployment's content moderation refused the message (`content_blocked`); no run was started. `details` is ContentBlockedDetails. */
+                451: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
                 /** @description Server error */
                 500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Content moderation could not run and the deployment refuses turns it cannot check (`moderation_unavailable`). */
+                503: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -20584,7 +20620,23 @@ export interface components {
          *       on a generic code — use the HTTP status instead.
          * @enum {string}
          */
-        ErrorCode: "bad_request" | "unauthorized" | "forbidden" | "not_found" | "method_not_allowed" | "conflict" | "payload_too_large" | "unprocessable_entity" | "too_many_requests" | "internal_error" | "bad_gateway" | "service_unavailable" | "gateway_timeout" | "client_error" | "server_error" | "message_too_long" | "quota_exceeded" | "system_prompt_too_long" | "buzz_terms_required" | "provider_not_configured" | "utility_model_not_set" | "utility_role_off" | "utility_model_unavailable" | "model_wrong_kind" | "audio_format_unsupported" | "clip_too_long" | "voice_unavailable" | "reauthentication_required" | "provider_unreachable" | "provider_key_rejected" | "provider_incompatible" | "provider_unavailable" | "custom_address_not_allowed" | "provider_connection_exists" | "job_run_limit_reached" | "job_already_running" | "default_model_in_use" | "connection_name_taken" | "model_name_taken" | "no_model_selected" | "mcp_oauth_not_required" | "mcp_oauth_client_id_required" | "mcp_oauth_discovery_failed";
+        ErrorCode: "bad_request" | "unauthorized" | "forbidden" | "not_found" | "method_not_allowed" | "conflict" | "payload_too_large" | "unprocessable_entity" | "too_many_requests" | "internal_error" | "bad_gateway" | "service_unavailable" | "gateway_timeout" | "client_error" | "server_error" | "message_too_long" | "quota_exceeded" | "system_prompt_too_long" | "buzz_terms_required" | "provider_not_configured" | "utility_model_not_set" | "utility_role_off" | "utility_model_unavailable" | "model_wrong_kind" | "audio_format_unsupported" | "clip_too_long" | "voice_unavailable" | "reauthentication_required" | "provider_unreachable" | "provider_key_rejected" | "provider_incompatible" | "provider_unavailable" | "custom_address_not_allowed" | "provider_connection_exists" | "job_run_limit_reached" | "job_already_running" | "default_model_in_use" | "connection_name_taken" | "model_name_taken" | "no_model_selected" | "content_blocked" | "moderation_unavailable" | "mcp_oauth_not_required" | "mcp_oauth_client_id_required" | "mcp_oauth_discovery_failed";
+        /** @description `details` of a `content_blocked` error (ADR 0x055): what the deployment's content moderation refused. A deployment that counts no strikes sends 0 for `strikes` and `strike_limit`. */
+        ContentBlockedDetails: {
+            /**
+             * @description `input`: the user's message; `output`: the reply, which was not saved.
+             * @enum {string}
+             */
+            stage: "input" | "output";
+            /** @description What the text was blocked for, in the deployment's own vocabulary. */
+            categories: string[];
+            /** @description Standing violations the sender has. */
+            strikes: number;
+            /** @description Violations allowed before the account is held back; 0 for no limit. */
+            strike_limit: number;
+            /** @description The account is held back; every turn is refused until it is reviewed. */
+            suspended: boolean;
+        };
         /** @description A single hit inside a search section. */
         SearchResult: {
             /**

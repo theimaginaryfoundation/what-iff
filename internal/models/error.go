@@ -144,6 +144,15 @@ const (
 	// chat names none and the account has no default, since it has not enabled
 	// one yet.
 	ErrCodeNoModelSelected = "no_model_selected"
+	// ErrCodeContentBlocked: the deployment's content moderation refused the
+	// turn (451): the message was not stored, or the run failed without saving
+	// its reply. Details is {"stage": "input"|"output", "categories": [...],
+	// "strikes": n, "strike_limit": n, "suspended": bool}; a deployment that
+	// counts no strikes sends 0 for both.
+	ErrCodeContentBlocked = "content_blocked"
+	// ErrCodeModerationUnavailable: the deployment refuses turns it cannot
+	// check, and its content moderation could not run (503). Retry later.
+	ErrCodeModerationUnavailable = "moderation_unavailable"
 )
 
 // AllErrorCodes is every code this API can emit. It is the source the
@@ -194,6 +203,8 @@ var AllErrorCodes = []string{
 	ErrCodeConnectionNameTaken,
 	ErrCodeModelNameTaken,
 	ErrCodeNoModelSelected,
+	ErrCodeContentBlocked,
+	ErrCodeModerationUnavailable,
 	ErrCodeMCPOAuthNotRequired,
 	ErrCodeMCPOAuthClientIDRequired,
 	ErrCodeMCPOAuthDiscoveryFailed,

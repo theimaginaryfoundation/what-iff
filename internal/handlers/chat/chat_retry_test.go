@@ -209,3 +209,29 @@ func TestGetActiveChatJob(t *testing.T) {
 		require.Equal(t, http.StatusInternalServerError, rec.Code)
 	})
 }
+
+// A retry the deployment's content moderation refuses is a 451 content_blocked, not a 500.
+func TestRetryChatMessage_ModerationRefusalIs451(t *testing.T) {
+	t.Parallel()
+
+	userID, chatID, msgID := uuid.New(), uuid.New(), uuid.New()
+	h := &Handler{
+		ds:     &retryStoreStub{msg: &models.ChatMessage{ID: msgID, ChatID: chatID, Origin: models.MessageOriginUser}},
+		logger: zap.NewNop(),
+		messageAgent: &retryAgentStub{err: &models.ContentBlockedError{
+			Stage: models.ModerationStageInput, Categories: []string{"sexual/minors"},
+		}},
+	}
+	router := mux.NewRouter()
+	h.RegisterRoutes(router)
+
+	req := httptest.NewRequest(http.MethodPost, "/chat/"+chatID.String()+"/chat-message/"+msgID.String()+"/retry", nil)
+	req = req.WithContext(context.WithValue(req.Context(), middleware.UserIDKey, userID))
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+
+	require.Equal(t, http.StatusUnavailableForLegalReasons, w.Code)
+	var body models.ErrorResponse
+	require.NoError(t, json.NewDecoder(w.Body).Decode(&body))
+	require.Equal(t, models.ErrCodeContentBlocked, body.Code)
+}
