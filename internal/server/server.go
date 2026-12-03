@@ -368,20 +368,6 @@ func (s *Server) setupRoutes() {
 	}
 
 	// Create handlers
-	// The account purge (internal/accountdeletion): the scheduled deletion's runner and the
-	// immediate DELETE /user/delete both delete an account through it.
-	accountPurger := accountdeletion.NewPurger(dataStore, fileStore, s.logger)
-	// Set below, once the email sender it needs exists; the immediate deletion only runs after
-	// setup.
-	var accountDeletionService *accountdeletion.Service
-	userHandler := user.NewHandler(dataStore, s.logger, s.config.AllowedEmails, s.config.Environment).
-		WithFileStore(fileStore).
-		WithImmediateDeletion(func(ctx context.Context, userID uuid.UUID) error {
-			return accountDeletionService.DeleteNow(ctx, userID, accountPurger)
-		}, s.config.immediateAccountDeletionAllowed()).
-		WithImageGenerationProviders(func(ctx context.Context) []string { return imageGenerationProviders(ctx, keyResolver) })
-	jobHandler := job.NewHandlerWithCanceller(dataStore, agent, s.logger)
-	memoryHandler := memory.NewHandler(dataStore, s.logger, keyResolver.Configured(models.ModelProviderOpenAI), providerHTTPClient)
 	// Account export: async export runs in-process here in the main app; the bundle lands in the
 	// file store and its download link is delivered ONLY out-of-band (a deliberate control — app
 	// access alone cannot exfiltrate the account). The concrete email transport is provided by
@@ -395,12 +381,23 @@ func (s *Server) setupRoutes() {
 			exportSender = email.Instrument(snd, telemetry.DependencySES)
 		}
 	}
+	// The account purge (internal/accountdeletion): the scheduled deletion's runner and the
+	// immediate DELETE /user/delete both delete an account through it.
+	accountPurger := accountdeletion.NewPurger(dataStore, fileStore, s.logger)
 	// Self-service account deletion (internal/accountdeletion): the owner's flow, and the runner
 	// that purges accounts whose grace period is over. Every instance runs one; row claims keep
 	// two from purging the same account.
 	accountdeletion.InitHooks(accountdeletion.Deps{DataStore: dataStore, Logger: s.logger})
-	accountDeletionService = accountdeletion.NewService(dataStore, exportSender, s.logger, s.config.AccountDeletionGracePeriod).
+	accountDeletionService := accountdeletion.NewService(dataStore, exportSender, s.logger, s.config.AccountDeletionGracePeriod).
 		WithEmailHashSecret(os.Getenv("JWT_SECRET"))
+	userHandler := user.NewHandler(dataStore, s.logger, s.config.AllowedEmails, s.config.Environment).
+		WithFileStore(fileStore).
+		WithImmediateDeletion(func(ctx context.Context, userID uuid.UUID) error {
+			return accountDeletionService.DeleteNow(ctx, userID, accountPurger)
+		}, s.config.immediateAccountDeletionAllowed()).
+		WithImageGenerationProviders(func(ctx context.Context) []string { return imageGenerationProviders(ctx, keyResolver) })
+	jobHandler := job.NewHandlerWithCanceller(dataStore, agent, s.logger)
+	memoryHandler := memory.NewHandler(dataStore, s.logger, keyResolver.Configured(models.ModelProviderOpenAI), providerHTTPClient)
 	accountDeletionHandler := accountdeletionhandler.NewHandler(accountDeletionService, s.logger)
 	go accountdeletion.NewRunner(dataStore, accountPurger, s.logger, s.config.AccountDeletionPurgeInterval).Run(s.lifecycleCtx)
 	accountExportHandler := accountexport.NewHandler(dataStore, s.logger, fileStore, exportSender, keyResolver.Configured(models.ModelProviderOpenAI), providerHTTPClient, s.lifecycleCtx)
