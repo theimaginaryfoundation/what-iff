@@ -14855,6 +14855,27 @@ components:
           type: string
         tool_name:
           type: string
+          description: The tool an MCP elicitation interrupted, or the tool waiting on an enforced approval.
+        changes:
+          type: array
+          description: An enforced approval's exact change, field by field.
+          items:
+            type: object
+            properties:
+              field:
+                type: string
+                description: The field's API name, e.g. system_prompt, or expression_label:<key>.
+              label:
+                type: string
+              before:
+                type: string
+                description: The current value; absent when the field is new (a create).
+              after:
+                type: string
+              long:
+                type: boolean
+                description: Multi-line text, shown in full (as a line diff when before is set).
+            required: [field, label, after]
       required: [kind]
     AgentPromptResponse:
       type: object
@@ -14893,7 +14914,8 @@ components:
           format: uuid
         source:
           type: string
-          enum: [agent, mcp_elicitation]
+          enum: [agent, mcp_elicitation, tool_approval]
+          description: Who asks. tool_approval is the server's own approval gate for a tool that may only run once the person approves the exact change; the agent can't skip it.
         tool_call_id:
           type: string
         payload:

@@ -18899,7 +18899,19 @@ export interface components {
             };
             url?: string;
             server_name?: string;
+            /** @description The tool an MCP elicitation interrupted, or the tool waiting on an enforced approval. */
             tool_name?: string;
+            /** @description An enforced approval's exact change, field by field. */
+            changes?: {
+                /** @description The field's API name, e.g. system_prompt, or expression_label:<key>. */
+                field: string;
+                label: string;
+                /** @description The current value; absent when the field is new (a create). */
+                before?: string;
+                after: string;
+                /** @description Multi-line text, shown in full (as a line diff when before is set). */
+                long?: boolean;
+            }[];
         };
         AgentPromptResponse: {
             /** @enum {string} */
@@ -18922,8 +18934,11 @@ export interface components {
             chat_id: string;
             /** Format: uuid */
             job_id: string;
-            /** @enum {string} */
-            source: "agent" | "mcp_elicitation";
+            /**
+             * @description Who asks. tool_approval is the server's own approval gate for a tool that may only run once the person approves the exact change; the agent can't skip it.
+             * @enum {string}
+             */
+            source: "agent" | "mcp_elicitation" | "tool_approval";
             tool_call_id?: string;
             payload: components["schemas"]["AgentPromptPayload"];
             /** @enum {string} */
