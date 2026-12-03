@@ -37,6 +37,8 @@ const (
 	// startup reaper (FailInterruptedJobs) fails jobs not updated for an hour, so a live export on
 	// another instance must stay fresher than that.
 	filesExportHeartbeat = 5 * time.Minute
+	// filesExportTick is how often a running build checks whether its heartbeat is due.
+	filesExportTick = time.Minute
 	// filesExportProgressInterval throttles progress writes while files are being archived.
 	filesExportProgressInterval = 15 * time.Second
 	// filesExportPrefix names the parts: exports/{userID}/files-export-{stamp}-part-{n}.zip. They
@@ -70,6 +72,8 @@ type filesExports struct {
 	limits filesArchiveLimits
 	// timeout bounds one export (filesExportJobTimeout; tests shorten it).
 	timeout time.Duration
+	// heartbeat and tick are filesExportHeartbeat and filesExportTick (tests shorten them).
+	heartbeat, tick time.Duration
 	// tempDir holds manifest spools ("" for the OS default).
 	tempDir string
 	// wg tracks running exports so tests can wait for them.
@@ -78,12 +82,14 @@ type filesExports struct {
 
 func newFilesExports(store filesExportStore) *filesExports {
 	return &filesExports{
-		store:   store,
-		limiter: newCooldownLimiter(filesExportCooldown),
-		slots:   make(chan struct{}, maxConcurrentFilesExports),
-		active:  map[uuid.UUID]bool{},
-		limits:  defaultFilesArchiveLimits,
-		timeout: filesExportJobTimeout,
+		store:     store,
+		limiter:   newCooldownLimiter(filesExportCooldown),
+		slots:     make(chan struct{}, maxConcurrentFilesExports),
+		active:    map[uuid.UUID]bool{},
+		limits:    defaultFilesArchiveLimits,
+		timeout:   filesExportJobTimeout,
+		heartbeat: filesExportHeartbeat,
+		tick:      filesExportTick,
 	}
 }
 
@@ -269,7 +275,25 @@ func (h *Handler) runFilesExport(ctx context.Context, userID, jobID uuid.UUID) {
 	}
 
 	stamp := time.Now().UTC()
-	var lastWrite time.Time
+	// Progress is written from onProgress (after each file, throttled) and by the heartbeat below,
+	// which rewrites the latest progress when nothing else has for filesExportHeartbeat. A single
+	// large or slow object can take longer than that to copy, and the startup reaper fails jobs
+	// not updated for an hour. progressMu covers both writers, so an older snapshot never lands
+	// after a newer one.
+	var (
+		progressMu sync.Mutex
+		lastWrite  = time.Now()
+		latest     = models.AccountExportProgress{Phase: models.AccountExportPhaseBuilding}
+	)
+	stopHeartbeat := h.startFilesHeartbeat(ctx, func() {
+		progressMu.Lock()
+		defer progressMu.Unlock()
+		if time.Since(lastWrite) < fe.heartbeat {
+			return
+		}
+		lastWrite = time.Now()
+		h.setFilesProgress(ctx, userID, jobID, latest)
+	})
 	archiver := &filesArchiver{
 		store:      h.fileStore,
 		src:        fe.store,
@@ -283,21 +307,25 @@ func (h *Handler) runFilesExport(ctx context.Context, userID, jobID uuid.UUID) {
 			return path.Join(bundlePrefix, userID.String(), fmt.Sprintf(filesExportPartName, stamp.Format("20060102-150405"), n))
 		},
 		onProgress: func(p filesArchiveProgress) {
-			if time.Since(lastWrite) < filesExportProgressInterval {
-				return
-			}
-			lastWrite = time.Now()
-			h.setFilesProgress(ctx, userID, jobID, models.AccountExportProgress{
+			progressMu.Lock()
+			defer progressMu.Unlock()
+			latest = models.AccountExportProgress{
 				Phase:  models.AccountExportPhaseBuilding,
 				Counts: map[string]int{"files": p.Files, "missing": p.Missing},
 				Parts:  p.Parts,
 				Bytes:  p.Bytes,
-			})
+			}
+			if time.Since(lastWrite) < filesExportProgressInterval {
+				return
+			}
+			lastWrite = time.Now()
+			h.setFilesProgress(ctx, userID, jobID, latest)
 		},
 	}
 
 	doneBuild := metrics.TimeFileStage(ctx, telemetry.FileOpAccountFilesExport, telemetry.FileStageBuildZip)
 	parts, summary, buildErr, uploadErr := archiver.run(ctx)
+	stopHeartbeat()
 	doneBuild(errors.Join(buildErr, uploadErr))
 	switch {
 	case errors.Is(buildErr, errFilesExportTooLarge):
@@ -434,6 +462,32 @@ func (h *Handler) waitFilesSlot(ctx context.Context, userID, jobID uuid.UUID) er
 	}
 }
 
+// startFilesHeartbeat calls beat every fe.tick until the returned stop is called (stop
+// waits for a beat in flight) or ctx ends.
+func (h *Handler) startFilesHeartbeat(ctx context.Context, beat func()) (stop func()) {
+	done := make(chan struct{})
+	finished := make(chan struct{})
+	go func() {
+		defer close(finished)
+		tick := time.NewTicker(h.files.tick)
+		defer tick.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-ctx.Done():
+				return
+			case <-tick.C:
+				beat()
+			}
+		}
+	}()
+	return func() {
+		close(done)
+		<-finished
+	}
+}
+
 func (h *Handler) setFilesProgress(ctx context.Context, userID, jobID uuid.UUID, p models.AccountExportProgress) {
 	b, err := json.Marshal(p)
 	if err != nil {
@@ -460,6 +514,9 @@ func (h *Handler) failFilesExport(ctx context.Context, userID, jobID uuid.UUID, 
 		"job_id": jobID.String(),
 		"reason": msg,
 	})
+	// A failed export doesn't hold the cooldown (HasRecentJobOfType skips failed jobs too), so the
+	// user can retry right away. The one-per-user and active-job checks still bound the load.
+	h.files.limiter.forget(userID)
 }
 
 // humanBytes formats n for people: "512 B", "3.4 MB", "2.0 GB".

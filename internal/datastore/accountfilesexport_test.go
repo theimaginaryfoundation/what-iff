@@ -95,4 +95,7 @@ func TestFilesExportJobChecks(t *testing.T) {
 	active, err = ds.HasActiveJobOfType(ctx, userID, models.JobTypeAccountFilesExport)
 	require.NoError(t, err)
 	require.False(t, active)
+	recent, err = ds.HasRecentJobOfType(ctx, userID, models.JobTypeAccountFilesExport, time.Now().Add(-time.Hour))
+	require.NoError(t, err)
+	require.False(t, recent, "a failed export doesn't hold the cooldown")
 }

@@ -13,7 +13,6 @@ import (
 	"hash"
 	"io"
 	"os"
-	"strings"
 	"sync"
 	"time"
 
@@ -303,17 +302,15 @@ func (a *filesArchiver) report() {
 	}
 }
 
-// openObject opens the file's stored object: its s3_key, else (rows stored before keys were
-// recorded) the key derived from the row, as storage.ReadAttachment resolves it. A transient error
-// is retried. A nil reader with a nil error means no object exists.
+// openObject opens the file's stored object under the first of its candidate keys that exists
+// (storage.AttachmentObject.Keys, as storage.ReadAttachment resolves them). A transient error is
+// retried. A nil reader with a nil error means no object exists.
 func (a *filesArchiver) openObject(ctx context.Context, f models.FileAttachment) (io.ReadCloser, int64, string, error) {
-	keys := make([]string, 0, 2)
-	if k := strings.TrimSpace(f.S3Key); k != "" {
-		keys = append(keys, k)
-	}
-	if derived := storage.FileKeyForAttachment(a.userID, f.ID, f.Name, f.FileType, f.ChatID, f.PersonalityID); len(keys) == 0 || keys[0] != derived {
-		keys = append(keys, derived)
-	}
+	keys := storage.AttachmentObject{
+		UserID: a.userID, ID: f.ID,
+		S3Key: f.S3Key, Name: f.Name, FileType: f.FileType,
+		ChatID: f.ChatID, PersonalityID: f.PersonalityID,
+	}.Keys()
 	for _, key := range keys {
 		var lastErr error
 		for attempt := 1; attempt <= filesExportOpenAttempts; attempt++ {

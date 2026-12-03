@@ -305,6 +305,13 @@ func (l *cooldownLimiter) allow(userID uuid.UUID) bool {
 	return true
 }
 
+// forget drops the user's entry, so their next request is allowed (a failed export is retryable).
+func (l *cooldownLimiter) forget(userID uuid.UUID) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	delete(l.last, userID)
+}
+
 // backgroundContext is the parent for work that outlives the request: the server's lifecycle
 // context, so shutdown reaches it.
 func (h *Handler) backgroundContext() context.Context {

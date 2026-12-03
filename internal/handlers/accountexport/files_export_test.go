@@ -51,7 +51,7 @@ func (s *fakeFilesStore) HasRecentJobOfType(_ context.Context, userID uuid.UUID,
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, j := range s.jobs {
-		if j.UserID == userID && j.JobType == jobType && !j.CreatedAt.Before(since) {
+		if j.UserID == userID && j.JobType == jobType && !j.CreatedAt.Before(since) && j.Status != models.JobStatusFailed {
 			return true, nil
 		}
 	}
@@ -380,4 +380,55 @@ func TestGetFilesExport_OnlyFilesExportJobs(t *testing.T) {
 	assert.Equal(t, http.StatusOK, get(files.ID))
 	assert.Equal(t, http.StatusNotFound, get(account.ID))
 	assert.Equal(t, http.StatusNotFound, get(uuid.New()), "an unknown id is a 404, not a 500")
+}
+
+func TestFilesExport_FailedExportCanBeRetried(t *testing.T) {
+	userID := uuid.New()
+	store := newFilesTestStore(t)
+	ds := newFakeFilesStore()
+	ds.rows, _ = fixtureRows(t, store, userID)
+	sender := &captureSender{err: errors.New("smtp down")}
+	h := newFilesHandler(t, store, ds, sender, nil)
+
+	first := decodeJob(t, postFilesExport(t, h, userID))
+	h.files.wg.Wait()
+	require.Equal(t, models.JobStatusFailed, ds.job(first.ID).Status)
+
+	sender.mu.Lock()
+	sender.err = nil
+	sender.mu.Unlock()
+	retry := postFilesExport(t, h, userID)
+	require.Equal(t, http.StatusAccepted, retry.Code, "a failed export doesn't hold the cooldown")
+	h.files.wg.Wait()
+	assert.Equal(t, models.JobStatusComplete, ds.job(decodeJob(t, retry).ID).Status)
+
+	later := postFilesExport(t, h, userID)
+	assert.Equal(t, http.StatusTooManyRequests, later.Code, "a completed export still does")
+}
+
+func TestStartFilesHeartbeat_BeatsUntilStopped(t *testing.T) {
+	h := &Handler{logger: zap.NewNop(), files: newFilesExports(newFakeFilesStore())}
+	h.files.tick = time.Millisecond
+
+	var mu sync.Mutex
+	beats := 0
+	stop := h.startFilesHeartbeat(context.Background(), func() {
+		mu.Lock()
+		defer mu.Unlock()
+		beats++
+	})
+	require.Eventually(t, func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return beats >= 3
+	}, 5*time.Second, time.Millisecond, "the heartbeat keeps beating while the build runs")
+	stop()
+
+	mu.Lock()
+	stopped := beats
+	mu.Unlock()
+	time.Sleep(20 * time.Millisecond)
+	mu.Lock()
+	defer mu.Unlock()
+	assert.Equal(t, stopped, beats, "no beat after stop returns")
 }
