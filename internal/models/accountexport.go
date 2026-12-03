@@ -13,6 +13,11 @@ import (
 const JobTypeAccountExport = "account_export"
 const JobTypeAccountImport = "account_import"
 
+// JobTypeAccountFilesExport is the Job.job_type for a user's files export: the bytes of their
+// uploaded and generated files, in one or more ZIP parts, separate from the account export (which
+// carries only a files inventory). Same delivery and progress shape as account_export.
+const JobTypeAccountFilesExport = "account_files_export"
+
 // Account-export progress phases (stored on Job.progress as AccountExportProgress.Phase).
 const (
 	AccountExportPhaseQueued    = "queued"
@@ -29,6 +34,10 @@ type AccountExportProgress struct {
 	Phase   string         `json:"phase"`
 	Counts  map[string]int `json:"counts,omitempty"`
 	Message string         `json:"message,omitempty"`
+	// Parts and Bytes are set by the files export: the ZIP parts written so far and the file bytes
+	// archived so far.
+	Parts int   `json:"parts,omitempty"`
+	Bytes int64 `json:"bytes,omitempty"`
 }
 
 // AccountImportResult summarizes an account import.
