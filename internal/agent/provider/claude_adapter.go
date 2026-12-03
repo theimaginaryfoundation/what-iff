@@ -788,8 +788,9 @@ func patchBetaToolInputSchema(schema *anthropic.BetaToolInputSchemaParam) {
 	}
 }
 
-// closeObjectSchemaProperties applies ensureObjectSchemaAdditionalProperties to each
-// property schema of a tool's input_schema.
+// closeObjectSchemaProperties returns a copy of a properties map (name → schema) with
+// ensureObjectSchemaAdditionalProperties applied to each schema. It copies rather than
+// mutating because callers pass maps owned by shared package-level tool specs.
 func closeObjectSchemaProperties(properties map[string]interface{}) map[string]interface{} {
 	out := make(map[string]interface{}, len(properties))
 	for name, schema := range properties {

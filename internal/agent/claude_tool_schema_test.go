@@ -10,7 +10,9 @@ import (
 )
 
 // Anthropic rejects a strict tool, and with it the whole request, when any object
-// schema in input_schema leaves out additionalProperties: false.
+// schema in input_schema leaves out additionalProperties: false. ClaudeFunctionTool
+// closes every tool's schemas, strict or not, so this checks every tool: a tool can
+// become strict later without its schema changing.
 func TestClaudeFunctionToolsCloseEveryObjectSchema(t *testing.T) {
 	specs := append(agenttools.AgentFunctionToolSpecs(true), agenttools.ExecutableFunctionToolSpecs()...)
 	for _, tool := range claudeFunctionTools(specs) {
@@ -35,7 +37,10 @@ func TestClaudeFunctionToolsCloseEveryObjectSchema(t *testing.T) {
 func collectOpenObjectSchemas(path string, v any, open *[]string) {
 	switch val := v.(type) {
 	case map[string]any:
-		if val["type"] == "object" && val["additionalProperties"] != false {
+		typ, _ := val["type"].(string)
+		// Only an explicit false closes an object; absent or anything else counts as open.
+		allowsExtra, isBool := val["additionalProperties"].(bool)
+		if typ == "object" && (!isBool || allowsExtra) {
 			*open = append(*open, path)
 		}
 		for k, inner := range val {
