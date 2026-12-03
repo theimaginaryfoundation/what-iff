@@ -27,6 +27,9 @@ type agentTestHooks struct {
 	SteerStore steerStore
 	// PersonalityStore replaces the datastore behind create_personality / update_personality.
 	PersonalityStore personalityToolStore
+	// GeneratePersonality replaces the personality generator's model call (input is the user
+	// message it would send).
+	GeneratePersonality func(ctx context.Context, input string) (*GeneratePersonalityResult, error)
 }
 
 func (h agentTestHooks) anySet() bool {
@@ -37,7 +40,8 @@ func (h agentTestHooks) anySet() bool {
 		h.PromptStore != nil ||
 		h.PromptTimeout != 0 ||
 		h.SteerStore != nil ||
-		h.PersonalityStore != nil
+		h.PersonalityStore != nil ||
+		h.GeneratePersonality != nil
 }
 
 // assertNoTestHooksInProduction panics if any test hook is set outside of `go test`.

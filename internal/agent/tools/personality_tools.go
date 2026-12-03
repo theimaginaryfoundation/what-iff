@@ -12,11 +12,16 @@ import (
 // the dispatcher shows the person the exact change and runs the tool only once they approve it.
 
 // CreatePersonalityToolDescription tells the model what create_personality does.
-const CreatePersonalityToolDescription = `Create a new personality (persona) for the user, with its name and system prompt.
+const CreatePersonalityToolDescription = `Create a new personality (persona) for the user.
 
-Use it only when the user asks for a new personality, or agrees to one you suggested. Write the whole system prompt: who the personality is, how it speaks, what it knows and how it should behave.
+Use it only when the user asks for a new personality, or agrees to one you suggested. There are two ways to give it the personality:
 
-The user always sees the exact name and prompt and must approve before anything is created. If they decline, or don't answer in time, nothing is created: do not call it again for the same personality unless they ask you to.
+- answers (usually best): what you know about the personality the user wants, as question-and-answer pairs. WhatIff's personality generator, the same one the app's "Create a personality" guide uses, turns them into a full system prompt and name ideas. The questions can be anything useful: who it is for, what it should help with, its tone, a place it might live, its values, quirks, things to avoid. Use the user's own words in the answers. If you don't know enough yet, ask the user a few short questions first with ask_user, then pass their answers here. name is optional: leave it empty to use the generator's first idea.
+- system_prompt: write the whole prompt yourself (who the personality is, how it speaks, what it knows, how it behaves), with a name. Use it when the user gave you the prompt, or asked you to write it.
+
+Send one of answers or system_prompt, not both.
+
+The user always sees the exact name and prompt and must approve before anything is created. If they decline, or don't answer in time, nothing is created: do not call it again for the same personality unless they ask you to (their note may say what to change; then call it again with that).
 
 It creates no portrait or expressions; the user can add those on the personality's page.`
 
@@ -27,18 +32,32 @@ var CreatePersonalityToolSpec = FunctionToolSpec{
 	Properties: map[string]interface{}{
 		"name": map[string]interface{}{
 			"type":        "string",
-			"description": "The personality's name.",
+			"description": "The personality's name. Required with system_prompt; optional with answers.",
+		},
+		"answers": map[string]interface{}{
+			"type":        "array",
+			"description": "What the user wants, as question-and-answer pairs, for the personality generator to write the prompt from.",
+			"items": map[string]interface{}{
+				"type": "object",
+				"properties": map[string]interface{}{
+					"question": map[string]interface{}{
+						"type":        "string",
+						"description": "The question, e.g. \"What should it help you with?\"",
+					},
+					"answer": map[string]interface{}{
+						"type":        "string",
+						"description": "The user's answer, in their words where you can.",
+					},
+				},
+				"required":             []string{"question", "answer"},
+				"additionalProperties": false,
+			},
 		},
 		"system_prompt": map[string]interface{}{
 			"type":        "string",
-			"description": "The personality's full system prompt (its instructions).",
-		},
-		"accent_color": map[string]interface{}{
-			"type":        "string",
-			"description": "Optional accent colour for the personality's UI, as hex (#A1B2C3). Leave empty for none.",
+			"description": "The personality's full system prompt, written by you. Leave empty when sending answers.",
 		},
 	},
-	Required: []string{"name", "system_prompt"},
 }
 
 // UpdatePersonalityToolDescription tells the model what update_personality does.
@@ -126,31 +145,76 @@ var UpdatePersonalityToolSpec = FunctionToolSpec{
 	},
 }
 
-// CreatePersonalityArgs is a parsed create_personality call.
+// PersonalityAnswer is one question-and-answer pair for the personality generator.
+type PersonalityAnswer struct {
+	Question string
+	Answer   string
+}
+
+// CreatePersonalityArgs is a parsed create_personality call: either SystemPrompt (written by the
+// model) or Answers (for the personality generator), never both.
 type CreatePersonalityArgs struct {
 	Name         string
 	SystemPrompt string
-	// AccentColor is "" for none.
-	AccentColor string
+	Answers      []PersonalityAnswer
 }
 
+// Generate reports whether the prompt is to be generated from Answers.
+func (a CreatePersonalityArgs) Generate() bool { return len(a.Answers) > 0 }
+
+// Bounds on the generator's input: enough for a rich description, not a dumped document.
+const (
+	MaxPersonalityAnswers       = 20
+	maxPersonalityQuestionChars = 300
+	maxPersonalityAnswerChars   = 2000
+	maxPersonalityAnswersTotal  = 12000
+)
+
 // ParseCreatePersonalityArgs reads create_personality input. The name is trimmed; the prompt is
-// kept as written apart from surrounding blank space. Field rules (required, length, colour) are
-// the shared ones (models.NormalizeAndValidatePersonality), checked by the caller.
+// kept as written apart from surrounding blank space. A pair with no answer is dropped (models
+// fill in empty items); a pair with an answer needs its question. Field rules for the prompt and
+// name (required, length) are the shared ones (models.NormalizeAndValidatePersonality), checked by
+// the caller once the prompt exists.
 func ParseCreatePersonalityArgs(raw []byte) (CreatePersonalityArgs, error) {
 	var in struct {
 		Name         string `json:"name"`
 		SystemPrompt string `json:"system_prompt"`
-		AccentColor  string `json:"accent_color"`
+		Answers      []struct {
+			Question string `json:"question"`
+			Answer   string `json:"answer"`
+		} `json:"answers"`
 	}
 	if err := json.Unmarshal(raw, &in); err != nil {
 		return CreatePersonalityArgs{}, fmt.Errorf("invalid create_personality arguments: %w", err)
 	}
-	return CreatePersonalityArgs{
+	out := CreatePersonalityArgs{
 		Name:         strings.TrimSpace(in.Name),
 		SystemPrompt: strings.TrimSpace(in.SystemPrompt),
-		AccentColor:  strings.TrimSpace(in.AccentColor),
-	}, nil
+	}
+	total := 0
+	for i, qa := range in.Answers {
+		q, a := strings.TrimSpace(qa.Question), strings.TrimSpace(qa.Answer)
+		if a == "" {
+			continue
+		}
+		if q == "" {
+			return CreatePersonalityArgs{}, fmt.Errorf("answers[%d] has an answer but no question", i)
+		}
+		q, a = TruncateRunes(q, maxPersonalityQuestionChars), TruncateRunes(a, maxPersonalityAnswerChars)
+		total += len([]rune(q)) + len([]rune(a))
+		out.Answers = append(out.Answers, PersonalityAnswer{Question: q, Answer: a})
+	}
+	switch {
+	case len(out.Answers) > MaxPersonalityAnswers:
+		return CreatePersonalityArgs{}, fmt.Errorf("send at most %d answers", MaxPersonalityAnswers)
+	case total > maxPersonalityAnswersTotal:
+		return CreatePersonalityArgs{}, fmt.Errorf("the answers are too long (%d characters; at most %d): keep them to what matters for the personality", total, maxPersonalityAnswersTotal)
+	case out.Generate() && out.SystemPrompt != "":
+		return CreatePersonalityArgs{}, errors.New("send either answers (for the generator) or system_prompt (written by you), not both")
+	case !out.Generate() && out.SystemPrompt == "":
+		return CreatePersonalityArgs{}, errors.New("send answers for the personality generator, or a system_prompt you wrote; if you don't know enough yet, ask the user first")
+	}
+	return out, nil
 }
 
 // ExpressionLabelChange is one expression relabel.

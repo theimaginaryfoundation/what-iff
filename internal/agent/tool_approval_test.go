@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"encoding/json"
 	"sync"
 	"testing"
@@ -25,6 +26,8 @@ type memPersonalityStore struct {
 	audits        []models.AgentPersonalityChange
 	updates       int
 	creates       int
+	// failLabelKey makes the label write of that expression fail.
+	failLabelKey string
 }
 
 func newMemPersonalityStore() *memPersonalityStore {
@@ -86,6 +89,9 @@ func (s *memPersonalityStore) ListPersonalityExpressions(_ context.Context, _ uu
 func (s *memPersonalityStore) UpsertPersonalityExpression(_ context.Context, _ uuid.UUID, id uuid.UUID, key string, req models.UpdatePersonalityExpressionRequest) (*models.PersonalityExpression, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if key == s.failLabelKey {
+		return nil, errors.New("disk full")
+	}
 	for i, e := range s.expressions[id] {
 		if e.ExpressionKey == key {
 			s.expressions[id][i].Label = req.Label
@@ -194,7 +200,7 @@ func decode(t *testing.T, s string) map[string]any {
 
 func TestApprovalGate_CreatePersonalityRunsOnlyOnceApproved(t *testing.T) {
 	h := newApprovalHarness(t, time.Minute)
-	done := h.call(t, context.Background(), "create_personality", map[string]any{"name": " Bo ", "system_prompt": "You are Bo.", "accent_color": ""})
+	done := h.call(t, context.Background(), "create_personality", map[string]any{"name": " Bo ", "system_prompt": "You are Bo.", "accent_color": "#123456"})
 
 	p := nextPrompt(t, h.prompts)
 	assert.Equal(t, models.AgentPromptSourceToolApproval, p.Source)
@@ -202,7 +208,7 @@ func TestApprovalGate_CreatePersonalityRunsOnlyOnceApproved(t *testing.T) {
 	assert.Equal(t, models.AgentPromptKindApproval, p.Payload.Kind)
 	assert.Equal(t, "create_personality", p.Payload.ToolName)
 	assert.Contains(t, p.Payload.Title, "“Bo”")
-	require.Len(t, p.Payload.Changes, 2, "no accent colour was asked for")
+	require.Len(t, p.Payload.Changes, 2, "create sets no accent colour, even when the model sends one")
 	assert.Equal(t, models.AgentPromptChange{Field: "name", Label: "Name", After: "Bo"}, p.Payload.Changes[0])
 	assert.Equal(t, models.AgentPromptChange{Field: "system_prompt", Label: "Prompt", After: "You are Bo.", Long: true}, p.Payload.Changes[1])
 	assert.Equal(t, 0, h.people.creates, "nothing is created before the answer")
@@ -296,7 +302,7 @@ func TestApprovalGate_FailsClosedWithoutAHuman(t *testing.T) {
 
 func TestApprovalGate_InvalidCallAsksNobody(t *testing.T) {
 	h := newApprovalHarness(t, time.Minute)
-	o := wait(t, h.call(t, context.Background(), "create_personality", map[string]any{"name": "Bo", "system_prompt": "x", "accent_color": "red"}))
+	o := wait(t, h.call(t, context.Background(), "update_personality", map[string]any{"accent_color": "red"}))
 	require.Error(t, o.err)
 	assert.Contains(t, o.err.Error(), "accent_color must be a hex color")
 	o = wait(t, h.call(t, context.Background(), "create_personality", map[string]any{"name": "", "system_prompt": "x"}))

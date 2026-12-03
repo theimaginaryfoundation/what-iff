@@ -80,7 +80,7 @@ Enforced gating means the app, not the agent, asks before certain tools run. It 
 
 The personality tools are the first users:
 
-- `create_personality` takes a name, a system prompt and an optional accent colour. There is no description field on personalities.
+- `create_personality` takes either a system prompt the agent wrote (with a name), or `answers`: free-form question-and-answer pairs that the guide's personality generator (`GeneratePersonalityFromAnswers`) turns into the prompt and name ideas before the card is shown. The tool description points the agent at `ask_user` to gather answers first. The name is optional with answers (the first idea is used; the others are listed on the card). It sets no accent colour (not worth the tokens), and there is no description field on personalities.
 - `update_personality` changes only the personality the chat speaks as. It can change the prompt, name, accent colour, expressions on/off, and the labels of existing expressions.
 - `update_personality` edits the prompt in place rather than taking it whole (changed after QA, 2026-12): `prompt_edits` (find/replace, each find matching exactly once) and `prompt_append`. A whole `system_prompt` is kept for a rewrite from scratch, and can't be combined with edits.
   Resending the full prompt was fragile, and a model asked to "start from your current prompt" can't tell its personality's text from the base instructions it also sees. In QA it pasted the base prompt into its own.

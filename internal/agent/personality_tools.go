@@ -82,15 +82,30 @@ func (a *Agent) prepareCreatePersonality(ctx context.Context, chatCtx *chatConte
 		return nil, err
 	}
 	// What the personality editor's create sends, less what this tool leaves out (portrait,
-	// framing, turn settings): the schema defaults for the rest.
+	// framing, accent colour, turn settings): the schema defaults for the rest.
 	p := models.Personality{
 		Name:               args.Name,
 		SystemPrompt:       args.SystemPrompt,
 		ExpressionsEnabled: true,
 		ImageStyle:         "auto",
 	}
-	if args.AccentColor != "" {
-		p.AccentColor = &args.AccentColor
+	message := "Nothing is created unless you approve. You can edit or delete it later on its page."
+	var generated *GeneratePersonalityResult
+	if args.Generate() {
+		// The wizard's generator writes the prompt now, before the person is asked, so the card
+		// shows exactly what will be saved.
+		generated, err = a.generatePersonalityForTool(ctx, args.Answers)
+		if err != nil {
+			return nil, err
+		}
+		p.SystemPrompt = strings.TrimSpace(generated.SystemPrompt)
+		if p.Name == "" {
+			p.Name = firstName(generated.Names)
+		}
+		message = "WhatIff's personality generator wrote this prompt from what you shared in this conversation. " + message
+		if others := otherNames(generated.Names, p.Name); len(others) > 0 {
+			message += " Other name ideas: " + strings.Join(others, ", ") + " (deny with a note to pick one)."
+		}
 	}
 	if err := models.NormalizeAndValidatePersonality(&p); err != nil {
 		return nil, err
@@ -99,13 +114,10 @@ func (a *Agent) prepareCreatePersonality(ctx context.Context, chatCtx *chatConte
 		{Field: fieldName, Label: "Name", After: p.Name},
 		{Field: fieldSystemPrompt, Label: "Prompt", After: p.SystemPrompt, Long: true},
 	}
-	if p.AccentColor != nil {
-		changes = append(changes, models.AgentPromptChange{Field: fieldAccentColor, Label: "Accent colour", After: *p.AccentColor})
-	}
 	userID, chatID := chatCtx.userID, chatCtx.chat.ID
 	return &pendingApproval{
 		title:   fmt.Sprintf("Create a new personality, “%s”", p.Name),
-		message: "Nothing is created unless you approve. You can edit or delete it later on its page.",
+		message: message,
 		changes: changes,
 		execute: func(ctx context.Context, approval approvalRecord) (string, error) {
 			first := a.hasNoPersonalities(ctx, store, userID)
@@ -136,12 +148,65 @@ func (a *Agent) prepareCreatePersonality(ctx context.Context, chatCtx *chatConte
 				"name":           created.Name,
 				"instruction":    "Tell the user it was created. They can start a thread with it from the personality picker; it has no portrait yet.",
 			}
+			if generated != nil {
+				res["generated"] = true
+				if about := strings.TrimSpace(generated.AboutMe); about != "" {
+					res["about"] = about
+				}
+			}
 			if approval.note != "" {
 				res["note"] = approval.note
 			}
 			return marshalToolJSON(res)
 		},
 	}, nil
+}
+
+// generatePersonalityForTool runs the personality generator (the guide's) on the agent's answers,
+// bounded like the guide's generation job. Its errors are written for the model: what failed and
+// what to do instead.
+func (a *Agent) generatePersonalityForTool(ctx context.Context, answers []agenttools.PersonalityAnswer) (*GeneratePersonalityResult, error) {
+	genCtx, cancel := context.WithTimeout(ctx, personalityGenerationJobTimeout)
+	defer cancel()
+	result, err := a.GeneratePersonalityFromAnswers(genCtx, answers)
+	switch {
+	case errors.Is(err, errPersonalityGenerationUnavailable):
+		return nil, fmt.Errorf("the personality generator isn't available on this server; write the system_prompt yourself and call create_personality again with it and a name")
+	case err != nil && ctx.Err() != nil:
+		return nil, ctx.Err()
+	case err != nil:
+		a.logger.Warn("create_personality: generation failed", zap.Error(err))
+		return nil, fmt.Errorf("the personality generator failed (%v); try again once, or write the system_prompt yourself", err)
+	case strings.TrimSpace(result.SystemPrompt) == "":
+		return nil, fmt.Errorf("the personality generator returned no prompt; try again once, or write the system_prompt yourself")
+	}
+	return result, nil
+}
+
+// firstName is the generator's first usable name idea ("" when it gave none).
+func firstName(names []string) string {
+	for _, n := range names {
+		if n = strings.TrimSpace(n); n != "" {
+			return n
+		}
+	}
+	return ""
+}
+
+// otherNames are the generator's name ideas other than chosen, at most five.
+func otherNames(names []string, chosen string) []string {
+	var out []string
+	for _, n := range names {
+		n = strings.TrimSpace(n)
+		if n == "" || strings.EqualFold(n, chosen) || slices.Contains(out, n) {
+			continue
+		}
+		out = append(out, n)
+		if len(out) == 5 {
+			break
+		}
+	}
+	return out
 }
 
 // hasNoPersonalities mirrors the create handler: the first personality becomes the default. A
@@ -404,16 +469,35 @@ func (a *Agent) executeUpdatePersonality(ctx context.Context, store personalityT
 	fields := changeFields(plan.changes)
 	personaFields := slices.DeleteFunc(slices.Clone(fields), func(f string) bool { return strings.HasPrefix(f, fieldExpressionLabelPrefix) })
 	name := fresh.Name
+	// audit records the fields actually saved: all of them, or the ones saved before a label
+	// write failed part-way (the label writes are not one transaction with the personality's).
+	audit := func(saved []string) {
+		if len(saved) == 0 {
+			return
+		}
+		store.AuditAgentPersonalityChange(ctx, models.AgentPersonalityChange{
+			UserID:          userID,
+			PersonalityID:   plan.personalityID,
+			PersonalityName: name,
+			Action:          models.AgentPersonalityActionUpdate,
+			Fields:          saved,
+			ChatID:          chatCtx.chat.ID,
+			PromptID:        approval.promptID,
+			Tool:            agenttools.UpdatePersonalityToolSpec.Name,
+		})
+	}
+	var saved []string
 	if len(personaFields) > 0 {
 		next := applyPersonalityUpdate(*fresh, plan.args)
 		if err := models.NormalizeAndValidatePersonality(&next); err != nil {
 			return "", err
 		}
-		saved, err := store.UpdatePersonalityWithPromptHistory(ctx, userID, next)
+		updated, err := store.UpdatePersonalityWithPromptHistory(ctx, userID, next)
 		if err != nil {
 			return "", fmt.Errorf("could not save your personality: %w", err)
 		}
-		name = saved.Name
+		name = updated.Name
+		saved = append(saved, personaFields...)
 	}
 	for _, r := range plan.args.ExpressionLabels {
 		if _, ok := plan.labelsBefore[r.Key]; !ok {
@@ -425,19 +509,15 @@ func (a *Agent) executeUpdatePersonality(ctx context.Context, store personalityT
 			req.Label = &label
 		}
 		if _, err := store.UpsertPersonalityExpression(ctx, userID, plan.personalityID, r.Key, req); err != nil {
-			return "", fmt.Errorf("saved the other changes, but not the label of %q: %w", r.Key, err)
+			audit(saved)
+			if len(saved) == 0 {
+				return "", fmt.Errorf("could not save the label of %q, so nothing was changed: %w", r.Key, err)
+			}
+			return "", fmt.Errorf("saved %s, but not the label of %q or any label after it: %w", strings.Join(saved, ", "), r.Key, err)
 		}
+		saved = append(saved, fieldExpressionLabelPrefix+r.Key)
 	}
-	store.AuditAgentPersonalityChange(ctx, models.AgentPersonalityChange{
-		UserID:          userID,
-		PersonalityID:   plan.personalityID,
-		PersonalityName: name,
-		Action:          models.AgentPersonalityActionUpdate,
-		Fields:          fields,
-		ChatID:          chatCtx.chat.ID,
-		PromptID:        approval.promptID,
-		Tool:            agenttools.UpdatePersonalityToolSpec.Name,
-	})
+	audit(saved)
 	res := map[string]any{
 		"status":      "updated",
 		"approved":    true,
