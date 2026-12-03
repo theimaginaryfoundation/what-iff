@@ -51,6 +51,14 @@ type Config struct {
 	// "host.docker.internal" in the container image, where localhost is the
 	// container itself. It fills in the Ollama and LM Studio presets' addresses.
 	LocalServerHost string
+	// ProviderConnectionsPublicOnly sends every request to a provider
+	// connection's own address (OpenRouter, a server at an address, Custom)
+	// through a client that connects to public addresses only, checked after
+	// DNS resolution on every connection, and follows redirects only within
+	// the same origin (PROVIDER_CONNECTIONS_PUBLIC_ONLY, ADR 0x027). It is the
+	// guard a deployment needs before letting accounts choose a provider's
+	// address; a server on this computer or network is then unreachable.
+	ProviderConnectionsPublicOnly bool
 	// LLMRequestTimeout, LLMStreamTimeout and LLMStreamIdleTimeout bound each HTTP attempt
 	// of a provider SDK call (LLM_REQUEST_TIMEOUT, LLM_STREAM_TIMEOUT,
 	// LLM_STREAM_IDLE_TIMEOUT; Go durations, 0 disables). Defaults and their rationale are
@@ -223,6 +231,7 @@ func NewConfig() *Config {
 	if localServerHost == "" {
 		localServerHost = "localhost"
 	}
+	providerConnectionsPublicOnly := strings.TrimSpace(os.Getenv("PROVIDER_CONNECTIONS_PUBLIC_ONLY")) == "true"
 
 	openAIKey := os.Getenv("OPENAI_API_KEY")
 	anthropicKey := os.Getenv("ANTHROPIC_API_KEY")
@@ -390,6 +399,7 @@ func NewConfig() *Config {
 		LocalLLMBaseURL:                     localLLMBaseURL,
 		LocalLLMModel:                       localLLMModel,
 		LocalServerHost:                     localServerHost,
+		ProviderConnectionsPublicOnly:       providerConnectionsPublicOnly,
 		LLMRequestTimeout:                   durationEnv("LLM_REQUEST_TIMEOUT", callTimeouts.Request),
 		LLMStreamTimeout:                    durationEnv("LLM_STREAM_TIMEOUT", callTimeouts.Stream),
 		LLMStreamIdleTimeout:                durationEnv("LLM_STREAM_IDLE_TIMEOUT", callTimeouts.StreamIdle),
