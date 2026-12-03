@@ -60,3 +60,12 @@ func (s agentTurnStarter) RegenerateTurn(ctx context.Context, turn plugins.TurnR
 	ctx = metering.WithTurnSource(ctx, source)
 	return s.agent.RegenerateTurn(ctx, turn.UserMessageID, turn.Options)
 }
+
+// Complete implements plugins.Completer through agent.Complete, with the user's context on
+// the call as a plugin turn has it.
+func (s agentTurnStarter) Complete(ctx context.Context, req models.CompletionRequest) (*models.Completion, error) {
+	if req.UserID == uuid.Nil {
+		return nil, errTurnMissingTarget
+	}
+	return s.agent.Complete(middleware.ContextWithUser(ctx, req.UserID, ""), req)
+}
