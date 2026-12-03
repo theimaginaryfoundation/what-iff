@@ -30,10 +30,19 @@ func claudeToolName(t anthropic.ToolUnionParam) string {
 // ClaudeFunctionTool builds an Anthropic function tool param from a provider-neutral
 // function spec. Tool selection stays in the agent layer; this only handles SDK shape.
 func ClaudeFunctionTool(name, description string, properties map[string]interface{}, required []string, strict bool) anthropic.ToolUnionParam {
-	// Sanitizing drops schema keywords Anthropic doesn't support. Closing then sets
-	// additionalProperties: false on every nested object schema, which strict tools
-	// require; it applies to every tool, as on the beta path.
-	sanitizedProperties := closeObjectSchemaProperties(sanitizeClaudeSchemaProperties(properties))
+	// Sanitizing drops schema keywords Anthropic doesn't support. Strict tools then get
+	// additionalProperties: false on every nested object schema, which Anthropic requires
+	// for them. Non-strict tools keep their nested schemas as declared: an MCP server's
+	// free-form map ({"type": "object"} or a schema-valued additionalProperties) must
+	// stay open, or the model is told the parameter takes no keys.
+	sanitizedProperties := sanitizeClaudeSchemaProperties(properties)
+	if strict {
+		sanitizedProperties = closeObjectSchemaProperties(sanitizedProperties)
+	}
+	if sanitizedProperties == nil {
+		// input_schema always encodes "properties": {}, never null.
+		sanitizedProperties = map[string]interface{}{}
+	}
 	if required == nil {
 		required = []string{}
 	}
@@ -676,9 +685,10 @@ func buildClaudeBetaMCPParams(params anthropic.MessageNewParams, mcpConfig *Clau
 	out.Betas = append(out.Betas, anthropic.AnthropicBetaMCPClient2025_11_20)
 	out.MCPServers = append(out.MCPServers, mcpConfig.Servers...)
 	out.Tools = append(out.Tools, mcpConfig.Toolsets...)
-	// copyViaJSON uses encoding/json; ToolInputSchemaParam stores additionalProperties in
-	// ExtraFields (json:"-"), which does not round-trip into BetaToolInputSchemaParam. The
-	// beta Messages API requires additionalProperties: false on every object in input_schema.
+	// ToolInputSchemaParam stores the top-level additionalProperties in ExtraFields
+	// (json:"-"), which does not survive conversion into BetaToolInputSchemaParam, so it is
+	// set again here. Nested object schemas are closed only for strict tools, matching
+	// ClaudeFunctionTool: non-strict tools (MCP tools among them) keep free-form maps open.
 	patchBetaToolsInputSchemaAdditionalProperties(out.Tools)
 	return out, nil
 }
@@ -717,7 +727,7 @@ func toolParamToBeta(tp *anthropic.ToolParam) (anthropic.BetaToolParam, error) {
 	if err := copyViaJSON("input_schema", tp.InputSchema, &betaSchema); err != nil {
 		return anthropic.BetaToolParam{}, err
 	}
-	patchBetaToolInputSchema(&betaSchema)
+	patchBetaToolInputSchema(&betaSchema, tp.Strict.Valid() && tp.Strict.Value)
 	return anthropic.BetaToolParam{
 		InputSchema:         betaSchema,
 		Name:                tp.Name,
@@ -772,11 +782,11 @@ func patchBetaToolsInputSchemaAdditionalProperties(tools []anthropic.BetaToolUni
 		if t == nil {
 			continue
 		}
-		patchBetaToolInputSchema(&t.InputSchema)
+		patchBetaToolInputSchema(&t.InputSchema, t.Strict.Valid() && t.Strict.Value)
 	}
 }
 
-func patchBetaToolInputSchema(schema *anthropic.BetaToolInputSchemaParam) {
+func patchBetaToolInputSchema(schema *anthropic.BetaToolInputSchemaParam, strict bool) {
 	if schema == nil {
 		return
 	}
@@ -784,7 +794,7 @@ func patchBetaToolInputSchema(schema *anthropic.BetaToolInputSchemaParam) {
 		schema.ExtraFields = make(map[string]any)
 	}
 	schema.ExtraFields["additionalProperties"] = false
-	if schema.Properties != nil {
+	if strict && schema.Properties != nil {
 		schema.Properties = ensureObjectSchemaAdditionalProperties(schema.Properties)
 	}
 }

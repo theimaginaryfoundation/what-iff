@@ -13,11 +13,18 @@ import (
 
 // Anthropic rejects a strict tool, and with it the whole request, when any object
 // schema in input_schema leaves out additionalProperties: false. ClaudeFunctionTool
-// closes every tool's schemas, strict or not, so this checks every tool: a tool can
-// become strict later without its schema changing.
-func TestClaudeFunctionToolsCloseEveryObjectSchema(t *testing.T) {
+// closes nested schemas only for strict tools, so this checks every built-in strict
+// tool. A tool added to the strict list later is covered automatically.
+func TestClaudeStrictToolsCloseEveryObjectSchema(t *testing.T) {
 	specs := append(agenttools.AgentFunctionToolSpecs(true), agenttools.ExecutableFunctionToolSpecs()...)
-	for _, tool := range claudeFunctionTools(specs) {
+	var strict []agenttools.FunctionToolSpec
+	for _, spec := range specs {
+		if agenttools.ClaudeToolStrict(spec) {
+			strict = append(strict, spec)
+		}
+	}
+	require.NotEmpty(t, strict, "no built-in strict tools found")
+	for _, tool := range claudeFunctionTools(strict) {
 		raw, err := json.Marshal(tool)
 		require.NoError(t, err)
 		var decoded struct {
