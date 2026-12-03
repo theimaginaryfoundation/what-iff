@@ -156,3 +156,18 @@ func wrongCode(code string) string {
 	}
 	return "999999"
 }
+
+func TestEmailHashIsKeyed(t *testing.T) {
+	a := NewService(nil, nil, zap.NewNop(), 0).WithEmailHashSecret("secret-a").emailKey
+	b := NewService(nil, nil, zap.NewNop(), 0).WithEmailHashSecret("secret-b").emailKey
+	require.NotEmpty(t, a)
+	require.Equal(t, EmailHash(a, "Gori@Example.com "), EmailHash(a, "gori@example.com"), "normalised before hashing")
+	require.NotEqual(t, EmailHash(a, "gori@example.com"), EmailHash(b, "gori@example.com"))
+	require.NotEqual(t, EmailHash(a, "gori@example.com"), EmailHash(nil, "gori@example.com"),
+		"a keyed hash is not the plain sha256 anyone could compute")
+}
+
+func TestResendWaitRoundsUp(t *testing.T) {
+	require.Equal(t, 1, (&ResendTooSoonError{RetryAfter: 10 * time.Millisecond}).Seconds())
+	require.Equal(t, 30, (&ResendTooSoonError{RetryAfter: 30 * time.Second}).Seconds())
+}

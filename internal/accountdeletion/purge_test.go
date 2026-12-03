@@ -185,7 +185,7 @@ func TestRunnerPurgesADueAccountAndLeavesOthersAlone(t *testing.T) {
 	require.NotNil(t, tomb.PurgedAt)
 	require.Equal(t, "cus_123", tomb.Refs["stripe_customer_id"])
 	require.NotEmpty(t, tomb.Refs[purgeHookDoneRef("billing")])
-	require.Equal(t, EmailHash("leaving@example.com"), tomb.EmailHash)
+	require.Equal(t, EmailHash(nil, "leaving@example.com"), tomb.EmailHash)
 	require.Empty(t, tomb.CodeHash)
 
 	require.Len(t, purgeEvents, 1)

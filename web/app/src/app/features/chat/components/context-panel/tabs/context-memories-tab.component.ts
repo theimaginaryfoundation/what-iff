@@ -294,6 +294,36 @@ type MemoryContextTab = 'thread' | 'global';
       color: var(--color-text-primary);
       background: var(--color-surface-base);
     }
+
+    /* Phone/tablet sheet. The sheet is a fixed 85dvh (shorter still on a zoomed tablet) and the
+       Sandbox card, scope tabs and actions took all of it, leaving the scrolling list no height.
+       Here the list takes its natural height and the whole panel body scrolls instead, with the
+       actions pinned to the bottom so Add memory stays reachable. */
+    @media (max-width: 1023px) {
+      :host {
+        flex: none;
+      }
+
+      .memory-content {
+        flex: none;
+        overflow: visible;
+      }
+
+      /* Scrolling a focused edit/delete into view ignores the sticky actions below, so keep a
+         footer's height clear under each item or keyboard focus lands behind it (WCAG 2.4.11). */
+      .memory-item {
+        scroll-margin-bottom: 6rem;
+      }
+
+      .memory-actions {
+        background: var(--bg-card, var(--color-surface-card));
+        /* Sit on the sheet's bottom edge, over the panel body's 0.75rem bottom padding, so list
+           text can't show through underneath. */
+        bottom: -0.75rem;
+        padding-bottom: 1.375rem;
+        position: sticky;
+      }
+    }
   `],
   changeDetection: ChangeDetectionStrategy.OnPush,
 })

@@ -226,7 +226,9 @@ const purgePageSize = 1000
 
 func purgePrefixPaged(ctx context.Context, logger *zap.Logger, store FileStore, pager ObjectPageLister, prefix string, res *ReleaseResult) error {
 	// Deleted keys drop out of the next listing by themselves; the cursor only has to step past
-	// the ones whose delete failed, so a stuck object cannot make the walk loop forever.
+	// the ones whose delete failed, so a stuck object cannot make the walk loop forever. Each
+	// attempt walks the prefix once; objects that keep failing are logged one by one and counted
+	// in Failed, and the purge's retry backoff spaces out the rescans.
 	startAfter := ""
 	for {
 		if err := ctx.Err(); err != nil {
@@ -271,7 +273,9 @@ func PurgeAccountObjects(ctx context.Context, logger *zap.Logger, store FileStor
 	}
 	lister, ok := store.(ObjectLister)
 	if !ok {
-		return res, errors.New("file store cannot list objects, so the account's files cannot be found")
+		logger.Error("account purge: the file store cannot list objects, so the account's files cannot be found",
+			zap.String("store", fmt.Sprintf("%T", store)), zap.String("user_id", userID.String()))
+		return res, fmt.Errorf("file store %T cannot list objects, so the account's files cannot be found", store)
 	}
 	for _, prefix := range []string{UserObjectPrefix(userID), UserExportPrefix(userID)} {
 		if err := purgePrefix(ctx, logger, store, lister, prefix, &res); err != nil {

@@ -12,6 +12,7 @@ package accountdeletion
 
 import (
 	"context"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -62,7 +63,13 @@ func (e *NotSelfServiceError) Error() string {
 type ResendTooSoonError struct{ RetryAfter time.Duration }
 
 func (e *ResendTooSoonError) Error() string {
-	return fmt.Sprintf("a code was just sent; try again in %s", e.RetryAfter.Round(time.Second))
+	return fmt.Sprintf("a code was just sent; try again in %d seconds", e.Seconds())
+}
+
+// Seconds is the wait in whole seconds, rounded up, so a client retrying after it is never early.
+// The Retry-After header and the message both use it.
+func (e *ResendTooSoonError) Seconds() int {
+	return int((e.RetryAfter + time.Second - 1) / time.Second)
 }
 
 // Store is the storage the flow needs (internal/datastore).
@@ -74,6 +81,9 @@ type Store interface {
 	ScheduleAccountDeletion(ctx context.Context, userID uuid.UUID, codeHash string, requestedAt, scheduledFor time.Time) (*models.AccountDeletionRecord, error)
 	MergeAccountDeletionRefs(ctx context.Context, userID uuid.UUID, refs map[string]string) error
 	RestoreAccountDeletion(ctx context.Context, userID uuid.UUID, now time.Time) (*models.AccountDeletionRecord, error)
+	ScheduleAccountDeletionDirect(ctx context.Context, userID uuid.UUID, emailHash string, requestedAt, scheduledFor time.Time, claimOwner string, claimUntil time.Time) (*models.AccountDeletionRecord, error)
+	FinishAccountDeletionPurge(ctx context.Context, id uuid.UUID, owner string, purgedAt time.Time) error
+	AuditAccountDeletion(ctx context.Context, userID uuid.UUID, action, message string, metadata map[string]any)
 }
 
 // Service runs the owner-facing flow: status, code, confirm, restore.
@@ -85,6 +95,8 @@ type Service struct {
 	now    func() time.Time
 	// newCode makes a verification code; tests replace it.
 	newCode func() (string, error)
+	// emailKey keys the tombstone's email hash (WithEmailHashSecret).
+	emailKey []byte
 }
 
 // NewService builds the flow. A nil sender logs instead of emailing (email.NoopSender); grace <= 0
@@ -102,6 +114,18 @@ func NewService(store Store, sender email.Sender, logger *zap.Logger, grace time
 	return &Service{store: store, sender: sender, logger: logger, grace: grace, now: time.Now, newCode: newSixDigitCode}
 }
 
+// WithEmailHashSecret keys the tombstone's email hash with a key derived from secret (the server
+// uses JWT_SECRET, as share links do), so a stored hash cannot be checked against guessed
+// addresses without it. Changing the secret changes the hashes of later deletions only.
+func (s *Service) WithEmailHashSecret(secret string) *Service {
+	if secret != "" {
+		mac := hmac.New(sha256.New, []byte(secret))
+		mac.Write([]byte("what-iff account deletion email v1"))
+		s.emailKey = mac.Sum(nil)
+	}
+	return s
+}
+
 // GracePeriod is how long a confirmed deletion waits.
 func (s *Service) GracePeriod() time.Duration { return s.grace }
 
@@ -112,10 +136,11 @@ func (s *Service) Status(ctx context.Context, userID uuid.UUID) (*models.Account
 		return nil, err
 	}
 	out := &models.AccountDeletionStatusResponse{
-		Status:      models.AccountDeletionNone,
-		GraceDays:   int(s.grace.Round(24*time.Hour) / (24 * time.Hour)),
-		EmailHint:   maskEmail(u.Email),
-		SelfService: true,
+		Status:       models.AccountDeletionNone,
+		GraceDays:    int(s.grace / (24 * time.Hour)),
+		GraceSeconds: int64(s.grace / time.Second),
+		EmailHint:    maskEmail(u.Email),
+		SelfService:  true,
 	}
 	if allowed, reason, err := s.selfService(ctx, userID); err != nil {
 		return nil, err
@@ -171,7 +196,7 @@ func (s *Service) SendCode(ctx context.Context, userID uuid.UUID) (*models.Accou
 		return nil, err
 	}
 	expires := now.Add(CodeTTL)
-	if err := s.store.StoreAccountDeletionCode(ctx, userID, EmailHash(u.Email), codeHash(userID, code), now, expires); err != nil {
+	if err := s.store.StoreAccountDeletionCode(ctx, userID, EmailHash(s.emailKey, u.Email), codeHash(userID, code), now, expires); err != nil {
 		if errors.Is(err, datastore.ErrAccountPendingDeletion) {
 			return nil, ErrAlreadyScheduled
 		}
@@ -277,8 +302,13 @@ func (s *Service) Restore(ctx context.Context, userID uuid.UUID) error {
 			continue
 		}
 		if err := h.OnRestore(ctx, ev); err != nil {
+			// The restore stands either way: an owner must always be able to get their account
+			// back. The row it would be recorded on is gone, so the audit log keeps the trail.
 			s.logger.Error("account deletion: restore hook failed",
 				zap.String("hook", h.Name), zap.String("user_id", userID.String()), zap.Error(err))
+			s.store.AuditAccountDeletion(ctx, userID, "restore_hook_failed",
+				"A restore hook failed after the account was restored",
+				map[string]any{"hook": h.Name, "error": shortError(err)})
 		}
 	}
 	if err := s.sender.SendAccountDeletionCancelled(ctx, u.Email, email.AccountDeletionCancelledData{Username: u.Username}); err != nil {
@@ -294,8 +324,14 @@ func (s *Service) runScheduleHooks(ctx context.Context, ev Event) {
 		}
 		refs, err := h.OnSchedule(ctx, ev)
 		if err != nil {
+			// The schedule stands; the failure is kept on the request, where an admin view of
+			// pending deletions can show it, and OnPurge does what it needs on its own.
 			s.logger.Error("account deletion: schedule hook failed",
 				zap.String("hook", h.Name), zap.String("user_id", ev.UserID.String()), zap.Error(err))
+			if refs == nil {
+				refs = map[string]string{}
+			}
+			refs[ScheduleHookFailedRef(h.Name)] = shortError(err)
 		}
 		if len(refs) > 0 {
 			if err := s.store.MergeAccountDeletionRefs(ctx, ev.UserID, refs); err != nil {
@@ -323,12 +359,32 @@ func (s *Service) selfService(ctx context.Context, userID uuid.UUID) (bool, stri
 	return true, "", nil
 }
 
-// EmailHash is the tombstone's stand-in for an address: sha256 hex of the trimmed, lower-cased
-// email. It answers "was the account for this address deleted?" without keeping the address;
-// like any unsalted hash of a guessable value it does not hide an address someone already has.
-func EmailHash(addr string) string {
-	sum := sha256.Sum256([]byte(strings.ToLower(strings.TrimSpace(addr))))
-	return hex.EncodeToString(sum[:])
+// EmailHash is the tombstone's stand-in for an address: HMAC-SHA256 under key of the trimmed,
+// lower-cased email. It answers "was the account for this address deleted?" for someone holding
+// the key, without keeping the address, and without the key a stored hash cannot be checked
+// against guessed addresses. A nil key (tests, a build without a secret) falls back to plain
+// sha256.
+func EmailHash(key []byte, addr string) string {
+	norm := []byte(strings.ToLower(strings.TrimSpace(addr)))
+	if len(key) == 0 {
+		sum := sha256.Sum256(norm)
+		return hex.EncodeToString(sum[:])
+	}
+	mac := hmac.New(sha256.New, key)
+	mac.Write(norm)
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
+// ScheduleHookFailedRef is the ref an OnSchedule failure is recorded under.
+func ScheduleHookFailedRef(hook string) string { return "schedule_hook_failed:" + hook }
+
+// shortError trims an error for a ref or an audit row.
+func shortError(err error) string {
+	msg := err.Error()
+	if len(msg) > 200 {
+		msg = msg[:200]
+	}
+	return msg
 }
 
 // codeHash binds the code to the account, so a stored hash says nothing on its own.

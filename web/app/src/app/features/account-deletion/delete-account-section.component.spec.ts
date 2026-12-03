@@ -8,7 +8,13 @@ import { AccountDeletionStatus } from '../../core/models/account-deletion.model'
 import { AccountDeletionService } from '../../core/services/account-deletion.service';
 import { DeleteAccountSectionComponent } from './delete-account-section.component';
 
-const base: AccountDeletionStatus = { status: 'none', grace_days: 14, self_service: true, email_hint: 'g***@example.com' };
+const base: AccountDeletionStatus = {
+  status: 'none',
+  grace_days: 14,
+  grace_seconds: 14 * 86400,
+  self_service: true,
+  email_hint: 'g***@example.com',
+};
 
 describe('DeleteAccountSectionComponent', () => {
   let fixture: ComponentFixture<DeleteAccountSectionComponent>;
@@ -52,6 +58,7 @@ describe('DeleteAccountSectionComponent', () => {
 
     await click('delete-account-start');
     expect(el().textContent).toContain('after 14 days');
+    expect(q('delete-account-why-code')?.textContent).toContain('nobody can delete your account with just a signed-in session');
     expect(el().textContent).toContain('g***@example.com');
 
     await click('delete-account-send-code');
@@ -90,5 +97,11 @@ describe('DeleteAccountSectionComponent', () => {
     service.status.mockReturnValue(of({ ...base, status: 'awaiting_verification' }));
     await click('delete-account-start');
     expect(q('delete-account-code')).not.toBeNull();
+  });
+
+  it('words a short grace period in its own unit, not "0 days"', async () => {
+    service.status.mockReturnValue(of({ ...base, grace_days: 0, grace_seconds: 180 }));
+    await click('delete-account-start');
+    expect(el().textContent).toContain('after 3 minutes');
   });
 });

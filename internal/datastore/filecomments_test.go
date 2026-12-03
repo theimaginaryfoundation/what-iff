@@ -212,6 +212,53 @@ func TestFileEditGrants_AreForThePersonalityTheChatHad(t *testing.T) {
 	require.False(t, has(), "nor the chat with no personality")
 }
 
+// Granting several at once makes the grants missing, moves those of another personality, leaves the
+// rest, and says what it changed, so a failed send can undo it.
+func TestGrantFileEdits_GrantsSeveralAtOnce(t *testing.T) {
+	ds, cleanup := newFileAttachmentTestDatastore(t)
+	defer cleanup()
+	ctx := context.Background()
+	userID := createFATestUser(t, ds)
+	vix := createFATestPersonality(t, ds, userID, "Vix")
+	iris := createFATestPersonality(t, ds, userID, "Iris")
+	chat, err := ds.dbClient.Chat.Create().SetName("c").SetOwnerID(userID).SetPersonalityID(vix).Save(ctx)
+	require.NoError(t, err)
+	var ids []uuid.UUID
+	for _, name := range []string{"a.css", "b.js", "c.html"} {
+		f, err := ds.CreateFileAttachment(ctx, userID, models.FileAttachment{Name: name, FileType: "text/plain", S3Key: "users/u/" + name})
+		require.NoError(t, err)
+		ids = append(ids, f.ID)
+	}
+	has := func(id uuid.UUID) bool {
+		ok, err := ds.HasFileEditGrant(ctx, userID, chat.ID, id)
+		require.NoError(t, err)
+		return ok
+	}
+
+	_, err = ds.GrantFileEdit(ctx, userID, chat.ID, ids[0]) // Vix's already
+	require.NoError(t, err)
+	changes, err := ds.GrantFileEdits(ctx, userID, chat.ID, ids)
+	require.NoError(t, err)
+	require.Len(t, changes, 2, "the one granted already is left as it is")
+	for _, id := range ids {
+		require.True(t, has(id))
+	}
+
+	// Under another personality: all three move to it, and undoing puts them back.
+	require.NoError(t, ds.dbClient.Chat.UpdateOneID(chat.ID).SetPersonalityID(iris).Exec(ctx))
+	moved, err := ds.GrantFileEdits(ctx, userID, chat.ID, ids)
+	require.NoError(t, err)
+	require.Len(t, moved, 3)
+	for _, c := range moved {
+		require.True(t, c.Moved)
+		require.NoError(t, ds.UndoFileEditGrant(ctx, userID, c))
+	}
+	require.False(t, has(ids[1]), "back to Vix's")
+
+	_, err = ds.GrantFileEdits(ctx, userID, uuid.New(), ids)
+	require.ErrorIs(t, err, ErrChatNotFound)
+}
+
 func TestFileCommentSet_StoredOnlyOverTheRevisionRead(t *testing.T) {
 	ds, cleanup := newFileAttachmentTestDatastore(t)
 	defer cleanup()
@@ -412,4 +459,39 @@ func TestHandOverCopies_ACopyHoldingCommentsAfterItsOriginalWentHandsThemOn(t *t
 	require.NotNil(t, set.Threads[0].Anchor, "the heir's own threads keep their places")
 	require.Nil(t, set.Threads[1].Anchor, "the joined ones go on the whole file, quote kept")
 	require.Equal(t, "hi", set.Threads[1].Quote)
+}
+
+func TestPageFilesWithin_AreTheLoadedFilesInTheFolder(t *testing.T) {
+	ds, cleanup := newFileAttachmentTestDatastore(t)
+	defer cleanup()
+	ctx := context.Background()
+	userID, other := createFATestUser(t, ds), createFATestUser(t, ds)
+	add := func(owner uuid.UUID, name, folder string) uuid.UUID {
+		f, err := ds.CreateFileAttachment(ctx, owner, models.FileAttachment{Name: name, FileType: "text/plain", S3Key: "users/u/" + name + folder, Folder: folder})
+		require.NoError(t, err)
+		return f.ID
+	}
+	page := add(userID, "index.html", "a_b")
+	script := add(userID, "app.js", "a_b/src")
+	unloaded := add(userID, "old.js", "a_b")
+	lookalike := add(userID, "x.css", "axb")                             // "_" is a LIKE wildcard: matching it would take this
+	percent := add(userID, "y.css", "a_b%")                              // and this
+	sibling := add(userID, "notes.md", "a_bc")                           // a folder whose name only starts the same
+	theirs := add(other, "theirs.js", "a_b")                             // someone else's
+	copied, err := ds.CreateFileAttachmentReference(ctx, userID, script) // a chat copy stands for its original
+	require.NoError(t, err)
+	_ = unloaded
+
+	loaded := []uuid.UUID{page, copied.ID, script, lookalike, percent, sibling, theirs, uuid.New()}
+	ids, err := ds.PageFilesWithin(ctx, userID, "a_b", loaded, 10)
+	require.NoError(t, err)
+	require.Equal(t, []uuid.UUID{page, script}, ids, "in order, each once, only the loaded files in the folder")
+
+	ids, err = ds.PageFilesWithin(ctx, userID, "a_b", loaded, 1)
+	require.NoError(t, err)
+	require.Equal(t, []uuid.UUID{page}, ids, "at most the limit")
+
+	ids, err = ds.PageFilesWithin(ctx, userID, "", loaded, 10)
+	require.NoError(t, err)
+	require.Empty(t, ids, "the top level is no project folder")
 }

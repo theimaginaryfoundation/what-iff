@@ -31,8 +31,13 @@ import { TextCommentsState } from '../text-comments/text-comments-state';
 import { TextCommentThread, TextCommentsService } from '../text-comments/text-comments.service';
 import { MONACO_LOADER, type Monaco, monacoLanguageFor, vfsUriFor } from './monaco/monaco-loader';
 import { appTheme, followAppTheme, monacoThemeFor } from './monaco/monaco-themes';
+import { HtmlPreviewComponent } from '../../web-preview/html-preview.component';
+import { PageBridgeEvent } from '../../web-preview/page-bridge';
+import { PageComments } from '../../web-preview/page-comments';
 
 const PREVIEW_DEBOUNCE_MS = 250;
+/** A page is rebuilt after a longer pause: each rebuild runs its scripts again. */
+const PAGE_PREVIEW_DEBOUNCE_MS = 800;
 
 /**
  * The code and Markdown editor (ADR 0x043 §2): Monaco over the file's text, with the language
@@ -42,7 +47,7 @@ const PREVIEW_DEBOUNCE_MS = 250;
 @Component({
   selector: 'app-code-editor',
   standalone: true,
-  imports: [MarkdownModule, CommentsPanelComponent],
+  imports: [MarkdownModule, CommentsPanelComponent, HtmlPreviewComponent],
   templateUrl: './code-editor.component.html',
   styleUrl: './code-editor.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -67,20 +72,53 @@ export class CodeEditorComponent implements FileEditor {
   readonly language = signal('plaintext');
   /** Markdown, or a Mermaid file (drawn as a ```mermaid fence): both have a live preview. */
   readonly isMarkdown = computed(() => rendersAsMarkdown(previewKindFor(this.file())));
+  /** An HTML page: rendered beside its source in a sandboxed frame (ADR 0x050 §1). */
+  readonly isHtml = computed(() => previewKindFor(this.file()) === 'html');
+  /** Only the code, as a read-only share shows it (ADR 0x051 §7): no preview beside it, no comments. */
+  readonly codeOnly = input(false);
+  readonly hasPreview = computed(() => !this.codeOnly() && (this.isMarkdown() || this.isHtml()));
   readonly showPreview = signal(true);
 
   // --- comments (ADR 0x045): kept beside the file, written once a save has stored the text ---------
   readonly me = inject(CommentPeopleService).me;
+  private readonly commentsApi = inject(TextCommentsService);
+  private readonly commentAgent = inject(CommentAgentService);
   readonly comments = new TextCommentsState(
-    inject(TextCommentsService),
+    this.commentsApi,
     this.me,
     () => this.commentsChanged(),
     undefined,
-    inject(CommentAgentService).hooks(() => this.file()),
+    this.commentAgent.hooks(() => this.file()),
+  );
+  /** The page beside an HTML file's source. */
+  private readonly preview = viewChild(HtmlPreviewComponent);
+  /**
+   * Comments on the page's elements (ADR 0x050 §5): the page file's own are this editor's, written
+   * with the next save; a script's, on an element it made, are the script's, written at once.
+   */
+  readonly pageComments = new PageComments(
+    this.comments,
+    action => this.preview()?.sendToPage(action),
+    () => this.panel.open.set(true),
+    () => this.canStartComment(),
+    () => this.file(),
+    () => this.preview()?.pageProject() ?? null,
+    file => {
+      const state: TextCommentsState = new TextCommentsState(
+        this.commentsApi,
+        this.me,
+        () => state.autosave(),
+        // A save that finds the script changed since its comments were read reads it again.
+        () => void this.pageComments.reload(file.id),
+        this.commentAgent.hooks(() => file),
+      );
+      return state;
+    },
   );
   private readonly panel = inject(CommentsPanelState);
   /** The panel opens by itself on a file with open threads, until the user opens or closes it. */
-  readonly commentsOpen = computed(() => this.panel.open() ?? this.comments.openCount() > 0);
+  readonly openCount = computed(() => (this.isHtml() ? this.pageComments.openCount() : this.comments.openCount()));
+  readonly commentsOpen = computed(() => !this.codeOnly() && (this.panel.open() ?? this.openCount() > 0));
   /** Opens a thread's reply box in the panel (the right-click menu's "Reply to comment"). */
   readonly replyRequest = signal<{ threadId: string } | null>(null);
   /** Comments changed since they were last written. */
@@ -116,6 +154,11 @@ export class CodeEditorComponent implements FileEditor {
       this.rendered = true;
       void this.mount();
     });
+    // The editor is reused from file to file: nothing of one page's comments carries over.
+    effect(() => {
+      this.file();
+      untracked(() => this.pageComments.reset());
+    });
     effect(() => {
       // Only new bytes reload the text. A rename or move changes file() and must not touch edits.
       const blob = this.blob();
@@ -134,6 +177,12 @@ export class CodeEditorComponent implements FileEditor {
         this.surface?.paint(state);
         this.paintPreview();
       });
+    });
+    // The page beside an HTML file's source marks the threads' elements as they change.
+    effect(() => {
+      const marks = this.pageComments.marks();
+      if (!this.isHtml() || !this.showPreview()) return;
+      untracked(() => this.preview()?.sendToPage({ type: 'marks', marks }));
     });
     const stopTheme = followAppTheme(this.document, theme => this.monaco?.editor.setTheme(theme));
     inject(DestroyRef).onDestroy(stopTheme);
@@ -190,7 +239,20 @@ export class CodeEditorComponent implements FileEditor {
     this.panel.open.set(true);
   }
 
+  /** What the page beside the source reports; a mark's right-click opens its thread. */
+  onPageMessage(event: PageBridgeEvent): void {
+    this.pageComments.handle(event);
+    if (event.type === 'menu') {
+      this.pageComments.select(event.id);
+      this.panel.open.set(true);
+    }
+  }
+
   selectThread(threadId: string): void {
+    if (this.isHtml()) {
+      this.pageComments.select(threadId);
+      return;
+    }
     this.comments.select(threadId);
     const at = this.comments.positions().get(threadId);
     if (at) this.previewComments.reveal(at);
@@ -338,6 +400,8 @@ export class CodeEditorComponent implements FileEditor {
     this.previewText.set(text);
     this.state.set('ready');
     this.attachComments(monaco);
+    // Code only (a share) has no comments to show.
+    if (this.codeOnly()) return;
     try {
       await this.comments.load(file.id);
       this.hadComments = this.comments.threads().length > 0;
@@ -352,9 +416,9 @@ export class CodeEditorComponent implements FileEditor {
     // Where the threads are is read once typing pauses.
     if (this.refreshTimer) clearTimeout(this.refreshTimer);
     this.refreshTimer = setTimeout(() => this.comments.refresh(), 150);
-    if (this.isMarkdown()) {
+    if (this.hasPreview()) {
       if (this.previewTimer) clearTimeout(this.previewTimer);
-      this.previewTimer = setTimeout(() => this.previewText.set(value), PREVIEW_DEBOUNCE_MS);
+      this.previewTimer = setTimeout(() => this.previewText.set(value), this.isHtml() ? PAGE_PREVIEW_DEBOUNCE_MS : PREVIEW_DEBOUNCE_MS);
     }
   }
 

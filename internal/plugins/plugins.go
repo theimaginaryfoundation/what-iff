@@ -18,6 +18,7 @@ package plugins
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/gorilla/mux"
@@ -69,6 +70,17 @@ type Deps struct {
 	// The attachment it returns goes on the UserTurn's message. It is nil when the
 	// server was built without an agent; callers must check before use.
 	Attachments AttachmentIngester
+	// AccountDeletion schedules and restores account deletions without the owner's emailed code,
+	// for a plugin entitled to decide for accounts it manages (a partner deleting a user it
+	// provisioned). Nil when the server has none; callers must check before use.
+	AccountDeletion AccountDeleter
+}
+
+// AccountDeleter schedules an account's deletion after the grace period, locking it at once, and
+// restores it until it is purged (internal/accountdeletion.Service).
+type AccountDeleter interface {
+	ScheduleWithoutCode(ctx context.Context, userID uuid.UUID) (time.Time, error)
+	Restore(ctx context.Context, userID uuid.UUID) error
 }
 
 // UserTurn is one message to answer as if the user had sent it in the app.

@@ -5,7 +5,12 @@ import { FormsModule } from '@angular/forms';
 import { Router } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 
-import { ACCOUNT_DELETION_CODE_INVALID, ACCOUNT_DELETION_ROUTE, AccountDeletionStatus } from '../../core/models/account-deletion.model';
+import {
+  ACCOUNT_DELETION_CODE_INVALID,
+  ACCOUNT_DELETION_ROUTE,
+  AccountDeletionStatus,
+  formatGracePeriod,
+} from '../../core/models/account-deletion.model';
 import { AccountDeletionService } from '../../core/services/account-deletion.service';
 import { ButtonComponent } from '../../shared/ui/button/button.component';
 
@@ -41,13 +46,16 @@ type Step = 'closed' | 'explain' | 'code';
               </div>
             } @else if (step() === 'explain') {
               <p>
-                Deleting your account locks it straight away and deletes it for good after {{ st.grace_days }} days: every conversation,
-                memory, personality, file and connection. Until then you can sign in and restore it.
+                Deleting your account locks it straight away and deletes it for good after {{ grace(st) }}: every conversation, memory,
+                personality, file and connection. Until then you can sign in and restore it, or export your data.
               </p>
               <p class="delete-account__muted">
                 You may want to
-                <button type="button" class="delete-account__link" (click)="exportFirst.emit()">export your data</button> first. To confirm,
-                we'll email a code to {{ st.email_hint || 'your address' }}.
+                <button type="button" class="delete-account__link" (click)="exportFirst.emit()">export your data</button> first.
+              </p>
+              <p class="delete-account__muted" data-testid="delete-account-why-code">
+                To confirm, we'll email a code to {{ st.email_hint || 'your address' }}. This protects you: it makes sure nobody can delete
+                your account with just a signed-in session.
               </p>
               <div class="delete-account__actions">
                 <ui-button variant="danger" size="sm" data-testid="delete-account-send-code" [loading]="busy()" (activate)="sendCode()">
@@ -228,6 +236,10 @@ export class DeleteAccountSectionComponent {
     } finally {
       this.busy.set(false);
     }
+  }
+
+  grace(st: AccountDeletionStatus): string {
+    return formatGracePeriod(st.grace_seconds ?? st.grace_days * 86400);
   }
 
   cancel(): void {

@@ -28,6 +28,11 @@ func TestLockedAccountIsRefusedExceptForTheRestoreRoutes(t *testing.T) {
 		{http.MethodGet, "/api/chat", false},
 		{http.MethodPost, "/api/v1/tenants", false},
 		{http.MethodGet, "/api/account/deletionx", false},
+		// The owner can still take their data out.
+		{http.MethodPost, "/api/account/export", true},
+		{http.MethodGet, "/api/account/export/0b9f3c1e-0000-0000-0000-000000000000", true},
+		{http.MethodPost, "/api/account/import", false},
+		{http.MethodGet, "/api/account/activity", false},
 	}
 	for _, c := range cases {
 		rec := httptest.NewRecorder()

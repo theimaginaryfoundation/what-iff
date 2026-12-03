@@ -5,6 +5,7 @@ import { firstValueFrom } from 'rxjs';
 
 import { AccountDeletionStatus } from '../../core/models/account-deletion.model';
 import { AccountDeletionService } from '../../core/services/account-deletion.service';
+import { AccountExportService } from '../../core/services/account-export.service';
 import { AuthService } from '../../core/services/auth.service';
 import { ButtonComponent } from '../../shared/ui/button/button.component';
 
@@ -32,14 +33,29 @@ import { ButtonComponent } from '../../shared/ui/button/button.component';
             notifications.
           </p>
           <p class="pending-deletion__muted">
-            After that date all of your conversations, memories, personalities and files are permanently deleted. This can't be undone.
+            After that date all of your conversations, memories, personalities and files are permanently deleted. This can't be undone. You
+            can still download a copy of your data until then.
           </p>
           <div class="pending-deletion__actions">
             <ui-button variant="primary" data-testid="pending-deletion-restore" [loading]="busy()" (activate)="restore()">
               Restore my account
             </ui-button>
+            <ui-button
+              variant="secondary"
+              data-testid="pending-deletion-export"
+              [loading]="exporting()"
+              [disabled]="busy() || exportRequested()"
+              (activate)="exportData()"
+            >
+              Download my data
+            </ui-button>
             <ui-button variant="ghost" [disabled]="busy()" (activate)="signOut()">Sign out</ui-button>
           </div>
+          @if (exportRequested()) {
+            <p class="pending-deletion__muted" role="status" data-testid="pending-deletion-export-sent">
+              We're preparing your export and will email you a download link.
+            </p>
+          }
         } @else {
           <h1 id="pending-deletion-title">Your account is not scheduled for deletion</h1>
           <div class="pending-deletion__actions">
@@ -100,6 +116,7 @@ import { ButtonComponent } from '../../shared/ui/button/button.component';
 })
 export class PendingDeletionPageComponent implements OnInit {
   private readonly deletion = inject(AccountDeletionService);
+  private readonly exports = inject(AccountExportService);
   private readonly auth = inject(AuthService);
   private readonly router = inject(Router);
 
@@ -107,6 +124,8 @@ export class PendingDeletionPageComponent implements OnInit {
   readonly loading = signal(true);
   readonly busy = signal(false);
   readonly error = signal<string | null>(null);
+  readonly exporting = signal(false);
+  readonly exportRequested = signal(false);
 
   async ngOnInit(): Promise<void> {
     try {
@@ -135,6 +154,21 @@ export class PendingDeletionPageComponent implements OnInit {
       );
     } finally {
       this.busy.set(false);
+    }
+  }
+
+  /** Starts an account export; the link arrives by email, as from the data page. */
+  async exportData(): Promise<void> {
+    this.exporting.set(true);
+    this.error.set(null);
+    try {
+      await firstValueFrom(this.exports.enqueue());
+      this.exportRequested.set(true);
+    } catch (err: unknown) {
+      // The export service passes the server's message on (e.g. "requested recently").
+      this.error.set(err instanceof Error && err.message ? err.message : 'Could not start the export. Please try again.');
+    } finally {
+      this.exporting.set(false);
     }
   }
 

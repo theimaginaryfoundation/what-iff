@@ -103,12 +103,15 @@ type lockedSkipper struct {
 }
 
 func (s lockedSkipper) Notify(ctx context.Context, ev Event) {
-	if err := s.locks.RefuseIfAccountPendingDeletion(ctx, ev.UserID); err != nil {
-		if s.logger != nil && !errors.Is(err, datastore.ErrAccountPendingDeletion) {
-			s.logger.Warn("push: could not check the account's deletion lock; not notifying",
-				zap.String("user_id", ev.UserID.String()), zap.Error(err))
-		}
+	err := s.locks.RefuseIfAccountPendingDeletion(ctx, ev.UserID)
+	if errors.Is(err, datastore.ErrAccountPendingDeletion) {
 		return
+	}
+	if err != nil && s.logger != nil {
+		// Like the other background lock checks, a failed lookup lets the push through rather
+		// than hiding delivery problems behind the lock.
+		s.logger.Error("push: could not check the account's deletion lock; notifying anyway",
+			zap.String("user_id", ev.UserID.String()), zap.Error(err))
 	}
 	s.inner.Notify(ctx, ev)
 }

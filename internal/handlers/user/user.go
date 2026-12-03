@@ -25,6 +25,8 @@ type userStore interface {
 	GetUserByCredentials(ctx context.Context, loginReq models.UserLoginRequest) (*models.UserResponse, *models.TokenPair, error)
 	GetUserByID(ctx context.Context, userID uuid.UUID) (*models.UserResponse, error)
 	UpdateUserProfile(ctx context.Context, userID uuid.UUID, updateReq models.UpdateUserRequest) (*models.UserResponse, error)
+	SetUserCurrentTimezoneAt(ctx context.Context, userID uuid.UUID, tz string, reportedAt time.Time) (models.CurrentTimezoneReport, error)
+	ResumeTimezoneFollowing(ctx context.Context, userID uuid.UUID) error
 	UpdateUserPassword(ctx context.Context, userID uuid.UUID, passwordReq models.UpdatePasswordRequest) error
 	DeleteUser(ctx context.Context, userID uuid.UUID) error
 	RefreshUserToken(ctx context.Context, refreshToken string) (*models.TokenPair, error)
@@ -52,6 +54,9 @@ type Handler struct {
 	// purgeAccount, when set, is how DeleteUser deletes the account: the same full purge the
 	// scheduled deletion runs (internal/accountdeletion), covering tables no cascade reaches.
 	purgeAccount func(ctx context.Context, userID uuid.UUID) error
+	// immediateDeletionOff refuses DeleteUser: outside test and regression deployments an
+	// account is deleted only through the verified flow under /account/deletion.
+	immediateDeletionOff bool
 }
 
 // NewHandler creates a new Handler instance.
@@ -71,10 +76,11 @@ func (h *Handler) WithImageGenerationProviders(providers func(ctx context.Contex
 	return h
 }
 
-// WithAccountPurger makes DeleteUser delete the account through purge (the account-deletion
-// purge) instead of the user row's cascades.
-func (h *Handler) WithAccountPurger(purge func(ctx context.Context, userID uuid.UUID) error) *Handler {
+// WithImmediateDeletion makes DeleteUser delete the account through purge (the account-deletion
+// purge) when allowed, and refuse it with 403 when not.
+func (h *Handler) WithImmediateDeletion(purge func(ctx context.Context, userID uuid.UUID) error, allowed bool) *Handler {
 	h.purgeAccount = purge
+	h.immediateDeletionOff = !allowed
 	return h
 }
 
@@ -88,6 +94,8 @@ func (h *Handler) WithFileStore(fs storage.FileStore) *Handler {
 func (h *Handler) RegisterRoutes(router *mux.Router) {
 	router.HandleFunc("/user/profile", h.GetProfile).Methods("GET")
 	router.HandleFunc("/user/profile", h.UpdateProfile).Methods("PUT")
+	router.HandleFunc("/user/current-timezone", h.SetCurrentTimezone).Methods("PUT")
+	router.HandleFunc("/user/current-timezone/resume", h.ResumeTimezoneFollowing).Methods("POST")
 	router.HandleFunc("/user/password", h.UpdatePassword).Methods("PUT")
 	router.HandleFunc("/user/delete", h.DeleteUser).Methods("DELETE")
 	router.HandleFunc("/user/refresh", h.RefreshToken).Methods("POST")
@@ -304,14 +312,20 @@ func (h *Handler) DeleteUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Immediate deletion, kept for test clean-up and API clients: no code, no grace period. The
-	// app's own flow is the scheduled one under /account/deletion.
+	// Immediate deletion: no code, no grace period. Served only in test and regression
+	// deployments (e2e clean-up); everywhere else an account is deleted through the verified,
+	// restorable flow under /account/deletion.
+	if h.immediateDeletionOff {
+		handlerutils.RespondWithError(w, h.logger, http.StatusForbidden, handlerutils.CodeNotSet,
+			"Deleting an account needs a code sent to its email: use Profile & Settings > Delete account", nil)
+		return
+	}
 	if h.purgeAccount != nil {
-		if _, err := h.store.GetUserByID(r.Context(), userID); errors.Is(err, datastore.ErrUserNotFound) {
-			handlerutils.RespondWithError(w, h.logger, http.StatusNotFound, handlerutils.CodeNotSet, "User not found", nil)
-			return
-		}
-		if err := h.purgeAccount(context.WithoutCancel(r.Context()), userID); err != nil {
+		if err := h.purgeAccount(r.Context(), userID); err != nil {
+			if errors.Is(err, datastore.ErrUserNotFound) {
+				handlerutils.RespondWithError(w, h.logger, http.StatusNotFound, handlerutils.CodeNotSet, "User not found", nil)
+				return
+			}
 			handlerutils.RespondWithError(w, h.logger, http.StatusInternalServerError, handlerutils.CodeNotSet, "Error deleting user account", err)
 			return
 		}

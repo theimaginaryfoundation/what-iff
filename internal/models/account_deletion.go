@@ -52,8 +52,11 @@ type AccountDeletionStatusResponse struct {
 	CodeExpiresAt *time.Time `json:"code_expires_at,omitempty"`
 	// EmailHint is the masked address the code goes to, e.g. "g***@example.com".
 	EmailHint string `json:"email_hint,omitempty"`
-	// GraceDays is how long a confirmed deletion waits before the account is purged.
+	// GraceDays is how long a confirmed deletion waits before the account is purged, in whole days
+	// (0 for a grace period under a day, as on a dev deployment testing the purge).
 	GraceDays int `json:"grace_days"`
+	// GraceSeconds is the same period exactly; clients word it from this.
+	GraceSeconds int64 `json:"grace_seconds"`
 	// SelfService is false when this account cannot delete itself here (for example an account
 	// a partner provisioned, whose deletion the partner manages); Reason says why.
 	SelfService bool   `json:"self_service"`

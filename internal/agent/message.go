@@ -122,6 +122,8 @@ type Agent struct {
 	moveFilesTool  *tools.MoveFilesTool
 	entityTool     *tools.EntityTool
 	agentFileTool  *tools.AgentFileTool
+	// archiveMemoryTool is archive_memory (ADR 0x036).
+	archiveMemoryTool *tools.ArchiveMemoryTool
 	// fileCommentsTool reads and writes comments on the user's files (ADR 0x046).
 	fileCommentsTool *tools.FileCommentsTool
 	// diagramTool changes draw.io diagrams by element (ADR 0x049), through agentFileTool.
@@ -322,6 +324,7 @@ func NewAgent(ds *datastore.Datastore, logger *zap.Logger, tel *telemetry.Teleme
 		moveFilesTool:                tools.NewMoveFilesTool(ds, logger),
 		entityTool:                   tools.NewEntityTool(ds, logger),
 		agentFileTool:                tools.NewAgentFileTool(ds, fileStore, logger),
+		archiveMemoryTool:            tools.NewArchiveMemoryTool(ds, logger),
 		fileCommentsTool:             tools.NewFileCommentsTool(ds, fileStore, logger),
 		mcpClient:                    mcpclient.New(cfg.MCPHTTPClient, logger),
 		chunkPipeline:                newChunkPipelineForMode(cfg.LLMBackend != "vendor", &oaiClient, ds, logger),
@@ -3435,7 +3438,7 @@ func (a *Agent) runCheckpointOpenAI(ctx context.Context, userID uuid.UUID, chatM
 	}
 
 	// 1) Scratchpad generation
-	var newScratchpadContent string
+	var newScratchpadContent, oldScratchpadContent string
 	var newScratchpadResponseID *string
 	hasScratchpad := false
 	// A sandboxed chat never touches the personality-wide scratchpad; memory extraction still
@@ -3450,6 +3453,7 @@ func (a *Agent) runCheckpointOpenAI(ctx context.Context, userID uuid.UUID, chatM
 			a.logger.Error("failed to update scratchpad during checkpoint", zap.Error(err))
 		} else {
 			newScratchpadContent = newScratchpad.Content
+			oldScratchpadContent = newScratchpad.Previous
 			newScratchpadResponseID = newScratchpad.ResponseID
 			hasScratchpad = true
 		}
@@ -3457,7 +3461,7 @@ func (a *Agent) runCheckpointOpenAI(ctx context.Context, userID uuid.UUID, chatM
 
 	// Open the compaction audit record now that the new scratchpad exists but BEFORE memory
 	// extraction, so every merge/link/create event groups under this compaction.
-	compactionEventID := a.beginCompactionEvent(ctx, userID, chatCtx, inferenceModelContext, chatMessage.ChatID, "OpenAI", reason, agentMessage.ID, newScratchpadContent, hasScratchpad)
+	compactionEventID := a.beginCompactionEvent(ctx, userID, chatCtx, inferenceModelContext, chatMessage.ChatID, "OpenAI", reason, agentMessage.ID, oldScratchpadContent, newScratchpadContent, hasScratchpad)
 
 	// 2) Memory extraction — hangs off the scratchpad response so the model sees the scratchpad
 	// delta (old vs new) without advancing the user thread pointer. If scratchpad generation
@@ -3518,7 +3522,7 @@ func (a *Agent) runCheckpointClaude(ctx context.Context, userID uuid.UUID, chatM
 	// Inference modelContext predates the assistant reply; include it so scratchpad/memory
 	// match what OpenAI sees via PreviousResponseID on the same turn.
 	archivalCtx := checkpointArchivalContext(modelContext, agentMessage.Message)
-	var newScratchpadContent string
+	var newScratchpadContent, oldScratchpadContent string
 	hasScratchpad := false
 	var scratchpadCtx *provider.ModelContext
 	runScratchpad, _ := checkpointSteps(chatCtx.chat, false)
@@ -3535,13 +3539,14 @@ func (a *Agent) runCheckpointClaude(ctx context.Context, userID uuid.UUID, chatM
 			a.logger.Error("failed to update scratchpad during Claude checkpoint", zap.Error(err))
 		} else {
 			newScratchpadContent = newScratchpad.Content
+			oldScratchpadContent = newScratchpad.Previous
 			hasScratchpad = true
 			scratchpadCtx.Append(provider.SegmentKindScratchpad, provider.RoleDeveloper, newScratchpad.Content, false)
 		}
 	}
 
 	// Open the compaction audit record before memory extraction so merge events group under it.
-	compactionEventID := a.beginCompactionEvent(ctx, userID, chatCtx, modelContext, chatMessage.ChatID, "Claude", reason, agentMessage.ID, newScratchpadContent, hasScratchpad)
+	compactionEventID := a.beginCompactionEvent(ctx, userID, chatCtx, modelContext, chatMessage.ChatID, "Claude", reason, agentMessage.ID, oldScratchpadContent, newScratchpadContent, hasScratchpad)
 
 	// 2) Memory extraction — old scratchpad is chatCtx.chat.Scratchpad (pre-turn value); new
 	// scratchpad is the just-generated content. If scratchpad generation failed, intentionally

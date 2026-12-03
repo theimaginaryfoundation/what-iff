@@ -37,7 +37,7 @@ describe('ThreadRowComponent', () => {
 
     it('emits select when row main button clicked', () => {
         const values: string[] = [];
-        component.select.subscribe(id => values.push(id));
+        component.selectThread.subscribe(id => values.push(id));
 
         const button = fixture.nativeElement.querySelector('.thread-row__main') as HTMLButtonElement;
         button.click();
@@ -47,7 +47,7 @@ describe('ThreadRowComponent', () => {
 
     it('emits select when non-interactive row area clicked', () => {
         const values: string[] = [];
-        component.select.subscribe(id => values.push(id));
+        component.selectThread.subscribe(id => values.push(id));
 
         const row = fixture.nativeElement.querySelector('.thread-row') as HTMLTableRowElement;
         row.dispatchEvent(new MouseEvent('click', { bubbles: true }));
@@ -150,7 +150,7 @@ describe('ThreadRowComponent', () => {
 
     it('opens the thread when the unread badge is clicked', () => {
         const selected: string[] = [];
-        component.select.subscribe(id => selected.push(id));
+        component.selectThread.subscribe(id => selected.push(id));
         fixture.componentRef.setInput('thread', makeChat({ id: 'a', name: 'Alpha', unread_count: 4 }));
         fixture.detectChanges();
 
@@ -163,7 +163,7 @@ describe('ThreadRowComponent', () => {
         const toggled: string[] = [];
         const selected: string[] = [];
         component.toggleSelect.subscribe(id => toggled.push(id));
-        component.select.subscribe(id => selected.push(id));
+        component.selectThread.subscribe(id => selected.push(id));
 
         const checkbox = fixture.nativeElement.querySelector('.thread-row__select') as HTMLInputElement;
         expect(checkbox.checked).toBe(false);
@@ -210,7 +210,7 @@ describe('ThreadRowComponent', () => {
 
     it('toggles the thread as a composer context chip without opening it', () => {
         const selected: string[] = [];
-        component.select.subscribe(id => selected.push(id));
+        component.selectThread.subscribe(id => selected.push(id));
         const contextPanel = TestBed.inject(ContextPanelService);
         const button = fixture.nativeElement.querySelector('.thread-row__context') as HTMLButtonElement;
 

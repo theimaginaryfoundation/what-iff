@@ -15,7 +15,7 @@ Application **repository layer** over Ent: CRUD, ownership checks, pagination, v
     Times are stored in UTC so the due and claim comparisons also hold on SQLite.
   - `agent_prompt.go` (ADR 0x042): agent prompts a running turn waits on; `AnswerAgentPrompt` and `CloseAgentPrompt` are conditional on the prompt still pending, so two answers (or an answer and the expiry) cannot both land.
   - `job_steer.go` (ADR 0x042): `ClaimSteerMessages` takes the follow-ups queued behind a running turn, claiming each steer job with a conditional update (ended cancelled, `delivered_to_running_turn`).
-  - `toolcall_app.go` (ADR 0x042): `GetChatToolCall` loads a saved tool call of the account's chat (an MCP App's view is served through it); `setToolCallFields` saves `ToolCall.App`.
+  - `toolcall_app.go` (ADR 0x042): `GetChatToolCall` loads a saved tool call of the account's chat (an MCP App's view is served through it); `setToolCallFields` saves `ToolCall.App`; `SetToolCallAppModelContext` replaces the App's `model_context`.
   - Chat & messages: `chat.go`, `chatmessage.go`, `chat_checkpoint.go` (checkpoint semantics), `chatexport.go`, `mark_read` / quota helpers.
     **`ListChats`** defaults to `archived=false`; set `ChatFilters.Archived` to `true` for the archive view or `IncludeArchived` for agent discovery spanning both states; **`ChatFilters.HasMessages`** excludes empty shells (`last_message_time IS NOT NULL`); **`UpdateChat`** persists `archived` from the loaded model (including PATCH).
   - Conversation import & rehydration: `chat_import.go` (**`ImportChats`** — one tx per conversation, dedups on `(owner_id, import_hash)`, sets `source`, optional progress callback) and `chat_rehydration.go` (**`GetChatMessagesForSummary`** lean chronological transcript; **`GetChatRehydrationState`**; **`GetChatPersonalityID`** (cheap lookup of the thread's personality for memory seeding); **`SetChatRehydrationState`**; **`SetImportedThreadRehydrated`** — writes checkpoint summary + count + window pointer `last_checkpoint_at` and flips `rehydration_state=ready` in one update; **`GetChatSummary`** — the summary and window start, for the webhook summary route and the catch-up; `ClaimChatRehydration` also claims a thread remote sync flagged `stale`).
@@ -41,6 +41,11 @@ Application **repository layer** over Ent: CRUD, ownership checks, pagination, v
       `CommentFileID` follows an original that is itself a copy (bounded), so a copy made from an unlinked copy shares the set.
     `fileeditgrant.go` (ADR 0x046): `GrantFileEdit` and `HasFileEditGrant` record and check that a chat's agent may change one of the user's files, on the file's original (so its chat copies are covered), deleted with the file or the chat.
       A grant records the chat's personality when it was made and holds only while the chat still has it; `ListFileEditGrants` and `RevokeFileEdit` list and take back a chat's grants; `GrantFileEdit` returns what it changed (`models.FileEditGrantChange`) and `UndoFileEditGrant` puts that back.
+      `FolderFileIDs` lists the user's gallery files in a folder and those inside it (originals, no skill files), the project a comment on a page's element grants (ADR 0x050 §5).
+    `sharelink.go` (ADR 0x051): share links on a file's original, deleted with it; `CreateShareLink` (idempotent), `UpdateShareLink` (a new passcode bumps `passcode_generation`), `DeleteShareLink`, `ListShareLinks`, `ShareLinkForFile`.
+      The key is 128 random bits (base64url); the passcode (`NewSharePasscode`, 12 unbiased alphanumerics) is encrypted with the token key; one that cannot be decrypted is returned as `PasscodeUnreadable` rather than failing the list.
+      `ShareScope` is what sharing a file shares, from its original.
+      `SharedItemByKey` is the public lookup; `SharedProjectFiles` and `SharedProjectFile` read a shared web app's folder and nothing outside it; `RecordShareUnlockAttempt` (recorded failed; prunes tries and ended bans older than a day), `ClearShareUnlockFailure`, `DiscardShareUnlockAttempt`, `ShareUnlockAttempts`, `ShareBan` and `SetShareBan` keep the unlock limits; visitor reads select only the columns they need (`sharedFileFields`), never a file's extracted text.
     `job_steer.go`'s `ClaimSteerMessages` returns each follow-up's document comment context (`FileComments`) with its text, so a comment sent mid-run keeps what it is about.
     `agentfile.go` backs the agent file tools (ADR 0x034): `FindFileAttachmentsAtPath` (folder + case-insensitive name, gallery rows only), `SwapAgentFileObject` (compare-and-swap of an agent-authored row's `s3_key`) and `CountAgentFiles`.
     `fileattachment_content.go` backs the file workspace (ADR 0x043 §3): `SwapFileObject` (compare-and-swap of a row's `s3_key`, optionally guarded by `content_version` as If-Match, bumping the version and storing `size_bytes` and `content_sha256`; with `MoveSharedRows` every non-context-only row of the owner on the old key moves too, so a gallery file and its chat copies stay one file) and `ClearFileChunks` (drops a file's chunks and resets `chunk_status` so a save is re-indexed).
@@ -55,7 +60,7 @@ Application **repository layer** over Ent: CRUD, ownership checks, pagination, v
     `ListAgentEntities` with `Archived` lists them for the Memories panel, `RestoreAgentEntity` brings one back (`ErrAgentEntityExists` when a live page has taken the name), and the UI's `DeleteAgentEntity` removes a row for good.
     **Gallery folders** are a normalized path string on `file_attachments.folder` (a label; the `s3_key` never changes), indexed with the owner.
     `FileAttachmentFilters.Folder` matches one folder exactly and `FolderPrefix` matches a folder and everything beneath it (the trailing `/` keeps `charts` from matching `charts-old`).
-    `fileattachment_folders.go` holds `ListGalleryFolders` (files of one `models.GalleryKind` directly in each folder), `MoveFileAttachmentsToFolder` and `MoveGalleryFolder` (a rename that carries every folder beneath it).
+    `fileattachment_folders.go` holds `ListGalleryFolders` (files of one `models.GalleryKind` directly in each folder), `MoveFileAttachmentsToFolder` and `MoveGalleryFolder` (a rename that carries every folder beneath it, and the root folder of a web app shared from any of them unless its new place already holds other files, ADR 0x051).
     Images and every other file (chat uploads, code-interpreter output, personality documents) share one folder tree; moves act on any kind.
     Those act only on the owner's gallery files, so reference copies are excluded, and an id naming a copy moves the original it shares an object with.
     `FileAttachmentFilters.Kind` narrows a list to images (`image/*`) or to every other file; empty or `all` does not narrow.
@@ -72,6 +77,8 @@ Application **repository layer** over Ent: CRUD, ownership checks, pagination, v
     `CreateFileAttachment`, `MoveFileAttachmentsToFolder` and `MoveGalleryFolder` refuse the reserved `skills/` folder (`models.ErrReservedFolder`) for anything but a skill's own files, so every writer is covered.
     Skill files are read-only to the gallery: `galleryMutableFiles` keeps them out of folder listings, moves and renames, and `ListFileAttachments` leaves them out unless the listing asks for `Origin = skill` or looks under the reserved `skills/` folder; `FindFileAttachmentsAtPath` still finds them, so `agent_file_read` can read them.
     `database.BackfillFileOrigins` carries the legacy `agent_authored` flag into `origin` on deployments that had it.
+    `ListFileAttachments` selects only a list's columns (never the file's bytes), including `content_version` and `updated_at`, which diagram tiles and page previews key by (ADR 0x050 §6).
+    `FileAttachmentVersions` reads many of a user's files' id, name, folder and `content_version` in one query, for checking a page picture's sources (ADR 0x050 §8).
     `chat_skill_state.go` holds the skills the agent loaded in a chat (`chat_skill_states`, ADR 0x035 §4): `ListChatLoadedSkillIDs`, `AddChatLoadedSkills`, `RemoveChatLoadedSkills`, `RetainChatLoadedSkills` (the checkpoint sweep), `ListChatSkillIDsEverLoaded` (unloading stamps `unloaded_at` and keeps the row, so this is the index's "used earlier" read), plus `ListRitualsInChatScope` (a personality's skills and the global ones, by slug) and `ListChatMessageRitualIDs` (skills a message of the chat invoked) for the skills index; `ChatToolInputsSince` (`toolcall.go`) reads a segment's `load_skill` calls.
     `personality_card.go` holds the imported SillyTavern card blob in its own `PersonalityCard` table (`GetPersonalityCard`); it is deliberately not loaded by `GetPersonality`/`ListPersonalities`, which sit on hot paths, and `CreatePersonality` writes it in the same transaction from `models.Personality.CharacterCard`.
   - Jobs: `job.go` (CRUD + **`UpdateJobProgress`** — a single scoped UPDATE for the opaque `progress` JSON, safe to call frequently from long-running jobs; **`FindActiveTurnJobForChat`** finds the turn job a client should follow in a chat, of either turn type (the oldest live one still before its reply, else the newest in post-inference phases; ADR 0x039), and **`FindLatestActiveChatMessageJob`** uses `First` so a stranded duplicate job never makes the lookup fail), `agentjob.go`, `scheduler_lock.go` (distributed scheduler lock).
@@ -181,6 +188,10 @@ Application **repository layer** over Ent: CRUD, ownership checks, pagination, v
   `toAgentJobModel` derives `missing_parameters`.
   A backup import keeps parameters that still check out and applies the same status rule.
 - **Agent jobs:** `UpdateAgentJobSchedule` (`agentjob.go`) sets status back to **active** and clears **last_error** when the job was **complete** or **failed** and the new schedule still has a **next_run_at**, so the in-process scheduler (which only schedules **active** jobs) picks it up again.
+- **Agent job run limit (`agentjob_ratelimit.go`):** `CountRecentSuccessfulAgentJobExecutions` and `ListRecentAgentJobExecutionTimes` (oldest first, for the limit's reset time) call hooks a metering implementation links in; both are empty in the open-source build.
+  An implementation counts runs, not `job_run` usage events, which are billing rows (one per Advanced step, plus `run_subagent` from any turn; issue #427, [ADR 0x053](../../docs/adr/0x053-manual-job-runs-on-any-instance.md)).
+  The times hook must list exactly the runs the count counts (grouped by `metadata.turn_id`, `job_type = 'subagent'` left out), since the reset time comes from its length.
+- **Agent job run claim (`agentjob_claim.go`, ADR 0x053):** `ClaimAgentJobRun` takes or renews `agent_jobs.run_claim_id` / `run_claimed_until` with one conditional update (free, lapsed, or already the caller's), so one job runs on one instance at a time; `ReleaseAgentJobRun` clears it only for the same claim id.
 - **Live reasoning draft:** `Job.draft_reasoning` mirrors `draft_deltas` for model reasoning (`AppendJobDraftReasoning`).
   Unlike the text draft it can be emptied mid-turn (`ResetJobDraftReasoning`) when a truncated attempt is retried, so clients render it wholesale per poll.
   `ClearJobDraftDeltas` and the terminal-finalize paths clear both drafts.
@@ -203,6 +214,12 @@ Application **repository layer** over Ent: CRUD, ownership checks, pagination, v
 - **Checkpoint window:** `UpdateChatCheckpointStateAndClearResponseID` takes the `last_checkpoint_at` to store (the agent passes just after the checkpointed reply, #268; zero means now).
   `ClaimChatCheckpoint` / `ReleaseChatCheckpoint` (`chat_checkpoint_claim.go`) take and drop `chats.checkpoint_started_at` with one conditional update each, so only one checkpoint runs per chat at a time across instances; a claim older than the stale bound is taken over.
   `FirstChatMessageSentAtSince` finds the earliest message in a chat since a time, leaving out given ids, so the agent can tell whether a message arrived mid-turn.
+- **Jobs that follow the user:** `toAgentJobModel` sets `EffectiveTimezone` to the owner's `current_timezone` for a job with `follow_user_timezone`, else the job's `timezone`.
+  Every agent-job query loads the owner edge for this.
+  `SetUserCurrentTimezone` writes only when the zone changes, conditional on the zone it read so concurrent reports cannot both apply.
+  `SetUserCurrentTimezoneAt` applies reports in the order the browser made them: one older than `current_timezone_reported_at` is ignored, and a future time counts as now.
+  It keeps a day of changes (`current_timezone_changes`); when they look like devices disagreeing (`modeltypes.TimezoneFlapping`) and the user has a following job, it pauses following (`timezone_following_paused_at`, `current_timezone` cleared) until `ResumeTimezoneFollowing`.
+  `RecordAgentJobRun` also stores the run's timezone (`last_run_timezone`) for the scheduler's no-rerun guard.
 - **`SetAgentJobOverrides`:** `personality_id` must belong to the job owner; `model_id` must be a model the owner can use (the catalog, or one of its own connections' models).
   Partial updates use `models.SetAgentJobOverridesPatch` so omitted JSON fields are not overwritten.
   Invalid IDs return `ErrInvalidRequestBody`.
@@ -231,6 +248,13 @@ Application **repository layer** over Ent: CRUD, ownership checks, pagination, v
   Undo restores the survivor's content and embedding only while it still holds the fold's text (`event.Content`); a later edit or fold wins, and the rest of the fold is still undone.
   Legacy events (snapshot `Version` 0) take the absorbed set from `source_members` in the survivor's scope (the old fold never absorbed cross-scope members), reactivating only rows still inactive.
   Their embeddings were hard-deleted by the old fold, so undo logs that they need a re-embed backfill.
+- **Agent memory archive (`memory_archive.go`, ADR 0x036):** `ArchiveMemory` is the `archive_memory` tool's write, and it archives exactly as a merge retires a memory: the row, content and embedding stay and the status becomes inactive; nothing is deleted.
+  Under a row lock it also sets `archived_at` and the archiving personality and conversation, and writes an `archive` merge event carrying them and the reason in the snapshot (`MemoryMergeEvent.Archival`).
+  It refuses (`ErrMemoryNotArchivable`, text meant for the model) a memory already inactive (archived by an agent, the user or a merge), a checkpoint summary, a starred memory, or a reason over 500 characters; which memories a conversation may see is the tool's check.
+  `UndoMemoryMergeEvent` on an `archive` event restores the memory (`ErrMemoryNotFound` when the user deleted it since).
+  `UpdateMemory` setting it active (the Archived view's Unarchive) also restores it: it clears the archive columns and closes the open archive event, so that event cannot be undone over a later archive.
+  `ActiveMemoryIDs` backs the agent's re-check of memory lines replayed from earlier turns, and `MemoryIDsCreatedInChat` (the sandbox re-check) requires an active memory too, so an archived memory is not replayed.
+  No agent path deletes a memory; the user's own `DeleteMemory` is unchanged.
 - **Memory scope versus source chat:** `Memory.Scope` controls retrieval scope (`User`, `Chat`, or `Summary`); the optional `chat` edge records a memory's source conversation and is valid for User-scoped Global and Personality memories too.
   Moves preserve that provenance edge.
   **`MoveMemoryScope`** (`memory_scope_move.go`) moves one memory to global, any of the user's personalities, or any of their threads, from any level (thread to thread included).
@@ -317,6 +341,7 @@ Application **repository layer** over Ent: CRUD, ownership checks, pagination, v
 - `memory_import_metrics_test.go` — memory import stage timings and item counts, including a failed embed stage.
 - `compaction_event_test.go`, `memory_merge_test.go`, `memory_merge_fold_test.go` — SQLite harness mirrors ent FK semantics (`memory_merge_events.compaction_event_id` → `compaction_events` ON DELETE SET NULL); compaction tests cover content-addressed snapshots, merge grouping, page-size cap, and FK null-on-delete.
   `memory_merge_fold_test.go` covers the fold rewrite rule (same content, rewrite, starred) and exact fold undo, including legacy events.
+  `memory_archive_test.go` covers the agent archive: the archive and its event, the Archived listing, each refusal, undo, Unarchive closing the event, undo after a user delete, and the replay lookups skipping archived memories.
   `TestAutoPin_AppliesToEveryMemoryCreationPath` covers the auto-pin rule on each creation path.
 - `memory_scope_move_test.go` — scope moves: record moved not copied, source thread and embedding kept, audit row, moves across personalities and threads, the sandbox rule, ownership, and that `relatedMemoryReadable` follows each move.
 - `accountbackup_test.go` — backup JSONL parsing edge cases such as large records and optional sections.
@@ -332,3 +357,4 @@ Application **repository layer** over Ent: CRUD, ownership checks, pagination, v
 ## Related documentation
 
 - [Architecture summary](../../docs/ARCHITECTURE_SUMMARY.md) — **Data layer**, **Data Access & Ent**.
+- [ADR 0x036](../../docs/adr/0x036-agent-memory-archive.md) — agents archive memories (inactive, kept, restorable) with an undoable `archive` event.

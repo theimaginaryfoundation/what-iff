@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"sync"
 	"time"
 
 	entsql "entgo.io/ent/dialect/sql"
@@ -184,6 +183,77 @@ func (d *Datastore) ScheduleAccountDeletion(ctx context.Context, userID uuid.UUI
 		return nil, err
 	}
 	return toAccountDeletionRecord(out), nil
+}
+
+// ScheduleAccountDeletionDirect schedules a deletion without an emailed code, for callers that
+// have already authenticated the request some other way: the immediate deletion (scheduledFor is
+// now, and claimOwner claims the row so the caller purges it at once) and a partner deleting one
+// of its users. It creates the row or converts one awaiting verification, and locks the account,
+// in one transaction. An account already scheduled is ErrAccountPendingDeletion.
+func (d *Datastore) ScheduleAccountDeletionDirect(ctx context.Context, userID uuid.UUID, emailHash string, requestedAt, scheduledFor time.Time, claimOwner string, claimUntil time.Time) (*models.AccountDeletionRecord, error) {
+	requestedAt, scheduledFor, claimUntil = requestedAt.UTC(), scheduledFor.UTC(), claimUntil.UTC()
+	var out *ent.AccountDeletion
+	err := d.inTx(ctx, func(tx *ent.Tx) error {
+		existing, err := tx.AccountDeletion.Query().Where(accountdeletion.UserID(userID)).Only(ctx)
+		switch {
+		case ent.IsNotFound(err):
+			c := tx.AccountDeletion.Create().
+				SetUserID(userID).
+				SetStatus(accountdeletion.StatusScheduled).
+				SetEmailHash(emailHash).
+				SetRequestedAt(requestedAt).
+				SetScheduledFor(scheduledFor)
+			if claimOwner != "" {
+				c.SetClaimedBy(claimOwner).SetClaimedUntil(claimUntil).SetPurgeAttempts(1)
+			}
+			if out, err = c.Save(ctx); err != nil {
+				return err
+			}
+		case err != nil:
+			return err
+		case existing.Status != accountdeletion.StatusAwaitingVerification:
+			return ErrAccountPendingDeletion
+		default:
+			u := tx.AccountDeletion.UpdateOneID(existing.ID).
+				SetStatus(accountdeletion.StatusScheduled).
+				SetEmailHash(emailHash).
+				SetRequestedAt(requestedAt).
+				SetScheduledFor(scheduledFor).
+				ClearCodeHash().
+				ClearCodeExpiresAt().
+				ClearCodeSentAt().
+				SetCodeAttempts(0)
+			if claimOwner != "" {
+				u.SetClaimedBy(claimOwner).SetClaimedUntil(claimUntil).SetPurgeAttempts(1)
+			}
+			if out, err = u.Save(ctx); err != nil {
+				return err
+			}
+		}
+		if err := tx.User.UpdateOneID(userID).SetDeletionScheduledFor(scheduledFor).Exec(ctx); err != nil {
+			if ent.IsNotFound(err) {
+				return ErrUserNotFound
+			}
+			return err
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return toAccountDeletionRecord(out), nil
+}
+
+// AuditAccountDeletion records an account-deletion event about the account, without content.
+func (d *Datastore) AuditAccountDeletion(ctx context.Context, userID uuid.UUID, action, message string, metadata map[string]any) {
+	subject := userID
+	d.writeAuditLog(ctx, auditEntry{
+		Category:      auditCategoryAccountDeletion,
+		Action:        action,
+		Message:       message,
+		SubjectUserID: &subject,
+		Metadata:      metadata,
+	})
 }
 
 // MergeAccountDeletionRefs adds refs to the row's billing references (later keys win).
@@ -386,14 +456,11 @@ func (d *Datastore) ExecPurgeBatch(ctx context.Context, build PurgeBatchFunc) (i
 	return res.RowsAffected()
 }
 
-// dialects caches each client's SQL dialect.
-var dialects sync.Map // *ent.Client -> string
-
 // sqlDialect reports the ent driver's dialect. The client does not expose it, so it is read off a
-// selector once, from a query that matches nothing.
+// selector once, from a query that matches nothing, and kept on the Datastore.
 func (d *Datastore) sqlDialect(ctx context.Context) (string, error) {
-	if v, ok := dialects.Load(d.dbClient); ok {
-		return v.(string), nil
+	if v, ok := d.dialectName.Load().(string); ok && v != "" {
+		return v, nil
 	}
 	var name string
 	if _, err := d.dbClient.AccountDeletion.Query().
@@ -407,6 +474,6 @@ func (d *Datastore) sqlDialect(ctx context.Context) (string, error) {
 	if name == "" {
 		return "", errors.New("could not determine the SQL dialect")
 	}
-	dialects.Store(d.dbClient, name)
+	d.dialectName.Store(name)
 	return name, nil
 }

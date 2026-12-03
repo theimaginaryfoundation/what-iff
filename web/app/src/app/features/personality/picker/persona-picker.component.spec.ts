@@ -132,7 +132,7 @@ describe('PersonaPickerComponent', () => {
             makePersonality('p-2', 'Filbolt'),
         ]);
         const events: Personality[] = [];
-        component.select.subscribe(p => events.push(p));
+        component.personalityPicked.subscribe(p => events.push(p));
 
         component.onKeydown(new KeyboardEvent('keydown', { key: 'ArrowDown' }));
         component.onKeydown(new KeyboardEvent('keydown', { key: 'Enter' }));

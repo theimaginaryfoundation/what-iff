@@ -1,6 +1,7 @@
 package server
 
 import (
+	"fmt"
 	"os"
 	"strconv"
 	"strings"
@@ -101,6 +102,14 @@ type Config struct {
 	AccountDeletionPurgeInterval time.Duration
 	AllowedEmails                []string
 	RequireBilling               bool // Feature flag to enable/disable billing
+	// ClientIPHeader names a header the deployment's proxy sets to the visitor's address and a
+	// visitor cannot set (CLIENT_IP_HEADER, e.g. CloudFront-Viewer-Address); share-link unlock
+	// limits use it (ADR 0x051 §4). Empty uses the connection's address.
+	ClientIPHeader string
+	// ClientIPProxySecret (CLIENT_IP_PROXY_SECRET), when set, must arrive in the
+	// X-Client-IP-Proxy-Secret header for ClientIPHeader to be trusted: set it where the API can be
+	// reached other than through the proxy that sets the address header.
+	ClientIPProxySecret string
 	// EnableAgentJobsScheduler starts the in-process AgentJob scheduler (single-server MVP).
 	EnableAgentJobsScheduler bool
 	// AgentJobsSchedulerDistributed enables Postgres-backed leader election so only one
@@ -257,8 +266,12 @@ func NewConfig() *Config {
 			mcpOAuthSweepInterval = parsed
 		}
 	}
-	accountDeletionGrace := positiveDurationEnv("ACCOUNT_DELETION_GRACE_PERIOD", 14*24*time.Hour)
-	accountDeletionPurgeInterval := positiveDurationEnv("ACCOUNT_DELETION_PURGE_INTERVAL", 10*time.Minute)
+	// Floors keep a mistyped value ("1ms") from purging before anyone can restore, or from
+	// polling the database in a tight loop.
+	accountDeletionGrace := atLeast("ACCOUNT_DELETION_GRACE_PERIOD",
+		positiveDurationEnv("ACCOUNT_DELETION_GRACE_PERIOD", 14*24*time.Hour), time.Minute)
+	accountDeletionPurgeInterval := atLeast("ACCOUNT_DELETION_PURGE_INTERVAL",
+		positiveDurationEnv("ACCOUNT_DELETION_PURGE_INTERVAL", 10*time.Minute), 10*time.Second)
 	mcpOAuthRefreshAhead := 15 * time.Minute
 	if v := strings.TrimSpace(os.Getenv("MCP_OAUTH_REFRESH_AHEAD")); v != "" {
 		if parsed, err := time.ParseDuration(v); err == nil && parsed > 0 {
@@ -413,6 +426,8 @@ func NewConfig() *Config {
 		AccountDeletionPurgeInterval:        accountDeletionPurgeInterval,
 		AllowedEmails:                       allowedEmails,
 		RequireBilling:                      requireBilling,
+		ClientIPHeader:                      strings.TrimSpace(os.Getenv("CLIENT_IP_HEADER")),
+		ClientIPProxySecret:                 os.Getenv("CLIENT_IP_PROXY_SECRET"),
 		EnableAgentJobsScheduler:            enableAgentJobsScheduler,
 		AgentJobsSchedulerDistributed:       agentJobsSchedulerDistributed,
 		AgentJobsSchedulerLockKey:           agentJobsSchedulerLockKey,
@@ -470,4 +485,20 @@ func positiveDurationEnv(name string, def time.Duration) time.Duration {
 		}
 	}
 	return def
+}
+
+// atLeast raises d to min, warning on stderr (config loads before the logger) when it does.
+func atLeast(name string, d, min time.Duration) time.Duration {
+	if d < min {
+		fmt.Fprintf(os.Stderr, "%s=%s is below the minimum; using %s\n", name, d, min)
+		return min
+	}
+	return d
+}
+
+// immediateAccountDeletionAllowed reports whether DELETE /api/user/delete may delete an account at
+// once, skipping the emailed code and the grace period: only in regression deployments
+// (REGRESSION_MODE, dev) and ENV=test (CI e2e, whose clean-up uses it).
+func (c *Config) immediateAccountDeletionAllowed() bool {
+	return c.RegressionMode || strings.EqualFold(strings.TrimSpace(c.Environment), "test")
 }

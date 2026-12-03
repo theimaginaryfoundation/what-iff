@@ -5,6 +5,7 @@ import { Router } from '@angular/router';
 import { of, throwError } from 'rxjs';
 
 import { AccountDeletionService } from '../../core/services/account-deletion.service';
+import { AccountExportService } from '../../core/services/account-export.service';
 import { AuthService } from '../../core/services/auth.service';
 import { PendingDeletionPageComponent } from './pending-deletion-page.component';
 
@@ -13,6 +14,7 @@ describe('PendingDeletionPageComponent', () => {
   let service: { status: ReturnType<typeof vi.fn>; restore: ReturnType<typeof vi.fn> };
   let auth: { checkAuthState: ReturnType<typeof vi.fn>; logoutPreferred: ReturnType<typeof vi.fn> };
   let router: { navigateByUrl: ReturnType<typeof vi.fn> };
+  let exports: { enqueue: ReturnType<typeof vi.fn> };
 
   async function render(): Promise<void> {
     fixture = TestBed.createComponent(PendingDeletionPageComponent);
@@ -28,6 +30,7 @@ describe('PendingDeletionPageComponent', () => {
     };
     auth = { checkAuthState: vi.fn(), logoutPreferred: vi.fn(() => Promise.resolve()) };
     router = { navigateByUrl: vi.fn(() => Promise.resolve(true)) };
+    exports = { enqueue: vi.fn(() => of({ id: 'job-1' })) };
     await TestBed.configureTestingModule({
       imports: [PendingDeletionPageComponent],
       providers: [
@@ -35,6 +38,7 @@ describe('PendingDeletionPageComponent', () => {
         { provide: AccountDeletionService, useValue: service },
         { provide: AuthService, useValue: auth },
         { provide: Router, useValue: router },
+        { provide: AccountExportService, useValue: exports },
       ],
     }).compileComponents();
   });
@@ -63,5 +67,21 @@ describe('PendingDeletionPageComponent', () => {
     await render();
     fixture.componentInstance.signOut();
     expect(auth.logoutPreferred).toHaveBeenCalled();
+  });
+
+  it('can still export the data while locked', async () => {
+    await render();
+    await fixture.componentInstance.exportData();
+    fixture.detectChanges();
+    expect(exports.enqueue).toHaveBeenCalled();
+    expect((fixture.nativeElement as HTMLElement).querySelector('[data-testid="pending-deletion-export-sent"]')).not.toBeNull();
+  });
+
+  it("shows the server's reason when the export is refused", async () => {
+    exports.enqueue.mockReturnValue(throwError(() => new Error('An export was requested recently')));
+    await render();
+    await fixture.componentInstance.exportData();
+    fixture.detectChanges();
+    expect((fixture.nativeElement as HTMLElement).textContent).toContain('requested recently');
   });
 });

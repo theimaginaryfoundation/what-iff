@@ -116,9 +116,9 @@ func (h *Handler) respondFlowError(w http.ResponseWriter, err error, fallback st
 	case errors.As(err, &notSelf):
 		handlerutils.RespondWithError(w, h.logger, http.StatusForbidden, models.ErrCodeAccountDeletionNotSelfService, notSelf.Reason, nil)
 	case errors.As(err, &tooSoon):
-		w.Header().Set("Retry-After", strconv.Itoa(int(tooSoon.RetryAfter.Seconds())+1))
+		w.Header().Set("Retry-After", strconv.Itoa(tooSoon.Seconds()))
 		handlerutils.RespondWithError(w, h.logger, http.StatusTooManyRequests, handlerutils.CodeNotSet,
-			fmt.Sprintf("A code was just sent. You can ask for another in %d seconds", int(tooSoon.RetryAfter.Seconds())+1), nil)
+			fmt.Sprintf("A code was just sent. You can ask for another in %d seconds", tooSoon.Seconds()), nil)
 	case errors.Is(err, core.ErrCodeInvalid):
 		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, models.ErrCodeAccountDeletionCodeInvalid,
 			"That code is wrong or has expired. Ask for a new one", nil)

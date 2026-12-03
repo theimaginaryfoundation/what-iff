@@ -6,10 +6,12 @@ import (
 	"fmt"
 	"math/rand"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/reugn/go-quartz/quartz"
 	"github.com/theimaginaryfoundation/what-iff/internal/agent"
+	"github.com/theimaginaryfoundation/what-iff/internal/agentjobs/schedule"
 	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 
@@ -31,7 +33,8 @@ const (
 	schedulerLockHealthInterval = 5 * time.Second
 	// schedulerExecutionWindow is the sliding window used for per-user execution limiting.
 	schedulerExecutionWindow = 30 * time.Minute
-	// schedulerMaxExecutionsPerWindow is the max successful executions allowed per user per window.
+	// schedulerMaxExecutionsPerWindow is the max agent-job runs allowed per user per window
+	// (datastore.CountRecentSuccessfulAgentJobExecutions).
 	schedulerMaxExecutionsPerWindow = 10
 	// schedulerShortRecurrenceThreshold skips immediately when over limit.
 	schedulerShortRecurrenceThreshold = 10 * time.Minute
@@ -45,14 +48,22 @@ const (
 	schedulerLongRecurrenceRetryLimit = 2
 	// schedulerRecurrenceSampleRuns bounds the cron sample size when deriving recurrence interval buckets.
 	schedulerRecurrenceSampleRuns = 64
-	// schedulerSkipMessage is sent when a run is skipped due to congestion/rate limiting.
-	schedulerSkipMessage = "I skipped this scheduled run because you reached the limit of 10 scheduled runs in 30 minutes. Please revise your schedules to run less frequently."
 	// schedulerSkipInfraMessage is sent when congestion guard infrastructure fails while over-limit.
 	schedulerSkipInfraMessage = "I skipped this scheduled run because the scheduler has encountered an error. Please try again in a few minutes."
 	// schedulerSystemGenerationPersonality tags hardcoded scheduler messages as system personality.
 	schedulerSystemGenerationPersonality = "system"
 	// schedulerSystemGenerationModel tags hardcoded scheduler messages as non-LLM generated.
 	schedulerSystemGenerationModel = "none"
+)
+
+var (
+	// schedulerSkipMessage is sent when a run is skipped due to congestion/rate limiting.
+	schedulerSkipMessage = fmt.Sprintf("I skipped this scheduled run because you reached the limit of %d scheduled runs in %d minutes. Please revise your schedules to run less frequently.",
+		schedulerMaxExecutionsPerWindow, int(schedulerExecutionWindow/time.Minute))
+	// schedulerManualSkipMessage is sent when a manual run loses the last slot in the window to
+	// another run after RunAgentJobNow accepted it.
+	schedulerManualSkipMessage = fmt.Sprintf("I skipped this run because you reached the limit of %d job runs in %d minutes. Please try again later.",
+		schedulerMaxExecutionsPerWindow, int(schedulerExecutionWindow/time.Minute))
 )
 
 // lockStore contains only distributed leadership coordination operations.
@@ -64,14 +75,18 @@ type lockStore interface {
 // the in-memory quartz schedule.
 type reconciliationStore interface {
 	ListAgentJobsForScheduler(ctx context.Context) ([]*models.AgentJob, error)
+	SetAgentJobNextRunAt(ctx context.Context, userID, id uuid.UUID, nextRunAt *time.Time) (*models.AgentJob, error)
 }
 
 // executionStore contains methods used while executing individual AgentJobs.
 type executionStore interface {
 	GetAgentJob(ctx context.Context, userID, id uuid.UUID) (*models.AgentJob, error)
 	CountRecentSuccessfulAgentJobExecutions(ctx context.Context, userID uuid.UUID, since time.Time) (int, error)
-	RecordAgentJobRun(ctx context.Context, userID, id uuid.UUID, lastRunAt time.Time, nextRunAt *time.Time, runError string, newStatus *models.AgentJobStatus) (*models.AgentJob, error)
+	ListRecentAgentJobExecutionTimes(ctx context.Context, userID uuid.UUID, since time.Time) ([]time.Time, error)
+	RecordAgentJobRun(ctx context.Context, userID, id uuid.UUID, lastRunAt time.Time, lastRunTimezone string, nextRunAt *time.Time, runError string, newStatus *models.AgentJobStatus) (*models.AgentJob, error)
 	SetAgentJobChat(ctx context.Context, userID, id uuid.UUID, chatID *uuid.UUID) (*models.AgentJob, error)
+	ClaimAgentJobRun(ctx context.Context, userID, id, claimID uuid.UUID, now, until time.Time) (bool, error)
+	ReleaseAgentJobRun(ctx context.Context, userID, id, claimID uuid.UUID) error
 	CreateChat(ctx context.Context, userID uuid.UUID, chat models.Chat) (*models.Chat, error)
 	GetUserByID(ctx context.Context, userID uuid.UUID) (*models.UserResponse, error)
 	CreateChatMessage(ctx context.Context, userID uuid.UUID, chatMessage models.ChatMessage) (*models.ChatMessage, error)
@@ -128,6 +143,18 @@ type Manager struct {
 
 	schedulerFactory   func() (quartz.Scheduler, error)
 	lockHealthInterval time.Duration
+	// now is the clock reconcile reads (time.Now; tests fix it).
+	now func() time.Time
+
+	// running is true while this instance's manager is up: after a successful Start, or for the
+	// whole of Run (leader or follower). Manual runs need only this (RunAgentJobNow), not the
+	// quartz scheduler, which only the leader has.
+	running atomic.Bool
+
+	// runClaimLease and runClaimRenewInterval override the run claim timings (run_claim.go) in
+	// tests; zero means the defaults.
+	runClaimLease         time.Duration
+	runClaimRenewInterval time.Duration
 }
 
 func NewManager(ds schedulerStore, a *agent.Agent, logger *zap.Logger, cfg Config) (*Manager, error) {
@@ -150,6 +177,7 @@ func NewManager(ds schedulerStore, a *agent.Agent, logger *zap.Logger, cfg Confi
 		inFlight:           map[uuid.UUID]bool{},
 		rng:                rand.New(rand.NewSource(time.Now().UnixNano())),
 		lockHealthInterval: schedulerLockHealthInterval,
+		now:                time.Now,
 	}
 	m.schedulerFactory = m.newQuartzScheduler
 	return m, nil
@@ -181,13 +209,19 @@ func (m *Manager) Start(ctx context.Context) {
 		return
 	}
 	if err := m.startLeader(ctx, nil); err != nil {
+		// running stays false: a manager whose start failed refuses manual runs.
 		m.logger.Error("agent job scheduler start failed", zap.Error(err))
+		return
 	}
+	m.running.Store(true)
 }
 
 func (m *Manager) Stop(ctx context.Context) {
 	m.lifecycleMu.Lock()
 	defer m.lifecycleMu.Unlock()
+	// Cleared under lifecycleMu, like Start and Run set it, so a concurrent Start cannot leave it
+	// true after this Stop.
+	m.running.Store(false)
 	m.stopLeader(ctx, "stop-called")
 }
 
@@ -200,6 +234,10 @@ func (m *Manager) Run(ctx context.Context) {
 		return
 	}
 
+	// A follower serves manual runs too, so the manager counts as running from here until Stop.
+	m.lifecycleMu.Lock()
+	m.running.Store(true)
+	m.lifecycleMu.Unlock()
 	m.logger.Info("agent job scheduler distributed mode started",
 		zap.String("instance_id", m.cfg.InstanceID),
 		zap.Int64("lock_key", m.cfg.LockKey),
@@ -473,7 +511,8 @@ func (m *Manager) reconcileOnce(ctx context.Context) {
 			continue
 		}
 
-		if err := m.scheduleOrReschedule(ctx, j); err != nil {
+		next, err := m.scheduleOrReschedule(ctx, j)
+		if err != nil {
 			if errors.Is(err, ErrSchedulerNotActive) {
 				// Leadership can be lost during reconciliation; treat as transient and
 				// let the next active leader reconcile again.
@@ -490,22 +529,61 @@ func (m *Manager) reconcileOnce(ctx context.Context) {
 		m.mu.Lock()
 		m.fingerprints[j.ID] = fp
 		m.mu.Unlock()
+
+		// A job that follows the user moves when their timezone does, and nothing else updates its
+		// stored next run until it runs. Also on the first schedule after startup or a leader
+		// handover, in case the timezone changed in between; it writes only a changed value.
+		if j.FollowUserTimezone {
+			m.storeNextRunAt(ctx, j, next)
+		}
+		// Moving east can skip a run that had passed in the new timezone but not come up in the old
+		// one; run it once now. Checked on every (re)schedule, startup included: the run records the
+		// new timezone, so it does not repeat.
+		if j.FollowUserTimezone && schedule.LostSlotOnMove(j, m.now()) {
+			m.runCatchUp(ctx, j)
+		}
 	}
 }
 
-func (m *Manager) scheduleOrReschedule(ctx context.Context, j models.AgentJob) error {
+// runCatchUp runs a job once now, in place of a slot its timezone change skipped. Like a regular
+// firing it runs detached from reconcile (its context is not cancelled with reconcile's), so a slow
+// run does not hold up scheduling; the run's own limits apply as for any scheduled run.
+func (m *Manager) runCatchUp(ctx context.Context, j models.AgentJob) {
+	m.logger.Info("agent job catch-up run after timezone change",
+		zap.String("agent_job_id", j.ID.String()),
+		zap.String("timezone", j.ScheduleTimezone()),
+	)
+	go m.executeAgentJobDetached(context.WithoutCancel(ctx), j.UserID, j.ID, executionOptions{catchUp: true})
+}
+
+// storeNextRunAt writes the rescheduled job's next fire time when it differs from the stored one.
+func (m *Manager) storeNextRunAt(ctx context.Context, j models.AgentJob, next *time.Time) {
+	if next == nil || (j.NextRunAt != nil && j.NextRunAt.Equal(*next)) {
+		return
+	}
+	if _, err := m.ds.SetAgentJobNextRunAt(ctx, j.UserID, j.ID, next); err != nil {
+		m.logger.Warn("agent job scheduler reconcile: failed to store next run",
+			zap.String("agent_job_id", j.ID.String()),
+			zap.Error(err),
+		)
+	}
+}
+
+// scheduleOrReschedule (re)schedules the job and returns its next fire time (nil when unknown).
+func (m *Manager) scheduleOrReschedule(ctx context.Context, j models.AgentJob) (*time.Time, error) {
 	jobKey := quartz.NewJobKey(j.ID.String())
 	m.mu.RLock()
 	s := m.sched
 	m.mu.RUnlock()
 	if s == nil {
-		return ErrSchedulerNotActive
+		return nil, ErrSchedulerNotActive
 	}
 	_ = s.DeleteJob(jobKey)
 
-	trigger, err := buildTrigger(j, time.Now())
+	now := m.now()
+	trigger, err := buildTrigger(j, now)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	qJob := &agentJobQuartzJob{
@@ -514,10 +592,15 @@ func (m *Manager) scheduleOrReschedule(ctx context.Context, j models.AgentJob) e
 		userID:     j.UserID,
 	}
 	if err := s.ScheduleJob(quartz.NewJobDetail(qJob, jobKey), trigger); err != nil {
-		return err
+		return nil, err
 	}
 
-	return nil
+	var next *time.Time
+	if ns, err := trigger.NextFireTime(now.UnixNano()); err == nil {
+		t := time.Unix(0, ns).UTC()
+		next = &t
+	}
+	return next, nil
 }
 
 func (m *Manager) logMisfires(ch chan quartz.ScheduledJob) {
@@ -542,5 +625,5 @@ func fingerprint(j models.AgentJob) string {
 	if j.RunAt != nil {
 		runAt = j.RunAt.UTC().Format(time.RFC3339Nano)
 	}
-	return fmt.Sprintf("%s|%s|%s|%s", j.ScheduleType, sched, runAt, j.Timezone)
+	return fmt.Sprintf("%s|%s|%s|%s", j.ScheduleType, sched, runAt, j.ScheduleTimezone())
 }

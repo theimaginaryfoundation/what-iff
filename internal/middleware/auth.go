@@ -140,9 +140,14 @@ func AuthMiddleware(client *ent.Client, store *datastore.Datastore, logger *zap.
 // (internal/handlers/accountdeletion). A locked account may still call them.
 const AccountDeletionRoutePrefix = "/account/deletion"
 
+// AccountExportRoutePrefix is the account export (internal/handlers/accountexport) under /api: a
+// locked account may still request an export and read its status.
+const AccountExportRoutePrefix = "/account/export"
+
 // AccountLockExempt reports whether a request is one an account scheduled for deletion may still
-// make: the deletion status and restore routes, and reading its own profile, which is how the
-// client learns it is locked when it starts.
+// make: the deletion status and restore routes, reading its own profile (which is how the client
+// learns it is locked when it starts), and exporting its data, so an owner can still take their
+// data out before it is deleted.
 func AccountLockExempt(r *http.Request) bool {
 	p := strings.TrimSuffix(r.URL.Path, "/")
 	switch {
@@ -151,6 +156,10 @@ func AccountLockExempt(r *http.Request) bool {
 	case p == "/api/user/profile" && r.Method == http.MethodGet:
 		return true
 	case p == "/api/user/refresh" && r.Method == http.MethodPost:
+		return true
+	case p == "/api"+AccountExportRoutePrefix && r.Method == http.MethodPost:
+		return true
+	case strings.HasPrefix(p, "/api"+AccountExportRoutePrefix+"/") && r.Method == http.MethodGet:
 		return true
 	}
 	return false

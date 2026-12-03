@@ -28,6 +28,8 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/ent/memorymergeevent"
 	"github.com/theimaginaryfoundation/what-iff/ent/personalitypromptchange"
 	"github.com/theimaginaryfoundation/what-iff/ent/role"
+	"github.com/theimaginaryfoundation/what-iff/ent/shareban"
+	"github.com/theimaginaryfoundation/what-iff/ent/shareunlockattempt"
 	"github.com/theimaginaryfoundation/what-iff/ent/toolcall"
 	"github.com/theimaginaryfoundation/what-iff/ent/user"
 )
@@ -108,10 +110,13 @@ var publicSteps = []Step{
 // must be covered by a step, reached by a cascade from a covered table, or listed here;
 // CheckInventory enforces it, so a new table cannot be added without deciding.
 var NotUserData = map[string]string{
-	user.Table:            "the account row itself; deleted last, its cascades cover the rest",
-	accountdeletion.Table: "the deletion request and tombstone: user id, timestamps, email hash, billing refs; no content",
-	role.Table:            "the deployment's role catalog",
-	marker.Table:          "one-time boot steps of the deployment",
+	user.Table: "the account row itself; deleted last, its cascades cover the rest",
+	// Not content, but still about a person: the tombstone has its own retention to decide.
+	accountdeletion.Table:    "the deletion request and tombstone: user id, timestamps, keyed email hash, billing refs; no content",
+	role.Table:               "the deployment's role catalog",
+	marker.Table:             "one-time boot steps of the deployment",
+	shareunlockattempt.Table: "share-link passcode tries, by keyed visitor-address hash; pruned after a day",
+	shareban.Table:           "share-link bans, by keyed visitor-address hash; pruned after they end",
 }
 
 // PurgeSteps returns every step the purge runs, in order: the public ones, then the build's own

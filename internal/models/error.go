@@ -131,6 +131,14 @@ const (
 	// ErrCodeProviderConnectionExists: the account already has a connection to
 	// that built-in provider, and has at most one; it edits that one instead.
 	ErrCodeProviderConnectionExists = "provider_connection_exists"
+	// ErrCodeJobRunLimitReached: a manual agent job run was refused because the
+	// user used up the per-user job run window (429). Details is {"limit": n,
+	// "window_seconds": s, "retry_at": "<RFC 3339>"}; retry_at is omitted when the
+	// server cannot tell when the window frees a slot.
+	ErrCodeJobRunLimitReached = "job_run_limit_reached"
+	// ErrCodeJobAlreadyRunning: a manual agent job run was refused because a run
+	// of the same job is already executing, on this or another API instance (409).
+	ErrCodeJobAlreadyRunning = "job_already_running"
 	// ErrCodeDefaultModelInUse: the change would take away the account's default
 	// model (disabling it, or removing its connection); it chooses another
 	// default first.
@@ -192,6 +200,8 @@ var AllErrorCodes = []string{
 	ErrCodeProviderUnavailable,
 	ErrCodeCustomAddressNotAllowed,
 	ErrCodeProviderConnectionExists,
+	ErrCodeJobRunLimitReached,
+	ErrCodeJobAlreadyRunning,
 	ErrCodeDefaultModelInUse,
 	ErrCodeConnectionNameTaken,
 	ErrCodeModelNameTaken,
