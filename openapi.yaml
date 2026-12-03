@@ -5725,6 +5725,53 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
 
+  /export-download/{token}:
+    get:
+      summary: Open an emailed export download link (public)
+      description: >-
+        The link an account or files export email carries when the deployment sets PUBLIC_API_URL.
+        The token is signed by the server, names one export object and expires with the link (72
+        hours); it is the only credential, so no sign-in is needed, and it is only ever sent by
+        email. A valid link redirects (302) to a freshly presigned storage URL that lives 15 minutes,
+        or, on a local file store, serves the ZIP itself. Answers are no-store and no-referrer, and the
+        path is kept out of traces. A use without a Range header is recorded as `downloaded` in the
+        owner's account activity.
+      tags: [Account Export]
+      security: []
+      parameters:
+        - name: token
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: The export ZIP (local file store only)
+          content:
+            application/zip:
+              schema:
+                type: string
+                format: binary
+        '302':
+          description: Redirect to a short-lived presigned URL for the export
+        '404':
+          description: Not a valid link
+          content:
+            text/plain:
+              schema:
+                type: string
+        '410':
+          description: The link has expired, or the export has been removed
+          content:
+            text/plain:
+              schema:
+                type: string
+        '503':
+          description: The download could not be started
+          content:
+            text/plain:
+              schema:
+                type: string
   /account/deletion:
     get:
       summary: Account deletion status

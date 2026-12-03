@@ -9116,6 +9116,81 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/export-download/{token}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Open an emailed export download link (public)
+         * @description The link an account or files export email carries when the deployment sets PUBLIC_API_URL. The token is signed by the server, names one export object and expires with the link (72 hours); it is the only credential, so no sign-in is needed, and it is only ever sent by email. A valid link redirects (302) to a freshly presigned storage URL that lives 15 minutes, or, on a local file store, serves the ZIP itself. Answers are no-store and no-referrer, and the path is kept out of traces. A use without a Range header is recorded as `downloaded` in the owner's account activity.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    token: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The export ZIP (local file store only) */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/zip": string;
+                    };
+                };
+                /** @description Redirect to a short-lived presigned URL for the export */
+                302: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Not a valid link */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "text/plain": string;
+                    };
+                };
+                /** @description The link has expired, or the export has been removed */
+                410: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "text/plain": string;
+                    };
+                };
+                /** @description The download could not be started */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "text/plain": string;
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/account/deletion": {
         parameters: {
             query?: never;
