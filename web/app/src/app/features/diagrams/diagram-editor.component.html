@@ -60,7 +60,7 @@
         [replyRequest]="cellComments.replyRequest()"
         [saveStatus]="comments.status()"
         emptyHint="Choose an element, then Comment, to start a thread on it; with none chosen, the thread is on the whole diagram."
-        (select)="cellComments.selectThread($event)"
+        (selectThread)="cellComments.selectThread($event)"
         (create)="comments.create($event)"
         (cancelDraft)="comments.cancelDraft()"
         (reply)="comments.reply($event)"

@@ -10,6 +10,7 @@ import (
 	"github.com/openai/openai-go/v3/responses"
 	"github.com/openai/openai-go/v3/shared"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
+	"github.com/theimaginaryfoundation/what-iff/internal/openaierr"
 )
 
 // User-selected reasoning effort (ADR 0x026) mapped onto each provider's request. Every
@@ -62,7 +63,7 @@ func isOpenAISummaryVerificationError(err error) bool {
 	if err == nil {
 		return false
 	}
-	msg := strings.ToLower(err.Error())
+	msg := strings.ToLower(openaierr.Text(err))
 	return strings.Contains(msg, "must be verified") && strings.Contains(msg, "summar")
 }
 

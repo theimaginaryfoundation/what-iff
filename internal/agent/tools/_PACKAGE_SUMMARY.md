@@ -15,18 +15,28 @@ Provider-neutral function tool catalog plus concrete tool implementations, JSON 
 - **Provider projection:** `OpenAIToolUnionParam` / `OpenAIFunctionTools` build OpenAI Responses function tools; Claude projection is built by `internal/agent` via `provider.ClaudeFunctionTool`.
 - **Implementations:** Per-tool structs with `Execute`-style handlers, e.g.:
   - `VectorStoreMemoryTool` — memory search (`memory.go`).
-  - `ScratchpadTool` — update scratchpad (`scratchpad.go`, `update_scratchpad.go`); read-only scratchpad tool was removed because scratchpad is already injected into context.
+  - `ScratchpadTool` — `update_scratchpad` appends one note to the personality scratchpad (`scratchpad.go`, `update_scratchpad.go`); it never replaces it.
+    The checkpoint rewrite condenses it back under `provider.ScratchpadMaxContentLength` tokens; between checkpoints `ScratchpadNoteMaxChars` (per note) and `ScratchpadMaxChars` (hard ceiling, refused as "scratchpad is full") bound it.
+    The read-only scratchpad tool was removed because the scratchpad is already injected into context.
   - `list` — unified resource listing (`list.go`, `list_kinds.go`; tests in `list_test.go`).
   - `create_memory`, `generate_image`, `create_agent_job` — named files for those flows.
     `UpdateAgentJobToolSpec` (`update_agent_job`) sits beside the create spec in `toolconstants.go`; its handler is in `internal/agent`.
+  - `archive_memory` — an agent archives one wrong or stale memory: out of search, `find_context` and recall, kept, and restorable by the user (`archive_memory.go`, ADR 0x036; tests in `archive_memory_test.go`).
+    Its description and result say that archiving is not deleting and where the user restores it.
+    Loadable, and `SandboxNever`.
+    It takes one full memory id only (a prefix or description is refused), and only a memory this conversation recalls: its own thread memories and User-scoped ones unpinned or pinned to its personality (`memoryNotArchivableHere`).
+    On an external (relay) turn only an external memory qualifies.
+    `datastore.ArchiveMemory` archives it and refuses starred memories, summaries and memories already inactive.
   - `generate_expressions` — spec and argument parsing for the agent's expression tool (`expressions.go`); `ExpressionKeyFromName` slugs a name the way the web app does.
     The descriptions push the agent to ask the user which expressions to make and which to keep.
   - `move_files` — files gallery files (images, documents, any upload) in a folder or back at the top level (`move_files.go`; tests in `move_files_test.go`).
     A personality's documents stay attached to it; only the folder label changes.
   - `AgentFileTool` — `agent_file_write` and `agent_file_read` (ADR 0x034): loadable tools for an agent's own text files, stored as ordinary file attachments under `users/{uid}/agent/` and never chunked (`agent_files.go`, `agent_files_write.go`, `agent_files_read.go`, `agent_files_patch.go`; tests beside them).
+    Reading an HTML page from its start also shows the model the page's picture (ADR 0x050 §8), when one of its current version is stored, as the diagram tool's `list` does (`showStoredPreview`).
+    `pagePreview` says whether it is current, out of date (naming the files it loads that changed since it was drawn, `storage.ComparePreviewSources`) or missing, and that only the user opening the page draws a new one.
     A user's file the user mentioned the agent in a comment on (`HasFileEditGrant`, ADR 0x046) can have its content changed too (`resolveChangeable`), saved through `filesave.Service.Replace` over the version read, with no earlier version kept; delete, move and rename stay limited to the agent's own files (`resolveOwned`).
     A grant counts only in a turn the user started in the app (`hasEditGrant` checks `metering.TurnSourceApp`): a job, a webhook or a relayed message in the same chat cannot use it.
-  - `FileCommentsTool` — `file_comments` (ADR 0x046, `file_comments.go`): lists, replies to, adds and resolves comment threads on any of the user's text, code and image files and draw.io diagrams (a thread on an element: `cell` and `page`) through `filecomments.Service.Update`, outside sandboxed chats.
+  - `FileCommentsTool` — `file_comments` (ADR 0x046, `file_comments.go`): lists, replies to, adds and resolves comment threads on any of the user's text, code and image files and draw.io diagrams (a thread on an element: `cell` and `page`), and threads on a web page's element (`selector`, with `page` the HTML file when it is not `file`, ADR 0x050 §5) through `filecomments.Service.Update`, outside sandboxed chats.
     In a Word, PowerPoint or Excel file a change rewrites the file, so it needs the same grant as an edit (`hasEditGrant`); listing does not.
     It writes as `agent:<personality id>` (`AgentCommentAuthor`) and places a new thread by quoting the file's text.
     On Word, PowerPoint and Excel files it goes through `filecomments.Office` (`WithOffice`) instead, with Office anchors (`slide`, `sheet`, `cell`), and each change saves the file, replacing its content (no version history).
@@ -48,7 +58,7 @@ Provider-neutral function tool catalog plus concrete tool implementations, JSON 
   - `agent_file_write` refuses a call whose fields do not match its action (`checkAgentFileWriteFields`; empty strings count as left out).
   - `RecallTool` — unified context retrieval (`recall.go`, `recall_modes.go`, `recall_memory_id.go`, `recall_time.go`; see ADR 0x017).
     Modes: `investigate`/`search`/`fetch`/`related`/`origin`/`conversation`/`lifecycle_events` (alias `merge_history`).
-    `source_type=summaries` searches per-chat checkpoint Summary memories (via `datastore.GetRelatedSummaryMemories`); `lifecycle_events` lists the memory lifecycle audit trail (`datastore.ListMemoryMergeEvents`).
+    `source_type=summaries` searches per-chat checkpoint Summary memories (via `datastore.GetRelatedSummaryMemories`); `lifecycle_events` lists the memory lifecycle audit trail (`datastore.ListMemoryMergeEvents`), including `archive_memory` archives with their `reason`.
     Paginated modes emit `page`/`total_count`/`has_more`/`next_page_token`.
   - `list_models`, `list_personalities`, `run_subagent` — shared function specs consumed by `internal/agent` dispatch.
 - **Shared helpers:** `tool_helpers.go` — marshal/unmarshal tool results, validation, truncation for logs (`tool_helpers_test.go`).
@@ -127,3 +137,4 @@ Provider-neutral function tool catalog plus concrete tool implementations, JSON 
 ## Related documentation
 
 - [Architecture summary](../../../docs/ARCHITECTURE_SUMMARY.md) — agent layer and tools; **Model context** for how tools attach to chat turns.
+- [ADR 0x036](../../../docs/adr/0x036-agent-memory-archive.md) — `archive_memory`.

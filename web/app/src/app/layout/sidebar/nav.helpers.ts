@@ -5,11 +5,14 @@ import {
   ChatIconComponent,
   ClockIconComponent,
   ImageIconComponent,
+  LinkIconComponent,
   SmileIconComponent,
   UsersIconComponent,
   WrenchIconComponent,
 } from '../../shared/ui/icons/icons';
 import { extraConfigNavItems } from '../../extensions/nav-items';
+import { environment } from '../../../environments/environment';
+import { shareSiteUrl } from '../../core/services/share-link.service';
 
 /**
  * Sidebar nav modes. Mirrors Concept D's left-sidebar `navMode` state. Mode is
@@ -46,17 +49,54 @@ export function navTooltip(label: string, hint: string, labelVisible: boolean): 
 }
 
 const APP_NAV_ITEMS: ReadonlyArray<NavItem> = [
-  { id: 'chat', label: 'Chat', hint: 'Your threads. Click again to open or close the Thread Manager', route: '/chat', icon: ChatIconComponent },
-  { id: 'personalities', label: 'Personalities', hint: 'The characters you talk to: prompt, portraits and notes', route: '/personality', icon: UsersIconComponent },
-  { id: 'gallery', label: 'Gallery', hint: "Images you've generated or imported, and expressions", route: '/gallery', icon: ImageIconComponent },
+  {
+    id: 'chat',
+    label: 'Chat',
+    hint: 'Your threads. Click again to open or close the Thread Manager',
+    route: '/chat',
+    icon: ChatIconComponent,
+  },
+  {
+    id: 'personalities',
+    label: 'Personalities',
+    hint: 'The characters you talk to: prompt, portraits and notes',
+    route: '/personality',
+    icon: UsersIconComponent,
+  },
+  {
+    id: 'gallery',
+    label: 'Gallery',
+    hint: "Images you've generated or imported, and expressions",
+    route: '/gallery',
+    icon: ImageIconComponent,
+  },
 ];
 
 const CONFIG_BASE_ITEMS: ReadonlyArray<NavItem> = [
-  { id: 'memories', label: 'Memories', hint: 'What your personalities remember across threads', route: '/memories', icon: BrainIconComponent },
-  { id: 'modes', label: 'Modes', hint: 'Sets of instructions, skills and a model a thread can switch into', route: '/mode', icon: SmileIconComponent },
+  {
+    id: 'memories',
+    label: 'Memories',
+    hint: 'What your personalities remember across threads',
+    route: '/memories',
+    icon: BrainIconComponent,
+  },
+  {
+    id: 'modes',
+    label: 'Modes',
+    hint: 'Sets of instructions, skills and a model a thread can switch into',
+    route: '/mode',
+    icon: SmileIconComponent,
+  },
   { id: 'skills', label: 'Skills', hint: "Saved instructions you add to a message with '/'", route: '/skills', icon: BoltIconComponent },
   { id: 'tools', label: 'Tools', hint: 'Connectors (MCP servers) and webhook tokens', route: '/integrations', icon: WrenchIconComponent },
   { id: 'jobs', label: 'Jobs', hint: 'Prompts your personalities run on a schedule', route: '/agent-jobs', icon: ClockIconComponent },
+  {
+    id: 'shared',
+    label: 'Shared',
+    hint: 'Files you shared with a link, to copy a link or stop sharing',
+    route: '/shared-links',
+    icon: LinkIconComponent,
+  },
 ];
 
 /**
@@ -74,10 +114,11 @@ export function appNavItems(): ReadonlyArray<NavItem> {
 }
 
 /**
- * Config-mode nav. Jobs is always included. `extraConfigItems` is appended last.
+ * Config-mode nav. Jobs is always included; Shared only where the build names a share site, as
+ * nothing can be shared without one. `extraConfigItems` is appended last.
  */
-export function configNavItems(): ReadonlyArray<NavItem> {
-  const items: NavItem[] = [...CONFIG_BASE_ITEMS];
+export function configNavItems(sharing = !!shareSiteUrl(environment.shareUrl)): ReadonlyArray<NavItem> {
+  const items: NavItem[] = CONFIG_BASE_ITEMS.filter(item => sharing || item.id !== 'shared');
   items.push(...extraConfigItems);
   return items;
 }
@@ -105,6 +146,7 @@ function topSegment(route: string): string | undefined {
 
 const CONFIG_TOP_SEGMENTS: ReadonlySet<string> = new Set([
   'memories',
+  'shared-links',
   'memory',
   'mode',
   'skills',

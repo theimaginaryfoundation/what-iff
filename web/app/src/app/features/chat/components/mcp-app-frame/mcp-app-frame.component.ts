@@ -255,6 +255,7 @@ export class McpAppFrameComponent {
           callTool: (name, args) => firstValueFrom(this.apps.callTool(this.chatId(), this.toolCall().id, name, args)),
           openLink: url => this.linkPrompt.ask(url),
           proposeMessage: text => this.apps.proposeMessage(text),
+          updateModelContext: context => firstValueFrom(this.apps.updateModelContext(this.chatId(), this.toolCall().id, context)),
           resize: h => this.height.set(Math.min(MAX_HEIGHT_PX, Math.max(MIN_HEIGHT_PX, Math.ceil(h)))),
           post: msg => this.post(msg),
           log: (level, data) => console.debug(`[mcp-app ${view.tool_name}] ${level}`, data),
