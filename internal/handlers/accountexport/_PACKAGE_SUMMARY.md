@@ -1,19 +1,22 @@
 # Package: `internal/handlers/accountexport`
 
 ## Role
-Authenticated user account portability: ZIP export by email and additive ZIP import.
+Authenticated user account portability: ZIP export by email, a separate files export by email, and additive ZIP import.
 
 ## Responsibilities
 - Enqueue and track asynchronous, email-only account exports and staged account imports.
 - Build an id-stripped ZIP containing conversations, personalities, memories, and a file inventory.
+- Build the files export: the bytes of every stored file, streamed into one or more ZIP parts with a manifest per part, delivered like the account export.
 - Validate bounded account-import ZIPs and restore the supported sections.
 - Restore all of an export, or a caller-selected subset (an optional `selection` field on
   `/account/import` lists which personalities/conversations to restore, plus a memories on/off toggle).
 
 ## Key types and entry points
-- `Handler` — registers `/api/account/export`, `/api/account/import`, and `/api/account/activity`, and (public, `RegisterPublicRoutes`) `/api/export-download/{token}`.
+- `Handler` — registers `/api/account/export`, `/api/account/files-export`, `/api/account/import`, and `/api/account/activity`, and (public, `RegisterPublicRoutes`) `/api/export-download/{token}`.
 - `DownloadExport` (`download.go`) — serves an emailed download link: verifies the `exportlink` token, then redirects to a 15-minute presigned URL, or serves the ZIP from a local store.
-- `EnqueueExport`, `GetExport`, `ImportAccount`, `GetImport`, `GetActivity` — HTTP entry points.
+- `EnqueueExport`, `GetExport`, `EnqueueFilesExport`, `GetFilesExport`, `ImportAccount`, `GetImport`, `GetActivity` — HTTP entry points.
+- `filesArchiver` (`files_archive.go`) streams file rows' objects into ZIP parts; `runFilesExport` (`files_export.go`) runs the job around it.
+- `pipedUpload` (`upload.go`) is the pipe from an archive writer into `storage.UploadStream`, shared by both exports.
 - `GetActivity` returns the user's recent import/export audit rows (`ListAccountActivity`) for the
   screen's activity log — account exports (`account_export`), account restores (`account_import`),
   and ChatGPT/Claude imports (`chat_import`).
@@ -40,7 +43,26 @@ Authenticated user account portability: ZIP export by email and additive ZIP imp
 - The OpenAI client used to regenerate memory embeddings on import is built on the server's shared provider HTTP client (passed to `NewHandler`), without a key: the transport supplies one per request.
 - An import runs under the server's lifetime (`importContext`), not the request's, and as the importing account, so its embeddings use that account's provider key.
   That keeps import embeddings on the instrumented transport, and on the deny-network transport under a non-vendor `LLM_BACKEND`, like every other provider call.
-- Files are an inventory only; their bytes are deliberately outside this export format.
+- Files are an inventory only in the account export; their bytes are in the separate files export (chats and files export separately).
+- **The files export runs in bounded memory, whatever the account's size.**
+  Each object is opened as a stream (`storage.OpenStream`) and copied through one reused 256 KiB buffer into the ZIP, which feeds a `pipedUpload` (one 8 MiB S3 part in flight).
+  Media and archives are stored, not deflated; text is deflated at `BestSpeed` through pooled compressors.
+  Each part's manifest entries are spooled to a temp file and copied into `manifest.json` when the part closes, and file rows come from `ForEachExportFile` a page at a time, so nothing grows per file.
+  `files_archive_test.go` streams 288 MiB of generated objects and asserts total allocation stays under 40 MiB.
+- **Files export limits.**
+  A new part starts before a file that would take the current part past 2 GiB (`filesExportPartMaxBytes`); a single larger file gets a part of its own.
+  More than 25 parts (`filesExportMaxParts`, about 50 GiB) fails the job with a message rather than running for hours on a small task.
+  One files export per user at a time (409, checked in-process and against non-terminal jobs), one per hour (429), and one build per API task (`maxConcurrentFilesExports`); the rest wait in the `queued` phase.
+  A run is bounded by `filesExportJobTimeout` (3 h, including the wait) and the server's lifecycle context.
+  Any failure, panic, timeout or shutdown marks the job failed, audits `files_failed` and deletes the parts already uploaded.
+  The job refreshes its row at least every 5 minutes while waiting or building, so the startup reaper's one-hour staleness bound never fails a live export on another instance.
+- **Files export coverage.**
+  Every file row is exported once per stored object (reference copies and context-only rows share their original's object), categorised by `exporter.FileExportCategoryOf`; a row whose object is gone is listed as `missing`.
+  The last part's summary compares the objects stored under each area of `users/{id}/` with those exported, and lists what is deliberately not included (`exporter.FilesNotIncluded`).
+  Each included entry's `sha256` is computed while the file is copied (the row's `content_sha256` is only set by content edits), and an agent file with no message names the chat it was written in.
+  An account with no stored files gets no archive and no email: the job completes with "You have no stored files to export."
+  Job and error messages state facts only ("Files export ready.", the part limit); how links are delivered is the frontend's delivery copy, so a self-hosted install never reads "emailed".
+  "Size" is the files' own bytes everywhere (job `bytes`, audit `size`, email `TotalBytes`); only each emailed part carries its ZIP download size.
 - **Export runs in bounded memory, whatever the account's size.**
   `streamAccountZip` writes the ZIP into one end of an `io.Pipe` while `storage.UploadStream` reads the other (S3 multipart parts), so the archive is never held whole.
   Conversations stream into `conversations.json` one chat at a time (`ForEachExportConversation` + `exporter.ConversationsWriter`), and `ExportMemories` writes the nested `memories.zip` straight into its archive entry.
@@ -70,6 +92,8 @@ Authenticated user account portability: ZIP export by email and additive ZIP imp
 
 ## Testing
 - `import_test.go` covers bounded ZIP reads, archive-entry limits, duplicate nested-memory entries, reference remapping, and best-effort Summary-scope indexing candidates.
+- `files_archive_test.go` covers the files export's bounded memory, every category and manifest field, part splitting, the part limit, read and upload failures (no parts left behind), and open retries.
+- `files_export_test.go` covers the files-export job: the email lists every part, one per user, the cooldown, the per-instance slot, shutdown, failures and panics.
 - `export_test.go` covers the streamed export against a store that only accepts readers: bytes reach the upload before the build finishes, the archive matches the buffered build entry for entry, and build failures, upload failures and build panics abort the upload without deadlocking.
 - `metrics_test.go` covers the import-slot queue wait and the bounded item kinds recorded for imports and exports.
 - `internal/handlers/chat/accountexport_roundtrip_test.go` verifies exported conversations round-trip through the existing importer.

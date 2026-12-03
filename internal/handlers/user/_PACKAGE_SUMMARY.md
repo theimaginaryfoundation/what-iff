@@ -23,6 +23,8 @@ HTTP API for **users** — profile, preferences, registration/login-adjacent flo
   `WithImageGenerationProviders` (set by `internal/server` from the key resolver, asked per request) is echoed as the read-only `image_generation_providers` on GET/PUT `/user/preferences`, so the settings UI offers only vendors the caller has a key for.
 - **Account deletion purges stored files.**
   With a store from `WithFileStore`, `DeleteUser` removes everything under `users/{id}/` and the account's `exports/{id}/` bundles after the row delete (`storage.PurgeUserObjects`), best effort.
+  With `WithImmediateDeletion` (the server always sets it), `DeleteUser` instead runs `accountdeletion.Service.DeleteNow`: the full purge, which also covers tables no cascade reaches, and a tombstone.
+  It is served only where `ENV=test` or `REGRESSION_MODE` is set (e2e clean-up) and answers 403 elsewhere; the app's own flow is the verified one under `/api/account/deletion`.
 
 - **Current timezone is separate from the profile timezone.**
   `PUT /user/current-timezone` (`current_timezone.go`) stores the zone the web app's browser reports (`users.current_timezone`), writing only on a change, and answers with the resulting `CurrentTimezoneReport`.

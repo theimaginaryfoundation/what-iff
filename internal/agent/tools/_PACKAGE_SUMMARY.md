@@ -27,6 +27,8 @@ Provider-neutral function tool catalog plus concrete tool implementations, JSON 
     It takes one full memory id only (a prefix or description is refused), and only a memory this conversation recalls: its own thread memories and User-scoped ones unpinned or pinned to its personality (`memoryNotArchivableHere`).
     On an external (relay) turn only an external memory qualifies.
     `datastore.ArchiveMemory` archives it and refuses starred memories, summaries and memories already inactive.
+  - `generate_expressions` — spec and argument parsing for the agent's expression tool (`expressions.go`); `ExpressionKeyFromName` slugs a name the way the web app does.
+    The descriptions push the agent to ask the user which expressions to make and which to keep.
   - `move_files` — files gallery files (images, documents, any upload) in a folder or back at the top level (`move_files.go`; tests in `move_files_test.go`).
     A personality's documents stay attached to it; only the folder label changes.
   - `AgentFileTool` — `agent_file_write` and `agent_file_read` (ADR 0x034): loadable tools for an agent's own text files, stored as ordinary file attachments under `users/{uid}/agent/` and never chunked (`agent_files.go`, `agent_files_write.go`, `agent_files_read.go`, `agent_files_patch.go`; tests beside them).
@@ -72,6 +74,7 @@ Provider-neutral function tool catalog plus concrete tool implementations, JSON 
 | `FunctionToolDefinition` | Catalog metadata, including optional human-facing description and user-toggleable/default flags. |
 | `FunctionToolCatalog` / `AgentFunctionToolSpecs` / `UserToggleableFunctionToolSpecs` | Ordered static catalog projections used by agent/tool metadata assembly. |
 | `LoadableFunctionToolNames` | The catalog tools marked `Loadable` (sent to the model only after `load_tools`), each with a one-line summary for the developer context. |
+| `ToolRequiresApproval` / `ApprovalRequiredToolNames` | The catalog tools marked `RequiresApproval`, which run only through the agent's approval gate (ADR 0x042 enforced approvals). |
 | `RecallTool`, `NewVectorStoreMemoryTool`, `NewScratchpadTool` | Wired from `internal/agent` when building tool lists. |
 | `OpenAIToolUnionParam` | Builds `responses.ToolUnionParam` from a spec. |
 
@@ -82,6 +85,8 @@ Provider-neutral function tool catalog plus concrete tool implementations, JSON 
 
 ## Non-obvious decisions
 
+- **Personality tools (`personality_tools.go`):** specs and argument parsing for `create_personality` (a written `system_prompt`, or bounded `answers` for the personality generator, never both) and `update_personality`; `ApplyPromptEdits` applies `update_personality`'s find/replace and append edits.
+  An empty string means "leave it" (models fill in unused fields); field rules are the shared `models.NormalizeAndValidatePersonality`, applied by the agent.
 - **Plan tool (ADR 0x026, `update_plan.go`):** `UpdatePlanToolSpec` is deliberately not in the catalog: the agent offers it only on Advanced-loop turns, where the plan's open items are what keep the loop going.
   `ParseUpdatePlanArgs` validates the whole-list replacement (at most `MaxPlanItems`, known statuses, trimmed content).
 - **Find context:** `RecallTool` implements the agent-facing `find_context` surface, consolidating memory and attachment retrieval.

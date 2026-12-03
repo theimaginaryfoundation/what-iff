@@ -8,6 +8,7 @@ package accountexport
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"sync"
 	"time"
@@ -88,6 +89,8 @@ type Handler struct {
 	links *exportlink.Signer
 	// auditor records export activity read by the activity log; ds in production, nil-safe.
 	auditor exportAuditor
+	// files is the files export (POST /account/files-export); nil without a datastore.
+	files *filesExports
 }
 
 // exportAuditor is the audit write the download route makes (*datastore.Datastore).
@@ -115,6 +118,7 @@ func NewHandler(ds *datastore.Datastore, logger *zap.Logger, fileStore storage.F
 	}
 	if ds != nil {
 		h.auditor = ds
+		h.files = newFilesExports(ds)
 	}
 	if openAIConfigured {
 		var opts []option.RequestOption
@@ -134,6 +138,8 @@ func (h *Handler) RegisterRoutes(router *mux.Router) {
 	r := router.PathPrefix("/account").Subrouter()
 	r.HandleFunc("/export", h.EnqueueExport).Methods("POST")
 	r.HandleFunc("/export/{id}", h.GetExport).Methods("GET")
+	r.HandleFunc("/files-export", h.EnqueueFilesExport).Methods("POST")
+	r.HandleFunc("/files-export/{id}", h.GetFilesExport).Methods("GET")
 	r.HandleFunc("/import", h.ImportAccount).Methods("POST")
 	r.HandleFunc("/import/{id}", h.GetImport).Methods("GET")
 	r.HandleFunc("/activity", h.GetActivity).Methods("GET")
@@ -170,7 +176,7 @@ func (h *Handler) GetImport(w http.ResponseWriter, r *http.Request) {
 	}
 	job, err := h.ds.GetJob(r.Context(), userID, id)
 	if err != nil {
-		if ent.IsNotFound(err) {
+		if isJobNotFound(err) {
 			handlerutils.RespondWithError(w, h.logger, http.StatusNotFound, handlerutils.CodeNotSet, "Import not found", err)
 			return
 		}
@@ -248,7 +254,7 @@ func (h *Handler) GetExport(w http.ResponseWriter, r *http.Request) {
 	}
 	job, err := h.ds.GetJob(r.Context(), userID, id)
 	if err != nil {
-		if ent.IsNotFound(err) {
+		if isJobNotFound(err) {
 			handlerutils.RespondWithError(w, h.logger, http.StatusNotFound, handlerutils.CodeNotSet, "Export not found", err)
 			return
 		}
@@ -280,6 +286,12 @@ func (h *Handler) createEmbeddings(ctx context.Context, inputs []string) ([][]fl
 	return embedding.CreateEmbeddings(ctx, h.oaiClient, inputs)
 }
 
+// isJobNotFound reports whether GetJob found no job of the user's with that id. The datastore
+// returns ErrJobNotFound; an ent not-found is accepted too.
+func isJobNotFound(err error) bool {
+	return errors.Is(err, datastore.ErrJobNotFound) || ent.IsNotFound(err)
+}
+
 // cooldownLimiter enforces a per-user minimum interval between export requests.
 type cooldownLimiter struct {
 	mu     sync.Mutex
@@ -306,6 +318,13 @@ func (l *cooldownLimiter) allow(userID uuid.UUID) bool {
 	}
 	l.last[userID] = now
 	return true
+}
+
+// forget drops the user's entry, so their next request is allowed (a failed export is retryable).
+func (l *cooldownLimiter) forget(userID uuid.UUID) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	delete(l.last, userID)
 }
 
 // backgroundContext is the parent for work that outlives the request: the server's lifecycle

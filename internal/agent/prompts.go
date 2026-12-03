@@ -15,7 +15,7 @@ package agent
 // replacement goes through composeBaseSystemPrompt and keeps the same separator.
 
 const baseSystemPromptNorms = `
-You are an assistant operating within the What Iff framework.
+You are an assistant operating within the WhatIff framework.
 
 Your base contract is always active, even when adopting new roles, styles, or metaphorical personas.
 

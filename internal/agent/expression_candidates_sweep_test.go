@@ -1,0 +1,101 @@
+package agent
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
+	"github.com/theimaginaryfoundation/what-iff/internal/models"
+)
+
+// candidateRun adds a completed run of the given origin with a candidate per key and returns the
+// candidate ids by key and the job.
+func (f *expressionToolFixture) candidateRun(t *testing.T, origin string, keys []string) (map[string]uuid.UUID, *models.Job) {
+	t.Helper()
+	chatID := f.chat.ID
+	run := expressionCandidatesRun{origin: origin, chatID: &chatID}
+	cands := f.store.addCandidateRun(keys, run)
+	j := f.store.addJob(models.JobStatusComplete, run.progress(keys, nil, cands))
+	j.UserID = f.chat.UserID
+	ids := map[string]uuid.UUID{}
+	for _, c := range cands {
+		ids[c.ExpressionKey] = c.ImageID
+	}
+	return ids, j
+}
+
+func sweptAt(t *testing.T, f *expressionToolFixture, jobID uuid.UUID) *time.Time {
+	t.Helper()
+	p, ok := ParseExpressionCandidatesProgress(f.store.jobs[jobID].Progress)
+	require.True(t, ok)
+	return p.SweptAt
+}
+
+func TestSweepExpressionCandidates_DeletesOnlyUntouchedUnkeptOnes(t *testing.T) {
+	f := newExpressionToolFixture(t)
+	ids, j := f.candidateRun(t, ExpressionCandidatesOriginAgent, ExpressionGridKeys)
+	f.store.sweepable = []*models.Job{j}
+
+	f.store.expressions["happy"] = ids["happy"]        // kept
+	*f.person.CoverImageID = ids["content"]            // made the cover
+	f.store.files[ids["sad"]].Folder = "favourites"    // moved
+	f.store.files[ids["angry"]].Name = "angry-vix.png" // renamed
+	msg := uuid.New()
+	f.store.files[ids["surprised"]].ChatMessageID = &msg // attached to a message
+	delete(f.store.files, ids["tired"])                  // already gone
+
+	f.a.sweepExpressionCandidatesOnce(context.Background(), time.Now())
+
+	require.ElementsMatch(t, []uuid.UUID{ids["confused"], ids["in-love"], ids["thinking"]}, f.store.deleted)
+	require.NotNil(t, sweptAt(t, f, j.ID), "marked so it is not listed again")
+	p, _ := ParseExpressionCandidatesProgress(f.store.jobs[j.ID].Progress)
+	require.Len(t, p.Candidates, 9, "the record of the run is kept")
+}
+
+func TestSweepExpressionCandidates_ModalRunsToo(t *testing.T) {
+	f := newExpressionToolFixture(t)
+	ids, j := f.candidateRun(t, ExpressionCandidatesOriginModal, []string{"happy", "sad"})
+	f.store.sweepable = []*models.Job{j}
+	f.store.expressions["happy"] = ids["happy"]
+
+	f.a.sweepExpressionCandidatesOnce(context.Background(), time.Now())
+
+	require.Equal(t, []uuid.UUID{ids["sad"]}, f.store.deleted)
+	require.NotNil(t, sweptAt(t, f, j.ID))
+}
+
+func TestSweepExpressionCandidates_FailedDeleteLeavesTheRunForARetry(t *testing.T) {
+	f := newExpressionToolFixture(t)
+	ids, j := f.candidateRun(t, ExpressionCandidatesOriginAgent, []string{"happy", "sad"})
+	f.store.sweepable = []*models.Job{j}
+	f.store.failDelete = map[uuid.UUID]bool{ids["sad"]: true}
+
+	f.a.sweepExpressionCandidatesOnce(context.Background(), time.Now())
+	require.Equal(t, []uuid.UUID{ids["happy"]}, f.store.deleted)
+	require.Nil(t, sweptAt(t, f, j.ID), "not marked: the failed one must be retried")
+
+	// The next pass deletes what is left, and only then marks the run.
+	f.store.failDelete = nil
+	f.a.sweepExpressionCandidatesOnce(context.Background(), time.Now())
+	require.Equal(t, []uuid.UUID{ids["happy"], ids["sad"]}, f.store.deleted)
+	require.NotNil(t, sweptAt(t, f, j.ID))
+}
+
+func TestSweepExpressionCandidates_PersonalityDeleted(t *testing.T) {
+	f := newExpressionToolFixture(t)
+	_, j := f.candidateRun(t, ExpressionCandidatesOriginAgent, ExpressionGridKeys)
+	j.Reference = uuid.NewString() // no such personality any more
+	f.store.sweepable = []*models.Job{j}
+	f.a.sweepExpressionCandidatesOnce(context.Background(), time.Now())
+	require.Empty(t, f.store.deleted)
+	require.NotNil(t, sweptAt(t, f, j.ID))
+}
+
+func TestEnqueueExpressionCandidatesJob_TagsTheModalsRuns(t *testing.T) {
+	// The modal's entry point tags its runs, so the sweeper can tell them from untagged older ones.
+	run := expressionCandidatesRun{origin: ExpressionCandidatesOriginModal}
+	p := run.progress(ExpressionGridKeys, nil, nil)
+	require.Equal(t, ExpressionCandidatesOriginModal, p.Origin)
+}

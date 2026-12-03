@@ -23,6 +23,8 @@
     It first confirms the rows are actually gone (`ExistingFileAttachmentIDs`), so a cascade that did not fire never strips a surviving row.
     Best effort: failures are logged and counted, never returned.
   - `PurgeUserObjects` removes the whole `users/{id}/` prefix and the account's export bundles under `exports/{id}/` (`UserExportPrefix`; `accountexport` writes there via `ExportBundleRoot`) after account deletion.
+  - `PurgeAccountObjects` does the same for the account purge (`internal/accountdeletion`) but fails on any listing or delete error, so the purge retries.
+    Both walk a store that implements `ObjectPageLister` (S3 and local) one page of keys at a time, so memory stays bounded however many objects an account has.
     It falls back to releasing the known rows when the store cannot list `users/{id}/`.
 - **Streaming upload** (`stream.go`): `StreamUploader` and the `UploadStream` helper store an object read from an `io.Reader` without holding it whole.
   S3 uploads it in 8 MiB multipart parts (one part's buffer in memory; a single-part object is a plain `PutObject`) and aborts the multipart upload on any failure, on its own context so a timed-out job still cleans up.
@@ -45,10 +47,15 @@
   Uploads are not mirrored to any provider (OpenAI's Files API was dropped), so every vision provider gets its image bytes from here at inference time, as well as the image gallery.
   Image uploads only need to write to `FileKeyForImage`; a chat-scoped `FileKeyForChat` copy is not required.
 - **`ReadAttachment`** is a file attachment's bytes: its `s3_key`, else (rows stored before keys were recorded) the key `FileKeyForAttachment` derives; the download route and `internal/filecomments` read files through it.
+  `AttachmentObject.Keys` lists those candidate keys in order; the account files export opens objects through it too, so the two can't drift.
 - **Key layout:** `users/{id}/images/…` for gallery/Claude; `users/{id}/images/thumbs/…` for thumbnails; `users/{id}/chats/{chatId}/…` for non-image file-search assets; `users/{id}/personalities/…` for personality attachments; `users/{id}/agent/…` for agent-authored files; `users/{id}/files/…` (`FileKeyForUserFile`) for gallery imports of non-images and for every new version a file workspace save writes (ADR 0x043 §3).
   Version keys carry a fresh object id, never the attachment id, so a row's `s3_key` moves between objects and a reference row keeps the version it was made from.
+- **Streaming reads and walks** (`objectread.go`): `StreamDownloader` (`OpenObject`) opens an object as a stream with its size, and `ObjectWalker` (`WalkObjects`) visits a prefix page by page without the `ListObjects` 10,000-object cap.
+  Both are optional interfaces reached through the `OpenStream` and `WalkObjects` helpers; `OpenStream` falls back to `DownloadFile` for stores without it, and `WalkObjects` to `ListObjects` (or `ErrWalkUnsupported`).
+  The files export uses them so it never holds an object or a full listing in memory.
 - **Instrumented store keeps the optional interfaces:** `Instrument` returns a type that implements `ObjectLister`/`Presigner` exactly when the wrapped store does, so the account export's type assertions still work.
-  It always implements `StreamUploader` (timed as `put_object`), streaming through when the wrapped store can.
+  It always implements `StreamUploader` (timed as `put_object`) and `StreamDownloader` (timed as `get_object` up to the open), streaming through when the wrapped store can.
+  A lister is also an `ObjectWalker` (timed as `list_objects`).
   Presigning is local signing with no network call, so it is not timed; a missing object is still `(nil, nil)` and counts as a successful `get_object`.
 - **Local fallback:** when `S3_FILE_BUCKET` is unset, `NewFileStore` returns a `localFileStore` backed by `$TMPDIR/chat-app-files/` (or `LOCAL_FILE_STORE_DIR`).
   Not suitable for multi-instance deployments.

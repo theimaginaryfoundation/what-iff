@@ -8,6 +8,7 @@
 
 - Request/response structs for chats, messages, memories, personalities, rituals, models, jobs, agent jobs (including schedule types), billing-related payloads, file attachments, MCP servers, users, quotas, etc.
 - **Defaults and validation helpers** where present (e.g. `model_defaults.go` for model configuration).
+- **Personality validation (`personality_validate.go`):** `NormalizeAndValidatePersonality` is the one set of create/save rules (name, prompt within `TextLimitHardMax` UTF-16 units, accent colour, thumbnail framing, turn settings) that the REST handlers and the agent's personality tools share; `TextLimitHardMax` / `UTF16CodeUnitCount` live here and `handlerutils` re-exports them.
 - **Provider keys** (`provider_key.go`): `ModelProviders` lists every provider, `ModelProvider.Known` checks one, `ModelProvider.DisplayName` names one the way a person would know it, `ProviderKeySummary` describes a stored key without it, and `ProviderAccess` reports where an account's keys come from (`KeysFromDeployment`/`KeysFromAccount`) and which providers it has a key for.
 - **Gallery folder paths (`folder.go`):** `NormalizeFolder` is the one definition of a valid folder path, used by the gallery API and the agent tools (trimmed, lower-cased, `/` or `\` separate, no `.` or `..`, at most 8 levels and 255 characters), plus `FolderIsWithin` and `FolderCount`.
 - **Web pages (`htmlpage.go`):** `IsHTMLFile` says whether a file is an HTML page (`.html`, `.htm`, `text/html`, `application/xhtml+xml`), the one test for the page previews and element comments of ADR 0x050.
@@ -36,6 +37,7 @@
   It is kept by hand and has no OpenAI synthesis model, since those shut down 2027-01-06.
   `ResolveSpeechModel` decides a new model's kind and voices (the table's for a model it knows), and `NormalizeSpeechVoices` checks a voice list; both connection and catalog models go through them.
 - **Per-turn options (`turn_options.go`):** `TurnOptions` (pre/post context, a one-turn model id, an output cap) rides on `ChatMessage.TurnOptions`, which is request-only (`json:"-"`, no column) like `ChatMessage.Steer`.
+- **Moderation refusals (`moderation.go`, ADR 0x055):** `ContentBlockedError` (stage, categories, strikes, limit, suspended; `errors.Is` `ErrContentBlocked`) and `ErrModerationUnavailable` are what the agent's moderation seam returns; `ContentBlockedDetails` is the `content_blocked` error's `details`, and `ChatMessage.ModerationChecked` is request-only like `TurnOptions`.
   Pre context is trusted as system instruction and post context as developer/user text, so an extension passes only text it vouches for; `HasContext` reports either, and `MinTurnMaxOutputTokens` is the cap's floor.
   Nil on every ordinary message; the nil-safe accessors (`TurnPreContext` and the rest) let callers read it without a check.
   `MemoryRecall` / `MemorySave` (`*bool`, nil = usual) switch memory recall and saving off for one turn; `RecallsMemory` / `SavesMemory` read them.

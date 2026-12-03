@@ -20,33 +20,36 @@ var sandboxedToolSurface = map[string]struct {
 	offered bool
 	why     string
 }{
-	agenttools.UpdateScratchpadToolSpec.Name:  {false, "writes the personality-wide scratchpad shared with the owner's other chats"},
-	agenttools.MoveFilesToolSpec.Name:         {false, "sorts the owner's account-wide gallery images into folders"},
-	agenttools.CreateAgentJobToolSpec.Name:    {false, "schedules a job in a new ordinary chat and can attach the owner's skills and their MCP servers"},
-	agenttools.UpdateAgentJobToolSpec.Name:    {false, "changes the owner's jobs, which run outside the sandbox and can attach skills and MCP servers"},
-	agenttools.AgentFileReadToolSpec.Name:     {false, "reads the owner's account-wide files"},
-	agenttools.FileCommentsToolSpec.Name:      {false, "reads and writes comments on the owner's files"},
-	agenttools.AgentFileWriteToolSpec.Name:    {false, "writes files into the owner's account-wide file area"},
-	agenttools.DiagramToolSpec.Name:           {false, "reads and writes diagrams in the owner's account-wide file area"},
-	agenttools.EntityGetToolSpec.Name:         {false, "reads the owner's entity wiki, shared by their conversations"},
-	agenttools.EntityWriteToolSpec.Name:       {false, "writes the owner's entity wiki, shared by their conversations"},
-	agenttools.CreateMemoryToolSpec.Name:      {true, "always writes a Chat-scoped memory in a sandbox"},
-	agenttools.ArchiveMemoryToolSpec.Name:     {false, "changes the owner's memory; a sandbox strangers talk in must not erase what the owner's agent knows"},
-	agenttools.ListToolSpec.Name:              {true, "jobs, skills and personalities are refused; conversations is just this one; only this conversation's own files"},
-	agenttools.ListMoodsToolSpec.Name:         {true, "this chat's own personality moods"},
-	agenttools.ChangeMoodToolSpec.Name:        {true, "this chat's own mood"},
-	agenttools.RunSubagentToolSpec.Name:       {true, "default off; when on, own persona and no skills, and the sub-agent keeps the parent's sandbox"},
-	agenttools.GenerateImageToolSpec.Name:     {true, "default off; no account data read"},
-	agenttools.LoadToolsToolSpec.Name:         {true, "only connectors attached to this chat, and built-in tools the sandbox offers"},
-	agenttools.UnloadToolsToolSpec.Name:       {true, "only connectors attached to this chat"},
-	agenttools.LoadSkillToolSpec.Name:         {false, "skills are the owner's account data (their text and linked connectors); a sandbox sees none"},
-	agenttools.UnloadSkillToolSpec.Name:       {false, "nothing to unload where no skill can be loaded"},
-	agenttools.WebSearchFunctionToolSpec.Name: {true, "default off; no account data read (offered only when a backend is configured)"},
-	agenttools.FetchPageToolSpec.Name:         {true, "default off; no account data read (offered only when a backend is configured)"},
-	agenttools.RecallToolSpec.Name:            {true, "only this conversation's memories and summary"},
-	discordPostToolName:                       {true, "a sandboxed chat may only post to its own bound channel (discordChannelsFor); other channels are refused"},
-	buzzPostToolName:                          {true, "a sandboxed chat may only post to its own bound Buzz channel (buzzChannelsFor); other channels are refused"},
-	slackPostToolName:                         {true, "a sandboxed chat may only post to its own bound Slack channel (slackChannelsFor); other channels are refused"},
+	agenttools.UpdateScratchpadToolSpec.Name:    {false, "writes the personality-wide scratchpad shared with the owner's other chats"},
+	agenttools.MoveFilesToolSpec.Name:           {false, "sorts the owner's account-wide gallery images into folders"},
+	agenttools.CreateAgentJobToolSpec.Name:      {false, "schedules a job in a new ordinary chat and can attach the owner's skills and their MCP servers"},
+	agenttools.UpdateAgentJobToolSpec.Name:      {false, "changes the owner's jobs, which run outside the sandbox and can attach skills and MCP servers"},
+	agenttools.AgentFileReadToolSpec.Name:       {false, "reads the owner's account-wide files"},
+	agenttools.FileCommentsToolSpec.Name:        {false, "reads and writes comments on the owner's files"},
+	agenttools.AgentFileWriteToolSpec.Name:      {false, "writes files into the owner's account-wide file area"},
+	agenttools.DiagramToolSpec.Name:             {false, "reads and writes diagrams in the owner's account-wide file area"},
+	agenttools.EntityGetToolSpec.Name:           {false, "reads the owner's entity wiki, shared by their conversations"},
+	agenttools.EntityWriteToolSpec.Name:         {false, "writes the owner's entity wiki, shared by their conversations"},
+	agenttools.CreateMemoryToolSpec.Name:        {true, "always writes a Chat-scoped memory in a sandbox"},
+	agenttools.ArchiveMemoryToolSpec.Name:       {false, "changes the owner's memory; a sandbox strangers talk in must not erase what the owner's agent knows"},
+	agenttools.ListToolSpec.Name:                {true, "jobs, skills and personalities are refused; conversations is just this one; only this conversation's own files"},
+	agenttools.ListMoodsToolSpec.Name:           {true, "this chat's own personality moods"},
+	agenttools.ChangeMoodToolSpec.Name:          {true, "this chat's own mood"},
+	agenttools.RunSubagentToolSpec.Name:         {true, "default off; when on, own persona and no skills, and the sub-agent keeps the parent's sandbox"},
+	agenttools.GenerateImageToolSpec.Name:       {true, "default off; no account data read"},
+	agenttools.GenerateExpressionsToolSpec.Name: {false, "changes the personality, which the owner's other chats share, and spends the owner's credits"},
+	agenttools.LoadToolsToolSpec.Name:           {true, "only connectors attached to this chat, and built-in tools the sandbox offers"},
+	agenttools.UnloadToolsToolSpec.Name:         {true, "only connectors attached to this chat"},
+	agenttools.LoadSkillToolSpec.Name:           {false, "skills are the owner's account data (their text and linked connectors); a sandbox sees none"},
+	agenttools.UnloadSkillToolSpec.Name:         {false, "nothing to unload where no skill can be loaded"},
+	agenttools.WebSearchFunctionToolSpec.Name:   {true, "default off; no account data read (offered only when a backend is configured)"},
+	agenttools.FetchPageToolSpec.Name:           {true, "default off; no account data read (offered only when a backend is configured)"},
+	agenttools.RecallToolSpec.Name:              {true, "only this conversation's memories and summary"},
+	discordPostToolName:                         {true, "a sandboxed chat may only post to its own bound channel (discordChannelsFor); other channels are refused"},
+	buzzPostToolName:                            {true, "a sandboxed chat may only post to its own bound Buzz channel (buzzChannelsFor); other channels are refused"},
+	slackPostToolName:                           {true, "a sandboxed chat may only post to its own bound Slack channel (slackChannelsFor); other channels are refused"},
+	agenttools.CreatePersonalityToolSpec.Name:   {false, "creates a personality in the owner's account, outside the sandbox"},
+	agenttools.UpdatePersonalityToolSpec.Name:   {false, "changes the owner's personality, which every other thread with it shares"},
 }
 
 // conditionalSandboxedTools are classified tools that are only offered when some deployment
@@ -118,7 +121,10 @@ func TestSandboxedChatToolSurface_ExactOfferedSets(t *testing.T) {
 
 	offered := func(sandboxed bool, showMood bool, userDisabled ...string) []string {
 		chat := &models.Chat{ID: uuid.New(), UserID: uuid.New(), ToolsEnabled: true, ContextScope: sandboxScope(sandboxed), DisabledTools: userDisabled}
-		policy := a.buildTurnToolPolicy(context.Background(), &chatContext{chat: chat}, chat.UserID, &models.ChatMessage{})
+		// An interactive web turn: someone can answer, so the approval-required and live-user-only
+		// tools (generate_expressions) are offered.
+		chatCtx := &chatContext{chat: chat, promptJob: &models.Job{ID: uuid.New(), UserID: chat.UserID, JobType: JobTypeChatMessage}}
+		policy := a.buildTurnToolPolicy(context.Background(), chatCtx, chat.UserID, &models.ChatMessage{})
 		policy.showMoodTools = showMood
 		return sortedNames(policy.offeredAgentToolNames())
 	}
@@ -150,6 +156,15 @@ func TestSandboxedChatToolSurface_ExactOfferedSets(t *testing.T) {
 	for _, showMood := range []bool{false, true} {
 		require.Equal(t, wantUnsandboxed(showMood), offered(false, showMood), "ordinary chat, mood tools %v", showMood)
 		require.Equal(t, wantSandboxed(showMood), offered(true, showMood), "sandboxed chat, mood tools %v", showMood)
+	}
+
+	// A turn nobody can answer (a job run, a webhook, a relay-driven turn) loses the tools that
+	// need the person's approval, sandbox or not.
+	noHuman := &models.Chat{ID: uuid.New(), UserID: uuid.New(), ToolsEnabled: true}
+	policy := a.buildTurnToolPolicy(context.Background(), &chatContext{chat: noHuman}, noHuman.UserID, &models.ChatMessage{})
+	for _, name := range agenttools.ApprovalRequiredToolNames() {
+		require.Contains(t, offered(false, false), name)
+		require.NotContains(t, sortedNames(policy.offeredAgentToolNames()), name)
 	}
 
 	// The concrete difference, spelled out: a sandboxed chat loses these.

@@ -47,6 +47,7 @@ import { OfferedVoicesComponent } from './voice/offered-voices.component';
 import { TalkKeySettingComponent } from './voice/talk-key-setting.component';
 import { ProfileSettingsModalService, ProfileSettingsTab } from './profile-settings-modal.service';
 import { ProvidersSectionComponent } from './providers/providers-section.component';
+import { DeleteAccountSectionComponent } from '../account-deletion/delete-account-section.component';
 
 /** Profile & Settings modal: account identity, appearance, defaults, and password. */
 @Component({
@@ -64,6 +65,7 @@ import { ProvidersSectionComponent } from './providers/providers-section.compone
     DictationModelComponent,
     OfferedVoicesComponent,
     TalkKeySettingComponent,
+    DeleteAccountSectionComponent,
   ],
   templateUrl: './profile-settings-modal.component.html',
   styleUrl: './profile-settings-modal.component.scss',

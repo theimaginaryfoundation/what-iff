@@ -50,3 +50,32 @@ func TestDeleteUser_PurgesUserObjects(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, b, "other users' objects are untouched")
 }
+
+// Outside test and regression deployments the immediate deletion is refused: accounts are deleted
+// through the verified flow under /account/deletion.
+func TestDeleteUser_RefusedWhereImmediateDeletionIsOff(t *testing.T) {
+	called := false
+	h := NewHandler(&mockUserStore{}, zap.NewNop(), nil, "production").
+		WithImmediateDeletion(func(context.Context, uuid.UUID) error { called = true; return nil }, false)
+	req := httptest.NewRequest(http.MethodDelete, "/user/delete", nil)
+	req = req.WithContext(context.WithValue(req.Context(), middleware.UserIDKey, uuid.New()))
+	rec := httptest.NewRecorder()
+	h.DeleteUser(rec, req)
+
+	require.Equal(t, http.StatusForbidden, rec.Code)
+	require.False(t, called)
+}
+
+func TestDeleteUser_ImmediateDeletionRunsThePurge(t *testing.T) {
+	var purged uuid.UUID
+	userID := uuid.New()
+	h := NewHandler(&mockUserStore{}, zap.NewNop(), nil, "test").
+		WithImmediateDeletion(func(_ context.Context, id uuid.UUID) error { purged = id; return nil }, true)
+	req := httptest.NewRequest(http.MethodDelete, "/user/delete", nil)
+	req = req.WithContext(context.WithValue(req.Context(), middleware.UserIDKey, userID))
+	rec := httptest.NewRecorder()
+	h.DeleteUser(rec, req)
+
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.Equal(t, userID, purged)
+}

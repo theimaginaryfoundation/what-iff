@@ -42,6 +42,15 @@ func (a *Agent) dispatchToolUse(ctx context.Context, chatCtx *chatContext, use p
 	if chatCtx.builtinToolNeedsLoad(use.Name) {
 		return "", nil, fmt.Errorf("tool %q is not loaded in this chat; call %q with tools [%q] first", use.Name, tools.LoadToolsToolSpec.Name, use.Name)
 	}
+	// An approval-required tool runs only through the approval gate (tool_approval.go), never a
+	// plain handler of the same name, so nothing can register its way around the gate.
+	if gated, ok := a.approvalGatedTools(chatCtx)[use.Name]; ok {
+		out, err := a.runApprovalGated(withTurnChatContext(ctx, chatCtx), chatCtx, use.Name, gated, use.Input)
+		return out, nil, err
+	}
+	if tools.ToolRequiresApproval(use.Name) {
+		return "", nil, fmt.Errorf("tool %q needs the user's approval and can't run in this build", use.Name)
+	}
 	handler, ok := a.toolHandlers(chatCtx)[use.Name]
 	if !ok {
 		if strings.HasPrefix(use.Name, "mcp__") {
@@ -154,6 +163,10 @@ func (a *Agent) toolHandlers(chatCtx *chatContext) map[string]toolHandler {
 			out, atts, err := a.generateImageTool(ctx, chatCtx.chat, input)
 			chatCtx.rememberTurnImages(atts)
 			return out, atts, err
+		},
+		tools.GenerateExpressionsToolSpec.Name: func(ctx context.Context, input []byte) (string, []*models.FileAttachment, error) {
+			out, err := a.generateExpressionsTool(ctx, chatCtx, input)
+			return out, nil, err
 		},
 		tools.WebSearchFunctionToolSpec.Name: func(ctx context.Context, input []byte) (string, []*models.FileAttachment, error) {
 			out, err := a.webSearchTool(ctx, input)

@@ -7,6 +7,12 @@ import { Job } from '../models/job.model';
 
 export const ACTIVE_ACCOUNT_IMPORT_JOB_STORAGE_KEY = 'whatiff.active-account-import-job';
 
+/**
+ * Job statuses after which an export or import job never changes, so polling stops. Mirrors the
+ * terminal `models.JobStatus` values on the server (complete, failed, cancelled).
+ */
+export const TERMINAL_JOB_STATES: readonly string[] = ['complete', 'failed', 'cancelled'];
+
 export interface AccountImportResult {
   conversations?: { imported: number; skipped: number; errors?: string[] };
   memories?: {
@@ -69,6 +75,15 @@ export class AccountExportService {
 
   getStatus(id: string): Observable<Job> {
     return this.http.get<Job>(`${this.apiUrl}/${id}`).pipe(catchError(this.handleError));
+  }
+
+  /** Starts a files export (the bytes of the user's files, in ZIP parts); its links are delivered like the account export's. */
+  enqueueFilesExport(): Observable<Job> {
+    return this.http.post<Job>(`${environment.apiUrl}/account/files-export`, {}).pipe(catchError(this.handleError));
+  }
+
+  getFilesExportStatus(id: string): Observable<Job> {
+    return this.http.get<Job>(`${environment.apiUrl}/account/files-export/${id}`).pipe(catchError(this.handleError));
   }
 
   importAccount(file: File, selection?: AccountImportSelection): Observable<Job> {

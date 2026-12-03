@@ -259,6 +259,10 @@ func (f *fakeStore) ListBackgroundNotices(ctx context.Context, userID, chatID uu
 	return nil, nil
 }
 
+func (f *fakeStore) ListChatExpressionCandidateJobs(ctx context.Context, userID, chatID uuid.UUID, limit int) ([]*models.Job, error) {
+	return nil, nil
+}
+
 func (f *fakeStore) DismissBackgroundNotice(ctx context.Context, userID, chatID, id uuid.UUID) error {
 	return nil
 }

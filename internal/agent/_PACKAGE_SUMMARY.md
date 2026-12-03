@@ -10,6 +10,7 @@ Orchestrates assistant behavior: user turns, OpenAI/Anthropic calls, tool execut
   It takes no provider keys: provider clients are built without a credential and `AgentConfig.HTTPClient` supplies one per request, while `AgentConfig.KeyResolver` (`internal/providerkeys`) decides at startup which provider clients are built.
 - **Chat turns:** `HandleUserMessage` and related paths build `provider.ModelContext` via `messageContextBuilder` / `buildModelContextForChatMessage`, attach tools, run the model (`openAIResponseParamsForChat` → `ModelContext.BuildOpenAIResponseParams`), and execute tool rounds (`agentloop`).
 - **Connection models (ADR 0x027, `connection_models.go`):** a model enabled on one of the account's provider connections runs in chat, in sub-agents and in agent jobs through one rule: `connectionFor` returns the connection behind a model from OpenRouter, a local server or Custom (`AgentConfig.Connections`, which refuses another account's connection), and nil for a built-in provider's model, which keeps its provider's own path and the account's key.
+  Where the deployment supplies the keys (`KeyResolver.AccountsSupplyKeys()` false), a built-in provider's model on an account's connection is refused (`ErrConnectionUnavailable`) rather than run on the deployment's key (ADR 0x027 §7).
   The turn then goes by the API the connection speaks, never by the model's provider name: an Anthropic-compatible one through the Messages path with a `ClaudeProvider` built for the connection, any other through the Chat Completions path with a `ConnectionChatAdapter` (streaming, tool calls; reasoning captured but not sent back).
   Their clients are built per call from the connection's address and key, on `AgentConfig.ConnectionHTTPClient` (off the credential transport), and never read the deployment's environment keys.
   A model the account turned off fails with `ErrModelDisabled`; a chat whose model was deleted with its connection falls back to the default model, and an agent job on one fails with `ErrJobModelGone`.
@@ -58,6 +59,20 @@ Orchestrates assistant behavior: user turns, OpenAI/Anthropic calls, tool execut
   Waiting is left out of the Advanced duration limit (`promptWaited`); an expired prompt sets `awaitingUser`, which ends the tool round (Standard) or the run as `needs_input` (Advanced) so the model asks in its reply.
   `AnswerPrompt` validates the answer against the prompt (`validatePromptResponse`, `validateElicitationContent`).
 - **`ask_user` (`ask_user_tool.go`):** a turn-only tool (with `update_plan` in `turnOnlyToolSpecs`) asking 1-4 questions or an approval through an agent prompt.
+- **Enforced approvals (ADR 0x042, `tool_approval.go`):** a catalog tool marked `RequiresApproval` runs only through the gate in `dispatchToolUse`, never a plain handler.
+  The gate prepares the call (validates it and works out the change), shows an agent prompt with source `tool_approval` and `payload.changes`, and runs it only on approve.
+  Decline, dismiss and expiry return a "nothing changed, don't retry unasked" result.
+  It fails closed: no `promptJob` means the tools are not offered (`disableApprovalToolsWithoutHuman`) and the gate refuses.
+- **Personality tools (`personality_tools.go`):** `create_personality` and `update_personality` (the chat's own personality only) are the gate's first tools.
+  `create_personality` can take the model's own prompt or `answers` for the guide's generator (`GeneratePersonalityFromAnswers` in `generate_personality.go`, run at prepare time under `personalityGenerationJobTimeout`; tests replace it with `testHooks.GeneratePersonality`).
+  An update whose label writes fail part-way audits the fields it did save.
+  They validate with `models.NormalizeAndValidatePersonality` and save through the REST datastore paths (a prompt edit joins the prompt history).
+  `update_personality` edits the prompt in place (`prompt_edits` find/replace, each matching once, and `prompt_append`); a whole `system_prompt` is only for a rewrite.
+  Edits are resolved into the full new prompt at prepare time (`resolvePersonalityPrompt`), so the card shows and execute saves exactly that.
+  New text that copies two or more lines of the base instructions (`baseSystemPromptForChat`) is refused (`copiedBaseInstructionLines`): the model sees its whole system prompt and can't tell its own part apart.
+  A missed find returns the personality prompt to copy from.
+  An update re-reads before saving and refuses if a changed field moved on meanwhile.
+  Each applied change is audit-logged (`datastore.AuditAgentPersonalityChange`); tests inject `testHooks.PersonalityStore`.
 - **Steering (ADR 0x042, `steering.go`):** follow-ups sent while the person's turn runs are steer jobs queued behind it; before each model call the turn claims them (`takeSteering`, `datastore.ClaimSteerMessages`) and adds them as a user turn tagged as sent mid-run (`steerUserTurn`) after the round's tool results (`appendToolResultsWithSteering`, through `provider.UserNoteAppender`; folded into the last tool result for an adapter without it), or as a continuation after an Advanced step's answer.
   A follow-up sent from a document comment (ADR 0x046) carries its `FILE_COMMENT` context after its text, clipped (`clipMiddle`, `maxSteerCommentChars`), and the note keeps its framing whatever is cut: only the oldest messages go.
   Unclaimed ones run as the next turn.
@@ -90,6 +105,12 @@ Orchestrates assistant behavior: user turns, OpenAI/Anthropic calls, tool execut
   `/skill`, hotkeys and the API stay message-scoped: they are active for their turn and never written to `chat_skill_states`.
   At a checkpoint `unloadSkillsUnusedInSegment` (called from `unloadToolsUnusedInSegment`) unloads loaded skills the segment neither named in a `load_skill` call (`ChatToolInputsSince`), read a bundle file of (`agent_file_read` under `skills/<slug>/`), nor used through one of their `allowed_tools`; the kept skills' `allowed_tools` stay loaded in the tool sweep that follows.
   A skill with bundle files (ADR 0x035 §3) lists them in the `load_skill` result as `resources` (gallery paths under `skills/<slug>/`) and loads `agent_file_read` with the skill, so references can be read without another `load_tools` round trip; nothing from the files enters context until read.
+- **Completions** (`completion.go`, `provider/completion_params.go`): `Agent.Complete` is one stateless model call on an account's behalf (`models.CompletionRequest`: system, user and assistant messages, an output cap, stop sequences, JSON-object mode), handed to plugins as `plugins.Deps.Completions`.
+  It has no chat, memory, tools or stored reply, and sends no sampling settings.
+  The model must pass `turnModel` and be a chat model; a connection model goes through its connection.
+  It is gated and recorded through the meter as a `chat_message` on that model with the caller's source (`metering.WithTurnSource`), one `CallUsage`, `CallsReported` set.
+  Routing follows `callUtilityOn`: Messages API (no JSON mode, so `CompletionJSONInstruction` joins the system text), Chat Completions (Gemini through its adapter), or the Responses API (unstored; it takes no stop sequences, so the reply is cut with `CutAtStop`).
+  Errors are `ErrTurnModelUnavailable`, `ErrCompletionModelUnreachable` (nothing sent), `ErrQuotaExceeded`, or `*CompletionCallError` carrying the provider's HTTP status and its message with a connection's key redacted.
 - **Maintenance prompts:** Chat naming, personality generation, conversation summaries, memory extraction, scratchpad summarize/update.
   **Utility calls** (ADR 0x027 section 6; `utility_call.go` describes the flow and dispatches, `utility_target.go` resolves the model, `utility_errors.go` names failures): every one of these prompts, plus the expression picker and grid likeness, mood selection, memory queries, memory merging, recall distillation, thread rehydration and schedule parsing, builds a provider-neutral `provider.UtilityRequest` and calls `Agent.CallUtility`.
   The request names a role (`UtilityRoleMemory`, `UtilityRoleMemoryMerge`, `UtilityRoleSimple`, `UtilityRolePersonality`), and `utilityTargetFor` picks the model: the one the account the context is for chose (only where accounts bring their own keys, `utilityScopes`; where the deployment supplies them, it pays and only its choice counts), else the deployment's choice (`resolveUtilityTarget`, from `datastore.ListUtilityModelSettings`).
@@ -330,6 +351,25 @@ Subpackages: `provider/` (model context & SDK mapping), `tools/` (per-tool imple
   An optional reference image grounds the likeness pass **and** is sent to the image model via `OpenAIProvider.EditImagePNGBase64WithQuality` (images edit endpoint, no mask); a rejected edit falls back to prompt-only generation.
   Failed runs delete already-uploaded candidates.
   Shares the per-user media-job slot.
+- **Agent expression tool:** `generate_expressions` (`expression_tools.go`) is the agent side of the candidates flow, for the thread's own personality.
+  It takes 1 to 9 names.
+  The grid prompt needs nine labels, so it pads with default expressions, but only the requested cells are uploaded (`expressionCandidatesRun.uploadCount`): the person sees just what the agent asked for.
+  It starts the same candidate run through `enqueueExpressionCandidatesJob`, tagged in its progress (`origin: "agent"`, `chat_id`, `requested`), which keeps the personality page's Generate modal from resuming it.
+  The tool waits for the run (`awaitExpressionCandidatesJob`, up to 5 minutes) and returns the candidates, or `pending` when the turn stops or the wait runs out; the run carries on detached either way.
+  The web app renders the result as a card where the person keeps or discards each candidate through the modal's own calls.
+  The card is the only way to keep one: there is no agent tool for it, and the result tells the agent not to ask over the card.
+  `tool_progress.go` lets this one tool's live output past the 1000-rune preview cap so the card can parse it.
+  Billing: the Generate modal stays free, but an agent's run is gated by `meter.Check` and billed through `meter.Record` as one `image_generation` event at `expressionGridImageQuality` from OpenAI, in the run's `onGenerated` hook, so a failed run costs nothing.
+  It is `SandboxNever` and loadable, and reads and writes through `expressionToolStore` so tests can use a fake.
+  It is offered only on an interactive turn (`disableLiveUserOnlyToolsWithoutHuman`, like the approval tools): a scheduled run, webhook or relay turn has nobody to choose on the card, and the handler refuses there too.
+  With a ready result it shows the model each candidate's thumbnail (`tools.AddResultImage`), so the agent can say how they came out.
+  On later turns its carried-over result is replaced by where each candidate stands now (`withExpressionCandidateStates`, `expression_candidates_replay.go`): kept (as which expression), discarded, or not decided yet, read fresh on every build.
+  A stopped standard turn saves no tool calls, so the run (which carries on) would have no card: `ChatExpressionRuns` (`expression_chat_runs.go`) turns the chat's agent runs into what `GET /chat/{chatId}/expression-runs` lists, and the web app shows a card for each run no tool call shows.
+  The agent is not told about such a run on later turns, as there is no result to replay.
+  That is how the agent learns what the person chose on the card.
+  `SweepExpressionCandidates` (`expression_candidates_sweep.go`, started hourly by the server) deletes the unkept candidates of tagged runs (`origin` agent or modal) after 7 days, and leaves any the person kept, made the cover, moved, renamed or attached to a message.
+  Untagged modal runs from before tagging are never swept.
+  A run is marked `swept_at` only when every delete went through (`deleteExpressionImages` reports failures), so a failed delete is retried on the next pass.
 - **Expression portrait picker:** **`PickGenerationExpression`** forks the inference **`ModelContext`**, appends the assistant reply and task **user** turn, and uses **strict JSON schema** output (`expression_key` + `reasoning`) with **`GenerateSchema`**, **`Text.Format`**, and **`ProcessResponseOutput`**.
   On failure or unknown key, **no** portrait is selected (no default first slot).
   **`generation_expression_reasoning`** is persisted when set; continuity echoes it.
@@ -401,6 +441,12 @@ Subpackages: `provider/` (model context & SDK mapping), `tools/` (per-tool imple
   A job id as its `filter` reads that one job in full (whole prompt, model, skills, parameters and values, any status), which is how the model sees a prompt before rewriting it.
   Auto mood selection does not run in a sandboxed chat (`autoMoodSelectionSkipped`); its `change_mood` picks only its own personality's modes, refuses `model_override`, and mood rituals are not loaded.
   In every chat, dispatch refuses a tool the model was not offered that turn (`setOfferedTools`, recorded on every generation path including the sub-agent loops).
+- **Content moderation seam (`moderation_seam.go`, ADR 0x055):** `moderateTurnText`, unset here, lets another build check a turn's text and refuse the turn; nil checks nothing.
+  Input is checked before anything is stored or started on a new send (`HandleUserMessage`), a retry and a regenerate (before any reply is taken back), and, for a run nothing checked first (`HandleUserMessageSync`, any later path), as the run starts (`moderateRunInput`, person's messages only; `ChatMessage.ModerationChecked` stops a second check).
+  Output is checked with the reply's final text in `finishGeneration` and the local-model path, before `saveAgentResponse`.
+  A block is a `*models.ContentBlockedError` (`ErrContentBlocked`); a seam error is `ErrModerationUnavailable` (fail closed is the build's choice).
+  A failed run records `content_blocked` / `moderation_unavailable` on its job (`failureCode`) and keeps no partial reply (`failsWithoutPartial`); a streamed draft may already have been read.
+  The app's send and retry routes and the webhook user mode answer 451 / 503 through `handlerutils.RespondIfModerationRefused`.
 - **Tool allowlist seam (`tool_allowlist_seam.go`):** `toolAllowlistForChat`, unset here, lets another build give a chat turn a fixed set of tools by name; nil means no restriction.
   `buildTurnToolPolicy` applies it after every other rule and before the tools-enabled early return, disabling each catalog tool it leaves out, so vendor-native web search follows `web_search`.
   The turn-only tools (`turnOnlyToolSpecs`) and MCP tools are filtered by `restrictToAllowlist` where their specs are assembled, on every path (including the Responses and mock paths); MCP tools are admitted only by full name.
