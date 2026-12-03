@@ -4,7 +4,6 @@ import (
 	"archive/zip"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"path"
@@ -148,60 +147,25 @@ type accountExportSource interface {
 	ExportMemories(ctx context.Context, userID uuid.UUID, w io.Writer) error
 }
 
-// errExportUploadStopped is what the archive writer sees when the upload stops reading early (it
-// failed); the upload's own error is the one reported.
-var errExportUploadStopped = errors.New("account export upload stopped")
-
-// streamAccountZip builds the export archive straight into a streaming upload of key: the zip
-// writer feeds one end of a pipe and storage.UploadStream reads the other, so memory stays at about
-// one upload part plus compressor state whatever the account's size. built runs once the archive is
-// complete, with its size and section counts, while the upload's final part is still in flight.
-// A failed build or upload leaves nothing at key (the store aborts the partial upload).
+// streamAccountZip builds the export archive straight into a streaming upload of key (see
+// pipedUpload), so memory stays at about one upload part plus compressor state whatever the
+// account's size. built runs once the archive is complete, with its size and section counts, while
+// the upload's final part is still in flight. A failed build or upload leaves nothing at key (the
+// store aborts the partial upload).
 func (h *Handler) streamAccountZip(ctx context.Context, src accountExportSource, key string, userID uuid.UUID, userEmail, username string, built func(size int64, counts map[string]int)) (counts map[string]int, buildErr, uploadErr error) {
-	pr, pw := io.Pipe()
-	uploaded := make(chan error, 1)
-	go func() {
-		var err error
-		defer func() {
-			if v := recover(); v != nil {
-				err = fmt.Errorf("upload panicked: %v", v)
-			}
-			// Unblocks the archive writer if the upload stopped before EOF; a no-op after it.
-			pr.CloseWithError(errExportUploadStopped)
-			uploaded <- err
-		}()
-		err = storage.UploadStream(ctx, h.fileStore, key, pr, "application/zip")
-	}()
-	// If the build panics before the explicit close below, end the stream so the upload aborts
-	// instead of waiting forever. Only that path closes here: once the build has returned, the
-	// upload must see its real result (EOF or the build error), never this placeholder.
-	pipeClosed := false
-	defer func() {
-		if !pipeClosed {
-			pw.CloseWithError(errors.New("account export build aborted"))
-		}
-	}()
+	up := startPipedUpload(ctx, h.fileStore, key, "application/zip")
+	// If the build panics, end the stream so the upload aborts instead of waiting forever.
+	defer up.abort()
 
-	cw := &countingWriter{w: pw}
-	counts, buildErr = h.writeAccountZip(ctx, src, cw, userID, userEmail, username)
-	// A nil buildErr ends the stream at EOF, so the upload completes; otherwise the upload reads
-	// buildErr and aborts.
-	pw.CloseWithError(buildErr)
-	pipeClosed = true
-	if buildErr == nil {
-		built(cw.n, counts)
+	counts, err := h.writeAccountZip(ctx, src, up, userID, userEmail, username)
+	if err == nil {
+		built(up.Size(), counts)
 	}
-	uploadErr = <-uploaded
-	switch {
-	case buildErr == nil:
-		return counts, nil, uploadErr
-	case uploadErr != nil && !errors.Is(uploadErr, buildErr):
-		// The upload failed first and the build only saw the closed pipe; a build that fails first
-		// reaches the upload through the pipe, so its error is wrapped in uploadErr.
-		return nil, nil, uploadErr
-	default:
-		return nil, buildErr, nil
+	buildErr, uploadErr = up.finish(err)
+	if buildErr != nil || uploadErr != nil {
+		return nil, buildErr, uploadErr
 	}
+	return counts, nil, nil
 }
 
 // writeAccountZip writes the export archive to w and returns its section counts. Conversations
@@ -273,18 +237,6 @@ func (h *Handler) writeAccountZip(ctx context.Context, src accountExportSource, 
 		return nil, fmt.Errorf("finalize zip: %w", err)
 	}
 	return counts, nil
-}
-
-// countingWriter counts the bytes written through it (the streamed archive's size).
-type countingWriter struct {
-	w io.Writer
-	n int64
-}
-
-func (c *countingWriter) Write(p []byte) (int, error) {
-	n, err := c.w.Write(p)
-	c.n += int64(n)
-	return n, err
 }
 
 // listUserFiles enumerates the user's raw file objects when the store supports listing.

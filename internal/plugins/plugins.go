@@ -77,6 +77,20 @@ type Deps struct {
 	// supplies the keys, it refuses connections to the built-in providers,
 	// whose models would run on the deployment's keys.
 	ProviderConnections *providerconnections.Provisioner
+	// Completions makes one stateless model call on a user's behalf (messages in,
+	// text out; no chat, memory or tools), for plugins that offer model access
+	// outside a conversation. It is nil when the server was built without an
+	// agent; callers must check before use.
+	Completions Completer
+}
+
+// Completer makes one stateless model call as a user, on a model the user may use, through
+// the same provider paths and metering a chat turn on that model gets (models.CompletionRequest).
+// The errors are the agent's: models.ErrInvalidCompletionRequest, agent.ErrTurnModelUnavailable,
+// agent.ErrCompletionModelUnreachable, agent.ErrQuotaExceeded and *agent.CompletionCallError;
+// anything else is an internal failure.
+type Completer interface {
+	Complete(ctx context.Context, req models.CompletionRequest) (*models.Completion, error)
 }
 
 // UserTurn is one message to answer as if the user had sent it in the app.

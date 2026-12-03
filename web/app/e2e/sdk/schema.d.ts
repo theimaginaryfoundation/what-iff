@@ -9117,7 +9117,8 @@ export interface paths {
          * @description Enqueues an asynchronous full-account export for the authenticated user, built in-process. The
          *     export is a **ZIP** containing conversations (in the round-trippable Claude `conversations.json`
          *     shape), personalities (with scratchpads), memories (as a nested `memories.zip`), a
-         *     `files/manifest.json` inventory of the user's uploaded files, and a `manifest.json`.
+         *     `files/manifest.json` inventory of the user's uploaded files, and a `manifest.json`. The files'
+         *     bytes are exported separately by `/account/files-export`.
          *
          *     Returns `202` with a Job; poll `GET /account/export/{id}` for the phase. **The download link is
          *     delivered only by email — never in the API response.** This is a deliberate security control:
@@ -9214,6 +9215,168 @@ export interface paths {
                 };
                 /** @description Export not found */
                 404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/account/files-export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Enqueue a files export
+         * @description Enqueues an asynchronous export of the bytes of the authenticated user's stored files
+         *     (uploads, generated images, agent files, gallery files, skill bundle files), separate from
+         *     the account export, which carries only a files inventory.
+         *
+         *     The export is one or more **ZIP** parts. A new part starts before a file that would take the
+         *     current one past 2 GiB, and an export needing more than 25 parts fails with a message. Each
+         *     part has a `manifest.json` listing its files (id, name, MIME type, size, category, origin,
+         *     source, folder, chat/personality/skill ids, and the file's path in the part); the last part
+         *     also carries a `summary` with totals, a per-area comparison of stored and exported objects,
+         *     and what is deliberately not included (thumbnails, previews, read-aloud audio, chat copies of
+         *     gallery files, unreferenced objects, earlier exports). A file whose stored object is gone is
+         *     listed with status `missing`.
+         *
+         *     Returns `202` with a Job; poll `GET /account/files-export/{id}` for the phase. **The download
+         *     links are delivered only by email**, like the account export's.
+         *
+         *     One files export per user at a time (`409` while one is pending or running) and at most one
+         *     per hour (`429`). Each API instance builds one at a time; others wait in the `queued` phase.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Files export enqueued */
+                202: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Job"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description A files export is already in progress for this user */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description A files export was requested too recently */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Files export is unavailable on this server */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/account/files-export/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get files export status
+         * @description Returns the files-export Job. Its `progress` field is a JSON-encoded `AccountExportProgress`
+         *     with the `phase`, `counts` (`files`, `missing`, `parts`), `parts` and `bytes` archived so
+         *     far, and a user-safe `message`. It never contains a download link — those are emailed.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Files export job */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Job"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Files export not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Files export is unavailable on this server */
+                503: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -17396,7 +17559,8 @@ export interface components {
              * @description Optional JSON-encoded progress payload for long-running jobs. Opaque to clients except per
              *     job_type. For `chat_import` it is `{phase, source, total, imported, skipped}`; for
              *     `account_import` it is `{phase, message, counts, conversations, personalities, memories,
-             *     warnings, result}`, where `result` is present on terminal success. For `chat_message` it is
+             *     warnings, result}`, where `result` is present on terminal success. For `account_export` it is
+             *     `{phase, counts, message}`; `account_files_export` adds `parts` and `bytes`. For `chat_message` it is
              *     the live tool-call timeline of the in-flight turn: `{tool_calls: [{id, name, input, status,
              *     output, round, started_at, finished_at}]}`, where `status` is `running`, `complete` or
              *     `error`, `input`/`output` are truncated previews, and `output`/`finished_at` are set once the

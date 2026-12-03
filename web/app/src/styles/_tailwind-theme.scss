@@ -36,6 +36,12 @@
   --color-warning: var(--warning);
   --color-info:    var(--info);
 
+  // Status text: the status hue mixed toward the theme's primary text, so it stays readable
+  // on light and dark surfaces alike (the raw hue is too light on white, and Tailwind's
+  // fixed shades are too dark on the dark card). ~6:1 or better on both card surfaces.
+  --color-success-text: color-mix(in srgb, var(--success) 55%, var(--text-primary));
+  --color-danger-text:  color-mix(in srgb, var(--danger) 55%, var(--text-primary));
+
   --font-sans:    'Outfit', system-ui, sans-serif;
   --font-display: 'Cormorant SC', serif;
 }
