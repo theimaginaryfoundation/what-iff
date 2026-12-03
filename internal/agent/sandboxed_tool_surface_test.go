@@ -48,20 +48,21 @@ var sandboxedToolSurface = map[string]struct {
 	discordPostToolName:                         {true, "a sandboxed chat may only post to its own bound channel (discordChannelsFor); other channels are refused"},
 	buzzPostToolName:                            {true, "a sandboxed chat may only post to its own bound Buzz channel (buzzChannelsFor); other channels are refused"},
 	slackPostToolName:                           {true, "a sandboxed chat may only post to its own bound Slack channel (slackChannelsFor); other channels are refused"},
+	agenttools.CreatePersonalityToolSpec.Name:   {false, "creates a personality in the owner's account, outside the sandbox"},
+	agenttools.UpdatePersonalityToolSpec.Name:   {false, "changes the owner's personality, which every other thread with it shares"},
 }
 
 // conditionalSandboxedTools are classified tools that are only offered when some deployment
 // condition holds (a configured service, an existing binding), so the exact-set test below does not
 // expect them from a bare agent. Additional builds register their own conditional tools here.
 var conditionalSandboxedTools = map[string]struct{}{
-	agenttools.WebSearchFunctionToolSpec.Name:   {},
-	agenttools.FetchPageToolSpec.Name:           {},
-	agenttools.LoadSkillToolSpec.Name:           {}, // only when the chat has skills in scope
-	agenttools.UnloadSkillToolSpec.Name:         {},
-	agenttools.GenerateExpressionsToolSpec.Name: {}, // only on an interactive turn (someone to keep or discard on the card)
-	discordPostToolName:                         {}, // only where the persona's bot has a connected channel
-	buzzPostToolName:                            {}, // only where the persona has a bound Buzz channel
-	slackPostToolName:                           {}, // only where the persona's Slack app has a bound channel
+	agenttools.WebSearchFunctionToolSpec.Name: {},
+	agenttools.FetchPageToolSpec.Name:         {},
+	agenttools.LoadSkillToolSpec.Name:         {}, // only when the chat has skills in scope
+	agenttools.UnloadSkillToolSpec.Name:       {},
+	discordPostToolName:                       {}, // only where the persona's bot has a connected channel
+	buzzPostToolName:                          {}, // only where the persona has a bound Buzz channel
+	slackPostToolName:                         {}, // only where the persona's Slack app has a bound channel
 }
 
 func sortedNames(set map[string]struct{}) []string {
@@ -120,7 +121,10 @@ func TestSandboxedChatToolSurface_ExactOfferedSets(t *testing.T) {
 
 	offered := func(sandboxed bool, showMood bool, userDisabled ...string) []string {
 		chat := &models.Chat{ID: uuid.New(), UserID: uuid.New(), ToolsEnabled: true, ContextScope: sandboxScope(sandboxed), DisabledTools: userDisabled}
-		policy := a.buildTurnToolPolicy(context.Background(), &chatContext{chat: chat}, chat.UserID, &models.ChatMessage{})
+		// An interactive web turn: someone can answer, so the approval-required and live-user-only
+		// tools (generate_expressions) are offered.
+		chatCtx := &chatContext{chat: chat, promptJob: &models.Job{ID: uuid.New(), UserID: chat.UserID, JobType: JobTypeChatMessage}}
+		policy := a.buildTurnToolPolicy(context.Background(), chatCtx, chat.UserID, &models.ChatMessage{})
 		policy.showMoodTools = showMood
 		return sortedNames(policy.offeredAgentToolNames())
 	}
@@ -152,6 +156,15 @@ func TestSandboxedChatToolSurface_ExactOfferedSets(t *testing.T) {
 	for _, showMood := range []bool{false, true} {
 		require.Equal(t, wantUnsandboxed(showMood), offered(false, showMood), "ordinary chat, mood tools %v", showMood)
 		require.Equal(t, wantSandboxed(showMood), offered(true, showMood), "sandboxed chat, mood tools %v", showMood)
+	}
+
+	// A turn nobody can answer (a job run, a webhook, a relay-driven turn) loses the tools that
+	// need the person's approval, sandbox or not.
+	noHuman := &models.Chat{ID: uuid.New(), UserID: uuid.New(), ToolsEnabled: true}
+	policy := a.buildTurnToolPolicy(context.Background(), &chatContext{chat: noHuman}, noHuman.UserID, &models.ChatMessage{})
+	for _, name := range agenttools.ApprovalRequiredToolNames() {
+		require.Contains(t, offered(false, false), name)
+		require.NotContains(t, sortedNames(policy.offeredAgentToolNames()), name)
 	}
 
 	// The concrete difference, spelled out: a sandboxed chat loses these.

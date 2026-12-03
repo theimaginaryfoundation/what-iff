@@ -58,6 +58,20 @@ Orchestrates assistant behavior: user turns, OpenAI/Anthropic calls, tool execut
   Waiting is left out of the Advanced duration limit (`promptWaited`); an expired prompt sets `awaitingUser`, which ends the tool round (Standard) or the run as `needs_input` (Advanced) so the model asks in its reply.
   `AnswerPrompt` validates the answer against the prompt (`validatePromptResponse`, `validateElicitationContent`).
 - **`ask_user` (`ask_user_tool.go`):** a turn-only tool (with `update_plan` in `turnOnlyToolSpecs`) asking 1-4 questions or an approval through an agent prompt.
+- **Enforced approvals (ADR 0x042, `tool_approval.go`):** a catalog tool marked `RequiresApproval` runs only through the gate in `dispatchToolUse`, never a plain handler.
+  The gate prepares the call (validates it and works out the change), shows an agent prompt with source `tool_approval` and `payload.changes`, and runs it only on approve.
+  Decline, dismiss and expiry return a "nothing changed, don't retry unasked" result.
+  It fails closed: no `promptJob` means the tools are not offered (`disableApprovalToolsWithoutHuman`) and the gate refuses.
+- **Personality tools (`personality_tools.go`):** `create_personality` and `update_personality` (the chat's own personality only) are the gate's first tools.
+  `create_personality` can take the model's own prompt or `answers` for the guide's generator (`GeneratePersonalityFromAnswers` in `generate_personality.go`, run at prepare time under `personalityGenerationJobTimeout`; tests replace it with `testHooks.GeneratePersonality`).
+  An update whose label writes fail part-way audits the fields it did save.
+  They validate with `models.NormalizeAndValidatePersonality` and save through the REST datastore paths (a prompt edit joins the prompt history).
+  `update_personality` edits the prompt in place (`prompt_edits` find/replace, each matching once, and `prompt_append`); a whole `system_prompt` is only for a rewrite.
+  Edits are resolved into the full new prompt at prepare time (`resolvePersonalityPrompt`), so the card shows and execute saves exactly that.
+  New text that copies two or more lines of the base instructions (`baseSystemPromptForChat`) is refused (`copiedBaseInstructionLines`): the model sees its whole system prompt and can't tell its own part apart.
+  A missed find returns the personality prompt to copy from.
+  An update re-reads before saving and refuses if a changed field moved on meanwhile.
+  Each applied change is audit-logged (`datastore.AuditAgentPersonalityChange`); tests inject `testHooks.PersonalityStore`.
 - **Steering (ADR 0x042, `steering.go`):** follow-ups sent while the person's turn runs are steer jobs queued behind it; before each model call the turn claims them (`takeSteering`, `datastore.ClaimSteerMessages`) and adds them as a user turn tagged as sent mid-run (`steerUserTurn`) after the round's tool results (`appendToolResultsWithSteering`, through `provider.UserNoteAppender`; folded into the last tool result for an adapter without it), or as a continuation after an Advanced step's answer.
   A follow-up sent from a document comment (ADR 0x046) carries its `FILE_COMMENT` context after its text, clipped (`clipMiddle`, `maxSteerCommentChars`), and the note keeps its framing whatever is cut: only the oldest messages go.
   Unclaimed ones run as the next turn.
