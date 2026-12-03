@@ -163,6 +163,63 @@ func TestEnsure_RespectsTheAddressPolicy(t *testing.T) {
 	require.Empty(t, s.requests)
 }
 
+func TestEnsure_AddressPolicyRefusesAnExistingConnectionToo(t *testing.T) {
+	f := newFixture(t)
+	p := f.provisioner(t, false)
+	url, s := localServer(t)
+	_, err := p.Ensure(context.Background(), f.alice, customSpec(url, "sk-nano-key-1111", "alpha"))
+	require.NoError(t, err)
+	require.Len(t, s.requests, 1)
+
+	prev := CustomAddressesAllowed
+	CustomAddressesAllowed = func() bool { return false }
+	t.Cleanup(func() { CustomAddressesAllowed = prev })
+
+	// Unchanged, a new key, or a new model: all refused before any provider call or write.
+	for name, spec := range map[string]Spec{
+		"unchanged": customSpec(url, "sk-nano-key-1111", "alpha"),
+		"new key":   customSpec(url, "sk-nano-key-2222", "alpha"),
+		"new model": customSpec(url, "sk-nano-key-1111", "alpha", "zeta"),
+	} {
+		_, err := p.Ensure(context.Background(), f.alice, spec)
+		require.ErrorIs(t, err, ErrAddressNotAllowed, name)
+	}
+	require.Len(t, s.requests, 1, "no provider call once custom addresses are off")
+	conn, err := p.Find(context.Background(), f.alice, "nanogpt")
+	require.NoError(t, err)
+	require.Equal(t, "1111", conn.Hint, "the stored key is untouched")
+	models, err := p.Models(context.Background(), f.alice, "nanogpt")
+	require.NoError(t, err)
+	require.Len(t, models, 1, "no model was added")
+}
+
+func TestEnsure_NewModelWithANewKeyIsCheckedAgainstThatKeysListing(t *testing.T) {
+	f := newFixture(t)
+	p := f.provisioner(t, false)
+	url, s := localServer(t)
+	_, err := p.Ensure(context.Background(), f.alice, customSpec(url, "sk-nano-key-1111", "alpha"))
+	require.NoError(t, err)
+
+	// The key change lists the models once, with the new key, and the new model is
+	// checked against that same listing rather than an older one.
+	got, err := p.Ensure(context.Background(), f.alice, customSpec(url, "sk-nano-key-2222", "alpha", "zeta"))
+	require.NoError(t, err)
+	require.True(t, got.Changed)
+	require.Len(t, got.Models, 2)
+	require.Len(t, s.requests, 2, "one listing covers the key and the model")
+	require.Equal(t, "Bearer sk-nano-key-2222", s.requests[1].Get("Authorization"))
+
+	// Without a key change, a new model still gets a fresh listing, and one the
+	// provider doesn't list is refused.
+	_, err = p.Ensure(context.Background(), f.alice, customSpec(url, "sk-nano-key-2222", "alpha", "zeta", "omega"))
+	var unknown *UnknownModelError
+	require.ErrorAs(t, err, &unknown)
+	require.Len(t, s.requests, 3, "a new model is always checked against a listing")
+	models, err := p.Models(context.Background(), f.alice, "nanogpt")
+	require.NoError(t, err)
+	require.Len(t, models, 2)
+}
+
 func TestEnsure_BadSpecs(t *testing.T) {
 	f := newFixture(t)
 	p := f.provisioner(t, false)
