@@ -24,6 +24,8 @@ Maps **`ModelContext`** (ordered prompt segments) to OpenAI Responses and Anthro
 - **OpenAI:** `RenderOpenAIInputItems`, `ModelContext.BuildOpenAIResponseParams`, `OpenAIProvider`, `OpenAIAdapter`, `ProcessResponseOutput` (assistant text extraction / dedup), `BuildOpenAITools`, image generation helpers, file-attachment upload helpers.
   **`SegmentKindUserMessage` with `RoleDeveloper` and images** (expression continuity portrait) is rendered as **two** input items—developer text plus a **user** message carrying `input_image`, because the Responses API allows images only under the user role for message parts.
 - **Claude:** `BuildClaudeParams`, `ClaudeProvider`, `ClaudeAdapter`, `ClaudeFunctionTool`, `ExtractClaudeText`, `ExtractClaudeBetaText`, `UnmarshalClaudeTextJSON`.
+  `ClaudeFunctionTool` sets `additionalProperties: false` on every nested object schema only for strict tools, which Anthropic requires.
+  Non-strict tools, MCP tools among them, keep nested schemas as declared, so a free-form map stays open.
 - **Per-round tool scoping (`tool_scope.go`):** every agent adapter implements the optional `ToolScoper` (`ScopeTools(hidden)`).
   It keeps the full tool list it was built with and, before each call, sends only the function tools `hidden` does not exclude; non-function tools such as a vendor's native web search are always kept.
   The agent uses it to send only loaded MCP and loadable built-in tools (see `internal/agent` package summary).

@@ -30,10 +30,19 @@ func claudeToolName(t anthropic.ToolUnionParam) string {
 // ClaudeFunctionTool builds an Anthropic function tool param from a provider-neutral
 // function spec. Tool selection stays in the agent layer; this only handles SDK shape.
 func ClaudeFunctionTool(name, description string, properties map[string]interface{}, required []string, strict bool) anthropic.ToolUnionParam {
-	// Sanitizing drops schema keywords Anthropic doesn't support. Closing then sets
-	// additionalProperties: false on every nested object schema, which strict tools
-	// require; it applies to every tool, as on the beta path.
-	sanitizedProperties := closeObjectSchemaProperties(sanitizeClaudeSchemaProperties(properties))
+	// Sanitizing drops schema keywords Anthropic doesn't support. Strict tools then get
+	// additionalProperties: false on every nested object schema, which Anthropic requires
+	// for them. Non-strict tools keep their nested schemas as declared: an MCP server's
+	// free-form map ({"type": "object"} or a schema-valued additionalProperties) must
+	// stay open, or the model is told the parameter takes no keys.
+	sanitizedProperties := sanitizeClaudeSchemaProperties(properties)
+	if strict {
+		sanitizedProperties = closeObjectSchemaProperties(sanitizedProperties)
+	}
+	if sanitizedProperties == nil {
+		// input_schema always encodes "properties": {}, never null.
+		sanitizedProperties = map[string]interface{}{}
+	}
 	if required == nil {
 		required = []string{}
 	}
