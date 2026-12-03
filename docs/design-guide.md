@@ -111,11 +111,15 @@ Administration and configuration pages may use a more technical presentation whe
 
 Give each view one dominant job and, where appropriate, one clear primary action. Do not give navigation, settings, diagnostics, and execution controls equal visual weight.
 
-For the product-level information architecture, prefer:
+**Current navigation** (✅ code evidence: `web/app/src/app/layout/sidebar/nav.helpers.ts`). The sidebar has two modes, derived from the route:
 
-- **Primary work:** Chat, Create, Organize, Automate, Review
-- **Secondary workspaces:** Threads, Files, Notebooks, Gallery, Diagrams, Memories
-- **System and configuration:** Personalities, Integrations, Provider Keys, Sync, Profile, Settings
+- **App mode:** Chat, Personalities, Gallery. The sidebar also holds the thread list and an import action that opens `/data`.
+- **Config mode:** Memories, Modes, Skills, Tools (connectors and webhook tokens), Jobs. A build may append its own entries.
+- **Profile settings (modal):** Profile, plus Providers when accounts supply their own keys.
+
+`nav.helpers.ts` is the source of truth. If this list disagrees with it, the code wins; update this list.
+
+**Proposed direction (not built).** Future navigation may be organized around what people are doing: chat, create, organize, automate, review. “Create”, “Organize”, “Automate”, and “Review” are not destinations in the app today. This is direction for a future navigation update; it does not block unrelated work, and it is not a reason to add, move, rename, or regroup existing items. Any change to top-level navigation needs a human decision first (see **Escalate** in the compact agent execution contract, section 2).
 
 Recent threads and active work should be easy to resume. A command palette may accelerate navigation, but it must not be the only map of the product.
 
@@ -131,11 +135,18 @@ Use semantic theme tokens and the Tailwind bridge for color, surfaces, text, bor
 
 Before migrating a screen to a shared primitive, verify that its tokens work in both light and dark themes.
 
-✅ Code evidence (checked 2026-11-17): `--color-border-default` and `--color-surface-muted` are referenced across `web/app/src` (about 100 uses in 40 files) but are not defined in `web/app/src/styles/` and have no fallback value. The defined equivalents are `--color-border-base`, `--color-border-hover`, and `--color-surface-soft`, `--color-surface-card`, `--color-surface-elevated` in `_tailwind-theme.scss`. Pick the defined token when touching these usages. ⚠️ Whether the undefined names render acceptably in light and dark themes, and any contrast risk in CTA, danger, and muted-text colors, still requires runtime verification.
+✅ Code evidence (`main`, checked 2026-12-03): these names are referenced in `web/app/src` but never defined.
+
+| Undefined name | Use instead | Current usage |
+|---|---|---|
+| `--color-border-default` | `--color-border-base` | 48 uses, 13 files |
+| `--color-surface-muted` | `--color-surface-soft` | 54 uses, 28 files |
+
+⚠️ The replacements are chosen by meaning and have not been checked visually in light or dark themes. Contrast in CTA, danger, and muted-text colors also still requires runtime verification.
 
 ### RHY-01 — Use rhythm to show relationships
 
-Treat 4px as the base beat and use the repository’s existing spacing scale where practical: `4, 8, 12, 16, 24, 32, 48, 64px`.
+Treat 4px as the base beat and use Tailwind’s default spacing steps where practical (the repository defines no spacing tokens of its own): `4, 8, 12, 16, 24, 32, 48, 64px`.
 
 - Smaller gaps indicate items belong together.
 - Larger gaps indicate a new group.
@@ -273,7 +284,7 @@ The first-run experience should establish value before teaching internal concept
 - Expose the full personality editor after value is demonstrated.
 - Explain what the personality changes in plain language.
 
-The existing personality setup gate is a functional dependency, not yet a complete welcome experience. This is proposed direction for the next onboarding update—not a claim that the current app already implements it. Apply this guidance when onboarding is changed; it does not block unrelated work or new pull requests.
+Today, users with no personality are redirected to the personalities page, which hosts the first-run welcome. The points above are proposed direction for the next onboarding update, not a claim that the current app already implements them. Apply this guidance when onboarding is changed; it does not block unrelated work or new pull requests.
 
 ### 4.2 Configuration pages
 
@@ -377,19 +388,3 @@ The following may become useful later, but do not belong in the first canonical 
 - a universal abstraction for every repeated-looking UI.
 
 When a later need is concrete, add the smallest rule or reference needed. Keep this guide a skeleton, not a fossil record.
-
----
-
-## 8. Change log
-
-### 1.0 — 2026-11-17
-
-Made the guide the MVP source of truth. Added the scope and adoption section, the compact agent execution contract, a technical-feasibility step in JOB-01, NAV-02, configuration-page guidance, runtime-evidence and not-checked labels, and a verified note on undefined tokens in TOKEN-01. Relaxed the responsive-width check to apply when runtime tooling is available.
-
-### 0.1
-
-Rounded out the MVP guide with configuration-page guidance, a navigation contract that reflects the existing sidebar implementation, and incremental adoption guidance. Added page archetypes, status and consequence rules, connection-state distinctions, and recovery expectations without introducing a component catalogue or speculative runtime claims. Clarified that guidelines apply to new screens and relevant updates, not as a retrofit or blanket PR gate.
-
-### Initial draft
-
-Initial MVP skeleton mined from the existing design draft and the WhatIff UX discussion. Consolidated the durable principles, removed proposed inventories and unverified authority claims, and added product hierarchy, onboarding, chat, picker, AI-state, and evidence guidance.
