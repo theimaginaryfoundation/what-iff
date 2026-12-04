@@ -1,7 +1,7 @@
 import { TestBed } from '@angular/core/testing';
 import { provideZonelessChangeDetection, signal } from '@angular/core';
 import { Router } from '@angular/router';
-import { of } from 'rxjs';
+import { of, throwError } from 'rxjs';
 
 import { ACTIVE_ACCOUNT_IMPORT_JOB_STORAGE_KEY, AccountExportService } from '../../core/services/account-export.service';
 import { ConfirmationService } from '../../core/services/confirmation.service';
@@ -13,7 +13,7 @@ import { ExportDeliveryService } from '../../extensions/export-delivery.service'
 describe('DataPortabilityPageComponent', () => {
   let router: { navigate: ReturnType<typeof vi.fn> };
   let confirmation: { confirm: ReturnType<typeof vi.fn> };
-  let personalities: { invalidate: ReturnType<typeof vi.fn> };
+  let personalities: { invalidate: ReturnType<typeof vi.fn>; listPersonalities: ReturnType<typeof vi.fn> };
   let accountExport: {
     getActivity: ReturnType<typeof vi.fn>;
     getImportStatus: ReturnType<typeof vi.fn>;
@@ -25,7 +25,10 @@ describe('DataPortabilityPageComponent', () => {
     sessionStorage.clear();
     router = { navigate: vi.fn().mockName('Router.navigate') };
     confirmation = { confirm: vi.fn().mockResolvedValue(false) };
-    personalities = { invalidate: vi.fn().mockName('PersonalityService.invalidate') };
+    personalities = {
+      invalidate: vi.fn().mockName('PersonalityService.invalidate'),
+      listPersonalities: vi.fn().mockReturnValue(of({ results: [{ id: 'p-1', name: 'Nova' }] })),
+    };
     accountExport = {
       getActivity: vi.fn().mockReturnValue(of([])),
       getImportStatus: vi.fn().mockReturnValue(of({ status: 'complete', progress: '{"message":"Import complete."}' })),
@@ -59,6 +62,28 @@ describe('DataPortabilityPageComponent', () => {
   });
 
   afterEach(() => sessionStorage.clear());
+
+  it('opens the CSV memory import with the personalities its rows may name', () => {
+    const fixture = TestBed.createComponent(DataPortabilityPageComponent);
+    const page = fixture.componentInstance;
+    expect(page.memoryImportOpen()).toBe(false);
+
+    page.openMemoryImport();
+
+    expect(personalities.listPersonalities).toHaveBeenCalledWith(1, 200);
+    expect(page.memoryPersonalities()).toEqual([{ id: 'p-1', label: 'Nova' }]);
+    expect(page.memoryImportOpen()).toBe(true);
+  });
+
+  it('still opens the CSV memory import when personalities fail to load', () => {
+    personalities.listPersonalities.mockReturnValue(throwError(() => new Error('offline')));
+    const fixture = TestBed.createComponent(DataPortabilityPageComponent);
+
+    fixture.componentInstance.openMemoryImport();
+
+    expect(fixture.componentInstance.memoryPersonalities()).toEqual([]);
+    expect(fixture.componentInstance.memoryImportOpen()).toBe(true);
+  });
 
   it('returns to the Thread Manager when closed', () => {
     const fixture = TestBed.createComponent(DataPortabilityPageComponent);

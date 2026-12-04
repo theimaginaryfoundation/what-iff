@@ -8,6 +8,7 @@ HTTP API for **semantic memories** — CRUD, search, plus export/import portabil
 
 - **`Handler`:** Memory routes wired in `handler.go`; uses datastore memory layer and vector search.
 - **Batch actions:** `batch_actions.go` — `POST /memory/batch/delete` and `POST /memory/batch/patch` for bulk delete / move / archive (`all_or_none` supported).
+- **Batch create:** `create.go` — `POST /memory/batch` creates up to `models.MaxMemoryBatchIDs` memories; without `all_or_none` it creates what it can and lists each skipped item in `failed` by its position (the Memory Manager's CSV import maps these back to rows).
 - **Embedding on write:** `embed.go` — after `POST /memory`, `POST /memory/batch`, and content-bearing `PATCH /memory/{id}` / `POST /memory/batch/patch` commit, the handler embeds whichever of the saved memories has no embedding (new rows, or rows whose content changed, since the datastore drops a stale embedding on edit).
   It is best-effort: a provider or store failure is logged, the save still returns success, and the agent's startup `BackfillMemoryEmbeddings` pass picks the row up on the next restart.
 - **Scope moves:** `scope.go` — `POST /memory/{id}/scope` (`datastore.MoveMemoryScope`) moves one memory to global, a personality or a thread, from any level; refused moves (`ErrMemoryScopeMove`) are a 409 with the reason, a missing memory, thread or personality a 404.

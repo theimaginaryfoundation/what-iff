@@ -5415,7 +5415,11 @@ paths:
   /memory/batch:
     post:
       summary: Create memories in batch
-      description: Creates multiple memories for the authenticated user
+      description: >-
+        Creates up to 100 memories for the authenticated user. With all_or_none, one invalid item
+        rejects the whole batch and nothing is created. Otherwise each item stands alone: the ones
+        that cannot be created are skipped and listed in `failed` by their position in `items`, and
+        the rest are created (returned in request order).
       tags: [Memory Management]
       requestBody:
         required: true
@@ -17233,6 +17237,7 @@ components:
       properties:
         items:
           type: array
+          maxItems: 100
           items:
             $ref: '#/components/schemas/MemoryCreateRequest'
         all_or_none:
@@ -17249,7 +17254,18 @@ components:
             $ref: '#/components/schemas/Memory'
         created_count:
           type: integer
-      required: [results, created_count]
+        failed:
+          type: array
+          description: Items a partial batch skipped, by their 0-based position in the request's items. Always empty for all_or_none.
+          items:
+            type: object
+            properties:
+              index:
+                type: integer
+              message:
+                type: string
+            required: [index, message]
+      required: [results, created_count, failed]
 
     MemoryBatchDeleteRequest:
       type: object
