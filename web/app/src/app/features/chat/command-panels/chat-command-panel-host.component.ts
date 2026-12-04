@@ -1,5 +1,5 @@
 import { NgComponentOutlet } from '@angular/common';
-import { ChangeDetectionStrategy, Component, Injector, computed, effect, inject, input, untracked } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, Injector, computed, effect, inject, input, untracked } from '@angular/core';
 
 import { XIconComponent } from '../../../shared/ui/icons/icons';
 import { CHAT_COMMAND_PANEL_CONTEXT, ChatCommandPanelContext, ChatCommandPanelService } from './chat-command-panel';
@@ -132,6 +132,9 @@ export class ChatCommandPanelHostComponent {
       }
       previous = id;
     });
+    // The service outlives the page: leaving the chat closes the panel, so it doesn't reappear
+    // over whichever thread is opened next.
+    inject(DestroyRef).onDestroy(() => this.panels.close());
   }
 
   close(): void {

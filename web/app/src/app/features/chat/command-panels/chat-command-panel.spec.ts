@@ -98,6 +98,12 @@ describe('ChatCommandPanelHostComponent', () => {
     fixture.componentRef.setInput('chatId', 'chat-2');
     await fixture.whenStable();
     expect(service.active()).toBeNull();
+
+    // Leaving the chat page closes it too: the root service must not carry it to the next thread.
+    service.open(STATS);
+    await fixture.whenStable();
+    fixture.destroy();
+    expect(service.active()).toBeNull();
   });
 });
 
