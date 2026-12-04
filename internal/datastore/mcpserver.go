@@ -128,6 +128,7 @@ func (d *Datastore) toMCPServerModel(e *ent.MCPServer) *models.MCPServer {
 		StatusReason:               strings.TrimSpace(e.StatusReason),
 		ErrorMessage:               errorMessage,
 		DefaultEnabled:             e.DefaultEnabled,
+		FixedArguments:             e.FixedArguments,
 		LastCheckedAt:              e.LastCheckedAt,
 		LastHealthyAt:              e.LastHealthyAt,
 		ToolCount:                  e.ToolCount,
@@ -184,6 +185,10 @@ func (d *Datastore) CreateMCPServer(ctx context.Context, userID uuid.UUID, serve
 		SetStatus(models.MCPServerStatusActive).
 		SetDefaultEnabled(server.DefaultEnabled).
 		SetOwnerID(userID)
+
+	if len(server.FixedArguments) > 0 {
+		create.SetFixedArguments(server.FixedArguments)
+	}
 
 	if strings.TrimSpace(server.AuthMode) == "" {
 		create.SetAuthMode(models.MCPServerAuthModeHeader)
@@ -475,6 +480,11 @@ func (d *Datastore) UpdateMCPServer(ctx context.Context, userID uuid.UUID, serve
 		SetOauthTokenAuthMethod(strings.TrimSpace(server.OAuthTokenAuthMethod)).
 		SetDefaultEnabled(server.DefaultEnabled)
 
+	if len(server.FixedArguments) > 0 {
+		update.SetFixedArguments(server.FixedArguments)
+	} else {
+		update.ClearFixedArguments()
+	}
 	if strings.TrimSpace(server.AuthMode) == "" {
 		update.SetAuthMode(models.MCPServerAuthModeHeader)
 	}

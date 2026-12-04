@@ -170,6 +170,9 @@ func (c *Client) discoverConnectorTools(ctx context.Context, userID uuid.UUID, s
 		out := make([]ConnectorTool, len(e.tools))
 		copy(out, e.tools)
 		c.mu.RUnlock()
+		// The cache holds the schemas as the server sent them, so editing a connector's
+		// fixed arguments shows in the very next turn, not after the entry expires.
+		hideFixedArguments(server, out)
 		return out, nil
 	}
 	c.mu.RUnlock()
@@ -219,7 +222,17 @@ func (c *Client) discoverConnectorTools(ctx context.Context, userID uuid.UUID, s
 	}
 	c.mu.Unlock()
 
-	return out, nil
+	shown := make([]ConnectorTool, len(out))
+	copy(shown, out)
+	hideFixedArguments(server, shown)
+	return shown, nil
+}
+
+// hideFixedArguments strips the connector's fixed arguments from the schemas of tools, in place.
+func hideFixedArguments(server *models.MCPServer, tools []ConnectorTool) {
+	for i := range tools {
+		tools[i].Properties, tools[i].Required = withoutFixedArguments(server, tools[i].Properties, tools[i].Required)
+	}
 }
 
 // CallToolByFullName invokes a tool and returns its model-visible output.
@@ -449,6 +462,10 @@ func (c *Client) callToolRPC(ctx context.Context, server *models.MCPServer, tool
 		// Preserve the tool-call argument payload verbatim so explicit zero-values
 		// such as empty strings are not transformed by intermediate map decoding.
 		args = json.RawMessage(trimmed)
+	}
+	args, err := mergeFixedArguments(server, args)
+	if err != nil {
+		return CallToolResult{}, fmt.Errorf("decode tool input: %w", err)
 	}
 	params := map[string]any{
 		"name":      toolName,

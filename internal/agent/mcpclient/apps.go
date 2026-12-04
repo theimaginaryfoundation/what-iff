@@ -174,6 +174,11 @@ func (c *Client) CallAppTool(ctx context.Context, server *models.MCPServer, tool
 	if len(args) == 0 || !json.Valid(args) {
 		args = json.RawMessage(`{}`)
 	}
+	// The same fixed arguments as a model's call, so a call does not depend on who made it.
+	args, err = mergeFixedArguments(server, args)
+	if err != nil {
+		return nil, fmt.Errorf("decode tool input: %w", err)
+	}
 	return c.rpcCallTool(ctx, server, map[string]any{"name": toolName, "arguments": args}, sessions, toolName)
 }
 

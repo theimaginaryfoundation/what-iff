@@ -18355,6 +18355,10 @@ export interface components {
             tool_count?: number;
             /** @description Optional MCP integration warning (for example token decryption failure) to surface to the user. */
             error_message?: string;
+            /** @description Arguments sent with every tools/call to this connector (issue #561), deep-merged over what the model sends (the fixed value wins) and hidden from the model's tool schemas. Omitted when none are set. Stored unencrypted: never put a credential here, use the authentication fields. */
+            fixed_arguments?: {
+                [key: string]: unknown;
+            };
             default_enabled: boolean;
             /** @description Rituals that attach this MCP when triggered (bidirectional with Ritual.mcp_server_ids). */
             ritual_ids?: string[];
@@ -18383,6 +18387,10 @@ export interface components {
             oauth_pkce_policy?: "required" | "supported" | "not_supported";
             /** @description Sets the oauth connector up from its server URL (issue #517): its sign-in is read from the server (see POST /mcp-servers/oauth/discover) and a client is got for it, by a Client ID Metadata Document or Dynamic Client Registration, unless oauth_client_id is given. The endpoint, scope and PKCE fields are then ignored. Fails with 422 and an mcp_oauth_* code when it can't be done. */
             oauth_auto?: boolean;
+            /** @description Arguments sent with every tools/call to this connector (issue #561), for servers that require a value fixed by the deployment rather than the conversation. Deep-merged over what the model sends (the fixed value wins); the top-level keys are removed from the tool schemas the model sees. Must be a JSON object of at most 4096 bytes (400 otherwise); null or {} means none. Stored unencrypted: never put a credential here, use the authentication fields. */
+            fixed_arguments?: {
+                [key: string]: unknown;
+            } | null;
             default_enabled: boolean;
         };
         /**
@@ -18413,6 +18421,10 @@ export interface components {
             oauth_pkce_policy?: "required" | "supported" | "not_supported";
             /** @description Reads the oauth connector's sign-in from its server URL again and sets it up from its server URL (issue #517): its sign-in is read from the server (see POST /mcp-servers/oauth/discover) and a client is got for it, by a Client ID Metadata Document or Dynamic Client Registration, unless oauth_client_id is given. The endpoint, scope and PKCE fields are then ignored. Fails with 422 and an mcp_oauth_* code when it can't be done. */
             oauth_auto?: boolean;
+            /** @description Arguments sent with every tools/call to this connector (issue #561), for servers that require a value fixed by the deployment rather than the conversation. Deep-merged over what the model sends (the fixed value wins); the top-level keys are removed from the tool schemas the model sees. Must be a JSON object of at most 4096 bytes (400 otherwise); null or {} clears them, and omitting the field keeps what is saved. Stored unencrypted: never put a credential here, use the authentication fields. */
+            fixed_arguments?: {
+                [key: string]: unknown;
+            } | null;
             default_enabled?: boolean;
             ritual_ids?: string[];
         };
