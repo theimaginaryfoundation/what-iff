@@ -234,15 +234,21 @@
           <form class="profile-settings__form profile-settings__password-form" [formGroup]="passwordForm" (ngSubmit)="savePassword()">
             <label class="profile-settings__field">
               <span>Change Password</span>
-              <input type="password" formControlName="current_password" placeholder="Current Password" autocomplete="current-password" />
+              <ui-password-field label="current password">
+                <input type="password" formControlName="current_password" placeholder="Current Password" autocomplete="current-password" />
+              </ui-password-field>
             </label>
             <label class="profile-settings__field">
               <span class="profile-settings__sr-only">New Password</span>
-              <input type="password" formControlName="new_password" placeholder="New Password" autocomplete="new-password" />
+              <ui-password-field label="new password">
+                <input type="password" formControlName="new_password" placeholder="New Password" autocomplete="new-password" />
+              </ui-password-field>
             </label>
             <label class="profile-settings__field">
               <span class="profile-settings__sr-only">Confirm New Password</span>
-              <input type="password" formControlName="confirm_password" placeholder="Confirm New Password" autocomplete="new-password" />
+              <ui-password-field label="new password confirmation">
+                <input type="password" formControlName="confirm_password" placeholder="Confirm New Password" autocomplete="new-password" />
+              </ui-password-field>
             </label>
             <button class="profile-settings__button" type="submit" [disabled]="loadingAction()">Update Password</button>
           </form>
