@@ -65,7 +65,7 @@ describe('EntityListComponent', () => {
     const { fixture } = await setup();
     const [alex, garden] = cards(fixture);
     expect(alex.querySelector('.entity-card__title')?.textContent).toContain('Alex Rivera');
-    expect(alex.querySelector('.entity-card__scope')?.textContent).toContain('Global');
+    expect(alex.querySelector('.entity-card__scope')?.textContent).toContain('User (every personality)');
     expect(garden.querySelector('.entity-card__scope')?.textContent).toContain('Iris');
     expect(alex.querySelector('.entity-card__link')?.textContent?.trim()).toBe('Dana Lee');
     expect((fixture.nativeElement as HTMLElement).textContent).toContain('2 entities');
