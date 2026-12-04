@@ -336,7 +336,7 @@ describe('MemoriesListTabComponent bootstrap / ngOnInit', () => {
     const options = Array.from(select.querySelectorAll('option'));
     expect(options.map(o => o.textContent?.trim())).toEqual([
       'Any personality',
-      'Global (every personality)',
+      'User (every personality)',
       PERSONALITY_A.name,
       PERSONALITY_B.name,
     ]);
@@ -349,7 +349,7 @@ describe('MemoriesListTabComponent bootstrap / ngOnInit', () => {
     const host = fixture.nativeElement as HTMLElement;
     const select = host.querySelectorAll('.memories-list__filters select')[0] as HTMLSelectElement;
     const options = Array.from(select.querySelectorAll('option'));
-    expect(options.map(o => o.textContent?.trim())).toEqual(['Any personality', 'Global (every personality)']);
+    expect(options.map(o => o.textContent?.trim())).toEqual(['Any personality', 'User (every personality)']);
   });
 
   it('applies a second route queryParams emission, overwriting the search box and clearing a stale date error', async () => {
@@ -416,7 +416,7 @@ describe('MemoriesListTabComponent filters wiring', () => {
     expect(view.setSelectedPersonalityIds).not.toHaveBeenCalled();
   });
 
-  it('selects global associations when "Global (every personality)" is chosen', async () => {
+  it('selects global associations when "User (every personality)" is chosen', async () => {
     const { fixture, view } = await createComponent({ personalities: [PERSONALITY_A] });
     const host = fixture.nativeElement as HTMLElement;
     const select = host.querySelectorAll('.memories-list__filters select')[0] as HTMLSelectElement;
@@ -778,7 +778,7 @@ describe('MemoriesListTabComponent selection and bulk toolbar', () => {
 
         component.onMoveOne('m-1');
 
-        expect(menuButtons(fixture)).toEqual(['Global (every personality)', 'Wren', 'Basil', 'A thread…', 'Cancel']);
+        expect(menuButtons(fixture)).toEqual(['User (every personality)', 'Wren', 'Basil', 'A thread…', 'Cancel']);
       }
     });
 

@@ -26,6 +26,16 @@ class DestroyableTooltipHostComponent {
     standalone: true,
     imports: [TooltipDirective],
     changeDetection: ChangeDetectionStrategy.Eager,
+    template: '<button [uiTooltip]="text()">Trigger</button>',
+})
+class ChangingTooltipHostComponent {
+    readonly text = signal('Sort A to Z');
+}
+
+@Component({
+    standalone: true,
+    imports: [TooltipDirective],
+    changeDetection: ChangeDetectionStrategy.Eager,
     template: '<button uiTooltip="A very long thread name" truncatedOnly [truncationTarget]="name"><span #name>A very long thread name</span></button>',
 })
 class TruncatedTooltipHostComponent {
@@ -141,6 +151,20 @@ describe('TooltipDirective', () => {
 
         expect(document.body.querySelector('[role="tooltip"]')).toBe(tooltip);
         expect(tooltip.hasAttribute('hidden')).toBe(false);
+    });
+
+    it('updates an open tooltip when its text changes', () => {
+        const changing = TestBed.createComponent(ChangingTooltipHostComponent);
+        changing.detectChanges();
+        const button = changing.nativeElement.querySelector('button') as HTMLButtonElement;
+        button.dispatchEvent(new Event('focus'));
+        const tooltip = document.body.querySelector(`#${button.getAttribute('aria-describedby')}`) as HTMLElement;
+        expect(tooltip.textContent).toBe('Sort A to Z');
+
+        changing.componentInstance.text.set('Sorted A to Z. Click for Z to A');
+        changing.detectChanges();
+        expect(tooltip.textContent).toBe('Sorted A to Z. Click for Z to A');
+        changing.destroy();
     });
 
     it('removes the tooltip node when the host is destroyed while visible', () => {

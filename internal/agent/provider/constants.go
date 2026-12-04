@@ -2,7 +2,7 @@ package provider
 
 const (
 	DefaultMaxContentLength    = 8192
-	ScratchpadMaxContentLength = 2048
+	ScratchpadMaxContentLength = 4096
 	RoleDeveloper              = "developer"
 	RoleUser                   = "user"
 	RoleAssistant              = "assistant"

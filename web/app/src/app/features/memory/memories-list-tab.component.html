@@ -144,7 +144,7 @@
         role="tab"
         [class.memories-list__status--active]="statusFilter() === 'active' && filters().scope === 'user'"
         [attr.aria-selected]="statusFilter() === 'active' && filters().scope === 'user'"
-        uiTooltip="Active global and personality memories, used across threads"
+        uiTooltip="Active user and personality memories, used across threads"
         (click)="setScopeFilter('user')"
       >
         User
@@ -219,7 +219,7 @@
           <span class="memories-list__bulk-count">{{ selectedCount() }} selected</span>
           <button
             type="button"
-            uiTooltip="Move the selected memories to global, a personality or a thread"
+            uiTooltip="Move the selected memories to User, a personality or a thread"
             (click)="onMoveSelected()"
             [disabled]="mutating()"
           >

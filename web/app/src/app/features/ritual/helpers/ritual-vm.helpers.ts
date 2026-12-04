@@ -13,12 +13,6 @@ export interface RitualRowVm {
   updatedAt: string;
 }
 
-export interface RitualAffinityGroupVm {
-  id: string;
-  label: string;
-  rituals: RitualRowVm[];
-}
-
 export function toRitualRowVm(
   ritual: Ritual,
   personalityNameById: ReadonlyMap<string, string>,
@@ -39,29 +33,4 @@ export function toRitualRowVm(
     createdAt: ritual.created_at,
     updatedAt: ritual.updated_at,
   };
-}
-
-export function groupByAffinity(
-  rituals: Ritual[],
-  personalityNameById: ReadonlyMap<string, string>,
-): RitualAffinityGroupVm[] {
-  const byGroup = new Map<string, RitualRowVm[]>();
-  for (const ritual of rituals) {
-    const vm = toRitualRowVm(ritual, personalityNameById);
-    const key = vm.personalityId ?? 'all-skills';
-    byGroup.set(key, [...(byGroup.get(key) ?? []), vm]);
-  }
-
-  const entries = Array.from(byGroup.entries()).map(([groupId, items]) => ({
-    id: groupId,
-    label: groupId === 'all-skills' ? 'All skills' : (personalityNameById.get(groupId) ?? 'Unknown personality'),
-    rituals: items.sort((a, b) => a.name.localeCompare(b.name)),
-  }));
-
-  entries.sort((a, b) => {
-    if (a.id === 'all-skills') return 1;
-    if (b.id === 'all-skills') return -1;
-    return a.label.localeCompare(b.label);
-  });
-  return entries;
 }

@@ -361,7 +361,7 @@ describe('MemoryCardComponent', () => {
     expect(fixture.nativeElement.querySelector('.memory-card__pin-select')).toBeNull();
   });
 
-  it('renders one pin option per personality plus "Global (every personality)", pre-set to the current pin', async () => {
+  it('renders one pin option per personality plus "User (every personality)", pre-set to the current pin', async () => {
     fixture.componentRef.setInput('memory', makeVm({ level: 'global', pinnedPersonalityId: 'p-2' }));
     fixture.componentRef.setInput('personalities', [
       { id: 'p-1', label: 'Nova' },
@@ -377,7 +377,7 @@ describe('MemoryCardComponent', () => {
     const select = fixture.nativeElement.querySelector('.memory-card__pin-select') as HTMLSelectElement;
     expect(select).toBeTruthy();
     const optionLabels = Array.from(select.options).map(o => o.textContent?.trim());
-    expect(optionLabels).toEqual(['Global (every personality)', 'Nova', 'Echo']);
+    expect(optionLabels).toEqual(['User (every personality)', 'Nova', 'Echo']);
     expect(select.options[select.selectedIndex].textContent?.trim()).toBe('Echo');
   });
 
@@ -416,7 +416,7 @@ describe('MemoryCardComponent', () => {
   });
 
   it.each([
-    { level: 'global' as const, label: 'Global' },
+    { level: 'global' as const, label: 'User' },
     { level: 'personality' as const, label: 'Personality' },
     { level: 'thread' as const, label: 'Thread' },
     { level: 'summary' as const, label: 'Summary' },

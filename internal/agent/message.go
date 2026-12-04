@@ -1100,10 +1100,12 @@ type chatContext struct {
 	steerNotes []string
 	// mcpSessions stores MCP session ids for this single conversation turn.
 	mcpSessions map[string]string
-	// turnImages are the images generate_image made earlier in this turn, which are not saved yet,
-	// so a later call can use them as reference images (ADR 0x047). See rememberTurnImages.
-	turnImagesMu sync.Mutex
-	turnImages   []*models.FileAttachment
+	// turnFiles are the files tools made earlier in this turn (generate_image, MCP tool output),
+	// which are not saved until the reply is, so a later call can use them: generate_image's
+	// images as reference images (ADR 0x047), and any of them through find_context's fetch mode
+	// (what-iff#547). See rememberTurnFiles.
+	turnFilesMu sync.Mutex
+	turnFiles   []*models.FileAttachment
 	// turnOptions are the caller's per-turn settings (pre/post context, output cap; see
 	// models.TurnOptions and turn_options.go). Nil on every ordinary turn.
 	turnOptions *models.TurnOptions
