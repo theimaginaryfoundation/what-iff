@@ -224,6 +224,15 @@
             (retryUserMessage)="retryUserMessageFromList($event)"
             (loadOlder)="session.loadOlderMessages()"
           />
+          @if (showIntroStarters()) {
+            <app-intro-starters
+              [welcomeLine]="introWelcome()"
+              [starters]="introStarters"
+              [disabled]="introSetupPending()"
+              disabledHint="Finish adding a provider key and choosing a model, then pick a place to start."
+              (choose)="onIntroStarter($event)"
+            />
+          }
           @if (session.pendingPrompt(); as prompt) {
             <app-agent-prompt-card [prompt]="prompt" (answer)="session.answerPrompt(prompt.id, $event)" />
           }

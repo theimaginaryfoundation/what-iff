@@ -12318,6 +12318,17 @@ components:
             own where accounts supply keys), in the order a settings UI should offer them. Read-only; ignored on update. When the stored
             `image_generation_provider` is not in this list, image generation uses the first
             entry instead.
+        starter_personality_id:
+          type: string
+          format: uuid
+          nullable: true
+          readOnly: true
+          description: |
+            The starter (guide) personality new-account onboarding installed, which the app opens
+            the account's first chat with. Null when onboarding installed none: accounts created
+            before it existed, or a deployment that does not install a starter
+            (`STARTER_PERSONALITY`). The personality may since have been deleted, so clients
+            should check it still exists. Read-only; ignored on update.
       required:
         - id
         - user_id

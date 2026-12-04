@@ -17815,6 +17815,15 @@ export interface components {
              *     entry instead.
              */
             readonly image_generation_providers?: components["schemas"]["ImageGenerationProvider"][];
+            /**
+             * Format: uuid
+             * @description The starter (guide) personality new-account onboarding installed, which the app opens
+             *     the account's first chat with. Null when onboarding installed none: accounts created
+             *     before it existed, or a deployment that does not install a starter
+             *     (`STARTER_PERSONALITY`). The personality may since have been deleted, so clients
+             *     should check it still exists. Read-only; ignored on update.
+             */
+            readonly starter_personality_id?: string | null;
         };
         /**
          * @description How hard a turn asks the model to think (ADR 0x026). Not set means the model's own

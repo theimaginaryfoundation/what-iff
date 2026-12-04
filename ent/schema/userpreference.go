@@ -47,6 +47,14 @@ func (UserPreference) Fields() []ent.Field {
 			Optional().
 			Nillable().
 			Comment("Vendor the generate_image tool and image ritual call; unset means OpenAI. Values match models.ModelProvider."),
+		field.Time("starter_provisioned_at").
+			Optional().
+			Nillable().
+			Comment("When new-account onboarding ran for this account (internal/onboarding). Set once, before the starter personality is installed, so it never runs twice: deleting the starter does not bring it back. Null for accounts created before onboarding existed."),
+		field.UUID("starter_personality_id", uuid.UUID{}).
+			Optional().
+			Nillable().
+			Comment("The personality onboarding installed as the account's starting guide; the app opens the first chat with it. A plain id, not an edge: the user may delete the personality, and a dangling id simply matches nothing."),
 	}, turnSettingFields("account default")...)
 }
 
