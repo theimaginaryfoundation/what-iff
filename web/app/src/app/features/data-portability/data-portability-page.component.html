@@ -260,6 +260,31 @@
     }
   </section>
 
+  <!-- ============= Import memories from a spreadsheet ============= -->
+  <section class="rounded-xl border border-(--color-border-default) bg-(--color-surface-card) p-6" data-testid="memory-csv-import">
+    <h2 class="text-lg font-semibold text-(--color-text-primary)">Import memories from a spreadsheet</h2>
+    <p class="mt-1 text-sm text-(--color-text-secondary)">
+      Add many memories at once from a CSV file, one memory per row: for you, for a personality, or for a thread. Download
+      the template from the import window, review every row before anything is saved, and see which rows were skipped and
+      why. To add a single memory, use
+      <a routerLink="/memories" [queryParams]="{ create: '1' }" class="text-(--color-accent) hover:underline">Add memory</a>
+      in the Memory Manager.
+    </p>
+    <div class="mt-5">
+      <button
+        type="button"
+        class="rounded-lg border border-(--btn-secondary-border) bg-(--btn-secondary) px-4 py-2 text-sm font-semibold text-(--btn-secondary-text)"
+        (click)="openMemoryImport()"
+      >
+        Import memories from CSV…
+      </button>
+    </div>
+  </section>
+
+  @if (memoryImportOpen()) {
+    <app-memory-bulk-import-dialog [personalities]="memoryPersonalities()" (close)="memoryImportOpen.set(false)" />
+  }
+
   <!-- ============= Import from ChatGPT / Claude ============= -->
   <section class="rounded-xl border border-(--color-border-default) bg-(--color-surface-card) p-6">
     <app-chat-import-modal [inline]="true" (imported)="loadActivity()" />
