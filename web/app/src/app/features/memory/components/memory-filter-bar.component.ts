@@ -43,7 +43,7 @@ export const SCOPE_OPTIONS: ReadonlyArray<{ value: MemoryScopeFilter; label: str
 
 export const LEVEL_OPTIONS: ReadonlyArray<{ value: MemoryLevelFilter; label: string }> = [
   { value: 'all', label: 'All levels' },
-  { value: 'global', label: 'Global' },
+  { value: 'global', label: 'User' },
   { value: 'personality', label: 'Personality' },
   { value: 'thread', label: 'Thread' },
   { value: 'summary', label: 'Summary' },

@@ -66,7 +66,7 @@ describe('MemoryMergeHistoryPageComponent', () => {
     fixture.componentInstance.toggleExpanded(fixture.componentInstance.events()[0]);
     fixture.detectChanges();
     const scopes = Array.from(host.querySelectorAll('.merge-history-source__scope')).map(el => el.textContent?.trim());
-    expect(scopes).toEqual(['Global or personality', 'Thread']);
+    expect(scopes).toEqual(['User or personality', 'Thread']);
     expect(host.querySelector('.merge-history-source__confidence')?.textContent?.trim()).toBe('high confidence');
   });
 
