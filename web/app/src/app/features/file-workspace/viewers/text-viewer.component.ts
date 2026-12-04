@@ -8,15 +8,19 @@ import {
   computed,
   effect,
   inject,
+  Injector,
   input,
   signal,
   untracked,
   viewChild,
 } from '@angular/core';
+import { Router } from '@angular/router';
 import { MarkdownModule } from 'ngx-markdown';
 
 import { FileAttachment } from '../../../core/models/file-attachment.model';
 import { renderLatexMath } from '../../../core/utils/latex-math.helpers';
+import { EntityLinkResolverService } from '../../../core/services/entity-link-resolver.service';
+import { renderEntityLinks } from '../../../core/utils/entity-links';
 import { asMermaidMarkdown, renderMermaid } from '../../../core/utils/mermaid.helpers';
 import { CheckboxComponent } from '../../../shared/ui/checkbox/checkbox.component';
 import { HtmlPreviewComponent } from '../../web-preview/html-preview.component';
@@ -71,6 +75,7 @@ export class TextViewerComponent {
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
   private readonly document = inject(DOCUMENT);
   private readonly loadMonaco = inject(MONACO_LOADER);
+  private readonly injector = inject(Injector);
 
   readonly file = input.required<FileAttachment>();
   readonly blob = input.required<Blob>();
@@ -237,8 +242,16 @@ export class TextViewerComponent {
   onMarkdownReady(): void {
     void renderLatexMath(this.host.nativeElement);
     void renderMermaid(this.host.nativeElement);
-    // Comment anchors over the formatted text, found by their words.
     const markdown = this.host.nativeElement.querySelector<HTMLElement>('.text-viewer__markdown');
+    // [[Name]] entity links (issue #431), before the comment map so it sees the shown text.
+    if (markdown) {
+      renderEntityLinks(
+        markdown,
+        () => names => this.injector.get(EntityLinkResolverService).resolve(names),
+        url => void this.injector.get(Router).navigateByUrl(url),
+      );
+    }
+    // Comment anchors over the formatted text, found by their words.
     if (markdown && this.hasComments() && this.showRendered()) {
       this.map = new RenderedTextMap(markdown, this.text());
       this.surface?.repaint();
