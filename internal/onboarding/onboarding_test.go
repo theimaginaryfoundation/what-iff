@@ -129,7 +129,7 @@ func TestProvision_BuiltinInstallsGuideAndMakesItDefault(t *testing.T) {
 		t.Fatalf("created %d personalities, want 1", len(store.created))
 	}
 	guide := store.created[0]
-	if guide.Name != BuiltinStarterName || !strings.Contains(guide.SystemPrompt, "<placeholder>") {
+	if guide.Name != BuiltinStarterName || guide.SystemPrompt != BuiltinStarterSystemPrompt || strings.Contains(guide.SystemPrompt, "<placeholder>") {
 		t.Fatalf("unexpected built-in guide: %+v", guide)
 	}
 	if store.defaults[userID] != guide.ID {

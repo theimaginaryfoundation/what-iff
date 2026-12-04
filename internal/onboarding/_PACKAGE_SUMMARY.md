@@ -12,7 +12,7 @@ New-account onboarding: gives each brand-new account a starter ("guide") persona
 - `NewProvisioner(store, logger, mode)` and `Provisioner.Provision(ctx, userID)`, registered in `internal/server` as a `datastore.UserProvisionedHook`.
 - `Mode` / `ParseMode` (`STARTER_PERSONALITY`): `""` auto (only when a source is linked), `builtin`, `off`.
 - `Source`, `SetSource`, `Installed`, `ErrSourceNotConfigured`: the seam a private build uses to install its own guide.
-- `BuiltinStarter()` and the `BuiltinStarter*` constants in `starter_personality.go`: the built-in guide, whose prompt is a marked placeholder.
+- `BuiltinStarter()` and the `BuiltinStarter*` constants in `starter_personality.go`: the built-in starter, Eddy (a river-otter companion).
 
 ## Dependencies
 - **Inbound:** `internal/server` (construction and hook registration); a build's plugin may call `SetSource`.
