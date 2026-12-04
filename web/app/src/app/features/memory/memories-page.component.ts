@@ -25,13 +25,10 @@ export class MemoriesPageComponent implements OnInit {
 
   ngOnInit(): void {
     this.route.queryParams.subscribe(params => {
-      // "Add memory" (?create=1) opens the form on the Memories tab, whichever tab was showing.
-      if (String(params['create'] ?? '') === '1' && params['tab']) {
-        this.activeTab.set('memories');
-        void this.router.navigate([], { relativeTo: this.route, queryParams: { tab: null }, queryParamsHandling: 'merge', replaceUrl: true });
-        return;
-      }
-      this.activeTab.set(normalizeTab(params['tab']));
+      // "Add memory" (?create=1) opens the form on the Memories tab, whichever tab was showing; the
+      // list tab then drops both `create` and `tab` from the URL in one navigation.
+      const creating = String(params['create'] ?? '') === '1';
+      this.activeTab.set(creating ? 'memories' : normalizeTab(params['tab']));
     });
   }
 

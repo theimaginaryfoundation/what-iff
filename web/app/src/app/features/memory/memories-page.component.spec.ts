@@ -37,7 +37,7 @@ describe('MemoriesPageComponent', () => {
     expect(fixture.componentInstance.activeTab()).toBe('memories');
   });
 
-  it('switches to the Memories tab and drops the tab param when Add memory (?create=1) arrives', () => {
+  it('shows the Memories tab while Add memory (?create=1) is in the URL, whichever tab was showing', () => {
     queryParams.next({ tab: 'compaction-log' });
     const fixture = TestBed.createComponent(MemoriesPageComponent);
     fixture.detectChanges();
@@ -45,7 +45,8 @@ describe('MemoriesPageComponent', () => {
 
     queryParams.next({ tab: 'compaction-log', create: '1' });
     expect(fixture.componentInstance.activeTab()).toBe('memories');
-    expect(navigate).toHaveBeenCalledWith([], expect.objectContaining({ queryParams: { tab: null }, queryParamsHandling: 'merge', replaceUrl: true }));
+    // The list tab, not the shell, clears the URL: two navigations at once would cancel each other.
+    expect(navigate).not.toHaveBeenCalled();
   });
 
   it('renders a help hint next to the page title', () => {

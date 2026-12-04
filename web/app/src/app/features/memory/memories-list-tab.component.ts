@@ -170,10 +170,12 @@ export class MemoriesListTabComponent implements OnInit {
       this.searchDraft.set(parsed.query);
       this.dateRangeError.set(null);
       this.view.applyFilters(parsed, page);
-      // The sidebar's "Add memory" links here with ?create=1; open the form once and drop the flag.
+      // The sidebar's "Add memory" links here with ?create=1 (merged into whatever was showing, so
+      // possibly another Memory Manager tab, which the shell overrides while the flag is set). Open the
+      // form once, then drop the flag and the tab in one navigation so this tab stays in view.
       if (String(params['create'] ?? '') === '1') {
         this.openCreate();
-        void this.router.navigate([], { queryParams: { create: null }, queryParamsHandling: 'merge', replaceUrl: true });
+        void this.router.navigate([], { queryParams: { create: null, tab: null }, queryParamsHandling: 'merge', replaceUrl: true });
       }
     });
   }

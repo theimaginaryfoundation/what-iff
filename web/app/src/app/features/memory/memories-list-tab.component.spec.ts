@@ -1328,7 +1328,7 @@ describe('MemoriesListTabComponent add memory and bulk import', () => {
     expect((fixture.nativeElement as HTMLElement).querySelector('app-memory-create-dialog')).not.toBeNull();
     expect(router.navigate).toHaveBeenCalledWith(
       [],
-      expect.objectContaining({ queryParams: { create: null }, queryParamsHandling: 'merge', replaceUrl: true }),
+      expect.objectContaining({ queryParams: { create: null, tab: null }, queryParamsHandling: 'merge', replaceUrl: true }),
     );
   });
 
