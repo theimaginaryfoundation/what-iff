@@ -16,6 +16,13 @@ export interface ActivePersonalityMediaJob {
    * run owned by the expressions Generate modal.
    */
   expression_mode?: 'default' | 'candidates';
+  /**
+   * For `candidates` runs: `agent` when an agent started the run in a chat (generate_expressions).
+   * Its candidates are kept or discarded on that chat's card, not in the Generate modal.
+   */
+  expression_origin?: 'agent' | 'modal';
+  /** The thread an agent-started candidates run belongs to. */
+  expression_chat_id?: string | null;
   error?: string;
 }
 
@@ -40,6 +47,11 @@ export interface ExpressionCandidatesProgress {
   expressions: string[];
   reference_image_id?: string;
   candidates?: ExpressionCandidate[];
+  /** `agent` for a run an agent started with generate_expressions, `modal` for the Generate modal's. */
+  origin?: 'agent' | 'modal';
+  chat_id?: string;
+  /** How many leading `expressions` the agent asked for; the rest filled the grid. */
+  requested?: number;
 }
 
 /** Parses a job's opaque progress string as {@link ExpressionCandidatesProgress}, or null. */
@@ -53,3 +65,19 @@ export function parseExpressionCandidatesProgress(progress: string | undefined |
     return null;
   }
 }
+
+/**
+ * An agent's generate_expressions run in a chat (`GET /chat/{chatId}/expression-runs`). The chat
+ * shows a candidates card for a run no tool call in the thread shows: a turn stopped mid-tool, or
+ * before its reply was saved, saves no tool call, but its run carries on.
+ */
+export interface ChatExpressionRun {
+  job_id: string;
+  status: 'pending' | 'processing' | 'complete';
+  personality_id: string;
+  personality_name?: string;
+  /** The portraits once the run is complete; empty before. */
+  candidates: { candidate_id: string; expression: string }[];
+  created_at: string;
+}
+

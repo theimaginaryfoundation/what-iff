@@ -129,6 +129,21 @@ func TestJobToolProgress_TruncatesPreviewsRuneSafely(t *testing.T) {
 	}
 }
 
+// A card tool's output (generate_expressions' candidates) reaches the live timeline whole, so the
+// chat can show the card while the turn still runs.
+func TestJobToolProgress_CardToolOutputIsNotCutAtThePreviewCap(t *testing.T) {
+	w := &fakeProgressWriter{}
+	p := newJobToolProgress(context.Background(), w, zap.NewNop(), testChatJob(), nil)
+	out := `{"status":"ready","candidates":[` + strings.Repeat(`{"candidate_id":"00000000-0000-0000-0000-000000000000","expression":"happy","requested":true},`, 9) + `],"instruction":"` + strings.Repeat("ask the user which to keep. ", 20) + `"}`
+	require.Greater(t, utf8.RuneCountInString(out), toolProgressPreviewRunes)
+
+	p.Started(0, provider.ToolUse{ID: "a", Name: "generate_expressions", Input: []byte(`{}`)})
+	p.Finished(provider.ToolResult{ID: "a", Output: out})
+	p.Close()
+
+	assert.Equal(t, out, w.latest(t).ToolCalls[0].Output)
+}
+
 func TestJobToolProgress_FlushesBufferedTextBeforeRecordingStart(t *testing.T) {
 	w := &fakeProgressWriter{}
 	var p *jobToolProgress

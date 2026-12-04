@@ -144,6 +144,37 @@ A role whose model cannot be reached fails with `provider_not_configured`, and a
 Both vector columns are fixed at 1536 dimensions, and vectors from different models cannot be compared, so changing the embedding model means re-embedding every memory and file chunk, whatever its size.
 Until that work is done, memory embeddings stay on `text-embedding-3-small`, and an OpenAI connection stays required for them.
 
+### 7. Account connections where the deployment supplies keys
+
+*Added 2026-12-03.*
+Sections 2 to 5 assume one answer for a whole deployment: either accounts bring every key, or the deployment supplies them all and accounts have no connections.
+A deployment can want both: its own keys for the built-in providers, which its catalog runs on, and an account's own key for a provider it does not supply, such as an aggregator the account already pays.
+Nothing in the data model is in the way. A connection model is visible to and usable by its connection's owner whichever way keys come from, and its turns reach the connection's address with the connection's key.
+Three things have to be said for it to be safe.
+
+**A built-in provider's connection is never used there.**
+A built-in provider's model goes through that provider's own path, with the key the deployment's resolver gives (section 3).
+Where the deployment supplies the keys, that is the deployment's key, so a model an account enabled on its own OpenAI connection would run, and be paid for, on the deployment's key.
+So where the deployment supplies keys, a connection model of a built-in provider fails with "this model's provider connection is not available" instead of being sent, and provisioning (below) refuses such a connection.
+An account that wants its own key for a built-in provider's API reaches it as Custom, at that provider's address, and its turns then go through the connection like any other.
+
+**Connections are added by provisioning, not by the routes.**
+The routes (section 4) stay mounted only where accounts supply keys: they belong with the screens that manage an account's keys, which such a deployment does not show.
+Instead the server hands plugins a `Provisioner`, for code that acts for an account, such as a backend that holds its users' keys and keeps their connections in step with them.
+It checks a connection exactly as the routes do (a listing before anything is saved, a new model only if the provider lists it) and keeps to the address policy, but asks for no password: its caller has already established that it acts for the account.
+It is idempotent by name: provisioning a connection that already is as asked writes nothing and calls no provider, so a caller can run it before every use.
+A connection whose preset or flavor changed is not changed in place; the caller removes it and provisions it again.
+Which accounts may have connections, and to which providers or addresses, is the caller's policy; the provisioner enforces only what holds for every deployment.
+
+**An address an account chose needs the guard section 2 asks for.**
+`PROVIDER_CONNECTIONS_PUBLIC_ONLY=true` sends every request to a connection's own address (listing, chat, speech) through a client that connects only to public addresses, checked after DNS resolution on every connection so a name can't be rebound to an internal one, ignores proxies, and follows redirects only within the same origin.
+The built-in providers' requests are unaffected.
+With it on, a server on the deployment's own computer or network is unreachable, which is the point.
+It does not cap response sizes beyond what the listing already caps, and it does not judge what an address serves: whether a provider may be reached at all is still each deployment's call.
+
+Background work is unaffected: where the deployment supplies keys, only its utility-model choices count (section 6), so memory and other background work stays on the deployment's models whatever model a turn ran on.
+How a turn on an account's own connection is metered on a deployment that meters its catalog is left to that deployment; nothing here charges or exempts it.
+
 ## Rollout
 
 Each step merges before the next begins.

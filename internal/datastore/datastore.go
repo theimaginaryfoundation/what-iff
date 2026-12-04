@@ -19,6 +19,8 @@ type Datastore struct {
 	logger      *zap.Logger
 	metrics     *telemetry.Metrics
 	tokenCrypto *tokenCrypto
+	// dialectName caches the SQL dialect of dbClient (sqlDialect in accountdeletion.go).
+	dialectName atomic.Value
 	// sharePruneEvery spaces out RecordShareUnlockAttempt's deletes of old tries and bans, and
 	// lastSharePrune is when (by the try's time, Unix nanoseconds) they last ran.
 	sharePruneEvery time.Duration

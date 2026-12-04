@@ -57,6 +57,10 @@ func toolContextPolicyFor(toolName string) toolContextPolicy {
 	case tools.GenerateImageToolSpec.Name:
 		// Generated images: keep for visual continuity, no expiry.
 		return toolContextPolicy{persist: true, ttlTurns: noTTL}
+	case tools.GenerateExpressionsToolSpec.Name:
+		// Which expressions were generated, so the agent can talk about them on later turns (the
+		// user keeps them on the chat card). Small (at most nine ids and names), so no expiry.
+		return toolContextPolicy{persist: true, ttlTurns: noTTL}
 	case tools.RunSubagentToolSpec.Name:
 		// Subagent output is expensive to reproduce and often needed exactly when it
 		// would otherwise have scrolled off — persist indefinitely.
@@ -72,7 +76,9 @@ func toolContextPolicyFor(toolName string) toolContextPolicy {
 		tools.ChangeMoodToolSpec.Name,
 		tools.CreateAgentJobToolSpec.Name,
 		tools.UpdateAgentJobToolSpec.Name,
-		tools.EntityWriteToolSpec.Name:
+		tools.EntityWriteToolSpec.Name,
+		tools.CreatePersonalityToolSpec.Name,
+		tools.UpdatePersonalityToolSpec.Name:
 		// Write/side-effect confirmations: small acknowledgements. Persisting them adds
 		// little value and their effect is captured elsewhere (scratchpad, memories,
 		// mood, jobs). Drop from cross-turn context.

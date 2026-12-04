@@ -21,9 +21,12 @@ const (
 	auditCategoryAccountBackup = "account_backup"
 	auditCategoryAccountExport = "account_export"
 	auditCategoryAccountImport = "account_import"
-	auditCategoryMemoryPack    = "memory_pack"
-	auditCategoryChatImport    = "chat_import"
-	auditCategoryMemory        = "memory"
+	// auditCategoryAccountDeletion records deletion events that need a trail beyond logs, such
+	// as a restore hook that failed after the account was already restored.
+	auditCategoryAccountDeletion = "account_deletion"
+	auditCategoryMemoryPack      = "memory_pack"
+	auditCategoryChatImport      = "chat_import"
+	auditCategoryMemory          = "memory"
 )
 
 // accountActivityCategories are the audit categories surfaced on the Import & Export screen's

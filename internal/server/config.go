@@ -1,6 +1,7 @@
 package server
 
 import (
+	"fmt"
 	"os"
 	"strconv"
 	"strings"
@@ -50,6 +51,14 @@ type Config struct {
 	// "host.docker.internal" in the container image, where localhost is the
 	// container itself. It fills in the Ollama and LM Studio presets' addresses.
 	LocalServerHost string
+	// ProviderConnectionsPublicOnly sends every request to a provider
+	// connection's own address (OpenRouter, a server at an address, Custom)
+	// through a client that connects to public addresses only, checked after
+	// DNS resolution on every connection, and follows redirects only within
+	// the same origin (PROVIDER_CONNECTIONS_PUBLIC_ONLY, ADR 0x027). It is the
+	// guard a deployment needs before letting accounts choose a provider's
+	// address; a server on this computer or network is then unreachable.
+	ProviderConnectionsPublicOnly bool
 	// LLMRequestTimeout, LLMStreamTimeout and LLMStreamIdleTimeout bound each HTTP attempt
 	// of a provider SDK call (LLM_REQUEST_TIMEOUT, LLM_STREAM_TIMEOUT,
 	// LLM_STREAM_IDLE_TIMEOUT; Go durations, 0 disables). Defaults and their rationale are
@@ -93,6 +102,12 @@ type Config struct {
 	MCPOAuthSweepInterval        time.Duration
 	MCPOAuthRefreshAhead         time.Duration
 	MCPOAuthMaxFailures          int
+	// AccountDeletionGracePeriod is how long a confirmed account deletion waits before the purge
+	// (ACCOUNT_DELETION_GRACE_PERIOD, default 14 days, i.e. 336h).
+	AccountDeletionGracePeriod time.Duration
+	// AccountDeletionPurgeInterval is how often each instance looks for due deletions
+	// (ACCOUNT_DELETION_PURGE_INTERVAL, default 10m).
+	AccountDeletionPurgeInterval time.Duration
 	AllowedEmails                []string
 	RequireBilling               bool // Feature flag to enable/disable billing
 	// ClientIPHeader names a header the deployment's proxy sets to the visitor's address and a
@@ -103,6 +118,10 @@ type Config struct {
 	// X-Client-IP-Proxy-Secret header for ClientIPHeader to be trusted: set it where the API can be
 	// reached other than through the proxy that sets the address header.
 	ClientIPProxySecret string
+	// PublicAPIURL (PUBLIC_API_URL) is the API's public address as a browser reaches it, e.g.
+	// https://app.example.com/api. When set, export emails carry links to this API that redirect
+	// to a fresh presigned URL, instead of presigned URLs that die with the signing credentials.
+	PublicAPIURL string
 	// EnableAgentJobsScheduler starts the in-process AgentJob scheduler (single-server MVP).
 	EnableAgentJobsScheduler bool
 	// AgentJobsSchedulerDistributed enables Postgres-backed leader election so only one
@@ -216,6 +235,7 @@ func NewConfig() *Config {
 	if localServerHost == "" {
 		localServerHost = "localhost"
 	}
+	providerConnectionsPublicOnly := strings.TrimSpace(os.Getenv("PROVIDER_CONNECTIONS_PUBLIC_ONLY")) == "true"
 
 	openAIKey := os.Getenv("OPENAI_API_KEY")
 	anthropicKey := os.Getenv("ANTHROPIC_API_KEY")
@@ -259,6 +279,12 @@ func NewConfig() *Config {
 			mcpOAuthSweepInterval = parsed
 		}
 	}
+	// Floors keep a mistyped value ("1ms") from purging before anyone can restore, or from
+	// polling the database in a tight loop.
+	accountDeletionGrace := atLeast("ACCOUNT_DELETION_GRACE_PERIOD",
+		positiveDurationEnv("ACCOUNT_DELETION_GRACE_PERIOD", 14*24*time.Hour), time.Minute)
+	accountDeletionPurgeInterval := atLeast("ACCOUNT_DELETION_PURGE_INTERVAL",
+		positiveDurationEnv("ACCOUNT_DELETION_PURGE_INTERVAL", 10*time.Minute), 10*time.Second)
 	mcpOAuthRefreshAhead := 15 * time.Minute
 	if v := strings.TrimSpace(os.Getenv("MCP_OAUTH_REFRESH_AHEAD")); v != "" {
 		if parsed, err := time.ParseDuration(v); err == nil && parsed > 0 {
@@ -377,6 +403,7 @@ func NewConfig() *Config {
 		LocalLLMBaseURL:                     localLLMBaseURL,
 		LocalLLMModel:                       localLLMModel,
 		LocalServerHost:                     localServerHost,
+		ProviderConnectionsPublicOnly:       providerConnectionsPublicOnly,
 		LLMRequestTimeout:                   durationEnv("LLM_REQUEST_TIMEOUT", callTimeouts.Request),
 		LLMStreamTimeout:                    durationEnv("LLM_STREAM_TIMEOUT", callTimeouts.Stream),
 		LLMStreamIdleTimeout:                durationEnv("LLM_STREAM_IDLE_TIMEOUT", callTimeouts.StreamIdle),
@@ -409,10 +436,13 @@ func NewConfig() *Config {
 		MCPOAuthSweepInterval:               mcpOAuthSweepInterval,
 		MCPOAuthRefreshAhead:                mcpOAuthRefreshAhead,
 		MCPOAuthMaxFailures:                 mcpOAuthMaxFailures,
+		AccountDeletionGracePeriod:          accountDeletionGrace,
+		AccountDeletionPurgeInterval:        accountDeletionPurgeInterval,
 		AllowedEmails:                       allowedEmails,
 		RequireBilling:                      requireBilling,
 		ClientIPHeader:                      strings.TrimSpace(os.Getenv("CLIENT_IP_HEADER")),
 		ClientIPProxySecret:                 os.Getenv("CLIENT_IP_PROXY_SECRET"),
+		PublicAPIURL:                        strings.TrimSpace(os.Getenv("PUBLIC_API_URL")),
 		EnableAgentJobsScheduler:            enableAgentJobsScheduler,
 		AgentJobsSchedulerDistributed:       agentJobsSchedulerDistributed,
 		AgentJobsSchedulerLockKey:           agentJobsSchedulerLockKey,
@@ -459,4 +489,31 @@ func getenvFirst(keys ...string) string {
 		}
 	}
 	return ""
+}
+
+// positiveDurationEnv reads a Go duration from name, keeping def when it is unset, unparsable or
+// not positive.
+func positiveDurationEnv(name string, def time.Duration) time.Duration {
+	if v := strings.TrimSpace(os.Getenv(name)); v != "" {
+		if parsed, err := time.ParseDuration(v); err == nil && parsed > 0 {
+			return parsed
+		}
+	}
+	return def
+}
+
+// atLeast raises d to min, warning on stderr (config loads before the logger) when it does.
+func atLeast(name string, d, min time.Duration) time.Duration {
+	if d < min {
+		fmt.Fprintf(os.Stderr, "%s=%s is below the minimum; using %s\n", name, d, min)
+		return min
+	}
+	return d
+}
+
+// immediateAccountDeletionAllowed reports whether DELETE /api/user/delete may delete an account at
+// once, skipping the emailed code and the grace period: only in regression deployments
+// (REGRESSION_MODE, dev) and ENV=test (CI e2e, whose clean-up uses it).
+func (c *Config) immediateAccountDeletionAllowed() bool {
+	return c.RegressionMode || strings.EqualFold(strings.TrimSpace(c.Environment), "test")
 }

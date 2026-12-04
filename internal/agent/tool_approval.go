@@ -1,0 +1,124 @@
+package agent
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/google/uuid"
+	agenttools "github.com/theimaginaryfoundation/what-iff/internal/agent/tools"
+	"github.com/theimaginaryfoundation/what-iff/internal/models"
+	"go.uber.org/zap"
+)
+
+// Enforced approvals (ADR 0x042). ask_user lets the agent ask for approval when it judges it
+// should; a tool marked RequiresApproval in the catalog gets it whatever the agent judges. The
+// dispatcher runs such a tool in two steps:
+//
+//  1. prepare: check the arguments and work out the exact change, without making it. A bad call
+//     fails here and reaches the model as an ordinary tool error; nobody is asked.
+//  2. The person is shown the change (the prompt payload is built from the prepared change, never
+//     from the model's description of it) and the turn blocks until they answer, as with ask_user.
+//     Approve runs execute; decline, dismiss or no answer in time returns a "not approved" result
+//     and nothing runs.
+//
+// It fails closed: a turn nobody can answer (scheduled and webhook runs, relay-driven turns,
+// sub-agents) is not offered these tools (buildTurnToolPolicy), and if one is called anyway the
+// gate refuses before preparing anything. An approval-required tool runs only through this gate:
+// dispatch refuses a plain handler registered under its name.
+
+// pendingApproval is a prepared change waiting for the person.
+type pendingApproval struct {
+	// title says what will happen, in one line ("Create the personality “Ada”"); message adds
+	// context. changes are the fields as they are now and as they will be.
+	title   string
+	message string
+	changes []models.AgentPromptChange
+	// execute makes the change once approved and returns the tool result. It gets the approval's
+	// prompt id for the audit log, and should refuse when what it was about to change has moved
+	// on since prepare (the person approved the change as shown, not a different one).
+	execute func(ctx context.Context, approval approvalRecord) (string, error)
+}
+
+// approvalRecord identifies the person's approval of a change.
+type approvalRecord struct {
+	promptID uuid.UUID
+	// note is what the person wrote with their approval, passed back to the model.
+	note string
+}
+
+// approvalGatedTool prepares a call of an approval-required tool (step 1 above).
+type approvalGatedTool func(ctx context.Context, input []byte) (*pendingApproval, error)
+
+// errApprovalUnavailable: an approval-required tool was called where nobody can approve it.
+var errApprovalUnavailable = errors.New("this tool needs the user's approval, and nobody can approve it in this conversation right now; tell the user what you would change instead")
+
+// approvalGatedTools are the approval-required tools this build implements, by name.
+func (a *Agent) approvalGatedTools(chatCtx *chatContext) map[string]approvalGatedTool {
+	return map[string]approvalGatedTool{
+		agenttools.CreatePersonalityToolSpec.Name: func(ctx context.Context, input []byte) (*pendingApproval, error) {
+			return a.prepareCreatePersonality(ctx, chatCtx, input)
+		},
+		agenttools.UpdatePersonalityToolSpec.Name: func(ctx context.Context, input []byte) (*pendingApproval, error) {
+			return a.prepareUpdatePersonality(ctx, chatCtx, input)
+		},
+	}
+}
+
+// runApprovalGated runs one call of an approval-required tool through the gate.
+func (a *Agent) runApprovalGated(ctx context.Context, chatCtx *chatContext, name string, prepare approvalGatedTool, input []byte) (string, error) {
+	if chatCtx == nil || chatCtx.promptJob == nil || chatCtx.chat == nil || a.promptStore() == nil {
+		return "", errApprovalUnavailable
+	}
+	pending, err := prepare(ctx, input)
+	if err != nil {
+		return "", err
+	}
+	payload := models.AgentPromptPayload{
+		Kind:     models.AgentPromptKindApproval,
+		Title:    pending.title,
+		Message:  pending.message,
+		ToolName: name,
+		Changes:  pending.changes,
+	}
+	out, err := a.awaitPrompt(ctx, chatCtx, models.AgentPromptSourceToolApproval, toolUseIDFrom(ctx), payload)
+	if errors.Is(err, errNoPromptTarget) {
+		return "", errApprovalUnavailable
+	}
+	if err != nil {
+		return "", err
+	}
+	approved := out.answered() && out.response.Action == models.AgentPromptAccept
+	a.logger.Info("tool approval answered",
+		zap.String("tool", name),
+		zap.String("prompt_id", out.promptID.String()),
+		zap.String("status", string(out.status)),
+		zap.Bool("approved", approved))
+	if !approved {
+		return marshalToolJSON(notApprovedResult(name, out))
+	}
+	note := ""
+	if out.response != nil {
+		note = out.response.Note
+	}
+	return pending.execute(ctx, approvalRecord{promptID: out.promptID, note: note})
+}
+
+// notApprovedResult is what the model reads when the person did not approve: nothing ran, and it
+// must not try again unasked.
+func notApprovedResult(tool string, out promptOutcome) map[string]any {
+	res := map[string]any{"approved": false, "changed": false}
+	if !out.answered() {
+		res["status"] = "no_answer"
+		res["instruction"] = fmt.Sprintf("The user did not approve this in time, so nothing was changed. "+
+			"Do not call %s again for it. End your turn now with a short reply saying what you wanted to change, so they can say yes later.", tool)
+		return res
+	}
+	res["status"] = "declined"
+	res["instruction"] = fmt.Sprintf("The user did not approve this, so nothing was changed. "+
+		"Do not call %s again for it unless they ask you to; if their note says what they want instead, you may propose that.", tool)
+	if out.response.Note != "" {
+		res["note"] = out.response.Note
+	}
+	return res
+}

@@ -103,6 +103,9 @@ func (a *Agent) RegenerateTurn(ctx context.Context, userMessageID uuid.UUID, opt
 	if err != nil {
 		return nil, err
 	}
+	if err := a.refuseLockedAccount(detachedCtx, userID); err != nil {
+		return nil, err
+	}
 	turn, err := a.ds.CheckTurnRevisable(detachedCtx, userID, userMessageID)
 	if err != nil {
 		return nil, err
@@ -127,6 +130,17 @@ func (a *Agent) RegenerateTurn(ctx context.Context, userMessageID uuid.UUID, opt
 	if running != nil {
 		return nil, ErrTurnRunning
 	}
+	// The build's moderation check (if any) runs before any reply is taken back: a blocked message
+	// leaves the turn as it was (ContentBlockedError).
+	if moderateTurnText != nil {
+		pre, err := a.ds.GetChatMessage(detachedCtx, userID, userMessageID)
+		if err != nil {
+			return nil, err
+		}
+		if err := a.moderateSavedUserMessage(detachedCtx, userID, pre, ModerationPathRegenerate); err != nil {
+			return nil, err
+		}
+	}
 	newJob, err := a.ds.RegenerateTurn(detachedCtx, userID, userMessageID, !opts.SavesMemory(), time.Now())
 	if err != nil {
 		return nil, err
@@ -141,6 +155,7 @@ func (a *Agent) RegenerateTurn(ctx context.Context, userMessageID uuid.UUID, opt
 	}
 	// Request-only, never stored: carried to the run in memory, as HandleUserMessage does.
 	msg.TurnOptions = opts
+	msg.ModerationChecked = moderateTurnText != nil
 	return a.startUserMessageRun(detachedCtx, userID, newJob, msg, "regenerate"), nil
 }
 

@@ -88,6 +88,28 @@ describe('SharedPageComponent', () => {
     expect(missing.el.textContent).toContain('This link does not work');
   });
 
+  it('a ban of whole minutes reads as exactly that many, even when the clock ticks while it is set', async () => {
+    // Each read of the clock moves it on by 1 ms: two reads (one for "now", one for the ban's end)
+    // used to put the end 1 ms past 60 minutes, which rounded up to 61.
+    let t = 1_700_000_000_000;
+    const spy = vi.spyOn(Date, 'now').mockImplementation(() => t++);
+    try {
+      const { el, settle } = await setup({
+        open: vi.fn().mockResolvedValue({ state: 'locked' }),
+        unlock: vi.fn().mockResolvedValue({ state: 'banned', retryAfterSeconds: 3600 }),
+      });
+      const input = el.querySelector('#share-passcode') as HTMLInputElement;
+      input.value = 'x';
+      input.dispatchEvent(new Event('input'));
+      await settle();
+      el.querySelector('form')!.dispatchEvent(new Event('submit'));
+      await settle();
+      expect(el.textContent).toContain('in 60 minutes');
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it('counts a ban down, and offers the passcode again once it is over', async () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
     try {

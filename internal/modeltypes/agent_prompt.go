@@ -19,6 +19,10 @@ const (
 	// AgentPromptSourceElicitation is an MCP server's elicitation/create request, made while one of
 	// its tools runs.
 	AgentPromptSourceElicitation AgentPromptSource = "mcp_elicitation"
+	// AgentPromptSourceToolApproval is the server's own approval gate: a tool that may only run
+	// once the person approves the exact change (ADR 0x042, enforced approvals). The agent did not
+	// choose to ask and cannot skip it.
+	AgentPromptSourceToolApproval AgentPromptSource = "tool_approval"
 )
 
 // AgentPromptKind is the shape of the card.
@@ -104,8 +108,25 @@ type AgentPromptPayload struct {
 	URL string `json:"url,omitempty"`
 	// ServerName names the MCP connector asking (elicitation), so the person knows who it is.
 	ServerName string `json:"server_name,omitempty"`
-	// ToolName is the tool that was running when an MCP server asked (elicitation).
+	// ToolName is the tool that was running when an MCP server asked (elicitation), or the tool
+	// waiting on an enforced approval.
 	ToolName string `json:"tool_name,omitempty"`
+	// Changes is what an enforced approval will change, field by field, so the card shows exactly
+	// that rather than the agent's description of it.
+	Changes []AgentPromptChange `json:"changes,omitempty"`
+}
+
+// AgentPromptChange is one field an enforced approval will set.
+type AgentPromptChange struct {
+	// Field is the field's API name ("system_prompt"); Label is what the card calls it ("Prompt").
+	Field string `json:"field"`
+	Label string `json:"label"`
+	// Before is the current value, nil when the field is new (a create). After is the value it will
+	// have.
+	Before *string `json:"before,omitempty"`
+	After  string  `json:"after"`
+	// Long marks multi-line text the card shows in full, as a line diff when Before is set.
+	Long bool `json:"long,omitempty"`
 }
 
 // AgentPromptAnswer is the answer to one question: the options picked and/or the person's own

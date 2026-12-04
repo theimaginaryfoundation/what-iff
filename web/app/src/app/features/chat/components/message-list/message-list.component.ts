@@ -6,6 +6,7 @@ import { ToolCall } from '../../../../core/models/toolcall.model';
 import { GroupedItem } from '../../helpers/message-grouping.helpers';
 import { MessageGroupComponent } from '../message-group/message-group.component';
 import { ToolCallGroupComponent } from '../tool-call-group/tool-call-group.component';
+import { ExpressionCandidatesCardComponent } from '../expression-candidates-card/expression-candidates-card.component';
 
 const AUTO_SCROLL_BOTTOM_EPSILON_PX = 8;
 const STREAM_FOLLOW_SCROLL_MIN_INTERVAL_MS = 220;
@@ -22,7 +23,7 @@ interface AssistantVisual {
 @Component({
   selector: 'app-message-list',
   standalone: true,
-  imports: [MessageGroupComponent, ToolCallGroupComponent],
+  imports: [ExpressionCandidatesCardComponent, MessageGroupComponent, ToolCallGroupComponent],
   template: `
     <section
       #scrollContainer
@@ -69,6 +70,9 @@ interface AssistantVisual {
                 </span>
                 <span class="message-list__divider-line" aria-hidden="true"></span>
               </div>
+            }
+            @case ('expression-run') {
+              <app-expression-candidates-card [toolCall]="item.toolCall" />
             }
             @case ('system-message') {
               <div class="message-list__system">{{ item.message.message }}</div>
@@ -513,6 +517,7 @@ export class MessageListComponent {
     if (item.kind === 'message-group') return `messages-${item.messages[0]?.id ?? index}`;
     if (item.kind === 'tool-call-group') return `tools-${item.message.id}`;
     if (item.kind === 'model-change-divider') return `model-${item.messageId}`;
+    if (item.kind === 'expression-run') return item.toolCall.id;
     return `system-${item.message.id}`;
   }
 

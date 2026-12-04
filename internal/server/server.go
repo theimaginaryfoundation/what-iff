@@ -14,6 +14,7 @@ import (
 	"github.com/openai/openai-go/v3"
 	"github.com/openai/openai-go/v3/option"
 	"github.com/theimaginaryfoundation/what-iff/ent"
+	"github.com/theimaginaryfoundation/what-iff/internal/accountdeletion"
 	"github.com/theimaginaryfoundation/what-iff/internal/accountkeys"
 	"github.com/theimaginaryfoundation/what-iff/internal/agent"
 	"github.com/theimaginaryfoundation/what-iff/internal/agent/embedding"
@@ -25,7 +26,9 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/database"
 	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
 	"github.com/theimaginaryfoundation/what-iff/internal/email"
+	"github.com/theimaginaryfoundation/what-iff/internal/exportlink"
 	"github.com/theimaginaryfoundation/what-iff/internal/featuregate"
+	accountdeletionhandler "github.com/theimaginaryfoundation/what-iff/internal/handlers/accountdeletion"
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/accountexport"
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/agentjob"
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/chat"
@@ -157,9 +160,10 @@ func (s *Server) setupRoutes() {
 	// in-process workers, so any left non-terminal can never finish; mark them failed instead of
 	// leaving them "processing" forever (a client that resumes progress would otherwise poll them
 	// indefinitely). The 1h staleness bound is well past the 30m import timeout, so a live import on
-	// another instance (whose progress writes keep updated_at fresh) is never clobbered.
+	// another instance (whose progress writes keep updated_at fresh) is never clobbered. A files
+	// export runs longer but refreshes its job at least every 5 minutes, queued or building.
 	if n, rerr := dataStore.FailInterruptedJobs(context.Background(),
-		[]string{models.JobTypeAccountImport, models.JobTypeAccountExport},
+		[]string{models.JobTypeAccountImport, models.JobTypeAccountExport, models.JobTypeAccountFilesExport},
 		time.Now().Add(-time.Hour),
 		"Interrupted by a server restart"); rerr != nil {
 		s.logger.Warn("startup: failed to reconcile interrupted import/export jobs", zap.Error(rerr))
@@ -243,7 +247,10 @@ func (s *Server) setupRoutes() {
 	// stays off the credential transport, which would replace that key with the
 	// account's stored one. It keeps the network block, timeouts and
 	// instrumentation (ADR 0x027).
-	listingHTTPClient := telemetry.InstrumentHTTPClient(provider.WithCallTimeouts(baseHTTPClient, callTimeouts), s.dependencyHosts()...)
+	// With PROVIDER_CONNECTIONS_PUBLIC_ONLY it reaches public addresses only.
+	listingHTTPClient := telemetry.InstrumentHTTPClient(
+		provider.WithCallTimeouts(connectionBaseHTTPClient(baseHTTPClient, s.config.ProviderConnectionsPublicOnly), callTimeouts),
+		s.dependencyHosts()...)
 	providerHTTPClient = telemetry.InstrumentHTTPClient(providerHTTPClient, s.dependencyHosts()...)
 	connectionStore := providerconnections.NewStore(s.db, dataStore)
 	connectionPresets := providerconnections.Presets(s.config.builtinProviderURLs(), s.config.LocalServerHost)
@@ -311,7 +318,8 @@ func (s *Server) setupRoutes() {
 	// cmd/api-server, same as the meter; it reads its own credentials from the
 	// environment. When absent, NewAgent falls back to pushnotify.NoopNotifier.
 	if pushnotify.New != nil {
-		agentCfg.PushNotifier = pushnotify.New(dataStore, s.logger)
+		// Locked accounts (scheduled for deletion) get no pushes.
+		agentCfg.PushNotifier = pushnotify.SkipLockedAccounts(pushnotify.New(dataStore, s.logger), dataStore, s.logger)
 	}
 	// Optional feature-entitlement gate (linked privately; nil in the open-source
 	// build, where every feature is available). Registered via a blank import in
@@ -365,11 +373,6 @@ func (s *Server) setupRoutes() {
 	}
 
 	// Create handlers
-	userHandler := user.NewHandler(dataStore, s.logger, s.config.AllowedEmails, s.config.Environment).
-		WithFileStore(fileStore).
-		WithImageGenerationProviders(func(ctx context.Context) []string { return imageGenerationProviders(ctx, keyResolver) })
-	jobHandler := job.NewHandlerWithCanceller(dataStore, agent, s.logger)
-	memoryHandler := memory.NewHandler(dataStore, s.logger, keyResolver.Configured(models.ModelProviderOpenAI), providerHTTPClient)
 	// Account export: async export runs in-process here in the main app; the bundle lands in the
 	// file store and its download link is delivered ONLY out-of-band (a deliberate control — app
 	// access alone cannot exfiltrate the account). The concrete email transport is provided by
@@ -383,6 +386,25 @@ func (s *Server) setupRoutes() {
 			exportSender = email.Instrument(snd, telemetry.DependencySES)
 		}
 	}
+	// The account purge (internal/accountdeletion): the scheduled deletion's runner and the
+	// immediate DELETE /user/delete both delete an account through it.
+	accountPurger := accountdeletion.NewPurger(dataStore, fileStore, s.logger)
+	// Self-service account deletion (internal/accountdeletion): the owner's flow, and the runner
+	// that purges accounts whose grace period is over. Every instance runs one; row claims keep
+	// two from purging the same account.
+	accountdeletion.InitHooks(accountdeletion.Deps{DataStore: dataStore, Logger: s.logger})
+	accountDeletionService := accountdeletion.NewService(dataStore, exportSender, s.logger, s.config.AccountDeletionGracePeriod).
+		WithEmailHashSecret(os.Getenv("JWT_SECRET"))
+	userHandler := user.NewHandler(dataStore, s.logger, s.config.AllowedEmails, s.config.Environment).
+		WithFileStore(fileStore).
+		WithImmediateDeletion(func(ctx context.Context, userID uuid.UUID) error {
+			return accountDeletionService.DeleteNow(ctx, userID, accountPurger)
+		}, s.config.immediateAccountDeletionAllowed()).
+		WithImageGenerationProviders(func(ctx context.Context) []string { return imageGenerationProviders(ctx, keyResolver) })
+	jobHandler := job.NewHandlerWithCanceller(dataStore, agent, s.logger)
+	memoryHandler := memory.NewHandler(dataStore, s.logger, keyResolver.Configured(models.ModelProviderOpenAI), providerHTTPClient)
+	accountDeletionHandler := accountdeletionhandler.NewHandler(accountDeletionService, s.logger)
+	go accountdeletion.NewRunner(dataStore, accountPurger, s.logger, s.config.AccountDeletionPurgeInterval).Run(s.lifecycleCtx)
 	accountExportHandler := accountexport.NewHandler(dataStore, s.logger, fileStore, exportSender, keyResolver.Configured(models.ModelProviderOpenAI), providerHTTPClient, s.lifecycleCtx)
 	oauthService := mcpoauth.New(dataStore, mcpHTTPClient, s.logger, mcpoauth.Config{
 		RedirectURL:         s.config.MCPOAuthRedirectURL,
@@ -400,6 +422,8 @@ func (s *Server) setupRoutes() {
 	speechHandler := speechhandler.NewHandler(agent, s.logger)
 	// Deletes the audio of replies nobody plays (ADR 0x052 §7).
 	go agent.SweepSpeech(s.lifecycleCtx, time.Hour)
+	// Deletes agent-generated expression candidates nobody kept.
+	go agent.SweepExpressionCandidates(s.lifecycleCtx, time.Hour)
 	chatHandler := chat.NewHandler(dataStore, s.logger, agent, chat.HandlerConfig{
 		RequireBilling: s.config.RequireBilling,
 	})
@@ -449,6 +473,13 @@ func (s *Server) setupRoutes() {
 		ProxySecret:    s.config.ClientIPProxySecret,
 	})
 	shareLinkHandler.RegisterPublicRoutes(apiRouter)
+	// Emailed export download links: the signed token in the path is the credential.
+	if links := exportlink.New(os.Getenv("JWT_SECRET"), s.config.PublicAPIURL); links != nil {
+		accountExportHandler.UseDownloadLinks(links)
+	} else {
+		s.logger.Info("PUBLIC_API_URL not set: export emails carry presigned URLs, which expire with the credentials that signed them")
+	}
+	accountExportHandler.RegisterPublicRoutes(apiRouter)
 
 	// Protected routes
 	authRouter := apiRouter.NewRoute().Subrouter()
@@ -476,6 +507,7 @@ func (s *Server) setupRoutes() {
 	agentJobHandler.RegisterRoutes(authRouter)
 	memoryHandler.RegisterRoutes(authRouter)
 	accountExportHandler.RegisterRoutes(authRouter)
+	accountDeletionHandler.RegisterRoutes(authRouter)
 	mcpServerHandler.RegisterRoutes(authRouter)
 	modelRouter := apiRouter.PathPrefix("/model").Subrouter()
 	modelRouter.Use(middleware.OptionalAuthMiddleware(s.db, dataStore, s.logger))
@@ -486,9 +518,10 @@ func (s *Server) setupRoutes() {
 	fileAttachmentHandler.RegisterRoutes(authRouter)
 	imageGalleryHandler.RegisterRoutes(authRouter)
 	moodHandler.RegisterRoutes(authRouter)
+	connectionLister := providerconnections.NewLister(listingHTTPClient, s.config.LLMBackend == "mock")
 	connectionsHandler := providerconnections.NewHandler(
 		connectionStore,
-		providerconnections.NewLister(listingHTTPClient, s.config.LLMBackend == "mock"),
+		connectionLister,
 		connectionPresets,
 		reauth.New(dataStore),
 		s.logger,
@@ -525,8 +558,12 @@ func (s *Server) setupRoutes() {
 		CreateEmbedding: pluginEmbedder(keyResolver.Configured(models.ModelProviderOpenAI), providerHTTPClient),
 		Lifecycle:       s.lifecycleCtx,
 		Turns:           agentTurnStarter{agent: agent},
+		AccountDeletion: accountDeletionService,
 		TurnRevisions:   agentTurnStarter{agent: agent},
 		Attachments:     newAgentAttachmentIngester(agent, dataStore),
+		ProviderConnections: providerconnections.NewProvisioner(
+			connectionStore, connectionLister, connectionPresets, keyResolver.AccountsSupplyKeys()),
+		Completions: agentTurnStarter{agent: agent},
 	})
 
 	// Register role routes (protected with admin role middleware)
@@ -576,6 +613,20 @@ func mountAccountKeyRoutes(router *mux.Router, resolver providerkeys.Resolver, r
 		r.RegisterRoutes(router)
 	}
 	return true
+}
+
+// connectionBaseHTTPClient is the client requests to a provider connection's
+// own address are built on. Under a non-vendor LLM_BACKEND base is the
+// deny-network client, kept as it is for every provider. Otherwise, with
+// publicOnly, it connects to public addresses only and follows redirects only
+// within the same origin (netguard), so an address an account chose can't
+// reach this deployment's own network (ADR 0x027); without it, base (nil, the
+// default client).
+func connectionBaseHTTPClient(base *http.Client, publicOnly bool) *http.Client {
+	if base != nil || !publicOnly {
+		return base
+	}
+	return netguard.NewHTTPClient(netguard.PublicOnlyControl, 0)
 }
 
 // pluginEmbedder builds the embedding function handed to plugins through
@@ -806,6 +857,8 @@ func agentFlavor(f providerconnections.Flavor) (agent.ConnectionFlavor, error) {
 // traced reports whether a request is traced. A share link's public routes are not: their path
 // holds the link's key (/api/shared/{key}/…), the only credential of a link without a passcode,
 // and a span records the path, with the client's address, for the tracing backend (ADR 0x051).
+// An export download link (/api/export-download/{token}) is left out for the same reason.
 func traced(r *http.Request) bool {
-	return !strings.HasPrefix(r.URL.Path, "/api/shared/")
+	return !strings.HasPrefix(r.URL.Path, "/api/shared/") &&
+		!strings.HasPrefix(r.URL.Path, "/api"+exportlink.RoutePrefix)
 }

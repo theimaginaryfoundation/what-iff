@@ -39,6 +39,14 @@ export function mediaJobBannerCopy(
   const otherPersonality =
     !!contextPersonalityId && !!job.personality_id && job.personality_id !== contextPersonalityId;
 
+  if (job.expression_mode === 'candidates' && job.expression_origin === 'agent') {
+    // Started by an agent in a chat: its candidates show on that chat's card.
+    return {
+      title: `Generating expressions for ${name} in a chat…`,
+      hint: `${hint} Keep or discard them on the card in the chat.`,
+    };
+  }
+
   if (job.expression_mode === 'candidates') {
     // On the personality's own page the Generate modal shows (and resumes) this run itself.
     if (contextPersonalityId && !otherPersonality) {
