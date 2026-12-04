@@ -8613,7 +8613,7 @@ export interface paths {
         put?: never;
         /**
          * Create memories in batch
-         * @description Creates multiple memories for the authenticated user
+         * @description Creates up to 100 memories for the authenticated user. With all_or_none, one invalid item rejects the whole batch and nothing is created. Otherwise each item stands alone: the ones that cannot be created are skipped and listed in `failed` by their position in `items`, and the rest are created (returned in request order).
          */
         post: {
             parameters: {
@@ -20705,6 +20705,11 @@ export interface components {
         MemoryBatchCreateResponse: {
             results: components["schemas"]["Memory"][];
             created_count: number;
+            /** @description Items a partial batch skipped, by their 0-based position in the request's items. Always empty for all_or_none. */
+            failed: {
+                index: number;
+                message: string;
+            }[];
         };
         MemoryBatchDeleteRequest: {
             ids: string[];

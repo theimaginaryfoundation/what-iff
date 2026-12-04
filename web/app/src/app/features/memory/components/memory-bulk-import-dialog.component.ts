@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, DestroyRef, inject, input, output, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { catchError, from, map, mergeMap, of } from 'rxjs';
+import { catchError, concatMap, from, map, of } from 'rxjs';
 
 import { MemoryService } from '../../../core/services/memory.service';
 import { saveBlobAsFile } from '../../../core/utils/download.helpers';
@@ -17,8 +17,11 @@ import {
 import { excerpt } from '../helpers/memory-vm.helpers';
 import { MemoryPersonalityOption } from './memory-form.component';
 
-/** Requests in flight at once: quick for a few hundred rows without flooding the API. */
-const IMPORT_CONCURRENCY = 3;
+/**
+ * Rows per POST /memory/batch request: the API's cap (models.MaxMemoryBatchIDs). Batches go one
+ * after another, so the progress line still moves on a large file.
+ */
+export const IMPORT_BATCH_SIZE = 100;
 
 /** Spreadsheets of a few hundred memories are far below this; anything bigger is the wrong file. */
 const MAX_FILE_BYTES = 2 * 1024 * 1024;
@@ -37,9 +40,10 @@ export interface MemoryImportRowView {
 
 /**
  * Bulk memory import from a CSV file (format: helpers/memory-import.helpers.ts). The file is
- * parsed and validated in the browser, the person reviews every row, then each valid row is
- * created with POST /memory, a few at a time, so the summary can say which rows failed and why.
- * Rows with problems are skipped, never half-imported.
+ * parsed and validated in the browser, the person reviews every row, then the valid rows are
+ * created with POST /memory/batch, IMPORT_BATCH_SIZE at a time. The batch reports each row it
+ * could not create by position, so the summary can say which rows failed and why. Rows with
+ * problems are skipped, never half-imported.
  */
 @Component({
   selector: 'app-memory-bulk-import-dialog',
@@ -136,24 +140,34 @@ export class MemoryBulkImportDialogComponent {
   startImport(): void {
     if (!this.canImport()) return;
     this.importing.set(true);
-    from(this.readyRows())
+    from(chunk(this.readyRows(), IMPORT_BATCH_SIZE))
       .pipe(
-        mergeMap(
-          row =>
-            this.memoryService.createMemory(row.input!).pipe(
-              map((): RowOutcome => ({ status: 'created' })),
-              catchError((err: unknown) =>
-                of<RowOutcome>({ status: 'failed', message: err instanceof Error && err.message ? err.message : 'Failed to save memory' }),
-              ),
-              map(outcome => ({ rowNumber: row.rowNumber, outcome })),
-            ),
-          IMPORT_CONCURRENCY,
+        concatMap(batch =>
+          this.memoryService.createMemoriesBatch({ items: batch.map(row => row.input!), all_or_none: false }).pipe(
+            map(response => {
+              // The batch lists the rows it skipped by position; every other row was created.
+              const failed = new Map((response.failed ?? []).map(f => [f.index, f.message] as const));
+              return batch.map((row, i): [number, RowOutcome] => {
+                const message = failed.get(i);
+                return [row.rowNumber, message === undefined ? { status: 'created' } : { status: 'failed', message }];
+              });
+            }),
+            catchError((err: unknown) => {
+              // The whole request failed (network, server): none of its rows were created.
+              const message = err instanceof Error && err.message ? err.message : 'Failed to save memories';
+              return of(batch.map((row): [number, RowOutcome] => [row.rowNumber, { status: 'failed', message }]));
+            }),
+          ),
         ),
         takeUntilDestroyed(this.destroyRef),
       )
       .subscribe({
-        next: ({ rowNumber, outcome }) => {
-          this.outcomes.update(current => new Map(current).set(rowNumber, outcome));
+        next: results => {
+          this.outcomes.update(current => {
+            const next = new Map(current);
+            for (const [rowNumber, outcome] of results) next.set(rowNumber, outcome);
+            return next;
+          });
         },
         complete: () => {
           this.importing.set(false);
@@ -176,4 +190,11 @@ export class MemoryBulkImportDialogComponent {
     this.outcomes.set(new Map());
     this.finished.set(false);
   }
+}
+
+/** Splits rows into consecutive groups of at most size. */
+function chunk<T>(items: readonly T[], size: number): T[][] {
+  const out: T[][] = [];
+  for (let i = 0; i < items.length; i += size) out.push(items.slice(i, i + size));
+  return out;
 }

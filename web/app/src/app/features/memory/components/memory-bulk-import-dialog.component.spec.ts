@@ -2,10 +2,10 @@ import { provideZonelessChangeDetection } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { Observable, of, Subject, throwError } from 'rxjs';
 
-import { CreateMemoryInput, Memory } from '../../../core/models/memory.model';
+import { BatchCreateMemoryInput, BatchCreateMemoryResponse, CreateMemoryInput, Memory } from '../../../core/models/memory.model';
 import { MemoryService } from '../../../core/services/memory.service';
 import { MEMORY_IMPORT_TEMPLATE_FILENAME } from '../helpers/memory-import.helpers';
-import { MemoryBulkImportDialogComponent } from './memory-bulk-import-dialog.component';
+import { IMPORT_BATCH_SIZE, MemoryBulkImportDialogComponent } from './memory-bulk-import-dialog.component';
 
 const PERSONALITIES = [{ id: 'persona-a', label: 'Nova' }];
 
@@ -23,19 +23,33 @@ function created(content: string): Memory {
   };
 }
 
+/** A batch response: every item created except the ones reject names (by item), with its message. */
+function respond(items: CreateMemoryInput[], reject: (item: CreateMemoryInput) => string | null = () => null): BatchCreateMemoryResponse {
+  const results: Memory[] = [];
+  const failed: BatchCreateMemoryResponse['failed'] = [];
+  items.forEach((item, index) => {
+    const message = reject(item);
+    if (message) failed.push({ index, message });
+    else results.push(created(item.content));
+  });
+  return { results, created_count: results.length, failed };
+}
+
 const CSV = ['content,level,personality', 'Likes tea,user,', 'Prefers short replies,personality,Nova', 'Bad row,personality,Wren'].join('\n');
 
 describe('MemoryBulkImportDialogComponent', () => {
   let fixture: ComponentFixture<MemoryBulkImportDialogComponent>;
   let component: MemoryBulkImportDialogComponent;
-  let createMemory: ReturnType<typeof vi.fn>;
+  let createMemoriesBatch: ReturnType<typeof vi.fn>;
 
-  async function setup(create: (input: CreateMemoryInput) => Observable<Memory> = input => of(created(input.content))) {
+  async function setup(
+    create: (payload: BatchCreateMemoryInput) => Observable<BatchCreateMemoryResponse> = payload => of(respond(payload.items)),
+  ) {
     TestBed.resetTestingModule();
-    createMemory = vi.fn(create);
+    createMemoriesBatch = vi.fn(create);
     await TestBed.configureTestingModule({
       imports: [MemoryBulkImportDialogComponent],
-      providers: [provideZonelessChangeDetection(), { provide: MemoryService, useValue: { createMemory } }],
+      providers: [provideZonelessChangeDetection(), { provide: MemoryService, useValue: { createMemoriesBatch } }],
     }).compileComponents();
     fixture = TestBed.createComponent(MemoryBulkImportDialogComponent);
     component = fixture.componentInstance;
@@ -83,7 +97,7 @@ describe('MemoryBulkImportDialogComponent', () => {
     component.loadCsv(CSV, 'memories.csv');
     fixture.detectChanges();
 
-    expect(createMemory).not.toHaveBeenCalled();
+    expect(createMemoriesBatch).not.toHaveBeenCalled();
     expect(host().querySelector('.memory-import__summary')?.textContent).toContain('2 ready to import · 1 with problems (skipped)');
     const rows = rowTexts();
     expect(rows[0]).toContain('Row 2');
@@ -95,10 +109,8 @@ describe('MemoryBulkImportDialogComponent', () => {
     expect(importButton().disabled).toBe(false);
   });
 
-  it('creates each valid row and reports a per-row result', async () => {
-    await setup(input =>
-      input.content === 'Likes tea' ? of(created(input.content)) : throwError(() => new Error('Personality not found')),
-    );
+  it('creates the valid rows in one batch and reports a per-row result', async () => {
+    await setup(payload => of(respond(payload.items, item => (item.content === 'Likes tea' ? null : 'Personality not found'))));
     const imported = vi.fn();
     component.imported.subscribe(imported);
 
@@ -107,13 +119,13 @@ describe('MemoryBulkImportDialogComponent', () => {
     importButton().click();
     fixture.detectChanges();
 
-    expect(createMemory).toHaveBeenCalledTimes(2);
-    expect(createMemory).toHaveBeenCalledWith({ content: 'Likes tea', level: 'global', type: 'Context' });
-    expect(createMemory).toHaveBeenCalledWith({
-      content: 'Prefers short replies',
-      level: 'personality',
-      type: 'Context',
-      pinned_personality_id: 'persona-a',
+    expect(createMemoriesBatch).toHaveBeenCalledTimes(1);
+    expect(createMemoriesBatch).toHaveBeenCalledWith({
+      items: [
+        { content: 'Likes tea', level: 'global', type: 'Context' },
+        { content: 'Prefers short replies', level: 'personality', type: 'Context', pinned_personality_id: 'persona-a' },
+      ],
+      all_or_none: false,
     });
     expect(component.finished()).toBe(true);
     expect(imported).toHaveBeenCalledWith(1);
@@ -127,7 +139,7 @@ describe('MemoryBulkImportDialogComponent', () => {
   });
 
   it('shows progress and cannot be closed while importing', async () => {
-    const pending = new Subject<Memory>();
+    const pending = new Subject<BatchCreateMemoryResponse>();
     await setup(() => pending);
     const close = vi.fn();
     component.close.subscribe(close);
@@ -141,12 +153,39 @@ describe('MemoryBulkImportDialogComponent', () => {
     component.requestClose();
     expect(close).not.toHaveBeenCalled();
 
-    pending.next(created('One'));
+    pending.next(respond([{ content: 'One', level: 'global' }, { content: 'Two', level: 'global' }]));
     pending.complete();
     fixture.detectChanges();
     expect(component.importing()).toBe(false);
     component.requestClose();
     expect(close).toHaveBeenCalledTimes(1);
+  });
+
+  it('sends rows in batches of the API cap, one batch after another', async () => {
+    await setup();
+    const rows = Array.from({ length: IMPORT_BATCH_SIZE * 2 + 5 }, (_, i) => `Fact ${i + 1}`);
+    component.loadCsv(['content', ...rows].join('\n'), 'many.csv');
+    component.startImport();
+    fixture.detectChanges();
+
+    expect(createMemoriesBatch.mock.calls.map(([payload]) => (payload as BatchCreateMemoryInput).items.length)).toEqual([
+      IMPORT_BATCH_SIZE,
+      IMPORT_BATCH_SIZE,
+      5,
+    ]);
+    expect(component.finished()).toBe(true);
+    expect(host().querySelector('.memory-import__summary')?.textContent).toContain(`${rows.length} created`);
+  });
+
+  it('marks every row of a batch that could not be sent as failed', async () => {
+    await setup(() => throwError(() => new Error('Network down')));
+    component.loadCsv('content\nOne\nTwo', 'memories.csv');
+    component.startImport();
+    fixture.detectChanges();
+
+    expect(component.finished()).toBe(true);
+    expect(host().querySelector('.memory-import__summary')?.textContent).toContain('2 failed');
+    expect(rowTexts().every(row => row.includes('Network down'))).toBe(true);
   });
 
   it('reports a file-level problem and offers nothing to import', async () => {
