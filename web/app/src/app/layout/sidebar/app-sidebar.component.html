@@ -570,7 +570,7 @@
           class="app-sidebar__pill"
           [class.app-sidebar__pill--active]="!memoryAssociationInactive() && memoryFilterMode() === 'all'"
           aria-label="Show all memories"
-          [uiTooltip]="memoryAssociationInactive() ? 'Not used on this memory tab' : 'Memories for every personality, plus global ones'"
+          [uiTooltip]="memoryAssociationInactive() ? 'Not used on this memory tab' : 'Memories for every personality, plus user ones'"
           placement="bottom"
           (click)="clearMemoryPersonalityFilters()"
         >
@@ -580,12 +580,12 @@
           type="button"
           class="app-sidebar__pill"
           [class.app-sidebar__pill--active]="!memoryAssociationInactive() && memoryFilterMode() === 'global'"
-          aria-label="Show global memories only"
-          [uiTooltip]="memoryAssociationInactive() ? 'Not used on this memory tab' : 'Only memories used with every personality'"
+          aria-label="Show user memories only"
+          [uiTooltip]="memoryAssociationInactive() ? 'Not used on this memory tab' : 'Only user memories, used with every personality'"
           placement="bottom"
           (click)="selectGlobalMemoryFilter()"
         >
-          Global
+          User
         </button>
       </div>
 

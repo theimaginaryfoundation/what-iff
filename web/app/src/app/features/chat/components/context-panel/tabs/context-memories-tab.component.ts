@@ -42,7 +42,7 @@ type MemoryContextTab = 'thread' | 'global';
               [class.context-tabs__button--active]="activeMemoryTab() === 'global'"
               (click)="activeMemoryTab.set('global')"
             >
-              Global
+              User
             </button>
           </div>
         }
@@ -54,7 +54,7 @@ type MemoryContextTab = 'thread' | 'global';
         } @else {
           <ui-help-hint label="What are memories?" heading="Memories" guide="continuity" align="end">
             Things the personality has saved to remember. <strong>This thread</strong> memories are used only in this
-            thread. <strong>Global</strong> lists memories used with every personality, plus ones pinned to this
+            thread. <strong>User</strong> lists memories used with every personality, plus ones pinned to this
             personality. You can edit or remove any of them.
           </ui-help-hint>
         }
@@ -330,7 +330,7 @@ type MemoryContextTab = 'thread' | 'global';
 export class ContextMemoriesTabComponent implements OnChanges {
   readonly chatId = input<string | null>(null);
   readonly personalityId = input<string | null>(null);
-  /** Sandboxed threads only see memories created inside them, so the Global scope is hidden. */
+  /** Sandboxed threads only see memories created inside them, so the User scope is hidden. */
   readonly sandboxed = input(false);
   readonly memoryService = inject(MemoryService);
   private readonly router = inject(Router);
