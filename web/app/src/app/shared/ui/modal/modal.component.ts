@@ -92,6 +92,18 @@ export class ModalComponent implements OnDestroy {
     return 'ui-modal fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4';
   }
 
+  /**
+   * Keeps focus where it was when the backdrop itself is pressed. The backdrop cannot take focus,
+   * so the press would otherwise move it to the page, outside this element, and Escape (heard by
+   * `onKeydown` here) would stop working whenever a consumer refuses the backdrop dismiss, such
+   * as a form with unsaved input. Presses inside the dialog are left alone.
+   */
+  onBackdropMousedown(event: MouseEvent): void {
+    if (event.target === event.currentTarget) {
+      event.preventDefault();
+    }
+  }
+
   onBackdropClick(): void {
     this.requestDismiss('backdrop');
   }
