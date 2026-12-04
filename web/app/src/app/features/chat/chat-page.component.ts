@@ -72,6 +72,7 @@ import { ExpressionRunsTracker } from './expression-runs-tracker';
 import { expressionJobIdsShown, withExpressionRuns } from './helpers/expression-runs.helpers';
 import { GENERATE_EXPRESSIONS_TOOL } from './components/expression-candidates-card/expression-candidates-card.helpers';
 import { ChatSendOutletComponent } from '../../extensions/chat-send-outlet.component';
+import { ChatCommandPanelHostComponent } from './command-panels/chat-command-panel-host.component';
 import { DiscordComposerToggleComponent } from '../discord/discord-composer-toggle.component';
 import { BuzzComposerToggleComponent } from '../buzz/buzz-composer-toggle.component';
 import { SlackComposerToggleComponent } from '../slack/slack-composer-toggle.component';
@@ -117,6 +118,7 @@ const DEFAULT_ASSISTANT_ACCENT = 'hsl(220 70% 50%)';
     CommonModule,
     BackgroundNoticesComponent,
     ChatSendOutletComponent,
+    ChatCommandPanelHostComponent,
     DiscordComposerToggleComponent,
     BuzzComposerToggleComponent,
     SlackComposerToggleComponent,
