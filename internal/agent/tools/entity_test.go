@@ -173,3 +173,11 @@ func TestEntityTools_PrefixLookupAndDelete(t *testing.T) {
 	require.Equal(t, false, page["found"])
 	require.EqualValues(t, 1, callJSON(t, tool.Get, chat, map[string]any{"prefix": "project"})["total"])
 }
+
+func TestEntityLinks_DisplayTextNamesTheEntityBeforeThePipe(t *testing.T) {
+	require.Equal(t,
+		[]string{"Dana Lee", "Project Orchard"},
+		entityLinks("Met [[Dana Lee|Dana]] about [[ Project  Orchard ]], then [[dana lee]] again. Not [[|nothing]]."),
+	)
+	require.Empty(t, entityLinks("No links, just [brackets]."))
+}

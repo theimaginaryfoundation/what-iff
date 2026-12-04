@@ -1,5 +1,9 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideZonelessChangeDetection } from '@angular/core';
+import { provideRouter } from '@angular/router';
+import { of } from 'rxjs';
+
+import { AgentEntityService } from '../../../core/services/agent-entity.service';
 
 import { MemoryCardVm } from '../helpers/memory-vm.helpers';
 import { MemoryCardComponent } from './memory-card.component';
@@ -487,5 +491,41 @@ describe('MemoryCardComponent provenance badge', () => {
   it('shows nothing for your own memories', async () => {
     const host = await render({});
     expect(host.querySelector('.provenance-badge')).toBeNull();
+  });
+});
+
+describe('MemoryCardComponent entity links', () => {
+  it('shows [[Name]] references as links to the entity, without focusing the card when one is clicked', async () => {
+    TestBed.resetTestingModule();
+    await TestBed.configureTestingModule({
+      imports: [MemoryCardComponent],
+      providers: [
+        provideZonelessChangeDetection(),
+        provideRouter([{ path: '**', children: [] }]),
+        {
+          provide: AgentEntityService,
+          useValue: {
+            resolve: vi.fn(() =>
+              of([{ id: 'e-1', user_id: 'u-1', key: 'rex', title: 'Rex', body: 'A dog.', created_at: '', updated_at: '' }]),
+            ),
+          },
+        },
+      ],
+    }).compileComponents();
+    const fixture = TestBed.createComponent(MemoryCardComponent);
+    fixture.componentRef.setInput('memory', makeVm({ content: 'Walks [[Rex]] every morning.' }));
+    fixture.detectChanges();
+    await fixture.whenStable();
+    await Promise.resolve();
+    fixture.detectChanges();
+
+    const content = fixture.nativeElement.querySelector('.memory-card__content') as HTMLElement;
+    expect(content.textContent).toBe('Walks Rex every morning.');
+    const link = content.querySelector('a.entity-link') as HTMLAnchorElement;
+    expect(link.getAttribute('href')).toBe('/memories?status=entities&entity=Rex');
+
+    const focusSpy = vi.spyOn(fixture.componentInstance.focus, 'emit');
+    link.click();
+    expect(focusSpy).not.toHaveBeenCalled();
   });
 });

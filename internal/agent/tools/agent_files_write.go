@@ -69,7 +69,7 @@ var AgentFileWriteToolSpec = FunctionToolSpec{
 		},
 		"content": map[string]interface{}{
 			"type":        "string",
-			"description": "The text to write (create) or add (append).",
+			"description": "The text to write (create) or add (append). In Markdown, refer to a person, place or project that has an entity in the entity wiki as [[Name]] (its entity name); the user sees it as a link to that entity's page.",
 		},
 		"diff": map[string]interface{}{
 			"type":        "string",

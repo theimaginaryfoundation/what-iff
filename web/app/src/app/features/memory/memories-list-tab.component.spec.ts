@@ -615,6 +615,12 @@ describe('MemoriesListTabComponent status tabs and Summaries read-only enforceme
     expect(host.querySelector('[data-testid="memory-entities-tab"]')?.getAttribute('aria-selected')).toBe('true');
   });
 
+  it('on Entities: hands a followed [[link]]’s entity name to the entity list', async () => {
+    const view = makeViewService({ filters: { status: 'entities' } });
+    const { component } = await createComponent({ view, queryParams: of({ status: 'entities', entity: ' Project Orchard ' }) });
+    expect(component.entityLinkQuery()).toBe('Project Orchard');
+  });
+
   it('reflects the active status tab via aria-selected and the active class', async () => {
     const view = makeViewService({ filters: { status: 'inactive' } });
     const { fixture } = await createComponent({ view });

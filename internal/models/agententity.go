@@ -90,6 +90,18 @@ func NormalizeEntityKey(key string) (string, error) {
 	return norm, nil
 }
 
+// MaxEntityResolveNames bounds how many [[Name]] links one resolve request may look up.
+const MaxEntityResolveNames = 200
+
+// EntityLinkName is the entity name of a [[link]]'s inner text: "Name" for [[Name]] and for
+// [[Name|shown text]], where the text after the first "|" is only what the reader sees.
+func EntityLinkName(inner string) string {
+	if i := strings.IndexByte(inner, '|'); i >= 0 {
+		inner = inner[:i]
+	}
+	return EntityTitle(inner)
+}
+
 // EntityTitle is the display form of key: trimmed with inner whitespace collapsed, case kept.
 func EntityTitle(key string) string {
 	return strings.Join(strings.Fields(key), " ")
