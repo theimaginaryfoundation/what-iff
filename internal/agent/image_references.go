@@ -288,6 +288,24 @@ func (c *chatContext) pendingTurnFiles() []*models.FileAttachment {
 	return append([]*models.FileAttachment(nil), c.turnFiles...)
 }
 
+// editPendingTurnFile applies edit to the latest file made this turn under name (ignoring case),
+// under the lock, and reports whether there was one (tools.EditPendingTurnFile). The reply saves the
+// same attachment, so move_files can rename or file it before it is stored.
+func (c *chatContext) editPendingTurnFile(name string, edit func(*models.FileAttachment) error) (bool, error) {
+	if c == nil {
+		return false, nil
+	}
+	name = strings.TrimSpace(name)
+	c.turnFilesMu.Lock()
+	defer c.turnFilesMu.Unlock()
+	for i := len(c.turnFiles) - 1; i >= 0; i-- {
+		if att := c.turnFiles[i]; att != nil && name != "" && strings.EqualFold(att.Name, name) {
+			return true, edit(att)
+		}
+	}
+	return false, nil
+}
+
 // turnImage is the image made this turn under name (ignoring case), or nil.
 func (c *chatContext) turnImage(name string) *models.FileAttachment {
 	c.turnFilesMu.Lock()

@@ -116,3 +116,33 @@ func TestRememberTurnFiles_SkipsContextOnly(t *testing.T) {
 	require.Nil(t, c.turnImage("fetched.png"))
 	require.NotNil(t, c.turnImage("MADE.png"))
 }
+
+// The use case behind what-iff#547: the agent files and renames an image it just made, in the same
+// turn. move_files edits the attachment the reply will save, so the saved row carries the new name
+// and folder, and later calls this turn find it by the new name.
+func TestSameTurn_MoveFilesRenamesAndFilesAnImageMadeThisTurn(t *testing.T) {
+	a := sameTurnFetchAgent(t)
+	a.moveFilesTool = agenttools.NewMoveFilesTool(nil, zap.NewNop()) // nothing stored yet: the store is never reached
+	chat := &models.Chat{ID: uuid.New(), UserID: uuid.New(), PersonalityID: uuid.New()}
+	chatCtx := offering(&chatContext{chat: chat}, agenttools.GenerateImageToolSpec.Name, agenttools.MoveFilesToolSpec.Name, agenttools.RecallToolSpec.Name)
+
+	results, _, made := a.executeToolUses(context.Background(), chatCtx, 0, []provider.ToolUse{{
+		ID: "gen", Name: agenttools.GenerateImageToolSpec.Name, Input: []byte(`{"prompt":"a self-portrait"}`),
+	}})
+	require.Len(t, made, 1)
+	name := generatedImageName(t, results[0].Output)
+
+	in, _ := json.Marshal(map[string]any{"ids": []string{name}, "name": "vix-self-portrait", "folder": "Vix/Portraits"})
+	results, _, _ = a.executeToolUses(context.Background(), chatCtx, 1, []provider.ToolUse{{ID: "mv", Name: agenttools.MoveFilesToolSpec.Name, Input: in}})
+	require.Len(t, results, 1)
+	require.False(t, results[0].IsErr, results[0].Output)
+	require.Contains(t, results[0].Output, `"success":true`)
+
+	require.Equal(t, "vix-self-portrait.png", made[0].Name, "the attachment the reply saves is renamed")
+	require.Equal(t, "vix/portraits", made[0].Folder, "and filed in the folder it will be saved in")
+
+	results, _, fetched := a.executeToolUses(context.Background(), chatCtx, 2, []provider.ToolUse{fetchUse("fetch", "vix-self-portrait.png")})
+	require.False(t, results[0].IsErr, results[0].Output)
+	require.Len(t, fetched, 1, "found under its new name")
+	require.NotNil(t, chatCtx.turnImage("vix-self-portrait.png"), "reference_images finds it under the new name too")
+}

@@ -128,6 +128,7 @@ Provider-neutral function tool catalog plus concrete tool implementations, JSON 
   The model sees it, and the reply shows it to the person as a reference row (`Datastore.CreateContextReference`) instead of a fresh copy, so it adds nothing to the gallery and the Discord relay does not post it.
 - **`find_context` fetches files made earlier in the turn (`recall_turn_files.go`, what-iff#547):** a tool's output file has no row or ID until the reply is saved, so the agent loop passes the turn's pending files on the context (`WithPendingTurnFiles`) and fetch by name checks them before the store (the file just made wins a name clash).
   An image comes back `ContextOnly` with no ID (so it is not saved twice), text inline like an unchunked file, anything else as a note to fetch it next turn; near misses list pending names among the suggestions.
+  `move_files` reaches them too: a name in `ids` that is not an id names a pending file, and the rename or folder is applied to the attachment the reply saves (`WithPendingTurnFileEditor`), with the same name rule as `RenameGalleryFile`.
   Fetch by ID cannot reach such a file: it has none until it is saved.
 
 ## Testing

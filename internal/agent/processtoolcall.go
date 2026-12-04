@@ -96,6 +96,9 @@ func (a *Agent) toolHandlers(chatCtx *chatContext) map[string]toolHandler {
 			return out, nil, err
 		},
 		tools.MoveFilesToolSpec.Name: func(ctx context.Context, input []byte) (string, []*models.FileAttachment, error) {
+			// Files made earlier in the turn are not stored yet: move_files renames and files them by
+			// name before the reply saves them (what-iff#547).
+			ctx = tools.WithPendingTurnFileEditor(ctx, chatCtx.editPendingTurnFile)
 			out, err := a.moveFilesTool.Move(ctx, chatCtx.chat, input)
 			return out, nil, err
 		},

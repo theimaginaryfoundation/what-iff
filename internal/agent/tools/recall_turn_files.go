@@ -38,6 +38,26 @@ func pendingTurnFilesFrom(ctx context.Context) []*models.FileAttachment {
 	return files()
 }
 
+// EditPendingTurnFile applies edit to the file made earlier in this turn named name (ignoring case;
+// the latest when a name was made twice), under the turn's lock, and reports whether there was one.
+// The reply saves that same attachment, so a rename or folder set here is what gets stored.
+type EditPendingTurnFile func(name string, edit func(*models.FileAttachment) error) (bool, error)
+
+type editPendingTurnFileKey struct{}
+
+// WithPendingTurnFileEditor lets move_files rename and file this turn's not-yet-saved files.
+func WithPendingTurnFileEditor(ctx context.Context, edit EditPendingTurnFile) context.Context {
+	if edit == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, editPendingTurnFileKey{}, edit)
+}
+
+func pendingTurnFileEditorFrom(ctx context.Context) EditPendingTurnFile {
+	edit, _ := ctx.Value(editPendingTurnFileKey{}).(EditPendingTurnFile)
+	return edit
+}
+
 // pendingTurnFile is the file made earlier in this turn named name (ignoring case), or nil. When
 // a name was made twice the latest wins: it is the one the model most recently saw.
 func pendingTurnFile(ctx context.Context, name string) *models.FileAttachment {
