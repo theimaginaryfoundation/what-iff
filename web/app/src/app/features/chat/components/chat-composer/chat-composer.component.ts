@@ -662,7 +662,7 @@ let nextPreviewId = 0;
           #slashMenu
           [open]="slashOpen()"
           [commands]="filteredCommands()"
-          (selected)="runCommand($event)"
+          (selected)="runMenuCommand($event)"
           (closed)="slashOpen.set(false)"
         />
       </div>
@@ -1923,6 +1923,21 @@ export class ChatComposerComponent {
   onSubmit(event: Event): void {
     event.preventDefault();
     this.submitDraft();
+  }
+
+  /**
+   * Runs a command picked from the slash menu. The menu stays open while the user types
+   * `/usage 30d`, so a panel command picked for the command already in the draft keeps
+   * the typed words as its arguments. Built-in commands take none.
+   */
+  runMenuCommand(command: SlashCommand): void {
+    if (!isChatPanelCommand(command)) {
+      this.runCommand(command);
+      return;
+    }
+    const parsed = parseSlash(this.draft());
+    const typed = parsed.command ? resolveSlashCommand(parsed.command, this.commands) : null;
+    this.runCommand(command, typed?.id === command.id ? parsed.args : []);
   }
 
   runCommand(command: SlashCommand, args: readonly string[] = []): void {

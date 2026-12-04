@@ -173,6 +173,36 @@ describe('ChatComposerComponent panel commands', () => {
     expect(panels.active()).toBeNull();
   });
 
+  it('keeps the typed arguments when Enter picks the command from the open menu', async () => {
+    const { fixture, panels } = await setup();
+    const sent = vi.fn();
+    fixture.componentInstance.send.subscribe(sent);
+    const textarea = fixture.nativeElement.querySelector('textarea') as HTMLTextAreaElement;
+    textarea.value = '/stats 30d';
+    textarea.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+    expect(fixture.componentInstance.slashOpen()).toBe(true);
+
+    textarea.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', cancelable: true }));
+    fixture.detectChanges();
+
+    expect(sent).not.toHaveBeenCalled();
+    expect(panels.active()?.command.id).toBe('stats');
+    expect(panels.active()?.args).toEqual(['30d']);
+    expect(fixture.componentInstance.draft()).toBe('');
+  });
+
+  it('gives a menu-picked panel command no arguments when the draft names another command', async () => {
+    const { fixture, panels } = await setup();
+    fixture.componentRef.setInput('draft', '/emoji party');
+    fixture.detectChanges();
+
+    fixture.componentInstance.runMenuCommand(STATS);
+
+    expect(panels.active()?.command).toBe(STATS);
+    expect(panels.active()?.args).toEqual([]);
+  });
+
   it('opens the panel when the command is picked from the menu', async () => {
     const { fixture, panels } = await setup();
     fixture.componentInstance.runCommand(STATS);
