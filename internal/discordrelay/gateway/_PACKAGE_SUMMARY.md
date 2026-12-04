@@ -13,7 +13,8 @@ Holds one Discord Gateway (websocket) connection per active bot, on exactly one 
   Either takes the bot off the active list, so it is not redialled every reconcile; other dial errors leave it active for the next one.
 - **`DiscordgoDialer`:** opens a discordgo session with the guild and guild-message intents (plus Message Content when the application has it) and converts each `MESSAGE_CREATE` with `ToInbound`, resolving a Discord thread to its parent channel and carrying the bound channel's current name from the state cache.
   A renamed channel (`CHANNEL_UPDATE`, not threads) goes to `Sink.ChannelRenamed` (ADR 0x031), and each server's channels at connect (`GUILD_CREATE`, mapped by `GuildChannelNames`) to `Sink.ChannelsSeen`, so renames made while no connection was open are picked up (what-iff#353).
-- **`Handlers`:** a connection's callbacks (`Message`, `ChannelRenamed`, `ChannelsSeen`), which the `Dialer` receives. `Bot` carries its `OwnerID` so the sink can read the owner's bindings.
+- **`Handlers`:** a connection's callbacks (`Message`, `ChannelRenamed`, `ChannelsSeen`), which the `Dialer` receives.
+  `Bot` carries its `OwnerID` so the sink can read the owner's bindings.
 - **Lockers:** `AdvisoryLocker` (the datastore's Postgres advisory lock, key `DefaultLockKey` = 80920032) and `SingleInstanceLocker` (always leads; one process only), both aliases of `relaykit`'s.
 
 ## Dependencies
