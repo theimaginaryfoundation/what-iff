@@ -261,26 +261,39 @@ func (r *imageResolver) knownNames() string {
 	return "; images here: " + strings.Join(names, ", ")
 }
 
-// rememberTurnImages keeps the images a tool made this turn for later reference_images.
-func (c *chatContext) rememberTurnImages(atts []*models.FileAttachment) {
+// rememberTurnFiles keeps the files a tool made this turn, until the reply saves them, for later
+// calls in the turn: images as reference_images, and every file for find_context's fetch mode
+// (pendingTurnFiles). A file a tool only fetched for the model to look at (ContextOnly) is already
+// stored and is not one of them.
+func (c *chatContext) rememberTurnFiles(atts []*models.FileAttachment) {
 	if c == nil {
 		return
 	}
-	c.turnImagesMu.Lock()
-	defer c.turnImagesMu.Unlock()
+	c.turnFilesMu.Lock()
+	defer c.turnFilesMu.Unlock()
 	for _, att := range atts {
-		if att != nil && strings.HasPrefix(att.FileType, models.ImageMIMEPrefix) && att.FileContent != "" {
-			c.turnImages = append(c.turnImages, att)
+		if att != nil && !att.ContextOnly && strings.TrimSpace(att.FileContent) != "" {
+			c.turnFiles = append(c.turnFiles, att)
 		}
 	}
 }
 
+// pendingTurnFiles is a snapshot of the files tools made this turn (see rememberTurnFiles).
+func (c *chatContext) pendingTurnFiles() []*models.FileAttachment {
+	if c == nil {
+		return nil
+	}
+	c.turnFilesMu.Lock()
+	defer c.turnFilesMu.Unlock()
+	return append([]*models.FileAttachment(nil), c.turnFiles...)
+}
+
 // turnImage is the image made this turn under name (ignoring case), or nil.
 func (c *chatContext) turnImage(name string) *models.FileAttachment {
-	c.turnImagesMu.Lock()
-	defer c.turnImagesMu.Unlock()
-	for _, att := range c.turnImages {
-		if strings.EqualFold(att.Name, name) {
+	c.turnFilesMu.Lock()
+	defer c.turnFilesMu.Unlock()
+	for _, att := range c.turnFiles {
+		if strings.HasPrefix(att.FileType, models.ImageMIMEPrefix) && strings.EqualFold(att.Name, name) {
 			return att
 		}
 	}
@@ -288,11 +301,13 @@ func (c *chatContext) turnImage(name string) *models.FileAttachment {
 }
 
 func (c *chatContext) turnImageNames() []string {
-	c.turnImagesMu.Lock()
-	defer c.turnImagesMu.Unlock()
-	names := make([]string, 0, len(c.turnImages))
-	for _, att := range c.turnImages {
-		names = append(names, att.Name)
+	c.turnFilesMu.Lock()
+	defer c.turnFilesMu.Unlock()
+	names := make([]string, 0, len(c.turnFiles))
+	for _, att := range c.turnFiles {
+		if strings.HasPrefix(att.FileType, models.ImageMIMEPrefix) {
+			names = append(names, att.Name)
+		}
 	}
 	return names
 }
