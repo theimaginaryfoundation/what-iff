@@ -40,6 +40,23 @@ type messageContextBuilder struct {
 	// memoryIDLookup re-checks persisted memory ids against the chat a sandboxed turn replays them
 	// into; nil uses ds.
 	memoryIDLookup memoryIDLookup
+	// activeMemoryLookup re-checks persisted memory ids an ordinary chat replays against the
+	// memories still active; nil uses ds.
+	activeMemoryLookup activeMemoryLookup
+	// expressionStateLookup reads where generate_expressions' candidates stand for the replay of its
+	// results; nil uses ds.
+	expressionStateLookup expressionStateLookup
+}
+
+// expressionLookup is expressionStateLookup, or ds, or nil when there is neither.
+func (b *messageContextBuilder) expressionLookup() expressionStateLookup {
+	if b.expressionStateLookup != nil {
+		return b.expressionStateLookup
+	}
+	if b.ds == nil {
+		return nil
+	}
+	return b.ds
 }
 
 func newMessageContextBuilder(ds *datastore.Datastore, tel *telemetry.Telemetry, fileStore storage.FileStore, loadHistoryOverride func(ctx context.Context, userID, chatID, excludeMessageID uuid.UUID, pageSize int, minDate *time.Time, logContext string) []*models.ChatMessage, expressionThumbCache *expressionPortraitThumbCache) (*messageContextBuilder, error) {
@@ -360,7 +377,10 @@ func (b *messageContextBuilder) buildHistoryContext(ctx context.Context, userID 
 	// compressed into the checkpoint summary, so replaying old tool dumps there would
 	// only add noise. Ages are measured in assistant turns within this window. Appended
 	// after the (cacheable) history turns so the block never fragments the cache prefix.
-	appendPersistedToolResults(modelCtx, selectPersistedToolResults(assistantTurnsFromHistory(history)))
+	// generate_expressions results say what the person has since kept or discarded on the card.
+	turns := withExpressionCandidateStates(ctx, b.expressionLookup(), userID, assistantTurnsFromHistory(history))
+	appendPersistedToolResults(modelCtx, selectPersistedToolResults(turns))
+	appendMCPAppModelContexts(modelCtx, mcpAppModelContexts(history))
 
 	return modelCtx, carryOver, history, nil
 }

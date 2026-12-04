@@ -67,6 +67,10 @@ import { SpeechAutoplayService } from '../../core/services/speech-autoplay.servi
 import { Mood } from '../../core/models/mood.model';
 import { InheritedTurnSettings, effectiveReasoningEffort, resolveEffectiveTurnSettings } from '../../core/models/turn-settings.model';
 import { BackgroundNoticesComponent } from './components/background-notices/background-notices.component';
+import { ExpressionRunsService } from '../../core/services/expression-runs.service';
+import { ExpressionRunsTracker } from './expression-runs-tracker';
+import { expressionJobIdsShown, withExpressionRuns } from './helpers/expression-runs.helpers';
+import { GENERATE_EXPRESSIONS_TOOL } from './components/expression-candidates-card/expression-candidates-card.helpers';
 import { ChatSendOutletComponent } from '../../extensions/chat-send-outlet.component';
 import { DiscordComposerToggleComponent } from '../discord/discord-composer-toggle.component';
 import { BuzzComposerToggleComponent } from '../buzz/buzz-composer-toggle.component';
@@ -74,6 +78,7 @@ import { SlackComposerToggleComponent } from '../slack/slack-composer-toggle.com
 import { ThreadListService } from '../../core/services/thread-list.service';
 import { ThreadListPanelComponent } from './components/thread-list-panel/thread-list-panel.component';
 import { ContextPanelService, ContextPanelTab } from './services/context-panel.service';
+import { ThreadSandboxService } from './services/thread-sandbox.service';
 import { FileWorkspaceService } from '../file-workspace/file-workspace.service';
 import { ScratchpadService } from './services/scratchpad.service';
 import { ContextPanelToggleComponent } from './components/context-panel/context-panel-toggle.component';
@@ -87,6 +92,7 @@ import {
   FileIconComponent,
   LayersIconComponent,
   NoteIconComponent,
+  ShieldIconComponent,
   WrenchIconComponent,
   XIconComponent,
 } from '../../shared/ui/icons/icons';
@@ -133,6 +139,7 @@ const DEFAULT_ASSISTANT_ACCENT = 'hsl(220 70% 50%)';
     LayersIconComponent,
     FileIconComponent,
     NoteIconComponent,
+    ShieldIconComponent,
     WrenchIconComponent,
     XIconComponent,
   ],
@@ -163,15 +170,40 @@ export class ChatPageComponent implements OnInit, OnDestroy {
   private readonly subscriptions = new Subscription();
   readonly threadList = inject(ThreadListService);
   readonly contextPanel = inject(ContextPanelService);
+  private readonly threadSandbox = inject(ThreadSandboxService);
   private readonly scratchpad = inject(ScratchpadService);
   private readonly mcpApps = inject(McpAppService);
 
   readonly models = toSignal(this.modelService.models$, { initialValue: [] });
   /** What the composer says while a scheduled job's run holds the thread (ADR 0x039), else null. */
   readonly composerBusyNotice = computed(() => (this.session.jobRunActive() ? JOB_RUN_COMPOSER_NOTICE : null));
+  /** The chat's agent expression runs, for cards whose tool call a stopped turn never saved. */
+  private readonly expressionRuns = new ExpressionRunsTracker(inject(ExpressionRunsService));
+  /** The live turn's generate_expressions calls and their status: a change reloads the runs. */
+  private readonly liveExpressionCalls = computed(() =>
+    this.session
+      .liveToolCalls()
+      .filter(call => call.name === GENERATE_EXPRESSIONS_TOOL)
+      .map(call => `${call.id}:${call.status}`)
+      .join(','),
+  );
+  private readonly loadExpressionRuns = effect(() => {
+    const chatId = this.session.thread()?.id ?? null;
+    this.session.settledTurns();
+    this.liveExpressionCalls();
+    untracked(() => void this.expressionRuns.load(chatId));
+  });
+
   readonly groups = computed(() => {
     const messages = this.session.messages();
     let grouped = groupMessages(messages);
+    grouped = withExpressionRuns(
+      grouped,
+      this.expressionRuns.runs(),
+      expressionJobIdsShown(messages, this.session.liveToolCalls()),
+      messages[0]?.sent_at ?? null,
+      this.session.hasMoreOlderMessages(),
+    );
     const threadId = this.session.thread()?.id;
     const jobRun = this.session.jobRun();
     const jobPending = this.session.assistantJobPending();
@@ -927,12 +959,12 @@ ${text}`
     }
   }
 
-  /** Reveals the Memories tab, where the thread's sandbox is set (never toggles closed). */
-  openSandboxSettings(): void {
-    this.contextPanel.setActiveTab('memories');
-    this.contextPanel.setDesktopVisible(true);
-    if (this.contextPanel.isMobileViewport()) {
-      this.contextPanel.openMobile();
+  /** The header shield: asks to take this thread out of its sandbox (the same confirmation as the Memories panel). */
+  async removeFromSandbox(): Promise<void> {
+    const result = await this.threadSandbox.leave(this.session.thread());
+    // The owner just confirmed an irreversible change: a failed save must not pass silently.
+    if (result.status === 'failed') {
+      await this.confirmation.alert({ title: "Couldn't remove from sandbox", message: result.message, type: 'danger' });
     }
   }
 

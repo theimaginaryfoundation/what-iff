@@ -53,6 +53,15 @@ describe('mediaJobBannerCopy', () => {
     expect(other?.hint).toContain('Only one image job');
   });
 
+  it("shows an agent's candidate run everywhere, pointing at the chat card", () => {
+    const agentRun = { ...candidateRun, expression_origin: 'agent' as const };
+    for (const page of ['p1', 'p2', undefined]) {
+      const copy = mediaJobBannerCopy(agentRun, page);
+      expect(copy?.title).toBe('Generating expressions for Fox in a chat…');
+      expect(copy?.hint).toContain('card in the chat');
+    }
+  });
+
   it('keeps default-grid copy for default runs', () => {
     const copy = mediaJobBannerCopy({ ...candidateRun, expression_mode: 'default' }, 'p1');
     expect(copy?.title).toContain('default expressions');

@@ -25,6 +25,16 @@ type agentTestHooks struct {
 	PromptTimeout time.Duration
 	// SteerStore replaces the datastore behind steering (ADR 0x042).
 	SteerStore steerStore
+	// GenerateExpressionCandidates replaces the image work of a candidate run (the grid render and
+	// uploads), so the job and billing around it can be tested without a provider.
+	GenerateExpressionCandidates func(ctx context.Context, userID, personalityID uuid.UUID, keys []string, referenceImageID *uuid.UUID) ([]ExpressionCandidate, error)
+	// ExpressionStore replaces the datastore behind generate_expressions.
+	ExpressionStore expressionToolStore
+	// PersonalityStore replaces the datastore behind create_personality / update_personality.
+	PersonalityStore personalityToolStore
+	// GeneratePersonality replaces the personality generator's model call (input is the user
+	// message it would send).
+	GeneratePersonality func(ctx context.Context, input string) (*GeneratePersonalityResult, error)
 }
 
 func (h agentTestHooks) anySet() bool {
@@ -34,7 +44,11 @@ func (h agentTestHooks) anySet() bool {
 		h.ImageGenerationPreference != nil ||
 		h.PromptStore != nil ||
 		h.PromptTimeout != 0 ||
-		h.SteerStore != nil
+		h.SteerStore != nil ||
+		h.GenerateExpressionCandidates != nil ||
+		h.ExpressionStore != nil ||
+		h.PersonalityStore != nil ||
+		h.GeneratePersonality != nil
 }
 
 // assertNoTestHooksInProduction panics if any test hook is set outside of `go test`.

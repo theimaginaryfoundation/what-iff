@@ -24,6 +24,8 @@ Maps **`ModelContext`** (ordered prompt segments) to OpenAI Responses and Anthro
 - **OpenAI:** `RenderOpenAIInputItems`, `ModelContext.BuildOpenAIResponseParams`, `OpenAIProvider`, `OpenAIAdapter`, `ProcessResponseOutput` (assistant text extraction / dedup), `BuildOpenAITools`, image generation helpers, file-attachment upload helpers.
   **`SegmentKindUserMessage` with `RoleDeveloper` and images** (expression continuity portrait) is rendered as **two** input items—developer text plus a **user** message carrying `input_image`, because the Responses API allows images only under the user role for message parts.
 - **Claude:** `BuildClaudeParams`, `ClaudeProvider`, `ClaudeAdapter`, `ClaudeFunctionTool`, `ExtractClaudeText`, `ExtractClaudeBetaText`, `UnmarshalClaudeTextJSON`.
+  `ClaudeFunctionTool` sets `additionalProperties: false` on every nested object schema only for strict tools, which Anthropic requires.
+  Non-strict tools, MCP tools among them, keep nested schemas as declared, so a free-form map stays open.
 - **Per-round tool scoping (`tool_scope.go`):** every agent adapter implements the optional `ToolScoper` (`ScopeTools(hidden)`).
   It keeps the full tool list it was built with and, before each call, sends only the function tools `hidden` does not exclude; non-function tools such as a vendor's native web search are always kept.
   The agent uses it to send only loaded MCP and loadable built-in tools (see `internal/agent` package summary).
@@ -51,7 +53,11 @@ Maps **`ModelContext`** (ordered prompt segments) to OpenAI Responses and Anthro
   When a text-delta handler is attached, Gemini and the other Chat Completions providers stream via `streamChatCompletion`, which accumulates content, tool calls, and final usage; function tools use `OpenAIChatCompletionFunctionTool` / `GeminiFunctionTool`.
   **Streamed tool calls carry no raw JSON** (the accumulator rebuilds them from deltas), so `geminiToolCallToParam` reconstructs the request param from the decoded fields (`geminiToolCallParamFromFields`) rather than the SDK's `ToParam()`, whose empty raw-JSON override otherwise fails to marshal ("unexpected end of JSON input") on the next round — the failure image-gen turns reliably hit, since every Gemini turn streams and image-gen is a guaranteed single tool call.
   The accumulator also drops Google's non-standard `extra_content.google.thought_signature`, which Google **requires** echoed back on the assistant tool-call turn (else a 400 "Function call is missing a thought_signature").
-  `GeminiProvider.CallStreaming` recovers it per tool-call index from the raw deltas (via `streamChatCompletionCapturing`'s `onToolCallDelta` hook) and the adapter re-attaches it in `geminiAssistantToolCallMessage`.
+  `GeminiProvider.CallStreaming` recovers it per tool-call slot from the raw deltas (via `streamChatCompletionCapturing`'s `onToolCallDelta` hook) and the adapter re-attaches it in `geminiAssistantToolCallMessage`.
+  **Parallel tool calls without an index:** Google's endpoint sends each parallel call complete, in its own chunk, with an `id` and no `index`.
+  The accumulator reads a missing index as 0 and would append every call onto the first (names like `fetch_pageweb_search`, arguments `{…}{…}`, then a 400 on replay).
+  So `streamChatCompletionCapturing` gives each call its own slot before accumulating (`toolCallSlotter`): a new `id` starts a call, otherwise an `index` names one, otherwise the delta continues the previous call.
+  Contiguous 0-based indices (OpenAI's shape) map to themselves.
   Non-streaming responses keep it in their own raw JSON, so the raw path preserves it there.
   **Tool-call placeholder echo (#142):** Gemini rejects an assistant tool-call turn with empty content, so `geminiAssistantToolCallMessage` fills it with the internal `geminiToolCallContentPlaceholder` (`"[tool call]"`).
   That placeholder lives only in the in-turn outbound `params.Messages` (never persisted), but the model sees it as its own prior output and can imitate it, streaming it back as response text — which `runGeneration` would concatenate into the draft stream and saved message.
@@ -136,7 +142,7 @@ Maps **`ModelContext`** (ordered prompt segments) to OpenAI Responses and Anthro
 ## Dependencies
 
 - **Inbound:** `internal/agent` (message handling, loops), `internal/agentjobs/schedule` (schedule parsing via `UtilityCaller`).
-- **Outbound:** `internal/datastore` (OpenAI provider for some ops), OpenAI and Anthropic SDKs, `internal/netguard` (the public-only client for provider audio links), `go.uber.org/zap`.
+- **Outbound:** `internal/datastore` (OpenAI provider for some ops), OpenAI and Anthropic SDKs, `internal/openaierr`, `internal/netguard` (the public-only client for provider audio links), `go.uber.org/zap`.
 
 ## Mock directives
 
@@ -180,6 +186,14 @@ Maps **`ModelContext`** (ordered prompt segments) to OpenAI Responses and Anthro
   `response.failed` and `error` return descriptive errors carrying the provider's code/message/response-id.
   Only a stream that ends with `stream.Err()==nil` and none of those events is treated as a truncated/dropped stream.
   Capturing only `response.completed` was the root cause of the opaque "stream finished without response.completed event" (issue #132).
+- **openai-go must be v3.51 or later.**
+  Earlier `ssestream` decoders dispatched a frame with no `data:` line (an SSE `: keepalive` comment sent during a long reasoning silence, or a bare `event:` line) as an empty event, so `json.Unmarshal` failed the turn with "unexpected end of JSON input".
+  Pinned by `TestResponsesNewStreaming_DataLessFramesAreIgnored`.
+- **Provider error text comes from `internal/openaierr`.**
+  From v3.51, openai-go's `Error()` is a bare status ("OpenAI API error: 400 Bad Request"), without the body.
+  The matchers that read provider wording (`parseSafetyViolation`, `IsContextOverflowError`, `isOpenAISummaryVerificationError`) read `openaierr.Text(err)`, and `retryLLMCall`, the Chat Completions calls and the image calls return `openaierr.WithDetail(err)`, so logs and stored errors still say what the provider said.
+  `openai_error_text_test.go` uses errors the SDK builds from a real response; a hand-made error would hide a regression.
+  `ResponseInputItemParamOfFunctionCallOutput` no longer takes the call ID either, so `AppendToolResults` sets `CallID` itself.
 - **One retry layer per call (`retry.go`).**
   OpenAI Responses (`callWithRetry`, streaming and not) and Claude streaming retry in `retryLLMCall`: at most `llmMaxAttempts` (3) attempts, 65s/100s waits after a 429 and 5s/30s after a 5xx or connection error, shortened by a smaller `Retry-After`/`Retry-After-Ms`.
   Every request inside the loop passes `option.WithMaxRetries(0)`, so the SDK doesn't retry underneath it (before, one call could make about 9 HTTP attempts).

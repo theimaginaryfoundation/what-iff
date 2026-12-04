@@ -208,6 +208,9 @@ func (d *Datastore) AuthenticateWebhookToken(ctx context.Context, rawToken strin
 	}
 
 	owner := entToken.Edges.Owner
+	if owner.DeletionScheduledFor != nil {
+		return nil, ErrAccountPendingDeletion
+	}
 	roleName := "user"
 	for _, role := range owner.Edges.Roles {
 		if role.Name == "super_admin" || role.Name == "admin" {

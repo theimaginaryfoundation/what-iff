@@ -19,22 +19,24 @@ type (
 	AgentPromptAnswer   = modeltypes.AgentPromptAnswer
 	AgentPromptResponse = modeltypes.AgentPromptResponse
 	AgentPromptView     = modeltypes.AgentPromptView
+	AgentPromptChange   = modeltypes.AgentPromptChange
 )
 
 const (
-	AgentPromptSourceAgent       = modeltypes.AgentPromptSourceAgent
-	AgentPromptSourceElicitation = modeltypes.AgentPromptSourceElicitation
-	AgentPromptKindQuestions     = modeltypes.AgentPromptKindQuestions
-	AgentPromptKindApproval      = modeltypes.AgentPromptKindApproval
-	AgentPromptKindForm          = modeltypes.AgentPromptKindForm
-	AgentPromptKindURL           = modeltypes.AgentPromptKindURL
-	AgentPromptPending           = modeltypes.AgentPromptPending
-	AgentPromptAnswered          = modeltypes.AgentPromptAnswered
-	AgentPromptExpired           = modeltypes.AgentPromptExpired
-	AgentPromptCancelled         = modeltypes.AgentPromptCancelled
-	AgentPromptAccept            = modeltypes.AgentPromptAccept
-	AgentPromptDecline           = modeltypes.AgentPromptDecline
-	AgentPromptCancel            = modeltypes.AgentPromptCancel
+	AgentPromptSourceAgent        = modeltypes.AgentPromptSourceAgent
+	AgentPromptSourceElicitation  = modeltypes.AgentPromptSourceElicitation
+	AgentPromptSourceToolApproval = modeltypes.AgentPromptSourceToolApproval
+	AgentPromptKindQuestions      = modeltypes.AgentPromptKindQuestions
+	AgentPromptKindApproval       = modeltypes.AgentPromptKindApproval
+	AgentPromptKindForm           = modeltypes.AgentPromptKindForm
+	AgentPromptKindURL            = modeltypes.AgentPromptKindURL
+	AgentPromptPending            = modeltypes.AgentPromptPending
+	AgentPromptAnswered           = modeltypes.AgentPromptAnswered
+	AgentPromptExpired            = modeltypes.AgentPromptExpired
+	AgentPromptCancelled          = modeltypes.AgentPromptCancelled
+	AgentPromptAccept             = modeltypes.AgentPromptAccept
+	AgentPromptDecline            = modeltypes.AgentPromptDecline
+	AgentPromptCancel             = modeltypes.AgentPromptCancel
 )
 
 // AgentPrompt is a stored prompt (ent AgentPrompt).

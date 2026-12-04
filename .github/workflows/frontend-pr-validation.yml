@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - 'web/app/**'
+      - 'web/preview/**'
       - '.github/workflows/frontend-pr-validation.yml'
       # e2e/sdk/schema.d.ts is generated from the root spec, so a PR touching
       # only openapi.yaml is exactly the one that can introduce drift. Without
@@ -21,6 +22,7 @@ on:
     branches: [main]
     paths:
       - 'web/app/**'
+      - 'web/preview/**'
       - '.github/workflows/frontend-pr-validation.yml'
       # e2e/sdk/schema.d.ts is generated from the root spec, so a PR touching
       # only openapi.yaml is exactly the one that can introduce drift. Without
@@ -120,6 +122,11 @@ jobs:
       - name: Test the design review report
         run: make design-review-test
 
+      # The preview site's worker and host page (ADR 0x050 §3) run outside the app, so its unit
+      # suite doesn't see them: path decoding, the policy they carry, ranges and the host's checks.
+      - name: Test the preview site
+        run: make preview-site-test
+
       - name: TypeScript type checking
         working-directory: web/app
         run: |
@@ -151,3 +158,9 @@ jobs:
           echo "Verifying production build..."
           npm run build:prod
           echo "✅ Production build successful"
+
+      # The share site (ADR 0x051 §5) is a second application of this workspace: only its own build
+      # catches a break in its angular.json project, tsconfig or the viewers it loads.
+      - name: Verify share site build
+        working-directory: web/app
+        run: npm run build:share:docker

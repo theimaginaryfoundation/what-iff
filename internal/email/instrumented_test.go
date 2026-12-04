@@ -20,6 +20,21 @@ func (f *fakeSender) SendExportReady(context.Context, string, ExportReadyData) e
 	return f.err
 }
 
+func (f *fakeSender) SendAccountDeletionCode(context.Context, string, AccountDeletionCodeData) error {
+	f.calls++
+	return f.err
+}
+
+func (f *fakeSender) SendAccountDeletionScheduled(context.Context, string, AccountDeletionScheduledData) error {
+	f.calls++
+	return f.err
+}
+
+func (f *fakeSender) SendAccountDeletionCancelled(context.Context, string, AccountDeletionCancelledData) error {
+	f.calls++
+	return f.err
+}
+
 func TestInstrumentRecordsSends(t *testing.T) {
 	tm := telemetrytest.UseGlobal(t)
 	ok := &fakeSender{}

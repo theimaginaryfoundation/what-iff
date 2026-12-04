@@ -36,6 +36,7 @@ type Store interface {
 	SetChatMessageBookmarked(ctx context.Context, userID, messageID uuid.UUID, bookmarked bool) (*models.ChatMessage, error)
 	ListChatMessageBookmarks(ctx context.Context, userID, chatID uuid.UUID) ([]*models.ChatMessage, error)
 	ListBackgroundNotices(ctx context.Context, userID, chatID uuid.UUID) ([]models.BackgroundNotice, error)
+	ListChatExpressionCandidateJobs(ctx context.Context, userID, chatID uuid.UUID, limit int) ([]*models.Job, error)
 	DismissBackgroundNotice(ctx context.Context, userID, chatID, id uuid.UUID) error
 	CreateFileAttachment(ctx context.Context, userID uuid.UUID, fileAttachment models.FileAttachment) (*models.FileAttachment, error)
 	// GetFileAttachment finds the file a document comment sent to the agent is on (ADR 0x046).
@@ -44,6 +45,10 @@ type Store interface {
 	// and says what it changed, so a send that fails can put it back (UndoFileEditGrant).
 	GrantFileEdit(ctx context.Context, userID, chatID, fileID uuid.UUID) (models.FileEditGrantChange, error)
 	UndoFileEditGrant(ctx context.Context, userID uuid.UUID, change models.FileEditGrantChange) error
+	// PageFilesWithin is the files a page loaded that are in its project folder, which a comment on
+	// the page grants (ADR 0x050 §5); GrantFileEdits grants them at once.
+	PageFilesWithin(ctx context.Context, userID uuid.UUID, folder string, ids []uuid.UUID, limit int) ([]uuid.UUID, error)
+	GrantFileEdits(ctx context.Context, userID, chatID uuid.UUID, ids []uuid.UUID) ([]models.FileEditGrantChange, error)
 	ListFileEditGrants(ctx context.Context, userID, chatID uuid.UUID) ([]models.FileEditGrant, error)
 	HasFileEditGrant(ctx context.Context, userID, chatID, fileID uuid.UUID) (bool, error)
 	RevokeFileEdit(ctx context.Context, userID, chatID, fileID uuid.UUID) error

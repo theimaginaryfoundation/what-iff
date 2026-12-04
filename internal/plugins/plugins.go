@@ -18,11 +18,13 @@ package plugins
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/gorilla/mux"
 	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
+	"github.com/theimaginaryfoundation/what-iff/internal/providerconnections"
 	"github.com/theimaginaryfoundation/what-iff/internal/storage"
 	"go.uber.org/zap"
 )
@@ -69,6 +71,38 @@ type Deps struct {
 	// The attachment it returns goes on the UserTurn's message. It is nil when the
 	// server was built without an agent; callers must check before use.
 	Attachments AttachmentIngester
+	// ProviderConnections manages a user's provider connections (ADR 0x027) for
+	// a plugin that provisions them on the user's behalf, from a backend that
+	// holds its users' keys, say. It checks a connection exactly as the routes
+	// do and keeps to the deployment's address policy. Where the deployment
+	// supplies the keys, it refuses connections to the built-in providers,
+	// whose models would run on the deployment's keys.
+	ProviderConnections *providerconnections.Provisioner
+	// AccountDeletion schedules and restores account deletions without the owner's emailed code,
+	// for a plugin entitled to decide for accounts it manages (a partner deleting a user it
+	// provisioned). Nil when the server has none; callers must check before use.
+	AccountDeletion AccountDeleter
+	// Completions makes one stateless model call on a user's behalf (messages in,
+	// text out; no chat, memory or tools), for plugins that offer model access
+	// outside a conversation. It is nil when the server was built without an
+	// agent; callers must check before use.
+	Completions Completer
+}
+
+// AccountDeleter schedules an account's deletion after the grace period, locking it at once, and
+// restores it until it is purged (internal/accountdeletion.Service).
+type AccountDeleter interface {
+	ScheduleWithoutCode(ctx context.Context, userID uuid.UUID) (time.Time, error)
+	Restore(ctx context.Context, userID uuid.UUID) error
+}
+
+// Completer makes one stateless model call as a user, on a model the user may use, through
+// the same provider paths and metering a chat turn on that model gets (models.CompletionRequest).
+// The errors are the agent's: models.ErrInvalidCompletionRequest, agent.ErrTurnModelUnavailable,
+// agent.ErrCompletionModelUnreachable, agent.ErrQuotaExceeded and *agent.CompletionCallError;
+// anything else is an internal failure.
+type Completer interface {
+	Complete(ctx context.Context, req models.CompletionRequest) (*models.Completion, error)
 }
 
 // UserTurn is one message to answer as if the user had sent it in the app.

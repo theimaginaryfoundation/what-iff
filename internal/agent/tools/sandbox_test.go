@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"entgo.io/ent/dialect"
 	entsql "entgo.io/ent/dialect/sql"
@@ -283,9 +284,12 @@ func TestUpdateScratchpad_Sandboxed_WritesTheSandboxScratchpad(t *testing.T) {
 	require.NoError(t, err)
 	st := NewScratchpadTool(ds, zap.NewNop())
 
+	// The note is appended to the sandbox's own notes (as #551 appends to a personality's), under a
+	// lock on the chat row; the personality's scratchpad is never read or written.
 	mock.ExpectBegin()
 	mock.ExpectQuery("SELECT .* FROM `chats`").WillReturnRows(sqlmock.NewRows([]string{"id", "context_scope"}).AddRow(chat.ID, "sandbox"))
 	mock.ExpectQuery("SELECT .* FROM `personalities`").WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(chat.PersonalityID))
+	mock.ExpectQuery("SELECT .* FROM `sandbox_scratchpads`").WillReturnRows(sqlmock.NewRows([]string{"id", "content"}).AddRow(uuid.New(), "earlier note"))
 	mock.ExpectQuery("INSERT INTO `sandbox_scratchpads`").WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(uuid.New()))
 	mock.ExpectCommit()
 
@@ -294,6 +298,9 @@ func TestUpdateScratchpad_Sandboxed_WritesTheSandboxScratchpad(t *testing.T) {
 	var res updateScratchpadToolResult
 	require.NoError(t, json.Unmarshal([]byte(out), &res))
 	require.True(t, res.Success, out)
+	require.Equal(t, utf8.RuneCountInString(datastore.JoinScratchpadNote("earlier note", "remember this")), res.ContentLength,
+		"the note is appended to the sandbox's notes, not written over them")
+	require.Equal(t, ScratchpadMaxChars, res.MaxLength)
 	require.NoError(t, mock.ExpectationsWereMet())
 }
 

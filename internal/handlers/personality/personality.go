@@ -4,11 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
-	"math"
 	"net/http"
-	"regexp"
 	"strings"
 	"time"
 
@@ -23,8 +20,6 @@ import (
 	"github.com/gorilla/mux"
 	"go.uber.org/zap"
 )
-
-var accentColorPattern = regexp.MustCompile(`^#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$`)
 
 // CreatePersonality creates a new personality
 func (h *Handler) CreatePersonality(w http.ResponseWriter, r *http.Request) {
@@ -43,30 +38,9 @@ func (h *Handler) CreatePersonality(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Validate required fields
-	if req.Name == "" {
-		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Personality name is required", nil)
+	if !h.validatePersonalityRequest(w, &req) {
 		return
 	}
-
-	if req.SystemPrompt == "" {
-		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "System prompt is required", nil)
-		return
-	}
-	if handlerutils.UTF16CodeUnitCount(req.SystemPrompt) > handlerutils.TextLimitHardMax {
-		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, models.ErrCodeSystemPromptTooLong,
-			fmt.Sprintf("System prompt exceeds maximum length of %d characters", handlerutils.TextLimitHardMax), nil)
-		return
-	}
-	if err := normalizeAndValidateStyling(&req); err != nil {
-		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, err.Error(), nil)
-		return
-	}
-	if err := req.TurnSettingValues.Validate(); err != nil {
-		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, err.Error(), nil)
-		return
-	}
-	req.TurnSettingValues = req.TurnSettingValues.Normalized()
 
 	// Create personality
 	personality, err := h.ds.CreatePersonality(r.Context(), userID, req)
@@ -296,30 +270,9 @@ func (h *Handler) UpdatePersonality(w http.ResponseWriter, r *http.Request) {
 	}
 	effortSent, loopSent := models.TurnSettingKeys(body)
 
-	// Validate required fields
-	if req.Name == "" {
-		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Personality name is required", nil)
+	if !h.validatePersonalityRequest(w, &req) {
 		return
 	}
-
-	if req.SystemPrompt == "" {
-		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "System prompt is required", nil)
-		return
-	}
-	if handlerutils.UTF16CodeUnitCount(req.SystemPrompt) > handlerutils.TextLimitHardMax {
-		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, models.ErrCodeSystemPromptTooLong,
-			fmt.Sprintf("System prompt exceeds maximum length of %d characters", handlerutils.TextLimitHardMax), nil)
-		return
-	}
-	if err := normalizeAndValidateStyling(&req); err != nil {
-		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, err.Error(), nil)
-		return
-	}
-	if err := req.TurnSettingValues.Validate(); err != nil {
-		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, err.Error(), nil)
-		return
-	}
-	req.TurnSettingValues = req.TurnSettingValues.Normalized()
 
 	// Set the ID from URL parameter
 	req.ID = personalityID
@@ -403,37 +356,18 @@ func (h *Handler) DeletePersonality(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func normalizeAndValidateStyling(req *models.Personality) error {
-	if req == nil {
-		return nil
+// validatePersonalityRequest runs the checks every personality writer shares
+// (models.NormalizeAndValidatePersonality) and responds 400 when they fail.
+func (h *Handler) validatePersonalityRequest(w http.ResponseWriter, req *models.Personality) bool {
+	err := models.NormalizeAndValidatePersonality(req)
+	if err == nil {
+		return true
 	}
-	if req.AccentColor != nil {
-		trimmed := strings.TrimSpace(*req.AccentColor)
-		if trimmed == "" {
-			req.AccentColor = nil
-		} else {
-			if !accentColorPattern.MatchString(trimmed) {
-				return errors.New("accent_color must be a hex color like #A1B2C3 or #A1B2C3FF")
-			}
-			req.AccentColor = &trimmed
-		}
+	code := handlerutils.CodeNotSet
+	var ve *models.PersonalityValidationError
+	if errors.As(err, &ve) && ve.Code != "" {
+		code = ve.Code
 	}
-
-	if req.ThumbnailCircle != nil {
-		circle := req.ThumbnailCircle
-		values := []float64{circle.CX, circle.CY, circle.R}
-		for _, value := range values {
-			if math.IsNaN(value) || math.IsInf(value, 0) {
-				return errors.New("thumbnail_circle must contain finite numeric values")
-			}
-		}
-		if circle.CX < 0 || circle.CX > 1 || circle.CY < 0 || circle.CY > 1 {
-			return errors.New("thumbnail_circle center values must be between 0 and 1")
-		}
-		if circle.R <= 0 || circle.R > 1 {
-			return errors.New("thumbnail_circle radius must be greater than 0 and at most 1")
-		}
-	}
-
-	return nil
+	handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, code, err.Error(), nil)
+	return false
 }

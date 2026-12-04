@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
+	"github.com/theimaginaryfoundation/what-iff/internal/openaierr"
 )
 
 type SafetyViolation struct {
@@ -58,7 +59,7 @@ func parseSafetyViolation(err error, p models.SafetyViolationProvider) (*SafetyV
 	if err == nil {
 		return nil, false
 	}
-	raw := err.Error()
+	raw := openaierr.Text(err)
 	lower := strings.ToLower(raw)
 	if !looksLikeSafetyViolation(raw, lower) {
 		return nil, false

@@ -20,6 +20,7 @@ package pushnotify
 
 import (
 	"context"
+	"errors"
 
 	"github.com/google/uuid"
 	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
@@ -80,3 +81,37 @@ func (NoopNotifier) Notify(context.Context, Event) {}
 // (to look up a user's device tokens) and logger, so no implementation settings
 // cross this boundary.
 var New func(ds *datastore.Datastore, logger *zap.Logger) Notifier
+
+// lockChecker reports whether an account is scheduled for deletion (datastore.Datastore).
+type lockChecker interface {
+	RefuseIfAccountPendingDeletion(ctx context.Context, userID uuid.UUID) error
+}
+
+// SkipLockedAccounts wraps n so accounts scheduled for deletion (internal/accountdeletion) get no
+// notifications while locked. A nil n stays nil.
+func SkipLockedAccounts(n Notifier, locks lockChecker, logger *zap.Logger) Notifier {
+	if n == nil || locks == nil {
+		return n
+	}
+	return lockedSkipper{inner: n, locks: locks, logger: logger}
+}
+
+type lockedSkipper struct {
+	inner  Notifier
+	locks  lockChecker
+	logger *zap.Logger
+}
+
+func (s lockedSkipper) Notify(ctx context.Context, ev Event) {
+	err := s.locks.RefuseIfAccountPendingDeletion(ctx, ev.UserID)
+	if errors.Is(err, datastore.ErrAccountPendingDeletion) {
+		return
+	}
+	if err != nil && s.logger != nil {
+		// Like the other background lock checks, a failed lookup lets the push through rather
+		// than hiding delivery problems behind the lock.
+		s.logger.Error("push: could not check the account's deletion lock; notifying anyway",
+			zap.String("user_id", ev.UserID.String()), zap.Error(err))
+	}
+	s.inner.Notify(ctx, ev)
+}

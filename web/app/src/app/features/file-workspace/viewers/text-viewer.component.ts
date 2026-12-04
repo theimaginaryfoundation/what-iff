@@ -11,6 +11,7 @@ import {
   input,
   signal,
   untracked,
+  viewChild,
 } from '@angular/core';
 import { MarkdownModule } from 'ngx-markdown';
 
@@ -18,7 +19,13 @@ import { FileAttachment } from '../../../core/models/file-attachment.model';
 import { renderLatexMath } from '../../../core/utils/latex-math.helpers';
 import { asMermaidMarkdown, renderMermaid } from '../../../core/utils/mermaid.helpers';
 import { CheckboxComponent } from '../../../shared/ui/checkbox/checkbox.component';
-import { CommentAgentService } from '../../office/comments/comment-agent.service';
+import { HtmlPreviewComponent } from '../../web-preview/html-preview.component';
+import { PageComments } from '../../web-preview/page-comments';
+import { PageBridgeEvent } from '../../web-preview/page-bridge';
+import { PageSnapshot } from '../../web-preview/page-snapshot';
+import { FileAttachmentService } from '../../../core/services/file-attachment.service';
+import { FilePreview } from '../file-preview';
+import { CommentAgentService, PageGrant } from '../../office/comments/comment-agent.service';
 import { CommentPeopleService } from '../../office/comments/comment-people.service';
 import { CommentsPanelComponent } from '../../office/comments/comments-panel.component';
 import { CommentsPanelState } from '../../office/comments/comments-panel-state.service';
@@ -41,18 +48,21 @@ import {
   rendersAsMarkdown,
 } from '../../gallery/helpers/file-preview.helpers';
 
+/** How long a page that loaded is given to draw itself before its picture is taken. */
+const PAGE_PICTURE_DELAY_MS = 1500;
+
 /** Code longer than this is shown plain: tokenizing it would stall the viewer. */
 const MAX_HIGHLIGHT_CHARS = 200_000;
 
 /**
- * Text, code, Markdown and CSV, read-only (ADR 0x043 §2): Markdown and CSV rendered with the raw
- * text a click away, everything else as text and never as markup. The Monaco editor replaces the
- * raw view in a later step.
+ * Text, code, Markdown, CSV and HTML, read-only (ADR 0x043 §2): Markdown and CSV rendered, an HTML
+ * page rendered in a sandboxed frame (ADR 0x050 §1), each with the raw text a click away; everything
+ * else as text and never as markup.
  */
 @Component({
   selector: 'app-text-viewer',
   standalone: true,
-  imports: [MarkdownModule, CheckboxComponent, CommentsPanelComponent],
+  imports: [MarkdownModule, CheckboxComponent, CommentsPanelComponent, HtmlPreviewComponent],
   templateUrl: './text-viewer.component.html',
   styleUrl: './text-viewer.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -68,7 +78,7 @@ export class TextViewerComponent {
   readonly kind = computed<FilePreviewKind>(() => previewKindFor(this.file()));
   readonly decoded = signal<DecodedText | null>(null);
   readonly failed = signal(false);
-  /** Markdown and CSV: the rendered view (true) or the raw text. */
+  /** Markdown, CSV and HTML: the rendered view (true) or the raw text. */
   readonly rendered = signal(true);
   readonly wrapLines = signal(true);
 
@@ -81,7 +91,10 @@ export class TextViewerComponent {
   readonly highlighted = signal<string | null>(null);
   readonly markdownTooBig = computed(() => this.text().length > MAX_MARKDOWN_RENDER_CHARS);
   readonly csv = computed(() => (this.kind() === 'csv' && this.decoded() ? parseCsv(this.text(), csvDelimiterFor(this.file())) : null));
-  readonly canRender = computed(() => this.kind() === 'csv' || (rendersAsMarkdown(this.kind()) && !this.markdownTooBig()));
+  readonly isHtml = computed(() => this.kind() === 'html');
+  readonly canRender = computed(
+    () => this.kind() === 'csv' || (this.isHtml() && this.text() !== '') || (rendersAsMarkdown(this.kind()) && !this.markdownTooBig()),
+  );
   /** What the formatted view renders: the text, or a Mermaid file's source as a diagram fence. */
   readonly markdown = computed(() => (this.kind() === 'mermaid' ? asMermaidMarkdown(this.text()) : this.text()));
   readonly asMarkdown = computed(() => rendersAsMarkdown(this.kind()));
@@ -92,24 +105,32 @@ export class TextViewerComponent {
   // --- comments (ADR 0x045): on the text, kept beside the file, written as they are made --------
   private readonly saver = inject(COMMENT_SAVER, { optional: true });
   readonly me = inject(CommentPeopleService).me;
+  private readonly commentsApi = inject(TextCommentsService);
+  private readonly commentAgent = inject(CommentAgentService);
   readonly comments = new TextCommentsState(
-    inject(TextCommentsService),
+    this.commentsApi,
     this.me,
     () => this.comments.autosave(),
     () => this.saver?.showCurrentContent(),
-    inject(CommentAgentService).hooks(() => this.file()),
+    this.commentAgent.hooks(
+      () => this.file(),
+      () => this.pageGrant(),
+    ),
   );
   private readonly panel = inject(CommentsPanelState);
-  /** Text and Markdown carry comments; a file shown only in part (over 1 MB) does not. */
+  /** Text, Markdown and HTML carry comments; a file shown only in part (over 1 MB) does not. */
   readonly hasComments = computed(() => {
     const data = this.decoded();
-    return (this.kind() === 'text' || rendersAsMarkdown(this.kind())) && !!data && !data.binary && !data.truncated;
+    return (this.kind() === 'text' || this.isHtml() || rendersAsMarkdown(this.kind())) && !!data && !data.binary && !data.truncated;
   });
   /** Whether comments can be written here (the user may change the file), or only read. */
   /** Comments are shown once they have loaded: the server keeps none for some files it is shown (over 4 MB). */
   readonly showsComments = computed(() => this.hasComments() && this.comments.available());
   readonly canComment = computed(() => this.showsComments() && !!this.saver?.canComment());
-  readonly commentsOpen = computed(() => this.showsComments() && (this.panel.open() ?? this.comments.openCount() > 0));
+  /** An HTML file shown as its page, whose comments are on its elements (ADR 0x050 §5). */
+  readonly pageMode = computed(() => this.showRendered() && this.isHtml());
+  readonly openCount = computed(() => (this.pageMode() ? this.pageComments.openCount() : this.comments.openCount()));
+  readonly commentsOpen = computed(() => this.showsComments() && (this.panel.open() ?? this.openCount() > 0));
   readonly replyRequest = signal<{ threadId: string } | null>(null);
   /** The right-click menu over the text: where it opened, and on what. */
   readonly contextMenu = signal<{
@@ -119,6 +140,38 @@ export class TextViewerComponent {
     range: { start: number; end: number } | null;
   } | null>(null);
   private surface: ViewerCommentSurface | null = null;
+  /** The rendered page, when an HTML file is shown as one. */
+  private readonly preview = viewChild(HtmlPreviewComponent);
+  /** Comments on the rendered page's elements (ADR 0x050 §5). */
+  readonly pageComments = new PageComments(
+    this.comments,
+    action => this.preview()?.sendToPage(action),
+    () => this.panel.open.set(true),
+    () => this.canComment(),
+    () => this.file(),
+    () => this.preview()?.pageProject() ?? null,
+    // A script's threads on the page's elements are kept with the script, saved as they change.
+    file => {
+      const state: TextCommentsState = new TextCommentsState(
+        this.commentsApi,
+        this.me,
+        () => state.autosave(),
+        // A save that finds the script changed since its comments were read reads it again.
+        () => void this.pageComments.reload(file.id),
+        this.commentAgent.hooks(
+          () => file,
+          () => this.pageGrant(),
+        ),
+      );
+      return state;
+    },
+  );
+  /** The page shown: its folder and the files it loaded, which a mention on one of its elements grants the agent. */
+  private pageGrant(): PageGrant | null {
+    const project = this.preview()?.pageProject();
+    if (!project) return null;
+    return { folder: project.folder, files: [...new Set([...project.servedFiles().values()].map(f => f.id))] };
+  }
   private map: CommentTextMap | null = null;
   /** A thread chosen while the text was shown formatted, to show once the raw text is. */
   private revealAfterRender: string | null = null;
@@ -131,8 +184,12 @@ export class TextViewerComponent {
       this.showRendered();
       this.text();
       this.commentsOpen();
-      // Formatted Markdown is mapped once it has rendered (onMarkdownReady).
-      if (this.showRendered()) return;
+      // Formatted Markdown is mapped once it has rendered (onMarkdownReady); a rendered page is in
+      // its frame, where threads are not shown yet, so they are found in the source.
+      if (this.showRendered()) {
+        if (this.isHtml()) this.map = null;
+        return;
+      }
       const pre = this.host.nativeElement.querySelector<HTMLElement>('pre.text-viewer__text');
       this.map = pre && this.hasComments() ? TextDomMap.build(pre, this.text()) : null;
       if (pre && !this.map && html && this.hasComments()) {
@@ -150,7 +207,21 @@ export class TextViewerComponent {
       const state = this.comments.paintState();
       untracked(() => this.surface?.paint(state));
     });
-    inject(DestroyRef).onDestroy(() => this.surface?.dispose());
+    // The rendered page marks the threads' elements as they change.
+    effect(() => {
+      const marks = this.pageComments.marks();
+      if (!this.showRendered() || !this.isHtml()) return;
+      untracked(() => this.preview()?.sendToPage({ type: 'marks', marks }));
+    });
+    inject(DestroyRef).onDestroy(() => {
+      this.surface?.dispose();
+      if (this.pictureTimer) clearTimeout(this.pictureTimer);
+    });
+    // The viewer is reused from file to file: nothing of one page's comments carries over.
+    effect(() => {
+      this.file();
+      untracked(() => this.pageComments.reset());
+    });
     effect(() => {
       const blob = this.blob();
       const generation = ++this.generation;
@@ -181,7 +252,12 @@ export class TextViewerComponent {
       this.decoded.set(decoded);
       this.highlighted.set(null);
       void this.loadComments(decoded.text, generation);
-      if (this.kind() === 'text' && !decoded.binary && decoded.text.length > 0 && decoded.text.length <= MAX_HIGHLIGHT_CHARS) {
+      if (
+        (this.kind() === 'text' || this.isHtml()) &&
+        !decoded.binary &&
+        decoded.text.length > 0 &&
+        decoded.text.length <= MAX_HIGHLIGHT_CHARS
+      ) {
         void this.highlight(decoded.text, generation);
       }
     } catch {
@@ -241,6 +317,11 @@ export class TextViewerComponent {
    */
   startComment(range = this.selectedRange()): void {
     if (!this.canComment()) return;
+    // On a rendered page, a comment is on an element: pick it.
+    if (this.showRendered() && this.isHtml()) {
+      this.pageComments.togglePick();
+      return;
+    }
     this.panel.open.set(true);
     if (range) {
       this.comments.start(range);
@@ -251,6 +332,10 @@ export class TextViewerComponent {
 
   /** A thread chosen in the panel: shown where its words are, or in the raw text when the formatting hides them. */
   selectThread(threadId: string): void {
+    if (this.pageMode()) {
+      this.pageComments.select(threadId);
+      return;
+    }
     const at = this.comments.positions().get(threadId);
     if (this.showRendered() && at && !this.map?.range(at.start, at.end)) {
       this.revealAfterRender = threadId;
@@ -283,11 +368,52 @@ export class TextViewerComponent {
     if (menu?.range) this.startComment(menu.range);
   }
 
+  /** Pictures of the rendered page, stored as its preview for agents and the gallery (ADR 0x050 §8). */
+  private pictureTimer: ReturnType<typeof setTimeout> | null = null;
+  private readonly pageSnapshot = new PageSnapshot(action => this.preview()?.sendToPage(action));
+  private readonly pagePreview = new FilePreview(
+    inject(FileAttachmentService),
+    () => this.pageSnapshot.draw(),
+    // The files the page loaded besides itself, so a picture they left behind is known as such.
+    () => {
+      const page = this.file().id;
+      const served = this.preview()?.pageProject()?.servedFiles() ?? new Map();
+      return [...served.values()]
+        .filter(f => f.id !== page && !!f.content_version)
+        .map(f => ({ id: f.id, content_version: f.content_version! }))
+        .slice(0, 100); // as many as the server keeps (storage.MaxPreviewSources)
+    },
+  );
+
+  /** What the rendered page reports: its comments' events, a picture of it, and a mark's right-click menu. */
+  onPageMessage(event: PageBridgeEvent): void {
+    this.pageComments.handle(event);
+    this.pageSnapshot.handle(event);
+    // The stored page is shown: draw its preview if it has none of this version and of the files
+    // it loaded, once its scripts had a moment to draw. A page that reloads because a file it
+    // loads changed (an agent's edit) is drawn again the same way.
+    // Only of the page itself, not one the user followed a link to in its frame.
+    if (event.type === 'ready' && this.pageMode() && (event.path === null || event.path === this.file().name)) {
+      const file = this.file();
+      if (this.pictureTimer) clearTimeout(this.pictureTimer);
+      this.pictureTimer = setTimeout(() => {
+        this.pictureTimer = null;
+        if (this.file() === file && this.pageMode()) void this.pagePreview.shown(file);
+      }, PAGE_PICTURE_DELAY_MS);
+    }
+    if (event.type !== 'menu' || !this.canComment()) return;
+    const frame = this.host.nativeElement.querySelector('app-html-preview')?.getBoundingClientRect();
+    const box = this.host.nativeElement.getBoundingClientRect();
+    if (!frame) return;
+    this.contextMenu.set({ left: frame.left - box.left + event.x, top: frame.top - box.top + event.y, threadId: event.id, range: null });
+  }
+
   menuReply(): void {
     const threadId = this.contextMenu()?.threadId;
     this.contextMenu.set(null);
     if (!threadId) return;
-    this.comments.select(threadId);
+    if (this.pageMode()) this.pageComments.select(threadId);
+    else this.comments.select(threadId);
     this.panel.open.set(true);
     this.replyRequest.set({ threadId });
   }
@@ -295,7 +421,9 @@ export class TextViewerComponent {
   menuDelete(): void {
     const threadId = this.contextMenu()?.threadId;
     this.contextMenu.set(null);
-    if (threadId) this.comments.remove({ threadId, commentId: threadId });
+    if (!threadId) return;
+    if (this.pageMode()) this.pageComments.remove({ threadId, commentId: threadId });
+    else this.comments.remove({ threadId, commentId: threadId });
   }
 
   private offsetAt(event: MouseEvent): number | null {

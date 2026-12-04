@@ -51,6 +51,9 @@ func (a *Agent) handleEphemeralPromptAsync(ctx context.Context, chatID uuid.UUID
 	if userID == uuid.Nil {
 		return nil, errors.New("user ID not found in context")
 	}
+	if err := a.refuseLockedAccount(detachedCtx, userID); err != nil {
+		return nil, err
+	}
 
 	if prompt == "" {
 		return nil, fmt.Errorf("prompt is required")
@@ -235,6 +238,9 @@ func (a *Agent) handleEphemeralPrompt(
 	userID, _ := middleware.GetUserIDFromContext(ctx)
 	if userID == uuid.Nil {
 		return nil, errors.New("user ID not found in context")
+	}
+	if err := a.refuseLockedAccount(ctx, userID); err != nil {
+		return nil, err
 	}
 
 	if prompt == "" {
