@@ -1,7 +1,11 @@
 import { Memory, MemoryMergeType, MemoryProvenance } from '../../../core/models/memory.model';
 
-/** Label for memories with no pinned personality, used in filters, move menus and pickers. */
-export const GLOBAL_SCOPE_LABEL = 'Global (every personality)';
+/**
+ * Label for memories with no pinned personality, used in filters, move menus and pickers.
+ * Display only: the stored level key stays `global` (API, agent tools and exports use it), but the
+ * UI calls it "User" because it is user-wide, not shared across accounts.
+ */
+export const GLOBAL_SCOPE_LABEL = 'User (every personality)';
 
 /** Tooltip for a memory's confidence (merging keeps the highest; it doesn't filter retrieval). */
 export const CONFIDENCE_HINT = 'How sure the personality was when saving it; merges keep the highest';
@@ -73,7 +77,7 @@ export function isUserScopedMemoryLevel(level: Memory['level']): boolean {
 export function levelBadgeText(level: Memory['level']): string {
   switch (level) {
     case 'global':
-      return 'Global';
+      return 'User';
     case 'personality':
       return 'Personality';
     case 'thread':
@@ -102,7 +106,7 @@ export function levelDescription(level: Memory['level']): string {
 }
 
 /** Tooltip for a memory's Move action; every level can move to the same places. */
-export const MOVE_ACTION_HINT = 'Move this memory to global, a personality or a thread';
+export const MOVE_ACTION_HINT = 'Move this memory to User, a personality or a thread';
 
 /** Shared label for a merge event type (merge history, compaction log and focus panel). */
 export function mergeTypeLabel(type: MemoryMergeType): string {
@@ -148,12 +152,12 @@ export function mergeUndoDescription(type: MemoryMergeType): string {
 
 /**
  * Plain-language label for a raw backend memory scope ("user" / "chat"). A user-scope memory is
- * Global unless its personality auto-pins memories, so the label names both possibilities.
+ * User level unless its personality auto-pins memories, so the label names both possibilities.
  */
 export function memoryScopeLabel(scope: string | null | undefined): string {
   switch (scope) {
     case 'user':
-      return 'Global or personality';
+      return 'User or personality';
     case 'chat':
       return 'Thread';
     default:

@@ -50,7 +50,7 @@ describe('MemoryFilterBarComponent', () => {
         expect(selects.length).toBe(4);
         expect(Array.from(selects[3].options).map(option => option.text)).toEqual([
             'All levels',
-            'Global',
+            'User',
             'Personality',
             'Thread',
             'Summary',

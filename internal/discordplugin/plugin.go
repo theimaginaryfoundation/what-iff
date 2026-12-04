@@ -132,7 +132,7 @@ func (b botSource) ActiveBots(ctx context.Context) ([]gateway.Bot, error) {
 	}
 	out := make([]gateway.Bot, 0, len(creds))
 	for _, c := range creds {
-		out = append(out, gateway.Bot{ID: c.ID, Token: c.Token, BotUserID: c.BotUserID, MessageContent: c.MessageContent})
+		out = append(out, gateway.Bot{ID: c.ID, OwnerID: c.OwnerID, Token: c.Token, BotUserID: c.BotUserID, MessageContent: c.MessageContent})
 	}
 	return out, nil
 }
@@ -141,6 +141,7 @@ func (b botSource) ActiveBots(ctx context.Context) ([]gateway.Bot, error) {
 type inbound interface {
 	HandleInbound(ctx context.Context, botID uuid.UUID, botUserID string, msg discordrelay.InboundMessage)
 	ChannelRenamed(ctx context.Context, botID uuid.UUID, channelID, name string)
+	ChannelsSeen(ctx context.Context, ownerID, botID uuid.UUID, channels map[string]string)
 }
 
 type sink struct{ svc inbound }
@@ -152,4 +153,9 @@ func (s sink) HandleInbound(ctx context.Context, bot gateway.Bot, msg discordrel
 // ChannelRenamed runs off the gateway's event goroutine: it writes to the database.
 func (s sink) ChannelRenamed(ctx context.Context, bot gateway.Bot, channelID, name string) {
 	go s.svc.ChannelRenamed(ctx, bot.ID, channelID, name)
+}
+
+// ChannelsSeen runs off the gateway's event goroutine too: it reads and writes the database.
+func (s sink) ChannelsSeen(ctx context.Context, bot gateway.Bot, channels map[string]string) {
+	go s.svc.ChannelsSeen(ctx, bot.OwnerID, bot.ID, channels)
 }
