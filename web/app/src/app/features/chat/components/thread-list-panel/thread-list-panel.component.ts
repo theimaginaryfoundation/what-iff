@@ -12,17 +12,26 @@ import { ModalComponent } from '../../../../shared/ui/modal/modal.component';
 import { HelpHintComponent } from '../../../../shared/ui/help-hint/help-hint.component';
 import { BulkAction, BulkActionBarComponent } from '../../../../shared/ui/bulk-action-bar/bulk-action-bar.component';
 import { DataTableComponent } from '../../../../shared/ui/data-table/data-table.component';
+import { StarIconComponent } from '../../../../shared/ui/icons/icons';
+import { ThreadSort, ThreadSortDirection, defaultThreadSortDirection } from '../../helpers/thread-list.helpers';
 import { ThreadRowComponent } from './thread-row.component';
 
 const MAX_THREAD_TAGS = 10;
 const MAX_THREAD_TAG_LENGTH = 10;
+
+/** Header tooltip wording per sort key and direction. */
+const SORT_LABELS: Record<ThreadSort, { name: string } & Record<ThreadSortDirection, string>> = {
+  alphabetical: { name: 'title', asc: 'A to Z', desc: 'Z to A' },
+  newest: { name: 'creation date', asc: 'oldest first', desc: 'newest first' },
+  recent: { name: 'last activity', asc: 'least recent first', desc: 'most recent first' },
+};
 
 type ThreadListTab = ThreadListScope;
 
 @Component({
   selector: 'app-thread-list-panel',
   standalone: true,
-  imports: [BulkActionBarComponent, DataTableComponent, HelpHintComponent, ModalComponent, ThreadRowComponent, TooltipDirective],
+  imports: [BulkActionBarComponent, DataTableComponent, HelpHintComponent, ModalComponent, StarIconComponent, ThreadRowComponent, TooltipDirective],
   template: `
     <aside class="panel" aria-label="Threads">
       <header class="panel__header">
@@ -187,13 +196,17 @@ type ThreadListTab = ThreadListScope;
         >
           <ng-container ngProjectAs="[uiTableHead]">
             <th scope="col">
+              <!-- A filter, not a sort: a pressed/unpressed toggle with no sort arrow. -->
               <button
                 type="button"
+                class="panel__starred-filter"
+                [class.panel__starred-filter--on]="threads.pinnedOnly()"
                 [attr.aria-pressed]="threads.pinnedOnly()"
-                [uiTooltip]="threads.pinnedOnly() ? 'Show all threads' : 'Show starred threads only'"
+                [uiTooltip]="threads.pinnedOnly() ? 'Showing starred threads only — click to show all' : 'Show starred threads only'"
                 (click)="threads.pinnedOnly.set(!threads.pinnedOnly())"
               >
-                STARRED? <span aria-hidden="true">⬍</span>
+                <ui-star-icon [size]="12" [filled]="threads.pinnedOnly()" />
+                STARRED?
               </button>
             </th>
             <th scope="col">
@@ -211,22 +224,40 @@ type ThreadListTab = ThreadListScope;
                 </select>
               </label>
             </th>
-            <th scope="col">
-              <button type="button" uiTooltip="Sort by title, A to Z" (click)="threads.sort.set('alphabetical')">
-                TITLE <span aria-hidden="true">⬍</span>
+            <th scope="col" [attr.aria-sort]="ariaSort('alphabetical')">
+              <button
+                type="button"
+                class="panel__sort-btn"
+                [class.panel__sort-btn--active]="threads.sort() === 'alphabetical'"
+                [uiTooltip]="sortTooltip('alphabetical')"
+                (click)="threads.toggleSort('alphabetical')"
+              >
+                TITLE <span class="panel__sort-indicator" aria-hidden="true">{{ sortIndicator('alphabetical') }}</span>
               </button>
             </th>
             @if (threadListTab() === 'jobs') {
               <th scope="col" class="panel__job-col">JOB</th>
             }
-            <th scope="col" class="panel__created-col">
-              <button type="button" uiTooltip="Sort by creation date, newest first" (click)="threads.sort.set('newest')">
-                CREATED <span aria-hidden="true">⬍</span>
+            <th scope="col" class="panel__created-col" [attr.aria-sort]="ariaSort('newest')">
+              <button
+                type="button"
+                class="panel__sort-btn"
+                [class.panel__sort-btn--active]="threads.sort() === 'newest'"
+                [uiTooltip]="sortTooltip('newest')"
+                (click)="threads.toggleSort('newest')"
+              >
+                CREATED <span class="panel__sort-indicator" aria-hidden="true">{{ sortIndicator('newest') }}</span>
               </button>
             </th>
-            <th scope="col">
-              <button type="button" uiTooltip="Sort by last activity, most recent first" (click)="threads.sort.set('recent')">
-                UPDATED <span aria-hidden="true">▼</span>
+            <th scope="col" [attr.aria-sort]="ariaSort('recent')">
+              <button
+                type="button"
+                class="panel__sort-btn"
+                [class.panel__sort-btn--active]="threads.sort() === 'recent'"
+                [uiTooltip]="sortTooltip('recent')"
+                (click)="threads.toggleSort('recent')"
+              >
+                UPDATED <span class="panel__sort-indicator" aria-hidden="true">{{ sortIndicator('recent') }}</span>
               </button>
             </th>
             <th scope="col" class="panel__tags-col">TAGS</th>
@@ -622,6 +653,41 @@ type ThreadListTab = ThreadListScope;
       --ui-data-table-min-width: 52rem;
     }
 
+    .panel__sort-btn--active {
+      color: var(--color-text-primary);
+    }
+
+    .panel__sort-indicator {
+      display: inline-block;
+      font-size: 0.75em;
+      opacity: 0.45;
+      text-align: center;
+      width: 0.8em;
+    }
+
+    .panel__sort-btn--active .panel__sort-indicator {
+      color: var(--color-accent);
+      opacity: 1;
+    }
+
+    /* The starred filter is an on/off toggle (pill like the row star buttons), not a sort header. */
+    .panel__starred-filter {
+      border: 1px solid var(--color-border-base);
+      border-radius: 999px;
+      padding: 0.15rem 0.5rem;
+    }
+
+    .panel__starred-filter:hover {
+      border-color: var(--color-text-muted);
+    }
+
+    .panel__starred-filter--on,
+    .panel__starred-filter--on:hover {
+      background: color-mix(in srgb, var(--color-accent) 14%, transparent);
+      border-color: var(--color-accent);
+      color: var(--color-accent);
+    }
+
     .panel__delete-col {
       padding-inline: 0.375rem;
       width: 2.75rem;
@@ -886,6 +952,28 @@ export class ThreadListPanelComponent implements OnInit {
       .slice(0, 8);
   });
   readonly showTagDropdown = computed(() => this.tagDropdownFocused() && this.tagOptions().length > 0);
+  /** `aria-sort` for a sortable header: set on the sorted column only (ARIA allows one per table). */
+  ariaSort(sort: ThreadSort): 'ascending' | 'descending' | null {
+    if (this.threads.sort() !== sort) return null;
+    return this.threads.sortDirection() === 'asc' ? 'ascending' : 'descending';
+  }
+
+  /** Arrow for a sortable header: the direction on the sorted column, a neutral mark elsewhere. */
+  sortIndicator(sort: ThreadSort): string {
+    if (this.threads.sort() !== sort) return '⬍';
+    return this.threads.sortDirection() === 'asc' ? '▲' : '▼';
+  }
+
+  sortTooltip(sort: ThreadSort): string {
+    const labels = SORT_LABELS[sort];
+    if (this.threads.sort() !== sort) {
+      return `Sort by ${labels.name}, ${labels[defaultThreadSortDirection(sort)]}`;
+    }
+    const current = this.threads.sortDirection();
+    const next = current === 'asc' ? 'desc' : 'asc';
+    return `Sorted ${labels[current]}. Click for ${labels[next]}`;
+  }
+
   readonly visibleThreads = computed(() => {
     const selected = this.selectedTagFilters();
     if (selected.length === 0) return this.threads.filteredThreads();
