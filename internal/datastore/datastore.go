@@ -3,6 +3,7 @@ package datastore
 import (
 	"database/sql"
 	"fmt"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -25,6 +26,9 @@ type Datastore struct {
 	// lastSharePrune is when (by the try's time, Unix nanoseconds) they last ran.
 	sharePruneEvery time.Duration
 	lastSharePrune  atomic.Int64
+	// provisionHooks run after a new account is committed (OnUserProvisioned).
+	provisionMu    sync.RWMutex
+	provisionHooks []UserProvisionedHook
 }
 
 // NewDatastore creates a new Datastore.

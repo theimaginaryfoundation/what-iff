@@ -58,6 +58,7 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/middleware"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"github.com/theimaginaryfoundation/what-iff/internal/netguard"
+	"github.com/theimaginaryfoundation/what-iff/internal/onboarding"
 	"github.com/theimaginaryfoundation/what-iff/internal/plugins"
 	"github.com/theimaginaryfoundation/what-iff/internal/providerconnections"
 	"github.com/theimaginaryfoundation/what-iff/internal/providerkeys"
@@ -333,6 +334,13 @@ func (s *Server) setupRoutes() {
 	if userhooks.New != nil {
 		userhooks.OnRegistered = userhooks.New(dataStore, s.logger)
 	}
+	// New-account onboarding: give each new account a starter guide personality (when the build
+	// links a starter source or STARTER_PERSONALITY=builtin) so it can start in a chat.
+	starterMode, ok := onboarding.ParseMode(s.config.StarterPersonality)
+	if !ok {
+		s.logger.Warn("unknown STARTER_PERSONALITY; using the default", zap.String("value", s.config.StarterPersonality))
+	}
+	dataStore.OnUserProvisioned(onboarding.NewProvisioner(dataStore, s.logger, starterMode).Provision)
 	memoryEmbeddingBackfillCfg := agent.MemoryEmbeddingBackfillConfig{
 		LockKey: s.config.MemoryEmbeddingBackfillLockKey,
 	}
