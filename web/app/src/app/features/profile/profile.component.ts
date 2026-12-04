@@ -17,11 +17,12 @@ import { Personality } from '../../core/models/personality.model';
 import { NULL_PERSONALITY_ID } from '../../core/constants/app.constants';
 import { ExternalAuthProvider } from '../../core/auth/external-auth.provider';
 import { listTimezones } from '../../core/utils/timezone.helpers';
+import { PasswordFieldComponent } from '../../shared/ui/password-field/password-field.component';
 
 @Component({
   selector: 'app-profile',
   standalone: true,
-  imports: [CommonModule, ReactiveFormsModule],
+  imports: [CommonModule, ReactiveFormsModule, PasswordFieldComponent],
   templateUrl: './profile.component.html',
   changeDetection: ChangeDetectionStrategy.Eager,
   styleUrls: ['./profile.component.scss']
