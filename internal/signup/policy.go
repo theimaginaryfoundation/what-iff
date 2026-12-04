@@ -4,6 +4,7 @@ package signup
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -16,8 +17,10 @@ type Policy struct {
 }
 
 // ParseDomains reads a comma-separated list of email domains (SIGNUP_ALLOWED_DOMAINS), e.g.
-// "example.com, example.org". A leading "@" is allowed. Matching is exact and case-insensitive:
-// "example.com" does not admit "mail.example.com". An empty list accepts every address.
+// "example.com, example.org". A leading "@" is allowed, and repeats are dropped. Matching is exact
+// and case-insensitive: "example.com" does not admit "mail.example.com". A domain must contain a
+// dot, so single-label names such as "localhost" or "corp" are rejected. An empty list accepts
+// every address.
 func ParseDomains(raw string) (Policy, error) {
 	var p Policy
 	for _, part := range strings.Split(raw, ",") {
@@ -29,7 +32,9 @@ func ParseDomains(raw string) (Policy, error) {
 		if strings.ContainsAny(d, "@ ") || !strings.Contains(d, ".") {
 			return Policy{}, fmt.Errorf("signup: %q is not an email domain", strings.TrimSpace(part))
 		}
-		p.domains = append(p.domains, d)
+		if !slices.Contains(p.domains, d) {
+			p.domains = append(p.domains, d)
+		}
 	}
 	return p, nil
 }

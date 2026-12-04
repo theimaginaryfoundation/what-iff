@@ -10,6 +10,7 @@ Decides who may create an account on a deployment.
   The zero value accepts every address.
 - **`ParseDomains`, `Allows`, `Check`:** read the setting, and test an address against it.
   Matching is exact and case-insensitive on the part after the last `@`; subdomains are not included.
+  A domain must contain a dot, so single-label names (`localhost`, `corp`) are rejected.
 
 ## Dependencies
 

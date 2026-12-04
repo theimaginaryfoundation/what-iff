@@ -158,6 +158,8 @@ func (s *Server) setupRoutes() {
 	if s.config.SignupPolicyErr != nil {
 		s.logger.Fatal("invalid SIGNUP_ALLOWED_DOMAINS", zap.Error(s.config.SignupPolicyErr))
 	}
+	// The same policy goes to the user handler (local registration, below); this copy covers accounts
+	// provisioned from an external identity.
 	dataStore.SetSignupPolicy(s.config.SignupPolicy)
 	if s.config.SignupPolicy.Restricted() {
 		s.logger.Info("sign-ups limited to email domains", zap.Strings("domains", s.config.SignupPolicy.Domains()))

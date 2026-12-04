@@ -6,7 +6,7 @@ import (
 )
 
 func TestParseDomains(t *testing.T) {
-	p, err := ParseDomains(" Example.com, @example.org ,,")
+	p, err := ParseDomains(" Example.com, @example.org ,,example.com")
 	if err != nil {
 		t.Fatal(err)
 	}
