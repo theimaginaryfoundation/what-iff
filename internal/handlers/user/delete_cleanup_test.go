@@ -33,7 +33,7 @@ func TestDeleteUser_PurgesUserObjects(t *testing.T) {
 	}
 
 	store := &mockUserStore{}
-	h := NewHandler(store, zap.NewNop(), nil, "dev").WithFileStore(fs)
+	h := NewHandler(store, zap.NewNop(), "dev").WithFileStore(fs)
 	req := httptest.NewRequest(http.MethodDelete, "/user/delete", nil)
 	req = req.WithContext(context.WithValue(req.Context(), middleware.UserIDKey, userID))
 	rec := httptest.NewRecorder()
@@ -55,7 +55,7 @@ func TestDeleteUser_PurgesUserObjects(t *testing.T) {
 // through the verified flow under /account/deletion.
 func TestDeleteUser_RefusedWhereImmediateDeletionIsOff(t *testing.T) {
 	called := false
-	h := NewHandler(&mockUserStore{}, zap.NewNop(), nil, "production").
+	h := NewHandler(&mockUserStore{}, zap.NewNop(), "production").
 		WithImmediateDeletion(func(context.Context, uuid.UUID) error { called = true; return nil }, false)
 	req := httptest.NewRequest(http.MethodDelete, "/user/delete", nil)
 	req = req.WithContext(context.WithValue(req.Context(), middleware.UserIDKey, uuid.New()))
@@ -69,7 +69,7 @@ func TestDeleteUser_RefusedWhereImmediateDeletionIsOff(t *testing.T) {
 func TestDeleteUser_ImmediateDeletionRunsThePurge(t *testing.T) {
 	var purged uuid.UUID
 	userID := uuid.New()
-	h := NewHandler(&mockUserStore{}, zap.NewNop(), nil, "test").
+	h := NewHandler(&mockUserStore{}, zap.NewNop(), "test").
 		WithImmediateDeletion(func(_ context.Context, id uuid.UUID) error { purged = id; return nil }, true)
 	req := httptest.NewRequest(http.MethodDelete, "/user/delete", nil)
 	req = req.WithContext(context.WithValue(req.Context(), middleware.UserIDKey, userID))

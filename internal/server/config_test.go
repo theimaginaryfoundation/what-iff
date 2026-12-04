@@ -1,97 +1,41 @@
 package server
 
 import (
-	"os"
 	"testing"
 	"time"
 )
 
-func TestNewConfig_AllowedEmails(t *testing.T) {
-	tests := []struct {
-		name        string
-		envValue    string
-		expected    []string
-		expectEmpty bool
-	}{
-		{
-			name:        "empty env var",
-			envValue:    "",
-			expected:    []string{},
-			expectEmpty: true,
-		},
-		{
-			name:        "single email",
-			envValue:    "test@example.com",
-			expected:    []string{"test@example.com"},
-			expectEmpty: false,
-		},
-		{
-			name:        "multiple emails",
-			envValue:    "test@example.com,user@test.com,admin@site.org",
-			expected:    []string{"test@example.com", "user@test.com", "admin@site.org"},
-			expectEmpty: false,
-		},
-		{
-			name:        "emails with spaces",
-			envValue:    "test@example.com, user@test.com , admin@site.org",
-			expected:    []string{"test@example.com", "user@test.com", "admin@site.org"},
-			expectEmpty: false,
-		},
-		{
-			name:        "emails with mixed case - normalized to lowercase",
-			envValue:    "Test@Example.COM,USER@test.com",
-			expected:    []string{"test@example.com", "user@test.com"},
-			expectEmpty: false,
-		},
-		{
-			name:        "emails with extra commas",
-			envValue:    "test@example.com,,user@test.com,",
-			expected:    []string{"test@example.com", "user@test.com"},
-			expectEmpty: false,
-		},
-		{
-			name:        "emails with leading/trailing spaces",
-			envValue:    "  test@example.com  ,  user@test.com  ",
-			expected:    []string{"test@example.com", "user@test.com"},
-			expectEmpty: false,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			// Set env var
-			if tt.envValue != "" {
-				os.Setenv("ALLOWED_EMAILS", tt.envValue)
-			} else {
-				os.Unsetenv("ALLOWED_EMAILS")
-			}
-			defer os.Unsetenv("ALLOWED_EMAILS")
-
-			// Create config
-			config := NewConfig()
-
-			// Check empty vs non-empty
-			if tt.expectEmpty {
-				if len(config.AllowedEmails) != 0 {
-					t.Errorf("expected empty AllowedEmails, got %v", config.AllowedEmails)
-				}
-				return
-			}
-
-			// Check length
-			if len(config.AllowedEmails) != len(tt.expected) {
-				t.Errorf("expected %d emails, got %d: %v", len(tt.expected), len(config.AllowedEmails), config.AllowedEmails)
-				return
-			}
-
-			// Check each email
-			for i, expectedEmail := range tt.expected {
-				if config.AllowedEmails[i] != expectedEmail {
-					t.Errorf("email[%d]: expected %q, got %q", i, expectedEmail, config.AllowedEmails[i])
-				}
-			}
-		})
-	}
+func TestNewConfig_SignupPolicy(t *testing.T) {
+	t.Run("unset accepts everyone", func(t *testing.T) {
+		t.Setenv("SIGNUP_ALLOWED_DOMAINS", "")
+		c := NewConfig()
+		if c.SignupPolicyErr != nil || c.SignupPolicy.Restricted() {
+			t.Fatalf("policy = %v, err = %v; want unrestricted", c.SignupPolicy.Domains(), c.SignupPolicyErr)
+		}
+	})
+	t.Run("domains", func(t *testing.T) {
+		t.Setenv("SIGNUP_ALLOWED_DOMAINS", "Example.com, @example.org")
+		c := NewConfig()
+		if c.SignupPolicyErr != nil {
+			t.Fatal(c.SignupPolicyErr)
+		}
+		if !c.SignupPolicy.Allows("dee@example.org") || c.SignupPolicy.Allows("dee@other.test") {
+			t.Fatalf("policy = %v", c.SignupPolicy.Domains())
+		}
+	})
+	t.Run("invalid value is reported, not ignored", func(t *testing.T) {
+		t.Setenv("SIGNUP_ALLOWED_DOMAINS", "someone@example.com")
+		if NewConfig().SignupPolicyErr == nil {
+			t.Fatal("an address in place of a domain must be an error, so the server refuses to start")
+		}
+	})
+	t.Run("ALLOWED_EMAILS no longer restricts", func(t *testing.T) {
+		t.Setenv("SIGNUP_ALLOWED_DOMAINS", "")
+		t.Setenv("ALLOWED_EMAILS", "only@example.com")
+		if NewConfig().SignupPolicy.Restricted() {
+			t.Fatal("ALLOWED_EMAILS is retired; it must not become a policy")
+		}
+	})
 }
 
 func TestNewConfig_Environment(t *testing.T) {

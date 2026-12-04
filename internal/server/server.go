@@ -155,6 +155,13 @@ func (s *Server) setupRoutes() {
 	if err != nil {
 		s.logger.Fatal("failed to configure token encryption", zap.Error(err))
 	}
+	if s.config.SignupPolicyErr != nil {
+		s.logger.Fatal("invalid SIGNUP_ALLOWED_DOMAINS", zap.Error(s.config.SignupPolicyErr))
+	}
+	dataStore.SetSignupPolicy(s.config.SignupPolicy)
+	if s.config.SignupPolicy.Restricted() {
+		s.logger.Info("sign-ups limited to email domains", zap.Strings("domains", s.config.SignupPolicy.Domains()))
+	}
 
 	// Reconcile account import/export jobs orphaned by a previous restart. They run in detached
 	// in-process workers, so any left non-terminal can never finish; mark them failed instead of
@@ -395,7 +402,8 @@ func (s *Server) setupRoutes() {
 	accountdeletion.InitHooks(accountdeletion.Deps{DataStore: dataStore, Logger: s.logger})
 	accountDeletionService := accountdeletion.NewService(dataStore, exportSender, s.logger, s.config.AccountDeletionGracePeriod).
 		WithEmailHashSecret(os.Getenv("JWT_SECRET"))
-	userHandler := user.NewHandler(dataStore, s.logger, s.config.AllowedEmails, s.config.Environment).
+	userHandler := user.NewHandler(dataStore, s.logger, s.config.Environment).
+		WithSignupPolicy(s.config.SignupPolicy).
 		WithFileStore(fileStore).
 		WithImmediateDeletion(func(ctx context.Context, userID uuid.UUID) error {
 			return accountDeletionService.DeleteNow(ctx, userID, accountPurger)

@@ -12,6 +12,7 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
 	"github.com/theimaginaryfoundation/what-iff/internal/middleware"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
+	"github.com/theimaginaryfoundation/what-iff/internal/signup"
 
 	"github.com/google/uuid"
 	"go.uber.org/zap"
@@ -118,9 +119,8 @@ func (m *mockUserStore) GetUsageStats(context.Context, time.Time, time.Time, uui
 
 func TestUpdatePasswordReturnsBadRequestForExternalAuthUsers(t *testing.T) {
 	handler := &Handler{
-		store:         &mockUserStore{updatePasswordErr: datastore.ErrExternalPasswordUnsupported},
-		logger:        zap.NewNop(),
-		allowedEmails: nil,
+		store:  &mockUserStore{updatePasswordErr: datastore.ErrExternalPasswordUnsupported},
+		logger: zap.NewNop(),
 	}
 
 	body := `{"current_password":"old-pass","new_password":"newPass123"}`
@@ -151,7 +151,7 @@ func TestUpdatePasswordReturnsBadRequestForExternalAuthUsers(t *testing.T) {
 
 func TestRegisterBlocksPlusEmailAliasInProduction(t *testing.T) {
 	store := &mockUserStore{}
-	handler := NewHandler(store, zap.NewNop(), nil, "prod")
+	handler := NewHandler(store, zap.NewNop(), "prod")
 
 	body := `{"username":"testuser","email":"testuser+starter@example.com","password":"newPass123","terms_accepted":true}`
 	req := httptest.NewRequest(http.MethodPost, "/user/register", strings.NewReader(body))
@@ -180,7 +180,7 @@ func TestRegisterBlocksPlusEmailAliasInProduction(t *testing.T) {
 
 func TestRegisterAllowsPlusEmailAliasOutsideProduction(t *testing.T) {
 	store := &mockUserStore{}
-	handler := NewHandler(store, zap.NewNop(), nil, "dev")
+	handler := NewHandler(store, zap.NewNop(), "dev")
 
 	body := `{"username":"testuser","email":"testuser+dev@example.com","password":"newPass123","terms_accepted":true}`
 	req := httptest.NewRequest(http.MethodPost, "/user/register", strings.NewReader(body))
@@ -204,7 +204,7 @@ func TestRegisterAllowsPlusEmailAliasOutsideProduction(t *testing.T) {
 
 func TestRegisterAllowsArbitraryEmailInDevelopmentWithNoAllowlist(t *testing.T) {
 	store := &mockUserStore{}
-	handler := NewHandler(store, zap.NewNop(), nil, "development")
+	handler := NewHandler(store, zap.NewNop(), "development")
 
 	body := `{"username":"stranger","email":"stranger@example.com","password":"newPass123","terms_accepted":true}`
 	req := httptest.NewRequest(http.MethodPost, "/user/register", strings.NewReader(body))
@@ -223,9 +223,18 @@ func TestRegisterAllowsArbitraryEmailInDevelopmentWithNoAllowlist(t *testing.T) 
 	}
 }
 
-func TestRegisterAllowsEmailOnAllowlist(t *testing.T) {
+func mustSignupPolicy(t *testing.T, domains string) signup.Policy {
+	t.Helper()
+	p, err := signup.ParseDomains(domains)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func TestRegisterAllowsEmailInAllowedDomain(t *testing.T) {
 	store := &mockUserStore{}
-	handler := NewHandler(store, zap.NewNop(), []string{"stranger@example.com"}, "development")
+	handler := NewHandler(store, zap.NewNop(), "development").WithSignupPolicy(mustSignupPolicy(t, "example.com"))
 
 	body := `{"username":"stranger","email":"stranger@example.com","password":"newPass123","terms_accepted":true}`
 	req := httptest.NewRequest(http.MethodPost, "/user/register", strings.NewReader(body))
@@ -244,9 +253,9 @@ func TestRegisterAllowsEmailOnAllowlist(t *testing.T) {
 	}
 }
 
-func TestRegisterBlocksEmailNotOnAllowlist(t *testing.T) {
+func TestRegisterBlocksEmailOutsideAllowedDomains(t *testing.T) {
 	store := &mockUserStore{}
-	handler := NewHandler(store, zap.NewNop(), []string{"allowed@example.com"}, "development")
+	handler := NewHandler(store, zap.NewNop(), "development").WithSignupPolicy(mustSignupPolicy(t, "allowed.example"))
 
 	body := `{"username":"stranger","email":"stranger@example.com","password":"newPass123","terms_accepted":true}`
 	req := httptest.NewRequest(http.MethodPost, "/user/register", strings.NewReader(body))

@@ -29,7 +29,7 @@ func TestSetCurrentTimezone(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			store := &mockUserStore{}
-			h := NewHandler(store, zap.NewNop(), nil, "test")
+			h := NewHandler(store, zap.NewNop(), "test")
 
 			req := httptest.NewRequest(http.MethodPut, "/user/current-timezone", strings.NewReader(tc.body))
 			req = req.WithContext(context.WithValue(req.Context(), middleware.UserIDKey, uuid.New()))
@@ -55,7 +55,7 @@ func TestSetCurrentTimezone_PassesWhenTheReportWasMade(t *testing.T) {
 		{body: `{"timezone":"UTC"}`}, // older clients: the datastore takes it as now
 	} {
 		store := &mockUserStore{}
-		h := NewHandler(store, zap.NewNop(), nil, "test")
+		h := NewHandler(store, zap.NewNop(), "test")
 		req := httptest.NewRequest(http.MethodPut, "/user/current-timezone", strings.NewReader(tc.body))
 		req = req.WithContext(context.WithValue(req.Context(), middleware.UserIDKey, uuid.New()))
 		w := httptest.NewRecorder()
@@ -71,7 +71,7 @@ func TestSetCurrentTimezone_PassesWhenTheReportWasMade(t *testing.T) {
 }
 
 func TestSetCurrentTimezone_RequiresAUser(t *testing.T) {
-	h := NewHandler(&mockUserStore{}, zap.NewNop(), nil, "test")
+	h := NewHandler(&mockUserStore{}, zap.NewNop(), "test")
 	req := httptest.NewRequest(http.MethodPut, "/user/current-timezone", strings.NewReader(`{"timezone":"UTC"}`))
 	w := httptest.NewRecorder()
 	h.SetCurrentTimezone(w, req)
@@ -82,7 +82,7 @@ func TestSetCurrentTimezone_RequiresAUser(t *testing.T) {
 
 func TestSetCurrentTimezone_SaysWhenItPausedFollowing(t *testing.T) {
 	store := &mockUserStore{pauseOnReport: true}
-	h := NewHandler(store, zap.NewNop(), nil, "test")
+	h := NewHandler(store, zap.NewNop(), "test")
 	req := httptest.NewRequest(http.MethodPut, "/user/current-timezone", strings.NewReader(`{"timezone":"America/New_York"}`))
 	req = req.WithContext(context.WithValue(req.Context(), middleware.UserIDKey, uuid.New()))
 	w := httptest.NewRecorder()
@@ -102,7 +102,7 @@ func TestSetCurrentTimezone_SaysWhenItPausedFollowing(t *testing.T) {
 
 func TestResumeTimezoneFollowing(t *testing.T) {
 	store := &mockUserStore{}
-	h := NewHandler(store, zap.NewNop(), nil, "test")
+	h := NewHandler(store, zap.NewNop(), "test")
 	req := httptest.NewRequest(http.MethodPost, "/user/current-timezone/resume", nil)
 	req = req.WithContext(context.WithValue(req.Context(), middleware.UserIDKey, uuid.New()))
 	w := httptest.NewRecorder()

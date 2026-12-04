@@ -24,7 +24,7 @@ func preferencesRequest(method, body string) *http.Request {
 
 func TestPreferences_ReportTheDeploymentsImageVendors(t *testing.T) {
 	store := &mockUserStore{prefs: &models.UserPreferences{Theme: "dark", ImageGenerationProvider: "google"}}
-	h := NewHandler(store, zap.NewNop(), nil, "test").WithImageGenerationProviders(func(context.Context) []string { return []string{"openai", "google"} })
+	h := NewHandler(store, zap.NewNop(), "test").WithImageGenerationProviders(func(context.Context) []string { return []string{"openai", "google"} })
 
 	for _, tc := range []struct {
 		name string
@@ -46,7 +46,7 @@ func TestPreferences_ReportTheDeploymentsImageVendors(t *testing.T) {
 
 func TestUpdatePreferences_UnknownImageVendorIsBadRequest(t *testing.T) {
 	store := &mockUserStore{updatePrefsErr: fmt.Errorf("%w: unknown image_generation_provider \"deepseek\"", datastore.ErrInvalidRequestBody)}
-	h := NewHandler(store, zap.NewNop(), nil, "test")
+	h := NewHandler(store, zap.NewNop(), "test")
 
 	rr := httptest.NewRecorder()
 	h.UpdateUserPreferences(rr, preferencesRequest(http.MethodPut, `{"image_generation_provider":"deepseek"}`))
