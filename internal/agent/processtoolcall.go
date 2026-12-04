@@ -96,6 +96,9 @@ func (a *Agent) toolHandlers(chatCtx *chatContext) map[string]toolHandler {
 			return out, nil, err
 		},
 		tools.MoveFilesToolSpec.Name: func(ctx context.Context, input []byte) (string, []*models.FileAttachment, error) {
+			// Files made earlier in the turn are not stored yet: move_files renames and files them by
+			// name before the reply saves them (what-iff#547).
+			ctx = tools.WithPendingTurnFileEditor(ctx, chatCtx.editPendingTurnFile)
 			out, err := a.moveFilesTool.Move(ctx, chatCtx.chat, input)
 			return out, nil, err
 		},
@@ -160,9 +163,7 @@ func (a *Agent) toolHandlers(chatCtx *chatContext) map[string]toolHandler {
 			return out, nil, err
 		},
 		tools.GenerateImageToolSpec.Name: func(ctx context.Context, input []byte) (string, []*models.FileAttachment, error) {
-			out, atts, err := a.generateImageTool(ctx, chatCtx.chat, input)
-			chatCtx.rememberTurnImages(atts)
-			return out, atts, err
+			return a.generateImageTool(ctx, chatCtx.chat, input)
 		},
 		tools.GenerateExpressionsToolSpec.Name: func(ctx context.Context, input []byte) (string, []*models.FileAttachment, error) {
 			out, err := a.generateExpressionsTool(ctx, chatCtx, input)
@@ -177,6 +178,8 @@ func (a *Agent) toolHandlers(chatCtx *chatContext) map[string]toolHandler {
 			return out, nil, err
 		},
 		tools.RecallToolSpec.Name: func(ctx context.Context, input []byte) (string, []*models.FileAttachment, error) {
+			// Files made earlier in the turn are not stored yet; fetch finds them by name (what-iff#547).
+			ctx = tools.WithPendingTurnFiles(ctx, chatCtx.pendingTurnFiles)
 			out, memories, attachments, err := a.recallTool.Recall(ctx, chatCtx.chat, input)
 			if err == nil && len(memories) > 0 {
 				chatCtx.addLoadedMemories(memories)

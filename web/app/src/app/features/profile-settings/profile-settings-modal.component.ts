@@ -39,6 +39,7 @@ import { hasDefaultModel } from '../../core/utils/default-model';
 import { isConnectionGroup } from '../chat/helpers/model-picker.helpers';
 import { TIMEZONE_MAX_LENGTH, detectBrowserTimezone, listTimezones, timezoneValidator } from '../../core/utils/timezone.helpers';
 import { ModalComponent } from '../../shared/ui/modal/modal.component';
+import { PasswordFieldComponent } from '../../shared/ui/password-field/password-field.component';
 import { ShieldIconComponent, UserIconComponent } from '../../shared/ui/icons/icons';
 import { TooltipDirective } from '../../shared/ui/tooltip/tooltip.directive';
 import { BackgroundModelsComponent } from './background-models/background-models.component';
@@ -56,6 +57,7 @@ import { DeleteAccountSectionComponent } from '../account-deletion/delete-accoun
   imports: [
     CommonModule,
     ModalComponent,
+    PasswordFieldComponent,
     ReactiveFormsModule,
     UserIconComponent,
     ShieldIconComponent,

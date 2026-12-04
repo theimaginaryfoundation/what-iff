@@ -11,7 +11,9 @@ import {
   ThreadFilterState,
   ThreadGroup,
   ThreadSort,
+  ThreadSortDirection,
   applyThreadFilters,
+  defaultThreadSortDirection,
   buildThreadGroups,
   SIDEBAR_RECENT_THREAD_LIMIT,
   forgetRecentOpenedThreadId,
@@ -55,6 +57,7 @@ export class ThreadListService implements OnDestroy {
   /** Mirrors app-sidebar personality filter chips (thread manager + list API). */
   readonly sidebarPersonalityFilterIds = signal<readonly string[]>([]);
   readonly sort = signal<ThreadSort>('recent');
+  readonly sortDirection = signal<ThreadSortDirection>('desc');
   readonly activeThreadId = signal<string | null>(null);
   readonly recentOpenedIds = signal<string[]>(loadRecentOpenedThreadIds());
   /**
@@ -210,6 +213,20 @@ export class ThreadListService implements OnDestroy {
     );
   }
 
+  /**
+   * Thread Manager column header click: picking the active column flips its direction, picking
+   * another column sorts by it in that column's default direction. Sorting is client-side over the
+   * loaded list, so it needs no reload.
+   */
+  toggleSort(sort: ThreadSort): void {
+    if (this.sort() === sort) {
+      this.sortDirection.update(direction => (direction === 'asc' ? 'desc' : 'asc'));
+      return;
+    }
+    this.sort.set(sort);
+    this.sortDirection.set(defaultThreadSortDirection(sort));
+  }
+
   setQuery(query: string): void {
     this.query.set(query);
     if (this.queryTimer) clearTimeout(this.queryTimer);
@@ -226,6 +243,7 @@ export class ThreadListService implements OnDestroy {
     this.selectedPersonalityId.set(null);
     this.sidebarPersonalityFilterIds.set([]);
     this.sort.set('recent');
+    this.sortDirection.set(defaultThreadSortDirection('recent'));
     this.clearSelection();
     void this.refresh();
   }
@@ -440,6 +458,7 @@ export class ThreadListService implements OnDestroy {
       selectedPersonalityId: this.selectedPersonalityId(),
       sidebarPersonalityIds: this.sidebarPersonalityFilterIds(),
       sort: this.sort(),
+      sortDirection: this.sortDirection(),
       activeThreadId: this.activeThreadId(),
     };
   }

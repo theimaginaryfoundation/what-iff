@@ -117,6 +117,87 @@ describe('ThreadListPanelComponent', () => {
         expect(starredHeader.getAttribute('aria-pressed')).toBe('true');
     });
 
+    describe('column sorting', () => {
+        const sortChats = [
+            makeChat({ id: 'b', name: 'Bravo', created_at: '2026-01-02T00:00:00Z', last_message_time: '2026-03-01T00:00:00Z' }),
+            makeChat({ id: 'a', name: 'alpha', created_at: '2026-01-03T00:00:00Z', last_message_time: '2026-02-01T00:00:00Z' }),
+            makeChat({ id: 'c', name: 'Charlie', created_at: '2026-01-01T00:00:00Z', last_message_time: '2026-04-01T00:00:00Z' }),
+        ];
+        const rowNames = () => Array.from(fixture.nativeElement.querySelectorAll('.thread-row__name') as NodeListOf<HTMLElement>)
+            .map(el => el.textContent?.trim());
+        const header = (label: string) => Array.from(fixture.nativeElement.querySelectorAll('th') as NodeListOf<HTMLTableCellElement>)
+            .find(th => th.textContent?.includes(label))!;
+        const clickHeader = (label: string) => {
+            header(label).querySelector('button')!.click();
+            fixture.detectChanges();
+        };
+        const indicator = (label: string) => header(label).querySelector('.panel__sort-indicator')!.textContent?.trim();
+
+        beforeEach(async () => {
+            chatService.listAllChats.mockReturnValue(of({ chats: sortChats, truncated: false }));
+            await service.refresh();
+            fixture.detectChanges();
+        });
+
+        it('starts on last activity, most recent first, and says so', () => {
+            expect(rowNames()).toEqual(['Charlie', 'Bravo', 'alpha']);
+            expect(header('UPDATED').getAttribute('aria-sort')).toBe('descending');
+            expect(indicator('UPDATED')).toBe('▼');
+            expect(header('TITLE').hasAttribute('aria-sort')).toBe(false);
+            expect(header('CREATED').hasAttribute('aria-sort')).toBe(false);
+            expect(indicator('TITLE')).toBe('⬍');
+        });
+
+        it('sorts by title A to Z, then Z to A on a second click', () => {
+            clickHeader('TITLE');
+            expect(rowNames()).toEqual(['alpha', 'Bravo', 'Charlie']);
+            expect(header('TITLE').getAttribute('aria-sort')).toBe('ascending');
+            expect(indicator('TITLE')).toBe('▲');
+            expect(header('UPDATED').hasAttribute('aria-sort')).toBe(false);
+            expect(indicator('UPDATED')).toBe('⬍');
+
+            clickHeader('TITLE');
+            expect(rowNames()).toEqual(['Charlie', 'Bravo', 'alpha']);
+            expect(header('TITLE').getAttribute('aria-sort')).toBe('descending');
+            expect(indicator('TITLE')).toBe('▼');
+        });
+
+        it('sorts by creation date newest first, then oldest first', () => {
+            clickHeader('CREATED');
+            expect(rowNames()).toEqual(['alpha', 'Bravo', 'Charlie']);
+            expect(header('CREATED').getAttribute('aria-sort')).toBe('descending');
+
+            clickHeader('CREATED');
+            expect(rowNames()).toEqual(['Charlie', 'Bravo', 'alpha']);
+            expect(header('CREATED').getAttribute('aria-sort')).toBe('ascending');
+        });
+
+        it('flips last activity to least recent first and back', () => {
+            clickHeader('UPDATED');
+            expect(rowNames()).toEqual(['alpha', 'Bravo', 'Charlie']);
+            expect(header('UPDATED').getAttribute('aria-sort')).toBe('ascending');
+
+            clickHeader('TITLE');
+            clickHeader('UPDATED');
+            expect(rowNames()).toEqual(['Charlie', 'Bravo', 'alpha']);
+            expect(header('UPDATED').getAttribute('aria-sort')).toBe('descending');
+        });
+
+        it('keeps the starred filter out of sorting and shows it as a toggle', () => {
+            const starred = header('STARRED?');
+            const button = starred.querySelector('button')!;
+            expect(starred.hasAttribute('aria-sort')).toBe(false);
+            expect(starred.querySelector('.panel__sort-indicator')).toBeNull();
+            expect(button.classList).not.toContain('panel__starred-filter--on');
+
+            button.click();
+            fixture.detectChanges();
+            expect(button.getAttribute('aria-pressed')).toBe('true');
+            expect(button.classList).toContain('panel__starred-filter--on');
+            expect(service.sort()).toBe('recent');
+        });
+    });
+
     it('loads archived threads when archived tab is selected', async () => {
         chatService.listAllChats.mockClear();
 
