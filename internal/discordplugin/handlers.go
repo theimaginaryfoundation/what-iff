@@ -33,6 +33,9 @@ type Store interface {
 	GetDiscordBinding(ctx context.Context, userID, id uuid.UUID) (*models.DiscordBinding, error)
 	UpdateDiscordBinding(ctx context.Context, userID, id uuid.UUID, p models.DiscordBindingPatch) (*models.DiscordBinding, error)
 	DeleteDiscordBinding(ctx context.Context, userID, id uuid.UUID) error
+	// RenameDiscordChannel records a bound channel's current name, seen when listing a server's
+	// channels (discordrelay.SyncChannelNames).
+	RenameDiscordChannel(ctx context.Context, botID uuid.UUID, channelID, name string) error
 
 	ListDiscordLinksForChat(ctx context.Context, userID, chatID uuid.UUID, limit int) ([]models.DiscordMessageLink, error)
 	SetDiscordPendingPost(ctx context.Context, userID, bindingID, chatID uuid.UUID, source models.DiscordPendingPostSource) error
@@ -357,6 +360,14 @@ func (h *Handler) listChannels(w http.ResponseWriter, r *http.Request) {
 	if channels == nil {
 		channels = []discordrelay.Channel{}
 	}
+	// The list is Discord's current view, so any of this bot's bound channels renamed there
+	// since is renamed on its binding too (what-iff#353): the bindings list the app shows next
+	// and the channels post_to_discord offers then match what the owner just saw.
+	seen := make(map[string]string, len(channels))
+	for _, c := range channels {
+		seen[c.ID] = c.Name
+	}
+	discordrelay.SyncChannelNames(r.Context(), h.Store, h.Logger, creds.OwnerID, creds.ID, seen)
 	handlerutils.RespondWithJSON(w, h.Logger, http.StatusOK, channels)
 }
 
