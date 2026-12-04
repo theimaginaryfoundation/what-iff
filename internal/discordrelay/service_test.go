@@ -138,6 +138,20 @@ func (f *fakeStore) LastInboundDiscordLink(_ context.Context, bindingID uuid.UUI
 	return &c, nil
 }
 
+func (f *fakeStore) ListDiscordBindings(_ context.Context, userID uuid.UUID) ([]models.DiscordBinding, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []models.DiscordBinding
+	for _, t := range f.targets {
+		if t.Bot.OwnerID == userID {
+			b := t.Binding
+			b.BotID = t.Bot.ID
+			out = append(out, b)
+		}
+	}
+	return out, nil
+}
+
 func (f *fakeStore) RenameDiscordChannel(_ context.Context, botID uuid.UUID, channelID, name string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()

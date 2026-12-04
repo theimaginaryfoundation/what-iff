@@ -110,6 +110,14 @@ func (r *recordingSink) ChannelRenamed(_ context.Context, bot Bot, channelID, na
 	r.mu.Unlock()
 }
 
+func (r *recordingSink) ChannelsSeen(_ context.Context, bot Bot, channels map[string]string) {
+	r.mu.Lock()
+	for id, name := range channels {
+		r.seen = append(r.seen, bot.BotUserID+":seen:"+id+"="+name)
+	}
+	r.mu.Unlock()
+}
+
 func newSupervisor(src BotSource, d *fakeDialer, sink Sink, locker Locker) *Supervisor {
 	return &Supervisor{
 		Locker:         locker,
@@ -198,6 +206,30 @@ func TestEventsReachTheSinkWithTheirBot(t *testing.T) {
 	d.deliver[a.ID].Message(discordrelay.InboundMessage{ID: "m1"})
 	d.deliver[a.ID].ChannelRenamed("c1", "lounge")
 	assert.Equal(t, []string{"111:m1", "111:rename:c1=lounge"}, sink.seen)
+}
+
+func TestChannelsSeenReachTheSinkWithTheirBot(t *testing.T) {
+	a := Bot{ID: uuid.New(), OwnerID: uuid.New(), Token: "t", BotUserID: "111"}
+	d := newFakeDialer()
+	sink := &recordingSink{}
+	s := newSupervisor(&fakeSource{bots: []Bot{a}}, d, sink, SingleInstanceLocker{})
+	s.Reconcile(context.Background())
+
+	d.deliver[a.ID].ChannelsSeen(map[string]string{"c1": "agent-speakeasy"})
+	assert.Equal(t, []string{"111:seen:c1=agent-speakeasy"}, sink.seen)
+}
+
+// A server's channel list maps bindable channels to their names; threads follow their parent.
+func TestGuildChannelNames(t *testing.T) {
+	g := &discordgo.Guild{Channels: []*discordgo.Channel{
+		{ID: "c1", Name: "agent-speakeasy", Type: discordgo.ChannelTypeGuildText},
+		{ID: "c2", Name: "news", Type: discordgo.ChannelTypeGuildNews},
+		{ID: "t1", Name: "a thread", Type: discordgo.ChannelTypeGuildPublicThread},
+		{ID: "c3", Name: "", Type: discordgo.ChannelTypeGuildText},
+		nil,
+	}}
+	assert.Equal(t, map[string]string{"c1": "agent-speakeasy", "c2": "news"}, GuildChannelNames(g))
+	assert.Nil(t, GuildChannelNames(nil))
 }
 
 // flakyLock reports healthy until told otherwise.

@@ -35,6 +35,9 @@ type Store interface {
 	// loop guard; RenameDiscordChannel records a channel's current name on the bot's bindings.
 	LastInboundDiscordLink(ctx context.Context, bindingID uuid.UUID, since time.Time) (*models.DiscordMessageLink, error)
 	RenameDiscordChannel(ctx context.Context, botID uuid.UUID, channelID, name string) error
+	// ListDiscordBindings lists the owner's bindings, to refresh their channel names from a
+	// server's full channel list (ChannelsSeen).
+	ListDiscordBindings(ctx context.Context, userID uuid.UUID) ([]models.DiscordBinding, error)
 	GetChatMessage(ctx context.Context, userID, id uuid.UUID) (*models.ChatMessage, error)
 	GetJob(ctx context.Context, userID, id uuid.UUID) (*models.Job, error)
 	// GetChat reads the bound thread, for the sandbox check on every tag.
@@ -198,7 +201,7 @@ func (s *Service) HandleInbound(ctx context.Context, botID uuid.UUID, botUserID 
 
 // refreshChannelName records the bound channel's current name when a message carries one that
 // differs from the binding's (the channel was renamed in Discord). Renames are also caught as
-// they happen (ChannelRenamed); this catches those missed while no gateway was connected.
+// they happen (ChannelRenamed) and when a connection opens (ChannelsSeen); see channel_names.go.
 func (s *Service) refreshChannelName(ctx context.Context, t models.DiscordBindingTarget, msg InboundMessage) {
 	name := strings.TrimPrefix(msg.BindingChannelName, "#")
 	if name == "" || name == t.Binding.ChannelName {
