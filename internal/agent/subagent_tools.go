@@ -267,11 +267,11 @@ func (a *Agent) findModelByName(ctx context.Context, userID uuid.UUID, name stri
 }
 
 // subagentScratchpad is the scratchpad a sub-agent started from chat receives. A sandboxed chat
-// gives it none: the scratchpad is shared across the personality's conversations, and the
-// sub-agent's output returns into this one.
+// gives it the chat's own sandbox scratchpad whatever was passed (the sub-agent runs as the chat's
+// personality there), never a personality's scratchpad, which is shared across its conversations.
 func subagentScratchpad(chat *models.Chat, scratchpad string) string {
 	if chat.IsSandboxed() {
-		return ""
+		return chat.Scratchpad
 	}
 	return scratchpad
 }
