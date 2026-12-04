@@ -11,6 +11,12 @@ import { of } from 'rxjs';
 import { DiagramPictures } from '../../../diagrams/diagram-pictures.service';
 
 describe('MessageContentComponent', () => {
+  // KaTeX is a large module the component imports on first use. Load it once up front so a cold
+  // import on a busy test worker can't outlast the waitFor below (it failed as "length 0" in CI).
+  beforeAll(async () => {
+    await import('katex');
+  });
+
   let fixture: ComponentFixture<MessageContentComponent>;
   let httpMock: HttpTestingController;
 

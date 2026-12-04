@@ -27,6 +27,12 @@ let textComments: ReturnType<typeof fakeTextComments>;
 const saver = { canComment: signal(false), saveComments: vi.fn(), showCurrentContent: vi.fn() } satisfies CommentSaver;
 
 describe('TextViewerComponent', () => {
+  // KaTeX is a large module the component imports on first use. Load it once up front so a cold
+  // import on a busy test worker can't outlast the waitFor below (it failed as "length 0" in CI).
+  beforeAll(async () => {
+    await import('katex');
+  });
+
   let fixture: ComponentFixture<TextViewerComponent>;
   let fake: ReturnType<typeof fakeMonaco>;
 
