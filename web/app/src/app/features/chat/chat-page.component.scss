@@ -600,3 +600,12 @@ h1 {
     width: 2.25rem;
   }
 }
+
+// The context rail floats over the conversation column's right edge, centred vertically. A tall
+// command panel reaches its band, so keep the panel clear of it while the rail shows (it is hidden
+// below 1024px).
+@media (min-width: 1024px) {
+  .chat-page__conversation-column app-chat-command-panel-host {
+    padding-right: 2.5rem;
+  }
+}
