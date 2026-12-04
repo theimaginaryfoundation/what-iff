@@ -480,6 +480,8 @@ export class ChatPageComponent implements OnInit, OnDestroy {
   private readonly introChat = inject(IntroChatService);
   /** The thread id in the current route, or null on bare /chat. */
   private routeThreadId: string | null = null;
+  /** Set on destroy, so an intro thread resolving after the person left does not pull them back. */
+  private pageDestroyed = false;
   private readonly providerKeys = inject(ProviderKeysService);
   /** Starter prompts for a new account's first thread with its guide (see IntroChatService). */
   readonly introStarters = INTRO_STARTERS;
@@ -748,6 +750,7 @@ ${text}`
   }
 
   ngOnDestroy(): void {
+    this.pageDestroyed = true;
     this.speechAutoplay.setOpenChat(null);
     if (this.workspace.host() === 'chat') this.workspace.hide();
     if (this.clearCopyFeedbackTimer) {
@@ -777,8 +780,8 @@ ${text}`
   /** A brand-new account with a starter guide lands in a thread with it instead of an empty page. */
   private async openIntroChatIfNew(): Promise<void> {
     const chat = await this.introChat.openIntroChat();
-    // The person may have opened a thread meanwhile.
-    if (!chat || this.routeThreadId) return;
+    // The person may have opened a thread, or left the chat page, meanwhile.
+    if (!chat || this.routeThreadId || this.pageDestroyed) return;
     this.threadList.setActiveThreadId(chat.id);
     await this.router.navigate(['/chat', chat.id], { replaceUrl: true });
     void this.threadList.refresh();

@@ -22,6 +22,7 @@ describe('IntroChatService', () => {
     ({ user_id: 'u', default_model_id: 'm', starter_personality_id: 'guide-1', ...overrides }) as UserPreferences;
 
   beforeEach(() => {
+    localStorage.clear();
     chatService = {
       listChatsPage: vi.fn().mockReturnValue(of({ results: [], total_count: 0, page: 1 })),
       createChat: vi.fn().mockReturnValue(of(introChat)),
@@ -68,6 +69,29 @@ describe('IntroChatService', () => {
     const [a, b] = await Promise.all([service.openIntroChat(), service.openIntroChat()]);
     expect(a).toEqual(introChat);
     expect(b).toEqual(introChat);
+    expect(chatService.createChat).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not create a second intro thread while another tab (or a reload) is creating one', async () => {
+    await expect(service.openIntroChat()).resolves.toEqual(introChat);
+    // A second tab, or the page after a reload: a fresh service, the same storage, and a thread
+    // list that does not show the first create yet.
+    TestBed.resetTestingModule();
+    TestBed.configureTestingModule({
+      providers: [
+        provideZonelessChangeDetection(),
+        { provide: ChatService, useValue: chatService },
+        { provide: UserPreferencesService, useValue: preferences },
+      ],
+    });
+    const reloaded = TestBed.inject(IntroChatService);
+    await expect(reloaded.openIntroChat()).resolves.toBeNull();
+    expect(chatService.createChat).toHaveBeenCalledTimes(1);
+  });
+
+  it('claims again once the cross-tab lease has expired', async () => {
+    localStorage.setItem('introChatClaim:guide-1', String(Date.now() - 10 * 60 * 1000));
+    await expect(service.openIntroChat()).resolves.toEqual(introChat);
     expect(chatService.createChat).toHaveBeenCalledTimes(1);
   });
 

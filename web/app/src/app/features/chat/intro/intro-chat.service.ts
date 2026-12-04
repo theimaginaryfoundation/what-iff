@@ -53,6 +53,11 @@ export class IntroChatService {
       if (existing > 0) {
         return null;
       }
+      // Another tab, or this page before a reload, may already be creating it: the thread list
+      // above cannot show a thread whose create has not landed yet.
+      if (!this.claimCreation(starterId)) {
+        return null;
+      }
       // Fails (and so falls back to the normal page) when the starter has since been deleted.
       return await firstValueFrom(this.chatService.createChat({ name: INTRO_CHAT_NAME, personality_id: starterId }));
     } catch (error) {
@@ -60,4 +65,31 @@ export class IntroChatService {
       return null;
     }
   }
+
+  /**
+   * A short cross-tab lease on creating the intro thread for this starter, so two tabs (or a
+   * reload while the create is in flight) cannot each create one. It expires, so it does not
+   * change what happens later (an account that deletes every thread still gets a fresh one).
+   * Without storage it always claims.
+   */
+  private claimCreation(starterId: string): boolean {
+    const key = `${INTRO_CLAIM_KEY_PREFIX}${starterId}`;
+    try {
+      const storage = globalThis.localStorage;
+      if (!storage) return true;
+      const claimedAt = Number(storage.getItem(key));
+      const now = Date.now();
+      if (claimedAt > 0 && now - claimedAt >= 0 && now - claimedAt < INTRO_CLAIM_TTL_MS) {
+        return false;
+      }
+      storage.setItem(key, String(now));
+    } catch {
+      // Storage unavailable (private mode, quota): fall back to this tab's own guard.
+    }
+    return true;
+  }
 }
+
+const INTRO_CLAIM_KEY_PREFIX = 'introChatClaim:';
+/** Long enough to cover a slow create, short enough not to outlive it. */
+const INTRO_CLAIM_TTL_MS = 2 * 60 * 1000;
