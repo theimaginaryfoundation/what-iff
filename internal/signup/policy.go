@@ -12,6 +12,7 @@ import (
 var ErrRestricted = errors.New("sign-up is limited to approved email domains")
 
 // Policy is the deployment's sign-up rule. The zero value accepts every address.
+// A Policy is immutable once built by ParseDomains, so it is safe to copy and share by value.
 type Policy struct {
 	domains []string
 }
