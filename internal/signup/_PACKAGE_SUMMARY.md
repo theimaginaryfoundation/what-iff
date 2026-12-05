@@ -22,6 +22,9 @@ Decides who may create an account on a deployment.
 - The policy applies to new accounts only.
   Signing in to an existing account, or linking an existing local account to an external identity, is not a sign-up.
 - An unreadable `SIGNUP_ALLOWED_DOMAINS` stops the server from starting rather than opening sign-ups.
+- A refused sign-up answers 403 with the specific error code `signup_restricted` on both paths (local registration and external-identity provisioning).
+  Clients branch on the code, not the message.
+  A deployment that closes sign-up by other means can send the same code, so one client check covers both.
 - It replaces `ALLOWED_EMAILS`, which matched exact addresses and was checked only on local registration.
   A deployment that still sets `ALLOWED_EMAILS` gets a warning at startup, and the variable has no effect.
 

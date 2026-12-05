@@ -66,7 +66,7 @@ func AuthMiddleware(client *ent.Client, store *datastore.Datastore, logger *zap.
 							handlerutils.RespondWithError(w, logger, http.StatusBadRequest, handlerutils.CodeNotSet,
 								"We could not complete sign-in because your account is missing an email address", nil)
 						case errors.Is(err, datastore.ErrSignupRestricted):
-							handlerutils.RespondWithError(w, logger, http.StatusForbidden, handlerutils.CodeNotSet,
+							handlerutils.RespondWithError(w, logger, http.StatusForbidden, models.ErrCodeSignupRestricted,
 								"Sign-up is limited to approved email domains on this deployment", nil)
 						case errors.Is(err, datastore.ErrExternalUsernameInvalid):
 							handlerutils.RespondWithError(w, logger, http.StatusBadRequest, handlerutils.CodeNotSet,

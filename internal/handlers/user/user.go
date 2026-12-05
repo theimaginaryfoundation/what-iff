@@ -147,7 +147,7 @@ func (h *Handler) Register(w http.ResponseWriter, r *http.Request) {
 	if !h.signupPolicy.Allows(emailLower) {
 		_, domain, _ := strings.Cut(emailLower, "@") // log the domain only, not the address
 		h.logger.Info("registration blocked - email domain not allowed", zap.String("domain", domain))
-		handlerutils.RespondWithError(w, h.logger, http.StatusForbidden, handlerutils.CodeNotSet, "Registration is currently restricted. Contact support if you believe this is an error.", nil)
+		handlerutils.RespondWithError(w, h.logger, http.StatusForbidden, models.ErrCodeSignupRestricted, "Registration is currently restricted. Contact support if you believe this is an error.", nil)
 		return
 	}
 

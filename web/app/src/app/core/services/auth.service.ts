@@ -652,6 +652,6 @@ export class AuthService {
     const errorMessage = apiErrorMessage(error, 'An error occurred');
 
     this.logger.error('Auth service error', error);
-    return throwError(() => new Error(errorMessage));
+    return throwError(() => new Error(errorMessage, { cause: error }));
   }
 }

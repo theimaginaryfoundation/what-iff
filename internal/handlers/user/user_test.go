@@ -280,4 +280,7 @@ func TestRegisterBlocksEmailOutsideAllowedDomains(t *testing.T) {
 	if errResp.Message != "Registration is currently restricted. Contact support if you believe this is an error." {
 		t.Fatalf("unexpected error message: %q", errResp.Message)
 	}
+	if errResp.Code != models.ErrCodeSignupRestricted {
+		t.Fatalf("code = %q, want %q", errResp.Code, models.ErrCodeSignupRestricted)
+	}
 }
