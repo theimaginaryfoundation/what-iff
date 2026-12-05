@@ -721,6 +721,8 @@ var ErrExternalAuthNotConfigured = errors.New("external authentication is not co
 var ErrSignupRestricted = signup.ErrRestricted
 
 // SetSignupPolicy sets which email domains may get a new account (SIGNUP_ALLOWED_DOMAINS).
+// Call it during setup, before the datastore is shared: it is a plain write, and later reads
+// (CheckSignupAllowed, from request handlers) take no lock.
 func (d *Datastore) SetSignupPolicy(p signup.Policy) { d.signupPolicy = p }
 
 // CheckSignupAllowed returns ErrSignupRestricted when email may not get a new account. Account
