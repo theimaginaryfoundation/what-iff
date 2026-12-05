@@ -648,10 +648,12 @@ export class AuthService {
     }
   }
 
+  // Rethrows as a plain Error carrying the user-facing message, with the response as its `cause`
+  // so hasErrorCode can still read the API's error code. Callers never see the HttpErrorResponse itself.
   private handleError = (error: HttpErrorResponse): Observable<never> => {
     const errorMessage = apiErrorMessage(error, 'An error occurred');
 
     this.logger.error('Auth service error', error);
-    return throwError(() => new Error(errorMessage));
+    return throwError(() => new Error(errorMessage, { cause: error }));
   }
 }

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/theimaginaryfoundation/what-iff/internal/agent/provider"
+	"github.com/theimaginaryfoundation/what-iff/internal/signup"
 )
 
 type Config struct {
@@ -108,8 +109,14 @@ type Config struct {
 	// AccountDeletionPurgeInterval is how often each instance looks for due deletions
 	// (ACCOUNT_DELETION_PURGE_INTERVAL, default 10m).
 	AccountDeletionPurgeInterval time.Duration
-	AllowedEmails                []string
-	RequireBilling               bool // Feature flag to enable/disable billing
+	// SignupPolicy limits which email domains may create an account (SIGNUP_ALLOWED_DOMAINS,
+	// comma-separated, e.g. "example.com"). Empty accepts every address. It applies to every
+	// sign-up path: local registration and accounts provisioned from Cognito.
+	SignupPolicy signup.Policy
+	// SignupPolicyErr is set when SIGNUP_ALLOWED_DOMAINS can't be read; the server refuses to start
+	// rather than open sign-ups by mistake.
+	SignupPolicyErr error
+	RequireBilling  bool // Feature flag to enable/disable billing
 	// ClientIPHeader names a header the deployment's proxy sets to the visitor's address and a
 	// visitor cannot set (CLIENT_IP_HEADER, e.g. CloudFront-Viewer-Address); share-link unlock
 	// limits use it (ADR 0x051 §4). Empty uses the connection's address.
@@ -315,18 +322,10 @@ func NewConfig() *Config {
 		}
 	}
 
-	// Parse allowed emails (comma-separated)
-	allowedEmails := []string{}
-	allowedEmailsEnv := os.Getenv("ALLOWED_EMAILS")
-	if allowedEmailsEnv != "" {
-		rawEmails := strings.Split(allowedEmailsEnv, ",")
-		for _, email := range rawEmails {
-			trimmed := strings.TrimSpace(email)
-			if trimmed != "" {
-				// Normalize to lowercase for case-insensitive comparison
-				allowedEmails = append(allowedEmails, strings.ToLower(trimmed))
-			}
-		}
+	signupPolicy, signupPolicyErr := signup.ParseDomains(os.Getenv("SIGNUP_ALLOWED_DOMAINS"))
+	if strings.TrimSpace(os.Getenv("ALLOWED_EMAILS")) != "" {
+		// Config loads before the logger.
+		fmt.Fprintln(os.Stderr, "ALLOWED_EMAILS is no longer read and does not restrict sign-ups; use SIGNUP_ALLOWED_DOMAINS (email domains)")
 	}
 
 	// Parse billing feature flag
@@ -430,7 +429,8 @@ func NewConfig() *Config {
 		MCPOAuthMaxFailures:                 mcpOAuthMaxFailures,
 		AccountDeletionGracePeriod:          accountDeletionGrace,
 		AccountDeletionPurgeInterval:        accountDeletionPurgeInterval,
-		AllowedEmails:                       allowedEmails,
+		SignupPolicy:                        signupPolicy,
+		SignupPolicyErr:                     signupPolicyErr,
 		RequireBilling:                      requireBilling,
 		ClientIPHeader:                      strings.TrimSpace(os.Getenv("CLIENT_IP_HEADER")),
 		ClientIPProxySecret:                 os.Getenv("CLIENT_IP_PROXY_SECRET"),
