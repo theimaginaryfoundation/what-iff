@@ -433,12 +433,26 @@ func (h *Handler) slackFailed(w http.ResponseWriter, err error, authMsg string) 
 				h.bad(w, authMsg)
 				return
 			}
+			if slackErr.Code == "missing_scope" {
+				handlerutils.RespondWithError(w, h.Logger, http.StatusBadGateway, handlerutils.CodeNotSet, missingScopeMessage(slackErr), nil)
+				return
+			}
 			handlerutils.RespondWithError(w, h.Logger, http.StatusBadGateway, handlerutils.CodeNotSet,
 				"Slack refused the request ("+slackErr.Code+").", nil)
 			return
 		}
 		handlerutils.RespondWithError(w, h.Logger, http.StatusBadGateway, handlerutils.CodeNotSet, "Slack could not be reached. Try again.", err)
 	}
+}
+
+// missingScopeMessage tells the user which scope Slack wants (when it said) and how to grant it:
+// a scope added to the app only reaches the bot token after a reinstall.
+func missingScopeMessage(e *slackrelay.Error) string {
+	msg := "The Slack app is missing a permission"
+	if e.Needed != "" {
+		msg += " (" + e.Needed + ")"
+	}
+	return msg + ". Add it under OAuth & Permissions in the Slack app's settings, then choose Reinstall to Workspace."
 }
 
 // cleanToken accepts a token pasted with a "Bearer " prefix or surrounding spaces.

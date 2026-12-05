@@ -140,6 +140,10 @@ func (s *fakeSlack) Bot(context.Context, string, string) (*slackrelay.BotInfo, e
 	return &slackrelay.BotInfo{ID: "BVIX", AppID: s.appID, Name: "Vix"}, nil
 }
 
+func (s *fakeSlack) Channels(context.Context, string) ([]slackrelay.Channel, error) {
+	return nil, &slackrelay.Error{Method: "conversations.list", Code: "missing_scope", Needed: "channels:read", Provided: "chat:write"}
+}
+
 func (s *fakeSlack) JoinChannel(_ context.Context, _, channel string) (*slackrelay.Channel, error) {
 	if channel == "GSECRET" {
 		return nil, &slackrelay.Error{Method: "conversations.join", Code: "method_not_supported_for_channel_type"}
@@ -312,6 +316,15 @@ func TestJoinChannel(t *testing.T) {
 	code, out = r.do(http.MethodPost, "/slack/apps/"+appID+"/channels/GSECRET/join", nil)
 	assert.Equal(t, http.StatusBadRequest, code)
 	assert.Contains(t, out["message"], "/invite")
+}
+
+func TestListChannelsSaysWhichScopeIsMissing(t *testing.T) {
+	r := newRig(t)
+	appID := r.createApp()
+	code, out := r.do(http.MethodGet, "/slack/apps/"+appID+"/channels", nil)
+	assert.Equal(t, http.StatusBadGateway, code)
+	assert.Contains(t, out["message"], "channels:read")
+	assert.Contains(t, out["message"], "Reinstall to Workspace")
 }
 
 func TestAnotherAccountsRowsAreNotFound(t *testing.T) {
