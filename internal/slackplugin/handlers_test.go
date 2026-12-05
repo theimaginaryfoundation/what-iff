@@ -327,6 +327,17 @@ func TestListChannelsSaysWhichScopeIsMissing(t *testing.T) {
 	assert.Contains(t, out["message"], "Reinstall to Workspace")
 }
 
+func TestMissingScopeMessageWording(t *testing.T) {
+	for _, c := range []struct{ needed, want string }{
+		{"", "missing a permission it needs. Add it"},
+		{"channels:read", "missing a permission it needs (channels:read). Add it"},
+		{"channels:read,groups:read", "missing permissions it needs (channels:read, groups:read). Add them"},
+		{" channels:read , groups:read ,", "missing permissions it needs (channels:read, groups:read). Add them"},
+	} {
+		assert.Contains(t, missingScopeMessage(&slackrelay.Error{Code: "missing_scope", Needed: c.needed}), c.want, "needed=%q", c.needed)
+	}
+}
+
 func TestAnotherAccountsRowsAreNotFound(t *testing.T) {
 	r := newRig(t)
 	appID := r.createApp()

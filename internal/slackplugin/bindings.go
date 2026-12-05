@@ -446,13 +446,23 @@ func (h *Handler) slackFailed(w http.ResponseWriter, err error, authMsg string) 
 }
 
 // missingScopeMessage tells the user which scope Slack wants (when it said) and how to grant it:
-// a scope added to the app only reaches the bot token after a reinstall.
+// a scope added to the app only reaches the bot token after a reinstall. Slack's `needed` can be a
+// comma-separated list, which reads as plural.
 func missingScopeMessage(e *slackrelay.Error) string {
-	msg := "The Slack app is missing a permission"
-	if e.Needed != "" {
-		msg += " (" + e.Needed + ")"
+	var scopes []string
+	for _, s := range strings.Split(e.Needed, ",") {
+		if s = strings.TrimSpace(s); s != "" {
+			scopes = append(scopes, s)
+		}
 	}
-	return msg + ". Add it under OAuth & Permissions in the Slack app's settings, then choose Reinstall to Workspace."
+	switch len(scopes) {
+	case 0:
+		return "The Slack app is missing a permission it needs. Add it under OAuth & Permissions in the Slack app's settings, then choose Reinstall to Workspace."
+	case 1:
+		return "The Slack app is missing a permission it needs (" + scopes[0] + "). Add it under OAuth & Permissions in the Slack app's settings, then choose Reinstall to Workspace."
+	default:
+		return "The Slack app is missing permissions it needs (" + strings.Join(scopes, ", ") + "). Add them under OAuth & Permissions in the Slack app's settings, then choose Reinstall to Workspace."
+	}
 }
 
 // cleanToken accepts a token pasted with a "Bearer " prefix or surrounding spaces.
