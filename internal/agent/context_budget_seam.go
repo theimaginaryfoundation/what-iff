@@ -1,6 +1,10 @@
 package agent
 
-import "github.com/theimaginaryfoundation/what-iff/internal/models"
+import (
+	"time"
+
+	"github.com/theimaginaryfoundation/what-iff/internal/models"
+)
 
 // contextBudget bundles the per-conversation "when to summarize / what context"
 // knobs that govern a single chat turn:
@@ -28,7 +32,59 @@ type contextBudget struct {
 	HistoryPageSize    int
 	CarryOverMaxTurns  int
 	CarryOverMaxTokens int
+
+	// Retrieval is what pre-turn retrieval may add besides memories (ADR 0x056). It is a knob
+	// of its own, not tied to the window above, so the overlay can price the two separately.
+	Retrieval retrievalBudget
 }
+
+// retrievalBudget bounds pre-turn retrieval (ADR 0x056). The zero value retrieves nothing
+// beyond memories.
+type retrievalBudget struct {
+	// Plan asks the utility model for the extended retrieval plan (names, about_document,
+	// refers_back) instead of the plain memory query, and turns on the sources below that need
+	// it. False is the long-standing memory query, byte for byte.
+	Plan bool
+	// Tokens caps the retrieved items' estimated tokens in one turn. Empty is a valid result:
+	// the budget is never padded.
+	Tokens int
+	// MaxEntities caps entity snippets; EntitySnippetRunes caps each one's body excerpt.
+	MaxEntities        int
+	EntitySnippetRunes int
+	// MaxSummaries caps snippets of this personality's other conversations' checkpoint
+	// summaries; SummarySnippetRunes caps each one.
+	MaxSummaries        int
+	SummarySnippetRunes int
+	// MaxFilePointers caps pointers to agent files (names, never content).
+	MaxFilePointers int
+	// Deadline bounds the fan-out after the plan: what is not back by then is dropped and
+	// logged, never awaited.
+	Deadline time.Duration
+}
+
+// Standard retrieval: a few one-line hints for entity pages the user's message names exactly.
+// No model call (names are matched in the text), so the memory query is unchanged.
+const (
+	standardRetrievalTokens             = 300
+	standardRetrievalMaxEntities        = 3
+	standardRetrievalEntitySnippetRunes = 160
+	standardRetrievalDeadline           = 500 * time.Millisecond
+)
+
+// Extended (ADR 0x056 §3, §4). The numbers are placeholders until retrieval has been measured
+// (X-ray and the usefulness signal); see the ADR's open questions.
+const (
+	extendedMaxLastInputTokens          = 75_000
+	extendedCarryOverMaxTurns           = 6
+	extendedCarryOverMaxTokens          = 3_000
+	extendedRetrievalTokens             = 3_000
+	extendedRetrievalMaxEntities        = 6
+	extendedRetrievalEntitySnippetRunes = 480
+	extendedRetrievalMaxSummaries       = 2
+	extendedRetrievalSummaryRunes       = 600
+	extendedRetrievalMaxFilePointers    = 4
+	extendedRetrievalDeadline           = 1500 * time.Millisecond
+)
 
 // defaultContextBudget is the fixed, production-calibrated budget: the exact
 // constants the call sites used before this seam existed. Resolving through it is
@@ -42,7 +98,42 @@ func defaultContextBudget() contextBudget {
 		HistoryPageSize:            defaultHistoryPageSize,
 		CarryOverMaxTurns:          carryOverMaxTurns,
 		CarryOverMaxTokens:         carryOverMaxTokens,
+		Retrieval: retrievalBudget{
+			Tokens:             standardRetrievalTokens,
+			MaxEntities:        standardRetrievalMaxEntities,
+			EntitySnippetRunes: standardRetrievalEntitySnippetRunes,
+			Deadline:           standardRetrievalDeadline,
+		},
 	}
+}
+
+// extendedContextBudget is the Extended context depth (ADR 0x056): a roomier window (the
+// checkpoint fires at 75k input tokens instead of 30k, with a longer carry-over bridge) plus
+// the extended retrieval budget. The turn-count checkpoint cadence is unchanged.
+func extendedContextBudget() contextBudget {
+	b := defaultContextBudget()
+	b.MaxLastInputTokens = extendedMaxLastInputTokens
+	b.CarryOverMaxTurns = extendedCarryOverMaxTurns
+	b.CarryOverMaxTokens = extendedCarryOverMaxTokens
+	b.Retrieval = retrievalBudget{
+		Plan:                true,
+		Tokens:              extendedRetrievalTokens,
+		MaxEntities:         extendedRetrievalMaxEntities,
+		EntitySnippetRunes:  extendedRetrievalEntitySnippetRunes,
+		MaxSummaries:        extendedRetrievalMaxSummaries,
+		SummarySnippetRunes: extendedRetrievalSummaryRunes,
+		MaxFilePointers:     extendedRetrievalMaxFilePointers,
+		Deadline:            extendedRetrievalDeadline,
+	}
+	return b
+}
+
+// contextBudgetForDepth is the built-in budget of a context depth.
+func contextBudgetForDepth(d models.ContextDepth) contextBudget {
+	if d == models.ContextDepthExtended {
+		return extendedContextBudget()
+	}
+	return defaultContextBudget()
 }
 
 // contextBudgetForChat, when non-nil, overrides the fixed default budget for a
@@ -57,12 +148,35 @@ func defaultContextBudget() contextBudget {
 // separate concern handled where the tier is written, not here.
 var contextBudgetForChat func(chat *models.Chat) contextBudget
 
-// resolveContextBudget returns the active budget for a chat turn: the overlay's
-// resolver if one is installed, otherwise the fixed default. A nil chat always
-// resolves to the default.
+// resolveContextBudget returns the active budget for a chat: the overlay's resolver if one is
+// installed, otherwise the built-in budget of the chat's context depth
+// (Chat.EffectiveContextDepth). A nil chat always resolves to the default.
 func resolveContextBudget(chat *models.Chat) contextBudget {
-	if contextBudgetForChat != nil && chat != nil {
+	if chat == nil {
+		return defaultContextBudget()
+	}
+	if contextBudgetForChat != nil {
 		return contextBudgetForChat(chat)
 	}
-	return defaultContextBudget()
+	return contextBudgetForDepth(chat.EffectiveContextDepth())
+}
+
+// resolveTurnContextBudget is resolveContextBudget for a turn whose settings are resolved. An
+// Advanced (ReAct) turn keeps the standard window: its context is dominated by its own tool work,
+// which it compacts itself, so a roomier checkpoint ceiling would only delay that. It keeps the
+// chat's retrieval budget.
+func resolveTurnContextBudget(chatCtx *chatContext) contextBudget {
+	if chatCtx == nil {
+		return defaultContextBudget()
+	}
+	b := resolveContextBudget(chatCtx.chat)
+	if !chatCtx.turnSettings.Advanced() || chatCtx.chat == nil {
+		return b
+	}
+	standard := *chatCtx.chat
+	d := models.ContextDepthStandard
+	standard.ContextDepth, standard.PersonalityContextDepth = &d, &d
+	window := resolveContextBudget(&standard)
+	window.Retrieval = b.Retrieval
+	return window
 }

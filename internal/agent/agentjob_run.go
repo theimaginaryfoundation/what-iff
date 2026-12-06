@@ -316,7 +316,8 @@ func (a *Agent) handleEphemeralPrompt(
 		}
 	}
 	// The memory load shows live on the run's ticket, as on a user's turn.
-	chatCtx, err := a.prepareChatContextOn(ctx, userID, ephemeralUserMessage, a.newMemoryLoadProgress(draftJob), model)
+	// A job's context is what its parameters say: its turns retrieve at standard depth (ADR 0x056).
+	chatCtx, err := a.prepareChatContextOn(withStandardRetrieval(ctx), userID, ephemeralUserMessage, a.newMemoryLoadProgress(draftJob), model)
 	if err != nil {
 		return nil, err
 	}

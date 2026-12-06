@@ -60,6 +60,11 @@ func (b *messageContextBuilder) persistedMemoryFilter(ctx context.Context, userI
 		if it.Type == models.AdditionalContextTypeUserName {
 			return userNameLineAllowed(chat.IsSandboxed())
 		}
+		// A sandbox retrieves none (turnRetrievalBudget); one persisted before the chat was
+		// sandboxed is never replayed into it.
+		if models.IsRetrievedContextType(it.Type) {
+			return false
+		}
 		if it.Type != models.AdditionalContextTypeMemory {
 			return true
 		}

@@ -99,7 +99,7 @@ func turnSendRequest(request *models.ChatMessage) {
 // type and stays, as does every other kind of item.
 func withoutRecalledMemories(keep func(models.AdditionalContextItem) bool) func(models.AdditionalContextItem) bool {
 	return func(it models.AdditionalContextItem) bool {
-		if it.Type == models.AdditionalContextTypeMemory {
+		if it.Type == models.AdditionalContextTypeMemory || models.IsRetrievedContextType(it.Type) {
 			return false
 		}
 		return keep == nil || keep(it)

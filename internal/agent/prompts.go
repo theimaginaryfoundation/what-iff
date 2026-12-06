@@ -161,6 +161,15 @@ const scratchpadUpdatePostamble = `Respond with ONLY the updated scratchpad cont
 
 const ScratchpadUpdatePrompt = scratchpadUpdatePrompt
 const MemoryQueryPrompt = memoryQueryPrompt
+
+// retrievalPlanPromptAddendum extends the memory query prompt into the extended context depth's
+// retrieval plan (ADR 0x056 §4): the same call also names what the message refers to.
+const retrievalPlanPromptAddendum = `
+This time, generate a RetrievalPlan instead: query and should_enrich exactly as above, and also:
+
+*   **names:** the specific people, places, pets, projects, files and other named things the message refers to, written as in the message ("Alex", "Project Orchard", "garden log"). Leave it empty for none. Do not invent names the message does not contain or clearly point to.
+*   **about_document:** true only when the message is about a document or file the user shared or uploaded.
+*   **refers_back:** true when the message points back at something said earlier in this conversation ("like I said", "that idea from before", "what did you mean earlier").`
 const MemoryExtractionPrompt = memoryExtractionPrompt
 
 const scratchpadInitialPrompt = `Based on our interactions, please create your initial scratchpad. Your scratchpad is a living document where you capture and develop your emerging personality, communication style, and relationship with me.
