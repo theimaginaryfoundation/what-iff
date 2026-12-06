@@ -431,18 +431,51 @@ func (c *Client) listToolsRPC(ctx context.Context, server *models.MCPServer, ses
 	if err := c.initializeRPC(ctx, server, sessions); err != nil {
 		c.logger.Debug("mcp initialize failed before tools/list; trying tools/list anyway", zap.String("server_id", server.ID.String()), zap.Error(err))
 	}
-	result, err := c.rpcCall(ctx, server, "tools/list", map[string]any{}, sessions)
-	if err != nil {
-		return nil, err
+	// A server may page its list (nextCursor). Follow it, within bounds a broken server cannot
+	// loop past (ADR 0x058 §4); a cut list is logged, never silently presented as complete.
+	var tools []mcpToolDefinition
+	cursor := ""
+	for page := 0; ; page++ {
+		if page == maxToolListPages {
+			c.logger.Warn("mcp tools/list: page limit reached; later tools are not offered",
+				zap.String("server_id", server.ID.String()), zap.Int("pages", page), zap.Int("tools", len(tools)))
+			return tools, nil
+		}
+		params := map[string]any{}
+		if cursor != "" {
+			params["cursor"] = cursor
+		}
+		result, err := c.rpcCall(ctx, server, "tools/list", params, sessions)
+		if err != nil {
+			return nil, err
+		}
+		var parsed struct {
+			Tools      []mcpToolDefinition `json:"tools"`
+			NextCursor string              `json:"nextCursor"`
+		}
+		if err := json.Unmarshal(result, &parsed); err != nil {
+			return nil, fmt.Errorf("decode tools/list response: %w", err)
+		}
+		tools = append(tools, parsed.Tools...)
+		if len(tools) > maxListedTools {
+			c.logger.Warn("mcp tools/list: tool limit reached; later tools are not offered",
+				zap.String("server_id", server.ID.String()), zap.Int("limit", maxListedTools))
+			return tools[:maxListedTools], nil
+		}
+		next := strings.TrimSpace(parsed.NextCursor)
+		if next == "" || next == cursor {
+			return tools, nil
+		}
+		cursor = next
 	}
-	var parsed struct {
-		Tools []mcpToolDefinition `json:"tools"`
-	}
-	if err := json.Unmarshal(result, &parsed); err != nil {
-		return nil, fmt.Errorf("decode tools/list response: %w", err)
-	}
-	return parsed.Tools, nil
 }
+
+const (
+	// maxToolListPages bounds the tools/list pages read from one server.
+	maxToolListPages = 50
+	// maxListedTools bounds the tools kept from one server.
+	maxListedTools = 1000
+)
 
 func (c *Client) initializeRPC(ctx context.Context, server *models.MCPServer, sessions SessionState) error {
 	result, err := c.rpcCall(ctx, server, "initialize", map[string]any{

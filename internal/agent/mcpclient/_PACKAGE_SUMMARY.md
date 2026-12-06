@@ -38,6 +38,11 @@ In-process MCP runtime client for connector tool discovery and invocation.
 - Connector addresses are checked at connect time, not only when saved (the client dials through a `netguard` Control hook): a name that resolves or is rebound to an internal address is refused on every request.
   Redirects are followed only within the same origin, so a bearer token or request body is never replayed to another host or downgraded to http.
 - Discovery and execution use JSON-RPC method calls (`initialize`, `tools/list`, `tools/call`) with best-effort `notifications/initialized`.
+- `tools/list` follows `nextCursor` until there is none or it repeats, at most `maxToolListPages` pages and `maxListedTools` tools; hitting a cap is logged.
+- Tool results keep every content block (`tool_result.go`, ADR 0x058 §4): `text` goes to the output; `image`, `audio` and `blob` become attachments.
+  An embedded `resource` adds its text under a label naming its URI, or attaches its blob; a `resource_link` is listed and marked as not opened.
+  Any block that reaches neither (an unknown type, an undecodable payload) is named in a closing note, so a result is never quietly emptied.
+  A result with nothing usable at all still falls back to the raw JSON.
 - `initialize` asks for protocol `2025-11-25`; the version the server picks is kept with the session and sent as `MCP-Protocol-Version`.
 - It claims only what the turn can do (ADR 0x058, `client_features.go`): the caller records `ClientFeatures` on the `SessionState` (`SetClientFeatures`), elicitation (form and url) is claimed only when someone can answer, and the MCP Apps extension only when a view will be shown.
   A state never given features is unattended and claims nothing, so a server that defers work to a form or view (GitHub's write tools) does it directly instead.
@@ -67,7 +72,8 @@ In-process MCP runtime client for connector tool discovery and invocation.
 - `server_requests_test.go` covers an elicitation answered mid-stream (with ping and notifications on the stream), no handler (cancel), a handler error, the idle timer, and URL elicitation retries.
 - `apps_test.go` covers app-only tools hidden from the model, which tools a view may call, reading a view, `_meta.ui` parsing, and the CSP (sanitised domains, no smuggled directives).
 - `client_test.go` also covers the nil-client default refusing a loopback server; `loopback_test.go` holds the loopback client the other tests use.
-- `tool_result_test.go` covers structured output (text wins, structured fallback), tool-level errors, raw fallback, and detailed versus string-returning calls.
+- `tool_result_test.go` covers structured output (text wins, structured fallback), tool-level errors, raw fallback, and detailed versus string-returning calls, embedded resources (text and blob), resource links and the note for blocks not shown.
+- `tools_list_test.go` covers paged `tools/list`, a repeated cursor and both caps.
 - `connector_roundtrip_test.go` exercises discovery, session headers, create/read/update/read, rejection, and verified cleanup over JSON and SSE, including legacy JSON-in-text results.
   Fault cases detect stale writes, unflagged errors, mutations after rejection, wrong targets, missing capabilities, ownership changes, and failed cleanup.
 - `connector_scenario_test.go` supplies the shared scenario runner; `connector_plan_test.go` loads plans and validates each field before connecting.
