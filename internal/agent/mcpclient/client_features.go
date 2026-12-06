@@ -24,6 +24,9 @@ const featuresKey = "client-features"
 
 // SetClientFeatures records what this turn can do, before any session is opened with it. The zero
 // value (and a SessionState never given features) is an unattended turn: nothing is claimed.
+// On a nil SessionState it records nothing, and that state also counts as unattended. This is
+// deliberate: callers pass nil for unattended work (subagent discovery), so a missing state fails
+// closed to claiming nothing rather than claiming what no one can honour.
 // Changing the features of a SessionState that already holds sessions forgets them, so no session
 // keeps capabilities it was initialized with that no longer hold.
 func (s SessionState) SetClientFeatures(f ClientFeatures) {
