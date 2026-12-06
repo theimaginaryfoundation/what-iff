@@ -293,9 +293,27 @@ func (c *Client) CallToolByFullNameWithSessionStateDetailed(ctx context.Context,
 		return res, err
 	}
 	res.ToolName = original
-	res.UIResourceURI = uiResource
 	res.ServerID = server.ID
+	if uiResource != "" && !sessions.ClientFeatures().Views {
+		// A server that ignored the claim (ADR 0x058 §3): the view is not recorded, since no one
+		// will see it, and the model is told so rather than reading a deferral as done.
+		res.Output = appendNote(res.Output, ViewNotShownNote)
+		return res, nil
+	}
+	res.UIResourceURI = uiResource
 	return res, nil
+}
+
+// ViewNotShownNote is added to a result whose tool has an MCP App view on a turn that shows none.
+const ViewNotShownNote = "(This tool has an interactive view, which could not be shown here. " +
+	"If the result says something is waiting in a view or form, it has not happened.)"
+
+// appendNote adds note to the model-visible output on a line of its own.
+func appendNote(output, note string) string {
+	if strings.TrimSpace(output) == "" {
+		return note
+	}
+	return output + "\n\n" + note
 }
 
 func findServerByPrefix(servers []*models.MCPServer, prefix string) *models.MCPServer {

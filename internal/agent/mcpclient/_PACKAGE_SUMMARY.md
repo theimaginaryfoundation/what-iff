@@ -42,6 +42,7 @@ In-process MCP runtime client for connector tool discovery and invocation.
 - It claims only what the turn can do (ADR 0x058, `client_features.go`): the caller records `ClientFeatures` on the `SessionState` (`SetClientFeatures`), elicitation (form and url) is claimed only when someone can answer, and the MCP Apps extension only when a view will be shown.
   A state never given features is unattended and claims nothing, so a server that defers work to a form or view (GitHub's write tools) does it directly instead.
   Changing a state's features forgets its sessions, and the discovery cache is keyed by connector and features, so a tool list fetched with one set of claims is never reused under another.
+- A tool with a `ui://` view called on a turn that shows no views (a server that ignored the claim) gets no `UIResourceURI`, and its output ends with `ViewNotShownNote`, so the model does not read a deferral as done.
 - Session state (`Mcp-Session-Id`, protocol version) lasts one turn, but the tool list is cached across turns, so `rpcCallTool` runs `initialize` itself when this turn's state has no session for the server (`ensureSession`).
   Stateful servers refuse calls without a session ("Session ID is required").
   A 404 to a call that carried a session ID means the server ended it: the client starts a new session and calls once more.
