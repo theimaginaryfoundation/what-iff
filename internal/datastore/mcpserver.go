@@ -47,6 +47,10 @@ func (d *Datastore) toMCPServerModel(e *ent.MCPServer) *models.MCPServer {
 			decryptedToken = token
 		}
 	}
+	customHeaders, headersOK := d.decryptCustomHeaders(e.ID.String(), e.CustomHeaders)
+	if !headersOK && errorMessage == "" {
+		errorMessage = "A custom header could not be decrypted. Please re-enter it and save."
+	}
 	decryptedOAuthClientSecret := ""
 	if strings.TrimSpace(e.OauthClientSecret) != "" {
 		secret, err := d.decryptTokenForRead(e.OauthClientSecret)
@@ -129,6 +133,10 @@ func (d *Datastore) toMCPServerModel(e *ent.MCPServer) *models.MCPServer {
 		ErrorMessage:               errorMessage,
 		DefaultEnabled:             e.DefaultEnabled,
 		FixedArguments:             e.FixedArguments,
+		UnattendedWrites:           e.UnattendedWrites,
+		ViewsDisabled:              e.ViewsDisabled,
+		CustomHeaders:              customHeaders,
+		CustomHeaderNames:          models.MCPCustomHeaderNames(customHeaders),
 		LastCheckedAt:              e.LastCheckedAt,
 		LastHealthyAt:              e.LastHealthyAt,
 		ToolCount:                  e.ToolCount,
@@ -188,6 +196,10 @@ func (d *Datastore) CreateMCPServer(ctx context.Context, userID uuid.UUID, serve
 
 	if len(server.FixedArguments) > 0 {
 		create.SetFixedArguments(server.FixedArguments)
+	}
+	if err := d.setConnectorSettings(create.Mutation(), &server); err != nil {
+		tx.Rollback()
+		return nil, err
 	}
 
 	if strings.TrimSpace(server.AuthMode) == "" {
@@ -484,6 +496,10 @@ func (d *Datastore) UpdateMCPServer(ctx context.Context, userID uuid.UUID, serve
 		update.SetFixedArguments(server.FixedArguments)
 	} else {
 		update.ClearFixedArguments()
+	}
+	if err := d.setConnectorSettings(update.Mutation(), &server); err != nil {
+		tx.Rollback()
+		return nil, err
 	}
 	if strings.TrimSpace(server.AuthMode) == "" {
 		update.SetAuthMode(models.MCPServerAuthModeHeader)
