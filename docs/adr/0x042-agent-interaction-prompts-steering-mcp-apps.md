@@ -113,8 +113,19 @@ The claimed job's worker sees the cancel (`watchChatJobCancel`) and exits withou
 
 ### 4. MCP elicitation, and protocol 2025-11-25
 
-- `initialize` asks for **`2025-11-25`** and advertises `elicitation: {form, url}` and the MCP Apps extension.
+- `initialize` asks for **`2025-11-25`**.
   The version the server picks is stored with the turn's session and sent back as `MCP-Protocol-Version`.
+- **`initialize` claims only what the turn can honour.**
+  A capability is a promise, and servers act on it: one that sees the MCP Apps extension may hand a tool's work to a view or form instead of doing it.
+  On a turn nobody watches (a chat relay, a scheduled job, a subagent) that work would silently never happen, while the result still read like success.
+  A turn is attended when it has a prompt job, the same condition that gives it an elicitation handler.
+  Attended turns claim `elicitation: {form, url}` and the MCP Apps extension; unattended turns claim neither; an open MCP App view claims the extension but not elicitation.
+  What a turn claims is kept with its sessions (`ClientFeatures` on the `SessionState`), and the discovery cache is keyed by connector and claim, so nothing obtained under one claim is reused under another.
+- **A view that will not be shown is said so.**
+  If a tool with a `ui://` view still runs on a turn without views (a server that lists the view whatever the client claims), the view is not recorded and the output ends with a fixed note that anything waiting in a view or form has not happened.
+- **Tool results keep every content block.**
+  Embedded resources reach the model as text or an attachment, resource links are listed as not opened, and a block that cannot be shown is named rather than dropped.
+  `tools/list` follows `nextCursor`, capped at 50 pages and 1,000 tools; a repeated cursor also ends the list, and a cut list is logged.
 - A streamed reply is now **read event by event**.
   Server requests on the stream are answered with a POST of their own: `elicitation/create` goes to the handler on the context, `ping` gets an empty result, and anything else gets -32601.
   Notifications are skipped as before.
@@ -126,15 +137,6 @@ The claimed job's worker sees the cancel (`watchChatJobCancel`) and exits withou
 - **`tools/call` loses its 15 s overall timeout.**
   It runs on a client without one, bounded by 60 s of silence (the idle timer is paused while the person answers) and by the turn's context.
   A slow tool that streams progress no longer fails at 15 s.
-
-*Amended:* `initialize` claims only what the turn can honour.
-A capability is a promise, and servers act on it: one that sees the MCP Apps extension may hand a tool's work to a view or form instead of doing it.
-On a turn nobody watches (a chat relay, a scheduled job, a subagent) that work silently never happened, and the result still read like success.
-A turn is attended when it has a prompt job, the same condition that gives it an elicitation handler.
-Attended turns claim elicitation and the MCP Apps extension; unattended turns claim neither; an open MCP App view claims views but not elicitation.
-What a turn claims is kept with its sessions, and the discovery cache is keyed by it, so nothing obtained under one claim is reused under another.
-If a tool with a view still runs on a turn without views, the view is not recorded and the model is told it was not shown.
-Tool results also keep embedded resources and resource links, name any content block they cannot show, and `tools/list` follows its pages.
 
 ### 5. MCP Apps
 
@@ -186,7 +188,7 @@ Mock turns now also offer the turn-only tools and the chat's MCP tools (a chat w
 
 - New table `agent_prompts`; new columns `jobs.steer` and `tool_calls.app` (auto-migrated).
 - An interactive turn can now hold a worker for up to `AGENT_PROMPT_TIMEOUT` per question.
-- Every MCP connector is now initialized as `2025-11-25` with capabilities. A server that only supports an older version answers with it and is handled as before.
+- Every MCP connector is now initialized as `2025-11-25`, claiming the capabilities the turn can honour (§4). A server that only supports an older version answers with it and is handled as before.
 - MCP tool calls can run longer than 15 s.
 - The thread history shows `ask_user` as an ordinary tool call (its input and the answer JSON).
 

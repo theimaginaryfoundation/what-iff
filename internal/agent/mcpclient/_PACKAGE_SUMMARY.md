@@ -39,12 +39,12 @@ In-process MCP runtime client for connector tool discovery and invocation.
   Redirects are followed only within the same origin, so a bearer token or request body is never replayed to another host or downgraded to http.
 - Discovery and execution use JSON-RPC method calls (`initialize`, `tools/list`, `tools/call`) with best-effort `notifications/initialized`.
 - `tools/list` follows `nextCursor` until there is none or it repeats, at most `maxToolListPages` pages and `maxListedTools` tools; hitting a cap is logged.
-- Tool results keep every content block (`tool_result.go`, ADR 0x058 §4): `text` goes to the output; `image`, `audio` and `blob` become attachments.
+- Tool results keep every content block (`tool_result.go`, ADR 0x042 §4): `text` goes to the output; `image`, `audio` and `blob` become attachments.
   An embedded `resource` adds its text under a label naming its URI, or attaches its blob; a `resource_link` is listed and marked as not opened.
   Any block that reaches neither (an unknown type, an undecodable payload) is named in a closing note, so a result is never quietly emptied.
   A result with nothing usable at all still falls back to the raw JSON.
 - `initialize` asks for protocol `2025-11-25`; the version the server picks is kept with the session and sent as `MCP-Protocol-Version`.
-- It claims only what the turn can do (ADR 0x058, `client_features.go`): the caller records `ClientFeatures` on the `SessionState` (`SetClientFeatures`), elicitation (form and url) is claimed only when someone can answer, and the MCP Apps extension only when a view will be shown.
+- It claims only what the turn can do (ADR 0x042 §4, `client_features.go`): the caller records `ClientFeatures` on the `SessionState` (`SetClientFeatures`), elicitation (form and url) is claimed only when someone can answer, and the MCP Apps extension only when a view will be shown.
   A state never given features is unattended and claims nothing, so a server that defers work to a form or view (GitHub's write tools) does it directly instead.
   Changing a state's features forgets its sessions, and the discovery cache is keyed by connector and features, so a tool list fetched with one set of claims is never reused under another.
 - A tool with a `ui://` view called on a turn that shows no views (a server that ignored the claim) gets no `UIResourceURI`, and its output ends with `ViewNotShownNote`, so the model does not read a deferral as done.

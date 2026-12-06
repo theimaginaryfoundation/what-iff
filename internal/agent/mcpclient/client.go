@@ -300,7 +300,7 @@ func (c *Client) CallToolByFullNameWithSessionStateDetailed(ctx context.Context,
 	res.ToolName = original
 	res.ServerID = server.ID
 	if uiResource != "" && !sessions.ClientFeatures().Views {
-		// A server that ignored the claim (ADR 0x058 §3): the view is not recorded, since no one
+		// A server that ignored the claim (ADR 0x042 §4): the view is not recorded, since no one
 		// will see it, and the model is told so rather than reading a deferral as done.
 		res.Output = appendText(res.Output, "\n\n", ViewNotShownNote)
 		return res, nil
@@ -438,7 +438,7 @@ func (c *Client) listToolsRPC(ctx context.Context, server *models.MCPServer, ses
 		c.logger.Debug("mcp initialize failed before tools/list; trying tools/list anyway", zap.String("server_id", server.ID.String()), zap.Error(err))
 	}
 	// A server may page its list (nextCursor). Follow it, within bounds a broken server cannot
-	// loop past (ADR 0x058 §4); a cut list is logged, never silently presented as complete.
+	// loop past (ADR 0x042 §4); a cut list is logged, never silently presented as complete.
 	var tools []mcpToolDefinition
 	cursor := ""
 	for page := 0; ; page++ {

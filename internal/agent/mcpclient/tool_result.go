@@ -76,7 +76,7 @@ func (c *Client) parseToolCallResult(result json.RawMessage) (CallToolResult, bo
 	}
 	var textParts []string
 	// notShown counts blocks by type that reached neither the text nor an attachment, so a
-	// result is never quietly emptied (ADR 0x058 §4).
+	// result is never quietly emptied (ADR 0x042 §4).
 	notShown := map[string]int{}
 	for _, block := range parsed.Content {
 		blockType := strings.ToLower(strings.TrimSpace(anyString(block["type"])))

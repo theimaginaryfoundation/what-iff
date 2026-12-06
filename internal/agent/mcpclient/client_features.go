@@ -5,7 +5,7 @@ import (
 )
 
 // ClientFeatures is what a turn can actually do with what a server sends back, and so what the
-// client may claim in initialize (ADR 0x058 §1–2). A capability is a promise: a server that sees
+// client may claim in initialize (ADR 0x042 §4). A capability is a promise: a server that sees
 // elicitation or the MCP Apps extension may hand work to a form or a view instead of doing it,
 // so claiming one nobody will show makes the work silently not happen.
 type ClientFeatures struct {

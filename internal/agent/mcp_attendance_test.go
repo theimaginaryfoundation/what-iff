@@ -11,7 +11,7 @@ import (
 )
 
 // The turn's MCP sessions claim only what the turn can do, and the elicitation handler follows
-// the same rule (ADR 0x058 §1–2).
+// the same rule (ADR 0x042 §4).
 func TestMCPSessions_ClaimFollowsAttendance(t *testing.T) {
 	a := &Agent{}
 

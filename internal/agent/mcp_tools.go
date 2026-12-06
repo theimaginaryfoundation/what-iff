@@ -197,7 +197,7 @@ func (a *Agent) discoverMCPFunctionToolSpecs(ctx context.Context, userID uuid.UU
 }
 
 // sessionStateFromChatContext is the turn's MCP sessions, claiming what the turn can do (ADR
-// 0x058): everything on an attended turn, nothing on one nobody can answer. Every discovery and
+// 0x042 §4): everything on an attended turn, nothing on one nobody can answer. Every discovery and
 // tool call of the turn goes through here, so a session is never opened with other claims.
 func sessionStateFromChatContext(chatCtx *chatContext) mcpclient.SessionState {
 	if chatCtx == nil {
