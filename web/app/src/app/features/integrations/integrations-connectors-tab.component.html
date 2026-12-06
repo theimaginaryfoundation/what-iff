@@ -433,7 +433,7 @@
                 [attr.aria-label]="'Header ' + (i + 1) + ' name'"
                 class="w-2/5 rounded-lg border border-gray-300 dark:border-gray-600 bg-gray-50 dark:bg-gray-700 text-gray-900 dark:text-white px-3 py-2 text-sm font-mono" />
               <input [ngModel]="row.value" (ngModelChange)="updateCustomHeader(i, 'value', $event)" type="password" autocomplete="off" spellcheck="false"
-                [placeholder]="row.savedName ? 'Saved (leave empty to keep)' : 'Value'"
+                [placeholder]="row.savedName ? 'Saved' : 'Value'"
                 [attr.aria-label]="'Header ' + (i + 1) + ' value'"
                 class="flex-1 min-w-0 rounded-lg border border-gray-300 dark:border-gray-600 bg-gray-50 dark:bg-gray-700 text-gray-900 dark:text-white px-3 py-2 text-sm" />
               <ui-icon-button variant="ghost" size="md" (activate)="removeCustomHeader(i)" uiTooltip="Remove this header when you save"
@@ -444,6 +444,8 @@
           }
           @if (customHeadersError()) {
             <p class="mb-2 text-[11px] text-red-600 dark:text-red-400">{{ customHeadersError() }}</p>
+          } @else if (hasSavedCustomHeader()) {
+            <p class="mb-2 text-[11px] text-gray-500 dark:text-gray-400">Leave a saved value empty to keep it.</p>
           }
           @if (formCustomHeaders().length < maxCustomHeaders) {
             <ui-button variant="ghost" size="xs" (activate)="addCustomHeader()">+ Add header</ui-button>

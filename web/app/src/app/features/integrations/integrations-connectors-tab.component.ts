@@ -106,6 +106,9 @@ export class IntegrationsConnectorsTabComponent implements OnInit {
   /** Why the custom headers can't be saved, or empty when they can. */
   customHeadersError = computed(() => customHeadersError(this.formCustomHeaders()));
 
+  /** Whether any header row still stands for a saved value, to explain the empty field. */
+  hasSavedCustomHeader = computed(() => this.formCustomHeaders().some((row) => !!row.savedName));
+
   canSave = computed(() => {
     return this.fixedArgumentsError() === '' &&
       this.customHeadersError() === '' &&
