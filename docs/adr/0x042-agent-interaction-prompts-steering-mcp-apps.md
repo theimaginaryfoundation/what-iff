@@ -127,6 +127,15 @@ The claimed job's worker sees the cancel (`watchChatJobCancel`) and exits withou
   It runs on a client without one, bounded by 60 s of silence (the idle timer is paused while the person answers) and by the turn's context.
   A slow tool that streams progress no longer fails at 15 s.
 
+*Amended:* `initialize` claims only what the turn can honour.
+A capability is a promise, and servers act on it: one that sees the MCP Apps extension may hand a tool's work to a view or form instead of doing it.
+On a turn nobody watches (a chat relay, a scheduled job, a subagent) that work silently never happened, and the result still read like success.
+A turn is attended when it has a prompt job, the same condition that gives it an elicitation handler.
+Attended turns claim elicitation and the MCP Apps extension; unattended turns claim neither; an open MCP App view claims views but not elicitation.
+What a turn claims is kept with its sessions, and the discovery cache is keyed by it, so nothing obtained under one claim is reused under another.
+If a tool with a view still runs on a turn without views, the view is not recorded and the model is told it was not shown.
+Tool results also keep embedded resources and resource links, name any content block they cannot show, and `tools/list` follows its pages.
+
 ### 5. MCP Apps
 
 - **Discovery** keeps each tool's `_meta.ui` (`resourceUri`, and the deprecated flat `ui/resourceUri`) and `visibility`.
