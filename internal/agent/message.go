@@ -1080,6 +1080,7 @@ type chatContext struct {
 	// promptJob is the job a person can answer prompts on (ask_user, MCP elicitation; ADR 0x042):
 	// set only on an interactive web turn, nil wherever nobody is there to answer (relays,
 	// scheduled runs, webhooks, sub-agents).
+	// It is the single source of truth for attendance (chatContext.attended, mcp_elicitation.go).
 	promptJob *models.Job
 	// promptWaited is the time the turn spent waiting on the person, which the Advanced run's
 	// duration limit leaves out.
