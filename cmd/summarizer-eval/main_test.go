@@ -119,7 +119,7 @@ func TestLoadHistory(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "conversations.json")
 	require.NoError(t, os.WriteFile(path, []byte(b.String()), 0o644))
 
-	fixtures, err := loadHistory(path, historyOptions{MinAssistant: 10, FirstEvery: 5, Every: 20})
+	fixtures, err := loadHistory(path, historyOptions{MinAssistant: 10, FirstEvery: 5, Every: 20, Order: "longest"})
 	require.NoError(t, err)
 	require.Len(t, fixtures, 1)
 	assert.Equal(t, "Long chat", fixtures[0].Name)

@@ -40,6 +40,7 @@ func main() {
 	histMin := flag.Int("history-min-assistant", 25, "with -history: skip chats with fewer assistant messages")
 	histLimit := flag.Int("history-limit", 5, "with -history: at most this many chats (0 = all)")
 	histMaxCP := flag.Int("history-max-checkpoints", 6, "with -history: at most this many checkpoints per chat (0 = all)")
+	histOrder := flag.String("history-order", "longest", "with -history: which chats -history-limit keeps: longest, recent, or first (export order)")
 	histMatch := flag.String("history-match", "", "with -history: only chats whose name or uuid contains this")
 	firstEvery := flag.Int("first-every", 5, "with -history: first checkpoint after this many assistant messages")
 	every := flag.Int("every", 20, "with -history: then a checkpoint every this many assistant messages")
@@ -77,7 +78,7 @@ func main() {
 	if *historyPath != "" {
 		fixtures, err = loadHistory(*historyPath, historyOptions{
 			MinAssistant: *histMin, Limit: *histLimit, MaxCheckpoints: *histMaxCP, Match: *histMatch,
-			FirstEvery: *firstEvery, Every: *every,
+			FirstEvery: *firstEvery, Every: *every, Order: *histOrder,
 		})
 	} else {
 		fixtures, err = loadFixtures(*fixturesDir)

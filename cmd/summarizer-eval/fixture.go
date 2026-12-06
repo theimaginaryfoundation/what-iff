@@ -184,6 +184,7 @@ type historyOptions struct {
 	Match          string // only chats whose name or uuid contains this (case-insensitive)
 	FirstEvery     int    // first checkpoint after this many assistant messages
 	Every          int    // then one every this many assistant messages
+	Order          string // which chats Limit keeps: first (export order), longest, recent
 }
 
 // loadHistory turns exported conversations into fixtures, cut at the checkpoints a live chat would
@@ -204,7 +205,12 @@ func loadHistory(path string, o historyOptions) ([]*Fixture, error) {
 		return nil, fmt.Errorf("%s: want a JSON array of conversations", path)
 	}
 	match := strings.ToLower(strings.TrimSpace(o.Match))
-	var out []*Fixture
+	type candidate struct {
+		f          *Fixture
+		assistants int
+		last       time.Time
+	}
+	var cands []candidate
 	for dec.More() {
 		var c exportConversation
 		if err := dec.Decode(&c); err != nil {
@@ -215,7 +221,11 @@ func loadHistory(path string, o historyOptions) ([]*Fixture, error) {
 		}
 		var turns []Turn
 		assistants := 0
+		var last time.Time
 		for _, m := range c.ChatMessages {
+			if m.CreatedAt.After(last) {
+				last = m.CreatedAt
+			}
 			text := strings.TrimSpace(m.Text)
 			if text == "" {
 				continue
@@ -242,10 +252,23 @@ func loadHistory(path string, o historyOptions) ([]*Fixture, error) {
 		if name == "" {
 			name = c.UUID
 		}
-		out = append(out, &Fixture{Name: name, Description: "real history " + c.UUID, Eras: eras})
-		if o.Limit > 0 && len(out) >= o.Limit {
+		cands = append(cands, candidate{&Fixture{Name: name, Description: "real history " + c.UUID, Eras: eras}, assistants, last})
+		if o.Order == "first" && o.Limit > 0 && len(cands) >= o.Limit {
 			break
 		}
+	}
+	switch o.Order {
+	case "longest":
+		sort.SliceStable(cands, func(i, j int) bool { return cands[i].assistants > cands[j].assistants })
+	case "recent":
+		sort.SliceStable(cands, func(i, j int) bool { return cands[i].last.After(cands[j].last) })
+	}
+	if o.Limit > 0 && len(cands) > o.Limit {
+		cands = cands[:o.Limit]
+	}
+	var out []*Fixture
+	for _, c := range cands {
+		out = append(out, c.f)
 	}
 	if len(out) == 0 {
 		return nil, fmt.Errorf("no conversations in %s matched", path)
