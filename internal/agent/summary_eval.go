@@ -11,6 +11,14 @@ import (
 // eval compares prompts on exactly the request a live checkpoint sends rather than on a copy of it.
 // Nothing in the server calls it.
 
+// The live context builder's defaults for what a checkpoint turn replays, so the eval slices
+// history the same way and follows any change to them.
+const (
+	SummaryEvalHistoryPageSize    = defaultHistoryPageSize
+	SummaryEvalCarryOverMaxTurns  = carryOverMaxTurns
+	SummaryEvalCarryOverMaxTokens = carryOverMaxTokens
+)
+
 // CheckpointSummaryInstructions is What Iff's own checkpoint summary prompt: the one a chat's
 // summary is written with when no per-chat override is installed.
 func CheckpointSummaryInstructions() string {

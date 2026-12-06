@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/http"
@@ -18,10 +20,13 @@ import (
 
 // Variant is one summary prompt under test.
 type Variant struct {
-	Name         string `json:"name"`
-	Source       string `json:"source"`
-	Model        string `json:"model,omitempty"`
-	Instructions string `json:"-"`
+	Name   string `json:"name"`
+	Source string `json:"source"`
+	Model  string `json:"model,omitempty"`
+	// Instructions stays out of results.json (a prompt file may be private); its hash identifies
+	// exactly which text an arm ran with.
+	Instructions       string `json:"-"`
+	InstructionsSHA256 string `json:"instructions_sha256"`
 	// PriceIn/PriceOut are USD per million tokens for the arm's model (0 = unknown).
 	PriceIn  float64 `json:"price_in,omitempty"`
 	PriceOut float64 `json:"price_out,omitempty"`
@@ -38,6 +43,7 @@ func parseVariant(spec string) (Variant, error) {
 	v := Variant{Name: strings.TrimSpace(name), Source: strings.TrimSpace(path)}
 	if v.Source == "builtin" {
 		v.Instructions = agent.CheckpointSummaryInstructions()
+		v.InstructionsSHA256 = sha256Hex(v.Instructions)
 		return v, nil
 	}
 	b, err := os.ReadFile(v.Source)
@@ -48,7 +54,13 @@ func parseVariant(spec string) (Variant, error) {
 	if v.Instructions == "" {
 		return Variant{}, fmt.Errorf("variant %s: %s is empty", v.Name, v.Source)
 	}
+	v.InstructionsSHA256 = sha256Hex(v.Instructions)
 	return v, nil
+}
+
+func sha256Hex(s string) string {
+	sum := sha256.Sum256([]byte(s))
+	return hex.EncodeToString(sum[:])
 }
 
 // ChainResult is one rolling run of a fixture under one variant: a summary per checkpoint, each

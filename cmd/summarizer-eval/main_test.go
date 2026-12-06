@@ -34,6 +34,9 @@ func TestShippedVariantsLoad(t *testing.T) {
 	cur, err := parseVariant("current=builtin")
 	require.NoError(t, err)
 	assert.Equal(t, agent.CheckpointSummaryInstructions(), cur.Instructions)
+	// results.json leaves the prompt text out but names it by hash.
+	assert.Len(t, v.InstructionsSHA256, 64)
+	assert.NotEqual(t, v.InstructionsSHA256, cur.InstructionsSHA256)
 }
 
 // recorder captures each request and answers with a canned summary per checkpoint.

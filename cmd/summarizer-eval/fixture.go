@@ -352,11 +352,10 @@ func cutEras(turns []Turn, firstEvery, every int) []Era {
 // --- what one checkpoint sees ---
 
 const (
-	// Mirrors message_context_builder.go: carryOverMaxTurns, carryOverMaxTokens,
-	// defaultHistoryPageSize.
-	carryOverMaxTurns   = 3
-	carryOverMaxChars   = 500 * 4 // ~500 tokens at ~4 chars/token
-	historyPageMessages = 50
+	// The live context builder's defaults (message_context_builder.go).
+	carryOverMaxTurns   = agent.SummaryEvalCarryOverMaxTurns
+	carryOverMaxChars   = agent.SummaryEvalCarryOverMaxTokens * 4 // ~4 chars/token
+	historyPageMessages = agent.SummaryEvalHistoryPageSize
 )
 
 // checkpointInput is the chat state at the end of era i: the history since the previous
