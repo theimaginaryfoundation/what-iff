@@ -686,6 +686,34 @@ describe('ChatSessionService', () => {
         expect(chatService.patchChat).not.toHaveBeenCalled();
     });
 
+    it('patches the context depth, keeps it across a turn-setting response, and clears with an empty string', () => {
+        const patch$ = new Subject<any>();
+        chatService.patchChat.mockReturnValue(patch$ as any);
+        service.setActive('chat-1');
+
+        service.setContextDepth('extended');
+        expect(chatService.patchChat).toHaveBeenCalledWith('chat-1', { context_depth: 'extended' });
+        expect(service.thread()?.context_depth).toBe('extended');
+
+        service.setAgentLoop('advanced');
+        patch$.next({ ...chat, agent_loop: 'advanced', context_depth: null });
+        expect(service.thread()?.context_depth).toBe('extended');
+
+        service.setContextDepth(null);
+        expect(chatService.patchChat).toHaveBeenLastCalledWith('chat-1', { context_depth: '' });
+        expect(service.thread()?.context_depth).toBeNull();
+    });
+
+    it('rolls back the context depth when its PATCH fails', () => {
+        service.setActive('chat-1');
+        chatService.patchChat.mockReturnValue(throwError(() => new Error('patch failed')));
+
+        service.setContextDepth('extended');
+
+        expect(service.thread()?.context_depth ?? null).toBeNull();
+        expect(service.error()).toBeTruthy();
+    });
+
     it('patches active mode onto the active chat', () => {
         service.setActive('chat-1');
         service.setActiveMood('mood-1');
