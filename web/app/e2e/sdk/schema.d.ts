@@ -8230,6 +8230,77 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/memory/entities/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resolve [[Name]] entity links
+         * @description Looks up the live entities named by [[Name]] links in memories and files, so the UI can show each link as a link to its entity page. Names are matched the way entity writes match them (case-insensitive, extra spaces ignored); for a [[Name|shown text]] link only the part before the first "|" is the name. Entities of every scope (global and pinned) are matched, and a key may match more than one. Archived entities are not matched, and a name with no entity is simply absent from the results.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /**
+                         * @example [
+                         *       "Project Orchard",
+                         *       "Dana Lee"
+                         *     ]
+                         */
+                        names: string[];
+                    };
+                };
+            };
+            responses: {
+                /** @description The live entities the names match */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            results: components["schemas"]["AgentEntity"][];
+                        };
+                    };
+                };
+                /** @description Invalid body, or more than 200 names */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/memory/entities/{id}": {
         parameters: {
             query?: never;

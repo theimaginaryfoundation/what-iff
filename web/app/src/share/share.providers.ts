@@ -1,6 +1,7 @@
 import { EnvironmentProviders, Provider, signal } from '@angular/core';
 import { Observable, of, throwError } from 'rxjs';
 
+import { ENTITY_LINKS } from '../app/core/services/entity-link-resolver.service';
 import { FileAttachmentService } from '../app/core/services/file-attachment.service';
 import { FolderFiles } from '../app/features/web-preview/folder-files.service';
 import { CommentPeopleService } from '../app/features/office/comments/comment-people.service';
@@ -37,6 +38,9 @@ export function readOnlyViewerProviders(): (Provider | EnvironmentProviders)[] {
       provide: FileAttachmentService,
       useValue: { hasPreview: () => of(true), putPreview: () => of(undefined) },
     },
+    // [[Name]] entity links are the owner's: no lookup, no link to a Memories page the share site
+    // doesn't have. The text shows as written.
+    { provide: ENTITY_LINKS, useValue: false },
     // The share's files stand in for the gallery's.
     { provide: FolderFiles, useExisting: ShareFolderFiles },
     // Notebooks show their saved outputs; nothing runs (the share site's policy would block a

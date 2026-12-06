@@ -163,7 +163,7 @@ var CreateMemoryToolSpec = FunctionToolSpec{
 	Properties: map[string]interface{}{
 		"content": map[string]interface{}{
 			"type":        "string",
-			"description": "The content of the memory to store. Be specific and concise. Focus on facts, preferences, or important context.",
+			"description": "The content of the memory to store. Be specific and concise. Focus on facts, preferences, or important context. Refer to a person, place or project that has an entity in the entity wiki as [[Name]] (its entity name); the user sees it as a link to that entity's page.",
 		},
 		"scope": map[string]interface{}{
 			"type":        "string",

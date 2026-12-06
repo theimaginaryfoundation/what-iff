@@ -124,6 +124,8 @@ export class MemoriesListTabComponent implements OnInit {
   readonly isArchivedView = computed(() => this.statusFilter() === 'inactive');
   readonly isSummariesView = computed(() => this.statusFilter() === 'summaries');
   readonly isEntitiesView = computed(() => this.statusFilter() === 'entities');
+  /** The entity a followed [[Name]] link asks for (?status=entities&entity=Name), searched for in Entities. */
+  readonly entityLinkQuery = signal('');
   readonly isThreadView = computed(() => this.filters().scope === 'chat');
   readonly countLabel = computed(() => {
     const n = this.totalCount();
@@ -168,6 +170,7 @@ export class MemoriesListTabComponent implements OnInit {
       const parsed = parseQueryParams(params);
       const page = parsePage(params['page']);
       this.searchDraft.set(parsed.query);
+      this.entityLinkQuery.set(String(params['entity'] ?? '').trim());
       this.dateRangeError.set(null);
       this.view.applyFilters(parsed, page);
       // The sidebar's "Add memory" links here with ?create=1 (merged into whatever was showing, so

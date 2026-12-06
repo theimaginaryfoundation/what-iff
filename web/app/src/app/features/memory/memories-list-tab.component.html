@@ -195,7 +195,7 @@
     </div>
 
     @if (isEntitiesView()) {
-      <app-entity-list [personalities]="personalities()" />
+      <app-entity-list [personalities]="personalities()" [initialQuery]="entityLinkQuery()" />
     } @else {
       @if (totalPages() > 1) {
         <nav class="memories-list__pagination" aria-label="Memory pages">

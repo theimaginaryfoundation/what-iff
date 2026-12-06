@@ -18,6 +18,7 @@ import { GlobeIconComponent, StarIconComponent } from '../../../shared/ui/icons/
 import { PersonaAccentScopeComponent } from '../../personality/picker/persona-accent-scope.component';
 import { PersonaCoverComponent } from '../../personality/picker/persona-cover.component';
 import { TooltipDirective } from '../../../shared/ui/tooltip/tooltip.directive';
+import { EntityLinkTextComponent } from '../../../shared/ui/entity-link-text/entity-link-text.component';
 import { CheckboxComponent } from '../../../shared/ui/checkbox/checkbox.component';
 
 @Component({
@@ -26,6 +27,7 @@ import { CheckboxComponent } from '../../../shared/ui/checkbox/checkbox.componen
   imports: [
     CheckboxComponent,
     DatePipe,
+    EntityLinkTextComponent,
     FormsModule,
     GlobeIconComponent,
     MemoryProvenanceBadgeComponent,

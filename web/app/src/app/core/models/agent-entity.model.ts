@@ -33,5 +33,8 @@ export interface PaginatedAgentEntityResponse {
   page: number;
 }
 
+/** Most names one POST /memory/entities/resolve looks up (models.MaxEntityResolveNames). */
+export const MAX_ENTITY_RESOLVE_NAMES = 200;
+
 /** Entity text limit, matching the server's models.MaxEntityBodyRunes. */
 export const MAX_ENTITY_BODY_CHARS = 5000;

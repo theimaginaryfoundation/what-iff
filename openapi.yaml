@@ -5174,6 +5174,57 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
 
+  /memory/entities/resolve:
+    post:
+      summary: Resolve [[Name]] entity links
+      description: >
+        Looks up the live entities named by [[Name]] links in memories and files, so the UI can
+        show each link as a link to its entity page. Names are matched the way entity writes match
+        them (case-insensitive, extra spaces ignored); for a [[Name|shown text]] link only the part
+        before the first "|" is the name. Entities of every scope (global and pinned) are matched,
+        and a key may match more than one. Archived entities are not matched, and a name with no
+        entity is simply absent from the results.
+      tags: [Memory Management]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [names]
+              properties:
+                names:
+                  type: array
+                  maxItems: 200
+                  items:
+                    type: string
+                  example: ['Project Orchard', 'Dana Lee']
+      responses:
+        '200':
+          description: The live entities the names match
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [results]
+                properties:
+                  results:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/AgentEntity'
+        '400':
+          description: Invalid body, or more than 200 names
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
   /memory/entities/{id}:
     patch:
       summary: Edit an entity's text
