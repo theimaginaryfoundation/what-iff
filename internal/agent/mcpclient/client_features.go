@@ -45,30 +45,37 @@ func (s SessionState) ClientFeatures() ClientFeatures {
 	if s == nil {
 		return ClientFeatures{}
 	}
-	v := s[featuresKey]
-	return ClientFeatures{
-		Elicitation: strings.Contains(v, "elicitation"),
-		Views:       strings.Contains(v, "views"),
+	var f ClientFeatures
+	for _, token := range strings.Split(s[featuresKey], ",") {
+		switch token {
+		case featureElicitation:
+			f.Elicitation = true
+		case featureViews:
+			f.Views = true
+		}
 	}
+	return f
 }
+
+// Feature tokens in the encoding, matched exactly.
+const (
+	featureElicitation = "elicitation"
+	featureViews       = "views"
+)
 
 func (f ClientFeatures) encode() string {
 	var parts []string
 	if f.Elicitation {
-		parts = append(parts, "elicitation")
+		parts = append(parts, featureElicitation)
 	}
 	if f.Views {
-		parts = append(parts, "views")
+		parts = append(parts, featureViews)
 	}
 	if len(parts) == 0 {
 		return "none"
 	}
 	return strings.Join(parts, ",")
 }
-
-// cacheSuffix separates discovery-cache entries by what was claimed: a server may list its tools
-// differently for a client that shows views, so one turn's list is never reused by another kind.
-func (f ClientFeatures) cacheSuffix() string { return "|" + f.encode() }
 
 // clientCapabilities is what the client tells servers it supports in initialize: elicitation in
 // both modes when someone can answer, and the MCP Apps extension (ui:// HTML resources rendered

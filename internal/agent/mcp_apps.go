@@ -203,7 +203,9 @@ func normalizeMCPAppModelContext(raw json.RawMessage) (json.RawMessage, error) {
 }
 
 // appViewSessions is a session for an MCP App view the person has open: it shows views, but has
-// no turn to ask on, so it does not claim elicitation (ADR 0x058).
+// no turn to ask on, so it does not claim elicitation (ADR 0x058). It lists Views alone on
+// purpose: a feature added to ClientFeatures later must be decided for views explicitly, not
+// inherited from attended turns.
 func appViewSessions() mcpclient.SessionState {
 	sessions := make(mcpclient.SessionState)
 	sessions.SetClientFeatures(mcpclient.ClientFeatures{Views: true})

@@ -92,7 +92,7 @@ func New(httpClient *http.Client, logger *zap.Logger) *Client {
 }
 
 func (c *Client) Invalidate(connectorID uuid.UUID) {
-	prefix := connectorID.String() + "|"
+	prefix := connectorID.String() + discoveryCacheDelimiter
 	c.mu.Lock()
 	for k := range c.cache {
 		if strings.HasPrefix(k, prefix) {
@@ -102,9 +102,14 @@ func (c *Client) Invalidate(connectorID uuid.UUID) {
 	c.mu.Unlock()
 }
 
-// discoveryCacheKey is server's discovery-cache entry for a turn with sessions' features.
+// discoveryCacheDelimiter separates a discovery-cache key's connector ID from its features.
+const discoveryCacheDelimiter = "|"
+
+// discoveryCacheKey is server's discovery-cache entry for a turn with sessions' features: a server
+// may list its tools differently for a client that shows views, so one turn's list is never reused
+// by another kind. Invalidate drops every entry whose key starts with the ID and the delimiter.
 func discoveryCacheKey(server *models.MCPServer, sessions SessionState) string {
-	return server.ID.String() + sessions.ClientFeatures().cacheSuffix()
+	return server.ID.String() + discoveryCacheDelimiter + sessions.ClientFeatures().encode()
 }
 
 // SessionState holds per-request-flow MCP session IDs. Callers should scope it
@@ -297,7 +302,7 @@ func (c *Client) CallToolByFullNameWithSessionStateDetailed(ctx context.Context,
 	if uiResource != "" && !sessions.ClientFeatures().Views {
 		// A server that ignored the claim (ADR 0x058 §3): the view is not recorded, since no one
 		// will see it, and the model is told so rather than reading a deferral as done.
-		res.Output = appendNote(res.Output, ViewNotShownNote)
+		res.Output = appendText(res.Output, "\n\n", ViewNotShownNote)
 		return res, nil
 	}
 	res.UIResourceURI = uiResource
@@ -308,12 +313,13 @@ func (c *Client) CallToolByFullNameWithSessionStateDetailed(ctx context.Context,
 const ViewNotShownNote = "(This tool has an interactive view, which could not be shown here. " +
 	"If the result says something is waiting in a view or form, it has not happened.)"
 
-// appendNote adds note to the model-visible output on a line of its own.
-func appendNote(output, note string) string {
+// appendText adds text to the model-visible output after sep, or alone when there is no output.
+// The view note takes a blank line (it is about the whole result); the not-shown note a line break.
+func appendText(output, sep, text string) string {
 	if strings.TrimSpace(output) == "" {
-		return note
+		return text
 	}
-	return output + "\n\n" + note
+	return output + sep + text
 }
 
 func findServerByPrefix(servers []*models.MCPServer, prefix string) *models.MCPServer {

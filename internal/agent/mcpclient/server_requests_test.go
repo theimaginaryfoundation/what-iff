@@ -117,7 +117,8 @@ func callGreet(t *testing.T, srvURL string, ctx context.Context) (CallToolResult
 	return callGreetWith(t, srvURL, ctx, AttendedFeatures)
 }
 
-// callGreetWith is callGreet on a turn with features (callGreet is an attended one).
+// callGreetWith is callGreet on a turn with features (callGreet is an attended one). The zero
+// ClientFeatures is an unattended turn: it claims neither elicitation nor views.
 func callGreetWith(t *testing.T, srvURL string, ctx context.Context, features ClientFeatures) (CallToolResult, error) {
 	t.Helper()
 	c := New(loopbackHTTPClient(), nil)

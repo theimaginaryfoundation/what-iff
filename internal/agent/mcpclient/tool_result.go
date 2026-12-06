@@ -132,7 +132,7 @@ func (c *Client) parseToolCallResult(result json.RawMessage) (CallToolResult, bo
 		return CallToolResult{}, false
 	}
 	if note := notShownNote(notShown); note != "" {
-		callResult.Output = appendLine(callResult.Output, note)
+		callResult.Output = appendText(callResult.Output, "\n", note)
 	}
 	return callResult, true
 }
@@ -140,6 +140,8 @@ func (c *Client) parseToolCallResult(result json.RawMessage) (CallToolResult, bo
 // embeddedResource reads a "resource" block (an embedded resource). Text contents become
 // model-visible text under a label naming the resource; blob contents become an attachment, with a
 // line telling the model it was attached. ok is false when the block holds neither.
+// A blob goes through attachmentFromContentBlock as a synthetic "blob" block, so it gets the same
+// decoding, size limit and naming as a top-level blob; a change to one changes both.
 func (c *Client) embeddedResource(block map[string]any) (text string, att *models.FileAttachment, ok bool) {
 	res, _ := block["resource"].(map[string]any)
 	if res == nil {
@@ -161,6 +163,7 @@ func (c *Client) embeddedResource(block map[string]any) (text string, att *model
 
 // resourceLinkLine lists a "resource_link" block for the model. The client does not read it
 // (resources/read), and the line says so, so the model does not assume it saw the contents.
+// Whatever the wording, it must never suggest the link was opened.
 func resourceLinkLine(block map[string]any) string {
 	uri := strings.TrimSpace(anyString(block["uri"]))
 	if uri == "" {
@@ -208,11 +211,4 @@ func notShownNote(counts map[string]int) string {
 		parts = append(parts, fmt.Sprintf("%d content %s of type %q", counts[t], noun, t))
 	}
 	return "(The tool returned " + strings.Join(parts, ", ") + " that could not be shown here.)"
-}
-
-func appendLine(output, line string) string {
-	if output == "" {
-		return line
-	}
-	return output + "\n" + line
 }
