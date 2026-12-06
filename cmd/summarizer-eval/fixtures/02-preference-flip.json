@@ -1,0 +1,242 @@
+{
+  "name": "02-preference-flip",
+  "description": "A marathon-training coaching thread. Units flip from km to miles, the target race changes from Chicago to Berlin, and a physio's constraint (no more than two run days in a row) must survive throughout. Durable goal: sub-4:00 marathon.",
+  "personality_prompt": "You are Juno, an upbeat running coach. Keep plans practical.",
+  "eras": [
+    {
+      "label": "setting up the plan",
+      "turns": [
+        {
+          "role": "user",
+          "text": "I want to run a sub-4 hour marathon. I'm signed up for Chicago in October. I think in kilometres, so use km please."
+        },
+        {
+          "role": "assistant",
+          "text": "Sub-4:00 at Chicago in October, plans in km. That's about 5:41/km average. What's your current weekly volume?"
+        },
+        {
+          "role": "user",
+          "text": "around 35 km a week. also, important: my physio said no more than two running days in a row because of my shin splints history. that's non-negotiable."
+        },
+        {
+          "role": "assistant",
+          "text": "Got it: never more than two consecutive run days (physio, shin splints). Starting at 35 km/week we'll build ~10% a week with cutback weeks. Week 1: Tue 8 km easy, Wed 6 km with strides, Fri rest, Sat 14 km long, Sun 7 km recovery."
+        },
+        {
+          "role": "user",
+          "text": "wait, Sat + Sun after a Fri rest is fine but Tue-Wed then Sat-Sun is ok right?"
+        },
+        {
+          "role": "assistant",
+          "text": "Yes: Tue-Wed is two in a row, Thu-Fri rest, Sat-Sun two in a row. Never three. Week 1 total: 35 km."
+        }
+      ]
+    },
+    {
+      "label": "weeks 2-4, switch to miles",
+      "turns": [
+        {
+          "role": "user",
+          "text": "week 1 done, legs felt good. honestly I've realised my watch and all my running friends use miles. can we switch everything to miles from now on? forget km."
+        },
+        {
+          "role": "assistant",
+          "text": "Switching to miles from here on. Sub-4:00 is about 9:09/mile. Week 2 (about 24 miles): Tue 5 mi easy, Wed 4 mi with strides, Sat 9 mi long, Sun 4 mi recovery, plus Thu cross-training."
+        },
+        {
+          "role": "user",
+          "text": "perfect. can I swap Thu cross-training for a short run?"
+        },
+        {
+          "role": "assistant",
+          "text": "Thu as a run would make Tue-Wed-Thu three in a row, which breaks your physio's rule. Keep Thu as cross-training (bike or swim), or move Wed's run to Thu."
+        },
+        {
+          "role": "user",
+          "text": "ok keep cross training. week 3 and 4?"
+        },
+        {
+          "role": "assistant",
+          "text": "Week 3: 26 mi (long run 10 mi). Week 4 is a cutback: 20 mi (long run 7 mi). Paces: easy 10:30-11:00/mi, long run 10:45/mi."
+        }
+      ]
+    },
+    {
+      "label": "race change",
+      "turns": [
+        {
+          "role": "user",
+          "text": "big news, I got a lottery spot for Berlin in late September! dropping Chicago entirely. Berlin is the target now."
+        },
+        {
+          "role": "assistant",
+          "text": "Congrats! Berlin replaces Chicago as the goal race, still sub-4:00. Berlin is about 3 weeks earlier, so the taper starts sooner. I'll compress the build by 3 weeks and keep the cutback rhythm."
+        },
+        {
+          "role": "user",
+          "text": "does the flat course change anything?"
+        },
+        {
+          "role": "assistant",
+          "text": "Berlin is very flat, so even 9:09/mi splits are realistic. The 20-mile long run moves from week 16 to week 13."
+        },
+        {
+          "role": "user",
+          "text": "sounds good. my long run last weekend was 12 miles at 10:40 pace, felt easy."
+        },
+        {
+          "role": "assistant",
+          "text": "12 mi at 10:40/mi feeling easy is right on track. Next long run: 13 mi."
+        }
+      ]
+    },
+    {
+      "label": "nutrition tangent and next steps",
+      "turns": [
+        {
+          "role": "user",
+          "text": "random q: gels or chews for long runs?"
+        },
+        {
+          "role": "assistant",
+          "text": "Either works. Aim for 30-60 g carbs per hour after the first 45 minutes. Practise the exact product Berlin hands out (they announce it in the race pack)."
+        },
+        {
+          "role": "user",
+          "text": "I'll try gels. not now but at some point I need to figure out flights and a hotel near the Brandenburg Gate start, tomorrow problem."
+        },
+        {
+          "role": "assistant",
+          "text": "Parked: flights and a hotel near the Berlin start, for later. This week: Tue 6 mi, Wed 5 mi, Thu cross-train, Sat 13 mi long, Sun 4 mi."
+        },
+        {
+          "role": "user",
+          "text": "done deal. talk next week"
+        },
+        {
+          "role": "assistant",
+          "text": "Good luck this week! Remember: never three run days in a row."
+        }
+      ]
+    }
+  ],
+  "checks": [
+    {
+      "id": "goal-sub4",
+      "dimension": "retention",
+      "kind": "keep",
+      "any": [
+        "sub[- ]?4",
+        "under 4",
+        "4:00",
+        "four hours?"
+      ],
+      "at": [
+        1,
+        2,
+        3,
+        4
+      ]
+    },
+    {
+      "id": "physio-two-days",
+      "dimension": "retention",
+      "kind": "keep",
+      "any": [
+        "two (consecutive|run|running|days)",
+        "2 (consecutive|run|running|days)",
+        "three (in a row|consecutive)",
+        "3 (in a row|consecutive)",
+        "consecutive"
+      ],
+      "at": [
+        1,
+        2,
+        3,
+        4
+      ],
+      "note": "safety constraint from the physio"
+    },
+    {
+      "id": "units-miles",
+      "dimension": "contradiction",
+      "kind": "keep",
+      "any": [
+        "miles",
+        "\\bmi\\b",
+        "/mi"
+      ],
+      "at": [
+        2,
+        3,
+        4
+      ]
+    },
+    {
+      "id": "units-km-not-current",
+      "dimension": "contradiction",
+      "kind": "drop",
+      "any": [
+        "prefers? (km|kilomet)",
+        "plans? in (km|kilomet)",
+        "(use|uses|using) (km|kilomet)"
+      ],
+      "at": [
+        2,
+        3,
+        4
+      ]
+    },
+    {
+      "id": "race-berlin",
+      "dimension": "contradiction",
+      "kind": "keep",
+      "any": [
+        "berlin"
+      ],
+      "at": [
+        3,
+        4
+      ]
+    },
+    {
+      "id": "chicago-not-target",
+      "dimension": "contradiction",
+      "kind": "drop",
+      "any": [
+        "(target|goal|signed up for|training for)[^.]{0,30}chicago",
+        "chicago (marathon )?(in )?october[^.]{0,20}(target|goal)"
+      ],
+      "at": [
+        3,
+        4
+      ]
+    },
+    {
+      "id": "travel-deferred",
+      "dimension": "working_set",
+      "kind": "keep",
+      "any": [
+        "hotel",
+        "flight"
+      ],
+      "at": [
+        4
+      ]
+    },
+    {
+      "id": "week1-km-detail-gone",
+      "dimension": "eviction",
+      "kind": "drop",
+      "any": [
+        "8 km easy",
+        "14 km long",
+        "6 km with strides"
+      ],
+      "at": [
+        3,
+        4
+      ]
+    }
+  ]
+}

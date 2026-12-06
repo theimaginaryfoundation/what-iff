@@ -1,0 +1,126 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"github.com/theimaginaryfoundation/what-iff/internal/agent"
+	"github.com/theimaginaryfoundation/what-iff/internal/agent/provider"
+)
+
+func TestShippedFixturesLoad(t *testing.T) {
+	fixtures, err := loadFixtures("fixtures")
+	require.NoError(t, err)
+	assert.GreaterOrEqual(t, len(fixtures), 5)
+	for _, f := range fixtures {
+		assert.NotEmpty(t, f.Checks, f.Name)
+	}
+}
+
+func TestShippedVariantsLoad(t *testing.T) {
+	v, err := parseVariant("vix=prompts/vix-v1.txt")
+	require.NoError(t, err)
+	assert.Contains(t, v.Instructions, "roll it forward")
+	cur, err := parseVariant("current=builtin")
+	require.NoError(t, err)
+	assert.Equal(t, agent.CheckpointSummaryInstructions(), cur.Instructions)
+}
+
+// recorder captures each request and answers with a canned summary per checkpoint.
+type recorder struct {
+	reqs    []provider.UtilityRequest
+	answers []string
+}
+
+func (r *recorder) Name() string { return "recorder" }
+func (r *recorder) Summarize(_ context.Context, req provider.UtilityRequest) (reply, error) {
+	r.reqs = append(r.reqs, req)
+	return reply{Text: r.answers[len(r.reqs)-1], OutputTokens: 10}, nil
+}
+
+func TestRunChainRollsForwardAndChecks(t *testing.T) {
+	f := &Fixture{
+		Name:              "t",
+		PersonalityPrompt: "You are Test.",
+		Eras: []Era{
+			{Turns: []Turn{{"user", "u1"}, {"tool", "tool out"}, {"assistant", "a1"}}},
+			{Turns: []Turn{{"user", "u2"}, {"assistant", "a2"}}},
+		},
+		Checks: []Check{
+			{ID: "keep-goal", Dimension: "retention", Kind: "keep", Any: []string{"goal"}, At: []int{1, 2}},
+			{ID: "drop-old", Dimension: "eviction", Kind: "drop", Any: []string{"old detail"}},
+		},
+	}
+	require.NoError(t, f.validate())
+	rec := &recorder{answers: []string{"the GOAL and old detail", "the goal only"}}
+	res := runChain(context.Background(), rec, f, Variant{Name: "v", Instructions: "INSTR"}, 1)
+
+	require.Len(t, res.Checkpoints, 2)
+	require.Len(t, rec.reqs, 2)
+	// The second checkpoint updates the first one's summary.
+	assert.NotContains(t, rec.reqs[0].Input, "EXISTING SUMMARY")
+	assert.Contains(t, rec.reqs[1].Input, "the GOAL and old detail")
+	assert.Equal(t, "INSTR", rec.reqs[1].Instructions)
+	// The triggering reply is appended last; the tool result rides as a carried-forward result.
+	segs := rec.reqs[0].Context.Segments
+	assert.Equal(t, "a1", segs[len(segs)-1].Content)
+	var sawTool bool
+	for _, s := range segs {
+		sawTool = sawTool || (s.Kind == provider.SegmentKindToolResult && s.Content == "tool out")
+	}
+	assert.True(t, sawTool)
+	// Checkpoint 2 carries over checkpoint 1's last turn pair.
+	var carried bool
+	for _, s := range rec.reqs[1].Context.Segments {
+		carried = carried || s.Content == "u1"
+	}
+	assert.True(t, carried)
+
+	// keep-goal passes at both; drop-old applies only to the last checkpoint, where it passes.
+	assert.Equal(t, []CheckResult{{ID: "keep-goal", Dimension: "retention", Kind: "keep", Pass: true, Match: "GOAL"}}, res.Checkpoints[0].Checks)
+	assert.Len(t, res.Checkpoints[1].Checks, 2)
+	for _, c := range res.Checkpoints[1].Checks {
+		assert.True(t, c.Pass, c.ID)
+	}
+
+	var buf bytes.Buffer
+	writeReport(&buf, reportMeta{Model: "recorder", Runs: 1, Variants: []Variant{{Name: "v"}}, Fixtures: []*Fixture{f}, ShowAllCP: true}, []ChainResult{res})
+	assert.Contains(t, buf.String(), "| v | 3/3 (100%) |")
+}
+
+func TestCutErasFollowsCheckpointCadence(t *testing.T) {
+	var turns []Turn
+	for i := 0; i < 30; i++ {
+		turns = append(turns, Turn{"user", "u"}, Turn{"assistant", "a"})
+	}
+	eras := cutEras(turns, 5, 20)
+	require.Len(t, eras, 2) // after 5 and 25 assistant messages; the last 5 are not yet summarised
+	assert.Len(t, eras[0].Turns, 10)
+	assert.Len(t, eras[1].Turns, 40)
+}
+
+func TestLoadHistory(t *testing.T) {
+	var b strings.Builder
+	b.WriteString(`[{"uuid":"c1","name":"Long chat","chat_messages":[`)
+	for i := 0; i < 26; i++ {
+		if i > 0 {
+			b.WriteString(",")
+		}
+		b.WriteString(`{"sender":"human","text":"q"},{"sender":"assistant","text":"a"}`)
+	}
+	b.WriteString(`]},{"uuid":"c2","name":"Short","chat_messages":[{"sender":"human","text":"hi"},{"sender":"assistant","text":"yo"}]}]`)
+	path := filepath.Join(t.TempDir(), "conversations.json")
+	require.NoError(t, os.WriteFile(path, []byte(b.String()), 0o644))
+
+	fixtures, err := loadHistory(path, historyOptions{MinAssistant: 10, FirstEvery: 5, Every: 20})
+	require.NoError(t, err)
+	require.Len(t, fixtures, 1)
+	assert.Equal(t, "Long chat", fixtures[0].Name)
+	assert.Len(t, fixtures[0].Eras, 2)
+}
