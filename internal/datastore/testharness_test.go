@@ -65,6 +65,7 @@ func newTestDatastore(t *testing.T, schemas ...func(*testing.T, *sql.DB)) (*Data
 		schema(t, db)
 	}
 	ensureChatMessageTestColumns(t, db)
+	ensureSandboxScratchpadTestTable(t, db)
 
 	drv := entsql.OpenDB(dialect.SQLite, db)
 	client := ent.NewClient(ent.Driver(drv))
@@ -76,4 +77,27 @@ func newTestDatastore(t *testing.T, schemas ...func(*testing.T, *sql.DB)) (*Data
 		_ = db.Close()
 	}
 	return ds, cleanup
+}
+
+// ensureSandboxScratchpadTestTable adds sandbox_scratchpads to a hand-written schema that has chats:
+// GetChat reads it for every sandboxed chat, and the table postdates most test schemas.
+func ensureSandboxScratchpadTestTable(t *testing.T, db *sql.DB) {
+	t.Helper()
+	var name string
+	err := db.QueryRow(`SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'chats'`).Scan(&name)
+	if err == sql.ErrNoRows {
+		return
+	}
+	require.NoError(t, err)
+	_, err = db.Exec(`CREATE TABLE IF NOT EXISTS sandbox_scratchpads (
+		id uuid PRIMARY KEY,
+		created_at datetime NOT NULL,
+		updated_at datetime NOT NULL,
+		user_id uuid NOT NULL,
+		chat_id uuid NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+		personality_id uuid NOT NULL,
+		content text NOT NULL DEFAULT '',
+		UNIQUE (chat_id, personality_id)
+	)`)
+	require.NoError(t, err)
 }

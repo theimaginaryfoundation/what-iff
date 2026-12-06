@@ -283,13 +283,13 @@ func TestRecordTurnUtility_EachCallItsOwnStep(t *testing.T) {
 }
 
 // A checkpoint with no memory model leaves notices only for the steps it would have run, so each
-// can clear once a model is chosen: a sandboxed chat has no scratchpad step, and a chat with no
-// personality runs only its summary.
+// can clear once a model is chosen: a sandboxed chat updates its own scratchpad like any chat with a
+// personality, and a chat with no personality runs only its summary.
 func TestCheckpointNoticeSteps(t *testing.T) {
 	t.Parallel()
 	withPersonality := &models.Chat{PersonalityID: uuid.New()}
 	sandboxed := &models.Chat{PersonalityID: uuid.New(), ContextScope: models.ContextScopeSandbox}
 	require.ElementsMatch(t, []models.BackgroundStep{models.BackgroundStepSummary, models.BackgroundStepScratchpad, models.BackgroundStepMemory}, checkpointNoticeSteps(withPersonality))
-	require.ElementsMatch(t, []models.BackgroundStep{models.BackgroundStepSummary, models.BackgroundStepMemory}, checkpointNoticeSteps(sandboxed))
+	require.ElementsMatch(t, []models.BackgroundStep{models.BackgroundStepSummary, models.BackgroundStepScratchpad, models.BackgroundStepMemory}, checkpointNoticeSteps(sandboxed))
 	require.ElementsMatch(t, []models.BackgroundStep{models.BackgroundStepSummary}, checkpointNoticeSteps(&models.Chat{}))
 }

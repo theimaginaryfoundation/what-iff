@@ -48,6 +48,9 @@ import { deleteUser, giveBackgroundModels, giveProviderKey, newTestUserDetails, 
 import { signInAsStaticAccount, staticTestAccountConfigured } from './static-account';
 import { seedName, shortId, uniqueId } from './unique';
 
+/** POST /memory/batch's item cap (openapi MemoryBatchCreateRequest.items.maxItems). */
+const MEMORY_BATCH_MAX = 100;
+
 export type { TestUser };
 
 /**
@@ -181,10 +184,15 @@ function makeSeed(client: ApiClient, tracked: Tracked): Seed {
         }
         return item;
       });
-      const result = await createMemoriesBatch(client, items);
-      const created = result.results ?? [];
-      for (const memory of created) {
-        track(tracked.memories, memory.id);
+      // POST /memory/batch takes at most MEMORY_BATCH_MAX items (openapi maxItems), so a larger seed
+      // (the pagination test's 101) goes in consecutive batches.
+      const created: Memory[] = [];
+      for (let start = 0; start < items.length; start += MEMORY_BATCH_MAX) {
+        const result = await createMemoriesBatch(client, items.slice(start, start + MEMORY_BATCH_MAX));
+        for (const memory of result.results ?? []) {
+          track(tracked.memories, memory.id);
+          created.push(memory);
+        }
       }
       return created;
     },

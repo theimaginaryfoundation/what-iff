@@ -104,6 +104,7 @@ import { CHAT_PENDING_ASSISTANT_MESSAGE_ID } from './chat.constants';
 import { HOTKEY_RITUALS_LIMIT, HOTKEY_SEQUENCE_TIMEOUT } from '../../core/constants/app.constants';
 import { parseHotkey, normalizeKey } from '../../core/utils/hotkey.utils';
 import { writeTextToClipboard } from '../../core/utils/clipboard.helpers';
+import { messageCopyText } from './helpers/narration.helpers';
 import { Ritual } from '../../core/models/ritual.model';
 
 const PORTRAIT_SOURCE_WIDTH = 200;
@@ -898,9 +899,7 @@ ${text}`
 
   async copyMessage(message: ChatMessage): Promise<void> {
     if (message.id === CHAT_PENDING_ASSISTANT_MESSAGE_ID) return;
-    const rendered = this.session.getDisplayMessage(message);
-    const text = rendered.trim() ? rendered : message.message;
-    const copied = await this.writeToClipboard(text);
+    const copied = await this.writeToClipboard(messageCopyText(message, this.session.getDisplayMessage(message)));
     this.setCopyFeedback(copied ? 'Message copied.' : 'Could not copy message.');
   }
 

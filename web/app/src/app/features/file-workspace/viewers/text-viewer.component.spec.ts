@@ -16,6 +16,8 @@ import { MONACO_LOADER } from '../editors/monaco/monaco-loader';
 import { PageFiles } from '../../web-preview/page-files.service';
 import { PREVIEW_URL } from '../../web-preview/preview-site.config';
 import { FileAttachmentService } from '../../../core/services/file-attachment.service';
+import { AgentEntity } from '../../../core/models/agent-entity.model';
+import { AgentEntityService } from '../../../core/services/agent-entity.service';
 import { TextViewerComponent } from './text-viewer.component';
 
 function file(overrides: Partial<FileAttachment> = {}): FileAttachment {
@@ -38,8 +40,15 @@ describe('TextViewerComponent', () => {
 
   let files: { hasPreview: ReturnType<typeof vi.fn>; putPreview: ReturnType<typeof vi.fn> };
 
+  let entities: { resolve: ReturnType<typeof vi.fn> };
+
   beforeEach(async () => {
     files = { hasPreview: vi.fn(() => of(true)), putPreview: vi.fn(() => of(undefined)) };
+    entities = {
+      resolve: vi.fn(() =>
+        of([{ id: 'e-1', user_id: 'u-1', key: 'rex', title: 'Rex', body: 'A dog.', created_at: '', updated_at: '' } satisfies AgentEntity]),
+      ),
+    };
     textComments = fakeTextComments();
     saver.canComment.set(false);
     fake = fakeMonaco();
@@ -58,6 +67,7 @@ describe('TextViewerComponent', () => {
         { provide: TextCommentsService, useValue: textComments },
         { provide: COMMENT_SAVER, useValue: saver },
         { provide: FileAttachmentService, useValue: files },
+        { provide: AgentEntityService, useValue: entities },
         // No preview site: an .html file renders on its own (ADR 0x050 §1).
         { provide: PREVIEW_URL, useValue: null },
         {
@@ -126,6 +136,23 @@ describe('TextViewerComponent', () => {
     fixture.detectChanges();
     expect(el.querySelector('markdown')).toBeNull();
     expect(el.querySelector('pre.text-viewer__text')?.textContent).toBe('# Title\n\nSome *text*.');
+  });
+
+  it('links [[Name]] entity references in formatted Markdown, but not in code or the raw text', async () => {
+    const source = 'Fed [[Rex|the dog]]; met [[Ghost]].\n\n`[[Rex]]` is how to link.\n';
+    const el = await show(file({ name: 'notes.md', file_type: 'text/markdown' }), source);
+    await vi.waitFor(() => expect(el.querySelector('a.entity-link')).not.toBeNull());
+    const link = el.querySelector<HTMLAnchorElement>('a.entity-link')!;
+    expect(link.textContent).toBe('the dog');
+    expect(link.getAttribute('href')).toBe('/memories?status=entities&entity=Rex');
+    expect(el.querySelector('.entity-link--missing')?.textContent).toBe('Ghost');
+    expect(el.querySelector('code')?.textContent).toBe('[[Rex]]');
+    expect(entities.resolve).toHaveBeenCalledTimes(1);
+    expect(entities.resolve).toHaveBeenCalledWith(['Rex', 'Ghost']);
+
+    button(el, 'Raw')!.click();
+    fixture.detectChanges();
+    expect(el.querySelector('pre.text-viewer__text')?.textContent).toBe(source);
   });
 
   it('renders LaTeX math in Markdown', async () => {

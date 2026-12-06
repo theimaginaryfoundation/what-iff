@@ -13,8 +13,8 @@ import (
 // The flag can change mid-thread, and earlier turns persist what they loaded: memory snippets on
 // the user message (additional context) and tool results on the assistant message. Both are
 // replayed into later turns, so they are re-filtered against the chat's CURRENT flag here, in the
-// one place the replay is assembled. This file also owns the rule that the scratchpad stays out
-// (the loader already blanks it; see datastore.toChatModel).
+// one place the replay is assembled. The personality's scratchpad stays out: the loader gives a
+// sandboxed chat its own sandbox scratchpad instead (datastore.GetChat, SandboxScratchpad).
 
 // userNameLineAllowed reports whether a chat is given the owner's name line ("The user's name
 // is ...", the USER_NAME additional-context item). A sandboxed chat is one strangers may talk in,
@@ -96,13 +96,13 @@ func persistedAdditionalContext(carryOver [][2]*models.ChatMessage, history []*m
 }
 
 // checkpointSteps decides which archival steps a checkpoint runs for chat. The scratchpad update
-// runs only for a chat that is not sandboxed and has a personality: the scratchpad is shared across
-// the personality's conversations, so a sandboxed chat never reads or rewrites it. Memory extraction
-// runs after a successful scratchpad update, and always in a sandboxed chat (which has no
-// scratchpad delta to wait for), so what it learns is still captured, as Chat-scoped memories.
+// runs for any chat with a personality; a sandboxed chat updates its own sandbox scratchpad, never
+// the personality's (Datastore.UpdateChatScratchpad). Memory extraction runs after a successful
+// scratchpad update, and always in a sandboxed chat, so what it learns is still captured, as
+// Chat-scoped memories, even when its scratchpad update fails.
 func checkpointSteps(chat *models.Chat, scratchpadWritten bool) (runScratchpad, runExtraction bool) {
 	sandboxed := chat.IsSandboxed()
-	runScratchpad = chat.PersonalityID != uuid.Nil && !sandboxed
+	runScratchpad = chat.PersonalityID != uuid.Nil
 	runExtraction = scratchpadWritten || sandboxed
 	return runScratchpad, runExtraction
 }

@@ -77,12 +77,24 @@ func TestApps_DiscoveryHidesAppOnlyToolsAndCarriesTheView(t *testing.T) {
 	assert.Equal(t, "ui://charts/legacy", byName["legacy"].UIResourceURI, "the deprecated flat key still works")
 	assert.Empty(t, byName["delete_all"].UIResourceURI)
 
-	out, err := c.CallToolByFullNameDetailed(context.Background(), []*models.MCPServer{server}, byName["show_chart"].FullName, json.RawMessage(`{}`))
+	attended := make(SessionState)
+	attended.SetClientFeatures(AttendedFeatures)
+	out, err := c.CallToolByFullNameWithSessionStateDetailed(context.Background(), []*models.MCPServer{server}, byName["show_chart"].FullName, json.RawMessage(`{}`), attended)
 	require.NoError(t, err)
 	assert.Equal(t, "ui://charts/view", out.UIResourceURI)
 	assert.Equal(t, "show_chart", out.ToolName)
 	assert.Equal(t, server.ID, out.ServerID)
 	assert.Contains(t, string(out.Raw), `"structuredContent"`)
+	assert.NotContains(t, out.Output, ViewNotShownNote)
+
+	// On a turn that shows no views the view is not recorded, and the model is told so.
+	out, err = c.CallToolByFullNameDetailed(context.Background(), []*models.MCPServer{server}, byName["show_chart"].FullName, json.RawMessage(`{}`))
+	require.NoError(t, err)
+	assert.Empty(t, out.UIResourceURI)
+	assert.Equal(t, "ok show_chart\n\n"+ViewNotShownNote, out.Output)
+	out, err = c.CallToolByFullNameDetailed(context.Background(), []*models.MCPServer{server}, byName["delete_all"].FullName, json.RawMessage(`{}`))
+	require.NoError(t, err)
+	assert.NotContains(t, out.Output, ViewNotShownNote, "a tool without a view gets no note")
 
 	_, err = c.CallToolByFullNameDetailed(context.Background(), []*models.MCPServer{server}, "mcp__"+connectorPrefix(server)+"__refresh_data", json.RawMessage(`{}`))
 	assert.ErrorContains(t, err, "only for its MCP App", "the model cannot reach an app-only tool by guessing its name")

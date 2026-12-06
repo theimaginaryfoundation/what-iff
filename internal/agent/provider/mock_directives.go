@@ -16,7 +16,11 @@ import (
 //
 //	/mock-wait <duration>
 //
-// waits before the next round (e.g. to send a follow-up mid-turn). After the directives the mock
+// waits before the next round (e.g. to send a follow-up mid-turn), and
+//
+//	/mock-say <text>
+//
+// streams text in the next round before its tool call, as a model narrates before using a tool. After the directives the mock
 // answers with the rest of the message and a summary of the tool results it got. Only echo mode
 // reads directives, and echo mode only runs with LLM_BACKEND=mock.
 
@@ -26,6 +30,7 @@ const mockDirectiveMaxWait = 2 * time.Minute
 type mockDirective struct {
 	tool *ToolUse
 	wait time.Duration
+	say  string
 }
 
 // parseMockDirectives splits an echo text into its directives (in order) and the remaining text.
@@ -48,6 +53,10 @@ func parseMockDirectives(text string) ([]mockDirective, string) {
 				Name:  fields[0],
 				Input: json.RawMessage(args),
 			}})
+		case strings.HasPrefix(trimmed, "/mock-say "):
+			if say := strings.TrimSpace(strings.TrimPrefix(trimmed, "/mock-say ")); say != "" {
+				directives = append(directives, mockDirective{say: say})
+			}
 		case strings.HasPrefix(trimmed, "/mock-wait "):
 			if d, err := time.ParseDuration(strings.TrimSpace(strings.TrimPrefix(trimmed, "/mock-wait "))); err == nil && d > 0 {
 				directives = append(directives, mockDirective{wait: min(d, mockDirectiveMaxWait)})

@@ -532,7 +532,8 @@ func TestCallToolByFullNameDetailed_ParsesTypedContentBlocks(t *testing.T) {
 
 	result, err := client.CallToolByFullNameDetailed(context.Background(), []*models.MCPServer{server}, out.Tools[0].FullName, json.RawMessage(`{}`))
 	require.NoError(t, err)
-	require.Equal(t, "graph summary", result.Output)
+	require.Equal(t, "graph summary\n(The tool returned 1 content block of type \"image\" that could not be shown here.)", result.Output,
+		"the invalid image is named, not silently dropped")
 	require.Len(t, result.GeneratedAttachments, 3)
 	require.Equal(t, "image/png", result.GeneratedAttachments[0].FileType)
 	require.Equal(t, tinyPNG, result.GeneratedAttachments[0].FileContent)

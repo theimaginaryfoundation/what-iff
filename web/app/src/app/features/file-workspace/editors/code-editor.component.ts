@@ -8,16 +8,20 @@ import {
   computed,
   effect,
   inject,
+  Injector,
   input,
   output,
   signal,
   untracked,
   viewChild,
 } from '@angular/core';
+import { Router } from '@angular/router';
 import { MarkdownModule } from 'ngx-markdown';
 
 import { FileAttachment } from '../../../core/models/file-attachment.model';
 import { renderLatexMath } from '../../../core/utils/latex-math.helpers';
+import { ENTITY_LINKS, EntityLinkResolverService } from '../../../core/services/entity-link-resolver.service';
+import { renderEntityLinks } from '../../../core/utils/entity-links';
 import { asMermaidMarkdown, renderMermaid } from '../../../core/utils/mermaid.helpers';
 import { previewKindFor, rendersAsMarkdown } from '../../gallery/helpers/file-preview.helpers';
 import { FileEditor } from './file-editor';
@@ -55,6 +59,7 @@ const PAGE_PREVIEW_DEBOUNCE_MS = 800;
 export class CodeEditorComponent implements FileEditor {
   private readonly document = inject(DOCUMENT);
   private readonly load = inject(MONACO_LOADER);
+  private readonly injector = inject(Injector);
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
   private readonly editorHost = viewChild.required<ElementRef<HTMLElement>>('editor');
 
@@ -343,6 +348,15 @@ export class CodeEditorComponent implements FileEditor {
   onMarkdownReady(): void {
     void renderLatexMath(this.host.nativeElement);
     void renderMermaid(this.host.nativeElement);
+    // [[Name]] entity links (issue #431), before the comments are painted over the shown text.
+    const preview = this.previewRoot();
+    if (preview && this.injector.get(ENTITY_LINKS)) {
+      renderEntityLinks(
+        preview,
+        () => names => this.injector.get(EntityLinkResolverService).resolve(names),
+        url => void this.injector.get(Router).navigateByUrl(url),
+      );
+    }
     this.paintPreview();
   }
 

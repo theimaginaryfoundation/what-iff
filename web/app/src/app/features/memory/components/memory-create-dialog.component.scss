@@ -1,0 +1,64 @@
+.memory-create {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.75rem;
+}
+
+.memory-create__levels {
+  display: grid;
+  gap: 0.4rem;
+  margin: 0;
+  padding: 0;
+  border: 0;
+
+  legend {
+    margin-bottom: 0.35rem;
+    color: var(--color-text-secondary);
+    font-size: var(--text-xs);
+  }
+}
+
+.memory-create__level {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  color: var(--color-text-primary);
+  font-size: var(--text-compact);
+}
+
+.memory-create__muted {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+}
+
+.memory-create__field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  color: var(--color-text-secondary);
+  font-size: var(--text-xs);
+
+  select,
+  textarea {
+    width: 100%;
+    border: 1px solid var(--color-border-base);
+    border-radius: 0.5rem;
+    background: var(--color-surface-base);
+    color: var(--color-text-primary);
+    padding: 0.5rem 0.75rem;
+    font-size: var(--text-compact);
+  }
+
+  textarea {
+    resize: vertical;
+    min-height: 7rem;
+    overflow-wrap: anywhere;
+  }
+}
+
+.memory-create__error {
+  margin: 0;
+  color: var(--color-danger);
+  font-size: var(--text-xs);
+}

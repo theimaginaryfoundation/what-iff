@@ -23,13 +23,27 @@ const DefaultAPIBase = "https://slack.com/api/"
 
 // Error is a Web API call Slack answered with ok:false (Code is its error string, such as
 // "invalid_auth" or "not_in_channel"), or with 429 (Code "ratelimited", RetryAfter set).
+//
+// For "missing_scope" Slack also names the scope the method requires (Needed) and the scopes
+// the token has (Provided), both comma-separated.
 type Error struct {
 	Method     string
 	Code       string
 	RetryAfter time.Duration
+	Needed     string
+	Provided   string
 }
 
-func (e *Error) Error() string { return "slack " + e.Method + ": " + e.Code }
+func (e *Error) Error() string {
+	msg := "slack " + e.Method + ": " + e.Code
+	switch {
+	case e.Needed != "" && e.Provided != "":
+		msg += " (needs " + e.Needed + "; has " + e.Provided + ")"
+	case e.Needed != "":
+		msg += " (needs " + e.Needed + ")"
+	}
+	return msg
+}
 
 // Codes Slack answers when a token no longer works: the app is then marked invalid_token.
 var authCodes = map[string]bool{
@@ -116,6 +130,10 @@ func NewAPI() *API {
 type response struct {
 	OK    bool   `json:"ok"`
 	Error string `json:"error"`
+	// Needed and Provided come with missing_scope: the scope the method requires and the
+	// scopes the token has.
+	Needed   string `json:"needed"`
+	Provided string `json:"provided"`
 }
 
 // call POSTs params to a Web API method and decodes the answer into out (which may embed
@@ -155,7 +173,7 @@ func (a *API) call(ctx context.Context, token, method string, params url.Values,
 		if code == "" {
 			code = "unknown_error"
 		}
-		return &Error{Method: method, Code: code}
+		return &Error{Method: method, Code: code, Needed: env.Needed, Provided: env.Provided}
 	}
 	if out != nil {
 		if err := json.Unmarshal(body, out); err != nil {

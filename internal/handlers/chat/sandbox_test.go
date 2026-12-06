@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/gorilla/mux"
+	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
 	"github.com/theimaginaryfoundation/what-iff/internal/middleware"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"go.uber.org/zap"
@@ -131,12 +132,53 @@ func TestCreateChat_ContextScope(t *testing.T) {
 	}
 }
 
-// A sandboxed thread neither reads nor writes the personality scratchpad: the context panel's save
-// is refused before anything is loaded or written.
-func TestPatchChatContext_SandboxedThreadHasNoScratchpad(t *testing.T) {
+// A sandboxed thread's context-panel save goes to its own scratchpad for its personality, never to
+// the personality's scratchpad; a thread that left the sandbox meanwhile is refused, not redirected.
+func TestPatchChatContext_SandboxedThreadSavesItsOwnScratchpad(t *testing.T) {
 	t.Parallel()
-	code, _, body := sandboxRequest(t, http.MethodPatch, "/chat/{id}/context", `{"active_scratchpad":"notes"}`, models.ContextScopeSandbox)
-	if code != http.StatusBadRequest || !strings.Contains(body, "no scratchpad") {
-		t.Fatalf("status = %d, want 400 refusing the scratchpad: %s", code, body)
+	for name, tc := range map[string]struct {
+		storeErr   error
+		wantStatus int
+	}{
+		"saved to the sandbox":       {wantStatus: http.StatusOK},
+		"left the sandbox meanwhile": {storeErr: datastore.ErrChatNotSandboxed, wantStatus: http.StatusConflict},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			userID, chatID, personalityID := uuid.New(), uuid.New(), uuid.New()
+			existing := &models.Chat{ID: chatID, UserID: userID, PersonalityID: personalityID, ContextScope: models.ContextScopeSandbox}
+			var savedTo struct {
+				chatID, personalityID uuid.UUID
+				content               string
+			}
+			store := &fakeStore{
+				getChatFn: func(context.Context, uuid.UUID, uuid.UUID) (*models.Chat, error) { return existing, nil },
+				updateScratchpadFn: func(context.Context, uuid.UUID, models.Personality) (*models.Personality, error) {
+					t.Fatal("a sandboxed thread must not write the personality's scratchpad")
+					return nil, nil
+				},
+				updateSandboxScratchpadFn: func(_ context.Context, _ uuid.UUID, cID, pID uuid.UUID, content string) error {
+					savedTo.chatID, savedTo.personalityID, savedTo.content = cID, pID, content
+					return tc.storeErr
+				},
+				getChatContextFn: func(context.Context, uuid.UUID, uuid.UUID) (*models.ChatContext, error) {
+					return &models.ChatContext{ChatID: chatID, ActiveScratchpad: "notes"}, nil
+				},
+			}
+			h := NewHandler(store, zap.NewNop(), nil, HandlerConfig{})
+			router := mux.NewRouter()
+			h.RegisterRoutes(router)
+			req := httptest.NewRequest(http.MethodPatch, "/chat/"+chatID.String()+"/context", strings.NewReader(`{"active_scratchpad":"notes"}`))
+			req = req.WithContext(context.WithValue(req.Context(), middleware.UserIDKey, userID))
+			w := httptest.NewRecorder()
+			router.ServeHTTP(w, req)
+
+			if w.Code != tc.wantStatus {
+				t.Fatalf("status = %d, want %d: %s", w.Code, tc.wantStatus, w.Body.String())
+			}
+			if savedTo.chatID != chatID || savedTo.personalityID != personalityID || savedTo.content != "notes" {
+				t.Fatalf("saved to %+v, want this chat and personality", savedTo)
+			}
+		})
 	}
 }

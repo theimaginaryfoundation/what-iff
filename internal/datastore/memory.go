@@ -474,16 +474,30 @@ func (d *Datastore) CreateMemoryFromInput(ctx context.Context, userID uuid.UUID,
 	return mem, nil
 }
 
-func (d *Datastore) CreateMemoriesBatch(ctx context.Context, userID uuid.UUID, input models.BatchCreateMemoryInput) ([]*models.Memory, error) {
+// BatchCreateFailure is an item a partial CreateMemoriesBatch skipped: its position in the request
+// and why.
+type BatchCreateFailure struct {
+	Index int
+	Err   error
+}
+
+// CreateMemoriesBatch creates up to models.MaxMemoryBatchIDs memories. With AllOrNone, one bad item
+// rolls the batch back and its error is returned. Otherwise each item stands alone: the ones that
+// fail are skipped and reported in failed, by position, and the rest are created (returned in
+// request order).
+func (d *Datastore) CreateMemoriesBatch(ctx context.Context, userID uuid.UUID, input models.BatchCreateMemoryInput) (created []*models.Memory, failed []BatchCreateFailure, err error) {
 	if len(input.Items) == 0 {
-		return []*models.Memory{}, nil
+		return []*models.Memory{}, nil, nil
+	}
+	if len(input.Items) > models.MaxMemoryBatchIDs {
+		return nil, nil, fmt.Errorf("%w: at most %d memories per batch", ErrInvalidRequestBody, models.MaxMemoryBatchIDs)
 	}
 
 	if input.AllOrNone {
 		tx, err := d.dbClient.Tx(ctx)
 		if err != nil {
 			d.logger.Error(i18n.T("tx.start_failed"), zap.Error(err))
-			return nil, err
+			return nil, nil, err
 		}
 		defer func() {
 			if v := recover(); v != nil {
@@ -497,27 +511,28 @@ func (d *Datastore) CreateMemoriesBatch(ctx context.Context, userID uuid.UUID, i
 			mem, err := d.createMemoryFromLevelInput(ctx, tx, userID, item)
 			if err != nil {
 				tx.Rollback()
-				return nil, err
+				return nil, nil, err
 			}
 			out = append(out, mem)
 		}
 		if err := tx.Commit(); err != nil {
 			d.logger.Error(i18n.T("tx.commit_failed"), zap.Error(err))
-			return nil, err
+			return nil, nil, err
 		}
-		return out, nil
+		return out, nil, nil
 	}
 
 	out := make([]*models.Memory, 0, len(input.Items))
-	for _, item := range input.Items {
+	for i, item := range input.Items {
 		mem, err := d.CreateMemoryFromInput(ctx, userID, item)
 		if err != nil {
-			d.logger.Warn("skipping invalid memory create item in partial batch", zap.Error(err))
+			d.logger.Warn("skipping invalid memory create item in partial batch", zap.Int("index", i), zap.Error(err))
+			failed = append(failed, BatchCreateFailure{Index: i, Err: err})
 			continue
 		}
 		out = append(out, mem)
 	}
-	return out, nil
+	return out, failed, nil
 }
 
 func (d *Datastore) UpdateMemory(ctx context.Context, userID, memoryID uuid.UUID, patch models.MemoryPatch) (*models.Memory, error) {

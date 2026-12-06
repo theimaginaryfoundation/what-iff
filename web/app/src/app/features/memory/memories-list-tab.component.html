@@ -1,13 +1,27 @@
 <div class="memories-list" [class.memories-list--with-panel]="showDesktopFocusRail()">
   <div class="memories-list__main">
     @if (!isEntitiesView()) {
-      <div class="memories-list__summary">
-        <span>{{ countLabel() }}</span>
-        @if (isSummariesView()) {
-          <span class="memories-list__hint">· thread checkpoint summaries (read-only here)</span>
-        } @else {
-          <span class="memories-list__hint">· retrieval isn't perfect — review and correct anything off</span>
-        }
+      <div class="memories-list__summary-row">
+        <div class="memories-list__summary">
+          <span>{{ countLabel() }}</span>
+          @if (isSummariesView()) {
+            <span class="memories-list__hint">· thread checkpoint summaries (read-only here)</span>
+          } @else {
+            <span class="memories-list__hint">· retrieval isn't perfect — review and correct anything off</span>
+          }
+        </div>
+        <div class="memories-list__create-actions">
+          <ui-button
+            variant="secondary"
+            size="xs"
+            uiTooltip="Add many memories at once from a CSV file"
+            data-testid="memory-bulk-import"
+            (activate)="openBulkImport()"
+          >
+            Bulk import
+          </ui-button>
+          <ui-button variant="primary" size="xs" data-testid="memory-add" (activate)="openCreate()">Add memory</ui-button>
+        </div>
       </div>
 
       <div class="memories-list__search-row">
@@ -181,7 +195,7 @@
     </div>
 
     @if (isEntitiesView()) {
-      <app-entity-list [personalities]="personalities()" />
+      <app-entity-list [personalities]="personalities()" [initialQuery]="entityLinkQuery()" />
     } @else {
       @if (totalPages() > 1) {
         <nav class="memories-list__pagination" aria-label="Memory pages">
@@ -327,6 +341,20 @@
 
 @if (threadDialogMemories(); as threadMemories) {
   <app-memory-scope-dialog [memories]="threadMemories" (moved)="onThreadMoved()" (cancel)="closeThreadDialog()" />
+}
+
+@if (createOpen()) {
+  <app-memory-create-dialog
+    [personalities]="personalities()"
+    [initialLevel]="createInitialLevel()"
+    [initialPersonalityId]="createInitialPersonalityId()"
+    (created)="onMemoryCreated()"
+    (cancel)="closeCreate()"
+  />
+}
+
+@if (bulkImportOpen()) {
+  <app-memory-bulk-import-dialog [personalities]="personalities()" (imported)="onBulkImported($event)" (close)="closeBulkImport()" />
 }
 
 <app-delete-memory-modal

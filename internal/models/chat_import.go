@@ -102,6 +102,9 @@ type ImportConversation struct {
 	// ContextScope restores the chat's context scope from an account export; absent (an export
 	// from before scopes existed) reads as account.
 	ContextScope ContextScope
+	// SandboxScratchpads restore a sandboxed chat's own scratchpads from an account export, keyed
+	// by destination personality ID (personalities the import did not map are dropped).
+	SandboxScratchpads map[uuid.UUID]string
 	// TurnSettings restore the thread's reasoning effort and agent loop (ADR 0x026).
 	TurnSettings  TurnSettingValues
 	AccountExport bool

@@ -26,7 +26,7 @@ const (
 	entityListLimit = 25
 )
 
-const entityWikiStyle = `Write entities like wiki pages: a few plain sentences or bullets of durable facts about the subject, not a conversation log. When a page mentions another person, place, project or thing that has (or deserves) its own entity, link it as [[Name]] using that entity's name, for example "Alex works with [[Dana Lee]] on [[Project Orchard]]." Keep one subject per entity; put details about Dana on Dana's page, not Alex's.`
+const entityWikiStyle = `Write entities like wiki pages: a few plain sentences or bullets of durable facts about the subject, not a conversation log. When a page mentions another person, place, project or thing that has (or deserves) its own entity, link it as [[Name]] using that entity's name, for example "Alex works with [[Dana Lee]] on [[Project Orchard]]." To show other words, write [[Name|shown text]], e.g. "[[Dana Lee|Dana]]". The user sees each link as a link to that entity's page, and the same [[Name]] links work in memories and Markdown files. Keep one subject per entity; put details about Dana on Dana's page, not Alex's.`
 
 // entityScopeNote explains the scope field, which follows memory pinning.
 const entityScopeNote = `Each entity has a scope, which works like memories: "user" entities are shared by every personality of this account; "personality" entities belong to one personality and only it sees them. A new entity takes the scope of this personality's memories (kept to itself or shared), so you do not choose it.`
@@ -167,12 +167,13 @@ type entityGetResult struct {
 
 var entityLinkPattern = regexp.MustCompile(`\[\[([^\[\]\n]{1,200})\]\]`)
 
-// entityLinks returns the distinct [[Name]] links in body, in order of first appearance.
+// entityLinks returns the distinct [[Name]] links in body, in order of first appearance. A link
+// written [[Name|shown text]] names the entity Name.
 func entityLinks(body string) []string {
 	var out []string
 	seen := map[string]bool{}
 	for _, m := range entityLinkPattern.FindAllStringSubmatch(body, -1) {
-		name := models.EntityTitle(m[1])
+		name := models.EntityLinkName(m[1])
 		key, err := models.NormalizeEntityKey(name)
 		if err != nil || seen[key] {
 			continue

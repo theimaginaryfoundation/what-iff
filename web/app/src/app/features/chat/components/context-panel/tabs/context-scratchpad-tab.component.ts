@@ -13,10 +13,6 @@ import { HelpHintComponent } from '../../../../../shared/ui/help-hint/help-hint.
     <section class="tab-body" aria-label="Thread scratchpad">
       @if (!chatId()) {
         <p class="state">Open a thread to view context.</p>
-      } @else if (sandboxed()) {
-        <p class="state" data-testid="scratchpad-sandboxed">
-          This thread is sandboxed, so it neither reads nor updates the personality's scratchpad.
-        </p>
       } @else if (scratchpad.loading()) {
         <p class="state">Loading scratchpad…</p>
       } @else {
@@ -24,22 +20,34 @@ import { HelpHintComponent } from '../../../../../shared/ui/help-hint/help-hint.
           <label for="scratchpad-input" class="label">{{ scratchpadHeading() }}</label>
           <ui-help-hint label="What is the scratchpad?" heading="Scratchpad" guide="continuity" align="end">
             Working notes this personality keeps about you: goals, projects and what matters to you. It updates them at checkpoints as you
-            chat, you can edit them here, and they carry into every thread with this personality.
+            chat, you can edit them here, and they carry into every thread with this personality. A sandboxed thread keeps its own notes
+            instead, which stay in that thread.
           </ui-help-hint>
         </div>
+        @if (sandboxed()) {
+          <p class="hint" data-testid="scratchpad-sandboxed">
+            This thread is sandboxed, so it keeps its own scratchpad. The personality's scratchpad from its other threads is not shown or
+            changed here.
+          </p>
+        }
         <!-- Scratchpads are per-personality, shared by all of its chats: saving here goes through
              PATCH /chat/{id}/context -> UpdatePersonalityScratchpad(chat.personality_id)
-             (internal/handlers/chat/chat.go). Keep this copy personality-wide, not per-thread. -->
+             (internal/handlers/chat/chat.go). A sandboxed thread's save goes to its own
+             scratchpad for that personality instead (UpdateSandboxScratchpad). -->
         <textarea
           id="scratchpad-input"
           [value]="scratchpad.value()"
           [disabled]="!canSave()"
           (input)="scratchpad.updateDraft($any($event.target).value)"
           aria-describedby="scratchpad-help"
-          placeholder="Notes this personality keeps across all of its threads"
+          [placeholder]="
+            sandboxed() ? 'Notes this personality keeps in this thread only' : 'Notes this personality keeps across all of its threads'
+          "
         ></textarea>
         <p id="scratchpad-help" class="hint">
-          @if (canSave()) {
+          @if (canSave() && sandboxed()) {
+            Autosaves. Kept for this thread only.
+          } @else if (canSave()) {
             Autosaves. Shared by every thread with this personality.
           } @else {
             Attach a personality to enable scratchpad saving.
@@ -121,21 +129,20 @@ import { HelpHintComponent } from '../../../../../shared/ui/help-hint/help-hint.
 })
 export class ContextScratchpadTabComponent {
   readonly chatId = input<string | null>(null);
-  /** A sandboxed thread has no scratchpad: nothing is loaded, shown or saved. */
+  /** A sandboxed thread shows and saves its own scratchpad, never the personality's (the API decides which). */
   readonly sandboxed = input(false);
   readonly canSave = input(false);
   readonly personalityName = input<string | null>(null);
 
   readonly scratchpad = inject(ScratchpadService);
   private readonly contextPanel = inject(ContextPanelService);
-  private readonly loadTrigger = computed(() => ({ chatId: this.chatId(), sandboxed: this.sandboxed(), canSave: this.canSave() }));
+  private readonly loadTrigger = computed(() => ({ chatId: this.chatId(), canSave: this.canSave() }));
 
   constructor() {
     effect(() => {
       const state = this.loadTrigger();
-      // A sandboxed thread loads nothing: the panel never shows (or could save back) the
-      // personality's scratchpad from inside the sandbox.
-      void this.scratchpad.load(state.sandboxed ? null : state.chatId, state.canSave);
+      // GET /chat/{id}/context answers with the thread's own scratchpad when it is sandboxed.
+      void this.scratchpad.load(state.chatId, state.canSave);
     });
   }
 
