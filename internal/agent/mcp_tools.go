@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"time"
 
@@ -160,7 +161,22 @@ func (a *Agent) discoverMCPFunctionToolSpecs(ctx context.Context, userID uuid.UU
 	specs := make([]agenttools.FunctionToolSpec, 0, len(out.Tools))
 	healthy := map[uuid.UUID]bool{}
 	countByConnector := map[uuid.UUID]int{}
+	byID := make(map[uuid.UUID]*models.MCPServer, len(servers))
+	for _, s := range servers {
+		if s != nil {
+			byID[s.ID] = s
+		}
+	}
+	unattended := sessions.Unattended()
 	for _, t := range out.Tools {
+		// The connector's status counts every tool; a turn nobody watches is offered only what
+		// the connector's Unattended writes setting allows (ADR 0x05A §2). A call to one left
+		// out is refused by the client as well.
+		healthy[t.ConnectorID] = true
+		countByConnector[t.ConnectorID]++
+		if s := byID[t.ConnectorID]; unattended && s != nil && !t.AllowedUnattended(s.UnattendedWrites) {
+			continue
+		}
 		props := t.Properties
 		if props == nil {
 			props = map[string]any{}
@@ -171,8 +187,6 @@ func (a *Agent) discoverMCPFunctionToolSpecs(ctx context.Context, userID uuid.UU
 			Properties:  props,
 			Required:    t.Required,
 		})
-		healthy[t.ConnectorID] = true
-		countByConnector[t.ConnectorID]++
 	}
 
 	for _, s := range servers {
@@ -183,7 +197,7 @@ func (a *Agent) discoverMCPFunctionToolSpecs(ctx context.Context, userID uuid.UU
 			continue
 		}
 		if healthy[s.ID] {
-			_ = a.ds.UpdateMCPServerRuntimeState(ctx, userID, s.ID, models.MCPServerStatusActive, "", countByConnector[s.ID], &now, &now)
+			_ = a.ds.UpdateMCPServerRuntimeState(ctx, userID, s.ID, models.MCPServerStatusActive, cutToolListReason(out.Cut[s.ID]), countByConnector[s.ID], &now, &now)
 			continue
 		}
 		if errMsg := strings.TrimSpace(out.Errors[s.ID]); errMsg != "" {
@@ -194,6 +208,15 @@ func (a *Agent) discoverMCPFunctionToolSpecs(ctx context.Context, userID uuid.UU
 	}
 
 	return specs
+}
+
+// cutToolListReason is the connector's status reason when its tools/list stopped at a cap (ADR
+// 0x05A §5): the connector works, but not every tool the server has is offered.
+func cutToolListReason(kept int) string {
+	if kept == 0 {
+		return ""
+	}
+	return fmt.Sprintf("The server lists more tools than can be used; only the first %d are offered.", kept)
 }
 
 // sessionStateFromChatContext is the turn's MCP sessions, claiming what the turn can do (ADR

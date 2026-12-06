@@ -312,12 +312,17 @@ func (c *Client) CallToolByFullNameWithSessionStateDetailed(ctx context.Context,
 	}
 	original := toolName
 	uiResource := ""
+	var found ConnectorTool // the zero value, for a tool not in the list, counts as destructive
 	for _, t := range tools {
 		if t.FullName == fullName {
 			original = t.Name
 			uiResource = t.UIResourceURI
+			found = t
 			break
 		}
+	}
+	if sessions.Unattended() && !found.AllowedUnattended(server.UnattendedWrites) {
+		return CallToolResult{}, unattendedRefusal(server, original)
 	}
 	if c.appOnlyTool(server, original, sessions) {
 		return CallToolResult{}, fmt.Errorf("tool %q is only for its MCP App, not for the model", original)
