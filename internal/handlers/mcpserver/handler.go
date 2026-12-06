@@ -105,6 +105,10 @@ type createMCPServerRequest struct {
 	// FixedArguments is a JSON object merged into every tools/call to the connector and hidden
 	// from the model (issue #561). Absent, null and {} mean none.
 	FixedArguments json.RawMessage `json:"fixed_arguments"`
+	// Connector settings (ADR 0x05A): blank unattended_writes means allow.
+	UnattendedWrites string                        `json:"unattended_writes"`
+	ViewsDisabled    bool                          `json:"views_disabled"`
+	CustomHeaders    []models.MCPCustomHeaderInput `json:"custom_headers"`
 }
 
 type testMCPServerConnectionRequest struct {
@@ -112,6 +116,9 @@ type testMCPServerConnectionRequest struct {
 	AuthMode       string              `json:"auth_mode,omitempty"`
 	Authentication nullableStringField `json:"authentication,omitempty"`
 	ConnectorID    *uuid.UUID          `json:"connector_id,omitempty"`
+	// CustomHeaders is the header list as the form holds it, saved or not: a header without a
+	// value takes the saved connector's. Absent tests with the saved headers.
+	CustomHeaders *[]models.MCPCustomHeaderInput `json:"custom_headers,omitempty"`
 }
 
 type testMCPServerConnectionResponse struct {
@@ -176,9 +183,22 @@ func (h *Handler) CreateMCPServer(w http.ResponseWriter, r *http.Request) {
 		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, err.Error(), nil)
 		return
 	}
+	unattendedWrites, err := models.ParseMCPUnattendedWrites(req.UnattendedWrites)
+	if err != nil {
+		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, err.Error(), nil)
+		return
+	}
+	customHeaders, err := models.ResolveMCPCustomHeaders(req.CustomHeaders, nil)
+	if err != nil {
+		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, err.Error(), nil)
+		return
+	}
 
 	newServer := models.MCPServer{
 		FixedArguments:    fixedArguments,
+		UnattendedWrites:  unattendedWrites,
+		ViewsDisabled:     req.ViewsDisabled,
+		CustomHeaders:     customHeaders,
 		Name:              name,
 		Description:       description,
 		ServerURL:         serverURL,
@@ -267,6 +287,8 @@ func (h *Handler) TestMCPServerConnection(w http.ResponseWriter, r *http.Request
 		if sameMCPResource(serverURL, current.ServerURL) {
 			testServer.OAuthAccessToken = strings.TrimSpace(current.OAuthAccessToken)
 			testServer.OAuthAccessTokenExpiresAt = current.OAuthAccessTokenExpiresAt
+			// Saved custom header values may be keys for that server: same rule.
+			testServer.CustomHeaders = current.CustomHeaders
 		}
 	}
 	if req.Authentication.IsSet {
@@ -279,6 +301,12 @@ func (h *Handler) TestMCPServerConnection(w http.ResponseWriter, r *http.Request
 	if mode := strings.TrimSpace(req.AuthMode); mode != "" {
 		testServer.AuthMode = mode
 	}
+	headers, err := connectionTestHeaders(req.CustomHeaders, testServer.CustomHeaders)
+	if err != nil {
+		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, err.Error(), nil)
+		return
+	}
+	testServer.CustomHeaders = headers
 	if strings.TrimSpace(testServer.AuthMode) == models.MCPServerAuthModeOAuth && (req.ConnectorID == nil || testServer.OAuthAccessToken == "") {
 		// A signed-in OAuth connector is tested with its token; one not signed in yet can't be.
 		handlerutils.RespondWithJSON(w, h.logger, http.StatusOK, testMCPServerConnectionResponse{
@@ -402,6 +430,12 @@ type updateMCPServerRequest struct {
 	// FixedArguments replaces the connector's fixed tool arguments (issue #561); null or {}
 	// clears them, and leaving it out keeps what is saved.
 	FixedArguments json.RawMessage `json:"fixed_arguments,omitempty"`
+	// Connector settings (ADR 0x05A); each left out keeps what is saved.
+	UnattendedWrites *string `json:"unattended_writes,omitempty"`
+	ViewsDisabled    *bool   `json:"views_disabled,omitempty"`
+	// CustomHeaders replaces the header list: a header without a value keeps its saved value,
+	// and null or [] removes them all.
+	CustomHeaders json.RawMessage `json:"custom_headers,omitempty"`
 }
 
 type nullableStringField struct {
@@ -476,6 +510,10 @@ func (h *Handler) UpdateMCPServer(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		updated.FixedArguments = fixedArguments
+	}
+	if err := applyConnectorSettings(&updated, current, req.UnattendedWrites, req.ViewsDisabled, req.CustomHeaders); err != nil {
+		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, err.Error(), nil)
+		return
 	}
 	if req.OAuthAuthURL != nil {
 		updated.OAuthAuthURL = strings.TrimSpace(*req.OAuthAuthURL)

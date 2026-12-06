@@ -13196,6 +13196,26 @@ components:
             Arguments sent with every tools/call to this connector (issue #561), deep-merged over what the model
             sends (the fixed value wins) and hidden from the model's tool schemas. Omitted when none are set.
             Stored unencrypted: never put a credential here, use the authentication fields.
+        unattended_writes:
+          type: string
+          enum: [allow, non_destructive, read_only]
+          description: >-
+            Which of this connector's tools turns nobody is watching (chat relays, scheduled jobs, subagents) may
+            run, judged by the tools' readOnlyHint and destructiveHint annotations (ADR 0x05A). allow runs every
+            tool; non_destructive runs read-only tools and writes marked destructiveHint false; read_only runs only
+            tools marked readOnlyHint true. Attended turns are not affected.
+        views_disabled:
+          type: boolean
+          description: >-
+            When true the MCP Apps extension is never claimed to this connector, even on attended turns, so a
+            server that defers work to an interactive view takes its direct path and no views are shown.
+        custom_header_names:
+          type: array
+          items:
+            type: string
+          description: >-
+            Names of the custom request headers saved on this connector. Their values are encrypted and never
+            returned. Omitted when none are set.
         default_enabled:
           type: boolean
         ritual_ids:
@@ -13271,6 +13291,24 @@ components:
             value wins); the top-level keys are removed from the tool schemas the model sees. Must be a JSON object
             of at most 4096 bytes (400 otherwise); null or {} means none. Stored unencrypted: never put a credential
             here, use the authentication fields.
+        unattended_writes:
+          type: string
+          enum: [allow, non_destructive, read_only]
+          description: Which tools unattended turns may run (see MCPServer.unattended_writes). Defaults to allow.
+        views_disabled:
+          type: boolean
+          description: Never claim the MCP Apps extension to this connector (see MCPServer.views_disabled). Defaults to false.
+        custom_headers:
+          type: array
+          maxItems: 10
+          items:
+            $ref: '#/components/schemas/MCPCustomHeaderInput'
+          description: >-
+            Extra headers sent on every request to the MCP server, for servers that authenticate with something
+            other than Authorization (X-API-Key, for example). Values are encrypted at rest and never returned.
+            Names the client sets itself are refused with 400 (Authorization, Content-Type, Accept, Content-Length,
+            Host, Mcp-Session-Id, MCP-Protocol-Version, Last-Event-ID), as are duplicates and values over 4096
+            bytes. Every header needs a value.
         default_enabled:
           type: boolean
       required:
@@ -13338,6 +13376,24 @@ components:
             value wins); the top-level keys are removed from the tool schemas the model sees. Must be a JSON object
             of at most 4096 bytes (400 otherwise); null or {} clears them, and omitting the field keeps what is saved. Stored unencrypted: never put a credential
             here, use the authentication fields.
+        unattended_writes:
+          type: string
+          enum: [allow, non_destructive, read_only]
+          description: Which tools unattended turns may run (see MCPServer.unattended_writes). Omitting it keeps what is saved.
+        views_disabled:
+          type: boolean
+          description: Never claim the MCP Apps extension to this connector (see MCPServer.views_disabled). Omitting it keeps what is saved.
+        custom_headers:
+          type: array
+          nullable: true
+          maxItems: 10
+          items:
+            $ref: '#/components/schemas/MCPCustomHeaderInput'
+          description: >-
+            Replaces the connector's custom headers (see CreateMCPServerRequest.custom_headers). A header sent
+            without a value keeps the value saved under that name, so a client can resend the list without knowing
+            any value; a saved header left out is removed. null or [] removes them all, and omitting the field keeps
+            what is saved.
         default_enabled:
           type: boolean
         ritual_ids:
@@ -13345,6 +13401,18 @@ components:
           items:
             type: string
             format: uuid
+
+    MCPCustomHeaderInput:
+      type: object
+      properties:
+        name:
+          type: string
+          description: Header name (an HTTP token); matched case-insensitively and saved in canonical form.
+        value:
+          type: string
+          description: Header value; at most 4096 bytes. Omit to keep the saved value of this name (updates and connection tests).
+      required:
+        - name
 
     TestMCPServerConnectionRequest:
       type: object
@@ -13367,6 +13435,15 @@ components:
           type: string
           format: uuid
           description: Optional existing connector id used for auth fallback when authentication is omitted.
+        custom_headers:
+          type: array
+          maxItems: 10
+          items:
+            $ref: '#/components/schemas/MCPCustomHeaderInput'
+          description: >-
+            The custom headers to test with, as the form holds them. A header without a value takes the saved
+            value of connector_id's header of that name, only when server_url is that connector's server. Omitted:
+            the saved headers, under the same condition.
       required:
         - server_url
 
