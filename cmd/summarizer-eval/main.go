@@ -59,6 +59,7 @@ func main() {
 	priceOut := flag.Float64("price-out", 0, "USD per million output tokens, for the cost column")
 	outDir := flag.String("out", "summarizer-eval-out", "output directory (report.md, results.json)")
 	allCP := flag.Bool("all-checkpoints", true, "print every checkpoint's summary in the report, not only the last")
+	rescore := flag.String("rescore", "", "results.json of an earlier run: re-run the checks with the current fixtures and rewrite the report, without calling a model")
 	dryRun := flag.Bool("dry-run", false, "build every first-run request and print the call count and estimated input tokens/cost, without calling a model")
 	flag.Parse()
 
@@ -98,6 +99,11 @@ func main() {
 	}
 	if len(fixtures) == 0 {
 		fail(fmt.Errorf("no fixtures selected"))
+	}
+
+	if *rescore != "" {
+		rescoreRun(*rescore, fixtures, *outDir, *allCP)
+		return
 	}
 
 	modelIDs := splitList(*model)
@@ -170,29 +176,72 @@ func main() {
 		fmt.Fprintf(os.Stderr, "  %s / %s / run %d: %s\n", r.Fixture, r.Variant, r.Run, status)
 	})
 
-	if err := os.MkdirAll(*outDir, 0o755); err != nil {
-		fail(err)
-	}
-	raw, _ := json.MarshalIndent(struct {
-		Model    string        `json:"model"`
-		Variants []Variant     `json:"variants"`
-		Results  []ChainResult `json:"results"`
-	}{modelNames, variants, results}, "", "  ")
-	if err := os.WriteFile(filepath.Join(*outDir, "results.json"), raw, 0o644); err != nil {
-		fail(err)
-	}
-	f, err := os.Create(filepath.Join(*outDir, "report.md"))
+	writeOutputs(*outDir, runFile{Model: modelNames, Variants: variants, Results: results}, reportMeta{
+		Model: modelNames, When: time.Now().Format(time.RFC3339), Runs: *runs, Variants: variants, Fixtures: fixtures, ShowAllCP: *allCP,
+	})
+}
+
+// runFile is results.json.
+type runFile struct {
+	Model    string        `json:"model"`
+	Variants []Variant     `json:"variants"`
+	Results  []ChainResult `json:"results"`
+}
+
+// rescoreRun re-evaluates an earlier run's summaries against the current fixtures' checks (to fix a
+// check without paying for the summaries again) and rewrites report.md and results.json in outDir.
+func rescoreRun(path string, fixtures []*Fixture, outDir string, allCP bool) {
+	b, err := os.ReadFile(path)
 	if err != nil {
 		fail(err)
 	}
-	writeReport(f, reportMeta{
-		Model: modelNames, When: time.Now().Format(time.RFC3339), Runs: *runs,
-		Variants: variants, Fixtures: fixtures, ShowAllCP: *allCP,
-	}, results)
+	var rf runFile
+	if err := json.Unmarshal(b, &rf); err != nil {
+		fail(err)
+	}
+	byName := map[string]*Fixture{}
+	for _, f := range fixtures {
+		byName[f.Name] = f
+	}
+	runs := 0
+	var used []*Fixture
+	seen := map[string]bool{}
+	for i := range rf.Results {
+		r := &rf.Results[i]
+		runs = max(runs, r.Run)
+		f := byName[r.Fixture]
+		if f == nil {
+			continue
+		}
+		if !seen[f.Name] {
+			seen[f.Name] = true
+			used = append(used, f)
+		}
+		for j := range r.Checkpoints {
+			scoreCheckpoint(f, &r.Checkpoints[j], len(f.Eras))
+		}
+	}
+	writeOutputs(outDir, rf, reportMeta{Model: rf.Model, When: "rescored " + time.Now().Format(time.RFC3339), Runs: runs, Variants: rf.Variants, Fixtures: used, ShowAllCP: allCP})
+}
+
+// writeOutputs writes results.json and report.md into outDir.
+func writeOutputs(outDir string, rf runFile, meta reportMeta) {
+	if err := os.MkdirAll(outDir, 0o755); err != nil {
+		fail(err)
+	}
+	raw, _ := json.MarshalIndent(rf, "", "  ")
+	if err := os.WriteFile(filepath.Join(outDir, "results.json"), raw, 0o644); err != nil {
+		fail(err)
+	}
+	f, err := os.Create(filepath.Join(outDir, "report.md"))
+	if err != nil {
+		fail(err)
+	}
+	writeReport(f, meta, rf.Results)
 	if err := f.Close(); err != nil {
 		fail(err)
 	}
-	fmt.Fprintf(os.Stderr, "wrote %s\n", filepath.Join(*outDir, "report.md"))
+	fmt.Fprintf(os.Stderr, "wrote %s\n", filepath.Join(outDir, "report.md"))
 }
 
 func splitList(s string) []string {

@@ -99,18 +99,27 @@ func runChain(ctx context.Context, s summarizer, f *Fixture, v Variant, run int)
 			res.Checkpoints = append(res.Checkpoints, cp)
 			return res
 		}
-		for j := range f.Checks {
-			c := &f.Checks[j]
-			if !c.appliesAt(cp.N, total) {
-				continue
-			}
-			found, match := c.present(cp.Summary)
-			cp.Checks = append(cp.Checks, CheckResult{ID: c.ID, Dimension: c.Dimension, Kind: c.Kind, Pass: found == (c.Kind == "keep"), Match: match})
-		}
+		scoreCheckpoint(f, &cp, total)
 		res.Checkpoints = append(res.Checkpoints, cp)
 		existing = cp.Summary
 	}
 	return res
+}
+
+// scoreCheckpoint (re)evaluates f's checks on one checkpoint's summary.
+func scoreCheckpoint(f *Fixture, cp *CheckpointResult, total int) {
+	cp.Checks = nil
+	if cp.Error != "" {
+		return
+	}
+	for j := range f.Checks {
+		c := &f.Checks[j]
+		if !c.appliesAt(cp.N, total) {
+			continue
+		}
+		found, match := c.present(cp.Summary)
+		cp.Checks = append(cp.Checks, CheckResult{ID: c.ID, Dimension: c.Dimension, Kind: c.Kind, Pass: found == (c.Kind == "keep"), Match: match})
+	}
 }
 
 func callWithRetry(ctx context.Context, s summarizer, req provider.UtilityRequest) (reply, error) {
