@@ -20,8 +20,11 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
+
+	"github.com/theimaginaryfoundation/what-iff/internal/models"
 )
 
 type stringList []string
@@ -30,7 +33,7 @@ func (s *stringList) String() string     { return strings.Join(*s, ",") }
 func (s *stringList) Set(v string) error { *s = append(*s, v); return nil }
 
 func main() {
-	var variantSpecs stringList
+	var variantSpecs, priceSpecs stringList
 	fixturesDir := flag.String("fixtures", "cmd/summarizer-eval/fixtures", "directory of fixture JSON files")
 	only := flag.String("only", "", "run only fixtures whose name contains this")
 	historyPath := flag.String("history", "", "conversations.json to eval instead of the fixtures")
@@ -42,7 +45,10 @@ func main() {
 	every := flag.Int("every", 20, "with -history: then a checkpoint every this many assistant messages")
 	flag.Var(&variantSpecs, "variant", "name=path of a prompt file, or name=builtin (repeatable; default current=builtin and vix=cmd/summarizer-eval/prompts/vix-v1.txt)")
 	api := flag.String("api", "anthropic", "anthropic | responses (OpenAI Responses) | chat (OpenAI-compatible Chat Completions) | mock")
-	model := flag.String("model", "", "model id")
+	model := flag.String("model", "", "model id; a comma-separated list runs every prompt on every model")
+	effort := flag.String("effort", "", "reasoning effort to send, as the memory role would (low, medium, high, off); empty sends none")
+	envFile := flag.String("env-file", "", "KEY=VALUE file loaded into this process's environment only (for the API key); values are never printed")
+	flag.Var(&priceSpecs, "price", "model=IN/OUT USD per million tokens for one model (repeatable; overrides -price-in/-price-out)")
 	baseURL := flag.String("base-url", "", "API base URL (chat: the compatible endpoint)")
 	keyEnv := flag.String("key-env", "", "environment variable holding the API key (default per -api)")
 	runs := flag.Int("runs", 1, "rolling runs per fixture and variant (summaries vary run to run)")
@@ -92,26 +98,69 @@ func main() {
 		fail(fmt.Errorf("no fixtures selected"))
 	}
 
-	if *dryRun {
-		estimate(fixtures, variants, *runs, *priceIn, *priceOut)
-		return
+	modelIDs := splitList(*model)
+	if len(modelIDs) == 0 {
+		modelIDs = []string{""}
 	}
-
-	s, err := newSummarizer(*api, *model, *baseURL, *keyEnv)
+	prices, err := parsePrices(priceSpecs)
 	if err != nil {
 		fail(err)
 	}
+
+	if *dryRun {
+		for _, m := range modelIDs {
+			in, out := *priceIn, *priceOut
+			if p, ok := prices[m]; ok {
+				in, out = p[0], p[1]
+			}
+			if m != "" {
+				fmt.Printf("%s: ", m)
+			}
+			estimate(fixtures, variants, *runs, in, out)
+		}
+		return
+	}
+
+	if *envFile != "" {
+		if err := loadEnvFile(*envFile); err != nil {
+			fail(err)
+		}
+	}
+	// One arm per model × prompt. With several models the arm is named model/prompt.
+	var arms []Variant
+	var names []string
+	for _, m := range modelIDs {
+		s, err := newSummarizer(*api, m, *baseURL, *keyEnv, models.ReasoningEffort(*effort))
+		if err != nil {
+			fail(err)
+		}
+		names = append(names, s.Name())
+		for _, v := range variants {
+			arm := v
+			arm.s, arm.Model = s, m
+			arm.PriceIn, arm.PriceOut = *priceIn, *priceOut
+			if p, ok := prices[m]; ok {
+				arm.PriceIn, arm.PriceOut = p[0], p[1]
+			}
+			if len(modelIDs) > 1 {
+				arm.Name = m + "/" + v.Name
+			}
+			arms = append(arms, arm)
+		}
+	}
+	variants = arms
+	modelNames := strings.Join(names, ", ")
 
 	calls := 0
 	for _, f := range fixtures {
 		calls += len(f.Eras)
 	}
 	calls *= len(variants) * *runs
-	fmt.Fprintf(os.Stderr, "%s: %d fixture(s), %d variant(s), %d run(s) = %d summary calls\n", s.Name(), len(fixtures), len(variants), *runs, calls)
+	fmt.Fprintf(os.Stderr, "%s: %d fixture(s), %d arm(s), %d run(s) = %d summary calls\n", modelNames, len(fixtures), len(variants), *runs, calls)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	results := runAll(ctx, s, fixtures, variants, *runs, *concurrency, func(r ChainResult) {
+	results := runAll(ctx, fixtures, variants, *runs, *concurrency, func(r ChainResult) {
 		status := "ok"
 		if n := len(r.Checkpoints); n > 0 && r.Checkpoints[n-1].Error != "" {
 			status = "error: " + r.Checkpoints[n-1].Error
@@ -126,7 +175,7 @@ func main() {
 		Model    string        `json:"model"`
 		Variants []Variant     `json:"variants"`
 		Results  []ChainResult `json:"results"`
-	}{s.Name(), variants, results}, "", "  ")
+	}{modelNames, variants, results}, "", "  ")
 	if err := os.WriteFile(filepath.Join(*outDir, "results.json"), raw, 0o644); err != nil {
 		fail(err)
 	}
@@ -135,13 +184,65 @@ func main() {
 		fail(err)
 	}
 	writeReport(f, reportMeta{
-		Model: s.Name(), When: time.Now().Format(time.RFC3339), Runs: *runs,
-		PriceIn: *priceIn, PriceOut: *priceOut, Variants: variants, Fixtures: fixtures, ShowAllCP: *allCP,
+		Model: modelNames, When: time.Now().Format(time.RFC3339), Runs: *runs,
+		Variants: variants, Fixtures: fixtures, ShowAllCP: *allCP,
 	}, results)
 	if err := f.Close(); err != nil {
 		fail(err)
 	}
 	fmt.Fprintf(os.Stderr, "wrote %s\n", filepath.Join(*outDir, "report.md"))
+}
+
+func splitList(s string) []string {
+	var out []string
+	for _, p := range strings.Split(s, ",") {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// parsePrices reads "model=IN/OUT" specs (USD per million tokens).
+func parsePrices(specs []string) (map[string][2]float64, error) {
+	out := map[string][2]float64{}
+	for _, spec := range specs {
+		m, p, ok := strings.Cut(spec, "=")
+		in, op, ok2 := strings.Cut(p, "/")
+		a, err1 := strconv.ParseFloat(strings.TrimSpace(in), 64)
+		b, err2 := strconv.ParseFloat(strings.TrimSpace(op), 64)
+		if !ok || !ok2 || err1 != nil || err2 != nil {
+			return nil, fmt.Errorf("-price %q: want model=IN/OUT", spec)
+		}
+		out[strings.TrimSpace(m)] = [2]float64{a, b}
+	}
+	return out, nil
+}
+
+// loadEnvFile sets KEY=VALUE lines from path in this process's environment, without overriding
+// variables already set. Values are never echoed, not even in errors.
+func loadEnvFile(path string) error {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	for _, line := range strings.Split(string(b), "\n") {
+		line = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), "export "))
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		k, v, ok := strings.Cut(line, "=")
+		if !ok {
+			continue
+		}
+		k, v = strings.TrimSpace(k), strings.Trim(strings.TrimSpace(v), `"'`)
+		if _, set := os.LookupEnv(k); !set {
+			if err := os.Setenv(k, v); err != nil {
+				return fmt.Errorf("env file: cannot set %s", k)
+			}
+		}
+	}
+	return nil
 }
 
 func fail(err error) {

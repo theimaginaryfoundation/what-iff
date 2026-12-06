@@ -16,7 +16,13 @@ import (
 type Variant struct {
 	Name         string `json:"name"`
 	Source       string `json:"source"`
+	Model        string `json:"model,omitempty"`
 	Instructions string `json:"-"`
+	// PriceIn/PriceOut are USD per million tokens for the arm's model (0 = unknown).
+	PriceIn  float64 `json:"price_in,omitempty"`
+	PriceOut float64 `json:"price_out,omitempty"`
+
+	s summarizer
 }
 
 // parseVariant reads "name=path"; path "builtin" is the prompt the server ships.
@@ -130,7 +136,7 @@ func callWithRetry(ctx context.Context, s summarizer, req provider.UtilityReques
 
 // runAll runs every fixture × variant × run chain, concurrency at a time. Chains are independent;
 // checkpoints inside a chain are sequential.
-func runAll(ctx context.Context, s summarizer, fixtures []*Fixture, variants []Variant, runs, concurrency int, progress func(ChainResult)) []ChainResult {
+func runAll(ctx context.Context, fixtures []*Fixture, variants []Variant, runs, concurrency int, progress func(ChainResult)) []ChainResult {
 	type job struct {
 		f   *Fixture
 		v   Variant
@@ -154,7 +160,7 @@ func runAll(ctx context.Context, s summarizer, fixtures []*Fixture, variants []V
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
-			results[i] = runChain(ctx, s, j.f, j.v, j.run)
+			results[i] = runChain(ctx, j.v.s, j.f, j.v, j.run)
 			if progress != nil {
 				mu.Lock()
 				progress(results[i])

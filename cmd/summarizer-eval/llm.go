@@ -11,6 +11,7 @@ import (
 	"github.com/openai/openai-go/v3"
 	ooption "github.com/openai/openai-go/v3/option"
 	"github.com/theimaginaryfoundation/what-iff/internal/agent/provider"
+	"github.com/theimaginaryfoundation/what-iff/internal/models"
 )
 
 // summarizer sends one checkpoint summary request.
@@ -27,8 +28,9 @@ type reply struct {
 
 // newSummarizer picks the client for api. Each one renders the request with the same
 // provider.Utility*Params helper a live utility call uses, so the eval sends what production sends
-// (minus the role's reasoning effort, which is a deployment setting).
-func newSummarizer(api, model, baseURL, keyEnv string) (summarizer, error) {
+// (the role's reasoning effort is a deployment setting: -effort sets it; empty sends none, which
+// is what a role with no effort chosen sends).
+func newSummarizer(api, model, baseURL, keyEnv string, effort models.ReasoningEffort) (summarizer, error) {
 	if api == "mock" {
 		return mockSummarizer{}, nil
 	}
@@ -50,7 +52,7 @@ func newSummarizer(api, model, baseURL, keyEnv string) (summarizer, error) {
 			baseURL = "https://api.anthropic.com"
 		}
 		c := anthropic.NewClient(aoption.WithAPIKey(key), aoption.WithBaseURL(baseURL))
-		return anthropicSummarizer{c: c, model: model}, nil
+		return anthropicSummarizer{c: c, model: model, effort: effort}, nil
 	case "responses", "chat":
 		opts := []ooption.RequestOption{ooption.WithAPIKey(key)}
 		if baseURL != "" {
@@ -58,7 +60,7 @@ func newSummarizer(api, model, baseURL, keyEnv string) (summarizer, error) {
 		}
 		c := openai.NewClient(opts...)
 		if api == "responses" {
-			return responsesSummarizer{c: c, model: model}, nil
+			return responsesSummarizer{c: c, model: model, effort: effort}, nil
 		}
 		return chatSummarizer{c: c, model: model}, nil
 	}
@@ -66,14 +68,17 @@ func newSummarizer(api, model, baseURL, keyEnv string) (summarizer, error) {
 }
 
 type anthropicSummarizer struct {
-	c     anthropic.Client
-	model string
+	c      anthropic.Client
+	model  string
+	effort models.ReasoningEffort
 }
 
 func (s anthropicSummarizer) Name() string { return "anthropic:" + s.model }
 
 func (s anthropicSummarizer) Summarize(ctx context.Context, req provider.UtilityRequest) (reply, error) {
-	msg, err := s.c.Messages.New(ctx, provider.UtilityClaudeParams(s.model, req))
+	params := provider.UtilityClaudeParams(s.model, req)
+	provider.ApplyClaudeReasoning(&params, s.effort)
+	msg, err := s.c.Messages.New(ctx, params)
 	if err != nil {
 		return reply{}, err
 	}
@@ -82,14 +87,17 @@ func (s anthropicSummarizer) Summarize(ctx context.Context, req provider.Utility
 }
 
 type responsesSummarizer struct {
-	c     openai.Client
-	model string
+	c      openai.Client
+	model  string
+	effort models.ReasoningEffort
 }
 
 func (s responsesSummarizer) Name() string { return "responses:" + s.model }
 
 func (s responsesSummarizer) Summarize(ctx context.Context, req provider.UtilityRequest) (reply, error) {
-	resp, err := s.c.Responses.New(ctx, provider.UtilityResponsesParams(s.model, req))
+	params := provider.UtilityResponsesParams(s.model, req)
+	provider.ApplyOpenAIReasoning(&params, s.effort)
+	resp, err := s.c.Responses.New(ctx, params)
 	if err != nil {
 		return reply{}, err
 	}

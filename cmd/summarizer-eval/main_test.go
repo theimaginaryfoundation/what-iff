@@ -1,6 +1,7 @@
 package main
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
 	"os"
@@ -123,4 +124,50 @@ func TestLoadHistory(t *testing.T) {
 	require.Len(t, fixtures, 1)
 	assert.Equal(t, "Long chat", fixtures[0].Name)
 	assert.Len(t, fixtures[0].Eras, 2)
+}
+
+func TestLoadHistoryFromZip(t *testing.T) {
+	var b strings.Builder
+	b.WriteString(`[{"uuid":"z1","name":"Zipped","chat_messages":[`)
+	for i := 0; i < 6; i++ {
+		if i > 0 {
+			b.WriteString(",")
+		}
+		b.WriteString(`{"sender":"human","text":"q"},{"sender":"assistant","text":"a"}`)
+	}
+	b.WriteString(`]}]`)
+	path := filepath.Join(t.TempDir(), "account-export.zip")
+	f, err := os.Create(path)
+	require.NoError(t, err)
+	zw := zip.NewWriter(f)
+	w, err := zw.Create("export/conversations.json")
+	require.NoError(t, err)
+	_, err = w.Write([]byte(b.String()))
+	require.NoError(t, err)
+	require.NoError(t, zw.Close())
+	require.NoError(t, f.Close())
+
+	fixtures, err := loadHistory(path, historyOptions{MinAssistant: 5, FirstEvery: 5, Every: 20})
+	require.NoError(t, err)
+	require.Len(t, fixtures, 1)
+	assert.Equal(t, "Zipped", fixtures[0].Name)
+	assert.Len(t, fixtures[0].Eras, 1)
+}
+
+func TestLoadEnvFileDoesNotOverride(t *testing.T) {
+	path := filepath.Join(t.TempDir(), ".env")
+	require.NoError(t, os.WriteFile(path, []byte("# comment\nSUMEVAL_TEST_A=\"one\"\nexport SUMEVAL_TEST_B=two\n"), 0o600))
+	t.Setenv("SUMEVAL_TEST_B", "kept")
+	require.NoError(t, loadEnvFile(path))
+	t.Cleanup(func() { os.Unsetenv("SUMEVAL_TEST_A") })
+	assert.Equal(t, "one", os.Getenv("SUMEVAL_TEST_A"))
+	assert.Equal(t, "kept", os.Getenv("SUMEVAL_TEST_B"))
+}
+
+func TestParsePrices(t *testing.T) {
+	p, err := parsePrices([]string{"gpt-6-luna=0.1/0.8"})
+	require.NoError(t, err)
+	assert.Equal(t, [2]float64{0.1, 0.8}, p["gpt-6-luna"])
+	_, err = parsePrices([]string{"bad"})
+	assert.Error(t, err)
 }

@@ -12,8 +12,6 @@ type reportMeta struct {
 	Model     string
 	When      string
 	Runs      int
-	PriceIn   float64 // USD per million input tokens
-	PriceOut  float64 // USD per million output tokens
 	Variants  []Variant
 	Fixtures  []*Fixture
 	ShowAllCP bool // print every checkpoint's summary, not just the last
@@ -95,11 +93,14 @@ func writeReport(w io.Writer, m reportMeta, results []ChainResult) {
 			p := st.byDim[d]
 			fmt.Fprintf(w, " %s |", ratio(p[0], p[1]))
 		}
-		cost := float64(st.inTok)/1e6*m.PriceIn + float64(st.outTok)/1e6*m.PriceOut
+		cost := float64(st.inTok)/1e6*v.PriceIn + float64(st.outTok)/1e6*v.PriceOut
 		fmt.Fprintf(w, " %.0f | %.0f | %d | %d | $%.3f | %d/%d |\n", mean(st.cpOut), mean(st.finalOut), st.inTok, st.outTok, cost, st.errors, st.checkpointsN)
 	}
-	if m.PriceIn == 0 && m.PriceOut == 0 {
-		fmt.Fprintf(w, "\n_Cost is $0 because no -price-in/-price-out was given._\n")
+	for _, v := range m.Variants {
+		if v.PriceIn == 0 && v.PriceOut == 0 {
+			fmt.Fprintf(w, "\n_Cost is $0 for an arm whose model has no price (-price, -price-in/-price-out)._\n")
+			break
+		}
 	}
 
 	byFixture := map[string][]ChainResult{}

@@ -41,14 +41,24 @@ DEEPSEEK_API_KEY=... go run ./cmd/summarizer-eval -api chat -base-url https://ap
   -key-env DEEPSEEK_API_KEY -model deepseek-chat -out /tmp/sum-eval
 ```
 
+Several models in one run: `-model gpt-5.6-luna,gpt-6-luna` runs every prompt on every model. Each
+arm is named `model/prompt`, so one report compares prompt against prompt and model against model.
+
+- `-price model=IN/OUT` sets one model's prices (USD per million tokens).
+- `-env-file path` loads the API key from a `KEY=VALUE` file into this process only. It never prints
+  the key.
+- `-effort` sends a reasoning effort, the way a memory role with an effort set would. Leaving it empty
+  matches a role with none chosen.
+
 `-variant name=path` (repeatable) picks the prompts. `builtin` is the prompt the server ships. The
 default compares `current=builtin` with `vix=cmd/summarizer-eval/prompts/vix-v1.txt`. Use `-only` to
 filter fixtures by name.
 
 ### Real history
 
-`-history conversations.json` evaluates exported chats instead of the fixtures. It accepts a What Iff
-account export or a Claude export, which share the format. Chats are cut at the live checkpoint
+`-history conversations.json` (or the account-export `.zip` itself) evaluates exported chats instead
+of the fixtures. It accepts a What Iff account export or a Claude export, which share the format. A zip
+is read in place and decoded one conversation at a time: it is never extracted. Chats are cut at the live checkpoint
 cadence: the first checkpoint after 5 assistant messages, then one every 20. Change that with
 `-first-every` and `-every`. Token-triggered checkpoints aren't simulated.
 

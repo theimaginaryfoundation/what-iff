@@ -1,9 +1,12 @@
 package main
 
 import (
+	"archive/zip"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
+	pathpkg "path"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -11,6 +14,7 @@ import (
 	"time"
 
 	"github.com/theimaginaryfoundation/what-iff/internal/agent"
+	"github.com/theimaginaryfoundation/what-iff/internal/exporter"
 )
 
 // Fixture is one eval conversation, split into eras. A checkpoint runs at the end of every era, so
@@ -183,21 +187,29 @@ type historyOptions struct {
 }
 
 // loadHistory turns exported conversations into fixtures, cut at the checkpoints a live chat would
-// take: one after FirstEvery assistant messages, then one every Every (checkpoint.go's
+// take: one after FirstEvery assistant messages, then one every Every (message.go's
 // checkpointMaxAssistantMessagesSinceStart / SinceSummary). Token-triggered checkpoints are not
 // simulated. Real-history fixtures carry no deterministic checks; they are read qualitatively.
+//
+// path is a conversations.json or an export zip holding one; a zip is read in place and both are
+// decoded one conversation at a time, so a whole account's history is never extracted or held.
 func loadHistory(path string, o historyOptions) ([]*Fixture, error) {
-	b, err := os.ReadFile(path)
+	r, closeFn, err := openConversations(path)
 	if err != nil {
 		return nil, err
 	}
-	var convs []exportConversation
-	if err := json.Unmarshal(b, &convs); err != nil {
-		return nil, fmt.Errorf("%s: %w", path, err)
+	defer closeFn()
+	dec := json.NewDecoder(r)
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('[') {
+		return nil, fmt.Errorf("%s: want a JSON array of conversations", path)
 	}
 	match := strings.ToLower(strings.TrimSpace(o.Match))
 	var out []*Fixture
-	for _, c := range convs {
+	for dec.More() {
+		var c exportConversation
+		if err := dec.Decode(&c); err != nil {
+			return nil, fmt.Errorf("%s: %w", path, err)
+		}
 		if match != "" && !strings.Contains(strings.ToLower(c.Name), match) && !strings.Contains(strings.ToLower(c.UUID), match) {
 			continue
 		}
@@ -239,6 +251,33 @@ func loadHistory(path string, o historyOptions) ([]*Fixture, error) {
 		return nil, fmt.Errorf("no conversations in %s matched", path)
 	}
 	return out, nil
+}
+
+// openConversations opens conversations.json directly, or the entry of that name inside a zip.
+func openConversations(path string) (io.Reader, func(), error) {
+	if !strings.EqualFold(filepath.Ext(path), ".zip") {
+		f, err := os.Open(path)
+		if err != nil {
+			return nil, nil, err
+		}
+		return f, func() { f.Close() }, nil
+	}
+	zr, err := zip.OpenReader(path)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, e := range zr.File {
+		if strings.EqualFold(pathpkg.Base(e.Name), exporter.ConversationsFile) {
+			rc, err := e.Open()
+			if err != nil {
+				zr.Close()
+				return nil, nil, err
+			}
+			return rc, func() { rc.Close(); zr.Close() }, nil
+		}
+	}
+	zr.Close()
+	return nil, nil, fmt.Errorf("%s: no %s inside", path, exporter.ConversationsFile)
 }
 
 // cutEras splits turns at the checkpoint cadence. Trailing turns after the last checkpoint are
