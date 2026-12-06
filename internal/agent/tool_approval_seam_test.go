@@ -136,3 +136,16 @@ func TestApprovalSeam_BuiltinGatesWinAndEveryApprovalToolIsGated(t *testing.T) {
 	_, err := gated[agenttools.CreatePersonalityToolSpec.Name](context.Background(), []byte(`{"name":""}`))
 	require.Error(t, err)
 }
+
+func TestApprovalSeam_NilFromTheSeamLeavesTheBuiltins(t *testing.T) {
+	prev := extraApprovalGatedToolsForChat
+	t.Cleanup(func() { extraApprovalGatedToolsForChat = prev })
+	a := &Agent{}
+	want := len(a.builtinApprovalGatedTools(nil))
+
+	extraApprovalGatedToolsForChat = nil
+	assert.Len(t, a.approvalGatedTools(nil), want, "no seam installed")
+
+	extraApprovalGatedToolsForChat = func(*Agent, *chatContext) map[string]approvalGatedTool { return nil }
+	assert.Len(t, a.approvalGatedTools(nil), want, "a seam returning a nil map adds nothing and does not panic")
+}
