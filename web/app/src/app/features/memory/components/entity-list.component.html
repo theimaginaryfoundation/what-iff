@@ -63,7 +63,7 @@
 
   <ul class="entity-list__items" role="list">
     @for (item of items(); track item.entity.id) {
-      <li class="entity-card" data-testid="entity-card">
+      <li class="entity-card" data-testid="entity-card" [class.entity-card--target]="item.exact">
         <div class="entity-card__top">
           <h3 class="entity-card__title">{{ item.entity.title }}</h3>
           <span
@@ -98,7 +98,12 @@
           <p class="entity-card__body">
             @for (segment of item.segments; track $index) {
               @if (segment.link) {
-                <button type="button" class="entity-card__link" [uiTooltip]="'Find ' + segment.text" (click)="followLink(segment.text)">
+                <button
+                  type="button"
+                  class="entity-card__link"
+                  [uiTooltip]="'Find ' + segment.name"
+                  (click)="followLink(segment.name ?? segment.text)"
+                >
                   {{ segment.text }}
                 </button>
               } @else {

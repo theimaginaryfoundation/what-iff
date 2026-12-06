@@ -56,17 +56,6 @@ func (t *ScratchpadTool) UpdateScratchpadTool(ctx context.Context, chat *models.
 		return marshalToolResult(result, "update_scratchpad")
 	}
 
-	// The scratchpad is shared by every conversation of the personality, so a sandboxed chat
-	// can neither read it nor leave anything in it.
-	if chat.IsSandboxed() {
-		result := updateScratchpadToolResult{
-			PersonalityID: chat.PersonalityID.String(),
-			Success:       false,
-			Error:         sandboxedNote("The scratchpad"),
-		}
-		return marshalToolResult(result, "update_scratchpad")
-	}
-
 	// Validate the note is not empty (including whitespace-only)
 	note, valid := validateNonEmptyString(updateArgs.Content)
 	if !valid {
@@ -99,7 +88,20 @@ func (t *ScratchpadTool) UpdateScratchpadTool(ctx context.Context, chat *models.
 		return marshalToolResult(result, "update_scratchpad")
 	}
 
-	updatedPersonality, err := t.datastore.AppendPersonalityScratchpad(ctx, chat.UserID, chat.PersonalityID, note, ScratchpadMaxChars)
+	// The personality's scratchpad is shared by every conversation of the personality, so a
+	// sandboxed chat appends to its own scratchpad for the personality instead, within the same
+	// bounds.
+	var scratchpad string
+	var err error
+	if chat.IsSandboxed() {
+		scratchpad, err = t.datastore.AppendSandboxScratchpad(ctx, chat.UserID, chat.ID, chat.PersonalityID, note, ScratchpadMaxChars)
+	} else {
+		var updatedPersonality *models.Personality
+		updatedPersonality, err = t.datastore.AppendPersonalityScratchpad(ctx, chat.UserID, chat.PersonalityID, note, ScratchpadMaxChars)
+		if err == nil {
+			scratchpad = updatedPersonality.Scratchpad
+		}
+	}
 	if errors.Is(err, datastore.ErrScratchpadFull) {
 		result := updateScratchpadToolResult{
 			PersonalityID: chat.PersonalityID.String(),
@@ -112,8 +114,9 @@ func (t *ScratchpadTool) UpdateScratchpadTool(ctx context.Context, chat *models.
 		return marshalToolResult(result, "update_scratchpad")
 	}
 	if err != nil {
-		t.logger.Error("failed to append to personality scratchpad",
+		t.logger.Error("failed to append to scratchpad",
 			zap.String("personality_id", chat.PersonalityID.String()),
+			zap.Bool("sandboxed", chat.IsSandboxed()),
 			zap.String("content_preview", truncateForLog(note, 64)),
 			zap.Int("content_length", len(note)),
 			zap.Error(err))
@@ -128,7 +131,7 @@ func (t *ScratchpadTool) UpdateScratchpadTool(ctx context.Context, chat *models.
 	result := updateScratchpadToolResult{
 		PersonalityID: chat.PersonalityID.String(),
 		Success:       true,
-		ContentLength: utf8.RuneCountInString(updatedPersonality.Scratchpad),
+		ContentLength: utf8.RuneCountInString(scratchpad),
 		MaxLength:     ScratchpadMaxChars,
 	}
 

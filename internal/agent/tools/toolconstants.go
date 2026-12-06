@@ -163,7 +163,7 @@ var CreateMemoryToolSpec = FunctionToolSpec{
 	Properties: map[string]interface{}{
 		"content": map[string]interface{}{
 			"type":        "string",
-			"description": "The memory: one specific, durable fact, preference or piece of context, written so it makes sense on its own later. Not a log of the session.",
+			"description": "The memory: one specific, durable fact, preference or piece of context, written so it makes sense on its own later. Not a log of the session. Refer to a person, place or project that has an entity in the entity wiki as [[Name]] (its entity name); the user sees it as a link to that entity's page.",
 		},
 		"scope": map[string]interface{}{
 			"type":        "string",

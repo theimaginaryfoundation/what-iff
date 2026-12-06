@@ -184,7 +184,7 @@ func (c *Client) toolMeta(ctx context.Context, server *models.MCPServer, toolNam
 	}
 	c.mu.RLock()
 	defer c.mu.RUnlock()
-	e, ok := c.cache[server.ID.String()]
+	e, ok := c.cache[discoveryCacheKey(server, sessions)]
 	if !ok {
 		return toolUIMeta{}, false, nil
 	}
@@ -229,7 +229,7 @@ func (c *Client) AppToolDefinition(ctx context.Context, server *models.MCPServer
 	}
 	c.mu.RLock()
 	defer c.mu.RUnlock()
-	e, ok := c.cache[server.ID.String()]
+	e, ok := c.cache[discoveryCacheKey(server, sessions)]
 	if !ok {
 		return AppToolDefinition{}, false, nil
 	}
@@ -239,10 +239,10 @@ func (c *Client) AppToolDefinition(ctx context.Context, server *models.MCPServer
 
 // appOnlyTool reports whether the cached discovery lists name as a tool only an MCP App's view may
 // call, which the model must not reach even by guessing its name.
-func (c *Client) appOnlyTool(server *models.MCPServer, name string) bool {
+func (c *Client) appOnlyTool(server *models.MCPServer, name string, sessions SessionState) bool {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
-	e, ok := c.cache[server.ID.String()]
+	e, ok := c.cache[discoveryCacheKey(server, sessions)]
 	if !ok {
 		return false
 	}

@@ -6,10 +6,14 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
+	"entgo.io/ent/dialect"
+	entsql "entgo.io/ent/dialect/sql"
 	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
+	"github.com/theimaginaryfoundation/what-iff/ent"
 	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"go.uber.org/zap"
@@ -267,15 +271,37 @@ func TestList_Sandboxed_AccountContentIsUnavailableAndFilesAreTheChatsOwn(t *tes
 	require.Contains(t, out, "theirs.txt")
 }
 
-func TestUpdateScratchpad_Sandboxed_Refused(t *testing.T) {
-	// A nil datastore proves the tool returns before touching storage.
-	st := &ScratchpadTool{logger: zap.NewNop()}
-	out, err := st.UpdateScratchpadTool(context.Background(), sandboxedChat(), []byte(`{"content":"remember this"}`))
+// update_scratchpad in a sandboxed chat writes the chat's own sandbox scratchpad for its
+// personality, and never touches the personalities table's scratchpad.
+func TestUpdateScratchpad_Sandboxed_WritesTheSandboxScratchpad(t *testing.T) {
+	t.Parallel()
+	chat := sandboxedChat()
+	db, mock, err := sqlmock.New()
+	require.NoError(t, err)
+	client := ent.NewClient(ent.Driver(entsql.OpenDB(dialect.SQLite, db)))
+	t.Cleanup(func() { _ = client.Close() })
+	ds, err := datastore.NewDatastore(client, db, zap.NewNop(), "12345678901234567890123456789012", nil)
+	require.NoError(t, err)
+	st := NewScratchpadTool(ds, zap.NewNop())
+
+	// The note is appended to the sandbox's own notes (as #551 appends to a personality's), under a
+	// lock on the chat row; the personality's scratchpad is never read or written.
+	mock.ExpectBegin()
+	mock.ExpectQuery("SELECT .* FROM `chats`").WillReturnRows(sqlmock.NewRows([]string{"id", "context_scope"}).AddRow(chat.ID, "sandbox"))
+	mock.ExpectQuery("SELECT .* FROM `personalities`").WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(chat.PersonalityID))
+	mock.ExpectQuery("SELECT .* FROM `sandbox_scratchpads`").WillReturnRows(sqlmock.NewRows([]string{"id", "content"}).AddRow(uuid.New(), "earlier note"))
+	mock.ExpectQuery("INSERT INTO `sandbox_scratchpads`").WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(uuid.New()))
+	mock.ExpectCommit()
+
+	out, err := st.UpdateScratchpadTool(context.Background(), chat, []byte(`{"content":"remember this"}`))
 	require.NoError(t, err)
 	var res updateScratchpadToolResult
 	require.NoError(t, json.Unmarshal([]byte(out), &res))
-	require.False(t, res.Success)
-	require.Contains(t, res.Error, "sandboxed conversation")
+	require.True(t, res.Success, out)
+	require.Equal(t, utf8.RuneCountInString(datastore.JoinScratchpadNote("earlier note", "remember this")), res.ContentLength,
+		"the note is appended to the sandbox's notes, not written over them")
+	require.Equal(t, ScratchpadMaxChars, res.MaxLength)
+	require.NoError(t, mock.ExpectationsWereMet())
 }
 
 // create_memory in a sandboxed chat always writes a Chat-scoped memory, whatever scope was asked,

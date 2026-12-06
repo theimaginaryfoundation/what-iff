@@ -57,6 +57,8 @@ export class RenderedTextMap implements CommentTextMap {
       .replace(/\]\([^)]*\)/g, m => `]${' '.repeat(m.length - 1)}`)
       .replace(/^\s*\[[^\]]+\]:\s*\S+.*$/gm, m => ' '.repeat(m.length))
       .replace(/<[^>\n]+>/g, m => ' '.repeat(m.length))
+      // A [[Name|shown text]] entity link shows only its shown text.
+      .replace(/\[\[[^[\]|\n]*\|(?=[^[\]\n]*\]\])/g, m => ' '.repeat(m.length))
       .replace(MERMAID_FENCE, m => m.replace(/[^\n]/g, ' '));
     let joined = '';
     const walker = root.ownerDocument.createTreeWalker(root, NodeFilter.SHOW_TEXT, {

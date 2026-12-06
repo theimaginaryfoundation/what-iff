@@ -47,7 +47,8 @@ type ChatMessage struct {
 var memoryQuerySchema = provider.GenerateSchema[models.MemoryQuery]()
 
 // memoryExtractionDeveloperMessageNoScratchpad replaces memoryExtractionDeveloperMessage in
-// sandboxed chats, which have no scratchpad delta to read.
+// sandboxed chats, whose extraction also runs when their own scratchpad step failed, so it may
+// have no scratchpad delta to read.
 var memoryExtractionDeveloperMessageNoScratchpad = `Use the recent conversation to decide what should be written to long-term memory.
 Prefer information that will remain useful later. `
 
