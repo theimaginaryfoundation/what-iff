@@ -9,7 +9,7 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/modeltypes"
 )
 
-// applyConnectorSettings applies an update's connector settings (ADR 0x05A) to updated; a
+// applyConnectorSettings applies an update's connector settings (ADR 0x060) to updated; a
 // setting left out of the request keeps current's value.
 func applyConnectorSettings(updated, current *models.MCPServer, unattendedWrites *string, viewsDisabled *bool, rawHeaders json.RawMessage) error {
 	if unattendedWrites != nil {

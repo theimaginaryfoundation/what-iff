@@ -9,7 +9,7 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/modeltypes"
 )
 
-// Unattended writes (ADR 0x05A §2): which tools a turn nobody is watching (a relay, a scheduled
+// Unattended writes (ADR 0x060 §2): which tools a turn nobody is watching (a relay, a scheduled
 // job, a subagent) may run on a connector, judged by the tools' annotations.
 const (
 	MCPUnattendedWritesAllow          = "allow"
@@ -33,7 +33,7 @@ func ParseMCPUnattendedWrites(v string) (string, error) {
 		MCPUnattendedWritesAllow, MCPUnattendedWritesNonDestructive, MCPUnattendedWritesReadOnly)
 }
 
-// Custom header limits (ADR 0x05A §4). They go on every request to the server.
+// Custom header limits (ADR 0x060 §4). They go on every request to the server.
 const (
 	MaxMCPCustomHeaders          = 10
 	MaxMCPCustomHeaderValueBytes = 4 * 1024

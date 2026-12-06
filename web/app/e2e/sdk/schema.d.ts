@@ -18360,7 +18360,7 @@ export interface components {
                 [key: string]: unknown;
             };
             /**
-             * @description Which of this connector's tools turns nobody is watching (chat relays, scheduled jobs, subagents) may run, judged by the tools' readOnlyHint and destructiveHint annotations (ADR 0x05A). allow runs every tool; non_destructive runs read-only tools and writes marked destructiveHint false; read_only runs only tools marked readOnlyHint true. Attended turns are not affected.
+             * @description Which of this connector's tools turns nobody is watching (chat relays, scheduled jobs, subagents) may run, judged by the tools' readOnlyHint and destructiveHint annotations (ADR 0x060). allow runs every tool; non_destructive runs read-only tools and writes marked destructiveHint false; read_only runs only tools marked readOnlyHint true. Attended turns are not affected.
              * @enum {string}
              */
             unattended_writes?: "allow" | "non_destructive" | "read_only";

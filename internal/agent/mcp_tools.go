@@ -170,7 +170,7 @@ func (a *Agent) discoverMCPFunctionToolSpecs(ctx context.Context, userID uuid.UU
 	unattended := sessions.Unattended()
 	for _, t := range out.Tools {
 		// The connector's status counts every tool; a turn nobody watches is offered only what
-		// the connector's Unattended writes setting allows (ADR 0x05A §2). A call to one left
+		// the connector's Unattended writes setting allows (ADR 0x060 §2). A call to one left
 		// out is refused by the client as well.
 		healthy[t.ConnectorID] = true
 		countByConnector[t.ConnectorID]++
@@ -211,7 +211,7 @@ func (a *Agent) discoverMCPFunctionToolSpecs(ctx context.Context, userID uuid.UU
 }
 
 // cutToolListReason is the connector's status reason when its tools/list stopped at a cap (ADR
-// 0x05A §5): the connector works, but not every tool the server has is offered.
+// 0x060 §5): the connector works, but not every tool the server has is offered.
 func cutToolListReason(kept int) string {
 	if kept == 0 {
 		return ""

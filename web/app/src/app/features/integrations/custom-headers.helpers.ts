@@ -1,6 +1,6 @@
 import { MCPCustomHeaderInput } from '../../core/models/mcp-server.model';
 
-/** The server's limits on a connector's custom headers (ADR 0x05A). */
+/** The server's limits on a connector's custom headers (ADR 0x060). */
 export const MAX_CUSTOM_HEADERS = 10;
 export const MAX_CUSTOM_HEADER_VALUE_BYTES = 4096;
 

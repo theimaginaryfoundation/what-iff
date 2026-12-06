@@ -7,7 +7,7 @@ import (
 	"go.uber.org/zap"
 )
 
-// setConnectorSettings writes the settings of ADR 0x05A (unattended writes, views, custom
+// setConnectorSettings writes the settings of ADR 0x060 (unattended writes, views, custom
 // headers) on a create or an update. The server carries the full custom header list with
 // plaintext values; every value is encrypted again on each write.
 func (d *Datastore) setConnectorSettings(m *ent.MCPServerMutation, server *models.MCPServer) error {
@@ -30,7 +30,7 @@ func (d *Datastore) setConnectorSettings(m *ent.MCPServerMutation, server *model
 	return nil
 }
 
-// A connector's custom headers (ADR 0x05A §4) are stored with each value encrypted the same way
+// A connector's custom headers (ADR 0x060 §4) are stored with each value encrypted the same way
 // as its auth token; names stay readable so the API can list them.
 
 func (d *Datastore) encryptCustomHeaders(headers []modeltypes.MCPCustomHeader) ([]modeltypes.MCPCustomHeader, error) {

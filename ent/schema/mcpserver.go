@@ -111,15 +111,15 @@ func (MCPServer) Fields() []ent.Field {
 			Optional().
 			Comment("JSON object deep-merged into every tools/call argument set for this connector; fixed values win. Not a secrets store."),
 		// What turns nobody is watching (relays, scheduled jobs, subagents) may run on this
-		// connector, judged by the tools' annotations (ADR 0x05A §2).
+		// connector, judged by the tools' annotations (ADR 0x060 §2).
 		field.String("unattended_writes").
 			Default("allow").
 			Comment("allow, non_destructive or read_only: which tools unattended turns may run"),
 		// Never claim the MCP Apps extension to this connector, even on attended turns (ADR
-		// 0x05A §3). Stored negated so that false, the zero value, keeps views on.
+		// 0x060 §3). Stored negated so that false, the zero value, keeps views on.
 		field.Bool("views_disabled").
 			Default(false),
-		// Extra request headers; each value is encrypted like auth_token (ADR 0x05A §4).
+		// Extra request headers; each value is encrypted like auth_token (ADR 0x060 §4).
 		field.JSON("custom_headers", []modeltypes.MCPCustomHeader{}).
 			Optional().
 			Sensitive(),
