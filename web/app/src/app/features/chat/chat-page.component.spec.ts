@@ -409,6 +409,25 @@ describe('ChatPageComponent', () => {
         expect(modal?.textContent).toContain('Heaven\'s Gate recruited through escalating commitment.');
     });
 
+    it("links the summary to this thread's compaction log, from the banner and the modal", () => {
+        fixture.detectChanges();
+        router.navigate.mockClear();
+        const chatId = fixture.componentInstance.session.thread()?.id;
+        expect(chatId).toBeTruthy();
+
+        const link = fixture.nativeElement.querySelector('[data-testid="summary-compaction-log"]') as HTMLButtonElement;
+        link.click();
+        expect(router.navigate).toHaveBeenCalledWith(['/memories'], { queryParams: { tab: 'compaction-log', chat: chatId } });
+
+        router.navigate.mockClear();
+        (fixture.nativeElement.querySelector('.chat-page__summary-bar') as HTMLButtonElement).click();
+        fixture.detectChanges();
+        (fixture.nativeElement.querySelector('.chat-page__summary-modal-log') as HTMLButtonElement).click();
+        fixture.detectChanges();
+        expect(router.navigate).toHaveBeenCalledWith(['/memories'], { queryParams: { tab: 'compaction-log', chat: chatId } });
+        expect(fixture.nativeElement.querySelector('.chat-page__summary-modal')).toBeNull();
+    });
+
     describe('personality picker (#318)', () => {
         it('reports a failed new-thread pick instead of silently doing nothing, and refreshes personalities', async () => {
             fixture.detectChanges();

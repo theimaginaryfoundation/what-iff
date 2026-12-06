@@ -42,7 +42,7 @@
       <select #chatFilter [value]="selectedChatID()" (change)="updateFilters(chatFilter.value, personalityFilter.value)">
         <option value="">All threads</option>
         @for (chat of chats(); track chat.id) {
-          <option [value]="chat.id">{{ chat.name }}</option>
+          <option [value]="chat.id" [selected]="chat.id === selectedChatID()">{{ chat.name }}</option>
         }
       </select>
     </label>
@@ -285,6 +285,9 @@
                 <span class="compaction-toggle__chevron" aria-hidden="true"></span>
               </button>
               @if (!isSectionCollapsed(event, 'memory')) {
+              @if (event.extraction_log) {
+                <app-extraction-log class="detail-block" [log]="event.extraction_log" (openMemory)="openMemory($event)" />
+              }
               <section class="detail-block">
                 <button
                   type="button"

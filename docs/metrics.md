@@ -141,6 +141,7 @@ labelling gap worth fixing.
 | `whatiff.quota.rejections` | counter | — | `call_path` |
 | `whatiff.agent.tool.duration` | histogram, s | slow | `tool` (catalog tool name, `mcp`, `other`), `error.type` |
 | `whatiff.agent.turn.tool_calls` | histogram | counts | `call_path` |
+| `whatiff.memory.extraction.rounds` | histogram | counts | `outcome` (done, capped, failed); model calls per checkpoint extraction loop (ADR 0x058) |
 
 **Stage values:** `rehydration_wait`, `prepare_context`, `memory_enrichment` (inside
 prepare_context), `mood`, `build_context`, `inference`, `expression`, `post_process`, `chat_name`,

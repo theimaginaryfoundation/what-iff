@@ -83,6 +83,15 @@ func (a *Agent) extractMemoriesWithScratchpadDelta(ctx context.Context, userID u
 	}
 	prompt := memoryWritePromptText()
 
+	// The extraction loop (ADR 0x058), when on, continues the same stored response with tools.
+	if handled, err := a.extractMemoriesAgentic(ctx, userID, chatID, provider.UtilityRequest{
+		Role:               provider.UtilityRoleMemory,
+		Instructions:       chatCtx.chat.SystemPrompt,
+		PreviousResponseID: *responseID,
+	}, inferenceModelContext, chatCtx, compactionEventID); handled {
+		return err
+	}
+
 	out, err := a.CallUtility(ctx, provider.UtilityRequest{
 		Role:               provider.UtilityRoleMemory,
 		CallPath:           telemetry.CallPathMemory,
@@ -121,6 +130,17 @@ func (a *Agent) extractMemoriesWithScratchpadDelta(ctx context.Context, userID u
 // the memory role's model, like the chained path.
 func (a *Agent) extractMemoriesWithScratchpadDeltaClaude(ctx context.Context, userID, chatID uuid.UUID, modelContext *provider.ModelContext, inferenceModelContext *provider.ModelContext, chatCtx *chatContext, compactionEventID *uuid.UUID) error {
 	prompt := memoryWritePromptText()
+
+	// The extraction loop (ADR 0x058), when on, runs over the same rebuilt context with tools.
+	if handled, err := a.extractMemoriesAgentic(ctx, userID, chatID, provider.UtilityRequest{
+		Role:    provider.UtilityRoleMemory,
+		Context: modelContext,
+	}, inferenceModelContext, chatCtx, compactionEventID); handled {
+		if err != nil {
+			return fmt.Errorf("memory extraction loop failed: %w", err)
+		}
+		return nil
+	}
 
 	reply, err := a.callUtility(ctx, provider.UtilityRequest{
 		Role:            provider.UtilityRoleMemory,

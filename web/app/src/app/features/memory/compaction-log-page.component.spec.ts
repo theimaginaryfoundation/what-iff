@@ -210,6 +210,27 @@ describe('CompactionLogPageComponent', () => {
         expect(fixture.nativeElement.textContent).toContain('Thread summary');
     });
 
+    it('opened from a thread (?chat=), filters to it and expands its newest checkpoint', async () => {
+        const memoryService = TestBed.inject(MemoryService) as MockedObject<MemoryService>;
+        memoryService.listCompactionEvents.mockClear();
+        const older: CompactionEvent = { ...event, id: 'checkpoint-0', created_at: '2026-08-10T12:00:00Z' };
+        memoryService.listCompactionEvents.mockReturnValue(of({ results: [event, older], total_count: 2, page: 1 }));
+        await TestBed.inject(Router).navigate([], { queryParams: { chat: 'chat-1' } });
+
+        const linked = TestBed.createComponent(CompactionLogPageComponent);
+        linked.detectChanges();
+
+        expect(linked.componentInstance.selectedChatID()).toBe('chat-1');
+        expect(memoryService.listCompactionEvents).toHaveBeenCalledWith(1, 20, { chat_id: 'chat-1', personality_id: undefined });
+        expect(linked.componentInstance.isExpanded(event)).toBe(true);
+        expect(linked.componentInstance.isExpanded(older)).toBe(false);
+
+        linked.componentInstance.load(1);
+        linked.componentInstance.toggleExpanded(event);
+        linked.componentInstance.load(1);
+        expect(linked.componentInstance.isExpanded(event)).toBe(false);
+    });
+
     it('opens the originating thread at the checkpoint message', () => {
         const router = TestBed.inject(Router);
         const navigateSpy = vi.spyOn(router, 'navigate').mockResolvedValue(true);

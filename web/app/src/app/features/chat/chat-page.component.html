@@ -118,6 +118,15 @@
               </span>
             </span>
           </button>
+          <button
+            type="button"
+            class="chat-page__summary-log"
+            aria-label="Open this thread's compaction log"
+            uiTooltip="Compaction log: what each checkpoint summarized, remembered and skipped"
+            data-testid="summary-compaction-log"
+            (click)="openCompactionLog()">
+            <ui-layers-icon [size]="14" />
+          </button>
           <ui-help-hint label="What is the thread summary?" heading="Thread summary" guide="context" align="end">
             As a thread grows, older turns are compressed into this summary at checkpoints. The model gets the summary
             instead of those turns, so it keeps the thread's history within its budget.
@@ -321,6 +330,7 @@
           <p class="chat-page__summary-modal-title">Summary: {{ session.thread()?.name }}</p>
           <p class="chat-page__summary-modal-meta">Older turns are compressed into this summary and sent in their place.</p>
         </div>
+        <button type="button" class="chat-page__summary-modal-log" (click)="openCompactionLog()">Compaction log</button>
         <button type="button" class="chat-page__summary-modal-close" aria-label="Close summary" (click)="closeSummaryModal()">
           <ui-x-icon [size]="14" />
         </button>
