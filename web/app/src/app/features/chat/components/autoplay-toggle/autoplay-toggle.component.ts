@@ -111,7 +111,7 @@ let nextId = 0;
       padding: 0.2rem 0.6rem;
     }
     .autoplay__menu {
-      background: var(--bg-secondary);
+      background: var(--bg-elevated);
       border: 1px solid var(--border);
       border-radius: 0.5rem;
       bottom: calc(100% + 0.4rem);
