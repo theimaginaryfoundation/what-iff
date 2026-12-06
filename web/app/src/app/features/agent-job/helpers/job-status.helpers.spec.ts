@@ -71,4 +71,12 @@ describe('job-status.helpers', () => {
             expect(jobStatusLabel({ status: 'failed', schedule_type: 'at', last_error: 'boom' })).toBe('Failed');
         });
     });
+
+    it('describes a finished repeat series and reads a scheduler pause on it as an error', () => {
+        const repeat = { schedule_type: 'repeat' as const, repeat_max_runs: 5, last_error: null };
+        expect(jobStatusDescription({ ...repeat, status: 'complete' })).toBe("All 5 runs are done; it won't run again");
+        expect(
+            jobStatusLabel({ ...repeat, status: 'paused', last_error: 'failed to compute next_run_at: bad interval' }),
+        ).toBe('Paused: schedule error');
+    });
 });

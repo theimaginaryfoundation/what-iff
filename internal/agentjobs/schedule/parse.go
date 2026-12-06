@@ -22,13 +22,17 @@ import (
 // All fields are required strings so the schema has no oneOf (OpenAI does not support oneOf).
 // For schedule_type=at: run_at is set (ISO8601), schedule is empty.
 // For schedule_type=cron: schedule is set (Quartz cron), run_at is empty.
+// For schedule_type=repeat: interval_minutes and max_runs are set; run_at is the first run when the
+// user stated a start, else empty (ADR 0x060).
 type agentJobScheduleOutput struct {
-	ScheduleType string `json:"schedule_type"` // "cron" or "at"; empty when error_message is set
-	Schedule     string `json:"schedule"`      // Quartz cron expression; empty for one-off
-	RunAt        string `json:"run_at"`        // ISO8601 date-time; empty for recurring
-	Timezone     string `json:"timezone"`
-	HumanSummary string `json:"human_summary"`
-	ErrorMessage string `json:"error_message"` // Non-empty when input cannot be converted into a valid schedule.
+	ScheduleType    string `json:"schedule_type"`    // "cron", "at" or "repeat"; empty when error_message is set
+	Schedule        string `json:"schedule"`         // Quartz cron expression; empty unless cron
+	RunAt           string `json:"run_at"`           // ISO8601 date-time; the one-off time, or a repeat's stated start
+	IntervalMinutes int    `json:"interval_minutes"` // minutes between runs for repeat; 0 otherwise
+	MaxRuns         int    `json:"max_runs"`         // number of runs for repeat; 0 otherwise
+	Timezone        string `json:"timezone"`
+	HumanSummary    string `json:"human_summary"`
+	ErrorMessage    string `json:"error_message"` // Non-empty when input cannot be converted into a valid schedule.
 }
 
 var scheduleSchema = initScheduleSchema()
@@ -44,7 +48,7 @@ func initScheduleSchema() map[string]interface{} {
 	schema := provider.GenerateSchema[agentJobScheduleOutput]()
 	if props, ok := schema["properties"].(map[string]interface{}); ok {
 		if st, ok := props["schedule_type"].(map[string]interface{}); ok {
-			st["enum"] = []string{string(models.AgentJobScheduleTypeCron), string(models.AgentJobScheduleTypeAt)}
+			st["enum"] = []string{string(models.AgentJobScheduleTypeCron), string(models.AgentJobScheduleTypeAt), string(models.AgentJobScheduleTypeRepeat)}
 		}
 		// Intentionally do NOT force "format: date-time" for run_at at schema level.
 		// For recurring schedules (schedule_type=cron), run_at must be an empty string.
@@ -73,9 +77,10 @@ func Parse(ctx context.Context, caller provider.UtilityCaller, userID uuid.UUID,
 
 	instructions := strings.Join([]string{
 		"You are a scheduling interpreter for an AI assistant.",
-		"Convert the user's schedule request into either:",
-		"- schedule_type=at with a concrete run_at timestamp, or",
-		"- schedule_type=cron with a Quartz cron expression (seconds minutes hours day-of-month month day-of-week [year optional]).",
+		"Convert the user's schedule request into one of:",
+		"- schedule_type=at with a concrete run_at timestamp,",
+		"- schedule_type=cron with a Quartz cron expression (seconds minutes hours day-of-month month day-of-week [year optional]), or",
+		"- schedule_type=repeat with interval_minutes and max_runs, for a fixed NUMBER of runs a fixed interval apart.",
 		"",
 		"Rules:",
 		"- Use the provided timezone for interpreting ambiguous phrases like 'tomorrow morning'.",
@@ -83,9 +88,13 @@ func Parse(ctx context.Context, caller provider.UtilityCaller, userID uuid.UUID,
 		"- ONE-OFF signals: 'in X minutes/hours', 'tomorrow', 'next <day>', 'at <time>' (without recurrence wording). Use schedule_type=at.",
 		"- RECURRING signals: 'every', 'daily', 'each', 'weekly', 'monthly', 'yearly', 'weekdays', 'weekends', 'every X minutes'. Use schedule_type=cron.",
 		"- If the user says 'every day at 12:20 PM' that is RECURRING and must be schedule_type=cron (even though it contains 'at').",
+		"- REPEAT signals: a recurrence with a count or an end after a number of runs: 'every 30 minutes, 5 times', '3 times, an hour apart', 'every 2 hours for the next 4 runs'. Use schedule_type=repeat with interval_minutes (hours x 60, days x 1440) and max_runs. Only use repeat when the user gives a number of runs; open-ended recurrences stay cron.",
+		"- For schedule_type=repeat, set schedule to empty string. Set run_at only when the user states when the first run is ('starting now', 'starting at 9pm', 'from tomorrow at 8'): 'now', 'right away' or 'immediately' means run_at=Now exactly. Otherwise run_at is empty and the first run comes one interval from now.",
+		fmt.Sprintf("- For schedule_type=repeat, interval_minutes must be between %d and %d and max_runs between 1 and %d; otherwise set error_message.", models.MinRepeatIntervalMinutes, models.MaxRepeatIntervalMinutes, models.MaxRepeatRuns),
+		"- For schedule_type at and cron, set interval_minutes and max_runs to 0.",
 		"- For schedule_type=cron, set run_at to empty string and schedule to the Quartz cron expression.",
 		"- Minimum recurring interval is 5 minutes. Do not produce schedules that run more frequently than every 5 minutes.",
-		"- If the request is invalid or cannot be represented safely (including recurring intervals under 5 minutes), set error_message to a concise user-facing validation message and return empty strings for schedule_type, schedule, run_at, and human_summary.",
+		"- If the request is invalid or cannot be represented safely (including recurring or repeat intervals under 5 minutes), set error_message to a concise user-facing validation message and return empty strings for schedule_type, schedule, run_at, and human_summary (and 0 for interval_minutes and max_runs).",
 		"- If the request is valid, error_message must be an empty string.",
 		"- For schedule_type=at, set schedule to empty string and run_at to the ISO8601 timestamp.",
 		"- Set timezone exactly to the provided timezone (do not invent a different timezone).",
@@ -98,6 +107,8 @@ func Parse(ctx context.Context, caller provider.UtilityCaller, userID uuid.UUID,
 		"- Input: 'every morning at 8 AM' -> schedule_type=cron, schedule='0 0 8 ? * *', run_at=\"\"",
 		"- Input: 'every 5 minutes' -> schedule_type=cron, schedule='0 0/5 * * * ?', run_at=\"\"",
 		"- Input: 'every five minutes' -> schedule_type=cron, schedule='0 0/5 * * * ?', run_at=\"\"",
+		"- Input: 'every 30 minutes, 5 times' -> schedule_type=repeat, interval_minutes=30, max_runs=5, schedule=\"\", run_at=\"\"",
+		"- Input: '3 times, 2 hours apart, starting now' -> schedule_type=repeat, interval_minutes=120, max_runs=3, schedule=\"\", run_at=<Now ISO8601>",
 		"",
 		fmt.Sprintf("Now: %s", nowInLoc.Format(time.RFC3339)),
 		fmt.Sprintf("Timezone: %s", timezone),
@@ -134,6 +145,11 @@ func Parse(ctx context.Context, caller provider.UtilityCaller, userID uuid.UUID,
 	parsed.Schedule = strings.TrimSpace(parsed.Schedule)
 	parsed.RunAt = strings.TrimSpace(parsed.RunAt)
 	parsed.ErrorMessage = strings.TrimSpace(parsed.ErrorMessage)
+	if parsed.ErrorMessage == "" && models.AgentJobScheduleType(parsed.ScheduleType) == models.AgentJobScheduleTypeRepeat {
+		// A schedule the model labels repeat is checked like any other: the bounds are enforced
+		// here, not trusted to the instructions.
+		return repeatPreview(parsed, now)
+	}
 	// Keep timezone as an input constraint (source of truth) to avoid the model
 	// "choosing" a different timezone.
 	parsed.Timezone = timezone
@@ -210,6 +226,35 @@ func Parse(ctx context.Context, caller provider.UtilityCaller, userID uuid.UUID,
 	default:
 		return nil, fmt.Errorf("invalid schedule_type %q", parsed.ScheduleType)
 	}
+}
+
+// repeatPreview validates the interpreter's repeat schedule and lists its first runs.
+func repeatPreview(parsed agentJobScheduleOutput, now time.Time) (*models.AgentJobSchedulePreview, error) {
+	if err := ValidateRepeat(parsed.IntervalMinutes, parsed.MaxRuns); err != nil {
+		return nil, err
+	}
+	var start *time.Time
+	if parsed.RunAt != "" {
+		t, err := time.Parse(time.RFC3339, parsed.RunAt)
+		if err != nil {
+			return nil, fmt.Errorf("invalid run_at date-time: %w", err)
+		}
+		start = &t
+	}
+	interval := time.Duration(parsed.IntervalMinutes) * time.Minute
+	first, err := RepeatFirstRun(interval, start, now)
+	if err != nil {
+		return nil, err
+	}
+	intervalMinutes, maxRuns := parsed.IntervalMinutes, parsed.MaxRuns
+	return &models.AgentJobSchedulePreview{
+		ScheduleType:          models.AgentJobScheduleTypeRepeat,
+		Timezone:              parsed.Timezone,
+		HumanSummary:          strings.TrimSpace(parsed.HumanSummary),
+		NextRuns:              RepeatPreviewRuns(first, interval, maxRuns),
+		RepeatIntervalMinutes: &intervalMinutes,
+		RepeatMaxRuns:         &maxRuns,
+	}, nil
 }
 
 func validateCronMinimumInterval(trigger quartz.Trigger, start time.Time, minimumMinutes int) error {

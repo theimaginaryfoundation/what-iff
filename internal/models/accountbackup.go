@@ -130,6 +130,11 @@ type AccountBackupAgentJob struct {
 	LastRunAt          *time.Time     `json:"last_run_at,omitempty"`
 	LastError          string         `json:"last_error,omitempty"`
 	RunCount           int            `json:"run_count"`
+	// RepeatIntervalMinutes, RepeatMaxRuns and RepeatRunCount describe a repeat series (ADR
+	// 0x060); absent in packets written before repeat schedules.
+	RepeatIntervalMinutes *int `json:"repeat_interval_minutes,omitempty"`
+	RepeatMaxRuns         *int `json:"repeat_max_runs,omitempty"`
+	RepeatRunCount        int  `json:"repeat_run_count,omitempty"`
 	// Parameters and ParameterValues are the job's parameters (ADR 0x044); a backup is the
 	// owner's own data, so it keeps the values too.
 	Parameters      []modeltypes.JobParameter     `json:"parameters,omitempty"`

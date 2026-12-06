@@ -77,7 +77,8 @@ func nextRunInOldZone(j models.AgentJob) (time.Time, bool) {
 }
 
 // NextRunAt is a job's next scheduled run after the given time: nil for a job that is not active
-// or not recurring (a one-off job's next run is its run_at).
+// or not recurring (a one-off job's next run is its run_at), and for a repeat job with no runs
+// left.
 func NextRunAt(j models.AgentJob, after time.Time) (*time.Time, error) {
 	if j.Status != models.AgentJobStatusActive {
 		return nil, nil
@@ -96,6 +97,8 @@ func NextRunAt(j models.AgentJob, after time.Time) (*time.Time, error) {
 		}
 		next := time.Unix(0, nextNs).UTC()
 		return &next, nil
+	case models.AgentJobScheduleTypeRepeat:
+		return repeatNextRunAt(j, after)
 	default:
 		return nil, fmt.Errorf("unsupported schedule_type %q", j.ScheduleType)
 	}
@@ -106,12 +109,14 @@ type NextRunStore interface {
 	SetAgentJobNextRunAt(ctx context.Context, userID, id uuid.UUID, nextRunAt *time.Time) (*models.AgentJob, error)
 }
 
-// StoreNextRun recomputes an active recurring job's next run in the timezone it runs in now and
-// stores it when it changed, returning the job as it then stands. Other jobs are returned as they
-// are: their next run does not depend on the timezone they follow. A schedule that cannot be read
-// is left to the scheduler, which pauses the job and says why; only a failed write is an error.
+// StoreNextRun recomputes an active recurring or repeat job's next run (a recurring one in the
+// timezone it runs in now) and stores it when it changed, returning the job as it then stands. It
+// runs when a job is resumed or starts following another timezone; a repeat job resumed after its
+// next run passed then picks up at the next time on its rhythm. One-off jobs are returned as they
+// are. A schedule that cannot be read is left to the scheduler, which pauses the job and says why;
+// only a failed write is an error.
 func StoreNextRun(ctx context.Context, store NextRunStore, j *models.AgentJob, now time.Time) (*models.AgentJob, error) {
-	if j == nil || j.ScheduleType != models.AgentJobScheduleTypeCron || j.Status != models.AgentJobStatusActive {
+	if j == nil || j.ScheduleType == models.AgentJobScheduleTypeAt || j.Status != models.AgentJobStatusActive {
 		return j, nil
 	}
 	next, err := NextRunAt(*j, now)

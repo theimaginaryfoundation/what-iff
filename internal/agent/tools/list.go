@@ -210,6 +210,8 @@ type listItem struct {
 	Archived          *bool                         `json:"archived,omitempty"`   // conversations
 	// FollowsUserTimezone is set (true) on jobs whose schedule follows the user's current timezone.
 	FollowsUserTimezone *bool `json:"follows_user_timezone,omitempty"`
+	// RepeatRuns is set on repeated jobs (ADR 0x060): runs made out of the total, e.g. "3 of 5".
+	RepeatRuns string `json:"repeat_runs,omitempty"`
 }
 
 type listResult struct {

@@ -115,6 +115,9 @@ func (h *Handler) CreateAgentJob(w http.ResponseWriter, r *http.Request) {
 		NextRunAt:          nextRunAt,
 		RunCount:           0,
 
+		RepeatIntervalMinutes: preview.RepeatIntervalMinutes,
+		RepeatMaxRuns:         preview.RepeatMaxRuns,
+
 		Parameters:      req.Parameters,
 		ParameterValues: req.ParameterValues,
 	}
