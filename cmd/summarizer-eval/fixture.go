@@ -2,6 +2,7 @@ package main
 
 import (
 	"archive/zip"
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -83,7 +84,7 @@ func loadFixture(path string) (*Fixture, error) {
 		return nil, err
 	}
 	var f Fixture
-	dec := json.NewDecoder(strings.NewReader(string(b)))
+	dec := json.NewDecoder(bytes.NewReader(b))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&f); err != nil {
 		return nil, err
@@ -196,6 +197,14 @@ type historyOptions struct {
 // path is a conversations.json or an export zip holding one; a zip is read in place and both are
 // decoded one conversation at a time, so a whole account's history is never extracted or held.
 func loadHistory(path string, o historyOptions) ([]*Fixture, error) {
+	switch o.Order {
+	case "first", "longest", "recent":
+	default:
+		return nil, fmt.Errorf("history order %q: want first, longest or recent", o.Order)
+	}
+	if o.FirstEvery <= 0 || o.Every <= 0 {
+		return nil, fmt.Errorf("checkpoint cadence must be positive (first-every %d, every %d)", o.FirstEvery, o.Every)
+	}
 	r, closeFn, err := openConversations(path)
 	if err != nil {
 		return nil, err

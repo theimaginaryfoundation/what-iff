@@ -34,11 +34,15 @@ func newSummarizer(api, model, baseURL, keyEnv string, effort models.ReasoningEf
 	if api == "mock" {
 		return mockSummarizer{}, nil
 	}
+	defaultKeyEnv, known := map[string]string{"anthropic": "ANTHROPIC_API_KEY", "responses": "OPENAI_API_KEY", "chat": "OPENAI_API_KEY"}[api]
+	if !known {
+		return nil, fmt.Errorf("unknown -api %q (anthropic, responses, chat, mock)", api)
+	}
 	if model == "" {
 		return nil, fmt.Errorf("-model is required for -api %s", api)
 	}
 	if keyEnv == "" {
-		keyEnv = map[string]string{"anthropic": "ANTHROPIC_API_KEY", "responses": "OPENAI_API_KEY", "chat": "OPENAI_API_KEY"}[api]
+		keyEnv = defaultKeyEnv
 	}
 	key := strings.TrimSpace(os.Getenv(keyEnv))
 	if key == "" {
@@ -82,6 +86,10 @@ func (s anthropicSummarizer) Summarize(ctx context.Context, req provider.Utility
 	if err != nil {
 		return reply{}, err
 	}
+	if msg == nil {
+		return reply{}, fmt.Errorf("no response")
+	}
+	// Usage is a value struct in the SDK, so a missing usage block reads as zero tokens.
 	in := msg.Usage.InputTokens + msg.Usage.CacheReadInputTokens + msg.Usage.CacheCreationInputTokens
 	return reply{Text: provider.ExtractClaudeText(msg), InputTokens: in, OutputTokens: msg.Usage.OutputTokens}, nil
 }
@@ -101,6 +109,10 @@ func (s responsesSummarizer) Summarize(ctx context.Context, req provider.Utility
 	if err != nil {
 		return reply{}, err
 	}
+	if resp == nil {
+		return reply{}, fmt.Errorf("no response")
+	}
+	// Usage is a value struct in the SDK, so a missing usage block reads as zero tokens.
 	return reply{Text: resp.OutputText(), InputTokens: resp.Usage.InputTokens, OutputTokens: resp.Usage.OutputTokens}, nil
 }
 
@@ -116,7 +128,7 @@ func (s chatSummarizer) Summarize(ctx context.Context, req provider.UtilityReque
 	if err != nil {
 		return reply{}, err
 	}
-	if len(resp.Choices) == 0 {
+	if resp == nil || len(resp.Choices) == 0 {
 		return reply{}, fmt.Errorf("no choices")
 	}
 	return reply{Text: resp.Choices[0].Message.Content, InputTokens: resp.Usage.PromptTokens, OutputTokens: resp.Usage.CompletionTokens}, nil

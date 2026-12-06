@@ -2,12 +2,16 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/anthropics/anthropic-sdk-go"
+	"github.com/openai/openai-go/v3"
 	"github.com/theimaginaryfoundation/what-iff/internal/agent"
 	"github.com/theimaginaryfoundation/what-iff/internal/agent/provider"
 )
@@ -122,6 +126,9 @@ func scoreCheckpoint(f *Fixture, cp *CheckpointResult, total int) {
 	}
 }
 
+// callWithRetry retries transient failures (network errors, timeouts, 408/409/429, 5xx) with
+// backoff. An API error another attempt cannot fix (any other 4xx: bad key, bad request, unknown
+// model) returns at once, so a misconfigured run fails fast instead of burning time and quota.
 func callWithRetry(ctx context.Context, s summarizer, req provider.UtilityRequest) (reply, error) {
 	var lastErr error
 	for attempt := 0; attempt < 3; attempt++ {
@@ -139,8 +146,34 @@ func callWithRetry(ctx context.Context, s summarizer, req provider.UtilityReques
 			return r, nil
 		}
 		lastErr = err
+		if !retryable(err) {
+			break
+		}
 	}
 	return reply{}, lastErr
+}
+
+// retryable reports whether another attempt could succeed. Both SDKs' API errors (openai.Error,
+// anthropic.Error) carry the HTTP status; anything else is a network or timeout error.
+func retryable(err error) bool {
+	var code int
+	var oe *openai.Error
+	var ae *anthropic.Error
+	switch {
+	case errors.As(err, &oe):
+		code = oe.StatusCode
+	case errors.As(err, &ae):
+		code = ae.StatusCode
+	default:
+		return true
+	}
+	switch {
+	case code == http.StatusRequestTimeout, code == http.StatusConflict, code == http.StatusTooManyRequests:
+		return true
+	case code >= 400 && code < 500:
+		return false
+	}
+	return true
 }
 
 // runAll runs every fixture × variant × run chain, concurrency at a time. Chains are independent;

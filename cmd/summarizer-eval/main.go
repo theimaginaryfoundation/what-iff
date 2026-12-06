@@ -211,6 +211,7 @@ func rescoreRun(path string, fixtures []*Fixture, outDir string, allCP bool) {
 		runs = max(runs, r.Run)
 		f := byName[r.Fixture]
 		if f == nil {
+			fmt.Fprintf(os.Stderr, "rescore: no fixture %q loaded; leaving its results out\n", r.Fixture)
 			continue
 		}
 		if !seen[f.Name] {
@@ -271,7 +272,8 @@ func parsePrices(specs []string) (map[string][2]float64, error) {
 }
 
 // loadEnvFile sets KEY=VALUE lines from path in this process's environment, without overriding
-// variables already set. Values are never echoed, not even in errors.
+// variables already set. It holds API keys: never log, print or wrap a value in an error here;
+// diagnostics may name keys only.
 func loadEnvFile(path string) error {
 	b, err := os.ReadFile(path)
 	if err != nil {

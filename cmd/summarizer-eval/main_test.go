@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/anthropics/anthropic-sdk-go"
+	"github.com/openai/openai-go/v3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/theimaginaryfoundation/what-iff/internal/agent"
@@ -148,7 +150,7 @@ func TestLoadHistoryFromZip(t *testing.T) {
 	require.NoError(t, zw.Close())
 	require.NoError(t, f.Close())
 
-	fixtures, err := loadHistory(path, historyOptions{MinAssistant: 5, FirstEvery: 5, Every: 20})
+	fixtures, err := loadHistory(path, historyOptions{MinAssistant: 5, FirstEvery: 5, Every: 20, Order: "first"})
 	require.NoError(t, err)
 	require.Len(t, fixtures, 1)
 	assert.Equal(t, "Zipped", fixtures[0].Name)
@@ -194,4 +196,24 @@ func TestLoadHistorySkipLongest(t *testing.T) {
 	require.Len(t, fixtures, 2)
 	assert.Equal(t, "mid", fixtures[0].Name)
 	assert.Equal(t, "short", fixtures[1].Name)
+}
+
+func TestRetryable(t *testing.T) {
+	wrap := func(err error) error { return fmt.Errorf("call: %w", err) }
+	assert.False(t, retryable(wrap(&openai.Error{StatusCode: 401})), "bad key")
+	assert.False(t, retryable(wrap(&openai.Error{StatusCode: 400})), "bad request")
+	assert.False(t, retryable(wrap(&anthropic.Error{StatusCode: 404})), "unknown model")
+	assert.True(t, retryable(wrap(&openai.Error{StatusCode: 429})), "rate limit")
+	assert.True(t, retryable(wrap(&anthropic.Error{StatusCode: 529})), "overloaded")
+	assert.True(t, retryable(wrap(&openai.Error{StatusCode: 408})), "timeout")
+	assert.True(t, retryable(context.DeadlineExceeded), "network/timeout")
+}
+
+func TestLoadHistoryRejectsBadOptions(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "conversations.json")
+	require.NoError(t, os.WriteFile(path, []byte("[]"), 0o644))
+	_, err := loadHistory(path, historyOptions{FirstEvery: 5, Every: 20, Order: "longets"})
+	assert.ErrorContains(t, err, "history order")
+	_, err = loadHistory(path, historyOptions{FirstEvery: 5, Every: 0, Order: "longest"})
+	assert.ErrorContains(t, err, "cadence")
 }
