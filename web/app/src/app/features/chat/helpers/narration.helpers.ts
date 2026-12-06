@@ -8,6 +8,8 @@
  * and the final round as the body, the same split read-aloud makes (speechtext.Spoken).
  */
 
+import { ChatMessage } from '../../../core/models/message.model';
+
 export interface NarrationSplit {
   /** Text written before the last tool call, trimmed; '' when the reply has none to show. */
   readonly narration: string;
@@ -31,6 +33,18 @@ export function finalRoundIndex(text: string, byteOffset: number | null | undefi
   const index = decoder.decode(bytes.subarray(0, byteOffset)).length;
   if (!text.slice(0, index).trim() || !text.slice(index).trim()) return null;
   return index;
+}
+
+/**
+ * What Copy puts on the clipboard: a reply's final answer when narration comes before it (the
+ * stored answer, also while the bubble is still typing it in), otherwise what is shown, or the
+ * stored text when nothing is shown yet. Export keeps the whole reply.
+ */
+export function messageCopyText(message: Pick<ChatMessage, 'origin' | 'message' | 'final_round_offset'>, shown: string): string {
+  const full = message.message ?? '';
+  const index = message.origin === 'Assistant' ? finalRoundIndex(full, message.final_round_offset) : null;
+  if (index !== null) return full.slice(index).trim();
+  return shown.trim() ? shown : full;
 }
 
 /**

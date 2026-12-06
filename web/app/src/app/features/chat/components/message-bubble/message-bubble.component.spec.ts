@@ -485,7 +485,7 @@ describe('MessageBubbleComponent', () => {
       expect(fixture.componentInstance.bodyContent()).toBe(answer);
     });
 
-    it('still copies the whole stored reply', () => {
+    it('hands Copy the saved reply, whole (the page picks the final answer)', () => {
       const saved = reply();
       fixture.componentRef.setInput('message', saved);
       fixture.componentRef.setInput('displayContent', saved.message);
