@@ -11,9 +11,6 @@ export type FixedArgumentsParse = { ok: true; value: Record<string, unknown> | n
 export function parseFixedArguments(text: string): FixedArgumentsParse {
   const trimmed = text.trim();
   if (trimmed === '' || trimmed === 'null') return { ok: true, value: null };
-  if (new TextEncoder().encode(trimmed).length > MAX_FIXED_ARGUMENTS_BYTES) {
-    return { ok: false, error: `Must be at most ${MAX_FIXED_ARGUMENTS_BYTES} bytes.` };
-  }
   let parsed: unknown;
   try {
     parsed = JSON.parse(trimmed);
@@ -22,6 +19,12 @@ export function parseFixedArguments(text: string): FixedArgumentsParse {
   }
   if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
     return { ok: false, error: 'Must be a JSON object, like {"key": "value"}.' };
+  }
+  // The cap is on the compact JSON the form sends (save() sends JSON.stringify(value)), as the
+  // server measures it, not on the text shown: a saved object opens pretty-printed, which can be
+  // well over the cap while the object itself is within it.
+  if (new TextEncoder().encode(JSON.stringify(parsed)).length > MAX_FIXED_ARGUMENTS_BYTES) {
+    return { ok: false, error: `Must be at most ${MAX_FIXED_ARGUMENTS_BYTES} bytes as compact JSON.` };
   }
   const value = parsed as Record<string, unknown>;
   return { ok: true, value: Object.keys(value).length === 0 ? null : value };

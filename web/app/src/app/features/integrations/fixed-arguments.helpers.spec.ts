@@ -23,6 +23,15 @@ describe('parseFixedArguments', () => {
     const big = JSON.stringify({ k: 'x'.repeat(MAX_FIXED_ARGUMENTS_BYTES) });
     expect(parseFixedArguments(big).ok).toBe(false);
   });
+
+  it('measures the compact JSON it sends, not the pretty-printed text it shows', () => {
+    // Many short keys: well within the cap compact, well over it once formatted for editing.
+    const value = Object.fromEntries(Array.from({ length: 300 }, (_, i) => [`k${i}`, i]));
+    const shown = formatFixedArguments(value);
+    expect(new TextEncoder().encode(JSON.stringify(value)).length).toBeLessThanOrEqual(MAX_FIXED_ARGUMENTS_BYTES);
+    expect(new TextEncoder().encode(shown).length).toBeGreaterThan(MAX_FIXED_ARGUMENTS_BYTES);
+    expect(parseFixedArguments(shown)).toEqual({ ok: true, value });
+  });
 });
 
 describe('formatFixedArguments', () => {
