@@ -35,9 +35,29 @@ type createMemoryToolResult struct {
 	Provenance string `json:"provenance,omitempty"`
 	Speaker    string `json:"speaker,omitempty"`
 	// Entities says what happened to the entity page of each subject (ADR 0x059).
-	Entities []memorysave.Outcome `json:"entities,omitempty"`
+	Entities []createMemoryEntityOutcome `json:"entities,omitempty"`
 	// Note says why no entity page was touched, when the memory named subjects.
 	Note string `json:"note,omitempty"`
+}
+
+// createMemoryEntityOutcome is one subject's entity-page outcome as the model reads it. It mirrors
+// memorysave.Outcome field for field but is the tool's own type, so memorysave can change its
+// internal shape without changing the tool's JSON.
+type createMemoryEntityOutcome struct {
+	Name   string `json:"name"`
+	Action string `json:"action"`
+	Reason string `json:"reason,omitempty"`
+}
+
+func toolEntityOutcomes(in []memorysave.Outcome) []createMemoryEntityOutcome {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]createMemoryEntityOutcome, len(in))
+	for i, o := range in {
+		out[i] = createMemoryEntityOutcome{Name: o.Name, Action: string(o.Action), Reason: o.Reason}
+	}
+	return out
 }
 
 // CreateMemoryTool is the create_memory function for a memory of the owner's own (user
@@ -118,7 +138,7 @@ func (t *VectorStoreMemoryTool) CreateMemoryToolWithOrigin(ctx context.Context, 
 		MemoryID: saved.MemoryID.String(),
 		Content:  saved.Content,
 		Scope:    saved.Scope,
-		Entities: saved.Entities,
+		Entities: toolEntityOutcomes(saved.Entities),
 		Note:     saved.Note,
 	}
 	if origin.External() {
