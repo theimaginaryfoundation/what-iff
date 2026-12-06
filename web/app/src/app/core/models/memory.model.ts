@@ -80,6 +80,8 @@ export interface BatchCreateMemoryInput {
 export interface BatchCreateMemoryResponse {
   results: Memory[];
   created_count: number;
+  /** Items a partial batch skipped, by 0-based position in the request's items. */
+  failed: { index: number; message: string }[];
 }
 
 export interface BatchDeleteMemoryInput {

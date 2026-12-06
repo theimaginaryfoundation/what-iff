@@ -1,0 +1,93 @@
+<ui-modal [open]="true" labelledBy="memory-create-title" size="md" (dismiss)="onDismiss($event)">
+  <h3 id="memory-create-title" modal-header class="text-base font-semibold text-text-primary">Add memory</h3>
+
+  <form class="memory-create" (ngSubmit)="submit()">
+    <fieldset class="memory-create__levels">
+      <legend>Where it's used</legend>
+      <label class="memory-create__level">
+        <ui-radio
+          name="memory-create-level"
+          value="global"
+          testId="memory-create-level-global"
+          [checked]="level() === 'global'"
+          (selected)="setLevel('global')"
+        />
+        {{ globalScopeLabel }}
+      </label>
+      <label class="memory-create__level">
+        <ui-radio
+          name="memory-create-level"
+          value="personality"
+          testId="memory-create-level-personality"
+          [checked]="level() === 'personality'"
+          [disabled]="personalities().length === 0"
+          (selected)="setLevel('personality')"
+        />
+        One personality
+      </label>
+      <label class="memory-create__level">
+        <ui-radio
+          name="memory-create-level"
+          value="thread"
+          testId="memory-create-level-thread"
+          [checked]="level() === 'thread'"
+          (selected)="setLevel('thread')"
+        />
+        One thread
+      </label>
+      <p class="memory-create__muted">{{ levelHint() }}</p>
+    </fieldset>
+
+    @if (level() === 'personality') {
+      <label class="memory-create__field">
+        <span>Personality</span>
+        <select name="memory-create-personality" [ngModel]="personalityId()" (ngModelChange)="personalityId.set($event)">
+          @for (personality of personalities(); track personality.id) {
+            <option [ngValue]="personality.id">{{ personality.label }}</option>
+          }
+        </select>
+      </label>
+    }
+
+    @if (level() === 'thread') {
+      @if (threadsLoading()) {
+        <p class="memory-create__muted" role="status">Loading threads…</p>
+      } @else {
+        <label class="memory-create__field">
+          <span>Thread</span>
+          <select name="memory-create-thread" [ngModel]="threadId()" (ngModelChange)="threadId.set($event)">
+            <option [ngValue]="null" disabled>Choose a thread…</option>
+            @for (chat of threads(); track chat.id) {
+              <option [ngValue]="chat.id">{{ chat.name }}{{ chat.personality_name ? " · " + chat.personality_name : "" }}</option>
+            }
+          </select>
+        </label>
+        @if (threads().length === 0) {
+          <p class="memory-create__muted">No threads yet.</p>
+        }
+      }
+    }
+
+    <label class="memory-create__field">
+      <span>Memory</span>
+      <textarea
+        name="memory-create-content"
+        rows="5"
+        placeholder="A fact, preference or piece of context to remember"
+        [ngModel]="content()"
+        (ngModelChange)="content.set($event)"
+      ></textarea>
+    </label>
+
+    @if (error(); as message) {
+      <p class="memory-create__error" role="alert">{{ message }}</p>
+    }
+  </form>
+
+  <div modal-footer class="flex justify-end gap-2">
+    <ui-button variant="secondary" size="sm" [disabled]="saving()" (activate)="cancel.emit()">Cancel</ui-button>
+    <ui-button variant="primary" size="sm" [disabled]="!canSubmit()" [loading]="saving()" (activate)="submit()">
+      Save memory
+    </ui-button>
+  </div>
+</ui-modal>
