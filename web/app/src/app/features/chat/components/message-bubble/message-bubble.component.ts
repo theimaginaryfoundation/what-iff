@@ -7,6 +7,7 @@ import {
   ElementRef,
   afterRenderEffect,
   computed,
+  effect,
   inject,
   input,
   output,
@@ -25,6 +26,9 @@ import { MessageContentComponent } from '../message-content/message-content.comp
 import { AgentRunNotesComponent } from '../agent-run-notes/agent-run-notes.component';
 import { BubbleResizeDirective } from './bubble-resize.directive';
 import { AgentRunView, agentRunView } from '../../helpers/agent-run.helpers';
+
+/** How near the bottom (px) the live reasoning box counts as "at the bottom" (sub-pixel rounding). */
+const REASONING_FOLLOW_EPSILON_PX = 8;
 
 interface JobChip {
   /** The job's page. */
@@ -809,16 +813,42 @@ export class MessageBubbleComponent {
 
   private readonly reasoningBox = viewChild<ElementRef<HTMLElement>>('reasoningBox');
 
+  /**
+   * Whether live reasoning follows its newest line. Scrolling the box away from the bottom
+   * (wheel, drag, touch, keys) stops it, so a reader isn't yanked down mid-sentence;
+   * scrolling back to the bottom picks it up again.
+   */
+  private reasoningFollowsTail = true;
+
   constructor() {
-    // While live, keep the newest reasoning in view inside its scroll box. Runs after
-    // render so scrollHeight already includes the chunk that just arrived.
+    // While live, keep the newest reasoning in view inside its scroll box, unless the reader
+    // scrolled away. Runs after render so scrollHeight already includes the new chunk.
     afterRenderEffect(() => {
       this.reasoning();
+      if (!this.reasoningLive()) {
+        // The pending bubble is reused for the next turn: start that one following again.
+        this.reasoningFollowsTail = true;
+        return;
+      }
       const box = this.reasoningBox()?.nativeElement;
-      if (box && this.reasoningLive()) {
+      if (box && this.reasoningFollowsTail) {
         box.scrollTop = box.scrollHeight;
       }
     });
+    effect(onCleanup => {
+      const box = this.reasoningBox()?.nativeElement;
+      if (!box) return;
+      const onScroll = () => this.onReasoningScroll();
+      box.addEventListener('scroll', onScroll, { passive: true });
+      onCleanup(() => box.removeEventListener('scroll', onScroll));
+    });
+  }
+
+  /** Tracks whether the reader left the bottom of the live reasoning box (see reasoningFollowsTail). */
+  onReasoningScroll(): void {
+    const box = this.reasoningBox()?.nativeElement;
+    if (!box) return;
+    this.reasoningFollowsTail = box.scrollHeight - box.scrollTop - box.clientHeight <= REASONING_FOLLOW_EPSILON_PX;
   }
 
   readonly isPendingPlaceholder = computed(() => this.message().id === CHAT_PENDING_ASSISTANT_MESSAGE_ID);
