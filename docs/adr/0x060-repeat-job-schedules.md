@@ -3,7 +3,7 @@
 - **Status:** Proposed
 - **Date:** 2026-12-06
 - **Deciders:** What Iff maintainers
-- **PR:** to be linked
+- **PR:** [#603](https://github.com/theimaginaryfoundation/what-iff/pull/603)
 
 ## Context
 
