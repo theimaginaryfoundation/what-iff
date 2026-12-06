@@ -173,6 +173,26 @@ describe('CompactionLogPageComponent', () => {
         expect(text).toContain('User is allergic to shellfish.');
     });
 
+    it("labels a sandboxed thread's own scratchpad as this thread only", () => {
+        const snapshot = (id: string, content: string, chatId: string | null) => ({
+            id,
+            kind: 'scratchpad' as const,
+            chat_id: chatId,
+            personality_id: 'personality-9',
+            content,
+            created_at: '2026-08-11T12:00:00Z',
+        });
+        const shared: CompactionEvent = { ...event, id: 'checkpoint-3', old_scratchpad: snapshot('s1', 'old', null), new_scratchpad: snapshot('s2', 'new', null) };
+        const sandboxed: CompactionEvent = { ...event, id: 'checkpoint-4', old_scratchpad: snapshot('s3', 'old', 'chat-1'), new_scratchpad: snapshot('s4', 'new', 'chat-1') };
+        for (const [ev, label] of [[shared, '(personality-wide)'], [sandboxed, '(this thread only)']] as const) {
+            component.events.set([ev]);
+            fixture.detectChanges();
+            component.toggleExpanded(ev);
+            fixture.detectChanges();
+            expect(fixture.nativeElement.textContent).toContain(label);
+        }
+    });
+
     it('maps checkpoint reason codes to human-readable labels', () => {
         expect(component.checkpointReasonLabel('last_input_tokens (12000) >= 12000')).toBe('Input size limit reached');
         expect(component.checkpointReasonLabel('estimated_context_tokens (900000) >= 900000')).toBe('Conversation size limit reached');

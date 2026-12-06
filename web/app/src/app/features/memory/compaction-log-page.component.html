@@ -236,7 +236,11 @@
                   <div class="diff-block__title-row">
                     <h3 class="diff-block__title">
                       Scratchpad
-                      <span class="diff-block__hint" uiTooltip="Notes shared across all of this personality's threads">(personality-wide)</span>
+                      @if ((event.old_scratchpad ?? event.new_scratchpad)?.chat_id) {
+                        <span class="diff-block__hint" uiTooltip="Notes this personality keeps in this sandboxed thread only">(this thread only)</span>
+                      } @else {
+                        <span class="diff-block__hint" uiTooltip="Notes shared across all of this personality's threads">(personality-wide)</span>
+                      }
                     </h3>
                     @if (!scratchpadChanged(event)) {
                       <span class="diff-block__unchanged">unchanged</span>

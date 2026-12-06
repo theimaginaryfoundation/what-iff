@@ -30,7 +30,7 @@ export class ThreadSandboxService {
     const confirmed = await this.confirmation.confirm({
       title: 'Remove from sandbox?',
       message:
-        "This thread will be able to read your memories, other conversations, scratchpad and account-wide files, jobs, skills and personalities, and will use the full tool set. Everything said in it so far, by anyone who could talk to it, becomes part of what your personality learns from. This can't be undone: a thread can only be sandboxed when it is created.",
+        "This thread will be able to read your memories, other conversations, scratchpad and account-wide files, jobs, skills and personalities, and will use the full tool set. Everything said in it so far, by anyone who could talk to it, becomes part of what your personality learns from. The scratchpad this thread kept for itself is deleted; it uses the personality's scratchpad from now on. This can't be undone: a thread can only be sandboxed when it is created.",
       confirmText: 'Remove from sandbox',
       type: 'warning',
     });
