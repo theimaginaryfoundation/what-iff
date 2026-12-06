@@ -1,6 +1,6 @@
 # ADR 0x058: An agentic memory extraction loop at checkpoints
 
-- **Status:** Accepted (behind `MEMORY_EXTRACTION_LOOP`, off by default)
+- **Status:** Accepted (an experimental per-account opt-in, off by default)
 - **Date:** 2026-12-06
 - **Deciders:** What Iff maintainers
 
@@ -18,7 +18,9 @@ There is demand from the other side too: personas have been seen trying to call 
 
 ### 1. Step 2 becomes a bounded tool loop
 
-When `MEMORY_EXTRACTION_LOOP=on`, extraction runs as a tool loop on the memory role's model (`extractMemoriesAgentic`, `internal/agent/extraction_loop.go`).
+For an account that opted in, extraction runs as a tool loop on the memory role's model (`extractMemoriesAgentic`, `internal/agent/extraction_loop.go`).
+The opt-in is a user preference (`experimental_memory_extraction_loop`, Profile settings → Memory (experimental)), off by default, so it can be tried without forcing it on anyone.
+`MEMORY_EXTRACTION_LOOP=on` or `off` overrides every account's choice: on to roll it out, off as a kill switch.
 It sees the same conversation the one-shot call sees: the chained Responses conversation, or the rebuilt context with the scratchpad delta.
 On top of that it gets a developer note listing the loaded memories with their ids, and the one-shot extraction's own guidance on what is worth remembering, reused word for word.
 
@@ -84,7 +86,7 @@ It is **user-visible**: the compaction log (Memories → Compaction log) shows i
 ## Consequences
 
 - A checkpoint with the loop on makes 2-3 memory-model calls instead of one, with tool definitions in each.
-  The flag keeps that opt-in until the cost and the p50 are known.
+  The per-account opt-in keeps it experimental until the cost and the p50 are known.
 - The memory model must support tool calls; one that doesn't falls back to the one-shot extraction on every checkpoint (logged each time).
 - `update_memory` changes a memory in place with no merge event; the extraction log is its receipt (before/after text).
 - The loop's writes during a run (archive, update) stand even if a later round fails.

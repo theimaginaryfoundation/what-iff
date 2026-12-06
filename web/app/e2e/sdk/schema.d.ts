@@ -17815,6 +17815,14 @@ export interface components {
              *     entry instead.
              */
             readonly image_generation_providers?: components["schemas"]["ImageGenerationProvider"][];
+            /**
+             * @description Opt-in to the agentic memory extraction loop at checkpoints (ADR 0x058): extraction checks
+             *     stored memories before saving, can correct or archive ones it sees are wrong, and keeps a
+             *     log in the compaction log. Always present on a response (false by default); omitted on
+             *     update leaves it unchanged. A deployment can force it on or off for everyone
+             *     (MEMORY_EXTRACTION_LOOP), which this setting does not show.
+             */
+            experimental_memory_extraction_loop?: boolean;
         };
         /**
          * @description How hard a turn asks the model to think (ADR 0x026). Not set means the model's own

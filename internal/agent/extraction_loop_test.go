@@ -70,11 +70,13 @@ func TestExtractionLoopConfigFrom(t *testing.T) {
 		kv   map[string]string
 		want extractionLoopConfig
 	}{
-		{"unset is off at the full cap", nil, extractionLoopConfig{enabled: false, maxRounds: 10}},
-		{"on", map[string]string{extractionLoopEnv: "on"}, extractionLoopConfig{enabled: true, maxRounds: 10}},
-		{"true, any case", map[string]string{extractionLoopEnv: " TRUE "}, extractionLoopConfig{enabled: true, maxRounds: 10}},
-		{"anything else is off", map[string]string{extractionLoopEnv: "maybe"}, extractionLoopConfig{maxRounds: 10}},
-		{"lower cap", map[string]string{extractionLoopEnv: "1", extractionLoopMaxRoundsEnv: "3"}, extractionLoopConfig{enabled: true, maxRounds: 3}},
+		{"unset leaves it to each account, at the full cap", nil, extractionLoopConfig{mode: extractionLoopPerUser, maxRounds: 10}},
+		{"on forces it on", map[string]string{extractionLoopEnv: "on"}, extractionLoopConfig{mode: extractionLoopForcedOn, maxRounds: 10}},
+		{"true, any case", map[string]string{extractionLoopEnv: " TRUE "}, extractionLoopConfig{mode: extractionLoopForcedOn, maxRounds: 10}},
+		{"off forces it off", map[string]string{extractionLoopEnv: "off"}, extractionLoopConfig{mode: extractionLoopForcedOff, maxRounds: 10}},
+		{"0 forces it off", map[string]string{extractionLoopEnv: "0"}, extractionLoopConfig{mode: extractionLoopForcedOff, maxRounds: 10}},
+		{"anything else leaves it to each account", map[string]string{extractionLoopEnv: "maybe"}, extractionLoopConfig{maxRounds: 10}},
+		{"lower cap", map[string]string{extractionLoopEnv: "1", extractionLoopMaxRoundsEnv: "3"}, extractionLoopConfig{mode: extractionLoopForcedOn, maxRounds: 3}},
 		{"cap above the ceiling is clamped", map[string]string{extractionLoopMaxRoundsEnv: "50"}, extractionLoopConfig{maxRounds: 10}},
 		{"bad cap keeps the ceiling", map[string]string{extractionLoopMaxRoundsEnv: "-2"}, extractionLoopConfig{maxRounds: 10}},
 	}

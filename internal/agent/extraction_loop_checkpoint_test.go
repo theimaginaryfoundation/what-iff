@@ -23,11 +23,16 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 )
 
-// withExtractionLoop switches the extraction loop on for one test.
+// withExtractionLoop forces the extraction loop on for one test, as MEMORY_EXTRACTION_LOOP=on does.
 func withExtractionLoop(t *testing.T, maxRounds int) {
 	t.Helper()
+	withExtractionLoopConfig(t, extractionLoopConfig{mode: extractionLoopForcedOn, maxRounds: maxRounds})
+}
+
+func withExtractionLoopConfig(t *testing.T, cfg extractionLoopConfig) {
+	t.Helper()
 	prev := extractionLoopSettings
-	extractionLoopSettings = func() extractionLoopConfig { return extractionLoopConfig{enabled: true, maxRounds: maxRounds} }
+	extractionLoopSettings = func() extractionLoopConfig { return cfg }
 	t.Cleanup(func() { extractionLoopSettings = prev })
 }
 
@@ -260,13 +265,12 @@ func TestCheckpointExtractionLoop_FirstCallFailureFallsBackToOneShot(t *testing.
 	assert.Contains(t, ev.ExtractionLog.Error, "one-shot extraction ran instead")
 }
 
-// With the loop off (the default), a checkpoint makes the one-shot extraction call and records no
-// extraction log: behaviour is unchanged.
+// With the loop off (the default: no deployment override, account not opted in), a checkpoint
+// makes the one-shot extraction call and records no extraction log: behaviour is unchanged.
 func TestCheckpointExtractionLoop_OffIsUnchanged(t *testing.T) {
-	prev := extractionLoopSettings
-	extractionLoopSettings = func() extractionLoopConfig { return extractionLoopConfig{maxRounds: 10} }
-	t.Cleanup(func() { extractionLoopSettings = prev })
+	withExtractionLoopConfig(t, extractionLoopConfig{maxRounds: 10})
 	a, ds, client, userID, chat := newSkillsAgentFixture(t)
+	require.NoError(t, client.UserPreference.Create().SetUserID(userID).Exec(context.Background()))
 	ctx := withTestUtilityModels(context.Background())
 	withPersonality(t, ds, client, userID, chat)
 
@@ -286,4 +290,50 @@ func TestCheckpointExtractionLoop_OffIsUnchanged(t *testing.T) {
 	assert.Equal(t, 1, srv.count(`"MemoryExtraction"`))
 	ev := onlyCompactionEvent(t, ds, userID, chat.ID)
 	assert.Nil(t, ev.ExtractionLog)
+}
+
+// Without a deployment override, the account's opt-in decides; MEMORY_EXTRACTION_LOOP=off wins
+// over an opt-in, and a preference that cannot be read keeps the one-shot extraction.
+func TestExtractionLoopOn_AccountOptInAndOverrides(t *testing.T) {
+	a, _, client, userID, _ := newSkillsAgentFixture(t)
+	ctx := context.Background()
+	perUser := extractionLoopConfig{mode: extractionLoopPerUser, maxRounds: 10}
+
+	assert.False(t, a.extractionLoopOn(ctx, userID, perUser), "no preferences row: unreadable, so off")
+
+	prefs, err := client.UserPreference.Create().SetUserID(userID).Save(ctx)
+	require.NoError(t, err)
+	assert.False(t, a.extractionLoopOn(ctx, userID, perUser), "off by default")
+	assert.True(t, a.extractionLoopOn(ctx, userID, extractionLoopConfig{mode: extractionLoopForcedOn}), "forced on for everyone")
+
+	require.NoError(t, prefs.Update().SetExperimentalMemoryExtractionLoop(true).Exec(ctx))
+	assert.True(t, a.extractionLoopOn(ctx, userID, perUser), "opted in")
+	assert.False(t, a.extractionLoopOn(ctx, userID, extractionLoopConfig{mode: extractionLoopForcedOff}), "forced off beats the opt-in")
+}
+
+// An account that opted in gets the loop at its checkpoints with no deployment override.
+func TestCheckpointExtractionLoop_RunsForAnAccountThatOptedIn(t *testing.T) {
+	withExtractionLoopConfig(t, extractionLoopConfig{mode: extractionLoopPerUser, maxRounds: 10})
+	a, ds, client, userID, chat := newSkillsAgentFixture(t)
+	ctx := withTestUtilityModels(context.Background())
+	require.NoError(t, client.UserPreference.Create().SetUserID(userID).SetExperimentalMemoryExtractionLoop(true).Exec(ctx))
+	withPersonality(t, ds, client, userID, chat)
+
+	srv := &extractionLoopServer{}
+	a.OpenAIProvider = newHTTPTestOpenAIProvider(srv.start(t, func(int) (int, string) {
+		return http.StatusOK, responseTextJSONBody("resp_done", "Nothing new worth keeping.")
+	}).URL)
+
+	userMsg, err := ds.CreateChatMessage(ctx, userID, models.ChatMessage{ChatID: chat.ID, Message: "hello", Origin: models.MessageOriginUser})
+	require.NoError(t, err)
+	reply, err := ds.CreateChatMessage(ctx, userID, models.ChatMessage{ChatID: chat.ID, Message: "hi", Origin: models.MessageOriginAssistant})
+	require.NoError(t, err)
+	a.runCheckpointClaude(ctx, userID, userMsg, reply, &chatContext{chat: chat}, 1, &provider.ModelContext{}, "test")
+
+	assert.Equal(t, 1, srv.loopCalls)
+	assert.Zero(t, srv.count(`"MemoryExtraction"`), "the loop replaced the one-shot extraction")
+	ev := onlyCompactionEvent(t, ds, userID, chat.ID)
+	require.NotNil(t, ev.ExtractionLog)
+	assert.Equal(t, models.ExtractionModeLoop, ev.ExtractionLog.Mode)
+	assert.Equal(t, models.ExtractionStatusDone, ev.ExtractionLog.Status)
 }

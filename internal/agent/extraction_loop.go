@@ -28,8 +28,9 @@ import (
 )
 
 const (
-	// extractionLoopEnv switches the loop on ("on"/"true"/"1"); anything else keeps the one-shot
-	// extraction.
+	// extractionLoopEnv forces the loop on ("on"/"true"/"1"/"yes") or off ("off"/"false"/"0"/"no")
+	// for every account. Unset (or anything else), each account's own opt-in decides
+	// (UserPreferences.ExperimentalMemoryExtractionLoop, off by default).
 	extractionLoopEnv = "MEMORY_EXTRACTION_LOOP"
 	// extractionLoopMaxRoundsEnv lowers the round cap (1..maxExtractionRounds).
 	extractionLoopMaxRoundsEnv = "MEMORY_EXTRACTION_LOOP_MAX_ROUNDS"
@@ -40,9 +41,21 @@ const (
 	maxExtractionOutcomeRunes = 600
 )
 
-// extractionLoopConfig is whether the loop runs, and its round cap.
+// extractionLoopSwitch is who decides whether the loop runs.
+type extractionLoopSwitch int
+
+const (
+	// extractionLoopPerUser leaves it to each account's opt-in.
+	extractionLoopPerUser extractionLoopSwitch = iota
+	// extractionLoopForcedOn runs it for every account.
+	extractionLoopForcedOn
+	// extractionLoopForcedOff runs it for none, opted in or not.
+	extractionLoopForcedOff
+)
+
+// extractionLoopConfig is who decides whether the loop runs, and its round cap.
 type extractionLoopConfig struct {
-	enabled   bool
+	mode      extractionLoopSwitch
 	maxRounds int
 }
 
@@ -57,7 +70,9 @@ func extractionLoopConfigFrom(getenv func(string) string) extractionLoopConfig {
 	cfg := extractionLoopConfig{maxRounds: maxExtractionRounds}
 	switch strings.ToLower(strings.TrimSpace(getenv(extractionLoopEnv))) {
 	case "on", "true", "1", "yes":
-		cfg.enabled = true
+		cfg.mode = extractionLoopForcedOn
+	case "off", "false", "0", "no":
+		cfg.mode = extractionLoopForcedOff
 	}
 	if raw := strings.TrimSpace(getenv(extractionLoopMaxRoundsEnv)); raw != "" {
 		if v, err := strconv.Atoi(raw); err == nil && v > 0 {
@@ -74,6 +89,27 @@ type extractionRoundsResult struct {
 	// final is the model's closing text, when it ended the loop itself.
 	final  string
 	status models.ExtractionStatus
+}
+
+// extractionLoopOn reports whether the loop runs for userID: forced by the deployment, else the
+// account's opt-in. A preference that cannot be read keeps the one-shot extraction.
+func (a *Agent) extractionLoopOn(ctx context.Context, userID uuid.UUID, cfg extractionLoopConfig) bool {
+	switch cfg.mode {
+	case extractionLoopForcedOn:
+		return true
+	case extractionLoopForcedOff:
+		return false
+	}
+	if a.ds == nil {
+		return false
+	}
+	prefs, err := a.ds.GetUserPreferences(ctx, userID)
+	if err != nil || prefs == nil {
+		a.logger.Warn("could not read the extraction loop preference; using the one-shot extraction",
+			zap.String("user_id", userID.String()), zap.Error(err))
+		return false
+	}
+	return prefs.ExperimentalMemoryExtractionLoop != nil && *prefs.ExperimentalMemoryExtractionLoop
 }
 
 // errExtractionLoopNoStart is a loop whose first model call failed, so it did nothing and the
@@ -147,7 +183,7 @@ func (a *Agent) extractMemoriesAgentic(
 	compactionEventID *uuid.UUID,
 ) (handled bool, err error) {
 	cfg := extractionLoopSettings()
-	if !cfg.enabled || chatCtx == nil || chatCtx.chat == nil {
+	if chatCtx == nil || chatCtx.chat == nil || !a.extractionLoopOn(ctx, userID, cfg) {
 		return false, nil
 	}
 	t, err := a.utilityTargetFor(ctx, provider.UtilityRoleMemory)
