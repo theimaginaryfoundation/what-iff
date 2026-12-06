@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -170,4 +171,27 @@ func TestParsePrices(t *testing.T) {
 	assert.Equal(t, [2]float64{0.1, 0.8}, p["gpt-6-luna"])
 	_, err = parsePrices([]string{"bad"})
 	assert.Error(t, err)
+}
+
+func TestLoadHistorySkipLongest(t *testing.T) {
+	chat := func(id string, n int) string {
+		var b strings.Builder
+		fmt.Fprintf(&b, `{"uuid":%q,"name":%q,"chat_messages":[`, id, id)
+		for i := 0; i < n; i++ {
+			if i > 0 {
+				b.WriteString(",")
+			}
+			b.WriteString(`{"sender":"human","text":"q"},{"sender":"assistant","text":"a"}`)
+		}
+		b.WriteString("]}")
+		return b.String()
+	}
+	path := filepath.Join(t.TempDir(), "conversations.json")
+	require.NoError(t, os.WriteFile(path, []byte("["+chat("long", 30)+","+chat("mid", 20)+","+chat("short", 10)+"]"), 0o644))
+
+	fixtures, err := loadHistory(path, historyOptions{MinAssistant: 5, FirstEvery: 5, Every: 20, Order: "longest", SkipLongest: 1})
+	require.NoError(t, err)
+	require.Len(t, fixtures, 2)
+	assert.Equal(t, "mid", fixtures[0].Name)
+	assert.Equal(t, "short", fixtures[1].Name)
 }

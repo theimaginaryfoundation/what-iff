@@ -185,6 +185,7 @@ type historyOptions struct {
 	FirstEvery     int    // first checkpoint after this many assistant messages
 	Every          int    // then one every this many assistant messages
 	Order          string // which chats Limit keeps: first (export order), longest, recent
+	SkipLongest    int    // drop the chats that are the N longest (to make a set disjoint from a longest run)
 }
 
 // loadHistory turns exported conversations into fixtures, cut at the checkpoints a live chat would
@@ -256,6 +257,21 @@ func loadHistory(path string, o historyOptions) ([]*Fixture, error) {
 		if o.Order == "first" && o.Limit > 0 && len(cands) >= o.Limit {
 			break
 		}
+	}
+	if o.SkipLongest > 0 {
+		byLen := append([]candidate(nil), cands...)
+		sort.SliceStable(byLen, func(i, j int) bool { return byLen[i].assistants > byLen[j].assistants })
+		skip := map[*Fixture]bool{}
+		for i := 0; i < o.SkipLongest && i < len(byLen); i++ {
+			skip[byLen[i].f] = true
+		}
+		kept := cands[:0]
+		for _, c := range cands {
+			if !skip[c.f] {
+				kept = append(kept, c)
+			}
+		}
+		cands = kept
 	}
 	switch o.Order {
 	case "longest":
