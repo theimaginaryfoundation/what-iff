@@ -64,10 +64,13 @@ var extraApprovalGatedToolsForChat func(a *Agent, chatCtx *chatContext) map[stri
 func (a *Agent) approvalGatedTools(chatCtx *chatContext) map[string]approvalGatedTool {
 	gated := a.builtinApprovalGatedTools(chatCtx)
 	if extraApprovalGatedToolsForChat != nil {
-		// The seam may return nil: ranging over a nil map is a no-op (TestApprovalSeam_NilFromTheSeamLeavesTheBuiltins).
-		for name, prepare := range extraApprovalGatedToolsForChat(a, chatCtx) {
-			if _, builtin := gated[name]; !builtin && prepare != nil {
-				gated[name] = prepare
+		// The seam may return nil (TestApprovalSeam_NilFromTheSeamLeavesTheBuiltins). Ranging over a
+		// nil map is already a no-op; the explicit check just says so.
+		if extra := extraApprovalGatedToolsForChat(a, chatCtx); extra != nil {
+			for name, prepare := range extra {
+				if _, builtin := gated[name]; !builtin && prepare != nil {
+					gated[name] = prepare
+				}
 			}
 		}
 	}
