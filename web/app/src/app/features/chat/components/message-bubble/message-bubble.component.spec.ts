@@ -274,6 +274,38 @@ describe('MessageBubbleComponent', () => {
     expect(details().querySelector('summary')?.textContent).toContain('Thought process');
   });
 
+  it('follows live reasoning to its newest line until the reader scrolls up, and picks up again at the bottom', () => {
+    fixture.componentRef.setInput('message', { ...pendingAssistantMessage(), model_reasoning: 'Step one' });
+    fixture.componentRef.setInput('displayContent', '');
+    fixture.detectChanges();
+
+    // jsdom has no layout: give the box a fixed 100px viewport over growing content.
+    const box = fixture.nativeElement.querySelector('.bubble__reasoning-text') as HTMLElement;
+    let contentHeight = 300;
+    Object.defineProperty(box, 'clientHeight', { configurable: true, get: () => 100 });
+    Object.defineProperty(box, 'scrollHeight', { configurable: true, get: () => contentHeight });
+    const stream = (text: string, height: number) => {
+      contentHeight = height;
+      fixture.componentRef.setInput('message', { ...pendingAssistantMessage(), model_reasoning: text });
+      fixture.detectChanges();
+    };
+
+    stream('Step one. Step two.', 400);
+    expect(box.scrollTop).toBe(400);
+
+    // The reader scrolls up to re-read: new chunks no longer pull them down.
+    box.scrollTop = 120;
+    box.dispatchEvent(new Event('scroll'));
+    stream('Step one. Step two. Step three.', 500);
+    expect(box.scrollTop).toBe(120);
+
+    // Back at the bottom, it follows again.
+    box.scrollTop = 400;
+    box.dispatchEvent(new Event('scroll'));
+    stream('Step one. Step two. Step three. Step four.', 600);
+    expect(box.scrollTop).toBe(600);
+  });
+
   it('labels the speaker and emits copy events', () => {
     const spy = vi.fn().mockName('copy');
     fixture.componentInstance.copy.subscribe(spy);
