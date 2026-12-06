@@ -21,7 +21,10 @@ import (
 // key is what changes.
 //
 // The edges are one-way, with the foreign keys and cascades on this table, so deleting the chat,
-// the personality or the account removes the row.
+// the personality or the account removes the row. Unique() on an edge bound to a field is ent's
+// many-to-one: each row has one owner, one chat and one personality, while a user, chat or
+// personality can have many rows (ent requires it for an edge with Field). The only uniqueness
+// constraint is the (chat_id, personality_id) index: one row per personality per sandboxed chat.
 type SandboxScratchpad struct {
 	ent.Schema
 }

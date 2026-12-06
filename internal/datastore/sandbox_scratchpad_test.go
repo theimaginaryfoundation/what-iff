@@ -52,6 +52,17 @@ func TestSandboxScratchpad_ImportAndCascades(t *testing.T) {
 	}
 	require.Equal(t, 2, count())
 
+	strangerID := uuid.New()
+	createTestUser(t, ds, strangerID)
+	got, err := ds.GetSandboxScratchpad(ctx, strangerID, chatID, personalityID)
+	require.NoError(t, err)
+	require.Empty(t, got, "another account reads someone else's sandbox scratchpad as empty")
+	_, err = ds.AppendSandboxScratchpad(ctx, strangerID, chatID, personalityID, "intruder", 0)
+	require.ErrorIs(t, err, ErrChatNotFound, "another account cannot write to it")
+	got, err = ds.GetSandboxScratchpad(ctx, userID, chatID, personalityID)
+	require.NoError(t, err)
+	require.Equal(t, "sandbox notes", got, "and the owner's notes are untouched")
+
 	require.NoError(t, ds.dbClient.Personality.DeleteOneID(otherPersonalityID).Exec(ctx))
 	require.Equal(t, 1, count(), "deleting a personality deletes its sandbox scratchpads")
 

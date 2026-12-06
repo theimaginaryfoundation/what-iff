@@ -42,7 +42,8 @@ func sandboxScratchpadTx(ctx context.Context, tx *ent.Tx, chatID, personalityID 
 }
 
 // GetSandboxScratchpad returns the scratchpad personalityID keeps in userID's sandboxed chat chatID
-// ("" when it has none yet, or the chat is not userID's).
+// ("" when it has none yet). Rows carry the chat owner's user_id and the query filters on it, so
+// another account's sandbox reads as "" too.
 func (d *Datastore) GetSandboxScratchpad(ctx context.Context, userID, chatID, personalityID uuid.UUID) (string, error) {
 	row, err := d.dbClient.SandboxScratchpad.Query().
 		Where(
@@ -141,7 +142,9 @@ func writeSandboxScratchpadTx(ctx context.Context, tx *ent.Tx, userID, chatID, p
 // AppendSandboxScratchpad appends note to the scratchpad personalityID keeps in userID's sandboxed
 // chat chatID and returns the result, as AppendPersonalityScratchpad does for a personality's own:
 // maxChars (characters; <= 0 means no ceiling) bounds the result, and past it nothing is saved and
-// the error wraps ErrScratchpadFull.
+// the error wraps ErrScratchpadFull. ErrChatNotFound (the chat is not userID's),
+// ErrChatNotSandboxed (it has left the sandbox) and ErrPersonalityNotFound (personalityID is not
+// userID's) are expected outcomes for callers, not failures.
 func (d *Datastore) AppendSandboxScratchpad(ctx context.Context, userID, chatID, personalityID uuid.UUID, note string, maxChars int) (string, error) {
 	return d.inSandboxScratchpadTx(ctx, userID, chatID, personalityID, func(stored string) (string, error) {
 		updated := JoinScratchpadNote(stored, note)
