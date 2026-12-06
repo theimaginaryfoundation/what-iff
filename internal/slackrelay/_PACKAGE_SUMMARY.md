@@ -10,7 +10,7 @@ It talks to Slack through the `Slack` interface (the Web API client `API`) and t
 - **Access (`access.go`):** `Enabled` is the operator switch (`SLACK_RELAY_ENABLED=true`, default off), on for every user when set.
   The routes, the gateway and `post_to_slack` all ask it.
 - **Web API (`api.go`):** form POSTs with the token in the header: `auth.test`, `bots.info`, `apps.connections.open`, `chat.postMessage` (with `link_names` off), reactions, `users.info`, `conversations.list`/`info`/`join`/`replies`, and files (`Download` from Slack's file host only; `UploadFile` in Slack's three steps).
-  `Error` carries Slack's error code (and `Retry-After` on a 429); `IsAuthError`, `IsChannelError` and `IsTransient` classify it.
+  `Error` carries Slack's error code (and `Retry-After` on a 429; for `missing_scope`, the `Needed` and `Provided` scopes Slack names, shown in `Error()`); `IsAuthError`, `IsChannelError` and `IsTransient` classify it.
   Every connection goes through the public-address dial guard, and the bot token is sent to `files.slack.com` and nowhere else.
 - **Socket Mode (`socket.go`):** one WebSocket per app: open a URL, wait for `hello`, acknowledge every envelope before handling it, ping, and reconnect on `disconnect` (Slack's periodic refresh) or a lost connection, with backoff.
   A refused app-level token stops the session (`SocketInvalidToken`).
