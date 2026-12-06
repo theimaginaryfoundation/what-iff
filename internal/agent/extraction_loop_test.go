@@ -124,7 +124,10 @@ func TestRunExtractionRounds_StopsAtTheCapWithoutForcingAReply(t *testing.T) {
 	ad := &extractionScriptAdapter{} // asks for a tool forever
 	execs := 0
 	res, err := runExtractionRounds(context.Background(), ad, 4,
-		func(context.Context, int, provider.ToolUse) provider.ToolResult { execs++; return provider.ToolResult{} }, nil)
+		func(context.Context, int, provider.ToolUse) provider.ToolResult {
+			execs++
+			return provider.ToolResult{}
+		}, nil)
 	require.NoError(t, err)
 	assert.Equal(t, 4, ad.calls)
 	assert.Equal(t, 4, res.rounds)
