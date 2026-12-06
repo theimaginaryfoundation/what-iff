@@ -367,7 +367,26 @@
         </ui-help-hint>
       </div>
 
-      <details class="pt-2 border-t border-gray-200 dark:border-gray-700" [open]="formFixedArguments().trim() !== ''">
+
+      <div>
+        <div class="flex items-center gap-1 mb-1">
+          <label for="connector-unattended-writes" class="text-xs font-medium text-gray-700 dark:text-gray-300">When nobody is watching</label>
+          <ui-help-hint label="What does this limit?" heading="When nobody is watching" guide="connectors" guideLabel="Read the connectors guide" align="end">
+            Chat relays (Discord, Slack), scheduled jobs and sub-agents use this connector with nobody there to see what
+            they do, and what they read (an issue, a web page, a message) can steer them. Choose which of its tools they may
+            run. The server marks its tools as read-only or not; a tool it doesn't mark counts as one that can delete or
+            overwrite. Threads you're chatting in aren't affected.
+          </ui-help-hint>
+        </div>
+        <select id="connector-unattended-writes" [ngModel]="formUnattendedWrites()" (ngModelChange)="formUnattendedWrites.set($event); onFormValueChange()"
+          class="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-gray-50 dark:bg-gray-700 text-gray-900 dark:text-white px-3 py-2 text-sm">
+          <option value="allow">Run any tool</option>
+          <option value="non_destructive">Run tools that don't delete or overwrite</option>
+          <option value="read_only">Only read</option>
+        </select>
+      </div>
+
+      <details class="pt-2 border-t border-gray-200 dark:border-gray-700" [open]="formFixedArguments().trim() !== '' || formCustomHeaders().length > 0 || !formViewsEnabled()">
         <summary class="cursor-pointer text-xs font-medium text-gray-700 dark:text-gray-300">Advanced</summary>
         <div class="mt-2">
           <div class="flex items-center gap-1 mb-1">
@@ -385,8 +404,50 @@
             <p class="mt-1 text-[11px] text-red-600 dark:text-red-400">{{ fixedArgumentsError() }}</p>
           }
           <p class="mt-1 text-[11px] text-gray-500 dark:text-gray-400">
-            Sent with every call and not encrypted. This is not a place for tokens or secrets: use the authentication fields.
+            Sent with every call and not encrypted. This is not a place for tokens or secrets: use the authentication fields
+            or a custom header.
           </p>
+        </div>
+        <div class="mt-3 flex items-center gap-1">
+          <label class="inline-flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300">
+            <ui-checkbox [ngModel]="formViewsEnabled()" (ngModelChange)="formViewsEnabled.set($event); onFormValueChange()" />
+            Show interactive views
+          </label>
+          <ui-help-hint label="What are interactive views?" heading="Interactive views" guide="connectors" guideLabel="Read the connectors guide" align="end">
+            Some servers show a small app in the chat, such as a form to confirm before they act. Turn this off to have
+            the server act directly instead, everywhere. Its views are then not shown at all.
+          </ui-help-hint>
+        </div>
+
+        <div class="mt-3">
+          <div class="flex items-center gap-1 mb-1">
+            <span class="text-xs font-medium text-gray-700 dark:text-gray-300">Custom headers</span>
+            <ui-help-hint label="What are custom headers?" heading="Custom headers" guide="connectors" guideLabel="Read the connectors guide" align="end">
+              For servers that want something other than the authentication token above, such as an X-API-Key header.
+              WhatIff sends each one with every request to this server. Values are encrypted and never shown again.
+            </ui-help-hint>
+          </div>
+          @for (row of formCustomHeaders(); track $index; let i = $index) {
+            <div class="flex items-center gap-2 mb-2">
+              <input [ngModel]="row.name" (ngModelChange)="updateCustomHeader(i, 'name', $event)" type="text" placeholder="X-API-Key" spellcheck="false"
+                [attr.aria-label]="'Header ' + (i + 1) + ' name'"
+                class="w-2/5 rounded-lg border border-gray-300 dark:border-gray-600 bg-gray-50 dark:bg-gray-700 text-gray-900 dark:text-white px-3 py-2 text-sm font-mono" />
+              <input [ngModel]="row.value" (ngModelChange)="updateCustomHeader(i, 'value', $event)" type="password" autocomplete="off" spellcheck="false"
+                [placeholder]="row.savedName ? 'Saved (leave empty to keep)' : 'Value'"
+                [attr.aria-label]="'Header ' + (i + 1) + ' value'"
+                class="flex-1 min-w-0 rounded-lg border border-gray-300 dark:border-gray-600 bg-gray-50 dark:bg-gray-700 text-gray-900 dark:text-white px-3 py-2 text-sm" />
+              <ui-icon-button variant="ghost" size="md" (activate)="removeCustomHeader(i)" uiTooltip="Remove this header when you save"
+                [ariaLabel]="'Remove header ' + (row.name || (i + 1))">
+                <ui-trash-icon [size]="16" />
+              </ui-icon-button>
+            </div>
+          }
+          @if (customHeadersError()) {
+            <p class="mb-2 text-[11px] text-red-600 dark:text-red-400">{{ customHeadersError() }}</p>
+          }
+          @if (formCustomHeaders().length < maxCustomHeaders) {
+            <ui-button variant="ghost" size="xs" (activate)="addCustomHeader()">+ Add header</ui-button>
+          }
         </div>
       </details>
 

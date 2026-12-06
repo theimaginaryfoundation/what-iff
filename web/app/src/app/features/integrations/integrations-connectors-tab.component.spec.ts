@@ -329,6 +329,51 @@ describe('IntegrationsConnectorsTabComponent', () => {
     expect(mcpServerService.updateMCPServer.mock.calls[0][1]).toMatchObject({ fixed_arguments: null });
   });
 
+  it('creates with the connector settings, sending header values only once', async () => {
+    mcpServerService.createMCPServer.mockReturnValueOnce(of(makeServer()));
+    component.formName.set('n');
+    component.formDescription.set('d');
+    component.formServerURL.set('https://new.example.com/mcp');
+    expect(component.formUnattendedWrites()).toBe('allow');
+    expect(component.formViewsEnabled()).toBe(true);
+
+    component.formUnattendedWrites.set('read_only');
+    component.formViewsEnabled.set(false);
+    component.addCustomHeader();
+    component.updateCustomHeader(0, 'name', 'Authorization');
+    component.updateCustomHeader(0, 'value', 'k');
+    expect(component.customHeadersError()).toContain('authentication token');
+    expect(component.canSave()).toBe(false);
+
+    component.updateCustomHeader(0, 'name', 'X-Api-Key');
+    expect(component.canSave()).toBe(true);
+    await component.save();
+    expect(mcpServerService.createMCPServer.mock.calls[0][0]).toMatchObject({
+      unattended_writes: 'read_only',
+      views_disabled: true,
+      custom_headers: [{ name: 'X-Api-Key', value: 'k' }]
+    });
+  });
+
+  it('loads saved settings and keeps saved header values without knowing them', async () => {
+    mcpServerService.getMCPServer.mockReturnValueOnce(of(makeServer({
+      id: 'hd-id', unattended_writes: 'non_destructive', views_disabled: true, custom_header_names: ['X-Api-Key', 'X-Tenant']
+    })));
+    component.startEdit(makeServer({ id: 'hd-id' }));
+    expect(component.formUnattendedWrites()).toBe('non_destructive');
+    expect(component.formViewsEnabled()).toBe(false);
+    expect(component.formCustomHeaders().map((r) => r.name)).toEqual(['X-Api-Key', 'X-Tenant']);
+
+    component.removeCustomHeader(1);
+    mcpServerService.updateMCPServer.mockReturnValueOnce(of(makeServer()));
+    await component.save();
+    expect(mcpServerService.updateMCPServer.mock.calls[0][1]).toMatchObject({
+      unattended_writes: 'non_destructive',
+      views_disabled: true,
+      custom_headers: [{ name: 'X-Api-Key' }]
+    });
+  });
+
   it('saves update payload with explicit null token clears', async () => {
     component.editingServer.set(makeServer({ id: 'edit-id', auth_mode: 'oauth' }));
     mcpServerService.updateMCPServer.mockReturnValueOnce(of(makeServer()));
