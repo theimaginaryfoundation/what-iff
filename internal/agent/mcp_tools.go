@@ -196,6 +196,9 @@ func (a *Agent) discoverMCPFunctionToolSpecs(ctx context.Context, userID uuid.UU
 	return specs
 }
 
+// sessionStateFromChatContext is the turn's MCP sessions, claiming what the turn can do (ADR
+// 0x058): everything on an attended turn, nothing on one nobody can answer. Every discovery and
+// tool call of the turn goes through here, so a session is never opened with other claims.
 func sessionStateFromChatContext(chatCtx *chatContext) mcpclient.SessionState {
 	if chatCtx == nil {
 		return nil
@@ -203,7 +206,13 @@ func sessionStateFromChatContext(chatCtx *chatContext) mcpclient.SessionState {
 	if chatCtx.mcpSessions == nil {
 		chatCtx.mcpSessions = make(map[string]string)
 	}
-	return mcpclient.SessionState(chatCtx.mcpSessions)
+	sessions := mcpclient.SessionState(chatCtx.mcpSessions)
+	features := mcpclient.ClientFeatures{}
+	if chatCtx.attended() {
+		features = mcpclient.AttendedFeatures
+	}
+	sessions.SetClientFeatures(features)
+	return sessions
 }
 
 func claudeFunctionTools(specs []agenttools.FunctionToolSpec) []anthropic.ToolUnionParam {

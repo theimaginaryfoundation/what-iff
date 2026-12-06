@@ -92,9 +92,19 @@ func New(httpClient *http.Client, logger *zap.Logger) *Client {
 }
 
 func (c *Client) Invalidate(connectorID uuid.UUID) {
+	prefix := connectorID.String() + "|"
 	c.mu.Lock()
-	delete(c.cache, connectorID.String())
+	for k := range c.cache {
+		if strings.HasPrefix(k, prefix) {
+			delete(c.cache, k)
+		}
+	}
 	c.mu.Unlock()
+}
+
+// discoveryCacheKey is server's discovery-cache entry for a turn with sessions' features.
+func discoveryCacheKey(server *models.MCPServer, sessions SessionState) string {
+	return server.ID.String() + sessions.ClientFeatures().cacheSuffix()
 }
 
 // SessionState holds per-request-flow MCP session IDs. Callers should scope it
@@ -163,7 +173,7 @@ func connectorEligible(s *models.MCPServer) bool {
 }
 
 func (c *Client) discoverConnectorTools(ctx context.Context, userID uuid.UUID, server *models.MCPServer, sessions SessionState) ([]ConnectorTool, error) {
-	cacheKey := server.ID.String()
+	cacheKey := discoveryCacheKey(server, sessions)
 	now := time.Now().UTC()
 	c.mu.RLock()
 	if e, ok := c.cache[cacheKey]; ok && now.Before(e.expires) {
@@ -275,7 +285,7 @@ func (c *Client) CallToolByFullNameWithSessionStateDetailed(ctx context.Context,
 			break
 		}
 	}
-	if c.appOnlyTool(server, original) {
+	if c.appOnlyTool(server, original, sessions) {
 		return CallToolResult{}, fmt.Errorf("tool %q is only for its MCP App, not for the model", original)
 	}
 	res, err := c.callToolRPC(ctx, server, original, rawArgs, sessions)
@@ -423,7 +433,7 @@ func (c *Client) initializeRPC(ctx context.Context, server *models.MCPServer, se
 			"name":    "what-iff",
 			"version": "1.0.0",
 		},
-		"capabilities": clientCapabilities(),
+		"capabilities": clientCapabilities(sessions.ClientFeatures()),
 	}, sessions)
 	if err != nil {
 		return err
