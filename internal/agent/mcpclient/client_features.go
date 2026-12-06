@@ -2,6 +2,8 @@ package mcpclient
 
 import (
 	"strings"
+
+	"github.com/theimaginaryfoundation/what-iff/internal/models"
 )
 
 // ClientFeatures is what a turn can actually do with what a server sends back, and so what the
@@ -78,6 +80,16 @@ func (f ClientFeatures) encode() string {
 		return "none"
 	}
 	return strings.Join(parts, ",")
+}
+
+// serverFeatures is what a turn claims to one connector: the turn's features, without views when
+// the connector's owner turned them off (ADR 0x05A §3).
+func serverFeatures(server *models.MCPServer, sessions SessionState) ClientFeatures {
+	f := sessions.ClientFeatures()
+	if server != nil && server.ViewsDisabled {
+		f.Views = false
+	}
+	return f
 }
 
 // clientCapabilities is what the client tells servers it supports in initialize: elicitation in

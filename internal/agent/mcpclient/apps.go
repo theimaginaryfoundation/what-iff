@@ -184,7 +184,7 @@ func (c *Client) CallAppTool(ctx context.Context, server *models.MCPServer, tool
 
 // toolMeta looks up a tool's UI metadata on server from the discovery cache (refreshing it).
 func (c *Client) toolMeta(ctx context.Context, server *models.MCPServer, toolName string, sessions SessionState) (toolUIMeta, bool, error) {
-	if _, err := c.discoverConnectorTools(ctx, server.UserID, server, sessions); err != nil {
+	if _, _, err := c.discoverConnectorTools(ctx, server.UserID, server, sessions); err != nil {
 		return toolUIMeta{}, false, err
 	}
 	c.mu.RLock()
@@ -229,7 +229,7 @@ func (c *Client) AppToolDefinition(ctx context.Context, server *models.MCPServer
 	if sessions == nil {
 		sessions = make(SessionState)
 	}
-	if _, err := c.discoverConnectorTools(ctx, server.UserID, server, sessions); err != nil {
+	if _, _, err := c.discoverConnectorTools(ctx, server.UserID, server, sessions); err != nil {
 		return AppToolDefinition{}, false, err
 	}
 	c.mu.RLock()

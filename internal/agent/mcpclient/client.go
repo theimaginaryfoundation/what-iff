@@ -41,11 +41,18 @@ type ConnectorTool struct {
 	Required        []string
 	// UIResourceURI is the tool's MCP App view (ui://), when it has one (ADR 0x042).
 	UIResourceURI string
+	// ReadOnly and NonDestructive are the server's annotations (readOnlyHint true,
+	// destructiveHint false), read only to restrict unattended turns (ADR 0x05A §1). Both are
+	// false when the server says nothing, which the spec reads as a destructive write.
+	ReadOnly       bool
+	NonDestructive bool
 }
 
 type DiscoveryResult struct {
 	Tools  []ConnectorTool
 	Errors map[uuid.UUID]string
+	// Cut is, for each connector whose tools/list stopped at a cap, how many tools were kept.
+	Cut map[uuid.UUID]int
 }
 
 type Client struct {
@@ -66,7 +73,9 @@ type cacheEntry struct {
 	// meta is every tool's MCP App metadata by its own name, app-only tools included.
 	meta map[string]toolUIMeta
 	// defs is every tool's definition by its own name, for an MCP App view's toolInfo.
-	defs    map[string]AppToolDefinition
+	defs map[string]AppToolDefinition
+	// cut is whether tools/list stopped at a cap.
+	cut     bool
 	expires time.Time
 }
 
@@ -109,7 +118,7 @@ const discoveryCacheDelimiter = "|"
 // may list its tools differently for a client that shows views, so one turn's list is never reused
 // by another kind. Invalidate drops every entry whose key starts with the ID and the delimiter.
 func discoveryCacheKey(server *models.MCPServer, sessions SessionState) string {
-	return server.ID.String() + discoveryCacheDelimiter + sessions.ClientFeatures().encode()
+	return server.ID.String() + discoveryCacheDelimiter + serverFeatures(server, sessions).encode()
 }
 
 // SessionState holds per-request-flow MCP session IDs. Callers should scope it
@@ -125,7 +134,7 @@ func (c *Client) ProbeConnection(ctx context.Context, server *models.MCPServer) 
 	if server == nil {
 		return 0, fmt.Errorf("server is required")
 	}
-	tools, err := c.listToolsRPC(ctx, server, make(SessionState))
+	tools, _, err := c.listToolsRPC(ctx, server, make(SessionState))
 	if err != nil {
 		return 0, err
 	}
@@ -140,6 +149,7 @@ func (c *Client) DiscoverToolsWithSessionState(ctx context.Context, userID uuid.
 	res := DiscoveryResult{
 		Tools:  make([]ConnectorTool, 0),
 		Errors: make(map[uuid.UUID]string),
+		Cut:    make(map[uuid.UUID]int),
 	}
 	eligibleConnectors := 0
 	for _, s := range servers {
@@ -151,10 +161,13 @@ func (c *Client) DiscoverToolsWithSessionState(ctx context.Context, userID uuid.
 			continue
 		}
 		eligibleConnectors++
-		tools, err := c.discoverConnectorTools(ctx, userID, s, sessions)
+		tools, cut, err := c.discoverConnectorTools(ctx, userID, s, sessions)
 		if err != nil {
 			res.Errors[s.ID] = err.Error()
 			continue
+		}
+		if cut {
+			res.Cut[s.ID] = len(tools)
 		}
 		res.Tools = append(res.Tools, tools...)
 	}
@@ -177,7 +190,7 @@ func connectorEligible(s *models.MCPServer) bool {
 	}
 }
 
-func (c *Client) discoverConnectorTools(ctx context.Context, userID uuid.UUID, server *models.MCPServer, sessions SessionState) ([]ConnectorTool, error) {
+func (c *Client) discoverConnectorTools(ctx context.Context, userID uuid.UUID, server *models.MCPServer, sessions SessionState) ([]ConnectorTool, bool, error) {
 	cacheKey := discoveryCacheKey(server, sessions)
 	now := time.Now().UTC()
 	c.mu.RLock()
@@ -188,13 +201,13 @@ func (c *Client) discoverConnectorTools(ctx context.Context, userID uuid.UUID, s
 		// The cache holds the schemas as the server sent them, so editing a connector's
 		// fixed arguments shows in the very next turn, not after the entry expires.
 		hideFixedArguments(server, out)
-		return out, nil
+		return out, e.cut, nil
 	}
 	c.mu.RUnlock()
 
-	rawTools, err := c.listToolsRPC(ctx, server, sessions)
+	rawTools, cut, err := c.listToolsRPC(ctx, server, sessions)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 
 	prefix := connectorPrefix(server)
@@ -225,6 +238,8 @@ func (c *Client) discoverConnectorTools(ctx context.Context, userID uuid.UUID, s
 			Properties:      props,
 			Required:        req,
 			UIResourceURI:   ui.ResourceURI,
+			ReadOnly:        t.Annotations.readOnly(),
+			NonDestructive:  t.Annotations.nonDestructive(),
 		})
 	}
 
@@ -233,6 +248,7 @@ func (c *Client) discoverConnectorTools(ctx context.Context, userID uuid.UUID, s
 		tools:   out,
 		meta:    meta,
 		defs:    defs,
+		cut:     cut,
 		expires: now.Add(c.ttl),
 	}
 	c.mu.Unlock()
@@ -240,7 +256,7 @@ func (c *Client) discoverConnectorTools(ctx context.Context, userID uuid.UUID, s
 	shown := make([]ConnectorTool, len(out))
 	copy(shown, out)
 	hideFixedArguments(server, shown)
-	return shown, nil
+	return shown, cut, nil
 }
 
 // hideFixedArguments strips the connector's fixed arguments from the schemas of tools, in place.
@@ -290,7 +306,7 @@ func (c *Client) CallToolByFullNameWithSessionStateDetailed(ctx context.Context,
 	if !connectorEligible(server) {
 		return CallToolResult{}, fmt.Errorf("connector %q is not available in status %q", server.Name, server.Status)
 	}
-	tools, err := c.discoverConnectorTools(ctx, uuid.Nil, server, sessions)
+	tools, _, err := c.discoverConnectorTools(ctx, uuid.Nil, server, sessions)
 	if err != nil {
 		return CallToolResult{}, err
 	}
@@ -312,7 +328,7 @@ func (c *Client) CallToolByFullNameWithSessionStateDetailed(ctx context.Context,
 	}
 	res.ToolName = original
 	res.ServerID = server.ID
-	if uiResource != "" && !sessions.ClientFeatures().Views {
+	if uiResource != "" && !serverFeatures(server, sessions).Views {
 		// A server that ignored the claim (ADR 0x042 §4): the view is not recorded, since no one
 		// will see it, and the model is told so rather than reading a deferral as done.
 		res.Output = appendText(res.Output, "\n\n", ViewNotShownNote)
@@ -439,14 +455,16 @@ type rpcError struct {
 }
 
 type mcpToolDefinition struct {
-	Name        string         `json:"name"`
-	Title       string         `json:"title,omitempty"`
-	Description string         `json:"description"`
-	InputSchema map[string]any `json:"inputSchema"`
-	Meta        map[string]any `json:"_meta,omitempty"`
+	Name        string           `json:"name"`
+	Title       string           `json:"title,omitempty"`
+	Description string           `json:"description"`
+	InputSchema map[string]any   `json:"inputSchema"`
+	Meta        map[string]any   `json:"_meta,omitempty"`
+	Annotations *toolAnnotations `json:"annotations,omitempty"`
 }
 
-func (c *Client) listToolsRPC(ctx context.Context, server *models.MCPServer, sessions SessionState) ([]mcpToolDefinition, error) {
+// listToolsRPC returns the server's tools, and whether the list was cut at a cap.
+func (c *Client) listToolsRPC(ctx context.Context, server *models.MCPServer, sessions SessionState) ([]mcpToolDefinition, bool, error) {
 	if err := c.initializeRPC(ctx, server, sessions); err != nil {
 		c.logger.Debug("mcp initialize failed before tools/list; trying tools/list anyway", zap.String("server_id", server.ID.String()), zap.Error(err))
 	}
@@ -458,7 +476,7 @@ func (c *Client) listToolsRPC(ctx context.Context, server *models.MCPServer, ses
 		if page == maxToolListPages {
 			c.logger.Warn("mcp tools/list: page limit reached; later tools are not offered",
 				zap.String("server_id", server.ID.String()), zap.Int("pages", page), zap.Int("tools", len(tools)))
-			return tools, nil
+			return tools, true, nil
 		}
 		params := map[string]any{}
 		if cursor != "" {
@@ -466,24 +484,24 @@ func (c *Client) listToolsRPC(ctx context.Context, server *models.MCPServer, ses
 		}
 		result, err := c.rpcCall(ctx, server, "tools/list", params, sessions)
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		var parsed struct {
 			Tools      []mcpToolDefinition `json:"tools"`
 			NextCursor string              `json:"nextCursor"`
 		}
 		if err := json.Unmarshal(result, &parsed); err != nil {
-			return nil, fmt.Errorf("decode tools/list response: %w", err)
+			return nil, false, fmt.Errorf("decode tools/list response: %w", err)
 		}
 		tools = append(tools, parsed.Tools...)
 		if len(tools) > maxListedTools {
 			c.logger.Warn("mcp tools/list: tool limit reached; later tools are not offered",
 				zap.String("server_id", server.ID.String()), zap.Int("limit", maxListedTools))
-			return tools[:maxListedTools], nil
+			return tools[:maxListedTools], true, nil
 		}
 		next := strings.TrimSpace(parsed.NextCursor)
 		if next == "" || next == cursor {
-			return tools, nil
+			return tools, false, nil
 		}
 		cursor = next
 	}
@@ -503,7 +521,7 @@ func (c *Client) initializeRPC(ctx context.Context, server *models.MCPServer, se
 			"name":    "what-iff",
 			"version": "1.0.0",
 		},
-		"capabilities": clientCapabilities(sessions.ClientFeatures()),
+		"capabilities": clientCapabilities(serverFeatures(server, sessions)),
 	}, sessions)
 	if err != nil {
 		return err
