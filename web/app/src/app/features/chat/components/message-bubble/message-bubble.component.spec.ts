@@ -461,6 +461,72 @@ describe('MessageBubbleComponent', () => {
     expect(fixture.componentInstance.showPendingDots()).toBe(false);
     expect(fixture.nativeElement.querySelector('app-message-content')).toBeTruthy();
   });
+
+  describe('pre-tool narration (final_round_offset)', () => {
+    const narration = 'Let me look that up in your notes.\n\n';
+    const answer = 'Your tomatoes go in the south bed next week.';
+    const reply = (extra: Partial<ChatMessage> = {}): ChatMessage => ({
+      ...message('Assistant'),
+      message: narration + answer,
+      final_round_offset: new TextEncoder().encode(narration).length,
+      ...extra,
+    });
+    const notes = (): HTMLDetailsElement | null => fixture.nativeElement.querySelector('.bubble__narration');
+
+    it('folds the text before the last tool call into collapsed progress notes', () => {
+      fixture.componentRef.setInput('message', reply());
+      fixture.componentRef.setInput('displayContent', narration + answer);
+      fixture.detectChanges();
+
+      expect(notes()).toBeTruthy();
+      expect(notes()!.open).toBe(false);
+      expect(notes()!.querySelector('summary')?.textContent).toContain('Progress notes');
+      expect(fixture.componentInstance.narration()).toBe('Let me look that up in your notes.');
+      expect(fixture.componentInstance.bodyContent()).toBe(answer);
+    });
+
+    it('still copies the whole stored reply', () => {
+      const saved = reply();
+      fixture.componentRef.setInput('message', saved);
+      fixture.componentRef.setInput('displayContent', saved.message);
+      fixture.detectChanges();
+      const copied = vi.fn();
+      fixture.componentInstance.copy.subscribe(copied);
+
+      (fixture.nativeElement.querySelector('.bubble__copy') as HTMLButtonElement).click();
+
+      expect(copied).toHaveBeenCalledWith(saved);
+      expect(copied.mock.calls[0][0].message).toBe(narration + answer);
+    });
+
+    it('shows the notes open while a saved reply types in, collapsed once the answer starts', () => {
+      fixture.componentRef.setInput('message', reply());
+      fixture.componentRef.setInput('displayContent', 'Let me look');
+      fixture.detectChanges();
+      expect(notes()!.open).toBe(true);
+      expect(fixture.componentInstance.bodyContent()).toBe('');
+
+      fixture.componentRef.setInput('displayContent', narration + 'Your');
+      fixture.detectChanges();
+      expect(notes()!.open).toBe(false);
+      expect(fixture.componentInstance.bodyContent()).toBe('Your');
+    });
+
+    it('keeps everything as the body without an offset, for users, and on the live placeholder', () => {
+      for (const m of [
+        reply({ final_round_offset: undefined }),
+        reply({ final_round_offset: 0 }),
+        reply({ origin: 'User' }),
+        reply({ id: CHAT_PENDING_ASSISTANT_MESSAGE_ID }),
+      ]) {
+        fixture.componentRef.setInput('message', m);
+        fixture.componentRef.setInput('displayContent', narration + answer);
+        fixture.detectChanges();
+        expect(notes()).toBeNull();
+        expect(fixture.componentInstance.bodyContent()).toBe(narration + answer);
+      }
+    });
+  });
 });
 
 describe('MessageBubbleComponent comment links (ADR 0x046)', () => {
