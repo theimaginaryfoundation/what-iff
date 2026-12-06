@@ -48,7 +48,8 @@ func createCompactionEventTestSchema(t *testing.T, db *sql.DB) {
 			old_summary_id uuid,
 			new_summary_id uuid,
 			old_scratchpad_id uuid,
-			new_scratchpad_id uuid
+			new_scratchpad_id uuid,
+			extraction_log json
 		)`,
 	}
 	for _, stmt := range statements {

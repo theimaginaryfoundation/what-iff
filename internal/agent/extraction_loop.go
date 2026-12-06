@@ -245,6 +245,8 @@ func (a *Agent) extractMemoriesAgentic(
 	// Like the one-shot path, the merge step runs even with nothing staged: it is also the
 	// roll-forward that compacts loaded duplicates.
 	box.applyToLoadedMemories()
+	// compactMemoriesFromCheckpoint returns no error: it logs each failed group and carries on with
+	// the rest, the same as on the one-shot path, so there is nothing here to pass up.
 	a.compactMemoriesFromCheckpoint(ctx, userID, chatID, chatCtx.chat.PersonalityID, inferenceModelContext, chatCtx, box.staged, compactionEventID)
 	finished := time.Now().UTC()
 	log.FinishedAt = &finished

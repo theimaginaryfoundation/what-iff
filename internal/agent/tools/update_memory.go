@@ -105,6 +105,10 @@ func (t *UpdateMemoryTool) Update(ctx context.Context, chat *models.Chat, extern
 		out, err := marshalToolResult(updateMemoryResult{Error: msg}, updateMemoryToolName)
 		return out, nil, err
 	}
+	if chat == nil {
+		// Which memories a call may touch depends on the chat; with none, refuse rather than guess.
+		return fail("no chat to update memories from")
+	}
 	if chat.IsSandboxed() {
 		return fail(sandboxedNote("Updating memories"))
 	}

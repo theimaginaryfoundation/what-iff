@@ -137,6 +137,17 @@ func TestUpdateMemory_Refusals(t *testing.T) {
 	}
 }
 
+// With no chat there is no way to tell which memories the call may touch, so it is refused.
+func TestUpdateMemory_RefusesWithoutAChat(t *testing.T) {
+	mem := &models.Memory{ID: uuid.New(), Scope: MemoryScopeUser, Status: models.MemoryStatusActive, Content: "old"}
+	store := &fakeUpdateMemoryStore{mem: mem}
+	res, update := runUpdateMemory(t, store, nil, false, fmt.Sprintf(`{"memory_id":"memory:%s","content":"new","reason":"r"}`, mem.ID))
+	assert.False(t, res.Success)
+	assert.Contains(t, res.Error, "no chat")
+	assert.Nil(t, update)
+	assert.Nil(t, store.patch, "a refused update writes nothing")
+}
+
 func TestUpdateMemory_StoreFailureIsAResult(t *testing.T) {
 	chat := &models.Chat{ID: uuid.New(), UserID: uuid.New()}
 	mem := &models.Memory{ID: uuid.New(), Content: "old", Scope: MemoryScopeUser, Status: models.MemoryStatusActive}
