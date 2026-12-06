@@ -20,7 +20,7 @@ import { MarkdownModule } from 'ngx-markdown';
 
 import { FileAttachment } from '../../../core/models/file-attachment.model';
 import { renderLatexMath } from '../../../core/utils/latex-math.helpers';
-import { EntityLinkResolverService } from '../../../core/services/entity-link-resolver.service';
+import { ENTITY_LINKS, EntityLinkResolverService } from '../../../core/services/entity-link-resolver.service';
 import { renderEntityLinks } from '../../../core/utils/entity-links';
 import { asMermaidMarkdown, renderMermaid } from '../../../core/utils/mermaid.helpers';
 import { previewKindFor, rendersAsMarkdown } from '../../gallery/helpers/file-preview.helpers';
@@ -350,7 +350,7 @@ export class CodeEditorComponent implements FileEditor {
     void renderMermaid(this.host.nativeElement);
     // [[Name]] entity links (issue #431), before the comments are painted over the shown text.
     const preview = this.previewRoot();
-    if (preview) {
+    if (preview && this.injector.get(ENTITY_LINKS)) {
       renderEntityLinks(
         preview,
         () => names => this.injector.get(EntityLinkResolverService).resolve(names),

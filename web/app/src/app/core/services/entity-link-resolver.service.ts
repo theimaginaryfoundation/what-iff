@@ -1,4 +1,4 @@
-import { Injectable, inject, signal, untracked } from '@angular/core';
+import { Injectable, InjectionToken, inject, signal, untracked } from '@angular/core';
 
 import { AgentEntity, MAX_ENTITY_RESOLVE_NAMES } from '../models/agent-entity.model';
 import { EntityLinkState, normalizeEntityName } from '../utils/entity-links';
@@ -11,6 +11,13 @@ export const ENTITY_LINK_CACHE_TTL_MS = 60_000;
 const PREVIEW_CHARS = 140;
 
 const PENDING: EntityLinkState = { status: 'pending' };
+
+/**
+ * Whether file viewers turn [[Name]] into entity links. True in the app. The share site sets it
+ * false (readOnlyViewerProviders): a visitor has no entities to look up and no Memories page to
+ * open, so a shared file shows its [[Name]] text as written, and nothing is asked of the API.
+ */
+export const ENTITY_LINKS = new InjectionToken<boolean>('ENTITY_LINKS', { providedIn: 'root', factory: () => true });
 
 interface Entry {
   state: EntityLinkState;

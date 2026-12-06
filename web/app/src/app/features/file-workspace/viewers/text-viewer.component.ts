@@ -19,7 +19,7 @@ import { MarkdownModule } from 'ngx-markdown';
 
 import { FileAttachment } from '../../../core/models/file-attachment.model';
 import { renderLatexMath } from '../../../core/utils/latex-math.helpers';
-import { EntityLinkResolverService } from '../../../core/services/entity-link-resolver.service';
+import { ENTITY_LINKS, EntityLinkResolverService } from '../../../core/services/entity-link-resolver.service';
 import { renderEntityLinks } from '../../../core/utils/entity-links';
 import { asMermaidMarkdown, renderMermaid } from '../../../core/utils/mermaid.helpers';
 import { CheckboxComponent } from '../../../shared/ui/checkbox/checkbox.component';
@@ -244,7 +244,7 @@ export class TextViewerComponent {
     void renderMermaid(this.host.nativeElement);
     const markdown = this.host.nativeElement.querySelector<HTMLElement>('.text-viewer__markdown');
     // [[Name]] entity links (issue #431), before the comment map so it sees the shown text.
-    if (markdown) {
+    if (markdown && this.injector.get(ENTITY_LINKS)) {
       renderEntityLinks(
         markdown,
         () => names => this.injector.get(EntityLinkResolverService).resolve(names),
