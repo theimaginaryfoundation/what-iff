@@ -18,7 +18,9 @@ var (
 	_ = buildUpdateScratchpadPrompt
 )
 
-const scratchpadMaxTokens = 3072
+// scratchpadMaxTokens caps the checkpoint rewrite at 1.5x the scratchpad budget: an overlong
+// rewrite is then summarized back under provider.ScratchpadMaxContentLength.
+const scratchpadMaxTokens = provider.ScratchpadMaxContentLength * 3 / 2
 
 type ScratchpadUpdate struct {
 	// Content is the scratchpad as saved: the rewrite, plus any notes update_scratchpad appended

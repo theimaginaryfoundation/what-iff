@@ -77,6 +77,8 @@ Orchestrates assistant behavior: user turns, OpenAI/Anthropic calls, tool execut
   A follow-up sent from a document comment (ADR 0x046) carries its `FILE_COMMENT` context after its text, clipped (`clipMiddle`, `maxSteerCommentChars`), and the note keeps its framing whatever is cut: only the oldest messages go.
   Unclaimed ones run as the next turn.
 - **MCP elicitation (`mcp_elicitation.go`):** `dispatchMCPToolUse` gives MCP calls an `mcpElicitor` on interactive turns, which shows a server's form or link as an agent prompt (`source = mcp_elicitation`), at most `maxElicitationsPerTurn`.
+  A turn is attended when it has a prompt job (`chatContext.attended`); the same rule sets what the turn's MCP sessions claim (`sessionStateFromChatContext`, ADR 0x042 §4), so relay, job and subagent turns claim neither elicitation nor views.
+  An MCP App view's own reads and tool calls claim views but not elicitation (`appViewSessions`).
 - **MCP Apps (`mcp_apps.go`):** an MCP tool with a `ui://` view saves `ToolCall.App` (connector, resource, tool name, raw result); `MCPAppView` and `CallMCPAppTool` serve the chat's view endpoints, re-checking the account's connector each time.
   `UpdateMCPAppModelContext` saves a view's `ui/update-model-context` on `ToolCall.App.ModelContext` (only `content` and `structuredContent`, at most 16 KB; each update replaces the last).
   The next turns carry it after the persisted tool results (`mcp_app_context.go`), framed as the connector's report rather than instructions, for as long as the tool call is in the post-checkpoint history.
