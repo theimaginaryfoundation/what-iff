@@ -122,6 +122,9 @@ Provider-neutral function tool catalog plus concrete tool implementations, JSON 
   `create_memory` always writes a Chat-scoped memory in a sandboxed chat, whatever scope was asked.
   A hidden memory, an unknown id and an ambiguous id prefix give a sandboxed chat the same `not found` error (`resolveMemory`).
   Refusals share `sandboxedNote`, so the model gets one consistent message.
+- **One save path (ADR 0x059):** `create_memory` saves through `internal/memorysave`.
+  Its optional `about` names (and `[[Name]]` links in the content) file the fact under those subjects' entity pages: created, appended as a bullet, or skipped with a reason, which the result lists under `entities` (or `note` when no page could be touched).
+  `entity_write` is for curating whole pages; its `append` creates a missing page and says so in the result's note.
 - **Memory provenance:** `CreateMemoryToolWithOrigin` writes the origin the agent computed for the turn (external in a Discord relay thread); its optional `speaker` argument names the Discord user a memory came from and is ignored elsewhere.
   `find_context` shows external memories through the shared formatter (`source=external(...)`) and marks a relay thread's summary chunks with `provenance`; distillation material carries the same note.
 - **`find_context` images are context-only:** an image fetched in fetch mode is returned with `FileAttachment.ContextOnly`.
