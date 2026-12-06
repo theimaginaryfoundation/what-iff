@@ -186,13 +186,26 @@ Output rules:
 - Respond with ONLY the updated scratchpad content.
 - Do NOT include preambles, acknowledgements, or explanations.`
 
-const checkpointConversationSummaryInstructions = `You are writing a compact conversation summary to seed a fresh assistant thread.
+// checkpointConversationSummaryInstructions rolls a chat's summary forward at each checkpoint: recent
+// context gets most of the space, finished or superseded detail is evicted, and durable goals,
+// constraints and the live working set are kept. Chosen over the previous "capture everything"
+// prompt by the cmd/summarizer-eval A/B (what-iff#592), where the old prompt's summaries grew every
+// checkpoint and on long real threads often hit checkpointSummaryMaxTokens mid-sentence.
+const checkpointConversationSummaryInstructions = `You are writing a compact conversation summary to seed a fresh assistant thread. The old summary and the recent messages are both in your context. The old summary describes an earlier era of the thread. Your job is to roll it forward, not to preserve it.
 
-Goals:
-- Capture durable context: user goals, constraints, decisions, preferences, definitions, and any key entities.
-- Capture active work: current task, plan, open questions, TODOs, and next steps.
-- Avoid fluff; do not include chatty acknowledgements.
-- Keep it short and information-dense.
+Budget rule:
+- Keep the output short and information-dense. Recent context (the last ~50 messages) is the priority and should receive most of the space. Do NOT spend the budget restating the old summary's details.
+
+Eviction rule:
+- For anything from the old summary that is finished, resolved, or no longer referenced in recent messages: compress it to at most one short line, or drop it entirely. Older events must EARN their space by still mattering.
+- Never drop: the user's durable goals, standing preferences, active safety/consent constraints, and key entities still in play. Compress these to their current form, not their full history.
+- If the old summary contains something contradicted by recent messages, the recent messages win. State the current truth, not the superseded one.
+
+Recency rule:
+- Capture the live state of the thread: current task, open questions, TODOs, next steps, unverified claims awaiting receipts, and anything explicitly deferred ("not now", "tomorrow problem"). These survive verbatim-faithful; they are the thread's working set.
+
+Voice rule:
+- Preserve the user's and assistant's established working style and any standing interaction conventions (rituals, catchphrases, containment cues) in a single compact line if they exist.
 
 Output rules:
 - Respond with ONLY the summary text.
