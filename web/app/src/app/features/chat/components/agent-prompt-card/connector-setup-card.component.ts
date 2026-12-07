@@ -27,84 +27,8 @@ export function matchingAuthorizationUrl(expected: string, actual: string): stri
   selector: 'app-connector-setup-card',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
-  template: `
-    <div class="setup">
-      <strong>{{ payload().title }}</strong>
-      <p>{{ payload().message }}</p>
-      <p class="endpoint">{{ payload().url }}</p>
-      @if (!chatId()) {
-        <p role="alert">Connector setup requires an active conversation. Open a thread and try again.</p>
-      } @else if (!allowed()) {
-        <p role="alert">Connector access is unavailable for this account. Open Tools to check access.</p>
-      } @else if (!saved()) {
-        <p>Review the service address before connecting. Credentials entered here go to the connector API, not your personality.</p>
-        <button type="button" [disabled]="busy()" (click)="findExisting()">Find existing connectors</button>
-        @for (item of existing(); track item.id) {
-          <button type="button" [disabled]="busy()" (click)="useExisting(item)">Use existing: {{ item.name }} ({{ item.auth_mode }})</button>
-        }
-        <label>Authentication
-          <select [value]="mode()" (change)="changeMode($any($event.target).value)" [disabled]="busy()">
-            <option value="oauth">OAuth</option><option value="header">Header token or public server</option>
-          </select>
-        </label>
-        @if (mode() === 'oauth') {
-          <label><input type="checkbox" [checked]="manual()" (change)="manual.set($any($event.target).checked)" [disabled]="busy()"> Enter OAuth endpoints by hand</label>
-          @if (!manual()) {
-            <button type="button" [disabled]="busy()" (click)="discover()">Check server</button>
-            @if (discovery(); as d) {
-              <p>Signs in with: {{ d.issuer }}</p>
-              <p>Permissions: {{ d.scopes?.join(' ') || 'Provider defaults' }}</p>
-              <p>Client registration: {{ d.registration }}</p>
-            }
-          } @else {
-            <label>Authorization URL<input [value]="authUrl()" (input)="authUrl.set($any($event.target).value)" [disabled]="busy()"></label>
-            <label>Token URL<input [value]="tokenUrl()" (input)="tokenUrl.set($any($event.target).value)" [disabled]="busy()"></label>
-            <label>Scopes (space separated)<input [value]="scopes()" (input)="scopes.set($any($event.target).value)" [disabled]="busy()"></label>
-          }
-          @if (manual() || discovery()?.registration === 'manual') {
-            <p>Register your OAuth app with the provider using this exact redirect URI:</p>
-            <button type="button" [disabled]="busy()" (click)="loadRedirect()">Show redirect URI</button>
-            @if (redirect()) { <p class="endpoint">{{ redirect() }}</p> }
-            <label>Client ID<input [value]="clientId()" (input)="clientId.set($any($event.target).value)" [disabled]="busy()"></label>
-            <label>Client secret (if required)<input type="password" autocomplete="off" [value]="secret()" (input)="secret.set($any($event.target).value)" [disabled]="busy()"></label>
-          }
-        } @else {
-          <label>Authorization header value (include Bearer if required; blank for a public server)
-            <input type="password" autocomplete="off" [value]="token()" (input)="token.set($any($event.target).value)" [disabled]="busy()">
-          </label>
-        }
-        <button type="button" class="primary" [disabled]="busy() || !canCreate()" (click)="create()">Create connector</button>
-      } @else {
-        <p>Saved connector: {{ saved()?.name }}. This card does not change its new-thread defaults.</p>
-        @if (saved()?.auth_mode === 'oauth') {
-          <button type="button" [disabled]="busy()" (click)="prepareSignIn()">Prepare provider sign-in</button>
-          @if (signInUrl(); as url) {
-            <p>Authorization provider: {{ signInOrigin() }}</p>
-            <a [href]="url" target="_blank" rel="noopener noreferrer">Open provider sign-in in a new tab</a>
-            <p>After approving access, return to this tab and check the connection.</p>
-          }
-        }
-        <button type="button" [disabled]="busy()" (click)="test()">Check connection</button>
-        @if (verified()) {
-          <p>Connection successful. Tools discovered: {{ toolCount() }}.</p>
-          <button type="button" class="primary" [disabled]="busy() || !chatId()" (click)="attach()">Attach to this conversation</button>
-        }
-        <p>If you dismiss this card, the saved connector remains in Tools.</p>
-      }
-      @if (error()) { <p role="alert" class="error">{{ error() }}</p> }
-      @if (busy()) { <p role="status">Working…</p> }
-      <a href="/integrations" target="_blank" rel="noopener noreferrer">Open full connector settings</a>
-    </div>
-  `,
-  styles: [`
-    .setup { display: grid; gap: .6rem; padding: .75rem; max-height: min(60vh, 36rem); overflow-y: auto; font-size: .875rem; }
-    p { margin: 0; color: var(--text-secondary); } .endpoint { overflow-wrap: anywhere; font-family: monospace; }
-    label { display: grid; gap: .25rem; }
-    input:not([type=checkbox]), select, button { font: inherit; border: 1px solid var(--border); border-radius: .4rem; padding: .45rem; background: var(--bg-card); color: var(--text-primary); }
-    button { cursor: pointer; text-align: left; } button:disabled { opacity: .5; cursor: default; }
-    button.primary { border-color: var(--accent); color: var(--accent); font-weight: 600; }
-    a { color: var(--accent); overflow-wrap: anywhere; } p.error { color: var(--danger); }
-  `],
+  templateUrl: './connector-setup-card.component.html',
+  styleUrl: './connector-setup-card.component.scss',
 })
 export class ConnectorSetupCardComponent {
   readonly payload = input.required<AgentPromptPayload>();
@@ -144,10 +68,6 @@ export class ConnectorSetupCardComponent {
 
   private ready(): boolean {
     if (this.destroyRef.destroyed || this.busy()) return false;
-    if (!this.chatId()) {
-      this.error.set('Connector setup requires an active conversation.');
-      return false;
-    }
     if (!this.allowed()) {
       this.error.set('Connector access is unavailable for this account.');
       return false;
@@ -155,7 +75,7 @@ export class ConnectorSetupCardComponent {
     return true;
   }
 
-  private async run(task: () => Promise<void>): Promise<void> {
+  private async run(operation: string, task: () => Promise<void>): Promise<void> {
     if (!this.ready()) return;
     this.busy.set(true);
     this.error.set('');
@@ -163,14 +83,14 @@ export class ConnectorSetupCardComponent {
       await task();
     } catch {
       // Do not display raw provider errors that might reflect credentials.
-      this.error.set('The request failed. Check the address and sign-in settings, retry, or use full connector settings.');
+      this.error.set(operation + ' failed. Check the address and sign-in settings, retry, or use full connector settings.');
     } finally {
       this.busy.set(false);
     }
   }
 
   async findExisting(): Promise<void> {
-    await this.run(async () => {
+    await this.run('Connector lookup', async () => {
       const matches: MCPServer[] = [];
       // Search by connector name, then require an exact endpoint match.
       let seen = 0;
@@ -200,20 +120,20 @@ export class ConnectorSetupCardComponent {
 
   async discover(): Promise<void> {
     this.discovery.set(null);
-    await this.run(async () => {
+    await this.run('OAuth discovery', async () => {
       this.discovery.set(await firstValueFrom(this.api.discoverOAuth(this.payload().url!)));
     });
   }
 
   async loadRedirect(): Promise<void> {
-    await this.run(async () => {
+    await this.run('Redirect URI lookup', async () => {
       this.redirect.set((await firstValueFrom(this.api.getOAuthConfig())).redirect_uri);
     });
   }
 
   async create(): Promise<void> {
     if (this.saved() || !this.canCreate()) return;
-    await this.run(async () => {
+    await this.run('Connector creation', async () => {
       const request: CreateMCPServerRequest = {
         name: this.payload().title!, description: this.payload().message!,
         server_url: this.payload().url!, default_enabled: false,
@@ -243,7 +163,7 @@ export class ConnectorSetupCardComponent {
   async prepareSignIn(): Promise<void> {
     this.signInUrl.set('');
     this.verified.set(false);
-    await this.run(async () => {
+    await this.run('OAuth sign-in preparation', async () => {
       const server = this.saved();
       if (server?.auth_mode !== 'oauth') return;
       // Bind the browser navigation to the authorization endpoint saved for this connector.
@@ -268,7 +188,7 @@ export class ConnectorSetupCardComponent {
 
   async test(): Promise<void> {
     this.verified.set(false);
-    await this.run(async () => {
+    await this.run('Connection check', async () => {
       const server = this.saved();
       if (!server) return;
       const current = await firstValueFrom(this.api.getMCPServer(server.id));
@@ -292,12 +212,15 @@ export class ConnectorSetupCardComponent {
   async attach(): Promise<void> {
     const id = this.chatId();
     const server = this.saved();
-    if (!this.ready()) return;
-    if (!id || !server || !this.verified()) {
+    if (!id) {
+      this.error.set('An active conversation is required to attach a connector.');
+      return;
+    }
+    if (!server || !this.verified()) {
       this.error.set('Check the saved connection successfully before attaching it.');
       return;
     }
-    await this.run(async () => {
+    await this.run('Thread attachment', async () => {
       const active = await firstValueFrom(this.api.listActiveForChat(id));
       if (this.destroyRef.destroyed || this.chatId() !== id) return;
       if (!active.some(item => item.id === server.id)) {
