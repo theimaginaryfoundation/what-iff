@@ -114,17 +114,21 @@ func TestListChatRetrievedRefs_WindowSinceCheckpoint(t *testing.T) {
 	withItems("u2", "entity:alex", "") // a memory item carries no ref
 	gone := withItems("u3", "entity:taken-back")
 	require.NoError(t, ds.dbClient.ChatMessage.UpdateOneID(gone).SetSupersededAt(time.Now()).Exec(ctx))
-	withItems("u4", "summary:abc", "entity:alex")
+	u4 := withItems("u4", "summary:abc", "entity:alex")
 
-	refs, err := ds.ListChatRetrievedRefs(ctx, f.userID, f.chatID, &checkpoint, 50)
+	refs, err := ds.ListChatRetrievedRefs(ctx, f.userID, f.chatID, &checkpoint, 50, uuid.Nil)
 	require.NoError(t, err)
 	require.ElementsMatch(t, []string{"entity:alex", "summary:abc"}, refs, "since the checkpoint, live messages only, each ref once")
 
-	refs, err = ds.ListChatRetrievedRefs(ctx, f.userID, f.chatID, nil, 1)
+	refs, err = ds.ListChatRetrievedRefs(ctx, f.userID, f.chatID, nil, 1, uuid.Nil)
 	require.NoError(t, err)
 	require.ElementsMatch(t, []string{"summary:abc", "entity:alex"}, refs, "only the newest page")
 
-	refs, err = ds.ListChatRetrievedRefs(ctx, uuid.New(), f.chatID, nil, 50)
+	refs, err = ds.ListChatRetrievedRefs(ctx, f.userID, f.chatID, &checkpoint, 50, u4)
+	require.NoError(t, err)
+	require.ElementsMatch(t, []string{"entity:alex"}, refs, "the turn's own message is left out (a retry re-fetches its items)")
+
+	refs, err = ds.ListChatRetrievedRefs(ctx, uuid.New(), f.chatID, nil, 50, uuid.Nil)
 	require.NoError(t, err)
 	require.Empty(t, refs, "another user's chat lists nothing")
 }

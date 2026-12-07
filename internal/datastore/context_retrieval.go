@@ -169,7 +169,7 @@ func (d *Datastore) ListPersonalityAgentFiles(ctx context.Context, userID, perso
 // newest messageLimit messages sent at or after since (all of them when since is nil), skipping
 // superseded ones: the same window the turn's history replays. Pre-turn retrieval leaves these out,
 // so its budget goes to material the conversation does not already carry.
-func (d *Datastore) ListChatRetrievedRefs(ctx context.Context, userID, chatID uuid.UUID, since *time.Time, messageLimit int) ([]string, error) {
+func (d *Datastore) ListChatRetrievedRefs(ctx context.Context, userID, chatID uuid.UUID, since *time.Time, messageLimit int, exclude uuid.UUID) ([]string, error) {
 	if messageLimit <= 0 {
 		return nil, nil
 	}
@@ -179,6 +179,11 @@ func (d *Datastore) ListChatRetrievedRefs(ctx context.Context, userID, chatID uu
 	)
 	if since != nil {
 		q = q.Where(entchatmessage.SentAtGTE(*since))
+	}
+	// The turn's own message isn't history: a retry would otherwise count the items it already
+	// carries as in the window, fetch none, and save the message without them.
+	if exclude != uuid.Nil {
+		q = q.Where(entchatmessage.IDNEQ(exclude))
 	}
 	ids, err := q.Order(ent.Desc(entchatmessage.FieldSentAt), ent.Desc(entchatmessage.FieldID)).Limit(messageLimit).IDs(ctx)
 	if err != nil || len(ids) == 0 {

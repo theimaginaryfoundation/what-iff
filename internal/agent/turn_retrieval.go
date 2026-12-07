@@ -39,7 +39,7 @@ type turnRetrievalStore interface {
 	GetRelatedPersonalitySummaries(ctx context.Context, userID, personalityID, excludeChatID uuid.UUID, queryEmbedding []float32, limit int) ([]*models.Memory, error)
 	ListPersonalityAgentFiles(ctx context.Context, userID, personalityID, chatID uuid.UUID, limit int) ([]*models.FileAttachment, error)
 	GetRelatedMemories(ctx context.Context, userID uuid.UUID, chatID uuid.UUID, queryEmbedding []float32, activePersonalityID uuid.UUID, sandboxed bool) ([]*models.Memory, error)
-	ListChatRetrievedRefs(ctx context.Context, userID, chatID uuid.UUID, since *time.Time, messageLimit int) ([]string, error)
+	ListChatRetrievedRefs(ctx context.Context, userID, chatID uuid.UUID, since *time.Time, messageLimit int, exclude uuid.UUID) ([]string, error)
 }
 
 // defaultRetrievalDeadline bounds a source when the budget names no deadline.
@@ -134,7 +134,7 @@ func (a *Agent) loadTurnRecall(ctx context.Context, progress *memoryLoadProgress
 		return a.loadExtendedRecall(ctx, progress, userID, chatMessage, chat, budget)
 	}
 	// Standard: entity hints alongside the usual memory recall.
-	inWindow := a.startWindowRefs(ctx, userID, chat, budget)
+	inWindow := a.startWindowRefs(ctx, userID, chat, chatMessage.ID, budget)
 	entities := a.startEntityRetrieval(ctx, userID, chat, chatMessage.Message, nil, budget)
 	var r turnRecall
 	r.memories, r.liveMemories, r.userNameLine, r.failed = a.loadTurnMemoriesFor(ctx, progress, userID, chatMessage, chat)
@@ -163,7 +163,7 @@ func (a *Agent) loadExtendedRecall(ctx context.Context, progress *memoryLoadProg
 	}
 	// What earlier turns since the checkpoint already brought in, and names in the message (which
 	// need no plan), are looked up while the plan is made.
-	inWindow := a.startWindowRefs(ctx, userID, chat, budget)
+	inWindow := a.startWindowRefs(ctx, userID, chat, chatMessage.ID, budget)
 	fromText := a.startEntityRetrieval(ctx, userID, chat, chatMessage.Message, nil, budget)
 
 	var plan models.RetrievalPlan
@@ -330,15 +330,13 @@ func (p *pendingRetrieval) wait() []models.AdditionalContextItem {
 	}
 }
 
-// startEntityRetrieval looks up entity pages the conversation sees by exact name: the names text
-// mentions (models.FindEntityMentions over the visible keys) and the names given, at most
-// budget.MaxEntities. With neither, or no entity budget, it fetches nothing.
 // startWindowRefs looks up the refs of the retrieved items already in the turn's window: those
 // saved on the chat's messages since its last checkpoint, within the history page the builder
 // replays (ListChatRetrievedRefs). Carry-over turns from before the checkpoint are not counted,
-// so an item only they carry may be fetched again (the merge still shows it once). Late or failed
-// lookups exclude nothing.
-func (a *Agent) startWindowRefs(ctx context.Context, userID uuid.UUID, chat *models.Chat, budget retrievalBudget) *pendingRetrieval {
+// so an item only they carry may be fetched again (the merge still shows it once). The turn's own
+// message is left out, as it is from the replayed history, so a retry fetches its items again.
+// Late or failed lookups exclude nothing.
+func (a *Agent) startWindowRefs(ctx context.Context, userID uuid.UUID, chat *models.Chat, turnMessageID uuid.UUID, budget retrievalBudget) *pendingRetrieval {
 	store := a.retrievalStore()
 	if store == nil || chat == nil || budget.Tokens <= 0 {
 		return a.startRetrieval(ctx, "window refs", 0, nil)
@@ -347,7 +345,7 @@ func (a *Agent) startWindowRefs(ctx context.Context, userID uuid.UUID, chat *mod
 	// the same today (TestHistoryPageSizeIsTheSameAtEveryDepth pins that).
 	pageSize := resolveContextBudget(chat).HistoryPageSize
 	return a.startRetrieval(ctx, "window refs", budget.Deadline, func(ctx context.Context) []models.AdditionalContextItem {
-		refs, err := store.ListChatRetrievedRefs(ctx, userID, chat.ID, chat.LastCheckpointAt, pageSize)
+		refs, err := store.ListChatRetrievedRefs(ctx, userID, chat.ID, chat.LastCheckpointAt, pageSize, turnMessageID)
 		if err != nil {
 			a.logger.Info("retrieval: listing refs in the window failed; nothing excluded", zap.String("chat_id", chat.ID.String()), zap.Error(err))
 			return nil
@@ -373,6 +371,9 @@ func (p *pendingRetrieval) refs() map[string]bool {
 	return out
 }
 
+// startEntityRetrieval looks up entity pages the conversation sees by exact name: the names text
+// mentions (models.FindEntityMentions over the visible keys) and the names given, at most
+// budget.MaxEntities. With neither, or no entity budget, it fetches nothing.
 func (a *Agent) startEntityRetrieval(ctx context.Context, userID uuid.UUID, chat *models.Chat, text string, names []string, budget retrievalBudget) *pendingRetrieval {
 	store := a.retrievalStore()
 	if store == nil || chat == nil || budget.MaxEntities <= 0 || (strings.TrimSpace(text) == "" && len(names) == 0) {
