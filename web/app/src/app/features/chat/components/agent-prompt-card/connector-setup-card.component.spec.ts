@@ -6,7 +6,7 @@ import { AgentPromptResponse } from '../../../../core/models/job.model';
 import { MCPServer } from '../../../../core/models/mcp-server.model';
 import { AccessGate } from '../../../../core/services/access-gate';
 import { MCPServerService } from '../../../../core/services/mcp-server.service';
-import { ConnectorSetupCardComponent, matchingAuthorizationUrl } from './connector-setup-card.component';
+import { ConnectorSetupCardComponent, buildCreateRequest, matchingAuthorizationUrl } from './connector-setup-card.component';
 
 describe('ConnectorSetupCardComponent', () => {
   const server: MCPServer = {
@@ -61,6 +61,29 @@ describe('ConnectorSetupCardComponent', () => {
     expect(api.addToChat).not.toHaveBeenCalled();
     expect(answers).toEqual([]);
   });
+
+  it.each(['not a URL', 'http://mcp.example.com/mcp', 'https://user@mcp.example.com/mcp'])(
+    'blocks all setup actions for invalid endpoint %s',
+    async url => {
+      fixture.componentRef.setInput('payload', {
+        kind: 'connector_setup', title: server.name, message: server.description, url,
+      });
+      fixture.detectChanges();
+      expect(fixture.nativeElement.textContent).toContain('Setup is blocked');
+      expect(fixture.nativeElement.querySelector('button')).toBeNull();
+      expect(fixture.nativeElement.querySelector('input[type=password]')).toBeNull();
+      card.confirmEndpoint();
+      await card.findExisting();
+      await card.discover();
+      await card.create();
+      await card.attach();
+      expect(card.endpointConfirmed()).toBe(false);
+      expect(api.listMCPServers).not.toHaveBeenCalled();
+      expect(api.discoverOAuth).not.toHaveBeenCalled();
+      expect(api.createMCPServer).not.toHaveBeenCalled();
+      expect(api.addToChat).not.toHaveBeenCalled();
+    },
+  );
 
   it('does not expose credential inputs or call connector APIs before endpoint confirmation', async () => {
     expect(card.endpointConfirmed()).toBe(false);
@@ -223,5 +246,35 @@ describe('ConnectorSetupCardComponent', () => {
     }));
     expect(api.startOAuth).not.toHaveBeenCalled();
     expect(answers).toEqual([]);
+  });
+});
+
+describe('buildCreateRequest', () => {
+  const proposal = { name: 'Tracker', description: 'Issues', serverUrl: 'https://mcp.example.com/mcp' };
+  const base = {
+    name: proposal.name, description: proposal.description, server_url: proposal.serverUrl,
+    default_enabled: false, agent_can_enable: false, unattended_writes: 'read_only',
+  };
+  it('sends only the header credential for header authentication', () => {
+    expect(buildCreateRequest(proposal, { kind: 'header', token: 'Bearer test' }))
+      .toEqual({ ...base, auth_mode: 'header', authentication: 'Bearer test' });
+  });
+  it('builds manual OAuth with PKCE and normalized scopes without changing the secret', () => {
+    expect(buildCreateRequest(proposal, {
+      kind: 'manual', authUrl: ' https://auth.example.com/authorize ', tokenUrl: ' https://auth.example.com/token ',
+      clientId: ' client ', secret: ' secret ', scopes: ' read   write ',
+    })).toEqual({
+      ...base, auth_mode: 'oauth', oauth_auth_url: 'https://auth.example.com/authorize',
+      oauth_token_url: 'https://auth.example.com/token', oauth_client_id: 'client',
+      oauth_client_secret: ' secret ', oauth_scopes: ['read', 'write'], oauth_pkce_policy: 'required',
+    });
+  });
+  it.each(['dynamic', 'metadata_document'] as const)('omits stale client credentials for %s registration', registration => {
+    expect(buildCreateRequest(proposal, { kind: 'discovered', registration, clientId: 'old', secret: 'old' }))
+      .toEqual({ ...base, auth_mode: 'oauth', oauth_auto: true });
+  });
+  it('includes credentials for discovery with manual client registration', () => {
+    expect(buildCreateRequest(proposal, { kind: 'discovered', registration: 'manual', clientId: ' client ', secret: 'secret' }))
+      .toEqual({ ...base, auth_mode: 'oauth', oauth_auto: true, oauth_client_id: 'client', oauth_client_secret: 'secret' });
   });
 });

@@ -5,9 +5,11 @@
   <p class="endpoint">{{ payload().url }}</p>
   @if (!allowed()) {
     <p role="alert">Connector access is unavailable for this account. Open Tools to check access.</p>
+  } @else if (!endpointOrigin()) {
+    <p role="alert" class="error">Invalid connector address. Setup is blocked. Ask the assistant for a valid HTTPS endpoint without credentials, query or fragment. Do not enter credentials for this address.</p>
   } @else if (!endpointConfirmed()) {
     <p role="alert">The assistant's name and address are suggestions, not verified provider identities. Check the exact address against the provider's official documentation. A look-alike site could steal a token. Do not enter credentials for an unfamiliar host.</p>
-    <button type="button" class="primary" [disabled]="busy() || !endpointOrigin()" (click)="confirmEndpoint()">I verified this server address</button>
+    <button type="button" class="primary" [disabled]="busy()" (click)="confirmEndpoint()">I verified this server address</button>
   } @else if (!saved()) {
     <p>Credentials entered here go to the connector API, not your personality. Only use credentials issued for the confirmed destination.</p>
     <button type="button" [disabled]="busy()" (click)="findExisting()">Find existing connectors</button>

@@ -25,6 +25,37 @@ export function matchingAuthorizationUrl(expected: string, actual: string): stri
   }
 }
 
+type ConnectorSetupAuth =
+  | { kind: 'header'; token: string }
+  | { kind: 'manual'; authUrl: string; tokenUrl: string; clientId: string; secret: string; scopes: string }
+  | { kind: 'discovered'; registration: MCPServerOAuthDiscovery['registration']; clientId: string; secret: string };
+
+/** Build only the fields relevant to the chosen authentication mode. */
+export function buildCreateRequest(
+  proposal: { name: string; description: string; serverUrl: string },
+  auth: ConnectorSetupAuth,
+): CreateMCPServerRequest {
+  const base: CreateMCPServerRequest = {
+    name: proposal.name, description: proposal.description, server_url: proposal.serverUrl,
+    default_enabled: false, agent_can_enable: false, unattended_writes: 'read_only',
+    auth_mode: auth.kind === 'header' ? 'header' : 'oauth',
+  };
+  switch (auth.kind) {
+    case 'header':
+      return { ...base, authentication: auth.token };
+    case 'manual':
+      return {
+        ...base, oauth_auth_url: auth.authUrl.trim(), oauth_token_url: auth.tokenUrl.trim(),
+        oauth_client_id: auth.clientId.trim(), oauth_client_secret: auth.secret,
+        oauth_scopes: auth.scopes.trim().split(/\s+/).filter(Boolean), oauth_pkce_policy: 'required',
+      };
+    case 'discovered':
+      return auth.registration === 'manual'
+        ? { ...base, oauth_auto: true, oauth_client_id: auth.clientId.trim(), oauth_client_secret: auth.secret }
+        : { ...base, oauth_auto: true };
+  }
+}
+
 @Component({
   selector: 'app-connector-setup-card',
   standalone: true,
@@ -77,7 +108,9 @@ export class ConnectorSetupCardComponent {
 
   private requireEndpointConfirmation(): boolean {
     if (this.endpointConfirmed()) return true;
-    this.error.set('Verify the suggested server address against the provider’s official documentation first.');
+    this.error.set(this.endpointOrigin()
+      ? 'Verify the suggested server address against the provider’s official documentation first.'
+      : 'Invalid connector address. Ask the assistant for a valid HTTPS endpoint without credentials, query or fragment.');
     return false;
   }
   readonly error = signal('');
@@ -187,26 +220,16 @@ export class ConnectorSetupCardComponent {
     if (!this.requireEndpointConfirmation()) return;
     if (this.saved() || !this.canCreate()) return;
     await this.run('Connector creation', async () => {
-      const request: CreateMCPServerRequest = {
-        name: this.payload().title!, description: this.payload().message!,
-        server_url: this.payload().url!, default_enabled: false,
-        auth_mode: this.mode(), unattended_writes: 'read_only',
-      };
-      if (this.mode() === 'header') {
-        request.authentication = this.token();
-      } else if (this.manual()) {
-        Object.assign(request, {
-          oauth_auth_url: this.authUrl().trim(), oauth_token_url: this.tokenUrl().trim(),
-          oauth_client_id: this.clientId().trim(), oauth_client_secret: this.secret(),
-          oauth_scopes: this.scopes().trim().split(/\s+/).filter(Boolean), oauth_pkce_policy: 'required',
-        });
-      } else {
-        request.oauth_auto = true;
-        if (this.discovery()?.registration === 'manual') {
-          request.oauth_client_id = this.clientId().trim();
-          request.oauth_client_secret = this.secret();
-        }
-      }
+      const auth: ConnectorSetupAuth = this.mode() === 'header'
+        ? { kind: 'header', token: this.token() }
+        : this.manual()
+          ? { kind: 'manual', authUrl: this.authUrl(), tokenUrl: this.tokenUrl(),
+              clientId: this.clientId(), secret: this.secret(), scopes: this.scopes() }
+          : { kind: 'discovered', registration: this.discovery()!.registration,
+              clientId: this.clientId(), secret: this.secret() };
+      const request = buildCreateRequest({
+        name: this.payload().title!, description: this.payload().message!, serverUrl: this.payload().url!,
+      }, auth);
       this.saved.set(await firstValueFrom(this.api.createMCPServer(request)));
       this.token.set('');
       this.secret.set('');

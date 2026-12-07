@@ -77,8 +77,8 @@ func ParseSetupConnectorArgs(raw []byte) (models.AgentPromptPayload, error) {
 	case u.RawQuery != "" || u.ForceQuery || u.Fragment != "":
 		return models.AgentPromptPayload{}, fmt.Errorf("connector URL must not contain a query or fragment")
 	}
-	// Preserve path and trailing slash: MCP providers can route them differently.
-	// Scheme and host are case-insensitive; normalize the host for consistent display.
+	// Normalize only the host's case. Keep the parsed path's case, existing valid
+	// escaping and trailing slash: providers can route these differently.
 	u.Host = strings.ToLower(u.Host)
 	return models.AgentPromptPayload{
 		Kind: models.AgentPromptKindConnectorSetup, Title: name, Message: description, URL: u.String(),

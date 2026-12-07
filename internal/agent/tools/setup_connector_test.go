@@ -57,3 +57,9 @@ func TestParseSetupConnectorSafeDecodeErrors(t *testing.T) {
 	_, err = ParseSetupConnectorArgs([]byte(`{"name":123}`))
 	require.ErrorContains(t, err, "string fields")
 }
+
+func TestParseSetupConnectorPreservesPath(t *testing.T) {
+	p, err := ParseSetupConnectorArgs([]byte(`{"name":"Tracker","description":"Issues","server_url":"https://MCP.EXAMPLE.COM/Case/%61uth/"}`))
+	require.NoError(t, err)
+	require.Equal(t, "https://mcp.example.com/Case/%61uth/", p.URL)
+}
