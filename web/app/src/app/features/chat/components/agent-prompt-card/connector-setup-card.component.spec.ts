@@ -16,6 +16,7 @@ describe('ConnectorSetupCardComponent', () => {
   };
   const api = {
     createMCPServer: vi.fn(),
+    listMCPServers: vi.fn(),
     getMCPServer: vi.fn(),
     testMCPServerConnection: vi.fn(),
     listActiveForChat: vi.fn(),
@@ -30,6 +31,7 @@ describe('ConnectorSetupCardComponent', () => {
   beforeEach(async () => {
     vi.resetAllMocks();
     api.createMCPServer.mockReturnValue(of(server));
+    api.listMCPServers.mockReturnValue(of({ results: [server], total_count: 1, page: 1 }));
     api.getMCPServer.mockReturnValue(of(server));
     api.testMCPServerConnection.mockReturnValue(of({ pass: true, tool_count: 2 }));
     api.listActiveForChat.mockReturnValue(of([]));
@@ -113,12 +115,29 @@ describe('ConnectorSetupCardComponent', () => {
     expect(card.saved()).toBeNull();
   });
 
-  it('blocks requests without an active chat and shows the reason', async () => {
+  it('allows account-level lookup without a chat but does not attach or confirm', async () => {
+    fixture.componentRef.setInput('chatId', null);
+    await card.findExisting();
+    expect(api.listMCPServers).toHaveBeenCalled();
+    card.useExisting(server);
+    await card.test();
+    expect(card.verified()).toBe(true);
+    await card.attach();
+    expect(api.listActiveForChat).not.toHaveBeenCalled();
+    expect(api.addToChat).not.toHaveBeenCalled();
+    expect(answers).toEqual([]);
+    expect(card.error()).toContain('active conversation');
+  });
+
+  it('allows explicit account-level creation without a chat but not automatic attachment', async () => {
     fixture.componentRef.setInput('chatId', null);
     card.changeMode('header');
     await card.create();
-    expect(api.createMCPServer).not.toHaveBeenCalled();
-    expect(card.error()).toContain('active conversation');
+    expect(api.createMCPServer).toHaveBeenCalledWith(expect.objectContaining({
+      default_enabled: false, unattended_writes: 'read_only',
+    }));
+    expect(api.addToChat).not.toHaveBeenCalled();
+    expect(answers).toEqual([]);
   });
 
   it('binds the sign-in URL to the saved authorization origin and path', async () => {
