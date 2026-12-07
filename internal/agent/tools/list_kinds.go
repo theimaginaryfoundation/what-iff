@@ -461,6 +461,8 @@ func agentFriendlyMCPStatusDetail(status string) string {
 		return "Connector discovery failed. Check authentication or server configuration."
 	case models.MCPServerStatusDisabled:
 		return "Connector is disabled and will not be used by the agent."
+	case models.MCPServerStatusNeedsMoreAccess:
+		return "Connector works, but the server asked for more access than its sign-in granted; its owner can reconnect it to grant that."
 	default:
 		return "Connector status is unknown."
 	}

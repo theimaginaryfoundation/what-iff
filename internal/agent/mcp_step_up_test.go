@@ -1,0 +1,122 @@
+package agent
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"github.com/theimaginaryfoundation/what-iff/internal/agent/mcpclient"
+	"github.com/theimaginaryfoundation/what-iff/internal/agent/provider"
+	"github.com/theimaginaryfoundation/what-iff/internal/models"
+)
+
+func oauthConnector(scopes ...string) func(*models.MCPServer) {
+	return func(s *models.MCPServer) {
+		s.AuthMode = models.MCPServerAuthModeOAuth
+		s.OAuthScopes = scopes
+	}
+}
+
+func TestStepUp_OAuthAsksForTheSavedScopesPlusTheNewOnes(t *testing.T) {
+	ctx := context.Background()
+	agent, chatCtx, id, cleanup := newMCPLifecycleAgentFixture(t, "https://8.8.8.8/mcp", oauthConnector("repo:read", "user"))
+	defer cleanup()
+	server, err := agent.ds.GetMCPServer(ctx, chatCtx.userID, id)
+	require.NoError(t, err)
+
+	up := agent.stepUpMCPAccess(ctx, chatCtx.userID, server, &mcpclient.InsufficientScopeError{ServerID: id, Scopes: []string{"repo:read", "repo:write"}})
+	require.True(t, up.marked)
+	assert.Contains(t, up.message, "Reconnect for more access")
+
+	saved, err := agent.ds.GetMCPServer(ctx, chatCtx.userID, id)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"repo:read", "user", "repo:write"}, saved.OAuthScopes, "nothing already granted is dropped")
+	assert.Equal(t, models.MCPServerStatusNeedsMoreAccess, saved.Status)
+	assert.Contains(t, saved.StatusReason, "repo:write")
+}
+
+func TestStepUp_ScopesAlreadyAskedForAreNotAskedForAgain(t *testing.T) {
+	ctx := context.Background()
+	agent, chatCtx, id, cleanup := newMCPLifecycleAgentFixture(t, "https://8.8.8.8/mcp", oauthConnector("repo:read", "repo:write"))
+	defer cleanup()
+	server, err := agent.ds.GetMCPServer(ctx, chatCtx.userID, id)
+	require.NoError(t, err)
+
+	up := agent.stepUpMCPAccess(ctx, chatCtx.userID, server, &mcpclient.InsufficientScopeError{ServerID: id, Scopes: []string{"repo:write"}})
+	assert.False(t, up.marked, "no loop: the provider didn't grant what the last sign-in asked for")
+	assert.Contains(t, up.message, "didn't grant")
+
+	saved, err := agent.ds.GetMCPServer(ctx, chatCtx.userID, id)
+	require.NoError(t, err)
+	assert.NotEqual(t, models.MCPServerStatusNeedsMoreAccess, saved.Status)
+	assert.Equal(t, []string{"repo:read", "repo:write"}, saved.OAuthScopes)
+}
+
+func TestStepUp_HeaderTokenIsNotSteppedUp(t *testing.T) {
+	ctx := context.Background()
+	agent, chatCtx, id, cleanup := newMCPLifecycleAgentFixture(t, "https://8.8.8.8/mcp")
+	defer cleanup()
+	server, err := agent.ds.GetMCPServer(ctx, chatCtx.userID, id)
+	require.NoError(t, err)
+
+	up := agent.stepUpMCPAccess(ctx, chatCtx.userID, server, &mcpclient.InsufficientScopeError{ServerID: id, Scopes: []string{"repo:write"}})
+	assert.False(t, up.marked)
+	assert.Contains(t, up.message, "replace the token")
+}
+
+// A server that answers every tools/call with a 403 asking for repo:write.
+func newScopeRefusingMCPServer(t *testing.T) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		var req struct {
+			ID     any    `json:"id"`
+			Method string `json:"method"`
+		}
+		_ = json.Unmarshal(body, &req)
+		if req.ID == nil {
+			w.WriteHeader(http.StatusAccepted)
+			return
+		}
+		if req.Method == "tools/call" {
+			w.Header().Set("WWW-Authenticate", `Bearer error="insufficient_scope", scope="repo:write"`)
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		var result any
+		switch req.Method {
+		case "initialize":
+			result = map[string]any{"protocolVersion": mcpclient.ProtocolVersion, "capabilities": map[string]any{}}
+		case "tools/list":
+			result = map[string]any{"tools": []any{map[string]any{"name": "write", "inputSchema": map[string]any{"type": "object"}}}}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": result})
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func TestDispatch_InsufficientScopeGetsAPlainReason(t *testing.T) {
+	ctx := context.Background()
+	srv := newScopeRefusingMCPServer(t)
+	agent, chatCtx, id, cleanup := newMCPLifecycleAgentFixture(t, srv.URL)
+	defer cleanup()
+
+	raw, _ := json.Marshal(map[string]any{"mcp_server_id": id.String(), "tools": []string{"write"}})
+	out, err := agent.loadMCPToolsTool(ctx, chatCtx, raw)
+	require.NoError(t, err)
+	var loaded mcpToolLifecycleResult
+	require.NoError(t, json.Unmarshal([]byte(out), &loaded))
+	require.Len(t, loaded.Loaded, 1)
+
+	_, _, err = agent.dispatchMCPToolUse(ctx, chatCtx, provider.ToolUse{ID: "c1", Name: loaded.Loaded[0], Input: json.RawMessage(`{}`)})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "repo:write")
+	assert.Contains(t, err.Error(), "replace the token", "a header-token connector is told to get a token with that access")
+}

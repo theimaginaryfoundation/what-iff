@@ -536,6 +536,8 @@ export class IntegrationsConnectorsTabComponent implements OnInit {
 
   authActionLabel(server: MCPServer): string {
     if ((server.auth_mode || 'header') !== 'oauth') return '';
+    // The server asked for access the sign-in didn't grant; reconnecting asks for it.
+    if (server.status === 'needs_more_access') return 'Reconnect for more access';
     return server.oauth_has_refresh_token || server.oauth_has_access_token ? 'Reauthenticate' : 'Authenticate';
   }
 

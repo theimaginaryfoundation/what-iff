@@ -159,10 +159,24 @@ func (d *Datastore) SaveMCPServerOAuthTokens(ctx context.Context, userID, mcpSer
 		upd = upd.SetOauthRefreshToken(cipher)
 	}
 	if hasAccessToken {
-		// A fresh access token indicates recovery from prior OAuth auth/refresh errors.
-		upd = upd.SetOauthRefreshFailCount(0).
-			SetStatus(models.MCPServerStatusActive).
-			SetStatusReason("")
+		// A fresh access token indicates recovery from prior OAuth auth/refresh errors. A refresh
+		// carries the same scopes, though, so it doesn't settle a request for more access
+		// (needs_more_access): only a sign-in (AuthenticatedAt set) does.
+		upd = upd.SetOauthRefreshFailCount(0)
+		keepStepUp := false
+		if set.AuthenticatedAt == nil {
+			keepStepUp, err = tx.MCPServer.Query().
+				Where(entmcp.ID(mcpServerID), entmcp.HasOwnerWith(user.ID(userID)),
+					entmcp.StatusEQ(models.MCPServerStatusNeedsMoreAccess)).
+				Exist(ctx)
+			if err != nil {
+				_ = tx.Rollback()
+				return err
+			}
+		}
+		if !keepStepUp {
+			upd = upd.SetStatus(models.MCPServerStatusActive).SetStatusReason("")
+		}
 	}
 	if set.AccessTokenExpiresAt != nil {
 		upd = upd.SetOauthAccessTokenExpiresAt(set.AccessTokenExpiresAt.UTC())
