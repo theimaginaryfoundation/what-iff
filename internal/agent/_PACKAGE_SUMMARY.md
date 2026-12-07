@@ -89,7 +89,7 @@ Orchestrates assistant behavior: user turns, OpenAI/Anthropic calls, tool execut
 - **Unattended writes (ADR 0x061):** `discoverMCPFunctionToolSpecs` offers an unattended turn only the tools its connector's `UnattendedWrites` allows (the client refuses the rest too), while the connector's `tool_count` still counts every tool.
 - **Step-up authorization (`mcp_step_up.go`):** when a server asks for more access (`mcpclient.InsufficientScopeError`), `stepUpMCPAccess` saves the next sign-in's scopes as the saved ones plus the new ones, marks the connector `needs_more_access` and tells the model the owner can reconnect it.
   It asks for the union, not only the named scopes: a provider may replace the old token on re-authorization, and the named scopes alone could drop access the connector had.
-  Scopes already asked for aren't asked for again (the provider refused them), and a header token only gets the reason.
+  Scopes already asked for aren't asked for again (the provider refused them), nor is anything when the challenge names no usable scopes (a reconnect would ask for the same ones), and a header token only gets the reason.
   A healthy discovery keeps `needs_more_access` and its reason until a sign-in clears it.
   The tools it leaves out are kept on the turn (`chatContext.withheldMCPTools`) with the setting's refusal, so `dispatchToolUse` answers a call to one with that reason, not "not available".
   `load_tools` on an unattended turn holds the same tools back (`withheld` in its result) and says why, instead of reporting them loaded.

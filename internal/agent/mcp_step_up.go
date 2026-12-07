@@ -43,13 +43,19 @@ func (a *Agent) stepUpMCPAccess(ctx context.Context, userID uuid.UUID, server *m
 		reason := fmt.Sprintf("The server needs access this connector's token doesn't have%s.", named)
 		return stepUp{reason: reason, message: reason + fmt.Sprintf(" The owner of the %q connector can replace the token with one that has it.", server.Name)}
 	}
+	if len(scopeErr.Scopes) == 0 {
+		// No scopes named (or none usable): a reconnect would ask for the same scopes again and
+		// get the same refusal, so there's nothing to step up to.
+		reason := "The server says this connector's access is insufficient but didn't say which access it needs."
+		return stepUp{reason: reason, message: reason + fmt.Sprintf(" The owner of the %q connector can check the account's permissions with the provider.", server.Name)}
+	}
 	var added []string
 	for _, s := range scopeErr.Scopes {
 		if !slices.Contains(server.OAuthScopes, s) && !slices.Contains(added, s) {
 			added = append(added, s)
 		}
 	}
-	if len(scopeErr.Scopes) > 0 && len(added) == 0 {
+	if len(added) == 0 {
 		reason := fmt.Sprintf("The server needs access%s that the last sign-in asked for but the provider didn't grant.", named)
 		return stepUp{reason: reason, message: reason + fmt.Sprintf(" The owner of the %q connector can check the account's permissions with the provider.", server.Name)}
 	}

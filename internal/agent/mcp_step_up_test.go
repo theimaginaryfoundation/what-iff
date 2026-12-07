@@ -130,3 +130,20 @@ func TestStepUpError_KeepsTheCause(t *testing.T) {
 	require.True(t, errors.As(err, &got), "callers can still inspect the client's error")
 	assert.Equal(t, []string{"repo:write"}, got.Scopes)
 }
+
+func TestStepUp_NoScopesNamedIsNotSteppedUp(t *testing.T) {
+	ctx := context.Background()
+	agent, chatCtx, id, cleanup := newMCPLifecycleAgentFixture(t, "https://8.8.8.8/mcp", oauthConnector("repo:read"))
+	defer cleanup()
+	server, err := agent.ds.GetMCPServer(ctx, chatCtx.userID, id)
+	require.NoError(t, err)
+
+	up := agent.stepUpMCPAccess(ctx, chatCtx.userID, server, &mcpclient.InsufficientScopeError{ServerID: id, Scopes: nil})
+	assert.False(t, up.marked, "a reconnect would ask for the same scopes again: no loop")
+	assert.Contains(t, up.message, "didn't say which")
+
+	saved, err := agent.ds.GetMCPServer(ctx, chatCtx.userID, id)
+	require.NoError(t, err)
+	assert.NotEqual(t, models.MCPServerStatusNeedsMoreAccess, saved.Status)
+	assert.Equal(t, []string{"repo:read"}, saved.OAuthScopes)
+}
