@@ -12,7 +12,7 @@ import (
 // SetupConnectorToolSpec proposes setup, not a credential or a connector mutation.
 // Only the interactive web client can perform the existing connector API operations.
 var SetupConnectorToolSpec = FunctionToolSpec{
-	Name: "setup_connector",
+	Name:        "setup_connector",
 	Description: "When the user asks to connect an external service, identify its official remote MCP endpoint (verify it using provider documentation or ask the user), then show the connector setup card. This does not install anything. The user reviews, creates, authenticates and attaches it themselves. Never ask for or include tokens, secrets, API keys or credentials. Do not guess an endpoint. Do not repeat the proposal after cancellation. Newly attached tools may become available on the next turn.",
 	Properties: map[string]interface{}{
 		"name": map[string]interface{}{
