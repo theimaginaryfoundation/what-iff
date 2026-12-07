@@ -1,8 +1,8 @@
 import type { Locator, Page } from '@playwright/test';
 import { AppShell } from './app-shell.page';
 
-/** Sidebar association filters for memories (All / Global). */
-export type MemoryFilter = 'All' | 'Global';
+/** Sidebar association filters for memories (All / User). */
+export type MemoryFilter = 'All' | 'User';
 
 /**
  * Memories list (`/memories`) — features/memory/memories-list-tab under the
@@ -96,7 +96,7 @@ export class MemoriesPage {
 
   readonly filtersRow: Locator;
 
-  /** @deprecated Level chip row removed — use filtersRow / sidebar All·Global. */
+  /** @deprecated Level chip row removed — use filtersRow / sidebar All·User. */
   get toolbar(): Locator {
     return this.filtersRow;
   }
@@ -155,7 +155,7 @@ export class MemoriesPage {
   }
 
   async filterBy(filter: MemoryFilter): Promise<void> {
-    const name = filter === 'All' ? 'Show all memories' : 'Show global memories only';
+    const name = filter === 'All' ? 'Show all memories' : 'Show user memories only';
     await this.page.getByRole('button', { name, exact: true }).click();
   }
 
@@ -301,7 +301,7 @@ export class MemoriesPage {
   }
 
   /**
-   * Moves the selection to a personality (or Global) from the bulk Move menu. Each memory is its own
+   * Moves the selection to a personality (or User) from the bulk Move menu. Each memory is its own
    * POST /memory/{id}/scope; the menu closes once every one has finished, so that is what to wait on.
    */
   async bulkMove(destination: string): Promise<void> {

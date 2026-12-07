@@ -891,7 +891,7 @@ paths:
         created for the bot's personality, `sandboxed` (it reads only itself and writes only
         Chat-scoped memories), with no MCP connectors, and the tools that act beyond the
         conversation switched off in its `disabled_tools` (create_agent_job, run_subagent,
-        update_scratchpad, web_search, fetch_page, generate_image, plus any a build registers).
+        web_search, fetch_page, generate_image, plus any a build registers).
         Binding an existing thread leaves its settings alone; a thread that is not sandboxed
         is refused unless `allow_unrestricted` is true.
       tags: [Discord]
@@ -5174,6 +5174,57 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
 
+  /memory/entities/resolve:
+    post:
+      summary: Resolve [[Name]] entity links
+      description: >
+        Looks up the live entities named by [[Name]] links in memories and files, so the UI can
+        show each link as a link to its entity page. Names are matched the way entity writes match
+        them (case-insensitive, extra spaces ignored); for a [[Name|shown text]] link only the part
+        before the first "|" is the name. Entities of every scope (global and pinned) are matched,
+        and a key may match more than one. Archived entities are not matched, and a name with no
+        entity is simply absent from the results.
+      tags: [Memory Management]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [names]
+              properties:
+                names:
+                  type: array
+                  maxItems: 200
+                  items:
+                    type: string
+                  example: ['Project Orchard', 'Dana Lee']
+      responses:
+        '200':
+          description: The live entities the names match
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [results]
+                properties:
+                  results:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/AgentEntity'
+        '400':
+          description: Invalid body, or more than 200 names
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
   /memory/entities/{id}:
     patch:
       summary: Edit an entity's text
@@ -5377,7 +5428,8 @@ paths:
       description: >
         Restores a summary or scratchpad snapshot to its live source. Summary snapshots overwrite the
         chat's checkpoint summary; scratchpad snapshots overwrite the personality's scratchpad (shared
-        across that personality's chats). Snapshot rows are never mutated or deleted.
+        across that personality's chats), or, when the snapshot also has a `chat_id`, that sandboxed
+        chat's own scratchpad. Snapshot rows are never mutated or deleted.
       tags: [Memory Management]
       parameters:
         - name: id
@@ -5406,7 +5458,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '422':
-          description: Snapshot cannot be reverted (missing owner reference)
+          description: Snapshot cannot be reverted (missing owner reference, or its sandboxed thread has since left the sandbox)
           content:
             application/json:
               schema:
@@ -5415,7 +5467,11 @@ paths:
   /memory/batch:
     post:
       summary: Create memories in batch
-      description: Creates multiple memories for the authenticated user
+      description: >-
+        Creates up to 100 memories for the authenticated user. With all_or_none, one invalid item
+        rejects the whole batch and nothing is created. Otherwise each item stands alone: the ones
+        that cannot be created are skipped and listed in `failed` by their position in `items`, and
+        the rest are created (returned in request order).
       tags: [Memory Management]
       requestBody:
         required: true
@@ -7423,7 +7479,7 @@ paths:
   /chat/{id}/context:
     get:
       summary: Get chat context
-      description: Returns the current scratchpad and checkpoint summary that power the chat session. A sandboxed thread (`context_scope` of `sandbox`) has no scratchpad, so `active_scratchpad` is empty for it.
+      description: Returns the current scratchpad and checkpoint summary that power the chat session. For a sandboxed thread (`context_scope` of `sandbox`) `active_scratchpad` is the thread's own scratchpad for its current personality, never the personality's.
       tags: [Chat Management]
       parameters:
         - name: id
@@ -7454,7 +7510,7 @@ paths:
                 $ref: '#/components/schemas/Error'
     patch:
       summary: Patch chat context
-      description: Updates the active scratchpad for the chat's active personality (last-write-wins). A sandboxed thread has no scratchpad, so this is a 400 for it.
+      description: Updates the active scratchpad for the chat's active personality (last-write-wins). For a sandboxed thread it updates the thread's own scratchpad for that personality, never the personality's.
       tags: [Chat Management]
       parameters:
         - name: id
@@ -13057,9 +13113,11 @@ components:
           description: >
             How much of the account the thread may read. `account` (the default) reads everything, as any
             thread. `sandbox` reads nothing outside itself: no memories except those created in the thread,
-            no other conversation, no scratchpad, no account-wide files, jobs, skills or other personalities,
-            and only the files uploaded to the thread. Memories it creates are Chat-scoped and visible only
-            inside the thread. It cannot update the scratchpad, schedule jobs or sort the gallery, and a
+            no other conversation, not the personality's scratchpad, no account-wide files, jobs, skills or
+            other personalities, and only the files uploaded to the thread. Memories it creates are Chat-scoped
+            and visible only inside the thread. Instead of the personality's scratchpad it keeps its own, one
+            per personality it runs as, which is deleted when the thread leaves the sandbox. It cannot
+            schedule jobs or sort the gallery, and a
             sub-agent it runs keeps its own personality and no skills. It is created with no MCP connectors
             and with web search, page fetching, image generation and sub-agents in its `disabled_tools`
             (the owner can enable any of these afterwards), and it is never given the owner's name or
@@ -13200,6 +13258,13 @@ components:
         error_message:
           type: string
           description: Optional MCP integration warning (for example token decryption failure) to surface to the user.
+        fixed_arguments:
+          type: object
+          additionalProperties: true
+          description: >-
+            Arguments sent with every tools/call to this connector (issue #561), deep-merged over what the model
+            sends (the fixed value wins) and hidden from the model's tool schemas. Omitted when none are set.
+            Stored unencrypted: never put a credential here, use the authentication fields.
         default_enabled:
           type: boolean
         ritual_ids:
@@ -13265,6 +13330,16 @@ components:
             (see POST /mcp-servers/oauth/discover) and a client is got for it, by a Client ID Metadata Document
             or Dynamic Client Registration, unless oauth_client_id is given. The endpoint, scope and PKCE fields
             are then ignored. Fails with 422 and an mcp_oauth_* code when it can't be done.
+        fixed_arguments:
+          type: object
+          nullable: true
+          additionalProperties: true
+          description: >-
+            Arguments sent with every tools/call to this connector (issue #561), for servers that require a value
+            fixed by the deployment rather than the conversation. Deep-merged over what the model sends (the fixed
+            value wins); the top-level keys are removed from the tool schemas the model sees. Must be a JSON object
+            of at most 4096 bytes (400 otherwise); null or {} means none. Stored unencrypted: never put a credential
+            here, use the authentication fields.
         default_enabled:
           type: boolean
       required:
@@ -13322,6 +13397,16 @@ components:
             (see POST /mcp-servers/oauth/discover) and a client is got for it, by a Client ID Metadata Document
             or Dynamic Client Registration, unless oauth_client_id is given. The endpoint, scope and PKCE fields
             are then ignored. Fails with 422 and an mcp_oauth_* code when it can't be done.
+        fixed_arguments:
+          type: object
+          nullable: true
+          additionalProperties: true
+          description: >-
+            Arguments sent with every tools/call to this connector (issue #561), for servers that require a value
+            fixed by the deployment rather than the conversation. Deep-merged over what the model sends (the fixed
+            value wins); the top-level keys are removed from the tool schemas the model sees. Must be a JSON object
+            of at most 4096 bytes (400 otherwise); null or {} clears them, and omitting the field keeps what is saved. Stored unencrypted: never put a credential
+            here, use the authentication fields.
         default_enabled:
           type: boolean
         ritual_ids:
@@ -13805,7 +13890,7 @@ components:
           enum: [account, sandbox]
           description: >-
             The chat's context scope when this turn ran. A sandboxed turn has only memories created in the
-            chat and no scratchpad. Always present on turns with a manifest.
+            chat and only its own sandbox scratchpad, never the personality's. Always present on turns with a manifest.
 
     ContextMemoryInput:
       type: object
@@ -17244,6 +17329,7 @@ components:
       properties:
         items:
           type: array
+          maxItems: 100
           items:
             $ref: '#/components/schemas/MemoryCreateRequest'
         all_or_none:
@@ -17260,7 +17346,18 @@ components:
             $ref: '#/components/schemas/Memory'
         created_count:
           type: integer
-      required: [results, created_count]
+        failed:
+          type: array
+          description: Items a partial batch skipped, by their 0-based position in the request's items. Always empty for all_or_none.
+          items:
+            type: object
+            properties:
+              index:
+                type: integer
+              message:
+                type: string
+            required: [index, message]
+      required: [results, created_count, failed]
 
     MemoryBatchDeleteRequest:
       type: object
@@ -17483,7 +17580,7 @@ components:
           type: string
           format: uuid
           nullable: true
-          description: Set for summary snapshots.
+          description: Set for summary snapshots, and for the scratchpad snapshots of a sandboxed thread's own scratchpad.
         personality_id:
           type: string
           format: uuid

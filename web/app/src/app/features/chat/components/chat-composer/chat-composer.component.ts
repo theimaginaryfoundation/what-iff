@@ -61,6 +61,13 @@ import { DictationButtonComponent } from '../dictation-button/dictation-button.c
 import { EmojiAutocompleteMenuComponent } from '../emoji-autocomplete-menu/emoji-autocomplete-menu.component';
 import { SlashMenuComponent } from '../slash-menu/slash-menu.component';
 import {
+  CHAT_PANEL_COMMAND_LIST,
+  ChatCommandPanelService,
+  isChatPanelCommand,
+} from '../../command-panels/chat-command-panel';
+import { CHAT_PANEL_COMMANDS } from '../../../../extensions/chat-panel-commands';
+import { ComposerStatusOutletComponent } from '../../../../extensions/composer-status-outlet.component';
+import {
   BoltIconComponent,
   EditIconComponent,
   EyeOffIconComponent,
@@ -113,6 +120,7 @@ let nextPreviewId = 0;
     EmojiAutocompleteMenuComponent,
     DictationButtonComponent,
     AutoplayToggleComponent,
+    ComposerStatusOutletComponent,
     SlashMenuComponent,
     BoltIconComponent,
     FileIconComponent,
@@ -562,6 +570,7 @@ let nextPreviewId = 0;
 
             <div style="flex: 1"></div>
 
+            <app-composer-status-outlet [chatId]="chatId()" [personalityId]="personalityId()" />
             <app-autoplay-toggle [chatId]="chatId()" />
             <app-dictation-button [chatId]="chatId()" [disabled]="composerDisabled()" (transcribed)="insertDictation($event)" />
 
@@ -653,7 +662,7 @@ let nextPreviewId = 0;
           #slashMenu
           [open]="slashOpen()"
           [commands]="filteredCommands()"
-          (selected)="runCommand($event)"
+          (selected)="runMenuCommand($event)"
           (closed)="slashOpen.set(false)"
         />
       </div>
@@ -1508,6 +1517,12 @@ export class ChatComposerComponent {
 
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
   private readonly destroyRef = inject(DestroyRef);
+  private readonly commandPanels = inject(ChatCommandPanelService);
+  /** The composer's own commands, then the panel commands this build adds (extensions/chat-panel-commands). */
+  private readonly commands: readonly SlashCommand[] = [
+    ...SLASH_COMMANDS,
+    ...(inject(CHAT_PANEL_COMMAND_LIST, { optional: true }) ?? CHAT_PANEL_COMMANDS),
+  ];
   private readonly ritualService = inject(RitualService);
   private readonly moodService = inject(MoodService);
   private readonly emojiSearch = inject(EmojiSearch);
@@ -1722,7 +1737,7 @@ export class ChatComposerComponent {
 
   readonly filteredCommands = computed(() => {
     const query = this.slashQuery();
-    return query ? matchCommands(query, SLASH_COMMANDS) : [...SLASH_COMMANDS];
+    return query ? matchCommands(query, this.commands) : [...this.commands];
   });
 
   constructor() {
@@ -1910,10 +1925,30 @@ export class ChatComposerComponent {
     this.submitDraft();
   }
 
-  runCommand(command: SlashCommand): void {
+  /**
+   * Runs a command picked from the slash menu. The menu stays open while the user types
+   * `/usage 30d`, so a panel command picked for the command already in the draft keeps
+   * the typed words as its arguments. Built-in commands take none.
+   */
+  runMenuCommand(command: SlashCommand): void {
+    if (!isChatPanelCommand(command)) {
+      this.runCommand(command);
+      return;
+    }
+    const parsed = parseSlash(this.draft());
+    const typed = parsed.command ? resolveSlashCommand(parsed.command, this.commands) : null;
+    this.runCommand(command, typed?.id === command.id ? parsed.args : []);
+  }
+
+  runCommand(command: SlashCommand, args: readonly string[] = []): void {
     if (this.controlsDisabled()) return;
     this.clearSlashFromDraft();
     this.slashOpen.set(false);
+    if (isChatPanelCommand(command)) {
+      this.closeAuxiliaryPopovers();
+      this.commandPanels.open(command, args);
+      return;
+    }
     switch (command.id) {
       case 'attach':
         this.openFilePicker();
@@ -2472,14 +2507,15 @@ export class ChatComposerComponent {
   private tryRunSlashOnlyDraft(): boolean {
     const trimmed = this.draft().trim();
     const parsed = parseSlash(trimmed);
-    if (parsed.command === null || parsed.args.length > 0) {
+    if (parsed.command === null) {
       return false;
     }
-    const command = resolveSlashCommand(parsed.command, SLASH_COMMANDS);
-    if (!command) {
+    const command = resolveSlashCommand(parsed.command, this.commands);
+    // Only a panel command takes arguments (`/usage 7d`); anything else with words after it is text.
+    if (!command || (parsed.args.length > 0 && !isChatPanelCommand(command))) {
       return false;
     }
-    this.runCommand(command);
+    this.runCommand(command, parsed.args);
     return true;
   }
 

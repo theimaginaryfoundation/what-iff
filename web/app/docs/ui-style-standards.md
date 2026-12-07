@@ -4,6 +4,10 @@ New screens keep falling back to browser defaults or one-off Tailwind styling.
 These are the house rules for the Angular app in `web/app`, so a new screen looks like the rest of the app in light and dark mode without anyone restyling it later.
 Every primitive below lives in `src/app/shared/ui/` and is exported from `shared/ui/index.ts`.
 
+This document is the implementation reference for primitives and tokens.
+For product-level UX direction on new screens and meaningful updates (user job, state paths, accessibility, responsive checks), see the [MVP design guide](../../../docs/design-guide.md).
+If the two disagree, check the code, then update whichever document is wrong instead of adding a third pattern.
+
 ## 1. Checkboxes: always `ui-checkbox`
 
 Use `<ui-checkbox>` (`shared/ui/checkbox`) for every checkbox.
@@ -84,6 +88,7 @@ Render it only while the count is above 0 (both adopters do).
 | --- | --- |
 | Button / icon-only button | `ui-button` (`variant`: primary, secondary, ghost, danger; `size`: md, sm, or xs for surfaces with many actions, such as cards and toolbars — it grows back to a 36px target on touch screens; `loading`; `ariaLabel` when the text alone does not say what it acts on, such as a "Copy" beside a link) / `ui-icon-button` (`ariaLabel` required; `size`: md or xs) |
 | Toggle chip / filter pill | `ui-tag` (`selected`, `(toggle)`) |
+| Password input with show/hide | `ui-password-field` wrapped around your own `<input type="password">` (`label` names the field for the toggle's "Show …"/"Hide …"; don't bind `[type]` on the input) |
 | Status pill | `ui-badge` (`intent`: neutral, info, success, warning, danger) |
 | Surface | `ui-card` (`variant`: flat, elevated) |
 | Dialog / bottom sheet | `ui-modal` (`open`, `labelledBy`, `size`, `(dismiss)` with a reason) / `ui-sheet` |

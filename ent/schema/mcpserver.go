@@ -104,6 +104,11 @@ func (MCPServer) Fields() []ent.Field {
 			Default(0),
 		field.Bool("default_enabled").
 			Default(false),
+		// Arguments merged into every tools/call to this connector, hidden from the model
+		// (issue #561). A JSON object; not encrypted, so never a place for credentials.
+		field.JSON("fixed_arguments", map[string]any{}).
+			Optional().
+			Comment("JSON object deep-merged into every tools/call argument set for this connector; fixed values win. Not a secrets store."),
 	}
 }
 

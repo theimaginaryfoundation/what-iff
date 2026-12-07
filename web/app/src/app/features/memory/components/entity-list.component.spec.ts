@@ -37,6 +37,7 @@ function makeService() {
 
 async function setup(
   service = makeService(),
+  initialQuery = '',
 ): Promise<{ fixture: ComponentFixture<EntityListComponent>; service: ReturnType<typeof makeService> }> {
   TestBed.resetTestingModule();
   await TestBed.configureTestingModule({
@@ -44,6 +45,7 @@ async function setup(
     providers: [{ provide: AgentEntityService, useValue: service }],
   }).compileComponents();
   const fixture = TestBed.createComponent(EntityListComponent);
+  if (initialQuery) fixture.componentRef.setInput('initialQuery', initialQuery);
   fixture.detectChanges();
   await fixture.whenStable();
   fixture.detectChanges();
@@ -65,7 +67,7 @@ describe('EntityListComponent', () => {
     const { fixture } = await setup();
     const [alex, garden] = cards(fixture);
     expect(alex.querySelector('.entity-card__title')?.textContent).toContain('Alex Rivera');
-    expect(alex.querySelector('.entity-card__scope')?.textContent).toContain('Global');
+    expect(alex.querySelector('.entity-card__scope')?.textContent).toContain('User (every personality)');
     expect(garden.querySelector('.entity-card__scope')?.textContent).toContain('Iris');
     expect(alex.querySelector('.entity-card__link')?.textContent?.trim()).toBe('Dana Lee');
     expect((fixture.nativeElement as HTMLElement).textContent).toContain('2 entities');
@@ -79,6 +81,27 @@ describe('EntityListComponent', () => {
     fixture.detectChanges();
     expect(service.list).toHaveBeenLastCalledWith(1, 50, { query: 'Dana Lee' });
     expect(cards(fixture)[0].querySelector('.entity-card__title')?.textContent).toContain('Dana Lee');
+  });
+
+  it('opens searched for a followed [[link]] name, that page first and marked', async () => {
+    const service = makeService();
+    const dana: AgentEntity = { ...ALEX, id: 'e-3', key: 'dana lee', title: 'Dana Lee', body: 'Pairs with [[Alex Rivera]].' };
+    service.list.mockReturnValue(of({ results: [ALEX, dana], total_count: 2, page: 1 }));
+    const { fixture } = await setup(service, 'Dana Lee');
+    expect(service.list).toHaveBeenCalledTimes(1);
+    expect(service.list).toHaveBeenLastCalledWith(1, 50, { query: 'Dana Lee' });
+    const [first, second] = cards(fixture);
+    expect(first.querySelector('.entity-card__title')?.textContent).toContain('Dana Lee');
+    expect(first.classList).toContain('entity-card--target');
+    expect(second.classList).not.toContain('entity-card--target');
+    expect((fixture.nativeElement.querySelector('[data-testid="entity-search"]') as HTMLInputElement).value).toBe('Dana Lee');
+
+    // Another link followed while the list is open searches again.
+    fixture.componentRef.setInput('initialQuery', 'Alex Rivera');
+    fixture.detectChanges();
+    await fixture.whenStable();
+    expect(service.list).toHaveBeenCalledTimes(2);
+    expect(service.list).toHaveBeenLastCalledWith(1, 50, { query: 'Alex Rivera' });
   });
 
   it('filters by personality or global only', async () => {

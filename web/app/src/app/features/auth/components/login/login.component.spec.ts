@@ -76,21 +76,21 @@ describe('LoginComponent', () => {
 
         const passwordInput = fixture.nativeElement.querySelector('#password') as HTMLInputElement;
         expect(passwordInput.type).toBe('password');
-        expect(component.passwordVisible()).toBe(false);
-
-        component.togglePasswordVisibility();
-        fixture.detectChanges();
-
-        expect(component.passwordVisible()).toBe(true);
-        expect(passwordInput.type).toBe('text');
-        expect(component.loginForm.value.password).toBe('password1');
 
         const toggle = fixture.nativeElement.querySelector(
-            'button[aria-label="Hide password"]',
+            'button[aria-label="Show password"]',
         ) as HTMLButtonElement;
+        expect(toggle.getAttribute('aria-pressed')).toBe('false');
+
+        toggle.click();
+        fixture.detectChanges();
+
+        expect(passwordInput.type).toBe('text');
+        expect(component.loginForm.value.password).toBe('password1');
+        expect(toggle.getAttribute('aria-label')).toBe('Hide password');
         expect(toggle.getAttribute('aria-pressed')).toBe('true');
 
-        component.togglePasswordVisibility();
+        toggle.click();
         fixture.detectChanges();
 
         expect(passwordInput.type).toBe('password');

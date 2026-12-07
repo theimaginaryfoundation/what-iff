@@ -290,7 +290,7 @@ export class MemoryService {
 }
 
 // Component-level state with Signals
-export class MemoryListComponent {
+export class MemoriesPageComponent {
   // Reactive signals
   memories = signal<Memory[]>([]);
   currentPage = signal(1);
@@ -1067,9 +1067,9 @@ export class ChatPageComponent {
 // Lazy loading for feature modules
 const routes: Routes = [
   {
-    path: 'memory',
-    loadComponent: () => import('./features/memory/memory-list.component')
-      .then(m => m.MemoryListComponent)
+    path: 'memories',
+    loadComponent: () => import('./features/memory/memories-page.component')
+      .then(m => m.MemoriesPageComponent)
   }
 ];
 ```

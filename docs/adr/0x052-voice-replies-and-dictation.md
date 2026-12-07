@@ -375,7 +375,7 @@ Each step ships on its own; dictation is useful without voice replies, and Liste
 
 - Voice works without OpenAI. A deployment can run voice replies on Gemini or Qwen, and dictation on any of Gemini, Qwen, OpenAI, Mistral or OpenRouter, using keys it already has.
 - Models gain a kind, and every model picker filters on it. A picker that forgets to filter offers a voice as a chat model; the model list endpoints filter by kind by default for that reason.
-- A reply's spoken text and its displayed text differ when it used tools: the narration before tool calls is shown but not read. That is deliberate, and visible: the Listen button reads from the answer, not from the top of the bubble.
+- A reply's spoken text and its displayed text differ when it used tools: the narration before tool calls is shown but not read. That is deliberate, and visible: the bubble folds that narration into collapsed "Progress notes" above the answer, so what is read is what the bubble shows as its body.
 - Turns in autoplay chats do a little more work at start (a track row) whether or not anyone listens; they synthesise only when someone does.
 - The known speech models table has to be kept up to date by hand, as the voice catalogues and model ids change faster than chat models do. A model missing from it can still be added by id on an OpenAI-compatible connection.
 - Gemini 3.8 TTS doubles in price on 2027-01-01. Gemini's 2.5 preview TTS models shut down on 2026-12-18 and are not offered.

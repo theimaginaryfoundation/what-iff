@@ -1080,6 +1080,7 @@ type chatContext struct {
 	// promptJob is the job a person can answer prompts on (ask_user, MCP elicitation; ADR 0x042):
 	// set only on an interactive web turn, nil wherever nobody is there to answer (relays,
 	// scheduled runs, webhooks, sub-agents).
+	// It is the single source of truth for attendance (chatContext.attended, mcp_elicitation.go).
 	promptJob *models.Job
 	// promptWaited is the time the turn spent waiting on the person, which the Advanced run's
 	// duration limit leaves out.
@@ -1100,10 +1101,12 @@ type chatContext struct {
 	steerNotes []string
 	// mcpSessions stores MCP session ids for this single conversation turn.
 	mcpSessions map[string]string
-	// turnImages are the images generate_image made earlier in this turn, which are not saved yet,
-	// so a later call can use them as reference images (ADR 0x047). See rememberTurnImages.
-	turnImagesMu sync.Mutex
-	turnImages   []*models.FileAttachment
+	// turnFiles are the files tools made earlier in this turn (generate_image, MCP tool output),
+	// which are not saved until the reply is, so a later call can use them: generate_image's
+	// images as reference images (ADR 0x047), and any of them through find_context's fetch mode
+	// (what-iff#547). See rememberTurnFiles.
+	turnFilesMu sync.Mutex
+	turnFiles   []*models.FileAttachment
 	// turnOptions are the caller's per-turn settings (pre/post context, output cap; see
 	// models.TurnOptions and turn_options.go). Nil on every ordinary turn.
 	turnOptions *models.TurnOptions
@@ -3479,8 +3482,8 @@ func (a *Agent) runCheckpointOpenAI(ctx context.Context, userID uuid.UUID, chatM
 	var newScratchpadContent, oldScratchpadContent string
 	var newScratchpadResponseID *string
 	hasScratchpad := false
-	// A sandboxed chat never touches the personality-wide scratchpad; memory extraction still
-	// runs, off the turn's own response instead of the scratchpad update's (see checkpointSteps).
+	// A sandboxed chat updates its own sandbox scratchpad, never the personality-wide one; if that
+	// fails, memory extraction still runs, off the turn's own response (see checkpointSteps).
 	sandboxed := chatCtx.chat.IsSandboxed()
 	if runScratchpad, _ := checkpointSteps(chatCtx.chat, false); runScratchpad {
 		doneScratchpad := a.timeTurnStage(ctx, turnStageCheckpointScratchpad)
@@ -3505,7 +3508,7 @@ func (a *Agent) runCheckpointOpenAI(ctx context.Context, userID uuid.UUID, chatM
 	// delta (old vs new) without advancing the user thread pointer. If scratchpad generation
 	// failed, intentionally defer both extraction and roll-forward dedupe to the next checkpoint:
 	// compaction requires that delta, and a later checkpoint safely retries it.
-	if sandboxed {
+	if sandboxed && !hasScratchpad {
 		newScratchpadResponseID = agentMessage.ResponseID
 	}
 	if _, runExtraction := checkpointSteps(chatCtx.chat, hasScratchpad); runExtraction && a.checkpointMayExtractMemories(chatCtx, chatMessage.ChatID) {
@@ -3565,7 +3568,7 @@ func (a *Agent) runCheckpointClaude(ctx context.Context, userID uuid.UUID, chatM
 	var scratchpadCtx *provider.ModelContext
 	runScratchpad, _ := checkpointSteps(chatCtx.chat, false)
 	if runScratchpad || chatCtx.chat.IsSandboxed() {
-		// Sandboxed chats skip the scratchpad step but still extract memories from this context.
+		// Sandboxed chats extract memories from this context even when their scratchpad step fails.
 		scratchpadCtx = archivalCtx.Clone()
 	}
 	if runScratchpad {

@@ -148,9 +148,6 @@ type Config struct {
 	AgentJobsSchedulerLockRetryInterval time.Duration
 	// AgentJobsSchedulerLockRetryJitter adds random delay to lock retries to reduce contention spikes.
 	AgentJobsSchedulerLockRetryJitter time.Duration
-	StripeSecretKey                   string
-	StripePublishableKey              string
-	StripeWebhookSecret               string
 	// RegressionMode enables admin/debug endpoints (never set in production).
 	RegressionMode bool
 
@@ -381,11 +378,6 @@ func NewConfig() *Config {
 
 	callTimeouts := provider.DefaultCallTimeouts()
 
-	// Load Stripe configuration (only needed if billing is required)
-	stripeSecretKey := os.Getenv("STRIPE_SECRET_KEY")
-	stripePublishableKey := os.Getenv("STRIPE_PUBLISHABLE_KEY")
-	stripeWebhookSecret := os.Getenv("STRIPE_WEBHOOK_SECRET")
-
 	regressionMode := os.Getenv("REGRESSION_MODE") == "true"
 
 	s3FileBucket := os.Getenv("S3_FILE_BUCKET")
@@ -454,9 +446,6 @@ func NewConfig() *Config {
 		MemoryEmbeddingBackfillLockKey:      memoryEmbeddingBackfillLockKey,
 		AgentJobsSchedulerLockRetryInterval: agentJobsSchedulerLockRetryInterval,
 		AgentJobsSchedulerLockRetryJitter:   agentJobsSchedulerLockRetryJitter,
-		StripeSecretKey:                     stripeSecretKey,
-		StripePublishableKey:                stripePublishableKey,
-		StripeWebhookSecret:                 stripeWebhookSecret,
 		RegressionMode:                      regressionMode,
 		S3FileBucket:                        s3FileBucket,
 		AWSRegion:                           awsRegion,

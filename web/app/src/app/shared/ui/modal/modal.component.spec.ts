@@ -52,6 +52,24 @@ describe('ModalComponent', () => {
     expect(fixture.componentInstance.lastReason).toBe('escape');
   });
 
+  // A refused backdrop dismiss (a form with unsaved input) must not leave Escape dead: the press on
+  // the backdrop keeps focus inside the modal, where onKeydown hears Escape (what-iff#581 QA).
+  it('keeps focus in the dialog when the backdrop itself is pressed, so Escape still works', () => {
+    const backdrop = fixture.nativeElement.querySelector('.ui-modal') as HTMLElement;
+    const dialog = fixture.nativeElement.querySelector('[role="dialog"]') as HTMLElement;
+
+    const onBackdrop = new MouseEvent('mousedown', { bubbles: true, cancelable: true });
+    backdrop.dispatchEvent(onBackdrop);
+    expect(onBackdrop.defaultPrevented).toBe(true);
+
+    const insideDialog = new MouseEvent('mousedown', { bubbles: true, cancelable: true });
+    dialog.dispatchEvent(insideDialog);
+    expect(insideDialog.defaultPrevented).toBe(false);
+
+    dialog.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(fixture.componentInstance.lastReason).toBe('escape');
+  });
+
   it('reports the dismiss reason for backdrop and close button', () => {
     const backdrop = fixture.nativeElement.querySelector('.ui-modal') as HTMLElement;
     backdrop.click();

@@ -209,6 +209,33 @@ describe('the share site’s stand-ins', () => {
     http.verify();
   });
 
+  it('leave [[Name]] in a shared file as written: no entity lookup, no link to Memories', async () => {
+    TestBed.configureTestingModule({
+      imports: [TextViewerComponent],
+      providers: [
+        provideZonelessChangeDetection(),
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        provideRouter([]),
+        provideMarkdown(),
+        ...readOnlyViewerProviders(),
+      ],
+    });
+    const http = TestBed.inject(HttpTestingController);
+    const fixture = TestBed.createComponent(TextViewerComponent);
+    fixture.componentRef.setInput('file', sharedAttachment(f('notes.md', 'text/markdown')));
+    fixture.componentRef.setInput('blob', new Blob(['# Notes\n\nAsk [[Ada Lovelace]] about it.']));
+    fixture.detectChanges();
+    await fixture.whenStable();
+    await new Promise(r => setTimeout(r, 20));
+    fixture.detectChanges();
+    const root = fixture.nativeElement as HTMLElement;
+    expect(root.textContent).toContain('[[Ada Lovelace]]');
+    expect(root.querySelector('.entity-link')).toBeNull();
+    expect(root.querySelector('a[href^="/memories"]')).toBeNull();
+    http.verify();
+  });
+
   // Every kind the share site shows, through the viewer the app uses for it: none may send a request
   // on the share site's origin, where only the share's own routes answer.
   const SAMPLES: [string, string, BlobPart][] = [

@@ -1,5 +1,5 @@
 import { Ritual, RITUAL_SKILL_FIELD_DEFAULTS } from '../../../core/models/ritual.model';
-import { groupByAffinity, toRitualRowVm } from './ritual-vm.helpers';
+import { toRitualRowVm } from './ritual-vm.helpers';
 
 describe('ritual-vm.helpers', () => {
     const personalityMap = new Map<string, string>([
@@ -24,16 +24,5 @@ describe('ritual-vm.helpers', () => {
         const vm = toRitualRowVm(ritual({ personality_id: 'p-1', hotkeys: 'ctrl+m' }), personalityMap);
         expect(vm.affinityLabel).toBe('Planner');
         expect(vm.hasHotkey).toBe(true);
-    });
-
-    it('groups rituals by affinity with all-skills last', () => {
-        const grouped = groupByAffinity([
-            ritual({ id: 'one', name: 'Alpha', personality_id: 'p-1' }),
-            ritual({ id: 'two', name: 'Beta', personality_id: null }),
-            ritual({ id: 'three', name: 'Gamma', personality_id: 'p-2' }),
-        ], personalityMap);
-
-        expect(grouped.map(group => group.label)).toEqual(['Creative', 'Planner', 'All skills']);
-        expect(grouped[2].rituals[0].id).toBe('two');
     });
 });

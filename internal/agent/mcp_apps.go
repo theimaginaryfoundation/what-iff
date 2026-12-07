@@ -103,7 +103,7 @@ func (a *Agent) MCPAppView(ctx context.Context, userID, chatID, toolCallID uuid.
 		return nil, err
 	}
 	// One session for the resource read and the tool lookup, so a discovery-cache miss doesn't open a second.
-	sessions := make(mcpclient.SessionState)
+	sessions := appViewSessions()
 	res, err := a.mcpClient.ReadAppResource(ctx, server, tc.App.ResourceURI, sessions)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrMCPAppUnavailable, err)
@@ -139,7 +139,7 @@ func (a *Agent) CallMCPAppTool(ctx context.Context, userID, chatID, toolCallID u
 	if err != nil {
 		return nil, err
 	}
-	return a.mcpClient.CallAppTool(ctx, server, name, args, nil)
+	return a.mcpClient.CallAppTool(ctx, server, name, args, appViewSessions())
 }
 
 // MaxMCPAppModelContextBytes caps what one view may tell the model (ui/update-model-context).
@@ -200,4 +200,14 @@ func normalizeMCPAppModelContext(raw json.RawMessage) (json.RawMessage, error) {
 		return nil, ErrInvalidMCPAppModelContext
 	}
 	return b, nil
+}
+
+// appViewSessions is a session for an MCP App view the person has open: it shows views, but has
+// no turn to ask on, so it does not claim elicitation (ADR 0x042 §4). It lists Views alone on
+// purpose: a feature added to ClientFeatures later must be decided for views explicitly, not
+// inherited from attended turns.
+func appViewSessions() mcpclient.SessionState {
+	sessions := make(mcpclient.SessionState)
+	sessions.SetClientFeatures(mcpclient.ClientFeatures{Views: true})
+	return sessions
 }

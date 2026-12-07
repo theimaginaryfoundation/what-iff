@@ -86,7 +86,7 @@ describe('memory-filter.helpers', () => {
     expect(api.status).toBe('active');
   });
 
-  it('maps the Global persona option to global_only without a personality ID', () => {
+  it('maps the User persona option to global_only without a personality ID', () => {
     const api = toApiFilters({
       ...DEFAULT_MEMORY_VIEW_FILTERS,
       personalityId: GLOBAL_PERSONALITY_FILTER,

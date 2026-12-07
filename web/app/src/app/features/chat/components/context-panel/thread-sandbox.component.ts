@@ -8,7 +8,7 @@ import { ThreadSandboxService } from '../../services/thread-sandbox.service';
 
 /** What a sandboxed thread can and cannot do. Shown in the help hint. */
 export const SANDBOX_COPY =
-  'A sandboxed thread reads only itself: no memories made elsewhere, no other conversations, no scratchpad, no account-wide files, jobs, skills or personalities, and only files uploaded to it. Memories it creates stay in this thread. It starts with no connectors and with web search, page fetching, image generation and sub-agents switched off; turn any of those on in the Tools tab, or attach a connector, if this thread should have them. It is never given your name and never picks moods automatically.';
+  'A sandboxed thread reads only itself: no memories made elsewhere, no other conversations, no shared personality scratchpad (it keeps its own for this thread), no account-wide files, jobs, skills or personalities, and only files uploaded to it. Memories it creates stay in this thread. It starts with no connectors and with web search, page fetching, image generation and sub-agents switched off; turn any of those on in the Tools tab, or attach a connector, if this thread should have them. It is never given your name and never picks moods automatically.';
 
 /**
  * The sandbox box for the active thread, shown only while the thread is sandboxed. A thread can leave

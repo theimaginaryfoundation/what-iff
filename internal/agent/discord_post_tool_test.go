@@ -219,3 +219,55 @@ func TestABoundThreadReachesOnlyItsOwnChannelSandboxedOrNot(t *testing.T) {
 	require.Len(t, got, 1)
 	assert.Equal(t, own.ID, got[0].ID)
 }
+
+// what-iff#353: a channel is offered under its current (renamed, often decorated) name, and the
+// model names it loosely; the tool accepts the current name however it is written.
+func TestDiscordPostAcceptsTheCurrentNameLoosely(t *testing.T) {
+	renamed := binding("Home", "🤖・agent-speakeasy")
+	gen := binding("Home", "general")
+	store := &fakeDiscordToolStore{bindings: []models.DiscordBinding{renamed, gen}}
+	chat := testChat()
+
+	for _, arg := range []string{
+		`{"channel":"#🤖・agent-speakeasy"}`,
+		`{"channel":"agent-speakeasy"}`,
+		`{"channel":"#agent-speakeasy"}`,
+		`{"channel":"Agent Speakeasy"}`,
+		`{"channel":"home/agent speakeasy"}`,
+	} {
+		store.pending = nil
+		_, err := discordPost(context.Background(), store, chat, []byte(arg))
+		require.NoError(t, err, arg)
+		assert.Equal(t, []uuid.UUID{renamed.ID}, store.pending, arg)
+	}
+}
+
+// A name from before the rename is refused with the current names and why, and loose matching
+// never makes two channels one.
+func TestDiscordPostLooseMatchingStaysUnambiguous(t *testing.T) {
+	a, b := binding("Home", "agent-lounge"), binding("Home", "agent_lounge")
+	store := &fakeDiscordToolStore{bindings: []models.DiscordBinding{binding("Home", "agent-speakeasy")}}
+	chat := testChat()
+
+	_, err := discordPost(context.Background(), store, chat, []byte(`{"channel":"#agent-lounge"}`))
+	require.Error(t, err)
+	assert.ErrorContains(t, err, "#agent-speakeasy")
+	assert.ErrorContains(t, err, "renamed")
+	assert.Empty(t, store.pending)
+
+	store.bindings = []models.DiscordBinding{a, b}
+	_, err = discordPost(context.Background(), store, chat, []byte(`{"channel":"Agent Lounge"}`))
+	assert.ErrorContains(t, err, "more than one")
+	_, err = discordPost(context.Background(), store, chat, []byte(`{"channel":"#agent_lounge"}`))
+	require.NoError(t, err, "an exact name still picks one of them")
+	assert.Equal(t, []uuid.UUID{b.ID}, store.pending)
+
+	_, err = discordPost(context.Background(), store, chat, []byte(`{"channel":"#・"}`))
+	assert.ErrorContains(t, err, "unknown channel", "a name with no letters or digits matches nothing")
+}
+
+func TestLooseChannel(t *testing.T) {
+	assert.Equal(t, "agentspeakeasy", looseChannel("#🤖・Agent-Speakeasy"))
+	assert.Equal(t, "café2", looseChannel(" Café 2 "))
+	assert.Equal(t, "", looseChannel("・🤖"))
+}

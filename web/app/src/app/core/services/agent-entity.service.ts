@@ -1,6 +1,6 @@
 import { Injectable, inject } from '@angular/core';
 import { HttpClient, HttpParams } from '@angular/common/http';
-import { Observable, catchError, throwError } from 'rxjs';
+import { Observable, catchError, map, throwError } from 'rxjs';
 import { environment } from '@environments/environment';
 
 import { apiErrorMessage } from '../utils/api-error.helpers';
@@ -22,6 +22,17 @@ export class AgentEntityService {
     }
     if (filters.archived) params = params.set('archived', 'true');
     return this.http.get<PaginatedAgentEntityResponse>(this.apiUrl, { params }).pipe(catchError(handleError));
+  }
+
+  /**
+   * The live entities named by [[Name]] links (any scope), matched by normalized name. A name with
+   * no entity is absent; a name may match a global and a pinned entity.
+   */
+  resolve(names: string[]): Observable<AgentEntity[]> {
+    return this.http.post<{ results: AgentEntity[] | null }>(`${this.apiUrl}/resolve`, { names }).pipe(
+      map(response => response.results ?? []),
+      catchError(handleError),
+    );
   }
 
   updateBody(id: string, body: string): Observable<AgentEntity> {

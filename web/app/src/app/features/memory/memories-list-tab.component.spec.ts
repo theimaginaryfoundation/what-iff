@@ -10,7 +10,7 @@ import { MemoryService } from '../../core/services/memory.service';
 import { MemoryViewService } from '../../core/services/memory-view.service';
 import { PersonalityService } from '../../core/services/personality.service';
 import { Personality } from '../../core/models/personality.model';
-import { DEFAULT_MEMORY_VIEW_FILTERS, MemoryViewFilters, normalizeDateRange } from './helpers/memory-filter.helpers';
+import { DEFAULT_MEMORY_VIEW_FILTERS, GLOBAL_PERSONALITY_FILTER, MemoryViewFilters, normalizeDateRange } from './helpers/memory-filter.helpers';
 import { MemoriesListTabComponent } from './memories-list-tab.component';
 
 const SAMPLE_MEMORY: Memory = {
@@ -336,7 +336,7 @@ describe('MemoriesListTabComponent bootstrap / ngOnInit', () => {
     const options = Array.from(select.querySelectorAll('option'));
     expect(options.map(o => o.textContent?.trim())).toEqual([
       'Any personality',
-      'Global (every personality)',
+      'User (every personality)',
       PERSONALITY_A.name,
       PERSONALITY_B.name,
     ]);
@@ -349,7 +349,7 @@ describe('MemoriesListTabComponent bootstrap / ngOnInit', () => {
     const host = fixture.nativeElement as HTMLElement;
     const select = host.querySelectorAll('.memories-list__filters select')[0] as HTMLSelectElement;
     const options = Array.from(select.querySelectorAll('option'));
-    expect(options.map(o => o.textContent?.trim())).toEqual(['Any personality', 'Global (every personality)']);
+    expect(options.map(o => o.textContent?.trim())).toEqual(['Any personality', 'User (every personality)']);
   });
 
   it('applies a second route queryParams emission, overwriting the search box and clearing a stale date error', async () => {
@@ -416,7 +416,7 @@ describe('MemoriesListTabComponent filters wiring', () => {
     expect(view.setSelectedPersonalityIds).not.toHaveBeenCalled();
   });
 
-  it('selects global associations when "Global (every personality)" is chosen', async () => {
+  it('selects global associations when "User (every personality)" is chosen', async () => {
     const { fixture, view } = await createComponent({ personalities: [PERSONALITY_A] });
     const host = fixture.nativeElement as HTMLElement;
     const select = host.querySelectorAll('.memories-list__filters select')[0] as HTMLSelectElement;
@@ -615,6 +615,12 @@ describe('MemoriesListTabComponent status tabs and Summaries read-only enforceme
     expect(host.querySelector('[data-testid="memory-entities-tab"]')?.getAttribute('aria-selected')).toBe('true');
   });
 
+  it('on Entities: hands a followed [[link]]’s entity name to the entity list', async () => {
+    const view = makeViewService({ filters: { status: 'entities' } });
+    const { component } = await createComponent({ view, queryParams: of({ status: 'entities', entity: ' Project Orchard ' }) });
+    expect(component.entityLinkQuery()).toBe('Project Orchard');
+  });
+
   it('reflects the active status tab via aria-selected and the active class', async () => {
     const view = makeViewService({ filters: { status: 'inactive' } });
     const { fixture } = await createComponent({ view });
@@ -778,7 +784,7 @@ describe('MemoriesListTabComponent selection and bulk toolbar', () => {
 
         component.onMoveOne('m-1');
 
-        expect(menuButtons(fixture)).toEqual(['Global (every personality)', 'Wren', 'Basil', 'A thread…', 'Cancel']);
+        expect(menuButtons(fixture)).toEqual(['User (every personality)', 'Wren', 'Basil', 'A thread…', 'Cancel']);
       }
     });
 
@@ -1314,5 +1320,76 @@ describe('MemoriesListTabComponent computed signal edge cases', () => {
       [PERSONALITY_A.id]: PERSONALITY_A.name,
       [PERSONALITY_B.id]: PERSONALITY_B.name,
     });
+  });
+});
+
+describe('MemoriesListTabComponent add memory and bulk import', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it('opens the create form from ?create=1 and drops the flag from the URL', async () => {
+    const { fixture, component, router } = await createComponent({ queryParams: of({ create: '1' }) });
+    fixture.detectChanges();
+
+    expect(component.createOpen()).toBe(true);
+    expect((fixture.nativeElement as HTMLElement).querySelector('app-memory-create-dialog')).not.toBeNull();
+    expect(router.navigate).toHaveBeenCalledWith(
+      [],
+      expect.objectContaining({ queryParams: { create: null, tab: null }, queryParamsHandling: 'merge', replaceUrl: true }),
+    );
+  });
+
+  it('does not open the create form without ?create=1', async () => {
+    const { component } = await createComponent();
+    expect(component.createOpen()).toBe(false);
+  });
+
+  it('opens the create form and the bulk import from the toolbar buttons', async () => {
+    const { fixture, component } = await createComponent();
+    const host = fixture.nativeElement as HTMLElement;
+
+    (host.querySelector('[data-testid="memory-add"] button') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    expect(component.createOpen()).toBe(true);
+    expect(host.querySelector('app-memory-create-dialog')).not.toBeNull();
+
+    (host.querySelector('[data-testid="memory-bulk-import"] button') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    expect(component.createOpen()).toBe(false);
+    expect(component.bulkImportOpen()).toBe(true);
+    expect(host.querySelector('app-memory-bulk-import-dialog')).not.toBeNull();
+  });
+
+  it('closes the form and reloads the current page after a memory is created', async () => {
+    const { component, view } = await createComponent();
+    component.openCreate();
+    view.load.mockClear();
+
+    component.onMemoryCreated();
+
+    expect(component.createOpen()).toBe(false);
+    expect(view.load).toHaveBeenCalledWith(component.currentPage());
+  });
+
+  it('reloads after a bulk import only when something was created', async () => {
+    const { component, view } = await createComponent();
+    view.load.mockClear();
+
+    component.onBulkImported(0);
+    expect(view.load).not.toHaveBeenCalled();
+    component.onBulkImported(3);
+    expect(view.load).toHaveBeenCalledTimes(1);
+  });
+
+  it('starts the create form on the personality the list is filtered to, or on threads in the Thread tab', async () => {
+    const filtered = await createComponent({ view: makeViewService({ filters: { personalityId: PERSONALITY_A.id } }) });
+    expect(filtered.component.createInitialLevel()).toBe('personality');
+    expect(filtered.component.createInitialPersonalityId()).toBe(PERSONALITY_A.id);
+
+    const userOnly = await createComponent({ view: makeViewService({ filters: { personalityId: GLOBAL_PERSONALITY_FILTER } }) });
+    expect(userOnly.component.createInitialLevel()).toBe('global');
+    expect(userOnly.component.createInitialPersonalityId()).toBeNull();
+
+    const threads = await createComponent({ view: makeViewService({ filters: { scope: 'chat' } }) });
+    expect(threads.component.createInitialLevel()).toBe('thread');
   });
 });

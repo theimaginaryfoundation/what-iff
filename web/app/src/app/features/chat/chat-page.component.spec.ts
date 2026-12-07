@@ -369,6 +369,26 @@ describe('ChatPageComponent', () => {
         expect(chatService.exportChat).toHaveBeenCalledWith('chat-1');
     });
 
+    it('copies only the final answer of a reply with progress notes, and all of one without', async () => {
+        fixture.detectChanges();
+        const writeText = vi.fn().mockResolvedValue(undefined);
+        Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+        const narration = 'Let me look that up.\n\n';
+        const reply = {
+            id: 'm-1',
+            chat_id: 'chat-1',
+            origin: 'Assistant' as const,
+            sent_at: '',
+            message: `${narration}Your tomatoes go in next week.`,
+            final_round_offset: new TextEncoder().encode(narration).length,
+        };
+
+        await fixture.componentInstance.copyMessage(reply);
+        await fixture.componentInstance.copyMessage({ ...reply, final_round_offset: undefined });
+
+        expect(writeText.mock.calls).toEqual([['Your tomatoes go in next week.'], [reply.message]]);
+    });
+
     it('renames the active thread when title edit blurs with a dirty non-empty value', async () => {
         fixture.detectChanges();
 

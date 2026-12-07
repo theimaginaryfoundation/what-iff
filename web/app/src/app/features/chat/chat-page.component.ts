@@ -72,6 +72,7 @@ import { ExpressionRunsTracker } from './expression-runs-tracker';
 import { expressionJobIdsShown, withExpressionRuns } from './helpers/expression-runs.helpers';
 import { GENERATE_EXPRESSIONS_TOOL } from './components/expression-candidates-card/expression-candidates-card.helpers';
 import { ChatSendOutletComponent } from '../../extensions/chat-send-outlet.component';
+import { ChatCommandPanelHostComponent } from './command-panels/chat-command-panel-host.component';
 import { DiscordComposerToggleComponent } from '../discord/discord-composer-toggle.component';
 import { BuzzComposerToggleComponent } from '../buzz/buzz-composer-toggle.component';
 import { SlackComposerToggleComponent } from '../slack/slack-composer-toggle.component';
@@ -102,6 +103,8 @@ import { JOB_RUN_COMPOSER_NOTICE, JOB_RUN_PENDING_LABEL, chatTurnWaitingLabel } 
 import { CHAT_PENDING_ASSISTANT_MESSAGE_ID } from './chat.constants';
 import { HOTKEY_RITUALS_LIMIT, HOTKEY_SEQUENCE_TIMEOUT } from '../../core/constants/app.constants';
 import { parseHotkey, normalizeKey } from '../../core/utils/hotkey.utils';
+import { writeTextToClipboard } from '../../core/utils/clipboard.helpers';
+import { messageCopyText } from './helpers/narration.helpers';
 import { Ritual } from '../../core/models/ritual.model';
 import { ProviderKeysService } from '../../core/services/provider-keys.service';
 import { hasDefaultModel } from '../../core/utils/default-model';
@@ -122,6 +125,7 @@ const DEFAULT_ASSISTANT_ACCENT = 'hsl(220 70% 50%)';
     CommonModule,
     BackgroundNoticesComponent,
     ChatSendOutletComponent,
+    ChatCommandPanelHostComponent,
     DiscordComposerToggleComponent,
     BuzzComposerToggleComponent,
     SlackComposerToggleComponent,
@@ -943,9 +947,7 @@ ${text}`
 
   async copyMessage(message: ChatMessage): Promise<void> {
     if (message.id === CHAT_PENDING_ASSISTANT_MESSAGE_ID) return;
-    const rendered = this.session.getDisplayMessage(message);
-    const text = rendered.trim() ? rendered : message.message;
-    const copied = await this.writeToClipboard(text);
+    const copied = await this.writeToClipboard(messageCopyText(message, this.session.getDisplayMessage(message)));
     this.setCopyFeedback(copied ? 'Message copied.' : 'Could not copy message.');
   }
 
@@ -1231,40 +1233,8 @@ ${text}`
     }, 1800);
   }
 
-  private async writeToClipboard(text: string): Promise<boolean> {
-    const view = this.document.defaultView;
-    const navigator = view?.navigator;
-    if (!text || !navigator) return false;
-
-    try {
-      if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(text);
-        return true;
-      }
-    } catch {
-      // Fall back to execCommand path below.
-    }
-
-    const body = this.document.body;
-    if (!body) return false;
-    const textarea = this.document.createElement('textarea');
-    textarea.value = text;
-    textarea.setAttribute('readonly', '');
-    textarea.style.position = 'fixed';
-    textarea.style.top = '-9999px';
-    textarea.style.left = '-9999px';
-    body.appendChild(textarea);
-    textarea.select();
-    textarea.setSelectionRange(0, textarea.value.length);
-    let copied = false;
-    try {
-      copied = this.document.execCommand('copy');
-    } catch {
-      copied = false;
-    } finally {
-      body.removeChild(textarea);
-    }
-    return copied;
+  private writeToClipboard(text: string): Promise<boolean> {
+    return writeTextToClipboard(this.document, text);
   }
 
   private loadThreadSummary(threadId: string, resetView: boolean = true): void {

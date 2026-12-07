@@ -15,8 +15,8 @@ test('lists seeded memories and filters by association', async ({ memoriesPage, 
     await expect(memoriesPage.card(memory.content as string)).toBeVisible();
   }
 
-  // Everything seeded here is level "global", so the Global sidebar filter keeps them.
-  await memoriesPage.filterBy('Global');
+  // Everything seeded here is level "global" (labelled User), so the User sidebar filter keeps them.
+  await memoriesPage.filterBy('User');
   await expect(memoriesPage.card(memories[0].content as string)).toBeVisible();
 
   await memoriesPage.filterBy('All');
@@ -240,14 +240,14 @@ test('bulk deletes selected memories', async ({ memoriesPage, seed, userWithPers
   await expect(memoriesPage.card(keep.content as string)).toBeVisible();
 });
 
-test('moves a memory to Global from the card menu', async ({ memoriesPage, seed, userWithPersonality }) => {
+test('moves a memory to User from the card menu', async ({ memoriesPage, seed, userWithPersonality }) => {
   const [memory] = await seed.memories(1, { content: seedName('memory-move-global') });
   await memoriesPage.navigateTo();
 
   const content = memory.content as string;
-  await memoriesPage.moveFromMenu(content, 'Global (every personality)');
+  await memoriesPage.moveFromMenu(content, 'User (every personality)');
   await expect(memoriesPage.card(content)).toBeVisible();
-  await expect(memoriesPage.card(content)).toContainText('Global');
+  await expect(memoriesPage.card(content)).toContainText('User');
 });
 
 test('bulk deletes multiple selected memories at once', async ({ memoriesPage, seed, userWithPersonality }) => {

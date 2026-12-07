@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/gorilla/mux"
 	"github.com/stretchr/testify/require"
+	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
 	"github.com/theimaginaryfoundation/what-iff/internal/middleware"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"go.uber.org/zap"
@@ -57,21 +58,29 @@ func (f *fakeMemoryStore) embeddedContent(id uuid.UUID) (string, bool) {
 func (f *fakeMemoryStore) CreateMemoryFromInput(_ context.Context, _ uuid.UUID, input models.CreateMemoryInput) (*models.Memory, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if input.Level == models.MemoryLevelThread && input.ChatID == nil {
+		return nil, datastore.ErrChatNotFound
+	}
 	m := &models.Memory{ID: uuid.New(), Content: strings.TrimSpace(input.Content), Level: input.Level}
 	f.memories[m.ID] = m
 	return m, nil
 }
 
-func (f *fakeMemoryStore) CreateMemoriesBatch(ctx context.Context, userID uuid.UUID, input models.BatchCreateMemoryInput) ([]*models.Memory, error) {
+func (f *fakeMemoryStore) CreateMemoriesBatch(ctx context.Context, userID uuid.UUID, input models.BatchCreateMemoryInput) ([]*models.Memory, []datastore.BatchCreateFailure, error) {
 	out := make([]*models.Memory, 0, len(input.Items))
-	for _, item := range input.Items {
+	var failed []datastore.BatchCreateFailure
+	for i, item := range input.Items {
 		m, err := f.CreateMemoryFromInput(ctx, userID, item)
 		if err != nil {
-			return nil, err
+			if input.AllOrNone {
+				return nil, nil, err
+			}
+			failed = append(failed, datastore.BatchCreateFailure{Index: i, Err: err})
+			continue
 		}
 		out = append(out, m)
 	}
-	return out, nil
+	return out, failed, nil
 }
 
 func (f *fakeMemoryStore) UpdateMemory(_ context.Context, _ uuid.UUID, memoryID uuid.UUID, patch models.MemoryPatch) (*models.Memory, error) {
@@ -348,4 +357,36 @@ func TestPatchMemoriesBatchWithoutContentDoesNotEmbed(t *testing.T) {
 
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	require.Empty(t, embedder.allCalls())
+}
+
+// A partial batch reports each item it skipped by its position, so a caller (the Memory Manager's
+// CSV import) can say which rows failed and why instead of only how many were created.
+func TestCreateMemoriesBatchReportsSkippedItemsByIndex(t *testing.T) {
+	store := newFakeMemoryStore()
+	_, router := newEmbeddingTestHandler(store, &recordingEmbedder{})
+
+	rec := serveAuthed(t, router, http.MethodPost, "/memory/batch", createMemoriesBatchRequest{
+		Items: []createMemoryRequest{
+			{Content: "kept", Level: models.MemoryLevelGlobal},
+			{Content: "no thread", Level: models.MemoryLevelThread},
+			{Content: "also kept", Level: models.MemoryLevelGlobal},
+		},
+	})
+
+	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
+	var resp createMemoriesBatchResponse
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+	require.Equal(t, 2, resp.CreatedCount)
+	require.Len(t, resp.Failed, 1)
+	require.Equal(t, 1, resp.Failed[0].Index)
+	require.Equal(t, datastore.ErrChatNotFound.Error(), resp.Failed[0].Message)
+}
+
+func TestCreateMemoriesBatchAlwaysListsFailed(t *testing.T) {
+	_, router := newEmbeddingTestHandler(newFakeMemoryStore(), &recordingEmbedder{})
+	rec := serveAuthed(t, router, http.MethodPost, "/memory/batch", createMemoriesBatchRequest{
+		Items: []createMemoryRequest{{Content: "fine", Level: models.MemoryLevelGlobal}},
+	})
+	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
+	require.Contains(t, rec.Body.String(), `"failed":[]`, "an empty list, not null, so clients can iterate it")
 }

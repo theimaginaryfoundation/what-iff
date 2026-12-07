@@ -11,7 +11,7 @@ function makeVm(partial: Partial<MemoryCardVm> = {}): MemoryCardVm {
     content: 'Based in New York, not Chicago.',
     excerpt: 'Based in New York, not Chicago.',
     level: 'global',
-    levelLabel: 'Global',
+    levelLabel: 'User',
     status: 'active',
     provenance: 'user',
     sourceSpeaker: null,
@@ -208,7 +208,7 @@ describe('MemoryFocusPanelComponent', () => {
   });
 
   it('shows the thread a promoted memory came from', () => {
-    fixture.componentRef.setInput('memory', makeVm({ level: 'global', levelLabel: 'Global', chatName: 'Trip planning' }));
+    fixture.componentRef.setInput('memory', makeVm({ level: 'global', levelLabel: 'User', chatName: 'Trip planning' }));
     fixture.detectChanges();
 
     expect(fixture.nativeElement.querySelector('.focus-panel__source')?.textContent).toContain('Trip planning');
