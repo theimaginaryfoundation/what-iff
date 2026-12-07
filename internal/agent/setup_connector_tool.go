@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/google/uuid"
+
 	agenttools "github.com/theimaginaryfoundation/what-iff/internal/agent/tools"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 )
@@ -18,6 +20,16 @@ func (a *Agent) setupConnectorTool(ctx context.Context, chatCtx *chatContext, in
 	if err != nil {
 		return "", err
 	}
+	// Freeze even on cancellation/timeout: the user might have saved or attached the
+	// connector before dismissing the prompt. Do not let a later scope refresh expose it.
+	if chatCtx.connectorSetupScope == nil {
+		chatCtx.connectorSetupScope = make(map[uuid.UUID]struct{}, len(chatCtx.mcpServers))
+		for _, server := range chatCtx.mcpServers {
+			if server != nil {
+				chatCtx.connectorSetupScope[server.ID] = struct{}{}
+			}
+		}
+	}
 	out, err := a.awaitPrompt(ctx, chatCtx, models.AgentPromptSourceAgent, toolUseIDFrom(ctx), payload)
 	if err != nil {
 		return "", err
@@ -28,8 +40,12 @@ func (a *Agent) setupConnectorTool(ctx context.Context, chatCtx *chatContext, in
 		status = "cancelled"
 		if out.response.Action == models.AgentPromptAccept {
 			status = "user_confirmed"
-			instruction = "The web client reports the user completed setup. Check the attached connector inventory on the next turn before claiming tools are available. Do not ask for credentials."
+			instruction = "The web client reports the user completed setup. Newly connected tools are deferred until the next turn by the agent. Check the attached connector inventory then. Do not ask for credentials."
 		}
 	}
-	return marshalToolJSON(map[string]any{"status": status, "instruction": instruction})
+	return marshalToolJSON(map[string]any{
+		"status": status, "confirmed": status == "user_confirmed",
+		"turn_id": chatCtx.promptJob.ID.String(), "prompt_id": out.promptID.String(),
+		"new_tools_available_this_turn": false, "instruction": instruction,
+	})
 }
