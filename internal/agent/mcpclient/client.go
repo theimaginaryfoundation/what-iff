@@ -42,7 +42,7 @@ type ConnectorTool struct {
 	// UIResourceURI is the tool's MCP App view (ui://), when it has one (ADR 0x042).
 	UIResourceURI string
 	// ReadOnly and NonDestructive are the server's annotations (readOnlyHint true,
-	// destructiveHint false), read only to restrict unattended turns (ADR 0x060 §1). Both are
+	// destructiveHint false), read only to restrict unattended turns (ADR 0x061 §1). Both are
 	// false when the server says nothing, which the spec reads as a destructive write.
 	ReadOnly       bool
 	NonDestructive bool

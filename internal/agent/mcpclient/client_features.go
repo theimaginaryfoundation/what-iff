@@ -83,7 +83,7 @@ func (f ClientFeatures) encode() string {
 }
 
 // serverFeatures is what a turn claims to one connector: the turn's features, without views when
-// the connector's owner turned them off (ADR 0x060 §3).
+// the connector's owner turned them off (ADR 0x061 §3).
 func serverFeatures(server *models.MCPServer, sessions SessionState) ClientFeatures {
 	f := sessions.ClientFeatures()
 	if server != nil && server.ViewsDisabled {

@@ -59,7 +59,7 @@ In-process MCP runtime client for connector tool discovery and invocation.
   The model's tool schemas drop the fixed top-level keys and prune them from `required`, whole and only at the top level.
   The discovery cache keeps the schemas as the server sent them and strips on the way out, so editing a connector's fixed arguments applies on the next turn.
   Nothing in the package knows any server by name or URL.
-- Connector settings (ADR 0x060):
+- Connector settings (ADR 0x061):
   `newRPCRequest` sends a connector's custom headers on every request, after the ones the client sets (reserved names are refused when saved).
   `serverFeatures` drops views from what a turn claims to a connector with `ViewsDisabled`, so it is never offered MCP Apps and its discovery is cached apart.
   Discovery keeps `readOnlyHint` and `destructiveHint` as `ConnectorTool.ReadOnly` and `NonDestructive` (`annotations.go`), and reports a list cut at a cap in `DiscoveryResult.Cut`.

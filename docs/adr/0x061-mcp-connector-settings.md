@@ -1,4 +1,4 @@
-# ADR 0x060: MCP connector settings: unattended writes, interactive views, custom headers
+# ADR 0x061: MCP connector settings: unattended writes, interactive views, custom headers
 
 - **Status:** Proposed
 - **Date:** 2026-12-06

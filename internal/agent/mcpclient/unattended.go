@@ -15,7 +15,7 @@ func (s SessionState) Unattended() bool {
 }
 
 // AllowedUnattended reports whether the connector's unattended_writes setting lets a turn nobody
-// is watching run this tool (ADR 0x060 §2). Annotations only ever restrict: a tool the server
+// is watching run this tool (ADR 0x061 §2). Annotations only ever restrict: a tool the server
 // says nothing about counts as a destructive write.
 func (t ConnectorTool) AllowedUnattended(setting string) bool {
 	switch setting {

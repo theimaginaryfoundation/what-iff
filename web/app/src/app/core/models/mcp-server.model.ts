@@ -34,7 +34,7 @@ export interface MCPServer {
    * from it (issue #561). Not encrypted: never a place for credentials.
    */
   fixed_arguments?: Record<string, unknown>;
-  /** Which tools turns nobody is watching may run (ADR 0x060). */
+  /** Which tools turns nobody is watching may run (ADR 0x061). */
   unattended_writes?: MCPUnattendedWrites;
   /** True when the connector never shows interactive views (MCP Apps). */
   views_disabled?: boolean;
@@ -151,7 +151,7 @@ export interface MCPServerOAuthConfigResponse {
 }
 
 
-/** Which tools a connector lets turns nobody is watching run (ADR 0x060). */
+/** Which tools a connector lets turns nobody is watching run (ADR 0x061). */
 export type MCPUnattendedWrites = 'allow' | 'non_destructive' | 'read_only';
 
 /** A custom request header as sent to the API; omit value to keep the saved one. */

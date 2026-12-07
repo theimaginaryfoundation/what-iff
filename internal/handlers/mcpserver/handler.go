@@ -105,7 +105,7 @@ type createMCPServerRequest struct {
 	// FixedArguments is a JSON object merged into every tools/call to the connector and hidden
 	// from the model (issue #561). Absent, null and {} mean none.
 	FixedArguments json.RawMessage `json:"fixed_arguments"`
-	// Connector settings (ADR 0x060): blank unattended_writes means allow.
+	// Connector settings (ADR 0x061): blank unattended_writes means allow.
 	UnattendedWrites string                        `json:"unattended_writes"`
 	ViewsDisabled    bool                          `json:"views_disabled"`
 	CustomHeaders    []models.MCPCustomHeaderInput `json:"custom_headers"`
@@ -430,7 +430,7 @@ type updateMCPServerRequest struct {
 	// FixedArguments replaces the connector's fixed tool arguments (issue #561); null or {}
 	// clears them, and leaving it out keeps what is saved.
 	FixedArguments json.RawMessage `json:"fixed_arguments,omitempty"`
-	// Connector settings (ADR 0x060); each left out keeps what is saved.
+	// Connector settings (ADR 0x061); each left out keeps what is saved.
 	UnattendedWrites *string `json:"unattended_writes,omitempty"`
 	ViewsDisabled    *bool   `json:"views_disabled,omitempty"`
 	// CustomHeaders replaces the header list: a header without a value keeps its saved value,

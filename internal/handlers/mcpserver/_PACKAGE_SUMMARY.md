@@ -26,7 +26,7 @@ HTTP API for the MCP connector catalog — list/register user-owned connectors u
   A hostname is refused if any address it resolves to is non-public, even when others are public: the name points into an internal network, and whether it worked would depend on which answer the dialer tried first.
   This is the early, friendly error; the enforcement is the connect-time guard, which also covers DNS rebinding and connectors saved before the check existed (discovery marks those `invalid`).
 - Runtime health fields (`status`, `status_reason`, `last_checked_at`, `last_healthy_at`, `tool_count`) are read-only from this handler and updated by runtime discovery/execution paths in `internal/agent`.
-- **Connector settings (ADR 0x060, `connector_settings.go`):** `unattended_writes`, `views_disabled` and `custom_headers` on create and update; responses carry `custom_header_names` only.
+- **Connector settings (ADR 0x061, `connector_settings.go`):** `unattended_writes`, `views_disabled` and `custom_headers` on create and update; responses carry `custom_header_names` only.
   On update a header sent without a value keeps its saved value (matched case-insensitively), one left out is removed, and `null` or `[]` removes them all; validation is `models.ResolveMCPCustomHeaders`.
   A connection test sends saved header values only when `server_url` is the saved connector's server, like the OAuth token.
 - **OAuth set up from the URL (issue #517, `oauth_discovery.go`):** `POST /mcp-servers/oauth/discover` previews what an MCP server says about signing in; create/update with **`oauth_auto: true`** discovers it again and gets a client (`mcpoauth.AutoConfigure`), ignoring the endpoint, scope and PKCE fields.

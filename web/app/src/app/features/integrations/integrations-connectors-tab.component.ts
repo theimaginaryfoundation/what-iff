@@ -81,7 +81,7 @@ export class IntegrationsConnectorsTabComponent implements OnInit {
   formDefaultEnabled = signal(false);
   /** Fixed tool arguments as JSON text (issue #561); blank means none. */
   formFixedArguments = signal('');
-  /** What turns nobody is watching may run on this connector (ADR 0x060). */
+  /** What turns nobody is watching may run on this connector (ADR 0x061). */
   formUnattendedWrites = signal<MCPUnattendedWrites>('allow');
   /** Interactive views (MCP Apps) shown for this connector; saved negated as views_disabled. */
   formViewsEnabled = signal(true);
@@ -219,7 +219,7 @@ export class IntegrationsConnectorsTabComponent implements OnInit {
     this.clearTestResult();
   }
 
-  /** Loads the settings of ADR 0x060 into the form; null for a new connector's defaults. */
+  /** Loads the settings of ADR 0x061 into the form; null for a new connector's defaults. */
   private setConnectorSettingsFor(server: MCPServer | null): void {
     this.formUnattendedWrites.set(server?.unattended_writes ?? 'allow');
     this.formViewsEnabled.set(!server?.views_disabled);
