@@ -85,7 +85,9 @@ const MAX_RADIO_CHOICES = 6;
         }
 
         @case ('connector_setup') {
-          <app-connector-setup-card [payload]="p.payload" [chatId]="chatId()" (answer)="emit($event)" />
+          @for (entry of [p]; track entry.id) {
+            <app-connector-setup-card [payload]="entry.payload" [chatId]="chatId()" (answer)="emit($event)" />
+          }
         }
 
         @case ('questions') {
