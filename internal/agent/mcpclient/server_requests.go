@@ -271,6 +271,11 @@ func (c *Client) newRPCRequest(ctx context.Context, server *models.MCPServer, pa
 	if token != "" {
 		httpReq.Header.Set("Authorization", token)
 	}
+	// The connector's custom headers (ADR 0x061 §4). Names the client sets itself are refused
+	// when they are saved, so these never replace the ones above.
+	for _, h := range server.CustomHeaders {
+		httpReq.Header.Set(h.Name, h.Value)
+	}
 	return httpReq, nil
 }
 

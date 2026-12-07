@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -37,6 +38,9 @@ func getAgentToolsList(disabledTools map[string]bool, includeMoodTools bool) []r
 // a handler, is what authorises a call.
 func (a *Agent) dispatchToolUse(ctx context.Context, chatCtx *chatContext, use provider.ToolUse) (string, []*models.FileAttachment, error) {
 	if !chatCtx.toolOffered(use.Name) {
+		if reason, ok := chatCtx.withheldMCPTool(use.Name); ok {
+			return "", nil, errors.New(reason)
+		}
 		return "", nil, fmt.Errorf("tool %q is not available in this conversation", use.Name)
 	}
 	if chatCtx.builtinToolNeedsLoad(use.Name) {

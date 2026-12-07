@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/theimaginaryfoundation/what-iff/internal/modeltypes"
 )
 
 // MCPServer represents a user-configured remote MCP server.
@@ -57,6 +58,17 @@ type MCPServer struct {
 	// #561). It is stored unencrypted: credentials belong in the auth fields. Nil or empty
 	// means the connector sends nothing extra.
 	FixedArguments map[string]any `json:"fixed_arguments,omitempty"`
+
+	// UnattendedWrites is which tools turns nobody is watching may run (ADR 0x061 §2): one of
+	// the MCPUnattendedWrites values, allow when empty.
+	UnattendedWrites string `json:"unattended_writes"`
+	// ViewsDisabled stops the MCP Apps extension being claimed to this connector, even on
+	// attended turns (ADR 0x061 §3). Negated so that the zero value keeps views on.
+	ViewsDisabled bool `json:"views_disabled"`
+	// CustomHeaders are sent on every request to the server (ADR 0x061 §4). Their values are
+	// decrypted here for use and never serialized; CustomHeaderNames is what the API shows.
+	CustomHeaders     []modeltypes.MCPCustomHeader `json:"-"`
+	CustomHeaderNames []string                     `json:"custom_header_names,omitempty"`
 }
 
 const (

@@ -81,6 +81,10 @@ Orchestrates assistant behavior: user turns, OpenAI/Anthropic calls, tool execut
 - **MCP elicitation (`mcp_elicitation.go`):** `dispatchMCPToolUse` gives MCP calls an `mcpElicitor` on interactive turns, which shows a server's form or link as an agent prompt (`source = mcp_elicitation`), at most `maxElicitationsPerTurn`.
   A turn is attended when it has a prompt job (`chatContext.attended`); the same rule sets what the turn's MCP sessions claim (`sessionStateFromChatContext`, ADR 0x042 §4), so relay, job and subagent turns claim neither elicitation nor views.
   An MCP App view's own reads and tool calls claim views but not elicitation (`appViewSessions`).
+- **Unattended writes (ADR 0x061):** `discoverMCPFunctionToolSpecs` offers an unattended turn only the tools its connector's `UnattendedWrites` allows (the client refuses the rest too), while the connector's `tool_count` still counts every tool.
+  The tools it leaves out are kept on the turn (`chatContext.withheldMCPTools`) with the setting's refusal, so `dispatchToolUse` answers a call to one with that reason, not "not available".
+  `load_tools` on an unattended turn holds the same tools back (`withheld` in its result) and says why, instead of reporting them loaded.
+  A tool list cut at a cap leaves the connector active with a status reason saying how many tools are offered (`cutToolListReason`).
 - **MCP Apps (`mcp_apps.go`):** an MCP tool with a `ui://` view saves `ToolCall.App` (connector, resource, tool name, raw result); `MCPAppView` and `CallMCPAppTool` serve the chat's view endpoints, re-checking the account's connector each time.
   `UpdateMCPAppModelContext` saves a view's `ui/update-model-context` on `ToolCall.App.ModelContext` (only `content` and `structuredContent`, at most 16 KB; each update replaces the last).
   The next turns carry it after the persisted tool results (`mcp_app_context.go`), framed as the connector's report rather than instructions, for as long as the tool call is in the post-checkpoint history.
