@@ -60,7 +60,10 @@ func (h *Handler) UpdatePersonalityWithPromptHistory(w http.ResponseWriter, r *h
 		return
 	}
 	req.ID = personalityID
-	h.keepOmittedSettings(r.Context(), userID, body, &req)
+	if err := h.keepOmittedSettings(r.Context(), userID, body, &req); err != nil {
+		h.respondKeepSettingsFailed(w, userID, personalityID, err)
+		return
+	}
 
 	updated, err := store.UpdatePersonalityWithPromptHistory(r.Context(), userID, req)
 	if ent.IsNotFound(err) || errors.Is(err, datastore.ErrPersonalityNotFound) {

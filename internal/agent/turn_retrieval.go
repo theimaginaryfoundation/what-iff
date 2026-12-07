@@ -343,6 +343,8 @@ func (a *Agent) startWindowRefs(ctx context.Context, userID uuid.UUID, chat *mod
 	if store == nil || chat == nil || budget.Tokens <= 0 {
 		return a.startRetrieval(ctx, "window refs", 0, nil)
 	}
+	// The chat's budget, not the turn's: an Advanced turn replays the standard window, which pages
+	// the same today (TestHistoryPageSizeIsTheSameAtEveryDepth pins that).
 	pageSize := resolveContextBudget(chat).HistoryPageSize
 	return a.startRetrieval(ctx, "window refs", budget.Deadline, func(ctx context.Context) []models.AdditionalContextItem {
 		refs, err := store.ListChatRetrievedRefs(ctx, userID, chat.ID, chat.LastCheckpointAt, pageSize)

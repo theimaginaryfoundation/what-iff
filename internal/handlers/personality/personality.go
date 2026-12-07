@@ -240,20 +240,38 @@ func (h *Handler) attachUsageStats(ctx context.Context, userID uuid.UUID, p *mod
 // A personality PUT replaces everything else, but these were added after clients that send whole
 // personalities without them (and the app's own saves send them only when they change), so an
 // omitted key means "leave it" and only an explicit null clears it. Both PUT handlers call this.
-func (h *Handler) keepOmittedSettings(ctx context.Context, userID uuid.UUID, body []byte, req *models.Personality) {
+// A missing personality returns nil (the update reports it); any other read error is returned, so
+// the save fails rather than clear the stored settings it could not read.
+func (h *Handler) keepOmittedSettings(ctx context.Context, userID uuid.UUID, body []byte, req *models.Personality) error {
 	effortSent, loopSent := models.TurnSettingKeys(body)
 	depthSent := models.ContextDepthSent(body)
 	if effortSent && loopSent && depthSent {
-		return
+		return nil
 	}
 	stored, err := h.ds.GetPersonality(ctx, userID, req.ID)
-	if err != nil || stored == nil {
-		return // the update reports a missing personality itself
+	if ent.IsNotFound(err) || errors.Is(err, datastore.ErrPersonalityNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if stored == nil {
+		return nil
 	}
 	req.TurnSettingValues = models.KeepOmittedTurnSettings(req.TurnSettingValues, stored.TurnSettingValues, effortSent, loopSent)
 	if !depthSent {
 		req.ContextDepth = stored.ContextDepth
 	}
+	return nil
+}
+
+// respondKeepSettingsFailed answers a save whose stored settings could not be read.
+func (h *Handler) respondKeepSettingsFailed(w http.ResponseWriter, userID, personalityID uuid.UUID, err error) {
+	h.logger.Error("failed to read the stored personality; not saving, so omitted settings aren't cleared",
+		zap.String("user_id", userID.String()),
+		zap.String("personality_id", personalityID.String()),
+		zap.Error(err))
+	handlerutils.RespondWithError(w, h.logger, http.StatusInternalServerError, handlerutils.CodeNotSet, "Failed to update personality", err)
 }
 
 // UpdatePersonality updates an existing personality
@@ -295,7 +313,10 @@ func (h *Handler) UpdatePersonality(w http.ResponseWriter, r *http.Request) {
 
 	// Set the ID from URL parameter
 	req.ID = personalityID
-	h.keepOmittedSettings(r.Context(), userID, body, &req)
+	if err := h.keepOmittedSettings(r.Context(), userID, body, &req); err != nil {
+		h.respondKeepSettingsFailed(w, userID, personalityID, err)
+		return
+	}
 
 	// Update personality
 	personality, err := h.ds.UpdatePersonality(r.Context(), userID, req)
