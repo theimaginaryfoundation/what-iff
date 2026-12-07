@@ -767,12 +767,12 @@ func (c *Client) rpcCallToolOnce(ctx context.Context, server *models.MCPServer, 
 	switch {
 	case err == nil:
 	case idle.fired():
-		c.sendCancelled(parent, server, sessions, toolName, requestID, fmt.Sprintf("no response for %s", streamIdleTimeout))
+		c.sendCancelledInBackground(parent, server, sessions, toolName, requestID, fmt.Sprintf("no response for %s", streamIdleTimeout))
 	// The caller gave up (stopped or out of time) while the call was in flight. Checking the error
 	// too keeps a call that failed on its own (a 500, a bad reply) from sending a notice after the
 	// turn happened to end; the server has nothing left to stop then.
 	case parent.Err() != nil && (errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)):
-		c.sendCancelled(parent, server, sessions, toolName, requestID, "the client stopped waiting")
+		c.sendCancelledInBackground(parent, server, sessions, toolName, requestID, "the client stopped waiting")
 	}
 	return result, err
 }

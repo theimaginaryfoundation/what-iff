@@ -56,7 +56,7 @@ In-process MCP runtime client for connector tool discovery and invocation.
 - A reply that is an SSE stream is read event by event, not to the end first: a server request on it (elicitation) must be answered with a POST before the response arrives.
   `tools/call` runs on a client with no overall timeout, bounded instead by `streamIdleTimeout` (60s) of silence, which is paused while the person answers, and by the caller's context.
 - Signals around a call (`signals.go`): every `tools/call` sends `_meta.progressToken` (its request ID), so a server that reports progress only when asked keeps a long call alive.
-  When the client gives up on a call (the caller's context ends or the idle timer fires), it sends `notifications/cancelled` with the request ID, on its own short context, best effort.
+  When the client gives up on a call (the caller's context ends or the idle timer fires), it sends `notifications/cancelled` with the request ID in the background (so Stop never waits on the server), on its own short context, best effort.
   A `notifications/tools/list_changed` on a reply stream drops the connector's discovery cache, so the next turn lists again; progress messages are logged at debug, not shown.
 - A connector may carry fixed arguments (issue #561, `fixed_arguments.go`), for servers that require a parameter fixed by the deployment rather than the conversation.
   `callToolRPC` and `CallAppTool` deep-merge them into the arguments just before the call, so a call does not depend on who made it; the fixed value wins and a fixed array replaces the model's.
