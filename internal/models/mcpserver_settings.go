@@ -61,7 +61,9 @@ type MCPCustomHeaderInput struct {
 
 // ResolveMCPCustomHeaders turns the list a client sent into the headers to save: names are
 // checked and canonicalized, a nil value is taken from saved, and the limits are enforced.
-// An empty input means none.
+// An empty input means none. The connector form mirrors these rules for early feedback
+// (customHeadersError in web/app/src/app/features/integrations/custom-headers.helpers.ts);
+// change both together.
 func ResolveMCPCustomHeaders(input []MCPCustomHeaderInput, saved []modeltypes.MCPCustomHeader) ([]modeltypes.MCPCustomHeader, error) {
 	if len(input) > MaxMCPCustomHeaders {
 		return nil, fmt.Errorf("%w: at most %d custom headers", ErrMCPConnectorSettings, MaxMCPCustomHeaders)

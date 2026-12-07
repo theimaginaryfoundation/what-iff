@@ -32,7 +32,11 @@ function keepsSavedValue(row: CustomHeaderRow): boolean {
   return row.value.trim() === '' && !!row.savedName && row.savedName.toLowerCase() === row.name.trim().toLowerCase();
 }
 
-/** Why the rows can't be saved, or empty when they can: the same rules the server applies. */
+/**
+ * Why the rows can't be saved, or empty when they can. This mirrors the server's rules in
+ * `ResolveMCPCustomHeaders` (internal/models/mcpserver_settings.go), which stays the authority:
+ * change a limit, a reserved name or a character rule there and here together.
+ */
 export function customHeadersError(rows: CustomHeaderRow[]): string {
   if (rows.length > MAX_CUSTOM_HEADERS) return `At most ${MAX_CUSTOM_HEADERS} headers.`;
   const seen = new Set<string>();
@@ -59,7 +63,10 @@ export function customHeadersError(rows: CustomHeaderRow[]): string {
   return '';
 }
 
-/** The rows as the API takes them: a row keeping its saved value is sent without one. */
+/**
+ * The rows as the API takes them: a row keeping its saved value is sent without one. Call it only
+ * when `customHeadersError(rows)` is empty; it doesn't validate, and the server refuses what's left.
+ */
 export function customHeadersPayload(rows: CustomHeaderRow[]): MCPCustomHeaderInput[] {
   return rows.map((row) =>
     keepsSavedValue(row) ? { name: row.name.trim() } : { name: row.name.trim(), value: row.value.trim() }
