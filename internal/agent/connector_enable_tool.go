@@ -29,8 +29,10 @@ import (
 const (
 	// maxEnableConnectorsPerCall bounds one call; a task rarely needs more than one or two.
 	maxEnableConnectorsPerCall = 10
-	// otherConnectorsPageSize is how many of the user's other connectors are read per turn.
+	// otherConnectorsPageSize is how many of the user's other connectors are read per store call;
+	// otherInstalledConnectors pages through them, up to maxOtherConnectorsPages pages.
 	otherConnectorsPageSize = 100
+	maxOtherConnectorsPages = 10
 	// maxOtherConnectorsNamed bounds the developer-context note that names them.
 	maxOtherConnectorsNamed = 25
 	// maxEnableReasonRunes bounds the reason shown on the card.
@@ -72,12 +74,28 @@ func (a *Agent) otherInstalledConnectors(ctx context.Context, chatCtx *chatConte
 	if store == nil {
 		return nil
 	}
-	page, err := store.ListAvailableChatMCPServers(ctx, chatCtx.userID, chatCtx.chat.ID, 1, otherConnectorsPageSize, models.MCPServerFilters{})
-	if err != nil {
-		a.logger.Warn("failed to list the user's other connectors",
-			zap.String("chat_id", chatCtx.chat.ID.String()),
-			zap.Error(err))
-		return nil
+	// Read every page (up to the cap): a connector left off a later page would read as "unknown"
+	// to enable_connectors.
+	var available []any
+	for pageNum := 1; pageNum <= maxOtherConnectorsPages; pageNum++ {
+		page, err := store.ListAvailableChatMCPServers(ctx, chatCtx.userID, chatCtx.chat.ID, pageNum, otherConnectorsPageSize, models.MCPServerFilters{})
+		if err != nil {
+			a.logger.Warn("failed to list the user's other connectors",
+				zap.String("chat_id", chatCtx.chat.ID.String()),
+				zap.Int("page", pageNum),
+				zap.Error(err))
+			if pageNum == 1 {
+				return nil
+			}
+			break
+		}
+		if page == nil {
+			break
+		}
+		available = append(available, page.Results...)
+		if len(page.Results) < otherConnectorsPageSize || (page.TotalCount > 0 && len(available) >= page.TotalCount) {
+			break
+		}
 	}
 	inScope := map[uuid.UUID]struct{}{}
 	if scope, err := a.mcpServersInScope(ctx, chatCtx); err == nil {
@@ -87,7 +105,7 @@ func (a *Agent) otherInstalledConnectors(ctx context.Context, chatCtx *chatConte
 			}
 		}
 	}
-	for _, r := range page.Results {
+	for _, r := range available {
 		srv, ok := r.(*models.MCPServer)
 		if !ok || srv == nil {
 			continue

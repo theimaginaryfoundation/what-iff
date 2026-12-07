@@ -17,20 +17,25 @@ import (
 
 // memConnectorStore is the user's connectors: attached are on in the thread, the rest are not.
 type memConnectorStore struct {
-	all      []*models.MCPServer
-	attached map[uuid.UUID]bool
-	adds     []uuid.UUID
-	audits   []models.AgentConnectorEnable
+	all       []*models.MCPServer
+	attached  map[uuid.UUID]bool
+	adds      []uuid.UUID
+	audits    []models.AgentConnectorEnable
+	pagesRead int
 }
 
-func (s *memConnectorStore) ListAvailableChatMCPServers(context.Context, uuid.UUID, uuid.UUID, int, int, models.MCPServerFilters) (*models.PaginatedResponse, error) {
+func (s *memConnectorStore) ListAvailableChatMCPServers(_ context.Context, _, _ uuid.UUID, pageNum, pageSize int, _ models.MCPServerFilters) (*models.PaginatedResponse, error) {
 	var out []any
 	for _, srv := range s.all {
 		if !s.attached[srv.ID] {
 			out = append(out, srv)
 		}
 	}
-	return &models.PaginatedResponse{Results: out, TotalCount: len(out), Page: 1}, nil
+	total := len(out)
+	start := min((pageNum-1)*pageSize, total)
+	end := min(start+pageSize, total)
+	s.pagesRead++
+	return &models.PaginatedResponse{Results: out[start:end], TotalCount: total, Page: pageNum}, nil
 }
 
 func (s *memConnectorStore) AddMCPServerToChat(_ context.Context, _, _, id uuid.UUID) error {
@@ -135,6 +140,22 @@ func TestEnableConnectors_OneConnectorThatAsksMeansTheCallAsks(t *testing.T) {
 	assert.Equal(t, "declined", decode(t, o.out)["status"])
 	assert.Empty(t, h.store.adds, "a declined call attaches nothing, not even the pre-approved one")
 	assert.Empty(t, h.store.audits)
+}
+
+// A connector past the first page of the user's list is still one the agent can turn on (it
+// must not read as "unknown").
+func TestEnableConnectors_FindsConnectorsPastTheFirstPage(t *testing.T) {
+	h := newConnectorHarness(t)
+	for i := 0; i < otherConnectorsPageSize+20; i++ {
+		h.store.all = append(h.store.all, &models.MCPServer{ID: uuid.New(), Name: "Filler", Status: models.MCPServerStatusActive})
+	}
+	last := &models.MCPServer{ID: uuid.New(), Name: "Notion", Status: models.MCPServerStatusActive, AgentCanEnable: true}
+	h.store.all = append(h.store.all, last)
+
+	o := wait(t, h.enable(t, last.ID))
+	require.NoError(t, o.err)
+	assert.Equal(t, []uuid.UUID{last.ID}, h.store.adds)
+	assert.Equal(t, 2, h.store.pagesRead, "two pages hold every connector; the read stops there")
 }
 
 func TestEnableConnectors_AlreadyOnChangesNothing(t *testing.T) {
