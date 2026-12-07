@@ -141,7 +141,8 @@ func createAccountBackupTestSchema(t *testing.T, db *sql.DB) {
 			chat_messages uuid NOT NULL,
 			chat_message_generation_mood uuid,
 			chat_message_generation_expression uuid,
-			final_round_offset integer NOT NULL DEFAULT 0
+			final_round_offset integer NOT NULL DEFAULT 0,
+			preamble_commentary bool NOT NULL DEFAULT false
 		)`,
 		`CREATE TABLE chat_message_context_items (
 			id uuid PRIMARY KEY,

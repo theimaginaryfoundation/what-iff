@@ -18633,6 +18633,8 @@ export interface components {
         ChatMessage: {
             /** @description Where an assistant reply's final round starts in `message`, in bytes (ADR 0x052): the text before it was written before a tool call, and is not read aloud. Absent for a reply with no tool rounds. */
             final_round_offset?: number;
+            /** @description True when the vendor labelled all the text before `final_round_offset` commentary (the OpenAI Responses phase), a preamble the final answer restates; the chat folds it into collapsed progress notes. Absent for every other reply, whose text between tool calls is shown inline. */
+            preamble_commentary?: boolean;
             /** Format: uuid */
             id?: string;
             /** Format: uuid */

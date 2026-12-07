@@ -1515,6 +1515,7 @@ func (a *Agent) runGeneration(ctx context.Context, userID uuid.UUID, chatJob *mo
 		result.Text = streamed
 		result.FinalRoundStart = finalStart
 	}
+	result.PreambleCommentary = result.PreambleCommentary && result.FinalRoundStart > 0
 	return a.finishGeneration(ctx, userID, chatMessage, chatCtx, adapter, opts, result, toolCalls, generatedAttachments)
 }
 
@@ -3072,11 +3073,13 @@ func (a *Agent) saveAgentResponse(ctx context.Context, userID, chatID uuid.UUID,
 		ChatID:           chatID,
 		Message:          result.Text,
 		FinalRoundOffset: result.FinalRoundStart,
-		Origin:           models.MessageOriginAssistant,
-		ResponseID:       &result.ID,
-		Tokens:           result.OutputTokens,
-		ModelReasoning:   nonEmptyStringPtr(result.Reasoning),
-		AgentRun:         agentRun,
+		// Standard turns only: an Advanced run's earlier steps end in answers of their own.
+		PreambleCommentary: result.PreambleCommentary && agentRun == nil,
+		Origin:             models.MessageOriginAssistant,
+		ResponseID:         &result.ID,
+		Tokens:             result.OutputTokens,
+		ModelReasoning:     nonEmptyStringPtr(result.Reasoning),
+		AgentRun:           agentRun,
 		// A scheduled run's reply records its job (ADR 0x040); nil on every other turn.
 		JobRun:                models.JobRunFromContext(ctx),
 		GenerationModel:       generationModel,

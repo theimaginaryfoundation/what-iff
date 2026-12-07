@@ -499,6 +499,9 @@ func (d *Datastore) importBackupChatMessages(ctx context.Context, targetUserID u
 		}
 		if off := rec.FinalRoundOffset; off > 0 && off <= len(rec.Message) {
 			create.SetFinalRoundOffset(off)
+			if rec.PreambleCommentary {
+				create.SetPreambleCommentary(true)
+			}
 		}
 		if rec.JobRun != nil {
 			create.SetJobRun(rec.JobRun)

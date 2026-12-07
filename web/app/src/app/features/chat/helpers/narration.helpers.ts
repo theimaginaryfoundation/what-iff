@@ -2,10 +2,12 @@
  * Pre-tool narration in an assistant reply (ADR 0x052).
  *
  * A reply with tool rounds is stored whole: every round's text, in order, with
- * `final_round_offset` marking where the last round starts. Models narrate before a tool
- * call ("let me check your notes…") and then write a final answer that stands alone, often
- * restating that narration. The bubble shows the earlier rounds as collapsed progress notes
- * and the final round as the body, the same split read-aloud makes (speechtext.Spoken).
+ * `final_round_offset` marking where the last round starts. Only when the vendor labelled all
+ * of the earlier text commentary (`preamble_commentary`: the OpenAI Responses phase, whose
+ * final answer is written to stand alone and restates it) does the bubble fold it into
+ * collapsed progress notes, with the final round as the body. Other models put the substance
+ * of a reply between tool calls (a diagnosis, the options, a recommendation) and close with a
+ * short wrap-up, so their replies show whole, as before.
  */
 
 import { ChatMessage } from '../../../core/models/message.model';
@@ -35,16 +37,27 @@ export function finalRoundIndex(text: string, byteOffset: number | null | undefi
   return index;
 }
 
+type FoldableMessage = Pick<ChatMessage, 'origin' | 'message' | 'final_round_offset' | 'preamble_commentary'>;
+
 /**
- * What Copy puts on the clipboard: a reply's final answer when narration comes before it (the
- * stored answer, also while the bubble is still typing it in), otherwise what is shown, or the
- * stored text when nothing is shown yet. Export keeps the whole reply.
+ * Where a saved reply's narration folds away (a string index), or null when the reply shows
+ * whole: not an assistant reply, no final-round offset, or text before it that the vendor did
+ * not label commentary (every non-OpenAI reply, and every reply saved before the label).
  */
-export function messageCopyText(message: Pick<ChatMessage, 'origin' | 'message' | 'final_round_offset'>, shown: string): string {
-  const full = message.message ?? '';
-  const index = message.origin === 'Assistant' ? finalRoundIndex(full, message.final_round_offset) : null;
-  if (index !== null) return full.slice(index).trim();
-  return shown.trim() ? shown : full;
+export function foldedNarrationIndex(message: FoldableMessage): number | null {
+  if (message.origin !== 'Assistant' || !message.preamble_commentary) return null;
+  return finalRoundIndex(message.message ?? '', message.final_round_offset);
+}
+
+/**
+ * What Copy puts on the clipboard: a reply's final answer when its narration is folded away
+ * (the stored answer, also while the bubble is still typing it in), otherwise what is shown, or
+ * the stored text when nothing is shown yet. Export keeps the whole reply.
+ */
+export function messageCopyText(message: FoldableMessage, shown: string): string {
+  const index = foldedNarrationIndex(message);
+  if (index !== null) return (message.message ?? '').slice(index).trim();
+  return shown.trim() ? shown : (message.message ?? '');
 }
 
 /**
