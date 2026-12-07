@@ -58,6 +58,7 @@ func (a *Agent) prepareTurnMCPToolSpecs(ctx context.Context, chatCtx *chatContex
 	servers := a.getChatMCPServers(ctx, userID, chatID, ritualIDs)
 	if chatCtx != nil {
 		chatCtx.mcpRitualIDs = ritualIDs
+		servers = chatCtx.filterConnectorSetupScope(servers)
 	}
 	loadedByServer := map[uuid.UUID][]string{}
 	if a.ds != nil {
@@ -106,10 +107,27 @@ func (a *Agent) mcpServersInScope(ctx context.Context, chatCtx *chatContext) ([]
 	if !allowlistAdmitsMCP(chatCtx.toolAllowlist) {
 		return nil, nil
 	}
-	if len(chatCtx.mcpServers) > 0 {
-		return chatCtx.mcpServers, nil
+	if chatCtx.connectorSetupScope != nil || len(chatCtx.mcpServers) > 0 {
+		return chatCtx.filterConnectorSetupScope(chatCtx.mcpServers), nil
 	}
 	return a.resolveChatMCPServers(ctx, chatCtx.userID, chatCtx.chat.ID, chatCtx.mcpRitualIDs)
+}
+
+// filterConnectorSetupScope keeps a setup card from expanding the active turn's MCP
+// inventory through a cache miss, context rebuild or skill refresh.
+func (c *chatContext) filterConnectorSetupScope(servers []*models.MCPServer) []*models.MCPServer {
+	if c.connectorSetupScope == nil {
+		return servers
+	}
+	var allowed []*models.MCPServer
+	for _, server := range servers {
+		if server != nil {
+			if _, ok := c.connectorSetupScope[server.ID]; ok {
+				allowed = append(allowed, server)
+			}
+		}
+	}
+	return allowed
 }
 
 // resolveChatMCPServers merges the thread-attached connectors with those linked to the given
