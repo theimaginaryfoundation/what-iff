@@ -74,3 +74,33 @@ func TestOpenAIAdapterScopeTools(t *testing.T) {
 	require.NotNil(t, got[0].OfWebSearch)
 	require.Equal(t, "recall", got[1].OfFunction.Name)
 }
+
+func TestScopedToolListAdd(t *testing.T) {
+	list := newScopedToolList([]string{"a", ""}, func(s string) string { return s })
+	list.add([]string{"b", "a", "", "b"})
+	require.Equal(t, []string{"a", "", "b"}, list.scope(nil), "names it has, and non-function tools, are skipped")
+}
+
+func TestAdaptersTakeToolsMidTurn(t *testing.T) {
+	// A tool added mid-turn is scoped like the ones the adapter was built with: hidden until loaded.
+	cc := func(name string) openai.ChatCompletionToolUnionParam {
+		return OpenAIChatCompletionFunctionTool(name, "d", map[string]any{}, nil)
+	}
+	local := NewLocalAdapter(nil, openai.ChatCompletionNewParams{}, []openai.ChatCompletionToolUnionParam{cc("recall")}, nil)
+	require.True(t, local.AddChatCompletionTools([]openai.ChatCompletionToolUnionParam{cc("mcp__cal__list")}))
+	local.ScopeTools(hideNamed("mcp__cal__list"))
+	require.Equal(t, []string{"recall"}, chatCompletionToolNames(local.params.Tools))
+	local.ScopeTools(hideNamed())
+	require.Equal(t, []string{"recall", "mcp__cal__list"}, chatCompletionToolNames(local.params.Tools))
+
+	claude := NewClaudeAdapter(nil, anthropic.MessageNewParams{}, []anthropic.ToolUnionParam{ClaudeFunctionTool("recall", "d", map[string]any{}, nil, false)}, false, nil, nil)
+	require.True(t, claude.AddClaudeTools([]anthropic.ToolUnionParam{ClaudeFunctionTool("mcp__cal__list", "d", map[string]any{}, nil, false)}))
+	claude.ScopeTools(hideNamed())
+	require.Len(t, claude.params.Tools, 2)
+	require.Equal(t, "mcp__cal__list", claudeToolName(claude.params.Tools[1]))
+
+	oa := NewOpenAIAdapter(nil, responses.ResponseNewParams{Tools: []responses.ToolUnionParam{{OfFunction: &responses.FunctionToolParam{Name: "recall"}}}})
+	require.True(t, oa.AddResponsesTools([]responses.ToolUnionParam{{OfFunction: &responses.FunctionToolParam{Name: "mcp__cal__list"}}}))
+	oa.ScopeTools(hideNamed())
+	require.Len(t, oa.CurrentParams().Tools, 2)
+}

@@ -372,7 +372,7 @@ func jobListItem(j *models.AgentJob) listItem {
 	return item
 }
 
-func (t *ListTool) listMCPServers(ctx context.Context, chat *models.Chat, scope MCPScopeFunc) (string, error) {
+func (t *ListTool) listMCPServers(ctx context.Context, chat *models.Chat, scope MCPScopeFunc, otherConnectors func(context.Context) []*models.MCPServer) (string, error) {
 	var servers []*models.MCPServer
 	var err error
 	if scope != nil {
@@ -448,6 +448,12 @@ func (t *ListTool) listMCPServers(ctx context.Context, chat *models.Chat, scope 
 	if len(items) > 0 && failedDiscovery > 0 && failedDiscovery < len(items) {
 		result.Note = joinNotes(result.Note, fmt.Sprintf("%d server(s) are currently unavailable for MCP tool discovery.", failedDiscovery))
 	}
+	if otherConnectors != nil {
+		result.OtherInstalled = otherInstalledItems(otherConnectors(ctx))
+		if len(result.OtherInstalled) > 0 {
+			result.Note = joinNotes(result.Note, fmt.Sprintf("other_installed are the user's connectors that are not on in this thread; their tools are not listed. If a task needs one, ask for it with %s.", EnableConnectorsToolSpec.Name))
+		}
+	}
 	return marshalToolResult(result, listToolName)
 }
 
@@ -478,4 +484,27 @@ func normalizeFileScope(raw string) string {
 	default:
 		return listFileScopeAll
 	}
+}
+
+// otherInstalledItems lists connectors that are not on in the thread: what the model needs to
+// choose one for enable_connectors, without discovering their tools.
+func otherInstalledItems(servers []*models.MCPServer) []listItem {
+	items := make([]listItem, 0, len(servers))
+	for _, s := range servers {
+		if s == nil {
+			continue
+		}
+		item := listItem{
+			ID:          s.ID.String(),
+			Name:        s.Name,
+			Description: s.Description,
+			Status:      strings.TrimSpace(s.Status),
+		}
+		if s.AgentCanEnable {
+			yes := true
+			item.TurnsOnWithoutAsking = &yes
+		}
+		items = append(items, item)
+	}
+	return items
 }

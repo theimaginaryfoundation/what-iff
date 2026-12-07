@@ -11,12 +11,24 @@ import (
 	"go.uber.org/zap"
 )
 
+// draftCleared returns job, read back by UpdateJob before ClearJobDraftDeltas ran, as it stands
+// after the clear. UpdateJob returns the row with its drafts, and the next phase's whole-row
+// UpdateJob of that copy would write the full draft back onto the finished job.
+func draftCleared(job *models.Job) *models.Job {
+	job.DraftDeltas = nil
+	job.DraftReasoning = nil
+	return job
+}
+
 func (a *Agent) advanceChatJobStatus(ctx context.Context, chatJob *models.Job, status models.JobStatus) error {
 	if chatJob == nil {
 		return nil
 	}
 	toSave := *chatJob
 	toSave.Status = status
+	// A status change never writes the reply draft: UpdateJob writes a non-empty DraftDeltas, and
+	// this copy may hold a draft the turn has since cleared (see draftCleared).
+	toSave.DraftDeltas = nil
 	updated, err := a.ds.UpdateJob(ctx, chatJob.UserID, toSave)
 	if err != nil {
 		return fmt.Errorf("update job status %s: %w", status, err)
@@ -51,7 +63,7 @@ func (a *Agent) persistInferencePhase(ctx context.Context, chatJob *models.Job, 
 	if err := a.ds.ClearJobDraftDeltas(ctx, chatJob.UserID, chatJob.ID); err != nil {
 		return fmt.Errorf("failed to clear job draft deltas: %w", err)
 	}
-	*chatJob = *updated
+	*chatJob = *draftCleared(updated)
 
 	a.persistUserTurnAndChatAfterInference(ctx, chatJob.UserID, chatMessage, chat, chatCtx, result, persistUserTurnUpdate)
 	// Only now wake the turns queued behind this one: the chat's response chain is saved.
@@ -178,7 +190,7 @@ func (a *Agent) advanceJobInferenceComplete(ctx context.Context, chatJob *models
 	if err := a.ds.ClearJobDraftDeltas(ctx, chatJob.UserID, chatJob.ID); err != nil {
 		return fmt.Errorf("failed to clear job draft deltas: %w", err)
 	}
-	*chatJob = *updated
+	*chatJob = *draftCleared(updated)
 	a.noteTurnJobStatus(chatJob)
 	return nil
 }

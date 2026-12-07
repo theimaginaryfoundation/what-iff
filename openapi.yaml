@@ -13348,6 +13348,11 @@ components:
             returned. Omitted when none are set.
         default_enabled:
           type: boolean
+        agent_can_enable:
+          type: boolean
+          description: |
+            Lets an agent turn this connector on in a thread (the enable_connectors tool) without asking first.
+            Off by default: the person approves each time.
         ritual_ids:
           type: array
           items:
@@ -13368,6 +13373,7 @@ components:
         - server_url
         - status
         - default_enabled
+        - agent_can_enable
         - created_at
         - updated_at
 
@@ -13441,6 +13447,11 @@ components:
             bytes. Every header needs a value.
         default_enabled:
           type: boolean
+        agent_can_enable:
+          type: boolean
+          description: |
+            Lets an agent turn this connector on in a thread (the enable_connectors tool) without asking first.
+            Off by default: the person approves each time.
       required:
         - name
         - description
@@ -13526,6 +13537,11 @@ components:
             what is saved.
         default_enabled:
           type: boolean
+        agent_can_enable:
+          type: boolean
+          description: |
+            Lets an agent turn this connector on in a thread (the enable_connectors tool) without asking first.
+            Off by default: the person approves each time.
         ritual_ids:
           type: array
           items:
@@ -13705,6 +13721,13 @@ components:
             Where an assistant reply's final round starts in `message`, in bytes (ADR
             0x052): the text before it was written before a tool call, and is not read
             aloud. Absent for a reply with no tool rounds.
+        preamble_commentary:
+          type: boolean
+          description: >-
+            True when the vendor labelled all the text before `final_round_offset`
+            commentary (the OpenAI Responses phase), a preamble the final answer restates;
+            the chat folds it into collapsed progress notes. Absent for every other reply,
+            whose text between tool calls is shown inline.
         id:
           type: string
           format: uuid

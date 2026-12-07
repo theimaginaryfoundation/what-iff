@@ -132,6 +132,7 @@ func (d *Datastore) toMCPServerModel(e *ent.MCPServer) *models.MCPServer {
 		StatusReason:               strings.TrimSpace(e.StatusReason),
 		ErrorMessage:               errorMessage,
 		DefaultEnabled:             e.DefaultEnabled,
+		AgentCanEnable:             e.AgentCanEnable,
 		FixedArguments:             e.FixedArguments,
 		UnattendedWrites:           e.UnattendedWrites,
 		ViewsDisabled:              e.ViewsDisabled,
@@ -192,6 +193,7 @@ func (d *Datastore) CreateMCPServer(ctx context.Context, userID uuid.UUID, serve
 		SetAuthMode(strings.TrimSpace(server.AuthMode)).
 		SetStatus(models.MCPServerStatusActive).
 		SetDefaultEnabled(server.DefaultEnabled).
+		SetAgentCanEnable(server.AgentCanEnable).
 		SetOwnerID(userID)
 
 	if len(server.FixedArguments) > 0 {
@@ -490,7 +492,8 @@ func (d *Datastore) UpdateMCPServer(ctx context.Context, userID uuid.UUID, serve
 		SetOauthIssParamSupported(server.OAuthIssParamSupported).
 		SetOauthClientRegistration(strings.TrimSpace(server.OAuthClientRegistration)).
 		SetOauthTokenAuthMethod(strings.TrimSpace(server.OAuthTokenAuthMethod)).
-		SetDefaultEnabled(server.DefaultEnabled)
+		SetDefaultEnabled(server.DefaultEnabled).
+		SetAgentCanEnable(server.AgentCanEnable)
 
 	if len(server.FixedArguments) > 0 {
 		update.SetFixedArguments(server.FixedArguments)

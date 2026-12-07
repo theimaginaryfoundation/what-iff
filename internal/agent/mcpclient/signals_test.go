@@ -228,9 +228,8 @@ func waitForCancelled(t *testing.T, s *signalsServer) []map[string]any {
 
 func TestToolCall_SlowCancelNoticeDoesNotHoldUpTheCaller(t *testing.T) {
 	release := make(chan struct{})
-	t.Cleanup(func() { close(release) })
 	started := make(chan struct{})
-	slowNotice := make(chan struct{})
+	noticeArrived := make(chan struct{})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		var msg map[string]any
@@ -238,8 +237,8 @@ func TestToolCall_SlowCancelNoticeDoesNotHoldUpTheCaller(t *testing.T) {
 		id, hasID := msg["id"]
 		switch msg["method"] {
 		case "notifications/cancelled":
+			close(noticeArrived)
 			<-release // the server takes as long as it likes to accept the notice
-			close(slowNotice)
 			w.WriteHeader(http.StatusAccepted)
 			return
 		case "initialize":
@@ -262,7 +261,9 @@ func TestToolCall_SlowCancelNoticeDoesNotHoldUpTheCaller(t *testing.T) {
 		case <-release:
 		}
 	}))
-	t.Cleanup(srv.Close)
+	// One cleanup, in order: release the parked handlers, then close the server, which waits
+	// for them to return.
+	t.Cleanup(func() { close(release); srv.Close() })
 	c := New(loopbackHTTPClient(), nil)
 	server := signalsConnector(srv.URL)
 
@@ -272,4 +273,9 @@ func TestToolCall_SlowCancelNoticeDoesNotHoldUpTheCaller(t *testing.T) {
 	_, err := c.CallToolByFullNameWithSessionStateDetailed(ctx, []*models.MCPServer{server}, "mcp__"+connectorPrefix(server)+"__work", json.RawMessage(`{}`), make(SessionState))
 	require.Error(t, err)
 	assert.Less(t, time.Since(begun), time.Second, "Stop returns at once; the notice goes out in the background")
+	select {
+	case <-noticeArrived:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the cancel notice never reached the server")
+	}
 }

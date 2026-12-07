@@ -29,6 +29,7 @@ describe('IntegrationsConnectorsTabComponent', () => {
       auth_mode: 'header' as const,
       status: 'active',
       default_enabled: false,
+      agent_can_enable: false,
       created_at: '2026-01-01T00:00:00Z',
       updated_at: '2026-01-01T00:00:00Z',
       ...overrides
@@ -215,6 +216,7 @@ describe('IntegrationsConnectorsTabComponent', () => {
       oauth_scopes: ['openid', 'email'],
       oauth_pkce_policy: 'required',
       default_enabled: true,
+      agent_can_enable: true,
       ritual_ids: ['r1']
     })));
 
@@ -226,6 +228,7 @@ describe('IntegrationsConnectorsTabComponent', () => {
     expect(component.formOAuthPKCEPolicy()).toBe('required');
     expect(component.formOAuthSetup()).toBe('manual');
     expect(component.formDefaultEnabled()).toBe(true);
+    expect(component.formAgentCanEnable()).toBe(true);
     expect(component.selectedRitualIds()).toEqual(['r1']);
   });
 
@@ -287,6 +290,7 @@ describe('IntegrationsConnectorsTabComponent', () => {
       auth_mode: 'header',
       authentication: 'token',
       default_enabled: true,
+      agent_can_enable: false,
       oauth_auth_url: undefined,
       oauth_token_url: undefined,
       oauth_client_id: undefined,
@@ -386,10 +390,12 @@ describe('IntegrationsConnectorsTabComponent', () => {
     component.formClearOAuthClientSecret.set(true);
     component.formOAuthScopes.set('a b');
     component.selectedRitualIds.set(['r1', 'r2']);
+    component.formAgentCanEnable.set(true);
 
     await component.save();
 
     expect(mcpServerService.updateMCPServer).toHaveBeenCalledWith('edit-id', expect.objectContaining({
+      agent_can_enable: true,
       authentication: null,
       oauth_client_secret: null,
       ritual_ids: ['r1', 'r2'],

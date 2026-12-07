@@ -6,6 +6,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/theimaginaryfoundation/what-iff/internal/agent/provider"
+	"github.com/theimaginaryfoundation/what-iff/internal/agent/tools"
 	"github.com/theimaginaryfoundation/what-iff/internal/memoryutil"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"go.uber.org/zap"
@@ -156,4 +157,19 @@ func decodeExtractedMemories(chatCtx *chatContext, raw []byte) ([]models.Extract
 		return nil, err
 	}
 	return out.Memories, nil
+}
+
+// createMemoryNames are the user's name as the model is told it (contextUserName) and the chat's
+// personality name, so create_memory keeps both out of entity pages (ADR 0x059). A lookup that fails
+// leaves its name empty: the save still works, only that name is not recognised.
+func (a *Agent) createMemoryNames(ctx context.Context, chatCtx *chatContext) tools.SaveNames {
+	var names tools.SaveNames
+	if a.ds == nil || chatCtx == nil || chatCtx.chat == nil {
+		return names
+	}
+	if user, err := a.ds.GetUserByID(ctx, chatCtx.userID); err == nil && user != nil {
+		names.User = a.contextUserName(ctx, user)
+	}
+	names.Assistant = a.resolvePersonalityName(ctx, chatCtx.userID, chatCtx.chat.PersonalityID)
+	return names
 }

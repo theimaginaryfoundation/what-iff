@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/theimaginaryfoundation/what-iff/internal/agent/mcpclient"
 	"github.com/theimaginaryfoundation/what-iff/internal/agent/provider"
+	agenttools "github.com/theimaginaryfoundation/what-iff/internal/agent/tools"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 )
 
@@ -164,4 +165,38 @@ func TestDispatch_WithheldToolGetsTheSettingsReason(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), `"When nobody is watching" setting is "Only read"`)
 	assert.NotContains(t, err.Error(), "not available in this conversation")
+}
+
+// A connector an agent turns on mid-turn, on a turn nobody watches (a job, webhook or relay run),
+// is filtered like the turn's own: tools its unattended_writes setting excludes are not offered,
+// and their names keep the setting's reason for dispatch.
+func TestEnableConnectors_MidTurnUnattendedWithholdsWhatTheSettingExcludes(t *testing.T) {
+	srv := annotatedToolServer(t)
+	a := &Agent{mcpClient: mcpclient.New(loopbackMCPHTTPClient(), nil)}
+	server := &models.MCPServer{ID: uuid.New(), Name: "ops", ServerURL: srv.URL, Status: models.MCPServerStatusActive, UnattendedWrites: models.MCPUnattendedWritesReadOnly, AgentCanEnable: true}
+	var added []string
+	chatCtx := &chatContext{
+		userID:       uuid.New(),
+		offeredTools: map[string]struct{}{},
+		addLateTools: func(specs []agenttools.FunctionToolSpec) bool {
+			for _, s := range specs {
+				added = append(added, s.Name)
+			}
+			return true
+		},
+	}
+	require.False(t, chatCtx.attended())
+
+	toolsByServer, _, usableNow := a.registerEnabledConnectorTools(context.Background(), chatCtx, []*models.MCPServer{server})
+	require.True(t, usableNow)
+	require.Len(t, added, 1)
+	assert.True(t, strings.HasSuffix(added[0], "__read"), added[0])
+	assert.Equal(t, added, toolsByServer[server.ID], "the result lists only what was offered")
+	assert.Contains(t, chatCtx.offeredTools, added[0])
+
+	require.Len(t, chatCtx.withheldMCPTools, 2)
+	for name, reason := range chatCtx.withheldMCPTools {
+		assert.NotContains(t, chatCtx.offeredTools, name)
+		assert.Contains(t, reason, `"When nobody is watching" setting is "Only read"`, name)
+	}
 }

@@ -88,6 +88,11 @@ func (ChatMessage) Fields() []ent.Field {
 		field.Int("final_round_offset").
 			Default(0).
 			NonNegative(),
+		// True when the vendor labelled all the text before final_round_offset commentary
+		// (OpenAI Responses phase), which the final answer restates: the chat folds it into
+		// collapsed progress notes. False for other replies and every message before it.
+		field.Bool("preamble_commentary").
+			Default(false),
 		field.Bool("bookmarked").
 			Default(false).
 			Comment("User-flagged bookmark for navigating long threads; either origin can be bookmarked."),

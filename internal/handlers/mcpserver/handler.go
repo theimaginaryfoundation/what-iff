@@ -92,6 +92,7 @@ type createMCPServerRequest struct {
 	AuthMode          string   `json:"auth_mode"`
 	Authentication    string   `json:"authentication"`
 	DefaultEnabled    bool     `json:"default_enabled"`
+	AgentCanEnable    bool     `json:"agent_can_enable"`
 	OAuthAuthURL      string   `json:"oauth_auth_url"`
 	OAuthTokenURL     string   `json:"oauth_token_url"`
 	OAuthClientID     string   `json:"oauth_client_id"`
@@ -205,6 +206,7 @@ func (h *Handler) CreateMCPServer(w http.ResponseWriter, r *http.Request) {
 		AuthMode:          authMode,
 		AuthToken:         strings.TrimSpace(req.Authentication),
 		DefaultEnabled:    req.DefaultEnabled,
+		AgentCanEnable:    req.AgentCanEnable,
 		OAuthAuthURL:      strings.TrimSpace(req.OAuthAuthURL),
 		OAuthTokenURL:     strings.TrimSpace(req.OAuthTokenURL),
 		OAuthClientID:     strings.TrimSpace(req.OAuthClientID),
@@ -417,6 +419,7 @@ type updateMCPServerRequest struct {
 	AuthMode          *string             `json:"auth_mode,omitempty"`
 	Authentication    nullableStringField `json:"authentication,omitempty"`
 	DefaultEnabled    *bool               `json:"default_enabled,omitempty"`
+	AgentCanEnable    *bool               `json:"agent_can_enable,omitempty"`
 	RitualIDs         *[]uuid.UUID        `json:"ritual_ids,omitempty"`
 	OAuthAuthURL      *string             `json:"oauth_auth_url,omitempty"`
 	OAuthTokenURL     *string             `json:"oauth_token_url,omitempty"`
@@ -498,6 +501,9 @@ func (h *Handler) UpdateMCPServer(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.DefaultEnabled != nil {
 		updated.DefaultEnabled = *req.DefaultEnabled
+	}
+	if req.AgentCanEnable != nil {
+		updated.AgentCanEnable = *req.AgentCanEnable
 	}
 	if req.AuthMode != nil {
 		updated.AuthMode = strings.TrimSpace(*req.AuthMode)

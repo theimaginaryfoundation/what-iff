@@ -339,7 +339,7 @@ func (b *messageContextBuilder) buildHistoryContext(ctx context.Context, userID 
 	if basePrompt == "" {
 		basePrompt = baseSystemPrompt
 	}
-	sysText := mergePrompts(basePrompt, chat.SystemPrompt)
+	sysText := joinSystemPrompt(basePrompt, chat.SystemPrompt)
 	modelCtx.Append(provider.SegmentKindSystemPrompt, provider.RoleDeveloper, sysText, true)
 
 	if chat.CheckpointSummary != "" {
@@ -727,6 +727,15 @@ func appendMergedAdditionalContext(modelCtx *provider.ModelContext, items []mode
 	}
 }
 
-func mergePrompts(prompts ...string) string {
-	return strings.Join(prompts, "\n\n")
+// joinSystemPrompt is the system prompt a turn or sub-agent starts with: the base prompt, then the
+// personality prompt under personalityPromptHeading, then systemPromptBoundaryNote saying which
+// part is which, so the model neither treats its personality prompt as fixed app rules nor thinks
+// update_personality can rewrite the base. The framing is added here, where the two are joined,
+// and not in the base text, so it holds when a deployment replaces the base norms. With no
+// personality prompt there is nothing to tell apart, and the base is sent as it always was.
+func joinSystemPrompt(base, personality string) string {
+	if strings.TrimSpace(personality) == "" {
+		return base + "\n\n" + personality
+	}
+	return base + "\n\n" + personalityPromptHeading + personality + "\n\n" + systemPromptBoundaryNote
 }

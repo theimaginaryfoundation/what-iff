@@ -179,3 +179,26 @@ func TestCreateMemoryTool_SandboxReportsNoEntityPages(t *testing.T) {
 	require.NotContains(t, out, `"entities"`)
 	require.NoError(t, mock.ExpectationsWereMet())
 }
+
+// The user and the personality never get an entity page: with SaveNames, a memory filed only under
+// them is saved with a note and no page lookup at all.
+func TestCreateMemoryToolAs_UserAndAssistantGetNoPage(t *testing.T) {
+	t.Parallel()
+	tool, mock := newCreateMemoryTestTool(t)
+	chat := &models.Chat{ID: uuid.New(), UserID: uuid.New()}
+
+	mock.ExpectBegin()
+	mock.ExpectQuery("SELECT .* FROM `chats`").WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(chat.ID))
+	mock.ExpectExec("INSERT INTO `memories`").WillReturnResult(sqlmock.NewResult(1, 1))
+	mock.ExpectExec("INSERT INTO `embeddings`").WillReturnResult(sqlmock.NewResult(1, 1))
+	mock.ExpectCommit()
+
+	out, err := tool.CreateMemoryToolAs(context.Background(), chat, models.MemoryOrigin{Provenance: models.MemoryProvenanceUser},
+		SaveNames{User: "Sam Carter", Assistant: "Wren"},
+		[]byte(`{"content":"Sam prefers blunt code reviews","scope":"User","about":["Sam","Wren"]}`))
+	require.NoError(t, err)
+	require.Contains(t, out, `"success":true`)
+	require.Contains(t, out, `"note":"facts about the user or yourself need no subject, so it is kept as a memory only"`)
+	require.NotContains(t, out, `"entities"`)
+	require.NoError(t, mock.ExpectationsWereMet(), "no entity page is read or written")
+}

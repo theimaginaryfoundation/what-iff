@@ -152,9 +152,18 @@ func (a *Agent) resolveChatMCPServers(ctx context.Context, userID, chatID uuid.U
 	return servers, nil
 }
 
+// discoverMCPFunctionToolSpecs is the tools the turn's connectors offer, and the ones withheld
+// from a turn nobody watches (full name -> why), recording each connector's health.
 func (a *Agent) discoverMCPFunctionToolSpecs(ctx context.Context, userID uuid.UUID, servers []*models.MCPServer, sessions mcpclient.SessionState) ([]agenttools.FunctionToolSpec, map[string]string) {
+	specs, withheld, _ := a.discoverMCPToolsWithSpecs(ctx, userID, servers, sessions)
+	return specs, withheld
+}
+
+// discoverMCPToolsWithSpecs is discoverMCPFunctionToolSpecs that also returns the discovery itself
+// (which connector each tool belongs to, and each failed connector's error).
+func (a *Agent) discoverMCPToolsWithSpecs(ctx context.Context, userID uuid.UUID, servers []*models.MCPServer, sessions mcpclient.SessionState) ([]agenttools.FunctionToolSpec, map[string]string, mcpclient.DiscoveryResult) {
 	if a.mcpClient == nil || len(servers) == 0 {
-		return nil, nil
+		return nil, nil, mcpclient.DiscoveryResult{}
 	}
 	out, discoverErr := a.mcpClient.DiscoverToolsWithSessionState(ctx, userID, servers, sessions)
 	if discoverErr != nil {
@@ -230,7 +239,7 @@ func (a *Agent) discoverMCPFunctionToolSpecs(ctx context.Context, userID uuid.UU
 		_ = a.ds.UpdateMCPServerRuntimeState(ctx, userID, s.ID, s.Status, s.StatusReason, 0, &now, s.LastHealthyAt)
 	}
 
-	return specs, withheld
+	return specs, withheld, out
 }
 
 // cutToolListReason is the connector's status reason when its tools/list stopped at a cap (ADR

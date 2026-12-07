@@ -3,6 +3,7 @@ package provider
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/openai/openai-go/v3"
 	"github.com/openai/openai-go/v3/responses"
@@ -27,6 +28,8 @@ type OpenAIAdapter struct {
 	// reasoning collects reasoning summaries from every call this turn (only present when a
 	// reasoning effort asked for them; ADR 0x026).
 	reasoning reasoningLog
+	// commentary tracks whether the text of rounds that called tools was all phase:commentary.
+	commentary commentaryLog
 	// liveReasoning streams summary deltas as they arrive (see SetReasoningStream).
 	liveReasoning reasoningRelay
 	usageLog
@@ -59,6 +62,9 @@ func (a *OpenAIAdapter) Call(ctx context.Context) (*GenerateResponse, []ToolUse,
 	toolUses := extractOpenAIToolUses(resp)
 	if len(toolUses) == 0 {
 		return a.toGenerateResponse(resp), nil, nil
+	}
+	for _, msg := range openAIOutputMessages(resp) {
+		a.commentary.round(msg.text, msg.phase == responses.ResponseOutputMessagePhaseCommentary)
 	}
 
 	return nil, toolUses, nil
@@ -109,6 +115,35 @@ func (a *OpenAIAdapter) sendOnce(ctx context.Context) (*responses.Response, erro
 func (a *OpenAIAdapter) toGenerateResponse(resp *responses.Response) *GenerateResponse {
 	out := OpenAIToGenerateResponse(resp)
 	out.Reasoning = a.reasoning.String()
+	out.PreambleCommentary = a.commentary.only()
+	return out
+}
+
+// openAIOutputMessage is one assistant message of a response: its text and the phase the
+// vendor gave it ("commentary", "final_answer", or none on models without phases).
+type openAIOutputMessage struct {
+	text  string
+	phase responses.ResponseOutputMessagePhase
+}
+
+func openAIOutputMessages(resp *responses.Response) []openAIOutputMessage {
+	if resp == nil {
+		return nil
+	}
+	var out []openAIOutputMessage
+	for _, item := range resp.Output {
+		if item.Type != "message" {
+			continue
+		}
+		msg := item.AsMessage()
+		var text strings.Builder
+		for _, part := range msg.Content {
+			if part.Type == "output_text" {
+				text.WriteString(part.Text)
+			}
+		}
+		out = append(out, openAIOutputMessage{text: text.String(), phase: msg.Phase})
+	}
 	return out
 }
 
@@ -250,6 +285,12 @@ func extractOpenAIToolUses(resp *responses.Response) []ToolUse {
 }
 
 // ScopeTools implements ToolScoper.
+// AddResponsesTools implements ResponsesToolAdder.
+func (a *OpenAIAdapter) AddResponsesTools(tools []responses.ToolUnionParam) bool {
+	a.tools.add(tools)
+	return true
+}
+
 func (a *OpenAIAdapter) ScopeTools(hidden func(name string) bool) {
 	a.params.Tools = a.tools.scope(hidden)
 }

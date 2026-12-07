@@ -46,6 +46,7 @@ type MCPServer struct {
 	StatusReason               string      `json:"status_reason,omitempty"`
 	ErrorMessage               string      `json:"error_message,omitempty"`
 	DefaultEnabled             bool        `json:"default_enabled"`
+	AgentCanEnable             bool        `json:"agent_can_enable"` // enable_connectors may attach it without asking
 	RitualIDs                  []uuid.UUID `json:"ritual_ids,omitempty"`
 	LastCheckedAt              *time.Time  `json:"last_checked_at,omitempty"`
 	LastHealthyAt              *time.Time  `json:"last_healthy_at,omitempty"`
@@ -145,3 +146,19 @@ type MCPOAuthTokenSet struct {
 	AuthenticatedAt       *time.Time
 	LastRefreshAt         *time.Time
 }
+
+// AgentConnectorEnable is an audit record of connectors an agent turned on for a thread
+// (enable_connectors).
+type AgentConnectorEnable struct {
+	UserID       uuid.UUID
+	ChatID       uuid.UUID
+	MCPServerIDs []uuid.UUID
+	Names        []string
+	// PromptID is the approval the person gave; nil when PreApproved.
+	PromptID uuid.UUID
+	// PreApproved: every connector was set to let agents turn it on without asking.
+	PreApproved bool
+}
+
+// AgentConnectorActionEnable is the audit action of AgentConnectorEnable.
+const AgentConnectorActionEnable = "agent_enable"

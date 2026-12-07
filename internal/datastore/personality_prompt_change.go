@@ -10,7 +10,6 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/ent/mood"
 	"github.com/theimaginaryfoundation/what-iff/ent/personality"
 	"github.com/theimaginaryfoundation/what-iff/ent/personalitypromptchange"
-	"github.com/theimaginaryfoundation/what-iff/ent/schema"
 	"github.com/theimaginaryfoundation/what-iff/ent/user"
 	"github.com/theimaginaryfoundation/what-iff/internal/i18n"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
@@ -93,40 +92,8 @@ func (d *Datastore) UpdatePersonalityWithPromptHistory(ctx context.Context, user
 		}
 	}
 
-	history := buildScratchpadHistory(currentPersonality.Scratchpad, currentPersonality.ScratchpadHistory)
-	update := tx.Personality.UpdateOneID(personalityModel.ID).
-		SetName(personalityModel.Name).
-		SetSystemPrompt(personalityModel.SystemPrompt).
-		SetScratchpad(personalityModel.Scratchpad).
-		SetArchivalModel(personalityModel.ArchivalModel).
-		SetScratchpadUpdatePrompt(personalityModel.ScratchpadUpdatePrompt).
-		SetMemorySearchPrompt(personalityModel.MemorySearchPrompt).
-		SetMemoryWritePrompt(personalityModel.MemoryWritePrompt).
-		SetAutoPinMemories(personalityModel.AutoPinMemories).
-		SetScratchpadHistory(history).
-		SetExpressionsEnabled(personalityModel.ExpressionsEnabled).
-		SetImageStyle(personalityModel.ImageStyle)
-	// PUT semantics: the turn settings are replaced (nil clears).
-	applyTurnSettings[personality.ReasoningEffort, personality.AgentLoop](update, personalityModel.TurnSettingValues)
-	if personalityModel.AccentColor != nil {
-		update = update.SetAccentColor(*personalityModel.AccentColor)
-	} else {
-		update = update.ClearAccentColor()
-	}
-	if personalityModel.ThumbnailCircle != nil {
-		update = update.SetThumbnailCircle(&schema.PersonalityThumbnailCircle{
-			CX: personalityModel.ThumbnailCircle.CX,
-			CY: personalityModel.ThumbnailCircle.CY,
-			R:  personalityModel.ThumbnailCircle.R,
-		})
-	} else {
-		update = update.ClearThumbnailCircle()
-	}
-	if personalityModel.CoverImageID != nil {
-		update = update.SetCoverImageID(*personalityModel.CoverImageID)
-	} else {
-		update = update.ClearCoverImage()
-	}
+	// The same field list as UpdatePersonality (context depth included), so the two paths cannot drift.
+	update := applyPersonalityPut(tx.Personality.UpdateOneID(personalityModel.ID), currentPersonality, personalityModel)
 
 	entPersonality, err := update.Save(ctx)
 	if err != nil {
