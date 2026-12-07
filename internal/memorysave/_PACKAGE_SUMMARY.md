@@ -31,7 +31,8 @@ The one save path for what agents keep (ADR 0x059): store a memory, then file th
 
 - The memory is always stored, so recall by meaning is unchanged; pages are an index by name on top.
 - No page is touched for a thread-scoped memory, in a sandboxed chat, for an external (Discord relay) memory, or when the content reads like a log entry (`LooksLikeLogEntry`: only the opening is checked).
-- Subjects naming the user or the assistant get no page (skipped with `ReasonSelf`; `NoEntitiesSelf` when nothing else is left): "user", "me", "you" and the like, plus `Request.UserName` (and its first word) and `Request.AssistantName`. They do not count toward the three.
+- Subjects naming the user or the assistant get no page (skipped with `ReasonSelf`; `NoEntitiesSelf` when nothing else is left): "user", "me", "you" and the like, plus `Request.UserName` (and its first word) and `Request.AssistantName`.
+  They do not count toward the three.
   The result's `Note` says which.
 - A page whose last writer was the user (no `last_personality_id` and no `last_chat_id`, which the Memories panel edit clears) is never changed by a save (`PageStateOf`).
 - Subjects come from `about` plus `[[Name]]` links in the content, de-duplicated by normalized key, at most `MaxSubjects` (3).
