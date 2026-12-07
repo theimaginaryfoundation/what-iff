@@ -86,7 +86,9 @@ func (f *fakeRetrievalStore) GetRelatedMemories(_ context.Context, _, _ uuid.UUI
 }
 
 func (f *fakeRetrievalStore) ListChatRetrievedRefs(ctx context.Context, _, _ uuid.UUID, since *time.Time, _ int, _ uuid.UUID) ([]string, error) {
-	f.wait(ctx, "window")
+	if err := f.wait(ctx, "window"); err != nil {
+		return nil, err
+	}
 	f.windowSince = since
 	return f.windowRefs, nil
 }
