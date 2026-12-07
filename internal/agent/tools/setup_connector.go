@@ -1,8 +1,10 @@
 package tools
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/url"
 	"strings"
 
@@ -36,22 +38,37 @@ func ParseSetupConnectorArgs(raw []byte) (models.AgentPromptPayload, error) {
 		Description string `json:"description"`
 		ServerURL   string `json:"server_url"`
 	}
-	dec := json.NewDecoder(strings.NewReader(string(raw)))
+	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&args); err != nil {
 		return models.AgentPromptPayload{}, fmt.Errorf("invalid connector proposal: %w", err)
+	}
+	if err := dec.Decode(new(any)); err != io.EOF {
+		return models.AgentPromptPayload{}, fmt.Errorf("connector proposal must contain exactly one JSON object")
 	}
 	name := strings.TrimSpace(args.Name)
 	description := strings.TrimSpace(args.Description)
 	endpoint := strings.TrimSpace(args.ServerURL)
 	u, err := url.Parse(endpoint)
-	if name == "" || len(name) > 100 || description == "" || len(description) > 500 {
-		return models.AgentPromptPayload{}, fmt.Errorf("provide a connector name and short description")
+	switch {
+	case name == "":
+		return models.AgentPromptPayload{}, fmt.Errorf("connector name is required")
+	case len(name) > 100:
+		return models.AgentPromptPayload{}, fmt.Errorf("connector name exceeds 100 bytes")
+	case description == "":
+		return models.AgentPromptPayload{}, fmt.Errorf("connector description is required")
+	case len(description) > 500:
+		return models.AgentPromptPayload{}, fmt.Errorf("connector description exceeds 500 bytes")
+	case len(endpoint) > 2048:
+		return models.AgentPromptPayload{}, fmt.Errorf("connector URL exceeds 2048 bytes")
 	}
-	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || len(endpoint) > 2048 {
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
 		return models.AgentPromptPayload{}, fmt.Errorf("provide a public HTTPS MCP endpoint without credentials, query or fragment")
 	}
+	// Preserve path and trailing slash: MCP providers can route them differently.
+	// Scheme and host are case-insensitive; normalize the host for consistent display.
+	u.Host = strings.ToLower(u.Host)
 	return models.AgentPromptPayload{
-		Kind: models.AgentPromptKindConnectorSetup, Title: name, Message: description, URL: endpoint,
+		Kind: models.AgentPromptKindConnectorSetup, Title: name, Message: description, URL: u.String(),
 	}, nil
 }
