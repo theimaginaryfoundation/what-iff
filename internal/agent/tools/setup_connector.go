@@ -41,7 +41,11 @@ func ParseSetupConnectorArgs(raw []byte) (models.AgentPromptPayload, error) {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&args); err != nil {
-		return models.AgentPromptPayload{}, fmt.Errorf("connector proposal must be a JSON object with only name, description and server_url string fields")
+		// Do not reflect unknown property names or raw input: either may contain secrets.
+		if strings.HasPrefix(err.Error(), "json: unknown field ") {
+			return models.AgentPromptPayload{}, fmt.Errorf("connector proposal contains unexpected fields; use only name, description and server_url")
+		}
+		return models.AgentPromptPayload{}, fmt.Errorf("connector proposal must be a valid JSON object with string fields")
 	}
 	if err := dec.Decode(new(any)); err != io.EOF {
 		return models.AgentPromptPayload{}, fmt.Errorf("connector proposal must contain exactly one JSON object")
@@ -50,6 +54,7 @@ func ParseSetupConnectorArgs(raw []byte) (models.AgentPromptPayload, error) {
 	description := strings.TrimSpace(args.Description)
 	endpoint := strings.TrimSpace(args.ServerURL)
 	u, err := url.Parse(endpoint)
+	// These are UTF-8 byte limits, not character counts, to bound stored payload size.
 	switch {
 	case name == "":
 		return models.AgentPromptPayload{}, fmt.Errorf("connector name is required")

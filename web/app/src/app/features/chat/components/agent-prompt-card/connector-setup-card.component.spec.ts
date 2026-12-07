@@ -190,6 +190,23 @@ describe('ConnectorSetupCardComponent', () => {
     expect(matchingAuthorizationUrl(endpoint, 'https://user@auth.example.com/oauth/authorize')).toBeNull();
   });
 
+  it('does not throw when the sign-in URL is missing or malformed', () => {
+    expect(card.signInOrigin()).toBe('');
+    card.signInUrl.set('not a URL');
+    expect(card.signInOrigin()).toBe('');
+    card.signInUrl.set('https://auth.example.com/oauth?state=123');
+    expect(card.signInOrigin()).toBe('https://auth.example.com');
+  });
+
+  it('preserves exact authorization path matching', () => {
+    const endpoint = 'https://auth.example.com/oauth/authorize';
+    expect(matchingAuthorizationUrl(endpoint, endpoint + '/')).toBeNull();
+    expect(matchingAuthorizationUrl(endpoint, 'https://auth.example.com/OAuth/authorize')).toBeNull();
+    expect(matchingAuthorizationUrl(endpoint, 'https://auth.example.com/oauth/%61uthorize')).toBeNull();
+    expect(matchingAuthorizationUrl(endpoint, endpoint + '#fragment')).toBeNull();
+    expect(matchingAuthorizationUrl(endpoint, endpoint + '?state=123')).toBe(endpoint + '?state=123');
+  });
+
   it('requires discovery before automatic OAuth creation', async () => {
     card.confirmEndpoint();
     const oauth = { ...server, auth_mode: 'oauth' as const };

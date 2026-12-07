@@ -8,13 +8,19 @@ import (
 	"github.com/google/uuid"
 	agenttools "github.com/theimaginaryfoundation/what-iff/internal/agent/tools"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
+	"go.uber.org/zap"
 )
 
 // setupConnectorTool waits on the existing interactive prompt infrastructure.
 // Credentials and connector operations never pass through the model or prompt response.
 func (a *Agent) setupConnectorTool(ctx context.Context, chatCtx *chatContext, input []byte) (string, error) {
-	if chatCtx == nil || chatCtx.chat == nil || chatCtx.chat.IsSandboxed() || chatCtx.promptJob == nil {
-		return "", fmt.Errorf("connector setup is available only in an interactive non-sandbox web chat")
+	switch {
+	case chatCtx == nil || chatCtx.chat == nil:
+		return "", fmt.Errorf("connector setup needs an active conversation")
+	case chatCtx.chat.IsSandboxed():
+		return "", fmt.Errorf("connector setup is unavailable in sandboxed conversations")
+	case chatCtx.promptJob == nil:
+		return "", fmt.Errorf("connector setup needs an attended interactive web turn")
 	}
 	payload, err := agenttools.ParseSetupConnectorArgs(input)
 	if err != nil {
@@ -34,6 +40,18 @@ func (a *Agent) setupConnectorTool(ctx context.Context, chatCtx *chatContext, in
 	if err != nil {
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			return "", err
+		}
+		// Log only the failure category and error type: a datastore error may
+		// contain proposal data. Never expose its raw message to the model or logs.
+		if a.logger != nil {
+			reason := "prompt_creation_failed"
+			if errors.Is(err, errNoPromptTarget) {
+				reason = "prompt_target_unavailable"
+			}
+			a.logger.Warn("connector setup prompt failed",
+				zap.String("reason", reason),
+				zap.String("error_type", fmt.Sprintf("%T", errors.Unwrap(err))),
+				zap.String("job_id", chatCtx.promptJob.ID.String()))
 		}
 		return "", fmt.Errorf("could not complete the connector setup prompt")
 	}

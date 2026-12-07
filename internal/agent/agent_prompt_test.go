@@ -383,3 +383,18 @@ func TestConnectorSetupPromptStripsResponseText(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, models.AgentPromptResponse{Action: models.AgentPromptAccept}, got)
 }
+
+func TestConnectorSetupRequiresInteractiveConversation(t *testing.T) {
+	a := &Agent{}
+	ctx := context.Background()
+	_, err := a.setupConnectorTool(ctx, nil, nil)
+	require.ErrorContains(t, err, "active conversation")
+	c := promptTestChatCtx()
+	c.chat.ContextScope = models.ContextScopeSandbox
+	_, err = a.setupConnectorTool(ctx, c, nil)
+	require.ErrorContains(t, err, "sandboxed")
+	c = promptTestChatCtx()
+	c.promptJob = nil
+	_, err = a.setupConnectorTool(ctx, c, nil)
+	require.ErrorContains(t, err, "attended interactive web turn")
+}

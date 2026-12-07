@@ -46,3 +46,14 @@ func TestParseSetupConnectorBounds(t *testing.T) {
 	_, err = ParseSetupConnectorArgs([]byte(`{"name":"Tracker","description":"Issues","server_url":"https://mcp.example.com"} {}`))
 	require.ErrorContains(t, err, "exactly one")
 }
+
+func TestParseSetupConnectorSafeDecodeErrors(t *testing.T) {
+	_, err := ParseSetupConnectorArgs([]byte(`{"name":"Tracker","secret-in-field-name":"secret-value"}`))
+	require.ErrorContains(t, err, "unexpected fields")
+	require.NotContains(t, err.Error(), "secret-in-field-name")
+	require.NotContains(t, err.Error(), "secret-value")
+	_, err = ParseSetupConnectorArgs([]byte(`{"name":`))
+	require.ErrorContains(t, err, "valid JSON object")
+	_, err = ParseSetupConnectorArgs([]byte(`{"name":123}`))
+	require.ErrorContains(t, err, "string fields")
+}
