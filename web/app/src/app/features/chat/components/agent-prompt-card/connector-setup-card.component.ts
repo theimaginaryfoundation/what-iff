@@ -54,6 +54,21 @@ export class ConnectorSetupCardComponent {
 
   confirmEndpoint(): void {
     if (!this.ready() || !this.endpointOrigin()) return;
+    if (this.reviewedEndpoint() !== this.payload().url) {
+      // Never reuse a credential, discovery result or saved connector for a changed address.
+      this.token.set('');
+      this.secret.set('');
+      this.clientId.set('');
+      this.authUrl.set('');
+      this.tokenUrl.set('');
+      this.scopes.set('');
+      this.discovery.set(null);
+      this.existing.set([]);
+      this.saved.set(null);
+      this.signInUrl.set('');
+      this.verified.set(false);
+      this.toolCount.set(0);
+    }
     this.reviewedEndpoint.set(this.payload().url!);
     this.error.set('');
   }
