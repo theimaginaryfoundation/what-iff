@@ -108,8 +108,10 @@
     <span class="inline-flex items-center gap-1">
       <label for="schedule-input">Schedule</label>
       <ui-help-hint label="How do schedules work?" heading="Schedule" guide="advanced">
-        Describe when to run in plain language, like "every weekday at 9am" or "tomorrow at 6pm". One-off jobs run
-        once; recurring jobs repeat, at most every 5 minutes.
+        Describe when to run in plain language, like "every weekday at 9am", "tomorrow at 6pm" or "every 30 minutes,
+        5 times". One-off jobs run once; recurring jobs repeat, at most every 5 minutes. Give a number of runs and
+        the job stops on its own after the last one; it starts one interval from now unless you say when ("starting
+        now").
       </ui-help-hint>
     </span>
     <input
@@ -118,7 +120,7 @@
       [ngModel]="scheduleInput()"
       (ngModelChange)="onScheduleChange($event)"
       [attr.aria-describedby]="'schedule-parse-help schedule-parse-preview'"
-      placeholder="e.g. every weekday at 9am"
+      placeholder="e.g. every weekday at 9am, or every 30 minutes, 5 times"
       name="scheduleInput" />
   </div>
   <p id="schedule-parse-help" class="text-xs text-text-muted">
@@ -176,7 +178,19 @@
   }
 
   <div id="schedule-parse-preview" class="rounded-xl border border-border-base bg-surface-base p-3 text-xs">
-    @if (preview()) {
+    @if (repeatPreview(); as series) {
+      <p class="font-medium text-text-primary">{{ preview()!.human_summary || series.summary }}</p>
+      <ul class="mt-2 space-y-1 text-text-secondary" data-testid="job-repeat-preview">
+        @for (run of series.runs; track run.at) {
+          <li><span class="text-text-muted">{{ run.label }}</span> · {{ formatDate(run.at) }}</li>
+        }
+        @if (series.more > 0) {
+          <li class="text-text-muted">…and {{ series.more }} more, then the job completes</li>
+        } @else {
+          <li class="text-text-muted">Then the job completes</li>
+        }
+      </ul>
+    } @else if (preview()) {
       <p class="font-medium text-text-primary">{{ preview()!.human_summary }}</p>
       <ul class="mt-2 space-y-1 text-text-secondary">
         @for (run of preview()!.next_runs; track run) {
@@ -187,6 +201,17 @@
       <p class="text-text-muted">No preview yet.</p>
     }
   </div>
+
+  @if (repeatSeries(); as series) {
+    <p class="text-xs text-text-muted" data-testid="job-repeat-series">
+      @if (series.done) {
+        This series is done ({{ series.progress }}). Saving a schedule starts a new series.
+      } @else {
+        {{ series.progress }} so far. Runs already made count towards a new schedule, so ask for more than
+        {{ series.runs }} if you change it.
+      }
+    </p>
+  }
 
   <div class="flex justify-end">
     <div class="flex items-center gap-2">

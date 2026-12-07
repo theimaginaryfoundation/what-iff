@@ -16,6 +16,7 @@ import { ChatMessage, CommentMessage, CommentRef } from '../../core/models/messa
 import { Model } from '../../core/models/model.model';
 import { Ritual } from '../../core/models/ritual.model';
 import { AgentLoop, ReasoningEffort, TurnSettingValues, TurnSettingsPatch } from '../../core/models/turn-settings.model';
+import { ContextDepth } from '../../core/models/context-depth.model';
 import { apiErrorMessage } from '../../core/utils/api-error.helpers';
 import { AgentPromptResponse } from '../../core/models/job.model';
 import {
@@ -733,6 +734,42 @@ export class ChatSessionService implements OnDestroy {
   }
 
   /**
+   * Changes the active thread's own context depth (ADR 0x056); null clears it, so turns inherit
+   * the personality's again. Optimistic like setTurnSettings: a failure reverts only if nothing
+   * changed the value since.
+   */
+  setContextDepth(depth: ContextDepth | null): void {
+    const chat = this._thread();
+    if (!chat || !this.isActiveThread(chat.id)) return;
+    const previous = chat.context_depth ?? null;
+    if (previous === depth) return;
+    this._thread.set({ ...chat, context_depth: depth });
+    this.subscriptions.add(
+      this.chatService
+        .patchChat(chat.id, { context_depth: depth ?? '' })
+        .pipe(take(1))
+        .subscribe({
+          next: updated => {
+            const current = this._thread();
+            if (!current || current.id !== chat.id) return;
+            this._thread.set({
+              ...updated,
+              reasoning_effort: current.reasoning_effort ?? null,
+              agent_loop: current.agent_loop ?? null,
+              context_depth: current.context_depth ?? null,
+            });
+          },
+          error: (err: unknown) => {
+            const current = this._thread();
+            if (!current || current.id !== chat.id) return;
+            if ((current.context_depth ?? null) === depth) this._thread.set({ ...current, context_depth: previous });
+            this._error.set(apiErrorMessage(err, 'Failed to update thread settings. Please try again.'));
+          },
+        }),
+    );
+  }
+
+  /**
    * Optimistically writes thread turn settings (ADR 0x026) and PATCHes them, like setModel.
    *
    * Pattern: (1) apply the values to the local thread straight away, (2) PATCH only the keys that
@@ -774,7 +811,12 @@ export class ChatSessionService implements OnDestroy {
           next: updated => {
             const current = this._thread();
             if (!current || current.id !== chat.id) return;
-            this._thread.set({ ...updated, reasoning_effort: current.reasoning_effort ?? null, agent_loop: current.agent_loop ?? null });
+            this._thread.set({
+              ...updated,
+              reasoning_effort: current.reasoning_effort ?? null,
+              agent_loop: current.agent_loop ?? null,
+              context_depth: current.context_depth ?? null,
+            });
           },
           error: (err: unknown) => {
             const current = this._thread();

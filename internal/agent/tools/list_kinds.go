@@ -361,6 +361,9 @@ func jobListItem(j *models.AgentJob) listItem {
 		follows := true
 		item.FollowsUserTimezone = &follows
 	}
+	if j.ScheduleType == models.AgentJobScheduleTypeRepeat && j.RepeatMaxRuns != nil {
+		item.RepeatRuns = fmt.Sprintf("%d of %d", j.RepeatRunCount, *j.RepeatMaxRuns)
+	}
 	// Next run only for jobs that still have a future — schedule_input ("in 5 minutes")
 	// is stale nonsense next to status=complete/failed.
 	if j.Status != models.AgentJobStatusComplete && j.Status != models.AgentJobStatusFailed {

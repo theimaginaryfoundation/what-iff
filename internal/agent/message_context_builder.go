@@ -115,6 +115,11 @@ type messageContextBuildRequest struct {
 	// messages (models.TurnOptions.MemoryRecall false); the caller passes none of its own. False
 	// (every ordinary turn) replays them as usual.
 	WithoutMemoryRecall bool
+	// Budget is the turn's context budget (resolveTurnContextBudget); nil resolves the chat's.
+	Budget *contextBudget
+	// Retrieved are this turn's retrieved items besides memories (ADR 0x056), merged and
+	// rendered with the persisted ones.
+	Retrieved []models.AdditionalContextItem
 }
 
 // builtTurn is what building a turn's context found out besides the context itself.
@@ -135,7 +140,11 @@ func (b *messageContextBuilder) buildTurn(ctx context.Context, req messageContex
 	if req.CurrentMessage != nil {
 		excludeID = &req.CurrentMessage.ID
 	}
-	modelCtx, carryOver, history, err := b.buildHistoryContext(ctx, req.UserID, req.Chat, excludeID, req.LoadHistoryImageBytes, req.BaseSystemPrompt, req.PreContext)
+	budget := resolveContextBudget(req.Chat)
+	if req.Budget != nil {
+		budget = *req.Budget
+	}
+	modelCtx, carryOver, history, err := b.buildHistoryContext(ctx, req.UserID, req.Chat, budget, excludeID, req.LoadHistoryImageBytes, req.BaseSystemPrompt, req.PreContext)
 	if err != nil {
 		return nil, builtTurn{}, err
 	}
@@ -144,7 +153,7 @@ func (b *messageContextBuilder) buildTurn(ctx context.Context, req messageContex
 	if req.WithoutMemoryRecall {
 		keepPersisted = withoutRecalledMemories(keepPersisted)
 	}
-	appendMergedAdditionalContext(modelCtx, mergeAdditionalContextItems(carryOver, history, req.CurrentMessage, req.Memories, req.UserNameLine, req.LiveMemories, keepPersisted))
+	appendMergedAdditionalContext(modelCtx, mergeAdditionalContextItems(carryOver, history, req.CurrentMessage, req.Memories, req.UserNameLine, req.LiveMemories, keepPersisted, req.Retrieved...))
 	if req.IncludeAttachmentContext && len(req.Attachments) > 0 {
 		if hint := b.buildFullAttachmentContext(ctx, req.UserID, req.Chat.ID, req.Attachments); hint != "" {
 			modelCtx.Append(provider.SegmentKindAttachmentContext, provider.RoleDeveloper, hint, false)
@@ -320,7 +329,7 @@ func (b *messageContextBuilder) selectCarryOverTurns(
 // prompt, checkpoint summary, scratchpad, then the turn's preContext, all cacheable) and the
 // history after it. basePrompt "" is What Iff's own base prompt; preContext is "" on every
 // ordinary turn.
-func (b *messageContextBuilder) buildHistoryContext(ctx context.Context, userID uuid.UUID, chat *models.Chat, excludeMessageID *uuid.UUID, loadHistoryImageBytes bool, basePrompt, preContext string) (
+func (b *messageContextBuilder) buildHistoryContext(ctx context.Context, userID uuid.UUID, chat *models.Chat, budget contextBudget, excludeMessageID *uuid.UUID, loadHistoryImageBytes bool, basePrompt, preContext string) (
 	modelCtx *provider.ModelContext,
 	carryOver [][2]*models.ChatMessage,
 	history []*models.ChatMessage,
@@ -344,7 +353,6 @@ func (b *messageContextBuilder) buildHistoryContext(ctx context.Context, userID 
 		modelCtx.Append(provider.SegmentKindPreContext, provider.RoleDeveloper, preContext, true)
 	}
 
-	budget := resolveContextBudget(chat)
 	if chat.LastCheckpointAt != nil {
 		carryOver, err = b.selectCarryOverTurns(ctx, userID, chat.ID, excludeMessageID, budget.CarryOverMaxTurns, budget.CarryOverMaxTokens, chat.LastCheckpointAt, "checkpoint carry-over")
 		if err != nil {
@@ -552,6 +560,7 @@ func mergeAdditionalContextItems(
 	userNameLine string,
 	currentLive []*models.Memory,
 	keepPersisted func(models.AdditionalContextItem) bool,
+	currentRetrieved ...models.AdditionalContextItem,
 ) []models.AdditionalContextItem {
 	var raw []models.AdditionalContextItem
 	for _, t := range carryOver {
@@ -584,6 +593,13 @@ func mergeAdditionalContextItems(
 			item.Scope = normalizeMemoryScope(mem.Scope)
 		}
 		raw = append(raw, item)
+	}
+	// This turn's retrieved items (ADR 0x056) come last, so a fresher rendering of an item already
+	// replayed from an earlier turn replaces it in place.
+	for _, it := range currentRetrieved {
+		if strings.TrimSpace(it.Content) != "" {
+			raw = append(raw, it)
+		}
 	}
 	seen := make(map[string]int, len(raw))
 	deduped := make([]models.AdditionalContextItem, 0, len(raw))
@@ -624,6 +640,10 @@ func mergeAdditionalContextItems(
 // synthesised name line has none — and mixing the two would split an id-bearing copy from
 // an identical id-less one.
 func additionalContextDedupeIdentity(it models.AdditionalContextItem) string {
+	// A retrieved item is the same item when its handle is (its snippet follows the source).
+	if models.IsRetrievedContextType(it.Type) && it.Ref != "" {
+		return it.Ref
+	}
 	if mergeContextType(it.Type) != models.AdditionalContextTypeMemory {
 		return it.Content
 	}
@@ -646,9 +666,15 @@ func appendMergedAdditionalContext(modelCtx *provider.ModelContext, items []mode
 	}
 	byType := make(map[string][]string)
 	memoryRefs := make([]provider.ContextMemoryRef, 0, len(items))
+	var retrieved []string
 	for _, it := range items {
 		// A document comment is rendered in its message's turn (withFileCommentContext).
 		if strings.TrimSpace(it.Content) == "" || it.Type == models.AdditionalContextTypeFileComment {
+			continue
+		}
+		// Retrieved items (ADR 0x056) share one segment, after the memories.
+		if models.IsRetrievedContextType(it.Type) {
+			retrieved = append(retrieved, it.Content)
 			continue
 		}
 		if it.Type == models.AdditionalContextTypeMemory {
@@ -694,6 +720,10 @@ func appendMergedAdditionalContext(modelCtx *provider.ModelContext, items []mode
 			modelCtx.Append(provider.SegmentKindDeveloperContext, provider.RoleDeveloper,
 				fmt.Sprintf("Additional context (%s):\n\n%s", typ, joined), false)
 		}
+	}
+	if len(retrieved) > 0 {
+		modelCtx.Append(provider.SegmentKindRetrievedContext, provider.RoleDeveloper,
+			retrievedContextHeader+"\n"+strings.Join(retrieved, "\n"), false)
 	}
 }
 

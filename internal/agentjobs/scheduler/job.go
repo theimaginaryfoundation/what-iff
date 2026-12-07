@@ -144,13 +144,67 @@ func deriveStatusAndErrorText(job *models.AgentJob, runErr error, scheduleErrTex
 		} else {
 			errText = errText + "\n\n" + scheduleErrText
 		}
-		if job != nil && job.ScheduleType == models.AgentJobScheduleTypeCron {
+		if job != nil && job.ScheduleType != models.AgentJobScheduleTypeAt {
 			paused := models.AgentJobStatusPaused
 			statusUpdate = &paused
 		}
 	}
 
+	// A repeat series is done after its last run, whatever that run's outcome (ADR 0x060): failed
+	// and stopped runs count, and the error stays in last_error. Run now on a paused job counts
+	// too, so its last run completes it.
+	if repeatSeriesEnds(job) {
+		complete := models.AgentJobStatusComplete
+		statusUpdate = &complete
+	}
+
 	return statusUpdate, errText
+}
+
+// repeatSeriesEnds reports whether the run being recorded is a repeat job's last.
+func repeatSeriesEnds(job *models.AgentJob) bool {
+	return job != nil && job.ScheduleType == models.AgentJobScheduleTypeRepeat && job.RepeatRunsLeft() <= 1
+}
+
+// nextRunAfter is the job's next run after the given time, with the schedule error to record when
+// it cannot be computed (the job is then paused).
+func (m *Manager) nextRunAfter(job models.AgentJob, after time.Time) (*time.Time, string) {
+	next, err := computeNextRunAt(job, after)
+	if err == nil {
+		return next, ""
+	}
+	m.logger.Warn("failed to compute next run time",
+		zap.String("agent_job_id", job.ID.String()),
+		zap.String("schedule_type", string(job.ScheduleType)),
+		zap.String("timezone", job.ScheduleTimezone()),
+		zap.String("schedule", func() string {
+			if job.Schedule == nil {
+				return ""
+			}
+			return strings.TrimSpace(*job.Schedule)
+		}()),
+		zap.Error(err),
+	)
+	return nil, fmt.Sprintf("%s %s", ScheduleErrorMarker, err.Error())
+}
+
+// recordedNextRun is the next run a finished run records. A repeat job's is worked out when the
+// run ends, from its stored next run: a run made by hand leaves it as it was, and a scheduled time
+// that came up while the run was going on (and was skipped as an overlap) is passed over. Its last
+// run records none. Other jobs keep the one worked out when the run started (a one-off job has
+// none).
+func (m *Manager) recordedNextRun(job models.AgentJob, startNext *time.Time, startErr string, endedAt time.Time) (*time.Time, string) {
+	switch job.ScheduleType {
+	case models.AgentJobScheduleTypeAt:
+		return nil, startErr
+	case models.AgentJobScheduleTypeRepeat:
+		if repeatSeriesEnds(&job) {
+			return nil, ""
+		}
+		return m.nextRunAfter(job, endedAt)
+	default:
+		return startNext, startErr
+	}
 }
 
 // Execute hands the run off to its own goroutine and returns at once. A run can queue behind a
@@ -269,23 +323,10 @@ func (m *Manager) executeAgentJobWithOptions(ctx context.Context, userID, agentJ
 
 	runAt := time.Now().UTC()
 	recordLateness(ctx, job.NextRunAt, runAt, opts)
-	nextRunAt, nextErr := computeNextRunAt(*job, runAt)
+	var nextRunAt *time.Time
 	scheduleErrText := ""
-	if nextErr != nil {
-		scheduleErrText = fmt.Sprintf("%s %s", ScheduleErrorMarker, nextErr.Error())
-		m.logger.Warn("failed to compute next run time",
-			zap.String("agent_job_id", agentJobID.String()),
-			zap.String("schedule_type", string(job.ScheduleType)),
-			zap.String("timezone", job.ScheduleTimezone()),
-			zap.String("schedule", func() string {
-				if job.Schedule == nil {
-					return ""
-				}
-				return strings.TrimSpace(*job.Schedule)
-			}()),
-			zap.Error(nextErr),
-		)
-		nextRunAt = nil
+	if job.ScheduleType == models.AgentJobScheduleTypeCron {
+		nextRunAt, scheduleErrText = m.nextRunAfter(*job, runAt)
 	}
 
 	chatID, updatedJob, chatErr := m.resolveAgentJobChat(ctx, userID, agentJobID, job)
@@ -300,16 +341,12 @@ func (m *Manager) executeAgentJobWithOptions(ctx context.Context, userID, agentJ
 			zap.Error(chatErr),
 		)
 		recordRun(ctx, runOutcomeChatResolveFailed)
+		nextRunAt, scheduleErrText = m.recordedNextRun(*job, nextRunAt, scheduleErrText, time.Now())
 		statusUpdate, errText := deriveStatusAndErrorText(job, chatErr, scheduleErrText)
-
-		// One-off jobs do not have a next run.
-		if job.ScheduleType == models.AgentJobScheduleTypeAt {
-			nextRunAt = nil
-		}
 		m.recordAgentJobRunAttempt(ctx, userID, agentJobID, runAt, job.ScheduleTimezone(), nextRunAt, errText, statusUpdate)
 
 		// If we paused the job due to schedule misconfiguration, stop the in-memory schedule immediately.
-		if scheduleErrText != "" && job.ScheduleType == models.AgentJobScheduleTypeCron {
+		if scheduleErrText != "" && job.ScheduleType != models.AgentJobScheduleTypeAt {
 			m.cleanupScheduledAgentJob(agentJobID)
 		}
 		// For terminal one-off outcomes, clear from scheduler quickly (reconcile will also handle).
@@ -369,6 +406,7 @@ func (m *Manager) executeAgentJobWithOptions(ctx context.Context, userID, agentJ
 	}
 	recordRun(ctx, runOutcome)
 	recordRunDuration(ctx, runOutcome, time.Since(runStart))
+	nextRunAt, scheduleErrText = m.recordedNextRun(*job, nextRunAt, scheduleErrText, time.Now())
 	statusUpdate, errText := deriveStatusAndErrorText(job, runErr, scheduleErrText)
 
 	// A run stopped from its thread (ADR 0x039) was the user's choice; the thread already shows
@@ -382,15 +420,10 @@ func (m *Manager) executeAgentJobWithOptions(ctx context.Context, userID, agentJ
 		})
 	}
 
-	// One-off jobs do not have a next run.
-	if job.ScheduleType == models.AgentJobScheduleTypeAt {
-		nextRunAt = nil
-	}
-
 	m.recordAgentJobRunAttempt(ctx, userID, agentJobID, runAt, job.ScheduleTimezone(), nextRunAt, errText, statusUpdate)
 
 	// If we paused the job due to schedule misconfiguration, stop the in-memory schedule immediately.
-	if scheduleErrText != "" && job.ScheduleType == models.AgentJobScheduleTypeCron {
+	if scheduleErrText != "" && job.ScheduleType != models.AgentJobScheduleTypeAt {
 		m.cleanupScheduledAgentJob(agentJobID)
 	}
 
@@ -484,7 +517,28 @@ func (m *Manager) handleSchedulerCongestion(
 
 	recordRun(ctx, runOutcomeSkippedCongestion)
 	m.postSchedulerMessage(ctx, userID, chatID, schedulerSkipMessage)
+	m.passOverSkippedRepeatRun(ctx, job, runAt)
 	return true
+}
+
+// passOverSkippedRepeatRun moves a repeat job's stored next run past a scheduled run the run limit
+// skipped. The skipped run does not count (ADR 0x060): the series keeps its rhythm and ends one
+// interval later. (Its trigger fires on the same rhythm anyway; this keeps the next run the jobs
+// page shows, and the one the trigger is rebuilt from, current.)
+func (m *Manager) passOverSkippedRepeatRun(ctx context.Context, job *models.AgentJob, skippedAt time.Time) {
+	if job == nil || job.ScheduleType != models.AgentJobScheduleTypeRepeat {
+		return
+	}
+	next, err := computeNextRunAt(*job, skippedAt)
+	if err != nil || next == nil {
+		return
+	}
+	if _, err := m.ds.SetAgentJobNextRunAt(ctx, job.UserID, job.ID, next); err != nil {
+		m.logger.Warn("failed to store next run after a skipped repeat run",
+			zap.String("agent_job_id", job.ID.String()),
+			zap.Error(err),
+		)
+	}
 }
 
 func (m *Manager) scheduleDeferredRetry(agentJobID, userID uuid.UUID, deferredRetryCount int, bucket recurrenceBucket) error {
@@ -528,17 +582,20 @@ func classifyRecurrenceBucket(job *models.AgentJob, after time.Time) (recurrence
 	if job == nil {
 		return recurrenceBucketShort, nil
 	}
-	if job.ScheduleType != models.AgentJobScheduleTypeCron {
+	var interval time.Duration
+	switch job.ScheduleType {
+	case models.AgentJobScheduleTypeRepeat:
+		interval = job.RepeatInterval()
+	case models.AgentJobScheduleTypeCron:
+		trigger, err := buildTrigger(*job, after)
+		if err != nil {
+			return recurrenceBucketShort, err
+		}
+		if interval, err = minimumTriggerInterval(trigger, after, schedulerRecurrenceSampleRuns); err != nil {
+			return recurrenceBucketShort, err
+		}
+	default:
 		return recurrenceBucketShort, nil
-	}
-
-	trigger, err := buildTrigger(*job, after)
-	if err != nil {
-		return recurrenceBucketShort, err
-	}
-	interval, err := minimumTriggerInterval(trigger, after, schedulerRecurrenceSampleRuns)
-	if err != nil {
-		return recurrenceBucketShort, err
 	}
 
 	switch {
@@ -620,6 +677,9 @@ func buildTrigger(j models.AgentJob, now time.Time) (quartz.Trigger, error) {
 
 	case models.AgentJobScheduleTypeCron:
 		return schedule.CronTrigger(j)
+
+	case models.AgentJobScheduleTypeRepeat:
+		return schedule.RepeatTrigger(j, now)
 
 	default:
 		return nil, fmt.Errorf("unsupported schedule_type %q", j.ScheduleType)

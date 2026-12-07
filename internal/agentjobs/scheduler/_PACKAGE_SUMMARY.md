@@ -47,6 +47,11 @@
   Reconcile checks for this (`schedule.LostSlotOnMove`, with the manager's `now` clock) whenever it (re)schedules a following job, startup included, and runs the job once right away (`runCatchUp`, `executionOptions.catchUp`, no lateness metric).
   Several lost slots (an hourly job) still mean one run.
   Signing in late loses nothing, because the old schedule has already run the slot; the catch-up run records the new zone, so it does not repeat.
+- **Repeat jobs (`job.go`, [ADR 0x060](../../../docs/adr/0x060-repeat-job-schedules.md)):** `buildTrigger` uses `schedule.RepeatTrigger`, and the reconcile fingerprint is the type, interval and stored next run, without the timezone.
+  The next run is worked out when a run ends (`recordedNextRun`): the first grid slot after the end, so Run now leaves the scheduled slot as it is and an overrun slot is passed over.
+  Every run that executes counts towards the series, failed and stopped ones too (the datastore adds to `repeat_run_count` when it records the run); the last one sets the status to `complete` (`repeatSeriesEnds`) even when the job was paused or the run failed.
+  Skipped runs do not count; a run skipped for the per-user limit moves the stored next run to the next slot (`passOverSkippedRepeatRun`).
+  The schedule-error pause and its cleanup apply to every type but `at`, and the congestion bucket uses the interval.
 - **Stopped runs:** the thread's Stop cancels a scheduled run's turn (ADR 0x039).
   The run returns an error wrapping `agent.ErrTurnStopped`, which `runStopped` tells apart: `last_error` reads `StoppedRunText`, no failure message is posted to the thread, a one-off job ends `complete` rather than `failed`, and the run counts as `stopped`.
   A run cancelled for any other reason (a worker shutting down) carries plain `context.Canceled` and is recorded as a failure.
@@ -63,6 +68,7 @@
 - `run_now_test.go` — manual runs: accepted on a follower, refused with `ErrSchedulerNotActive` only when not running, a rate-limited run is a `*RunLimitError` (never `ErrSchedulerNotActive`), reset-time arithmetic.
 - `manager_test.go`, `job_test.go` — scheduling and execution behavior with fakes/mocks; `job_test.go` also covers the last error a stopped run records.
 - `timezone_test.go` — following the user's timezone, the no-rerun guard (west, east, hourly), the eastbound catch-up (early and late sign-in, hourly), the fingerprint, and storing the next run on reconcile.
+- `repeat_test.go` — repeat jobs: status after each run, the next run recorded, counting to completion through a real execute, Run now finishing a paused series, the fingerprint, the trigger, the congestion bucket and the skipped-run pass-over.
 - `metrics_test.go` — run outcomes (overlap, inactive, load failure, chat resolve failure, congestion skip and defer) and lateness rules, via `telemetrytest.UseGlobal` (not parallel).
 
 ## Related documentation

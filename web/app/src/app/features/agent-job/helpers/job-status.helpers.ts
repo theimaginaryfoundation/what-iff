@@ -64,14 +64,14 @@ export function isTerminalStatus(status: AgentJobStatus): boolean {
 const SCHEDULE_ERROR_MARKER = 'failed to compute next_run_at:';
 
 export type JobStatusFields = Pick<AgentJob, 'status' | 'schedule_type' | 'last_error'> &
-  Partial<Pick<AgentJob, 'missing_parameters' | 'parameters'>>;
+  Partial<Pick<AgentJob, 'missing_parameters' | 'parameters' | 'repeat_max_runs'>>;
 
 /**
  * Why the scheduler paused a recurring job, or null when the job isn't in that state (including
  * jobs the user paused).
  */
 export function scheduleFailureReason(job: JobStatusFields): string | null {
-  if (job.status !== 'paused' || job.schedule_type !== 'cron' || !job.last_error) return null;
+  if (job.status !== 'paused' || job.schedule_type === 'at' || !job.last_error) return null;
   const at = job.last_error.indexOf(SCHEDULE_ERROR_MARKER);
   if (at < 0) return null;
   return job.last_error.slice(at + SCHEDULE_ERROR_MARKER.length).trim() || 'unknown error';
@@ -86,6 +86,10 @@ export function jobStatusLabel(job: JobStatusFields): string {
 export function jobStatusDescription(job: JobStatusFields): string {
   if (job.status === 'needs_values' && job.missing_parameters?.length) {
     return `Waiting for values: ${missingParameterLabels(job).join(', ')}`;
+  }
+  if (job.schedule_type === 'repeat' && job.status === 'complete') {
+    const runs = job.repeat_max_runs;
+    return runs ? `All ${runs} runs are done; it won't run again` : "All its runs are done; it won't run again";
   }
   const reason = scheduleFailureReason(job);
   return reason === null

@@ -39,6 +39,7 @@ import { MoodService } from '../../../../core/services/mood.service';
 import { ImageGalleryService } from '../../../../core/services/image-gallery.service';
 import { Mood } from '../../../../core/models/mood.model';
 import { AgentLoop, InheritedTurnSettings, ReasoningEffort } from '../../../../core/models/turn-settings.model';
+import { ContextDepth } from '../../../../core/models/context-depth.model';
 import { MODE_PLURAL, MODE_SINGULAR } from '../../../mood/mode-ui.labels';
 import { AuthImagePipe } from '../../../../core/pipes/auth-image.pipe';
 import { MAX_FILE_SIZE_BYTES, isMimeOrExtensionAllowedForChatUpload } from '../../chat.constants';
@@ -333,7 +334,10 @@ let nextPreviewId = 0;
               [reasoningSupport]="selectedModelReasoningSupport()"
               [disabled]="modelPickerDisabled()"
               (reasoningEffortChange)="reasoningEffortSelected.emit($event)"
+              [threadContextDepth]="threadContextDepth()"
+              [personalityContextDepth]="personalityContextDepth()"
               (agentLoopChange)="agentLoopSelected.emit($event)"
+              (contextDepthChange)="contextDepthSelected.emit($event)"
             />
 
             <div class="composer__plus-anchor">
@@ -1570,6 +1574,9 @@ export class ChatComposerComponent {
   /** The thread's own turn settings (ADR 0x026); the active mode's values override them per turn. */
   readonly threadReasoningEffort = input<ReasoningEffort | null>(null);
   readonly threadAgentLoop = input<AgentLoop | null>(null);
+  /** The thread's own context depth (ADR 0x056) and its personality's, which it inherits outside a sandbox. */
+  readonly threadContextDepth = input<ContextDepth | null>(null);
+  readonly personalityContextDepth = input<ContextDepth | null>(null);
   /** What the thread inherits where it sets nothing (personality, account default; none when sandboxed). */
   readonly inheritedTurnSettings = input<InheritedTurnSettings | null>(null);
 
@@ -1594,6 +1601,7 @@ export class ChatComposerComponent {
   readonly modeSelected = output<string | null>();
   readonly reasoningEffortSelected = output<ReasoningEffort | null>();
   readonly agentLoopSelected = output<AgentLoop | null>();
+  readonly contextDepthSelected = output<ContextDepth | null>();
   /** The thread's active mode as loaded for the Mode menu (null when none), so the page can resolve turn settings. */
   readonly activeModeChange = output<Mood | null>();
 

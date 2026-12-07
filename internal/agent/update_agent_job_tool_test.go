@@ -25,6 +25,8 @@ type fakeJobStore struct {
 	chats  map[uuid.UUID]*models.Chat
 	writes []string
 	failOn string // a write that fails, by name
+	// scheduleErr, when set, is what UpdateAgentJobSchedule returns.
+	scheduleErr error
 }
 
 func newFakeJobStore(user uuid.UUID) *fakeJobStore {
@@ -155,7 +157,7 @@ func (f *fakeJobStore) SetAgentJobNextRunAt(_ context.Context, userID, id uuid.U
 	return j, nil
 }
 
-func (f *fakeJobStore) UpdateAgentJobSchedule(_ context.Context, userID, id uuid.UUID, input string, typ models.AgentJobScheduleType, sched *string, runAt *time.Time, tz string, next *time.Time) (*models.AgentJob, error) {
+func (f *fakeJobStore) UpdateAgentJobSchedule(_ context.Context, userID, id uuid.UUID, u models.AgentJobScheduleUpdate) (*models.AgentJob, error) {
 	j, err := f.job(userID, id)
 	if err != nil {
 		return nil, err
@@ -163,7 +165,12 @@ func (f *fakeJobStore) UpdateAgentJobSchedule(_ context.Context, userID, id uuid
 	if err := f.write("schedule"); err != nil {
 		return nil, err
 	}
-	j.ScheduleInput, j.ScheduleType, j.Schedule, j.RunAt, j.Timezone, j.NextRunAt = input, typ, sched, runAt, tz, next
+	if f.scheduleErr != nil {
+		return nil, f.scheduleErr
+	}
+	next := u.NextRunAt
+	j.ScheduleInput, j.ScheduleType, j.Schedule, j.RunAt, j.Timezone, j.NextRunAt = u.ScheduleInput, u.ScheduleType, u.Schedule, u.RunAt, u.Timezone, next
+	j.RepeatIntervalMinutes, j.RepeatMaxRuns = u.RepeatIntervalMinutes, u.RepeatMaxRuns
 	if j.Status == models.AgentJobStatusComplete && next != nil {
 		j.Status = models.AgentJobStatusActive
 	}
@@ -534,3 +541,32 @@ func TestMergeJobParamValues(t *testing.T) {
 }
 
 func ptrTo[T any](v T) *T { return &v }
+
+// A repeated job's result shows its series, so the model can say "3 of 5 runs done".
+func TestUpdateAgentJobReportsARepeatSeries(t *testing.T) {
+	f := newJobUpdateFixture(t)
+	interval, runs := 30, 5
+	f.job.ScheduleType = models.AgentJobScheduleTypeRepeat
+	f.job.RepeatIntervalMinutes, f.job.RepeatMaxRuns, f.job.RepeatRunCount = &interval, &runs, 3
+
+	res := f.run(t, fmt.Sprintf(`{"job_id":%q,"title":"Deploy watch"}`, f.job.ID))
+
+	require.True(t, res.Success, res.Error)
+	assert.Equal(t, models.AgentJobScheduleTypeRepeat, res.ScheduleType)
+	require.NotNil(t, res.RepeatRunsDone)
+	assert.Equal(t, 3, *res.RepeatRunsDone)
+	assert.Equal(t, 5, *res.RepeatMaxRuns)
+	assert.Equal(t, 30, *res.RepeatIntervalMinutes)
+}
+
+// Asking a series under way for no more runs than it has made comes back as the reason, not as a
+// failed write.
+func TestUpdateAgentJobPassesOnTheRepeatRunsDoneRefusal(t *testing.T) {
+	f := newJobUpdateFixture(t)
+	f.store.scheduleErr = &datastore.RepeatRunsDoneError{Done: 4}
+
+	res := f.run(t, fmt.Sprintf(`{"job_id":%q,"schedule_input":"every hour, 3 times"}`, f.job.ID))
+
+	assert.False(t, res.Success)
+	assert.Contains(t, res.Error, "already run 4 times")
+}

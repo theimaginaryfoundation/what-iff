@@ -32,6 +32,8 @@ import {
   sameDefinitions,
   sameValues,
 } from '../helpers/job-params.helpers';
+import { isRepeatJob, repeatPreviewRuns, repeatProgressLabel, repeatScheduleLabel } from '../helpers/job-repeat.helpers';
+import { formatDate } from '../helpers/job-vm.helpers';
 import { JobParametersComponent } from './job-parameters/job-parameters.component';
 
 /**
@@ -84,8 +86,27 @@ export class JobFormComponent {
   private readonly currentTimezone = inject(CurrentTimezoneService);
   readonly timezoneFollowingPaused = this.currentTimezone.followingPaused;
   readonly resumeError = this.currentTimezone.resumeError;
-  /** Following only changes recurring schedules (a one-off run is a fixed moment). */
+  /**
+   * Following only changes recurring schedules: a one-off run is a fixed moment, and a repeat
+   * schedule's runs are a fixed time apart (ADR 0x060).
+   */
   readonly isRecurring = computed(() => (this.preview()?.schedule_type ?? this.job().schedule_type) === 'cron');
+  /** The preview's repeat series: its first runs labelled "Run 1 of 5", and how many more. */
+  readonly repeatPreview = computed(() => {
+    const preview = this.preview();
+    if (!preview || preview.schedule_type !== 'repeat') return null;
+    return { summary: repeatScheduleLabel(preview), ...repeatPreviewRuns(preview) };
+  });
+  /**
+   * Where a saved repeat job's series stands, for the edit form: runs made so far count towards a
+   * new schedule's total, and a finished series starts over when the schedule is saved.
+   */
+  readonly repeatSeries = computed(() => {
+    const current = this.job();
+    if (this.createMode() || !isRepeatJob(current)) return null;
+    return { progress: repeatProgressLabel(current), done: current.status === 'complete', runs: current.repeat_run_count ?? 0 };
+  });
+  readonly formatDate = formatDate;
   readonly chatId = signal('');
   readonly personalityId = signal('');
   readonly modelId = signal('');

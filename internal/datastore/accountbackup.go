@@ -677,6 +677,9 @@ func (d *Datastore) importBackupAgentJobs(ctx context.Context, targetUserID uuid
 			SetFollowUserTimezone(rec.FollowUserTimezone).
 			SetStatus(agentjob.Status(status)).
 			SetRunCount(rec.RunCount).
+			SetNillableRepeatIntervalMinutes(rec.RepeatIntervalMinutes).
+			SetNillableRepeatMaxRuns(rec.RepeatMaxRuns).
+			SetRepeatRunCount(max(rec.RepeatRunCount, 0)).
 			SetCreatedAt(rec.CreatedAt).
 			SetUpdatedAt(rec.UpdatedAt)
 		if rec.Title != nil {

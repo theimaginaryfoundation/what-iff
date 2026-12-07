@@ -9,6 +9,12 @@
       <dt class="font-medium text-text-primary">Next run</dt>
       <dd>{{ fmt(job().next_run_at) }}</dd>
     </div>
+    @if (repeatProgress(); as progress) {
+      <div>
+        <dt class="font-medium text-text-primary">Series</dt>
+        <dd data-testid="job-repeat-progress">{{ progress }}<span class="block text-xs text-text-muted">{{ repeatSchedule() }}</span></dd>
+      </div>
+    }
     <div>
       <dt class="font-medium text-text-primary">Run count</dt>
       <dd>{{ job().run_count }}</dd>

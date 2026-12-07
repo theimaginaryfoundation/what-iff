@@ -84,6 +84,11 @@ func (Personality) Fields() []ent.Field {
 		// chat can override it (ADR 0x052 §9).
 		field.Bool("voice_autoplay").
 			Default(false),
+		field.Enum("context_depth").
+			Values("standard", "extended").
+			Optional().
+			Nillable().
+			Comment("Context depth (ADR 0x056): how much a turn retrieves before it runs. NULL means not set (standard)."),
 	}, turnSettingFields("personality")...)
 }
 

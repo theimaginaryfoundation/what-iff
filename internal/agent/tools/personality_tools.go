@@ -76,7 +76,7 @@ If a find doesn't match, the error shows your current personality prompt so you 
 Only the fields you send change; leave the others out (or empty).
 - expression_labels relabels expressions you already have, by key; an empty label clears it.
 
-The user always sees exactly what will change (a before and after of your prompt) and must approve before anything is saved. If they decline, or don't answer in time, nothing changes: do not call it again for the same change unless they ask you to. An approved prompt change can be undone from the personality's prompt history.`
+The user always sees exactly what will change (a before and after of your prompt) and must approve before anything is saved. If they decline, or don't answer in time, nothing changes: do not call it again for the same change unless they ask you to. An approved prompt change can be undone: tell the user to open Memory Manager > Compaction log > Personality prompt changes and choose Restore previous (the personality page itself has no history view).`
 
 // UpdatePersonalityToolSpec is the update_personality tool.
 var UpdatePersonalityToolSpec = FunctionToolSpec{

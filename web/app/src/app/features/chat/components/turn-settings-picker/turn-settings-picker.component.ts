@@ -29,6 +29,13 @@ import {
   reasoningEffortOptions,
   resolveEffectiveTurnSettings,
 } from '../../../../core/models/turn-settings.model';
+import {
+  CONTEXT_DEPTH_DESCRIPTIONS,
+  CONTEXT_DEPTH_LABELS,
+  CONTEXT_DEPTH_OPTIONS,
+  ContextDepth,
+  resolveContextDepth,
+} from '../../../../core/models/context-depth.model';
 import { listenForOutsideClick } from '../../../../shared/ui/helpers/outside-click.helpers';
 import { BrainIconComponent } from '../../../../shared/ui/icons/icons';
 import { TooltipDirective } from '../../../../shared/ui/tooltip/tooltip.directive';
@@ -54,7 +61,8 @@ function isInheritedSource(source: TurnSettingSource | null): source is Inherite
 export type TurnSettingsMode = TurnSettingValues & { name: string };
 
 /**
- * Composer control for the thread's reasoning effort and agent loop (ADR 0x026). The trigger
+ * Composer control for the thread's reasoning effort and agent loop (ADR 0x026), and its context
+ * depth (ADR 0x056: thread, then personality, then Standard; only the thread's own value in a sandbox). The trigger
  * shows what the next turn uses (mode → thread → personality → account default; only the thread's
  * own values in a sandboxed thread) and where an inherited or mode value comes from; the popover
  * edits the thread's own values, with "Inherit" clearing them. The reasoning part is hidden when
@@ -144,6 +152,30 @@ export type TurnSettingsMode = TurnSettingValues & { name: string };
                 <span>
                   <span class="turn-settings__option-label">{{ option.label }}</span>
                   <span class="turn-settings__option-desc">{{ loopDescriptions[option.value] }}</span>
+                </span>
+              </label>
+            }
+          </fieldset>
+          <fieldset class="turn-settings__group">
+            <legend class="turn-settings__legend">Context depth</legend>
+            <label class="turn-settings__option turn-settings__option--described">
+              <input type="radio" [name]="panelId + '-depth'" [checked]="threadContextDepth() === null" (change)="pickDepth(null)" />
+              <span>
+                <span class="turn-settings__option-label">{{ sandboxed() ? 'Default' : 'Inherit' }}</span>
+                <span class="turn-settings__option-desc">{{ inheritedDepthHint() }}</span>
+              </span>
+            </label>
+            @for (option of depthOptions; track option.value) {
+              <label class="turn-settings__option turn-settings__option--described">
+                <input
+                  type="radio"
+                  [name]="panelId + '-depth'"
+                  [checked]="threadContextDepth() === option.value"
+                  (change)="pickDepth(option.value)"
+                />
+                <span>
+                  <span class="turn-settings__option-label">{{ option.label }}</span>
+                  <span class="turn-settings__option-desc">{{ depthDescriptions[option.value] }}</span>
                 </span>
               </label>
             }
@@ -305,6 +337,9 @@ export class TurnSettingsPickerComponent {
   /** The thread's own values (what the popover edits). */
   readonly threadReasoningEffort = input<ReasoningEffort | null>(null);
   readonly threadAgentLoop = input<AgentLoop | null>(null);
+  /** The thread's own context depth (ADR 0x056) and its personality's, which it inherits outside a sandbox. */
+  readonly threadContextDepth = input<ContextDepth | null>(null);
+  readonly personalityContextDepth = input<ContextDepth | null>(null);
   /** The active mode, when one is; its values override the thread's while it is active. */
   readonly activeMode = input<TurnSettingsMode | null>(null);
   /**
@@ -318,6 +353,7 @@ export class TurnSettingsPickerComponent {
 
   readonly reasoningEffortChange = output<ReasoningEffort | null>();
   readonly agentLoopChange = output<AgentLoop | null>();
+  readonly contextDepthChange = output<ContextDepth | null>();
 
   readonly open = signal(false);
   readonly panelId = `turn-settings-${Math.random().toString(36).slice(2, 10)}`;
@@ -326,6 +362,8 @@ export class TurnSettingsPickerComponent {
   readonly loopOptions = AGENT_LOOP_OPTIONS;
   readonly loopDescriptions = AGENT_LOOP_DESCRIPTIONS;
   readonly sourceLabels = INHERITED_SOURCE_LABELS;
+  readonly depthOptions = CONTEXT_DEPTH_OPTIONS;
+  readonly depthDescriptions = CONTEXT_DEPTH_DESCRIPTIONS;
 
   readonly sandboxed = computed(() => this.inherited()?.sandboxed === true);
   /** What the next turn uses, from every level. */
@@ -374,12 +412,26 @@ export class TurnSettingsPickerComponent {
     const label = AGENT_LOOP_LABELS[value ?? 'standard'];
     return value && isInheritedSource(source) ? `${label}, ${INHERITED_SOURCE_LABELS[source]}` : label;
   });
+  /** The next turn's context depth; modes and the account default have no say in it. */
+  readonly resolvedDepth = computed(() => resolveContextDepth(this.threadContextDepth(), this.personalityContextDepth(), this.sandboxed()));
+  readonly inheritedDepthHint = computed(() => {
+    const fallback = resolveContextDepth(null, this.personalityContextDepth(), this.sandboxed());
+    const label = CONTEXT_DEPTH_LABELS[fallback.value];
+    return fallback.source === 'personality' ? `${label}, ${INHERITED_SOURCE_LABELS.personality}` : label;
+  });
   readonly highlighted = computed(
     () =>
-      this.resolved().agentLoop.value === 'advanced' || (this.effortOptions().length > 0 && this.resolved().reasoningEffort.value !== null),
+      this.resolved().agentLoop.value === 'advanced' ||
+      this.resolvedDepth().value === 'extended' ||
+      (this.effortOptions().length > 0 && this.resolved().reasoningEffort.value !== null),
   );
 
   readonly triggerLabel = computed(() => {
+    const base = this.turnSettingsLabel();
+    return this.resolvedDepth().value === 'extended' ? `${base} · ${CONTEXT_DEPTH_LABELS.extended}` : base;
+  });
+
+  private readonly turnSettingsLabel = computed(() => {
     const loop = this.resolved().agentLoop.value ?? 'standard';
     if (this.effortOptions().length === 0) return AGENT_LOOP_LABELS[loop];
     const effort = reasoningEffortLabel(this.reasoningSupport(), this.resolved().reasoningEffort.value) ?? 'Default';
@@ -396,13 +448,14 @@ export class TurnSettingsPickerComponent {
     if (this.setByMode()) return this.modeOverrideTooltip();
     const source = this.inheritedSource();
     if (source) return `${INHERITED_SOURCE_TOOLTIPS[source]} Picking a value here sets this thread's own.`;
-    return 'Reasoning effort and agent loop for this thread';
+    return 'Reasoning effort, agent loop and context depth for this thread';
   });
 
   readonly triggerAriaLabel = computed(() => {
     const parts: string[] = [];
     if (this.effortOptions().length > 0) parts.push(`reasoning ${this.effectiveEffortLabel()}`);
     parts.push(`agent loop ${this.effectiveLoopLabel()}`);
+    if (this.resolvedDepth().value === 'extended') parts.push(`context depth ${CONTEXT_DEPTH_LABELS.extended}`);
     const source = this.inheritedSource();
     const suffix = this.setByMode()
       ? `, set by the ${this.activeMode()?.name?.trim() || 'active'} ${this.modeNoun}`
@@ -423,6 +476,10 @@ export class TurnSettingsPickerComponent {
 
   pickLoop(loop: AgentLoop | null): void {
     this.agentLoopChange.emit(loop);
+  }
+
+  pickDepth(depth: ContextDepth | null): void {
+    this.contextDepthChange.emit(depth);
   }
 
   @HostListener('document:keydown.escape')

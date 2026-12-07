@@ -149,6 +149,7 @@ func createAccountBackupTestSchema(t *testing.T, db *sql.DB) {
 			content text NOT NULL,
 			memory_id uuid,
 			scope text,
+			ref text,
 			chat_message_context_items uuid NOT NULL
 		)`,
 		`CREATE TABLE tool_calls (
@@ -182,6 +183,9 @@ func createAccountBackupTestSchema(t *testing.T, db *sql.DB) {
 			last_run_timezone text,
 			last_error text,
 			run_count integer NOT NULL DEFAULT 0,
+			repeat_interval_minutes integer,
+			repeat_max_runs integer,
+			repeat_run_count integer NOT NULL DEFAULT 0,
 			personality_id uuid,
 			model_id uuid,
 			parameters json,

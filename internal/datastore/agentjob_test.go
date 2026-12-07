@@ -395,7 +395,7 @@ func TestUpdateAgentJobSchedule_HappyPath(t *testing.T) {
 	runAt := time.Now().Add(time.Hour).UTC().Truncate(time.Second)
 	nextRunAt := time.Now().Add(2 * time.Hour).UTC().Truncate(time.Second)
 
-	got, err := ds.UpdateAgentJobSchedule(ctx, userID, created.ID, "daily at 9am", models.AgentJobScheduleTypeCron, &schedule, &runAt, "America/New_York", &nextRunAt)
+	got, err := ds.UpdateAgentJobSchedule(ctx, userID, created.ID, models.AgentJobScheduleUpdate{ScheduleInput: "daily at 9am", ScheduleType: models.AgentJobScheduleTypeCron, Schedule: &schedule, RunAt: &runAt, Timezone: "America/New_York", NextRunAt: &nextRunAt})
 	require.NoError(t, err)
 	require.Equal(t, "daily at 9am", got.ScheduleInput)
 	require.Equal(t, schedule, *got.Schedule)
@@ -421,7 +421,7 @@ func TestUpdateAgentJobSchedule_ClearsScheduleRunAtNextRunAt(t *testing.T) {
 	created, err := ds.CreateAgentJob(ctx, userID, jobModel)
 	require.NoError(t, err)
 
-	got, err := ds.UpdateAgentJobSchedule(ctx, userID, created.ID, "once", models.AgentJobScheduleTypeAt, nil, nil, "UTC", nil)
+	got, err := ds.UpdateAgentJobSchedule(ctx, userID, created.ID, models.AgentJobScheduleUpdate{ScheduleInput: "once", ScheduleType: models.AgentJobScheduleTypeAt, Schedule: nil, RunAt: nil, Timezone: "UTC", NextRunAt: nil})
 	require.NoError(t, err)
 	require.Nil(t, got.Schedule)
 	require.Nil(t, got.RunAt)
@@ -442,7 +442,7 @@ func TestUpdateAgentJobSchedule_ReactivatesTerminalJobWithNextRun(t *testing.T) 
 	require.Equal(t, models.AgentJobStatusFailed, created.Status)
 
 	nextRunAt := time.Now().Add(time.Hour)
-	got, err := ds.UpdateAgentJobSchedule(ctx, userID, created.ID, "daily", models.AgentJobScheduleTypeCron, nil, nil, "UTC", &nextRunAt)
+	got, err := ds.UpdateAgentJobSchedule(ctx, userID, created.ID, models.AgentJobScheduleUpdate{ScheduleInput: "daily", ScheduleType: models.AgentJobScheduleTypeCron, Schedule: nil, RunAt: nil, Timezone: "UTC", NextRunAt: &nextRunAt})
 	require.NoError(t, err)
 	require.Equal(t, models.AgentJobStatusActive, got.Status)
 	require.Empty(t, got.LastError)
@@ -459,7 +459,7 @@ func TestUpdateAgentJobSchedule_TerminalJobWithoutNextRunStaysTerminal(t *testin
 	created, err := ds.CreateAgentJob(ctx, userID, jobModel)
 	require.NoError(t, err)
 
-	got, err := ds.UpdateAgentJobSchedule(ctx, userID, created.ID, "once", models.AgentJobScheduleTypeAt, nil, nil, "UTC", nil)
+	got, err := ds.UpdateAgentJobSchedule(ctx, userID, created.ID, models.AgentJobScheduleUpdate{ScheduleInput: "once", ScheduleType: models.AgentJobScheduleTypeAt, Schedule: nil, RunAt: nil, Timezone: "UTC", NextRunAt: nil})
 	require.NoError(t, err)
 	require.Equal(t, models.AgentJobStatusComplete, got.Status)
 }
@@ -469,7 +469,7 @@ func TestUpdateAgentJobSchedule_NotFound(t *testing.T) {
 	defer cleanup()
 
 	userID := createAgentJobTestUser(t, ds)
-	_, err := ds.UpdateAgentJobSchedule(context.Background(), userID, uuid.New(), "daily", models.AgentJobScheduleTypeCron, nil, nil, "UTC", nil)
+	_, err := ds.UpdateAgentJobSchedule(context.Background(), userID, uuid.New(), models.AgentJobScheduleUpdate{ScheduleInput: "daily", ScheduleType: models.AgentJobScheduleTypeCron, Schedule: nil, RunAt: nil, Timezone: "UTC", NextRunAt: nil})
 	require.ErrorIs(t, err, ErrAgentJobNotFound)
 }
 
@@ -483,7 +483,7 @@ func TestUpdateAgentJobSchedule_WrongOwner(t *testing.T) {
 	created, err := ds.CreateAgentJob(ctx, userID, baseAgentJobModel())
 	require.NoError(t, err)
 
-	_, err = ds.UpdateAgentJobSchedule(ctx, otherUserID, created.ID, "daily", models.AgentJobScheduleTypeCron, nil, nil, "UTC", nil)
+	_, err = ds.UpdateAgentJobSchedule(ctx, otherUserID, created.ID, models.AgentJobScheduleUpdate{ScheduleInput: "daily", ScheduleType: models.AgentJobScheduleTypeCron, Schedule: nil, RunAt: nil, Timezone: "UTC", NextRunAt: nil})
 	require.ErrorIs(t, err, ErrAgentJobNotFound)
 }
 

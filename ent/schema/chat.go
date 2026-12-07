@@ -81,6 +81,11 @@ func (Chat) Fields() []ent.Field {
 		field.String("rehydration_state").
 			Optional().
 			Comment("Lazy-summarization lifecycle for imported threads: ''/'pending'/'processing'/'ready'/'failed', or 'stale' when remote sync appended more past the summary than a reply reads (the next use catches it up). Empty means no rehydration needed (e.g. native threads)"),
+		field.Enum("context_depth").
+			Values("standard", "extended").
+			Optional().
+			Nillable().
+			Comment("Context depth (ADR 0x056): how much a turn retrieves before it runs. NULL means not set (follow the personality)."),
 	}, turnSettingFields("thread")...)
 }
 
