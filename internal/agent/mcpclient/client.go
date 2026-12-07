@@ -53,6 +53,9 @@ type DiscoveryResult struct {
 	Errors map[uuid.UUID]string
 	// Cut is, for each connector whose tools/list stopped at a cap, how many tools were kept.
 	Cut map[uuid.UUID]int
+	// NeedScopes is, for each connector whose server refused discovery for lack of access
+	// (InsufficientScopeError), the scopes it says it needs.
+	NeedScopes map[uuid.UUID][]string
 }
 
 type Client struct {
@@ -147,9 +150,10 @@ func (c *Client) DiscoverTools(ctx context.Context, userID uuid.UUID, servers []
 
 func (c *Client) DiscoverToolsWithSessionState(ctx context.Context, userID uuid.UUID, servers []*models.MCPServer, sessions SessionState) (DiscoveryResult, error) {
 	res := DiscoveryResult{
-		Tools:  make([]ConnectorTool, 0),
-		Errors: make(map[uuid.UUID]string),
-		Cut:    make(map[uuid.UUID]int),
+		Tools:      make([]ConnectorTool, 0),
+		Errors:     make(map[uuid.UUID]string),
+		Cut:        make(map[uuid.UUID]int),
+		NeedScopes: make(map[uuid.UUID][]string),
 	}
 	eligibleConnectors := 0
 	for _, s := range servers {
@@ -164,6 +168,10 @@ func (c *Client) DiscoverToolsWithSessionState(ctx context.Context, userID uuid.
 		tools, cut, err := c.discoverConnectorTools(ctx, userID, s, sessions)
 		if err != nil {
 			res.Errors[s.ID] = err.Error()
+			var scopeErr *InsufficientScopeError
+			if errors.As(err, &scopeErr) {
+				res.NeedScopes[s.ID] = scopeErr.Scopes
+			}
 			continue
 		}
 		if cut {
@@ -183,7 +191,8 @@ func connectorEligible(s *models.MCPServer) bool {
 		status = models.MCPServerStatusActive
 	}
 	switch status {
-	case models.MCPServerStatusActive, models.MCPServerStatusExpiring, models.MCPServerStatusRefreshError:
+	case models.MCPServerStatusActive, models.MCPServerStatusExpiring, models.MCPServerStatusRefreshError,
+		models.MCPServerStatusNeedsMoreAccess:
 		return true
 	default:
 		return false
@@ -797,6 +806,11 @@ func (c *Client) rpcExchange(ctx context.Context, client *http.Client, idle *idl
 	defer resp.Body.Close()
 	if sessionID := strings.TrimSpace(resp.Header.Get(mcpSessionHeader)); sessionID != "" {
 		setSessionID(sessions, server, sessionID)
+	}
+	if resp.StatusCode == http.StatusForbidden {
+		if scopeErr := insufficientScopeFrom(server.ID, method, resp.Header); scopeErr != nil {
+			return nil, scopeErr
+		}
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		body, err := readBoundedBody(resp.Body, maxRPCResponseBytes)

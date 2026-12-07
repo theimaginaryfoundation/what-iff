@@ -51,6 +51,8 @@ In-process MCP runtime client for connector tool discovery and invocation.
 - Session state (`Mcp-Session-Id`, protocol version) lasts one turn, but the tool list is cached across turns, so `rpcCallTool` runs `initialize` itself when this turn's state has no session for the server (`ensureSession`).
   Stateful servers refuse calls without a session ("Session ID is required").
   A 404 to a call that carried a session ID means the server ended it: the client starts a new session and calls once more.
+  A 403 whose Bearer challenge says `insufficient_scope` becomes an `InsufficientScopeError` (`step_up.go`) carrying the connector and the scopes the server named; discovery reports them in `DiscoveryResult.NeedScopes`.
+  A connector with status `needs_more_access` stays eligible: it still works for what its token reaches.
 - A reply that is an SSE stream is read event by event, not to the end first: a server request on it (elicitation) must be answered with a POST before the response arrives.
   `tools/call` runs on a client with no overall timeout, bounded instead by `streamIdleTimeout` (60s) of silence, which is paused while the person answers, and by the caller's context.
 - Signals around a call (`signals.go`): every `tools/call` sends `_meta.progressToken` (its request ID), so a server that reports progress only when asked keeps a long call alive.

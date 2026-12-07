@@ -105,6 +105,10 @@ const (
 	MCPServerStatusRefreshError = "refresh_failed"
 	MCPServerStatusInvalid      = "invalid"
 	MCPServerStatusDisabled     = "disabled"
+	// MCPServerStatusNeedsMoreAccess: the server asked for scopes the OAuth token lacks (step-up
+	// authorization). The connector still works for what it can reach; reconnecting asks for the
+	// saved scopes plus the new ones, and a completed sign-in sets it back to active.
+	MCPServerStatusNeedsMoreAccess = "needs_more_access"
 )
 
 type MCPServerFilters struct {
