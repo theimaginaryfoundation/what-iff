@@ -131,6 +131,10 @@ func TestUpdatePersonality_ReturnsNotFoundWhenCoverImageMissing(t *testing.T) {
 	coverID := uuid.New()
 
 	store := &fakeStore{
+		// The save reads the stored personality to keep the settings the body leaves out.
+		getPersonalityFn: func(context.Context, uuid.UUID, uuid.UUID) (*models.Personality, error) {
+			return &models.Personality{ID: personalityID, Name: "Cover", SystemPrompt: "sp"}, nil
+		},
 		updatePersonalityFn: func(ctx context.Context, uid uuid.UUID, p models.Personality) (*models.Personality, error) {
 			return nil, datastore.ErrFileAttachmentNotFound
 		},
