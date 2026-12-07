@@ -243,7 +243,9 @@ func (c *Client) AppToolDefinition(ctx context.Context, server *models.MCPServer
 }
 
 // appOnlyTool reports whether the cached discovery lists name as a tool only an MCP App's view may
-// call, which the model must not reach even by guessing its name.
+// call, which the model must not reach even by guessing its name. The cache is keyed per connector
+// and per claimed client features (discoveryCacheKey), so this reads the listing made for this
+// session's features; with no such listing cached it reports false.
 func (c *Client) appOnlyTool(server *models.MCPServer, name string, sessions SessionState) bool {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
