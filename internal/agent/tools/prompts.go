@@ -4,7 +4,7 @@ const CreateMemoryDescription = `Save something worth keeping: a fact, preferenc
 
 Write each memory as one durable fact that will still be true and useful later ("Dana Lee prefers tea to coffee"), not a log of what happened in the session ("Today we talked about drinks"). Save one fact per call.
 
-about: when the fact is about particular people, places, projects, pets or other things, name them (up to 3, by their fullest common name, e.g. "Dana Lee", "Project Orchard"). Each named subject has a short entity page that collects its facts: the fact is added to the page, or the page is created, so it can be looked up by name later (entity_get). Linking a name in the text as [[Name]] does the same. Leave about out for facts about the user in general or about this conversation. The result lists what happened to each page; pages the user edits by hand are never changed this way.
+about: when the fact is about particular people, places, projects, pets or other things, name them (up to 3, by their fullest common name, e.g. "Dana Lee", "Project Orchard"). Each named subject has a short entity page that collects its facts: the fact is added to the page, or the page is created, so it can be looked up by name later (entity_get). Linking a name in the text as [[Name]] does the same. Don't name the user (facts about them need no subject) or yourself, in about or as a link, and leave about out for facts about this conversation. The result lists what happened to each page; pages the user edits by hand are never changed this way.
 
 Scope: "User" for anything that applies across conversations, "Chat" for context that only matters in this thread. Thread-scoped memories are never added to entity pages.`
 

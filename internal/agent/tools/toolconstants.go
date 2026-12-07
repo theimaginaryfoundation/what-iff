@@ -173,7 +173,7 @@ var CreateMemoryToolSpec = FunctionToolSpec{
 		},
 		"about": map[string]interface{}{
 			"type":        "array",
-			"description": "Optional: the people, places, projects or things this fact is about, by their fullest common name (e.g. ['Dana Lee']). The fact is added to each one's entity page, which is created if needed. At most 3.",
+			"description": "Optional: the people, places, projects or things this fact is about, by their fullest common name (e.g. ['Dana Lee']). Not the user (facts about them need no subject) or yourself. The fact is added to each one's entity page, which is created if needed. At most 3.",
 			"items":       map[string]interface{}{"type": "string"},
 			"maxItems":    3,
 		},

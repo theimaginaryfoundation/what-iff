@@ -42,6 +42,10 @@ type Request struct {
 	About  []string
 	Origin models.MemoryOrigin
 	Source Source
+	// UserName is the user's name as the model knows it, and AssistantName the personality's
+	// name. A subject naming either gets no page (PlanInput.UserName); both may be "".
+	UserName      string
+	AssistantName string
 }
 
 // Outcome is what happened to one subject's page.
@@ -147,10 +151,14 @@ func (s *Service) plan(ctx context.Context, req Request) (PlanResult, map[string
 		Sandboxed: req.Sandboxed,
 		External:  req.Origin.External(),
 		Pages:     map[string]PageState{},
+
+		UserName:      req.UserName,
+		AssistantName: req.AssistantName,
 	}
 	failed := map[string]bool{}
 	// Only read pages when some page could be touched: the cheap checks come first.
-	probe := Plan(PlanInput{Content: in.Content, Scope: in.Scope, About: in.About, Sandboxed: in.Sandboxed, External: in.External})
+	probe := Plan(PlanInput{Content: in.Content, Scope: in.Scope, About: in.About, Sandboxed: in.Sandboxed, External: in.External,
+		UserName: in.UserName, AssistantName: in.AssistantName})
 	if probe.NoEntitiesReason != "" || len(probe.Subjects) == 0 {
 		return probe, failed
 	}
