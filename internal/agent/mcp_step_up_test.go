@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -146,4 +147,41 @@ func TestStepUp_NoScopesNamedIsNotSteppedUp(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotEqual(t, models.MCPServerStatusNeedsMoreAccess, saved.Status)
 	assert.Equal(t, []string{"repo:read"}, saved.OAuthScopes)
+}
+
+// QA TC3/TC4: a second refusal before anyone reconnects still says to reconnect, and the
+// connector stays marked; once a sign-in has asked for the scopes, a refusal means the provider
+// didn't grant them.
+func TestStepUp_WaitingScopesStayWaitingUntilASignIn(t *testing.T) {
+	ctx := context.Background()
+	agent, chatCtx, id, cleanup := newMCPLifecycleAgentFixture(t, "https://8.8.8.8/mcp", oauthConnector("repo:read"))
+	defer cleanup()
+	refuse := &mcpclient.InsufficientScopeError{ServerID: id, Scopes: []string{"repo:write"}}
+
+	server, err := agent.ds.GetMCPServer(ctx, chatCtx.userID, id)
+	require.NoError(t, err)
+	require.True(t, agent.stepUpMCPAccess(ctx, chatCtx.userID, server, refuse).marked)
+
+	// Before a reconnect, on a fresh read (as the next turn would see it).
+	server, err = agent.ds.GetMCPServer(ctx, chatCtx.userID, id)
+	require.NoError(t, err)
+	again := agent.stepUpMCPAccess(ctx, chatCtx.userID, server, refuse)
+	assert.True(t, again.marked, "still waiting for a reconnect")
+	assert.Contains(t, again.message, "Reconnect for more access")
+
+	// Even if something replaced the status in between (an expiring or failed refresh).
+	require.NoError(t, agent.ds.UpdateMCPServerRuntimeState(ctx, chatCtx.userID, id, models.MCPServerStatusActive, "", 1, nil, nil))
+	server, err = agent.ds.GetMCPServer(ctx, chatCtx.userID, id)
+	require.NoError(t, err)
+	assert.True(t, agent.stepUpMCPAccess(ctx, chatCtx.userID, server, refuse).marked, "the mark comes back")
+
+	// After a sign-in that asked for repo:write, a refusal for it is the provider's.
+	now := time.Now().UTC()
+	require.NoError(t, agent.ds.SaveMCPServerOAuthTokens(ctx, chatCtx.userID, id, models.MCPOAuthTokenSet{AccessToken: "t", AuthenticatedAt: &now, LastRefreshAt: &now}))
+	server, err = agent.ds.GetMCPServer(ctx, chatCtx.userID, id)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"repo:read", "repo:write"}, server.OAuthSignInScopes)
+	after := agent.stepUpMCPAccess(ctx, chatCtx.userID, server, refuse)
+	assert.False(t, after.marked)
+	assert.Contains(t, after.message, "didn't grant")
 }

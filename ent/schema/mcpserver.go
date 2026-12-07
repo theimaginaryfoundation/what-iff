@@ -46,6 +46,11 @@ func (MCPServer) Fields() []ent.Field {
 			Sensitive(),
 		field.Strings("oauth_scopes").
 			Optional(),
+		// The scopes the last completed sign-in asked for (step-up authorization): saved scopes
+		// beyond these are waiting for a reconnect, and a refusal for scopes in here means the
+		// provider didn't grant them. Nil on connectors signed in before this existed.
+		field.Strings("oauth_signin_scopes").
+			Optional(),
 		field.String("oauth_pkce_policy").
 			Optional().
 			Default("supported"),

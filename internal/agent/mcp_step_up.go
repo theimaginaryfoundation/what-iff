@@ -28,8 +28,9 @@ type stepUp struct {
 // the request that failed, but a provider may replace the old token on re-authorization, and
 // asking for the new scopes alone could then drop access the connector already had.
 //
-// Asking again for scopes already asked for would loop: the provider didn't grant them at the last
-// sign-in. Then nothing is saved and the reason says so. A header token can't be stepped up, so it
+// Asking again for scopes the last sign-in already asked for would loop: the provider didn't grant
+// them. Then nothing is saved and the reason says so. Scopes saved at an earlier refusal but not yet
+// signed in for are still waiting: the connector stays (or is again) marked. A header token can't be stepped up, so it
 // only gets the reason.
 //
 // When it marks the connector, it also updates server in place (scopes, status, reason), so the
@@ -49,27 +50,45 @@ func (a *Agent) stepUpMCPAccess(ctx context.Context, userID uuid.UUID, server *m
 		reason := "The server says this connector's access is insufficient but didn't say which access it needs."
 		return stepUp{reason: reason, message: reason + fmt.Sprintf(" The owner of the %q connector can check the account's permissions with the provider.", server.Name)}
 	}
-	var added []string
-	for _, s := range scopeErr.Scopes {
-		if !slices.Contains(server.OAuthScopes, s) && !slices.Contains(added, s) {
-			added = append(added, s)
-		}
+	// What the last sign-in asked for, so saved scopes still waiting for a reconnect aren't
+	// mistaken for scopes the provider refused. Unknown on connectors signed in before it was
+	// recorded: then the saved scopes are what it asked for, unless a step-up is already pending.
+	signedIn := server.OAuthSignInScopes
+	if signedIn == nil && server.Status != models.MCPServerStatusNeedsMoreAccess {
+		signedIn = server.OAuthScopes
 	}
-	if len(added) == 0 {
+	if !slices.ContainsFunc(scopeErr.Scopes, func(s string) bool { return !slices.Contains(signedIn, s) }) {
 		reason := fmt.Sprintf("The server needs access%s that the last sign-in asked for but the provider didn't grant.", named)
 		return stepUp{reason: reason, message: reason + fmt.Sprintf(" The owner of the %q connector can check the account's permissions with the provider.", server.Name)}
 	}
-	scopes := append(slices.Clone(server.OAuthScopes), added...)
+	// Some named scope hasn't been signed in for: save it (if it isn't already waiting) and mark
+	// the connector, again if a refresh or another status replaced the mark in between.
+	scopes := slices.Clone(server.OAuthScopes)
+	for _, s := range scopeErr.Scopes {
+		if !slices.Contains(scopes, s) {
+			scopes = append(scopes, s)
+		}
+	}
 	reason := fmt.Sprintf("The server needs more access%s than the current sign-in granted.", named)
 	if a.ds == nil {
 		return stepUp{reason: reason, message: reason} // nothing to save to: not marked
 	}
-	if err := a.ds.MarkMCPServerNeedsMoreAccess(ctx, userID, server.ID, scopes, reason); err != nil {
+	var baseline []string
+	if server.OAuthSignInScopes == nil {
+		baseline = slices.Clone(signedIn)
+		if baseline == nil {
+			baseline = []string{}
+		}
+	}
+	if err := a.ds.MarkMCPServerNeedsMoreAccess(ctx, userID, server.ID, scopes, baseline, reason); err != nil {
 		a.logger.Warn("failed to record an MCP connector's request for more access",
 			zap.String("mcp_server_id", server.ID.String()), zap.Error(err))
 		return stepUp{reason: reason, message: reason}
 	}
 	server.OAuthScopes = scopes
+	if baseline != nil {
+		server.OAuthSignInScopes = baseline
+	}
 	server.Status = models.MCPServerStatusNeedsMoreAccess
 	server.StatusReason = reason
 	return stepUp{reason: reason, marked: true, message: reason + fmt.Sprintf(

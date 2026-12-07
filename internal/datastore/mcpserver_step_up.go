@@ -14,10 +14,16 @@ import (
 // authorization): the scopes the next sign-in asks for, the needs_more_access status and its
 // reason. The connector keeps working for what its token reaches; a completed sign-in sets it
 // back to active (SaveMCPOAuthTokens).
-func (d *Datastore) MarkMCPServerNeedsMoreAccess(ctx context.Context, userID, mcpServerID uuid.UUID, scopes []string, reason string) error {
-	n, err := d.dbClient.MCPServer.Update().
+func (d *Datastore) MarkMCPServerNeedsMoreAccess(ctx context.Context, userID, mcpServerID uuid.UUID, scopes, signInBaseline []string, reason string) error {
+	upd := d.dbClient.MCPServer.Update().
 		Where(entmcp.ID(mcpServerID), entmcp.HasOwnerWith(user.ID(userID))).
-		SetOauthScopes(scopes).
+		SetOauthScopes(scopes)
+	if signInBaseline != nil {
+		// No sign-in has recorded its scopes yet: the scopes saved before this step-up are what
+		// the last sign-in asked for.
+		upd = upd.SetOauthSigninScopes(signInBaseline)
+	}
+	n, err := upd.
 		SetStatus(models.MCPServerStatusNeedsMoreAccess).
 		SetStatusReason(strings.TrimSpace(reason)).
 		Save(ctx)

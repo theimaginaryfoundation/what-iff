@@ -348,6 +348,7 @@ func newMCPLifecycleAgentFixture(t *testing.T, serverURL string, opts ...func(*m
 			oauth_client_id text,
 			oauth_client_secret text,
 			oauth_scopes json,
+			oauth_signin_scopes json,
 			oauth_pkce_policy text NOT NULL DEFAULT 'supported',
 			oauth_resource text NOT NULL DEFAULT '',
 			oauth_issuer text NOT NULL DEFAULT '',
