@@ -18,7 +18,8 @@ const cancelNoticeTimeout = 5 * time.Second
 
 // withProgressToken returns tools/call params that ask the server for progress notifications,
 // keyed by the request's id. Servers that report progress only when asked then keep a long call
-// alive past streamIdleTimeout.
+// alive past streamIdleTimeout. callToolRPC always passes a map; any other shape is returned as
+// it is, without a token.
 func withProgressToken(params any, requestID string) any {
 	m, ok := params.(map[string]any)
 	if !ok {
@@ -68,6 +69,8 @@ func (s *streamCall) handleNotification(msg serverMessage) {
 		s.c.Invalidate(s.server.ID)
 		s.c.logger.Debug("mcp tool list changed; discovery cache dropped", zap.String("server_id", s.server.ID.String()))
 	case "notifications/progress":
+		// One call per reply stream, so the stream already says which call this is; the token
+		// isn't needed to route it.
 		var p struct {
 			Progress float64 `json:"progress"`
 			Total    float64 `json:"total"`

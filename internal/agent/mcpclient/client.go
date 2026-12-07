@@ -759,7 +759,7 @@ func (c *Client) rpcCallToolOnce(ctx context.Context, server *models.MCPServer, 
 	case err == nil:
 	case idle.fired():
 		c.sendCancelled(parent, server, sessions, toolName, requestID, fmt.Sprintf("no response for %s", streamIdleTimeout))
-	case parent.Err() != nil:
+	case parent.Err() != nil && errors.Is(err, context.Canceled):
 		c.sendCancelled(parent, server, sessions, toolName, requestID, "the client stopped waiting")
 	}
 	return result, err
