@@ -690,7 +690,7 @@ func (e *RPCError) Error() string {
 }
 
 func (c *Client) rpcCall(ctx context.Context, server *models.MCPServer, method string, params any, sessions SessionState) (json.RawMessage, error) {
-	return c.rpcExchange(ctx, c.httpClient, nil, server, method, params, sessions, "")
+	return c.rpcExchange(ctx, c.httpClient, nil, server, uuid.NewString(), method, params, sessions, "")
 }
 
 // StatusError is an HTTP status outside 2xx answering an MCP request.
@@ -747,19 +747,30 @@ func (c *Client) rpcCallTool(ctx context.Context, server *models.MCPServer, para
 // rpcCallToolOnce makes one tools/call: on the client without an overall timeout, bounded instead
 // by streamIdleTimeout of silence (paused while the person answers an elicitation) and by ctx.
 func (c *Client) rpcCallToolOnce(ctx context.Context, server *models.MCPServer, params any, sessions SessionState, toolName string) (json.RawMessage, error) {
+	parent := ctx
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	idle := newIdleTimer(streamIdleTimeout, cancel)
 	defer idle.stop()
-	return c.rpcExchange(ctx, c.streamClient, idle, server, "tools/call", params, sessions, toolName)
+	requestID := uuid.NewString()
+	result, err := c.rpcExchange(ctx, c.streamClient, idle, server, requestID, "tools/call", withProgressToken(params, requestID), sessions, toolName)
+	// Giving up on a call the server may still be running: say so, so it can stop the tool.
+	switch {
+	case err == nil:
+	case idle.fired():
+		c.sendCancelled(parent, server, sessions, toolName, requestID, fmt.Sprintf("no response for %s", streamIdleTimeout))
+	case parent.Err() != nil:
+		c.sendCancelled(parent, server, sessions, toolName, requestID, "the client stopped waiting")
+	}
+	return result, err
 }
 
 // rpcExchange sends one request and reads its response: a JSON body, or an SSE stream read event
 // by event, answering the server's own requests on the way (readStreamedResponse).
-func (c *Client) rpcExchange(ctx context.Context, client *http.Client, idle *idleTimer, server *models.MCPServer, method string, params any, sessions SessionState, toolName string) (json.RawMessage, error) {
+func (c *Client) rpcExchange(ctx context.Context, client *http.Client, idle *idleTimer, server *models.MCPServer, requestID, method string, params any, sessions SessionState, toolName string) (json.RawMessage, error) {
 	req := rpcRequest{
 		JSONRPC: "2.0",
-		ID:      uuid.NewString(),
+		ID:      requestID,
 		Method:  method,
 		Params:  params,
 	}
