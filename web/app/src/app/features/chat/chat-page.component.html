@@ -227,7 +227,7 @@
           @if (showIntroStarters()) {
             <app-intro-starters
               [welcomeLine]="introWelcome()"
-              [starters]="introStarters"
+              [starters]="introStarters()"
               [disabled]="introSetupPending()"
               disabledHint="Finish adding a provider key and choosing a model, then pick a place to start."
               (choose)="onIntroStarter($event)"

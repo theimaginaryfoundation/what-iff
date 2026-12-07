@@ -1,5 +1,5 @@
 import { TestBed } from '@angular/core/testing';
-import { provideZonelessChangeDetection } from '@angular/core';
+import { provideZonelessChangeDetection, signal } from '@angular/core';
 import { of, throwError } from 'rxjs';
 
 import { IntroChatService } from './intro-chat.service';
@@ -7,7 +7,9 @@ import { ChatService } from '../../../core/services/chat.service';
 import { UserPreferencesService } from '../../../core/services/user-preferences.service';
 import { Chat } from '../../../core/models/chat.model';
 import { UserPreferences } from '../../../core/models/user.model';
-import { INTRO_CHAT_NAME } from './intro-starters';
+import { INTRO_CHAT_NAME, INTRO_STARTERS } from './intro-starters';
+import { OnboardingService } from '../../../core/services/onboarding.service';
+import { OnboardingState } from '../../../core/models/onboarding.model';
 
 describe('IntroChatService', () => {
   let chatService: {
@@ -15,6 +17,7 @@ describe('IntroChatService', () => {
     createChat: ReturnType<typeof vi.fn>;
   };
   let preferences: { getUserPreferences: ReturnType<typeof vi.fn> };
+  let onboarding: { state: ReturnType<typeof signal<OnboardingState | null>>; load: ReturnType<typeof vi.fn> };
   let service: IntroChatService;
 
   const introChat = { id: 'intro-1', user_id: 'u', name: INTRO_CHAT_NAME, created_at: '', updated_at: '' } as Chat;
@@ -28,11 +31,13 @@ describe('IntroChatService', () => {
       createChat: vi.fn().mockReturnValue(of(introChat)),
     };
     preferences = { getUserPreferences: vi.fn().mockReturnValue(of(prefs())) };
+    onboarding = { state: signal<OnboardingState | null>(null), load: vi.fn().mockReturnValue(of({ status: 'chosen', starter_personality_id: 'guide-1' })) };
     TestBed.configureTestingModule({
       providers: [
         provideZonelessChangeDetection(),
         { provide: ChatService, useValue: chatService },
         { provide: UserPreferencesService, useValue: preferences },
+        { provide: OnboardingService, useValue: onboarding },
       ],
     });
     service = TestBed.inject(IntroChatService);
@@ -82,6 +87,7 @@ describe('IntroChatService', () => {
         provideZonelessChangeDetection(),
         { provide: ChatService, useValue: chatService },
         { provide: UserPreferencesService, useValue: preferences },
+        { provide: OnboardingService, useValue: onboarding },
       ],
     });
     const reloaded = TestBed.inject(IntroChatService);
@@ -106,5 +112,25 @@ describe('IntroChatService', () => {
     expect(service.isIntroThread({ personality_id: 'other' }, 'guide-1')).toBe(false);
     expect(service.isIntroThread({ personality_id: 'guide-1' }, null)).toBe(false);
     expect(service.isIntroThread(null, 'guide-1')).toBe(false);
+  });
+
+  it("uses the chosen starter's chips, else the generic set", () => {
+    expect(service.starters()).toEqual(INTRO_STARTERS);
+    onboarding.state.set({ status: 'chosen', starter_personality_id: 'guide-1', starters: [{ label: 'Dinner?', prompt: 'Dinner ideas' }] });
+    expect(service.starters()).toEqual([{ label: 'Dinner?', prompt: 'Dinner ideas' }]);
+    onboarding.state.set({ status: 'chosen', starter_personality_id: 'guide-1', starters: [] });
+    expect(service.starters()).toEqual(INTRO_STARTERS);
+  });
+
+  it('reads the chips once, and not at all when a choice already set them', () => {
+    service.loadStarters();
+    service.loadStarters();
+    expect(onboarding.load).toHaveBeenCalledTimes(1);
+
+    onboarding.load.mockClear();
+    onboarding.state.set({ status: 'chosen', starter_personality_id: 'guide-1' });
+    const fresh = TestBed.runInInjectionContext(() => new IntroChatService());
+    fresh.loadStarters();
+    expect(onboarding.load).not.toHaveBeenCalled();
   });
 });

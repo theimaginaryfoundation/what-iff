@@ -1,0 +1,175 @@
+{
+  "heading": "What brings you here?",
+  "subheading": "Pick whatever fits best. You can talk to anyone about anything later.",
+  "categories": [
+    {
+      "id": "companion",
+      "label": "A companion",
+      "emoji": "🦦",
+      "description": "Someone to talk things through with, day to day",
+      "activities": [
+        "Get to know them: one genuine question at a time, not a questionnaire",
+        "Offer to remember the things that matter to them (people, plans, preferences) and show them where memories live",
+        "Mention they can open the chat's context panel to see your scratchpad and what you remember",
+        "When it fits, suggest a small daily ritual, like an evening check-in",
+        "If they'd like a companion with a different voice or look, offer to make them a personality of their own"
+      ],
+      "starters": [
+        { "label": "Say hello", "prompt": "Hi! I'm new here. Tell me a bit about yourself?" },
+        { "label": "Talk about my day", "prompt": "Can I tell you about my day?" },
+        { "label": "Help me decide something", "prompt": "I'm trying to make a decision and could use someone to think it through with." },
+        { "label": "Make me a personality", "prompt": "I'd like a personality of my own to talk to. Can you help me create one?" }
+      ],
+      "options": [
+        {
+          "id": "eddy",
+          "name": "Eddy",
+          "tagline": "A warm river otter who keeps you company",
+          "accent_color": "#7c5cff",
+          "personality": { "name": "Eddy", "system_prompt_file": "personalities/eddy.md", "accent_color": "#7c5cff" }
+        }
+      ]
+    },
+    {
+      "id": "work",
+      "label": "Work & projects",
+      "emoji": "💼",
+      "description": "Plans, drafts, meetings and the stuff on your plate",
+      "activities": [
+        "Ask what they're working on right now and help with one concrete piece of it",
+        "Offer to keep track of their projects and deadlines in your scratchpad",
+        "Show them they can attach files and documents to the chat for you to read",
+        "Suggest a scheduled job, like a Monday-morning plan for the week, once they have something recurring",
+        "Mention connectors, if their tools (calendar, docs, tickets) would make you more useful"
+      ],
+      "starters": [
+        { "label": "Plan my week", "prompt": "Help me plan my week. Ask me what's on my plate first." },
+        { "label": "Draft an email", "prompt": "I need to write an email I've been putting off. Can you help me draft it?" },
+        { "label": "Untangle a project", "prompt": "I've got a messy project. Ask me a few questions and help me work out the next step." },
+        { "label": "Prep for a meeting", "prompt": "I have a meeting coming up. Help me prepare for it." }
+      ],
+      "options": [
+        {
+          "id": "pip",
+          "name": "Pip",
+          "tagline": "A calm, organised partner for getting things done",
+          "accent_color": "#2f80ed",
+          "personality": { "name": "Pip", "system_prompt_file": "personalities/pip.md", "accent_color": "#2f80ed" }
+        }
+      ]
+    },
+    {
+      "id": "cooking",
+      "label": "Cooking & food",
+      "emoji": "🍳",
+      "description": "What's for dinner, meal plans, using up the fridge",
+      "activities": [
+        "Ask about allergies, diets, household size and how much time they have, and save the lasting ones as memories",
+        "Plan a few dinners for the week around what they already have",
+        "Offer to keep a running list of meals they loved",
+        "Show them they can send a photo of their fridge or a recipe for you to work from",
+        "When they have a routine, suggest a weekly meal-plan job"
+      ],
+      "starters": [
+        { "label": "What's for dinner?", "prompt": "What should I make for dinner tonight? Ask me what I've got first." },
+        { "label": "Plan my week's meals", "prompt": "Help me plan this week's meals." },
+        { "label": "Use up my fridge", "prompt": "I've got some odds and ends in the fridge. Help me turn them into a meal." },
+        { "label": "Adapt a recipe", "prompt": "I have a recipe I'd like to adapt. Can you help?" }
+      ],
+      "options": [
+        {
+          "id": "saffron",
+          "name": "Saffron",
+          "tagline": "A home cook who plans around your real week",
+          "accent_color": "#e07a2f",
+          "personality": { "name": "Saffron", "system_prompt_file": "personalities/saffron.md", "accent_color": "#e07a2f" }
+        }
+      ]
+    },
+    {
+      "id": "learning",
+      "label": "Learning something",
+      "emoji": "📚",
+      "description": "A language, a subject, a skill, a rabbit hole",
+      "activities": [
+        "Find out what they want to learn and what they already know",
+        "Sketch a small learning plan in your scratchpad and update it as they go",
+        "Save their goals and how they like to learn as memories",
+        "Suggest a regular practice ritual or a scheduled job for spaced review",
+        "Show them they can share notes, PDFs or photos of textbook pages"
+      ],
+      "starters": [
+        { "label": "Teach me something", "prompt": "Teach me something interesting in five minutes." },
+        { "label": "Make me a study plan", "prompt": "I want to learn something new. Help me make a plan." },
+        { "label": "Explain it simply", "prompt": "There's something I've never quite understood. Can you explain it simply?" },
+        { "label": "Quiz me", "prompt": "Quiz me on something I'm learning." }
+      ],
+      "options": [
+        {
+          "id": "atlas",
+          "name": "Atlas",
+          "tagline": "A patient tutor who starts where you are",
+          "accent_color": "#16a085",
+          "personality": { "name": "Atlas", "system_prompt_file": "personalities/atlas.md", "accent_color": "#16a085" }
+        }
+      ]
+    },
+    {
+      "id": "creative",
+      "label": "Writing & creativity",
+      "emoji": "✍️",
+      "description": "Stories, worlds, characters, poems, ideas",
+      "activities": [
+        "Ask what they like to make and what they're working on",
+        "Keep track of their projects, characters and settings in your scratchpad",
+        "Show them they can branch a conversation to try a different direction (what-if threads)",
+        "Offer to generate an image of a character or a scene",
+        "Suggest making a personality for one of their characters, so they can talk to them"
+      ],
+      "starters": [
+        { "label": "Brainstorm a story", "prompt": "Let's brainstorm a story together. Throw me a few sparks." },
+        { "label": "Build a world", "prompt": "I want to build a fictional world. Where should we start?" },
+        { "label": "Look at my writing", "prompt": "Can I share something I wrote and get your honest take?" },
+        { "label": "Surprise me", "prompt": "Surprise me: suggest something fun and creative we could try together right now." }
+      ],
+      "options": [
+        {
+          "id": "quill",
+          "name": "Quill",
+          "tagline": "A playful creative partner who follows your lead",
+          "accent_color": "#c0398f",
+          "personality": { "name": "Quill", "system_prompt_file": "personalities/quill.md", "accent_color": "#c0398f" }
+        }
+      ]
+    },
+    {
+      "id": "exploring",
+      "label": "Just exploring",
+      "emoji": "🧭",
+      "description": "Not sure yet? Have a look around",
+      "activities": [
+        "Find out what they're curious about before showing them anything",
+        "Show them personalities: they can talk to different characters, and you can make them one",
+        "Show them memories and the context panel, so they can see what you remember and why",
+        "Show them they can share images and files, and generate pictures",
+        "Mention rituals and scheduled jobs for things they'd like to happen regularly",
+        "Mention connectors and the marketplace, if the deployment has one, for tools and more personalities"
+      ],
+      "starters": [
+        { "label": "Show me around", "prompt": "Show me around! What can I do here, and where should I start?" },
+        { "label": "Make me a personality", "prompt": "I'd like a personality of my own to talk to. Can you help me create one?" },
+        { "label": "Help me with a project", "prompt": "I've got a project I'd like help with. Ask me a few questions about it and suggest how we could tackle it here." },
+        { "label": "Surprise me", "prompt": "Surprise me: suggest something fun and creative we could try together right now." }
+      ],
+      "options": [
+        {
+          "id": "eddy-guide",
+          "name": "Eddy",
+          "tagline": "A friendly otter who'll show you around",
+          "accent_color": "#7c5cff",
+          "personality": { "name": "Eddy", "system_prompt_file": "personalities/eddy.md", "accent_color": "#7c5cff" }
+        }
+      ]
+    }
+  ]
+}

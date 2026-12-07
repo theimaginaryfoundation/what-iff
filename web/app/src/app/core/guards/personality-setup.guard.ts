@@ -1,7 +1,8 @@
 import { CanActivateChildFn, Router } from '@angular/router';
 import { inject } from '@angular/core';
-import { catchError, map, of } from 'rxjs';
+import { catchError, map, of, switchMap } from 'rxjs';
 
+import { OnboardingService } from '../services/onboarding.service';
 import { PersonalityPresenceService } from '../services/personality-presence.service';
 
 /** Routes reachable before the user has created their first personality. */
@@ -30,8 +31,9 @@ function isExemptPath(url: string | undefined | null): boolean {
 }
 
 /**
- * Ensures users with zero personalities land on the personalities page so they can
- * create one before using chat and other app features.
+ * Ensures users with zero personalities get somewhere they can make or choose one before using
+ * chat and other app features: the starter chooser (`/welcome`) while new-account onboarding is
+ * pending (ADR 0x057), otherwise the personalities page in setup mode (the wizard).
  */
 export const personalitySetupGuard: CanActivateChildFn = (_route, state) => {
   if (isExemptPath(state.url ?? '')) {
@@ -39,15 +41,25 @@ export const personalitySetupGuard: CanActivateChildFn = (_route, state) => {
   }
 
   const presence = inject(PersonalityPresenceService);
+  const onboarding = inject(OnboardingService);
   const router = inject(Router);
+  const wizard = () => router.createUrlTree(['/personality'], { queryParams: { setup: '1' } });
 
   // Answers synchronously once a personality is known to exist, so ordinary navigations
   // do not wait on the network (#348).
   return presence.hasPersonality().pipe(
-    map(has => (has ? true : router.createUrlTree(['/personality'], { queryParams: { setup: '1' } }))),
+    switchMap(has => {
+      if (has) {
+        return of(true);
+      }
+      // Only an account with no personality pays for this read.
+      return onboarding
+        .load()
+        .pipe(map(o => (o.status === 'pending' && o.catalogue?.categories?.length ? router.createUrlTree(['/welcome']) : wizard())));
+    }),
     catchError(err => {
       console.error('personalitySetupGuard: failed to load personalities', err);
-      return of(router.createUrlTree(['/personality'], { queryParams: { setup: '1' } }));
+      return of(wizard());
     }),
   );
 };

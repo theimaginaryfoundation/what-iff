@@ -1,0 +1,132 @@
+import { provideZonelessChangeDetection } from '@angular/core';
+import { HttpErrorResponse } from '@angular/common/http';
+import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { Router } from '@angular/router';
+import { of, throwError } from 'rxjs';
+
+import { WelcomePageComponent } from './welcome-page.component';
+import { OnboardingService } from '../../core/services/onboarding.service';
+import { OnboardingState } from '../../core/models/onboarding.model';
+
+describe('WelcomePageComponent', () => {
+  let onboarding: { load: ReturnType<typeof vi.fn>; choose: ReturnType<typeof vi.fn>; skip: ReturnType<typeof vi.fn> };
+  let router: { navigate: ReturnType<typeof vi.fn> };
+  let fixture: ComponentFixture<WelcomePageComponent>;
+
+  const pending: OnboardingState = {
+    status: 'pending',
+    starter_personality_id: null,
+    catalogue: {
+      heading: 'What brings you here?',
+      subheading: 'Pick whatever fits best.',
+      categories: [
+        {
+          id: 'cooking',
+          label: 'Cooking',
+          emoji: '🍳',
+          description: "What's for dinner",
+          options: [
+            { id: 'saffron', name: 'Saffron', tagline: 'A home cook', accent_color: '#e07a2f' },
+            { id: 'basil', name: 'Basil', avatar_url: 'https://example.test/basil.png' },
+          ],
+        },
+        { id: 'work', label: 'Work', options: [{ id: 'pip', name: 'Pip' }] },
+      ],
+    },
+  };
+
+  async function render(state: OnboardingState = pending): Promise<HTMLElement> {
+    onboarding.load.mockReturnValue(of(state));
+    fixture = TestBed.createComponent(WelcomePageComponent);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    return fixture.nativeElement as HTMLElement;
+  }
+
+  function click(el: HTMLElement, testId: string): void {
+    (el.querySelector(`[data-testid="${testId}"]`) as HTMLButtonElement).click();
+    fixture.detectChanges();
+  }
+
+  beforeEach(() => {
+    onboarding = {
+      load: vi.fn(),
+      choose: vi.fn().mockReturnValue(of({ personality_id: 'p-1', name: 'Saffron' })),
+      skip: vi.fn().mockReturnValue(of(undefined)),
+    };
+    router = { navigate: vi.fn().mockResolvedValue(true) };
+    TestBed.configureTestingModule({
+      imports: [WelcomePageComponent],
+      providers: [
+        provideZonelessChangeDetection(),
+        { provide: OnboardingService, useValue: onboarding },
+        { provide: Router, useValue: router },
+      ],
+    });
+  });
+
+  it('asks what brings them here, then shows that category\'s starters', async () => {
+    const el = await render();
+    expect(el.querySelector('h1')?.textContent).toContain('What brings you here?');
+    expect(el.textContent).toContain('Pick whatever fits best.');
+    expect(el.querySelectorAll('[data-testid^="welcome-category-"]').length).toBe(2);
+
+    click(el, 'welcome-category-cooking');
+    expect(el.querySelector('h1')?.textContent).toContain('Who would you like to start with?');
+    expect(el.textContent).toContain('A home cook');
+    expect(el.querySelector('[data-testid="welcome-option-basil"] img')?.getAttribute('src')).toBe('https://example.test/basil.png');
+    expect(el.querySelector('[data-testid="welcome-option-saffron"]')?.textContent).toContain('S');
+
+    click(el, 'welcome-back');
+    expect(el.querySelector('h1')?.textContent).toContain('What brings you here?');
+  });
+
+  it('installs the chosen starter and opens the chat', async () => {
+    const el = await render();
+    click(el, 'welcome-category-cooking');
+    click(el, 'welcome-option-saffron');
+    await fixture.whenStable();
+
+    expect(onboarding.choose).toHaveBeenCalledWith('saffron');
+    expect(router.navigate).toHaveBeenCalledWith(['/chat'], { replaceUrl: true });
+  });
+
+  it('shows an error and lets them pick again when the install fails', async () => {
+    onboarding.choose.mockReturnValue(throwError(() => new HttpErrorResponse({ status: 502 })));
+    const el = await render();
+    click(el, 'welcome-category-cooking');
+    click(el, 'welcome-option-saffron');
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    expect(el.querySelector('[role="alert"]')?.textContent).toContain("We couldn't set up Saffron");
+    expect(router.navigate).not.toHaveBeenCalled();
+    expect((el.querySelector('[data-testid="welcome-option-basil"]') as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('carries on to the chat when the choice was already made elsewhere', async () => {
+    onboarding.choose.mockReturnValue(throwError(() => new HttpErrorResponse({ status: 409 })));
+    const el = await render();
+    click(el, 'welcome-category-work');
+    click(el, 'welcome-option-pip');
+    await fixture.whenStable();
+
+    expect(router.navigate).toHaveBeenCalledWith(['/chat'], { replaceUrl: true });
+  });
+
+  it('skips to the personality wizard', async () => {
+    const el = await render();
+    (el.querySelector('[data-testid="welcome-skip"] button') as HTMLButtonElement).click();
+    await fixture.whenStable();
+
+    expect(onboarding.skip).toHaveBeenCalled();
+    expect(router.navigate).toHaveBeenCalledWith(['/personality'], { queryParams: { setup: '1' }, replaceUrl: true });
+  });
+
+  it('leaves for the chat when onboarding is not pending', async () => {
+    await render({ status: 'chosen', starter_personality_id: 'p-1' });
+    expect(router.navigate).toHaveBeenCalledWith(['/chat'], { replaceUrl: true });
+    expect(onboarding.choose).not.toHaveBeenCalled();
+  });
+});

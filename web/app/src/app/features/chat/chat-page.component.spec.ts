@@ -1,6 +1,6 @@
 import type { MockedObject } from "vitest";
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { provideZonelessChangeDetection } from '@angular/core';
+import { provideZonelessChangeDetection, signal } from '@angular/core';
 import { provideHttpClient, withXhr } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { ActivatedRoute, convertToParamMap, Router } from '@angular/router';
@@ -27,6 +27,7 @@ import { ContextPanelService, DESKTOP_OPEN_STORAGE_KEY } from './services/contex
 import { ThreadSandboxService } from './services/thread-sandbox.service';
 import { ChatSendGate, NoopChatSendGate } from './services/chat-send-gate';
 import { IntroChatService } from './intro/intro-chat.service';
+import { INTRO_STARTERS, StarterPrompt } from './intro/intro-starters';
 import { UserPreferencesService } from '../../core/services/user-preferences.service';
 import { UserPreferences } from '../../core/models/user.model';
 
@@ -45,7 +46,12 @@ describe('ChatPageComponent', () => {
     let fileAttachmentService: FileAttachmentServiceMock;
     let messageService: MessageServiceMock;
     let router: RouterMock;
-    let introChat: { openIntroChat: ReturnType<typeof vi.fn>; isIntroThread: IntroChatService['isIntroThread'] };
+    let introChat: {
+        openIntroChat: ReturnType<typeof vi.fn>;
+        isIntroThread: IntroChatService['isIntroThread'];
+        starters: IntroChatService['starters'];
+        loadStarters: ReturnType<typeof vi.fn>;
+    };
     let personalityService: {
         listPersonalities: ReturnType<typeof vi.fn>;
         invalidate: ReturnType<typeof vi.fn>;
@@ -129,6 +135,8 @@ describe('ChatPageComponent', () => {
         introChat = {
             openIntroChat: vi.fn().mockName('IntroChatService.openIntroChat').mockResolvedValue(null),
             isIntroThread: IntroChatService.prototype.isIntroThread,
+            starters: signal<readonly StarterPrompt[]>(INTRO_STARTERS),
+            loadStarters: vi.fn().mockName('IntroChatService.loadStarters'),
         };
         router = {
             navigate: vi.fn().mockName("Router.navigate"),
@@ -675,6 +683,21 @@ describe('ChatPageComponent', () => {
             expect(messageService.sendMessage).toHaveBeenCalledWith('chat-1', expect.objectContaining({
                 message: expect.stringContaining('Show me around'),
             }));
+        });
+
+        it("shows the chosen starter's own chips when the catalogue gave some", async () => {
+            introChat.starters = signal<readonly StarterPrompt[]>([{ label: "What's for dinner?", prompt: 'Dinner ideas please' }]);
+            chatService.getChat.mockReturnValue(of({ ...chat, personality_id: 'guide-1', personality_name: 'Saffron' }));
+            setPreferences({ starter_personality_id: 'guide-1' });
+            fixture = TestBed.createComponent(ChatPageComponent);
+            fixture.detectChanges();
+            await fixture.whenStable();
+            fixture.detectChanges();
+
+            const intro = fixture.nativeElement.querySelector('app-intro-starters') as HTMLElement;
+            expect(intro.textContent).toContain("What's for dinner?");
+            expect(intro.textContent).not.toContain('Show me around');
+            expect(introChat.loadStarters).toHaveBeenCalled();
         });
 
         it('shows no starters in a thread with another personality', async () => {

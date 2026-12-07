@@ -12,32 +12,87 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 )
 
+// fakeStore keeps one onboarding state per account, with the datastore's conditional updates.
 type fakeStore struct {
 	mu         sync.Mutex
-	claimed    map[uuid.UUID]bool
-	claimErr   error
+	states     map[uuid.UUID]*datastore.OnboardingState
 	createErr  error
 	created    []models.Personality
+	scratch    map[uuid.UUID]string
 	defaults   map[uuid.UUID]uuid.UUID
-	records    []datastore.StarterProvisioningRecord
+	records    []datastore.OnboardingChoiceRecord
+	releases   int
 	defaultErr error
 }
 
 func newFakeStore() *fakeStore {
-	return &fakeStore{claimed: map[uuid.UUID]bool{}, defaults: map[uuid.UUID]uuid.UUID{}}
+	return &fakeStore{states: map[uuid.UUID]*datastore.OnboardingState{}, scratch: map[uuid.UUID]string{}, defaults: map[uuid.UUID]uuid.UUID{}}
 }
 
-func (f *fakeStore) ClaimStarterProvisioning(_ context.Context, userID uuid.UUID) (bool, error) {
+func (f *fakeStore) pending(userID uuid.UUID) {
+	f.states[userID] = &datastore.OnboardingState{Status: datastore.OnboardingPending}
+}
+
+func (f *fakeStore) MarkOnboardingPending(_ context.Context, userID uuid.UUID) (bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if f.claimErr != nil {
-		return false, f.claimErr
-	}
-	if f.claimed[userID] {
+	if f.states[userID] != nil {
 		return false, nil
 	}
-	f.claimed[userID] = true
+	f.pending(userID)
 	return true, nil
+}
+
+func (f *fakeStore) GetOnboardingState(_ context.Context, userID uuid.UUID) (datastore.OnboardingState, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if st := f.states[userID]; st != nil {
+		return *st, nil
+	}
+	return datastore.OnboardingState{}, nil
+}
+
+func (f *fakeStore) ClaimOnboardingChoice(_ context.Context, userID uuid.UUID, optionID string) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	st := f.states[userID]
+	if st == nil || st.Status != datastore.OnboardingPending {
+		return false, nil
+	}
+	*st = datastore.OnboardingState{Status: datastore.OnboardingChosen, OptionID: optionID}
+	return true, nil
+}
+
+func (f *fakeStore) ReleaseOnboardingChoice(_ context.Context, userID uuid.UUID, optionID string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.releases++
+	if st := f.states[userID]; st != nil && st.Status == datastore.OnboardingChosen && st.OptionID == optionID && st.PersonalityID == nil {
+		*st = datastore.OnboardingState{Status: datastore.OnboardingPending}
+	}
+	return nil
+}
+
+func (f *fakeStore) RecordOnboardingChoice(_ context.Context, rec datastore.OnboardingChoiceRecord) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.records = append(f.records, rec)
+	if rec.PersonalityID != uuid.Nil {
+		id := rec.PersonalityID
+		f.states[rec.UserID].PersonalityID = &id
+	}
+	return nil
+}
+
+func (f *fakeStore) SkipOnboarding(_ context.Context, userID uuid.UUID) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	st := f.states[userID]
+	if st == nil || st.Status != datastore.OnboardingPending {
+		return datastore.ErrOnboardingNotPending
+	}
+	st.Status = datastore.OnboardingSkipped
+	return nil
 }
 
 func (f *fakeStore) CreatePersonality(_ context.Context, _ uuid.UUID, p models.Personality) (*models.Personality, error) {
@@ -61,222 +116,374 @@ func (f *fakeStore) SetDefaultPersonality(_ context.Context, userID, personality
 	return nil
 }
 
-func (f *fakeStore) RecordStarterPersonality(_ context.Context, rec datastore.StarterProvisioningRecord) error {
+func (f *fakeStore) AppendPersonalityScratchpad(_ context.Context, _ uuid.UUID, personalityID uuid.UUID, note string, _ int) (*models.Personality, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.records = append(f.records, rec)
-	return nil
+	f.scratch[personalityID] = datastore.JoinScratchpadNote(f.scratch[personalityID], note)
+	return &models.Personality{ID: personalityID, Scratchpad: f.scratch[personalityID]}, nil
 }
 
-func provisioner(store Store, mode Mode, src Source) *Provisioner {
-	p := NewProvisioner(store, nil, mode)
-	p.source = func() Source { return src }
-	return p
+func service(store Store, cfg Config, src CatalogueSource, inst map[string]Installer) *Service {
+	s := NewService(store, nil, cfg)
+	s.source = func() CatalogueSource { return src }
+	s.installer = func(kind string) Installer { return inst[kind] }
+	return s
 }
 
-func TestParseMode(t *testing.T) {
-	cases := map[string]struct {
-		mode Mode
-		ok   bool
-	}{
-		"":          {ModeAuto, true},
-		" Builtin ": {ModeBuiltin, true},
-		"off":       {ModeOff, true},
-		"nexus":     {ModeAuto, false},
+// testCatalogue has a nexus-backed option with an inline fallback, one without, and an inline one.
+func testCatalogue() *Catalogue {
+	return &Catalogue{
+		ScratchpadIntro: "They came for {category}.",
+		Categories: []Category{{
+			ID: "cooking", Label: "Cooking", Activities: []string{"Plan dinners", "Save allergies"},
+			Starters: []Starter{{Label: "Dinner?", Prompt: "What's for dinner?"}},
+			Options: []Option{
+				{ID: "saffron", Name: "Saffron", Source: &SourceRef{Kind: "nexus", Ref: "L1"},
+					Personality: &PersonalitySpec{Name: "Saffron", SystemPrompt: "cook"}, Activities: []string{"Plan dinners", "Fridge photo"}},
+				{ID: "basil", Name: "Basil", Source: &SourceRef{Kind: "nexus", Ref: "L2"}},
+			},
+		}, {
+			ID: "work", Label: "Work",
+			Options: []Option{{ID: "pip", Name: "Pip", AccentColor: "#123456", Personality: &PersonalitySpec{Name: "Pip", SystemPrompt: "work"},
+				Starters: []Starter{{Label: "Plan", Prompt: "Plan my week"}}}},
+		}},
+	}
+}
+
+func staticSource(c *Catalogue) CatalogueSource {
+	return func(context.Context) (*Catalogue, error) { return c, nil }
+}
+
+func TestParseConfig(t *testing.T) {
+	cases := map[string]Config{
+		"":                {Mode: ModeAuto},
+		" builtin ":       {Mode: ModeBuiltin},
+		"OFF":             {Mode: ModeOff},
+		"/etc/cat.json":   {Mode: ModeFile, File: "/etc/cat.json"},
+		"./my/cat.json  ": {Mode: ModeFile, File: "./my/cat.json"},
 	}
 	for in, want := range cases {
-		got, ok := ParseMode(in)
-		if got != want.mode || ok != want.ok {
-			t.Errorf("ParseMode(%q) = %q, %v; want %q, %v", in, got, ok, want.mode, want.ok)
+		if got := ParseConfig(in); got != want {
+			t.Errorf("ParseConfig(%q) = %+v, want %+v", in, got, want)
 		}
 	}
 }
 
-func TestEnabled(t *testing.T) {
-	src := func(context.Context, uuid.UUID) (Installed, error) { return Installed{}, nil }
+func TestBuiltinCatalogueLoadsAndIsValid(t *testing.T) {
+	cat, err := BuiltinCatalogue()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := len(cat.Categories); n < 4 || n > MaxCategories {
+		t.Fatalf("built-in catalogue has %d categories", n)
+	}
+	_, eddy, ok := cat.FindOption("eddy")
+	if !ok || eddy.Personality == nil || !strings.HasPrefix(eddy.Personality.SystemPrompt, "You are Eddy, a river-otter companion") {
+		t.Fatalf("Eddy's prompt was not read from its file: %+v", eddy)
+	}
+	for _, c := range cat.Categories {
+		for _, o := range c.Options {
+			if o.Personality == nil || o.Personality.SystemPrompt == "" || o.Personality.SystemPromptFile != "" {
+				t.Errorf("option %s: prompt not resolved", o.ID)
+			}
+		}
+	}
+	// A copy each time: changing one does not change the next.
+	cat.Categories[0].Label = "changed"
+	again, _ := BuiltinCatalogue()
+	if again.Categories[0].Label == "changed" {
+		t.Fatal("BuiltinCatalogue returned shared state")
+	}
+}
+
+func TestValidateReportsProblems(t *testing.T) {
+	bad := &Catalogue{Categories: []Category{
+		{ID: "Bad ID", Label: "", Options: []Option{{ID: "x", Name: "X"}}},
+		{ID: "two", Label: "Two", Options: []Option{{ID: "x", Name: "Dup", Personality: &PersonalitySpec{Name: "D"}}}},
+		{ID: "three", Label: "Three"},
+	}}
+	err := bad.Validate()
+	if !errors.Is(err, ErrInvalidCatalogue) {
+		t.Fatalf("want ErrInvalidCatalogue, got %v", err)
+	}
+	for _, want := range []string{"lowercase", "label: required", "needs a source or an inline personality", "used twice", "system_prompt: required", "needs at least one option"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error %q does not mention %q", err, want)
+		}
+	}
+	if err := testCatalogue().Validate(); err != nil {
+		t.Fatalf("test catalogue invalid: %v", err)
+	}
+	if err := (&Catalogue{}).Validate(); err == nil {
+		t.Fatal("an empty catalogue is invalid")
+	}
+}
+
+func TestParseCatalogueRejectsUnknownFields(t *testing.T) {
+	if _, err := ParseCatalogue([]byte(`{"categories":[],"categorys":[]}`)); !errors.Is(err, ErrInvalidCatalogue) {
+		t.Fatalf("want ErrInvalidCatalogue for a typo, got %v", err)
+	}
+}
+
+func TestEnabledAndMarkNewAccount(t *testing.T) {
 	cases := []struct {
 		name string
-		mode Mode
-		src  Source
+		cfg  Config
+		src  CatalogueSource
 		want bool
 	}{
-		{"auto without a source installs nothing", ModeAuto, nil, false},
-		{"auto with a source", ModeAuto, src, true},
-		{"builtin without a source", ModeBuiltin, nil, true},
-		{"off wins over a source", ModeOff, src, false},
-	}
-	for _, tc := range cases {
-		if got := provisioner(newFakeStore(), tc.mode, tc.src).Enabled(); got != tc.want {
-			t.Errorf("%s: Enabled() = %v, want %v", tc.name, got, tc.want)
-		}
-	}
-}
-
-func TestProvision_DisabledDoesNothing(t *testing.T) {
-	store := newFakeStore()
-	provisioner(store, ModeAuto, nil).Provision(context.Background(), uuid.New())
-	if len(store.claimed) != 0 || len(store.created) != 0 || len(store.records) != 0 {
-		t.Fatalf("disabled provisioning touched the store: %+v", store)
-	}
-}
-
-func TestProvision_BuiltinInstallsGuideAndMakesItDefault(t *testing.T) {
-	store := newFakeStore()
-	userID := uuid.New()
-	provisioner(store, ModeBuiltin, nil).Provision(context.Background(), userID)
-
-	if len(store.created) != 1 {
-		t.Fatalf("created %d personalities, want 1", len(store.created))
-	}
-	guide := store.created[0]
-	if guide.Name != BuiltinStarterName || guide.SystemPrompt != BuiltinStarterSystemPrompt || strings.Contains(guide.SystemPrompt, "<placeholder>") {
-		t.Fatalf("unexpected built-in guide: %+v", guide)
-	}
-	if store.defaults[userID] != guide.ID {
-		t.Fatalf("default = %s, want the guide %s", store.defaults[userID], guide.ID)
-	}
-	if len(store.records) != 1 {
-		t.Fatalf("records = %d, want 1", len(store.records))
-	}
-	rec := store.records[0]
-	if rec.PersonalityID != guide.ID || rec.Source != SourceBuiltin || rec.Err != nil || rec.FallbackReason != "" {
-		t.Fatalf("unexpected record: %+v", rec)
-	}
-}
-
-func TestProvision_RunsOncePerAccount(t *testing.T) {
-	store := newFakeStore()
-	userID := uuid.New()
-	p := provisioner(store, ModeBuiltin, nil)
-	p.Provision(context.Background(), userID)
-	// The user deletes the guide; a second run (a retried hook, say) must not reinstall it.
-	p.Provision(context.Background(), userID)
-	if len(store.created) != 1 {
-		t.Fatalf("created %d personalities across two runs, want 1", len(store.created))
-	}
-}
-
-func TestProvision_UsesSourceWhenItInstalls(t *testing.T) {
-	store := newFakeStore()
-	userID := uuid.New()
-	installedID := uuid.New()
-	var gotUser uuid.UUID
-	src := func(_ context.Context, u uuid.UUID) (Installed, error) {
-		gotUser = u
-		return Installed{PersonalityID: installedID, Name: "Published Guide", Source: "catalog"}, nil
-	}
-	provisioner(store, ModeAuto, src).Provision(context.Background(), userID)
-
-	if gotUser != userID {
-		t.Fatalf("source called for %s, want %s", gotUser, userID)
-	}
-	if len(store.created) != 0 {
-		t.Fatalf("built-in guide installed although the source succeeded")
-	}
-	if store.defaults[userID] != installedID {
-		t.Fatalf("default = %s, want the source's personality", store.defaults[userID])
-	}
-	if rec := store.records[0]; rec.Source != "catalog" || rec.PersonalityName != "Published Guide" {
-		t.Fatalf("unexpected record: %+v", rec)
-	}
-}
-
-func TestProvision_FallsBackToBuiltin(t *testing.T) {
-	cases := []struct {
-		name       string
-		src        Source
-		wantReason string
-	}{
-		{
-			name:       "not configured",
-			src:        func(context.Context, uuid.UUID) (Installed, error) { return Installed{}, ErrSourceNotConfigured },
-			wantReason: "not configured",
-		},
-		{
-			name:       "source error",
-			src:        func(context.Context, uuid.UUID) (Installed, error) { return Installed{}, errors.New("listing gone") },
-			wantReason: "listing gone",
-		},
-		{
-			name:       "source installed nothing",
-			src:        func(context.Context, uuid.UUID) (Installed, error) { return Installed{}, nil },
-			wantReason: "source returned no personality",
-		},
-		{
-			name:       "source panicked",
-			src:        func(context.Context, uuid.UUID) (Installed, error) { panic("boom") },
-			wantReason: "onboarding: starter source panicked",
-		},
+		{"auto without source", Config{}, nil, false},
+		{"auto with source", Config{}, staticSource(testCatalogue()), true},
+		{"builtin", Config{Mode: ModeBuiltin}, nil, true},
+		{"off beats a source", Config{Mode: ModeOff}, staticSource(testCatalogue()), false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			store := newFakeStore()
-			userID := uuid.New()
-			provisioner(store, ModeAuto, tc.src).Provision(context.Background(), userID)
-			if len(store.created) != 1 || store.created[0].Name != BuiltinStarterName {
-				t.Fatalf("built-in guide not installed: %+v", store.created)
+			s := service(store, tc.cfg, tc.src, nil)
+			if s.Enabled() != tc.want {
+				t.Fatalf("Enabled = %v", !tc.want)
 			}
-			rec := store.records[0]
-			if rec.Source != SourceBuiltin || rec.FallbackReason != tc.wantReason {
-				t.Fatalf("record = %+v, want builtin with reason %q", rec, tc.wantReason)
-			}
-			if store.defaults[userID] != store.created[0].ID {
-				t.Fatalf("fallback guide is not the default")
+			user := uuid.New()
+			s.MarkNewAccount(context.Background(), user)
+			st, _ := store.GetOnboardingState(context.Background(), user)
+			if (st.Status == datastore.OnboardingPending) != tc.want {
+				t.Fatalf("status %q", st.Status)
 			}
 		})
 	}
 }
 
-func TestProvision_RecordsTotalFailure(t *testing.T) {
-	store := newFakeStore()
-	store.createErr = errors.New("db down")
-	userID := uuid.New()
-	provisioner(store, ModeBuiltin, nil).Provision(context.Background(), userID)
-	if len(store.records) != 1 || store.records[0].Err == nil || store.records[0].PersonalityID != uuid.Nil {
-		t.Fatalf("failure not recorded: %+v", store.records)
+func TestCatalogueResolution(t *testing.T) {
+	ctx := context.Background()
+	builtin, _ := BuiltinCatalogue()
+
+	got, err := service(newFakeStore(), Config{}, staticSource(testCatalogue()), nil).Catalogue(ctx)
+	if err != nil || got.Categories[0].ID != "cooking" {
+		t.Fatalf("linked source not used: %v %+v", err, got)
 	}
-	if _, ok := store.defaults[userID]; ok {
-		t.Fatalf("a default was set although nothing was installed")
+	notConfigured := func(context.Context) (*Catalogue, error) { return nil, ErrCatalogueNotConfigured }
+	got, err = service(newFakeStore(), Config{}, notConfigured, nil).Catalogue(ctx)
+	if err != nil || got.Categories[0].ID != builtin.Categories[0].ID {
+		t.Fatalf("not-configured source should fall back to built-in: %v", err)
+	}
+	invalid := staticSource(&Catalogue{})
+	got, err = service(newFakeStore(), Config{}, invalid, nil).Catalogue(ctx)
+	if err != nil || got.Categories[0].ID != builtin.Categories[0].ID {
+		t.Fatalf("invalid source should fall back to built-in: %v", err)
+	}
+	panicky := func(context.Context) (*Catalogue, error) { panic("boom") }
+	if _, err = service(newFakeStore(), Config{}, panicky, nil).Catalogue(ctx); err != nil {
+		t.Fatalf("panicking source should fall back: %v", err)
+	}
+	if _, err = service(newFakeStore(), Config{}, nil, nil).Catalogue(ctx); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("auto without a source has no catalogue, got %v", err)
+	}
+	// A file that does not load falls back to the built-in catalogue.
+	got, err = service(newFakeStore(), Config{Mode: ModeFile, File: "does-not-exist.json"}, nil, nil).Catalogue(ctx)
+	if err != nil || got.Categories[0].ID != builtin.Categories[0].ID {
+		t.Fatalf("missing file should fall back: %v", err)
 	}
 }
 
-func TestProvision_ClaimErrorInstallsNothing(t *testing.T) {
+func TestStatePublicCatalogueHidesPrompts(t *testing.T) {
 	store := newFakeStore()
-	store.claimErr = errors.New("db down")
-	provisioner(store, ModeBuiltin, nil).Provision(context.Background(), uuid.New())
-	if len(store.created) != 0 || len(store.records) != 0 {
-		t.Fatalf("installed after a failed claim: %+v", store)
+	user := uuid.New()
+	store.pending(user)
+	s := service(store, Config{}, staticSource(testCatalogue()), nil)
+	st, err := s.State(context.Background(), user)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Status != "pending" || st.Catalogue == nil || st.Catalogue.Heading != DefaultHeading {
+		t.Fatalf("state %+v", st)
+	}
+	if len(st.Catalogue.Categories) != 2 || st.Catalogue.Categories[1].Options[0].AccentColor != "#123456" {
+		t.Fatalf("public catalogue %+v", st.Catalogue)
+	}
+	none, _ := s.State(context.Background(), uuid.New())
+	if none.Status != "" || none.Catalogue != nil {
+		t.Fatalf("an account never offered onboarding gets no catalogue: %+v", none)
 	}
 }
 
-func TestProvision_SurvivesCancelledRequest(t *testing.T) {
+func TestChooseInlineSeedsScratchpadAndDefaults(t *testing.T) {
 	store := newFakeStore()
+	user := uuid.New()
+	store.pending(user)
+	s := service(store, Config{}, staticSource(testCatalogue()), nil)
+
+	choice, err := s.Choose(context.Background(), user, "pip")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if choice.Name != "Pip" || len(choice.Starters) != 1 || choice.Starters[0].Label != "Plan" {
+		t.Fatalf("choice %+v", choice)
+	}
+	if store.defaults[user] != choice.PersonalityID {
+		t.Fatal("starter is not the default")
+	}
+	if got := store.created[0]; got.SystemPrompt != "work" || got.AccentColor == nil || *got.AccentColor != "#123456" {
+		t.Fatalf("created %+v", got)
+	}
+	// Pip's category has no activities: nothing seeded.
+	if store.scratch[choice.PersonalityID] != "" {
+		t.Fatalf("unexpected seed %q", store.scratch[choice.PersonalityID])
+	}
+	st, _ := s.State(context.Background(), user)
+	if st.Status != "chosen" || st.StarterPersonalityID == nil || *st.StarterPersonalityID != choice.PersonalityID || len(st.Starters) != 1 {
+		t.Fatalf("state after choosing %+v", st)
+	}
+	if rec := store.records[0]; rec.Source != SourceInline || rec.OptionID != "pip" {
+		t.Fatalf("record %+v", rec)
+	}
+
+	// Same option again (double click): same starter, nothing new installed.
+	again, err := s.Choose(context.Background(), user, "pip")
+	if err != nil || again.PersonalityID != choice.PersonalityID || len(store.created) != 1 {
+		t.Fatalf("repeat choose: %v %+v", err, again)
+	}
+	// A different option afterwards is refused.
+	if _, err := s.Choose(context.Background(), user, "saffron"); !errors.Is(err, ErrNotPending) {
+		t.Fatalf("want ErrNotPending, got %v", err)
+	}
+}
+
+func TestChooseFromSource(t *testing.T) {
+	store := newFakeStore()
+	user := uuid.New()
+	store.pending(user)
+	installed := uuid.New()
+	var gotRef SourceRef
+	nexus := func(_ context.Context, _ uuid.UUID, ref SourceRef) (Installed, error) {
+		gotRef = ref
+		return Installed{PersonalityID: installed, Name: "Saffron (Nexus)"}, nil
+	}
+	s := service(store, Config{}, staticSource(testCatalogue()), map[string]Installer{"nexus": nexus})
+
+	choice, err := s.Choose(context.Background(), user, "saffron")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if choice.PersonalityID != installed || gotRef.Ref != "L1" || len(store.created) != 0 {
+		t.Fatalf("source not used: %+v ref=%+v", choice, gotRef)
+	}
+	seed := store.scratch[installed]
+	if !strings.HasPrefix(seed, ScratchpadHeading+"\nThey came for Cooking.\n") {
+		t.Fatalf("seed %q", seed)
+	}
+	// Category activities then the option's, without the repeat.
+	if strings.Count(seed, "- Plan dinners") != 1 || !strings.Contains(seed, "- Save allergies\n- Fridge photo\n") {
+		t.Fatalf("seed activities %q", seed)
+	}
+	if rec := store.records[0]; rec.Source != "nexus" || rec.FallbackReason != "" {
+		t.Fatalf("record %+v", rec)
+	}
+}
+
+func TestChooseFallsBackToInline(t *testing.T) {
+	failing := map[string]Installer{
+		"error": func(context.Context, uuid.UUID, SourceRef) (Installed, error) {
+			return Installed{}, errors.New("delisted")
+		},
+		"nothing": func(context.Context, uuid.UUID, SourceRef) (Installed, error) { return Installed{}, nil },
+		"panic":   func(context.Context, uuid.UUID, SourceRef) (Installed, error) { panic("boom") },
+	}
+	for _, kind := range []string{"error", "nothing", "panic", "unregistered"} {
+		t.Run(kind, func(t *testing.T) {
+			cat := testCatalogue()
+			cat.Categories[0].Options[0].Source.Kind = kind
+			store := newFakeStore()
+			user := uuid.New()
+			store.pending(user)
+			s := service(store, Config{}, staticSource(cat), failing)
+			choice, err := s.Choose(context.Background(), user, "saffron")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(store.created) != 1 || store.created[0].Name != "Saffron" || choice.PersonalityID == uuid.Nil {
+				t.Fatalf("inline fallback not installed: %+v", store.created)
+			}
+			if rec := store.records[0]; rec.Source != SourceInline || rec.FallbackReason == "" {
+				t.Fatalf("record %+v", rec)
+			}
+		})
+	}
+}
+
+func TestChooseFailureReleasesClaim(t *testing.T) {
+	store := newFakeStore()
+	user := uuid.New()
+	store.pending(user)
+	s := service(store, Config{}, staticSource(testCatalogue()), nil)
+
+	// Basil has a source and no fallback, and no installer is registered.
+	if _, err := s.Choose(context.Background(), user, "basil"); !errors.Is(err, ErrInstallFailed) {
+		t.Fatalf("want ErrInstallFailed, got %v", err)
+	}
+	st, _ := store.GetOnboardingState(context.Background(), user)
+	if st.Status != datastore.OnboardingPending || store.releases != 1 {
+		t.Fatalf("claim not released: %+v", st)
+	}
+	if rec := store.records[0]; rec.Err == nil || rec.PersonalityID != uuid.Nil {
+		t.Fatalf("failure not recorded: %+v", rec)
+	}
+	// The person can choose again.
+	if _, err := s.Choose(context.Background(), user, "pip"); err != nil {
+		t.Fatalf("second choice: %v", err)
+	}
+}
+
+func TestChooseErrors(t *testing.T) {
+	store := newFakeStore()
+	user := uuid.New()
+	s := service(store, Config{}, staticSource(testCatalogue()), nil)
+	if _, err := s.Choose(context.Background(), user, "nope"); !errors.Is(err, ErrUnknownOption) {
+		t.Fatalf("want ErrUnknownOption, got %v", err)
+	}
+	if _, err := s.Choose(context.Background(), user, "pip"); !errors.Is(err, ErrNotPending) {
+		t.Fatalf("an account never offered onboarding cannot choose, got %v", err)
+	}
+	if _, err := service(store, Config{Mode: ModeOff}, nil, nil).Choose(context.Background(), user, "pip"); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("want ErrUnavailable, got %v", err)
+	}
+}
+
+func TestChooseSurvivesCancelledRequest(t *testing.T) {
+	store := newFakeStore()
+	user := uuid.New()
+	store.pending(user)
+	s := service(store, Config{}, staticSource(testCatalogue()), nil)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	var srcCtxErr error
-	src := func(ctx context.Context, _ uuid.UUID) (Installed, error) {
-		srcCtxErr = ctx.Err()
-		return Installed{PersonalityID: uuid.New(), Name: "x"}, nil
-	}
-	provisioner(store, ModeAuto, src).Provision(ctx, uuid.New())
-	if srcCtxErr != nil {
-		t.Fatalf("source saw a cancelled context: %v", srcCtxErr)
-	}
-	if len(store.records) != 1 {
-		t.Fatalf("records = %d, want 1", len(store.records))
+	// The fake ignores ctx before the claim; after it, the install runs on a detached context.
+	if _, err := s.Choose(ctx, user, "pip"); err != nil {
+		t.Fatalf("choose with a hung-up client: %v", err)
 	}
 }
 
-func TestSetSource(t *testing.T) {
-	t.Cleanup(func() { SetSource(nil) })
-	if linkedSource() != nil {
-		t.Fatalf("a source is linked by default")
+func TestSkip(t *testing.T) {
+	store := newFakeStore()
+	user := uuid.New()
+	store.pending(user)
+	s := service(store, Config{}, staticSource(testCatalogue()), nil)
+	if err := s.Skip(context.Background(), user); err != nil {
+		t.Fatal(err)
 	}
-	SetSource(func(context.Context, uuid.UUID) (Installed, error) { return Installed{}, nil })
-	if linkedSource() == nil {
-		t.Fatalf("SetSource did not link the source")
+	if err := s.Skip(context.Background(), user); !errors.Is(err, ErrNotPending) {
+		t.Fatalf("want ErrNotPending, got %v", err)
 	}
-	if !NewProvisioner(newFakeStore(), nil, ModeAuto).Enabled() {
-		t.Fatalf("auto mode is not enabled with a linked source")
+	if _, err := s.Choose(context.Background(), user, "pip"); !errors.Is(err, ErrNotPending) {
+		t.Fatalf("a skipped account cannot choose, got %v", err)
+	}
+}
+
+func TestScratchpadSeed(t *testing.T) {
+	if ScratchpadSeed(nil, nil, nil) != "" {
+		t.Fatal("no activities, no seed")
+	}
+	seed := ScratchpadSeed(&Catalogue{}, &Category{Label: "Learning"}, []string{"  Find  out\nwhat they know "})
+	if !strings.Contains(seed, "came for: Learning.") || !strings.Contains(seed, "\n- Find out what they know\n") || !strings.HasSuffix(seed, "delete this whole section.") {
+		t.Fatalf("seed %q", seed)
 	}
 }

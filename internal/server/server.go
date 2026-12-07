@@ -41,6 +41,7 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/memory"
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/model"
 	moodhandler "github.com/theimaginaryfoundation/what-iff/internal/handlers/mood"
+	onboardinghandler "github.com/theimaginaryfoundation/what-iff/internal/handlers/onboarding"
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/personality"
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/provideraccess"
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/ritual"
@@ -334,13 +335,10 @@ func (s *Server) setupRoutes() {
 	if userhooks.New != nil {
 		userhooks.OnRegistered = userhooks.New(dataStore, s.logger)
 	}
-	// New-account onboarding: give each new account a starter guide personality (when the build
-	// links a starter source or STARTER_PERSONALITY=builtin) so it can start in a chat.
-	starterMode, ok := onboarding.ParseMode(s.config.StarterPersonality)
-	if !ok {
-		s.logger.Warn("unknown STARTER_PERSONALITY; using the default", zap.String("value", s.config.StarterPersonality))
-	}
-	dataStore.OnUserProvisioned(onboarding.NewProvisioner(dataStore, s.logger, starterMode).Provision)
+	// New-account onboarding (ADR 0x057): mark new accounts so the app offers them the starter
+	// catalogue, when the deployment has one (ONBOARDING_CATALOGUE or a build-linked source).
+	onboardingSvc := onboarding.NewService(dataStore, s.logger, onboarding.ParseConfig(s.config.OnboardingCatalogue))
+	dataStore.OnUserProvisioned(onboardingSvc.MarkNewAccount)
 	memoryEmbeddingBackfillCfg := agent.MemoryEmbeddingBackfillConfig{
 		LockKey: s.config.MemoryEmbeddingBackfillLockKey,
 	}
@@ -428,6 +426,7 @@ func (s *Server) setupRoutes() {
 	modelHandler := model.NewHandler(dataStore, s.logger)
 	personalityHandler := personality.NewHandler(dataStore, s.logger, agent)
 	speechHandler := speechhandler.NewHandler(agent, s.logger)
+	onboardingHandler := onboardinghandler.NewHandler(onboardingSvc, s.logger)
 	// Deletes the audio of replies nobody plays (ADR 0x052 §7).
 	go agent.SweepSpeech(s.lifecycleCtx, time.Hour)
 	// Deletes agent-generated expression candidates nobody kept.
@@ -522,6 +521,7 @@ func (s *Server) setupRoutes() {
 	modelRouter.HandleFunc("", modelHandler.ListModels).Methods("GET")
 	personalityHandler.RegisterRoutes(authRouter)
 	speechHandler.RegisterRoutes(authRouter)
+	onboardingHandler.RegisterRoutes(authRouter)
 	ritualHandler.RegisterRoutes(authRouter)
 	fileAttachmentHandler.RegisterRoutes(authRouter)
 	imageGalleryHandler.RegisterRoutes(authRouter)

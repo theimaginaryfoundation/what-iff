@@ -1,0 +1,315 @@
+import { ChangeDetectionStrategy, Component, ElementRef, OnInit, computed, inject, signal, viewChild } from '@angular/core';
+import { HttpErrorResponse } from '@angular/common/http';
+import { Router } from '@angular/router';
+import { firstValueFrom } from 'rxjs';
+
+import { OnboardingCatalogue, OnboardingCategory, OnboardingOption } from '../../core/models/onboarding.model';
+import { OnboardingService } from '../../core/services/onboarding.service';
+import { ButtonComponent } from '../../shared/ui/button/button.component';
+
+/**
+ * New-account onboarding (ADR 0x057): "what brings you here?", then which starter personality to
+ * begin with. Choosing installs it (the server seeds its scratchpad with things to show the
+ * person) and opens the chat, where the first thread is created with it. "I'll set things up
+ * myself" goes to the personality wizard instead.
+ */
+@Component({
+  selector: 'app-welcome-page',
+  standalone: true,
+  imports: [ButtonComponent],
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  template: `
+    <main class="welcome" data-testid="welcome-page">
+      <section class="welcome__panel" [attr.aria-busy]="loading()">
+        @if (loading()) {
+          <p class="welcome__muted">Loading…</p>
+        } @else if (catalogue(); as cat) {
+          @if (category(); as cat2) {
+            <button type="button" class="welcome__back" (click)="back()" [disabled]="!!choosing()" data-testid="welcome-back">
+              ← Back
+            </button>
+            <h1 #heading tabindex="-1">Who would you like to start with?</h1>
+            <p class="welcome__muted">{{ cat2.emoji ? cat2.emoji + ' ' : '' }}{{ cat2.label }}. You can meet others, or make your own, any time.</p>
+            <ul class="welcome__grid welcome__grid--options" role="list">
+              @for (option of cat2.options; track option.id) {
+                <li>
+                  <button
+                    type="button"
+                    class="welcome__card welcome__card--option"
+                    [style.--option-accent]="option.accent_color || null"
+                    [disabled]="!!choosing()"
+                    [attr.aria-busy]="choosing() === option.id"
+                    [attr.data-testid]="'welcome-option-' + option.id"
+                    (click)="choose(option)"
+                  >
+                    @if (option.avatar_url) {
+                      <img class="welcome__avatar" [src]="option.avatar_url" alt="" />
+                    } @else {
+                      <span class="welcome__avatar welcome__avatar--initial" aria-hidden="true">{{ initial(option) }}</span>
+                    }
+                    <span class="welcome__card-text">
+                      <span class="welcome__card-title">{{ option.name }}</span>
+                      @if (option.tagline) {
+                        <span class="welcome__card-sub">{{ option.tagline }}</span>
+                      }
+                    </span>
+                    @if (choosing() === option.id) {
+                      <span class="welcome__card-status" role="status">Setting up {{ option.name }}…</span>
+                    }
+                  </button>
+                </li>
+              }
+            </ul>
+          } @else {
+            <h1 #heading tabindex="-1">{{ cat.heading }}</h1>
+            @if (cat.subheading) {
+              <p class="welcome__muted">{{ cat.subheading }}</p>
+            }
+            <ul class="welcome__grid" role="list">
+              @for (c of cat.categories; track c.id) {
+                <li>
+                  <button type="button" class="welcome__card" [attr.data-testid]="'welcome-category-' + c.id" (click)="pick(c)">
+                    @if (c.emoji) {
+                      <span class="welcome__emoji" aria-hidden="true">{{ c.emoji }}</span>
+                    }
+                    <span class="welcome__card-text">
+                      <span class="welcome__card-title">{{ c.label }}</span>
+                      @if (c.description) {
+                        <span class="welcome__card-sub">{{ c.description }}</span>
+                      }
+                    </span>
+                  </button>
+                </li>
+              }
+            </ul>
+          }
+          @if (error(); as message) {
+            <p class="welcome__error" role="alert">{{ message }}</p>
+          }
+          <div class="welcome__footer">
+            <ui-button variant="ghost" size="sm" [disabled]="!!choosing()" [loading]="skipping()" (activate)="skip()" data-testid="welcome-skip">
+              I'll set things up myself
+            </ui-button>
+          </div>
+        }
+      </section>
+    </main>
+  `,
+  styles: `
+    .welcome {
+      align-items: center;
+      background: var(--bg-base);
+      display: flex;
+      justify-content: center;
+      min-height: 100dvh;
+      padding: 1.5rem 1rem;
+    }
+    .welcome__panel {
+      color: var(--text-primary);
+      display: flex;
+      flex-direction: column;
+      gap: 0.85rem;
+      max-width: 44rem;
+      width: 100%;
+    }
+    h1 {
+      font-size: var(--text-xl);
+      font-weight: 600;
+      margin: 0;
+      outline: none;
+    }
+    .welcome__muted {
+      color: var(--text-secondary);
+      font-size: var(--text-sm);
+      line-height: 1.5;
+      margin: 0;
+    }
+    .welcome__grid {
+      display: grid;
+      gap: 0.75rem;
+      grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr));
+      list-style: none;
+      margin: 0.5rem 0 0;
+      padding: 0;
+    }
+    .welcome__card {
+      align-items: center;
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 0.9rem;
+      color: inherit;
+      cursor: pointer;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.75rem;
+      height: 100%;
+      padding: 1rem;
+      text-align: left;
+      transition: border-color 120ms ease, background-color 120ms ease;
+      width: 100%;
+    }
+    .welcome__card:hover:not(:disabled) {
+      border-color: var(--border-hover);
+      background: var(--bg-elevated);
+    }
+    .welcome__card:focus-visible {
+      outline: 2px solid var(--focus-ring);
+      outline-offset: 2px;
+    }
+    .welcome__card:disabled {
+      cursor: default;
+      opacity: 0.6;
+    }
+    .welcome__card[aria-busy='true'] {
+      border-color: var(--option-accent, var(--accent));
+      opacity: 1;
+    }
+    .welcome__card--option {
+      border-left: 4px solid var(--option-accent, var(--accent));
+    }
+    .welcome__emoji {
+      font-size: 1.75rem;
+      line-height: 1;
+    }
+    .welcome__avatar {
+      border-radius: 9999px;
+      flex: none;
+      height: 2.75rem;
+      object-fit: cover;
+      width: 2.75rem;
+    }
+    .welcome__avatar--initial {
+      align-items: center;
+      background: var(--option-accent, var(--accent));
+      color: #fff;
+      display: inline-flex;
+      font-size: 1.1rem;
+      font-weight: 600;
+      justify-content: center;
+    }
+    .welcome__card-text {
+      display: flex;
+      flex: 1;
+      flex-direction: column;
+      gap: 0.2rem;
+      min-width: 0;
+    }
+    .welcome__card-title {
+      font-weight: 600;
+    }
+    .welcome__card-sub {
+      color: var(--text-secondary);
+      font-size: var(--text-sm);
+      line-height: 1.4;
+    }
+    .welcome__card-status {
+      color: var(--text-secondary);
+      font-size: var(--text-xs);
+      width: 100%;
+    }
+    .welcome__back {
+      align-self: flex-start;
+      background: none;
+      border: 0;
+      color: var(--text-secondary);
+      cursor: pointer;
+      font-size: var(--text-sm);
+      padding: 0.25rem 0;
+    }
+    .welcome__back:hover:not(:disabled) {
+      color: var(--text-primary);
+    }
+    .welcome__back:focus-visible {
+      outline: 2px solid var(--focus-ring);
+      outline-offset: 2px;
+    }
+    .welcome__error {
+      color: var(--color-danger);
+      font-size: var(--text-sm);
+      margin: 0;
+    }
+    .welcome__footer {
+      display: flex;
+      justify-content: center;
+      margin-top: 0.5rem;
+    }
+  `,
+})
+export class WelcomePageComponent implements OnInit {
+  private readonly onboarding = inject(OnboardingService);
+  private readonly router = inject(Router);
+  private readonly heading = viewChild<ElementRef<HTMLElement>>('heading');
+
+  readonly loading = signal(true);
+  readonly catalogue = signal<OnboardingCatalogue | null>(null);
+  private readonly categoryId = signal<string | null>(null);
+  readonly category = computed<OnboardingCategory | null>(
+    () => this.catalogue()?.categories.find(c => c.id === this.categoryId()) ?? null,
+  );
+  /** The option being installed, while a choice is in flight. */
+  readonly choosing = signal<string | null>(null);
+  readonly skipping = signal(false);
+  readonly error = signal<string | null>(null);
+
+  async ngOnInit(): Promise<void> {
+    const state = await firstValueFrom(this.onboarding.load());
+    if (state.status !== 'pending' || !state.catalogue?.categories?.length) {
+      // Nothing to choose (already chose, skipped, or never offered): the app's guard decides.
+      await this.router.navigate(['/chat'], { replaceUrl: true });
+      return;
+    }
+    this.catalogue.set(state.catalogue);
+    this.loading.set(false);
+  }
+
+  pick(category: OnboardingCategory): void {
+    this.error.set(null);
+    this.categoryId.set(category.id);
+    this.focusHeading();
+  }
+
+  back(): void {
+    this.error.set(null);
+    this.categoryId.set(null);
+    this.focusHeading();
+  }
+
+  initial(option: OnboardingOption): string {
+    return option.name.trim().charAt(0).toUpperCase() || '?';
+  }
+
+  async choose(option: OnboardingOption): Promise<void> {
+    if (this.choosing()) return;
+    this.error.set(null);
+    this.choosing.set(option.id);
+    try {
+      await firstValueFrom(this.onboarding.choose(option.id));
+      await this.router.navigate(['/chat'], { replaceUrl: true });
+    } catch (err) {
+      if (err instanceof HttpErrorResponse && err.status === 409) {
+        // Chosen elsewhere (another tab) or skipped: carry on with whatever the account has.
+        await this.router.navigate(['/chat'], { replaceUrl: true });
+        return;
+      }
+      this.error.set(`We couldn't set up ${option.name} just now. Try again, or pick someone else.`);
+    } finally {
+      this.choosing.set(null);
+    }
+  }
+
+  async skip(): Promise<void> {
+    this.skipping.set(true);
+    try {
+      await firstValueFrom(this.onboarding.skip());
+    } catch {
+      // Already chosen or skipped elsewhere: the wizard (or the guard) sorts it out.
+    } finally {
+      this.skipping.set(false);
+    }
+    await this.router.navigate(['/personality'], { queryParams: { setup: '1' }, replaceUrl: true });
+  }
+
+  private focusHeading(): void {
+    queueMicrotask(() => this.heading()?.nativeElement.focus());
+  }
+}

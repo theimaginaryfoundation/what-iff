@@ -1,0 +1,47 @@
+/** New-account onboarding (ADR 0x057): GET /onboarding and friends. */
+
+export type OnboardingStatus = '' | 'pending' | 'chosen' | 'skipped';
+
+/** A chip in the starter's first thread. */
+export interface OnboardingStarter {
+  label: string;
+  prompt: string;
+}
+
+export interface OnboardingOption {
+  id: string;
+  name: string;
+  tagline?: string;
+  accent_color?: string;
+  avatar_url?: string;
+}
+
+export interface OnboardingCategory {
+  id: string;
+  label: string;
+  description?: string;
+  emoji?: string;
+  options: OnboardingOption[];
+}
+
+export interface OnboardingCatalogue {
+  heading: string;
+  subheading?: string;
+  categories: OnboardingCategory[];
+}
+
+export interface OnboardingState {
+  status: OnboardingStatus;
+  option_id?: string;
+  starter_personality_id: string | null;
+  /** Present while pending (and the deployment has a catalogue). */
+  catalogue?: OnboardingCatalogue;
+  /** The chosen starter's chips; absent means the app's generic set. */
+  starters?: OnboardingStarter[];
+}
+
+export interface OnboardingChoice {
+  personality_id: string;
+  name: string;
+  starters?: OnboardingStarter[];
+}

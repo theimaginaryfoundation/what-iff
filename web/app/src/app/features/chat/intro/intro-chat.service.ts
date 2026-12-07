@@ -1,16 +1,17 @@
-import { Injectable, inject } from '@angular/core';
+import { Injectable, computed, inject } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 
 import { Chat } from '../../../core/models/chat.model';
 import { ChatService } from '../../../core/services/chat.service';
+import { OnboardingService } from '../../../core/services/onboarding.service';
 import { UserPreferencesService } from '../../../core/services/user-preferences.service';
-import { INTRO_CHAT_NAME } from './intro-starters';
+import { INTRO_CHAT_NAME, INTRO_STARTERS, StarterPrompt } from './intro-starters';
 
 /**
  * Drops a brand-new account straight into a chat with its starter (guide) personality.
  *
- * New-account onboarding on the server may install a starter personality and record it on the
- * account's preferences (`starter_personality_id`). When such an account opens /chat with no
+ * New-account onboarding (ADR 0x057) installs the starter personality the account chose and
+ * records it on the account's preferences (`starter_personality_id`). When such an account opens /chat with no
  * thread to return to and has no threads at all, this opens one with the guide, so the first
  * thing a new person sees is a conversation rather than a setup screen. Accounts without a
  * starter (deployments that install none, older accounts) keep the usual flow.
@@ -19,6 +20,21 @@ import { INTRO_CHAT_NAME } from './intro-starters';
 export class IntroChatService {
   private readonly chatService = inject(ChatService);
   private readonly preferences = inject(UserPreferencesService);
+  private readonly onboarding = inject(OnboardingService);
+  private startersRequested = false;
+
+  /** The intro thread's chips: the chosen starter's (from the onboarding catalogue), else the generic set. */
+  readonly starters = computed<readonly StarterPrompt[]>(() => {
+    const chosen = this.onboarding.state()?.starters;
+    return chosen?.length ? chosen : INTRO_STARTERS;
+  });
+
+  /** Reads the chosen starter's chips once, if a choice made in this session has not already. */
+  loadStarters(): void {
+    if (this.startersRequested || this.onboarding.state()) return;
+    this.startersRequested = true;
+    this.onboarding.load().subscribe();
+  }
 
   /** Starters already tried in this app session, so a failure is not retried on every visit. */
   private readonly tried = new Set<string>();

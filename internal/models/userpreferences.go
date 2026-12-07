@@ -21,11 +21,14 @@ type UserPreferences struct {
 	// ImageGenerationProviders is read-only: the vendors this deployment can
 	// generate images with, which is what the setting may be set to. Ignored on update.
 	ImageGenerationProviders []string `json:"image_generation_providers,omitempty"`
-	// StarterPersonalityID is read-only: the guide personality new-account onboarding installed
-	// (internal/onboarding), which the app opens the account's first chat with. Null when
-	// onboarding installed none (accounts created before it existed, or a build without a
-	// starter). The personality may since have been deleted. Ignored on update.
+	// StarterPersonalityID is read-only: the starter personality the account chose in new-account
+	// onboarding (internal/onboarding, ADR 0x057), which the app opens the account's first chat
+	// with. Null until one was chosen and installed; the personality may since have been deleted.
+	// Ignored on update.
 	StarterPersonalityID *uuid.UUID `json:"starter_personality_id"`
+	// OnboardingStatus is read-only: "pending" while the account may still choose a starter,
+	// "chosen", "skipped", or empty when it was never offered onboarding. Ignored on update.
+	OnboardingStatus string `json:"onboarding_status,omitempty"`
 	// TurnSettingValues are the account-default reasoning effort and agent loop (ADR 0x026),
 	// which seed a new thread whose personality sets none. On update a nil field is left alone
 	// and "" clears it.

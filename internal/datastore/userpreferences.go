@@ -57,6 +57,9 @@ func toUserPreferencesModel(e *ent.UserPreference) *models.UserPreferences {
 	}
 	prefs.TurnSettingValues = turnSettingsFromEnt(e.ReasoningEffort, e.AgentLoop)
 	prefs.StarterPersonalityID = e.StarterPersonalityID
+	if e.OnboardingStatus != nil {
+		prefs.OnboardingStatus = e.OnboardingStatus.String()
+	}
 
 	return &prefs
 }

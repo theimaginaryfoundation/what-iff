@@ -110,7 +110,7 @@ import { ProviderKeysService } from '../../core/services/provider-keys.service';
 import { hasDefaultModel } from '../../core/utils/default-model';
 import { IntroChatService } from './intro/intro-chat.service';
 import { IntroStartersComponent } from './intro/intro-starters.component';
-import { INTRO_STARTERS, StarterPrompt, introWelcomeLine } from './intro/intro-starters';
+import { StarterPrompt, introWelcomeLine } from './intro/intro-starters';
 
 const PORTRAIT_SOURCE_WIDTH = 200;
 const PORTRAIT_SOURCE_HEIGHT = 267;
@@ -487,8 +487,8 @@ export class ChatPageComponent implements OnInit, OnDestroy {
   /** Set on destroy, so an intro thread resolving after the person left does not pull them back. */
   private pageDestroyed = false;
   private readonly providerKeys = inject(ProviderKeysService);
-  /** Starter prompts for a new account's first thread with its guide (see IntroChatService). */
-  readonly introStarters = INTRO_STARTERS;
+  /** Starter prompts for a new account's first thread with its starter (see IntroChatService). */
+  readonly introStarters = this.introChat.starters;
   /** An empty thread with the account's starter personality shows a welcome line and starters. */
   readonly showIntroStarters = computed(
     () =>
@@ -496,6 +496,10 @@ export class ChatPageComponent implements OnInit, OnDestroy {
       this.groups().length === 0 &&
       this.introChat.isIntroThread(this.session.thread(), this.accountPreferences()?.starter_personality_id),
   );
+  /** Fetches the chosen starter's chips the first time the intro starters show. */
+  private readonly loadIntroStarters = effect(() => {
+    if (this.showIntroStarters()) untracked(() => this.introChat.loadStarters());
+  });
   readonly introWelcome = computed(() => introWelcomeLine(this.selectedPersonalityName()));
   /** The account still has to add a provider key or pick a model (the first-run prompt is open). */
   readonly introSetupPending = computed(

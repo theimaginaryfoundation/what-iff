@@ -5455,6 +5455,181 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/onboarding": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get new-account onboarding
+         * @description The account's onboarding (ADR 0x057): its status, the starter catalogue while it is pending, and the chosen starter's chips once it has chosen. The catalogue leaves out prompts and where each starter is installed from.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The account's onboarding */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["OnboardingState"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/onboarding/choose": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Choose a starter personality
+         * @description Installs the catalogue option's starter personality for an account whose onboarding is pending, seeds its scratchpad with the category's activities, and makes it the default personality. Once only: repeating the same choice after it succeeded returns the same starter; a different choice is a 409. If the install fails the account can choose again.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        option_id: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description The installed starter */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["OnboardingChoice"];
+                    };
+                };
+                /** @description No option_id, or it is not in the catalogue */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description This deployment offers no onboarding */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description The account already chose or skipped, or was never offered onboarding */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description The starter could not be installed; the account may choose again */
+                502: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/onboarding/skip": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Skip onboarding
+         * @description Records that a pending account sets things up itself (the personality wizard).
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Skipped */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Onboarding is not pending for this account */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/speech/preview": {
         parameters: {
             query?: never;
@@ -17545,6 +17720,56 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /**
+         * @description New-account onboarding (ADR 0x057): pending while the account may still choose a
+         *     starter, chosen once it has, skipped when it set things up itself. Absent for accounts
+         *     never offered onboarding.
+         * @enum {string}
+         */
+        OnboardingStatus: "pending" | "chosen" | "skipped";
+        OnboardingStarter: {
+            label: string;
+            /** @description The message choosing the chip sends. */
+            prompt: string;
+        };
+        OnboardingOption: {
+            id: string;
+            name: string;
+            tagline?: string;
+            accent_color?: string;
+            avatar_url?: string;
+        };
+        OnboardingCategory: {
+            id: string;
+            label: string;
+            description?: string;
+            emoji?: string;
+            options: components["schemas"]["OnboardingOption"][];
+        };
+        OnboardingCatalogue: {
+            heading: string;
+            subheading?: string;
+            categories: components["schemas"]["OnboardingCategory"][];
+        };
+        OnboardingState: {
+            /**
+             * @description Empty when the account was never offered onboarding.
+             * @enum {string}
+             */
+            status: "" | "pending" | "chosen" | "skipped";
+            option_id?: string;
+            /** Format: uuid */
+            starter_personality_id: string | null;
+            catalogue?: components["schemas"]["OnboardingCatalogue"];
+            /** @description The chosen starter's chips; absent means the app's generic set. */
+            starters?: components["schemas"]["OnboardingStarter"][];
+        };
+        OnboardingChoice: {
+            /** Format: uuid */
+            personality_id: string;
+            name: string;
+            starters?: components["schemas"]["OnboardingStarter"][];
+        };
         /** @description One of the user's files the agent of a chat may change (ADR 0x046) */
         FileEditGrant: {
             /**
@@ -17888,13 +18113,13 @@ export interface components {
             readonly image_generation_providers?: components["schemas"]["ImageGenerationProvider"][];
             /**
              * Format: uuid
-             * @description The starter (guide) personality new-account onboarding installed, which the app opens
-             *     the account's first chat with. Null when onboarding installed none: accounts created
-             *     before it existed, or a deployment that does not install a starter
-             *     (`STARTER_PERSONALITY`). The personality may since have been deleted, so clients
-             *     should check it still exists. Read-only; ignored on update.
+             * @description The starter personality the account chose in new-account onboarding (ADR 0x057),
+             *     which the app opens the account's first chat with. Null until one was chosen and
+             *     installed. The personality may since have been deleted, so clients should check it
+             *     still exists. Read-only; ignored on update.
              */
             readonly starter_personality_id?: string | null;
+            onboarding_status?: components["schemas"]["OnboardingStatus"];
         };
         /**
          * @description How hard a turn asks the model to think (ADR 0x026). Not set means the model's own
