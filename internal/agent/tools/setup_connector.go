@@ -41,7 +41,7 @@ func ParseSetupConnectorArgs(raw []byte) (models.AgentPromptPayload, error) {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&args); err != nil {
-		return models.AgentPromptPayload{}, fmt.Errorf("invalid connector proposal: %w", err)
+		return models.AgentPromptPayload{}, fmt.Errorf("connector proposal must be a JSON object with only name, description and server_url string fields")
 	}
 	if err := dec.Decode(new(any)); err != io.EOF {
 		return models.AgentPromptPayload{}, fmt.Errorf("connector proposal must contain exactly one JSON object")
@@ -62,8 +62,15 @@ func ParseSetupConnectorArgs(raw []byte) (models.AgentPromptPayload, error) {
 	case len(endpoint) > 2048:
 		return models.AgentPromptPayload{}, fmt.Errorf("connector URL exceeds 2048 bytes")
 	}
-	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
-		return models.AgentPromptPayload{}, fmt.Errorf("provide a public HTTPS MCP endpoint without credentials, query or fragment")
+	switch {
+	case err != nil || u.Hostname() == "":
+		return models.AgentPromptPayload{}, fmt.Errorf("connector URL must be a valid absolute URL with a hostname")
+	case u.Scheme != "https":
+		return models.AgentPromptPayload{}, fmt.Errorf("connector URL must use HTTPS")
+	case u.User != nil:
+		return models.AgentPromptPayload{}, fmt.Errorf("connector URL must not contain credentials")
+	case u.RawQuery != "" || u.ForceQuery || u.Fragment != "":
+		return models.AgentPromptPayload{}, fmt.Errorf("connector URL must not contain a query or fragment")
 	}
 	// Preserve path and trailing slash: MCP providers can route them differently.
 	// Scheme and host are case-insensitive; normalize the host for consistent display.
