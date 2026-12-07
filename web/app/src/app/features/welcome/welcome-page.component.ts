@@ -4,6 +4,7 @@ import { Router } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 
 import { OnboardingCatalogue, OnboardingCategory, OnboardingOption } from '../../core/models/starter-onboarding.model';
+import { ChatService } from '../../core/services/chat.service';
 import { StarterOnboardingService } from '../../core/services/starter-onboarding.service';
 import { ButtonComponent } from '../../shared/ui/button/button.component';
 
@@ -238,6 +239,7 @@ import { ButtonComponent } from '../../shared/ui/button/button.component';
 export class WelcomePageComponent implements OnInit {
   private readonly onboarding = inject(StarterOnboardingService);
   private readonly router = inject(Router);
+  private readonly chats = inject(ChatService);
   private readonly heading = viewChild<ElementRef<HTMLElement>>('heading');
 
   readonly loading = signal(true);
@@ -284,6 +286,9 @@ export class WelcomePageComponent implements OnInit {
     this.choosing.set(option.id);
     try {
       await firstValueFrom(this.onboarding.choose(option.id));
+      // A brand-new account has no last thread. One left in this browser by an earlier session
+      // (expired rather than logged out) would send /chat there and skip the intro thread.
+      this.chats.clearLastChatId();
       await this.router.navigate(['/chat'], { replaceUrl: true });
     } catch (err) {
       if (err instanceof HttpErrorResponse && err.status === 409) {

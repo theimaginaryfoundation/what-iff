@@ -5,12 +5,14 @@ import { Router } from '@angular/router';
 import { of, throwError } from 'rxjs';
 
 import { WelcomePageComponent } from './welcome-page.component';
+import { ChatService } from '../../core/services/chat.service';
 import { StarterOnboardingService } from '../../core/services/starter-onboarding.service';
 import { OnboardingState } from '../../core/models/starter-onboarding.model';
 
 describe('WelcomePageComponent', () => {
   let onboarding: { load: ReturnType<typeof vi.fn>; choose: ReturnType<typeof vi.fn>; skip: ReturnType<typeof vi.fn> };
   let router: { navigate: ReturnType<typeof vi.fn> };
+  let chats: { clearLastChatId: ReturnType<typeof vi.fn> };
   let fixture: ComponentFixture<WelcomePageComponent>;
 
   const pending: OnboardingState = {
@@ -56,12 +58,14 @@ describe('WelcomePageComponent', () => {
       skip: vi.fn().mockReturnValue(of(undefined)),
     };
     router = { navigate: vi.fn().mockResolvedValue(true) };
+    chats = { clearLastChatId: vi.fn() };
     TestBed.configureTestingModule({
       imports: [WelcomePageComponent],
       providers: [
         provideZonelessChangeDetection(),
         { provide: StarterOnboardingService, useValue: onboarding },
         { provide: Router, useValue: router },
+        { provide: ChatService, useValue: chats },
       ],
     });
   });
@@ -89,6 +93,8 @@ describe('WelcomePageComponent', () => {
     await fixture.whenStable();
 
     expect(onboarding.choose).toHaveBeenCalledWith('saffron');
+    // A last thread left in this browser by an earlier session must not hide the intro thread.
+    expect(chats.clearLastChatId).toHaveBeenCalled();
     expect(router.navigate).toHaveBeenCalledWith(['/chat'], { replaceUrl: true });
   });
 
