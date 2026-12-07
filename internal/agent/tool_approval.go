@@ -38,6 +38,10 @@ type pendingApproval struct {
 	// prompt id for the audit log, and should refuse when what it was about to change has moved
 	// on since prepare (the person approved the change as shown, not a different one).
 	execute func(ctx context.Context, approval approvalRecord) (string, error)
+	// preApproved: the person has already allowed this exact change in their settings (a
+	// connector set to let agents turn it on without asking), or there is nothing to change, so
+	// execute runs without a prompt. Its approvalRecord has no prompt id.
+	preApproved bool
 }
 
 // approvalRecord identifies the person's approval of a change.
@@ -85,17 +89,39 @@ func (a *Agent) builtinApprovalGatedTools(chatCtx *chatContext) map[string]appro
 		agenttools.UpdatePersonalityToolSpec.Name: func(ctx context.Context, input []byte) (*pendingApproval, error) {
 			return a.prepareUpdatePersonality(ctx, chatCtx, input)
 		},
+		agenttools.EnableConnectorsToolSpec.Name: func(ctx context.Context, input []byte) (*pendingApproval, error) {
+			return a.prepareEnableConnectors(ctx, chatCtx, input)
+		},
 	}
+}
+
+// preApprovableWithoutHuman are the approval-required tools a turn nobody can answer (a job, a
+// webhook or relay run) may still call: their prepare is cheap, and a call the person has already
+// allowed in their settings (pendingApproval.preApproved) runs; any other call is refused like the
+// rest. enable_connectors: connectors set to let agents turn them on without asking.
+var preApprovableWithoutHuman = map[string]bool{
+	agenttools.EnableConnectorsToolSpec.Name: true,
 }
 
 // runApprovalGated runs one call of an approval-required tool through the gate.
 func (a *Agent) runApprovalGated(ctx context.Context, chatCtx *chatContext, name string, prepare approvalGatedTool, input []byte) (string, error) {
-	if chatCtx == nil || chatCtx.promptJob == nil || chatCtx.chat == nil || a.promptStore() == nil {
+	if chatCtx == nil || chatCtx.chat == nil {
+		return "", errApprovalUnavailable
+	}
+	canAsk := chatCtx.promptJob != nil && a.promptStore() != nil
+	if !canAsk && !preApprovableWithoutHuman[name] {
 		return "", errApprovalUnavailable
 	}
 	pending, err := prepare(ctx, input)
 	if err != nil {
 		return "", err
+	}
+	if pending.preApproved {
+		a.logger.Info("tool approval skipped: pre-approved in settings", zap.String("tool", name))
+		return pending.execute(ctx, approvalRecord{})
+	}
+	if !canAsk {
+		return "", errApprovalUnavailable
 	}
 	payload := models.AgentPromptPayload{
 		Kind:     models.AgentPromptKindApproval,

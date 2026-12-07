@@ -38,6 +38,31 @@ export class ConnectorSetupCardComponent {
   private readonly destroyRef = inject(DestroyRef);
   readonly allowed = toSignal(inject(AccessGate).hasAccess(), { initialValue: false });
   readonly busy = signal(false);
+  // Bind the human's confirmation to the exact proposed endpoint, never its model-supplied name.
+  private readonly reviewedEndpoint = signal('');
+  readonly endpointOrigin = computed(() => {
+    try {
+      const endpoint = new URL(this.payload().url ?? '');
+      return endpoint.protocol === 'https:' && !endpoint.username && !endpoint.password &&
+        !endpoint.search && !endpoint.hash ? endpoint.origin : '';
+    } catch {
+      return '';
+    }
+  });
+  readonly endpointConfirmed = computed(() => !!this.endpointOrigin() &&
+    this.reviewedEndpoint() === this.payload().url);
+
+  confirmEndpoint(): void {
+    if (!this.ready() || !this.endpointOrigin()) return;
+    this.reviewedEndpoint.set(this.payload().url!);
+    this.error.set('');
+  }
+
+  private requireEndpointConfirmation(): boolean {
+    if (this.endpointConfirmed()) return true;
+    this.error.set('Verify the suggested server address against the provider’s official documentation first.');
+    return false;
+  }
   readonly error = signal('');
   readonly mode = signal<'oauth' | 'header'>('oauth');
   readonly manual = signal(false);
@@ -55,9 +80,9 @@ export class ConnectorSetupCardComponent {
   readonly signInOrigin = computed(() => this.signInUrl() ? new URL(this.signInUrl()).origin : '');
   readonly verified = signal(false);
   readonly toolCount = signal(0);
-  readonly canCreate = computed(() => this.mode() === 'header' ||
+  readonly canCreate = computed(() => this.endpointConfirmed() && (this.mode() === 'header' ||
     (this.manual() ? !!(this.authUrl().trim() && this.tokenUrl().trim() && this.clientId().trim()) :
-      !!this.discovery() && (this.discovery()?.registration !== 'manual' || !!this.clientId().trim())));
+      !!this.discovery() && (this.discovery()?.registration !== 'manual' || !!this.clientId().trim()))));
 
   changeMode(mode: 'oauth' | 'header'): void {
     this.mode.set(mode);
@@ -90,6 +115,7 @@ export class ConnectorSetupCardComponent {
   }
 
   async findExisting(): Promise<void> {
+    if (!this.requireEndpointConfirmation()) return;
     await this.run('Connector lookup', async () => {
       const matches: MCPServer[] = [];
       // Search by connector name, then require an exact endpoint match.
@@ -108,7 +134,7 @@ export class ConnectorSetupCardComponent {
   }
 
   useExisting(server: MCPServer): void {
-    if (!this.ready()) return;
+    if (!this.ready() || !this.requireEndpointConfirmation()) return;
     if (!this.existing().some(item => item.id === server.id)) {
       this.error.set('Choose a connector from the matching search results.');
       return;
@@ -119,6 +145,7 @@ export class ConnectorSetupCardComponent {
   }
 
   async discover(): Promise<void> {
+    if (!this.requireEndpointConfirmation()) return;
     this.discovery.set(null);
     await this.run('OAuth discovery', async () => {
       this.discovery.set(await firstValueFrom(this.api.discoverOAuth(this.payload().url!)));
@@ -126,12 +153,14 @@ export class ConnectorSetupCardComponent {
   }
 
   async loadRedirect(): Promise<void> {
+    if (!this.requireEndpointConfirmation()) return;
     await this.run('Redirect URI lookup', async () => {
       this.redirect.set((await firstValueFrom(this.api.getOAuthConfig())).redirect_uri);
     });
   }
 
   async create(): Promise<void> {
+    if (!this.requireEndpointConfirmation()) return;
     if (this.saved() || !this.canCreate()) return;
     await this.run('Connector creation', async () => {
       const request: CreateMCPServerRequest = {
@@ -161,6 +190,7 @@ export class ConnectorSetupCardComponent {
   }
 
   async prepareSignIn(): Promise<void> {
+    if (!this.requireEndpointConfirmation()) return;
     this.signInUrl.set('');
     this.verified.set(false);
     await this.run('OAuth sign-in preparation', async () => {
@@ -187,6 +217,7 @@ export class ConnectorSetupCardComponent {
   }
 
   async test(): Promise<void> {
+    if (!this.requireEndpointConfirmation()) return;
     this.verified.set(false);
     await this.run('Connection check', async () => {
       const server = this.saved();
@@ -210,6 +241,7 @@ export class ConnectorSetupCardComponent {
   }
 
   async attach(): Promise<void> {
+    if (!this.requireEndpointConfirmation()) return;
     const id = this.chatId();
     const server = this.saved();
     if (!id) {

@@ -38,12 +38,12 @@ func (a *Agent) setupConnectorTool(ctx context.Context, chatCtx *chatContext, in
 		return "", fmt.Errorf("could not complete the connector setup prompt")
 	}
 	status := "no_answer"
-	instruction := "The user has not confirmed completion. Do not assume the connector exists or repeat the proposal without a new request."
+	instruction := "The user has not confirmed completion. Do not assume the connector exists or repeat the proposal without a new request. Connector enabling and newly attached tools are deferred until the next turn."
 	if out.answered() {
 		status = "cancelled"
 		if out.response.Action == models.AgentPromptAccept {
 			status = "user_confirmed"
-			instruction = "The web client reports the user completed setup. Newly connected tools are deferred until the next turn by the agent. Check the attached connector inventory then. Do not ask for credentials."
+			instruction = "The web client reports the user completed setup. Newly connected tools are deferred until the next turn by the agent. Check the attached connector inventory then. Do not call enable_connectors again this turn or ask for credentials."
 		}
 	}
 	return marshalToolJSON(map[string]any{

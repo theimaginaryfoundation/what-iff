@@ -502,7 +502,7 @@ func (a *Agent) loadSkillTool(ctx context.Context, chatCtx *chatContext, input [
 	s.recomputeActive(append(a.messageAndMoodSkills(chatCtx), s.active...))
 
 	// Connectors: the loaded skills' connectors join the turn's scope for load_tools.
-	a.refreshMCPScopeForSkills(ctx, chatCtx)
+	a.refreshMCPScope(ctx, chatCtx)
 
 	for _, r := range toLoad {
 		item := loadedSkillResult{
@@ -592,14 +592,15 @@ func loadableSkillSlugs(s *turnSkills) []string {
 	return out
 }
 
-// refreshMCPScopeForSkills re-resolves the turn's connectors with the loaded skills included and
-// refreshes the chat context's scope cache, so load_tools and list(kind="mcp_servers") see a loaded
-// skill's connectors in the same turn.
-func (a *Agent) refreshMCPScopeForSkills(ctx context.Context, chatCtx *chatContext) {
+// refreshMCPScope re-resolves the turn's connectors (the thread's, with the loaded skills'
+// included) and refreshes the chat context's scope cache, so load_tools and
+// list(kind="mcp_servers") see a connector that joined mid-turn: a loaded skill's, or one
+// enable_connectors attached.
+func (a *Agent) refreshMCPScope(ctx context.Context, chatCtx *chatContext) {
 	if a.ds == nil || chatCtx.chat == nil {
 		return
 	}
-	if chatCtx.skills.mcpScopeAtTurnStart == nil {
+	if chatCtx.skills != nil && chatCtx.skills.mcpScopeAtTurnStart == nil {
 		chatCtx.skills.mcpScopeAtTurnStart = map[uuid.UUID]struct{}{}
 		for _, srv := range chatCtx.mcpServers {
 			if srv != nil {
@@ -610,12 +611,12 @@ func (a *Agent) refreshMCPScopeForSkills(ctx context.Context, chatCtx *chatConte
 	ritualIDs := append(append([]uuid.UUID{}, chatCtx.mcpRitualIDs...), chatCtx.loadedSkillIDs()...)
 	servers, err := a.resolveChatMCPServers(ctx, chatCtx.userID, chatCtx.chat.ID, ritualIDs)
 	if err != nil {
-		a.logger.Warn("skills: failed to refresh connector scope after load_skill", zap.Error(err))
+		a.logger.Warn("failed to refresh the turn's connector scope", zap.Error(err))
 		return
 	}
 	loadedByServer, err := a.ds.ListChatMCPLoadedTools(ctx, chatCtx.userID, chatCtx.chat.ID)
 	if err != nil {
-		a.logger.Warn("skills: failed to read loaded connector tools after load_skill", zap.Error(err))
+		a.logger.Warn("failed to read loaded connector tools after a scope change", zap.Error(err))
 		loadedByServer = map[uuid.UUID][]string{}
 	}
 	chatCtx.mcpRitualIDs = ritualIDs

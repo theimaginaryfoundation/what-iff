@@ -1,11 +1,15 @@
 <div class="setup">
-  <strong>{{ payload().title }}</strong>
+  <strong>Assistant-suggested connector: {{ payload().title }}</strong>
   <p>{{ payload().message }}</p>
+  <p><strong>Credential destination: {{ endpointOrigin() || 'Invalid server address' }}</strong></p>
   <p class="endpoint">{{ payload().url }}</p>
   @if (!allowed()) {
     <p role="alert">Connector access is unavailable for this account. Open Tools to check access.</p>
+  } @else if (!endpointConfirmed()) {
+    <p role="alert">The assistant's name and address are suggestions, not verified provider identities. Check the exact address against the provider's official documentation. A look-alike site could steal a token. Do not enter credentials for an unfamiliar host.</p>
+    <button type="button" class="primary" [disabled]="busy() || !endpointOrigin()" (click)="confirmEndpoint()">I verified this server address</button>
   } @else if (!saved()) {
-    <p>Review the service address before connecting. Credentials entered here go to the connector API, not your personality.</p>
+    <p>Credentials entered here go to the connector API, not your personality. Only use credentials issued for the confirmed destination.</p>
     <button type="button" [disabled]="busy()" (click)="findExisting()">Find existing connectors</button>
     @for (item of existing(); track item.id) {
       <button type="button" [disabled]="busy()" (click)="useExisting(item)">Use existing: {{ item.name }} ({{ item.auth_mode }})</button>
@@ -20,7 +24,11 @@
       @if (!manual()) {
         <button type="button" [disabled]="busy()" (click)="discover()">Check server</button>
         @if (discovery(); as d) {
-          <p>Signs in with: {{ d.issuer }}</p>
+          <p>Server-reported identity: {{ d.resource_name || d.resource }}</p>
+          <p>Server-reported issuer: {{ d.issuer }}</p>
+          <p class="endpoint">Authorization endpoint: {{ d.authorization_endpoint }}</p>
+          <p class="endpoint">Token endpoint: {{ d.token_endpoint }}</p>
+          <p>Verify these addresses against the provider's documentation before continuing. Discovery does not prove ownership of the named service.</p>
           <p>Permissions: {{ d.scopes?.join(' ') || 'Provider defaults' }}</p>
           <p>Client registration: {{ d.registration }}</p>
         }
@@ -37,7 +45,7 @@
         <label>Client secret (if required)<input type="password" autocomplete="off" [value]="secret()" (input)="secret.set($any($event.target).value)" [disabled]="busy()"></label>
       }
     } @else {
-      <label>Authorization header value (include Bearer if required; blank for a public server)
+      <label>Authorization header value sent to {{ endpointOrigin() }} (include Bearer if required; blank for a public server)
         <input type="password" autocomplete="off" [value]="token()" (input)="token.set($any($event.target).value)" [disabled]="busy()">
       </label>
     }

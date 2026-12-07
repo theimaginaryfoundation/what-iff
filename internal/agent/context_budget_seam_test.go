@@ -73,3 +73,11 @@ func TestResolveContextBudget_OverlayResolverWins(t *testing.T) {
 	assert.Equal(t, defaultContextBudget(), resolveContextBudget(nil))
 	assert.Nil(t, gotChat)
 }
+
+// startWindowRefs sizes the window of already-retrieved items from the chat's own budget, but an
+// Advanced turn replays history with the standard window (resolveTurnContextBudget). The two
+// cover the same messages only while every depth pages history the same, which this pins: a
+// budget that varies HistoryPageSize by depth must size the refs window from the turn budget.
+func TestHistoryPageSizeIsTheSameAtEveryDepth(t *testing.T) {
+	assert.Equal(t, defaultContextBudget().HistoryPageSize, extendedContextBudget().HistoryPageSize)
+}

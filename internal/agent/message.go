@@ -671,6 +671,10 @@ func (a *Agent) buildModelContextForChatMessage(ctx context.Context, userID uuid
 	if canLoad {
 		additionalDevContext = mcpLifecycleDeveloperContext()
 	}
+	if policy.offersEnableConnectors() {
+		note := enableConnectorsDeveloperNote(chatCtx.promptJob != nil)
+		additionalDevContext = strings.TrimSpace(additionalDevContext + "\n\n" + note)
+	}
 	if policy.toolsEnabled {
 		if loadable := loadableToolsDeveloperContext(policy.offeredAgentToolNames(), a.loadedBuiltinToolSet(ctx, userID, chatCtx), canLoad); loadable != "" {
 			if additionalDevContext != "" {
@@ -1081,6 +1085,15 @@ type chatContext struct {
 	mcpRitualIDs []uuid.UUID
 	// loadedMCPTools tracks the per-connector set of loaded MCP full tool names for this chat.
 	loadedMCPTools map[uuid.UUID]map[string]struct{}
+	// otherConnectors are the user's connectors not in this turn's scope, read once per turn by
+	// otherInstalledConnectors (otherConnectorsRead) for enable_connectors and its note.
+	otherConnectors     []*models.MCPServer
+	otherConnectorsRead bool
+	// addLateTools adds function tools to the turn's running provider adapter, so a connector
+	// enable_connectors attached mid-turn can be loaded and called in the same turn. The agent
+	// loop sets it for its adapter (lateToolAdder); nil, or false from it, means the adapter
+	// can't take new tools and they wait for the next turn.
+	addLateTools func(specs []tools.FunctionToolSpec) bool
 	// toolsLoadGated is set for a chat turn (not a sub-agent loop): the agent loop then sends the
 	// model only loaded MCP tools and loaded loadable built-in tools each round (see
 	// loadedToolFilter).
@@ -1524,6 +1537,7 @@ func (a *Agent) runGeneration(ctx context.Context, userID uuid.UUID, chatJob *mo
 		result.Text = streamed
 		result.FinalRoundStart = finalStart
 	}
+	result.PreambleCommentary = result.PreambleCommentary && result.FinalRoundStart > 0
 	return a.finishGeneration(ctx, userID, chatMessage, chatCtx, adapter, opts, result, toolCalls, generatedAttachments)
 }
 
@@ -3081,11 +3095,13 @@ func (a *Agent) saveAgentResponse(ctx context.Context, userID, chatID uuid.UUID,
 		ChatID:           chatID,
 		Message:          result.Text,
 		FinalRoundOffset: result.FinalRoundStart,
-		Origin:           models.MessageOriginAssistant,
-		ResponseID:       &result.ID,
-		Tokens:           result.OutputTokens,
-		ModelReasoning:   nonEmptyStringPtr(result.Reasoning),
-		AgentRun:         agentRun,
+		// Standard turns only: an Advanced run's earlier steps end in answers of their own.
+		PreambleCommentary: result.PreambleCommentary && agentRun == nil,
+		Origin:             models.MessageOriginAssistant,
+		ResponseID:         &result.ID,
+		Tokens:             result.OutputTokens,
+		ModelReasoning:     nonEmptyStringPtr(result.Reasoning),
+		AgentRun:           agentRun,
 		// A scheduled run's reply records its job (ADR 0x040); nil on every other turn.
 		JobRun:                models.JobRunFromContext(ctx),
 		GenerationModel:       generationModel,
@@ -3809,6 +3825,8 @@ func (a *Agent) setJobStatusFailed(ctx context.Context, chatJob *models.Job, cau
 	}
 	if cerr := a.ds.ClearJobDraftDeltas(ctx, chatJob.UserID, chatJob.ID); cerr != nil {
 		a.logger.Warn("failed to clear job draft deltas on failed job", zap.Error(cerr))
+	} else {
+		updated = draftCleared(updated)
 	}
 	*chatJob = *updated
 

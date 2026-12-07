@@ -174,3 +174,65 @@ func TestPageStateOf_UserCurated(t *testing.T) {
 	require.False(t, PageStateOf(&agentWritten).UserCurated)
 	require.True(t, PageStateOf(&agentWritten).Exists)
 }
+
+func TestPlan_UserAndAssistantGetNoPage(t *testing.T) {
+	t.Parallel()
+	self := func(in PlanInput) PlanInput {
+		in.Scope, in.UserName, in.AssistantName = ScopeUser, "Sam Carter", "Wren"
+		return in
+	}
+	for _, tc := range []struct {
+		name  string
+		in    PlanInput
+		about []string
+	}{
+		{name: "the user's given name", in: PlanInput{Content: "Sam prefers blunt code reviews"}, about: []string{"Sam"}},
+		{name: "the user's full name, other case", in: PlanInput{Content: "Prefers blunt code reviews"}, about: []string{"sam  CARTER"}},
+		{name: "the word User", in: PlanInput{Content: "Wants to read The Overstory next"}, about: []string{"User"}},
+		{name: "me", in: PlanInput{Content: "Likes tea"}, about: []string{"me"}},
+		{name: "the personality", in: PlanInput{Content: "Wren is direct"}, about: []string{"wren"}},
+		{name: "a [[link]] to the user", in: PlanInput{Content: "[[Sam]] has a passport appointment on January 14"}},
+		{name: "only self subjects, several", in: PlanInput{Content: "Sam and Wren talk every day"}, about: []string{"Sam", "yourself", "Myself"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			in := self(tc.in)
+			in.About = tc.about
+			got := Plan(in)
+			require.Equal(t, NoEntitiesSelf, got.NoEntitiesReason)
+			require.Empty(t, got.Subjects)
+		})
+	}
+
+	t.Run("mixed: only the real subjects get pages, self is reported skipped", func(t *testing.T) {
+		t.Parallel()
+		got := Plan(self(PlanInput{
+			Content: "Sam's sister [[Ruth]] adopted a cat",
+			About:   []string{"Sam", "Ruth", "User", "Pepper", "Wren", "Biscuit"},
+		}))
+		require.Empty(t, got.NoEntitiesReason)
+		var names []string
+		for _, s := range got.Subjects {
+			names = append(names, s.Name+":"+string(s.Action))
+			if s.Action == ActionSkip && s.Name != "Biscuit" {
+				require.Equal(t, ReasonSelf, s.Reason, s.Name)
+			}
+		}
+		// Self subjects do not count toward the three: Ruth, Pepper and Biscuit all get pages.
+		require.Equal(t, []string{"Ruth:created", "Pepper:created", "Biscuit:created", "Sam:skipped", "User:skipped", "Wren:skipped"}, names)
+	})
+
+	t.Run("without names only the generic words are dropped", func(t *testing.T) {
+		t.Parallel()
+		got := Plan(PlanInput{Content: "Sam likes tea", Scope: ScopeUser, About: []string{"Sam", "user"}})
+		require.Len(t, got.Subjects, 2)
+		require.Equal(t, ActionCreate, got.Subjects[0].Action)
+		require.Equal(t, ReasonSelf, got.Subjects[1].Reason)
+	})
+
+	t.Run("a one-word user name does not match a different person's surname", func(t *testing.T) {
+		t.Parallel()
+		got := Plan(PlanInput{Content: "Dana Sam is a colleague", Scope: ScopeUser, About: []string{"Dana Sam"}, UserName: "Sam"})
+		require.Equal(t, ActionCreate, got.Subjects[0].Action)
+	})
+}

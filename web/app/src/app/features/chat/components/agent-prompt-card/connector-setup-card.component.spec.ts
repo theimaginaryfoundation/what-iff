@@ -62,7 +62,34 @@ describe('ConnectorSetupCardComponent', () => {
     expect(answers).toEqual([]);
   });
 
+  it('does not expose credential inputs or call connector APIs before endpoint confirmation', async () => {
+    expect(card.endpointConfirmed()).toBe(false);
+    expect(fixture.nativeElement.textContent).toContain('https://mcp.example.com');
+    expect(fixture.nativeElement.querySelector('input[type=password]')).toBeNull();
+    card.changeMode('header');
+    card.token.set('Bearer test-only-token');
+    await card.create();
+    await card.discover();
+    expect(api.createMCPServer).not.toHaveBeenCalled();
+    expect(api.discoverOAuth).not.toHaveBeenCalled();
+
+    // Exercise the actual user confirmation button instead of setting state.
+    const button: HTMLButtonElement = fixture.nativeElement.querySelector('button.primary');
+    button.click();
+    fixture.detectChanges();
+    expect(card.endpointConfirmed()).toBe(true);
+    expect(fixture.nativeElement.querySelector('input[type=password]')).not.toBeNull();
+    fixture.componentRef.setInput('payload', {
+      kind: 'connector_setup', title: 'Tracker', message: 'Issues', url: 'https://lookalike.example.net/mcp',
+    });
+    fixture.detectChanges();
+    expect(card.endpointConfirmed()).toBe(false);
+    await card.create();
+    expect(api.createMCPServer).not.toHaveBeenCalled();
+  });
+
   it('keeps the token in the connector API and attaches only after an explicit successful test', async () => {
+    card.confirmEndpoint();
     card.changeMode('header');
     card.token.set('Bearer test-only-token');
     await card.create();
@@ -82,6 +109,7 @@ describe('ConnectorSetupCardComponent', () => {
   });
 
   it('does not create a second connector or reattach an existing association', async () => {
+    card.confirmEndpoint();
     card.changeMode('header');
     await card.create();
     await card.create();
@@ -94,6 +122,7 @@ describe('ConnectorSetupCardComponent', () => {
   });
 
   it('keeps a failed test recoverable and does not attach', async () => {
+    card.confirmEndpoint();
     card.changeMode('header');
     await card.create();
     api.testMCPServerConnection.mockReturnValue(of({ pass: false, tool_count: 0 }));
@@ -108,6 +137,7 @@ describe('ConnectorSetupCardComponent', () => {
   });
 
   it('does not echo API errors which might contain a credential', async () => {
+    card.confirmEndpoint();
     card.changeMode('header');
     api.createMCPServer.mockReturnValue(throwError(() => new Error('private-token')));
     await card.create();
@@ -116,6 +146,7 @@ describe('ConnectorSetupCardComponent', () => {
   });
 
   it('allows account-level lookup without a chat but does not attach or confirm', async () => {
+    card.confirmEndpoint();
     fixture.componentRef.setInput('chatId', null);
     await card.findExisting();
     expect(api.listMCPServers).toHaveBeenCalled();
@@ -130,6 +161,7 @@ describe('ConnectorSetupCardComponent', () => {
   });
 
   it('allows explicit account-level creation without a chat but not automatic attachment', async () => {
+    card.confirmEndpoint();
     fixture.componentRef.setInput('chatId', null);
     card.changeMode('header');
     await card.create();
@@ -141,6 +173,7 @@ describe('ConnectorSetupCardComponent', () => {
   });
 
   it('binds the sign-in URL to the saved authorization origin and path', async () => {
+    card.confirmEndpoint();
     const endpoint = 'https://auth.example.com/oauth/authorize';
     const oauth = { ...server, auth_mode: 'oauth' as const, oauth_auth_url: endpoint };
     api.getMCPServer.mockReturnValue(of(oauth));
@@ -158,6 +191,7 @@ describe('ConnectorSetupCardComponent', () => {
   });
 
   it('requires discovery before automatic OAuth creation', async () => {
+    card.confirmEndpoint();
     const oauth = { ...server, auth_mode: 'oauth' as const };
     api.createMCPServer.mockReturnValue(of(oauth));
     api.discoverOAuth.mockReturnValue(of({

@@ -55,7 +55,7 @@ type SummaryEvalInput struct {
 // just-completed reply appended, and the same update prompt and limits.
 func NewCheckpointSummaryEvalRequest(in SummaryEvalInput) (provider.UtilityRequest, error) {
 	mc := &provider.ModelContext{}
-	mc.Append(provider.SegmentKindSystemPrompt, provider.RoleDeveloper, mergePrompts(baseSystemPrompt, in.PersonalityPrompt), true)
+	mc.Append(provider.SegmentKindSystemPrompt, provider.RoleDeveloper, joinSystemPrompt(baseSystemPrompt, in.PersonalityPrompt), true)
 	if in.ExistingSummary != "" {
 		mc.Append(provider.SegmentKindCheckpointSummary, provider.RoleDeveloper, in.ExistingSummary, true)
 	}

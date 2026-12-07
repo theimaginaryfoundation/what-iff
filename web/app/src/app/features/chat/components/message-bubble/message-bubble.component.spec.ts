@@ -494,18 +494,20 @@ describe('MessageBubbleComponent', () => {
     expect(fixture.nativeElement.querySelector('app-message-content')).toBeTruthy();
   });
 
-  describe('pre-tool narration (final_round_offset)', () => {
+  describe('pre-tool narration (final_round_offset + preamble_commentary)', () => {
     const narration = 'Let me look that up in your notes.\n\n';
     const answer = 'Your tomatoes go in the south bed next week.';
+    // A GPT-5 reply: the vendor labelled the text before the tool call commentary.
     const reply = (extra: Partial<ChatMessage> = {}): ChatMessage => ({
       ...message('Assistant'),
       message: narration + answer,
       final_round_offset: new TextEncoder().encode(narration).length,
+      preamble_commentary: true,
       ...extra,
     });
     const notes = (): HTMLDetailsElement | null => fixture.nativeElement.querySelector('.bubble__narration');
 
-    it('folds the text before the last tool call into collapsed progress notes', () => {
+    it('folds vendor commentary before the last tool call into collapsed progress notes', () => {
       fixture.componentRef.setInput('message', reply());
       fixture.componentRef.setInput('displayContent', narration + answer);
       fixture.detectChanges();
@@ -544,8 +546,26 @@ describe('MessageBubbleComponent', () => {
       expect(fixture.componentInstance.bodyContent()).toBe('Your');
     });
 
-    it('keeps everything as the body without an offset, for users, and on the live placeholder', () => {
+    it('shows a reply whose text between tool calls is not commentary whole, as GLM writes them', () => {
+      const analysis = 'The cause is the stale cache.\n\nOptions: (a) clear it, (b) shorten the TTL. I recommend (b).\n\n';
+      const glm: ChatMessage = {
+        ...message('Assistant'),
+        message: analysis + 'Filed.',
+        final_round_offset: new TextEncoder().encode(analysis).length,
+      };
+      fixture.componentRef.setInput('message', glm);
+      fixture.componentRef.setInput('displayContent', glm.message);
+      fixture.detectChanges();
+
+      expect(notes()).toBeNull();
+      expect(fixture.componentInstance.narration()).toBe('');
+      expect(fixture.componentInstance.bodyContent()).toBe(analysis + 'Filed.');
+    });
+
+    it('keeps everything as the body without the commentary label or an offset, for users, and on the live placeholder', () => {
       for (const m of [
+        reply({ preamble_commentary: undefined }),
+        reply({ preamble_commentary: false }),
         reply({ final_round_offset: undefined }),
         reply({ final_round_offset: 0 }),
         reply({ origin: 'User' }),

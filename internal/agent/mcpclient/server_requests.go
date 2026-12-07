@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
-	"go.uber.org/zap"
 )
 
 // Server-to-client requests (ADR 0x042). On Streamable HTTP a server may send requests of its own on
@@ -106,7 +105,7 @@ type streamCall struct {
 
 // readStreamedResponse reads an SSE reply event by event until the response to our request
 // arrives, answering any server request on the way. Bytes read are bounded by
-// maxRPCResponseBytes, server notifications are skipped (logged at debug).
+// maxRPCResponseBytes; server notifications go to handleNotification.
 func (s *streamCall) readStreamedResponse(ctx context.Context, body io.Reader) (rpcResponse, error) {
 	reader := bufio.NewReader(&countingReader{r: body, max: maxRPCResponseBytes, onRead: s.idle.touch})
 	var data []string
@@ -136,7 +135,7 @@ func (s *streamCall) readStreamedResponse(ctx context.Context, body io.Reader) (
 				return nil, err
 			}
 		default:
-			s.c.logger.Debug("mcp server notification on a reply stream", zap.String("method", msg.Method))
+			s.handleNotification(msg)
 		}
 		return nil, nil
 	}

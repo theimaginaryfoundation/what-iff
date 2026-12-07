@@ -64,6 +64,10 @@ func (a *Agent) runToolRounds(
 		return a.appendPostToolLoopGeneratedAttachments(ctx, chatCtx, allGeneratedAttachments)
 	}
 
+	// A connector turned on mid-turn (enable_connectors) adds its tools to this adapter.
+	if chatCtx != nil {
+		chatCtx.addLateTools = lateToolAdder(adapter)
+	}
 	for round := 0; round < maxToolCallRounds; round++ {
 		// Send only the tools loaded so far: a load_tools call in the previous round shows its
 		// tools in this one (see provider.ToolScoper).

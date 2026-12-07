@@ -360,7 +360,7 @@ describe('ChatPageComponent', () => {
         expect(chatService.exportChat).toHaveBeenCalledWith('chat-1');
     });
 
-    it('copies only the final answer of a reply with progress notes, and all of one without', async () => {
+    it('copies only the final answer of a reply with folded commentary, and all of any other', async () => {
         fixture.detectChanges();
         const writeText = vi.fn().mockResolvedValue(undefined);
         Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
@@ -372,12 +372,14 @@ describe('ChatPageComponent', () => {
             sent_at: '',
             message: `${narration}Your tomatoes go in next week.`,
             final_round_offset: new TextEncoder().encode(narration).length,
+            preamble_commentary: true,
         };
 
         await fixture.componentInstance.copyMessage(reply);
         await fixture.componentInstance.copyMessage({ ...reply, final_round_offset: undefined });
+        await fixture.componentInstance.copyMessage({ ...reply, preamble_commentary: undefined });
 
-        expect(writeText.mock.calls).toEqual([['Your tomatoes go in next week.'], [reply.message]]);
+        expect(writeText.mock.calls).toEqual([['Your tomatoes go in next week.'], [reply.message], [reply.message]]);
     });
 
     it('renames the active thread when title edit blurs with a dirty non-empty value', async () => {

@@ -558,49 +558,7 @@ func (d *Datastore) UpdatePersonality(ctx context.Context, userID uuid.UUID, per
 		}
 	}
 
-	// Update personality
-	history := buildScratchpadHistory(currentPersonality.Scratchpad, currentPersonality.ScratchpadHistory)
-
-	update := tx.Personality.UpdateOneID(personalityModel.ID).
-		SetName(personalityModel.Name).
-		SetSystemPrompt(personalityModel.SystemPrompt).
-		SetScratchpad(personalityModel.Scratchpad).
-		SetArchivalModel(personalityModel.ArchivalModel).
-		SetScratchpadUpdatePrompt(personalityModel.ScratchpadUpdatePrompt).
-		SetMemorySearchPrompt(personalityModel.MemorySearchPrompt).
-		SetMemoryWritePrompt(personalityModel.MemoryWritePrompt).
-		SetAutoPinMemories(personalityModel.AutoPinMemories).
-		SetScratchpadHistory(history).
-		SetExpressionsEnabled(personalityModel.ExpressionsEnabled).
-		SetImageStyle(personalityModel.ImageStyle)
-	// PUT semantics: the turn settings are replaced (nil clears).
-	applyTurnSettings[personality.ReasoningEffort, personality.AgentLoop](update, personalityModel.TurnSettingValues)
-	// The context depth is replaced too (nil clears); the handler keeps a stored one a client omits.
-	if d := models.NormalizedContextDepth(personalityModel.ContextDepth); d != nil {
-		update = update.SetContextDepth(personality.ContextDepth(*d))
-	} else {
-		update = update.ClearContextDepth()
-	}
-	if personalityModel.AccentColor != nil {
-		update = update.SetAccentColor(*personalityModel.AccentColor)
-	} else {
-		update = update.ClearAccentColor()
-	}
-	if personalityModel.ThumbnailCircle != nil {
-		update = update.SetThumbnailCircle(&schema.PersonalityThumbnailCircle{
-			CX: personalityModel.ThumbnailCircle.CX,
-			CY: personalityModel.ThumbnailCircle.CY,
-			R:  personalityModel.ThumbnailCircle.R,
-		})
-	} else {
-		update = update.ClearThumbnailCircle()
-	}
-	// PUT semantics: an explicit cover_image_id sets it; nil/omitted clears it.
-	if personalityModel.CoverImageID != nil {
-		update = update.SetCoverImageID(*personalityModel.CoverImageID)
-	} else {
-		update = update.ClearCoverImage()
-	}
+	update := applyPersonalityPut(tx.Personality.UpdateOneID(personalityModel.ID), currentPersonality, personalityModel)
 
 	entPersonality, err := update.Save(ctx)
 
@@ -633,6 +591,53 @@ func (d *Datastore) UpdatePersonality(ctx context.Context, userID uuid.UUID, per
 	}
 
 	return toPersonalityModel(entPersonality), nil
+}
+
+// applyPersonalityPut sets everything a personality PUT replaces, for both update paths
+// (UpdatePersonality and UpdatePersonalityWithPromptHistory), so the two cannot drift: the
+// editable fields, the scratchpad history, the turn settings and context depth (nil clears;
+// the handler keeps a stored value the client omitted), the accent colour, the thumbnail and
+// the cover image.
+func applyPersonalityPut(update *ent.PersonalityUpdateOne, current *ent.Personality, personalityModel models.Personality) *ent.PersonalityUpdateOne {
+	history := buildScratchpadHistory(current.Scratchpad, current.ScratchpadHistory)
+	update = update.
+		SetName(personalityModel.Name).
+		SetSystemPrompt(personalityModel.SystemPrompt).
+		SetScratchpad(personalityModel.Scratchpad).
+		SetArchivalModel(personalityModel.ArchivalModel).
+		SetScratchpadUpdatePrompt(personalityModel.ScratchpadUpdatePrompt).
+		SetMemorySearchPrompt(personalityModel.MemorySearchPrompt).
+		SetMemoryWritePrompt(personalityModel.MemoryWritePrompt).
+		SetAutoPinMemories(personalityModel.AutoPinMemories).
+		SetScratchpadHistory(history).
+		SetExpressionsEnabled(personalityModel.ExpressionsEnabled).
+		SetImageStyle(personalityModel.ImageStyle)
+	applyTurnSettings[personality.ReasoningEffort, personality.AgentLoop](update, personalityModel.TurnSettingValues)
+	if d := models.NormalizedContextDepth(personalityModel.ContextDepth); d != nil {
+		update = update.SetContextDepth(personality.ContextDepth(*d))
+	} else {
+		update = update.ClearContextDepth()
+	}
+	if personalityModel.AccentColor != nil {
+		update = update.SetAccentColor(*personalityModel.AccentColor)
+	} else {
+		update = update.ClearAccentColor()
+	}
+	if personalityModel.ThumbnailCircle != nil {
+		update = update.SetThumbnailCircle(&schema.PersonalityThumbnailCircle{
+			CX: personalityModel.ThumbnailCircle.CX,
+			CY: personalityModel.ThumbnailCircle.CY,
+			R:  personalityModel.ThumbnailCircle.R,
+		})
+	} else {
+		update = update.ClearThumbnailCircle()
+	}
+	if personalityModel.CoverImageID != nil {
+		update = update.SetCoverImageID(*personalityModel.CoverImageID)
+	} else {
+		update = update.ClearCoverImage()
+	}
+	return update
 }
 
 // UpdatePersonalityScratchpad updates the scratchpad of a personality

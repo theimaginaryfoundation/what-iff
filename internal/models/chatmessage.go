@@ -144,6 +144,11 @@ type ChatMessage struct {
 	// bytes (ADR 0x052 §6): the text before it was written before a tool call, and is
 	// shown but not read aloud. Zero for a reply with no tool rounds.
 	FinalRoundOffset int `json:"final_round_offset,omitempty"`
+	// PreambleCommentary is true when the text before FinalRoundOffset was all labelled
+	// commentary by the vendor (OpenAI Responses phase): narration the final answer restates,
+	// which the chat folds into collapsed progress notes. False for every other reply, whose
+	// text between tool calls is shown inline.
+	PreambleCommentary bool `json:"preamble_commentary,omitempty"`
 	// ContextBreakdown is a snapshot of the model context assembled for this assistant turn
 	// (segment-by-segment token estimates + budget). Set on assistant messages when captured
 	// at generation time; nil on user messages and older assistant messages.

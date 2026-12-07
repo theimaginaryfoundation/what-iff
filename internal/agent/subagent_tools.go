@@ -283,7 +283,7 @@ func buildSubagentModelContext(basePrompt, systemPrompt, scratchpad, message str
 		basePrompt = baseSystemPrompt
 	}
 	modelContext := &provider.ModelContext{}
-	modelContext.Append(provider.SegmentKindSystemPrompt, provider.RoleDeveloper, mergePrompts(basePrompt, systemPrompt), true)
+	modelContext.Append(provider.SegmentKindSystemPrompt, provider.RoleDeveloper, joinSystemPrompt(basePrompt, systemPrompt), true)
 	if strings.TrimSpace(scratchpad) != "" {
 		modelContext.Append(provider.SegmentKindScratchpad, provider.RoleDeveloper, scratchpad, true)
 	}

@@ -79,6 +79,7 @@ export class IntegrationsConnectorsTabComponent implements OnInit {
   discoveryState = signal<'idle' | 'checking' | 'found' | 'not_required' | 'failed'>('idle');
   discoveryError = signal('');
   formDefaultEnabled = signal(false);
+  formAgentCanEnable = signal(false);
   /** Fixed tool arguments as JSON text (issue #561); blank means none. */
   formFixedArguments = signal('');
   /** What turns nobody is watching may run on this connector (ADR 0x061). */
@@ -213,6 +214,7 @@ export class IntegrationsConnectorsTabComponent implements OnInit {
     this.formOAuthOwnClient.set(false);
     this.clearDiscovery();
     this.formDefaultEnabled.set(false);
+    this.formAgentCanEnable.set(false);
     this.formFixedArguments.set('');
     this.setConnectorSettingsFor(null);
     this.selectedRitualIds.set([]);
@@ -261,6 +263,7 @@ export class IntegrationsConnectorsTabComponent implements OnInit {
         this.formOAuthPKCEPolicy.set((full.oauth_pkce_policy || 'supported') as 'required' | 'supported' | 'not_supported');
         this.setOAuthSetupFor(full);
         this.formDefaultEnabled.set(full.default_enabled);
+        this.formAgentCanEnable.set(!!full.agent_can_enable);
         this.formFixedArguments.set(formatFixedArguments(full.fixed_arguments));
         this.setConnectorSettingsFor(full);
         this.selectedRitualIds.set(full.ritual_ids ? [...full.ritual_ids] : []);
@@ -283,6 +286,7 @@ export class IntegrationsConnectorsTabComponent implements OnInit {
         this.formOAuthPKCEPolicy.set((server.oauth_pkce_policy || 'supported') as 'required' | 'supported' | 'not_supported');
         this.setOAuthSetupFor(server);
         this.formDefaultEnabled.set(server.default_enabled);
+        this.formAgentCanEnable.set(!!server.agent_can_enable);
         this.formFixedArguments.set(formatFixedArguments(server.fixed_arguments));
         this.setConnectorSettingsFor(server);
         this.selectedRitualIds.set(server.ritual_ids ? [...server.ritual_ids] : []);
@@ -446,6 +450,7 @@ export class IntegrationsConnectorsTabComponent implements OnInit {
             auth_mode: this.formAuthMode(),
             authentication: this.formClearAuthentication() ? null : this.formAuthentication(),
             default_enabled: this.formDefaultEnabled(),
+            agent_can_enable: this.formAgentCanEnable(),
             fixed_arguments: this.fixedArgumentsValue(),
             unattended_writes: this.formUnattendedWrites(),
             views_disabled: !this.formViewsEnabled(),
@@ -470,6 +475,7 @@ export class IntegrationsConnectorsTabComponent implements OnInit {
             auth_mode: this.formAuthMode(),
             authentication: this.formAuthentication(),
             default_enabled: this.formDefaultEnabled(),
+            agent_can_enable: this.formAgentCanEnable(),
             ...(this.fixedArgumentsValue() ? { fixed_arguments: this.fixedArgumentsValue() } : {}),
             // Like fixed_arguments, sent only when not the default.
             ...(this.formUnattendedWrites() !== 'allow' ? { unattended_writes: this.formUnattendedWrites() } : {}),

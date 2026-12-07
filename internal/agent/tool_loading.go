@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/openai/openai-go/v3/responses"
+	"github.com/theimaginaryfoundation/what-iff/internal/agent/provider"
 	agenttools "github.com/theimaginaryfoundation/what-iff/internal/agent/tools"
 	"go.uber.org/zap"
 )
@@ -275,4 +276,25 @@ func sortedSetKeys(set map[string]struct{}) []string {
 		return []string{}
 	}
 	return out
+}
+
+// lateToolAdder returns the function that adds tools to a running adapter in its own tool type
+// (provider.ClaudeToolAdder and the others), or nil when the adapter can't take tools mid-turn.
+// The mock adapter sends the model no tool list, so for it the tools only need to be offered.
+func lateToolAdder(adapter provider.AgentAdapter) func(specs []agenttools.FunctionToolSpec) bool {
+	switch ad := adapter.(type) {
+	case *provider.MockAdapter:
+		return func([]agenttools.FunctionToolSpec) bool { return true }
+	case provider.ClaudeToolAdder:
+		return func(specs []agenttools.FunctionToolSpec) bool { return ad.AddClaudeTools(claudeFunctionTools(specs)) }
+	case provider.ResponsesToolAdder:
+		return func(specs []agenttools.FunctionToolSpec) bool {
+			return ad.AddResponsesTools(agenttools.OpenAIFunctionTools(specs))
+		}
+	case provider.ChatCompletionToolAdder:
+		return func(specs []agenttools.FunctionToolSpec) bool {
+			return ad.AddChatCompletionTools(openAIChatCompletionFunctionTools(specs))
+		}
+	}
+	return nil
 }
