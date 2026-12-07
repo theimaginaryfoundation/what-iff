@@ -102,6 +102,9 @@ type createMCPServerRequest struct {
 	// read from the server and a client is registered, unless oauth_client_id is given. The
 	// endpoint, scope and PKCE fields are then ignored.
 	OAuthAuto bool `json:"oauth_auto"`
+	// FixedArguments is a JSON object merged into every tools/call to the connector and hidden
+	// from the model (issue #561). Absent, null and {} mean none.
+	FixedArguments json.RawMessage `json:"fixed_arguments"`
 }
 
 type testMCPServerConnectionRequest struct {
@@ -168,7 +171,14 @@ func (h *Handler) CreateMCPServer(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	fixedArguments, err := models.ParseMCPFixedArguments(req.FixedArguments)
+	if err != nil {
+		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, err.Error(), nil)
+		return
+	}
+
 	newServer := models.MCPServer{
+		FixedArguments:    fixedArguments,
 		Name:              name,
 		Description:       description,
 		ServerURL:         serverURL,
@@ -389,6 +399,9 @@ type updateMCPServerRequest struct {
 	// OAuthAuto reads the connector's sign-in from its server URL again and gets a client for
 	// it (issue #517), as on create; the endpoint, scope and PKCE fields are then ignored.
 	OAuthAuto bool `json:"oauth_auto,omitempty"`
+	// FixedArguments replaces the connector's fixed tool arguments (issue #561); null or {}
+	// clears them, and leaving it out keeps what is saved.
+	FixedArguments json.RawMessage `json:"fixed_arguments,omitempty"`
 }
 
 type nullableStringField struct {
@@ -454,6 +467,15 @@ func (h *Handler) UpdateMCPServer(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.AuthMode != nil {
 		updated.AuthMode = strings.TrimSpace(*req.AuthMode)
+	}
+	if req.FixedArguments != nil {
+		// Present: replaces the saved object; null or {} clears it. Absent leaves it alone.
+		fixedArguments, err := models.ParseMCPFixedArguments(req.FixedArguments)
+		if err != nil {
+			handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, err.Error(), nil)
+			return
+		}
+		updated.FixedArguments = fixedArguments
 	}
 	if req.OAuthAuthURL != nil {
 		updated.OAuthAuthURL = strings.TrimSpace(*req.OAuthAuthURL)
