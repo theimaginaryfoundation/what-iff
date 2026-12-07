@@ -41,6 +41,13 @@ describe('narration helpers', () => {
       expect(foldedNarrationIndex({ ...reply, preamble_commentary: undefined })).toBeNull();
     });
 
+    it('shows labelled commentary whole when the answer is too short to restate it', () => {
+      const diagnosis = 'Diagnosis: a CDN caches the page for an hour. Options: (a) purge on change, (b) shorter TTL. I recommend (a).\n\n';
+      const filed = { ...reply, message: `${diagnosis}Filed.`, final_round_offset: bytes(diagnosis) };
+      expect(foldedNarrationIndex(filed)).toBeNull();
+      expect(messageCopyText(filed, filed.message)).toBe(filed.message);
+    });
+
     it('never folds user messages or replies without an offset', () => {
       expect(foldedNarrationIndex({ ...reply, origin: 'User' })).toBeNull();
       expect(foldedNarrationIndex({ ...reply, final_round_offset: 0 })).toBeNull();

@@ -40,13 +40,27 @@ export function finalRoundIndex(text: string, byteOffset: number | null | undefi
 type FoldableMessage = Pick<ChatMessage, 'origin' | 'message' | 'final_round_offset' | 'preamble_commentary'>;
 
 /**
+ * The final answer must be at least this share of the notes' length for them to fold. GPT
+ * tags whatever it writes before a tool call commentary, substance included: asked to
+ * diagnose first, it put the whole diagnosis before the tool and answered "Filed." (live,
+ * gpt-5.6-luna). A final answer that much shorter than its notes can't be restating them.
+ */
+const MIN_ANSWER_TO_NOTES_RATIO = 0.25;
+
+/**
  * Where a saved reply's narration folds away (a string index), or null when the reply shows
- * whole: not an assistant reply, no final-round offset, or text before it that the vendor did
- * not label commentary (every non-OpenAI reply, and every reply saved before the label).
+ * whole: not an assistant reply, no final-round offset, text before it that the vendor did
+ * not label commentary (every non-OpenAI reply, and every reply saved before the label), or a
+ * final answer too short to stand in for the notes.
  */
 export function foldedNarrationIndex(message: FoldableMessage): number | null {
   if (message.origin !== 'Assistant' || !message.preamble_commentary) return null;
-  return finalRoundIndex(message.message ?? '', message.final_round_offset);
+  const text = message.message ?? '';
+  const index = finalRoundIndex(text, message.final_round_offset);
+  if (index === null) return null;
+  const notes = text.slice(0, index).trim().length;
+  const answer = text.slice(index).trim().length;
+  return answer >= notes * MIN_ANSWER_TO_NOTES_RATIO ? index : null;
 }
 
 /**
