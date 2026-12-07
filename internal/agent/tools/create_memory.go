@@ -74,6 +74,20 @@ func (t *VectorStoreMemoryTool) CreateMemoryTool(ctx context.Context, chat *mode
 // The save goes through memorysave (ADR 0x059): the memory is stored, then filed under the entity
 // pages of the subjects named in about or linked as [[Name]] in the content.
 func (t *VectorStoreMemoryTool) CreateMemoryToolWithOrigin(ctx context.Context, chat *models.Chat, origin models.MemoryOrigin, args []byte) (string, error) {
+	return t.CreateMemoryToolAs(ctx, chat, origin, SaveNames{}, args)
+}
+
+// SaveNames are who is talking in the chat a memory is saved from: the user's name as the model
+// knows it and the personality's name. A subject in about (or a [[link]]) naming either gets no
+// entity page; the fact is kept as a memory (ADR 0x059).
+type SaveNames struct {
+	User      string
+	Assistant string
+}
+
+// CreateMemoryToolAs is CreateMemoryToolWithOrigin knowing who the user and the assistant are, so
+// it can keep them out of entity pages.
+func (t *VectorStoreMemoryTool) CreateMemoryToolAs(ctx context.Context, chat *models.Chat, origin models.MemoryOrigin, names SaveNames, args []byte) (string, error) {
 	var memoryArgs createMemoryToolArgs
 	if err := json.Unmarshal(args, &memoryArgs); err != nil {
 		result := createMemoryToolResult{
@@ -117,6 +131,8 @@ func (t *VectorStoreMemoryTool) CreateMemoryToolWithOrigin(ctx context.Context, 
 		About:         memoryArgs.About,
 		Origin:        origin,
 		Source:        memorysave.SourceAgentTool,
+		UserName:      names.User,
+		AssistantName: names.Assistant,
 	})
 	if err != nil {
 		t.logger.Error("failed to create memory",

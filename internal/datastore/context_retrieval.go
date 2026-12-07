@@ -3,6 +3,7 @@ package datastore
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"entgo.io/ent/dialect/sql"
 	"github.com/google/uuid"
@@ -10,6 +11,8 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/ent"
 	"github.com/theimaginaryfoundation/what-iff/ent/agententity"
 	entchat "github.com/theimaginaryfoundation/what-iff/ent/chat"
+	entchatmessage "github.com/theimaginaryfoundation/what-iff/ent/chatmessage"
+	entchatmessagecontextitem "github.com/theimaginaryfoundation/what-iff/ent/chatmessagecontextitem"
 	"github.com/theimaginaryfoundation/what-iff/ent/embedding"
 	entfileattachment "github.com/theimaginaryfoundation/what-iff/ent/fileattachment"
 	"github.com/theimaginaryfoundation/what-iff/ent/memory"
@@ -160,4 +163,38 @@ func (d *Datastore) ListPersonalityAgentFiles(ctx context.Context, userID, perso
 		out = append(out, toFileAttachmentModel(row))
 	}
 	return out, nil
+}
+
+// ListChatRetrievedRefs returns the refs of the retrieved context items (ADR 0x056) on the chat's
+// newest messageLimit messages sent at or after since (all of them when since is nil), skipping
+// superseded ones: the same window the turn's history replays. Pre-turn retrieval leaves these out,
+// so its budget goes to material the conversation does not already carry.
+func (d *Datastore) ListChatRetrievedRefs(ctx context.Context, userID, chatID uuid.UUID, since *time.Time, messageLimit int, exclude uuid.UUID) ([]string, error) {
+	if messageLimit <= 0 {
+		return nil, nil
+	}
+	q := d.dbClient.ChatMessage.Query().Where(
+		entchatmessage.HasChatWith(entchat.ID(chatID), entchat.HasOwnerWith(user.ID(userID))),
+		entchatmessage.SupersededAtIsNil(),
+	)
+	if since != nil {
+		q = q.Where(entchatmessage.SentAtGTE(*since))
+	}
+	// The turn's own message isn't history: a retry would otherwise count the items it already
+	// carries as in the window, fetch none, and save the message without them.
+	if exclude != uuid.Nil {
+		q = q.Where(entchatmessage.IDNEQ(exclude))
+	}
+	ids, err := q.Order(ent.Desc(entchatmessage.FieldSentAt), ent.Desc(entchatmessage.FieldID)).Limit(messageLimit).IDs(ctx)
+	if err != nil || len(ids) == 0 {
+		return nil, err
+	}
+	return d.dbClient.ChatMessageContextItem.Query().
+		Where(
+			entchatmessagecontextitem.HasChatMessageWith(entchatmessage.IDIn(ids...)),
+			entchatmessagecontextitem.RefNEQ(""),
+		).
+		Unique(true).
+		Select(entchatmessagecontextitem.FieldRef).
+		Strings(ctx)
 }

@@ -138,21 +138,53 @@ func TestBuild_BaseSystemPrompt(t *testing.T) {
 	mc, err := b.build(context.Background(), messageContextBuildRequest{UserID: uuid.New(), Chat: chat, UserPrompt: "hi"})
 	require.NoError(t, err)
 	require.Equal(t, provider.SegmentKindSystemPrompt, mc.Segments[0].Kind)
-	require.Equal(t, legacyBaseSystemPrompt+"\n\nYou are Ada.", mc.Segments[0].Content, "an ordinary turn's system prompt is unchanged")
+	require.Equal(t, legacyBaseSystemPrompt+framedAda, mc.Segments[0].Content, "What Iff's base, then the framed personality prompt")
 
 	tenant := composeBaseSystemPrompt("Tenant norms.")
 	mc, err = b.build(context.Background(), messageContextBuildRequest{UserID: uuid.New(), Chat: chat, UserPrompt: "hi", BaseSystemPrompt: tenant})
 	require.NoError(t, err)
-	require.Equal(t, "Tenant norms."+baseSystemPromptSeparator+baseSystemPromptMechanics+"\n\nYou are Ada.", mc.Segments[0].Content,
-		"tenant norms, then What Iff's mechanics, then the personality prompt")
+	require.Equal(t, "Tenant norms."+baseSystemPromptSeparator+baseSystemPromptMechanics+framedAda, mc.Segments[0].Content,
+		"tenant norms, then What Iff's mechanics, then the framed personality prompt")
 }
 
 func TestBuildSubagentModelContext_BaseSystemPrompt(t *testing.T) {
 	mc := buildSubagentModelContext("", "You are Ada.", "", "task")
-	require.Equal(t, legacyBaseSystemPrompt+"\n\nYou are Ada.", mc.Segments[0].Content)
+	require.Equal(t, legacyBaseSystemPrompt+framedAda, mc.Segments[0].Content)
 
 	mc = buildSubagentModelContext(composeBaseSystemPrompt("Tenant norms."), "You are Ada.", "", "task")
-	require.Equal(t, "Tenant norms."+baseSystemPromptSeparator+baseSystemPromptMechanics+"\n\nYou are Ada.", mc.Segments[0].Content)
+	require.Equal(t, "Tenant norms."+baseSystemPromptSeparator+baseSystemPromptMechanics+framedAda, mc.Segments[0].Content)
+}
+
+// framedAda is what joinSystemPrompt puts after the base prompt for the personality prompt
+// "You are Ada.".
+const framedAda = "\n\n---\n\n**Your personality prompt:**\n\nYou are Ada.\n\n" + systemPromptBoundaryNote
+
+// TestJoinSystemPrompt_FramesThePersonalityPrompt pins the wording that tells the model which part
+// of its system prompt is the app's and which is its own (the part update_personality edits).
+func TestJoinSystemPrompt_FramesThePersonalityPrompt(t *testing.T) {
+	got := joinSystemPrompt("BASE", "You are Ada.")
+	require.Equal(t, `BASE
+
+---
+
+**Your personality prompt:**
+
+You are Ada.
+
+---
+
+**About these instructions:** Everything above the heading "Your personality prompt" is the app's base instructions. They are the same for every personality, and neither you nor update_personality can change them. Your personality prompt is the text between that heading and this note. It was written for this personality, it is not app rules, and it is the only part update_personality changes.`, got)
+
+	require.NotContains(t, systemPromptBoundaryNote, "WhatIff", "the framing names no app, so it fits a deployment's own base norms")
+	require.NotContains(t, systemPromptBoundaryNote, "What Iff")
+	require.True(t, strings.HasSuffix(joinSystemPrompt(composeBaseSystemPrompt("Tenant norms."), "You are Ada."), systemPromptBoundaryNote),
+		"the boundary note closes the system prompt whatever the base norms are")
+}
+
+func TestJoinSystemPrompt_NoPersonalityPromptKeepsTheBase(t *testing.T) {
+	require.Equal(t, baseSystemPrompt+"\n\n", joinSystemPrompt(baseSystemPrompt, ""), "byte for byte what was sent before")
+	require.Equal(t, baseSystemPrompt+"\n\n  ", joinSystemPrompt(baseSystemPrompt, "  "))
+	require.NotContains(t, joinSystemPrompt(baseSystemPrompt, ""), "Your personality prompt")
 }
 
 func TestCheckpointSummaryInstructionsFor_Seam(t *testing.T) {

@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"time"
 
@@ -42,7 +43,10 @@ func (a *Agent) getSubagentMCPFunctionToolSpecs(ctx context.Context, userID uuid
 			zap.Error(err))
 		return nil, nil
 	}
-	return keepAllowlisted(a.discoverMCPFunctionToolSpecs(ctx, userID, servers, nil), allowed), servers
+	// A subagent is never offered or able to load a withheld tool, so its reasons aren't kept: a
+	// guessed name gets the generic refusal (known gap, noted on the PR).
+	specs, _ := a.discoverMCPFunctionToolSpecs(ctx, userID, servers, nil)
+	return keepAllowlisted(specs, allowed), servers
 }
 
 // prepareTurnMCPToolSpecs returns all discoverable MCP tool definitions for this
@@ -72,7 +76,10 @@ func (a *Agent) prepareTurnMCPToolSpecs(ctx context.Context, chatCtx *chatContex
 	}
 	// Register all discoverable MCP tool definitions for the turn so that
 	// load_tools/unload_tools changes take effect on the next loop round.
-	specs := a.discoverMCPFunctionToolSpecs(ctx, userID, servers, sessionStateFromChatContext(chatCtx))
+	specs, withheld := a.discoverMCPFunctionToolSpecs(ctx, userID, servers, sessionStateFromChatContext(chatCtx))
+	if chatCtx != nil {
+		chatCtx.withheldMCPTools = withheld
+	}
 	return specs
 }
 
@@ -145,9 +152,18 @@ func (a *Agent) resolveChatMCPServers(ctx context.Context, userID, chatID uuid.U
 	return servers, nil
 }
 
-func (a *Agent) discoverMCPFunctionToolSpecs(ctx context.Context, userID uuid.UUID, servers []*models.MCPServer, sessions mcpclient.SessionState) []agenttools.FunctionToolSpec {
+// discoverMCPFunctionToolSpecs is the tools the turn's connectors offer, and the ones withheld
+// from a turn nobody watches (full name -> why), recording each connector's health.
+func (a *Agent) discoverMCPFunctionToolSpecs(ctx context.Context, userID uuid.UUID, servers []*models.MCPServer, sessions mcpclient.SessionState) ([]agenttools.FunctionToolSpec, map[string]string) {
+	specs, withheld, _ := a.discoverMCPToolsWithSpecs(ctx, userID, servers, sessions)
+	return specs, withheld
+}
+
+// discoverMCPToolsWithSpecs is discoverMCPFunctionToolSpecs that also returns the discovery itself
+// (which connector each tool belongs to, and each failed connector's error).
+func (a *Agent) discoverMCPToolsWithSpecs(ctx context.Context, userID uuid.UUID, servers []*models.MCPServer, sessions mcpclient.SessionState) ([]agenttools.FunctionToolSpec, map[string]string, mcpclient.DiscoveryResult) {
 	if a.mcpClient == nil || len(servers) == 0 {
-		return nil
+		return nil, nil, mcpclient.DiscoveryResult{}
 	}
 	out, discoverErr := a.mcpClient.DiscoverToolsWithSessionState(ctx, userID, servers, sessions)
 	if discoverErr != nil {
@@ -160,7 +176,24 @@ func (a *Agent) discoverMCPFunctionToolSpecs(ctx context.Context, userID uuid.UU
 	specs := make([]agenttools.FunctionToolSpec, 0, len(out.Tools))
 	healthy := map[uuid.UUID]bool{}
 	countByConnector := map[uuid.UUID]int{}
+	byID := make(map[uuid.UUID]*models.MCPServer, len(servers))
+	for _, s := range servers {
+		if s != nil {
+			byID[s.ID] = s
+		}
+	}
+	unattended := sessions.Unattended()
+	withheld := map[string]string{}
 	for _, t := range out.Tools {
+		// The connector's status counts every tool; a turn nobody watches is offered only what
+		// the connector's unattended_writes setting allows (ADR 0x061 §2). A call to one left
+		// out is refused by the client as well.
+		healthy[t.ConnectorID] = true
+		countByConnector[t.ConnectorID]++
+		if s := byID[t.ConnectorID]; unattended && s != nil && !t.AllowedUnattended(s.UnattendedWrites) {
+			withheld[t.FullName] = mcpclient.UnattendedRefusal(s, t.Name).Error()
+			continue
+		}
 		props := t.Properties
 		if props == nil {
 			props = map[string]any{}
@@ -171,8 +204,6 @@ func (a *Agent) discoverMCPFunctionToolSpecs(ctx context.Context, userID uuid.UU
 			Properties:  props,
 			Required:    t.Required,
 		})
-		healthy[t.ConnectorID] = true
-		countByConnector[t.ConnectorID]++
 	}
 
 	for _, s := range servers {
@@ -183,7 +214,7 @@ func (a *Agent) discoverMCPFunctionToolSpecs(ctx context.Context, userID uuid.UU
 			continue
 		}
 		if healthy[s.ID] {
-			_ = a.ds.UpdateMCPServerRuntimeState(ctx, userID, s.ID, models.MCPServerStatusActive, "", countByConnector[s.ID], &now, &now)
+			_ = a.ds.UpdateMCPServerRuntimeState(ctx, userID, s.ID, models.MCPServerStatusActive, cutToolListReason(out.Cut[s.ID]), countByConnector[s.ID], &now, &now)
 			continue
 		}
 		if errMsg := strings.TrimSpace(out.Errors[s.ID]); errMsg != "" {
@@ -193,7 +224,16 @@ func (a *Agent) discoverMCPFunctionToolSpecs(ctx context.Context, userID uuid.UU
 		_ = a.ds.UpdateMCPServerRuntimeState(ctx, userID, s.ID, s.Status, s.StatusReason, 0, &now, s.LastHealthyAt)
 	}
 
-	return specs
+	return specs, withheld, out
+}
+
+// cutToolListReason is the connector's status reason when its tools/list stopped at a cap (ADR
+// 0x061 §5): the connector works, but not every tool the server has is offered.
+func cutToolListReason(kept int) string {
+	if kept == 0 {
+		return ""
+	}
+	return fmt.Sprintf("The server lists more tools than can be used; only the first %d are offered.", kept)
 }
 
 // sessionStateFromChatContext is the turn's MCP sessions, claiming what the turn can do (ADR

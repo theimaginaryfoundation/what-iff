@@ -250,3 +250,32 @@ func TestPreview_WritesNothing(t *testing.T) {
 	require.Len(t, store.pages, 1)
 	require.Empty(t, store.memories)
 }
+
+func TestSave_UserAndAssistantKeptOffPages(t *testing.T) {
+	t.Parallel()
+	store := newFakeStore()
+	svc := newTestService(store)
+
+	req := baseRequest("Sam prefers blunt code reviews", "Sam")
+	req.UserName, req.AssistantName = "Sam", "Wren"
+	res, err := svc.Save(context.Background(), req)
+	require.NoError(t, err)
+	require.NotEqual(t, uuid.Nil, res.MemoryID, "the memory is saved")
+	require.Empty(t, res.Entities)
+	require.Equal(t, NoEntitiesSelf, res.Note)
+	require.Empty(t, store.pages)
+
+	req = baseRequest("[[Sam]] and [[Wren]] planned [[Project Orchard]]'s launch", "me")
+	req.UserName, req.AssistantName = "Sam", "Wren"
+	res, err = svc.Save(context.Background(), req)
+	require.NoError(t, err)
+	require.Equal(t, []Outcome{
+		{Name: "Project Orchard", Action: ActionCreate},
+		{Name: "me", Action: ActionSkip, Reason: ReasonSelf},
+		{Name: "Sam", Action: ActionSkip, Reason: ReasonSelf},
+		{Name: "Wren", Action: ActionSkip, Reason: ReasonSelf},
+	}, res.Entities)
+	require.Len(t, store.pages, 1)
+	require.Contains(t, store.pages, "project orchard")
+	require.Len(t, store.memories, 2)
+}

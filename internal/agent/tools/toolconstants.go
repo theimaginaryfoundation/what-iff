@@ -95,13 +95,14 @@ If the what is unclear (e.g., "remind me later about this" with no context), inf
 
 Be careful with jobs that make jobs:
 - When you are running as a scheduled job yourself, don't create another job unless that job's instructions ask for it (a snooze, a follow-up it was set up to arrange).
-- Never write a job prompt that tells the future run to schedule further jobs; to repeat something, create one recurring job instead of a chain of one-off jobs.
+- Never write a job prompt that tells the future run to schedule further jobs; to repeat something, create one recurring or repeated job instead of a chain of one-off jobs.
 - Before creating a job, check list (kind="jobs") for one that already covers it, and change that one (update_agent_job) instead of adding a duplicate.
 
 When a reminder you created fires and the user replies with "remind me again in X" or "snooze this to Y", use this tool again to schedule the new reminder.
 
 Multiple or recurring times
 If the user clearly requests a recurring pattern (e.g., "every weekday at 8am", "once a month on the 1st"), you may pass that natural language pattern in schedule_input.
+When the user wants a set number of runs (e.g., "every 30 minutes, 5 times", "3 times, an hour apart, starting now"), pass the count in schedule_input too: the job runs that many times, then completes on its own. Don't create an open-ended recurring job and plan to stop it, or a pile of one-off jobs. The first run comes one interval from now unless the user says when it starts. Failed runs count towards the number.
 Minimum recurring interval is 5 minutes:
 - Do NOT create recurring schedules that run more often than every 5 minutes.
 - If the user asks for something more frequent (e.g., every 1-4 minutes, every 2 minutes in a time window), ask them to choose 5 minutes or longer before calling this tool.
@@ -172,7 +173,7 @@ var CreateMemoryToolSpec = FunctionToolSpec{
 		},
 		"about": map[string]interface{}{
 			"type":        "array",
-			"description": "Optional: the people, places, projects or things this fact is about, by their fullest common name (e.g. ['Dana Lee']). The fact is added to each one's entity page, which is created if needed. At most 3.",
+			"description": "Optional: the people, places, projects or things this fact is about, by their fullest common name (e.g. ['Dana Lee']). Not the user (facts about them need no subject) or yourself. The fact is added to each one's entity page, which is created if needed. At most 3.",
 			"items":       map[string]interface{}{"type": "string"},
 			"maxItems":    3,
 		},
@@ -288,7 +289,7 @@ var CreateAgentJobToolSpec = FunctionToolSpec{
 		},
 		"schedule_input": map[string]interface{}{
 			"type":        "string",
-			"description": "The schedule in natural language exactly as the user requested (e.g., 'in an hour', 'every weekday at 8 AM'). For recurring schedules, do not provide patterns more frequent than every 5 minutes.",
+			"description": "The schedule in natural language exactly as the user requested (e.g., 'in an hour', 'every weekday at 8 AM', 'every 30 minutes, 5 times'). For recurring and repeated schedules, do not provide patterns more frequent than every 5 minutes.",
 		},
 		"prompt": map[string]interface{}{
 			"type":        "string",
@@ -359,7 +360,7 @@ var UpdateAgentJobToolSpec = FunctionToolSpec{
 		},
 		"schedule_input": map[string]interface{}{
 			"type":        "string",
-			"description": "New schedule in natural language (e.g. 'every weekday at 9 AM', 'tomorrow at noon'). Not more often than every 5 minutes.",
+			"description": "New schedule in natural language (e.g. 'every weekday at 9 AM', 'tomorrow at noon', 'every hour, 4 times'). Not more often than every 5 minutes. A repeated job keeps the runs it has already made, so a new count must be higher than repeat_runs_done.",
 		},
 		"model_override": map[string]interface{}{
 			"type":        "string",

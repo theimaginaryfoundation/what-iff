@@ -59,6 +59,17 @@ No page is touched at all when:
 - the memory's provenance is **external** (a Discord relay): other people's claims do not edit the owner's pages;
 - the content **reads like a log entry** (a leading date or time, or an opener like "Today", "Tonight", "This session"). The memory is kept, and the result tells the agent to save any lasting fact about the subject as its own short memory. Pages collect facts, not diary lines.
 
+A subject that names **the user or the assistant** gets no page. Facts about the user are already what memories are for, and a page named after the user or the personality only collects everything:
+
+- The words "user", "the user", "me", "myself", "I", "you", "yourself" and "the assistant" count as such a subject.
+- So does the user's name as the model is told it ("The user's name is …"), and the first word of that name when it has several, since models write the given name.
+- So does the personality's name.
+- Matching ignores case and applies to `[[links]]` as well as `about`.
+- Each such subject comes back as skipped, with "facts about the user or yourself need no subject", and does not count toward the three.
+- When it was the only subject, no page is touched and the result's note says why. The memory is saved either way.
+
+A live A/B of the tool wording found models do put the user in `about`, so this is enforced in code as well as asked in the description.
+
 Otherwise, for each subject, at most three:
 
 | Page state | Outcome |
@@ -97,6 +108,8 @@ The routing and writing live in `internal/memorysave`, not in the tool:
 - `Service.Save(ctx, Request)` stores the memory and routes it to entity pages (what `create_memory` calls).
 - `Service.FileUnderEntities(ctx, Request)` routes a fact to entity pages without storing a memory, for a caller that saved the memory itself.
 - `Plan(...)` is the pure routing decision, so callers and tests can see what would happen without writing anything.
+
+`Request.UserName` and `Request.AssistantName` carry the names the router keeps out of pages. The `create_memory` handler fills them from the turn: the user's name as the model is told it, and the chat's personality name. A caller that leaves them empty still gets the generic words ("user", "me", …) dropped.
 
 `Request.Source` says who is saving: `agent_tool` or `extraction`.
 The rules are the same for both today.

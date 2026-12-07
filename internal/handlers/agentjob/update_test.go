@@ -26,6 +26,8 @@ type fakeAgentJobProvider struct {
 	setAgentJobOverridesErr error
 	lastFollow              *bool
 	nextRunWrites           []*time.Time
+	lastSchedule            *models.AgentJobScheduleUpdate
+	scheduleErr             error
 }
 
 func (f *fakeAgentJobProvider) CreateAgentJob(ctx context.Context, userID uuid.UUID, jobModel models.AgentJob) (*models.AgentJob, error) {
@@ -47,11 +49,26 @@ func (f *fakeAgentJobProvider) UpdateAgentJobParameters(ctx context.Context, use
 	f.updatePromptCalled = true
 	return nil, errors.New("unexpected call")
 }
-func (f *fakeAgentJobProvider) UpdateAgentJobSchedule(ctx context.Context, userID, id uuid.UUID, scheduleInput string, scheduleType models.AgentJobScheduleType, schedule *string, runAt *time.Time, timezone string, nextRunAt *time.Time) (*models.AgentJob, error) {
-	return nil, errors.New("not implemented")
+func (f *fakeAgentJobProvider) UpdateAgentJobSchedule(ctx context.Context, userID, id uuid.UUID, sched models.AgentJobScheduleUpdate) (*models.AgentJob, error) {
+	f.lastSchedule = &sched
+	if f.scheduleErr != nil {
+		return nil, f.scheduleErr
+	}
+	if f.job == nil {
+		return nil, errors.New("job not set")
+	}
+	updated := *f.job
+	updated.ScheduleInput, updated.ScheduleType, updated.NextRunAt = sched.ScheduleInput, sched.ScheduleType, sched.NextRunAt
+	updated.RepeatIntervalMinutes, updated.RepeatMaxRuns = sched.RepeatIntervalMinutes, sched.RepeatMaxRuns
+	return &updated, nil
 }
 func (f *fakeAgentJobProvider) UpdateAgentJobStatus(ctx context.Context, userID, id uuid.UUID, status models.AgentJobStatus, lastError string) (*models.AgentJob, error) {
-	return nil, errors.New("not implemented")
+	if f.job == nil {
+		return nil, errors.New("not implemented")
+	}
+	f.job.Status = status
+	updated := *f.job
+	return &updated, nil
 }
 func (f *fakeAgentJobProvider) SetAgentJobChat(ctx context.Context, userID, id uuid.UUID, chatID *uuid.UUID) (*models.AgentJob, error) {
 	return nil, errors.New("not implemented")

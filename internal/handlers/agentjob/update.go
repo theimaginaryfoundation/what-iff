@@ -2,6 +2,7 @@ package agentjob
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 	"time"
@@ -269,23 +270,11 @@ func (h *Handler) UpdateAgentJob(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		var nextRunAt *time.Time
-		if len(preview.NextRuns) > 0 {
-			n := preview.NextRuns[0]
-			nextRunAt = &n
+		updated, err = h.provider.UpdateAgentJobSchedule(r.Context(), userID, id, preview.ScheduleUpdate(scheduleInput))
+		if errors.Is(err, datastore.ErrAgentJobRepeatRunsDone) {
+			handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, err.Error(), nil)
+			return
 		}
-
-		updated, err = h.provider.UpdateAgentJobSchedule(
-			r.Context(),
-			userID,
-			id,
-			scheduleInput,
-			preview.ScheduleType,
-			preview.Schedule,
-			preview.RunAt,
-			preview.Timezone,
-			nextRunAt,
-		)
 		if err == datastore.ErrAgentJobNotFound {
 			handlerutils.RespondWithError(w, h.logger, http.StatusNotFound, handlerutils.CodeNotSet, "AgentJob not found", nil)
 			return

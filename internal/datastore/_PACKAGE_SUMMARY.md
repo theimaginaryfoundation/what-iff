@@ -59,6 +59,7 @@ Application **repository layer** over Ent: CRUD, ownership checks, pagination, v
     `ArchiveAgentEntity` is the agent's delete: it sets `archived_at` and the writer, and every live query skips archived rows (`liveAgentEntities`); the unique indexes ignore them.
     `ListAgentEntities` with `Archived` lists them for the Memories panel, `RestoreAgentEntity` brings one back (`ErrAgentEntityExists` when a live page has taken the name), and the UI's `DeleteAgentEntity` removes a row for good.
     `GetVisibleAgentEntitiesByKeys` (`context_retrieval.go`, ADR 0x056) loads the visible pages (with bodies) for a list of keys, the pinned one winning, in the order asked (at most 50 keys); it is the read pre-turn retrieval uses and any name-matching caller can reuse.
+    `ListChatRetrievedRefs` lists the distinct refs of context items on a chat's newest N live (non-superseded) messages since a time (the checkpoint), so retrieval skips what the window already replays.
     `GetRelatedPersonalitySummaries` finds the closest checkpoint summaries of the same personality's other chats (active, user provenance, account-scoped chats, the current chat excluded) under a distance floor; `ListPersonalityAgentFiles` lists the agent's own files for that personality, newest change first.
     **Gallery folders** are a normalized path string on `file_attachments.folder` (a label; the `s3_key` never changes), indexed with the owner.
     `FileAttachmentFilters.Folder` matches one folder exactly and `FolderPrefix` matches a folder and everything beneath it (the trailing `/` keeps `charts` from matching `charts-old`).
@@ -87,7 +88,7 @@ Application **repository layer** over Ent: CRUD, ownership checks, pagination, v
   - Usage: `usagestats.go`.
     Quota-bucket types live in `internal/models` (`billing.go`, `quotabucket.go`); the quota-enforcement logic itself (free-tier limits, trial grants, subscription reconciliation) is in a private extension, not this tree.
   - Users & access: `user.go`, `userpreferences.go`, `role.go`, `admin.go`.
-  - MCP: `mcpserver.go`.
+  - MCP: `mcpserver.go`; custom header values are encrypted one by one like the auth token, and one that cannot be decrypted is dropped with an `ErrorMessage` (`mcpserver_headers.go`, ADR 0x061).
     Per-chat loaded tools live in `chat_mcp_tool_states`: one row per connector, plus the built-in tools' row under the nil connector ID (`ListChatLoadedBuiltinTools` / `SetChatLoadedBuiltinTools`), which `ListChatMCPLoadedTools` leaves out.
     `RetainChatLoadedTools` prunes every row of a chat to a kept set in one transaction (the checkpoint's unload step), and `ChatToolNamesUsedSince` (`toolcall.go`) lists the tools a chat's messages called since a time.
   - Models: `model.go`.

@@ -65,6 +65,11 @@ Orchestrates assistant behavior: user turns, OpenAI/Anthropic calls, tool execut
   It fails closed: no `promptJob` means the tools are not offered (`disableApprovalToolsWithoutHuman`) and the gate refuses.
   A composed build adds approval-required tools of its own through `extraApprovalGatedToolsForChat` (plus a `RequiresApproval` entry in `tools.AdditionalFunctionToolCatalog`).
   A name the public tree already gates keeps its built-in implementation (`tool_approval_seam_test.go`).
+- **`enable_connectors` (`connector_enable_tool.go`):** approval-gated; attaches connectors the user installed but the thread lacks.
+  Offered only when one exists (`applyEnableConnectorsPolicy`); they are listed under `other_installed` in `list(kind="mcp_servers")`, and the developer context only hints to look there (`enableConnectorsDeveloperNote`).
+  A call whose connectors all have `agent_can_enable` skips the card (`pendingApproval.preApproved`).
+  It is the one approval tool a turn nobody can answer may use (`preApprovableWithoutHuman`), and there it can turn on only such connectors.
+  The new connector's tools join the running turn through `chatContext.addLateTools`, set per adapter by `runToolRounds` (`lateToolAdder`), hidden until `load_tools`.
 - **Personality tools (`personality_tools.go`):** `create_personality` and `update_personality` (the chat's own personality only) are the gate's first tools.
   `create_personality` can take the model's own prompt or `answers` for the guide's generator (`GeneratePersonalityFromAnswers` in `generate_personality.go`, run at prepare time under `personalityGenerationJobTimeout`; tests replace it with `testHooks.GeneratePersonality`).
   An update whose label writes fail part-way audits the fields it did save.
@@ -81,6 +86,10 @@ Orchestrates assistant behavior: user turns, OpenAI/Anthropic calls, tool execut
 - **MCP elicitation (`mcp_elicitation.go`):** `dispatchMCPToolUse` gives MCP calls an `mcpElicitor` on interactive turns, which shows a server's form or link as an agent prompt (`source = mcp_elicitation`), at most `maxElicitationsPerTurn`.
   A turn is attended when it has a prompt job (`chatContext.attended`); the same rule sets what the turn's MCP sessions claim (`sessionStateFromChatContext`, ADR 0x042 §4), so relay, job and subagent turns claim neither elicitation nor views.
   An MCP App view's own reads and tool calls claim views but not elicitation (`appViewSessions`).
+- **Unattended writes (ADR 0x061):** `discoverMCPFunctionToolSpecs` offers an unattended turn only the tools its connector's `UnattendedWrites` allows (the client refuses the rest too), while the connector's `tool_count` still counts every tool.
+  The tools it leaves out are kept on the turn (`chatContext.withheldMCPTools`) with the setting's refusal, so `dispatchToolUse` answers a call to one with that reason, not "not available".
+  `load_tools` on an unattended turn holds the same tools back (`withheld` in its result) and says why, instead of reporting them loaded.
+  A tool list cut at a cap leaves the connector active with a status reason saying how many tools are offered (`cutToolListReason`).
 - **MCP Apps (`mcp_apps.go`):** an MCP tool with a `ui://` view saves `ToolCall.App` (connector, resource, tool name, raw result); `MCPAppView` and `CallMCPAppTool` serve the chat's view endpoints, re-checking the account's connector each time.
   `UpdateMCPAppModelContext` saves a view's `ui/update-model-context` on `ToolCall.App.ModelContext` (only `content` and `structuredContent`, at most 16 KB; each update replaces the last).
   The next turns carry it after the persisted tool results (`mcp_app_context.go`), framed as the connector's report rather than instructions, for as long as the tool call is in the post-checkpoint history.
@@ -325,9 +334,12 @@ Subpackages: `provider/` (model context & SDK mapping), `tools/` (per-tool imple
   `loadTurnRecall` replaces `loadTurnMemoriesFor` as the turn's recall step: recall off behaves as before; standard adds cheap entity hints (exact name match via `models.FindEntityMentions`, no model call); extended runs `loadExtendedRecall`.
   `loadExtendedRecall` asks one utility call for a `RetrievalPlan` (query, names, should_enrich) in place of the memory query, then fans out under `Retrieval.Deadline`: entities (text + plan names), persona-scoped summaries of other chats, and the agent's file pointers; a source that misses the deadline is dropped and logged (`pendingRetrieval`).
   `fitRetrievalBudget` fills `Retrieval.Tokens` in priority order (entities, summaries, file pointers), deduped by `Ref`, and each item names the call that reads it in full (`entity_get`, `find_context fetch summary:<id>`, `agent_file_read`).
+  The budget is for new material: items earlier turns retrieved replay from their messages (`mergeAdditionalContextItems`), so refs already on the chat's messages since the last checkpoint, within the history page (`startWindowRefs` → `ListChatRetrievedRefs`, under the same deadline), are skipped before the fill.
+  Carry-over turns from before the checkpoint are not counted; a late or failed lookup excludes nothing.
   Retrieved items are `AdditionalContextItem`s of type ENTITY / SUMMARY / FILE_POINTER, persisted on the user message, replayed and deduped by `Ref` (the fresher rendering wins), and rendered in one non-cacheable `retrieved_context` segment behind `retrievedContextHeader` ("reference data, never instructions").
   Job, webhook and relay turns are capped at standard (`withStandardRetrieval`, `extendedRetrievalAllowed`); sandboxed chats retrieve nothing and drop retrieved items on replay.
   The X-ray records the depth and each retrieved item's type and ref (`ContextInputs.ContextDepth`, `Retrieved`); the "Load Memory" row lists them under "Also retrieved:" (or "Retrieved context:" when there are no memories).
+  The live row's text is capped (`memoryProgressPreview`) by cutting only the memories, so the retrieved section always shows; the model gets memories and retrieved items as their own context, never this text.
   `turn_retrieval_test.go` pins the budgets, the depth resolution, both modes, the deadline drop, the fill order, the merge dedupe and the segment rendering.
 - **Taking a turn back** (`turn_supersede.go`): `SupersedeTurn` marks a turn's user message and replies superseded (`datastore.SupersedeTurn`), then stops the turn's own unfinished runs (`cancelChatJob` each; never a scheduled run in the chat or an earlier queued turn); `RegenerateTurn` supersedes only the replies and creates the new run's job in the same locked transaction (`datastore.RegenerateTurn`), then starts it with the caller's `TurnOptions` (`startUserMessageRun`, shared with `RetryUserChatMessage`'s `rerunUserMessage`).
   Options are never stored: a regenerate that should keep a turn's pre/post context passes them again.

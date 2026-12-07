@@ -57,7 +57,8 @@ func newAccountExportTestDatastore(t *testing.T) *Datastore {
 			chat_messages uuid NOT NULL,
 			chat_message_generation_mood uuid,
 			chat_message_generation_expression uuid,
-			final_round_offset integer NOT NULL DEFAULT 0
+			final_round_offset integer NOT NULL DEFAULT 0,
+			preamble_commentary bool NOT NULL DEFAULT false
 		)`)
 	require.NoError(t, err)
 	return ds

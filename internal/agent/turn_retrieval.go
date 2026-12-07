@@ -39,6 +39,7 @@ type turnRetrievalStore interface {
 	GetRelatedPersonalitySummaries(ctx context.Context, userID, personalityID, excludeChatID uuid.UUID, queryEmbedding []float32, limit int) ([]*models.Memory, error)
 	ListPersonalityAgentFiles(ctx context.Context, userID, personalityID, chatID uuid.UUID, limit int) ([]*models.FileAttachment, error)
 	GetRelatedMemories(ctx context.Context, userID uuid.UUID, chatID uuid.UUID, queryEmbedding []float32, activePersonalityID uuid.UUID, sandboxed bool) ([]*models.Memory, error)
+	ListChatRetrievedRefs(ctx context.Context, userID, chatID uuid.UUID, since *time.Time, messageLimit int, exclude uuid.UUID) ([]string, error)
 }
 
 // defaultRetrievalDeadline bounds a source when the budget names no deadline.
@@ -133,10 +134,11 @@ func (a *Agent) loadTurnRecall(ctx context.Context, progress *memoryLoadProgress
 		return a.loadExtendedRecall(ctx, progress, userID, chatMessage, chat, budget)
 	}
 	// Standard: entity hints alongside the usual memory recall.
+	inWindow := a.startWindowRefs(ctx, userID, chat, chatMessage.ID, budget)
 	entities := a.startEntityRetrieval(ctx, userID, chat, chatMessage.Message, nil, budget)
 	var r turnRecall
 	r.memories, r.liveMemories, r.userNameLine, r.failed = a.loadTurnMemoriesFor(ctx, progress, userID, chatMessage, chat)
-	r.retrieved = fitRetrievalBudget(entities.wait(), budget)
+	r.retrieved = fitRetrievalBudget(entities.wait(), budget, inWindow.refs())
 	return r
 }
 
@@ -159,7 +161,9 @@ func (a *Agent) loadExtendedRecall(ctx context.Context, progress *memoryLoadProg
 		r.memories = lines
 		r.userNameLine = firstUserNameLine(lines)
 	}
-	// Names in the message need no plan: start looking for them while the plan is made.
+	// What earlier turns since the checkpoint already brought in, and names in the message (which
+	// need no plan), are looked up while the plan is made.
+	inWindow := a.startWindowRefs(ctx, userID, chat, chatMessage.ID, budget)
 	fromText := a.startEntityRetrieval(ctx, userID, chat, chatMessage.Message, nil, budget)
 
 	var plan models.RetrievalPlan
@@ -218,7 +222,7 @@ func (a *Agent) loadExtendedRecall(ctx context.Context, progress *memoryLoadProg
 	candidates := append(fromText.wait(), fromPlan.wait()...)
 	candidates = append(candidates, summaries.wait()...)
 	candidates = append(candidates, files.wait()...)
-	r.retrieved = fitRetrievalBudget(candidates, budget)
+	r.retrieved = fitRetrievalBudget(candidates, budget, inWindow.refs())
 	if progress != nil {
 		progress.Finished(ctx, append(append([]string{}, r.memories...), retrievedDisplayLines(r.retrieved)...), r.failed)
 	}
@@ -324,6 +328,47 @@ func (p *pendingRetrieval) wait() []models.AdditionalContextItem {
 		p.logger.Info("retrieval source missed the deadline; dropped", zap.String("source", p.source))
 		return nil
 	}
+}
+
+// startWindowRefs looks up the refs of the retrieved items already in the turn's window: those
+// saved on the chat's messages since its last checkpoint, within the history page the builder
+// replays (ListChatRetrievedRefs). Carry-over turns from before the checkpoint are not counted,
+// so an item only they carry may be fetched again (the merge still shows it once). The turn's own
+// message is left out, as it is from the replayed history, so a retry fetches its items again.
+// Late or failed lookups exclude nothing.
+func (a *Agent) startWindowRefs(ctx context.Context, userID uuid.UUID, chat *models.Chat, turnMessageID uuid.UUID, budget retrievalBudget) *pendingRetrieval {
+	store := a.retrievalStore()
+	if store == nil || chat == nil || budget.Tokens <= 0 {
+		return a.startRetrieval(ctx, "window refs", 0, nil)
+	}
+	// The chat's budget, not the turn's: an Advanced turn replays the standard window, which pages
+	// the same today (TestHistoryPageSizeIsTheSameAtEveryDepth pins that).
+	pageSize := resolveContextBudget(chat).HistoryPageSize
+	return a.startRetrieval(ctx, "window refs", budget.Deadline, func(ctx context.Context) []models.AdditionalContextItem {
+		refs, err := store.ListChatRetrievedRefs(ctx, userID, chat.ID, chat.LastCheckpointAt, pageSize, turnMessageID)
+		if err != nil {
+			a.logger.Info("retrieval: listing refs in the window failed; nothing excluded", zap.String("chat_id", chat.ID.String()), zap.Error(err))
+			return nil
+		}
+		out := make([]models.AdditionalContextItem, 0, len(refs))
+		for _, ref := range refs {
+			out = append(out, models.AdditionalContextItem{Ref: ref})
+		}
+		return out
+	})
+}
+
+// refs is a window-refs lookup's result as a set (nil-safe; empty when it was late or failed).
+func (p *pendingRetrieval) refs() map[string]bool {
+	items := p.wait()
+	if len(items) == 0 {
+		return nil
+	}
+	out := make(map[string]bool, len(items))
+	for _, it := range items {
+		out[it.Ref] = true
+	}
+	return out
 }
 
 // startEntityRetrieval looks up entity pages the conversation sees by exact name: the names text
@@ -468,7 +513,7 @@ func fileExt(name string) string {
 // fitRetrievalBudget keeps candidates, in order (the sources' priority: entities, summaries, file
 // pointers), deduped by Ref, while their estimated tokens fit budget.Tokens. A candidate that does
 // not fit is skipped, so a smaller one later can still go in. Nothing pads the budget.
-func fitRetrievalBudget(candidates []models.AdditionalContextItem, budget retrievalBudget) []models.AdditionalContextItem {
+func fitRetrievalBudget(candidates []models.AdditionalContextItem, budget retrievalBudget, inWindow map[string]bool) []models.AdditionalContextItem {
 	if len(candidates) == 0 || budget.Tokens <= 0 {
 		return nil
 	}
@@ -476,7 +521,9 @@ func fitRetrievalBudget(candidates []models.AdditionalContextItem, budget retrie
 	seen := map[string]bool{}
 	used := 0
 	for _, it := range candidates {
-		if strings.TrimSpace(it.Content) == "" || seen[it.Ref] {
+		// An item an earlier turn since the checkpoint brought in is still in the window (it replays
+		// from that turn's message), so the budget goes to material the conversation lacks.
+		if strings.TrimSpace(it.Content) == "" || seen[it.Ref] || (it.Ref != "" && inWindow[it.Ref]) {
 			continue
 		}
 		cost := estimateRetrievedTokens(it.Content)

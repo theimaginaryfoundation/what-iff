@@ -18398,10 +18398,11 @@ export interface components {
             updated_at?: string;
         };
         /**
+         * @description `cron`: recurring until paused or deleted. `at`: one run at run_at. `repeat`: a fixed number of runs (repeat_max_runs) a fixed interval apart (repeat_interval_minutes), after which the job completes (ADR 0x060).
          * @example cron
          * @enum {string}
          */
-        AgentJobScheduleType: "cron" | "at";
+        AgentJobScheduleType: "cron" | "at" | "repeat";
         /**
          * @description `needs_values`: the job has a parameter with no value and can't run until it gets one (ADR 0x044). `paused` is always the user's choice.
          * @example active
@@ -18460,7 +18461,14 @@ export interface components {
             /** Format: date-time */
             last_run_at?: string | null;
             last_error?: string | null;
+            /** @description Every run this job has made, whatever its schedule. */
             run_count?: number;
+            /** @description Minutes between runs; only for schedule_type=repeat. */
+            repeat_interval_minutes?: number;
+            /** @description Runs in the series; only for schedule_type=repeat. The job completes after the last one. */
+            repeat_max_runs?: number;
+            /** @description Runs made in the current repeat series (failed and Run now runs count; skipped runs don't). 0 for other schedule types. */
+            repeat_run_count?: number;
             /** @description Definitions of the prompt's `{{name}}` placeholders, in form order (ADR 0x044). */
             parameters?: components["schemas"]["AgentJobParameter"][];
             parameter_values?: components["schemas"]["AgentJobParameterValues"];
@@ -18531,7 +18539,12 @@ export interface components {
             run_at: string | null;
             timezone: string;
             human_summary: string;
+            /** @description Upcoming runs; for a repeat schedule, the first few runs of the series. */
             next_runs: string[];
+            /** @description Minutes between runs; only for schedule_type=repeat. */
+            repeat_interval_minutes?: number;
+            /** @description Runs in the series; only for schedule_type=repeat. */
+            repeat_max_runs?: number;
         };
         UpdateAgentJobRequest: {
             /**
@@ -18550,7 +18563,7 @@ export interface components {
             prompt?: string | null;
             /** @description Associated chat ID (set empty string or null to clear association) */
             chat_id?: string | null;
-            /** @description Natural-language schedule input */
+            /** @description Natural-language schedule input. A repeat schedule saved over a repeat series under way keeps the runs already made (repeat_run_count) and restarts the timing from now; asking for no more runs than that answers 400. */
             schedule_input?: string | null;
             /** @description Optional IANA timezone (used when schedule_input is provided) */
             timezone?: string | null;
@@ -18696,7 +18709,21 @@ export interface components {
             fixed_arguments?: {
                 [key: string]: unknown;
             };
+            /**
+             * @description Which of this connector's tools turns nobody is watching (chat relays, scheduled jobs, subagents) may run, judged by the tools' readOnlyHint and destructiveHint annotations (ADR 0x061). allow runs every tool; non_destructive runs read-only tools and writes marked destructiveHint false; read_only runs only tools marked readOnlyHint true. Attended turns are not affected.
+             * @enum {string}
+             */
+            unattended_writes?: "allow" | "non_destructive" | "read_only";
+            /** @description When true the MCP Apps extension is never claimed to this connector, even on attended turns, so a server that defers work to an interactive view takes its direct path and no views are shown. */
+            views_disabled?: boolean;
+            /** @description Names of the custom request headers saved on this connector. Their values are encrypted and never returned. Omitted when none are set. */
+            custom_header_names?: string[];
             default_enabled: boolean;
+            /**
+             * @description Lets an agent turn this connector on in a thread (the enable_connectors tool) without asking first.
+             *     Off by default: the person approves each time.
+             */
+            agent_can_enable: boolean;
             /** @description Rituals that attach this MCP when triggered (bidirectional with Ritual.mcp_server_ids). */
             ritual_ids?: string[];
             /** Format: date-time */
@@ -18728,7 +18755,21 @@ export interface components {
             fixed_arguments?: {
                 [key: string]: unknown;
             } | null;
+            /**
+             * @description Which tools unattended turns may run (see MCPServer.unattended_writes). Defaults to allow.
+             * @enum {string}
+             */
+            unattended_writes?: "allow" | "non_destructive" | "read_only";
+            /** @description Never claim the MCP Apps extension to this connector (see MCPServer.views_disabled). Defaults to false. */
+            views_disabled?: boolean;
+            /** @description Extra headers sent on every request to the MCP server, for servers that authenticate with something other than Authorization (X-API-Key, for example). Values are encrypted at rest and never returned. Names the client sets itself are refused with 400 (Authorization, Content-Type, Accept, Content-Length, Host, Mcp-Session-Id, MCP-Protocol-Version, Last-Event-ID, Accept-Encoding), as are duplicates and values over 4096 bytes. Every header needs a value. */
+            custom_headers?: components["schemas"]["MCPCustomHeaderInput"][];
             default_enabled: boolean;
+            /**
+             * @description Lets an agent turn this connector on in a thread (the enable_connectors tool) without asking first.
+             *     Off by default: the person approves each time.
+             */
+            agent_can_enable?: boolean;
         };
         /**
          * @description Authentication update semantics:
@@ -18762,8 +18803,28 @@ export interface components {
             fixed_arguments?: {
                 [key: string]: unknown;
             } | null;
+            /**
+             * @description Which tools unattended turns may run (see MCPServer.unattended_writes). Omitting it keeps what is saved.
+             * @enum {string}
+             */
+            unattended_writes?: "allow" | "non_destructive" | "read_only";
+            /** @description Never claim the MCP Apps extension to this connector (see MCPServer.views_disabled). Omitting it keeps what is saved. */
+            views_disabled?: boolean;
+            /** @description Replaces the connector's custom headers (see CreateMCPServerRequest.custom_headers). A header sent without a value keeps the value saved under that name, so a client can resend the list without knowing any value; a saved header left out is removed. null or [] removes them all, and omitting the field keeps what is saved. */
+            custom_headers?: components["schemas"]["MCPCustomHeaderInput"][] | null;
             default_enabled?: boolean;
+            /**
+             * @description Lets an agent turn this connector on in a thread (the enable_connectors tool) without asking first.
+             *     Off by default: the person approves each time.
+             */
+            agent_can_enable?: boolean;
             ritual_ids?: string[];
+        };
+        MCPCustomHeaderInput: {
+            /** @description Header name (an HTTP token); matched case-insensitively and saved in canonical form. */
+            name: string;
+            /** @description Header value; at most 4096 bytes. Omit to keep the saved value of this name (updates and connection tests). */
+            value?: string;
         };
         TestMCPServerConnectionRequest: {
             /** Format: uri */
@@ -18782,6 +18843,8 @@ export interface components {
              * @description Optional existing connector id used for auth fallback when authentication is omitted.
              */
             connector_id?: string;
+            /** @description The custom headers to test with, as the form holds them. A header without a value takes the saved value of connector_id's header of that name, only when server_url is that connector's server. Omitted: the saved headers, under the same condition. */
+            custom_headers?: components["schemas"]["MCPCustomHeaderInput"][];
         };
         TestMCPServerConnectionResponse: {
             pass: boolean;
@@ -18867,6 +18930,8 @@ export interface components {
         ChatMessage: {
             /** @description Where an assistant reply's final round starts in `message`, in bytes (ADR 0x052): the text before it was written before a tool call, and is not read aloud. Absent for a reply with no tool rounds. */
             final_round_offset?: number;
+            /** @description True when the vendor labelled all the text before `final_round_offset` commentary (the OpenAI Responses phase), a preamble the final answer restates; the chat folds it into collapsed progress notes. Absent for every other reply, whose text between tool calls is shown inline. */
+            preamble_commentary?: boolean;
             /** Format: uuid */
             id?: string;
             /** Format: uuid */

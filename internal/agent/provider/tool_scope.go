@@ -18,6 +18,25 @@ type ToolScoper interface {
 	ScopeTools(hidden func(name string) bool)
 }
 
+// Adapters that can take function tools mid-turn implement the adder for their tool type. The
+// agent adds a connector's tools when enable_connectors attaches it during a turn; like the tools
+// the adapter was built with, they are scoped by ScopeTools before each Call. Each returns false
+// when the adapter can't take tools in its current mode. Tools whose names it already has are
+// skipped.
+type ClaudeToolAdder interface {
+	AddClaudeTools(tools []anthropic.ToolUnionParam) bool
+}
+
+// ResponsesToolAdder is the OpenAI Responses API adapter's.
+type ResponsesToolAdder interface {
+	AddResponsesTools(tools []responses.ToolUnionParam) bool
+}
+
+// ChatCompletionToolAdder is a Chat Completions adapter's (Gemini, local, Xiaomi, reasoning chat).
+type ChatCompletionToolAdder interface {
+	AddChatCompletionTools(tools []openai.ChatCompletionToolUnionParam) bool
+}
+
 // scopedToolList keeps every tool an adapter was built with, so each round can choose from the
 // full set rather than from what an earlier round left.
 type scopedToolList[T any] struct {
@@ -28,6 +47,27 @@ type scopedToolList[T any] struct {
 
 func newScopedToolList[T any](tools []T, name func(T) string) scopedToolList[T] {
 	return scopedToolList[T]{all: slices.Clone(tools), name: name}
+}
+
+// add appends function tools whose names the list does not have yet.
+func (l *scopedToolList[T]) add(more []T) {
+	have := make(map[string]struct{}, len(l.all))
+	for _, t := range l.all {
+		if n := l.name(t); n != "" {
+			have[n] = struct{}{}
+		}
+	}
+	for _, t := range more {
+		n := l.name(t)
+		if n == "" {
+			continue
+		}
+		if _, dup := have[n]; dup {
+			continue
+		}
+		have[n] = struct{}{}
+		l.all = append(l.all, t)
+	}
 }
 
 // scope returns the tools hidden does not exclude, in their original order. A nil hidden keeps

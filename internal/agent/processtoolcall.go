@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -37,6 +38,9 @@ func getAgentToolsList(disabledTools map[string]bool, includeMoodTools bool) []r
 // a handler, is what authorises a call.
 func (a *Agent) dispatchToolUse(ctx context.Context, chatCtx *chatContext, use provider.ToolUse) (string, []*models.FileAttachment, error) {
 	if !chatCtx.toolOffered(use.Name) {
+		if reason, ok := chatCtx.withheldMCPTool(use.Name); ok {
+			return "", nil, errors.New(reason)
+		}
 		return "", nil, fmt.Errorf("tool %q is not available in this conversation", use.Name)
 	}
 	if chatCtx.builtinToolNeedsLoad(use.Name) {
@@ -71,7 +75,7 @@ func (a *Agent) toolHandlers(chatCtx *chatContext) map[string]toolHandler {
 			return out, nil, err
 		},
 		tools.CreateMemoryToolSpec.Name: func(ctx context.Context, input []byte) (string, []*models.FileAttachment, error) {
-			out, err := a.memoryTool.CreateMemoryToolWithOrigin(ctx, chatCtx.chat, a.createMemoryOrigin(ctx, chatCtx), input)
+			out, err := a.memoryTool.CreateMemoryToolAs(ctx, chatCtx.chat, a.createMemoryOrigin(ctx, chatCtx), a.createMemoryNames(ctx, chatCtx), input)
 			return out, nil, err
 		},
 		tools.ArchiveMemoryToolSpec.Name: func(ctx context.Context, input []byte) (string, []*models.FileAttachment, error) {
@@ -83,7 +87,8 @@ func (a *Agent) toolHandlers(chatCtx *chatContext) map[string]toolHandler {
 				MCPServers: func(ctx context.Context) ([]*models.MCPServer, error) {
 					return a.mcpServersInScope(ctx, chatCtx)
 				},
-				LoadedSkillIDs: chatCtx.loadedSkillIDs(),
+				LoadedSkillIDs:  chatCtx.loadedSkillIDs(),
+				OtherConnectors: a.otherConnectorsForList(chatCtx),
 			})
 			return out, nil, err
 		},

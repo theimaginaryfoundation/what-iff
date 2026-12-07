@@ -47,6 +47,7 @@ const (
 	ReasonAlreadyThere = "the page already says this"
 	ReasonPageFull     = "the page is full (5000 characters); condense it with entity_write update, then save again"
 	ReasonWriteFailed  = "the page could not be written; the fact is kept as a memory"
+	ReasonSelf         = "facts about the user or yourself need no subject"
 )
 
 // Reasons no page is touched at all (PlanResult.NoEntitiesReason).
@@ -55,6 +56,7 @@ const (
 	NoEntitiesSandboxed = "a sandboxed thread does not write entity pages"
 	NoEntitiesExternal  = "memories from other people do not change entity pages"
 	NoEntitiesLogEntry  = "this reads like a log entry, so it is kept as a memory only; if it established a lasting fact about someone or something, save that fact on its own with about"
+	NoEntitiesSelf      = "facts about the user or yourself need no subject, so it is kept as a memory only"
 )
 
 // PageState is what the router needs to know about one subject's current page.
@@ -85,6 +87,11 @@ type PlanInput struct {
 	About     []string
 	Sandboxed bool
 	External  bool
+	// UserName and AssistantName are the user's name as the model knows it and the personality's
+	// name. Subjects naming either (or "user", "me", "you" and the like) get no page: facts about
+	// the user or the assistant are memories, not entity pages.
+	UserName      string
+	AssistantName string
 	// Pages maps a normalized entity key (models.NormalizeEntityKey) to its page's state. A key
 	// that is missing has no page.
 	Pages map[string]PageState
@@ -143,8 +150,11 @@ func Subjects(content string, about []string) []SubjectPlan {
 // outcome with a reason.
 func Plan(in PlanInput) PlanResult {
 	content := strings.TrimSpace(in.Content)
-	subjects := Subjects(content, in.About)
+	subjects, self := splitSelf(Subjects(content, in.About), in.UserName, in.AssistantName)
 	if len(subjects) == 0 {
+		if len(self) > 0 {
+			return PlanResult{NoEntitiesReason: NoEntitiesSelf}
+		}
 		return PlanResult{}
 	}
 	switch {
@@ -173,7 +183,41 @@ func Plan(in PlanInput) PlanResult {
 		valid++
 		res.Subjects = append(res.Subjects, planSubject(s, content, in.Pages[s.Key]))
 	}
+	// The user and the assistant are reported as skipped so the model sees why they got no page.
+	res.Subjects = append(res.Subjects, self...)
 	return res
+}
+
+// selfWords are subjects that always mean the user or the assistant.
+var selfWords = []string{"user", "the user", "me", "myself", "i", "you", "yourself", "the assistant"}
+
+// splitSelf separates the subjects naming the user or the assistant (returned in self, skipped with
+// ReasonSelf) from the rest. The user matches by full name and, for a name of several words, by its
+// first word, since models usually write the given name ("Sam" for "Sam Carter").
+func splitSelf(subjects []SubjectPlan, userName, assistantName string) (rest, self []SubjectPlan) {
+	keys := map[string]bool{}
+	addKey := func(name string) {
+		if k, err := models.NormalizeEntityKey(name); err == nil {
+			keys[k] = true
+		}
+	}
+	for _, w := range selfWords {
+		addKey(w)
+	}
+	addKey(userName)
+	if f := strings.Fields(userName); len(f) > 1 {
+		addKey(f[0])
+	}
+	addKey(assistantName)
+	for _, s := range subjects {
+		if s.Key != "" && keys[s.Key] {
+			s.Action, s.Reason = ActionSkip, ReasonSelf
+			self = append(self, s)
+			continue
+		}
+		rest = append(rest, s)
+	}
+	return rest, self
 }
 
 func planSubject(s SubjectPlan, content string, page PageState) SubjectPlan {

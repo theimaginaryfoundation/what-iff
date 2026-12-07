@@ -17,7 +17,7 @@ const CreatePersonalityToolDescription = `Create a new personality (persona) for
 Use it only when the user asks for a new personality, or agrees to one you suggested. There are two ways to give it the personality:
 
 - answers (usually best): what you know about the personality the user wants, as question-and-answer pairs. WhatIff's personality generator, the same one the app's "Create a personality" guide uses, turns them into a full system prompt and name ideas. The questions can be anything useful: who it is for, what it should help with, its tone, a place it might live, its values, quirks, things to avoid. Use the user's own words in the answers. If you don't know enough yet, ask the user a few short questions first with ask_user, then pass their answers here. name is optional: leave it empty to use the generator's first idea.
-- system_prompt: write the whole prompt yourself (who the personality is, how it speaks, what it knows, how it behaves), with a name. Use it when the user gave you the prompt, or asked you to write it.
+- system_prompt: write the whole prompt yourself (who the personality is, how it speaks, what it knows, how it behaves), with a name. Use it when the user gave you the prompt, or asked you to write it. Write only the personality's own prompt: the app's base instructions come with every personality automatically, so leave them out.
 
 Send one of answers or system_prompt, not both.
 
@@ -65,7 +65,7 @@ const UpdatePersonalityToolDescription = `Change your own personality: the one y
 
 Use it when the user asks you to change how you behave for good, rename yourself, or relabel your expressions, or agrees to a change you suggested. For notes and preferences that should carry over, prefer update_scratchpad; this tool is for your actual instructions.
 
-Your personality prompt is only the text written for this personality: who you are, how you speak, what you care about. The rest of your instructions (how WhatIff works, your tools, memory, formatting and safety) comes with every personality automatically and is not part of it. Never copy any of that into your prompt; edits that do are refused.
+Your personality prompt is only the text written for this personality: who you are, how you speak, what you care about. In your instructions it is the part under the heading "Your personality prompt". Everything before that heading is the app's base instructions (how the app works, your tools, memory, formatting and safety): they come with every personality automatically, are not part of your personality prompt, and this tool can't change them. Never copy any of that into your prompt; edits that do are refused.
 
 To change your prompt, edit it in place rather than rewriting it:
 - prompt_edits replaces text: each find must match a passage of your personality prompt exactly once (copy it word for word, with enough of it to be unique); replace is the new text, or empty to delete it. Edits apply in order.
@@ -76,7 +76,7 @@ If a find doesn't match, the error shows your current personality prompt so you 
 Only the fields you send change; leave the others out (or empty).
 - expression_labels relabels expressions you already have, by key; an empty label clears it.
 
-The user always sees exactly what will change (a before and after of your prompt) and must approve before anything is saved. If they decline, or don't answer in time, nothing changes: do not call it again for the same change unless they ask you to. An approved prompt change can be undone from the personality's prompt history.`
+The user always sees exactly what will change (a before and after of your prompt) and must approve before anything is saved. If they decline, or don't answer in time, nothing changes: do not call it again for the same change unless they ask you to. An approved prompt change can be undone: tell the user to open Memory Manager > Compaction log > Personality prompt changes and choose Restore previous (the personality page itself has no history view).`
 
 // UpdatePersonalityToolSpec is the update_personality tool.
 var UpdatePersonalityToolSpec = FunctionToolSpec{

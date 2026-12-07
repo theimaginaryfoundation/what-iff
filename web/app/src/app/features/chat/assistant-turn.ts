@@ -478,8 +478,12 @@ export class AssistantTurn {
     const jobId = job.id;
     const renderedIdx = this.jobRenderedDeltaIndex.get(jobId) ?? 0;
     if (renderedIdx >= draftDeltas.length) return;
-    if (cancelPendingForJob) {
-      // Cancellation requested: advance cursor but do not keep animating more draft chunks.
+    // Only the active job writes the shared pending-assistant draft. A job stopped and then
+    // superseded by a new send keeps polling until it reaches a terminal status, and the worker
+    // may stream a little more before it honours the cancel: that text belongs to its own saved
+    // (partial) message, not to the new turn's placeholder.
+    if (cancelPendingForJob || this._activeChatJobId() !== jobId) {
+      // Advance the cursor but do not animate more draft chunks.
       this.jobRenderedDeltaIndex.set(jobId, draftDeltas.length);
       return;
     }
