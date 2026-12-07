@@ -28,7 +28,22 @@ func withProgressToken(params any, requestID string) any {
 	for k, v := range m {
 		out[k] = v
 	}
-	out["_meta"] = map[string]any{"progressToken": requestID}
+	// Keep any _meta the caller set (another extension's keys); a non-object _meta is the
+	// caller's to fix, so it's left alone rather than replaced.
+	meta := map[string]any{}
+	switch existing := m["_meta"].(type) {
+	case nil:
+	case map[string]any:
+		for k, v := range existing {
+			meta[k] = v
+		}
+	default:
+		return out
+	}
+	if _, set := meta["progressToken"]; !set {
+		meta["progressToken"] = requestID
+	}
+	out["_meta"] = meta
 	return out
 }
 
@@ -58,7 +73,10 @@ func (s *streamCall) handleNotification(msg serverMessage) {
 			Total    float64 `json:"total"`
 			Message  string  `json:"message"`
 		}
-		_ = json.Unmarshal(msg.Params, &p)
+		if err := json.Unmarshal(msg.Params, &p); err != nil {
+			s.c.logger.Debug("mcp progress notification not understood", zap.String("server_id", s.server.ID.String()), zap.Error(err))
+			return
+		}
 		s.c.logger.Debug("mcp tool progress", zap.String("server_id", s.server.ID.String()), zap.String("tool", s.toolName),
 			zap.Float64("progress", p.Progress), zap.Float64("total", p.Total), zap.String("message", p.Message))
 	default:
