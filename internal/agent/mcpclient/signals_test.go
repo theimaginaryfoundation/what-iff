@@ -121,7 +121,7 @@ func TestToolCall_StoppedTurnSendsCancelled(t *testing.T) {
 
 	calls := s.messages("tools/call")
 	require.Len(t, calls, 1)
-	cancelled := s.messages("notifications/cancelled")
+	cancelled := waitForCancelled(t, s)
 	require.Len(t, cancelled, 1, "the server is told the call was abandoned")
 	params := cancelled[0]["params"].(map[string]any)
 	assert.Equal(t, calls[0]["id"], params["requestId"])
@@ -150,7 +150,7 @@ func TestToolCall_DeadlineSendsCancelled(t *testing.T) {
 
 	calls := s.messages("tools/call")
 	require.Len(t, calls, 1)
-	cancelled := s.messages("notifications/cancelled")
+	cancelled := waitForCancelled(t, s)
 	require.Len(t, cancelled, 1, "a caller's deadline abandons the call too")
 	assert.Equal(t, calls[0]["id"], cancelled[0]["params"].(map[string]any)["requestId"])
 }
@@ -217,4 +217,59 @@ func TestWithProgressToken_KeepsExistingMeta(t *testing.T) {
 	original := map[string]any{"_meta": map[string]any{"k": "v"}}
 	withProgressToken(original, "req-1")
 	assert.Equal(t, map[string]any{"k": "v"}, original["_meta"], "the caller's map is not modified")
+}
+
+// waitForCancelled waits for the notifications/cancelled the client sends in the background.
+func waitForCancelled(t *testing.T, s *signalsServer) []map[string]any {
+	t.Helper()
+	require.Eventually(t, func() bool { return len(s.messages("notifications/cancelled")) > 0 }, 5*time.Second, 10*time.Millisecond)
+	return s.messages("notifications/cancelled")
+}
+
+func TestToolCall_SlowCancelNoticeDoesNotHoldUpTheCaller(t *testing.T) {
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	started := make(chan struct{})
+	slowNotice := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		var msg map[string]any
+		_ = json.Unmarshal(body, &msg)
+		id, hasID := msg["id"]
+		switch msg["method"] {
+		case "notifications/cancelled":
+			<-release // the server takes as long as it likes to accept the notice
+			close(slowNotice)
+			w.WriteHeader(http.StatusAccepted)
+			return
+		case "initialize":
+			writeRPCResult(w, id, map[string]any{"protocolVersion": ProtocolVersion, "capabilities": map[string]any{}})
+			return
+		case "tools/list":
+			writeRPCResult(w, id, map[string]any{"tools": []any{map[string]any{"name": "work", "inputSchema": map[string]any{"type": "object"}}}})
+			return
+		}
+		if !hasID {
+			w.WriteHeader(http.StatusAccepted)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		w.(http.Flusher).Flush()
+		close(started)
+		select {
+		case <-r.Context().Done():
+		case <-release:
+		}
+	}))
+	t.Cleanup(srv.Close)
+	c := New(loopbackHTTPClient(), nil)
+	server := signalsConnector(srv.URL)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() { <-started; cancel() }()
+	begun := time.Now()
+	_, err := c.CallToolByFullNameWithSessionStateDetailed(ctx, []*models.MCPServer{server}, "mcp__"+connectorPrefix(server)+"__work", json.RawMessage(`{}`), make(SessionState))
+	require.Error(t, err)
+	assert.Less(t, time.Since(begun), time.Second, "Stop returns at once; the notice goes out in the background")
 }

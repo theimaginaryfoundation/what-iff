@@ -3,6 +3,7 @@ package mcpclient
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"time"
 
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
@@ -61,6 +62,14 @@ func (c *Client) sendCancelled(parent context.Context, server *models.MCPServer,
 		c.logger.Debug("mcp notifications/cancelled not delivered",
 			zap.String("server_id", server.ID.String()), zap.String("tool", toolName), zap.String("request_id", requestID), zap.Error(err))
 	}
+}
+
+// sendCancelledInBackground sends the notice without holding up the caller: a turn the person
+// stopped ends at once, however slowly the server accepts the notice. The notice gets its own
+// copy of the session state, which the turn goes on using.
+func (c *Client) sendCancelledInBackground(parent context.Context, server *models.MCPServer, sessions SessionState, toolName, requestID, reason string) {
+	snapshot := maps.Clone(sessions)
+	go c.sendCancelled(parent, server, snapshot, toolName, requestID, reason)
 }
 
 // handleNotification acts on a notification the server sent on a reply stream.
