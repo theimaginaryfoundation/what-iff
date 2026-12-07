@@ -89,3 +89,42 @@ func TestContextDepth_PersonalityDefaultAndChatOverride(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, models.ContextDepthExtended, chat.EffectiveContextDepth())
 }
+
+// The refs pre-turn retrieval leaves out are those the turn's history replays: on live messages
+// since the checkpoint, within the history page.
+func TestListChatRetrievedRefs_WindowSinceCheckpoint(t *testing.T) {
+	ds, cleanup := newSupersedeTestDatastore(t)
+	defer cleanup()
+	ctx := context.Background()
+	f := newSupersedeFixture(t, ds)
+	withItems := func(text string, refs ...string) uuid.UUID {
+		id := f.add(t, models.MessageOriginUser, text)
+		for _, ref := range refs {
+			c := ds.dbClient.ChatMessageContextItem.Create().SetChatMessageID(id).SetType(string(models.AdditionalContextTypeEntity)).SetContent("c")
+			if ref != "" {
+				c = c.SetRef(ref)
+			}
+			require.NoError(t, c.Exec(ctx))
+		}
+		return id
+	}
+
+	withItems("before checkpoint", "entity:old")
+	checkpoint := f.base.Add(2 * time.Second)
+	withItems("u2", "entity:alex", "") // a memory item carries no ref
+	gone := withItems("u3", "entity:taken-back")
+	require.NoError(t, ds.dbClient.ChatMessage.UpdateOneID(gone).SetSupersededAt(time.Now()).Exec(ctx))
+	withItems("u4", "summary:abc", "entity:alex")
+
+	refs, err := ds.ListChatRetrievedRefs(ctx, f.userID, f.chatID, &checkpoint, 50)
+	require.NoError(t, err)
+	require.ElementsMatch(t, []string{"entity:alex", "summary:abc"}, refs, "since the checkpoint, live messages only, each ref once")
+
+	refs, err = ds.ListChatRetrievedRefs(ctx, f.userID, f.chatID, nil, 1)
+	require.NoError(t, err)
+	require.ElementsMatch(t, []string{"summary:abc", "entity:alex"}, refs, "only the newest page")
+
+	refs, err = ds.ListChatRetrievedRefs(ctx, uuid.New(), f.chatID, nil, 50)
+	require.NoError(t, err)
+	require.Empty(t, refs, "another user's chat lists nothing")
+}

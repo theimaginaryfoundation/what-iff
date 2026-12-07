@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 
 	"github.com/google/uuid"
@@ -45,8 +46,13 @@ func (h *Handler) UpdatePersonalityWithPromptHistory(w http.ResponseWriter, r *h
 		return
 	}
 
+	// Kept raw to tell an omitted turn setting or context depth from a cleared one.
 	var req models.Personality
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	body, err := io.ReadAll(r.Body)
+	if err == nil {
+		err = json.Unmarshal(body, &req)
+	}
+	if err != nil {
 		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Invalid request body", err)
 		return
 	}
@@ -54,6 +60,7 @@ func (h *Handler) UpdatePersonalityWithPromptHistory(w http.ResponseWriter, r *h
 		return
 	}
 	req.ID = personalityID
+	h.keepOmittedSettings(r.Context(), userID, body, &req)
 
 	updated, err := store.UpdatePersonalityWithPromptHistory(r.Context(), userID, req)
 	if ent.IsNotFound(err) || errors.Is(err, datastore.ErrPersonalityNotFound) {

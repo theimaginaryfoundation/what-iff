@@ -236,6 +236,26 @@ func (h *Handler) attachUsageStats(ctx context.Context, userID uuid.UUID, p *mod
 	p.Stats = stats
 }
 
+// keepOmittedSettings keeps the stored turn settings and context depth a PUT body did not name.
+// A personality PUT replaces everything else, but these were added after clients that send whole
+// personalities without them (and the app's own saves send them only when they change), so an
+// omitted key means "leave it" and only an explicit null clears it. Both PUT handlers call this.
+func (h *Handler) keepOmittedSettings(ctx context.Context, userID uuid.UUID, body []byte, req *models.Personality) {
+	effortSent, loopSent := models.TurnSettingKeys(body)
+	depthSent := models.ContextDepthSent(body)
+	if effortSent && loopSent && depthSent {
+		return
+	}
+	stored, err := h.ds.GetPersonality(ctx, userID, req.ID)
+	if err != nil || stored == nil {
+		return // the update reports a missing personality itself
+	}
+	req.TurnSettingValues = models.KeepOmittedTurnSettings(req.TurnSettingValues, stored.TurnSettingValues, effortSent, loopSent)
+	if !depthSent {
+		req.ContextDepth = stored.ContextDepth
+	}
+}
+
 // UpdatePersonality updates an existing personality
 func (h *Handler) UpdatePersonality(w http.ResponseWriter, r *http.Request) {
 	userID, ok := middleware.GetUserIDFromContext(r.Context())
@@ -268,8 +288,6 @@ func (h *Handler) UpdatePersonality(w http.ResponseWriter, r *http.Request) {
 		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Invalid request body", err)
 		return
 	}
-	effortSent, loopSent := models.TurnSettingKeys(body)
-	depthSent := models.ContextDepthSent(body)
 
 	if !h.validatePersonalityRequest(w, &req) {
 		return
@@ -277,15 +295,7 @@ func (h *Handler) UpdatePersonality(w http.ResponseWriter, r *http.Request) {
 
 	// Set the ID from URL parameter
 	req.ID = personalityID
-	if !effortSent || !loopSent || !depthSent {
-		// PUT replaces the personality, but a setting the client did not send is kept.
-		if stored, gerr := h.ds.GetPersonality(r.Context(), userID, personalityID); gerr == nil && stored != nil {
-			req.TurnSettingValues = models.KeepOmittedTurnSettings(req.TurnSettingValues, stored.TurnSettingValues, effortSent, loopSent)
-			if !depthSent {
-				req.ContextDepth = stored.ContextDepth
-			}
-		}
-	}
+	h.keepOmittedSettings(r.Context(), userID, body, &req)
 
 	// Update personality
 	personality, err := h.ds.UpdatePersonality(r.Context(), userID, req)
