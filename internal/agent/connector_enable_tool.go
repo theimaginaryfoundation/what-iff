@@ -124,7 +124,7 @@ func (a *Agent) otherInstalledConnectors(ctx context.Context, chatCtx *chatConte
 // (a job, a webhook or relay run) adds that only connectors set to turn on without asking can be.
 func enableConnectorsDeveloperNote(humanPresent bool) string {
 	note := "Connectors: if you're trying to do something and don't see a relevant tool, check the user's connectors that are off in this thread (list(kind=\"mcp_servers\"), under other_installed); the user may have forgotten to turn one on. Ask to turn it on with " +
-		agenttools.EnableConnectorsToolSpec.Name + " instead of working around it or saying you can't reach the service."
+		agenttools.EnableConnectorsToolSpec.Name + " (load it with load_tools first if it isn't loaded) instead of working around it or saying you can't reach the service."
 	if !humanPresent {
 		note += " Nobody can approve a request in this run, so only connectors marked turns_on_without_asking can be turned on."
 	}
