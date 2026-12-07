@@ -7199,6 +7199,11 @@ paths:
                     - $ref: '#/components/schemas/AgentLoop'
                   nullable: true
                   description: The new thread's own agent loop. Omit to leave it unset, so each turn uses the personality's, then the account default.
+                context_depth:
+                  allOf:
+                    - $ref: '#/components/schemas/ContextDepth'
+                  nullable: true
+                  description: The new thread's own context depth (ADR 0x056). Omit to leave it unset, so the thread follows its personality.
                 name:
                   type: string
                   description: Name of the chat session
@@ -7324,6 +7329,10 @@ paths:
                   type: string
                   enum: ['', 'standard', 'advanced']
                   description: Change the thread's agent loop. Omit to keep; an empty string clears it.
+                context_depth:
+                  type: string
+                  enum: ['', 'standard', 'extended']
+                  description: Change the thread's context depth (ADR 0x056). Omit to keep; an empty string clears it, so the thread follows its personality.
                 name:
                   type: string
                   description: Name of the chat session
@@ -7412,6 +7421,10 @@ paths:
                   type: string
                   enum: ['', 'standard', 'advanced']
                   description: Change the thread's agent loop. Omit to keep; an empty string clears it.
+                context_depth:
+                  type: string
+                  enum: ['', 'standard', 'extended']
+                  description: Change the thread's context depth (ADR 0x056). Omit to keep; an empty string clears it, so the thread follows its personality.
                 name:
                   type: string
                   description: Name of the chat session
@@ -12617,6 +12630,17 @@ components:
         the long-horizon loop that works in steps until its plan is done, showing its interim
         output as reasoning. Not set means `standard`. Open-ended like ReasoningEffort.
 
+    ContextDepth:
+      type: string
+      enum: ['standard', 'extended']
+      description: |
+        How much a turn retrieves before it runs (ADR 0x056). `standard`: memories, plus one-line
+        hints for entity pages the message names. `extended`: also entity pages named by the
+        retrieval plan, summaries of this personality's other conversations and pointers to its
+        agent files, under a token budget, with a roomier window (the checkpoint fires later and
+        carries more over). Job, webhook and relay turns always run at standard. Not set means
+        `standard`.
+
     ReasoningSupport:
       type: string
       enum: ['none', 'optional', 'toggle', 'always']
@@ -13262,6 +13286,11 @@ components:
             - $ref: '#/components/schemas/AgentLoop'
           nullable: true
           description: The thread's own agent loop, resolved like reasoning_effort. Null when the thread sets none.
+        context_depth:
+          allOf:
+            - $ref: '#/components/schemas/ContextDepth'
+          nullable: true
+          description: The thread's own context depth (ADR 0x056). Null when the thread sets none; it then follows its personality's (not in a sandboxed thread), else standard.
         id:
           type: string
           format: uuid
@@ -13893,8 +13922,8 @@ components:
           type: string
           description: >-
             Model-context segment kind, e.g. system_prompt, checkpoint_summary, scratchpad,
-            memory_context, mood, pre_context, history_turn, attachment_context, tool_result,
-            developer_context, expression_portrait, post_context, tool_definitions,
+            memory_context, retrieved_context, mood, pre_context, history_turn, attachment_context,
+            tool_result, developer_context, expression_portrait, post_context, tool_definitions,
             vendor_prompt_other, user_message. expression_portrait is presented under
             developer_context in the UI. pre_context and post_context are context sent with one
             turn only (placed before the history and just before the user message).
@@ -14084,6 +14113,23 @@ components:
           description: >-
             The chat's context scope when this turn ran. A sandboxed turn has only memories created in the
             chat and only its own sandbox scratchpad, never the personality's. Always present on turns with a manifest.
+        context_depth:
+          type: string
+          enum: [standard, extended]
+          description: The chat's context depth when this turn ran (ADR 0x056). Absent on older snapshots.
+        retrieved:
+          type: array
+          description: Items pre-turn retrieval added besides memories (ADR 0x056), by the handle that fetches each in full.
+          items:
+            type: object
+            properties:
+              type:
+                type: string
+                enum: [ENTITY, SUMMARY, FILE_POINTER]
+              ref:
+                type: string
+                description: e.g. entity:alex, summary:<conversation-id>, file:<file-id>
+            required: [type, ref]
 
     ContextMemoryInput:
       type: object
@@ -15751,6 +15797,11 @@ components:
             - $ref: '#/components/schemas/AgentLoop'
           nullable: true
           description: "Agent loop for this personality's threads that set none of their own. On update, omitting the field keeps it; null or an empty string clears it."
+        context_depth:
+          allOf:
+            - $ref: '#/components/schemas/ContextDepth'
+          nullable: true
+          description: "Context depth (ADR 0x056) for this personality's threads that set none of their own; null is standard. On update, omitting the field keeps it; null or an empty string clears it."
         id:
           type: string
           format: uuid

@@ -87,6 +87,18 @@ type ContextInputs struct {
 	// sandboxed turn's context holds only memories created in the chat and no scratchpad. Always
 	// present on a turn with a manifest.
 	ContextScope string `json:"context_scope"`
+	// ContextDepth is the chat's context depth when the turn ran ("standard" or "extended", ADR
+	// 0x056); absent on older snapshots.
+	ContextDepth string `json:"context_depth,omitempty"`
+	// Retrieved are the items pre-turn retrieval added besides memories (ADR 0x056), by handle.
+	Retrieved []ContextRetrievedInput `json:"retrieved,omitempty"`
+}
+
+// ContextRetrievedInput is one retrieved item besides memories: its type (ENTITY, SUMMARY,
+// FILE_POINTER) and the handle that fetches it in full.
+type ContextRetrievedInput struct {
+	Type string `json:"type"`
+	Ref  string `json:"ref"`
 }
 
 // ContextMemoryInput is one retrieved memory: which one, how it got here, and how relevant the

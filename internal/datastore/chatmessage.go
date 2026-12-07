@@ -110,6 +110,7 @@ func toChatMessageModel(e *ent.ChatMessage) *models.ChatMessage {
 			Content:  item.Content,
 			MemoryID: item.MemoryID,
 			Scope:    item.Scope,
+			Ref:      item.Ref,
 		})
 	}
 
@@ -255,6 +256,7 @@ func (d *Datastore) createContextItemsBulk(ctx context.Context, tx *ent.Tx, msgI
 			SetContent(item.Content).
 			SetNillableMemoryID(item.MemoryID).
 			SetScope(item.Scope).
+			SetRef(item.Ref).
 			SetChatMessageID(msgID))
 	}
 	if _, err := tx.ChatMessageContextItem.CreateBulk(builders...).Save(ctx); err != nil {

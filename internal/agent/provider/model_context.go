@@ -36,9 +36,12 @@ const (
 	SegmentKindMood              ModelContextSegmentKind = "mood"
 	// SegmentKindSkills holds the active skills' instructions; SegmentKindSkillsIndex the list
 	// of skills the model may load (ADR 0x035).
-	SegmentKindSkills             ModelContextSegmentKind = "skills"
-	SegmentKindSkillsIndex        ModelContextSegmentKind = "skills_index"
-	SegmentKindDeveloperContext   ModelContextSegmentKind = "developer_context"
+	SegmentKindSkills           ModelContextSegmentKind = "skills"
+	SegmentKindSkillsIndex      ModelContextSegmentKind = "skills_index"
+	SegmentKindDeveloperContext ModelContextSegmentKind = "developer_context"
+	// SegmentKindRetrievedContext holds pre-turn retrieved snippets besides memories (ADR 0x056).
+	// Providers render it as developer context; it is its own kind so the X-ray can show it.
+	SegmentKindRetrievedContext   ModelContextSegmentKind = "retrieved_context"
 	SegmentKindExpressionPortrait ModelContextSegmentKind = "expression_portrait"
 	SegmentKindUserMessage        ModelContextSegmentKind = "user_message"
 	// SegmentKindPreContext and SegmentKindPostContext carry caller-supplied text for one turn

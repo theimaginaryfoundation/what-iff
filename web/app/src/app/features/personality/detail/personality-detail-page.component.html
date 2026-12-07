@@ -206,7 +206,9 @@
           [agentLoop]="turnSettings().agent_loop ?? null"
           [disabled]="turnSettingsUpdating()"
           (reasoningEffortChange)="onTurnSettingChange({ reasoning_effort: $event })"
+          [contextDepth]="turnSettings().context_depth ?? null"
           (agentLoopChange)="onTurnSettingChange({ agent_loop: $event })"
+          (contextDepthChange)="onTurnSettingChange({ context_depth: $event })"
         />
       </section>
 

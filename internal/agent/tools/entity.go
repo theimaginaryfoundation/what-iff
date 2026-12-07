@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
+	"github.com/theimaginaryfoundation/what-iff/internal/memorysave"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"go.uber.org/zap"
 )
@@ -32,12 +33,14 @@ const entityWikiStyle = `Write entities like wiki pages: a few plain sentences o
 const entityScopeNote = `Each entity has a scope, which works like memories: "user" entities are shared by every personality of this account; "personality" entities belong to one personality and only it sees them. A new entity takes the scope of this personality's memories (kept to itself or shared), so you do not choose it.`
 
 // EntityWriteDescription is the agent-facing description of entity_write.
-var EntityWriteDescription = fmt.Sprintf(`Write to the entity wiki: short pages about the people, places, projects, pets and other things that come up, kept across conversations and looked up by name with entity_get. Entities are durable records, not scratch space.
+var EntityWriteDescription = fmt.Sprintf(`Edit the entity wiki: short pages about the people, places, projects, pets and other things that come up, kept across conversations and looked up by name with entity_get. Entities are durable records, not scratch space.
+
+To record a single new fact about someone or something you do not need this tool: save it with create_memory and name the subject in about, which adds the fact to the subject's page (creating it if needed). Use entity_write to work on a page as a whole: write it from scratch, rewrite or condense it, fix a wrong line, or delete a duplicate.
 
 action:
 - "write" creates a new entity. It fails if the name is taken; read it with entity_get, then update or append.
 - "update" replaces the whole body of an existing entity. Read it first so nothing is lost.
-- "append" adds text to the end of an existing entity (a newline is added between). Use it for a new fact.
+- "append" adds text to the end of an entity (a newline is added between), and creates the entity when there is none by that name.
 - "delete" archives an entity: it leaves the wiki (reads and lists no longer find it, and the name is free) but is kept, and the user can restore it. Text is not needed. Only by its exact name, never one you guessed or found by prefix without checking it is the right page. Use it for a page that is wrong, duplicated or no longer useful.
 
 Before writing, check with entity_get whether the entity already exists (by exact name, or by prefix when unsure of the name). Names are matched exactly, ignoring case and extra spaces ("Alex Rivera" = "alex rivera"). Pick the fullest common name and reuse it; never create a near-duplicate of an existing page. Do not create throwaway test entities unless you delete them afterwards.
@@ -58,7 +61,7 @@ var EntityWriteToolSpec = FunctionToolSpec{
 		"action": map[string]interface{}{
 			"type":        "string",
 			"enum":        []string{"write", "update", "append", "delete"},
-			"description": "write creates, update replaces the body, append adds to the end, delete archives the entity (the user can restore it).",
+			"description": "write creates, update replaces the body, append adds to the end (creating the entity if needed), delete archives the entity (the user can restore it).",
 		},
 		"name": map[string]interface{}{
 			"type":        "string",
@@ -216,8 +219,9 @@ func (t *EntityTool) Write(ctx context.Context, chat *models.Chat, args []byte) 
 	w := models.AgentEntityWriter{ActivePersonalityID: chat.PersonalityID, ChatID: chat.ID}
 
 	var (
-		e   *models.AgentEntity
-		err error
+		e       *models.AgentEntity
+		err     error
+		created bool
 	)
 	switch a.Action {
 	case "write":
@@ -226,11 +230,14 @@ func (t *EntityTool) Write(ctx context.Context, chat *models.Chat, args []byte) 
 		e, err = t.store.UpdateAgentEntity(ctx, chat.UserID, w, a.Name, func(string) (string, error) { return text, nil })
 	case "append":
 		e, err = t.store.UpdateAgentEntity(ctx, chat.UserID, w, a.Name, func(body string) (string, error) {
-			if strings.TrimSpace(body) == "" {
-				return text, nil
-			}
-			return strings.TrimRight(body, "\n") + "\n" + text, nil
+			return memorysave.AppendLine(body, text), nil
 		})
+		// Appending to a page that does not exist yet creates it (ADR 0x059), so adding a fact is
+		// one call either way.
+		if errors.Is(err, datastore.ErrAgentEntityNotFound) {
+			e, err = t.store.CreateAgentEntity(ctx, chat.UserID, w, a.Name, text)
+			created = err == nil
+		}
 	case "delete":
 		e, err = t.store.ArchiveAgentEntity(ctx, chat.UserID, w, a.Name)
 	default:
@@ -259,6 +266,9 @@ func (t *EntityTool) Write(ctx context.Context, chat *models.Chat, args []byte) 
 		page.Found, page.Chars, page.Links = false, 0, nil
 		page.ArchivedAt = e.ArchivedAt.UTC().Format(time.RFC3339)
 		page.Note = "Archived: gone from the wiki, and the name is free. The user can restore it from Memories > Entities."
+	}
+	if created {
+		page.Note = "There was no entity by this name, so it was created with this text."
 	}
 	return marshalToolResult(entityWriteResult{Success: true, Action: a.Action, Entity: page}, entityWriteToolName)
 }
