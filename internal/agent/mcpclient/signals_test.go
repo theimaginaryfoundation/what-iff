@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
@@ -125,6 +126,33 @@ func TestToolCall_StoppedTurnSendsCancelled(t *testing.T) {
 	params := cancelled[0]["params"].(map[string]any)
 	assert.Equal(t, calls[0]["id"], params["requestId"])
 	assert.NotEmpty(t, params["reason"])
+}
+
+func TestToolCall_DeadlineSendsCancelled(t *testing.T) {
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	s, srv := newSignalsServer(t, func(w http.ResponseWriter, r *http.Request, id any) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		w.(http.Flusher).Flush()
+		select {
+		case <-r.Context().Done():
+		case <-release:
+		}
+	})
+	c := New(loopbackHTTPClient(), nil)
+	server := signalsConnector(srv.URL)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	_, err := c.CallToolByFullNameWithSessionStateDetailed(ctx, []*models.MCPServer{server}, "mcp__"+connectorPrefix(server)+"__work", json.RawMessage(`{}`), make(SessionState))
+	require.Error(t, err)
+
+	calls := s.messages("tools/call")
+	require.Len(t, calls, 1)
+	cancelled := s.messages("notifications/cancelled")
+	require.Len(t, cancelled, 1, "a caller's deadline abandons the call too")
+	assert.Equal(t, calls[0]["id"], cancelled[0]["params"].(map[string]any)["requestId"])
 }
 
 func TestToolCall_CompletedCallSendsNoCancelled(t *testing.T) {
