@@ -46,7 +46,7 @@ export function customHeadersError(rows: CustomHeaderRow[]): string {
   for (const row of rows) {
     const name = row.name.trim();
     if (name === '') return 'Every header needs a name.';
-    if (!HEADER_NAME.test(name)) return `"${name}" isn't a valid header name (letters, digits and - only, no spaces).`;
+    if (!HEADER_NAME.test(name)) return `"${name}" isn't a valid header name (no spaces, colons, quotes or other separators).`;
     const lower = name.toLowerCase();
     if (RESERVED_HEADERS.has(lower)) {
       return lower === 'authorization'

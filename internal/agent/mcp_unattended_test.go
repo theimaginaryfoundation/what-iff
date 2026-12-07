@@ -157,6 +157,8 @@ func TestDispatch_WithheldToolGetsTheSettingsReason(t *testing.T) {
 	for n := range chatCtx.withheldMCPTools {
 		name = n
 	}
+	// Withheld tools are keyed by the name the model would call, the connector-prefixed full name.
+	require.True(t, strings.HasPrefix(name, "mcp__"), name)
 
 	_, _, err := agent.dispatchToolUse(ctx, chatCtx, provider.ToolUse{ID: "w1", Name: name, Input: json.RawMessage(`{}`)})
 	require.Error(t, err)

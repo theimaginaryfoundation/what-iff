@@ -56,6 +56,8 @@ func (d *Datastore) decryptCustomHeaders(serverID string, stored []modeltypes.MC
 	ok = true
 	for _, h := range stored {
 		v, err := d.decryptTokenForRead(h.Value)
+		// A saved value is never empty (ResolveMCPCustomHeaders refuses one), so an empty result
+		// means the stored ciphertext is unusable, like a decryption error.
 		if err != nil || v == "" {
 			ok = false
 			if d.logger != nil {
