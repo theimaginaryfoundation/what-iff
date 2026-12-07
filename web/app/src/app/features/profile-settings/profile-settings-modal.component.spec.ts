@@ -459,6 +459,34 @@ describe('ProfileSettingsModalComponent (open-source profile-only)', () => {
     expect(router.navigate).toHaveBeenCalledWith(['/data']);
   });
 
+  describe('experimental memory extraction', () => {
+    function toggle(fixture: { nativeElement: HTMLElement }): HTMLInputElement {
+      return fixture.nativeElement.querySelector('[data-testid="extraction-loop-toggle"]') as HTMLInputElement;
+    }
+
+    it('shows the stored opt-in, off by default', async () => {
+      const fixture = TestBed.createComponent(ProfileSettingsModalComponent);
+      await openAndWaitForProfile(fixture);
+
+      expect(fixture.nativeElement.querySelector('[data-testid="extraction-loop"]')?.textContent).toContain('Memory (experimental)');
+      expect(toggle(fixture).checked).toBe(false);
+    });
+
+    it('saves the opt-in without dropping other preferences', async () => {
+      const fixture = TestBed.createComponent(ProfileSettingsModalComponent);
+      await openAndWaitForProfile(fixture);
+
+      toggle(fixture).click();
+      await fixture.whenStable();
+
+      expect(preferencesService.updateUserPreferences).toHaveBeenCalledWith(
+        expect.objectContaining({ default_model_id: 'model-1', experimental_memory_extraction_loop: true }),
+      );
+      fixture.detectChanges();
+      expect(toggle(fixture).checked).toBe(true);
+    });
+  });
+
   describe('image generation', () => {
     function withImageProviders(chosen: string, offered: string[]): void {
       preferencesService.getUserPreferences.mockReturnValue(

@@ -1155,6 +1155,14 @@ ${text}`
     this.summaryModalOpen.set(false);
   }
 
+  /** Opens the compaction log filtered to this thread, its newest checkpoint expanded. */
+  openCompactionLog(): void {
+    const chatId = this.session.thread()?.id;
+    if (!chatId) return;
+    this.summaryModalOpen.set(false);
+    void this.router.navigate(['/memories'], { queryParams: { tab: 'compaction-log', chat: chatId } });
+  }
+
   startThreadRename(): void {
     const name = this.session.thread()?.name ?? '';
     this.threadNameDraft.set(name);

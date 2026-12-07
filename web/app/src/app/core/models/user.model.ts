@@ -102,6 +102,11 @@ export interface UserPreferences {
   reasoning_effort?: ReasoningEffort | null;
   /** Account-default agent loop, used like `reasoning_effort`. Null when not set (standard). */
   agent_loop?: AgentLoop | null;
+  /**
+   * Opt-in to the agentic memory extraction loop at checkpoints (ADR 0x058). Always present on a
+   * response (false by default); omitted on update leaves it unchanged.
+   */
+  experimental_memory_extraction_loop?: boolean;
 }
 
 /**

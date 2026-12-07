@@ -18120,6 +18120,14 @@ export interface components {
              */
             readonly starter_personality_id?: string | null;
             onboarding_status?: components["schemas"]["OnboardingStatus"];
+            /**
+             * @description Opt-in to the agentic memory extraction loop at checkpoints (ADR 0x058): extraction checks
+             *     stored memories before saving, can correct or archive ones it sees are wrong, and keeps a
+             *     log in the compaction log. Always present on a response (false by default); omitted on
+             *     update leaves it unchanged. A deployment can force it on or off for everyone
+             *     (MEMORY_EXTRACTION_LOOP), which this setting does not show.
+             */
+            experimental_memory_extraction_loop?: boolean;
         };
         /**
          * @description How hard a turn asks the model to think (ADR 0x026). Not set means the model's own
@@ -21187,10 +21195,50 @@ export interface components {
             new_scratchpad?: components["schemas"]["CheckpointSnapshot"];
             loaded_memories?: components["schemas"]["CompactionLoadedMemory"][];
             merge_events?: components["schemas"]["MemoryMergeEvent"][];
+            extraction_log?: components["schemas"]["ExtractionLog"];
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */
             updated_at: string;
+        };
+        /** @description The self-notes log of one checkpoint's memory extraction (ADR 0x058): what the extraction loop did, with which tools, which memories it touched, and what it skipped and why. An audit receipt kept on the compaction record, never a memory. Absent on checkpoints from before the log existed, or whose extraction did not run. */
+        ExtractionLog: {
+            /**
+             * @description loop is the bounded tool loop; single is the one-shot extraction, run when the loop could not start.
+             * @enum {string}
+             */
+            mode: "loop" | "single";
+            /**
+             * @description running on a finished checkpoint means the loop died part way; capped means it stopped at its round cap.
+             * @enum {string}
+             */
+            status: "running" | "done" | "capped" | "failed";
+            model?: string;
+            max_rounds?: number;
+            /** @description Model calls the loop made. */
+            rounds: number;
+            /** @description The model's closing note on what it did. */
+            outcome?: string;
+            error?: string;
+            entries?: components["schemas"]["ExtractionLogEntry"][];
+            /** Format: date-time */
+            started_at: string;
+            /** Format: date-time */
+            finished_at?: string | null;
+        };
+        ExtractionLogEntry: {
+            round: number;
+            /**
+             * @description tool entries are recorded by the loop itself; the others are the model's own notes.
+             * @enum {string}
+             */
+            kind: "tool" | "intent" | "skip" | "note";
+            tool?: string;
+            summary: string;
+            memory_ids?: string[];
+            /** @description A memory's content before an update or archive. */
+            before?: string;
+            error?: string;
         };
         /** @description Free-trial credit status for a non-subscriber, derived from their tokens.core quota bucket. Values are credits, not messages (the legacy lifetime message counter was replaced by the trial credit bucket), so imported conversations no longer affect the allowance. */
         FreeTierQuotaStatus: {
