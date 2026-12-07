@@ -12,7 +12,7 @@ describe('ConnectorSetupCardComponent', () => {
   const server: MCPServer = {
     id: 'connector-1', user_id: 'user-1', name: 'Tracker', description: 'Issues',
     server_url: 'https://mcp.example.com/mcp', auth_mode: 'header', status: 'active',
-    default_enabled: false, created_at: '', updated_at: '',
+    default_enabled: false, agent_can_enable: false, created_at: '', updated_at: '',
   };
   const api = {
     createMCPServer: vi.fn(),
