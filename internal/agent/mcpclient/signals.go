@@ -32,7 +32,7 @@ func withProgressToken(params any, requestID string) any {
 	// Keep any _meta the caller set (another extension's keys); a non-object _meta is the
 	// caller's to fix, so it's left alone rather than replaced.
 	meta := map[string]any{}
-	switch existing := m["_meta"].(type) {
+	switch existing := out["_meta"].(type) {
 	case nil:
 	case map[string]any:
 		for k, v := range existing {
@@ -52,6 +52,8 @@ func withProgressToken(params any, requestID string) any {
 // still running can stop. Best effort: the server may ignore it, and a failure is only logged.
 // It runs on its own short context because the call's context is already done.
 func (c *Client) sendCancelled(parent context.Context, server *models.MCPServer, sessions SessionState, toolName, requestID, reason string) {
+	// WithoutCancel drops the call's cancellation and deadline but keeps its values (logging,
+	// tracing), so the notice goes out like any other request; don't swap it for Background.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), cancelNoticeTimeout)
 	defer cancel()
 	params := map[string]any{"requestId": requestID, "reason": reason}
@@ -69,6 +71,7 @@ func (s *streamCall) handleNotification(msg serverMessage) {
 		s.c.Invalidate(s.server.ID)
 		s.c.logger.Debug("mcp tool list changed; discovery cache dropped", zap.String("server_id", s.server.ID.String()))
 	case "notifications/progress":
+		// Logged only for now; showing progress in the chat would start here.
 		// One call per reply stream, so the stream already says which call this is; the token
 		// isn't needed to route it.
 		var p struct {
