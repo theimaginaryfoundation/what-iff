@@ -81,6 +81,10 @@
   `MergeOrigins` combines folded members: external when any member is, a speaker only when every member names the same one.
   `CleanSpeakerName` makes an untrusted display name safe to store and render inside a memory's metadata block.
   `ExtractedRelayMemory` is the relay-thread extraction schema variant with a `speaker` per memory; `ExtractedMemory.Speaker` carries it without being part of the default schema.
+- **Context depth (ADR 0x056, `context_depth.go`):** `ContextDepth` (`standard`/`extended`), nullable on the personality (the default) and the chat (an override); `Chat.EffectiveContextDepth` resolves it (a sandboxed chat uses only its own value; unset is standard).
+  `ParseContextDepthUpdate` reads an update field (`""` clears), `ValidateContextDepth` / `NormalizedContextDepth` check a stored value, and `ContextDepthSent` lets the personality PUT keep a value its body omitted.
+  `RetrievalPlan` (`extractmemory.go`) is the extended mode's planning call's output; `FindEntityMentions` (`agententity_mentions.go`) finds known entity keys in text (whole word, case-folded, longest match wins, keys under 3 runes skipped), shared by any caller that matches names without a model call.
+  `AdditionalContextItem.Ref` is a retrieved item's handle (`entity:<key>`, `summary:<id>`, `file:<id>`); `IsRetrievedContextType` names the ENTITY / SUMMARY / FILE_POINTER types.
 - **Turn settings (ADR 0x026, `reasoning.go`):** `ReasoningEffort` (`off`/`low`/`medium`/`high`) and `AgentLoop` (`standard`/`advanced`), where the zero value means "not set" (the model's default; Standard).
   `TurnSettingValues` is the nullable pair embedded in the preference, personality, mood, chat and agent-job DTOs; on update routes `""` clears (`Normalized`, `Validate`, `ParseReasoningEffortUpdate`).
   `ResolveTurnSettings(TurnSettingLevels)` applies job → mode → thread → personality → account per setting and reports each value's source; a `Sandboxed` turn uses only job and thread.
@@ -93,6 +97,7 @@
   `Chat.SetReasoningEffort` / `SetAgentLoop` mark explicit changes on `UpdateChat`, like `SetContextScope`.
   `ChatTurnProgress` carries an Advanced run's `Step` and `Plan` (`PlanItem`).
   `agent_run.go` aliases the saved run types from `modeltypes` (`AgentRun`, versioned, with per-step ordered `AgentRunEvent`s; `AgentRunEnd`; `AgentRunDraft`), which `ChatMessage.AgentRun` and the job's draft use.
+  `extraction_log.go` aliases `modeltypes.ExtractionLog` and its entries: what a checkpoint's memory extraction did (tool calls, memories touched, skips and why), stored on `CompactionEvent.ExtractionLog` (ADR 0x058).
   The model tables fail closed: a model they do not list gets no reasoning control.
   `ContextWindowFor` (`context_window.go`) gives a model's context window by name prefix (`DefaultContextWindow` when unknown; a family's smallest member), for Advanced compaction.
 - **Discord relay:** `discord.go` holds the relay's models (`DiscordBot`, `DiscordBinding`, `DiscordMessageLink`, and the server-only `DiscordBotCredentials`, which carries the decrypted token and never leaves the server).

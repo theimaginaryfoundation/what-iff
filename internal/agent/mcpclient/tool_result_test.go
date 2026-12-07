@@ -82,9 +82,26 @@ func TestParseToolCallResult_Output(t *testing.T) {
 			output: "MCP tool reported an error", isError: true,
 		},
 		{
-			name:   "known text survives unknown blocks",
+			name:   "known text survives unknown blocks, which are named",
 			input:  `{"content":[{"type":"future-block","value":"ignored"},{"type":"text","text":"known"}]}`,
-			output: "known",
+			output: "known\n(The tool returned 1 content block of type \"future-block\" that could not be shown here.)",
+		},
+		{
+			// GitHub's get_file_contents: a confirmation line plus the file as an embedded resource.
+			name: "embedded text resource reaches the model",
+			input: `{"content":[{"type":"text","text":"successfully downloaded text file (SHA: abc123)"},` +
+				`{"type":"resource","resource":{"uri":"repo://o/r/contents/README.md","mimeType":"text/markdown","text":"# Title\nBody\n"}}]}`,
+			output: "successfully downloaded text file (SHA: abc123)\nResource repo://o/r/contents/README.md (text/markdown):\n# Title\nBody",
+		},
+		{
+			name:   "resource link is listed as not opened",
+			input:  `{"content":[{"type":"resource_link","uri":"file:///logs/app.log","name":"app.log","mimeType":"text/plain"}]}`,
+			output: "Resource link \"app.log\" file:///logs/app.log (text/plain) (not opened; its contents are not in this result)",
+		},
+		{
+			name:   "unusable resource blocks are named",
+			input:  `{"content":[{"type":"text","text":"see below"},{"type":"resource","resource":{"uri":"x://empty"}},{"type":"resource_link"},{"type":"resource_link"}]}`,
+			output: "see below\n(The tool returned 1 content block of type \"resource\", 2 content blocks of type \"resource_link\" that could not be shown here.)",
 		},
 	}
 	for _, tt := range tests {
@@ -192,4 +209,15 @@ func TestCallToolByFullName_ToolError(t *testing.T) {
 	output, err = client.CallToolByFullNameWithSessionState(ctx, servers, fullName, args, make(SessionState))
 	require.Equal(t, "creation rejected", output)
 	require.EqualError(t, err, output)
+}
+
+func TestParseToolCallResult_EmbeddedBlobResourceIsAttached(t *testing.T) {
+	const tinyPNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+	input := `{"content":[{"type":"resource","resource":{"uri":"repo://o/r/contents/logo.png","mimeType":"image/png","blob":"` + tinyPNG + `"}}]}`
+	result, ok := New(loopbackHTTPClient(), nil).parseToolCallResult(json.RawMessage(input))
+	require.True(t, ok)
+	require.Equal(t, "Resource repo://o/r/contents/logo.png (image/png) was attached as a file.", result.Output)
+	require.Len(t, result.GeneratedAttachments, 1)
+	require.Equal(t, "image/png", result.GeneratedAttachments[0].FileType)
+	require.Equal(t, tinyPNG, result.GeneratedAttachments[0].FileContent)
 }

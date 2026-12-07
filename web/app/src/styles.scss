@@ -102,6 +102,27 @@ html:has(.app-layout) body {
   overflow-y: hidden;
 }
 
+/* [[Name]] entity links in memories and files (see core/utils/entity-links.ts): a link to the
+   entity's page once it resolves; a name with no entity stays text, marked with a dotted line. */
+.entity-link {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.entity-link--pending {
+  color: inherit;
+  cursor: inherit;
+}
+
+.entity-link--missing {
+  color: inherit;
+  text-decoration: underline dotted;
+  text-decoration-color: var(--text-muted);
+  cursor: help;
+}
+
 /* Mermaid diagrams in markdown (see core/utils/mermaid.helpers.ts): drawn in place of the code
    block, with a small toolbar; a wide diagram scrolls on its own, as display math does. */
 .mermaid-diagram {

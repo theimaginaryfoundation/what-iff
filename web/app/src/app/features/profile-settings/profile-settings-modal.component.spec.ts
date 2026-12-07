@@ -444,17 +444,47 @@ describe('ProfileSettingsModalComponent (open-source profile-only)', () => {
     expect(component.textSize()).toBe('default');
   });
 
-  it('places Export Data at the end of the settings form and opens Import & Export', async () => {
+  it('links to Import & Export just above Delete account', async () => {
     const fixture = TestBed.createComponent(ProfileSettingsModalComponent);
     await openAndWaitForProfile(fixture);
 
     const row = fixture.nativeElement.querySelector('.profile-settings__data-action') as HTMLElement;
-    expect(row.textContent).toContain('Export Data');
+    expect(row.textContent).toContain('Import & Export');
+    expect(row.textContent).toContain('import memories from a CSV');
+    expect(row.nextElementSibling?.tagName.toLowerCase()).toBe('app-delete-account-section');
     const button = row.querySelector('button') as HTMLButtonElement;
-    expect(button.textContent).toContain('Export');
+    expect(button.textContent).toContain('Open');
 
     button.click();
     expect(router.navigate).toHaveBeenCalledWith(['/data']);
+  });
+
+  describe('experimental memory extraction', () => {
+    function toggle(fixture: { nativeElement: HTMLElement }): HTMLInputElement {
+      return fixture.nativeElement.querySelector('[data-testid="extraction-loop-toggle"]') as HTMLInputElement;
+    }
+
+    it('shows the stored opt-in, off by default', async () => {
+      const fixture = TestBed.createComponent(ProfileSettingsModalComponent);
+      await openAndWaitForProfile(fixture);
+
+      expect(fixture.nativeElement.querySelector('[data-testid="extraction-loop"]')?.textContent).toContain('Memory (experimental)');
+      expect(toggle(fixture).checked).toBe(false);
+    });
+
+    it('saves the opt-in without dropping other preferences', async () => {
+      const fixture = TestBed.createComponent(ProfileSettingsModalComponent);
+      await openAndWaitForProfile(fixture);
+
+      toggle(fixture).click();
+      await fixture.whenStable();
+
+      expect(preferencesService.updateUserPreferences).toHaveBeenCalledWith(
+        expect.objectContaining({ default_model_id: 'model-1', experimental_memory_extraction_loop: true }),
+      );
+      fixture.detectChanges();
+      expect(toggle(fixture).checked).toBe(true);
+    });
   });
 
   describe('image generation', () => {

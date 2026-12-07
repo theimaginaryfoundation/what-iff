@@ -173,6 +173,26 @@ describe('CompactionLogPageComponent', () => {
         expect(text).toContain('User is allergic to shellfish.');
     });
 
+    it("labels a sandboxed thread's own scratchpad as this thread only", () => {
+        const snapshot = (id: string, content: string, chatId: string | null) => ({
+            id,
+            kind: 'scratchpad' as const,
+            chat_id: chatId,
+            personality_id: 'personality-9',
+            content,
+            created_at: '2026-08-11T12:00:00Z',
+        });
+        const shared: CompactionEvent = { ...event, id: 'checkpoint-3', old_scratchpad: snapshot('s1', 'old', null), new_scratchpad: snapshot('s2', 'new', null) };
+        const sandboxed: CompactionEvent = { ...event, id: 'checkpoint-4', old_scratchpad: snapshot('s3', 'old', 'chat-1'), new_scratchpad: snapshot('s4', 'new', 'chat-1') };
+        for (const [ev, label] of [[shared, '(personality-wide)'], [sandboxed, '(this thread only)']] as const) {
+            component.events.set([ev]);
+            fixture.detectChanges();
+            component.toggleExpanded(ev);
+            fixture.detectChanges();
+            expect(fixture.nativeElement.textContent).toContain(label);
+        }
+    });
+
     it('maps checkpoint reason codes to human-readable labels', () => {
         expect(component.checkpointReasonLabel('last_input_tokens (12000) >= 12000')).toBe('Input size limit reached');
         expect(component.checkpointReasonLabel('estimated_context_tokens (900000) >= 900000')).toBe('Conversation size limit reached');
@@ -208,6 +228,27 @@ describe('CompactionLogPageComponent', () => {
         fixture.detectChanges();
         expect(component.isSectionCollapsed(event, 'summary')).toBe(false);
         expect(fixture.nativeElement.textContent).toContain('Thread summary');
+    });
+
+    it('opened from a thread (?chat=), filters to it and expands its newest checkpoint', async () => {
+        const memoryService = TestBed.inject(MemoryService) as MockedObject<MemoryService>;
+        memoryService.listCompactionEvents.mockClear();
+        const older: CompactionEvent = { ...event, id: 'checkpoint-0', created_at: '2026-08-10T12:00:00Z' };
+        memoryService.listCompactionEvents.mockReturnValue(of({ results: [event, older], total_count: 2, page: 1 }));
+        await TestBed.inject(Router).navigate([], { queryParams: { chat: 'chat-1' } });
+
+        const linked = TestBed.createComponent(CompactionLogPageComponent);
+        linked.detectChanges();
+
+        expect(linked.componentInstance.selectedChatID()).toBe('chat-1');
+        expect(memoryService.listCompactionEvents).toHaveBeenCalledWith(1, 20, { chat_id: 'chat-1', personality_id: undefined });
+        expect(linked.componentInstance.isExpanded(event)).toBe(true);
+        expect(linked.componentInstance.isExpanded(older)).toBe(false);
+
+        linked.componentInstance.load(1);
+        linked.componentInstance.toggleExpanded(event);
+        linked.componentInstance.load(1);
+        expect(linked.componentInstance.isExpanded(event)).toBe(false);
     });
 
     it('opens the originating thread at the checkpoint message', () => {

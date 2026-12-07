@@ -51,6 +51,12 @@ type MCPServer struct {
 	ToolCount                  int         `json:"tool_count,omitempty"`
 	CreatedAt                  time.Time   `json:"created_at"`
 	UpdatedAt                  time.Time   `json:"updated_at"`
+
+	// FixedArguments is a JSON object merged into the arguments of every tools/call to the
+	// connector, over what the model sent, and hidden from the model's tool schemas (issue
+	// #561). It is stored unencrypted: credentials belong in the auth fields. Nil or empty
+	// means the connector sends nothing extra.
+	FixedArguments map[string]any `json:"fixed_arguments,omitempty"`
 }
 
 const (

@@ -1,3 +1,4 @@
+import { ContextDepth } from './context-depth.model';
 import { PersonalityVoice } from './speech.model';
 import { AgentLoop, ReasoningEffort } from './turn-settings.model';
 
@@ -39,6 +40,11 @@ export interface Personality {
   reasoning_effort?: ReasoningEffort | null;
   /** Agent loop for this personality's threads that set none of their own, like `reasoning_effort`. */
   agent_loop?: AgentLoop | null;
+  /**
+   * Context depth for this personality's threads that set none of their own (ADR 0x056); null is
+   * Standard. Read at each turn; not used in sandboxed threads.
+   */
+  context_depth?: ContextDepth | null;
   created_at: string;
   updated_at: string;
   stats: PersonalityUsageStats;
@@ -132,6 +138,8 @@ export interface UpdatePersonalityRequest {
   reasoning_effort?: ReasoningEffort | null;
   /** Omit to keep it (unlike most fields here); null clears it (back to the account default). */
   agent_loop?: AgentLoop | null;
+  /** Omit to keep it (unlike most fields here); null clears it (back to Standard). */
+  context_depth?: ContextDepth | null;
 }
 
 /**

@@ -997,7 +997,8 @@ func createMemoryImportTestSchema(t *testing.T, db *sql.DB) {
 			user_chats uuid NOT NULL,
 			reasoning_effort text,
 			agent_loop text,
-			voice_autoplay bool NULL
+			voice_autoplay bool NULL,
+			context_depth text NULL
 		)`,
 		`CREATE TABLE personalities (
 			id uuid PRIMARY KEY,
@@ -1020,7 +1021,8 @@ func createMemoryImportTestSchema(t *testing.T, db *sql.DB) {
 			reasoning_effort text,
 			agent_loop text,
 			voice_model_id uuid NULL, voice text NOT NULL DEFAULT '', voice_style text NOT NULL DEFAULT '',
-			voice_autoplay bool NOT NULL DEFAULT false
+			voice_autoplay bool NOT NULL DEFAULT false,
+			context_depth text NULL
 		)`,
 		`CREATE TABLE memories (
 			id uuid PRIMARY KEY,

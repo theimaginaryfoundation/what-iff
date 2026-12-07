@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
+	entchat "github.com/theimaginaryfoundation/what-iff/ent/chat"
 	entsnap "github.com/theimaginaryfoundation/what-iff/ent/checkpointsnapshot"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 )
@@ -48,7 +49,8 @@ func createCompactionEventTestSchema(t *testing.T, db *sql.DB) {
 			old_summary_id uuid,
 			new_summary_id uuid,
 			old_scratchpad_id uuid,
-			new_scratchpad_id uuid
+			new_scratchpad_id uuid,
+			extraction_log json
 		)`,
 	}
 	for _, stmt := range statements {
@@ -285,4 +287,49 @@ func TestRevertCheckpointSnapshotScratchpad(t *testing.T) {
 	p, err := ds.dbClient.Personality.Get(ctx, personalityID)
 	require.NoError(t, err)
 	require.Equal(t, "known good scratch", p.Scratchpad, "scratchpad reverted to the snapshot content")
+}
+
+// A sandboxed chat's checkpoint snapshots its own scratchpad, keyed by chat and personality, and a
+// revert writes it back to that sandbox, never to the personality's scratchpad; once the chat has
+// left the sandbox the revert is refused.
+func TestRevertCheckpointSnapshotSandboxScratchpad(t *testing.T) {
+	ds, cleanup := newCompactionEventTestDatastore(t)
+	defer cleanup()
+
+	ctx := context.Background()
+	userID := uuid.New()
+	chatID := uuid.New()
+	personalityID := uuid.New()
+	require.NoError(t, insertMemoryMergeTestUser(t, ds, userID))
+	require.NoError(t, insertMemoryMergeTestChat(t, ds, userID, chatID))
+	insertCompactionTestPersonality(t, ds, userID, personalityID, "personality scratch")
+	require.NoError(t, ds.dbClient.Chat.Update().Where(entchat.ID(chatID)).SetContextScope(entchat.ContextScopeSandbox).Exec(ctx))
+	require.NoError(t, ds.UpdateSandboxScratchpad(ctx, userID, chatID, personalityID, "sandbox now"))
+
+	ev, err := ds.CreateCompactionEvent(ctx, userID, models.CompactionEventInput{
+		ChatID:            chatID,
+		PersonalityID:     &personalityID,
+		OldScratchpad:     "sandbox before",
+		NewScratchpad:     "sandbox now",
+		HasScratchpad:     true,
+		SandboxScratchpad: true,
+	})
+	require.NoError(t, err)
+	require.NotNil(t, ev.OldScratchpad)
+	require.NotNil(t, ev.OldScratchpad.ChatID, "a sandbox scratchpad snapshot names its chat")
+	require.Equal(t, chatID, *ev.OldScratchpad.ChatID)
+
+	_, err = ds.RevertCheckpointSnapshot(ctx, userID, ev.OldScratchpad.ID)
+	require.NoError(t, err)
+	got, err := ds.GetSandboxScratchpad(ctx, userID, chatID, personalityID)
+	require.NoError(t, err)
+	require.Equal(t, "sandbox before", got)
+	p, err := ds.dbClient.Personality.Get(ctx, personalityID)
+	require.NoError(t, err)
+	require.Equal(t, "personality scratch", p.Scratchpad, "the personality's scratchpad is untouched")
+
+	// After the chat leaves the sandbox, its sandbox snapshots cannot be restored anywhere.
+	require.NoError(t, ds.dbClient.Chat.Update().Where(entchat.ID(chatID)).SetContextScope(entchat.ContextScopeAccount).Exec(ctx))
+	_, err = ds.RevertCheckpointSnapshot(ctx, userID, ev.NewScratchpad.ID)
+	require.ErrorIs(t, err, ErrChatNotSandboxed)
 }

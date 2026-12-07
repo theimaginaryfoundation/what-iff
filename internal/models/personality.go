@@ -47,9 +47,12 @@ type Personality struct {
 	// TurnSettingValues are this personality's reasoning effort and agent loop (ADR 0x026). They
 	// seed a new thread with this personality, over the account default. Full replace on update.
 	TurnSettingValues
-	CreatedAt time.Time             `json:"created_at"`
-	UpdatedAt time.Time             `json:"updated_at"`
-	Stats     PersonalityUsageStats `json:"stats"`
+	// ContextDepth is how much a turn with this personality retrieves (ADR 0x056); nil is standard.
+	// A thread can override it (Chat.ContextDepth). On a PUT, an omitted context_depth is kept.
+	ContextDepth *ContextDepth         `json:"context_depth"`
+	CreatedAt    time.Time             `json:"created_at"`
+	UpdatedAt    time.Time             `json:"updated_at"`
+	Stats        PersonalityUsageStats `json:"stats"`
 	// CharacterCard is the verbatim `data` object of the character card (SillyTavern) this
 	// personality was imported from. It is a create-time input only: it never appears in API
 	// responses and is never filled when reading a personality (it can be large and the hot paths

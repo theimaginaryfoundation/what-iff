@@ -316,7 +316,8 @@ func (a *Agent) handleEphemeralPrompt(
 		}
 	}
 	// The memory load shows live on the run's ticket, as on a user's turn.
-	chatCtx, err := a.prepareChatContextOn(ctx, userID, ephemeralUserMessage, a.newMemoryLoadProgress(draftJob), model)
+	// A job's context is what its parameters say: its turns retrieve at standard depth (ADR 0x056).
+	chatCtx, err := a.prepareChatContextOn(withStandardRetrieval(ctx), userID, ephemeralUserMessage, a.newMemoryLoadProgress(draftJob), model)
 	if err != nil {
 		return nil, err
 	}
@@ -331,7 +332,14 @@ func (a *Agent) handleEphemeralPrompt(
 		if err == nil && personality != nil {
 			chatCtx.chat.PersonalityID = personality.ID
 			chatCtx.chat.SystemPrompt = personality.SystemPrompt
-			if !chatCtx.chat.IsSandboxed() { // see datastore.toChatModel: no scratchpad in a sandboxed chat
+			if chatCtx.chat.IsSandboxed() {
+				// A sandboxed chat reads its own scratchpad for the personality, never the personality's.
+				chatCtx.chat.Scratchpad, err = a.ds.GetSandboxScratchpad(ctx, userID, chatCtx.chat.ID, personality.ID)
+				if err != nil {
+					a.logger.Warn("failed to load sandbox scratchpad for job personality", zap.Error(err))
+					chatCtx.chat.Scratchpad = ""
+				}
+			} else {
 				chatCtx.chat.Scratchpad = personality.Scratchpad
 			}
 		}

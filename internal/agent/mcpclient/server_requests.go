@@ -42,22 +42,6 @@ const (
 	maxElicitationsPerCall = 5
 )
 
-// clientCapabilities is what the client tells servers it supports in initialize: elicitation in
-// both modes, and the MCP Apps extension (ui:// HTML resources rendered in the chat).
-func clientCapabilities() map[string]any {
-	return map[string]any{
-		"elicitation": map[string]any{
-			"form": map[string]any{},
-			"url":  map[string]any{},
-		},
-		"extensions": map[string]any{
-			MCPAppsExtension: map[string]any{
-				"mimeTypes": []string{MCPAppMIMEType},
-			},
-		},
-	}
-}
-
 // ElicitationRequest is an elicitation/create request's params.
 type ElicitationRequest struct {
 	// Mode is "form" (the default when empty) or "url".

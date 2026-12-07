@@ -1,0 +1,82 @@
+<ui-modal [open]="true" labelledBy="memory-import-title" size="lg" [dismissible]="!importing()" (dismiss)="requestClose()">
+  <h3 id="memory-import-title" modal-header class="text-base font-semibold text-text-primary">Bulk import memories</h3>
+
+  <div class="memory-import">
+    <p class="memory-import__intro">
+      Add many memories at once from a CSV file (Excel, Google Sheets and Numbers can all save one). Download the
+      template, replace the example rows with your own, one memory per row, save it as CSV, then choose the file. You
+      can review every row before anything is saved.
+    </p>
+
+    <details class="memory-import__columns">
+      <summary>Columns</summary>
+      <ul>
+        <li><code>content</code>: the memory (required).</li>
+        <li>
+          <code>level</code>: <code>user</code> (every personality), <code>personality</code> or <code>thread</code>.
+          Leave it blank to go by the next two columns.
+        </li>
+        <li><code>personality</code>: a personality's name, for level <code>personality</code>.</li>
+        <li><code>thread_id</code>: the ID at the end of a thread's address, for level <code>thread</code>.</li>
+        <li><code>confidence</code>: <code>low</code>, <code>medium</code> or <code>high</code> (optional).</li>
+        <li><code>starred</code>: <code>true</code> or <code>false</code> (optional).</li>
+      </ul>
+      <p>Up to {{ maxRows }} memories per file. Rows with a problem are listed and skipped.</p>
+    </details>
+
+    <div class="memory-import__actions">
+      <ui-button variant="secondary" size="sm" (activate)="downloadTemplate()">Download template</ui-button>
+      <ui-button variant="secondary" size="sm" [disabled]="importing()" (activate)="fileInput.click()">
+        {{ fileName() ? "Choose another file" : "Choose CSV file" }}
+      </ui-button>
+      <input
+        #fileInput
+        type="file"
+        accept=".csv,text/csv"
+        class="memory-import__file"
+        aria-label="CSV file to import"
+        data-testid="memory-import-file"
+        (change)="onFileSelected($event)"
+      />
+      @if (fileName(); as name) {
+        <span class="memory-import__file-name">{{ name }}</span>
+      }
+    </div>
+
+    @if (fileError(); as error) {
+      <p class="memory-import__error" role="alert">{{ error }}</p>
+    }
+
+    @if (rows().length > 0) {
+      <p class="memory-import__summary" role="status">{{ summary() }}</p>
+      <ol class="memory-import__rows" aria-label="Rows in the file">
+        @for (row of rowViews(); track row.rowNumber) {
+          <li class="memory-import__row">
+            <div class="memory-import__row-head">
+              <span class="memory-import__row-number">Row {{ row.rowNumber }}</span>
+              <ui-badge [intent]="row.intent">{{ row.statusLabel }}</ui-badge>
+              @if (row.targetLabel) {
+                <span class="memory-import__target">{{ row.targetLabel }}</span>
+              }
+            </div>
+            <p class="memory-import__content">{{ row.excerpt }}</p>
+            @if (row.message) {
+              <p class="memory-import__row-error">{{ row.message }}</p>
+            }
+          </li>
+        }
+      </ol>
+    }
+  </div>
+
+  <div modal-footer class="flex justify-end gap-2">
+    <ui-button variant="secondary" size="sm" [disabled]="importing()" (activate)="requestClose()">
+      {{ finished() ? "Done" : "Cancel" }}
+    </ui-button>
+    @if (!finished()) {
+      <ui-button variant="primary" size="sm" [disabled]="!canImport()" [loading]="importing()" (activate)="startImport()">
+        Import {{ readyRows().length }} {{ readyRows().length === 1 ? "memory" : "memories" }}
+      </ui-button>
+    }
+  </div>
+</ui-modal>

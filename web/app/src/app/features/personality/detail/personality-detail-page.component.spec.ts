@@ -300,7 +300,7 @@ describe('PersonalityDetailPageComponent', () => {
       const [effort, loop] = selects();
       expect(effort.value).toBe('low');
       expect(loop.value).toBe('advanced');
-      expect(fixture.componentInstance.turnSettings()).toEqual({ reasoning_effort: 'low', agent_loop: 'advanced' });
+      expect(fixture.componentInstance.turnSettings()).toEqual({ reasoning_effort: 'low', agent_loop: 'advanced', context_depth: null });
     });
 
     it('saves a reasoning effort immediately, keeping the rest of the saved personality', () => {
@@ -317,6 +317,19 @@ describe('PersonalityDetailPageComponent', () => {
       expect(fixture.componentInstance.turnSettingsUpdating()).toBe(false);
       expect(fixture.componentInstance.personality()?.reasoning_effort).toBe('high');
       expect(fixture.componentInstance.turnSettings().reasoning_effort).toBe('high');
+    });
+
+    it('saves a context depth immediately and leaves the turn settings out', () => {
+      const saved = makePersonality({ context_depth: 'extended' });
+      vi.mocked(personalityService.updatePersonality).mockReturnValue(of(saved));
+      fixture.detectChanges();
+
+      choose(selects()[2], 'extended');
+
+      const request = vi.mocked(personalityService.updatePersonality).mock.lastCall![1];
+      expect(request.context_depth).toBe('extended');
+      expect('reasoning_effort' in request).toBe(false);
+      expect(fixture.componentInstance.turnSettings().context_depth).toBe('extended');
     });
 
     it('saves an agent loop immediately and clears it back to the account default', () => {
@@ -355,7 +368,7 @@ describe('PersonalityDetailPageComponent', () => {
           type: 'danger',
         }),
       );
-      expect(fixture.componentInstance.turnSettings()).toEqual({ reasoning_effort: 'low', agent_loop: null });
+      expect(fixture.componentInstance.turnSettings()).toEqual({ reasoning_effort: 'low', agent_loop: null, context_depth: null });
       expect(fixture.componentInstance.turnSettingsUpdating()).toBe(false);
     });
 
@@ -364,7 +377,7 @@ describe('PersonalityDetailPageComponent', () => {
 
       fixture.componentInstance.setDraftField('reasoning_effort', 'medium');
       fixture.componentInstance.setDraftField('agent_loop', 'advanced');
-      expect(fixture.componentInstance.turnSettings()).toEqual({ reasoning_effort: 'medium', agent_loop: 'advanced' });
+      expect(fixture.componentInstance.turnSettings()).toEqual({ reasoning_effort: 'medium', agent_loop: 'advanced', context_depth: null });
       fixture.componentInstance.saveEditor();
 
       const request = vi.mocked(personalityService.updatePersonality).mock.lastCall![1];

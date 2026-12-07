@@ -68,6 +68,10 @@ func NormalizeAndValidatePersonality(p *Personality) error {
 		return &PersonalityValidationError{Message: err.Error()}
 	}
 	p.TurnSettingValues = p.TurnSettingValues.Normalized()
+	if err := ValidateContextDepth(p.ContextDepth); err != nil {
+		return &PersonalityValidationError{Message: err.Error()}
+	}
+	p.ContextDepth = NormalizedContextDepth(p.ContextDepth)
 	return nil
 }
 

@@ -331,7 +331,8 @@ func newMCPLifecycleAgentFixture(t *testing.T, serverURL string) (*Agent, *chatC
 			user_chats uuid NOT NULL,
 			reasoning_effort text,
 			agent_loop text,
-			voice_autoplay bool NULL
+			voice_autoplay bool NULL,
+			context_depth text NULL
 		)`,
 		`CREATE TABLE mcp_servers (
 			id uuid PRIMARY KEY,
@@ -353,6 +354,7 @@ func newMCPLifecycleAgentFixture(t *testing.T, serverURL string) (*Agent, *chatC
 			oauth_iss_param_supported bool NOT NULL DEFAULT false,
 			oauth_client_registration text NOT NULL DEFAULT '',
 			oauth_token_auth_method text NOT NULL DEFAULT '',
+			fixed_arguments json,
 			oauth_access_token text,
 			oauth_refresh_token text,
 			oauth_access_token_expires_at datetime,

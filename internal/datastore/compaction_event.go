@@ -122,14 +122,20 @@ func (d *Datastore) CreateCompactionEvent(ctx context.Context, userID uuid.UUID,
 		SetOldSummaryID(oldSummary.ID).
 		SetLoadedMemories(toEntLoadedMemories(input.LoadedMemories))
 
-	// Scratchpad snapshots only exist when the checkpoint had a personality to update.
+	// Scratchpad snapshots only exist when the checkpoint had a personality to update. A sandboxed
+	// chat's scratchpad is its own, so its snapshots carry the chat as well as the personality
+	// (a personality's own scratchpad snapshots have no chat).
 	if input.HasScratchpad && input.PersonalityID != nil {
-		oldScratch, err := d.getOrCreateCheckpointSnapshotTx(ctx, tx, userID, entsnap.KindScratchpad, nil, input.PersonalityID, input.OldScratchpad)
+		var scratchpadChatID *uuid.UUID
+		if input.SandboxScratchpad {
+			scratchpadChatID = &chatID
+		}
+		oldScratch, err := d.getOrCreateCheckpointSnapshotTx(ctx, tx, userID, entsnap.KindScratchpad, scratchpadChatID, input.PersonalityID, input.OldScratchpad)
 		if err != nil {
 			_ = tx.Rollback()
 			return nil, err
 		}
-		newScratch, err := d.getOrCreateCheckpointSnapshotTx(ctx, tx, userID, entsnap.KindScratchpad, nil, input.PersonalityID, input.NewScratchpad)
+		newScratch, err := d.getOrCreateCheckpointSnapshotTx(ctx, tx, userID, entsnap.KindScratchpad, scratchpadChatID, input.PersonalityID, input.NewScratchpad)
 		if err != nil {
 			_ = tx.Rollback()
 			return nil, err
@@ -178,6 +184,27 @@ func (d *Datastore) AppendCompactionEventCreatedMemories(ctx context.Context, us
 		return err
 	}
 	return tx.Commit()
+}
+
+// SetCompactionEventExtractionLog writes a checkpoint's extraction self-notes log (ADR 0x058) onto
+// its compaction audit record, replacing what was there. The extraction loop is the log's only
+// writer and only ever adds to it, writing the whole log after each round, so a replace never
+// loses an entry. A missing or pruned event is ErrCompactionEventNotFound.
+func (d *Datastore) SetCompactionEventExtractionLog(ctx context.Context, userID, eventID uuid.UUID, log *models.ExtractionLog) error {
+	if log == nil {
+		return nil
+	}
+	n, err := d.dbClient.CompactionEvent.Update().
+		Where(entcompaction.ID(eventID), entcompaction.UserID(userID)).
+		SetExtractionLog(log).
+		Save(ctx)
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return ErrCompactionEventNotFound
+	}
+	return nil
 }
 
 // appendCompactionEventCreatedMemoriesTx uses Ent's sqljson.Append so concurrent writers for the
@@ -362,7 +389,8 @@ func (d *Datastore) populateCompactionEventChatNames(ctx context.Context, userID
 
 // RevertCheckpointSnapshot restores a snapshot's content to the live summary or scratchpad it came
 // from. Summary snapshots restore Chat.checkpoint_summary; scratchpad snapshots restore
-// Personality.scratchpad (which is shared across that personality's chats). Snapshot rows are never
+// Personality.scratchpad (which is shared across that personality's chats), or, for a snapshot
+// that also names a chat, that sandboxed chat's own scratchpad. Snapshot rows are never
 // mutated or deleted — reverting only rewrites the live value.
 func (d *Datastore) RevertCheckpointSnapshot(ctx context.Context, userID, snapshotID uuid.UUID) (*models.CheckpointSnapshot, error) {
 	tx, err := d.dbClient.Tx(ctx)
@@ -409,6 +437,16 @@ func (d *Datastore) RevertCheckpointSnapshot(ctx context.Context, userID, snapsh
 		if snap.PersonalityID == nil {
 			_ = tx.Rollback()
 			return nil, ErrCheckpointSnapshotOwnerMissing
+		}
+		if snap.ChatID != nil {
+			// A sandboxed chat's own scratchpad. It goes back to that sandbox only: a chat that has
+			// since left the sandbox refuses (ErrChatNotSandboxed) rather than taking it into the
+			// personality's scratchpad.
+			if err := upsertSandboxScratchpadTx(ctx, tx, userID, *snap.ChatID, *snap.PersonalityID, snap.Content); err != nil {
+				_ = tx.Rollback()
+				return nil, err
+			}
+			break
 		}
 		updated, err := tx.Personality.Update().
 			Where(entpersonality.ID(*snap.PersonalityID), entpersonality.HasUserWith(user.ID(userID))).
@@ -492,6 +530,7 @@ func toCompactionEventModel(row *ent.CompactionEvent) *models.CompactionEvent {
 		Reason:             row.Reason,
 		LoadedMemories:     loadedMemoriesToModel(row.LoadedMemories),
 		CreatedMemories:    loadedMemoriesToModel(row.CreatedMemories),
+		ExtractionLog:      row.ExtractionLog,
 		CreatedAt:          row.CreatedAt,
 		UpdatedAt:          row.UpdatedAt,
 	}

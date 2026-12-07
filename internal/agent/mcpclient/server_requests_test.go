@@ -114,10 +114,18 @@ func (f *fakeElicitor) Elicit(ctx context.Context, _ *models.MCPServer, toolName
 
 func callGreet(t *testing.T, srvURL string, ctx context.Context) (CallToolResult, error) {
 	t.Helper()
+	return callGreetWith(t, srvURL, ctx, AttendedFeatures)
+}
+
+// callGreetWith is callGreet on a turn with features (callGreet is an attended one). The zero
+// ClientFeatures is an unattended turn: it claims neither elicitation nor views.
+func callGreetWith(t *testing.T, srvURL string, ctx context.Context, features ClientFeatures) (CallToolResult, error) {
+	t.Helper()
 	c := New(loopbackHTTPClient(), nil)
 	server := &models.MCPServer{ID: uuid.New(), Name: "greeter", ServerURL: srvURL, AuthMode: models.MCPServerAuthModeHeader}
 	servers := []*models.MCPServer{server}
 	sessions := make(SessionState)
+	sessions.SetClientFeatures(features)
 	res, err := c.DiscoverToolsWithSessionState(context.Background(), uuid.New(), servers, sessions)
 	require.NoError(t, err)
 	return c.CallToolByFullNameWithSessionStateDetailed(ctx, servers, res.Tools[0].FullName, json.RawMessage(`{}`), sessions)
