@@ -1,0 +1,132 @@
+import { provideZonelessChangeDetection } from '@angular/core';
+import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { of, throwError } from 'rxjs';
+
+import { AgentPromptResponse } from '../../../../core/models/job.model';
+import { MCPServer } from '../../../../core/models/mcp-server.model';
+import { AccessGate } from '../../../../core/services/access-gate';
+import { MCPServerService } from '../../../../core/services/mcp-server.service';
+import { ConnectorSetupCardComponent } from './connector-setup-card.component';
+
+describe('ConnectorSetupCardComponent', () => {
+  const server: MCPServer = {
+    id: 'connector-1', user_id: 'user-1', name: 'Tracker', description: 'Issues',
+    server_url: 'https://mcp.example.com/mcp', auth_mode: 'header', status: 'active',
+    default_enabled: false, created_at: '', updated_at: '',
+  };
+  const api = {
+    createMCPServer: vi.fn(),
+    getMCPServer: vi.fn(),
+    testMCPServerConnection: vi.fn(),
+    listActiveForChat: vi.fn(),
+    addToChat: vi.fn(),
+    discoverOAuth: vi.fn(),
+    startOAuth: vi.fn(),
+  };
+  let fixture: ComponentFixture<ConnectorSetupCardComponent>;
+  let card: ConnectorSetupCardComponent;
+  let answers: AgentPromptResponse[];
+
+  beforeEach(async () => {
+    vi.resetAllMocks();
+    api.createMCPServer.mockReturnValue(of(server));
+    api.getMCPServer.mockReturnValue(of(server));
+    api.testMCPServerConnection.mockReturnValue(of({ pass: true, tool_count: 2 }));
+    api.listActiveForChat.mockReturnValue(of([]));
+    api.addToChat.mockReturnValue(of(undefined));
+    await TestBed.configureTestingModule({
+      imports: [ConnectorSetupCardComponent],
+      providers: [
+        provideZonelessChangeDetection(),
+        { provide: MCPServerService, useValue: api },
+        { provide: AccessGate, useValue: { hasAccess: () => of(true) } },
+      ],
+    }).compileComponents();
+    fixture = TestBed.createComponent(ConnectorSetupCardComponent);
+    fixture.componentRef.setInput('payload', {
+      kind: 'connector_setup', title: server.name, message: server.description, url: server.server_url,
+    });
+    fixture.componentRef.setInput('chatId', 'chat-1');
+    card = fixture.componentInstance;
+    answers = [];
+    card.answer.subscribe(answer => answers.push(answer));
+    fixture.detectChanges();
+  });
+
+  it('does not create, authenticate or attach on render', () => {
+    expect(api.createMCPServer).not.toHaveBeenCalled();
+    expect(api.startOAuth).not.toHaveBeenCalled();
+    expect(api.addToChat).not.toHaveBeenCalled();
+    expect(answers).toEqual([]);
+  });
+
+  it('keeps the token in the connector API and attaches only after an explicit successful test', async () => {
+    card.changeMode('header');
+    card.token.set('Bearer test-only-token');
+    await card.create();
+    expect(api.createMCPServer).toHaveBeenCalledWith(expect.objectContaining({
+      authentication: 'Bearer test-only-token', default_enabled: false, unattended_writes: 'read_only',
+    }));
+    expect(card.token()).toBe('');
+    expect(answers).toEqual([]);
+    await card.attach();
+    expect(api.addToChat).not.toHaveBeenCalled();
+    await card.test();
+    expect(card.verified()).toBe(true);
+    expect(api.addToChat).not.toHaveBeenCalled();
+    await card.attach();
+    expect(api.addToChat).toHaveBeenCalledWith('chat-1', server.id);
+    expect(answers).toEqual([{ action: 'accept' }]);
+  });
+
+  it('does not create a second connector or reattach an existing association', async () => {
+    card.changeMode('header');
+    await card.create();
+    await card.create();
+    expect(api.createMCPServer).toHaveBeenCalledTimes(1);
+    await card.test();
+    api.listActiveForChat.mockReturnValue(of([server]));
+    await card.attach();
+    expect(api.addToChat).not.toHaveBeenCalled();
+    expect(answers).toEqual([{ action: 'accept' }]);
+  });
+
+  it('keeps a failed test recoverable and does not attach', async () => {
+    card.changeMode('header');
+    await card.create();
+    api.testMCPServerConnection.mockReturnValue(of({ pass: false, tool_count: 0 }));
+    await card.test();
+    expect(card.verified()).toBe(false);
+    await card.attach();
+    expect(api.addToChat).not.toHaveBeenCalled();
+    expect(answers).toEqual([]);
+    api.testMCPServerConnection.mockReturnValue(of({ pass: true, tool_count: 2 }));
+    await card.test();
+    expect(card.verified()).toBe(true);
+  });
+
+  it('does not echo API errors which might contain a credential', async () => {
+    card.changeMode('header');
+    api.createMCPServer.mockReturnValue(throwError(() => new Error('private-token')));
+    await card.create();
+    expect(card.error()).not.toContain('private-token');
+    expect(card.saved()).toBeNull();
+  });
+
+  it('requires discovery before automatic OAuth creation', async () => {
+    const oauth = { ...server, auth_mode: 'oauth' as const };
+    api.createMCPServer.mockReturnValue(of(oauth));
+    api.discoverOAuth.mockReturnValue(of({
+      issuer: 'https://auth.example.com', scopes: ['read'], registration: 'dynamic',
+    }));
+    await card.create();
+    expect(api.createMCPServer).not.toHaveBeenCalled();
+    await card.discover();
+    await card.create();
+    expect(api.createMCPServer).toHaveBeenCalledWith(expect.objectContaining({
+      auth_mode: 'oauth', oauth_auto: true, default_enabled: false,
+    }));
+    expect(api.startOAuth).not.toHaveBeenCalled();
+    expect(answers).toEqual([]);
+  });
+});
