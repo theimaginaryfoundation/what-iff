@@ -43,7 +43,8 @@ func (a *Agent) getSubagentMCPFunctionToolSpecs(ctx context.Context, userID uuid
 			zap.Error(err))
 		return nil, nil
 	}
-	return keepAllowlisted(a.discoverMCPFunctionToolSpecs(ctx, userID, servers, nil), allowed), servers
+	specs, _ := a.discoverMCPFunctionToolSpecs(ctx, userID, servers, nil)
+	return keepAllowlisted(specs, allowed), servers
 }
 
 // prepareTurnMCPToolSpecs returns all discoverable MCP tool definitions for this
@@ -73,7 +74,10 @@ func (a *Agent) prepareTurnMCPToolSpecs(ctx context.Context, chatCtx *chatContex
 	}
 	// Register all discoverable MCP tool definitions for the turn so that
 	// load_tools/unload_tools changes take effect on the next loop round.
-	specs := a.discoverMCPFunctionToolSpecs(ctx, userID, servers, sessionStateFromChatContext(chatCtx))
+	specs, withheld := a.discoverMCPFunctionToolSpecs(ctx, userID, servers, sessionStateFromChatContext(chatCtx))
+	if chatCtx != nil {
+		chatCtx.withheldMCPTools = withheld
+	}
 	return specs
 }
 
@@ -146,9 +150,9 @@ func (a *Agent) resolveChatMCPServers(ctx context.Context, userID, chatID uuid.U
 	return servers, nil
 }
 
-func (a *Agent) discoverMCPFunctionToolSpecs(ctx context.Context, userID uuid.UUID, servers []*models.MCPServer, sessions mcpclient.SessionState) []agenttools.FunctionToolSpec {
+func (a *Agent) discoverMCPFunctionToolSpecs(ctx context.Context, userID uuid.UUID, servers []*models.MCPServer, sessions mcpclient.SessionState) ([]agenttools.FunctionToolSpec, map[string]string) {
 	if a.mcpClient == nil || len(servers) == 0 {
-		return nil
+		return nil, nil
 	}
 	out, discoverErr := a.mcpClient.DiscoverToolsWithSessionState(ctx, userID, servers, sessions)
 	if discoverErr != nil {
@@ -168,13 +172,15 @@ func (a *Agent) discoverMCPFunctionToolSpecs(ctx context.Context, userID uuid.UU
 		}
 	}
 	unattended := sessions.Unattended()
+	withheld := map[string]string{}
 	for _, t := range out.Tools {
 		// The connector's status counts every tool; a turn nobody watches is offered only what
-		// the connector's Unattended writes setting allows (ADR 0x061 §2). A call to one left
+		// the connector's unattended_writes setting allows (ADR 0x061 §2). A call to one left
 		// out is refused by the client as well.
 		healthy[t.ConnectorID] = true
 		countByConnector[t.ConnectorID]++
 		if s := byID[t.ConnectorID]; unattended && s != nil && !t.AllowedUnattended(s.UnattendedWrites) {
+			withheld[t.FullName] = mcpclient.UnattendedRefusal(s, t.Name).Error()
 			continue
 		}
 		props := t.Properties
@@ -207,7 +213,7 @@ func (a *Agent) discoverMCPFunctionToolSpecs(ctx context.Context, userID uuid.UU
 		_ = a.ds.UpdateMCPServerRuntimeState(ctx, userID, s.ID, s.Status, s.StatusReason, 0, &now, s.LastHealthyAt)
 	}
 
-	return specs
+	return specs, withheld
 }
 
 // cutToolListReason is the connector's status reason when its tools/list stopped at a cap (ADR

@@ -43,6 +43,8 @@ Each connector gets **Unattended writes**, which applies only to unattended turn
 
 - The default is `allow`, so nothing changes on upgrade.
 - A tool the setting excludes is left out of the tools offered on that turn, and a call to it anyway is refused with a tool error naming the setting.
+  `load_tools` doesn't load it either: it says which tools it held back and why.
+  Every one of these messages uses the form's words, the setting "When nobody is watching" and its chosen value, so the model can tell the owner what to change and where.
 - Attended turns are not affected.
 - The help text speaks of "when nobody is watching" (relays, scheduled jobs, subagents), not of relays alone: content an agent reads can steer it as well as people can.
 

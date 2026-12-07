@@ -28,12 +28,20 @@ func (t ConnectorTool) AllowedUnattended(setting string) bool {
 	}
 }
 
-// unattendedRefusal is the tool error a refused call gets, naming the setting so the model can
-// say why, and the owner knows where to change it.
-func unattendedRefusal(server *models.MCPServer, tool string) error {
-	what := "tools marked read-only"
+// UnattendedRule says what a connector's unattended_writes setting allows, in the form's own words
+// for the setting and its value, so the model can tell the owner exactly what to change and where.
+func UnattendedRule(server *models.MCPServer) string {
+	value, allows := "Only read", "only tools the server marks read-only"
 	if server.UnattendedWrites == models.MCPUnattendedWritesNonDestructive {
-		what = "read-only and non-destructive tools"
+		value, allows = "Run tools that don't delete or overwrite", "only tools that don't delete or overwrite"
 	}
-	return fmt.Errorf("tool %q was not run: the %q connector allows only %s when nobody is watching (its Unattended writes setting)", tool, server.Name, what)
+	return fmt.Sprintf("the %q connector's \"When nobody is watching\" setting is %q, so a turn nobody is watching "+
+		"(a scheduled job, a chat relay or a subagent) can run %s. The connector's owner can change this in its settings",
+		server.Name, value, allows)
+}
+
+// UnattendedRefusal is the error for a tool the connector's unattended_writes setting keeps from
+// a turn nobody is watching, whether the model calls it or guesses its name.
+func UnattendedRefusal(server *models.MCPServer, tool string) error {
+	return fmt.Errorf("tool %q was not run: %s", tool, UnattendedRule(server))
 }

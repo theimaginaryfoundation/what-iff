@@ -322,7 +322,7 @@ func (c *Client) CallToolByFullNameWithSessionStateDetailed(ctx context.Context,
 		}
 	}
 	if sessions.Unattended() && !found.AllowedUnattended(server.UnattendedWrites) {
-		return CallToolResult{}, unattendedRefusal(server, original)
+		return CallToolResult{}, UnattendedRefusal(server, original)
 	}
 	if c.appOnlyTool(server, original, sessions) {
 		return CallToolResult{}, fmt.Errorf("tool %q is only for its MCP App, not for the model", original)

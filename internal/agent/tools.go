@@ -64,6 +64,16 @@ func (c *chatContext) setOfferedTools(names map[string]struct{}) {
 	c.offeredTools = names
 }
 
+// withheldMCPTool returns the refusal for an MCP tool this turn was not offered because of its
+// connector's unattended_writes setting.
+func (c *chatContext) withheldMCPTool(name string) (string, bool) {
+	if c == nil {
+		return "", false
+	}
+	reason, ok := c.withheldMCPTools[name]
+	return reason, ok
+}
+
 // toolOffered reports whether the model was offered the named tool. It fails closed: a context
 // that never recorded an offered set offers nothing.
 func (c *chatContext) toolOffered(name string) bool {

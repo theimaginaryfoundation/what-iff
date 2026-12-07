@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/theimaginaryfoundation/what-iff/internal/agent/mcpclient"
+	"github.com/theimaginaryfoundation/what-iff/internal/agent/provider"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 )
 
@@ -65,13 +66,17 @@ func TestDiscoverMCPTools_UnattendedTurnsGetWhatTheSettingAllows(t *testing.T) {
 				sessions = make(mcpclient.SessionState)
 				sessions.SetClientFeatures(mcpclient.AttendedFeatures)
 			}
-			specs := a.discoverMCPFunctionToolSpecs(context.Background(), uuid.New(), []*models.MCPServer{server}, sessions)
+			specs, withheld := a.discoverMCPFunctionToolSpecs(context.Background(), uuid.New(), []*models.MCPServer{server}, sessions)
 			var got []string
 			for _, s := range specs {
 				got = append(got, s.Name[strings.LastIndex(s.Name, "__")+2:])
+				assert.NotContains(t, withheld, s.Name, "an offered tool is not withheld")
 			}
 			sort.Strings(got)
 			assert.Equal(t, tc.want, got)
+			for name, reason := range withheld {
+				assert.Contains(t, reason, `"When nobody is watching" setting`, name)
+			}
 		})
 	}
 }
@@ -89,7 +94,7 @@ func TestCallMCPTool_UnattendedRefusesWhatTheSettingExcludes(t *testing.T) {
 	}
 
 	_, err = c.CallToolByFullNameWithSessionStateDetailed(context.Background(), servers, full["wipe"], json.RawMessage(`{}`), make(mcpclient.SessionState))
-	require.ErrorContains(t, err, "Unattended writes", "an unannotated tool counts as destructive")
+	require.ErrorContains(t, err, `"When nobody is watching" setting is "Run tools that don't delete or overwrite"`, "an unannotated tool counts as destructive")
 	_, err = c.CallToolByFullNameWithSessionStateDetailed(context.Background(), servers, full["tag"], json.RawMessage(`{}`), make(mcpclient.SessionState))
 	require.NoError(t, err)
 
@@ -102,4 +107,59 @@ func TestCallMCPTool_UnattendedRefusesWhatTheSettingExcludes(t *testing.T) {
 func TestCutToolListReason(t *testing.T) {
 	assert.Empty(t, cutToolListReason(0))
 	assert.Contains(t, cutToolListReason(1000), "first 1000")
+}
+
+func readOnlyConnector(s *models.MCPServer) { s.UnattendedWrites = models.MCPUnattendedWritesReadOnly }
+
+// The test server's tools carry no annotations, so a read-only connector withholds all of them
+// from a turn nobody watches.
+func TestLoadTools_UnattendedNamesTheSettingInsteadOfLoading(t *testing.T) {
+	ctx := context.Background()
+	srv := newTestMCPRPCServer()
+	defer srv.Close()
+	agent, chatCtx, serverID, cleanup := newMCPLifecycleAgentFixture(t, srv.URL, readOnlyConnector)
+	defer cleanup()
+
+	raw, _ := json.Marshal(map[string]any{"mcp_server_id": serverID.String(), "tools": []string{"search"}})
+	out, err := agent.loadMCPToolsTool(ctx, chatCtx, raw)
+	require.NoError(t, err)
+	var res mcpToolLifecycleResult
+	require.NoError(t, json.Unmarshal([]byte(out), &res))
+	assert.Empty(t, res.Loaded)
+	require.Len(t, res.Withheld, 1)
+	assert.Contains(t, res.Error, `"When nobody is watching" setting is "Only read"`)
+	loaded, err := agent.ds.ListChatMCPLoadedTools(ctx, chatCtx.userID, chatCtx.chat.ID)
+	require.NoError(t, err)
+	assert.Empty(t, loaded[serverID], "nothing is saved as loaded")
+
+	// The person watching loads it as usual.
+	chatCtx.promptJob = &models.Job{ID: uuid.New(), UserID: chatCtx.userID}
+	out, err = agent.loadMCPToolsTool(ctx, chatCtx, raw)
+	require.NoError(t, err)
+	res = mcpToolLifecycleResult{}
+	require.NoError(t, json.Unmarshal([]byte(out), &res))
+	assert.Len(t, res.Loaded, 1)
+	assert.Empty(t, res.Withheld)
+}
+
+func TestDispatch_WithheldToolGetsTheSettingsReason(t *testing.T) {
+	ctx := context.Background()
+	srv := newTestMCPRPCServer()
+	defer srv.Close()
+	agent, chatCtx, _, cleanup := newMCPLifecycleAgentFixture(t, srv.URL, readOnlyConnector)
+	defer cleanup()
+
+	specs := agent.prepareTurnMCPToolSpecs(ctx, chatCtx, chatCtx.userID, chatCtx.chat.ID, nil)
+	assert.Empty(t, specs, "an unattended turn is offered none of them")
+	chatCtx.setOfferedTools(offeredToolNames(specs, nil))
+	require.NotEmpty(t, chatCtx.withheldMCPTools)
+	var name string
+	for n := range chatCtx.withheldMCPTools {
+		name = n
+	}
+
+	_, _, err := agent.dispatchToolUse(ctx, chatCtx, provider.ToolUse{ID: "w1", Name: name, Input: json.RawMessage(`{}`)})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), `"When nobody is watching" setting is "Only read"`)
+	assert.NotContains(t, err.Error(), "not available in this conversation")
 }

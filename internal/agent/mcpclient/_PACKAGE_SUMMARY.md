@@ -63,7 +63,7 @@ In-process MCP runtime client for connector tool discovery and invocation.
   `newRPCRequest` sends a connector's custom headers on every request, after the ones the client sets (reserved names are refused when saved).
   `serverFeatures` drops views from what a turn claims to a connector with `ViewsDisabled`, so it is never offered MCP Apps and its discovery is cached apart.
   Discovery keeps `readOnlyHint` and `destructiveHint` as `ConnectorTool.ReadOnly` and `NonDestructive` (`annotations.go`), and reports a list cut at a cap in `DiscoveryResult.Cut`.
-  A turn that claims neither elicitation nor views is unattended (`SessionState.Unattended`); on one, a call to a tool the connector's `UnattendedWrites` excludes is refused with an error naming the setting (`unattended.go`), and a tool the server says nothing about counts as destructive.
+  A turn that claims neither elicitation nor views is unattended (`SessionState.Unattended`); on one, a call to a tool the connector's `UnattendedWrites` excludes is refused with an error naming the setting in the form's words (`UnattendedRefusal`, `UnattendedRule` in `unattended.go`), and a tool the server says nothing about counts as destructive.
 - A tool whose visibility leaves out `model` (an MCP App's helper) is never in the discovered list and is refused by name; only `CallAppTool` reaches it.
 - Tool invocation resolves sanitized display names back to original MCP tool names via cached discovery records.
 - Eligibility filtering is state-driven (`active` and `refresh_failed` allowed by default).

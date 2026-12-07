@@ -997,9 +997,13 @@ type chatContext struct {
 	triggerMessageID uuid.UUID
 	// offeredTools is the set of function-tool names given to the model for this turn (or this
 	// sub-agent loop); dispatchToolUse refuses any other. See setOfferedTools.
-	offeredTools  map[string]struct{}
-	model         string
-	modelProvider string
+	offeredTools map[string]struct{}
+	// withheldMCPTools maps the MCP tools a turn nobody watches was not offered, because their
+	// connector's unattended_writes setting excludes them, to the refusal naming that setting
+	// (ADR 0x061 §2). Dispatch and load_tools answer with it instead of a generic refusal.
+	withheldMCPTools map[string]string
+	model            string
+	modelProvider    string
 	// connection is the provider connection the model is reached through, for a
 	// model from OpenRouter, a local server or a Custom server (ADR 0x027); nil
 	// for a model on a built-in provider's own path.
