@@ -157,3 +157,25 @@ func TestCreateMemoryToolWithOrigin_RecordsProvenanceAndSpeaker(t *testing.T) {
 		})
 	}
 }
+
+// A sandboxed chat saves the memory thread-scoped and names no page, and the result says why
+// (ADR 0x059: the about subjects are reported, not silently dropped).
+func TestCreateMemoryTool_SandboxReportsNoEntityPages(t *testing.T) {
+	t.Parallel()
+	tool, mock := newCreateMemoryTestTool(t)
+	chat := &models.Chat{ID: uuid.New(), UserID: uuid.New(), ContextScope: models.ContextScopeSandbox}
+
+	mock.ExpectBegin()
+	mock.ExpectQuery("SELECT .* FROM `chats`").WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(chat.ID))
+	mock.ExpectExec("INSERT INTO `memories`").WillReturnResult(sqlmock.NewResult(1, 1))
+	mock.ExpectExec("INSERT INTO `embeddings`").WillReturnResult(sqlmock.NewResult(1, 1))
+	mock.ExpectCommit()
+
+	out, err := tool.CreateMemoryTool(context.Background(), chat, []byte(`{"content":"Dana likes tea","scope":"User","about":["Dana"]}`))
+	require.NoError(t, err)
+	require.Contains(t, out, `"success":true`)
+	require.Contains(t, out, `"scope":"Chat"`)
+	require.Contains(t, out, `"note":"a sandboxed thread does not write entity pages"`)
+	require.NotContains(t, out, `"entities"`)
+	require.NoError(t, mock.ExpectationsWereMet())
+}

@@ -56,6 +56,8 @@ func toUserPreferencesModel(e *ent.UserPreference) *models.UserPreferences {
 		prefs.ImageGenerationProvider = e.ImageGenerationProvider.String()
 	}
 	prefs.TurnSettingValues = turnSettingsFromEnt(e.ReasoningEffort, e.AgentLoop)
+	extractionLoop := e.ExperimentalMemoryExtractionLoop
+	prefs.ExperimentalMemoryExtractionLoop = &extractionLoop
 
 	return &prefs
 }
@@ -213,6 +215,11 @@ func (d *Datastore) UpdateUserPreferences(ctx context.Context, userID uuid.UUID,
 		if !keepUnset {
 			update.SetImageGenerationProvider(p)
 		}
+	}
+
+	// Absent (nil) leaves the opt-in alone, like favorites.
+	if prefs.ExperimentalMemoryExtractionLoop != nil {
+		update.SetExperimentalMemoryExtractionLoop(*prefs.ExperimentalMemoryExtractionLoop)
 	}
 
 	// Turn settings (ADR 0x026): an omitted field is left alone, "" clears it.

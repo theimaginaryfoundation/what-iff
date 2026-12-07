@@ -231,6 +231,24 @@
             </fieldset>
           }
 
+          <fieldset class="profile-settings__callout profile-settings__form" data-testid="extraction-loop">
+            <legend>Memory (experimental)</legend>
+            <label class="profile-settings__check">
+              <ui-checkbox
+                testId="extraction-loop-toggle"
+                [checked]="!!preferences()?.experimental_memory_extraction_loop"
+                [disabled]="loadingAction()"
+                (checkedChange)="onExtractionLoopChange($event)"
+              />
+              <span>Check, correct and log memories at checkpoints</span>
+            </label>
+            <small
+              >At each checkpoint, memory extraction looks up what is already stored before it saves, can correct or archive a memory it
+              sees is wrong, and keeps a log of what it did and skipped in the compaction log. Uses a few more memory-model calls per
+              checkpoint.</small
+            >
+          </fieldset>
+
           <form class="profile-settings__form profile-settings__password-form" [formGroup]="passwordForm" (ngSubmit)="savePassword()">
             <label class="profile-settings__field">
               <span>Change Password</span>

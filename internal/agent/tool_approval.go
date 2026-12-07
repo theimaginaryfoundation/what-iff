@@ -57,8 +57,31 @@ type approvalGatedTool func(ctx context.Context, input []byte) (*pendingApproval
 // errApprovalUnavailable: an approval-required tool was called where nobody can approve it.
 var errApprovalUnavailable = errors.New("this tool needs the user's approval, and nobody can approve it in this conversation right now; tell the user what you would change instead")
 
+// extraApprovalGatedToolsForChat, when non-nil, lets a build contribute approval-required tools of
+// its own (a tool it adds to the catalog through tools.AdditionalFunctionToolCatalog with
+// RequiresApproval set). They run through the same gate as the built-in ones; a name the public
+// tree already gates keeps its built-in implementation. Chain it like the other agent seams
+// (external_tools_seam.go): keep the previous value and merge its result.
+var extraApprovalGatedToolsForChat func(a *Agent, chatCtx *chatContext) map[string]approvalGatedTool
+
 // approvalGatedTools are the approval-required tools this build implements, by name.
 func (a *Agent) approvalGatedTools(chatCtx *chatContext) map[string]approvalGatedTool {
+	gated := a.builtinApprovalGatedTools(chatCtx)
+	if extraApprovalGatedToolsForChat != nil {
+		// The seam may return nil (TestApprovalSeam_NilFromTheSeamLeavesTheBuiltins). Ranging over a
+		// nil map is already a no-op; the explicit check just says so.
+		if extra := extraApprovalGatedToolsForChat(a, chatCtx); extra != nil {
+			for name, prepare := range extra {
+				if _, builtin := gated[name]; !builtin && prepare != nil {
+					gated[name] = prepare
+				}
+			}
+		}
+	}
+	return gated
+}
+
+func (a *Agent) builtinApprovalGatedTools(chatCtx *chatContext) map[string]approvalGatedTool {
 	return map[string]approvalGatedTool{
 		agenttools.CreatePersonalityToolSpec.Name: func(ctx context.Context, input []byte) (*pendingApproval, error) {
 			return a.prepareCreatePersonality(ctx, chatCtx, input)

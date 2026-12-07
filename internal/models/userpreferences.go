@@ -25,6 +25,11 @@ type UserPreferences struct {
 	// which seed a new thread whose personality sets none. On update a nil field is left alone
 	// and "" clears it.
 	TurnSettingValues
+	// ExperimentalMemoryExtractionLoop opts the account into the agentic memory extraction
+	// loop at checkpoints (ADR 0x058). Responses always carry it; on update nil leaves it
+	// alone, since every client writes the whole record back and an older one would
+	// otherwise switch it off.
+	ExperimentalMemoryExtractionLoop *bool `json:"experimental_memory_extraction_loop,omitempty"`
 }
 
 // DefaultImageGenerationProvider is the image vendor for a user who never chose one.

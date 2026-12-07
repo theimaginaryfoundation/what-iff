@@ -53,6 +53,9 @@ type CompactionEvent struct {
 	LoadedMemories  []CompactionLoadedMemory `json:"loaded_memories,omitempty"`
 	CreatedMemories []CompactionLoadedMemory `json:"created_memories,omitempty"`
 	MergeEvents     []MemoryMergeEvent       `json:"merge_events,omitempty"`
+	// ExtractionLog is what the checkpoint's memory extraction did (ADR 0x058); nil for checkpoints
+	// from before the log existed, or whose extraction did not run.
+	ExtractionLog *ExtractionLog `json:"extraction_log,omitempty"`
 
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`

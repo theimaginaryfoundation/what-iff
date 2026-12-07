@@ -63,6 +63,8 @@ Orchestrates assistant behavior: user turns, OpenAI/Anthropic calls, tool execut
   The gate prepares the call (validates it and works out the change), shows an agent prompt with source `tool_approval` and `payload.changes`, and runs it only on approve.
   Decline, dismiss and expiry return a "nothing changed, don't retry unasked" result.
   It fails closed: no `promptJob` means the tools are not offered (`disableApprovalToolsWithoutHuman`) and the gate refuses.
+  A composed build adds approval-required tools of its own through `extraApprovalGatedToolsForChat` (plus a `RequiresApproval` entry in `tools.AdditionalFunctionToolCatalog`).
+  A name the public tree already gates keeps its built-in implementation (`tool_approval_seam_test.go`).
 - **`enable_connectors` (`connector_enable_tool.go`):** approval-gated; attaches connectors the user installed but the thread lacks.
   Offered only when one exists (`applyEnableConnectorsPolicy`); they are named in the developer context and under `other_installed` in `list(kind="mcp_servers")`.
   A call whose connectors all have `agent_can_enable` skips the card (`pendingApproval.preApproved`), but is still offered only where someone can answer.
@@ -149,6 +151,12 @@ Orchestrates assistant behavior: user turns, OpenAI/Anthropic calls, tool execut
   With no memory model to use (not set, off, or every choice unusable), the checkpoint doesn't run (`logCheckpointSkipped`; quietly when off).
   The chained path continues the stored response (`PreviousResponseID`); the rebuilt-context ("Claude") path sends the conversation from the database as `Context`, and the summary goes through the unified `summarizeConversationForCheckpoint`.
   Persona `archival_model` and custom memory read/write prompts are deprecated and ignored; optional `scratchpad_update_prompt` is still used for checkpoint scratchpad updates.
+  **Agentic extraction loop** (`extraction_loop.go`, `extraction_loop_tools.go`, `extraction_loop_prompt.go`, ADR 0x058): for an account that opted in (`UserPreferences.ExperimentalMemoryExtractionLoop`, off by default; `MEMORY_EXTRACTION_LOOP=on`/`off` overrides every account, `extractionLoopOn`), the checkpoint's extraction step is a tool loop (`extractMemoriesAgentic`) instead of one structured call, on both checkpoint paths.
+  `runExtractionRounds` drives a `provider.AgentAdapter` for at most 10 rounds (`MEMORY_EXTRACTION_LOOP_MAX_ROUNDS` may lower it), ends when the model answers without a tool, and at the cap stops without forcing a reply.
+  `utilityToolAdapter` builds that adapter for the memory role's model on the API it speaks, with its reasoning effort and tier, as `callUtilityOn` does for a call without tools.
+  The toolset (`extractionTools`, the Tier 2 extension point) is `find_context`, `create_memory` (staged for the merge step, not written), `archive_memory`, `update_memory` and `log_note`; a sandboxed chat gets neither archive nor update, and the scratchpad is never writable here.
+  Every call and note goes into an `ExtractionLog` on the checkpoint's compaction event, saved before the first call and after every round (`datastore.SetCompactionEventExtractionLog`), so it is user-visible and never part of recall.
+  A loop that cannot start falls back to the one-shot extraction and logs why; rounds are counted on `whatiff.memory.extraction.rounds`.
 - **Background backfill** (started from `internal/server`): `StartMemoryEmbeddingBackfill` (`memory_embedding_backfill.go`) embeds active non-Summary memories that have no Embedding row, via `datastore.BackfillMemoryEmbeddings` and the memory tool's batch embeddings call.
   It runs once, at startup, on the server lifecycle context, and never on a timer: memories are embedded when they are saved, so it only catches up older rows and any save-time failure since the last restart.
   The pass runs only on the instance that wins the Postgres advisory lock `MemoryEmbeddingBackfillLockKey` (default 80920033); other instances, and databases without advisory locks, skip it quietly.
