@@ -243,11 +243,13 @@ func (d *Datastore) MarkMCPServerOAuthRefreshFailure(ctx context.Context, userID
 	if terminal {
 		status = models.MCPServerStatusInvalid
 	}
-	if _, err := tx.MCPServer.UpdateOneID(server.ID).
-		SetOauthRefreshFailCount(failCount).
-		SetStatus(status).
-		SetStatusReason(strings.TrimSpace(reason)).
-		Save(ctx); err != nil {
+	upd := tx.MCPServer.UpdateOneID(server.ID).SetOauthRefreshFailCount(failCount)
+	// A transient failure doesn't replace needs_more_access: the sign-in it asks for fixes both,
+	// and the next refresh would otherwise see no step-up to keep. A terminal one still wins.
+	if terminal || server.Status != models.MCPServerStatusNeedsMoreAccess {
+		upd = upd.SetStatus(status).SetStatusReason(strings.TrimSpace(reason))
+	}
+	if _, err := upd.Save(ctx); err != nil {
 		_ = tx.Rollback()
 		return err
 	}

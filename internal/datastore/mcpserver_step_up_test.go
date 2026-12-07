@@ -68,3 +68,30 @@ func TestMarkMCPServerOAuthExpiring_KeepsNeedsMoreAccess(t *testing.T) {
 	require.Equal(t, models.MCPServerStatusNeedsMoreAccess, got.Status)
 	require.Nil(t, got.OAuthSignInScopes, "a refresh isn't a sign-in")
 }
+
+// A transient refresh failure keeps needs_more_access (and the refresh after it keeps it too);
+// a terminal one replaces it.
+func TestMarkMCPServerOAuthRefreshFailure_TransientKeepsNeedsMoreAccess(t *testing.T) {
+	ds, cleanup := newMCPServerTestDatastore(t)
+	defer cleanup()
+	ctx := context.Background()
+	userID := createMCPServerTestUser(t, ds)
+	server := baseMCPServerModel()
+	server.AuthMode = models.MCPServerAuthModeOAuth
+	created, err := ds.CreateMCPServer(ctx, userID, server)
+	require.NoError(t, err)
+
+	require.NoError(t, ds.MarkMCPServerNeedsMoreAccess(ctx, userID, created.ID, []string{"repo:write"}, nil, "needs repo:write"))
+	require.NoError(t, ds.MarkMCPServerOAuthRefreshFailure(ctx, userID, created.ID, "refresh failed", false))
+	now := time.Now().UTC()
+	require.NoError(t, ds.SaveMCPServerOAuthTokens(ctx, userID, created.ID, models.MCPOAuthTokenSet{AccessToken: "refreshed", LastRefreshAt: &now}))
+	got, err := ds.GetMCPServer(ctx, userID, created.ID)
+	require.NoError(t, err)
+	require.Equal(t, models.MCPServerStatusNeedsMoreAccess, got.Status)
+	require.Equal(t, "needs repo:write", got.StatusReason)
+
+	require.NoError(t, ds.MarkMCPServerOAuthRefreshFailure(ctx, userID, created.ID, "refresh token revoked", true))
+	got, err = ds.GetMCPServer(ctx, userID, created.ID)
+	require.NoError(t, err)
+	require.Equal(t, models.MCPServerStatusInvalid, got.Status)
+}

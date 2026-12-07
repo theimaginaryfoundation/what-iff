@@ -73,6 +73,11 @@ func TestStepUp_HeaderTokenIsNotSteppedUp(t *testing.T) {
 
 // A server that answers every tools/call with a 403 asking for repo:write.
 func newScopeRefusingMCPServer(t *testing.T) *httptest.Server {
+	return newScopeRefusingMCPServerFor(t, "tools/call")
+}
+
+// newScopeRefusingMCPServerFor answers the given method with a 403 asking for repo:write.
+func newScopeRefusingMCPServerFor(t *testing.T, refuse string) *httptest.Server {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
@@ -85,7 +90,7 @@ func newScopeRefusingMCPServer(t *testing.T) *httptest.Server {
 			w.WriteHeader(http.StatusAccepted)
 			return
 		}
-		if req.Method == "tools/call" {
+		if req.Method == refuse {
 			w.Header().Set("WWW-Authenticate", `Bearer error="insufficient_scope", scope="repo:write"`)
 			w.WriteHeader(http.StatusForbidden)
 			return
@@ -184,4 +189,39 @@ func TestStepUp_WaitingScopesStayWaitingUntilASignIn(t *testing.T) {
 	after := agent.stepUpMCPAccess(ctx, chatCtx.userID, server, refuse)
 	assert.False(t, after.marked)
 	assert.Contains(t, after.message, "didn't grant")
+}
+
+// Discovery: a server that refuses tools/list for lack of access steps up an OAuth connector that
+// hasn't been signed in for that scope, and leaves the rest invalid, as before.
+func TestDiscovery_InsufficientScopeStatuses(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		opts     []func(*models.MCPServer)
+		signedIn bool
+		want     string
+	}{
+		{"header token", nil, false, models.MCPServerStatusInvalid},
+		{"oauth, scope not signed in for", []func(*models.MCPServer){oauthConnector("repo:read")}, true, models.MCPServerStatusNeedsMoreAccess},
+		{"oauth, scope already signed in for", []func(*models.MCPServer){oauthConnector("repo:read", "repo:write")}, true, models.MCPServerStatusInvalid},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			srv := newScopeRefusingMCPServerFor(t, "tools/list")
+			agent, chatCtx, id, cleanup := newMCPLifecycleAgentFixture(t, srv.URL, tc.opts...)
+			defer cleanup()
+			if tc.signedIn {
+				now := time.Now().UTC()
+				require.NoError(t, agent.ds.SaveMCPServerOAuthTokens(ctx, chatCtx.userID, id, models.MCPOAuthTokenSet{AccessToken: "t", AuthenticatedAt: &now, LastRefreshAt: &now}))
+			}
+			server, err := agent.ds.GetMCPServer(ctx, chatCtx.userID, id)
+			require.NoError(t, err)
+
+			agent.discoverMCPFunctionToolSpecs(ctx, chatCtx.userID, []*models.MCPServer{server}, nil)
+
+			got, err := agent.ds.GetMCPServer(ctx, chatCtx.userID, id)
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, got.Status, got.StatusReason)
+			assert.Contains(t, got.StatusReason, "repo:write")
+		})
+	}
 }
