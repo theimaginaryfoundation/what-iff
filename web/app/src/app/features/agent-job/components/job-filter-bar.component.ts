@@ -35,5 +35,6 @@ export class JobFilterBarComponent {
     { value: '', label: 'All schedule types' },
     { value: 'at', label: 'One-off' },
     { value: 'cron', label: 'Recurring' },
+    { value: 'repeat', label: 'Repeats' },
   ];
 }

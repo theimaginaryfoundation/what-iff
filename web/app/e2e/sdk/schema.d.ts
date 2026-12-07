@@ -18164,10 +18164,11 @@ export interface components {
             updated_at?: string;
         };
         /**
+         * @description `cron`: recurring until paused or deleted. `at`: one run at run_at. `repeat`: a fixed number of runs (repeat_max_runs) a fixed interval apart (repeat_interval_minutes), after which the job completes (ADR 0x060).
          * @example cron
          * @enum {string}
          */
-        AgentJobScheduleType: "cron" | "at";
+        AgentJobScheduleType: "cron" | "at" | "repeat";
         /**
          * @description `needs_values`: the job has a parameter with no value and can't run until it gets one (ADR 0x044). `paused` is always the user's choice.
          * @example active
@@ -18226,7 +18227,14 @@ export interface components {
             /** Format: date-time */
             last_run_at?: string | null;
             last_error?: string | null;
+            /** @description Every run this job has made, whatever its schedule. */
             run_count?: number;
+            /** @description Minutes between runs; only for schedule_type=repeat. */
+            repeat_interval_minutes?: number;
+            /** @description Runs in the series; only for schedule_type=repeat. The job completes after the last one. */
+            repeat_max_runs?: number;
+            /** @description Runs made in the current repeat series (failed and Run now runs count; skipped runs don't). 0 for other schedule types. */
+            repeat_run_count?: number;
             /** @description Definitions of the prompt's `{{name}}` placeholders, in form order (ADR 0x044). */
             parameters?: components["schemas"]["AgentJobParameter"][];
             parameter_values?: components["schemas"]["AgentJobParameterValues"];
@@ -18297,7 +18305,12 @@ export interface components {
             run_at: string | null;
             timezone: string;
             human_summary: string;
+            /** @description Upcoming runs; for a repeat schedule, the first few runs of the series. */
             next_runs: string[];
+            /** @description Minutes between runs; only for schedule_type=repeat. */
+            repeat_interval_minutes?: number;
+            /** @description Runs in the series; only for schedule_type=repeat. */
+            repeat_max_runs?: number;
         };
         UpdateAgentJobRequest: {
             /**
@@ -18316,7 +18329,7 @@ export interface components {
             prompt?: string | null;
             /** @description Associated chat ID (set empty string or null to clear association) */
             chat_id?: string | null;
-            /** @description Natural-language schedule input */
+            /** @description Natural-language schedule input. A repeat schedule saved over a repeat series under way keeps the runs already made (repeat_run_count) and restarts the timing from now; asking for no more runs than that answers 400. */
             schedule_input?: string | null;
             /** @description Optional IANA timezone (used when schedule_input is provided) */
             timezone?: string | null;

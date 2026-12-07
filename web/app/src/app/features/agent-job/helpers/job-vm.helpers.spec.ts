@@ -43,6 +43,25 @@ describe('job-vm.helpers', () => {
         expect(toJobCardVm({ ...job, status: 'paused' }).statusLabel).toBe('Paused');
     });
 
+    it('shows a repeat job as "Repeats" with its series and progress', () => {
+        const vm = toJobCardVm({
+            ...job,
+            schedule_type: 'repeat',
+            schedule: null,
+            schedule_input: 'every 30 minutes, 5 times',
+            repeat_interval_minutes: 30,
+            repeat_max_runs: 5,
+            repeat_run_count: 3,
+        });
+        expect(vm.scheduleTypeLabel).toBe('Repeats');
+        expect(vm.scheduleValue).toBe('Every 30 minutes, 5 times');
+        expect(vm.repeatProgress).toBe('3 of 5 runs');
+        expect(vm.isRepeat).toBe(true);
+        expect(vm.runNowTooltip).toContain('counts as one of the 5 runs');
+        expect(toJobCardVm(job).repeatProgress).toBeNull();
+        expect(toJobCardVm(job).runNowTooltip).toBe('Run once now; the schedule stays the same');
+    });
+
     it('formats missing dates and truncates prompt excerpt', () => {
         expect(formatDate(null)).toBe('—');
         expect(excerpt('abcdef', 4)).toBe('abc…');

@@ -42,6 +42,9 @@ type createAgentJobToolResult struct {
 	Schedule     *string                     `json:"schedule,omitempty"`
 	RunAt        *time.Time                  `json:"run_at,omitempty"`
 	Timezone     string                      `json:"timezone,omitempty"`
+	// RepeatIntervalMinutes and RepeatMaxRuns describe a repeat schedule (ADR 0x060).
+	RepeatIntervalMinutes *int `json:"repeat_interval_minutes,omitempty"`
+	RepeatMaxRuns         *int `json:"repeat_max_runs,omitempty"`
 	// FollowsUserTimezone is true when the job follows the user's current timezone.
 	FollowsUserTimezone bool                  `json:"follows_user_timezone,omitempty"`
 	HumanSummary        string                `json:"human_summary,omitempty"`
@@ -157,6 +160,9 @@ func (a *Agent) createAgentJobTool(ctx context.Context, chat *models.Chat, args 
 		NextRunAt:          nextRunAt,
 		RunCount:           0,
 
+		RepeatIntervalMinutes: preview.RepeatIntervalMinutes,
+		RepeatMaxRuns:         preview.RepeatMaxRuns,
+
 		Parameters:      toolArgs.Parameters,
 		ParameterValues: paramValues,
 	}
@@ -218,6 +224,9 @@ func (a *Agent) createAgentJobTool(ctx context.Context, chat *models.Chat, args 
 		HumanSummary:        preview.HumanSummary,
 		NextRunAt:           created.NextRunAt,
 		Status:              created.Status,
+
+		RepeatIntervalMinutes: created.RepeatIntervalMinutes,
+		RepeatMaxRuns:         created.RepeatMaxRuns,
 
 		MissingParameters: created.MissingParameters,
 		Note:              missingParamsNote(created.MissingParameters),

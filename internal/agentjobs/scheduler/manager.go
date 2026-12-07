@@ -533,7 +533,7 @@ func (m *Manager) reconcileOnce(ctx context.Context) {
 		// A job that follows the user moves when their timezone does, and nothing else updates its
 		// stored next run until it runs. Also on the first schedule after startup or a leader
 		// handover, in case the timezone changed in between; it writes only a changed value.
-		if j.FollowUserTimezone {
+		if j.FollowUserTimezone && j.ScheduleType == models.AgentJobScheduleTypeCron {
 			m.storeNextRunAt(ctx, j, next)
 		}
 		// Moving east can skip a run that had passed in the new timezone but not come up in the old
@@ -616,7 +616,19 @@ func (m *Manager) logMisfires(ch chan quartz.ScheduledJob) {
 	}
 }
 
+// fingerprint changes whenever the job must be rescheduled. A repeat job's trigger is built from
+// its stored next run, which each recorded run moves; it does not depend on a timezone.
 func fingerprint(j models.AgentJob) string {
+	if j.ScheduleType == models.AgentJobScheduleTypeRepeat {
+		interval, next := 0, ""
+		if j.RepeatIntervalMinutes != nil {
+			interval = *j.RepeatIntervalMinutes
+		}
+		if j.NextRunAt != nil {
+			next = j.NextRunAt.UTC().Format(time.RFC3339Nano)
+		}
+		return fmt.Sprintf("%s|%d|%s", j.ScheduleType, interval, next)
+	}
 	sched := ""
 	if j.Schedule != nil {
 		sched = *j.Schedule
