@@ -68,6 +68,7 @@ func toChatMessageModel(e *ent.ChatMessage) *models.ChatMessage {
 		SupersededAt:          e.SupersededAt,
 		SupersededBy:          e.SupersededBy,
 		FinalRoundOffset:      e.FinalRoundOffset,
+		PreambleCommentary:    e.PreambleCommentary,
 	}
 
 	if e.Edges.GenerationMood != nil {
@@ -355,6 +356,9 @@ func (d *Datastore) CreateChatMessage(ctx context.Context, userID uuid.UUID, cha
 	}
 	if off := chatMessage.FinalRoundOffset; off > 0 && off <= len(chatMessage.Message) {
 		create.SetFinalRoundOffset(off)
+		if chatMessage.PreambleCommentary {
+			create.SetPreambleCommentary(true)
+		}
 	}
 	if chatMessage.ModelReasoning != nil {
 		if r := strings.TrimSpace(*chatMessage.ModelReasoning); r != "" {

@@ -89,6 +89,9 @@ type AccountBackupChatMessage struct {
 	// FinalRoundOffset is where a reply's final round starts, the part read aloud
 	// (ChatMessage.FinalRoundOffset); absent in older backups (= all of it).
 	FinalRoundOffset int `json:"final_round_offset,omitempty"`
+	// PreambleCommentary marks a reply whose text before FinalRoundOffset was vendor
+	// commentary (ChatMessage.PreambleCommentary); absent in older backups (= not).
+	PreambleCommentary bool `json:"preamble_commentary,omitempty"`
 }
 
 type AccountBackupChatMessageContextItem struct {
