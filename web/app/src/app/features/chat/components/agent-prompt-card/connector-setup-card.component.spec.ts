@@ -6,7 +6,7 @@ import { AgentPromptResponse } from '../../../../core/models/job.model';
 import { MCPServer } from '../../../../core/models/mcp-server.model';
 import { AccessGate } from '../../../../core/services/access-gate';
 import { MCPServerService } from '../../../../core/services/mcp-server.service';
-import { ConnectorSetupCardComponent } from './connector-setup-card.component';
+import { ConnectorSetupCardComponent, matchingAuthorizationUrl } from './connector-setup-card.component';
 
 describe('ConnectorSetupCardComponent', () => {
   const server: MCPServer = {
@@ -111,6 +111,31 @@ describe('ConnectorSetupCardComponent', () => {
     await card.create();
     expect(card.error()).not.toContain('private-token');
     expect(card.saved()).toBeNull();
+  });
+
+  it('blocks requests without an active chat and shows the reason', async () => {
+    fixture.componentRef.setInput('chatId', null);
+    card.changeMode('header');
+    await card.create();
+    expect(api.createMCPServer).not.toHaveBeenCalled();
+    expect(card.error()).toContain('active conversation');
+  });
+
+  it('binds the sign-in URL to the saved authorization origin and path', async () => {
+    const endpoint = 'https://auth.example.com/oauth/authorize';
+    const oauth = { ...server, auth_mode: 'oauth' as const, oauth_auth_url: endpoint };
+    api.getMCPServer.mockReturnValue(of(oauth));
+    card.saved.set(oauth);
+    api.startOAuth.mockReturnValue(of({ authorization_url: 'https://other.example.com/oauth/authorize?state=123' }));
+    await card.prepareSignIn();
+    expect(card.signInUrl()).toBe('');
+    expect(card.error()).toContain('did not match');
+    api.startOAuth.mockReturnValue(of({ authorization_url: endpoint + '?state=123' }));
+    await card.prepareSignIn();
+    expect(card.signInUrl()).toBe(endpoint + '?state=123');
+    expect(matchingAuthorizationUrl(endpoint, 'https://auth.example.com/other')).toBeNull();
+    expect(matchingAuthorizationUrl(endpoint, 'http://auth.example.com/oauth/authorize')).toBeNull();
+    expect(matchingAuthorizationUrl(endpoint, 'https://user@auth.example.com/oauth/authorize')).toBeNull();
   });
 
   it('requires discovery before automatic OAuth creation', async () => {
