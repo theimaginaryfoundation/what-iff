@@ -6,8 +6,8 @@ import { Subject, firstValueFrom, isObservable, of, throwError } from 'rxjs';
 
 import { personalitySetupGuard } from './personality-setup.guard';
 import { PersonalityChange, PersonalityService } from '../services/personality.service';
-import { OnboardingService } from '../services/onboarding.service';
-import { OnboardingState } from '../models/onboarding.model';
+import { StarterOnboardingService } from '../services/starter-onboarding.service';
+import { OnboardingState } from '../models/starter-onboarding.model';
 
 describe('personalitySetupGuard', () => {
     let personalityService: Pick<MockedObject<PersonalityService>, 'listPersonalities'>;
@@ -28,7 +28,7 @@ describe('personalitySetupGuard', () => {
                 provideZonelessChangeDetection(),
                 provideRouter([]),
                 { provide: PersonalityService, useValue: personalityService },
-                { provide: OnboardingService, useValue: onboarding },
+                { provide: StarterOnboardingService, useValue: onboarding },
             ],
         });
     });

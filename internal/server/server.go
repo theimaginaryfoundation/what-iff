@@ -41,7 +41,6 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/memory"
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/model"
 	moodhandler "github.com/theimaginaryfoundation/what-iff/internal/handlers/mood"
-	onboardinghandler "github.com/theimaginaryfoundation/what-iff/internal/handlers/onboarding"
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/personality"
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/provideraccess"
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/ritual"
@@ -49,6 +48,7 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/search"
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/sharelink"
 	speechhandler "github.com/theimaginaryfoundation/what-iff/internal/handlers/speech"
+	startershandler "github.com/theimaginaryfoundation/what-iff/internal/handlers/starters"
 	toolshandler "github.com/theimaginaryfoundation/what-iff/internal/handlers/tools"
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/user"
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/utilitymodel"
@@ -426,7 +426,7 @@ func (s *Server) setupRoutes() {
 	modelHandler := model.NewHandler(dataStore, s.logger)
 	personalityHandler := personality.NewHandler(dataStore, s.logger, agent)
 	speechHandler := speechhandler.NewHandler(agent, s.logger)
-	onboardingHandler := onboardinghandler.NewHandler(onboardingSvc, s.logger)
+	onboardingHandler := startershandler.NewHandler(onboardingSvc, s.logger)
 	// Deletes the audio of replies nobody plays (ADR 0x052 §7).
 	go agent.SweepSpeech(s.lifecycleCtx, time.Hour)
 	// Deletes agent-generated expression candidates nobody kept.

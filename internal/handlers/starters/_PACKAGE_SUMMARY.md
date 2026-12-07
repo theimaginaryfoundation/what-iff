@@ -1,4 +1,4 @@
-# Package: `internal/handlers/onboarding`
+# Package: `internal/handlers/starters`
 
 ## Role
 Serves new-account onboarding (ADR 0x057) over HTTP: the account's state with the starter catalogue, choosing a starter, and skipping.
@@ -15,6 +15,7 @@ Serves new-account onboarding (ADR 0x057) over HTTP: the account's state with th
 
 ## Non-obvious decisions
 - Thin: every rule lives in `internal/onboarding`; the handler only maps its errors to status codes.
+- Named `starters`, not `onboarding`: a private build overlays its own `internal/handlers/onboarding` (account profile and terms), and an overlay file at the same path would replace this one.
 
 ## Testing
 - `handler_test.go`: state, each choose error's status code, option-id trimming, skip.

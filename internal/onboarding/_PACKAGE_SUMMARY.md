@@ -21,7 +21,7 @@ The chosen starter is installed, made the default, and has a short list of activ
 - Errors for callers: `ErrUnavailable`, `ErrUnknownOption`, `ErrNotPending`, `ErrInstallFailed`.
 
 ## Dependencies
-- **Inbound:** `internal/server` (construction, hook registration), `internal/handlers/onboarding` (HTTP); a build's plugin may link a catalogue source and installers.
+- **Inbound:** `internal/server` (construction, hook registration), `internal/handlers/starters` (HTTP); a build's plugin may link a catalogue source and installers.
 - **Outbound:** `internal/datastore` (onboarding state, `CreatePersonality`, `SetDefaultPersonality`, `AppendPersonalityScratchpad`), `internal/models`.
 
 ## Non-obvious decisions
@@ -43,4 +43,4 @@ The chosen starter is installed, made the default, and has a short list of activ
 ## Testing
 - `onboarding_test.go` (fake store): config parsing, the built-in catalogue loads and resolves its prompt files, validation, catalogue resolution and every fallback, `Enabled` and marking per mode, the public view, choosing inline and from a source, every source-failure fallback, a failure releasing the claim, repeat and conflicting choices, a hung-up client, skipping, and the scratchpad seed.
 - `internal/datastore/onboarding_test.go`: the state machine's conditional updates and audit rows.
-- `internal/handlers/onboarding/handler_test.go`: routes and status codes.
+- `internal/handlers/starters/handler_test.go`: routes and status codes.

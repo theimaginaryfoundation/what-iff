@@ -8,8 +8,8 @@ import { UserPreferencesService } from '../../../core/services/user-preferences.
 import { Chat } from '../../../core/models/chat.model';
 import { UserPreferences } from '../../../core/models/user.model';
 import { INTRO_CHAT_NAME, INTRO_STARTERS } from './intro-starters';
-import { OnboardingService } from '../../../core/services/onboarding.service';
-import { OnboardingState } from '../../../core/models/onboarding.model';
+import { StarterOnboardingService } from '../../../core/services/starter-onboarding.service';
+import { OnboardingState } from '../../../core/models/starter-onboarding.model';
 
 describe('IntroChatService', () => {
   let chatService: {
@@ -37,7 +37,7 @@ describe('IntroChatService', () => {
         provideZonelessChangeDetection(),
         { provide: ChatService, useValue: chatService },
         { provide: UserPreferencesService, useValue: preferences },
-        { provide: OnboardingService, useValue: onboarding },
+        { provide: StarterOnboardingService, useValue: onboarding },
       ],
     });
     service = TestBed.inject(IntroChatService);
@@ -87,7 +87,7 @@ describe('IntroChatService', () => {
         provideZonelessChangeDetection(),
         { provide: ChatService, useValue: chatService },
         { provide: UserPreferencesService, useValue: preferences },
-        { provide: OnboardingService, useValue: onboarding },
+        { provide: StarterOnboardingService, useValue: onboarding },
       ],
     });
     const reloaded = TestBed.inject(IntroChatService);

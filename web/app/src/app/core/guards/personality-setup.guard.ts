@@ -2,7 +2,7 @@ import { CanActivateChildFn, Router } from '@angular/router';
 import { inject } from '@angular/core';
 import { catchError, map, of, switchMap } from 'rxjs';
 
-import { OnboardingService } from '../services/onboarding.service';
+import { StarterOnboardingService } from '../services/starter-onboarding.service';
 import { PersonalityPresenceService } from '../services/personality-presence.service';
 
 /** Routes reachable before the user has created their first personality. */
@@ -41,7 +41,7 @@ export const personalitySetupGuard: CanActivateChildFn = (_route, state) => {
   }
 
   const presence = inject(PersonalityPresenceService);
-  const onboarding = inject(OnboardingService);
+  const onboarding = inject(StarterOnboardingService);
   const router = inject(Router);
   const wizard = () => router.createUrlTree(['/personality'], { queryParams: { setup: '1' } });
 

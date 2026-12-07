@@ -1,4 +1,4 @@
-package onboarding
+package starters
 
 import (
 	"context"

@@ -3,7 +3,7 @@ import { Injectable, inject, signal } from '@angular/core';
 import { Observable, catchError, of, tap } from 'rxjs';
 
 import { environment } from '../../../environments/environment';
-import { OnboardingChoice, OnboardingState } from '../models/onboarding.model';
+import { OnboardingChoice, OnboardingState } from '../models/starter-onboarding.model';
 
 /**
  * New-account onboarding (ADR 0x057): the account's status, the starter catalogue it may choose
@@ -11,7 +11,7 @@ import { OnboardingChoice, OnboardingState } from '../models/onboarding.model';
  * can show the chosen starter's chips without asking again.
  */
 @Injectable({ providedIn: 'root' })
-export class OnboardingService {
+export class StarterOnboardingService {
   private readonly http = inject(HttpClient);
   private readonly apiUrl = `${environment.apiUrl}/onboarding`;
 

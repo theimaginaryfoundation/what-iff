@@ -3,8 +3,8 @@ import { HttpErrorResponse } from '@angular/common/http';
 import { Router } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 
-import { OnboardingCatalogue, OnboardingCategory, OnboardingOption } from '../../core/models/onboarding.model';
-import { OnboardingService } from '../../core/services/onboarding.service';
+import { OnboardingCatalogue, OnboardingCategory, OnboardingOption } from '../../core/models/starter-onboarding.model';
+import { StarterOnboardingService } from '../../core/services/starter-onboarding.service';
 import { ButtonComponent } from '../../shared/ui/button/button.component';
 
 /**
@@ -236,7 +236,7 @@ import { ButtonComponent } from '../../shared/ui/button/button.component';
   `,
 })
 export class WelcomePageComponent implements OnInit {
-  private readonly onboarding = inject(OnboardingService);
+  private readonly onboarding = inject(StarterOnboardingService);
   private readonly router = inject(Router);
   private readonly heading = viewChild<ElementRef<HTMLElement>>('heading');
 

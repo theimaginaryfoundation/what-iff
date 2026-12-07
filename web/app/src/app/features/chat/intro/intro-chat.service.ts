@@ -3,7 +3,7 @@ import { firstValueFrom } from 'rxjs';
 
 import { Chat } from '../../../core/models/chat.model';
 import { ChatService } from '../../../core/services/chat.service';
-import { OnboardingService } from '../../../core/services/onboarding.service';
+import { StarterOnboardingService } from '../../../core/services/starter-onboarding.service';
 import { UserPreferencesService } from '../../../core/services/user-preferences.service';
 import { INTRO_CHAT_NAME, INTRO_STARTERS, StarterPrompt } from './intro-starters';
 
@@ -20,7 +20,7 @@ import { INTRO_CHAT_NAME, INTRO_STARTERS, StarterPrompt } from './intro-starters
 export class IntroChatService {
   private readonly chatService = inject(ChatService);
   private readonly preferences = inject(UserPreferencesService);
-  private readonly onboarding = inject(OnboardingService);
+  private readonly onboarding = inject(StarterOnboardingService);
   private startersRequested = false;
 
   /** The intro thread's chips: the chosen starter's (from the onboarding catalogue), else the generic set. */

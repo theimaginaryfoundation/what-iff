@@ -29,7 +29,7 @@ export const routes: Routes = [
     // Outside the app layout, like the restore screen: there is nothing else to use yet.
     path: 'welcome',
     canActivate: [authGuard],
-    loadComponent: () => import('./features/onboarding/welcome-page.component').then(m => m.WelcomePageComponent),
+    loadComponent: () => import('./features/welcome/welcome-page.component').then(m => m.WelcomePageComponent),
   },
   {
     path: '',

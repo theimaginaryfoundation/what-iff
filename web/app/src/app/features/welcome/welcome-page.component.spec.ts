@@ -5,8 +5,8 @@ import { Router } from '@angular/router';
 import { of, throwError } from 'rxjs';
 
 import { WelcomePageComponent } from './welcome-page.component';
-import { OnboardingService } from '../../core/services/onboarding.service';
-import { OnboardingState } from '../../core/models/onboarding.model';
+import { StarterOnboardingService } from '../../core/services/starter-onboarding.service';
+import { OnboardingState } from '../../core/models/starter-onboarding.model';
 
 describe('WelcomePageComponent', () => {
   let onboarding: { load: ReturnType<typeof vi.fn>; choose: ReturnType<typeof vi.fn>; skip: ReturnType<typeof vi.fn> };
@@ -60,7 +60,7 @@ describe('WelcomePageComponent', () => {
       imports: [WelcomePageComponent],
       providers: [
         provideZonelessChangeDetection(),
-        { provide: OnboardingService, useValue: onboarding },
+        { provide: StarterOnboardingService, useValue: onboarding },
         { provide: Router, useValue: router },
       ],
     });

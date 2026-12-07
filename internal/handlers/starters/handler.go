@@ -1,6 +1,6 @@
-// Package onboarding serves new-account onboarding (ADR 0x057): the account's onboarding state
+// Package starters serves new-account onboarding (ADR 0x057): the account's onboarding state
 // with the starter catalogue, choosing a starter, and skipping it.
-package onboarding
+package starters
 
 import (
 	"context"
