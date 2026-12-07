@@ -9,7 +9,9 @@ import (
 
 // setConnectorSettings writes the settings of ADR 0x061 (unattended writes, views, custom
 // headers) on a create or an update. The server carries the full custom header list with
-// plaintext values; every value is encrypted again on each write.
+// plaintext values; every value is encrypted again on each write. Values on a models.MCPServer
+// are always plaintext, because reads decrypt them (decryptCustomHeaders), so a server loaded
+// with GetMCPServer can be saved back as is without double encryption.
 func (d *Datastore) setConnectorSettings(m *ent.MCPServerMutation, server *models.MCPServer) error {
 	unattended, err := models.ParseMCPUnattendedWrites(server.UnattendedWrites)
 	if err != nil {

@@ -4,7 +4,10 @@ import { MCPCustomHeaderInput } from '../../core/models/mcp-server.model';
 export const MAX_CUSTOM_HEADERS = 10;
 export const MAX_CUSTOM_HEADER_VALUE_BYTES = 4096;
 
-/** Headers the connector sets itself, which the server refuses as custom headers. */
+/**
+ * Headers the connector sets itself, which the server refuses as custom headers. Mirrors
+ * `reservedMCPHeaders` in internal/models/mcpserver_settings.go; change both together.
+ */
 const RESERVED_HEADERS = new Set([
   'authorization', 'content-type', 'accept', 'content-length', 'host',
   'mcp-session-id', 'mcp-protocol-version', 'last-event-id'

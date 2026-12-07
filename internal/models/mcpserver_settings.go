@@ -40,7 +40,8 @@ const (
 )
 
 // reservedMCPHeaders are set by the client itself or by the connector's auth settings, so a
-// custom header may not replace them. Keys are canonical (http.CanonicalHeaderKey).
+// custom header may not replace them. Keys are canonical (http.CanonicalHeaderKey). The form's
+// RESERVED_HEADERS (custom-headers.helpers.ts) mirrors this list; change both together.
 var reservedMCPHeaders = map[string]bool{
 	"Authorization":        true,
 	"Content-Type":         true,

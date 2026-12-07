@@ -42,7 +42,9 @@ func applyConnectorSettings(updated, current *models.MCPServer, unattendedWrites
 
 // connectionTestHeaders is what a connection test sends: the form's list when it sent one, a
 // missing value taken from saved; otherwise saved as is. saved is empty when the test may not
-// use the saved values (no connector, or a different server URL).
+// use the saved values (no connector, or a different server URL). A missing value is accepted
+// only when saved holds that name, so a test against another URL can never reuse a saved value:
+// the input is refused instead.
 func connectionTestHeaders(input *[]models.MCPCustomHeaderInput, saved []modeltypes.MCPCustomHeader) ([]modeltypes.MCPCustomHeader, error) {
 	if input == nil {
 		return saved, nil
