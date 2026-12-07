@@ -13,18 +13,29 @@ import {
   UpdateMCPServerRequest,
   TestMCPServerConnectionRequest,
   TestMCPServerConnectionResponse,
-  MCPServerOAuthDiscovery
+  MCPServerOAuthDiscovery,
+  MCPUnattendedWrites
 } from '../../core/models/mcp-server.model';
 import { apiErrorMessage, hasErrorCode } from '../../core/utils/api-error.helpers';
 import { Ritual } from '../../core/models/ritual.model';
 import { EntityMarketplaceOutletComponent } from '../../extensions/entity-marketplace-outlet.component';
 import { CheckboxComponent } from '../../shared/ui/checkbox/checkbox.component';
+import { ButtonComponent } from '../../shared/ui/button/button.component';
+import { IconButtonComponent } from '../../shared/ui/icon-button/icon-button.component';
+import { TrashIconComponent } from '../../shared/ui/icons/icons';
 import { formatFixedArguments, parseFixedArguments } from './fixed-arguments.helpers';
+import {
+  CustomHeaderRow,
+  MAX_CUSTOM_HEADERS,
+  customHeadersError,
+  customHeadersPayload,
+  rowsFromSavedNames
+} from './custom-headers.helpers';
 
 @Component({
   selector: 'app-integrations-connectors-tab',
   standalone: true,
-  imports: [CheckboxComponent, CommonModule, FormsModule, HelpHintComponent, TooltipDirective, EntityMarketplaceOutletComponent],
+  imports: [ButtonComponent, CheckboxComponent, IconButtonComponent, TrashIconComponent, CommonModule, FormsModule, HelpHintComponent, TooltipDirective, EntityMarketplaceOutletComponent],
   changeDetection: ChangeDetectionStrategy.Eager,
   templateUrl: './integrations-connectors-tab.component.html'
 })
@@ -71,6 +82,13 @@ export class IntegrationsConnectorsTabComponent implements OnInit {
   formAgentCanEnable = signal(false);
   /** Fixed tool arguments as JSON text (issue #561); blank means none. */
   formFixedArguments = signal('');
+  /** What turns nobody is watching may run on this connector (ADR 0x061). */
+  formUnattendedWrites = signal<MCPUnattendedWrites>('allow');
+  /** Interactive views (MCP Apps) shown for this connector; saved negated as views_disabled. */
+  formViewsEnabled = signal(true);
+  /** Custom request headers; saved values stay on the server (see CustomHeaderRow). */
+  formCustomHeaders = signal<CustomHeaderRow[]>([]);
+  readonly maxCustomHeaders = MAX_CUSTOM_HEADERS;
   rituals = signal<Ritual[]>([]);
   selectedRitualIds = signal<string[]>([]);
   testResult = signal<TestMCPServerConnectionResponse | null>(null);
@@ -86,8 +104,15 @@ export class IntegrationsConnectorsTabComponent implements OnInit {
     return parsed.ok ? '' : parsed.error;
   });
 
+  /** Why the custom headers can't be saved, or empty when they can. */
+  customHeadersError = computed(() => customHeadersError(this.formCustomHeaders()));
+
+  /** Whether any header row still stands for a saved value, to explain the empty field. */
+  hasSavedCustomHeader = computed(() => this.formCustomHeaders().some((row) => !!row.savedName));
+
   canSave = computed(() => {
     return this.fixedArgumentsError() === '' &&
+      this.customHeadersError() === '' &&
       this.formName().trim() !== '' &&
       this.formDescription().trim() !== '' &&
       this.formServerURL().trim() !== '' &&
@@ -191,8 +216,32 @@ export class IntegrationsConnectorsTabComponent implements OnInit {
     this.formDefaultEnabled.set(false);
     this.formAgentCanEnable.set(false);
     this.formFixedArguments.set('');
+    this.setConnectorSettingsFor(null);
     this.selectedRitualIds.set([]);
     this.clearTestResult();
+  }
+
+  /** Loads the settings of ADR 0x061 into the form; null for a new connector's defaults. */
+  private setConnectorSettingsFor(server: MCPServer | null): void {
+    this.formUnattendedWrites.set(server?.unattended_writes ?? 'allow');
+    this.formViewsEnabled.set(!server?.views_disabled);
+    this.formCustomHeaders.set(rowsFromSavedNames(server?.custom_header_names));
+  }
+
+  addCustomHeader(): void {
+    if (this.formCustomHeaders().length >= MAX_CUSTOM_HEADERS) return;
+    this.formCustomHeaders.update((rows) => [...rows, { name: '', value: '' }]);
+    this.onFormValueChange();
+  }
+
+  removeCustomHeader(index: number): void {
+    this.formCustomHeaders.update((rows) => rows.filter((_, i) => i !== index));
+    this.onFormValueChange();
+  }
+
+  updateCustomHeader(index: number, field: 'name' | 'value', text: string): void {
+    this.formCustomHeaders.update((rows) => rows.map((row, i) => (i === index ? { ...row, [field]: text } : row)));
+    this.onFormValueChange();
   }
 
   startEdit(server: MCPServer): void {
@@ -216,6 +265,7 @@ export class IntegrationsConnectorsTabComponent implements OnInit {
         this.formDefaultEnabled.set(full.default_enabled);
         this.formAgentCanEnable.set(!!full.agent_can_enable);
         this.formFixedArguments.set(formatFixedArguments(full.fixed_arguments));
+        this.setConnectorSettingsFor(full);
         this.selectedRitualIds.set(full.ritual_ids ? [...full.ritual_ids] : []);
         this.clearTestResult();
       },
@@ -238,6 +288,7 @@ export class IntegrationsConnectorsTabComponent implements OnInit {
         this.formDefaultEnabled.set(server.default_enabled);
         this.formAgentCanEnable.set(!!server.agent_can_enable);
         this.formFixedArguments.set(formatFixedArguments(server.fixed_arguments));
+        this.setConnectorSettingsFor(server);
         this.selectedRitualIds.set(server.ritual_ids ? [...server.ritual_ids] : []);
         this.clearTestResult();
       }
@@ -401,6 +452,9 @@ export class IntegrationsConnectorsTabComponent implements OnInit {
             default_enabled: this.formDefaultEnabled(),
             agent_can_enable: this.formAgentCanEnable(),
             fixed_arguments: this.fixedArgumentsValue(),
+            unattended_writes: this.formUnattendedWrites(),
+            views_disabled: !this.formViewsEnabled(),
+            custom_headers: customHeadersPayload(this.formCustomHeaders()),
             ritual_ids: [...this.selectedRitualIds()],
             ...(this.autoOAuthOnUpdate(editing) ? this.autoOAuthFields() : {
               oauth_auth_url: this.formOAuthAuthURL().trim() || undefined,
@@ -423,6 +477,10 @@ export class IntegrationsConnectorsTabComponent implements OnInit {
             default_enabled: this.formDefaultEnabled(),
             agent_can_enable: this.formAgentCanEnable(),
             ...(this.fixedArgumentsValue() ? { fixed_arguments: this.fixedArgumentsValue() } : {}),
+            // Like fixed_arguments, sent only when not the default.
+            ...(this.formUnattendedWrites() !== 'allow' ? { unattended_writes: this.formUnattendedWrites() } : {}),
+            ...(!this.formViewsEnabled() ? { views_disabled: true } : {}),
+            ...(this.formCustomHeaders().length ? { custom_headers: customHeadersPayload(this.formCustomHeaders()) } : {}),
             ...(this.formAuthMode() === 'oauth' && this.formOAuthSetup() === 'auto' ? this.autoOAuthFields() : {
               oauth_auth_url: this.formOAuthAuthURL().trim() || undefined,
               oauth_token_url: this.formOAuthTokenURL().trim() || undefined,
@@ -557,6 +615,10 @@ export class IntegrationsConnectorsTabComponent implements OnInit {
 
     if (editing) {
       payload.connector_id = editing.id;
+    }
+    // Left out, the test uses the saved headers; sent when the form has some or removed them all.
+    if (this.formCustomHeaders().length || editing?.custom_header_names?.length) {
+      payload.custom_headers = customHeadersPayload(this.formCustomHeaders());
     }
 
     if (this.formClearAuthentication()) {

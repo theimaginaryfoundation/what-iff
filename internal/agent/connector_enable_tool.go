@@ -345,7 +345,17 @@ func (a *Agent) executeEnableConnectors(ctx context.Context, chatCtx *chatContex
 // usableNow is false when the turn's adapter can't take new tools; they are then left for the
 // next turn, which registers them like any attached connector's.
 func (a *Agent) registerEnabledConnectorTools(ctx context.Context, chatCtx *chatContext, servers []*models.MCPServer) (toolsByServer map[uuid.UUID][]string, discoveryErrors map[uuid.UUID]string, usableNow bool) {
-	specs, discovery := a.discoverMCPToolsWithSpecs(ctx, chatCtx.userID, servers, sessionStateFromChatContext(chatCtx))
+	specs, withheld, discovery := a.discoverMCPToolsWithSpecs(ctx, chatCtx.userID, servers, sessionStateFromChatContext(chatCtx))
+	// A turn nobody watches keeps the refusal reason for the newly enabled connectors' write tools
+	// too, like the ones registered at the start of the turn (ADR 0x061 §2).
+	if len(withheld) > 0 {
+		if chatCtx.withheldMCPTools == nil {
+			chatCtx.withheldMCPTools = map[string]string{}
+		}
+		for name, why := range withheld {
+			chatCtx.withheldMCPTools[name] = why
+		}
+	}
 	specs = keepAllowlisted(specs, chatCtx.toolAllowlist)
 	allowed := make(map[string]struct{}, len(specs))
 	for _, spec := range specs {
