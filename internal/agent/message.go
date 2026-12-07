@@ -672,9 +672,8 @@ func (a *Agent) buildModelContextForChatMessage(ctx context.Context, userID uuid
 		additionalDevContext = mcpLifecycleDeveloperContext()
 	}
 	if policy.offersEnableConnectors() {
-		if others := otherConnectorsDeveloperContext(a.otherInstalledConnectors(ctx, chatCtx)); others != "" {
-			additionalDevContext = strings.TrimSpace(additionalDevContext + "\n\n" + others)
-		}
+		note := enableConnectorsDeveloperNote(chatCtx.promptJob != nil)
+		additionalDevContext = strings.TrimSpace(additionalDevContext + "\n\n" + note)
 	}
 	if policy.toolsEnabled {
 		if loadable := loadableToolsDeveloperContext(policy.offeredAgentToolNames(), a.loadedBuiltinToolSet(ctx, userID, chatCtx), canLoad); loadable != "" {

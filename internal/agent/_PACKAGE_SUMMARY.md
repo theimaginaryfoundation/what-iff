@@ -66,8 +66,8 @@ Orchestrates assistant behavior: user turns, OpenAI/Anthropic calls, tool execut
   A composed build adds approval-required tools of its own through `extraApprovalGatedToolsForChat` (plus a `RequiresApproval` entry in `tools.AdditionalFunctionToolCatalog`).
   A name the public tree already gates keeps its built-in implementation (`tool_approval_seam_test.go`).
 - **`enable_connectors` (`connector_enable_tool.go`):** approval-gated; attaches connectors the user installed but the thread lacks.
-  Offered only when one exists (`applyEnableConnectorsPolicy`); they are named in the developer context and under `other_installed` in `list(kind="mcp_servers")`.
-  A call whose connectors all have `agent_can_enable` skips the card (`pendingApproval.preApproved`), but is still offered only where someone can answer.
+  Offered only when one exists (`applyEnableConnectorsPolicy`); they are listed under `other_installed` in `list(kind="mcp_servers")`, and the developer context only hints to look there (`enableConnectorsDeveloperNote`).
+  A call whose connectors all have `agent_can_enable` skips the card (`pendingApproval.preApproved`). It is the one approval tool a turn nobody can answer may use (`preApprovableWithoutHuman`), and there it can turn on only such connectors.
   The new connector's tools join the running turn through `chatContext.addLateTools`, set per adapter by `runToolRounds` (`lateToolAdder`), hidden until `load_tools`.
 - **Personality tools (`personality_tools.go`):** `create_personality` and `update_personality` (the chat's own personality only) are the gate's first tools.
   `create_personality` can take the model's own prompt or `answers` for the guide's generator (`GeneratePersonalityFromAnswers` in `generate_personality.go`, run at prepare time under `personalityGenerationJobTimeout`; tests replace it with `testHooks.GeneratePersonality`).

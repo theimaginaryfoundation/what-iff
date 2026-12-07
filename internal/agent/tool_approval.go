@@ -95,9 +95,21 @@ func (a *Agent) builtinApprovalGatedTools(chatCtx *chatContext) map[string]appro
 	}
 }
 
+// preApprovableWithoutHuman are the approval-required tools a turn nobody can answer (a job, a
+// webhook or relay run) may still call: their prepare is cheap, and a call the person has already
+// allowed in their settings (pendingApproval.preApproved) runs; any other call is refused like the
+// rest. enable_connectors: connectors set to let agents turn them on without asking.
+var preApprovableWithoutHuman = map[string]bool{
+	agenttools.EnableConnectorsToolSpec.Name: true,
+}
+
 // runApprovalGated runs one call of an approval-required tool through the gate.
 func (a *Agent) runApprovalGated(ctx context.Context, chatCtx *chatContext, name string, prepare approvalGatedTool, input []byte) (string, error) {
-	if chatCtx == nil || chatCtx.promptJob == nil || chatCtx.chat == nil || a.promptStore() == nil {
+	if chatCtx == nil || chatCtx.chat == nil {
+		return "", errApprovalUnavailable
+	}
+	canAsk := chatCtx.promptJob != nil && a.promptStore() != nil
+	if !canAsk && !preApprovableWithoutHuman[name] {
 		return "", errApprovalUnavailable
 	}
 	pending, err := prepare(ctx, input)
@@ -107,6 +119,9 @@ func (a *Agent) runApprovalGated(ctx context.Context, chatCtx *chatContext, name
 	if pending.preApproved {
 		a.logger.Info("tool approval skipped: pre-approved in settings", zap.String("tool", name))
 		return pending.execute(ctx, approvalRecord{})
+	}
+	if !canAsk {
+		return "", errApprovalUnavailable
 	}
 	payload := models.AgentPromptPayload{
 		Kind:     models.AgentPromptKindApproval,

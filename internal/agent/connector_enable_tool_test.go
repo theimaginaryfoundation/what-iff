@@ -2,7 +2,6 @@ package agent
 
 import (
 	"context"
-	"strings"
 	"testing"
 	"time"
 
@@ -199,12 +198,40 @@ func TestEnableConnectors_RefusedInASandbox(t *testing.T) {
 	assert.Empty(t, h.store.adds)
 }
 
-func TestEnableConnectors_FailsClosedWithoutAHumanEvenWhenPreApproved(t *testing.T) {
+// Where nobody can approve (a job, a webhook or relay run), a connector the user lets agents turn
+// on without asking still turns on; any other is refused, and nothing is asked or attached.
+func TestEnableConnectors_WithoutAHumanOnlyPreApprovedConnectorsTurnOn(t *testing.T) {
 	h := newConnectorHarness(t)
 	h.chatCtx.promptJob = nil
 	o := wait(t, h.enable(t, h.linear.ID))
+	require.NoError(t, o.err)
+	assert.Equal(t, true, decode(t, o.out)["pre_approved"])
+	assert.Equal(t, []uuid.UUID{h.linear.ID}, h.store.adds)
+	require.Len(t, h.store.audits, 1)
+	assert.True(t, h.store.audits[0].PreApproved)
+
+	h2 := newConnectorHarness(t)
+	h2.chatCtx.promptJob = nil
+	for _, ids := range [][]uuid.UUID{{h2.cal.ID}, {h2.linear.ID, h2.cal.ID}} {
+		o = wait(t, h2.enable(t, ids...))
+		require.ErrorIs(t, o.err, errApprovalUnavailable)
+	}
+	select {
+	case <-h2.prompts.created:
+		t.Fatal("nobody can answer a prompt here")
+	default:
+	}
+	assert.Empty(t, h2.store.adds, "a call that needs approval turns nothing on, not even its pre-approved part")
+}
+
+// The other approval tools still fail closed without a human: only enable_connectors runs its
+// prepare there.
+func TestApprovalGate_OnlyPreApprovableToolsRunWithoutAHuman(t *testing.T) {
+	h := newApprovalHarness(t, time.Minute)
+	h.chatCtx.promptJob = nil
+	o := wait(t, h.call(t, context.Background(), agenttools.UpdatePersonalityToolSpec.Name, map[string]any{"name": "New name"}))
 	require.ErrorIs(t, o.err, errApprovalUnavailable)
-	assert.Empty(t, h.store.adds)
+	assert.Equal(t, map[string]bool{agenttools.EnableConnectorsToolSpec.Name: true}, preApprovableWithoutHuman)
 }
 
 func TestEnableConnectors_RegistersToolsOnTheRunningAdapterWhenItCan(t *testing.T) {
@@ -253,9 +280,9 @@ func TestApplyEnableConnectorsPolicy(t *testing.T) {
 	assert.True(t, policy.disabledTools[name], "not offered when the allowlist admits no MCP tool")
 }
 
-func TestEnableConnectors_OfferedOnlyWhereSomeoneCanApprove(t *testing.T) {
-	// Through the whole turn policy: a connector set to turn on without asking still needs a person
-	// in the conversation for the tool to be offered at all.
+func TestEnableConnectors_OfferedWithoutAHumanOnlyForPreApprovedConnectors(t *testing.T) {
+	// Through the whole turn policy: where nobody can approve, the tool is offered only while a
+	// connector that turns on without asking is off in the thread.
 	h := newConnectorHarness(t)
 	h.chatCtx.chat.ToolsEnabled = true
 	policy := h.a.buildTurnToolPolicy(context.Background(), h.chatCtx, h.chatCtx.userID, &models.ChatMessage{})
@@ -264,26 +291,22 @@ func TestEnableConnectors_OfferedOnlyWhereSomeoneCanApprove(t *testing.T) {
 	h.chatCtx.promptJob = nil // a scheduled run, a webhook or a relay-driven turn
 	h.chatCtx.otherConnectorsRead = false
 	policy = h.a.buildTurnToolPolicy(context.Background(), h.chatCtx, h.chatCtx.userID, &models.ChatMessage{})
-	assert.False(t, policy.offersEnableConnectors())
+	assert.True(t, policy.offersEnableConnectors(), "Linear turns on without asking")
+	assert.True(t, policy.disabledTools[agenttools.UpdatePersonalityToolSpec.Name], "the other approval tools stay off")
+
+	h.store.attached[h.linear.ID] = true
+	h.chatCtx.otherConnectorsRead = false
+	policy = h.a.buildTurnToolPolicy(context.Background(), h.chatCtx, h.chatCtx.userID, &models.ChatMessage{})
+	assert.False(t, policy.offersEnableConnectors(), "only Calendar is off, and it asks first")
 }
 
-func TestOtherConnectorsDeveloperContext(t *testing.T) {
-	assert.Empty(t, otherConnectorsDeveloperContext(nil))
-	note := otherConnectorsDeveloperContext([]*models.MCPServer{
-		{Name: "Calendar", Description: "Your calendar. Events and\ninvites."},
-		{Name: "Linear", AgentCanEnable: true},
-	})
+func TestEnableConnectorsDeveloperNote(t *testing.T) {
+	note := enableConnectorsDeveloperNote(true)
+	assert.Contains(t, note, "don't see a relevant tool")
 	assert.Contains(t, note, agenttools.EnableConnectorsToolSpec.Name)
-	assert.Contains(t, note, "\n- Calendar: Your calendar.")
-	assert.Contains(t, note, "\n- Linear (turns on without asking)")
-
-	var many []*models.MCPServer
-	for i := 0; i < maxOtherConnectorsNamed+3; i++ {
-		many = append(many, &models.MCPServer{Name: "c"})
-	}
-	note = otherConnectorsDeveloperContext(many)
-	assert.Equal(t, maxOtherConnectorsNamed, strings.Count(note, "\n- c"))
-	assert.Contains(t, note, "and 3 more")
+	assert.Contains(t, note, "other_installed")
+	assert.NotContains(t, note, "Nobody can approve")
+	assert.Contains(t, enableConnectorsDeveloperNote(false), "only connectors marked turns_on_without_asking")
 }
 
 func TestLateToolAdder(t *testing.T) {

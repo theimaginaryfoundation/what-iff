@@ -24,7 +24,9 @@ import (
 //
 // The person approves each call, unless every connector it turns on is set to let agents turn it
 // on without asking (MCPServer.AgentCanEnable): then it runs at once (pendingApproval.preApproved).
-// Turns nobody can answer are not offered the tool at all, setting or not.
+// Turns nobody can answer (jobs, webhook and relay runs) are offered the tool only when a
+// connector off in the thread has that setting, and can turn on only such connectors
+// (preApprovableWithoutHuman in tool_approval.go).
 
 const (
 	// maxEnableConnectorsPerCall bounds one call; a task rarely needs more than one or two.
@@ -33,8 +35,6 @@ const (
 	// otherInstalledConnectors pages through them, up to maxOtherConnectorsPages pages.
 	otherConnectorsPageSize = 100
 	maxOtherConnectorsPages = 10
-	// maxOtherConnectorsNamed bounds the developer-context note that names them.
-	maxOtherConnectorsNamed = 25
 	// maxEnableReasonRunes bounds the reason shown on the card.
 	maxEnableReasonRunes = 300
 )
@@ -118,31 +118,17 @@ func (a *Agent) otherInstalledConnectors(ctx context.Context, chatCtx *chatConte
 	return chatCtx.otherConnectors
 }
 
-// otherConnectorsDeveloperContext names the user's connectors that are not on in this thread, so
-// the model knows to ask for one instead of working around a service it can't see. Empty when
-// there are none.
-func otherConnectorsDeveloperContext(others []*models.MCPServer) string {
-	if len(others) == 0 {
-		return ""
+// enableConnectorsDeveloperNote is the turn's hint (only where enable_connectors is offered) that a
+// missing tool may be a connector the user forgot to turn on. It names none of them, to keep the
+// per-turn cost flat: list(kind="mcp_servers") has them under other_installed. humanPresent false
+// (a job, a webhook or relay run) adds that only connectors set to turn on without asking can be.
+func enableConnectorsDeveloperNote(humanPresent bool) string {
+	note := "Connectors: if you're trying to do something and don't see a relevant tool, check the user's connectors that are off in this thread (list(kind=\"mcp_servers\"), under other_installed); the user may have forgotten to turn one on. Ask to turn it on with " +
+		agenttools.EnableConnectorsToolSpec.Name + " instead of working around it or saying you can't reach the service."
+	if !humanPresent {
+		note += " Nobody can approve a request in this run, so only connectors marked turns_on_without_asking can be turned on."
 	}
-	var b strings.Builder
-	b.WriteString("Other connectors: the user has these connectors installed but not on in this thread. If a task needs one, ask for it with ")
-	b.WriteString(agenttools.EnableConnectorsToolSpec.Name)
-	b.WriteString(" (ids are in list(kind=\"mcp_servers\") under other_installed) instead of guessing, working around it or saying you can't reach the service.")
-	for i, srv := range others {
-		if i == maxOtherConnectorsNamed {
-			fmt.Fprintf(&b, "\n- …and %d more (see list)", len(others)-i)
-			break
-		}
-		fmt.Fprintf(&b, "\n- %s", oneLine(srv.Name))
-		if d := oneLine(srv.Description); d != "" {
-			fmt.Fprintf(&b, ": %s", firstSentence(d))
-		}
-		if srv.AgentCanEnable {
-			b.WriteString(" (turns on without asking)")
-		}
-	}
-	return b.String()
+	return note
 }
 
 func oneLine(s string) string {

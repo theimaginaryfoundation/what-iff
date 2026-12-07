@@ -8,7 +8,7 @@ package tools
 // EnableConnectorsToolDescription tells the model what enable_connectors does.
 const EnableConnectorsToolDescription = `Turn on one or more of the user's installed MCP connectors for this thread.
 
-Use it when the task needs a service that none of the connectors already on this thread reach, and the user has a connector for it installed but not turned on here. The tool notes name those connectors, and list(kind="mcp_servers") shows them under other_installed with their ids. Don't guess at a workaround or tell the user you can't reach a service before checking for one.
+Use it when the task needs a service that none of the connectors already on this thread reach, and the user has a connector for it installed but not turned on here. list(kind="mcp_servers") shows them under other_installed with their ids; turns_on_without_asking marks the ones the user lets you turn on without approval, the only ones that can be turned on where nobody can approve (a scheduled job, a webhook run). Don't guess at a workaround or tell the user you can't reach a service before checking for one.
 
 Ask only for the connectors the task needs. reason is one short sentence the user sees, saying what you need it for.
 
