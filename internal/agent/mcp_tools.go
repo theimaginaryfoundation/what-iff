@@ -146,8 +146,16 @@ func (a *Agent) resolveChatMCPServers(ctx context.Context, userID, chatID uuid.U
 }
 
 func (a *Agent) discoverMCPFunctionToolSpecs(ctx context.Context, userID uuid.UUID, servers []*models.MCPServer, sessions mcpclient.SessionState) []agenttools.FunctionToolSpec {
+	specs, _ := a.discoverMCPToolsWithSpecs(ctx, userID, servers, sessions)
+	return specs
+}
+
+// discoverMCPToolsWithSpecs is discoverMCPFunctionToolSpecs that also returns the discovery itself
+// (which connector each tool belongs to, and each failed connector's error), and records each
+// connector's health.
+func (a *Agent) discoverMCPToolsWithSpecs(ctx context.Context, userID uuid.UUID, servers []*models.MCPServer, sessions mcpclient.SessionState) ([]agenttools.FunctionToolSpec, mcpclient.DiscoveryResult) {
 	if a.mcpClient == nil || len(servers) == 0 {
-		return nil
+		return nil, mcpclient.DiscoveryResult{}
 	}
 	out, discoverErr := a.mcpClient.DiscoverToolsWithSessionState(ctx, userID, servers, sessions)
 	if discoverErr != nil {
@@ -193,7 +201,7 @@ func (a *Agent) discoverMCPFunctionToolSpecs(ctx context.Context, userID uuid.UU
 		_ = a.ds.UpdateMCPServerRuntimeState(ctx, userID, s.ID, s.Status, s.StatusReason, 0, &now, s.LastHealthyAt)
 	}
 
-	return specs
+	return specs, out
 }
 
 // sessionStateFromChatContext is the turn's MCP sessions, claiming what the turn can do (ADR

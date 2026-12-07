@@ -29,6 +29,8 @@ export interface MCPServer {
   tool_count?: number;
   error_message?: string;
   default_enabled: boolean;
+  /** Agents may turn this connector on in a thread without asking first (enable_connectors). */
+  agent_can_enable: boolean;
   /**
    * Arguments sent with every tool call to this connector, merged over the model's and hidden
    * from it (issue #561). Not encrypted: never a place for credentials.
@@ -51,6 +53,8 @@ export interface CreateMCPServerRequest {
   auth_mode?: 'header' | 'oauth';
   authentication?: string;
   default_enabled: boolean;
+  /** Agents may turn this connector on in a thread without asking first. Defaults to false. */
+  agent_can_enable?: boolean;
   /** Fixed tool arguments (a JSON object); omit, null or {} for none. */
   fixed_arguments?: Record<string, unknown> | null;
   oauth_auth_url?: string;
@@ -73,6 +77,7 @@ export interface UpdateMCPServerRequest {
   auth_mode?: 'header' | 'oauth';
   authentication?: string | null;
   default_enabled?: boolean;
+  agent_can_enable?: boolean;
   /** Replaces the fixed tool arguments; null or {} clears them, omit for no change. */
   fixed_arguments?: Record<string, unknown> | null;
   /** Replaces linked rituals; omit for no change. */

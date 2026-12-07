@@ -366,6 +366,17 @@
           the thread's Tools panel. Your personality loads its tools only when it needs them.
         </ui-help-hint>
       </div>
+      <div class="flex items-center gap-1">
+        <label class="inline-flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300">
+          <ui-checkbox [ngModel]="formAgentCanEnable()" (ngModelChange)="formAgentCanEnable.set($event)" />
+          Let agents turn this on without asking
+        </label>
+        <ui-help-hint label="What does letting agents turn this on do?" heading="Turning on without asking" guide="connectors" guideLabel="Read the connectors guide" align="end">
+          When a task needs this connector and it isn't on in the thread, your personality can ask to turn it on. You approve
+          each time unless this is ticked; then it turns on by itself. It's only ever turned on in a thread where you're
+          chatting, never in scheduled runs.
+        </ui-help-hint>
+      </div>
 
       <details class="pt-2 border-t border-gray-200 dark:border-gray-700" [open]="formFixedArguments().trim() !== ''">
         <summary class="cursor-pointer text-xs font-medium text-gray-700 dark:text-gray-300">Advanced</summary>

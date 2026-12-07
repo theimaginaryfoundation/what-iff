@@ -83,7 +83,8 @@ func (a *Agent) toolHandlers(chatCtx *chatContext) map[string]toolHandler {
 				MCPServers: func(ctx context.Context) ([]*models.MCPServer, error) {
 					return a.mcpServersInScope(ctx, chatCtx)
 				},
-				LoadedSkillIDs: chatCtx.loadedSkillIDs(),
+				LoadedSkillIDs:  chatCtx.loadedSkillIDs(),
+				OtherConnectors: a.otherConnectorsForList(chatCtx),
 			})
 			return out, nil, err
 		},

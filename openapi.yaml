@@ -13256,6 +13256,11 @@ components:
             Stored unencrypted: never put a credential here, use the authentication fields.
         default_enabled:
           type: boolean
+        agent_can_enable:
+          type: boolean
+          description: |
+            Lets an agent turn this connector on in a thread (the enable_connectors tool) without asking first.
+            Off by default: the person approves each time.
         ritual_ids:
           type: array
           items:
@@ -13276,6 +13281,7 @@ components:
         - server_url
         - status
         - default_enabled
+        - agent_can_enable
         - created_at
         - updated_at
 
@@ -13331,6 +13337,11 @@ components:
             here, use the authentication fields.
         default_enabled:
           type: boolean
+        agent_can_enable:
+          type: boolean
+          description: |
+            Lets an agent turn this connector on in a thread (the enable_connectors tool) without asking first.
+            Off by default: the person approves each time.
       required:
         - name
         - description
@@ -13398,6 +13409,11 @@ components:
             here, use the authentication fields.
         default_enabled:
           type: boolean
+        agent_can_enable:
+          type: boolean
+          description: |
+            Lets an agent turn this connector on in a thread (the enable_connectors tool) without asking first.
+            Off by default: the person approves each time.
         ritual_ids:
           type: array
           items:

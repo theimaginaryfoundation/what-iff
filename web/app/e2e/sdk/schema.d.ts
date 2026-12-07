@@ -18431,6 +18431,11 @@ export interface components {
                 [key: string]: unknown;
             };
             default_enabled: boolean;
+            /**
+             * @description Lets an agent turn this connector on in a thread (the enable_connectors tool) without asking first.
+             *     Off by default: the person approves each time.
+             */
+            agent_can_enable: boolean;
             /** @description Rituals that attach this MCP when triggered (bidirectional with Ritual.mcp_server_ids). */
             ritual_ids?: string[];
             /** Format: date-time */
@@ -18463,6 +18468,11 @@ export interface components {
                 [key: string]: unknown;
             } | null;
             default_enabled: boolean;
+            /**
+             * @description Lets an agent turn this connector on in a thread (the enable_connectors tool) without asking first.
+             *     Off by default: the person approves each time.
+             */
+            agent_can_enable?: boolean;
         };
         /**
          * @description Authentication update semantics:
@@ -18497,6 +18507,11 @@ export interface components {
                 [key: string]: unknown;
             } | null;
             default_enabled?: boolean;
+            /**
+             * @description Lets an agent turn this connector on in a thread (the enable_connectors tool) without asking first.
+             *     Off by default: the person approves each time.
+             */
+            agent_can_enable?: boolean;
             ritual_ids?: string[];
         };
         TestMCPServerConnectionRequest: {

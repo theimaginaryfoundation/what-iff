@@ -114,6 +114,12 @@ func (a *LocalAdapter) toGenerateResponse(resp *openai.ChatCompletion) *Generate
 }
 
 // ScopeTools implements ToolScoper.
+// AddChatCompletionTools implements ChatCompletionToolAdder.
+func (a *LocalAdapter) AddChatCompletionTools(tools []openai.ChatCompletionToolUnionParam) bool {
+	a.tools.add(tools)
+	return true
+}
+
 func (a *LocalAdapter) ScopeTools(hidden func(name string) bool) {
 	a.params.Tools = a.tools.scope(hidden)
 }

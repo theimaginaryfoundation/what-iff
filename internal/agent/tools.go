@@ -209,8 +209,32 @@ func (a *Agent) buildTurnToolPolicy(ctx context.Context, chatCtx *chatContext, u
 		}
 	}
 	applyWebSearchPolicy(&policy, a.webSearch)
+	a.applyEnableConnectorsPolicy(ctx, chatCtx, &policy)
 
 	return policy
+}
+
+// applyEnableConnectorsPolicy offers enable_connectors only where there is a connector to turn on:
+// the turn may use MCP tools and the user has a connector that is not on in the thread.
+func (a *Agent) applyEnableConnectorsPolicy(ctx context.Context, chatCtx *chatContext, policy *turnToolPolicy) {
+	name := agenttools.EnableConnectorsToolSpec.Name
+	if policy.disabledTools[name] {
+		return
+	}
+	// The connectors in scope include the turn's skills'; the first policy build of a turn runs
+	// before prepareTurnMCPToolSpecs records them.
+	if chatCtx.mcpRitualIDs == nil {
+		chatCtx.mcpRitualIDs = policy.ritualIDs
+	}
+	if !policy.offersMCP() || len(a.otherInstalledConnectors(ctx, chatCtx)) == 0 {
+		policy.disabledTools[name] = true
+	}
+}
+
+// offersEnableConnectors reports whether the turn offers enable_connectors.
+func (p turnToolPolicy) offersEnableConnectors() bool {
+	name := agenttools.EnableConnectorsToolSpec.Name
+	return p.toolsEnabled && p.toolAllowed(name) && !p.disabledTools[name]
 }
 
 // disableApprovalToolsWithoutHuman leaves out the tools that need the person's approval

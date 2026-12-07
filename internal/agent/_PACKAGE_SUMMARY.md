@@ -63,6 +63,10 @@ Orchestrates assistant behavior: user turns, OpenAI/Anthropic calls, tool execut
   The gate prepares the call (validates it and works out the change), shows an agent prompt with source `tool_approval` and `payload.changes`, and runs it only on approve.
   Decline, dismiss and expiry return a "nothing changed, don't retry unasked" result.
   It fails closed: no `promptJob` means the tools are not offered (`disableApprovalToolsWithoutHuman`) and the gate refuses.
+- **`enable_connectors` (`connector_enable_tool.go`):** approval-gated; attaches connectors the user installed but the thread lacks.
+  Offered only when one exists (`applyEnableConnectorsPolicy`); they are named in the developer context and under `other_installed` in `list(kind="mcp_servers")`.
+  A call whose connectors all have `agent_can_enable` skips the card (`pendingApproval.preApproved`), but is still offered only where someone can answer.
+  The new connector's tools join the running turn through `chatContext.addLateTools`, set per adapter by `runToolRounds` (`lateToolAdder`), hidden until `load_tools`.
 - **Personality tools (`personality_tools.go`):** `create_personality` and `update_personality` (the chat's own personality only) are the gate's first tools.
   `create_personality` can take the model's own prompt or `answers` for the guide's generator (`GeneratePersonalityFromAnswers` in `generate_personality.go`, run at prepare time under `personalityGenerationJobTimeout`; tests replace it with `testHooks.GeneratePersonality`).
   An update whose label writes fail part-way audits the fields it did save.

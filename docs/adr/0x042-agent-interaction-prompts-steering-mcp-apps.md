@@ -69,7 +69,7 @@ The result the model reads is JSON: the answers, `approved` with the note, `decl
 **Approval gating started agent-asked only (Gori's call); enforced approvals followed (2026-12).**
 Enforced gating means the app, not the agent, asks before certain tools run. It reuses this mechanism with a third `source`, `tool_approval`:
 
-- A catalog tool is marked `RequiresApproval` (`internal/agent/tools/catalog.go`). Today that is `create_personality` and `update_personality`.
+- A catalog tool is marked `RequiresApproval` (`internal/agent/tools/catalog.go`). Today that is `create_personality`, `update_personality` and `enable_connectors`.
 - The dispatcher (`dispatchToolUse`) runs such a tool through the gate (`internal/agent/tool_approval.go`), never through a plain handler: a handler registered under an approval-required name is refused.
 - The gate first *prepares* the call: it validates the arguments and works out the exact change without making it. A bad call fails here as an ordinary tool error, and nobody is asked.
 - It then shows an approval card built from the prepared change (`payload.changes`: field, label, before, after), not from the model's description of it, and blocks like `ask_user`.
@@ -88,6 +88,15 @@ The personality tools are the first users:
 - Both validate with the REST handlers' rules (`models.NormalizeAndValidatePersonality`). Both save through the REST paths: a prompt edit lands in the prompt history, where it can be reverted.
 - Both write an audit-log entry (category `personality`, action `agent_create` / `agent_update`, with the approval's prompt id).
 - Both are `SandboxNever` (a sandbox sees no account content) and `Loadable`. They are user-toggleable in the Tools tab, and a build's allowlist or a Mode's tool gating applies to them like any catalog tool.
+
+`enable_connectors` (2026-12) turns on, in the thread, connectors the user has installed but not attached to it. Before it, an agent asked for something a missing connector does would guess, work around it, or tell the user it couldn't reach the service.
+
+- Discovery: the developer context names the user's other connectors (`otherConnectorsDeveloperContext`, at most 25, one line each), and `list(kind="mcp_servers")` lists them under `other_installed` with their ids, without discovering their tools. Both appear only when the tool is offered.
+- It is offered only where there is something to turn on: the turn may use MCP tools and the user has a connector that is not in the turn's scope (`applyEnableConnectorsPolicy`). It is not `Loadable`, so an agent that finds it can't reach a service can recover at once.
+- The card lists the connectors that turn on ("Turning on"). Its message is the agent's one-line reason, the connectors already on, and a warning for a connector whose status needs attention. It has no before → after: the card strikes out a before value, which would read as removing the connectors already on.
+- **Pre-approval.** A connector has an `agent_can_enable` flag ("Let agents turn this on without asking", off by default). When every connector a call turns on has it, the gate runs the call without a card (`pendingApproval.preApproved`); one connector without it means the whole call asks. Pre-approval only skips the card: the tool is still offered only where someone is chatting (no `promptJob`, no tool), so a scheduled run or relay turn never turns connectors on.
+- It attaches through `AddMCPServerToChat`, the thread picker's path, and writes an audit entry (category `connector`, action `agent_enable`, with the prompt id or `pre_approved`). It never detaches.
+- **Same turn.** A connector attached mid-turn would normally be usable only from the next turn, since a turn registers its tools with the adapter when it starts. So the agent loop gives the chat context an adder for its adapter (`lateToolAdder`: `provider.ClaudeToolAdder`, `ResponsesToolAdder` or `ChatCompletionToolAdder`), and the tool adds the new connector's tools to the adapter and the offered set. Like every MCP tool they stay hidden until `load_tools`, and the result lists them so the agent can load them straight away. Where the adapter can't take tools (Claude's beta MCP mode), the result tells the agent to end the turn and use them next time.
 - Left out on purpose: model, provider, reasoning effort and agent loop (cost), connectors and skills, voice, portrait, expression images, image style and the scratchpad (which has its own tool).
 
 ### 3. Follow-ups while a turn runs (steering)
