@@ -2,6 +2,7 @@ package datastore
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"time"
 
@@ -171,7 +172,7 @@ func (d *Datastore) SaveMCPServerOAuthTokens(ctx context.Context, userID, mcpSer
 				Exist(ctx)
 			if err != nil {
 				_ = tx.Rollback()
-				return err
+				return fmt.Errorf("check whether the connector needs more access: %w", err)
 			}
 		}
 		if !keepStepUp {

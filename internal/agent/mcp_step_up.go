@@ -55,12 +55,13 @@ func (a *Agent) stepUpMCPAccess(ctx context.Context, userID uuid.UUID, server *m
 	}
 	scopes := append(slices.Clone(server.OAuthScopes), added...)
 	reason := fmt.Sprintf("The server needs more access%s than the current sign-in granted.", named)
-	if a.ds != nil {
-		if err := a.ds.MarkMCPServerNeedsMoreAccess(ctx, userID, server.ID, scopes, reason); err != nil {
-			a.logger.Warn("failed to record an MCP connector's request for more access",
-				zap.String("mcp_server_id", server.ID.String()), zap.Error(err))
-			return stepUp{reason: reason, message: reason}
-		}
+	if a.ds == nil {
+		return stepUp{reason: reason, message: reason} // nothing to save to: not marked
+	}
+	if err := a.ds.MarkMCPServerNeedsMoreAccess(ctx, userID, server.ID, scopes, reason); err != nil {
+		a.logger.Warn("failed to record an MCP connector's request for more access",
+			zap.String("mcp_server_id", server.ID.String()), zap.Error(err))
+		return stepUp{reason: reason, message: reason}
 	}
 	server.OAuthScopes = scopes
 	server.Status = models.MCPServerStatusNeedsMoreAccess
@@ -77,3 +78,14 @@ func findMCPServerByID(servers []*models.MCPServer, id uuid.UUID) *models.MCPSer
 	}
 	return nil
 }
+
+// stepUpError is a refused tool call's error for the model: Error is the plain message, and it
+// unwraps to the client's InsufficientScopeError (connector, method, scopes) for anything that
+// inspects or logs it.
+type stepUpError struct {
+	message string
+	cause   *mcpclient.InsufficientScopeError
+}
+
+func (e *stepUpError) Error() string { return e.message }
+func (e *stepUpError) Unwrap() error { return e.cause }

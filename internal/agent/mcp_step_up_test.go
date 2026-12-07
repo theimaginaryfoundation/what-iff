@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -119,4 +120,13 @@ func TestDispatch_InsufficientScopeGetsAPlainReason(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "repo:write")
 	assert.Contains(t, err.Error(), "replace the token", "a header-token connector is told to get a token with that access")
+}
+
+func TestStepUpError_KeepsTheCause(t *testing.T) {
+	cause := &mcpclient.InsufficientScopeError{Scopes: []string{"repo:write"}}
+	err := error(&stepUpError{message: "plain message", cause: cause})
+	assert.Equal(t, "plain message", err.Error(), "the model sees only the plain message")
+	var got *mcpclient.InsufficientScopeError
+	require.True(t, errors.As(err, &got), "callers can still inspect the client's error")
+	assert.Equal(t, []string{"repo:write"}, got.Scopes)
 }

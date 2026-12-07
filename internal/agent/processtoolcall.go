@@ -246,8 +246,10 @@ func (a *Agent) dispatchMCPToolUse(ctx context.Context, chatCtx *chatContext, us
 		var scopeErr *mcpclient.InsufficientScopeError
 		if errors.As(err, &scopeErr) {
 			if server := findMCPServerByID(servers, scopeErr.ServerID); server != nil {
-				return "", nil, errors.New(a.stepUpMCPAccess(ctx, chatCtx.userID, server, scopeErr).message)
+				return "", nil, &stepUpError{message: a.stepUpMCPAccess(ctx, chatCtx.userID, server, scopeErr).message, cause: scopeErr}
 			}
+			a.logger.Warn("an MCP server asked for more access, but its connector is not in this turn's scope",
+				zap.String("mcp_server_id", scopeErr.ServerID.String()))
 		}
 		return "", nil, err
 	}
