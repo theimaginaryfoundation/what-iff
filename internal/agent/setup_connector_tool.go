@@ -2,10 +2,10 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/google/uuid"
-
 	agenttools "github.com/theimaginaryfoundation/what-iff/internal/agent/tools"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 )
@@ -32,7 +32,10 @@ func (a *Agent) setupConnectorTool(ctx context.Context, chatCtx *chatContext, in
 	}
 	out, err := a.awaitPrompt(ctx, chatCtx, models.AgentPromptSourceAgent, toolUseIDFrom(ctx), payload)
 	if err != nil {
-		return "", err
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return "", err
+		}
+		return "", fmt.Errorf("could not complete the connector setup prompt")
 	}
 	status := "no_answer"
 	instruction := "The user has not confirmed completion. Do not assume the connector exists or repeat the proposal without a new request."
