@@ -28,6 +28,9 @@ func turnOnlyToolSpecs(chatCtx *chatContext) []agenttools.FunctionToolSpec {
 	}
 	if chatCtx.promptJob != nil {
 		specs = append(specs, agenttools.AskUserToolSpec)
+		if chatCtx.chat != nil && !chatCtx.chat.IsSandboxed() {
+			specs = append(specs, agenttools.SetupConnectorToolSpec)
+		}
 	}
 	return specs
 }
