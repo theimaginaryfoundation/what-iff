@@ -282,10 +282,10 @@ func TestTurnOnlyToolSpecs_AskUserOnlyWithPromptJob(t *testing.T) {
 		return out
 	}
 	assert.Empty(t, names(&chatContext{}))
-	assert.Equal(t, []string{agenttools.AskUserToolSpec.Name}, names(promptTestChatCtx()))
+	assert.Equal(t, []string{agenttools.AskUserToolSpec.Name, agenttools.SetupConnectorToolSpec.Name}, names(promptTestChatCtx()))
 	adv := promptTestChatCtx()
 	adv.turnSettings = models.TurnSettings{AgentLoop: models.AgentLoopAdvanced}
-	assert.Equal(t, []string{agenttools.UpdatePlanToolSpec.Name, agenttools.AskUserToolSpec.Name}, names(adv))
+	assert.Equal(t, []string{agenttools.UpdatePlanToolSpec.Name, agenttools.AskUserToolSpec.Name, agenttools.SetupConnectorToolSpec.Name}, names(adv))
 }
 
 func TestInteractivePromptJob(t *testing.T) {
