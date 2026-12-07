@@ -18510,7 +18510,7 @@ export interface components {
             unattended_writes?: "allow" | "non_destructive" | "read_only";
             /** @description Never claim the MCP Apps extension to this connector (see MCPServer.views_disabled). Defaults to false. */
             views_disabled?: boolean;
-            /** @description Extra headers sent on every request to the MCP server, for servers that authenticate with something other than Authorization (X-API-Key, for example). Values are encrypted at rest and never returned. Names the client sets itself are refused with 400 (Authorization, Content-Type, Accept, Content-Length, Host, Mcp-Session-Id, MCP-Protocol-Version, Last-Event-ID), as are duplicates and values over 4096 bytes. Every header needs a value. */
+            /** @description Extra headers sent on every request to the MCP server, for servers that authenticate with something other than Authorization (X-API-Key, for example). Values are encrypted at rest and never returned. Names the client sets itself are refused with 400 (Authorization, Content-Type, Accept, Content-Length, Host, Mcp-Session-Id, MCP-Protocol-Version, Last-Event-ID, Accept-Encoding), as are duplicates and values over 4096 bytes. Every header needs a value. */
             custom_headers?: components["schemas"]["MCPCustomHeaderInput"][];
             default_enabled: boolean;
         };

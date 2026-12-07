@@ -10,7 +10,7 @@ export const MAX_CUSTOM_HEADER_VALUE_BYTES = 4096;
  */
 const RESERVED_HEADERS = new Set([
   'authorization', 'content-type', 'accept', 'content-length', 'host',
-  'mcp-session-id', 'mcp-protocol-version', 'last-event-id'
+  'mcp-session-id', 'mcp-protocol-version', 'last-event-id', 'accept-encoding'
 ]);
 
 const HEADER_NAME = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;

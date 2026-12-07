@@ -61,6 +61,7 @@ func TestResolveMCPCustomHeaders(t *testing.T) {
 		"reserved name":            {{Name: "authorization", Value: strPtr("x")}},
 		"reserved session header":  {{Name: "Mcp-Session-Id", Value: strPtr("x")}},
 		"reserved protocol header": {{Name: "MCP-Protocol-Version", Value: strPtr("x")}},
+		"reserved encoding header": {{Name: "accept-encoding", Value: strPtr("gzip")}},
 		"invalid name":             {{Name: "X Api Key", Value: strPtr("x")}},
 		"empty name":               {{Name: " ", Value: strPtr("x")}},
 		"duplicate":                {{Name: "X-A", Value: strPtr("1")}, {Name: "x-a", Value: strPtr("2")}},

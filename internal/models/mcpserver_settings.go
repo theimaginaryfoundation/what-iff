@@ -51,6 +51,9 @@ var reservedMCPHeaders = map[string]bool{
 	"Mcp-Session-Id":       true,
 	"Mcp-Protocol-Version": true,
 	"Last-Event-Id":        true,
+	// Go decompresses gzip itself only when it set Accept-Encoding; a custom one would leave every
+	// response compressed and undecodable.
+	"Accept-Encoding": true,
 }
 
 // MCPCustomHeaderInput is one header as a client sends it. A nil Value keeps the value saved

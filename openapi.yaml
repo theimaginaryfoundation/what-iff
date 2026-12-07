@@ -13402,7 +13402,7 @@ components:
             Extra headers sent on every request to the MCP server, for servers that authenticate with something
             other than Authorization (X-API-Key, for example). Values are encrypted at rest and never returned.
             Names the client sets itself are refused with 400 (Authorization, Content-Type, Accept, Content-Length,
-            Host, Mcp-Session-Id, MCP-Protocol-Version, Last-Event-ID), as are duplicates and values over 4096
+            Host, Mcp-Session-Id, MCP-Protocol-Version, Last-Event-ID, Accept-Encoding), as are duplicates and values over 4096
             bytes. Every header needs a value.
         default_enabled:
           type: boolean

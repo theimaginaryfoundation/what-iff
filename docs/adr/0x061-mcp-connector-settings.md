@@ -58,7 +58,7 @@ Each connector gets a list of **custom headers** (name and value), sent on every
 
 - Values are secrets: encrypted at rest like the auth token, never returned by the API (the response lists names only), and kept on update unless replaced or removed.
 - Names must be valid header names.
-  Names the client sets itself are refused: `Authorization`, `Content-Type`, `Accept`, `Content-Length`, `Host`, `Mcp-Session-Id`, `MCP-Protocol-Version`, `Last-Event-ID`.
+  Names the client sets itself are refused: `Authorization`, `Content-Type`, `Accept`, `Content-Length`, `Host`, `Mcp-Session-Id`, `MCP-Protocol-Version`, `Last-Event-ID`, `Accept-Encoding` (the HTTP client sets it so it can decompress responses).
   `Authorization` stays with the existing auth settings.
 - At most 10 headers, values at most 4 KiB each.
 - Headers are not sent to OAuth endpoints; they belong to the MCP server only.
