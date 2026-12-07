@@ -163,12 +163,18 @@ var CreateMemoryToolSpec = FunctionToolSpec{
 	Properties: map[string]interface{}{
 		"content": map[string]interface{}{
 			"type":        "string",
-			"description": "The content of the memory to store. Be specific and concise. Focus on facts, preferences, or important context. Refer to a person, place or project that has an entity in the entity wiki as [[Name]] (its entity name); the user sees it as a link to that entity's page.",
+			"description": "The memory: one specific, durable fact, preference or piece of context, written so it makes sense on its own later. Not a log of the session. Refer to a person, place or project that has an entity in the entity wiki as [[Name]] (its entity name); the user sees it as a link to that entity's page.",
 		},
 		"scope": map[string]interface{}{
 			"type":        "string",
 			"description": "The scope of the memory. Use 'User' for information that applies globally across all conversations (e.g., preferences, personal facts). Use 'Chat' for information specific to this conversation (e.g., project-specific context, conversation goals).",
 			"enum":        []string{MemoryScopeUser, MemoryScopeChat},
+		},
+		"about": map[string]interface{}{
+			"type":        "array",
+			"description": "Optional: the people, places, projects or things this fact is about, by their fullest common name (e.g. ['Dana Lee']). The fact is added to each one's entity page, which is created if needed. At most 3.",
+			"items":       map[string]interface{}{"type": "string"},
+			"maxItems":    3,
 		},
 		"speaker": map[string]interface{}{
 			"type":        "string",

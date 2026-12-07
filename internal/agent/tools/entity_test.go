@@ -115,7 +115,13 @@ func TestEntityTools(t *testing.T) {
 
 	requireRefused(t, callJSON(t, tool.Write, chat, map[string]any{"action": "write", "name": "alex rivera", "text": "x"}), "already exists")
 	requireOK(t, callJSON(t, tool.Write, chat, map[string]any{"action": "append", "name": "ALEX RIVERA", "text": "Likes tea."}))
-	requireRefused(t, callJSON(t, tool.Write, chat, map[string]any{"action": "append", "name": "nobody", "text": "x"}), "no entity named")
+	// append creates a missing entity (ADR 0x059), and says so.
+	created := callJSON(t, tool.Write, chat, map[string]any{"action": "append", "name": "Dana Lee", "text": "Prefers tea."})
+	requireOK(t, created)
+	require.Equal(t, "append", created["action"])
+	require.Contains(t, created["entity"].(map[string]any)["note"], "created")
+	require.Equal(t, "Prefers tea.", store.byKey["dana lee"].Body)
+	delete(store.byKey, "dana lee")
 	requireRefused(t, callJSON(t, tool.Write, chat, map[string]any{"action": "append", "name": "alex rivera", "text": strings.Repeat("x", models.MaxEntityBodyRunes)}), "condense")
 
 	got := callJSON(t, tool.Get, chat, map[string]any{"names": []string{"alex rivera", "Dana Lee"}})
