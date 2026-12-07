@@ -807,6 +807,9 @@ func (c *Client) rpcExchange(ctx context.Context, client *http.Client, idle *idl
 	if sessionID := strings.TrimSpace(resp.Header.Get(mcpSessionHeader)); sessionID != "" {
 		setSessionID(sessions, server, sessionID)
 	}
+	// Step-up is a 403 with an insufficient_scope Bearer challenge, per the MCP spec (a 401 means
+	// no usable token, which the OAuth sign-in handles). A 403 without such a challenge, or with a
+	// malformed one, stays an ordinary StatusError below.
 	if resp.StatusCode == http.StatusForbidden {
 		if scopeErr := insufficientScopeFrom(server.ID, method, resp.Header); scopeErr != nil {
 			return nil, scopeErr

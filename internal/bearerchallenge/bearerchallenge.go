@@ -6,7 +6,8 @@ package bearerchallenge
 import "strings"
 
 // Params finds the Bearer challenge in a WWW-Authenticate header value and
-// returns its auth-params (RFC 9110 §11.6.1), keys lowercased.
+// returns its auth-params (RFC 9110 §11.6.1), keys lowercased. A bare "Bearer" is still a
+// challenge: ok is true with no params, so callers check for the params they need.
 func Params(header string) (map[string]string, bool) {
 	lower := strings.ToLower(header)
 	i := 0
