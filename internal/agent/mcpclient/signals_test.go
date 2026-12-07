@@ -117,7 +117,7 @@ func TestToolCall_StoppedTurnSendsCancelled(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	go func() { <-started; cancel() }()
 	_, err := c.CallToolByFullNameWithSessionStateDetailed(ctx, []*models.MCPServer{server}, "mcp__"+connectorPrefix(server)+"__work", json.RawMessage(`{}`), make(SessionState))
-	require.Error(t, err)
+	require.ErrorIs(t, err, context.Canceled)
 
 	calls := s.messages("tools/call")
 	require.Len(t, calls, 1)
@@ -146,7 +146,7 @@ func TestToolCall_DeadlineSendsCancelled(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel()
 	_, err := c.CallToolByFullNameWithSessionStateDetailed(ctx, []*models.MCPServer{server}, "mcp__"+connectorPrefix(server)+"__work", json.RawMessage(`{}`), make(SessionState))
-	require.Error(t, err)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
 
 	calls := s.messages("tools/call")
 	require.Len(t, calls, 1)
