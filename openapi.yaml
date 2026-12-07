@@ -12387,6 +12387,14 @@ components:
             own where accounts supply keys), in the order a settings UI should offer them. Read-only; ignored on update. When the stored
             `image_generation_provider` is not in this list, image generation uses the first
             entry instead.
+        experimental_memory_extraction_loop:
+          type: boolean
+          description: |
+            Opt-in to the agentic memory extraction loop at checkpoints (ADR 0x058): extraction checks
+            stored memories before saving, can correct or archive ones it sees are wrong, and keeps a
+            log in the compaction log. Always present on a response (false by default); omitted on
+            update leaves it unchanged. A deployment can force it on or off for everyone
+            (MEMORY_EXTRACTION_LOOP), which this setting does not show.
       required:
         - id
         - user_id
@@ -13276,6 +13284,13 @@ components:
         error_message:
           type: string
           description: Optional MCP integration warning (for example token decryption failure) to surface to the user.
+        fixed_arguments:
+          type: object
+          additionalProperties: true
+          description: >-
+            Arguments sent with every tools/call to this connector (issue #561), deep-merged over what the model
+            sends (the fixed value wins) and hidden from the model's tool schemas. Omitted when none are set.
+            Stored unencrypted: never put a credential here, use the authentication fields.
         default_enabled:
           type: boolean
         ritual_ids:
@@ -13341,6 +13356,16 @@ components:
             (see POST /mcp-servers/oauth/discover) and a client is got for it, by a Client ID Metadata Document
             or Dynamic Client Registration, unless oauth_client_id is given. The endpoint, scope and PKCE fields
             are then ignored. Fails with 422 and an mcp_oauth_* code when it can't be done.
+        fixed_arguments:
+          type: object
+          nullable: true
+          additionalProperties: true
+          description: >-
+            Arguments sent with every tools/call to this connector (issue #561), for servers that require a value
+            fixed by the deployment rather than the conversation. Deep-merged over what the model sends (the fixed
+            value wins); the top-level keys are removed from the tool schemas the model sees. Must be a JSON object
+            of at most 4096 bytes (400 otherwise); null or {} means none. Stored unencrypted: never put a credential
+            here, use the authentication fields.
         default_enabled:
           type: boolean
       required:
@@ -13398,6 +13423,16 @@ components:
             (see POST /mcp-servers/oauth/discover) and a client is got for it, by a Client ID Metadata Document
             or Dynamic Client Registration, unless oauth_client_id is given. The endpoint, scope and PKCE fields
             are then ignored. Fails with 422 and an mcp_oauth_* code when it can't be done.
+        fixed_arguments:
+          type: object
+          nullable: true
+          additionalProperties: true
+          description: >-
+            Arguments sent with every tools/call to this connector (issue #561), for servers that require a value
+            fixed by the deployment rather than the conversation. Deep-merged over what the model sends (the fixed
+            value wins); the top-level keys are removed from the tool schemas the model sees. Must be a JSON object
+            of at most 4096 bytes (400 otherwise); null or {} clears them, and omitting the field keeps what is saved. Stored unencrypted: never put a credential
+            here, use the authentication fields.
         default_enabled:
           type: boolean
         ritual_ids:
@@ -17672,6 +17707,8 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/MemoryMergeEvent'
+        extraction_log:
+          $ref: '#/components/schemas/ExtractionLog'
         created_at:
           type: string
           format: date-time
@@ -17683,6 +17720,81 @@ components:
         - chat_id
         - created_at
         - updated_at
+
+    ExtractionLog:
+      type: object
+      description: >
+        The self-notes log of one checkpoint's memory extraction (ADR 0x058): what the extraction
+        loop did, with which tools, which memories it touched, and what it skipped and why. An audit
+        receipt kept on the compaction record, never a memory. Absent on checkpoints from before the
+        log existed, or whose extraction did not run.
+      properties:
+        mode:
+          type: string
+          enum: [loop, single]
+          description: loop is the bounded tool loop; single is the one-shot extraction, run when the loop could not start.
+        status:
+          type: string
+          enum: [running, done, capped, failed]
+          description: >
+            running on a finished checkpoint means the loop died part way; capped means it stopped at
+            its round cap.
+        model:
+          type: string
+        max_rounds:
+          type: integer
+        rounds:
+          type: integer
+          description: Model calls the loop made.
+        outcome:
+          type: string
+          description: The model's closing note on what it did.
+        error:
+          type: string
+        entries:
+          type: array
+          items:
+            $ref: '#/components/schemas/ExtractionLogEntry'
+        started_at:
+          type: string
+          format: date-time
+        finished_at:
+          type: string
+          format: date-time
+          nullable: true
+      required:
+        - mode
+        - status
+        - rounds
+        - started_at
+
+    ExtractionLogEntry:
+      type: object
+      properties:
+        round:
+          type: integer
+        kind:
+          type: string
+          enum: [tool, intent, skip, note]
+          description: tool entries are recorded by the loop itself; the others are the model's own notes.
+        tool:
+          type: string
+        summary:
+          type: string
+        memory_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+        before:
+          type: string
+          description: A memory's content before an update or archive.
+        error:
+          type: string
+      required:
+        - round
+        - kind
+        - summary
 
     # Billing & Subscription Schemas
     FreeTierQuotaStatus:

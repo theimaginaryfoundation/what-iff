@@ -19,6 +19,7 @@ import { apiErrorMessage, hasErrorCode } from '../../core/utils/api-error.helper
 import { Ritual } from '../../core/models/ritual.model';
 import { EntityMarketplaceOutletComponent } from '../../extensions/entity-marketplace-outlet.component';
 import { CheckboxComponent } from '../../shared/ui/checkbox/checkbox.component';
+import { formatFixedArguments, parseFixedArguments } from './fixed-arguments.helpers';
 
 @Component({
   selector: 'app-integrations-connectors-tab',
@@ -67,6 +68,8 @@ export class IntegrationsConnectorsTabComponent implements OnInit {
   discoveryState = signal<'idle' | 'checking' | 'found' | 'not_required' | 'failed'>('idle');
   discoveryError = signal('');
   formDefaultEnabled = signal(false);
+  /** Fixed tool arguments as JSON text (issue #561); blank means none. */
+  formFixedArguments = signal('');
   rituals = signal<Ritual[]>([]);
   selectedRitualIds = signal<string[]>([]);
   testResult = signal<TestMCPServerConnectionResponse | null>(null);
@@ -76,8 +79,15 @@ export class IntegrationsConnectorsTabComponent implements OnInit {
   oauthRedirectUriState = signal<'idle' | 'loading' | 'loaded' | 'error'>('idle');
   redirectUriCopied = signal(false);
 
+  /** Why the fixed-arguments text can't be saved, or empty when it can. */
+  fixedArgumentsError = computed(() => {
+    const parsed = parseFixedArguments(this.formFixedArguments());
+    return parsed.ok ? '' : parsed.error;
+  });
+
   canSave = computed(() => {
-    return this.formName().trim() !== '' &&
+    return this.fixedArgumentsError() === '' &&
+      this.formName().trim() !== '' &&
       this.formDescription().trim() !== '' &&
       this.formServerURL().trim() !== '' &&
       !this.isSaving();
@@ -178,6 +188,7 @@ export class IntegrationsConnectorsTabComponent implements OnInit {
     this.formOAuthOwnClient.set(false);
     this.clearDiscovery();
     this.formDefaultEnabled.set(false);
+    this.formFixedArguments.set('');
     this.selectedRitualIds.set([]);
     this.clearTestResult();
   }
@@ -201,6 +212,7 @@ export class IntegrationsConnectorsTabComponent implements OnInit {
         this.formOAuthPKCEPolicy.set((full.oauth_pkce_policy || 'supported') as 'required' | 'supported' | 'not_supported');
         this.setOAuthSetupFor(full);
         this.formDefaultEnabled.set(full.default_enabled);
+        this.formFixedArguments.set(formatFixedArguments(full.fixed_arguments));
         this.selectedRitualIds.set(full.ritual_ids ? [...full.ritual_ids] : []);
         this.clearTestResult();
       },
@@ -221,6 +233,7 @@ export class IntegrationsConnectorsTabComponent implements OnInit {
         this.formOAuthPKCEPolicy.set((server.oauth_pkce_policy || 'supported') as 'required' | 'supported' | 'not_supported');
         this.setOAuthSetupFor(server);
         this.formDefaultEnabled.set(server.default_enabled);
+        this.formFixedArguments.set(formatFixedArguments(server.fixed_arguments));
         this.selectedRitualIds.set(server.ritual_ids ? [...server.ritual_ids] : []);
         this.clearTestResult();
       }
@@ -382,6 +395,7 @@ export class IntegrationsConnectorsTabComponent implements OnInit {
             auth_mode: this.formAuthMode(),
             authentication: this.formClearAuthentication() ? null : this.formAuthentication(),
             default_enabled: this.formDefaultEnabled(),
+            fixed_arguments: this.fixedArgumentsValue(),
             ritual_ids: [...this.selectedRitualIds()],
             ...(this.autoOAuthOnUpdate(editing) ? this.autoOAuthFields() : {
               oauth_auth_url: this.formOAuthAuthURL().trim() || undefined,
@@ -402,6 +416,7 @@ export class IntegrationsConnectorsTabComponent implements OnInit {
             auth_mode: this.formAuthMode(),
             authentication: this.formAuthentication(),
             default_enabled: this.formDefaultEnabled(),
+            ...(this.fixedArgumentsValue() ? { fixed_arguments: this.fixedArgumentsValue() } : {}),
             ...(this.formAuthMode() === 'oauth' && this.formOAuthSetup() === 'auto' ? this.autoOAuthFields() : {
               oauth_auth_url: this.formOAuthAuthURL().trim() || undefined,
               oauth_token_url: this.formOAuthTokenURL().trim() || undefined,
@@ -481,6 +496,12 @@ export class IntegrationsConnectorsTabComponent implements OnInit {
         });
       }
     });
+  }
+
+  /** The parsed fixed arguments to send: an object, or null to have none (clears a saved one). */
+  private fixedArgumentsValue(): Record<string, unknown> | null {
+    const parsed = parseFixedArguments(this.formFixedArguments());
+    return parsed.ok ? parsed.value : null;
   }
 
   private clearTestResult(): void {

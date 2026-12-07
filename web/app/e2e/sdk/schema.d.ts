@@ -17898,6 +17898,14 @@ export interface components {
              *     entry instead.
              */
             readonly image_generation_providers?: components["schemas"]["ImageGenerationProvider"][];
+            /**
+             * @description Opt-in to the agentic memory extraction loop at checkpoints (ADR 0x058): extraction checks
+             *     stored memories before saving, can correct or archive ones it sees are wrong, and keeps a
+             *     log in the compaction log. Always present on a response (false by default); omitted on
+             *     update leaves it unchanged. A deployment can force it on or off for everyone
+             *     (MEMORY_EXTRACTION_LOOP), which this setting does not show.
+             */
+            experimental_memory_extraction_loop?: boolean;
         };
         /**
          * @description How hard a turn asks the model to think (ADR 0x026). Not set means the model's own
@@ -18450,6 +18458,10 @@ export interface components {
             tool_count?: number;
             /** @description Optional MCP integration warning (for example token decryption failure) to surface to the user. */
             error_message?: string;
+            /** @description Arguments sent with every tools/call to this connector (issue #561), deep-merged over what the model sends (the fixed value wins) and hidden from the model's tool schemas. Omitted when none are set. Stored unencrypted: never put a credential here, use the authentication fields. */
+            fixed_arguments?: {
+                [key: string]: unknown;
+            };
             default_enabled: boolean;
             /** @description Rituals that attach this MCP when triggered (bidirectional with Ritual.mcp_server_ids). */
             ritual_ids?: string[];
@@ -18478,6 +18490,10 @@ export interface components {
             oauth_pkce_policy?: "required" | "supported" | "not_supported";
             /** @description Sets the oauth connector up from its server URL (issue #517): its sign-in is read from the server (see POST /mcp-servers/oauth/discover) and a client is got for it, by a Client ID Metadata Document or Dynamic Client Registration, unless oauth_client_id is given. The endpoint, scope and PKCE fields are then ignored. Fails with 422 and an mcp_oauth_* code when it can't be done. */
             oauth_auto?: boolean;
+            /** @description Arguments sent with every tools/call to this connector (issue #561), for servers that require a value fixed by the deployment rather than the conversation. Deep-merged over what the model sends (the fixed value wins); the top-level keys are removed from the tool schemas the model sees. Must be a JSON object of at most 4096 bytes (400 otherwise); null or {} means none. Stored unencrypted: never put a credential here, use the authentication fields. */
+            fixed_arguments?: {
+                [key: string]: unknown;
+            } | null;
             default_enabled: boolean;
         };
         /**
@@ -18508,6 +18524,10 @@ export interface components {
             oauth_pkce_policy?: "required" | "supported" | "not_supported";
             /** @description Reads the oauth connector's sign-in from its server URL again and sets it up from its server URL (issue #517): its sign-in is read from the server (see POST /mcp-servers/oauth/discover) and a client is got for it, by a Client ID Metadata Document or Dynamic Client Registration, unless oauth_client_id is given. The endpoint, scope and PKCE fields are then ignored. Fails with 422 and an mcp_oauth_* code when it can't be done. */
             oauth_auto?: boolean;
+            /** @description Arguments sent with every tools/call to this connector (issue #561), for servers that require a value fixed by the deployment rather than the conversation. Deep-merged over what the model sends (the fixed value wins); the top-level keys are removed from the tool schemas the model sees. Must be a JSON object of at most 4096 bytes (400 otherwise); null or {} clears them, and omitting the field keeps what is saved. Stored unencrypted: never put a credential here, use the authentication fields. */
+            fixed_arguments?: {
+                [key: string]: unknown;
+            } | null;
             default_enabled?: boolean;
             ritual_ids?: string[];
         };
@@ -20979,10 +20999,50 @@ export interface components {
             new_scratchpad?: components["schemas"]["CheckpointSnapshot"];
             loaded_memories?: components["schemas"]["CompactionLoadedMemory"][];
             merge_events?: components["schemas"]["MemoryMergeEvent"][];
+            extraction_log?: components["schemas"]["ExtractionLog"];
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */
             updated_at: string;
+        };
+        /** @description The self-notes log of one checkpoint's memory extraction (ADR 0x058): what the extraction loop did, with which tools, which memories it touched, and what it skipped and why. An audit receipt kept on the compaction record, never a memory. Absent on checkpoints from before the log existed, or whose extraction did not run. */
+        ExtractionLog: {
+            /**
+             * @description loop is the bounded tool loop; single is the one-shot extraction, run when the loop could not start.
+             * @enum {string}
+             */
+            mode: "loop" | "single";
+            /**
+             * @description running on a finished checkpoint means the loop died part way; capped means it stopped at its round cap.
+             * @enum {string}
+             */
+            status: "running" | "done" | "capped" | "failed";
+            model?: string;
+            max_rounds?: number;
+            /** @description Model calls the loop made. */
+            rounds: number;
+            /** @description The model's closing note on what it did. */
+            outcome?: string;
+            error?: string;
+            entries?: components["schemas"]["ExtractionLogEntry"][];
+            /** Format: date-time */
+            started_at: string;
+            /** Format: date-time */
+            finished_at?: string | null;
+        };
+        ExtractionLogEntry: {
+            round: number;
+            /**
+             * @description tool entries are recorded by the loop itself; the others are the model's own notes.
+             * @enum {string}
+             */
+            kind: "tool" | "intent" | "skip" | "note";
+            tool?: string;
+            summary: string;
+            memory_ids?: string[];
+            /** @description A memory's content before an update or archive. */
+            before?: string;
+            error?: string;
         };
         /** @description Free-trial credit status for a non-subscriber, derived from their tokens.core quota bucket. Values are credits, not messages (the legacy lifetime message counter was replaced by the trial credit bucket), so imported conversations no longer affect the allowance. */
         FreeTierQuotaStatus: {

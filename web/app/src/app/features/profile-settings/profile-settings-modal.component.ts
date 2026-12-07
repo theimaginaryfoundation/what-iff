@@ -38,6 +38,7 @@ import { UserPreferencesService } from '../../core/services/user-preferences.ser
 import { hasDefaultModel } from '../../core/utils/default-model';
 import { isConnectionGroup } from '../chat/helpers/model-picker.helpers';
 import { TIMEZONE_MAX_LENGTH, detectBrowserTimezone, listTimezones, timezoneValidator } from '../../core/utils/timezone.helpers';
+import { CheckboxComponent } from '../../shared/ui/checkbox/checkbox.component';
 import { ModalComponent } from '../../shared/ui/modal/modal.component';
 import { PasswordFieldComponent } from '../../shared/ui/password-field/password-field.component';
 import { ShieldIconComponent, UserIconComponent } from '../../shared/ui/icons/icons';
@@ -56,6 +57,7 @@ import { DeleteAccountSectionComponent } from '../account-deletion/delete-accoun
   standalone: true,
   imports: [
     CommonModule,
+    CheckboxComponent,
     ModalComponent,
     PasswordFieldComponent,
     ReactiveFormsModule,
@@ -265,6 +267,13 @@ export class ProfileSettingsModalComponent {
     await this.savePreferences({ agent_loop: parseAgentLoop(value) ?? '' }, 'Default agent loop updated.');
   }
 
+  async onExtractionLoopChange(enabled: boolean): Promise<void> {
+    await this.savePreferences(
+      { experimental_memory_extraction_loop: enabled },
+      enabled ? 'Experimental memory extraction turned on.' : 'Experimental memory extraction turned off.',
+    );
+  }
+
   async saveProfile(): Promise<void> {
     if (this.profileForm.invalid) {
       this.profileForm.markAllAsTouched();
@@ -387,7 +396,12 @@ export class ProfileSettingsModalComponent {
     patch: Partial<
       Pick<
         UserPreferencesUpdateRequest,
-        'default_model_id' | 'default_personality_id' | 'image_generation_provider' | 'reasoning_effort' | 'agent_loop'
+        | 'default_model_id'
+        | 'default_personality_id'
+        | 'image_generation_provider'
+        | 'reasoning_effort'
+        | 'agent_loop'
+        | 'experimental_memory_extraction_loop'
       >
     >,
     successMessage: string,

@@ -41,6 +41,7 @@ func createMCPServerTestSchema(t *testing.T, db *sql.DB) {
 			oauth_iss_param_supported bool NOT NULL DEFAULT false,
 			oauth_client_registration text NOT NULL DEFAULT '',
 			oauth_token_auth_method text NOT NULL DEFAULT '',
+			fixed_arguments json,
 			oauth_access_token text,
 			oauth_refresh_token text,
 			oauth_access_token_expires_at datetime,
@@ -986,4 +987,48 @@ func TestUpdateMCPServer_AnotherOAuthClientClearsTokens(t *testing.T) {
 			require.Equal(t, current.OAuthClientID, got.OAuthClientID, "%s keeps the client ID", name)
 		}
 	}
+}
+
+func TestMCPServer_FixedArguments_RoundTripAndClear(t *testing.T) {
+	ds, cleanup := newMCPServerTestDatastore(t)
+	defer cleanup()
+	ctx := context.Background()
+	userID := createMCPServerTestUser(t, ds)
+
+	fixed := map[string]any{"meta": map[string]any{"ucp-agent": map[string]any{"profile": "https://example.com/p.json"}}}
+	server := baseMCPServerModel()
+	server.FixedArguments = fixed
+	created, err := ds.CreateMCPServer(ctx, userID, server)
+	require.NoError(t, err)
+	require.Equal(t, fixed, created.FixedArguments)
+
+	got, err := ds.GetMCPServer(ctx, userID, created.ID)
+	require.NoError(t, err)
+	require.Equal(t, fixed, got.FixedArguments)
+
+	// An update that carries them keeps them (the handler copies the saved model).
+	renamed := *got
+	renamed.Name = "Renamed"
+	got, err = ds.UpdateMCPServer(ctx, userID, renamed, models.MCPServerAuthTokenUpdate{}, models.MCPOAuthSecretUpdate{}, nil)
+	require.NoError(t, err)
+	require.Equal(t, fixed, got.FixedArguments)
+
+	// An update with none clears them.
+	cleared := *got
+	cleared.FixedArguments = nil
+	got, err = ds.UpdateMCPServer(ctx, userID, cleared, models.MCPServerAuthTokenUpdate{}, models.MCPOAuthSecretUpdate{}, nil)
+	require.NoError(t, err)
+	require.Empty(t, got.FixedArguments)
+	got, err = ds.GetMCPServer(ctx, userID, created.ID)
+	require.NoError(t, err)
+	require.Empty(t, got.FixedArguments)
+}
+
+func TestCreateMCPServer_WithoutFixedArgumentsHasNone(t *testing.T) {
+	ds, cleanup := newMCPServerTestDatastore(t)
+	defer cleanup()
+	userID := createMCPServerTestUser(t, ds)
+	created, err := ds.CreateMCPServer(context.Background(), userID, baseMCPServerModel())
+	require.NoError(t, err)
+	require.Empty(t, created.FixedArguments)
 }

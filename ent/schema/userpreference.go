@@ -38,6 +38,9 @@ func (UserPreference) Fields() []ent.Field {
 		field.Bool("experimental_memory_dedupe_chain").
 			Default(false).
 			Comment("Deprecated unused column; memory merge/dedupe is always on. Kept until a follow-up migration drops it."),
+		field.Bool("experimental_memory_extraction_loop").
+			Default(false).
+			Comment("Opt-in to the agentic memory extraction loop at checkpoints (ADR 0x058); MEMORY_EXTRACTION_LOOP can force it on or off for everyone."),
 		field.JSON("favorite_model_ids", []string{}).
 			Default([]string{}).
 			Comment("Model IDs the user has starred in the model picker, user-global (not per-personality).").
