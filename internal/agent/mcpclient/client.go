@@ -765,7 +765,9 @@ func (c *Client) rpcCallToolOnce(ctx context.Context, server *models.MCPServer, 
 	return result, err
 }
 
-// rpcExchange sends one request and reads its response: a JSON body, or an SSE stream read event
+// rpcExchange sends one request and reads its response. requestID is its JSON-RPC id, which
+// must be unique per outstanding call; a tools/call also uses it as its progress token and in
+// notifications/cancelled. The response is a JSON body, or an SSE stream read event
 // by event, answering the server's own requests on the way (readStreamedResponse).
 func (c *Client) rpcExchange(ctx context.Context, client *http.Client, idle *idleTimer, server *models.MCPServer, requestID, method string, params any, sessions SessionState, toolName string) (json.RawMessage, error) {
 	req := rpcRequest{

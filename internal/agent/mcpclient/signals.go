@@ -57,7 +57,7 @@ func (c *Client) sendCancelled(parent context.Context, server *models.MCPServer,
 	params := map[string]any{"requestId": requestID, "reason": reason}
 	if err := c.rpcNotify(ctx, server, "notifications/cancelled", params, sessions); err != nil {
 		c.logger.Debug("mcp notifications/cancelled not delivered",
-			zap.String("server_id", server.ID.String()), zap.String("tool", toolName), zap.Error(err))
+			zap.String("server_id", server.ID.String()), zap.String("tool", toolName), zap.String("request_id", requestID), zap.Error(err))
 	}
 }
 

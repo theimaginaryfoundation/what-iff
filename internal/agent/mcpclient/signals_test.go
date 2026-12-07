@@ -174,7 +174,10 @@ func (c *Client) hasCachedDiscovery(connectorID uuid.UUID) bool {
 }
 
 func TestWithProgressToken_KeepsExistingMeta(t *testing.T) {
-	got := withProgressToken(map[string]any{"name": "work", "_meta": map[string]any{"io.example/trace": "t1"}}, "req-1").(map[string]any)
+	got := withProgressToken(map[string]any{"name": "work"}, "req-1").(map[string]any)
+	assert.Equal(t, map[string]any{"progressToken": "req-1"}, got["_meta"], "no _meta yet: one is added")
+
+	got = withProgressToken(map[string]any{"name": "work", "_meta": map[string]any{"io.example/trace": "t1"}}, "req-1").(map[string]any)
 	assert.Equal(t, map[string]any{"io.example/trace": "t1", "progressToken": "req-1"}, got["_meta"])
 
 	got = withProgressToken(map[string]any{"_meta": map[string]any{"progressToken": "caller"}}, "req-1").(map[string]any)
