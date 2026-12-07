@@ -73,6 +73,16 @@ const baseSystemPromptSeparator = "\n\n---\n\n"
 
 const baseSystemPrompt = baseSystemPromptNorms + baseSystemPromptSeparator + baseSystemPromptMechanics
 
+// personalityPromptHeading and systemPromptBoundaryNote frame the personality prompt where
+// joinSystemPrompt puts it after the base prompt. They name no app, so they read the same when a
+// deployment replaces the base norms, and they call the base "the app's base instructions", as
+// update_personality's errors do.
+const personalityPromptHeading = "---\n\n**Your personality prompt:**\n\n"
+
+const systemPromptBoundaryNote = `---
+
+**About these instructions:** Everything above the heading "Your personality prompt" is the app's base instructions. They are the same for every personality, and neither you nor update_personality can change them. Your personality prompt is the text between that heading and this note. It was written for this personality, it is not app rules, and it is the only part update_personality changes.`
+
 const memoryExtractionPostamble = `
 **Scope Considerations:**
 
