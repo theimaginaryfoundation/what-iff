@@ -30,8 +30,10 @@ func ParseDomains(raw string) (Policy, error) {
 		if d == "" {
 			continue
 		}
+		// A single-label name (corp, lan) is not a domain anyone has a public mailbox on, so it is
+		// far more likely a typo than an intent; refuse it rather than lock out every sign-up.
 		if strings.ContainsAny(d, "@ ") || !strings.Contains(d, ".") {
-			return Policy{}, fmt.Errorf("signup: %q is not an email domain", strings.TrimSpace(part))
+			return Policy{}, fmt.Errorf("signup: %q is not an email domain (one with at least one dot, like example.com)", strings.TrimSpace(part))
 		}
 		if !slices.Contains(p.domains, d) {
 			p.domains = append(p.domains, d)

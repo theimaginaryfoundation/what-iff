@@ -71,7 +71,8 @@ func NewHandler(store userStore, logger *zap.Logger, environment string) *Handle
 	}
 }
 
-// WithSignupPolicy limits registration to the policy's email domains.
+// WithSignupPolicy limits registration to the policy's email domains. Pass the policy given to
+// Datastore.SetSignupPolicy, so local registration and external sign-ups follow one rule.
 func (h *Handler) WithSignupPolicy(p signup.Policy) *Handler {
 	h.signupPolicy = p
 	return h
