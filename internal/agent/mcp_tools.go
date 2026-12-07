@@ -43,6 +43,8 @@ func (a *Agent) getSubagentMCPFunctionToolSpecs(ctx context.Context, userID uuid
 			zap.Error(err))
 		return nil, nil
 	}
+	// A subagent is never offered or able to load a withheld tool, so its reasons aren't kept: a
+	// guessed name gets the generic refusal (known gap, noted on the PR).
 	specs, _ := a.discoverMCPFunctionToolSpecs(ctx, userID, servers, nil)
 	return keepAllowlisted(specs, allowed), servers
 }
