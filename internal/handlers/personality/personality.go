@@ -269,6 +269,7 @@ func (h *Handler) UpdatePersonality(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	effortSent, loopSent := models.TurnSettingKeys(body)
+	depthSent := models.ContextDepthSent(body)
 
 	if !h.validatePersonalityRequest(w, &req) {
 		return
@@ -276,10 +277,13 @@ func (h *Handler) UpdatePersonality(w http.ResponseWriter, r *http.Request) {
 
 	// Set the ID from URL parameter
 	req.ID = personalityID
-	if !effortSent || !loopSent {
+	if !effortSent || !loopSent || !depthSent {
 		// PUT replaces the personality, but a setting the client did not send is kept.
 		if stored, gerr := h.ds.GetPersonality(r.Context(), userID, personalityID); gerr == nil && stored != nil {
 			req.TurnSettingValues = models.KeepOmittedTurnSettings(req.TurnSettingValues, stored.TurnSettingValues, effortSent, loopSent)
+			if !depthSent {
+				req.ContextDepth = stored.ContextDepth
+			}
 		}
 	}
 

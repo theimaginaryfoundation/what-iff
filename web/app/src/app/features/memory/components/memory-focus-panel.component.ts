@@ -16,6 +16,7 @@ import { MemoryPersonalityOption } from './memory-form.component';
 import { MemoryProvenanceBadgeComponent } from './memory-provenance-badge.component';
 import { StarIconComponent } from '../../../shared/ui/icons/icons';
 import { TooltipDirective } from '../../../shared/ui/tooltip/tooltip.directive';
+import { EntityLinkTextComponent } from '../../../shared/ui/entity-link-text/entity-link-text.component';
 import { HelpHintComponent } from '../../../shared/ui/help-hint/help-hint.component';
 import { PersonaAccentScopeComponent } from '../../personality/picker/persona-accent-scope.component';
 import { PersonaCoverComponent } from '../../personality/picker/persona-cover.component';
@@ -25,6 +26,7 @@ import { PersonaCoverComponent } from '../../personality/picker/persona-cover.co
   standalone: true,
   imports: [
     DatePipe,
+    EntityLinkTextComponent,
     RouterLink,
     MemoryProvenanceBadgeComponent,
     StarIconComponent,

@@ -1575,7 +1575,7 @@ export interface paths {
         put?: never;
         /**
          * Connect a channel to a relay thread
-         * @description Binds a channel the bot can see to a thread. Without `chat_id` a new relay thread is created for the bot's personality, `sandboxed` (it reads only itself and writes only Chat-scoped memories), with no MCP connectors, and the tools that act beyond the conversation switched off in its `disabled_tools` (create_agent_job, run_subagent, update_scratchpad, web_search, fetch_page, generate_image, plus any a build registers). Binding an existing thread leaves its settings alone; a thread that is not sandboxed is refused unless `allow_unrestricted` is true.
+         * @description Binds a channel the bot can see to a thread. Without `chat_id` a new relay thread is created for the bot's personality, `sandboxed` (it reads only itself and writes only Chat-scoped memories), with no MCP connectors, and the tools that act beyond the conversation switched off in its `disabled_tools` (create_agent_job, run_subagent, web_search, fetch_page, generate_image, plus any a build registers). Binding an existing thread leaves its settings alone; a thread that is not sandboxed is refused unless `allow_unrestricted` is true.
          */
         post: {
             parameters: {
@@ -8230,6 +8230,77 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/memory/entities/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resolve [[Name]] entity links
+         * @description Looks up the live entities named by [[Name]] links in memories and files, so the UI can show each link as a link to its entity page. Names are matched the way entity writes match them (case-insensitive, extra spaces ignored); for a [[Name|shown text]] link only the part before the first "|" is the name. Entities of every scope (global and pinned) are matched, and a key may match more than one. Archived entities are not matched, and a name with no entity is simply absent from the results.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /**
+                         * @example [
+                         *       "Project Orchard",
+                         *       "Dana Lee"
+                         *     ]
+                         */
+                        names: string[];
+                    };
+                };
+            };
+            responses: {
+                /** @description The live entities the names match */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            results: components["schemas"]["AgentEntity"][];
+                        };
+                    };
+                };
+                /** @description Invalid body, or more than 200 names */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/memory/entities/{id}": {
         parameters: {
             query?: never;
@@ -8545,7 +8616,7 @@ export interface paths {
         put?: never;
         /**
          * Revert a checkpoint snapshot
-         * @description Restores a summary or scratchpad snapshot to its live source. Summary snapshots overwrite the chat's checkpoint summary; scratchpad snapshots overwrite the personality's scratchpad (shared across that personality's chats). Snapshot rows are never mutated or deleted.
+         * @description Restores a summary or scratchpad snapshot to its live source. Summary snapshots overwrite the chat's checkpoint summary; scratchpad snapshots overwrite the personality's scratchpad (shared across that personality's chats), or, when the snapshot also has a `chat_id`, that sandboxed chat's own scratchpad. Snapshot rows are never mutated or deleted.
          */
         post: {
             parameters: {
@@ -8585,7 +8656,7 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
-                /** @description Snapshot cannot be reverted (missing owner reference) */
+                /** @description Snapshot cannot be reverted (missing owner reference, or its sandboxed thread has since left the sandbox) */
                 422: {
                     headers: {
                         [name: string]: unknown;
@@ -8613,7 +8684,7 @@ export interface paths {
         put?: never;
         /**
          * Create memories in batch
-         * @description Creates multiple memories for the authenticated user
+         * @description Creates up to 100 memories for the authenticated user. With all_or_none, one invalid item rejects the whole batch and nothing is created. Otherwise each item stands alone: the ones that cannot be created are skipped and listed in `failed` by their position in `items`, and the rest are created (returned in request order).
          */
         post: {
             parameters: {
@@ -10946,6 +11017,8 @@ export interface paths {
                         reasoning_effort?: components["schemas"]["ReasoningEffort"] | null;
                         /** @description The new thread's own agent loop. Omit to leave it unset, so each turn uses the personality's, then the account default. */
                         agent_loop?: components["schemas"]["AgentLoop"] | null;
+                        /** @description The new thread's own context depth (ADR 0x056). Omit to leave it unset, so the thread follows its personality. */
+                        context_depth?: components["schemas"]["ContextDepth"] | null;
                         /** @description Name of the chat session */
                         name: string;
                         /**
@@ -11103,6 +11176,11 @@ export interface paths {
                          * @enum {string}
                          */
                         agent_loop?: "" | "standard" | "advanced";
+                        /**
+                         * @description Change the thread's context depth (ADR 0x056). Omit to keep; an empty string clears it, so the thread follows its personality.
+                         * @enum {string}
+                         */
+                        context_depth?: "" | "standard" | "extended";
                         /** @description Name of the chat session */
                         name: string;
                         /**
@@ -11244,6 +11322,11 @@ export interface paths {
                          * @enum {string}
                          */
                         agent_loop?: "" | "standard" | "advanced";
+                        /**
+                         * @description Change the thread's context depth (ADR 0x056). Omit to keep; an empty string clears it, so the thread follows its personality.
+                         * @enum {string}
+                         */
+                        context_depth?: "" | "standard" | "extended";
                         /** @description Name of the chat session */
                         name?: string;
                         /**
@@ -11414,7 +11497,7 @@ export interface paths {
         };
         /**
          * Get chat context
-         * @description Returns the current scratchpad and checkpoint summary that power the chat session. A sandboxed thread (`context_scope` of `sandbox`) has no scratchpad, so `active_scratchpad` is empty for it.
+         * @description Returns the current scratchpad and checkpoint summary that power the chat session. For a sandboxed thread (`context_scope` of `sandbox`) `active_scratchpad` is the thread's own scratchpad for its current personality, never the personality's.
          */
         get: {
             parameters: {
@@ -11464,7 +11547,7 @@ export interface paths {
         head?: never;
         /**
          * Patch chat context
-         * @description Updates the active scratchpad for the chat's active personality (last-write-wins). A sandboxed thread has no scratchpad, so this is a 400 for it.
+         * @description Updates the active scratchpad for the chat's active personality (last-write-wins). For a sandboxed thread it updates the thread's own scratchpad for that personality, never the personality's.
          */
         patch: {
             parameters: {
@@ -17815,6 +17898,14 @@ export interface components {
              *     entry instead.
              */
             readonly image_generation_providers?: components["schemas"]["ImageGenerationProvider"][];
+            /**
+             * @description Opt-in to the agentic memory extraction loop at checkpoints (ADR 0x058): extraction checks
+             *     stored memories before saving, can correct or archive ones it sees are wrong, and keeps a
+             *     log in the compaction log. Always present on a response (false by default); omitted on
+             *     update leaves it unchanged. A deployment can force it on or off for everyone
+             *     (MEMORY_EXTRACTION_LOOP), which this setting does not show.
+             */
+            experimental_memory_extraction_loop?: boolean;
         };
         /**
          * @description How hard a turn asks the model to think (ADR 0x026). Not set means the model's own
@@ -17831,6 +17922,16 @@ export interface components {
          * @enum {string}
          */
         AgentLoop: "standard" | "advanced";
+        /**
+         * @description How much a turn retrieves before it runs (ADR 0x056). `standard`: memories, plus one-line
+         *     hints for entity pages the message names. `extended`: also entity pages named by the
+         *     retrieval plan, summaries of this personality's other conversations and pointers to its
+         *     agent files, under a token budget, with a roomier window (the checkpoint fires later and
+         *     carries more over). Job, webhook and relay turns always run at standard. Not set means
+         *     `standard`.
+         * @enum {string}
+         */
+        ContextDepth: "standard" | "extended";
         /**
          * @description How a model takes a reasoning effort: `none` (no control), `optional` (off and the
          *     three levels), `toggle` (on or off only) or `always` (levels, no off). Open-ended like
@@ -18254,6 +18355,8 @@ export interface components {
             reasoning_effort?: components["schemas"]["ReasoningEffort"] | null;
             /** @description The thread's own agent loop, resolved like reasoning_effort. Null when the thread sets none. */
             agent_loop?: components["schemas"]["AgentLoop"] | null;
+            /** @description The thread's own context depth (ADR 0x056). Null when the thread sets none; it then follows its personality's (not in a sandboxed thread), else standard. */
+            context_depth?: components["schemas"]["ContextDepth"] | null;
             /** Format: uuid */
             id?: string;
             /** Format: uuid */
@@ -18276,7 +18379,7 @@ export interface components {
             /** @description When true, the thread is in the archive and omitted from default list responses */
             archived?: boolean;
             /**
-             * @description How much of the account the thread may read. `account` (the default) reads everything, as any thread. `sandbox` reads nothing outside itself: no memories except those created in the thread, no other conversation, no scratchpad, no account-wide files, jobs, skills or other personalities, and only the files uploaded to the thread. Memories it creates are Chat-scoped and visible only inside the thread. It cannot update the scratchpad, schedule jobs or sort the gallery, and a sub-agent it runs keeps its own personality and no skills. It is created with no MCP connectors and with web search, page fetching, image generation and sub-agents in its `disabled_tools` (the owner can enable any of these afterwards), and it is never given the owner's name or auto-selected moods. Chosen at creation: a thread can leave the sandbox (`account`) but never enter one later.
+             * @description How much of the account the thread may read. `account` (the default) reads everything, as any thread. `sandbox` reads nothing outside itself: no memories except those created in the thread, no other conversation, not the personality's scratchpad, no account-wide files, jobs, skills or other personalities, and only the files uploaded to the thread. Memories it creates are Chat-scoped and visible only inside the thread. Instead of the personality's scratchpad it keeps its own, one per personality it runs as, which is deleted when the thread leaves the sandbox. It cannot schedule jobs or sort the gallery, and a sub-agent it runs keeps its own personality and no skills. It is created with no MCP connectors and with web search, page fetching, image generation and sub-agents in its `disabled_tools` (the owner can enable any of these afterwards), and it is never given the owner's name or auto-selected moods. Chosen at creation: a thread can leave the sandbox (`account`) but never enter one later.
              * @enum {string}
              */
             context_scope?: "account" | "sandbox";
@@ -18620,7 +18723,7 @@ export interface components {
         };
         /** @description One segment-kind row of a per-turn context breakdown ("Context X-ray"). */
         ContextSegmentStat: {
-            /** @description Model-context segment kind, e.g. system_prompt, checkpoint_summary, scratchpad, memory_context, mood, pre_context, history_turn, attachment_context, tool_result, developer_context, expression_portrait, post_context, tool_definitions, vendor_prompt_other, user_message. expression_portrait is presented under developer_context in the UI. pre_context and post_context are context sent with one turn only (placed before the history and just before the user message). */
+            /** @description Model-context segment kind, e.g. system_prompt, checkpoint_summary, scratchpad, memory_context, retrieved_context, mood, pre_context, history_turn, attachment_context, tool_result, developer_context, expression_portrait, post_context, tool_definitions, vendor_prompt_other, user_message. expression_portrait is presented under developer_context in the UI. pre_context and post_context are context sent with one turn only (placed before the history and just before the user message). */
             kind: string;
             /** @description How many segments of this kind were present in the turn. */
             segments: number;
@@ -18720,10 +18823,22 @@ export interface components {
             /** @description First 12 hex characters of the SHA-256 of the checkpoint summary that was in context. */
             summary_sha?: string;
             /**
-             * @description The chat's context scope when this turn ran. A sandboxed turn has only memories created in the chat and no scratchpad. Always present on turns with a manifest.
+             * @description The chat's context scope when this turn ran. A sandboxed turn has only memories created in the chat and only its own sandbox scratchpad, never the personality's. Always present on turns with a manifest.
              * @enum {string}
              */
             context_scope?: "account" | "sandbox";
+            /**
+             * @description The chat's context depth when this turn ran (ADR 0x056). Absent on older snapshots.
+             * @enum {string}
+             */
+            context_depth?: "standard" | "extended";
+            /** @description Items pre-turn retrieval added besides memories (ADR 0x056), by the handle that fetches each in full. */
+            retrieved?: {
+                /** @enum {string} */
+                type: "ENTITY" | "SUMMARY" | "FILE_POINTER";
+                /** @description e.g. entity:alex, summary:<conversation-id>, file:<file-id> */
+                ref: string;
+            }[];
         };
         /** @description One memory retrieved for a turn. */
         ContextMemoryInput: {
@@ -19719,6 +19834,8 @@ export interface components {
             reasoning_effort?: components["schemas"]["ReasoningEffort"] | null;
             /** @description Agent loop for this personality's threads that set none of their own. On update, omitting the field keeps it; null or an empty string clears it. */
             agent_loop?: components["schemas"]["AgentLoop"] | null;
+            /** @description Context depth (ADR 0x056) for this personality's threads that set none of their own; null is standard. On update, omitting the field keeps it; null or an empty string clears it. */
+            context_depth?: components["schemas"]["ContextDepth"] | null;
             /** Format: uuid */
             id: string;
             /** @description Name of the personality */
@@ -20752,6 +20869,11 @@ export interface components {
         MemoryBatchCreateResponse: {
             results: components["schemas"]["Memory"][];
             created_count: number;
+            /** @description Items a partial batch skipped, by their 0-based position in the request's items. Always empty for all_or_none. */
+            failed: {
+                index: number;
+                message: string;
+            }[];
         };
         MemoryBatchDeleteRequest: {
             ids: string[];
@@ -20871,7 +20993,7 @@ export interface components {
             kind: "summary" | "scratchpad";
             /**
              * Format: uuid
-             * @description Set for summary snapshots.
+             * @description Set for summary snapshots, and for the scratchpad snapshots of a sandboxed thread's own scratchpad.
              */
             chat_id?: string | null;
             /**
@@ -20912,10 +21034,50 @@ export interface components {
             new_scratchpad?: components["schemas"]["CheckpointSnapshot"];
             loaded_memories?: components["schemas"]["CompactionLoadedMemory"][];
             merge_events?: components["schemas"]["MemoryMergeEvent"][];
+            extraction_log?: components["schemas"]["ExtractionLog"];
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */
             updated_at: string;
+        };
+        /** @description The self-notes log of one checkpoint's memory extraction (ADR 0x058): what the extraction loop did, with which tools, which memories it touched, and what it skipped and why. An audit receipt kept on the compaction record, never a memory. Absent on checkpoints from before the log existed, or whose extraction did not run. */
+        ExtractionLog: {
+            /**
+             * @description loop is the bounded tool loop; single is the one-shot extraction, run when the loop could not start.
+             * @enum {string}
+             */
+            mode: "loop" | "single";
+            /**
+             * @description running on a finished checkpoint means the loop died part way; capped means it stopped at its round cap.
+             * @enum {string}
+             */
+            status: "running" | "done" | "capped" | "failed";
+            model?: string;
+            max_rounds?: number;
+            /** @description Model calls the loop made. */
+            rounds: number;
+            /** @description The model's closing note on what it did. */
+            outcome?: string;
+            error?: string;
+            entries?: components["schemas"]["ExtractionLogEntry"][];
+            /** Format: date-time */
+            started_at: string;
+            /** Format: date-time */
+            finished_at?: string | null;
+        };
+        ExtractionLogEntry: {
+            round: number;
+            /**
+             * @description tool entries are recorded by the loop itself; the others are the model's own notes.
+             * @enum {string}
+             */
+            kind: "tool" | "intent" | "skip" | "note";
+            tool?: string;
+            summary: string;
+            memory_ids?: string[];
+            /** @description A memory's content before an update or archive. */
+            before?: string;
+            error?: string;
         };
         /** @description Free-trial credit status for a non-subscriber, derived from their tokens.core quota bucket. Values are credits, not messages (the legacy lifetime message counter was replaced by the trial credit bucket), so imported conversations no longer affect the allowance. */
         FreeTierQuotaStatus: {

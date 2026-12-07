@@ -129,6 +129,11 @@ export interface ChatMessage {
   model_reasoning?: string | null;
   /** Advanced turns only (ADR 0x026): the run's notes, plan and end reason. Replaces model_reasoning there. */
   agent_run?: AgentRun | null;
+  /**
+   * Assistant replies with tool rounds (ADR 0x052): where the final round starts in `message`,
+   * in UTF-8 bytes. The text before it was written before a tool call. Absent = all final round.
+   */
+  final_round_offset?: number | null;
   sent_at: string;
   attachments?: FileAttachment[];
   rituals?: Ritual[];

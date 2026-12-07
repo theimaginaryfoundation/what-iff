@@ -231,6 +231,24 @@
             </fieldset>
           }
 
+          <fieldset class="profile-settings__callout profile-settings__form" data-testid="extraction-loop">
+            <legend>Memory (experimental)</legend>
+            <label class="profile-settings__check">
+              <ui-checkbox
+                testId="extraction-loop-toggle"
+                [checked]="!!preferences()?.experimental_memory_extraction_loop"
+                [disabled]="loadingAction()"
+                (checkedChange)="onExtractionLoopChange($event)"
+              />
+              <span>Check, correct and log memories at checkpoints</span>
+            </label>
+            <small
+              >At each checkpoint, memory extraction looks up what is already stored before it saves, can correct or archive a memory it
+              sees is wrong, and keeps a log of what it did and skipped in the compaction log. Uses a few more memory-model calls per
+              checkpoint.</small
+            >
+          </fieldset>
+
           <form class="profile-settings__form profile-settings__password-form" [formGroup]="passwordForm" (ngSubmit)="savePassword()">
             <label class="profile-settings__field">
               <span>Change Password</span>
@@ -254,8 +272,11 @@
           </form>
 
           <div class="profile-settings__action-row profile-settings__data-action">
-            <strong>Export Data</strong>
-            <button class="profile-settings__button" type="button" (click)="goToData()">Export</button>
+            <div>
+              <strong>Import &amp; Export</strong>
+              <span>Export your account, restore from a WhatIff export, or import memories from a CSV.</span>
+            </div>
+            <button class="profile-settings__button" type="button" (click)="goToData()">Open</button>
           </div>
 
           <app-delete-account-section (exportFirst)="goToData()" (scheduled)="close()" />

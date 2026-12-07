@@ -47,7 +47,8 @@ type ChatMessage struct {
 var memoryQuerySchema = provider.GenerateSchema[models.MemoryQuery]()
 
 // memoryExtractionDeveloperMessageNoScratchpad replaces memoryExtractionDeveloperMessage in
-// sandboxed chats, which have no scratchpad delta to read.
+// sandboxed chats, whose extraction also runs when their own scratchpad step failed, so it may
+// have no scratchpad delta to read.
 var memoryExtractionDeveloperMessageNoScratchpad = `Use the recent conversation to decide what should be written to long-term memory.
 Prefer information that will remain useful later. `
 
@@ -82,6 +83,15 @@ func (a *Agent) extractMemoriesWithScratchpadDelta(ctx context.Context, userID u
 		return errors.New("no stored response to extract memories from")
 	}
 	prompt := memoryWritePromptText()
+
+	// The extraction loop (ADR 0x058), when on, continues the same stored response with tools.
+	if handled, err := a.extractMemoriesAgentic(ctx, userID, chatID, provider.UtilityRequest{
+		Role:               provider.UtilityRoleMemory,
+		Instructions:       chatCtx.chat.SystemPrompt,
+		PreviousResponseID: *responseID,
+	}, inferenceModelContext, chatCtx, compactionEventID); handled {
+		return err
+	}
 
 	out, err := a.CallUtility(ctx, provider.UtilityRequest{
 		Role:               provider.UtilityRoleMemory,
@@ -121,6 +131,17 @@ func (a *Agent) extractMemoriesWithScratchpadDelta(ctx context.Context, userID u
 // the memory role's model, like the chained path.
 func (a *Agent) extractMemoriesWithScratchpadDeltaClaude(ctx context.Context, userID, chatID uuid.UUID, modelContext *provider.ModelContext, inferenceModelContext *provider.ModelContext, chatCtx *chatContext, compactionEventID *uuid.UUID) error {
 	prompt := memoryWritePromptText()
+
+	// The extraction loop (ADR 0x058), when on, runs over the same rebuilt context with tools.
+	if handled, err := a.extractMemoriesAgentic(ctx, userID, chatID, provider.UtilityRequest{
+		Role:    provider.UtilityRoleMemory,
+		Context: modelContext,
+	}, inferenceModelContext, chatCtx, compactionEventID); handled {
+		if err != nil {
+			return fmt.Errorf("memory extraction loop failed: %w", err)
+		}
+		return nil
+	}
 
 	reply, err := a.callUtility(ctx, provider.UtilityRequest{
 		Role:            provider.UtilityRoleMemory,

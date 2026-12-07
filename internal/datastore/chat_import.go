@@ -270,6 +270,27 @@ func (d *Datastore) persistImportedConversation(ctx context.Context, tx *ent.Tx,
 		}
 	}
 
+	// A sandboxed chat's own scratchpads come with it (account export only).
+	if conv.AccountExport && conv.ContextScope == models.ContextScopeSandbox {
+		for personalityID, content := range conv.SandboxScratchpads {
+			if content == "" {
+				continue
+			}
+			if err := tx.SandboxScratchpad.Create().
+				SetUserID(userID).
+				SetChatID(entChat.ID).
+				SetPersonalityID(personalityID).
+				SetContent(content).
+				Exec(ctx); err != nil {
+				rollback()
+				d.logger.Error("chat import: failed to create sandbox scratchpad",
+					zap.String("title", conv.Title), zap.Error(err))
+				result.Errors = append(result.Errors, fmt.Sprintf("conversation %q: database error creating its scratchpad", models.TruncateImportTitle(conv.Title)))
+				return false
+			}
+		}
+	}
+
 	// tx.Commit() transitions the transaction to a terminal state; do not call rollback after this
 	// regardless of outcome — a second operation on an already-closed transaction will itself error.
 	if err := tx.Commit(); err != nil {

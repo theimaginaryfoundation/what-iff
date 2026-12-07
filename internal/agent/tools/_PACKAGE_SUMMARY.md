@@ -27,6 +27,8 @@ Provider-neutral function tool catalog plus concrete tool implementations, JSON 
     It takes one full memory id only (a prefix or description is refused), and only a memory this conversation recalls: its own thread memories and User-scoped ones unpinned or pinned to its personality (`memoryNotArchivableHere`).
     On an external (relay) turn only an external memory qualifies.
     `datastore.ArchiveMemory` archives it and refuses starred memories, summaries and memories already inactive.
+  - `update_memory` — corrects one memory's wording in place and re-embeds it (`update_memory.go`, ADR 0x058; tests in `update_memory_test.go`).
+    Offered only to the checkpoint extraction loop, not the chat toolset; same scope rule as `archive_memory`, and refuses starred, inactive and summary memories, sandboxed chats, and unchanged text.
   - `generate_expressions` — spec and argument parsing for the agent's expression tool (`expressions.go`); `ExpressionKeyFromName` slugs a name the way the web app does.
     The descriptions push the agent to ask the user which expressions to make and which to keep.
   - `move_files` — files gallery files (images, documents, any upload) in a folder or back at the top level (`move_files.go`; tests in `move_files_test.go`).
@@ -118,10 +120,13 @@ Provider-neutral function tool catalog plus concrete tool implementations, JSON 
 - **Sandboxed chats:** `sandbox.go` holds the one rule set for a chat with `Chat.IsSandboxed()`.
   `memoryReadableBy` (a fetch by id) allows only a Chat-scoped memory or checkpoint summary of this conversation; `conversationReadable` allows only the chat itself; `fileInChatScope` allows only files uploaded to this conversation.
   Search retrieval is scoped in SQL (`GetRelatedMemories` takes the sandbox flag, `GetRelatedSummaryMemories` the one chat), and `find_context` lifecycle events list only folds of this chat's own memories.
-  `list` refuses jobs, skills and personalities, lists conversations as just this one (so the model can reach its own id for `find_context`), and lists only this conversation's own files (`listSandboxFiles`); `update_scratchpad` and `move_files` refuse.
+  `list` refuses jobs, skills and personalities, lists conversations as just this one (so the model can reach its own id for `find_context`), and lists only this conversation's own files (`listSandboxFiles`); `move_files` refuses, and `update_scratchpad` writes the chat's own sandbox scratchpad, never the personality's.
   `create_memory` always writes a Chat-scoped memory in a sandboxed chat, whatever scope was asked.
   A hidden memory, an unknown id and an ambiguous id prefix give a sandboxed chat the same `not found` error (`resolveMemory`).
   Refusals share `sandboxedNote`, so the model gets one consistent message.
+- **One save path (ADR 0x059):** `create_memory` saves through `internal/memorysave`.
+  Its optional `about` names (and `[[Name]]` links in the content) file the fact under those subjects' entity pages: created, appended as a bullet, or skipped with a reason, which the result lists under `entities` (or `note` when no page could be touched).
+  `entity_write` is for curating whole pages; its `append` creates a missing page and says so in the result's note.
 - **Memory provenance:** `CreateMemoryToolWithOrigin` writes the origin the agent computed for the turn (external in a Discord relay thread); its optional `speaker` argument names the Discord user a memory came from and is ignored elsewhere.
   `find_context` shows external memories through the shared formatter (`source=external(...)`) and marks a relay thread's summary chunks with `provenance`; distillation material carries the same note.
 - **`find_context` images are context-only:** an image fetched in fetch mode is returned with `FileAttachment.ContextOnly`.

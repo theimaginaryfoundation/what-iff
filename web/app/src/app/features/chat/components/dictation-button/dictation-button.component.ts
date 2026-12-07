@@ -141,7 +141,7 @@ export type DictationState = 'idle' | 'starting' | 'recording' | 'transcribing';
       font-variant-numeric: tabular-nums;
     }
     .dictation__error {
-      background: var(--bg-secondary);
+      background: var(--bg-elevated);
       border: 1px solid var(--border);
       border-radius: 0.4rem;
       bottom: calc(100% + 0.4rem);

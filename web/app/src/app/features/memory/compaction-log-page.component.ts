@@ -1,6 +1,6 @@
 import { CommonModule, DatePipe, UpperCasePipe } from '@angular/common';
 import { ChangeDetectionStrategy, Component, inject, input, OnInit, signal } from '@angular/core';
-import { Router, RouterLink } from '@angular/router';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { forkJoin, map, of } from 'rxjs';
 
 import { CheckpointSnapshot, CompactionEvent, CompactionLoadedMemory, MemoryMergeEvent } from '../../core/models/memory.model';
@@ -12,6 +12,7 @@ import { MemoryService } from '../../core/services/memory.service';
 import { PersonalityService } from '../../core/services/personality.service';
 import { HelpHintComponent } from '../../shared/ui/help-hint/help-hint.component';
 import { TooltipDirective } from '../../shared/ui/tooltip/tooltip.directive';
+import { ExtractionLogComponent } from './components/extraction-log.component';
 import { memoryScopeLabel, mergeTypeDescription, mergeTypeLabel } from './helpers/memory-vm.helpers';
 
 type PromptAuditEntry = PersonalityPromptChange & { personality_name: string };
@@ -19,7 +20,7 @@ type PromptAuditEntry = PersonalityPromptChange & { personality_name: string };
 @Component({
   selector: 'app-compaction-log-page',
   standalone: true,
-  imports: [CommonModule, DatePipe, RouterLink, UpperCasePipe, HelpHintComponent, TooltipDirective],
+  imports: [CommonModule, DatePipe, RouterLink, UpperCasePipe, HelpHintComponent, TooltipDirective, ExtractionLogComponent],
   templateUrl: './compaction-log-page.component.html',
   styleUrl: './compaction-log-page.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -28,6 +29,7 @@ export class CompactionLogPageComponent implements OnInit {
   private readonly memoryService = inject(MemoryService);
   private readonly confirmation = inject(ConfirmationService);
   private readonly router = inject(Router);
+  private readonly route = inject(ActivatedRoute);
   private readonly chatService = inject(ChatService);
   private readonly personalityService = inject(PersonalityService);
 
@@ -58,8 +60,15 @@ export class CompactionLogPageComponent implements OnInit {
   readonly totalPages = signal(1);
 
   private static readonly PAGE_SIZE = 20;
+  /** Set when opened from a thread (`?chat=`): expand that thread's newest checkpoint once it loads. */
+  private expandNewestOnLoad = false;
 
   ngOnInit(): void {
+    const chatID = this.route.snapshot.queryParamMap.get('chat')?.trim();
+    if (chatID) {
+      this.selectedChatID.set(chatID);
+      this.expandNewestOnLoad = true;
+    }
     this.chatService.listChats(1, 100).subscribe({ next: response => this.chats.set(response.results ?? []) });
     this.personalityService.listPersonalities(1, 100).subscribe({
       next: response => {
@@ -81,6 +90,11 @@ export class CompactionLogPageComponent implements OnInit {
       .subscribe({
         next: response => {
           this.events.set(response.results ?? []);
+          const newest = response.results?.[0];
+          if (this.expandNewestOnLoad && newest) {
+            this.expandedIds.set(new Set([newest.id]));
+          }
+          this.expandNewestOnLoad = false;
           this.page.set(response.page ?? page);
           this.totalCount.set(response.total_count ?? 0);
           this.totalPages.set(Math.max(1, Math.ceil((response.total_count ?? 0) / CompactionLogPageComponent.PAGE_SIZE)));

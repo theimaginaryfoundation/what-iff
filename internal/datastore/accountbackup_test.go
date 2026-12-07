@@ -81,6 +81,7 @@ func createAccountBackupTestSchema(t *testing.T, db *sql.DB) {
 			theme text NOT NULL DEFAULT 'dark',
 			last_seen_announcement text DEFAULT '',
 			experimental_memory_dedupe_chain bool NOT NULL DEFAULT false,
+			experimental_memory_extraction_loop bool NOT NULL DEFAULT false,
 			favorite_model_ids json NOT NULL DEFAULT '[]',
 			image_generation_provider text,
 			user_preferences uuid NOT NULL UNIQUE,
@@ -148,6 +149,7 @@ func createAccountBackupTestSchema(t *testing.T, db *sql.DB) {
 			content text NOT NULL,
 			memory_id uuid,
 			scope text,
+			ref text,
 			chat_message_context_items uuid NOT NULL
 		)`,
 		`CREATE TABLE tool_calls (

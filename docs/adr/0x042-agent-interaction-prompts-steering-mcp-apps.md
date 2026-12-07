@@ -170,7 +170,7 @@ The claimed job's worker sees the cancel (`watchChatJobCancel`) and exits withou
 
 ### 6. Mock LLM directives (development)
 
-In mock mode (`LLM_BACKEND=mock`, echo), lines like `/mock-tool <name> <json>` and `/mock-wait <duration>` in a message make the mock call those tools round by round.
+In mock mode (`LLM_BACKEND=mock`, echo), lines like `/mock-tool <name> <json>` and `/mock-wait <duration>` in a message make the mock call those tools round by round, and `/mock-say <text>` streams text before the next tool call, as a model narrates before using a tool.
 It then answers with the rest of the message and a summary of the results.
 Mock turns now also offer the turn-only tools and the chat's MCP tools (a chat without connectors discovers nothing, so mock e2e stays hermetic).
 `cmd/mcp-demo-server` is a small unauthenticated MCP server with an elicitation form, a URL elicitation and an MCP App counter, for trying all of this locally.

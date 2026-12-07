@@ -57,6 +57,32 @@ type AdditionalContextItem struct {
 	Content  string     `json:"content"`
 	MemoryID *uuid.UUID `json:"memory_id,omitempty"`
 	Scope    string     `json:"scope,omitempty"`
+	// Ref is the handle a retrieved item (ADR 0x056) is fetched with in full, such as
+	// "entity:alex" or "summary:<conversation-id>". It identifies the item for dedupe, since its
+	// rendered snippet changes as the source does. "" on other items.
+	Ref string `json:"ref,omitempty"`
+}
+
+// Retrieved context item types (ADR 0x056): items pre-turn retrieval added besides memories,
+// rendered as snippets with the handle that fetches the rest.
+const (
+	// AdditionalContextTypeEntity is an entity page snippet (entity_get).
+	AdditionalContextTypeEntity = "ENTITY"
+	// AdditionalContextTypeSummary is another conversation's checkpoint summary snippet
+	// (find_context fetch summary:<conversation-id>).
+	AdditionalContextTypeSummary = "SUMMARY"
+	// AdditionalContextTypeFilePointer is a pointer to an agent file, without its content
+	// (agent_file_read).
+	AdditionalContextTypeFilePointer = "FILE_POINTER"
+)
+
+// IsRetrievedContextType reports whether t is one of the retrieved context item types.
+func IsRetrievedContextType(t string) bool {
+	switch t {
+	case AdditionalContextTypeEntity, AdditionalContextTypeSummary, AdditionalContextTypeFilePointer:
+		return true
+	}
+	return false
 }
 
 type ChatMessage struct {

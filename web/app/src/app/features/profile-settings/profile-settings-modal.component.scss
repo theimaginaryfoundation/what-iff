@@ -885,6 +885,13 @@ small {
   }
 }
 
+.profile-settings__check {
+  align-items: center;
+  cursor: pointer;
+  display: flex;
+  gap: 0.5rem;
+}
+
 .profile-settings__checkout-step-indicator {
   color: var(--text-secondary);
   font-size: 0.72rem;

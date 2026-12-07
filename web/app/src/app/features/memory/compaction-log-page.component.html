@@ -42,7 +42,7 @@
       <select #chatFilter [value]="selectedChatID()" (change)="updateFilters(chatFilter.value, personalityFilter.value)">
         <option value="">All threads</option>
         @for (chat of chats(); track chat.id) {
-          <option [value]="chat.id">{{ chat.name }}</option>
+          <option [value]="chat.id" [selected]="chat.id === selectedChatID()">{{ chat.name }}</option>
         }
       </select>
     </label>
@@ -236,7 +236,11 @@
                   <div class="diff-block__title-row">
                     <h3 class="diff-block__title">
                       Scratchpad
-                      <span class="diff-block__hint" uiTooltip="Notes shared across all of this personality's threads">(personality-wide)</span>
+                      @if ((event.old_scratchpad ?? event.new_scratchpad)?.chat_id) {
+                        <span class="diff-block__hint" uiTooltip="Notes this personality keeps in this sandboxed thread only">(this thread only)</span>
+                      } @else {
+                        <span class="diff-block__hint" uiTooltip="Notes shared across all of this personality's threads">(personality-wide)</span>
+                      }
                     </h3>
                     @if (!scratchpadChanged(event)) {
                       <span class="diff-block__unchanged">unchanged</span>
@@ -285,6 +289,9 @@
                 <span class="compaction-toggle__chevron" aria-hidden="true"></span>
               </button>
               @if (!isSectionCollapsed(event, 'memory')) {
+              @if (event.extraction_log) {
+                <app-extraction-log class="detail-block" [log]="event.extraction_log" (openMemory)="openMemory($event)" />
+              }
               <section class="detail-block">
                 <button
                   type="button"

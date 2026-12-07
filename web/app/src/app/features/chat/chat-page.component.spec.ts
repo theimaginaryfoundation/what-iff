@@ -360,6 +360,26 @@ describe('ChatPageComponent', () => {
         expect(chatService.exportChat).toHaveBeenCalledWith('chat-1');
     });
 
+    it('copies only the final answer of a reply with progress notes, and all of one without', async () => {
+        fixture.detectChanges();
+        const writeText = vi.fn().mockResolvedValue(undefined);
+        Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+        const narration = 'Let me look that up.\n\n';
+        const reply = {
+            id: 'm-1',
+            chat_id: 'chat-1',
+            origin: 'Assistant' as const,
+            sent_at: '',
+            message: `${narration}Your tomatoes go in next week.`,
+            final_round_offset: new TextEncoder().encode(narration).length,
+        };
+
+        await fixture.componentInstance.copyMessage(reply);
+        await fixture.componentInstance.copyMessage({ ...reply, final_round_offset: undefined });
+
+        expect(writeText.mock.calls).toEqual([['Your tomatoes go in next week.'], [reply.message]]);
+    });
+
     it('renames the active thread when title edit blurs with a dirty non-empty value', async () => {
         fixture.detectChanges();
 
@@ -407,6 +427,25 @@ describe('ChatPageComponent', () => {
         const modal = fixture.nativeElement.querySelector('.chat-page__summary-modal') as HTMLElement | null;
         expect(modal).not.toBeNull();
         expect(modal?.textContent).toContain('Heaven\'s Gate recruited through escalating commitment.');
+    });
+
+    it("links the summary to this thread's compaction log, from the banner and the modal", () => {
+        fixture.detectChanges();
+        router.navigate.mockClear();
+        const chatId = fixture.componentInstance.session.thread()?.id;
+        expect(chatId).toBeTruthy();
+
+        const link = fixture.nativeElement.querySelector('[data-testid="summary-compaction-log"]') as HTMLButtonElement;
+        link.click();
+        expect(router.navigate).toHaveBeenCalledWith(['/memories'], { queryParams: { tab: 'compaction-log', chat: chatId } });
+
+        router.navigate.mockClear();
+        (fixture.nativeElement.querySelector('.chat-page__summary-bar') as HTMLButtonElement).click();
+        fixture.detectChanges();
+        (fixture.nativeElement.querySelector('.chat-page__summary-modal-log') as HTMLButtonElement).click();
+        fixture.detectChanges();
+        expect(router.navigate).toHaveBeenCalledWith(['/memories'], { queryParams: { tab: 'compaction-log', chat: chatId } });
+        expect(fixture.nativeElement.querySelector('.chat-page__summary-modal')).toBeNull();
     });
 
     describe('personality picker (#318)', () => {

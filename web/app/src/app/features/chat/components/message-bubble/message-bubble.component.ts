@@ -7,6 +7,7 @@ import {
   ElementRef,
   afterRenderEffect,
   computed,
+  effect,
   inject,
   input,
   output,
@@ -19,12 +20,22 @@ import { FileWorkspaceService } from '../../../file-workspace/file-workspace.ser
 import { ToolCall } from '../../../../core/models/toolcall.model';
 import { CHAT_PENDING_ASSISTANT_MESSAGE_ID } from '../../chat.constants';
 import { parseThreadReferenceBlock } from '../../helpers/thread-reference.helpers';
+import { finalRoundIndex, splitNarration } from '../../helpers/narration.helpers';
 import { TooltipDirective } from '../../../../shared/ui/tooltip/tooltip.directive';
-import { BrainIconComponent, ChevRightIconComponent, ClockIconComponent, StarIconComponent } from '../../../../shared/ui/icons/icons';
+import {
+  BrainIconComponent,
+  ChevRightIconComponent,
+  ClockIconComponent,
+  StarIconComponent,
+  WrenchIconComponent,
+} from '../../../../shared/ui/icons/icons';
 import { MessageContentComponent } from '../message-content/message-content.component';
 import { AgentRunNotesComponent } from '../agent-run-notes/agent-run-notes.component';
 import { BubbleResizeDirective } from './bubble-resize.directive';
 import { AgentRunView, agentRunView } from '../../helpers/agent-run.helpers';
+
+/** How near the bottom (px) the live reasoning box counts as "at the bottom" (sub-pixel rounding). */
+const REASONING_FOLLOW_EPSILON_PX = 8;
 
 interface JobChip {
   /** The job's page. */
@@ -62,6 +73,7 @@ function jobChip(run: JobRun, liveLabel: string | null): JobChip {
     BrainIconComponent,
     ChevRightIconComponent,
     ClockIconComponent,
+    WrenchIconComponent,
   ],
   template: `
     <article
@@ -126,6 +138,19 @@ function jobChip(run: JobRun, liveLabel: string | null): JobChip {
             </a>
           }
         </div>
+      }
+      @if (narration(); as notes) {
+        <!-- Text the model wrote before its last tool call ("let me check…"), kept in the saved
+             reply but folded away: the final round below stands on its own. Open while it is
+             still typing in, collapsed once the answer starts. -->
+        <details class="bubble__reasoning bubble__narration" [open]="narrationLive()">
+          <summary class="bubble__reasoning-summary" uiTooltip="Show or hide what the model said while it was using tools">
+            <ui-chev-right-icon class="bubble__reasoning-chevron" [size]="12" />
+            <ui-wrench-icon [size]="12" />
+            <span>Progress notes</span>
+          </summary>
+          <app-message-content class="bubble__reasoning-text bubble__narration-text" [content]="notes" />
+        </details>
       }
       <div class="bubble__body" [appBubbleResize]="message().id" [resizeEdge]="message().origin === 'User' ? 'left' : 'right'">
         @if (showPendingDots()) {
@@ -327,6 +352,12 @@ function jobChip(run: JobRun, liveLabel: string | null): JobChip {
         overflow-y: auto;
         padding: 0.125rem 0 0.125rem 0.625rem;
         white-space: pre-wrap;
+      }
+
+      /* Progress notes render markdown, so the box keeps its own line breaks. */
+      .bubble__narration-text {
+        display: block;
+        white-space: normal;
       }
 
       .bubble__reasoning--live .bubble__reasoning-summary span {
@@ -768,8 +799,24 @@ export class MessageBubbleComponent {
   readonly userThreadBlock = computed(() =>
     this.message().origin === 'User' ? parseThreadReferenceBlock(this.displayContent()) : { references: [], body: this.displayContent() },
   );
-  /** What the markdown renders: the message without its attached-thread block. */
-  readonly bodyContent = computed(() => this.userThreadBlock().body);
+  /**
+   * Where a saved reply's final round starts (final_round_offset as a string index), or null
+   * when it has no narration to fold: no tool rounds, an older message, or the live placeholder.
+   */
+  private readonly finalRoundIndex = computed(() => {
+    const m = this.message();
+    if (m.origin !== 'Assistant' || m.id === CHAT_PENDING_ASSISTANT_MESSAGE_ID) return null;
+    return finalRoundIndex(m.message ?? '', m.final_round_offset);
+  });
+  private readonly narrationSplit = computed(() =>
+    splitNarration(this.message().message ?? '', this.displayContent(), this.finalRoundIndex()),
+  );
+  /** Pre-tool narration shown as collapsed progress notes; '' hides them. */
+  readonly narration = computed(() => this.narrationSplit().narration);
+  /** True while a saved reply types in and has not reached its final round yet. */
+  readonly narrationLive = computed(() => !!this.narrationSplit().narration && !this.narrationSplit().body);
+  /** What the markdown renders: the message without its attached-thread block or folded narration. */
+  readonly bodyContent = computed(() => (this.message().origin === 'User' ? this.userThreadBlock().body : this.narrationSplit().body));
   readonly copy = output<ChatMessage>();
   readonly toggleBookmark = output<ChatMessage>();
   readonly showContext = output<ChatMessage>();
@@ -809,16 +856,42 @@ export class MessageBubbleComponent {
 
   private readonly reasoningBox = viewChild<ElementRef<HTMLElement>>('reasoningBox');
 
+  /**
+   * Whether live reasoning follows its newest line. Scrolling the box away from the bottom
+   * (wheel, drag, touch, keys) stops it, so a reader isn't yanked down mid-sentence;
+   * scrolling back to the bottom picks it up again.
+   */
+  private reasoningFollowsTail = true;
+
   constructor() {
-    // While live, keep the newest reasoning in view inside its scroll box. Runs after
-    // render so scrollHeight already includes the chunk that just arrived.
+    // While live, keep the newest reasoning in view inside its scroll box, unless the reader
+    // scrolled away. Runs after render so scrollHeight already includes the new chunk.
     afterRenderEffect(() => {
       this.reasoning();
+      if (!this.reasoningLive()) {
+        // The pending bubble is reused for the next turn: start that one following again.
+        this.reasoningFollowsTail = true;
+        return;
+      }
       const box = this.reasoningBox()?.nativeElement;
-      if (box && this.reasoningLive()) {
+      if (box && this.reasoningFollowsTail) {
         box.scrollTop = box.scrollHeight;
       }
     });
+    effect(onCleanup => {
+      const box = this.reasoningBox()?.nativeElement;
+      if (!box) return;
+      const onScroll = () => this.onReasoningScroll();
+      box.addEventListener('scroll', onScroll, { passive: true });
+      onCleanup(() => box.removeEventListener('scroll', onScroll));
+    });
+  }
+
+  /** Tracks whether the reader left the bottom of the live reasoning box (see reasoningFollowsTail). */
+  onReasoningScroll(): void {
+    const box = this.reasoningBox()?.nativeElement;
+    if (!box) return;
+    this.reasoningFollowsTail = box.scrollHeight - box.scrollTop - box.clientHeight <= REASONING_FOLLOW_EPSILON_PX;
   }
 
   readonly isPendingPlaceholder = computed(() => this.message().id === CHAT_PENDING_ASSISTANT_MESSAGE_ID);

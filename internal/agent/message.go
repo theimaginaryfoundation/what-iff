@@ -693,6 +693,7 @@ func (a *Agent) buildModelContextForChatMessage(ctx context.Context, userID uuid
 	}
 	moodToolsAvailable := policy.toolAllowed(tools.ListMoodsToolSpec.Name) && policy.toolAllowed(tools.ChangeMoodToolSpec.Name) &&
 		a.shouldExposeMoodTools(ctx, userID, chatCtx.chat)
+	turnBudget := resolveTurnContextBudget(chatCtx)
 	modelCtx, built, err := b.buildTurn(ctx, messageContextBuildRequest{
 		UserID:                     userID,
 		Chat:                       chatCtx.chat,
@@ -717,6 +718,8 @@ func (a *Agent) buildModelContextForChatMessage(ctx context.Context, userID uuid
 		PostContext:                chatCtx.turnOptions.TurnPostContext(),
 		BaseSystemPrompt:           a.baseSystemPromptForChat(ctx, chatCtx.chat),
 		WithoutMemoryRecall:        !chatCtx.turnOptions.RecallsMemory(),
+		Budget:                     &turnBudget,
+		Retrieved:                  chatCtx.retrievedItems,
 	})
 	if err != nil {
 		return nil, err
@@ -970,10 +973,13 @@ func (a *Agent) startUserMessageRun(detachedCtx context.Context, userID uuid.UUI
 
 // chatContext holds the context needed for processing a chat message
 type chatContext struct {
-	userID                 uuid.UUID
-	chat                   *models.Chat
-	memories               []string
-	liveMemories           []*models.Memory
+	userID       uuid.UUID
+	chat         *models.Chat
+	memories     []string
+	liveMemories []*models.Memory
+	// retrievedItems are this turn's retrieved items besides memories (ADR 0x056,
+	// turn_retrieval.go): persisted on the user message and rendered with the memories.
+	retrievedItems         []models.AdditionalContextItem
 	prefetchedMemoryCount  int // leading liveMemories from enrichment; the rest came from tools
 	memoryEnrichmentFailed bool
 	// userNameLine is this turn's profile line naming the user (the first line of memories on a
@@ -2182,11 +2188,7 @@ func (a *Agent) buildContextBreakdown(chatCtx *chatContext, modelContext *provid
 // run's final call carries its steps' work, so its total is read against the run ceiling, not
 // the checkpoint one.
 func applyContextBudgets(breakdown *modeltypes.ContextBreakdown, chatCtx *chatContext, finalInputTokens int64) {
-	var chat *models.Chat
-	if chatCtx != nil {
-		chat = chatCtx.chat
-	}
-	breakdown.BudgetTokens = resolveContextBudget(chat).MaxLastInputTokens
+	breakdown.BudgetTokens = resolveTurnContextBudget(chatCtx).MaxLastInputTokens
 	breakdown.AgentLoop = string(models.AgentLoopStandard)
 	if finalInputTokens > 0 {
 		breakdown.CheckpointInputTokens = clampTokensToInt(turnContextTokensFrom(chatCtx, finalInputTokens))
@@ -2504,7 +2506,12 @@ func (b *jobDraftDeltaBuffer) persist(chunk string) {
 const memoryEnrichmentToolCallName = "Load Memory"
 
 func memoryToolCall(memories []string) *models.ToolCall {
-	output := fmt.Sprintf("Retrieved memories:\n\n %s", strings.Join(memories, "\n\n"))
+	header := "Retrieved memories:"
+	// Retrieved context alone (no memories) gets its own header rather than an empty memory list.
+	if len(memories) > 0 && memories[0] == retrievedDisplayHeader {
+		header, memories = "Retrieved context:", memories[1:]
+	}
+	output := fmt.Sprintf("%s\n\n %s", header, strings.Join(memories, "\n\n"))
 	return &models.ToolCall{
 		ToolName:   memoryEnrichmentToolCallName,
 		ToolOutput: output,
@@ -2521,11 +2528,11 @@ func failedMemoryEnrichmentToolCall() *models.ToolCall {
 }
 
 func additionalContextItemsFromChatContext(chatCtx *chatContext) []models.AdditionalContextItem {
-	if chatCtx == nil || len(chatCtx.memories) == 0 {
+	if chatCtx == nil || (len(chatCtx.memories) == 0 && len(chatCtx.retrievedItems) == 0) {
 		return nil
 	}
 
-	out := make([]models.AdditionalContextItem, 0, len(chatCtx.memories))
+	out := make([]models.AdditionalContextItem, 0, len(chatCtx.memories)+len(chatCtx.retrievedItems))
 	for _, formatted := range chatCtx.memories {
 		if strings.TrimSpace(formatted) == "" {
 			continue
@@ -2546,6 +2553,8 @@ func additionalContextItemsFromChatContext(chatCtx *chatContext) []models.Additi
 		}
 		out = append(out, item)
 	}
+	// Retrieved items (ADR 0x056) persist alongside, so later turns replay them like memories.
+	out = append(out, chatCtx.retrievedItems...)
 	if len(out) == 0 {
 		return nil
 	}
@@ -2561,7 +2570,11 @@ func memoryToolCallsForChatContext(chatCtx *chatContext) []*models.ToolCall {
 	}
 	// A recall-off turn retrieved nothing: its user-name line alone is no "Load Memory" call.
 	if len(chatCtx.memories) > 0 && !chatCtx.recallOffWithoutMemories() {
-		return []*models.ToolCall{memoryToolCall(chatCtx.memories)}
+		return []*models.ToolCall{memoryToolCall(append(append([]string{}, chatCtx.memories...), retrievedDisplayLines(chatCtx.retrievedItems)...))}
+	}
+	// Retrieved items alone (no memories, such as an entity hint) still show what was loaded.
+	if len(chatCtx.retrievedItems) > 0 {
+		return []*models.ToolCall{memoryToolCall(retrievedDisplayLines(chatCtx.retrievedItems))}
 	}
 	return nil
 }
@@ -2585,7 +2598,9 @@ func (a *Agent) prepareChatContextOn(ctx context.Context, userID uuid.UUID, chat
 	}
 
 	// Get relevant memories (only the user-name line when the turn's options turn recall off).
-	memories, liveMemories, userNameLine, memoryEnrichmentFailed := a.loadTurnMemoriesFor(ctx, memoryProgress, userID, chatMessage, parentChat)
+	// Retrieved items besides memories follow the chat's context depth (ADR 0x056).
+	recall := a.loadTurnRecall(ctx, memoryProgress, userID, chatMessage, parentChat)
+	memories, liveMemories, userNameLine, memoryEnrichmentFailed := recall.memories, recall.liveMemories, recall.userNameLine, recall.failed
 	// Resolve model from the chat's model_id (authoritative). Do not trust model_name
 	// alone — it can be stale, and a missing edge used to fall through to defaultModel
 	// (gpt-5.1) even when the user selected a different provider.
@@ -2626,6 +2641,7 @@ func (a *Agent) prepareChatContextOn(ctx context.Context, userID uuid.UUID, chat
 		memories:               memories,
 		userNameLine:           userNameLine,
 		liveMemories:           liveMemories,
+		retrievedItems:         recall.retrieved,
 		prefetchedMemoryCount:  len(liveMemories),
 		memoryEnrichmentFailed: memoryEnrichmentFailed,
 		model:                  resolved.name,
@@ -3353,7 +3369,7 @@ func (a *Agent) postMessageProcessing(ctx context.Context, userID uuid.UUID, cha
 	if n, err := a.OpenAIProvider.CountTokens(chatCtx.chat.Scratchpad); err == nil {
 		estimatedContextTokens += n
 	}
-	budget := resolveContextBudget(chatCtx.chat)
+	budget := resolveTurnContextBudget(chatCtx)
 	decision := decideCheckpoint(checkpointPolicy{
 		MinAssistantMessagesSinceCheckpoint: maxTurnsBeforeCheckpoint(chatCtx),
 		MaxLastInputTokens:                  budget.MaxLastInputTokens,
@@ -3482,8 +3498,8 @@ func (a *Agent) runCheckpointOpenAI(ctx context.Context, userID uuid.UUID, chatM
 	var newScratchpadContent, oldScratchpadContent string
 	var newScratchpadResponseID *string
 	hasScratchpad := false
-	// A sandboxed chat never touches the personality-wide scratchpad; memory extraction still
-	// runs, off the turn's own response instead of the scratchpad update's (see checkpointSteps).
+	// A sandboxed chat updates its own sandbox scratchpad, never the personality-wide one; if that
+	// fails, memory extraction still runs, off the turn's own response (see checkpointSteps).
 	sandboxed := chatCtx.chat.IsSandboxed()
 	if runScratchpad, _ := checkpointSteps(chatCtx.chat, false); runScratchpad {
 		doneScratchpad := a.timeTurnStage(ctx, turnStageCheckpointScratchpad)
@@ -3508,7 +3524,7 @@ func (a *Agent) runCheckpointOpenAI(ctx context.Context, userID uuid.UUID, chatM
 	// delta (old vs new) without advancing the user thread pointer. If scratchpad generation
 	// failed, intentionally defer both extraction and roll-forward dedupe to the next checkpoint:
 	// compaction requires that delta, and a later checkpoint safely retries it.
-	if sandboxed {
+	if sandboxed && !hasScratchpad {
 		newScratchpadResponseID = agentMessage.ResponseID
 	}
 	if _, runExtraction := checkpointSteps(chatCtx.chat, hasScratchpad); runExtraction && a.checkpointMayExtractMemories(chatCtx, chatMessage.ChatID) {
@@ -3568,7 +3584,7 @@ func (a *Agent) runCheckpointClaude(ctx context.Context, userID uuid.UUID, chatM
 	var scratchpadCtx *provider.ModelContext
 	runScratchpad, _ := checkpointSteps(chatCtx.chat, false)
 	if runScratchpad || chatCtx.chat.IsSandboxed() {
-		// Sandboxed chats skip the scratchpad step but still extract memories from this context.
+		// Sandboxed chats extract memories from this context even when their scratchpad step fails.
 		scratchpadCtx = archivalCtx.Clone()
 	}
 	if runScratchpad {

@@ -320,7 +320,9 @@ import { PersonalityVoiceComponent } from '../components/personality-voice.compo
               [reasoningEffort]="value.reasoning_effort"
               [agentLoop]="value.agent_loop"
               (reasoningEffortChange)="setDraftField('reasoning_effort', $event)"
+              [contextDepth]="value.context_depth"
               (agentLoopChange)="setDraftField('agent_loop', $event)"
+              (contextDepthChange)="setDraftField('context_depth', $event)"
             />
           </section>
 
@@ -505,6 +507,7 @@ export class PersonalityEditModalComponent {
       (draft.cover_image_id ?? null) !== (original.cover_image_id ?? null) ||
       draft.reasoning_effort !== (original.reasoning_effort ?? null) ||
       draft.agent_loop !== (original.agent_loop ?? null) ||
+      draft.context_depth !== (original.context_depth ?? null) ||
       !thumbnailCirclesEqual(draft.thumbnail_circle, originalCircle)
     );
   });
@@ -711,6 +714,7 @@ export class PersonalityEditModalComponent {
     // this client does not know is then never written back or cleared.
     if (draft.reasoning_effort !== (personality.reasoning_effort ?? null)) request.reasoning_effort = draft.reasoning_effort;
     if (draft.agent_loop !== (personality.agent_loop ?? null)) request.agent_loop = draft.agent_loop;
+    if (draft.context_depth !== (personality.context_depth ?? null)) request.context_depth = draft.context_depth;
     this.saving.set(true);
     this.personalityService.updatePersonality(personality.id, request).subscribe({
       next: updated => {

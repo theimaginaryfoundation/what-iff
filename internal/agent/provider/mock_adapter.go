@@ -3,6 +3,7 @@ package provider
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 	"unicode"
 
@@ -135,11 +136,17 @@ func (m *MockAdapter) Call(ctx context.Context) (*GenerateResponse, []ToolUse, e
 }
 
 // callDirectives plays echo-mode directives (mock_directives.go): every call takes the next tool
-// directive (after any waits before it); once none is left, the mock answers.
+// directive (after any waits before it, streaming any text said before it); once none is left,
+// the mock answers.
 func (m *MockAdapter) callDirectives(ctx context.Context, directives []mockDirective, rest string) (*GenerateResponse, []ToolUse, error) {
+	var said []string
 	for m.directiveIndex < len(directives) {
 		d := directives[m.directiveIndex]
 		m.directiveIndex++
+		if d.say != "" {
+			said = append(said, d.say)
+			continue
+		}
 		if d.wait > 0 {
 			select {
 			case <-ctx.Done():
@@ -148,11 +155,20 @@ func (m *MockAdapter) callDirectives(ctx context.Context, directives []mockDirec
 			}
 			continue
 		}
-		m.addUsage(genAIUsage{Input: m.inputTokens()})
+		if len(said) > 0 {
+			if _, err := m.streamText(ctx, strings.Join(said, " ")); err != nil {
+				return nil, nil, err
+			}
+		} else {
+			m.addUsage(genAIUsage{Input: m.inputTokens()})
+		}
 		return nil, []ToolUse{*d.tool}, nil
 	}
 	if rest == "" {
 		rest = "Done."
+	}
+	if len(said) > 0 {
+		rest = strings.Join(said, " ") + "\n\n" + rest
 	}
 	resp, err := m.streamText(ctx, rest+mockToolSummary(m.appendedBatches)+mockUserNotesSummary(m.userNotes))
 	return resp, nil, err

@@ -137,9 +137,10 @@ func TestBuild_SandboxedChatCurrentTurnMemoriesAreNotRefiltered(t *testing.T) {
 	require.Contains(t, segmentText(mc, provider.SegmentKindMemoryContext), "fresh prefetched memory")
 }
 
-// A sandboxed chat never gets the personality scratchpad, but its persisted tool results replay
-// like any chat's (no re-fetching, no lost sub-agent output across turns).
-func TestBuild_SandboxedChatGetsNoScratchpadButReplaysToolResults(t *testing.T) {
+// A sandboxed chat's Scratchpad is its own sandbox scratchpad (GetChat never puts the personality's
+// there), so the builder injects it as for any chat; its persisted tool results replay like any
+// chat's too (no re-fetching, no lost sub-agent output across turns).
+func TestBuild_SandboxedChatGetsItsOwnScratchpadAndReplaysToolResults(t *testing.T) {
 	t.Parallel()
 	history := []*models.ChatMessage{
 		{ID: uuid.New(), Origin: models.MessageOriginUser, Message: "look something up"},
@@ -162,8 +163,8 @@ func TestBuild_SandboxedChatGetsNoScratchpadButReplaysToolResults(t *testing.T) 
 		return all.String()
 	}
 
-	text := render(&models.Chat{ID: uuid.New(), SystemPrompt: "p", Scratchpad: "PERSONALITY SCRATCHPAD", ContextScope: models.ContextScopeSandbox})
-	require.NotContains(t, text, "PERSONALITY SCRATCHPAD", "belt and braces: even a Chat that carries a scratchpad does not inject it")
+	text := render(&models.Chat{ID: uuid.New(), SystemPrompt: "p", Scratchpad: "SANDBOX SCRATCHPAD", ContextScope: models.ContextScopeSandbox})
+	require.Contains(t, text, "SANDBOX SCRATCHPAD")
 	require.Contains(t, text, "a fact learned in this thread")
 	require.Contains(t, text, "a fox")
 
@@ -185,7 +186,8 @@ func TestCheckpointSteps(t *testing.T) {
 		{"ordinary with personality runs scratchpad, extracts after it succeeds", &models.Chat{PersonalityID: persona}, true, true, true},
 		{"ordinary waits for the scratchpad delta", &models.Chat{PersonalityID: persona}, false, true, false},
 		{"ordinary without a personality has neither step", &models.Chat{}, false, false, false},
-		{"sandboxed skips the scratchpad but still extracts", &models.Chat{PersonalityID: persona, ContextScope: models.ContextScopeSandbox}, false, false, true},
+		{"sandboxed runs its own scratchpad and extracts after it", &models.Chat{PersonalityID: persona, ContextScope: models.ContextScopeSandbox}, true, true, true},
+		{"sandboxed still extracts when its scratchpad step fails", &models.Chat{PersonalityID: persona, ContextScope: models.ContextScopeSandbox}, false, true, true},
 		{"sandboxed without a personality still extracts", &models.Chat{ContextScope: models.ContextScopeSandbox}, false, false, true},
 	}
 	for _, tc := range cases {
@@ -195,14 +197,14 @@ func TestCheckpointSteps(t *testing.T) {
 	}
 }
 
-func TestBuildTurnToolPolicy_SandboxedChatLosesTheScratchpadTool(t *testing.T) {
+func TestBuildTurnToolPolicy_SandboxedChatKeepsTheScratchpadTool(t *testing.T) {
 	t.Parallel()
 	a := &Agent{logger: zap.NewNop()}
 	policyFor := func(sandboxed bool) turnToolPolicy {
 		chat := &models.Chat{ID: uuid.New(), UserID: uuid.New(), ToolsEnabled: true, ContextScope: sandboxScope(sandboxed)}
 		return a.buildTurnToolPolicy(context.Background(), &chatContext{chat: chat}, chat.UserID, &models.ChatMessage{})
 	}
-	require.True(t, policyFor(true).disabledTools[agenttools.UpdateScratchpadToolSpec.Name])
+	require.False(t, policyFor(true).disabledTools[agenttools.UpdateScratchpadToolSpec.Name], "it writes the sandbox's own scratchpad")
 	require.False(t, policyFor(false).disabledTools[agenttools.UpdateScratchpadToolSpec.Name])
 }
 
@@ -238,11 +240,13 @@ func TestMemoryExtractionDeveloperMessage_SandboxedChatHasNoScratchpadDelta(t *t
 	require.Equal(t, memoryExtractionDeveloperMessage, memoryExtractionDeveloperMessageFor(nil))
 }
 
-func TestSubagentScratchpad_SandboxedChatSendsNone(t *testing.T) {
+func TestSubagentScratchpad_SandboxedChatSendsOnlyItsOwn(t *testing.T) {
 	t.Parallel()
 	require.Equal(t, "notes", subagentScratchpad(&models.Chat{}, "notes"))
-	require.Empty(t, subagentScratchpad(&models.Chat{ContextScope: models.ContextScopeSandbox}, "notes"))
-	// The context built from it then carries no scratchpad segment.
+	// Whatever scratchpad was passed, a sandbox sends its own sandbox scratchpad, or none.
+	require.Equal(t, "sandbox notes", subagentScratchpad(&models.Chat{ContextScope: models.ContextScopeSandbox, Scratchpad: "sandbox notes"}, "personality notes"))
+	require.Empty(t, subagentScratchpad(&models.Chat{ContextScope: models.ContextScopeSandbox}, "personality notes"))
+	// The context built from an empty one then carries no scratchpad segment.
 	mc := buildSubagentModelContext("", "prompt", subagentScratchpad(&models.Chat{ContextScope: models.ContextScopeSandbox}, "notes"), "task")
 	require.Empty(t, segmentText(mc, provider.SegmentKindScratchpad))
 }
