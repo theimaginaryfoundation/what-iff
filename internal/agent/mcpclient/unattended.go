@@ -30,6 +30,7 @@ func (t ConnectorTool) AllowedUnattended(setting string) bool {
 
 // UnattendedRule says what a connector's unattended_writes setting allows, in the form's own words
 // for the setting and its value, so the model can tell the owner exactly what to change and where.
+// The values must match the options in integrations-connectors-tab.component.html; change both together.
 func UnattendedRule(server *models.MCPServer) string {
 	value, allows := "Only read", "only tools the server marks read-only"
 	if server.UnattendedWrites == models.MCPUnattendedWritesNonDestructive {

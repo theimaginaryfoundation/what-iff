@@ -1001,6 +1001,8 @@ type chatContext struct {
 	// withheldMCPTools maps the MCP tools a turn nobody watches was not offered, because their
 	// connector's unattended_writes setting excludes them, to the refusal naming that setting
 	// (ADR 0x061 §2). Dispatch and load_tools answer with it instead of a generic refusal.
+	// Turn-scoped like offeredTools: a chatContext is built per turn, and prepareTurnMCPToolSpecs
+	// replaces the map whenever it builds the turn's tools.
 	withheldMCPTools map[string]string
 	model            string
 	modelProvider    string

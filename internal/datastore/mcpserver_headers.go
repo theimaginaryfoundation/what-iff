@@ -1,6 +1,8 @@
 package datastore
 
 import (
+	"fmt"
+
 	"github.com/theimaginaryfoundation/what-iff/ent"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"github.com/theimaginaryfoundation/what-iff/internal/modeltypes"
@@ -43,7 +45,7 @@ func (d *Datastore) encryptCustomHeaders(headers []modeltypes.MCPCustomHeader) (
 	for i, h := range headers {
 		v, err := d.encryptTokenForWrite(h.Value)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("encrypt custom header %s: %w", h.Name, err)
 		}
 		out[i] = modeltypes.MCPCustomHeader{Name: h.Name, Value: v}
 	}
