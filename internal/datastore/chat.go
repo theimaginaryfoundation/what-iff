@@ -96,7 +96,9 @@ func toChatModel(e *ent.Chat) *models.Chat {
 			chatModel.Scratchpad = e.Edges.Personality.Scratchpad
 		}
 		chatModel.PersonalityExpressionsEnabled = e.Edges.Personality.ExpressionsEnabled
+		chatModel.PersonalityContextDepth = contextDepthFromEnt(e.Edges.Personality.ContextDepth)
 	}
+	chatModel.ContextDepth = contextDepthFromEnt(e.ContextDepth)
 
 	if len(e.DisabledTools) > 0 {
 		chatModel.DisabledTools = e.DisabledTools
@@ -223,6 +225,7 @@ func (d *Datastore) CreateChat(ctx context.Context, userID uuid.UUID, chat model
 	// Only explicit turn settings are stored on the thread (ADR 0x026); inherited ones are
 	// resolved at each turn (InheritedTurnSettings).
 	chat.TurnSettingValues = chat.TurnSettingValues.Normalized()
+	chat.ContextDepth = models.NormalizedContextDepth(chat.ContextDepth)
 
 	normalizedTags, err := modeltypes.NormalizeAndValidateChatTags(chat.Tags)
 	if err != nil {
@@ -291,7 +294,8 @@ func (d *Datastore) CreateChat(ctx context.Context, userID uuid.UUID, chat model
 		SetIsAutoMood(true).
 		SetContextScope(entchat.ContextScope(scope)).
 		SetNillableReasoningEffort(entEffort[entchat.ReasoningEffort](chat.ReasoningEffort)).
-		SetNillableAgentLoop(entLoop[entchat.AgentLoop](chat.AgentLoop))
+		SetNillableAgentLoop(entLoop[entchat.AgentLoop](chat.AgentLoop)).
+		SetNillableContextDepth(entContextDepth[entchat.ContextDepth](chat.ContextDepth))
 	// No model means the account's default, which an account that has not
 	// enabled a model yet does not have (ADR 0x027).
 	if chat.ModelID != uuid.Nil {
@@ -1074,6 +1078,13 @@ func (d *Datastore) UpdateChat(ctx context.Context, userID uuid.UUID, chat model
 	}
 	if chat.SetAgentLoop {
 		setAgentLoop[entchat.ReasoningEffort, entchat.AgentLoop](update, chat.AgentLoop)
+	}
+	if chat.SetContextDepth {
+		if d := models.NormalizedContextDepth(chat.ContextDepth); d != nil {
+			update.SetContextDepth(entchat.ContextDepth(*d))
+		} else {
+			update.ClearContextDepth()
+		}
 	}
 
 	entChat, err := update.Save(ctx)

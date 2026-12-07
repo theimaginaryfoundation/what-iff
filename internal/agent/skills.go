@@ -278,7 +278,7 @@ func (a *Agent) skillsIndexDeveloperContext(chatCtx *chatContext) string {
 	if chatCtx == nil || chatCtx.skills == nil {
 		return ""
 	}
-	budget := resolveContextBudget(chatCtx.chat).MaxEstimatedContextTokens / skillsIndexBudgetDivisor
+	budget := resolveTurnContextBudget(chatCtx).MaxEstimatedContextTokens / skillsIndexBudgetDivisor
 	return renderSkillsIndex(chatCtx.skills, budget)
 }
 

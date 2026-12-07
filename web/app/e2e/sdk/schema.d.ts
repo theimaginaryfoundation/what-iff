@@ -11017,6 +11017,8 @@ export interface paths {
                         reasoning_effort?: components["schemas"]["ReasoningEffort"] | null;
                         /** @description The new thread's own agent loop. Omit to leave it unset, so each turn uses the personality's, then the account default. */
                         agent_loop?: components["schemas"]["AgentLoop"] | null;
+                        /** @description The new thread's own context depth (ADR 0x056). Omit to leave it unset, so the thread follows its personality. */
+                        context_depth?: components["schemas"]["ContextDepth"] | null;
                         /** @description Name of the chat session */
                         name: string;
                         /**
@@ -11174,6 +11176,11 @@ export interface paths {
                          * @enum {string}
                          */
                         agent_loop?: "" | "standard" | "advanced";
+                        /**
+                         * @description Change the thread's context depth (ADR 0x056). Omit to keep; an empty string clears it, so the thread follows its personality.
+                         * @enum {string}
+                         */
+                        context_depth?: "" | "standard" | "extended";
                         /** @description Name of the chat session */
                         name: string;
                         /**
@@ -11315,6 +11322,11 @@ export interface paths {
                          * @enum {string}
                          */
                         agent_loop?: "" | "standard" | "advanced";
+                        /**
+                         * @description Change the thread's context depth (ADR 0x056). Omit to keep; an empty string clears it, so the thread follows its personality.
+                         * @enum {string}
+                         */
+                        context_depth?: "" | "standard" | "extended";
                         /** @description Name of the chat session */
                         name?: string;
                         /**
@@ -17911,6 +17923,16 @@ export interface components {
          */
         AgentLoop: "standard" | "advanced";
         /**
+         * @description How much a turn retrieves before it runs (ADR 0x056). `standard`: memories, plus one-line
+         *     hints for entity pages the message names. `extended`: also entity pages named by the
+         *     retrieval plan, summaries of this personality's other conversations and pointers to its
+         *     agent files, under a token budget, with a roomier window (the checkpoint fires later and
+         *     carries more over). Job, webhook and relay turns always run at standard. Not set means
+         *     `standard`.
+         * @enum {string}
+         */
+        ContextDepth: "standard" | "extended";
+        /**
          * @description How a model takes a reasoning effort: `none` (no control), `optional` (off and the
          *     three levels), `toggle` (on or off only) or `always` (levels, no off). Open-ended like
          *     ReasoningEffort.
@@ -18333,6 +18355,8 @@ export interface components {
             reasoning_effort?: components["schemas"]["ReasoningEffort"] | null;
             /** @description The thread's own agent loop, resolved like reasoning_effort. Null when the thread sets none. */
             agent_loop?: components["schemas"]["AgentLoop"] | null;
+            /** @description The thread's own context depth (ADR 0x056). Null when the thread sets none; it then follows its personality's (not in a sandboxed thread), else standard. */
+            context_depth?: components["schemas"]["ContextDepth"] | null;
             /** Format: uuid */
             id?: string;
             /** Format: uuid */
@@ -18664,7 +18688,7 @@ export interface components {
         };
         /** @description One segment-kind row of a per-turn context breakdown ("Context X-ray"). */
         ContextSegmentStat: {
-            /** @description Model-context segment kind, e.g. system_prompt, checkpoint_summary, scratchpad, memory_context, mood, pre_context, history_turn, attachment_context, tool_result, developer_context, expression_portrait, post_context, tool_definitions, vendor_prompt_other, user_message. expression_portrait is presented under developer_context in the UI. pre_context and post_context are context sent with one turn only (placed before the history and just before the user message). */
+            /** @description Model-context segment kind, e.g. system_prompt, checkpoint_summary, scratchpad, memory_context, retrieved_context, mood, pre_context, history_turn, attachment_context, tool_result, developer_context, expression_portrait, post_context, tool_definitions, vendor_prompt_other, user_message. expression_portrait is presented under developer_context in the UI. pre_context and post_context are context sent with one turn only (placed before the history and just before the user message). */
             kind: string;
             /** @description How many segments of this kind were present in the turn. */
             segments: number;
@@ -18768,6 +18792,18 @@ export interface components {
              * @enum {string}
              */
             context_scope?: "account" | "sandbox";
+            /**
+             * @description The chat's context depth when this turn ran (ADR 0x056). Absent on older snapshots.
+             * @enum {string}
+             */
+            context_depth?: "standard" | "extended";
+            /** @description Items pre-turn retrieval added besides memories (ADR 0x056), by the handle that fetches each in full. */
+            retrieved?: {
+                /** @enum {string} */
+                type: "ENTITY" | "SUMMARY" | "FILE_POINTER";
+                /** @description e.g. entity:alex, summary:<conversation-id>, file:<file-id> */
+                ref: string;
+            }[];
         };
         /** @description One memory retrieved for a turn. */
         ContextMemoryInput: {
@@ -19763,6 +19799,8 @@ export interface components {
             reasoning_effort?: components["schemas"]["ReasoningEffort"] | null;
             /** @description Agent loop for this personality's threads that set none of their own. On update, omitting the field keeps it; null or an empty string clears it. */
             agent_loop?: components["schemas"]["AgentLoop"] | null;
+            /** @description Context depth (ADR 0x056) for this personality's threads that set none of their own; null is standard. On update, omitting the field keeps it; null or an empty string clears it. */
+            context_depth?: components["schemas"]["ContextDepth"] | null;
             /** Format: uuid */
             id: string;
             /** @description Name of the personality */

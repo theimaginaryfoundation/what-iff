@@ -236,7 +236,7 @@ func RenderOpenAIInputItems(ctx *ModelContext) []responses.ResponseInputItemUnio
 			out = append(out, responses.ResponseInputItemParamOfMessage(seg.Content, RoleDeveloper))
 		case SegmentKindMood, SegmentKindSkills, SegmentKindSkillsIndex:
 			out = append(out, responses.ResponseInputItemParamOfMessage(seg.Content, RoleDeveloper))
-		case SegmentKindDeveloperContext:
+		case SegmentKindDeveloperContext, SegmentKindRetrievedContext:
 			out = append(out, responses.ResponseInputItemParamOfMessage(seg.Content, RoleDeveloper))
 		case SegmentKindUserMessage:
 			msgRole := seg.Role

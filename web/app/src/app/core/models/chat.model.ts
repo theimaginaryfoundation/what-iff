@@ -3,6 +3,7 @@
  * generated name after the first reply. Keep in sync with `defaultChatName` in internal/agent/message.go.
  */
 export const DEFAULT_THREAD_NAME = 'New thread';
+import { ContextDepth, ContextDepthUpdate } from './context-depth.model';
 import { AgentLoop, AgentLoopUpdate, ReasoningEffort, ReasoningEffortUpdate } from './turn-settings.model';
 
 /** How much of the account a thread may read; see `Chat.context_scope`. */
@@ -57,6 +58,8 @@ export interface Chat {
   reasoning_effort?: ReasoningEffort | null;
   /** The thread's own agent loop, resolved like `reasoning_effort`. Null when the thread sets none. */
   agent_loop?: AgentLoop | null;
+  /** The thread's own context depth (ADR 0x056); null inherits the personality's (not in a sandbox). */
+  context_depth?: ContextDepth | null;
   created_at: string;
   updated_at: string;
 }
@@ -92,6 +95,8 @@ export interface CreateChatRequest {
   reasoning_effort?: ReasoningEffort | null;
   /** Optional: the new thread's own value. Omit to leave it unset, so turns inherit it. */
   agent_loop?: AgentLoop | null;
+  /** Optional: the new thread's own context depth. Omit to inherit the personality's. */
+  context_depth?: ContextDepth | null;
 }
 
 export interface UpdateChatRequest {
@@ -108,6 +113,8 @@ export interface UpdateChatRequest {
   reasoning_effort?: ReasoningEffortUpdate;
   /** Omit to keep; `''` clears. */
   agent_loop?: AgentLoopUpdate;
+  /** Omit to keep; `''` clears. */
+  context_depth?: ContextDepthUpdate;
 }
 
 export interface PatchChatRequest {
@@ -131,6 +138,8 @@ export interface PatchChatRequest {
   reasoning_effort?: ReasoningEffortUpdate;
   /** Change the thread's agent loop. Omit to keep; `''` clears it. */
   agent_loop?: AgentLoopUpdate;
+  /** Change the thread's context depth. Omit to keep; `''` clears it. */
+  context_depth?: ContextDepthUpdate;
 }
 
 export interface ChatContext {

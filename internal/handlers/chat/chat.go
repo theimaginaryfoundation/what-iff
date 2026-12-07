@@ -44,6 +44,9 @@ type chatUpdateRequest struct {
 	// "" clears back to "not set".
 	ReasoningEffort *string `json:"reasoning_effort,omitempty"`
 	AgentLoop       *string `json:"agent_loop,omitempty"`
+	// ContextDepth changes the thread's context depth (ADR 0x056). Omit to keep; "" clears it so
+	// the thread follows its personality.
+	ContextDepth *string `json:"context_depth,omitempty"`
 }
 
 type chatPatchRequest struct {
@@ -71,6 +74,9 @@ type chatPatchRequest struct {
 	// "" clears back to "not set".
 	ReasoningEffort *string `json:"reasoning_effort,omitempty"`
 	AgentLoop       *string `json:"agent_loop,omitempty"`
+	// ContextDepth changes the thread's context depth (ADR 0x056). Omit to keep; "" clears it so
+	// the thread follows its personality.
+	ContextDepth *string `json:"context_depth,omitempty"`
 }
 
 type markChatReadResponse struct {
@@ -120,6 +126,10 @@ func (h *Handler) CreateChat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.TurnSettingValues = req.TurnSettingValues.Normalized()
+	if err := models.ValidateContextDepth(req.ContextDepth); err != nil {
+		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, err.Error(), nil)
+		return
+	}
 	// disabled_tools is not part of the create API (set it with PATCH); the datastore honours it
 	// only for threads the server creates itself, and gives a new sandbox its own defaults.
 	req.DisabledTools = nil
@@ -574,6 +584,9 @@ func (h *Handler) UpdateChat(w http.ResponseWriter, r *http.Request) {
 	if !h.applyTurnSettingChanges(w, &updated, req.ReasoningEffort, req.AgentLoop) {
 		return
 	}
+	if !h.applyContextDepthChange(w, &updated, req.ContextDepth) {
+		return
+	}
 
 	// Update chat
 	chat, err := h.ds.UpdateChat(r.Context(), userID, updated)
@@ -632,7 +645,7 @@ func (h *Handler) PatchChat(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Must include at least one field to patch.
-	if req.Name == nil && req.LastMessageTime == nil && req.ModelID == nil && req.PersonalityID == nil && req.DisabledTools == nil && req.Tags == nil && req.IsFavorite == nil && req.ActiveMoodID == nil && req.IsAutoMood == nil && !req.ClearActiveMood && req.Archived == nil && req.ContextScope == nil && req.ReasoningEffort == nil && req.AgentLoop == nil {
+	if req.Name == nil && req.LastMessageTime == nil && req.ModelID == nil && req.PersonalityID == nil && req.DisabledTools == nil && req.Tags == nil && req.IsFavorite == nil && req.ActiveMoodID == nil && req.IsAutoMood == nil && !req.ClearActiveMood && req.Archived == nil && req.ContextScope == nil && req.ReasoningEffort == nil && req.AgentLoop == nil && req.ContextDepth == nil {
 		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "No fields to update", nil)
 		return
 	}
@@ -719,6 +732,9 @@ func (h *Handler) PatchChat(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if !h.applyTurnSettingChanges(w, &updated, req.ReasoningEffort, req.AgentLoop) {
+		return
+	}
+	if !h.applyContextDepthChange(w, &updated, req.ContextDepth) {
 		return
 	}
 
@@ -1040,6 +1056,22 @@ func (h *Handler) applyTurnSettingChanges(w http.ResponseWriter, updated *models
 		}
 		updated.AgentLoop = value
 		updated.SetAgentLoop = true
+	}
+	return true
+}
+
+// applyContextDepthChange applies context_depth sent on PUT or PATCH (ADR 0x056) and marks it as an
+// explicit change. Nil leaves it alone; "" clears it. When it returns false the response has been
+// written.
+func (h *Handler) applyContextDepthChange(w http.ResponseWriter, updated *models.Chat, depth *string) bool {
+	value, set, ok := models.ParseContextDepthUpdate(depth)
+	if !ok {
+		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "context_depth must be standard or extended (or empty to clear)", nil)
+		return false
+	}
+	if set {
+		updated.ContextDepth = value
+		updated.SetContextDepth = true
 	}
 	return true
 }

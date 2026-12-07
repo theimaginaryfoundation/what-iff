@@ -35,6 +35,11 @@ type agentTestHooks struct {
 	// GeneratePersonality replaces the personality generator's model call (input is the user
 	// message it would send).
 	GeneratePersonality func(ctx context.Context, input string) (*GeneratePersonalityResult, error)
+	// RetrievalStore replaces the datastore behind pre-turn retrieval (ADR 0x056); RetrievalPlan
+	// and RetrievalEmbed replace its planning call and query embedding.
+	RetrievalStore turnRetrievalStore
+	RetrievalPlan  func(ctx context.Context, userMessage string) (models.RetrievalPlan, error)
+	RetrievalEmbed func(ctx context.Context, text string) ([]float32, error)
 }
 
 func (h agentTestHooks) anySet() bool {
@@ -48,7 +53,10 @@ func (h agentTestHooks) anySet() bool {
 		h.GenerateExpressionCandidates != nil ||
 		h.ExpressionStore != nil ||
 		h.PersonalityStore != nil ||
-		h.GeneratePersonality != nil
+		h.GeneratePersonality != nil ||
+		h.RetrievalStore != nil ||
+		h.RetrievalPlan != nil ||
+		h.RetrievalEmbed != nil
 }
 
 // assertNoTestHooksInProduction panics if any test hook is set outside of `go test`.

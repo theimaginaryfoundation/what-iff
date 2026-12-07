@@ -149,6 +149,7 @@ func createAccountBackupTestSchema(t *testing.T, db *sql.DB) {
 			content text NOT NULL,
 			memory_id uuid,
 			scope text,
+			ref text,
 			chat_message_context_items uuid NOT NULL
 		)`,
 		`CREATE TABLE tool_calls (

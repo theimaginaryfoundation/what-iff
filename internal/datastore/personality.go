@@ -98,6 +98,7 @@ func toPersonalityModel(e *ent.Personality) *models.Personality {
 		ExpressionsEnabled:     e.ExpressionsEnabled,
 		ImageStyle:             e.ImageStyle,
 		TurnSettingValues:      turnSettingsFromEnt(e.ReasoningEffort, e.AgentLoop),
+		ContextDepth:           contextDepthFromEnt(e.ContextDepth),
 		CreatedAt:              e.CreatedAt,
 		UpdatedAt:              e.UpdatedAt,
 	}
@@ -184,7 +185,8 @@ func (d *Datastore) CreatePersonality(ctx context.Context, userID uuid.UUID, per
 		SetExpressionsEnabled(personalityModel.ExpressionsEnabled).
 		SetImageStyle(personalityModel.ImageStyle).
 		SetNillableReasoningEffort(entEffort[personality.ReasoningEffort](personalityModel.ReasoningEffort)).
-		SetNillableAgentLoop(entLoop[personality.AgentLoop](personalityModel.AgentLoop))
+		SetNillableAgentLoop(entLoop[personality.AgentLoop](personalityModel.AgentLoop)).
+		SetNillableContextDepth(entContextDepth[personality.ContextDepth](personalityModel.ContextDepth))
 	if personalityModel.CoverImageID != nil {
 		create = create.SetCoverImageID(*personalityModel.CoverImageID)
 	}
@@ -573,6 +575,12 @@ func (d *Datastore) UpdatePersonality(ctx context.Context, userID uuid.UUID, per
 		SetImageStyle(personalityModel.ImageStyle)
 	// PUT semantics: the turn settings are replaced (nil clears).
 	applyTurnSettings[personality.ReasoningEffort, personality.AgentLoop](update, personalityModel.TurnSettingValues)
+	// The context depth is replaced too (nil clears); the handler keeps a stored one a client omits.
+	if d := models.NormalizedContextDepth(personalityModel.ContextDepth); d != nil {
+		update = update.SetContextDepth(personality.ContextDepth(*d))
+	} else {
+		update = update.ClearContextDepth()
+	}
 	if personalityModel.AccentColor != nil {
 		update = update.SetAccentColor(*personalityModel.AccentColor)
 	} else {
