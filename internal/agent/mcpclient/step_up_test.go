@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -97,4 +99,26 @@ func TestDiscovery_InsufficientScopeReportsTheScopes(t *testing.T) {
 
 func TestConnectorEligible_NeedsMoreAccess(t *testing.T) {
 	assert.True(t, connectorEligible(&models.MCPServer{Status: models.MCPServerStatusNeedsMoreAccess}), "a connector that needs more access still works for the rest")
+}
+
+func TestInsufficientScopeFrom(t *testing.T) {
+	id := uuid.New()
+	h := http.Header{}
+	h.Add("WWW-Authenticate", `Bearer error="invalid_token"`)
+	h.Add("WWW-Authenticate", `Bearer error="insufficient_scope", scope="a b"`)
+	got := insufficientScopeFrom(id, "tools/call", h)
+	require.NotNil(t, got, "a later insufficient_scope challenge is found")
+	assert.Equal(t, []string{"a", "b"}, got.Scopes)
+
+	many := make([]string, 0, 50)
+	for i := 0; i < 50; i++ {
+		many = append(many, fmt.Sprintf("s%d", i))
+	}
+	long := strings.Repeat("x", maxChallengeScopeSize+1)
+	h = http.Header{}
+	h.Set("WWW-Authenticate", `Bearer error="insufficient_scope", scope="`+long+" "+strings.Join(many, " ")+`"`)
+	got = insufficientScopeFrom(id, "tools/call", h)
+	require.NotNil(t, got)
+	assert.Len(t, got.Scopes, maxChallengeScopes, "the list is bounded")
+	assert.NotContains(t, got.Scopes, long, "an oversized scope is dropped")
 }

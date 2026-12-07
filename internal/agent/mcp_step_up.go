@@ -31,6 +31,9 @@ type stepUp struct {
 // Asking again for scopes already asked for would loop: the provider didn't grant them at the last
 // sign-in. Then nothing is saved and the reason says so. A header token can't be stepped up, so it
 // only gets the reason.
+//
+// When it marks the connector, it also updates server in place (scopes, status, reason), so the
+// rest of the turn sees the state it saved.
 func (a *Agent) stepUpMCPAccess(ctx context.Context, userID uuid.UUID, server *models.MCPServer, scopeErr *mcpclient.InsufficientScopeError) stepUp {
 	named := ""
 	if len(scopeErr.Scopes) > 0 {

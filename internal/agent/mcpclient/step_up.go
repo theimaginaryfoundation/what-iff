@@ -40,14 +40,34 @@ func insufficientScopeFrom(serverID uuid.UUID, method string, header http.Header
 			continue
 		}
 		if !strings.EqualFold(strings.TrimSpace(params["error"]), "insufficient_scope") {
-			return nil
+			continue // another challenge (another header) may be the insufficient_scope one
 		}
 		return &InsufficientScopeError{
 			ServerID:    serverID,
 			Method:      method,
-			Scopes:      strings.Fields(params["scope"]),
+			Scopes:      boundedScopes(strings.Fields(params["scope"])),
 			Description: strings.TrimSpace(params["error_description"]),
 		}
 	}
 	return nil
+}
+
+// Bounds on the scopes taken from a server's challenge, which are saved on the connector and
+// shown in its status: a server can't make the client store an unbounded list.
+const (
+	maxChallengeScopes    = 32
+	maxChallengeScopeSize = 128
+)
+
+func boundedScopes(scopes []string) []string {
+	out := make([]string, 0, min(len(scopes), maxChallengeScopes))
+	for _, s := range scopes {
+		if len(out) == maxChallengeScopes {
+			break
+		}
+		if len(s) <= maxChallengeScopeSize {
+			out = append(out, s)
+		}
+	}
+	return out
 }
