@@ -1,6 +1,8 @@
 package tools
 
 import (
+	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -23,4 +25,24 @@ func TestParseSetupConnectorArgs(t *testing.T) {
 		_, err := ParseSetupConnectorArgs([]byte(raw))
 		require.Error(t, err)
 	}
+}
+
+func TestParseSetupConnectorBounds(t *testing.T) {
+	for _, tc := range []struct {
+		name, description, endpoint, want string
+	}{
+		{strings.Repeat("n", 101), "Issues", "https://mcp.example.com", "name exceeds"},
+		{"Tracker", strings.Repeat("d", 501), "https://mcp.example.com", "description exceeds"},
+		{"Tracker", "Issues", "https://mcp.example.com/" + strings.Repeat("x", 2048), "URL exceeds"},
+	} {
+		raw, err := json.Marshal(map[string]string{"name": tc.name, "description": tc.description, "server_url": tc.endpoint})
+		require.NoError(t, err)
+		_, err = ParseSetupConnectorArgs(raw)
+		require.ErrorContains(t, err, tc.want)
+	}
+	p, err := ParseSetupConnectorArgs([]byte(`{"name":"Tracker","description":"Issues","server_url":"https://MCP.EXAMPLE.COM/mcp/"}`))
+	require.NoError(t, err)
+	require.Equal(t, "https://mcp.example.com/mcp/", p.URL)
+	_, err = ParseSetupConnectorArgs([]byte(`{"name":"Tracker","description":"Issues","server_url":"https://mcp.example.com"} {}`))
+	require.ErrorContains(t, err, "exactly one")
 }
