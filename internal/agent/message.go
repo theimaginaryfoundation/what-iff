@@ -3809,6 +3809,8 @@ func (a *Agent) setJobStatusFailed(ctx context.Context, chatJob *models.Job, cau
 	}
 	if cerr := a.ds.ClearJobDraftDeltas(ctx, chatJob.UserID, chatJob.ID); cerr != nil {
 		a.logger.Warn("failed to clear job draft deltas on failed job", zap.Error(cerr))
+	} else {
+		updated = draftCleared(updated)
 	}
 	*chatJob = *updated
 
