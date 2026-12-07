@@ -27,6 +27,8 @@ Provider-neutral function tool catalog plus concrete tool implementations, JSON 
     It takes one full memory id only (a prefix or description is refused), and only a memory this conversation recalls: its own thread memories and User-scoped ones unpinned or pinned to its personality (`memoryNotArchivableHere`).
     On an external (relay) turn only an external memory qualifies.
     `datastore.ArchiveMemory` archives it and refuses starred memories, summaries and memories already inactive.
+  - `update_memory` — corrects one memory's wording in place and re-embeds it (`update_memory.go`, ADR 0x058; tests in `update_memory_test.go`).
+    Offered only to the checkpoint extraction loop, not the chat toolset; same scope rule as `archive_memory`, and refuses starred, inactive and summary memories, sandboxed chats, and unchanged text.
   - `generate_expressions` — spec and argument parsing for the agent's expression tool (`expressions.go`); `ExpressionKeyFromName` slugs a name the way the web app does.
     The descriptions push the agent to ask the user which expressions to make and which to keep.
   - `move_files` — files gallery files (images, documents, any upload) in a folder or back at the top level (`move_files.go`; tests in `move_files_test.go`).

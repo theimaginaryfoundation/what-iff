@@ -81,6 +81,7 @@ func createAccountBackupTestSchema(t *testing.T, db *sql.DB) {
 			theme text NOT NULL DEFAULT 'dark',
 			last_seen_announcement text DEFAULT '',
 			experimental_memory_dedupe_chain bool NOT NULL DEFAULT false,
+			experimental_memory_extraction_loop bool NOT NULL DEFAULT false,
 			favorite_model_ids json NOT NULL DEFAULT '[]',
 			image_generation_provider text,
 			user_preferences uuid NOT NULL UNIQUE,

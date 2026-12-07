@@ -136,6 +136,11 @@ var GenAIContextTokens = Histogram{"whatiff.gen_ai.context.tokens", "{token}", "
 // error.type. Its count doubles as the tool call rate.
 var ToolDuration = Histogram{"whatiff.agent.tool.duration", unitSeconds, "Duration of agent tool calls.", BucketsSlow}
 
+// MemoryExtractionRounds is the number of model calls one checkpoint's memory extraction loop made
+// (ADR 0x058): p50 should sit at 2-3, and a drift toward the cap is worth a look. Attributes:
+// outcome (done: the model finished; capped: stopped at the round cap; failed).
+var MemoryExtractionRounds = Histogram{"whatiff.memory.extraction.rounds", "{round}", "Model calls per checkpoint memory-extraction loop.", BucketsCount}
+
 // ToolCallsPerTurn is the number of tool calls in one generation. Attributes: call_path.
 var ToolCallsPerTurn = Histogram{"whatiff.agent.turn.tool_calls", "{call}", "Tool calls per generation.", BucketsCount}
 

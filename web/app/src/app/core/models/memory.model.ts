@@ -218,8 +218,37 @@ export interface CompactionEvent {
   loaded_memories?: CompactionLoadedMemory[];
   created_memories?: CompactionLoadedMemory[];
   merge_events?: MemoryMergeEvent[];
+  /** What the checkpoint's memory extraction did (ADR 0x058); absent on older checkpoints. */
+  extraction_log?: ExtractionLog | null;
   created_at: string;
   updated_at: string;
+}
+
+/** Self-notes log of one checkpoint's memory extraction: an audit receipt, never a memory. */
+export interface ExtractionLog {
+  /** loop: the bounded tool loop; single: the one-shot extraction, run when the loop could not start. */
+  mode: 'loop' | 'single';
+  /** running on a finished checkpoint means the loop died part way. */
+  status: 'running' | 'done' | 'capped' | 'failed';
+  model?: string;
+  max_rounds?: number;
+  rounds: number;
+  outcome?: string;
+  error?: string;
+  entries?: ExtractionLogEntry[];
+  started_at: string;
+  finished_at?: string | null;
+}
+
+export interface ExtractionLogEntry {
+  round: number;
+  /** tool entries are recorded by the loop; the others are the model's own notes. */
+  kind: 'tool' | 'intent' | 'skip' | 'note';
+  tool?: string;
+  summary: string;
+  memory_ids?: string[];
+  before?: string;
+  error?: string;
 }
 
 export interface PaginatedCompactionEventResponse {

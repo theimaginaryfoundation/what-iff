@@ -8,6 +8,8 @@ import (
 	"entgo.io/ent/schema/index"
 
 	"github.com/google/uuid"
+
+	"github.com/theimaginaryfoundation/what-iff/internal/modeltypes"
 )
 
 // CompactionLoadedMemory is one memory that was live in the compacted conversation segment
@@ -64,6 +66,11 @@ func (CompactionEvent) Fields() []ent.Field {
 		field.JSON("created_memories", []CompactionLoadedMemory{}).
 			Optional().
 			Comment("Memories newly created during this compaction (singleton extractions or all-new collapses); not merge events"),
+		// The extraction step's self-notes log (ADR 0x058). Kept here, on the audit record, so it is
+		// never a memory and recall never returns it.
+		field.JSON("extraction_log", &modeltypes.ExtractionLog{}).
+			Optional().
+			Comment("What memory extraction did this checkpoint: tool calls, memories touched, skips and why"),
 	}
 }
 

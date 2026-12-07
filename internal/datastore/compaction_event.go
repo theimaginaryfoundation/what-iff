@@ -186,6 +186,27 @@ func (d *Datastore) AppendCompactionEventCreatedMemories(ctx context.Context, us
 	return tx.Commit()
 }
 
+// SetCompactionEventExtractionLog writes a checkpoint's extraction self-notes log (ADR 0x058) onto
+// its compaction audit record, replacing what was there. The extraction loop is the log's only
+// writer and only ever adds to it, writing the whole log after each round, so a replace never
+// loses an entry. A missing or pruned event is ErrCompactionEventNotFound.
+func (d *Datastore) SetCompactionEventExtractionLog(ctx context.Context, userID, eventID uuid.UUID, log *models.ExtractionLog) error {
+	if log == nil {
+		return nil
+	}
+	n, err := d.dbClient.CompactionEvent.Update().
+		Where(entcompaction.ID(eventID), entcompaction.UserID(userID)).
+		SetExtractionLog(log).
+		Save(ctx)
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return ErrCompactionEventNotFound
+	}
+	return nil
+}
+
 // appendCompactionEventCreatedMemoriesTx uses Ent's sqljson.Append so concurrent writers for the
 // same compaction event do not clobber each other via read-modify-write.
 func (d *Datastore) appendCompactionEventCreatedMemoriesTx(ctx context.Context, tx *ent.Tx, userID, eventID uuid.UUID, memories []models.CompactionLoadedMemory) error {
@@ -509,6 +530,7 @@ func toCompactionEventModel(row *ent.CompactionEvent) *models.CompactionEvent {
 		Reason:             row.Reason,
 		LoadedMemories:     loadedMemoriesToModel(row.LoadedMemories),
 		CreatedMemories:    loadedMemoriesToModel(row.CreatedMemories),
+		ExtractionLog:      row.ExtractionLog,
 		CreatedAt:          row.CreatedAt,
 		UpdatedAt:          row.UpdatedAt,
 	}
