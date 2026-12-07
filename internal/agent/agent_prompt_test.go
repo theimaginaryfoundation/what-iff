@@ -350,3 +350,36 @@ func TestPromptWaiters_WakeIsNonBlocking(t *testing.T) {
 	w.wake(id) // after unregister: no-op
 	assert.False(t, errors.Is(nil, context.Canceled))
 }
+
+func TestConnectorSetupScopeDefersNewConnectors(t *testing.T) {
+	ctx := context.Background()
+	oldID, newID := uuid.New(), uuid.New()
+	old := &models.MCPServer{ID: oldID}
+	added := &models.MCPServer{ID: newID}
+	c := &chatContext{
+		mcpServers:          []*models.MCPServer{old, added},
+		connectorSetupScope: map[uuid.UUID]struct{}{oldID: {}},
+	}
+	a := &Agent{}
+	scope, err := a.mcpServersInScope(ctx, c)
+	require.NoError(t, err)
+	require.Equal(t, []*models.MCPServer{old}, scope)
+	c.connectorSetupScope = map[uuid.UUID]struct{}{}
+	c.mcpServers = nil
+	scope, err = a.mcpServersInScope(ctx, c)
+	require.NoError(t, err)
+	require.Empty(t, scope, "an empty frozen scope must not resolve newly attached connectors")
+	require.Empty(t, c.filterConnectorSetupScope([]*models.MCPServer{added}))
+	fresh := &chatContext{}
+	require.Equal(t, []*models.MCPServer{added}, fresh.filterConnectorSetupScope([]*models.MCPServer{added}))
+}
+
+func TestConnectorSetupPromptStripsResponseText(t *testing.T) {
+	payload := models.AgentPromptPayload{Kind: models.AgentPromptKindConnectorSetup}
+	got, err := validatePromptResponse(payload, models.AgentPromptResponse{
+		Action: models.AgentPromptAccept, Note: "not for the model",
+		Content: map[string]any{"secret": "not for the model"},
+	})
+	require.NoError(t, err)
+	require.Equal(t, models.AgentPromptResponse{Action: models.AgentPromptAccept}, got)
+}
