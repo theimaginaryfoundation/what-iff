@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, computed, inject, input, output, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, DestroyRef, inject, input, output, signal } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { firstValueFrom } from 'rxjs';
 
@@ -57,7 +57,7 @@ import { MCPServerService } from '../../../../core/services/mcp-server.service';
         }
         <button type="button" class="primary" [disabled]="busy() || !canCreate()" (click)="create()">Create connector</button>
       } @else {
-        <p>Saved connector: {{ saved()?.name }}. It is not enabled for new threads by this card.</p>
+        <p>Saved connector: {{ saved()?.name }}. This card does not change its new-thread defaults.</p>
         @if (saved()?.auth_mode === 'oauth') {
           <button type="button" [disabled]="busy()" (click)="prepareSignIn()">Prepare provider sign-in</button>
           @if (signInUrl(); as url) {
@@ -92,6 +92,7 @@ export class ConnectorSetupCardComponent {
   readonly chatId = input<string | null>(null);
   readonly answer = output<AgentPromptResponse>();
   private readonly api = inject(MCPServerService);
+  private readonly destroyRef = inject(DestroyRef);
   readonly allowed = toSignal(inject(AccessGate).hasAccess(), { initialValue: false });
   readonly busy = signal(false);
   readonly error = signal('');
@@ -122,7 +123,7 @@ export class ConnectorSetupCardComponent {
   }
 
   private async run(task: () => Promise<void>): Promise<void> {
-    if (this.busy() || !this.allowed() || !this.chatId()) return;
+    if (this.destroyRef.destroyed || this.busy() || !this.allowed() || !this.chatId()) return;
     this.busy.set(true);
     this.error.set('');
     try {
@@ -139,9 +140,14 @@ export class ConnectorSetupCardComponent {
     await this.run(async () => {
       const matches: MCPServer[] = [];
       // Search by connector name, then require an exact endpoint match.
-      const result = await firstValueFrom(this.api.listMCPServers(1, 100, { search: this.payload().title }));
-      for (const server of result.results) {
-        if (server.server_url === this.payload().url) matches.push(server);
+      let seen = 0;
+      for (let page = 1; !this.destroyRef.destroyed; page++) {
+        const result = await firstValueFrom(this.api.listMCPServers(page, 100, { search: this.payload().title }));
+        for (const server of result.results) {
+          if (server.server_url === this.payload().url && !matches.some(item => item.id === server.id)) matches.push(server);
+        }
+        seen += result.results.length;
+        if (!result.results.length || seen >= result.total_count) break;
       }
       this.existing.set(matches);
       if (!matches.length) this.error.set('No matching connector found in these search results.');
@@ -215,6 +221,12 @@ export class ConnectorSetupCardComponent {
     await this.run(async () => {
       const server = this.saved();
       if (!server) return;
+      const current = await firstValueFrom(this.api.getMCPServer(server.id));
+      if (this.destroyRef.destroyed) return;
+      if (current.server_url !== server.server_url || current.auth_mode !== server.auth_mode) {
+        this.error.set("The saved connector settings changed. Reopen setup before testing.");
+        return;
+      }
       const result = await firstValueFrom(this.api.testMCPServerConnection({
         connector_id: server.id, server_url: server.server_url, auth_mode: server.auth_mode,
       }));
@@ -233,10 +245,11 @@ export class ConnectorSetupCardComponent {
     if (!id || !server || !this.verified()) return;
     await this.run(async () => {
       const active = await firstValueFrom(this.api.listActiveForChat(id));
+      if (this.destroyRef.destroyed || this.chatId() !== id) return;
       if (!active.some(item => item.id === server.id)) {
         await firstValueFrom(this.api.addToChat(id, server.id));
       }
-      this.answer.emit({ action: 'accept' });
+      if (!this.destroyRef.destroyed && this.chatId() === id) this.answer.emit({ action: 'accept' });
     });
   }
 }
