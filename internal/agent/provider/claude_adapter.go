@@ -864,6 +864,16 @@ func copyViaJSONIfPresent[S any, D any](field string, src S, dst *D) error {
 
 // ScopeTools implements ToolScoper. The beta MCP path builds its tool list once from the scoped
 // set at construction and is left as is.
+// AddClaudeTools implements ClaudeToolAdder. The beta MCP connector mode sends no function tool
+// list of its own to scope, so it takes none.
+func (a *ClaudeAdapter) AddClaudeTools(tools []anthropic.ToolUnionParam) bool {
+	if a.useBetaMCP {
+		return false
+	}
+	a.tools.add(tools)
+	return true
+}
+
 func (a *ClaudeAdapter) ScopeTools(hidden func(name string) bool) {
 	if a.useBetaMCP {
 		return

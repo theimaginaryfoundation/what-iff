@@ -285,6 +285,12 @@ func extractOpenAIToolUses(resp *responses.Response) []ToolUse {
 }
 
 // ScopeTools implements ToolScoper.
+// AddResponsesTools implements ResponsesToolAdder.
+func (a *OpenAIAdapter) AddResponsesTools(tools []responses.ToolUnionParam) bool {
+	a.tools.add(tools)
+	return true
+}
+
 func (a *OpenAIAdapter) ScopeTools(hidden func(name string) bool) {
 	a.params.Tools = a.tools.scope(hidden)
 }

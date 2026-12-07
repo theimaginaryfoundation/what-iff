@@ -371,6 +371,7 @@ func newMCPLifecycleAgentFixture(t *testing.T, serverURL string, opts ...func(*m
 			last_healthy_at datetime,
 			tool_count integer NOT NULL DEFAULT 0,
 			default_enabled bool NOT NULL DEFAULT false,
+			agent_can_enable bool NOT NULL DEFAULT false,
 			user_mcp_servers uuid NOT NULL
 		)`,
 		`CREATE TABLE chat_mcp_servers (

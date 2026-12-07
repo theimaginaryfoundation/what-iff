@@ -248,6 +248,8 @@ export function enforcedApprovalNote(toolName: string | undefined): string {
       return 'WhatIff will always ask you before updating a personality.';
     case 'create_personality':
       return 'WhatIff will always ask you before creating a personality.';
+    case 'enable_connectors':
+      return 'WhatIff asks you before turning on a connector, unless you let agents turn it on without asking (Tools > Connectors).';
     default:
       return 'WhatIff will always ask you before this runs.';
   }

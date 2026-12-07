@@ -671,6 +671,10 @@ func (a *Agent) buildModelContextForChatMessage(ctx context.Context, userID uuid
 	if canLoad {
 		additionalDevContext = mcpLifecycleDeveloperContext()
 	}
+	if policy.offersEnableConnectors() {
+		note := enableConnectorsDeveloperNote(chatCtx.promptJob != nil)
+		additionalDevContext = strings.TrimSpace(additionalDevContext + "\n\n" + note)
+	}
 	if policy.toolsEnabled {
 		if loadable := loadableToolsDeveloperContext(policy.offeredAgentToolNames(), a.loadedBuiltinToolSet(ctx, userID, chatCtx), canLoad); loadable != "" {
 			if additionalDevContext != "" {
@@ -1078,6 +1082,15 @@ type chatContext struct {
 	mcpRitualIDs []uuid.UUID
 	// loadedMCPTools tracks the per-connector set of loaded MCP full tool names for this chat.
 	loadedMCPTools map[uuid.UUID]map[string]struct{}
+	// otherConnectors are the user's connectors not in this turn's scope, read once per turn by
+	// otherInstalledConnectors (otherConnectorsRead) for enable_connectors and its note.
+	otherConnectors     []*models.MCPServer
+	otherConnectorsRead bool
+	// addLateTools adds function tools to the turn's running provider adapter, so a connector
+	// enable_connectors attached mid-turn can be loaded and called in the same turn. The agent
+	// loop sets it for its adapter (lateToolAdder); nil, or false from it, means the adapter
+	// can't take new tools and they wait for the next turn.
+	addLateTools func(specs []tools.FunctionToolSpec) bool
 	// toolsLoadGated is set for a chat turn (not a sub-agent loop): the agent loop then sends the
 	// model only loaded MCP tools and loaded loadable built-in tools each round (see
 	// loadedToolFilter).

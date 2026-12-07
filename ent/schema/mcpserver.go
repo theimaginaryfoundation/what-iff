@@ -105,6 +105,11 @@ func (MCPServer) Fields() []ent.Field {
 			Default(0),
 		field.Bool("default_enabled").
 			Default(false),
+		// Lets an agent attach this connector to a thread with enable_connectors without asking
+		// first. Off by default: the person approves each attach.
+		field.Bool("agent_can_enable").
+			Default(false).
+			Comment("Agents may attach this connector to a thread without asking (enable_connectors)"),
 		// Arguments merged into every tools/call to this connector, hidden from the model
 		// (issue #561). A JSON object; not encrypted, so never a place for credentials.
 		field.JSON("fixed_arguments", map[string]any{}).

@@ -18485,6 +18485,11 @@ export interface components {
             /** @description Names of the custom request headers saved on this connector. Their values are encrypted and never returned. Omitted when none are set. */
             custom_header_names?: string[];
             default_enabled: boolean;
+            /**
+             * @description Lets an agent turn this connector on in a thread (the enable_connectors tool) without asking first.
+             *     Off by default: the person approves each time.
+             */
+            agent_can_enable: boolean;
             /** @description Rituals that attach this MCP when triggered (bidirectional with Ritual.mcp_server_ids). */
             ritual_ids?: string[];
             /** Format: date-time */
@@ -18526,6 +18531,11 @@ export interface components {
             /** @description Extra headers sent on every request to the MCP server, for servers that authenticate with something other than Authorization (X-API-Key, for example). Values are encrypted at rest and never returned. Names the client sets itself are refused with 400 (Authorization, Content-Type, Accept, Content-Length, Host, Mcp-Session-Id, MCP-Protocol-Version, Last-Event-ID, Accept-Encoding), as are duplicates and values over 4096 bytes. Every header needs a value. */
             custom_headers?: components["schemas"]["MCPCustomHeaderInput"][];
             default_enabled: boolean;
+            /**
+             * @description Lets an agent turn this connector on in a thread (the enable_connectors tool) without asking first.
+             *     Off by default: the person approves each time.
+             */
+            agent_can_enable?: boolean;
         };
         /**
          * @description Authentication update semantics:
@@ -18569,6 +18579,11 @@ export interface components {
             /** @description Replaces the connector's custom headers (see CreateMCPServerRequest.custom_headers). A header sent without a value keeps the value saved under that name, so a client can resend the list without knowing any value; a saved header left out is removed. null or [] removes them all, and omitting the field keeps what is saved. */
             custom_headers?: components["schemas"]["MCPCustomHeaderInput"][] | null;
             default_enabled?: boolean;
+            /**
+             * @description Lets an agent turn this connector on in a thread (the enable_connectors tool) without asking first.
+             *     Off by default: the person approves each time.
+             */
+            agent_can_enable?: boolean;
             ritual_ids?: string[];
         };
         MCPCustomHeaderInput: {
