@@ -15,7 +15,9 @@ import (
 	"go.uber.org/zap"
 )
 
-// fakeRetrievalStore serves fixed rows; block, when set, delays a source past any deadline.
+// fakeRetrievalStore serves fixed rows; block, when set, delays a source past any deadline. A
+// blocked source whose context ends first fails with the context's error, as a real query does:
+// returning rows at the deadline instead would race wait(), which keeps what lands that instant.
 type fakeRetrievalStore struct {
 	entities  []*models.AgentEntity
 	summaries []*models.Memory
@@ -27,17 +29,21 @@ type fakeRetrievalStore struct {
 	summaryExclude     uuid.UUID
 }
 
-func (f *fakeRetrievalStore) wait(ctx context.Context, source string) {
+func (f *fakeRetrievalStore) wait(ctx context.Context, source string) error {
 	if d := f.block[source]; d > 0 {
 		select {
 		case <-time.After(d):
 		case <-ctx.Done():
+			return ctx.Err()
 		}
 	}
+	return nil
 }
 
 func (f *fakeRetrievalStore) ListVisibleAgentEntities(ctx context.Context, _, _ uuid.UUID, _ string, _ int) ([]*models.AgentEntity, int, error) {
-	f.wait(ctx, "entities")
+	if err := f.wait(ctx, "entities"); err != nil {
+		return nil, 0, err
+	}
 	return f.entities, len(f.entities), nil
 }
 
@@ -55,13 +61,17 @@ func (f *fakeRetrievalStore) GetVisibleAgentEntitiesByKeys(_ context.Context, _,
 }
 
 func (f *fakeRetrievalStore) GetRelatedPersonalitySummaries(ctx context.Context, _, personalityID, excludeChatID uuid.UUID, _ []float32, limit int) ([]*models.Memory, error) {
-	f.wait(ctx, "summaries")
+	if err := f.wait(ctx, "summaries"); err != nil {
+		return nil, err
+	}
 	f.summaryPersonality, f.summaryExclude = personalityID, excludeChatID
 	return f.summaries[:min(limit, len(f.summaries))], nil
 }
 
 func (f *fakeRetrievalStore) ListPersonalityAgentFiles(ctx context.Context, _, _, _ uuid.UUID, _ int) ([]*models.FileAttachment, error) {
-	f.wait(ctx, "files")
+	if err := f.wait(ctx, "files"); err != nil {
+		return nil, err
+	}
 	return f.files, nil
 }
 
