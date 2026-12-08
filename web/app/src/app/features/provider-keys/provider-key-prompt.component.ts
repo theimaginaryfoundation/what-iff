@@ -84,13 +84,16 @@ export class ProviderKeyPromptComponent {
     () => (this.keys.needsFirstKey() || this.needsFirstModel() || this.needsBackgroundModels()) && !this.settings.openState(),
   );
 
-  readonly steps = [
+  /** What's left to set up. An account that already has a personality (a starter it picked) skips that step. */
+  readonly steps = computed(() => [
     { title: 'Add your OpenAI key', body: 'Billed to your own OpenAI account. Other providers are optional.' },
     { title: 'Choose your models', body: 'From OpenAI, or any other provider you add.' },
     { title: 'Choose background models', body: 'What saves memories and does the work behind a chat.' },
-    { title: 'Create a personality', body: 'Who you talk to: a voice, expertise and look of your own.' },
+    ...(this.pastOnboarding()
+      ? []
+      : [{ title: 'Create a personality', body: 'Who you talk to: a voice, expertise and look of your own.' }]),
     { title: 'Start chatting', body: 'It remembers you across conversations.' },
-  ];
+  ]);
 
   constructor() {
     // At start, and whenever settings close: they may have added a key or chosen models.

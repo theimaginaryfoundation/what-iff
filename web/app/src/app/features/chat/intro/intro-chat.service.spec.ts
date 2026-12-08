@@ -122,6 +122,13 @@ describe('IntroChatService', () => {
     expect(service.starters()).toEqual(INTRO_STARTERS);
   });
 
+  it('reads the chips again when this tab still holds the pending state from the chooser', () => {
+    // The starter was chosen in another tab while this one showed the chooser.
+    onboarding.state.set({ status: 'pending', starter_personality_id: null });
+    service.loadStarters();
+    expect(onboarding.load).toHaveBeenCalledTimes(1);
+  });
+
   it('reads the chips once, and not at all when a choice already set them', () => {
     service.loadStarters();
     service.loadStarters();

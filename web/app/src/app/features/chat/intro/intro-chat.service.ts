@@ -29,9 +29,14 @@ export class IntroChatService {
     return chosen?.length ? chosen : INTRO_STARTERS;
   });
 
-  /** Reads the chosen starter's chips once, if a choice made in this session has not already. */
+  /**
+   * Reads the chosen starter's chips once, if a choice made in this session has not already. A
+   * cached "pending" state is read again: the choice may have been made in another tab while
+   * this one still showed the chooser.
+   */
   loadStarters(): void {
-    if (this.startersRequested || this.onboarding.state()) return;
+    const known = this.onboarding.state();
+    if (this.startersRequested || (known && known.status !== 'pending')) return;
     this.startersRequested = true;
     this.onboarding.load().subscribe();
   }

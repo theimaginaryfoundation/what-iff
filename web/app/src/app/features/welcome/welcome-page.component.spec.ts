@@ -86,6 +86,29 @@ describe('WelcomePageComponent', () => {
     expect(el.querySelector('h1')?.textContent).toContain('What brings you here?');
   });
 
+  it('moves keyboard focus to the heading of each new step', async () => {
+    const el = await render();
+    // Focus only lands on elements in the document. Let the app render on its own after a click,
+    // as it does in the browser (zoneless): an explicit detectChanges() here would hide a focus
+    // call that runs before the new step is drawn.
+    document.body.appendChild(el);
+    fixture.autoDetectChanges();
+    const press = (testId: string) => (el.querySelector(`[data-testid="${testId}"]`) as HTMLButtonElement).click();
+    try {
+      press('welcome-category-cooking');
+      await fixture.whenStable();
+      expect(document.activeElement?.tagName).toBe('H1');
+      expect(document.activeElement?.textContent).toContain('Who would you like to start with?');
+
+      press('welcome-back');
+      await fixture.whenStable();
+      expect(document.activeElement?.tagName).toBe('H1');
+      expect(document.activeElement?.textContent).toContain('What brings you here?');
+    } finally {
+      el.remove();
+    }
+  });
+
   it('installs the chosen starter and opens the chat', async () => {
     const el = await render();
     click(el, 'welcome-category-cooking');

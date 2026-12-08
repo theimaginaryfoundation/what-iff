@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, ElementRef, OnInit, computed, inject, signal, viewChild } from '@angular/core';
+import { ChangeDetectionStrategy, Component, ElementRef, Injector, OnInit, afterNextRender, computed, inject, signal, viewChild } from '@angular/core';
 import { HttpErrorResponse } from '@angular/common/http';
 import { Router } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
@@ -241,6 +241,7 @@ export class WelcomePageComponent implements OnInit {
   private readonly router = inject(Router);
   private readonly chats = inject(ChatService);
   private readonly heading = viewChild<ElementRef<HTMLElement>>('heading');
+  private readonly injector = inject(Injector);
 
   readonly loading = signal(true);
   readonly catalogue = signal<OnboardingCatalogue | null>(null);
@@ -314,7 +315,12 @@ export class WelcomePageComponent implements OnInit {
     await this.router.navigate(['/personality'], { queryParams: { setup: '1' }, replaceUrl: true });
   }
 
+  /**
+   * Move focus to the new step's heading once it is on screen. The app is zoneless, so a
+   * microtask runs before the step is rendered and would focus the old heading, which is about
+   * to be removed, leaving focus on the page body (QA: keyboard users tabbed past the starters).
+   */
   private focusHeading(): void {
-    queueMicrotask(() => this.heading()?.nativeElement.focus());
+    afterNextRender({ write: () => this.heading()?.nativeElement.focus() }, { injector: this.injector });
   }
 }
