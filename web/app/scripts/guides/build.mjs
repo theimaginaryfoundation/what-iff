@@ -9,8 +9,11 @@
 // The app build runs before every `npm run build*`, like write-version.mjs. `npm start` and
 // `npm run watch` use --dev, so a guide you are halfway through writing (or still taking
 // screenshots for) does not stop the app: it keeps the guides it last built. It also leaves the
-// hashes out, because a running `ng serve` only knows the files that were there when it started. Every file it writes is named after its content except manifest.json, which
-// names the others: serve that one with no-cache and the rest can be cached forever.
+// hashes out, because a running `ng serve` only knows the files that were there when it started.
+//
+// Every file an app build writes is named after its content except manifest.json, which names the
+// others: serve that one with no-cache and the rest can be cached forever. A website build uses
+// plain names instead, for its pages and its images.
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -50,7 +53,8 @@ try {
   const built = buildGuides(
     guidesRoot(here),
     site
-      ? { guideHref: slug => `/guides/${slug}.html`, imageBase: "/guides/images", site: true }
+      ? // No hashes: search engines and other sites link to the images too, so their addresses stay put.
+        { guideHref: slug => `/guides/${slug}.html`, imageBase: "/guides/images", site: true, hashedNames: false }
       : // The app sets <base href="/">, so a bare "#heading" would mean the home page.
         { guideHref: slug => `/guides/${slug}`, imageBase: "/assets/guides/images", fullAnchors: true, hashedNames: !dev },
   );

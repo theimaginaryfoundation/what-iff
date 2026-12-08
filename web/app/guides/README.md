@@ -61,6 +61,8 @@ npm run guides:shots -- voice         # one guide's
 
 They need the mock backend running, like the e2e suite (see `e2e/README.md`). Shots are taken in the dark theme at double resolution, which the `@2x` in the name says. Show the part being explained, with believable content: no test ids, no "Mock Large".
 
+Keep a screenshot's file name when you retake it. On the website the name is its address, and search engines and other sites link to it.
+
 Older screenshots were taken by hand and have no script yet. When one needs retaking, write the script.
 
 ## Editions

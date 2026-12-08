@@ -100,6 +100,13 @@ test("site-only passages stay out of the app", () => {
   assert.throws(() => build("oss", { "a.md": guide("<!-- site-only -->x") }), /site-only marker is malformed/);
 });
 
+test("a website's image addresses do not change with the image", () => {
+  const files = { "a.md": guide("![Alt](images/a/shot@2x.png)"), "images/a/shot@2x.png": png };
+  const built = build("oss", files, { hashedNames: false });
+  assert.equal(built.images[0].name, "a/shot.png");
+  assert.match(built.guides[0].html, /src="\/img\/a\/shot\.png"/);
+});
+
 test("redirects point at a guide and a heading that exist", () => {
   const files = from => ({ "a.md": guide("## Modes", { redirect_from: `[${from}]` }) });
   assert.deepEqual(build("oss", files("old#modes")).redirects, [{ from: "old", to: "a", anchor: "modes" }]);
