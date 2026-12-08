@@ -48,9 +48,13 @@ func (a *Agent) setupConnectorTool(ctx context.Context, chatCtx *chatContext, in
 			if errors.Is(err, errNoPromptTarget) {
 				reason = "prompt_target_unavailable"
 			}
+			cause := errors.Unwrap(err)
+			if cause == nil {
+				cause = err
+			}
 			a.logger.Warn("connector setup prompt failed",
 				zap.String("reason", reason),
-				zap.String("error_type", fmt.Sprintf("%T", errors.Unwrap(err))),
+				zap.String("error_type", fmt.Sprintf("%T", cause)),
 				zap.String("job_id", chatCtx.promptJob.ID.String()))
 		}
 		return "", fmt.Errorf("could not complete the connector setup prompt")

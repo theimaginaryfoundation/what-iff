@@ -54,7 +54,7 @@ func ParseSetupConnectorArgs(raw []byte) (models.AgentPromptPayload, error) {
 	description := strings.TrimSpace(args.Description)
 	endpoint := strings.TrimSpace(args.ServerURL)
 	u, err := url.Parse(endpoint)
-	// These are UTF-8 byte limits, not character counts, to bound stored payload size.
+	// len on a decoded Go string counts UTF-8 bytes, not runes; these limits bound stored payload size.
 	switch {
 	case name == "":
 		return models.AgentPromptPayload{}, fmt.Errorf("connector name is required")

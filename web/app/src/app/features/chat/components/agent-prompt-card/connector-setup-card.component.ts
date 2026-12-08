@@ -3,58 +3,12 @@ import { toSignal } from '@angular/core/rxjs-interop';
 import { firstValueFrom } from 'rxjs';
 
 import { AgentPromptPayload, AgentPromptResponse } from '../../../../core/models/job.model';
-import { CreateMCPServerRequest, MCPServer, MCPServerOAuthDiscovery } from '../../../../core/models/mcp-server.model';
+import { MCPServer, MCPServerOAuthDiscovery } from '../../../../core/models/mcp-server.model';
 import { AccessGate } from '../../../../core/services/access-gate';
 import { MCPServerService } from '../../../../core/services/mcp-server.service';
 
-/** Both URLs must be HTTPS, without user info or fragments, and have the same
- * parsed origin and exact pathname (including case, escaping and trailing slash).
- * The backend may add OAuth query parameters such as state and PKCE. The
- * reviewed authorization endpoint, not the MCP resource host, is the reference. */
-export function matchingAuthorizationUrl(expected: string, actual: string): string | null {
-  try {
-    const endpoint = new URL(expected);
-    const target = new URL(actual);
-    if (endpoint.protocol !== 'https:' || target.protocol !== 'https:' ||
-        endpoint.username || endpoint.password || target.username || target.password ||
-        endpoint.hash || target.hash || endpoint.origin !== target.origin ||
-        endpoint.pathname !== target.pathname) return null;
-    return target.href;
-  } catch {
-    return null;
-  }
-}
-
-type ConnectorSetupAuth =
-  | { kind: 'header'; token: string }
-  | { kind: 'manual'; authUrl: string; tokenUrl: string; clientId: string; secret: string; scopes: string }
-  | { kind: 'discovered'; registration: MCPServerOAuthDiscovery['registration']; clientId: string; secret: string };
-
-/** Build only the fields relevant to the chosen authentication mode. */
-export function buildCreateRequest(
-  proposal: { name: string; description: string; serverUrl: string },
-  auth: ConnectorSetupAuth,
-): CreateMCPServerRequest {
-  const base: CreateMCPServerRequest = {
-    name: proposal.name, description: proposal.description, server_url: proposal.serverUrl,
-    default_enabled: false, agent_can_enable: false, unattended_writes: 'read_only',
-    auth_mode: auth.kind === 'header' ? 'header' : 'oauth',
-  };
-  switch (auth.kind) {
-    case 'header':
-      return { ...base, authentication: auth.token };
-    case 'manual':
-      return {
-        ...base, oauth_auth_url: auth.authUrl.trim(), oauth_token_url: auth.tokenUrl.trim(),
-        oauth_client_id: auth.clientId.trim(), oauth_client_secret: auth.secret,
-        oauth_scopes: auth.scopes.trim().split(/\s+/).filter(Boolean), oauth_pkce_policy: 'required',
-      };
-    case 'discovered':
-      return auth.registration === 'manual'
-        ? { ...base, oauth_auto: true, oauth_client_id: auth.clientId.trim(), oauth_client_secret: auth.secret }
-        : { ...base, oauth_auto: true };
-  }
-}
+import { buildCreateRequest, matchingAuthorizationUrl, connectorReturnUrl, connectorSetupFailureKind,
+  CONNECTOR_LOOKUP_MAX_PAGES, CONNECTOR_LOOKUP_PAGE_SIZE, type ConnectorSetupAuth } from './connector-setup.helpers';
 
 @Component({
   selector: 'app-connector-setup-card',
@@ -163,8 +117,10 @@ export class ConnectorSetupCardComponent {
     this.error.set('');
     try {
       await task();
-    } catch {
-      // Do not display raw provider errors that might reflect credentials.
+    } catch (error: unknown) {
+      // Fixed operation labels and a fixed failure category are safe to log;
+      // raw error messages, stacks and response bodies can contain credentials.
+      console.warn('Connector setup failed', operation, connectorSetupFailureKind(error));
       this.error.set(operation + ' failed. Check the address and sign-in settings, retry, or use full connector settings.');
     } finally {
       this.busy.set(false);
@@ -176,17 +132,30 @@ export class ConnectorSetupCardComponent {
     await this.run('Connector lookup', async () => {
       const matches: MCPServer[] = [];
       // Search by connector name, then require an exact endpoint match.
-      let seen = 0;
-      for (let page = 1; !this.destroyRef.destroyed; page++) {
-        const result = await firstValueFrom(this.api.listMCPServers(page, 100, { search: this.payload().title }));
+      const seenIds = new Set<string>();
+      let complete = false;
+      for (let page = 1; page <= CONNECTOR_LOOKUP_MAX_PAGES && !this.destroyRef.destroyed; page++) {
+        const result = await firstValueFrom(this.api.listMCPServers(page, CONNECTOR_LOOKUP_PAGE_SIZE, { search: this.payload().title }));
+        if (this.destroyRef.destroyed) return;
+        const before = seenIds.size;
         for (const server of result.results) {
-          if (server.server_url === this.payload().url && !matches.some(item => item.id === server.id)) matches.push(server);
+          if (seenIds.has(server.id)) continue;
+          seenIds.add(server.id);
+          if (server.server_url === this.payload().url) matches.push(server);
         }
-        seen += result.results.length;
-        if (!result.results.length || seen >= result.total_count) break;
+        if (!result.results.length || (result.total_count > 0 && seenIds.size >= result.total_count)) {
+          complete = true;
+          break;
+        }
+        if (seenIds.size === before) break;
       }
+      if (this.destroyRef.destroyed) return;
       this.existing.set(matches);
-      if (!matches.length) this.error.set('No matching connector found in these search results.');
+      if (!complete) {
+        this.error.set('Connector lookup was limited or incomplete. Check full connector settings before creating a duplicate.');
+      } else if (!matches.length) {
+        this.error.set('No matching connector found in these search results.');
+      }
     });
   }
 
@@ -253,7 +222,7 @@ export class ConnectorSetupCardComponent {
         this.error.set('The saved authorization settings are missing or have changed. Review the connector in Tools.');
         return;
       }
-      const { authorization_url } = await firstValueFrom(this.api.startOAuth(server.id, { redirect_after: window.location.href }));
+      const { authorization_url } = await firstValueFrom(this.api.startOAuth(server.id, { redirect_after: connectorReturnUrl(window.location.origin, this.chatId()) }));
       const url = matchingAuthorizationUrl(reviewed, authorization_url);
       if (!url) {
         this.error.set('Sign-in was blocked because the authorization address did not match the saved provider endpoint.');

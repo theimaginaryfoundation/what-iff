@@ -6,7 +6,9 @@ import { AgentPromptResponse } from '../../../../core/models/job.model';
 import { MCPServer } from '../../../../core/models/mcp-server.model';
 import { AccessGate } from '../../../../core/services/access-gate';
 import { MCPServerService } from '../../../../core/services/mcp-server.service';
-import { ConnectorSetupCardComponent, buildCreateRequest, matchingAuthorizationUrl } from './connector-setup-card.component';
+import { ConnectorSetupCardComponent } from './connector-setup-card.component';
+import { buildCreateRequest, matchingAuthorizationUrl, connectorReturnUrl,
+  CONNECTOR_LOOKUP_MAX_PAGES } from './connector-setup.helpers';
 
 describe('ConnectorSetupCardComponent', () => {
   const server: MCPServer = {
@@ -160,12 +162,36 @@ describe('ConnectorSetupCardComponent', () => {
   });
 
   it('does not echo API errors which might contain a credential', async () => {
+    const log = vi.spyOn(console, 'warn').mockImplementation(() => {});
     card.confirmEndpoint();
     card.changeMode('header');
     api.createMCPServer.mockReturnValue(throwError(() => new Error('private-token')));
     await card.create();
     expect(card.error()).not.toContain('private-token');
     expect(card.saved()).toBeNull();
+    expect(log).toHaveBeenCalledWith('Connector setup failed', 'Connector creation', 'request_or_other_error');
+    expect(JSON.stringify(log.mock.calls)).not.toContain('private-token');
+    log.mockRestore();
+  });
+
+  it('stops lookup on repeated pages without duplicating results', async () => {
+    card.confirmEndpoint();
+    api.listMCPServers.mockReturnValue(of({ results: [server], total_count: 9999 }));
+    await card.findExisting();
+    expect(api.listMCPServers).toHaveBeenCalledTimes(2);
+    expect(card.existing()).toEqual([server]);
+    expect(card.error()).toContain('incomplete');
+  });
+
+  it('caps lookup even if each page is different and total_count never resolves', async () => {
+    card.confirmEndpoint();
+    api.listMCPServers.mockImplementation((page: number) => of({
+      results: [{ ...server, id: 'connector-' + page }], total_count: 999999,
+    }));
+    await card.findExisting();
+    expect(api.listMCPServers).toHaveBeenCalledTimes(CONNECTOR_LOOKUP_MAX_PAGES);
+    expect(card.existing()).toHaveLength(CONNECTOR_LOOKUP_MAX_PAGES);
+    expect(card.error()).toContain('incomplete');
   });
 
   it('allows account-level lookup without a chat but does not attach or confirm', async () => {
@@ -277,4 +303,17 @@ describe('buildCreateRequest', () => {
     expect(buildCreateRequest(proposal, { kind: 'discovered', registration: 'manual', clientId: ' client ', secret: 'secret' }))
       .toEqual({ ...base, auth_mode: 'oauth', oauth_auto: true, oauth_client_id: 'client', oauth_client_secret: 'secret' });
   });
+});
+
+describe('connectorReturnUrl', () => {
+  const origin = 'https://app.example.com';
+  it('returns to the exact thread for a UUID', () => {
+    const id = '4f72a00e-42cd-4c4e-b3ad-a08acdeb1512';
+    expect(connectorReturnUrl(origin, id)).toBe(origin + '/chat/' + id);
+  });
+  it.each([null, '../redirect', '//other.example.com', 'chat?next=evil', 'chat#fragment'])(
+    'falls back to the chat route for %s', id => {
+      expect(connectorReturnUrl(origin, id)).toBe(origin + '/chat');
+    },
+  );
 });
