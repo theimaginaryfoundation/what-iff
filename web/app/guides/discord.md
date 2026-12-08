@@ -1,0 +1,201 @@
+---
+title: Discord
+heading: Discord: Bring Your Personality to Your Server
+summary: Give your personality its own Discord bot, connect channels, ask a server owner to add it, and see what it can do there.
+description: Bring your personality into a Discord server with its own bot: set it up, connect channels, ask a server owner to add it, and see what it can do there.
+intro: Give your personality its own Discord bot, with each channel's conversation walled off from the rest of your account.
+section: chat-apps
+order: 10
+editions: [oss, hosted]
+covers: [web/app/src/app/features/discord, internal/discordrelay, internal/discordplugin]
+---
+
+Your personality doesn't have to live only in the app. With the Discord integration, it gets its own bot: tag it in a channel and it answers right there, in its own voice, with everything it's learned in that channel.
+
+Inviting other people in raises a fair question, though: what can they see? Your personality knows a lot about you, and you probably don't want a stranger in a server asking it about your other conversations. So every channel you connect gets its own [sandboxed thread](sandboxed-threads.md), which can't reach your memories, other conversations, scratchpad or files. If you haven't met sandboxes yet, that guide is a quick read and worth it.
+
+<!-- slot: plan-note -->
+> Want to change how the Discord connection runs on your server? See [Self-hosting notes](#self-hosting).
+<!-- /slot -->
+
+## How It Works
+
+Here's the shape of it. Your personality gets its own Discord bot, which you create in a couple of minutes. The bot is invited to a server, by you or by the server's owner, and you connect it to a channel. Whenever someone tags the bot there, your personality answers in the channel, and the whole conversation is kept in a **relay thread** in WhatIff, which is sandboxed from the start.
+
+## <a id="ideas"></a>Things You Can Do There
+
+A personality in a channel is a different kind of fun from a personality in your pocket. A few ideas to get you started:
+
+- **Keep the group's memory.** In a book club, a writing group or a long-running game, it remembers what the channel tells it. "Where did we stop last week?" and "who's hosting Thursday?" just work.
+- **Run a game.** Let it play the narrator, a shopkeeper or the dragon. Everyone can tag it, and each reply goes to whoever asked.
+- **Be the friendly expert.** Give a study group, a hobby server or a project community someone patient to ask, in your personality's voice.
+- **Post from the app.** Work on an announcement with your personality in the relay thread, then tick **Post the next reply** and ask for the final version. Or, from any of that personality's threads, just ask: "post that to #general."
+- **Share what it makes.** Switch on image generation in the relay thread's Tools tab and the pictures it creates arrive in Discord as attachments.
+- **Bring a friend.** Each personality can have its own bot, so two can share a channel. By default they won't answer each other (so no endless bot-to-bot loops), but everyone can tag either one.
+
+## <a id="setup"></a>Setting It Up
+
+### <a id="add-bot"></a>1. Create a bot for your personality
+
+Each personality gets its own bot, so it shows up in Discord with its own name and face. In WhatIff, switch the sidebar to **Config**, open **Tools**, and choose the **Discord** tab. Then:
+
+1. Open the [Discord developer portal](https://discord.com/developers/applications) and create a **New Application**. Name it after your personality.
+2. On the application's **Bot** page, choose **Reset Token** and copy the token. (Make sure it's the *bot token*, not the client secret from the OAuth2 page.)
+3. Optional: on the same page, switch on **Message Content Intent**. Tags and replies work without it; it's only for features still to come.
+4. Back in WhatIff, under **Add a bot**, choose the personality, paste the token, and select **Add bot**. WhatIff checks the token with Discord and stores it encrypted.
+
+![The Add a bot card on the Discord tab, with four numbered steps and a persona picker, a bot token field and an Add bot button](images/discord/add-bot@2x.png)
+*The four steps are right there in the app, too.*
+
+Your bot appears as a card below. Two buttons there are worth a click straight away:
+
+- **Invite to a server** opens Discord's invite page with exactly the permissions the bot needs: read and send messages (including in Discord threads), embed links, attach files, read message history and add reactions. Pick your server and approve.
+- **Use persona's name and portrait** gives the bot your personality's name and picture in Discord. (Discord only allows a couple of username changes an hour, so if it says no, try again a little later.)
+
+**Not your server?** Only people who can manage a server can add bots to it. If it belongs to a friend or a community, you'll send the invite to the owner instead. See [Asking a server owner to add your bot](#ask-owner), then come back here for step 2.
+
+### <a id="connect-channel"></a>2. Connect a channel
+
+With the bot in your server, choose **+ Connect a channel** on its card. Pick the **server** and the **channel**, leave **Thread** on **A new relay thread (sandboxed, recommended)**, and select **Connect, with a new relay thread**.
+
+![The connect a channel form with Night Owls chosen as the server, #general as the channel, the Thread set to A new relay thread (sandboxed, recommended), an optional allow list of Discord user ids, and a note that anyone in the channel can talk to the persona while the allow list is empty](images/discord/connect-channel@2x.png)
+*Connecting a channel. The new relay thread is sandboxed automatically.*
+
+WhatIff creates a thread named after the channel (like **Discord · #book-club**) to hold that channel's conversation. You can connect as many channels as you like, each with its own thread.
+
+**Want to choose who can talk to it?** Add Discord user IDs under **Only these Discord user ids may tag it**. To copy someone's ID in Discord, turn on **Developer Mode** (in Discord's Advanced settings), then right-click the person and choose **Copy User ID**. Leave the list empty and anyone in the channel can talk to your personality. You can change this any time.
+
+### 3. Say hello in Discord
+
+In the connected channel, **@mention the bot**, or **reply to one of its messages**, and your personality answers. You'll see it typing while it works, and its answer arrives as a reply to your message.
+
+- It only answers when it's tagged or replied to. It doesn't jump into every message in the channel.
+- Discord threads inside a connected channel work too, and it answers in the same Discord thread.
+- It never pings anyone except the person it's replying to, and it ignores other bots unless you tick **Answer other bots** on the channel. Even then, bots can only tag it a few times in a row before a person has to speak again, so two personalities can't talk in circles.
+- Long answers are split into several messages, and files it creates come along as attachments.
+
+### 4. Your side: the relay thread
+
+Every tag and every answer lands in the channel's relay thread in WhatIff. Messages from Discord are labelled with who said them and where, like *sam (Discord, #book-club): …*, so your personality always knows it's talking with someone other than you.
+
+![The relay thread Discord · #book-club, marked Sandboxed, showing messages from sam and alice on Discord and the personality's answers, with a Post the next reply to #book-club · Night Owls checkbox above the message box](images/discord/relay-thread@2x.png)
+*A relay thread. Notice the **Sandboxed** badge, and the option to post your next reply to Discord.*
+
+You can chat in the relay thread yourself, too. Normally those replies stay in the app, but tick **Post the next reply to #channel** above the message box and the next reply goes to Discord as well. It's off by default and resets after each use, so nothing reaches the channel by accident.
+
+You can also just ask: in any of that personality's threads, say something like "post that to #general" and it will post its reply to that channel, exactly as written. (From a sandboxed or relay thread, it can only post to that thread's own channels.)
+
+### <a id="who-can-tag"></a>5. Who can tag it, and when
+
+Each connected channel appears on the bot's card with its status and a few handy controls.
+
+![A bot card for Vix showing Active status and buttons for Invite to a server, Use persona's name and portrait, Replace token, Pause and Remove, with the connected channel #book-club · Night Owls marked Connected and Sandboxed thread, an Answer when tagged checkbox, a Disconnect button, and the expanded Who can tag Vix here section with two allowed user ids](images/discord/bot-and-channel@2x.png)
+*A bot with one connected channel, and its allow list open.*
+
+- **Who can tag &lt;bot> here** holds the **Allow** and **Deny** lists. An empty allow list means anyone in the channel; deny always wins.
+- **Answer when tagged**, when unticked, turns the channel into "post only": your personality can still post there from the app, but it won't answer tags.
+- **Answer other bots** is off by default. Tick it if you want another bot (another personality, say) to be able to tag yours. Bots can only tag it a few times in a row before a person has to speak again.
+- **Open relay thread** jumps to the conversation. **Move to another thread** continues the channel's conversation in a different thread (a new sandboxed one is the default); the old thread stays in your list.
+
+### 6. What your personality learns from Discord
+
+Your personality remembers things in Discord just as it does with you, but it knows the difference. Memories from a connected channel are saved as **External** memories, labelled with who said it, and treated as **unverified**: your personality knows "Sam said he's hosting" isn't the same as you telling it so.
+
+In a sandboxed relay thread, those memories stay inside that thread. To review them, open the **Memory Manager** and set the **Source** filter to **External**. You can edit or delete any of them.
+
+![The Memory Manager with a Source filter and two memories from the Discord · #book-club thread, each with a Thread badge and an External badge naming who said it: External · sam and External · priya](images/discord/external-memories@2x.png)
+*External memories in the Memory Manager, each tagged with who said it.*
+
+### <a id="existing-thread"></a>Connecting a thread that isn't sandboxed
+
+You *can* connect a channel to one of your existing, ordinary threads, but we really don't recommend it. An ordinary thread can read your name, memories, other conversations, files, scratchpad and tools, and anyone allowed to tag the bot could get at all of that. Its replies are also posted where other people can read them.
+
+WhatIff makes this a deliberate choice: you'll see a warning, and you have to tick **I understand** before you can connect.
+
+![The connect a channel form with an existing thread, Sprint planning (not sandboxed), selected, showing the warning This thread is not sandboxed and an I understand checkbox](images/discord/unsandboxed-warning@2x.png)
+*Choosing an ordinary thread asks you to acknowledge what that opens up.*
+
+The same goes if you turn off the sandbox on a relay thread later. Tags in that channel pause until you either acknowledge it on the Discord tab, or use **Move to another thread** to give the channel a fresh sandboxed thread. Moving is almost always the better choice.
+
+## <a id="ask-owner"></a>Asking a Server Owner to Add Your Bot
+
+Want your personality in a server you don't run, like a friend's game server or a community you're part of? Discord only lets people with the **Manage Server** permission add bots, so you'll need to ask. Happily, it's one link and about thirty seconds of their time.
+
+### 1. Let others invite your bot
+
+In the [Discord developer portal](https://discord.com/developers/applications), open your bot's application and go to its **Bot** page. Check that **Public Bot** is switched **on** (it is for new applications). If it's off, only you can add the bot anywhere, and the owner will see an error. While you're there, leave **Requires OAuth2 Code Grant** switched off.
+
+"Public" only means other people can *invite* it. It doesn't make your bot show up in any directory, and it still only answers in channels you connect in WhatIff.
+
+### 2. Copy your invite link
+
+On the bot's card in WhatIff, right-click **Invite to a server** and copy the link address (on a phone, press and hold it instead). That link asks Discord for exactly the permissions the bot needs, and nothing more.
+
+### 3. Send it to the owner
+
+Message the server's owner, or an admin, with the link and a little context. Server owners get a lot of bot requests, so it helps to say what it is, where it'll live and how it behaves. Feel free to borrow this:
+
+<!-- message-template -->
+> Hi! Would you be up for adding my AI companion, **\[name\]**, to **\[server\]**? It's a Discord bot I run through WhatIff. Here's the invite link: **\[paste the link\]**
+>
+> A few things about it:
+>
+> - It only replies when someone @mentions it or replies to one of its messages. It doesn't jump into other conversations.
+> - I'd like it in **#\[channel\]** only. You can keep it out of the other channels with its role's permissions.
+> - It asks to read and send messages (including in threads), embed links, attach files, read message history and add reactions. No admin or moderation permissions.
+> - It never pings anyone except the person it's replying to, and it ignores other bots unless I switch that on.
+> - I can limit who's able to tag it, and I can pause it from my end at any time. You can always kick it, too.
+
+When they open the link, Discord shows them your bot's name, the server picker and the list of permissions. They pick the server and select **Authorize**, and that's it.
+
+### 4. Connect the channel
+
+Once the bot has joined, the server appears in the **Server** list under **+ Connect a channel** on the bot's card. Pick the channel you agreed on and connect it, exactly as in [step 2 above](#connect-channel). If the channel doesn't show up, the bot probably can't see it yet: ask the owner to let the bot's role view and send messages there.
+
+> **Be a good guest:** <!-- slot: guest-cost -->replies to tags are billed to *your* provider account<!-- /slot -->, so in a big or busy server, an [allow list](#who-can-tag) is your friend. And since you can't see the whole server's settings, check in with the owner before connecting extra channels.
+
+## What It Costs
+
+Each time your personality answers a tag in Discord, it's a reply on your account, started by someone other than you. <!-- slot: cost -->Your model provider bills it to your key like any other reply.<!-- /slot -->
+
+If your channel is busy, an allow list is the easiest way to keep usage in check. Your personality also answers one tag at a time per channel, with a few waiting in line. If too many arrive at once, it skips some and says so in the channel: "I'm getting a lot of messages at once, so I skipped some. Tag me again if I missed yours."
+
+## Pausing, Disconnecting and Removing
+
+- **Pause** (on the bot's card) quiets the bot everywhere without removing anything. **Resume** brings it back.
+- **Disconnect** (on a channel) stops relaying that channel. The relay thread stays in your thread list.
+- **Remove** (on the bot's card) disconnects all of its channels and removes the bot from WhatIff. Relay threads stay in your list, and the Discord application itself isn't deleted.
+- To fully cut ties, you can also reset the token or delete the application in the Discord developer portal, and kick the bot from your server.
+
+## Troubleshooting
+
+<!-- table: Common Discord integration messages and what to do about each. -->
+| If you see | Try this |
+| --- | --- |
+| "Discord rejected that token" | Copy the token from the application's **Bot** page (use **Reset Token**), not the client secret. |
+| The bot shows **Token rejected** | The token was reset or revoked in Discord. Use **Replace token** on the bot's card and paste a new one. |
+| "The bot is not in any server yet" | Use **Invite to a server** on the bot's card, then try connecting again. |
+| "The bot cannot see that server or channel" | Check the bot is still in the server, and that the channel's permissions let it view and send messages. |
+| A channel shows **Broken** | Its relay thread was deleted, or the bot can no longer post there. Use **Move to another thread**, or fix the bot's access in Discord and select **Try again**. |
+| It doesn't answer a tag | Check **Answer when tagged** is ticked, the person isn't blocked by the allow or deny list, and the bot isn't paused. If the thread was taken out of its sandbox, tags are paused until you move or acknowledge it. |
+| "That persona already has a bot" | Each personality has one bot. Use the existing one, or remove it first. |
+
+## <a id="self-hosting"></a>Self-Hosting Notes
+
+Running WhatIff on your own server? Discord works out of the box: the API server keeps one connection to Discord open on your behalf. These settings control it:
+
+<!-- table: Environment variables for the Discord integration on a self-hosted install. -->
+| Variable | What it does |
+| --- | --- |
+| `DISCORD_RELAY_ENABLED` | On by default. Set to `false` to switch Discord off entirely; the Discord tab and controls disappear. |
+| `TOKEN_ENCRYPTION_SECRET` | Required. Bot tokens are encrypted with it, so no bot can be added without it. |
+| `DISCORD_GATEWAY_SINGLE_INSTANCE` | Set to `true` if you run a single API process. Otherwise, with several processes, they agree on which one talks to Discord using a database lock. |
+| `DISCORD_GATEWAY_LOCK_KEY` | The database lock used for that choice. Only change it if it clashes with something else; the default is `80920032`. |
+
+## <a id="other-places"></a>Other Places Your Personality Can Live
+
+The same relay threads, allow lists and external memories work in [Slack](slack.md), where your personality joins a workspace as its own app, and in [Buzz](buzz.md), where it joins a community as a member with its own identity. Each channel you connect gets its own sandboxed thread, wherever it lives.
+
+## Coming Later
+
+A few things aren't here yet: direct messages, slash commands, answering when someone mentions the personality by name, reading earlier channel history for context, following Discord edits and deletes, and bringing chosen memories or reference material into a sandboxed thread.

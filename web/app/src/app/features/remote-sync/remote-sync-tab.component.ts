@@ -6,14 +6,12 @@ import { firstValueFrom } from 'rxjs';
 import { ConfirmationService } from '../../core/services/confirmation.service';
 import { apiErrorMessage } from '../../core/utils/api-error.helpers';
 import { HelpHintComponent } from '../../shared/ui/help-hint/help-hint.component';
+import { GUIDE_LINKS } from '../../core/constants/guides.constants';
 import { RemoteSyncService, RemoteSyncSettings, runSummary } from './remote-sync.service';
 import { CheckboxComponent } from '../../shared/ui/checkbox/checkbox.component';
 
 /** Where people create the token: the hosted app's Tools page. */
 export const HOSTED_TOOLS_URL = 'https://app.whatiff.chat/integrations';
-
-/** The remote sync guide (docs/guides/mullet-mode.md). */
-export const REMOTE_SYNC_GUIDE_URL = 'https://github.com/theimaginaryfoundation/what-iff/blob/main/docs/guides/mullet-mode.md';
 
 /** How often the tab re-reads the status while a run is going. */
 const POLL_MS = 2000;
@@ -240,7 +238,7 @@ export class RemoteSyncTabComponent implements OnInit {
   private readonly destroyRef = inject(DestroyRef);
 
   readonly hostedToolsUrl = HOSTED_TOOLS_URL;
-  readonly guideUrl = REMOTE_SYNC_GUIDE_URL;
+  readonly guideUrl = GUIDE_LINKS.remoteSync;
 
   readonly loading = signal(true);
   readonly busy = signal(false);

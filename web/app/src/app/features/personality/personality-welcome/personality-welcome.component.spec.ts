@@ -50,7 +50,7 @@ describe('PersonalityWelcomeComponent', () => {
 
   it('links to the getting started guide in a new tab', () => {
     const link = host.querySelector('.welcome__guide') as HTMLAnchorElement;
-    expect(link.href).toBe('https://whatiff.chat/guides/getting-started.html');
+    expect(link.getAttribute('href')).toBe('/guides/getting-started');
     expect(link.target).toBe('_blank');
     expect(link.rel).toContain('noopener');
   });

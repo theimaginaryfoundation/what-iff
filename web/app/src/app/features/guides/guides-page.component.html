@@ -1,0 +1,90 @@
+<div class="guides">
+  <header class="guides__bar">
+    <a class="guides__brand" routerLink="/guides">
+      <img src="/dark-favicon.ico" alt="" width="24" height="24" />
+      WhatIff Guides
+    </a>
+    <div class="guides__bar-actions">
+      <button
+        type="button"
+        class="guides__menu-toggle"
+        aria-controls="guides-nav"
+        [attr.aria-expanded]="menuOpen()"
+        (click)="menuOpen.set(!menuOpen())"
+      >
+        All guides
+      </button>
+      @if (signedIn) {
+        <a class="guides__app-link" routerLink="/">Back to WhatIff</a>
+      }
+    </div>
+  </header>
+
+  <div class="guides__columns">
+    <nav id="guides-nav" class="guides__nav" [class.guides__nav--open]="menuOpen()" aria-label="Guides">
+      @for (section of sections(); track section.id) {
+        <h2 class="guides__nav-title">{{ section.title }}</h2>
+        <ul>
+          @for (item of section.guides; track item.slug) {
+            <li>
+              <a [routerLink]="['/guides', item.slug]" routerLinkActive="guides__nav-link--current" ariaCurrentWhenActive="page">{{
+                item.title
+              }}</a>
+            </li>
+          }
+        </ul>
+      }
+    </nav>
+
+    <main #main class="guides__main" tabindex="-1">
+      @if (failed()) {
+        <ui-empty-state heading="This guide didn't load" body="Check your connection, then try again." />
+        <div class="guides__retry"><ui-button (click)="retry()">Try again</ui-button></div>
+      } @else if (missing()) {
+        <ui-empty-state heading="There's no guide here" body="It may have been renamed. The full list is one click away." />
+        <div class="guides__retry"><a routerLink="/guides">All guides</a></div>
+      } @else if (!manifest()) {
+        <ui-spinner />
+      } @else if (guide(); as g) {
+        <article class="guides__article">
+          <h1>{{ g.heading }}</h1>
+          <p class="guides__intro">{{ g.intro }}</p>
+          @if (html(); as content) {
+            <!-- Keyboard users reach the links themselves; this only catches their clicks. -->
+            <div class="guide-content" [innerHTML]="content" (click)="onContentClick($event)"></div>
+            <nav class="guides__pager" aria-label="More guides">
+              @if (previous(); as p) {
+                <a [routerLink]="['/guides', p.slug]">← {{ p.title }}</a>
+              }
+              @if (next(); as n) {
+                <a class="guides__pager-next" [routerLink]="['/guides', n.slug]">{{ n.title }} →</a>
+              }
+            </nav>
+          } @else {
+            <ui-spinner />
+          }
+        </article>
+      } @else {
+        <div class="guides__article">
+          <h1>Guides</h1>
+          <p class="guides__intro">How each part of WhatIff works, and how to get the most out of it.</p>
+          @for (section of sections(); track section.id) {
+            <section [attr.aria-labelledby]="'guides-' + section.id">
+              <h2 class="guides__section-title" [id]="'guides-' + section.id">{{ section.title }}</h2>
+              <ul class="guides__cards">
+                @for (item of section.guides; track item.slug) {
+                  <li>
+                    <a class="guides__card" [routerLink]="['/guides', item.slug]">
+                      <strong>{{ item.title }}</strong>
+                      <span>{{ item.summary }}</span>
+                    </a>
+                  </li>
+                }
+              </ul>
+            </section>
+          }
+        </div>
+      }
+    </main>
+  </div>
+</div>

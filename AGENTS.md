@@ -8,6 +8,7 @@
 - Data layer: Ent ORM generated code in `ent/`; edit schemas in `ent/schema` and run `make generate` (do not edit generated files in `ent/` directly).
 - Frontend (Angular): `web/app/`.
 - Docs: `docs/`, `ARCHITECTURE.md`, `openapi.yaml`, `scripts/`.
+- User guides: `web/app/guides/` (Markdown, shown in the app at `/guides`).
 
 ## Build, Test, and Development Commands
 - `make help` — list tasks.
@@ -70,7 +71,7 @@ Large files and near-duplicate code are a recurring review finding here. They bu
   - Example: `feat(auth): implement JIT user provisioning`.
 - Before pushing: `make pre-commit` (or `make install-hooks` once to auto-run checks).
 - **If you touched `openapi.yaml`, regenerate the e2e SDK and commit it** — `cd web/app && npm run sdk:generate`. The spec is a frontend build input, so a backend-only PR that skips this fails `frontend-pr-validation`. Rationale and gotchas in the [architecture summary](docs/ARCHITECTURE_SUMMARY.md).
-- PRs: clear description, linked issues, focused diff, tests added/updated, docs updated (README/ARCHITECTURE/OpenAPI). Include screenshots for UI changes.
+- PRs: clear description, linked issues, focused diff, tests added/updated, docs updated (README/ARCHITECTURE/OpenAPI, and the [user guides](#user-guides)). Include screenshots for UI changes.
 
 ## Architecture & package docs
 
@@ -98,6 +99,18 @@ boundaries — **in the same PR**. The summary's "Documentation maintenance"
 section is the authoritative version of this rule; follow it there rather than
 relying on this summary of it. If the architecture summary itself looks
 outdated, flag it rather than silently working around it.
+
+## User guides
+
+The guides in `web/app/guides/` are part of the product, and they are released with the code.
+**A change to what people see or do updates the guides in the same PR**, screenshots included: new or renamed screens, buttons and settings, changed steps, limits or defaults, new features, and environment variables a guide lists.
+Internal refactors need nothing.
+
+1. Run `make guides-affected` on your branch: it lists guides describing code you touched. Also search the guides for the words on the screen you changed.
+2. Follow the `user-guides` skill to write, take screenshots and handle wording that differs between editions.
+3. Run `make guides-check`.
+
+If nothing needs changing, say so in the PR rather than leaving the reviewer to wonder.
 
 ## AI Agent Rules
 - Cursor/agent guidance lives in `.cursor/rules/*.mdc` (`general`, `api`, `datastore`, `ent`, `ui`, `uitesting`). Consult the relevant file before making substantive changes in that area.

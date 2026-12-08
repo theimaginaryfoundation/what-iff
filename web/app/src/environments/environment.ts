@@ -11,7 +11,6 @@ export const environment = {
   },
   // Gallery feature flag for expression assignment action.
   enableGalleryExpressionAssignment: true,
-  docsUrl: 'https://whatiff.chat/docs.html',
   // The draw.io editor for .drawio files, on an origin of its own (ADR 0x049): `make diagrams-site`, then
   // ng serve serves it at /diagrams/; 127.0.0.1 is another origin than localhost. Open the app on localhost.
   diagramsUrl: 'http://127.0.0.1:4200/diagrams/index.html',

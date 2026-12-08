@@ -1,0 +1,354 @@
+// The page owns its scrolling: html and body never scroll (src/styles.scss).
+.guides {
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  height: 100dvh;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  background: var(--bg-base);
+  color: var(--text-primary);
+
+  a:focus-visible,
+  button:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 2px;
+    border-radius: 0.25rem;
+  }
+}
+
+.guides__bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.75rem 1.25rem;
+  border-bottom: 1px solid var(--color-border-base);
+}
+
+.guides__brand {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-weight: 600;
+}
+
+.guides__bar-actions {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  font-size: 0.875rem;
+}
+
+.guides__app-link,
+.guides__menu-toggle,
+.guides__pager a,
+.guides__retry a {
+  color: var(--accent);
+}
+
+.guides__menu-toggle {
+  display: none;
+}
+
+.guides__columns {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.guides__nav {
+  flex: 0 0 16rem;
+  overflow-y: auto;
+  padding: 0.5rem 1.25rem 2rem;
+  border-right: 1px solid var(--color-border-base);
+  font-size: 0.875rem;
+
+  ul {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  a {
+    display: block;
+    padding: 0.3rem 0.6rem;
+    border-radius: 0.375rem;
+    color: var(--text-secondary);
+
+    &:hover {
+      background: var(--bg-surface);
+      color: var(--text-primary);
+    }
+  }
+
+  a.guides__nav-link--current {
+    background: var(--accent-bg);
+    color: var(--text-primary);
+    font-weight: 600;
+  }
+}
+
+.guides__nav-title {
+  margin: 1.25rem 0.6rem 0.35rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.guides__main {
+  flex: 1;
+  min-width: 0;
+  overflow-y: auto;
+  padding: 2rem 1.25rem 4rem;
+
+  &:focus {
+    outline: none;
+  }
+}
+
+.guides__article {
+  max-width: 48rem;
+  margin: 0 auto;
+
+  h1 {
+    margin: 0;
+    font-size: 1.875rem;
+    font-weight: 700;
+    line-height: 1.25;
+  }
+}
+
+.guides__intro {
+  margin: 0.75rem 0 2rem;
+  font-size: 1.0625rem;
+  line-height: 1.6;
+  color: var(--text-secondary);
+}
+
+.guides__retry {
+  display: flex;
+  justify-content: center;
+  margin-top: 1rem;
+}
+
+.guides__section-title {
+  margin: 2rem 0 0.75rem;
+  font-size: 1.125rem;
+  font-weight: 600;
+}
+
+.guides__cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 20rem), 1fr));
+  gap: 0.75rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.guides__card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  box-sizing: border-box;
+  height: 100%;
+  padding: 0.9rem 1rem;
+  border: 1px solid var(--color-border-base);
+  border-radius: 0.5rem;
+  background: var(--bg-card);
+
+  &:hover {
+    border-color: var(--border-hover);
+  }
+
+  span {
+    font-size: 0.875rem;
+    line-height: 1.5;
+    color: var(--text-secondary);
+  }
+}
+
+.guides__pager {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-top: 3rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--color-border-base);
+  font-size: 0.875rem;
+}
+
+.guides__pager-next {
+  margin-left: auto;
+  text-align: right;
+}
+
+// The guide itself, as scripts/guides/lib.mjs renders it.
+.guide-content {
+  line-height: 1.7;
+  overflow-wrap: break-word;
+
+  h2,
+  h3 {
+    font-weight: 600;
+    line-height: 1.35;
+  }
+
+  h2 {
+    margin: 2.5rem 0 0.75rem;
+    font-size: 1.375rem;
+  }
+
+  h3 {
+    margin: 1.75rem 0 0.5rem;
+    font-size: 1.125rem;
+  }
+
+  p,
+  ul,
+  ol {
+    margin: 0 0 1rem;
+  }
+
+  ul,
+  ol {
+    padding-left: 1.5rem;
+  }
+
+  ul {
+    list-style: disc;
+  }
+
+  ol {
+    list-style: decimal;
+  }
+
+  li {
+    margin-bottom: 0.4rem;
+
+    > ul,
+    > ol {
+      margin: 0.4rem 0 0;
+    }
+  }
+
+  strong {
+    font-weight: 600;
+  }
+
+  a {
+    color: var(--accent);
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+
+  code,
+  kbd {
+    padding: 0.1em 0.35em;
+    border-radius: 0.25rem;
+    background: var(--bg-surface);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 0.875em;
+  }
+
+  kbd {
+    border: 1px solid var(--color-border-base);
+  }
+
+  pre {
+    margin: 0 0 1rem;
+    padding: 0.9rem 1rem;
+    overflow-x: auto;
+    border: 1px solid var(--color-border-base);
+    border-radius: 0.5rem;
+    background: var(--bg-surface);
+    line-height: 1.5;
+
+    code {
+      padding: 0;
+      background: none;
+    }
+  }
+
+  figure {
+    margin: 1.5rem 0;
+  }
+
+  img {
+    max-width: 100%;
+    height: auto;
+    border: 1px solid var(--color-border-base);
+    border-radius: 0.5rem;
+  }
+
+  figcaption {
+    margin-top: 0.5rem;
+    font-size: 0.875rem;
+    color: var(--text-secondary);
+  }
+
+  .callout,
+  .message-template {
+    margin: 1.25rem 0;
+    padding: 0.9rem 1.1rem;
+    border: 1px solid var(--color-border-base);
+    border-radius: 0.5rem;
+    background: var(--bg-card);
+
+    > :last-child {
+      margin-bottom: 0;
+    }
+  }
+
+  .callout {
+    background: var(--accent-bg);
+  }
+
+  .message-template {
+    border-style: dashed;
+  }
+
+  .doc-table-wrap {
+    margin: 0 0 1.25rem;
+    overflow-x: auto;
+  }
+
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.9375rem;
+    line-height: 1.5;
+  }
+
+  th,
+  td {
+    padding: 0.6rem 0.75rem;
+    border-bottom: 1px solid var(--color-border-base);
+    text-align: left;
+    vertical-align: top;
+  }
+
+  th {
+    font-weight: 600;
+  }
+}
+
+@media (max-width: 1023px) {
+  .guides__menu-toggle {
+    display: inline;
+  }
+
+  .guides__nav {
+    display: none;
+  }
+
+  .guides__nav--open {
+    display: block;
+    flex: 1;
+    border-right: 0;
+
+    & + .guides__main {
+      display: none;
+    }
+  }
+}

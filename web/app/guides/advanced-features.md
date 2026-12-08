@@ -1,0 +1,132 @@
+---
+title: Skills, Modes & Jobs
+summary: Skills, modes, scheduled jobs, and subagents for repeatable and delegated workflows.
+description: Skills, modes, scheduled jobs and subagents: turn chats with your personality into repeatable, delegated workflows.
+intro: Skills, modes, scheduled jobs, and subagents: building blocks for shifting WhatIff from reactive chat into repeatable, delegated workflows.
+section: agents-and-tools
+order: 20
+editions: [oss, hosted]
+redirect_from: [moods#modes]
+covers: [web/app/src/app/features/agent-job, web/app/src/app/features/ritual, web/app/src/app/features/mood, internal/agentjobs]
+---
+
+Most day-to-day chatting lives in personalities, context, and expressions. This guide covers the layer above that: reusable instruction bundles, switchable behavior presets, proactive automation, and focused delegation when one assistant needs help from another.
+
+Advanced features can be found by clicking the config 'cogwheel' icon in the top left bar, which will open the advanced features panel.
+
+## Skills
+
+![Overview of advanced feature surfaces in WhatIff](images/advanced-features/advanced-1.png)
+*Skills, modes, jobs, and subagents extend what a personality can accomplish with WhatIff.*
+
+Skills are reusable instruction bundles you can attach to a message, job, mode, or subagent call. Instead of rewriting the same preamble every thread, you can define the content once and invoke it from chat when you need it!
+
+- **Create and organize:** build custom skills in the skills management area<!-- slot: find-skills --><!-- /slot -->.
+- **Invoke from chat:** picker menus, slash commands, and configurable hotkeys all attach skills to the next message.
+- **See before you send:** pending-skill chips in the composer show exactly which skills will apply.
+- **Reuse everywhere:** link skills to modes and scheduled jobs so the same instructions carry into automated runs.
+
+![Skills management list and edit view](images/advanced-features/advanced-2.png)
+*Skills management — create, edit, and organize reusable instruction bundles.*
+
+> **Start small.** One or two skills for workflows you repeat weekly (research briefs, code review checklists, meeting prep) beats a library of vague templates. Then add more as you need them!
+
+![Composer showing pending skill chips before send](images/advanced-features/advanced-3.png)
+*Pending skill chips in the composer confirm what will run on the next message.*
+
+## Modes
+
+Modes let one personality adapt to different task profiles without duplicating the personality. Think of them as switchable behavior layers: a prompt snippet, optional model preference, and linked skills that load when the mode is active.
+
+**Modes, moods: same thing.** Modes used to be called moods, and the old name still shows up in a few places: the API and webhook payloads (`generation_mood_name`), account exports, and the `/mode` picker, which also answers to `/mood`. If you see "mood" anywhere in WhatIff, it means a mode.
+
+By default, a personality with more than one mode defined will automatically update to the mode that is most appropriate for the current conversation, based on the content of the message and the mode descriptions.
+
+Using modes, you can let your personality automatically swap out context and model, allowing you to keep your context clean and autonomously change active model based on conversation cues
+
+- **Name + description:** the selection signal — write intent cues (“use for technical implementation planning”) instead of vague labels.
+- **Prompt snippet:** extra behavior context appended when the mode is active.
+- **Recommended model:** optional model preference for cost/quality targets on this task type.
+- **Linked skills:** capability hooks that shape which instructions and tools load in turn context.
+- **Disabling auto:** Auto mode selection can be disabled by manually selecting a mode from the chat composer mode picker.
+
+![Modes list and mode card overview](images/advanced-features/advanced-4.png)
+*Modes list — each card is a behavior preset tied to a personality.*
+
+### Auto vs manual selection
+
+Each chat tracks an active mode and a policy flag:
+
+- **Auto:** WhatIff can resolve and re-resolve the mode as the conversation shifts.
+- **Manual:** you pin one mode for that thread until you change it.
+
+If a selected mode becomes invalid (detached or deleted), auto policy can recover by selecting another valid mode.
+
+![Mode edit form and active mode indicator in chat](images/advanced-features/advanced-5.png)
+*Mode configuration and the active-mode indicator in chat.*
+
+You can see additional information about each past message in the chat, by mousing over the message. The right side will show the model and mode used for that turn.
+
+![Past chat message showing the model and mode used for that turn](images/advanced-features/advanced-6.png)
+*Hover over a past message to see which model and mode were used for that turn.*
+
+### Recommended usage patterns
+
+- **Starter pattern:** 2–3 modes with clear descriptions and optional model recommendations.
+- **Power pattern:** modes mapped to distinct skill stacks (research, planning, execution, review).
+- **Iteration pattern:** update mode descriptions based on real misfires, then re-test in auto mode.
+
+## Jobs
+
+Jobs execute prompts on a schedule without you sitting in chat. Define the prompt and timing once, then let WhatIff run it on demand or on a recurring cadence. Jobs can post into dedicated threads or existing project threads.
+
+- **Scheduling input:** natural-language or cron-style input with preview and timezone context.
+- **Lifecycle controls:** run now, pause/resume, edit prompt and schedule.
+- **Linked skills:** attach the same reusable instructions you use in chat so each run starts with consistent context.
+- **Overrides:** You can customize the model, personality, and chat thread the job will run in, enabling a lot of interesting configurations!
+
+### Creating jobs
+
+Jobs can be created in two different ways:
+
+- **Ask:** personalities have the create-job tool and can generate instructions and a schedule. Just explain what you want.
+- **Create manually:** jobs can be created from the job config panel.
+
+![Job config panel for creating and editing jobs manually](images/advanced-features/advanced-7.png)
+*Job config panel — create a job manually or update settings after it exists.*
+
+Once created, jobs can be updated from the job panel, so you can change any setting or run them manually whenever you want.
+
+![Job list menu with examples](images/advanced-features/advanced-8.png)
+*Jobs panel — view all of your jobs and see the status of each.*
+
+Jobs enable a lot of exciting use cases where your personality can think without you being there. Some things early users have come up with:
+
+- Keep a recipe book and set up your personality to write a grocery list for you every week.
+- Create a daily check-in and use it to track mood and todo lists.
+- Set up a regular research task (like web searching for recent news) and have it run automatically.
+- Queue up a message to send to your personality at a future time.
+
+> **Anchor to a real routine.** The best first job mirrors something you already do on a calendar — a morning briefing, a weekly review, a standup summary.
+
+## Subagents
+
+Subagents let your main assistant delegate focused tasks. They run with minimal delegated context — system prompt, scratchpad, and the delegated message — not full chat history. Results return to the main thread for orchestration.
+
+Subagents are also a tool available to your personalities. The use cases for this can be subtle, but can be useful for:
+
+- Great for decomposition and cost-aware execution strategies.
+- The main agent can pass specific skills into a subagent call when the delegated task needs them.
+- Subagent calls are inspectable in tool-call metadata.
+<!-- slot: subagent-cost -->
+- Subagents call the model separately, so your provider bills their calls on top of the reply's.
+<!-- /slot -->
+
+Generally personalities won't automatically use subagents unless there is a specific reason to, but you can manually invoke them from chat by asking.
+
+## Pragmatic rollout order
+
+1. Define one or two skills for workflows you repeat often.
+2. Add modes that map those skills to task types on your main personality.
+3. Launch one simple recurring job tied to a real routine.
+4. Introduce subagent-heavy flows once costs and quality are predictable.
