@@ -32,6 +32,10 @@ type contextBudget struct {
 	HistoryPageSize    int
 	CarryOverMaxTurns  int
 	CarryOverMaxTokens int
+	// CarryOverMaxTurnTokens caps one carried turn so a single long reply cannot use up the
+	// bridge: a turn over it is trimmed in the middle and the older turns still fit. Zero is no
+	// cap, the standard selector.
+	CarryOverMaxTurnTokens int
 
 	// Retrieval is what pre-turn retrieval may add besides memories (ADR 0x056). It is a knob
 	// of its own, not tied to the window above, so the overlay can price the two separately.
@@ -75,8 +79,9 @@ const (
 // (X-ray and the usefulness signal); see the ADR's open questions.
 const (
 	extendedMaxLastInputTokens          = 75_000
-	extendedCarryOverMaxTurns           = 6
-	extendedCarryOverMaxTokens          = 3_000
+	extendedCarryOverMaxTurns           = 16
+	extendedCarryOverMaxTokens          = 5_000
+	extendedCarryOverMaxTurnTokens      = 1_600 // about a third of the bridge
 	extendedRetrievalTokens             = 3_000
 	extendedRetrievalMaxEntities        = 6
 	extendedRetrievalEntitySnippetRunes = 480
@@ -115,6 +120,7 @@ func extendedContextBudget() contextBudget {
 	b.MaxLastInputTokens = extendedMaxLastInputTokens
 	b.CarryOverMaxTurns = extendedCarryOverMaxTurns
 	b.CarryOverMaxTokens = extendedCarryOverMaxTokens
+	b.CarryOverMaxTurnTokens = extendedCarryOverMaxTurnTokens
 	b.Retrieval = retrievalBudget{
 		Plan:                true,
 		Tokens:              extendedRetrievalTokens,
