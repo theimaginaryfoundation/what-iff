@@ -295,6 +295,15 @@ design-review: ## Before/after HTML of every screen this branch changes (ARGS="-
 design-review-test: ## Test the design review report tooling (node --test, no deps, no browser)
 	@cd $(WEB_DIR) && npm run design:review:test
 
+.PHONY: guides-check
+guides-check: ## Check the user guides (web/app/guides): links, headings, images, slots and their build's tests
+	@cd $(WEB_DIR) && npm run -s guides:check
+
+.PHONY: guides-affected
+GUIDES_BASE ?= origin/main
+guides-affected: ## List guides describing code this branch touches but not updated by it (ARGS=--github for PR warnings)
+	@git diff --name-only $(GUIDES_BASE)...HEAD | node $(WEB_DIR)/scripts/guides/affected.mjs $(ARGS)
+
 # npm ci runs only when the manifests change, keyed via a stamp file.
 $(WEB_DIR)/node_modules/.stamp: $(WEB_DIR)/package.json $(WEB_DIR)/package-lock.json
 	@cd $(WEB_DIR) && npm ci

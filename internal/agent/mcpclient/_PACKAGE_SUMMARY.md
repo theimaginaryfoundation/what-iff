@@ -53,6 +53,9 @@ In-process MCP runtime client for connector tool discovery and invocation.
   A 404 to a call that carried a session ID means the server ended it: the client starts a new session and calls once more.
 - A reply that is an SSE stream is read event by event, not to the end first: a server request on it (elicitation) must be answered with a POST before the response arrives.
   `tools/call` runs on a client with no overall timeout, bounded instead by `streamIdleTimeout` (60s) of silence, which is paused while the person answers, and by the caller's context.
+- Signals around a call (`signals.go`): every `tools/call` sends `_meta.progressToken` (its request ID), so a server that reports progress only when asked keeps a long call alive.
+  When the client gives up on a call (the caller's context ends or the idle timer fires), it sends `notifications/cancelled` with the request ID in the background (so Stop never waits on the server), on its own short context, best effort.
+  A `notifications/tools/list_changed` on a reply stream drops the connector's discovery cache, so the next turn lists again; progress messages are logged at debug, not shown.
 - A connector may carry fixed arguments (issue #561, `fixed_arguments.go`), for servers that require a parameter fixed by the deployment rather than the conversation.
   `callToolRPC` and `CallAppTool` deep-merge them into the arguments just before the call, so a call does not depend on who made it; the fixed value wins and a fixed array replaces the model's.
   With none set the model's argument JSON still goes through verbatim; only when there is something to merge is it decoded and re-encoded (numbers keep their written form), and arguments that are not a JSON object are then refused.
@@ -83,6 +86,7 @@ In-process MCP runtime client for connector tool discovery and invocation.
 - `server_requests_test.go` covers an elicitation answered mid-stream (with ping and notifications on the stream), no handler (cancel), a handler error, the idle timer, and URL elicitation retries.
 - `apps_test.go` covers app-only tools hidden from the model, which tools a view may call, reading a view, `_meta.ui` parsing, and the CSP (sanitised domains, no smuggled directives).
 - `connector_settings_test.go` covers headers on every request, views off on an attended turn, and annotations through the cache; `tools_list_test.go` also checks the cut report.
+- `signals_test.go` covers the progress token, `notifications/cancelled` on a stopped call (and none on a completed one), and `list_changed` dropping the cache.
 - `fixed_arguments_test.go` covers the merge (unset passthrough, fixed wins, nested merge, non-object arguments), the schema strip, and an end-to-end connector through a model call, an app view's call, and an edit through the cache.
 - `client_test.go` also covers the nil-client default refusing a loopback server; `loopback_test.go` holds the loopback client the other tests use.
 - `tool_result_test.go` covers structured output (text wins, structured fallback), tool-level errors, raw fallback, and detailed versus string-returning calls, embedded resources (text and blob), resource links and the note for blocks not shown.

@@ -1,0 +1,27 @@
+name: Guides
+
+# Warns when a pull request changes code a user guide describes without touching the guide. A
+# warning, never a failure: most changes to a feature's code do not change how it is used. Not part
+# of frontend-pr-validation because that only runs for web/app, and guides describe the API's
+# behaviour too.
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  affected:
+    name: Guides that may need updating
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+      - run: make guides-affected GUIDES_BASE="origin/$BASE" ARGS=--github
+        env:
+          BASE: ${{ github.base_ref }}

@@ -9,7 +9,7 @@
 
 **Mullet mode** is the product name: business up front (the hosted app, for talking on the go), party in the back (your own server, with your own models, keys and data).
 The app, code, routes and settings call it *Remote sync*, which says what it does.
-How to set it up and why you would: [the mullet mode guide](../guides/mullet-mode.md).
+How to set it up and why you would: [the remote sync guide](../../web/app/guides/remote-sync.md).
 
 ## Context
 
