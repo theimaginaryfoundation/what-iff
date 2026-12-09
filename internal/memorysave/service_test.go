@@ -21,6 +21,7 @@ type fakeStore struct {
 	onCreate  func()
 	updateErr error
 	getErr    error
+	listErr   error
 }
 
 func newFakeStore() *fakeStore { return &fakeStore{pages: map[string]*models.AgentEntity{}} }
@@ -88,6 +89,17 @@ func (f *fakeStore) UpdateAgentEntity(_ context.Context, _ uuid.UUID, _ models.A
 	}
 	e.Body = next
 	return e, nil
+}
+
+func (f *fakeStore) ListVisibleAgentEntities(_ context.Context, _, _ uuid.UUID, _ string, limit int) ([]*models.AgentEntity, int, error) {
+	if f.listErr != nil {
+		return nil, 0, f.listErr
+	}
+	var out []*models.AgentEntity
+	for _, e := range f.pages {
+		out = append(out, &models.AgentEntity{Key: e.Key, Title: e.Title})
+	}
+	return out, len(out), nil
 }
 
 func agentWritten(body string) *models.AgentEntity {
@@ -278,4 +290,30 @@ func TestSave_UserAndAssistantKeptOffPages(t *testing.T) {
 	require.Len(t, store.pages, 1)
 	require.Contains(t, store.pages, "project orchard")
 	require.Len(t, store.memories, 2)
+}
+
+func TestSave_LinksToKnownPages(t *testing.T) {
+	t.Parallel()
+	store := newFakeStore()
+	store.pages["alex rivera"] = agentWritten("- Alex is Dana's brother")
+	store.pages["alex rivera"].Key, store.pages["alex rivera"].Title = "alex rivera", "Alex Rivera"
+	svc := newTestService(store)
+
+	res, err := svc.Save(context.Background(), baseRequest("Dana moved to Lisbon with Alex Rivera", "Dana"))
+	require.NoError(t, err)
+	require.Equal(t, []Outcome{{Name: "Dana", Action: ActionCreate}}, res.Entities)
+	require.Equal(t, "- Dana moved to Lisbon with [[Alex Rivera]]", store.pages["dana"].Body)
+	require.Equal(t, "Dana moved to Lisbon with Alex Rivera", store.memories[0].Content, "the memory itself is stored as written")
+}
+
+func TestSave_ListFailureSavesWithoutLinks(t *testing.T) {
+	t.Parallel()
+	store := newFakeStore()
+	store.listErr = errors.New("db down")
+	svc := newTestService(store)
+
+	res, err := svc.Save(context.Background(), baseRequest("Dana moved to Lisbon with Alex Rivera", "Dana"))
+	require.NoError(t, err)
+	require.Equal(t, ActionCreate, res.Entities[0].Action)
+	require.Equal(t, "- Dana moved to Lisbon with Alex Rivera", store.pages["dana"].Body)
 }

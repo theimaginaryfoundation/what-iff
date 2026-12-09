@@ -44,6 +44,12 @@ func TestMemorySave_AgainstDatastore(t *testing.T) {
 	res = save("[[Dana Lee]] moved to Lisbon")
 	require.Equal(t, memorysave.ActionAppend, res.Entities[0].Action)
 
+	// A line about another subject links the pages that exist (read through the real name list).
+	save("Alex Rivera is Dana Lee's brother", "Alex Rivera")
+	alex, err := ds.GetAgentEntity(ctx, userID, personalityID, "alex rivera")
+	require.NoError(t, err)
+	require.Equal(t, "- Alex Rivera is [[Dana Lee]]'s brother", alex.Body)
+
 	// The user edits the page in the Memories panel: no personality, no chat.
 	_, err = ds.SetAgentEntityBody(ctx, userID, page.ID, "My sister. Lives in Lisbon.")
 	require.NoError(t, err)
