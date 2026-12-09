@@ -50,6 +50,16 @@ function pngSize(data, file) {
   return { width: data.readUInt32BE(16), height: data.readUInt32BE(20) };
 }
 
+// The app shows guides without Angular's sanitizer, so the only raw HTML a guide may hold is what is
+// named here. Links and images are not: only the Markdown ones are checked.
+const PLAIN_HTML =
+  /<!--[^<>]*-->|<\/?(?:a|caption|code|div|kbd|strong|table|tbody|td|th|thead|tr)(?:\s+(?:class|colspan|id|scope)="[^"<>]*")*\s*>/g;
+
+function checkHtml(html) {
+  const rest = html.replace(PLAIN_HTML, "");
+  if (rest.includes("<")) throw new Error(`HTML that guides may not use: ${rest.slice(rest.indexOf("<")).trim().slice(0, 60)} (put placeholders in backticks; see guides/README.md)`);
+}
+
 const TABLE_CAPTION = /^<!-- table: ([\s\S]*?) -->\s*$/;
 const MESSAGE_TEMPLATE = /^<!-- message-template -->\s*$/;
 
@@ -98,6 +108,15 @@ export function renderGuide(markdown, { resolveLink, resolveImage }) {
   };
   marked.use({
     renderer: {
+      html(token) {
+        checkHtml(token.text);
+        return token.text;
+      },
+      // Inside <kbd> and <code>, marked passes text through as it is.
+      text(token) {
+        if (token.escaped) checkHtml(token.text);
+        return false;
+      },
       heading(token) {
         let html = this.parser.parseInline(token.tokens);
         let id;

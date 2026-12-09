@@ -43,6 +43,7 @@ Set `covers` on every guide. `make guides-affected` uses it to tell people which
 - **Callouts** are quotes (`>`).
 - **Tables** need a caption for screen readers on the line above: `<!-- table: What each setting does. -->`. The first column is read as row headings.
 - **A message to copy** is a quote with `<!-- message-template -->` above it.
+- **HTML** is for what Markdown can't do: `<kbd>`, a heading's `<a id>`, or a table with merged cells. The build rejects anything else, including `<a href>` and `<img>`. Write a placeholder like `<your key>` in backticks.
 - **Images** are PNGs. An image alone in a paragraph is a figure, and a line of italics right under it is its caption. Alt text is required: say what the picture shows.
 
 ```markdown

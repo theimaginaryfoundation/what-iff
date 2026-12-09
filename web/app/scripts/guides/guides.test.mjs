@@ -136,3 +136,19 @@ test("a table needs a caption and gets row headers", () => {
   assert.throws(() => render("| A | B |\n| --- | --- |\n| 1 | 2 |"), /needs a <!-- table:/);
   assert.match(render("<!-- table: Cap -->\n| A | B |\n| --- | --- |\n| 1 | 2 |").html, /<caption class="sr-only">Cap<\/caption>.*<th scope="row">1<\/th><td>2<\/td>/s);
 });
+
+test("only plain HTML is allowed, wherever it is", () => {
+  for (const ok of ["Press <kbd>Ctrl</kbd>", '## <a id="x"></a>Title', '<div class="a">\n<strong>b</strong>\n</div>', "Use `<script>` or `<your key>`", "a < b"]) render(ok);
+  for (const bad of [
+    "<script>alert(1)</script>",
+    "text <img src=x onerror=alert(1)>",
+    '<a href="javascript:alert(1)">x</a>',
+    '<kbd onclick="alert(1)">x</kbd>',
+    "<kbd><img/src=x/onerror=alert(1)></kbd>",
+    "<!--><img src=x onerror=alert(1)>-->",
+    "## Title <svg onload=alert(1)>",
+    "> <iframe src=x></iframe>",
+    "Paste <token> here",
+  ])
+    assert.throws(() => render(bad), /HTML that guides may not use/, bad);
+});
