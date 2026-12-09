@@ -163,12 +163,32 @@ func findContextLoadedContext(tc *models.ToolCall) []models.CompactionLoadedCont
 			}
 		case "conversation":
 			item.Type = models.CompactionContextThread
+			// A bookmark is a conversation chunk too, all named "bookmark": the ID keeps two apart.
+			if c.ConversationID != "" {
+				item.Ref = "conversation:" + c.ConversationID
+			}
 		default:
 			continue
 		}
 		out = append(out, item)
 	}
 	for _, c := range res.Conversations {
+		// The summary and the messages are listed apart, so each lands in its own section.
+		if strings.TrimSpace(c.Summary) != "" {
+			summary := models.CompactionLoadedContext{
+				Type:    models.CompactionContextSummary,
+				Name:    c.ConversationName,
+				Via:     tc.ToolName,
+				Content: c.Summary,
+			}
+			if c.ConversationID != "" {
+				summary.Ref = "summary:" + c.ConversationID
+			}
+			out = append(out, summary)
+		}
+		if len(c.Messages) == 0 {
+			continue
+		}
 		item := models.CompactionLoadedContext{
 			Type: models.CompactionContextThread,
 			Name: c.ConversationName,
@@ -177,10 +197,7 @@ func findContextLoadedContext(tc *models.ToolCall) []models.CompactionLoadedCont
 		if c.ConversationID != "" {
 			item.Ref = "conversation:" + c.ConversationID
 		}
-		var lines []string
-		if strings.TrimSpace(c.Summary) != "" {
-			lines = append(lines, "Summary: "+c.Summary)
-		}
+		lines := make([]string, 0, len(c.Messages))
 		for _, m := range c.Messages {
 			lines = append(lines, m.Origin+": "+m.Text)
 		}

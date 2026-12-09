@@ -35,7 +35,8 @@ func TestToolLoadedContextReadsEachTool(t *testing.T) {
 		{ToolName: "find_context", ToolOutput: `{"mode":"search","memories":["a memory"],"chunks":[` +
 			`{"source_type":"file","name":"plan.md","attachment_id":"a1","text":"step one"},` +
 			`{"source_type":"summary","name":"Trip","conversation_id":"c9","text":"went to Rome"},` +
-			`{"source_type":"conversation","name":"Old chat","text":"user said hi"}]}`},
+			`{"source_type":"conversation","name":"Old chat","text":"user said hi"},` +
+			`{"source_type":"conversation","name":"bookmark","conversation_id":"c7","text":"pinned reply"}]}`},
 		{ToolName: "find_context", ToolOutput: `{"mode":"conversation","conversations":[{"conversation_id":"c2","conversation_name":"Garden","summary":"planted beans","messages":[{"origin":"user","text":"when?"}]}]}`},
 		{ToolName: "find_context", ToolError: "boom", ToolOutput: `{"chunks":[{"source_type":"file","name":"x","text":"nope"}]}`},
 		{ToolName: "entity_get", ToolOutput: ``},
@@ -43,16 +44,27 @@ func TestToolLoadedContextReadsEachTool(t *testing.T) {
 		nil,
 	}
 	got := toolLoadedContext(calls)
-	require.Len(t, got, 6)
+	require.Len(t, got, 8)
 
 	require.Equal(t, models.CompactionLoadedContext{Type: "entity", Ref: "entity:alex rivera", Name: "Alex Rivera", Via: "entity_get", Content: "Runs the book club."}, got[0])
 	require.Equal(t, models.CompactionLoadedContext{Type: "file", Ref: "file:f1", Name: "notes/journal.md", Via: "agent_file_read", Content: "Tuesday: rain"}, got[1])
 	require.Equal(t, models.CompactionLoadedContext{Type: "file", Ref: "file:a1", Name: "plan.md", Via: "find_context", Content: "step one"}, got[2])
 	require.Equal(t, models.CompactionLoadedContext{Type: "summary", Ref: "summary:c9", Name: "Trip", Via: "find_context", Content: "went to Rome"}, got[3])
 	require.Equal(t, models.CompactionLoadedContext{Type: "thread", Name: "Old chat", Via: "find_context", Content: "user said hi"}, got[4])
-	require.Equal(t, "thread", got[5].Type)
-	require.Equal(t, "conversation:c2", got[5].Ref)
-	require.Equal(t, "Summary: planted beans\nuser: when?", got[5].Content)
+	// A bookmark chunk keeps its conversation, so bookmarks from two conversations stay apart.
+	require.Equal(t, models.CompactionLoadedContext{Type: "thread", Ref: "conversation:c7", Name: "bookmark", Via: "find_context", Content: "pinned reply"}, got[5])
+	// A conversation's summary and its messages are separate items, so each lands in its own section.
+	require.Equal(t, models.CompactionLoadedContext{Type: "summary", Ref: "summary:c2", Name: "Garden", Via: "find_context", Content: "planted beans"}, got[6])
+	require.Equal(t, models.CompactionLoadedContext{Type: "thread", Ref: "conversation:c2", Name: "Garden", Via: "find_context", Content: "user: when?"}, got[7])
+}
+
+func TestFindContextConversationWithoutMessagesIsOnlyASummary(t *testing.T) {
+	got := toolLoadedContext([]*models.ToolCall{
+		{ToolName: "find_context", ToolOutput: `{"mode":"conversation","conversations":[{"conversation_id":"c3","conversation_name":"Recipes","summary":"soup ideas"}]}`},
+	})
+	require.Equal(t, []models.CompactionLoadedContext{
+		{Type: "summary", Ref: "summary:c3", Name: "Recipes", Via: "find_context", Content: "soup ideas"},
+	}, got)
 }
 
 func TestToolLoadedContextIgnoresUnparseableOutput(t *testing.T) {
