@@ -10,6 +10,14 @@ import { unsavedWorkspaceGuard } from './features/file-workspace/unsaved-workspa
 
 export const routes: Routes = [
   {
+    // The user guides: no sign-in and no app layout (see GuidesPageComponent).
+    path: 'guides',
+    children: [
+      { path: '', loadComponent: () => import('./features/guides/guides-page.component').then(m => m.GuidesPageComponent) },
+      { path: ':slug', loadComponent: () => import('./features/guides/guides-page.component').then(m => m.GuidesPageComponent) },
+    ],
+  },
+  {
     path: 'auth',
     canActivate: [guestGuard],
     // Auth screens (local sign-in/registration), defined in the extensions

@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, input, output } from '@angular/core';
 
-import { guideUrl } from '../../../core/constants/guides.constants';
+import { GUIDE_LINKS } from '../../../core/constants/guides.constants';
 import { SparkleIconComponent } from '../../../shared/ui/icons/icons';
 
 /** Copied threads waiting for a persona (see PersonalityWelcomeComponent.remoteSyncWaiting). */
@@ -37,7 +37,7 @@ export class PersonalityWelcomeComponent {
    */
   readonly remoteSyncWaiting = input<RemoteSyncWaiting | null>(null);
 
-  readonly gettingStartedHref = guideUrl('gettingStarted');
+  readonly gettingStartedHref = GUIDE_LINKS.gettingStarted;
 
   readonly highlights = [
     {
