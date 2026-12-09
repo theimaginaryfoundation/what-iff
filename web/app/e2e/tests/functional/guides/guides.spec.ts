@@ -22,13 +22,14 @@ test.describe('user guides', () => {
     await expect(page.getByRole('link', { name: 'WhatIff Guides' })).toBeInViewport();
   });
 
-  test('every guide in the list opens', async ({ page }) => {
+  test('every guide in the menu opens', async ({ page }) => {
     await page.goto('/guides');
-    const links = page.getByRole('main').getByRole('link');
+    const links = page.getByRole('navigation', { name: 'Guides', exact: true }).getByRole('link');
     await expect(links.first()).toBeVisible();
-    const hrefs = await links.evaluateAll(all => all.map(a => a.getAttribute('href') ?? ''));
-    for (const href of hrefs) {
-      await page.goto(href);
+    // Clicks, not page.goto: reloading the app for every guide runs out of time in CI.
+    for (const link of await links.all()) {
+      await link.click();
+      await expect(link).toHaveAttribute('aria-current', 'page');
       await expect(page.getByRole('article').getByRole('heading', { level: 2 }).first()).toBeVisible();
     }
   });
