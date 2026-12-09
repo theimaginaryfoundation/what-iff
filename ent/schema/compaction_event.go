@@ -22,6 +22,17 @@ type CompactionLoadedMemory struct {
 	Confidence float64    `json:"confidence,omitempty"`
 }
 
+// CompactionLoadedContext is one piece of non-memory context that was live in the compacted
+// segment: an entity page, a conversation summary, an agent file or a chunk of one, or part of a
+// conversation (type entity|summary|file|thread). Content is an excerpt, not the full text.
+type CompactionLoadedContext struct {
+	Type    string `json:"type"`
+	Ref     string `json:"ref,omitempty"`
+	Name    string `json:"name,omitempty"`
+	Via     string `json:"via,omitempty"`
+	Content string `json:"content,omitempty"`
+}
+
 // CompactionEvent is the append-only audit record for one conversation checkpoint ("compaction").
 // It treats a compaction like a PR: it captures the before/after of both the conversation summary
 // and the personality scratchpad (via FK-referenced CheckpointSnapshot rows), the full set of loaded
@@ -63,6 +74,9 @@ func (CompactionEvent) Fields() []ent.Field {
 		field.JSON("loaded_memories", []CompactionLoadedMemory{}).
 			Optional().
 			Comment("Snapshot of every memory loaded into the compacted segment (prefetch + find_context)"),
+		field.JSON("loaded_context", []CompactionLoadedContext{}).
+			Optional().
+			Comment("Non-memory context loaded into the compacted segment: entities, summaries, files and conversation chunks, by type"),
 		field.JSON("created_memories", []CompactionLoadedMemory{}).
 			Optional().
 			Comment("Memories newly created during this compaction (singleton extractions or all-new collapses); not merge events"),

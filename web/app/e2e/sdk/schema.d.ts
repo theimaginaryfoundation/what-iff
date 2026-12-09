@@ -21044,6 +21044,17 @@ export interface components {
             /** Format: float */
             confidence?: number;
         };
+        /** @description One piece of non-memory context that was live in the compacted conversation segment: an entity page, another conversation's summary, an agent file or a chunk of one, or part of a conversation. Content is an excerpt of what the model saw, not the full text. */
+        CompactionLoadedContext: {
+            /** @enum {string} */
+            type: "entity" | "summary" | "file" | "thread";
+            /** @description The handle that identifies the item, such as "entity:alex" or "summary:<chat-id>". Absent when the source gave none (a conversation chunk is known by its name only). */
+            ref?: string;
+            name?: string;
+            /** @description How it reached the conversation: "retrieved" (pre-turn retrieval) or the name of the tool that read it (find_context, entity_get, agent_file_read). */
+            via?: string;
+            content?: string;
+        };
         /** @description The audit record for one conversation checkpoint ("compaction"): before/after summary and scratchpad snapshots, the loaded-memory set, and every merge/link/create action produced. */
         CompactionEvent: {
             /** Format: uuid */
@@ -21063,6 +21074,8 @@ export interface components {
             old_scratchpad?: components["schemas"]["CheckpointSnapshot"];
             new_scratchpad?: components["schemas"]["CheckpointSnapshot"];
             loaded_memories?: components["schemas"]["CompactionLoadedMemory"][];
+            /** @description The non-memory context the segment loaded (entities, summaries, files, conversation chunks), each marked by type. Absent on checkpoints from before it was recorded. */
+            loaded_context?: components["schemas"]["CompactionLoadedContext"][];
             merge_events?: components["schemas"]["MemoryMergeEvent"][];
             extraction_log?: components["schemas"]["ExtractionLog"];
             /** Format: date-time */

@@ -325,6 +325,39 @@
                 }
               </section>
 
+              @if (loadedContextCount(event) > 0) {
+                <section class="detail-block">
+                  <button
+                    type="button"
+                    class="loaded-memories-toggle"
+                    [attr.aria-expanded]="!isLoadedContextCollapsed(event)"
+                    (click)="toggleLoadedContext(event)">
+                    <span uiTooltip="Entities, summaries, files and conversation excerpts loaded into this part of the thread, besides memories">Other loaded context ({{ loadedContextCount(event) }})</span>
+                    <span class="compaction-toggle__chevron" aria-hidden="true"></span>
+                  </button>
+                  @if (!isLoadedContextCollapsed(event)) {
+                    @for (group of loadedContextGroups(event); track group.type) {
+                      <h4 class="loaded-group__title">{{ group.label }} ({{ group.items.length }})</h4>
+                      <ul class="loaded-list" role="list">
+                        @for (item of group.items; track $index) {
+                          <li class="loaded-item">
+                            <div class="loaded-item__head">
+                              <span class="loaded-item__scope">{{ item.name || item.ref || group.label }}</span>
+                              @if (loadedContextVia(item)) {
+                                <span class="loaded-item__confidence">{{ loadedContextVia(item) }}</span>
+                              }
+                            </div>
+                            @if (item.content) {
+                              <p class="loaded-item__content">{{ item.content }}</p>
+                            }
+                          </li>
+                        }
+                      </ul>
+                    }
+                  }
+                </section>
+              }
+
               <section class="detail-block">
                 <h3 class="detail-block__title">New memories ({{ createdMemories(event).length }})</h3>
                 @if (createdMemories(event).length === 0) {

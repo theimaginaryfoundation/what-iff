@@ -21,6 +21,8 @@ package provider
 import (
 	"slices"
 	"strings"
+
+	"github.com/theimaginaryfoundation/what-iff/internal/models"
 )
 
 type ModelContextSegmentKind string
@@ -90,8 +92,12 @@ type ModelContextSegment struct {
 // This convention allows provider renderers (especially Claude prompt caching) to
 // apply cache controls deterministically without reconstructing segment order.
 type ModelContext struct {
-	Segments                 []ModelContextSegment
-	MemoryRefs               []ContextMemoryRef
+	Segments   []ModelContextSegment
+	MemoryRefs []ContextMemoryRef
+	// LoadedContext is the non-memory context the conversation holds (retrieved entities, summaries
+	// and file pointers, and what entity_get, agent_file_read and find_context read), kept for the
+	// compaction audit; it is not rendered. Memories are in MemoryRefs.
+	LoadedContext            []models.CompactionLoadedContext
 	AdditionalTokenEstimates map[ModelContextSegmentKind]int
 }
 
@@ -251,7 +257,7 @@ func (m *ModelContext) Clone() *ModelContext {
 			additional[kind] = tokens
 		}
 	}
-	return &ModelContext{Segments: segs, MemoryRefs: refs, AdditionalTokenEstimates: additional}
+	return &ModelContext{Segments: segs, MemoryRefs: refs, LoadedContext: slices.Clone(m.LoadedContext), AdditionalTokenEstimates: additional}
 }
 
 // StripUserMessageImages clears image payloads on every segment. Use when reusing a

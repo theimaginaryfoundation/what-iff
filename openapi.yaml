@@ -17795,6 +17795,33 @@ components:
         - content
         - scope
 
+    CompactionLoadedContext:
+      type: object
+      description: >
+        One piece of non-memory context that was live in the compacted conversation segment: an
+        entity page, another conversation's summary, an agent file or a chunk of one, or part of a
+        conversation. Content is an excerpt of what the model saw, not the full text.
+      properties:
+        type:
+          type: string
+          enum: [entity, summary, file, thread]
+        ref:
+          type: string
+          description: >
+            The handle that identifies the item, such as "entity:alex" or "summary:<chat-id>".
+            Absent when the source gave none (a conversation chunk is known by its name only).
+        name:
+          type: string
+        via:
+          type: string
+          description: >
+            How it reached the conversation: "retrieved" (pre-turn retrieval) or the name of the
+            tool that read it (find_context, entity_get, agent_file_read).
+        content:
+          type: string
+      required:
+        - type
+
     CompactionEvent:
       type: object
       description: >
@@ -17834,6 +17861,13 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/CompactionLoadedMemory'
+        loaded_context:
+          type: array
+          description: >
+            The non-memory context the segment loaded (entities, summaries, files, conversation
+            chunks), each marked by type. Absent on checkpoints from before it was recorded.
+          items:
+            $ref: '#/components/schemas/CompactionLoadedContext'
         merge_events:
           type: array
           items:

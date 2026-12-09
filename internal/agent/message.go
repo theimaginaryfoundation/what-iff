@@ -3540,7 +3540,7 @@ func (a *Agent) runCheckpointOpenAI(ctx context.Context, userID uuid.UUID, chatM
 
 	// Open the compaction audit record now that the new scratchpad exists but BEFORE memory
 	// extraction, so every merge/link/create event groups under this compaction.
-	compactionEventID := a.beginCompactionEvent(ctx, userID, chatCtx, inferenceModelContext, chatMessage.ChatID, "OpenAI", reason, agentMessage.ID, oldScratchpadContent, newScratchpadContent, hasScratchpad)
+	compactionEventID := a.beginCompactionEvent(ctx, userID, chatCtx, inferenceModelContext, chatMessage.ChatID, "OpenAI", reason, agentMessage.ID, oldScratchpadContent, newScratchpadContent, hasScratchpad, agentMessage.ToolCalls)
 
 	// 2) Memory extraction — hangs off the scratchpad response so the model sees the scratchpad
 	// delta (old vs new) without advancing the user thread pointer. If scratchpad generation
@@ -3625,7 +3625,7 @@ func (a *Agent) runCheckpointClaude(ctx context.Context, userID uuid.UUID, chatM
 	}
 
 	// Open the compaction audit record before memory extraction so merge events group under it.
-	compactionEventID := a.beginCompactionEvent(ctx, userID, chatCtx, modelContext, chatMessage.ChatID, "Claude", reason, agentMessage.ID, oldScratchpadContent, newScratchpadContent, hasScratchpad)
+	compactionEventID := a.beginCompactionEvent(ctx, userID, chatCtx, modelContext, chatMessage.ChatID, "Claude", reason, agentMessage.ID, oldScratchpadContent, newScratchpadContent, hasScratchpad, agentMessage.ToolCalls)
 
 	// 2) Memory extraction — old scratchpad is chatCtx.chat.Scratchpad (pre-turn value); new
 	// scratchpad is the just-generated content. If scratchpad generation failed, intentionally

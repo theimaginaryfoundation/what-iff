@@ -15,7 +15,7 @@ import (
 func TestBeginCompactionEvent_NilChatCtxReturnsNil(t *testing.T) {
 	t.Parallel()
 	a := &Agent{logger: zap.NewNop()}
-	got := a.beginCompactionEvent(context.Background(), uuid.New(), nil, nil, uuid.New(), "openai", "checkpoint", uuid.New(), "", "scratch", true)
+	got := a.beginCompactionEvent(context.Background(), uuid.New(), nil, nil, uuid.New(), "openai", "checkpoint", uuid.New(), "", "scratch", true, nil)
 	require.Nil(t, got)
 }
 
@@ -27,7 +27,7 @@ func TestBeginCompactionEvent_CreateErrorReturnsNil(t *testing.T) {
 
 	a := newTestAgent(ds)
 	chatCtx := &chatContext{chat: &models.Chat{}}
-	got := a.beginCompactionEvent(context.Background(), uuid.New(), chatCtx, nil, uuid.New(), "openai", "checkpoint", uuid.Nil, "", "scratch", true)
+	got := a.beginCompactionEvent(context.Background(), uuid.New(), chatCtx, nil, uuid.New(), "openai", "checkpoint", uuid.Nil, "", "scratch", true, nil)
 	require.Nil(t, got)
 	require.NoError(t, mock.ExpectationsWereMet())
 }

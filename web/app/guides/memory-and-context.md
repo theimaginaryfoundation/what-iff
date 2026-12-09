@@ -119,6 +119,10 @@ That record appears in the Memory Manager's **Compaction log**, as an **Extracti
 
 To jump straight to a thread's log, use the log button on the thread's Summary bar, or **Compaction log** in the summary window.
 
+### <a id="loaded-context"></a>What a checkpoint saw
+
+Each checkpoint in the **Compaction log** also records what your personality had in front of it for that stretch of the thread. **Loaded memories** lists the memories. **Other loaded context** lists everything else it pulled in, grouped as **Entities**, **Conversation summaries**, **Files** and **Conversation excerpts**. Each item says whether it was fetched for you before the reply or read with a tool, and shows an excerpt of what came back. That makes the log a fair record of what the summary was written from. Checkpoints from before this was recorded show only the memories.
+
 ## <a id="checkpoints"></a>Checkpoints: How Long Threads Stay Light
 
 If WhatIff sent the whole conversation with every reply, long threads would get slower, pricier and eventually too big for the model. Instead, it takes a **checkpoint** every so often, a bit like a friend pausing to jot down what you've covered.

@@ -22,6 +22,10 @@ import (
 // stored scratchpad the rewrite started from (ScratchpadUpdate.Previous), so reverting the event
 // restores notes update_scratchpad appended during the turn; with no scratchpad step it is
 // ignored and the turn's starting scratchpad is recorded.
+//
+// turnToolCalls are the checkpoint turn's own tool calls (the context was built before they ran);
+// with the context's retrieved items and the segment's earlier tool reads they make the record's
+// non-memory loaded context (entities, summaries, files, conversation chunks).
 func (a *Agent) beginCompactionEvent(
 	ctx context.Context,
 	userID uuid.UUID,
@@ -34,6 +38,7 @@ func (a *Agent) beginCompactionEvent(
 	oldScratchpad string,
 	newScratchpad string,
 	hasScratchpad bool,
+	turnToolCalls []*models.ToolCall,
 ) *uuid.UUID {
 	if chatCtx == nil {
 		return nil
@@ -51,6 +56,7 @@ func (a *Agent) beginCompactionEvent(
 		NewScratchpad:  newScratchpad,
 		HasScratchpad:  hasScratchpad,
 		LoadedMemories: loadedMemoriesSnapshot(inferenceModelContext, chatCtx.liveMemories),
+		LoadedContext:  compactionLoadedContext(inferenceModelContext, turnToolCalls),
 		// A sandboxed chat's scratchpad is its own (SandboxScratchpad), snapshotted per chat.
 		SandboxScratchpad: chatCtx.chat.IsSandboxed(),
 	}

@@ -162,6 +162,11 @@ Orchestrates assistant behavior: user turns, OpenAI/Anthropic calls, tool execut
   The toolset (`extractionTools`, the Tier 2 extension point) is `find_context`, `create_memory` (staged for the merge step, not written), `archive_memory`, `update_memory` and `log_note`; a sandboxed chat gets neither archive nor update, and the scratchpad is never writable here.
   Every call and note goes into an `ExtractionLog` on the checkpoint's compaction event, saved before the first call and after every round (`datastore.SetCompactionEventExtractionLog`), so it is user-visible and never part of recall.
   A loop that cannot start falls back to the one-shot extraction and logs why; rounds are counted on `whatiff.memory.extraction.rounds`.
+- **Compaction log: loaded context** (`loaded_context.go`): a checkpoint's `CompactionEvent` records the segment's non-memory context next to its loaded memories.
+  The items are entities, other conversations' summaries, agent files and conversation chunks, each a `models.CompactionLoadedContext` with a type, a ref, a name, how it got there (`retrieved`, or the tool) and an excerpt.
+  `appendMergedAdditionalContext` keeps the pre-turn retrieved items on `ModelContext.LoadedContext`, and `buildHistoryContext` adds what `entity_get`, `agent_file_read` and `find_context` read in the window's earlier turns (`toolLoadedContext`, from the saved tool calls).
+  `beginCompactionEvent` adds the checkpoint turn's own tool calls and folds repeats into one row (`mergeLoadedContext`: at most 200 items, each cut to 600 runes).
+  A tool output cut off when it was saved is skipped, not guessed at.
 - **Background backfill** (started from `internal/server`): `StartMemoryEmbeddingBackfill` (`memory_embedding_backfill.go`) embeds active non-Summary memories that have no Embedding row, via `datastore.BackfillMemoryEmbeddings` and the memory tool's batch embeddings call.
   It runs once, at startup, on the server lifecycle context, and never on a timer: memories are embedded when they are saved, so it only catches up older rows and any save-time failure since the last restart.
   The pass runs only on the instance that wins the Postgres advisory lock `MemoryEmbeddingBackfillLockKey` (default 80920033); other instances, and databases without advisory locks, skip it quietly.
