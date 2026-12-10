@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"sort"
@@ -13,7 +12,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/theimaginaryfoundation/what-iff/internal/agent/tools"
-	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"github.com/theimaginaryfoundation/what-iff/internal/skills"
 )
@@ -34,7 +32,7 @@ type configurationArgs map[string]json.RawMessage
 // case-insensitive aliases of encoding/json structs. No duplicate or null fields.
 func parseConfigurationArgs(input []byte, spec tools.FunctionToolSpec) (configurationArgs, error) {
 	if len(input) > maxConfigurationArgsBytes {
-		return nil, errors.New("configuration arguments too large")
+		return nil, configurationFailure("validation", "arguments_too_large", fmt.Sprintf("configuration arguments exceed %d bytes; shorten the request", maxConfigurationArgsBytes), nil)
 	}
 	dec := json.NewDecoder(bytes.NewReader(input))
 	start, err := dec.Token()
@@ -42,7 +40,7 @@ func parseConfigurationArgs(input []byte, spec tools.FunctionToolSpec) (configur
 		return nil, configurationJSONError("malformed configuration JSON", dec, err)
 	}
 	if start != json.Delim('{') {
-		return nil, errors.New("expected a configuration object")
+		return nil, configurationFailure("validation", "expected_object", "expected a configuration object", nil)
 	}
 	args := configurationArgs{}
 	for dec.More() {
@@ -52,20 +50,20 @@ func parseConfigurationArgs(input []byte, spec tools.FunctionToolSpec) (configur
 		}
 		name, ok := key.(string)
 		if !ok {
-			return nil, errors.New("invalid configuration field")
+			return nil, configurationFailure("validation", "invalid_field", "invalid configuration field", nil)
 		}
 		if _, ok := spec.Properties[name]; !ok {
 			return nil, configurationFailure("validation", "unsupported_field", "unsupported configuration field; use only the fields offered by this tool", nil)
 		}
 		if _, ok := args[name]; ok {
-			return nil, errors.New("duplicate configuration field")
+			return nil, configurationFailure("validation", "duplicate_field", fmt.Sprintf("duplicate configuration field: %s; supply it only once", name), nil)
 		}
 		var value json.RawMessage
 		if err := dec.Decode(&value); err != nil {
 			return nil, configurationJSONError("malformed configuration JSON value", dec, err)
 		}
 		if bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
-			return nil, errors.New("null configuration values are not allowed")
+			return nil, configurationFailure("validation", "null_field", fmt.Sprintf("null configuration values are not allowed for %s; omit it to preserve its value", name), nil)
 		}
 		args[name] = value
 	}
@@ -77,7 +75,7 @@ func parseConfigurationArgs(input []byte, spec tools.FunctionToolSpec) (configur
 	}
 	for _, key := range spec.Required {
 		if _, ok := args[key]; !ok {
-			return nil, fmt.Errorf("%s is required", key)
+			return nil, configurationFailure("validation", "required_field", fmt.Sprintf("%s is required", key), nil)
 		}
 	}
 	return args, nil
@@ -90,14 +88,14 @@ func (args configurationArgs) stringField(key string, limit int, requireNonEmpty
 	}
 	var value string
 	if err := json.Unmarshal(raw, &value); err != nil {
-		return nil, fmt.Errorf("%s must be a string", key)
+		return nil, configurationFailure("validation", "invalid_type", fmt.Sprintf("%s must be a string", key), err)
 	}
 	value = strings.TrimSpace(value)
 	if requireNonEmpty && value == "" {
-		return nil, fmt.Errorf("%s must not be empty", key)
+		return nil, configurationFailure("validation", "empty_field", fmt.Sprintf("%s must not be empty", key), nil)
 	}
 	if len(value) > limit {
-		return nil, fmt.Errorf("%s exceeds %d bytes", key, limit)
+		return nil, configurationFailure("validation", "field_too_long", fmt.Sprintf("%s exceeds %d bytes", key, limit), nil)
 	}
 	return &value, nil
 }
@@ -106,11 +104,11 @@ func (args configurationArgs) stringField(key string, limit int, requireNonEmpty
 func (args configurationArgs) id(key string) (uuid.UUID, error) {
 	value, err := args.stringField(key, maxConfigurationIDBytes, true)
 	if err != nil || value == nil {
-		return uuid.Nil, fmt.Errorf("valid %s is required", key)
+		return uuid.Nil, configurationFailure("validation", "invalid_id", fmt.Sprintf("valid %s is required; select an ID from the saved list", key), err)
 	}
 	id, err := uuid.Parse(*value)
 	if err != nil || id == uuid.Nil {
-		return uuid.Nil, fmt.Errorf("valid %s is required", key)
+		return uuid.Nil, configurationFailure("validation", "invalid_id", fmt.Sprintf("valid %s is required; select an ID from the saved list", key), err)
 	}
 	return id, nil
 }
@@ -146,13 +144,16 @@ func parseAgentModePatch(args configurationArgs) (patch models.AgentModePatch, e
 	// Absent means preserve the current attachments; present [] means clear all.
 	if raw, ok := args["skill_ids"]; ok {
 		var ids []uuid.UUID
-		if err = json.Unmarshal(raw, &ids); err != nil || len(ids) > models.MaxAgentModeSkillIDs {
-			return patch, fmt.Errorf("skill_ids must be an array of at most %d UUIDs", models.MaxAgentModeSkillIDs)
+		if err = json.Unmarshal(raw, &ids); err != nil {
+			return patch, configurationFailure("validation", "invalid_skill_ids", "skill_ids must be an array of UUIDs", err)
+		}
+		if len(ids) > models.MaxAgentModeSkillIDs {
+			return patch, configurationFailure("validation", "skill_limit", fmt.Sprintf("a mode can contain at most %d agent-selected skills", models.MaxAgentModeSkillIDs), nil)
 		}
 		seen := map[uuid.UUID]bool{}
 		for _, id := range ids {
 			if id == uuid.Nil || seen[id] {
-				return patch, errors.New("invalid or duplicate skill ID")
+				return patch, configurationFailure("validation", "invalid_skill_id", "invalid or duplicate skill ID; select distinct IDs from the saved skill list", nil)
 			}
 			seen[id] = true
 		}
@@ -198,21 +199,22 @@ func parseAgentSkillPatch(args configurationArgs) (patch models.AgentSkillPatch,
 		value := strings.TrimSpace(skills.SanitizeText(*field.value))
 		switch {
 		case field.required && value == "":
-			return patch, fmt.Errorf("%s must not be empty after normalization", field.name)
+			return patch, configurationFailure("validation", "empty_field", fmt.Sprintf("%s must not be empty after normalization", field.name), nil)
 		case utf8.RuneCountInString(value) > field.maxRunes:
-			return patch, fmt.Errorf("%s exceeds %d characters", field.name, field.maxRunes)
+			return patch, configurationFailure("validation", "field_too_long", fmt.Sprintf("%s exceeds %d characters", field.name, field.maxRunes), nil)
 		case field.noTags:
 			if err := skills.RejectTags(field.name, value); err != nil {
-				return patch, fmt.Errorf("%s cannot contain XML or HTML tags", field.name)
+				return patch, configurationFailure("validation", "invalid_tags", fmt.Sprintf("%s cannot contain XML or HTML tags", field.name), err)
 			}
 		}
 	}
 	return
 }
 
+// turnSettings is a value on chatContext; its zero value resolves to the standard loop.
 func modeTurnDefaults(c *chatContext) (string, models.TurnSettingValues, error) {
 	if c == nil || c.resolvedModelID == uuid.Nil {
-		return "", models.TurnSettingValues{}, errors.New("current model has no saved identity; select a model before creating a mode")
+		return "", models.TurnSettingValues{}, configurationFailure("lookup", "model_identity_missing", "current model has no saved identity; select a model before creating a mode", nil)
 	}
 	loop := models.AgentLoopStandard
 	if c.turnSettings.Advanced() {
@@ -301,7 +303,7 @@ func (a *Agent) handleModeConfiguration(ctx context.Context, c *chatContext, too
 	} else {
 		// The target ID alone is not an edit.
 		if len(args) == 1 {
-			return uuid.Nil, nil, errors.New("provide at least one field to edit")
+			return uuid.Nil, nil, configurationFailure("validation", "empty_patch", "provide at least one field to edit", nil)
 		}
 		id, err := args.id("mode_id")
 		if err != nil {
@@ -326,7 +328,7 @@ func (a *Agent) handleSkillConfiguration(ctx context.Context, c *chatContext, to
 		global := false
 		if raw, ok := args["global"]; ok {
 			if err := json.Unmarshal(raw, &global); err != nil {
-				return uuid.Nil, nil, errors.New("global must be a boolean")
+				return uuid.Nil, nil, configurationFailure("validation", "invalid_type", "global must be a boolean", err)
 			}
 		}
 		personalityID := c.chat.PersonalityID
@@ -356,7 +358,7 @@ func (a *Agent) handleSkillConfiguration(ctx context.Context, c *chatContext, to
 		}
 	} else {
 		if len(args) == 1 {
-			return uuid.Nil, nil, errors.New("provide at least one field to edit")
+			return uuid.Nil, nil, configurationFailure("validation", "empty_patch", "provide at least one field to edit", nil)
 		}
 		id, err := args.id("skill_id")
 		if err != nil {

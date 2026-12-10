@@ -140,7 +140,7 @@ func (d *Datastore) createMood(ctx context.Context, userID uuid.UUID, req models
 		if err != nil || !owned {
 			tx.Rollback()
 			if err != nil {
-				return nil, err
+				return nil, agentConfigurationStorageError("lookup", err)
 			}
 			return nil, ErrPersonalityNotFound
 		}

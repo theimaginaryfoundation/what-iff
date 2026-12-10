@@ -582,3 +582,6 @@ Subpackages: `provider/` (model context & SDK mapping), `tools/` (per-tool imple
   Skill edits never write MCP edges or tool permissions.
   Newly attached connector-bearing skills require manual configuration.
   Changes are saved without activating the mode or refreshing current-turn connector scope.
+  Failure results give a safe explanation, phase and stable error code; internal diagnostics retain error types and JSON offsets without raw inputs.
+  Unconfirmed saves direct the user to check the existing list before retrying.
+  The shared agent attachment limit is enforced before datastore queries, and manual creation is unaffected.
