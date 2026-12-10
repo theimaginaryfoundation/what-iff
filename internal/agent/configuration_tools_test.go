@@ -3,6 +3,8 @@ package agent
 import (
 	"context"
 	"errors"
+	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -66,10 +68,10 @@ func TestConfigurationToolsDoNotRequireApproval(t *testing.T) {
 
 func TestConfigurationSaveErrorsAreSafe(t *testing.T) {
 	a := &Agent{}
-	require.EqualError(t, a.configurationSaveError("update_mode", errors.New("SQL secret payload")), "could not save configuration")
-	require.EqualError(t, a.configurationSaveError("update_mode", datastore.ErrMoodNotFound), "mode not found or not accessible")
+	require.ErrorContains(t, a.configurationSaveError("update_mode", errors.New("SQL secret payload")), "could not confirm that configuration was saved")
+	require.ErrorContains(t, a.configurationSaveError("update_mode", datastore.ErrMoodNotFound), "mode not found or not accessible")
 	require.EqualError(t, a.configurationSaveError("update_mode", datastore.ErrAgentModeSkillNeedsManualAttachment), "this skill has MCP connectors; attach it manually in mode settings")
-	require.EqualError(t, a.configurationSaveError("create_skill", skills.ErrInvalid), "skill instructions or metadata failed validation")
+	require.ErrorContains(t, a.configurationSaveError("create_skill", skills.ErrInvalid), "skill instructions or metadata failed validation")
 	require.ErrorIs(t, a.configurationSaveError("update_mode", context.Canceled), context.Canceled)
 	require.ErrorIs(t, a.configurationSaveError("update_mode", context.DeadlineExceeded), context.DeadlineExceeded)
 }
@@ -113,7 +115,7 @@ func TestConfigurationArgumentErrorCategories(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := parseConfigurationArgs([]byte(tc.raw), tools.CreateModeToolSpec)
-			require.EqualError(t, err, tc.want)
+			require.ErrorContains(t, err, tc.want)
 		})
 	}
 }
@@ -137,4 +139,46 @@ func TestConfigurationToolPropertyAllowlist(t *testing.T) {
 			require.ElementsMatch(t, tc.want, keys)
 		})
 	}
+}
+
+func TestConfigurationFailureReportsSafePhaseAndCode(t *testing.T) {
+	a := &Agent{}
+	const secret = "private SQL payload"
+	for _, tc := range []struct {
+		name string
+		err  error
+		want string
+	}{
+		{"save", a.configurationSaveError("create_mode", errors.New(secret)), "[save/save_unconfirmed]"},
+		{"lookup", a.configurationLookupError("create_mode", errors.New(secret), "model unavailable"), "[lookup/lookup_failed]"},
+		{"storage lookup", a.configurationSaveError("update_mode", &datastore.AgentConfigurationStorageError{Phase: "lookup", Cause: errors.New(secret)}), "[lookup/lookup_failed]"},
+		{"wrapped sentinel", a.configurationSaveError("update_skill", fmt.Errorf("%s: %w", secret, datastore.ErrRitualNotFound)), "[lookup/skill_not_found]"},
+		{"limit", a.configurationSaveError("update_mode", datastore.ErrAgentModeSkillLimit), "[validation/skill_limit]"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := a.reportConfigurationFailure(nil, "update_mode", tc.err)
+			require.ErrorContains(t, err, tc.want)
+			require.NotContains(t, err.Error(), secret)
+		})
+	}
+	_, err := parseConfigurationArgs([]byte("{\"name\":?}"), tools.CreateModeToolSpec)
+	var failure *configurationError
+	require.ErrorAs(t, err, &failure)
+	require.Equal(t, "invalid_json", failure.code)
+	require.NotNil(t, failure.cause)
+	require.ErrorContains(t, a.reportConfigurationFailure(nil, "create_mode", err), "[validation/invalid_json]")
+	require.ErrorIs(t, a.reportConfigurationFailure(nil, "update_mode", context.Canceled), context.Canceled)
+}
+
+func TestSkillPatchReportsSpecificTextValidation(t *testing.T) {
+	args, err := parseConfigurationArgs([]byte("{\"name\":\"<tag>\",\"description\":\"test\",\"content\":\"test\"}"), tools.CreateSkillToolSpec)
+	require.NoError(t, err)
+	_, err = parseAgentSkillPatch(args)
+	require.ErrorContains(t, err, "name cannot contain XML or HTML tags")
+
+	raw := fmt.Sprintf("{\"name\":%q,\"description\":\"test\",\"content\":\"test\"}", strings.Repeat("a", skills.MaxNameLen+1))
+	args, err = parseConfigurationArgs([]byte(raw), tools.CreateSkillToolSpec)
+	require.NoError(t, err)
+	_, err = parseAgentSkillPatch(args)
+	require.ErrorContains(t, err, "name exceeds")
 }

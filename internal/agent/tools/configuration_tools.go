@@ -28,6 +28,7 @@ func modeAuthorSpec(name string, create bool) FunctionToolSpec {
 		required = []string{"mode_id"}
 		description = "Edit a saved mode only when the user asks. Omit unchanged fields. Its assigned model, agent loop and reasoning effort cannot be changed by this tool. Switching modes uses change_mode as before."
 	}
+	description += " If the operation fails, report the reason and next step to the user; do not claim it was saved. If the save is unconfirmed, check the saved list before retrying."
 	return FunctionToolSpec{Name: name, Description: description, Properties: props, Required: required}
 }
 
@@ -48,6 +49,7 @@ func skillAuthorSpec(name string, create bool) FunctionToolSpec {
 		required = []string{"skill_id"}
 		description = "Edit a saved skill only when the user asks. Omit unchanged fields. Does not change its scope, connector associations, permissions or executable files."
 	}
+	description += " If the operation fails, report the reason and next step to the user; do not claim it was saved. If the save is unconfirmed, check the saved list before retrying."
 	return FunctionToolSpec{Name: name, Description: description, Properties: props, Required: required}
 }
 

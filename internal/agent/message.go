@@ -1011,7 +1011,8 @@ type chatContext struct {
 	// Turn-scoped like offeredTools: a chatContext is built per turn, and prepareTurnMCPToolSpecs
 	// replaces the map whenever it builds the turn's tools.
 	withheldMCPTools map[string]string
-	// resolvedModelID is the model row selected for this turn, not the mutable thread selection.
+	// resolvedModelID is a stored model row snapshot for authoring only. It may diverge
+	// from model, the inference route name, if the thread selection changes mid-turn.
 	resolvedModelID uuid.UUID
 	model           string
 	modelProvider   string

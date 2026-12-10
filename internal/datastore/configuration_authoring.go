@@ -2,7 +2,9 @@ package datastore
 
 import (
 	"context"
+	"database/sql"
 	"errors"
+	"fmt"
 
 	"github.com/google/uuid"
 	"github.com/theimaginaryfoundation/what-iff/ent"
@@ -11,6 +13,7 @@ import (
 	entuser "github.com/theimaginaryfoundation/what-iff/ent/user"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"github.com/theimaginaryfoundation/what-iff/internal/skills"
+	"go.uber.org/zap"
 )
 
 // ErrAgentModeSkillNeedsManualAttachment distinguishes valid connector-bearing skills
@@ -18,18 +21,52 @@ import (
 // Both CreateAgentMood and UpdateAgentMood can return this error.
 var ErrAgentModeSkillNeedsManualAttachment = errors.New("attach connector-bearing skill manually in mode settings")
 
+// ErrAgentModeSkillLimit rejects oversized attachment lists before querying storage.
+var ErrAgentModeSkillLimit = errors.New("too many skills for agent mode authoring")
+
+// AgentConfigurationStorageError identifies an unexpected storage phase while
+// keeping the raw driver error out of the public Error string.
+type AgentConfigurationStorageError struct {
+	Phase string
+	Cause error
+}
+
+func (e *AgentConfigurationStorageError) Error() string { return "configuration storage " + e.Phase + " failed" }
+func (e *AgentConfigurationStorageError) Unwrap() error { return e.Cause }
+
+func agentConfigurationStorageError(phase string, err error) error {
+	return &AgentConfigurationStorageError{Phase: phase, Cause: err}
+}
+
+func checkAgentModeSkillLimit(ids []uuid.UUID) error {
+	if len(ids) > models.MaxAgentModeSkillIDs {
+		return ErrAgentModeSkillLimit
+	}
+	return nil
+}
+
+// rollbackAgentConfiguration ignores the expected post-commit rollback result.
+func (d *Datastore) rollbackAgentConfiguration(tx *ent.Tx) {
+	if err := tx.Rollback(); err != nil && !errors.Is(err, sql.ErrTxDone) && d.logger != nil {
+		d.logger.Warn("configuration rollback failed", zap.String("error_type", fmt.Sprintf("%T", err)))
+	}
+}
+
 // checkAgentModeSkills prevents a mode authoring call from bringing new connector-bearing
 // skills into scope indirectly. Existing attached skills may be retained or removed.
 // SECURITY: existing must be the complete, authoritative set of attached skill IDs read
 // from the owned mode in this same transaction, never from caller input, a cache, or a
 // filtered listing. Pass nil only when creating a mode that has no existing attachments.
 func checkAgentModeSkills(ctx context.Context, tx *ent.Tx, userID uuid.UUID, ids, existing []uuid.UUID) error {
+	if err := checkAgentModeSkillLimit(ids); err != nil {
+		return err
+	}
 	if len(ids) == 0 {
 		return nil
 	}
 	rows, err := tx.Ritual.Query().Where(entritual.IDIn(ids...), entritual.HasOwnerWith(entuser.ID(userID))).WithMcpServers().All(ctx)
 	if err != nil {
-		return err
+		return agentConfigurationStorageError("lookup", err)
 	}
 	if len(rows) != len(ids) {
 		return ErrRitualNotFound
@@ -51,17 +88,22 @@ func checkAgentModeSkills(ctx context.Context, tx *ent.Tx, userID uuid.UUID, ids
 // Like CreateAgentMood, it can return ErrRitualNotFound or
 // ErrAgentModeSkillNeedsManualAttachment before writing any requested changes.
 func (d *Datastore) UpdateAgentMood(ctx context.Context, userID, id uuid.UUID, patch models.AgentModePatch) (*models.Mood, error) {
+	if patch.RitualIDs != nil {
+		if err := checkAgentModeSkillLimit(*patch.RitualIDs); err != nil {
+			return nil, err
+		}
+	}
 	tx, err := d.dbClient.Tx(ctx)
 	if err != nil {
 		return nil, err
 	}
-	defer tx.Rollback()
+	defer d.rollbackAgentConfiguration(tx)
 	row, err := tx.Mood.Query().Where(entmood.ID(id), entmood.HasOwnerWith(entuser.ID(userID))).WithRituals().Only(ctx)
 	if ent.IsNotFound(err) {
 		return nil, ErrMoodNotFound
 	}
 	if err != nil {
-		return nil, err
+		return nil, agentConfigurationStorageError("lookup", err)
 	}
 	update := tx.Mood.UpdateOneID(id)
 	if patch.Name != nil {
@@ -105,16 +147,16 @@ func (d *Datastore) UpdateAgentSkill(ctx context.Context, userID, id uuid.UUID, 
 	if err != nil {
 		return nil, err
 	}
-	defer tx.Rollback()
+	defer d.rollbackAgentConfiguration(tx)
 	row, err := tx.Ritual.Query().Where(entritual.ID(id), entritual.HasOwnerWith(entuser.ID(userID))).Only(ctx)
 	if ent.IsNotFound(err) {
 		return nil, ErrRitualNotFound
 	}
 	if err != nil {
-		return nil, err
+		return nil, agentConfigurationStorageError("lookup", err)
 	}
-	// toRitualModel copies the persisted text and slug needed for normalization.
-	// Validate the merged instruction fields without deriving or changing the stored slug.
+	// toRitualModel returns the canonical *models.Ritual normalization input.
+	// Validate the merged instruction fields without writing its slug, scope or connector fields.
 	req := toRitualModel(row)
 	if patch.Name != nil {
 		req.Name = *patch.Name

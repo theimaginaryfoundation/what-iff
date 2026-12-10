@@ -51,7 +51,7 @@ func toMoodModel(e *ent.Mood) *models.Mood {
 
 // CreateMood persists a new mood for a user.
 func (d *Datastore) CreateMood(ctx context.Context, userID uuid.UUID, req models.CreateMoodRequest) (*models.Mood, error) {
-	return d.createMood(ctx, userID, req, "", uuid.Nil, false)
+	return d.createMood(ctx, userID, req, nil)
 }
 
 // CreateAgentMood atomically saves the trusted turn model and attaches the mode to its personality.
@@ -61,14 +61,27 @@ func (d *Datastore) CreateAgentMood(ctx context.Context, userID, personalityID u
 	if model == "" || req.AgentLoop == nil {
 		return nil, ErrInvalidRequestBody
 	}
-	return d.createMood(ctx, userID, req, model, personalityID, true)
+	if err := checkAgentModeSkillLimit(req.RitualIDs); err != nil {
+		return nil, err
+	}
+	return d.createMood(ctx, userID, req, &agentMoodCreation{model: model, personalityID: personalityID})
 }
 
-// createMood shares ordinary ownership and image/skill validation. The agent path
-// additionally prohibits attaching new connector-bearing skills, supplies a trusted
-// model, and validates the requested personality's ownership before attaching it.
-// Manual creation retains the existing schema defaults and attachment behavior.
-func (d *Datastore) createMood(ctx context.Context, userID uuid.UUID, req models.CreateMoodRequest, model string, personalityID uuid.UUID, agent bool) (*models.Mood, error) {
+// agentMoodCreation is non-nil only for agent-authorized creation. A single typed
+// option prevents a manual caller from accidentally supplying agent-only settings.
+type agentMoodCreation struct {
+	model         string
+	personalityID uuid.UUID
+}
+
+// createMood shares ownership checks and persistence. Manual creation passes nil
+// and retains schema defaults. Agent creation requires a trusted model and loop,
+// checks the skill limit and connector policy, and attaches only to an owned personality.
+func (d *Datastore) createMood(ctx context.Context, userID uuid.UUID, req models.CreateMoodRequest, agent *agentMoodCreation) (*models.Mood, error) {
+	var personalityID uuid.UUID
+	if agent != nil {
+		personalityID = agent.personalityID
+	}
 	tx, err := d.dbClient.Tx(ctx)
 	if err != nil {
 		d.logger.Error(i18n.T("tx.start_failed"), zap.Error(err))
@@ -99,7 +112,7 @@ func (d *Datastore) createMood(ctx context.Context, userID uuid.UUID, req models
 		}
 	}
 
-	if len(req.RitualIDs) > 0 {
+	if agent == nil && len(req.RitualIDs) > 0 {
 		count, countErr := tx.Ritual.Query().
 			Where(
 				entritual.IDIn(req.RitualIDs...),
@@ -116,7 +129,7 @@ func (d *Datastore) createMood(ctx context.Context, userID uuid.UUID, req models
 		}
 	}
 
-	if agent {
+	if agent != nil {
 		if err := checkAgentModeSkills(ctx, tx, userID, req.RitualIDs, nil); err != nil {
 			tx.Rollback()
 			return nil, err
@@ -142,8 +155,8 @@ func (d *Datastore) createMood(ctx context.Context, userID uuid.UUID, req models
 
 	// Only agent creation supplies a model. Manual creation keeps the schema's
 	// existing default (empty means Auto), rather than explicitly setting it.
-	if model != "" {
-		create.SetRecommendedModel(model)
+	if agent != nil {
+		create.SetRecommendedModel(agent.model)
 	}
 	if len(req.ImageIDs) > 0 {
 		create.AddImageIDs(req.ImageIDs...)
