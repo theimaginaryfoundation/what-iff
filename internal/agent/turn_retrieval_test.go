@@ -157,7 +157,7 @@ func TestResolveTurnContextBudget_ExtendedWindowAndAdvanced(t *testing.T) {
 	chat := &models.Chat{ID: uuid.New(), ContextDepth: depthPtr(models.ContextDepthExtended)}
 	b := resolveTurnContextBudget(&chatContext{chat: chat})
 	assert.Equal(t, 75_000, b.MaxLastInputTokens)
-	assert.Equal(t, 6, b.CarryOverMaxTurns)
+	assert.Equal(t, 16, b.CarryOverMaxTurns)
 	assert.True(t, b.Retrieval.Plan)
 
 	// Advanced keeps today's window but the extended retrieval.
@@ -165,6 +165,8 @@ func TestResolveTurnContextBudget_ExtendedWindowAndAdvanced(t *testing.T) {
 	b = resolveTurnContextBudget(adv)
 	assert.Equal(t, checkpointMaxLastInputTokens, b.MaxLastInputTokens)
 	assert.Equal(t, carryOverMaxTurns, b.CarryOverMaxTurns)
+	assert.Equal(t, carryOverMaxTokens, b.CarryOverMaxTokens, "the standard bridge, uncapped")
+	assert.Zero(t, b.CarryOverMaxTurnTokens)
 	assert.True(t, b.Retrieval.Plan)
 	assert.Equal(t, models.ContextDepthExtended, chat.EffectiveContextDepth(), "the chat itself is not changed")
 }

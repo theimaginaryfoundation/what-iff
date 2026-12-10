@@ -79,8 +79,8 @@ Why this shape:
 ### 3. The checkpoint seam
 
 Extended raises the 0x024 knobs: the checkpoint bound `MaxLastInputTokens` goes to 75k, and the
-carry-over bridge to 6 turns / 3,000 tokens. That gives fewer checkpoints and a longer bridge when
-one happens. An Advanced (ReAct) turn keeps today's window: its own compaction already manages the
+carry-over bridge to 16 turns / 5,000 tokens (see the 2026-12-09 amendment below). That gives fewer
+checkpoints and a longer bridge when one happens. An Advanced (ReAct) turn keeps today's window: its own compaction already manages the
 run, so only the retrieval part of extended applies to it.
 
 Phase 3 adds rehydration: for the first few turns after a checkpoint, retrieval source 6 is on, so a
@@ -169,3 +169,43 @@ jarring part of a checkpoint is the cliff, not the compression, and this turns t
 - More context means more ways to be confidently wrong from a stale match; the "may be stale"
   framing and the relevance floor are the mitigation, and the usefulness signal tells us if
   they're not enough.
+
+## Amendment 2026-12-09: a wider carry-over bridge
+
+Dogfooding showed the 6 turns / 3,000 tokens bridge still lost continuity at a checkpoint: a few long
+replies used the whole budget, and the newest turn was cut from its end, so the model saw the start
+of a reply and none of its conclusion. Extended now carries up to **16 turns / 5,000 tokens**, with
+**one turn at most 1,600 tokens** (`contextBudget.CarryOverMaxTurnTokens`). Standard stays 3 turns /
+500 tokens, uncapped, as it was.
+
+- **It is already a sliding window.** The bridge is the newest turns *before* `LastCheckpointAt`,
+  read fresh each turn. A checkpoint moves `LastCheckpointAt` to just after the reply that tripped
+  it, so the next window's bridge is the tail of the window just closed (and, when that window was
+  short, the turns before it), never a stale copy of the previous bridge. Whatever falls off is
+  always the oldest turn. No state is kept; the budget does the bounding.
+- **Raw turns, not a tool result.** The bridge stays ordinary history turns in the cacheable prefix,
+  after the summary and before the live window. A tool result (the `find_context` shape) was
+  considered and rejected: it would depend on the model choosing to call it, would sit outside the
+  cached prefix (a fresh read every turn), and would hand the model one blob of quoted text instead
+  of the user/assistant turns it continues from. `find_context` remains how it reaches turns older
+  than the bridge.
+- **Spending the budget.** Newest turns first; a turn over the per-turn cap, or over what is left,
+  is trimmed in the *middle* (start and end kept, `[… trimmed …]` between), the shorter side of the
+  turn is kept whole, and the older turns still get their share. The oldest turn that no longer fits
+  is carried trimmed only when at least 120 tokens remain, else the bridge ends there; it never
+  skips a turn to reach an older one. A trimmed message is a copy of the stored one, so its time,
+  id and `ExcludeFromMemory` flag still apply (the old trim dropped them).
+- **Fetch window.** The bridge reads `max(50, 4 × turns)` messages newest first, enough for the 16
+  turns (the standard 50 is unchanged).
+- **Unchanged:** an Advanced turn keeps the standard bridge; the checkpoint summarizer sees the
+  bridge as part of the turn's context, so the summary of a window can also draw on the tail of the
+  one before it; the summarizer eval (`summary_eval.go`) models the standard bridge.
+
+Measured on a local sample of real chat history (about 18,500 turns; aggregate figures only): a turn
+is a median of about 380 tokens (p90 940, p95 1,300, p99 2,400), so the 1,600 cap trims roughly 2% of
+turns. Replayed at about 590 checkpoints, 5,000 tokens carried a median of 12 turns whatever the turn
+cap; a cap of 12 bound at 56% of checkpoints, 16 at 32% and 20 at 14%, so 16 lets the token budget,
+not the count, decide for most chats. Standard's 3 turns / 500 tokens carried a median of 2.
+
+Open: the 5,000 and 1,600 are placeholders to tune on dogfooding (the X-ray shows the replayed turns);
+whether Standard should widen too is a cost question for the overlay's tier policy.
