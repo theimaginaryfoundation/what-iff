@@ -101,8 +101,8 @@ func (a *Agent) reportConfigurationFailure(c *chatContext, tool string, err erro
 	}
 	var failure *configurationError
 	if !errors.As(err, &failure) {
-		// The only unclassified errors here are locally generated validation errors.
-		failure = configurationFailure("validation", "invalid_arguments", err.Error(), nil)
+		// Fail closed if a future caller forgets to map an internal error.
+		failure = configurationFailure("operation", "unexpected_failure", "could not confirm that configuration was saved; check the saved list before retrying", err)
 	}
 	if a.logger != nil {
 		fields := []zap.Field{

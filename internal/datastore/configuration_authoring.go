@@ -85,7 +85,7 @@ func checkAgentModeSkills(ctx context.Context, tx *ent.Tx, userID uuid.UUID, ids
 
 // UpdateAgentMood is a field-specific update: it never writes the model, reasoning effort
 // or loop, even if a concurrent manual update changes them after our read.
-// Like CreateAgentMood, it can return ErrRitualNotFound or
+// Like CreateAgentMood, it can return ErrAgentModeSkillLimit, ErrRitualNotFound or
 // ErrAgentModeSkillNeedsManualAttachment before writing any requested changes.
 func (d *Datastore) UpdateAgentMood(ctx context.Context, userID, id uuid.UUID, patch models.AgentModePatch) (*models.Mood, error) {
 	if patch.RitualIDs != nil {

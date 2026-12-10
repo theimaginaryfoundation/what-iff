@@ -13,6 +13,8 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"github.com/theimaginaryfoundation/what-iff/internal/skills"
+	"go.uber.org/zap"
+	"go.uber.org/zap/zaptest/observer"
 )
 
 func TestConfigurationArgumentsRejectProtectedSettings(t *testing.T) {
@@ -154,6 +156,7 @@ func TestConfigurationFailureReportsSafePhaseAndCode(t *testing.T) {
 		{"storage lookup", a.configurationSaveError("update_mode", &datastore.AgentConfigurationStorageError{Phase: "lookup", Cause: errors.New(secret)}), "[lookup/lookup_failed]"},
 		{"wrapped sentinel", a.configurationSaveError("update_skill", fmt.Errorf("%s: %w", secret, datastore.ErrRitualNotFound)), "[lookup/skill_not_found]"},
 		{"limit", a.configurationSaveError("update_mode", datastore.ErrAgentModeSkillLimit), "[validation/skill_limit]"},
+		{"unclassified", errors.New(secret), "[operation/unexpected_failure]"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			err := a.reportConfigurationFailure(nil, "update_mode", tc.err)
@@ -181,4 +184,20 @@ func TestSkillPatchReportsSpecificTextValidation(t *testing.T) {
 	require.NoError(t, err)
 	_, err = parseAgentSkillPatch(args)
 	require.ErrorContains(t, err, "name exceeds")
+}
+
+func TestConfigurationDiagnosticLogDoesNotExposeCause(t *testing.T) {
+	core, logs := observer.New(zap.WarnLevel)
+	a := &Agent{logger: zap.New(core)}
+	const private = "private raw SQL value"
+	err := a.reportConfigurationFailure(nil, "create_skill", a.configurationSaveError("create_skill", fmt.Errorf("wrapped: %w", errors.New(private))))
+	require.ErrorContains(t, err, "[save/save_unconfirmed]")
+	entries := logs.All()
+	require.Len(t, entries, 1)
+	fields := entries[0].ContextMap()
+	require.Equal(t, "save", fields["phase"])
+	require.Equal(t, "save_unconfirmed", fields["code"])
+	require.Equal(t, "create_skill", fields["tool"])
+	require.Contains(t, fields, "cause_type")
+	require.NotContains(t, fmt.Sprint(fields), private)
 }
