@@ -236,3 +236,41 @@ func TestPlan_UserAndAssistantGetNoPage(t *testing.T) {
 		require.Equal(t, ActionCreate, got.Subjects[0].Action)
 	})
 }
+
+func TestPlan_CrossLinks(t *testing.T) {
+	t.Parallel()
+	t.Run("a line links the other subjects of the same save, and not its own", func(t *testing.T) {
+		t.Parallel()
+		res := Plan(PlanInput{Content: "Dana Lee prefers tea while working on Project Orchard", Scope: ScopeUser,
+			About: []string{"Dana Lee", "Project Orchard"}})
+		require.Len(t, res.Subjects, 2)
+		require.Equal(t, "- Dana Lee prefers tea while working on [[Project Orchard]]", res.Subjects[0].Body)
+		require.Equal(t, "- [[Dana Lee]] prefers tea while working on Project Orchard", res.Subjects[1].Body)
+	})
+	t.Run("a line links existing pages the conversation sees", func(t *testing.T) {
+		t.Parallel()
+		res := Plan(PlanInput{Content: "Dana moved to Lisbon with Alex Rivera", Scope: ScopeUser, About: []string{"Dana"},
+			Known: known("Alex Rivera", "Dana")})
+		require.Equal(t, "- Dana moved to Lisbon with [[Alex Rivera]]", res.Subjects[0].Body)
+	})
+	t.Run("an entity the page already links is not linked again", func(t *testing.T) {
+		t.Parallel()
+		res := Plan(PlanInput{Content: "Dana works with Alex Rivera", Scope: ScopeUser, About: []string{"Dana"},
+			Known: known("Alex Rivera"),
+			Pages: map[string]PageState{"dana": agentPage("- Dana met [[Alex Rivera]]")}})
+		require.Equal(t, ActionAppend, res.Subjects[0].Action)
+		require.Equal(t, "- Dana works with Alex Rivera", res.Subjects[0].Body)
+	})
+	t.Run("a fact already on the page is unchanged whatever its link markup", func(t *testing.T) {
+		t.Parallel()
+		res := Plan(PlanInput{Content: "Dana works with Alex Rivera", Scope: ScopeUser, About: []string{"Dana"},
+			Known: known("Alex Rivera"),
+			Pages: map[string]PageState{"dana": agentPage("- Dana works with [[Alex Rivera|Alex Rivera]]")}})
+		require.Equal(t, ActionUnchanged, res.Subjects[0].Action)
+	})
+	t.Run("a subject past the cap is not linked to", func(t *testing.T) {
+		t.Parallel()
+		res := Plan(PlanInput{Content: "Aaa knew Bbb, Ccc, Ddd", Scope: ScopeUser, About: []string{"Aaa", "Bbb", "Ccc", "Ddd"}})
+		require.Equal(t, "- Aaa knew [[Bbb]], [[Ccc]], Ddd", res.Subjects[0].Body)
+	})
+}

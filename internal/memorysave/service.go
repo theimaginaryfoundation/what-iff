@@ -22,7 +22,13 @@ type Store interface {
 	GetAgentEntity(ctx context.Context, userID, activePersonalityID uuid.UUID, key string) (*models.AgentEntity, error)
 	CreateAgentEntity(ctx context.Context, userID uuid.UUID, w models.AgentEntityWriter, key, body string) (*models.AgentEntity, error)
 	UpdateAgentEntity(ctx context.Context, userID uuid.UUID, w models.AgentEntityWriter, key string, change func(body string) (string, error)) (*models.AgentEntity, error)
+	// ListVisibleAgentEntities lists the pages the conversation sees (names only), so a page line
+	// can link to the ones it mentions.
+	ListVisibleAgentEntities(ctx context.Context, userID, activePersonalityID uuid.UUID, prefix string, limit int) ([]*models.AgentEntity, int, error)
 }
+
+// knownEntityScanMax bounds how many page names a save reads to link mentions.
+const knownEntityScanMax = 500
 
 // Embedder embeds a memory's text for recall.
 type Embedder func(ctx context.Context, text string) ([]float32, error)
@@ -162,6 +168,7 @@ func (s *Service) plan(ctx context.Context, req Request) (PlanResult, map[string
 	if probe.NoEntitiesReason != "" || len(probe.Subjects) == 0 {
 		return probe, failed
 	}
+	in.Known = s.knownEntities(ctx, req)
 	for _, sub := range probe.Subjects {
 		if sub.Key == "" || sub.Action == ActionSkip {
 			continue
@@ -177,6 +184,21 @@ func (s *Service) plan(ctx context.Context, req Request) (PlanResult, map[string
 		}
 	}
 	return Plan(in), failed
+}
+
+// knownEntities are the pages the conversation sees, for linking. A failed read means no automatic
+// links to existing pages, never a failed save.
+func (s *Service) knownEntities(ctx context.Context, req Request) []KnownEntity {
+	rows, _, err := s.store.ListVisibleAgentEntities(ctx, req.UserID, req.PersonalityID, "", knownEntityScanMax)
+	if err != nil {
+		s.logger.Warn("memorysave: could not list entity pages to link", zap.String("user_id", req.UserID.String()), zap.Error(err))
+		return nil
+	}
+	known := make([]KnownEntity, 0, len(rows))
+	for _, e := range rows {
+		known = append(known, KnownEntity{Key: e.Key, Title: e.Title})
+	}
+	return known
 }
 
 func (s *Service) fileUnder(ctx context.Context, req Request) ([]Outcome, string) {

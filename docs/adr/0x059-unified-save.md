@@ -86,6 +86,24 @@ A user edit in the Memories panel already clears both (ADR 0x034 §9), so existi
 
 On the page, a `[[Name]]` link to the page's own subject is written as plain text, so Dana's page does not link to itself.
 
+#### Cross-links
+
+Dogfooding showed saved pages standing alone: they named other people and projects in plain text, so entity lookup had nothing to follow.
+The system links them, not the model (#621).
+When the page line is built, the first mention of each other entity is written as `[[Name]]` (or `[[Name|as written]]` when the wording differs from the page's title).
+The entities it may link to are the pages the conversation can see, plus the other subjects of the same save, whose pages exist once the save is done.
+The stored memory is never rewritten, only the page line, so recall and embeddings are unaffected.
+
+To keep it from becoming noise:
+
+- a name is linked once per line and not again where the page already links it, so a page links an entity where it first says it;
+- at most four links a line, none inside code, an existing link or a URL;
+- a title that starts with a capital letter is linked only from a capitalised mention, and names under three characters are never linked;
+- a link the model wrote by hand is left as it is, and counts as the entity's link;
+- a fact that differs from one already on the page only in its link markup is the same fact.
+
+The tool wording also asks the model to write the other people and projects a fact turns on as `[[Name]]`, which is how a name with no page yet gets one (it counts toward the three subjects).
+
 ### 3. The result shows what happened
 
 The `create_memory` result keeps its fields (`success`, `memory_id`, `content`, `scope`) and adds `entities`: for each subject, the page name and what happened (`created`, `appended`, `unchanged`, `skipped`) with the reason.
@@ -139,3 +157,9 @@ The extraction loop's Tier 2 entity writes call this API, so automatic writes fo
 3. Is three subjects per memory the right limit?
 4. Should the extraction loop condense pages that get close to the cap, with a background model?
 5. Does each page need a short change history (what was appended, by which save, with undo) before the extraction loop writes pages unattended?
+6. Pages read like a log (#622). Is that structural? Yes: nothing in the save path ever composes a page, it only appends the memory's own sentence, so a page is the memories in the order they arrived.
+   The issue asks to observe first; this ADR does not change the shape yet.
+   If it persists, the sketch is a bounded "compose" step run when an append would take a page past a soft size (say 3,000 of its 5,000 characters), not on every save: a utility-model call that rewrites the page as a two-or-three sentence summary plus a deduplicated fact list.
+   It must keep every `[[link]]`, never run on a page the user edited last, fall back to the plain append on any failure or on output that drops a link or goes over the cap, and be undoable.
+   That last point is question 5 again, and it is why composing is not done here: it replaces agent-written text, so it needs the change history first.
+   Provenance (which memories a line came from) needs a place to live: a column or table of memory ids per page, since a marker inside the body would show to the user and the model.
