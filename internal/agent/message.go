@@ -1011,6 +1011,8 @@ type chatContext struct {
 	// Turn-scoped like offeredTools: a chatContext is built per turn, and prepareTurnMCPToolSpecs
 	// replaces the map whenever it builds the turn's tools.
 	withheldMCPTools map[string]string
+	// resolvedModelID is the model row selected for this turn, not the mutable thread selection.
+	resolvedModelID  uuid.UUID
 	model            string
 	modelProvider    string
 	// connection is the provider connection the model is reached through, for a
@@ -2680,7 +2682,12 @@ func (a *Agent) prepareChatContextOn(ctx context.Context, userID uuid.UUID, chat
 	// ExpressionsEnabled comes from the personality edge already eager-loaded by GetChat.
 	expressionsEnabled := parentChat.PersonalityExpressionsEnabled
 
+	var resolvedModelID uuid.UUID
+	if resolved.row != nil {
+		resolvedModelID = resolved.row.ID
+	}
 	return &chatContext{
+		resolvedModelID:        resolvedModelID,
 		userID:                 userID,
 		chat:                   parentChat,
 		memories:               memories,

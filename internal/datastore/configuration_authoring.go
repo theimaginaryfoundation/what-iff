@@ -1,0 +1,161 @@
+package datastore
+
+import (
+	"context"
+	"errors"
+
+	"github.com/google/uuid"
+	"github.com/theimaginaryfoundation/what-iff/ent"
+	entmood "github.com/theimaginaryfoundation/what-iff/ent/mood"
+	entritual "github.com/theimaginaryfoundation/what-iff/ent/ritual"
+	entuser "github.com/theimaginaryfoundation/what-iff/ent/user"
+	"github.com/theimaginaryfoundation/what-iff/internal/models"
+	"github.com/theimaginaryfoundation/what-iff/internal/skills"
+)
+
+// checkAgentModeSkills prevents a mode authoring call from bringing new connector-bearing
+// skills into scope indirectly. Existing attached skills may be retained or removed.
+func checkAgentModeSkills(ctx context.Context, tx *ent.Tx, userID uuid.UUID, ids, existing []uuid.UUID) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	rows, err := tx.Ritual.Query().Where(entritual.IDIn(ids...), entritual.HasOwnerWith(entuser.ID(userID))).WithMcpServers().All(ctx)
+	if err != nil {
+		return err
+	}
+	if len(rows) != len(ids) {
+		return ErrRitualNotFound
+	}
+	already := make(map[uuid.UUID]bool, len(existing))
+	for _, id := range existing {
+		already[id] = true
+	}
+	for _, row := range rows {
+		if !already[row.ID] && len(row.Edges.McpServers) != 0 {
+			return errors.New("attach skills with MCP connectors manually in mode settings")
+		}
+	}
+	return nil
+}
+
+// UpdateAgentMood is a field-specific update: it never writes the model, reasoning effort
+// or loop, even if a concurrent manual update changes them after our read.
+func (d *Datastore) UpdateAgentMood(ctx context.Context, userID, id uuid.UUID, patch models.AgentModePatch) (*models.Mood, error) {
+	tx, err := d.dbClient.Tx(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	row, err := tx.Mood.Query().Where(entmood.ID(id), entmood.HasOwnerWith(entuser.ID(userID))).WithRituals().Only(ctx)
+	if ent.IsNotFound(err) {
+		return nil, ErrMoodNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	update := tx.Mood.UpdateOneID(id)
+	if patch.Name != nil {
+		update.SetName(*patch.Name)
+	}
+	if patch.Description != nil {
+		update.SetDescription(*patch.Description)
+	}
+	if patch.PromptSnippet != nil {
+		update.SetPromptSnippet(*patch.PromptSnippet)
+	}
+	if patch.RitualIDs != nil {
+		old := make([]uuid.UUID, 0, len(row.Edges.Rituals))
+		for _, skill := range row.Edges.Rituals {
+			old = append(old, skill.ID)
+		}
+		if err := checkAgentModeSkills(ctx, tx, userID, *patch.RitualIDs, old); err != nil {
+			return nil, err
+		}
+		update.ClearRituals().AddRitualIDs((*patch.RitualIDs)...)
+	}
+	if _, err := update.Save(ctx); err != nil {
+		return nil, err
+	}
+	result, err := tx.Mood.Query().Where(entmood.ID(id)).WithImages().WithRituals().WithPersonalities().Only(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return toMoodModel(result), nil
+}
+
+// UpdateAgentSkill validates a merged snapshot with the existing skill rules but writes only
+// the requested instruction fields. Connector edges and allowed-tools metadata are untouched.
+func (d *Datastore) UpdateAgentSkill(ctx context.Context, userID, id uuid.UUID, patch models.AgentSkillPatch) (*models.Ritual, error) {
+	tx, err := d.dbClient.Tx(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	row, err := tx.Ritual.Query().Where(entritual.ID(id), entritual.HasOwnerWith(entuser.ID(userID))).Only(ctx)
+	if ent.IsNotFound(err) {
+		return nil, ErrRitualNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	req := toRitualModel(row)
+	if patch.Name != nil {
+		req.Name = *patch.Name
+	}
+	if patch.Description != nil {
+		req.Description = *patch.Description
+	}
+	if patch.Content != nil {
+		req.Content = *patch.Content
+	}
+	if patch.License != nil {
+		req.License = patch.License
+	}
+	if patch.Compatibility != nil {
+		req.Compatibility = patch.Compatibility
+	}
+	if err := skills.Normalize(req, false); err != nil {
+		return nil, err
+	}
+	update := tx.Ritual.UpdateOneID(id)
+	if patch.Name != nil {
+		update.SetName(req.Name)
+	}
+	if patch.Description != nil {
+		update.SetDescription(req.Description)
+	}
+	if patch.Content != nil {
+		update.SetContent(req.Content)
+	}
+	if patch.License != nil {
+		update.SetLicense(req.LicenseText())
+	}
+	if patch.Compatibility != nil {
+		update.SetCompatibility(req.CompatibilityText())
+	}
+	if _, err := update.Save(ctx); err != nil {
+		return nil, err
+	}
+	result, err := tx.Ritual.Query().Where(entritual.ID(id)).WithPersonality().WithMcpServers().Only(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return toRitualModel(result), nil
+}
+
+// AuditAgentConfiguration records successful configuration writes without copying instructions.
+func (d *Datastore) AuditAgentConfiguration(ctx context.Context, userID, chatID, id uuid.UUID, turnID, tool string, fields []string) {
+	d.writeAuditLog(ctx, auditEntry{
+		Category: "configuration",
+		Action: tool,
+		Message: "agent saved configuration",
+		SubjectUserID: &userID,
+		Metadata: map[string]any{"chat_id": chatID.String(), "turn_id": turnID, "id": id.String(), "fields": fields},
+	})
+}

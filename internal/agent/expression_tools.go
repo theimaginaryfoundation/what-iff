@@ -24,7 +24,13 @@ import (
 // liveUserOnlyTools are offered only on a turn the person is there for (an interactive web turn,
 // one with a promptJob): their result is something the person acts on in the chat, so a scheduled
 // run, a webhook or a relay-driven turn would leave it waiting for nobody.
-var liveUserOnlyTools = []string{agenttools.GenerateExpressionsToolSpec.Name}
+var liveUserOnlyTools = []string{
+	agenttools.GenerateExpressionsToolSpec.Name,
+	agenttools.CreateModeToolSpec.Name,
+	agenttools.UpdateModeToolSpec.Name,
+	agenttools.CreateSkillToolSpec.Name,
+	agenttools.UpdateSkillToolSpec.Name,
+}
 
 // disableLiveUserOnlyToolsWithoutHuman leaves liveUserOnlyTools out of a turn nobody is there for.
 // The handlers refuse there too.
