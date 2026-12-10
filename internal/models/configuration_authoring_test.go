@@ -11,6 +11,8 @@ import (
 // Exact field names and types are intentional. Any new field, embedding or type
 // change must be reviewed before expanding the agent's persistent write surface.
 func TestAgentConfigurationPatchFieldAllowlist(t *testing.T) {
+	// A typed nil pointer supplies its type without allocating a value.
+	// The same idiom below describes the pointer-to-UUID-slice patch field.
 	stringPointer := reflect.TypeOf((*string)(nil))
 	for _, tc := range []struct {
 		name string

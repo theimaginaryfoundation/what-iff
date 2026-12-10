@@ -82,10 +82,17 @@ func (d *Datastore) createMood(ctx context.Context, userID uuid.UUID, req models
 	if agent != nil {
 		personalityID = agent.personalityID
 	}
+	// Preserve the existing manual API errors; classify unexpected agent storage failures.
+	storageError := func(phase string, err error) error {
+		if agent != nil {
+			return agentConfigurationStorageError(phase, err)
+		}
+		return err
+	}
 	tx, err := d.dbClient.Tx(ctx)
 	if err != nil {
 		d.logger.Error(i18n.T("tx.start_failed"), zap.Error(err))
-		return nil, err
+		return nil, storageError("begin", err)
 	}
 	defer func() {
 		if v := recover(); v != nil {
@@ -171,7 +178,7 @@ func (d *Datastore) createMood(ctx context.Context, userID uuid.UUID, req models
 	created, err := create.Save(ctx)
 	if err != nil {
 		tx.Rollback()
-		return nil, err
+		return nil, storageError("write", err)
 	}
 
 	result, err := tx.Mood.Query().
@@ -182,11 +189,11 @@ func (d *Datastore) createMood(ctx context.Context, userID uuid.UUID, req models
 		Only(ctx)
 	if err != nil {
 		tx.Rollback()
-		return nil, err
+		return nil, storageError("readback", err)
 	}
 
 	if err := tx.Commit(); err != nil {
-		return nil, err
+		return nil, storageError("commit", err)
 	}
 	return toMoodModel(result), nil
 }

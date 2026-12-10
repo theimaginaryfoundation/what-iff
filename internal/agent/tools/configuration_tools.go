@@ -6,6 +6,8 @@ func configurationString(description string) map[string]interface{} {
 	return map[string]interface{}{"type": "string", "description": description}
 }
 
+// UUID strings are validated at runtime by configurationArgs.id and parseAgentModePatch.
+// Keep schema keywords compatible with the tool providers; format is not relied on for security.
 func configurationUUIDArray(description string) map[string]interface{} {
 	return map[string]interface{}{"type": "array", "items": map[string]interface{}{"type": "string"}, "description": description}
 }

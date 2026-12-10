@@ -154,6 +154,10 @@ func TestConfigurationFailureReportsSafePhaseAndCode(t *testing.T) {
 		{"save", a.configurationSaveError("create_mode", errors.New(secret)), "[save/save_unconfirmed]"},
 		{"lookup", a.configurationLookupError("create_mode", errors.New(secret), "model unavailable"), "[lookup/lookup_failed]"},
 		{"storage lookup", a.configurationSaveError("update_mode", &datastore.AgentConfigurationStorageError{Phase: "lookup", Cause: errors.New(secret)}), "[lookup/lookup_failed]"},
+		{"storage begin", a.configurationSaveError("update_mode", &datastore.AgentConfigurationStorageError{Phase: "begin", Cause: errors.New(secret)}), "[save/transaction_start_failed]"},
+		{"storage write", a.configurationSaveError("update_skill", &datastore.AgentConfigurationStorageError{Phase: "write", Cause: errors.New(secret)}), "[save/write_failed]"},
+		{"storage readback", a.configurationSaveError("update_skill", &datastore.AgentConfigurationStorageError{Phase: "readback", Cause: errors.New(secret)}), "[save/readback_failed]"},
+		{"storage commit", a.configurationSaveError("update_skill", &datastore.AgentConfigurationStorageError{Phase: "commit", Cause: errors.New(secret)}), "[save/commit_unconfirmed]"},
 		{"wrapped sentinel", a.configurationSaveError("update_skill", fmt.Errorf("%s: %w", secret, datastore.ErrRitualNotFound)), "[lookup/skill_not_found]"},
 		{"limit", a.configurationSaveError("update_mode", datastore.ErrAgentModeSkillLimit), "[validation/skill_limit]"},
 		{"unclassified", errors.New(secret), "[operation/unexpected_failure]"},
@@ -200,4 +204,24 @@ func TestConfigurationDiagnosticLogDoesNotExposeCause(t *testing.T) {
 	require.Equal(t, "create_skill", fields["tool"])
 	require.Contains(t, fields, "cause_type")
 	require.NotContains(t, fmt.Sprint(fields), private)
+}
+
+func TestConfigurationCauseTypesTracksNestedErrors(t *testing.T) {
+	const secret = "private error message"
+	nested := fmt.Errorf("outer: %w", &datastore.AgentConfigurationStorageError{
+		Phase: "write",
+		Cause: fmt.Errorf("inner: %w", errors.New(secret)),
+	})
+	types := configurationCauseTypes(nested)
+	require.Len(t, types, 4)
+	require.Contains(t, types, "*datastore.AgentConfigurationStorageError")
+	require.NotContains(t, fmt.Sprint(types), secret)
+
+	joined := errors.Join(nested, errors.New(secret))
+	require.Len(t, configurationCauseTypes(joined), 6)
+	var deep error = errors.New(secret)
+	for i := 0; i < 30; i++ {
+		deep = fmt.Errorf("wrap: %w", deep)
+	}
+	require.Len(t, configurationCauseTypes(deep), 16)
 }

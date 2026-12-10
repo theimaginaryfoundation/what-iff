@@ -31,13 +31,18 @@ type AgentConfigurationStorageError struct {
 	Cause error
 }
 
-func (e *AgentConfigurationStorageError) Error() string { return "configuration storage " + e.Phase + " failed" }
+func (e *AgentConfigurationStorageError) Error() string {
+	return "configuration storage " + e.Phase + " failed (see logs)"
+}
+
 func (e *AgentConfigurationStorageError) Unwrap() error { return e.Cause }
 
 func agentConfigurationStorageError(phase string, err error) error {
 	return &AgentConfigurationStorageError{Phase: phase, Cause: err}
 }
 
+// A single shared limit serves both the early tool check and this datastore check.
+// Keep the preflight at public datastore entry points to avoid opening an oversized query.
 func checkAgentModeSkillLimit(ids []uuid.UUID) error {
 	if len(ids) > models.MaxAgentModeSkillIDs {
 		return ErrAgentModeSkillLimit
@@ -45,8 +50,11 @@ func checkAgentModeSkillLimit(ids []uuid.UUID) error {
 	return nil
 }
 
-// rollbackAgentConfiguration ignores the expected post-commit rollback result.
+// rollbackAgentConfiguration ignores a nil transaction and the expected post-commit rollback result.
 func (d *Datastore) rollbackAgentConfiguration(tx *ent.Tx) {
+	if tx == nil {
+		return
+	}
 	if err := tx.Rollback(); err != nil && !errors.Is(err, sql.ErrTxDone) && d.logger != nil {
 		d.logger.Warn("configuration rollback failed", zap.String("error_type", fmt.Sprintf("%T", err)))
 	}
@@ -95,7 +103,7 @@ func (d *Datastore) UpdateAgentMood(ctx context.Context, userID, id uuid.UUID, p
 	}
 	tx, err := d.dbClient.Tx(ctx)
 	if err != nil {
-		return nil, err
+		return nil, agentConfigurationStorageError("begin", err)
 	}
 	defer d.rollbackAgentConfiguration(tx)
 	row, err := tx.Mood.Query().Where(entmood.ID(id), entmood.HasOwnerWith(entuser.ID(userID))).WithRituals().Only(ctx)
@@ -127,14 +135,14 @@ func (d *Datastore) UpdateAgentMood(ctx context.Context, userID, id uuid.UUID, p
 		update.ClearRituals().AddRitualIDs((*patch.RitualIDs)...)
 	}
 	if _, err := update.Save(ctx); err != nil {
-		return nil, err
+		return nil, agentConfigurationStorageError("write", err)
 	}
 	result, err := tx.Mood.Query().Where(entmood.ID(id)).WithImages().WithRituals().WithPersonalities().Only(ctx)
 	if err != nil {
-		return nil, err
+		return nil, agentConfigurationStorageError("readback", err)
 	}
 	if err := tx.Commit(); err != nil {
-		return nil, err
+		return nil, agentConfigurationStorageError("commit", err)
 	}
 	return toMoodModel(result), nil
 }
@@ -145,7 +153,7 @@ func (d *Datastore) UpdateAgentMood(ctx context.Context, userID, id uuid.UUID, p
 func (d *Datastore) UpdateAgentSkill(ctx context.Context, userID, id uuid.UUID, patch models.AgentSkillPatch) (*models.Ritual, error) {
 	tx, err := d.dbClient.Tx(ctx)
 	if err != nil {
-		return nil, err
+		return nil, agentConfigurationStorageError("begin", err)
 	}
 	defer d.rollbackAgentConfiguration(tx)
 	row, err := tx.Ritual.Query().Where(entritual.ID(id), entritual.HasOwnerWith(entuser.ID(userID))).Only(ctx)
@@ -193,14 +201,14 @@ func (d *Datastore) UpdateAgentSkill(ctx context.Context, userID, id uuid.UUID, 
 		update.SetCompatibility(req.CompatibilityText())
 	}
 	if _, err := update.Save(ctx); err != nil {
-		return nil, err
+		return nil, agentConfigurationStorageError("write", err)
 	}
 	result, err := tx.Ritual.Query().Where(entritual.ID(id)).WithPersonality().WithMcpServers().Only(ctx)
 	if err != nil {
-		return nil, err
+		return nil, agentConfigurationStorageError("readback", err)
 	}
 	if err := tx.Commit(); err != nil {
-		return nil, err
+		return nil, agentConfigurationStorageError("commit", err)
 	}
 	return toRitualModel(result), nil
 }
@@ -208,6 +216,7 @@ func (d *Datastore) UpdateAgentSkill(ctx context.Context, userID, id uuid.UUID, 
 // AuditAgentConfiguration records successful configuration writes without copying instructions.
 // Like the other agent audit helpers, this is best-effort after commit: writeAuditLog
 // logs storage failures, but they must not turn an already committed save into a retry.
+// The agent supplies a bounded post-commit context; writeAuditLog uses it for the database call.
 func (d *Datastore) AuditAgentConfiguration(ctx context.Context, userID, chatID, id uuid.UUID, turnID, tool string, kind models.AgentConfigurationKind, fields []string) {
 	d.writeAuditLog(ctx, auditEntry{
 		Category:      "configuration",
