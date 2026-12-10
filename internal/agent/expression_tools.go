@@ -27,6 +27,8 @@ import (
 // to attended requests, even though they do not require an approval prompt.
 var liveUserOnlyTools = []string{
 	agenttools.GenerateExpressionsToolSpec.Name,
+	// Security policy: these persist account configuration without a confirmation card.
+	// The handler also refuses unattended turns; keep both enforcement layers.
 	agenttools.CreateModeToolSpec.Name,
 	agenttools.UpdateModeToolSpec.Name,
 	agenttools.CreateSkillToolSpec.Name,

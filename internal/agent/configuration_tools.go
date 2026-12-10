@@ -9,6 +9,7 @@ import (
 	"io"
 	"sort"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/theimaginaryfoundation/what-iff/internal/agent/tools"
@@ -18,24 +19,38 @@ import (
 	"go.uber.org/zap"
 )
 
+// Mode-specific byte ceilings bound tool input. Skill ceilings are derived from the
+// canonical skills.Normalize limits (rune limits permit up to UTFMax bytes per rune).
+const (
+	maxConfigurationArgsBytes = 128 * 1024
+	maxModeNameBytes          = 256
+	maxModeDescriptionBytes   = 4096
+	maxModePromptBytes        = 64 * 1024
+	maxModeSkillIDs           = 100
+	maxConfigurationIDBytes   = 64
+)
+
 type configurationArgs map[string]json.RawMessage
 
 // Decode exact allowed keys (including case) rather than accepting the permissive
 // case-insensitive aliases of encoding/json structs. No duplicate or null fields.
 func parseConfigurationArgs(input []byte, spec tools.FunctionToolSpec) (configurationArgs, error) {
-	if len(input) > 128*1024 {
+	if len(input) > maxConfigurationArgsBytes {
 		return nil, errors.New("configuration arguments too large")
 	}
 	dec := json.NewDecoder(bytes.NewReader(input))
 	start, err := dec.Token()
-	if err != nil || start != json.Delim('{') {
+	if err != nil {
+		return nil, errors.New("malformed configuration JSON")
+	}
+	if start != json.Delim('{') {
 		return nil, errors.New("expected a configuration object")
 	}
 	args := configurationArgs{}
 	for dec.More() {
 		key, err := dec.Token()
 		if err != nil {
-			return nil, errors.New("invalid configuration arguments")
+			return nil, errors.New("malformed configuration JSON")
 		}
 		name, ok := key.(string)
 		if !ok {
@@ -48,13 +63,16 @@ func parseConfigurationArgs(input []byte, spec tools.FunctionToolSpec) (configur
 			return nil, errors.New("duplicate configuration field")
 		}
 		var value json.RawMessage
-		if err := dec.Decode(&value); err != nil || bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
-			return nil, errors.New("invalid or null configuration value")
+		if err := dec.Decode(&value); err != nil {
+			return nil, errors.New("malformed configuration JSON value")
+		}
+		if bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
+			return nil, errors.New("null configuration values are not allowed")
 		}
 		args[name] = value
 	}
 	if _, err := dec.Token(); err != nil {
-		return nil, errors.New("invalid configuration object")
+		return nil, errors.New("malformed configuration JSON object")
 	}
 	if _, err := dec.Token(); err != io.EOF {
 		return nil, errors.New("unexpected trailing configuration arguments")
@@ -81,13 +99,13 @@ func (args configurationArgs) stringField(key string, limit int, requireNonEmpty
 		return nil, fmt.Errorf("%s must not be empty", key)
 	}
 	if len(value) > limit {
-		return nil, fmt.Errorf("invalid %s length", key)
+		return nil, fmt.Errorf("%s exceeds %d bytes", key, limit)
 	}
 	return &value, nil
 }
 
 func (args configurationArgs) id(key string) (uuid.UUID, error) {
-	value, err := args.stringField(key, 64, true)
+	value, err := args.stringField(key, maxConfigurationIDBytes, true)
 	if err != nil || value == nil {
 		return uuid.Nil, fmt.Errorf("valid %s is required", key)
 	}
@@ -114,20 +132,22 @@ func configurationStringValue(s *string) string {
 	return *s
 }
 
+// Omission preserves a field; parseConfigurationArgs has already rejected null.
+// Empty name is invalid, but empty description/prompt or skill list deliberately clears it.
 func parseAgentModePatch(args configurationArgs) (patch models.AgentModePatch, err error) {
-	if patch.Name, err = args.stringField("name", 256, true); err != nil {
+	if patch.Name, err = args.stringField("name", maxModeNameBytes, true); err != nil {
 		return
 	}
-	if patch.Description, err = args.stringField("description", 4096, false); err != nil {
+	if patch.Description, err = args.stringField("description", maxModeDescriptionBytes, false); err != nil {
 		return
 	}
-	if patch.PromptSnippet, err = args.stringField("prompt_snippet", 64*1024, false); err != nil {
+	if patch.PromptSnippet, err = args.stringField("prompt_snippet", maxModePromptBytes, false); err != nil {
 		return
 	}
 	if raw, ok := args["skill_ids"]; ok {
 		var ids []uuid.UUID
-		if err = json.Unmarshal(raw, &ids); err != nil || len(ids) > 100 {
-			return patch, errors.New("skill_ids must be an array of at most 100 UUIDs")
+		if err = json.Unmarshal(raw, &ids); err != nil || len(ids) > maxModeSkillIDs {
+			return patch, fmt.Errorf("skill_ids must be an array of at most %d UUIDs", maxModeSkillIDs)
 		}
 		seen := map[uuid.UUID]bool{}
 		for _, id := range ids {
@@ -141,20 +161,22 @@ func parseAgentModePatch(args configurationArgs) (patch models.AgentModePatch, e
 	return
 }
 
+// Null is disallowed by parseConfigurationArgs. Required skill text cannot be empty;
+// an explicit empty license or compatibility clears only that optional field.
 func parseAgentSkillPatch(args configurationArgs) (patch models.AgentSkillPatch, err error) {
-	if patch.Name, err = args.stringField("name", 1024, true); err != nil {
+	if patch.Name, err = args.stringField("name", skills.MaxNameLen*utf8.UTFMax, true); err != nil {
 		return
 	}
-	if patch.Description, err = args.stringField("description", 4096, true); err != nil {
+	if patch.Description, err = args.stringField("description", skills.MaxDescriptionLen*utf8.UTFMax, true); err != nil {
 		return
 	}
-	if patch.Content, err = args.stringField("content", 64*1024, true); err != nil {
+	if patch.Content, err = args.stringField("content", skills.MaxBodyBytes, true); err != nil {
 		return
 	}
-	if patch.License, err = args.stringField("license", 2000, false); err != nil {
+	if patch.License, err = args.stringField("license", skills.MaxLicenseLen*utf8.UTFMax, false); err != nil {
 		return
 	}
-	patch.Compatibility, err = args.stringField("compatibility", 2000, false)
+	patch.Compatibility, err = args.stringField("compatibility", skills.MaxCompatibilityLen*utf8.UTFMax, false)
 	return
 }
 
@@ -200,6 +222,7 @@ func (a *Agent) authorConfiguration(ctx context.Context, c *chatContext, tool st
 	owner := c.chat.UserID
 	var id uuid.UUID
 	var result map[string]any
+	kind := models.AgentConfigurationMode
 	if tool == tools.CreateModeToolSpec.Name || tool == tools.UpdateModeToolSpec.Name {
 		patch, err := parseAgentModePatch(args)
 		if err != nil {
@@ -239,6 +262,7 @@ func (a *Agent) authorConfiguration(ctx context.Context, c *chatContext, tool st
 		id = saved.ID
 		result = map[string]any{"mode_id": id, "name": saved.Name, "recommended_model": saved.RecommendedModel, "agent_loop": saved.AgentLoop, "reasoning_effort": saved.ReasoningEffort, "skill_ids": saved.RitualIDs, "activation_changed": false}
 	} else {
+		kind = models.AgentConfigurationSkill
 		patch, err := parseAgentSkillPatch(args)
 		if err != nil {
 			return "", err
@@ -284,7 +308,8 @@ func (a *Agent) authorConfiguration(ctx context.Context, c *chatContext, tool st
 		id = saved.ID
 		result = map[string]any{"skill_id": id, "name": saved.Name, "slug": saved.Slug, "personality_id": saved.PersonalityID}
 	}
-	a.ds.AuditAgentConfiguration(ctx, owner, c.chat.ID, id, c.turnID, tool, args.fields())
+	// The save is committed; audit is best-effort and reports failures internally.
+	a.ds.AuditAgentConfiguration(ctx, owner, c.chat.ID, id, c.turnID, tool, kind, args.fields())
 	result["success"] = true
 	out, err := json.Marshal(result)
 	return string(out), err
@@ -300,13 +325,25 @@ func (a *Agent) configurationLookupError(tool string, err error, message string)
 		return context.DeadlineExceeded
 	}
 	if a.logger != nil {
-		a.logger.Warn("configuration operation failed", zap.String("tool", tool), zap.String("error_type", fmt.Sprintf("%T", err)))
+		cause := errors.Unwrap(err)
+		if cause == nil {
+			cause = err
+		}
+		a.logger.Warn("configuration operation failed",
+			zap.String("tool", tool),
+			zap.String("error_type", fmt.Sprintf("%T", err)),
+			zap.String("cause_type", fmt.Sprintf("%T", cause)))
 	}
 	return errors.New(message)
 }
 
+// Cancellation and deadline errors must remain recognizable to the turn loop.
 func (a *Agent) configurationSaveError(tool string, err error) error {
 	switch {
+	case errors.Is(err, context.Canceled):
+		return context.Canceled
+	case errors.Is(err, context.DeadlineExceeded):
+		return context.DeadlineExceeded
 	case errors.Is(err, datastore.ErrMoodNotFound):
 		return errors.New("mode not found or not accessible")
 	case errors.Is(err, datastore.ErrRitualNotFound):

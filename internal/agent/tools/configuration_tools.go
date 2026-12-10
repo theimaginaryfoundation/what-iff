@@ -1,7 +1,17 @@
 package tools
 
+// Keep the tool descriptions and property allowlists in sync with authorConfiguration,
+// UpdateAgentMood and UpdateAgentSkill. These guarantees are enforced server-side.
 func configurationString(description string) map[string]interface{} {
 	return map[string]interface{}{"type": "string", "description": description}
+}
+
+func configurationUUIDArray(description string) map[string]interface{} {
+	return map[string]interface{}{"type": "array", "items": map[string]interface{}{"type": "string"}, "description": description}
+}
+
+func configurationBoolean(description string) map[string]interface{} {
+	return map[string]interface{}{"type": "boolean", "description": description}
 }
 
 func modeAuthorSpec(name string, create bool) FunctionToolSpec {
@@ -9,7 +19,7 @@ func modeAuthorSpec(name string, create bool) FunctionToolSpec {
 		"name":           configurationString("Mode name."),
 		"description":    configurationString("When to use the mode."),
 		"prompt_snippet": configurationString("Behavior instructions."),
-		"skill_ids":      map[string]interface{}{"type": "array", "items": map[string]interface{}{"type": "string"}, "description": "Owned skill UUIDs. On edit, replaces the entire skill list; omit to preserve it. An empty array removes ALL attached skills; send it only when the user explicitly requests that. New connector-bearing skills must be attached manually."},
+		"skill_ids":      configurationUUIDArray("Owned skill UUIDs. On edit, replaces the entire skill list; omit to preserve it. An empty array removes ALL attached skills; send it only when the user explicitly requests that. New connector-bearing skills must be attached manually."),
 	}
 	required := []string{"name", "prompt_snippet"}
 	description := "Create a reusable mode only when the user asks. The current turn's model and agent loop are saved by the server. Does not activate it."
@@ -32,7 +42,7 @@ func skillAuthorSpec(name string, create bool) FunctionToolSpec {
 	required := []string{"name", "description", "content"}
 	description := "Create a reusable skill only when the user asks. Defaults to the current personality; use global only if explicitly requested. Does not grant permissions or load the skill."
 	if create {
-		props["global"] = map[string]interface{}{"type": "boolean", "description": "Create an account-wide skill instead of a personality skill."}
+		props["global"] = configurationBoolean("Create an account-wide skill instead of a personality skill.")
 	} else {
 		props["skill_id"] = configurationString("Skill UUID from list(kind=skills).")
 		required = []string{"skill_id"}
@@ -42,8 +52,8 @@ func skillAuthorSpec(name string, create bool) FunctionToolSpec {
 }
 
 var (
-	CreateModeToolSpec = modeAuthorSpec("create_mode", true)
-	UpdateModeToolSpec = modeAuthorSpec("update_mode", false)
+	CreateModeToolSpec  = modeAuthorSpec("create_mode", true)
+	UpdateModeToolSpec  = modeAuthorSpec("update_mode", false)
 	CreateSkillToolSpec = skillAuthorSpec("create_skill", true)
 	UpdateSkillToolSpec = skillAuthorSpec("update_skill", false)
 )

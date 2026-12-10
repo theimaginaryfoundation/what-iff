@@ -1,3 +1,6 @@
+// Configuration authoring patches are intentionally narrower than ordinary API DTOs.
+// Do not embed full mode or skill models or add metered, permission, or scope fields.
+// TestAgentConfigurationPatchFieldAllowlist guards this security boundary.
 package models
 
 import "github.com/google/uuid"
@@ -18,3 +21,10 @@ type AgentSkillPatch struct {
 	License       *string
 	Compatibility *string
 }
+
+type AgentConfigurationKind string
+
+const (
+	AgentConfigurationMode  AgentConfigurationKind = "mode"
+	AgentConfigurationSkill AgentConfigurationKind = "skill"
+)

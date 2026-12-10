@@ -15,10 +15,14 @@ import (
 
 // ErrAgentModeSkillNeedsManualAttachment distinguishes valid connector-bearing skills
 // from nonexistent or inaccessible skills. Only the user may attach a new one to a mode.
+// Both CreateAgentMood and UpdateAgentMood can return this error.
 var ErrAgentModeSkillNeedsManualAttachment = errors.New("attach connector-bearing skill manually in mode settings")
 
 // checkAgentModeSkills prevents a mode authoring call from bringing new connector-bearing
 // skills into scope indirectly. Existing attached skills may be retained or removed.
+// SECURITY: existing must be the complete, authoritative set of attached skill IDs read
+// from the owned mode in this same transaction, never from caller input, a cache, or a
+// filtered listing. Pass nil only when creating a mode that has no existing attachments.
 func checkAgentModeSkills(ctx context.Context, tx *ent.Tx, userID uuid.UUID, ids, existing []uuid.UUID) error {
 	if len(ids) == 0 {
 		return nil
@@ -44,6 +48,8 @@ func checkAgentModeSkills(ctx context.Context, tx *ent.Tx, userID uuid.UUID, ids
 
 // UpdateAgentMood is a field-specific update: it never writes the model, reasoning effort
 // or loop, even if a concurrent manual update changes them after our read.
+// Like CreateAgentMood, it can return ErrRitualNotFound or
+// ErrAgentModeSkillNeedsManualAttachment before writing any requested changes.
 func (d *Datastore) UpdateAgentMood(ctx context.Context, userID, id uuid.UUID, patch models.AgentModePatch) (*models.Mood, error) {
 	tx, err := d.dbClient.Tx(ctx)
 	if err != nil {
@@ -68,6 +74,7 @@ func (d *Datastore) UpdateAgentMood(ctx context.Context, userID, id uuid.UUID, p
 		update.SetPromptSnippet(*patch.PromptSnippet)
 	}
 	if patch.RitualIDs != nil {
+		// Use the complete relationship from the authoritative owner-scoped query above.
 		old := make([]uuid.UUID, 0, len(row.Edges.Rituals))
 		for _, skill := range row.Edges.Rituals {
 			old = append(old, skill.ID)
@@ -106,7 +113,8 @@ func (d *Datastore) UpdateAgentSkill(ctx context.Context, userID, id uuid.UUID, 
 	if err != nil {
 		return nil, err
 	}
-	// Validate the merged instruction fields with the same rules as creation.
+	// toRitualModel copies the persisted text and slug needed for normalization.
+	// Validate the merged instruction fields without deriving or changing the stored slug.
 	req := toRitualModel(row)
 	if patch.Name != nil {
 		req.Name = *patch.Name
@@ -156,11 +164,9 @@ func (d *Datastore) UpdateAgentSkill(ctx context.Context, userID, id uuid.UUID, 
 }
 
 // AuditAgentConfiguration records successful configuration writes without copying instructions.
-func (d *Datastore) AuditAgentConfiguration(ctx context.Context, userID, chatID, id uuid.UUID, turnID, tool string, fields []string) {
-	kind := "mode"
-	if tool == "create_skill" || tool == "update_skill" {
-		kind = "skill"
-	}
+// Like the other agent audit helpers, this is best-effort after commit: writeAuditLog
+// logs storage failures, but they must not turn an already committed save into a retry.
+func (d *Datastore) AuditAgentConfiguration(ctx context.Context, userID, chatID, id uuid.UUID, turnID, tool string, kind models.AgentConfigurationKind, fields []string) {
 	d.writeAuditLog(ctx, auditEntry{
 		Category:      "configuration",
 		Action:        tool,

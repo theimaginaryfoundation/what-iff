@@ -55,6 +55,8 @@ func (d *Datastore) CreateMood(ctx context.Context, userID uuid.UUID, req models
 }
 
 // CreateAgentMood atomically saves the trusted turn model and attaches the mode to its personality.
+// Unlike manual CreateMood, it requires the model and explicit loop resolved by the
+// agent's modeTurnDefaults; never allow authoring to fall back to Auto.
 func (d *Datastore) CreateAgentMood(ctx context.Context, userID, personalityID uuid.UUID, model string, req models.CreateMoodRequest) (*models.Mood, error) {
 	if model == "" || req.AgentLoop == nil {
 		return nil, ErrInvalidRequestBody
@@ -62,6 +64,10 @@ func (d *Datastore) CreateAgentMood(ctx context.Context, userID, personalityID u
 	return d.createMood(ctx, userID, req, model, personalityID, true)
 }
 
+// createMood shares ordinary ownership and image/skill validation. The agent path
+// additionally prohibits attaching new connector-bearing skills, supplies a trusted
+// model, and validates the requested personality's ownership before attaching it.
+// Manual creation retains the existing schema defaults and attachment behavior.
 func (d *Datastore) createMood(ctx context.Context, userID uuid.UUID, req models.CreateMoodRequest, model string, personalityID uuid.UUID, agent bool) (*models.Mood, error) {
 	tx, err := d.dbClient.Tx(ctx)
 	if err != nil {
