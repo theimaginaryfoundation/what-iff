@@ -8,6 +8,7 @@ import (
 	"io"
 	"sort"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
@@ -26,10 +27,14 @@ const (
 	maxConfigurationIDBytes   = 64
 )
 
+const configurationAuditTimeout = 2 * time.Second
+
 type configurationArgs map[string]json.RawMessage
 
-// Decode exact allowed keys (including case) rather than accepting the permissive
-// case-insensitive aliases of encoding/json structs. No duplicate or null fields.
+// This parser is specific to the four flat configuration tool schemas: string and
+// boolean fields and arrays of UUID strings only. It is not a general schema validator.
+// The patch parsers validate the values; this layer checks exact keys, required fields,
+// duplicates and nulls. Nested objects need a separately reviewed schema and parser.
 func parseConfigurationArgs(input []byte, spec tools.FunctionToolSpec) (configurationArgs, error) {
 	if len(input) > maxConfigurationArgsBytes {
 		return nil, configurationFailure("validation", "arguments_too_large", fmt.Sprintf("configuration arguments exceed %d bytes; shorten the request", maxConfigurationArgsBytes), nil)
@@ -147,6 +152,7 @@ func parseAgentModePatch(args configurationArgs) (patch models.AgentModePatch, e
 		if err = json.Unmarshal(raw, &ids); err != nil {
 			return patch, configurationFailure("validation", "invalid_skill_ids", "skill_ids must be an array of UUIDs", err)
 		}
+		// Early feedback uses the same shared limit as the datastore boundary.
 		if len(ids) > models.MaxAgentModeSkillIDs {
 			return patch, configurationFailure("validation", "skill_limit", fmt.Sprintf("a mode can contain at most %d agent-selected skills", models.MaxAgentModeSkillIDs), nil)
 		}
@@ -262,8 +268,12 @@ func (a *Agent) authorConfiguration(ctx context.Context, c *chatContext, tool st
 	if err != nil {
 		return "", err
 	}
-	// The save is committed; audit is best-effort and reports failures internally.
-	a.ds.AuditAgentConfiguration(ctx, c.chat.UserID, c.chat.ID, id, c.turnID, tool, kind, args.fields())
+	// The save is committed. Audit failure is logged internally, never returned as a
+	// failed save. Preserve request values but bound the post-commit attempt independently
+	// of turn cancellation so an audit outage cannot indefinitely delay confirmation.
+	auditCtx, cancelAudit := context.WithTimeout(context.WithoutCancel(ctx), configurationAuditTimeout)
+	defer cancelAudit()
+	a.ds.AuditAgentConfiguration(auditCtx, c.chat.UserID, c.chat.ID, id, c.turnID, tool, kind, args.fields())
 	result["success"] = true
 	out, err := json.Marshal(result)
 	if err != nil {

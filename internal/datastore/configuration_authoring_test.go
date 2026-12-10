@@ -75,3 +75,8 @@ func TestAgentModeSkillLimitBeforeStorage(t *testing.T) {
 	require.ErrorIs(t, checkAgentModeSkills(ctx, nil, owner, ids, nil), ErrAgentModeSkillLimit)
 	require.NoError(t, checkAgentModeSkillLimit(ids[:models.MaxAgentModeSkillIDs]))
 }
+
+func TestRollbackAgentConfigurationAcceptsNil(t *testing.T) {
+	ds := &Datastore{}
+	require.NotPanics(t, func() { ds.rollbackAgentConfiguration(nil) })
+}
