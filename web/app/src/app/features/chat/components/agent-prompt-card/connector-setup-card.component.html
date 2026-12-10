@@ -1,0 +1,79 @@
+<div class="setup">
+  <strong>Assistant-suggested connector: {{ payload().title }}</strong>
+  <p>{{ payload().message }}</p>
+  <p><strong>Credential destination: {{ endpointOrigin() || 'Invalid server address' }}</strong></p>
+  <p class="endpoint">{{ payload().url }}</p>
+  @if (!allowed()) {
+    <p role="alert">Connector access is unavailable for this account. Open Tools to check access.</p>
+  } @else if (!endpointOrigin()) {
+    <p role="alert" class="error">Invalid connector address. Setup is blocked. Ask the assistant for a valid HTTPS endpoint without credentials, query or fragment. Do not enter credentials for this address.</p>
+  } @else if (!endpointConfirmed()) {
+    <p role="alert">The assistant's name and address are suggestions, not verified provider identities. Check the exact address against the provider's official documentation. A look-alike site could steal a token. Do not enter credentials for an unfamiliar host.</p>
+    <button type="button" class="primary" [disabled]="busy()" (click)="confirmEndpoint()">I verified this server address</button>
+  } @else if (!saved()) {
+    <p>Credentials entered here go to the connector API, not your personality. Only use credentials issued for the confirmed destination.</p>
+    <button type="button" [disabled]="busy()" (click)="findExisting()">Find existing connectors</button>
+    @for (item of existing(); track item.id) {
+      <button type="button" [disabled]="busy()" (click)="useExisting(item)">Use existing: {{ item.name }} ({{ item.auth_mode }})</button>
+    }
+    <label>Authentication
+      <select [value]="mode()" (change)="changeMode($any($event.target).value)" [disabled]="busy()">
+        <option value="oauth">OAuth</option><option value="header">Header token or public server</option>
+      </select>
+    </label>
+    @if (mode() === 'oauth') {
+      <label><input type="checkbox" [checked]="manual()" (change)="manual.set($any($event.target).checked)" [disabled]="busy()"> Enter OAuth endpoints by hand</label>
+      @if (!manual()) {
+        <button type="button" [disabled]="busy()" (click)="discover()">Check server</button>
+        @if (discovery(); as d) {
+          <p>Server-reported identity: {{ d.resource_name || d.resource }}</p>
+          <p>Server-reported issuer: {{ d.issuer }}</p>
+          <p class="endpoint">Authorization endpoint: {{ d.authorization_endpoint }}</p>
+          <p class="endpoint">Token endpoint: {{ d.token_endpoint }}</p>
+          <p>Verify these addresses against the provider's documentation before continuing. Discovery does not prove ownership of the named service.</p>
+          <p>Permissions: {{ d.scopes?.join(' ') || 'Provider defaults' }}</p>
+          <p>Client registration: {{ d.registration }}</p>
+        }
+      } @else {
+        <label>Authorization URL<input [value]="authUrl()" (input)="authUrl.set($any($event.target).value)" [disabled]="busy()"></label>
+        <label>Token URL<input [value]="tokenUrl()" (input)="tokenUrl.set($any($event.target).value)" [disabled]="busy()"></label>
+        <label>Scopes (space separated)<input [value]="scopes()" (input)="scopes.set($any($event.target).value)" [disabled]="busy()"></label>
+      }
+      @if (manual() || discovery()?.registration === 'manual') {
+        <p>Register your OAuth app with the provider using this exact redirect URI:</p>
+        <button type="button" [disabled]="busy()" (click)="loadRedirect()">Show redirect URI</button>
+        @if (redirect()) { <p class="endpoint">{{ redirect() }}</p> }
+        <label>Client ID<input [value]="clientId()" (input)="clientId.set($any($event.target).value)" [disabled]="busy()"></label>
+        <label>Client secret (if required)<input type="password" autocomplete="off" [value]="secret()" (input)="secret.set($any($event.target).value)" [disabled]="busy()"></label>
+      }
+    } @else {
+      <label>Authorization header value sent to {{ endpointOrigin() }} (include Bearer if required; blank for a public server)
+        <input type="password" autocomplete="off" [value]="token()" (input)="token.set($any($event.target).value)" [disabled]="busy()">
+      </label>
+    }
+    <button type="button" class="primary" [disabled]="busy() || !canCreate()" (click)="create()">Create connector</button>
+  } @else {
+    <p>Saved connector: {{ saved()?.name }}. This card does not change its new-thread defaults.</p>
+    @if (saved()?.auth_mode === 'oauth') {
+      <button type="button" [disabled]="busy()" (click)="prepareSignIn()">Prepare provider sign-in</button>
+      @if (signInUrl(); as url) {
+        <p>Authorization provider: {{ signInOrigin() }}</p>
+        <a [href]="url" target="_blank" rel="noopener noreferrer">Open provider sign-in in a new tab</a>
+        <p>After approving access, return to this tab and check the connection.</p>
+      }
+    }
+    <button type="button" [disabled]="busy()" (click)="test()">Check connection</button>
+    @if (verified()) {
+      <p>Connection successful. Tools discovered: {{ toolCount() }}.</p>
+      @if (chatId()) {
+        <button type="button" class="primary" [disabled]="busy()" (click)="attach()">Attach to this conversation</button>
+      } @else {
+        <p>Connector saved. Open a conversation to attach it from Tools.</p>
+      }
+    }
+    <p>If you dismiss this card, the saved connector remains in Tools.</p>
+  }
+  @if (error()) { <p role="alert" class="error">{{ error() }}</p> }
+  @if (busy()) { <p role="status">Working…</p> }
+  <a href="/integrations" target="_blank" rel="noopener noreferrer">Open full connector settings</a>
+</div>

@@ -620,7 +620,7 @@ func (a *Agent) refreshMCPScope(ctx context.Context, chatCtx *chatContext) {
 		loadedByServer = map[uuid.UUID][]string{}
 	}
 	chatCtx.mcpRitualIDs = ritualIDs
-	chatCtx.setMCPServerCache(servers, loadedByServer)
+	chatCtx.setMCPServerCache(chatCtx.filterConnectorSetupScope(servers), loadedByServer)
 }
 
 // skillConnectorInventories lists each of the skill's connectors with its discoverable tools and
@@ -634,6 +634,7 @@ func (a *Agent) skillConnectorInventories(ctx context.Context, chatCtx *chatCont
 		a.logger.Warn("skills: failed to list a skill's connectors", zap.String("ritual_id", r.ID.String()), zap.Error(err))
 		return nil
 	}
+	servers = chatCtx.filterConnectorSetupScope(servers)
 	if len(servers) == 0 {
 		return nil
 	}

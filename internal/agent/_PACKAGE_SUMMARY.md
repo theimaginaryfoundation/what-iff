@@ -553,3 +553,8 @@ Subpackages: `provider/` (model context & SDK mapping), `tools/` (per-tool imple
 ## Related documentation
 
 - [Architecture summary](../../docs/ARCHITECTURE_SUMMARY.md) — **Agent layer**, **Model context and providers**, **When to build `ResponseNewParams` by hand**.
+
+- `setup_connector` is an attended, non-sandbox proposal; the web card requires confirmation of the assistant-suggested endpoint before credential entry, creation or discovery.
+  Its response carries only the user's action and never credentials.
+  From the time the card opens (including dismissal or expiry), the turn's MCP scope is frozen; `enable_connectors` refuses before approval or attachment until the next turn.
+  Already-in-scope connectors remain available, and normal same-turn enabling is unchanged on turns that have not shown a setup card.

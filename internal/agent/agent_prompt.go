@@ -270,6 +270,10 @@ func validatePromptResponse(payload models.AgentPromptPayload, resp models.Agent
 		return resp, fmt.Errorf("%w: action must be accept, decline or cancel", ErrInvalidPromptResponse)
 	}
 	out := models.AgentPromptResponse{Action: resp.Action, Note: truncatePromptText(resp.Note)}
+	if payload.Kind == models.AgentPromptKindConnectorSetup {
+		// Connector prompts return only the person's action, never arbitrary text or credentials.
+		return models.AgentPromptResponse{Action: resp.Action}, nil
+	}
 	if resp.Action != models.AgentPromptAccept {
 		return out, nil
 	}

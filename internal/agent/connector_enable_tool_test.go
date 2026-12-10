@@ -326,3 +326,27 @@ func manyIDs(n int) []string {
 	}
 	return out
 }
+
+func TestEnableConnectors_DeferredAfterSetupCard(t *testing.T) {
+	h := newConnectorHarness(t)
+	// The setup card freezes scope even if the person dismissed it. Neither
+	// ordinary nor pre-approved enable calls may attach or register tools.
+	h.chatCtx.connectorSetupScope = map[uuid.UUID]struct{}{h.gmail.ID: {}}
+	for _, id := range []uuid.UUID{h.cal.ID, h.linear.ID} {
+		o := wait(t, h.enable(t, id))
+		require.ErrorIs(t, o.err, errConnectorEnableDeferred)
+	}
+	assert.Empty(t, h.store.adds)
+	assert.Empty(t, h.store.audits)
+	assert.Nil(t, h.a.otherConnectorsForList(h.chatCtx))
+	select {
+	case <-h.prompts.created:
+		t.Fatal("a deferred enable must not prompt")
+	default:
+	}
+	// A fresh turn has no frozen scope and preserves the pre-approved flow.
+	h.chatCtx.connectorSetupScope = nil
+	o := wait(t, h.enable(t, h.linear.ID))
+	require.NoError(t, o.err)
+	assert.Equal(t, []uuid.UUID{h.linear.ID}, h.store.adds)
+}

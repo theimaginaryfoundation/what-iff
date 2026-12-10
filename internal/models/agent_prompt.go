@@ -30,6 +30,7 @@ const (
 	AgentPromptKindApproval       = modeltypes.AgentPromptKindApproval
 	AgentPromptKindForm           = modeltypes.AgentPromptKindForm
 	AgentPromptKindURL            = modeltypes.AgentPromptKindURL
+	AgentPromptKindConnectorSetup = modeltypes.AgentPromptKindConnectorSetup
 	AgentPromptPending            = modeltypes.AgentPromptPending
 	AgentPromptAnswered           = modeltypes.AgentPromptAnswered
 	AgentPromptExpired            = modeltypes.AgentPromptExpired
