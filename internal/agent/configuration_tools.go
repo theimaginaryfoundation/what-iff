@@ -12,8 +12,10 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/theimaginaryfoundation/what-iff/internal/agent/tools"
+	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"github.com/theimaginaryfoundation/what-iff/internal/skills"
+	"go.uber.org/zap"
 )
 
 type configurationArgs map[string]json.RawMessage
@@ -40,7 +42,7 @@ func parseConfigurationArgs(input []byte, spec tools.FunctionToolSpec) (configur
 			return nil, errors.New("invalid configuration field")
 		}
 		if _, ok := spec.Properties[name]; !ok {
-			return nil, errors.New("unsupported configuration field; model, loop and permissions are not editable")
+			return nil, errors.New("unsupported configuration field")
 		}
 		if _, ok := args[name]; ok {
 			return nil, errors.New("duplicate configuration field")
@@ -65,7 +67,7 @@ func parseConfigurationArgs(input []byte, spec tools.FunctionToolSpec) (configur
 	return args, nil
 }
 
-func (args configurationArgs) stringField(key string, limit int) (*string, error) {
+func (args configurationArgs) stringField(key string, limit int, requireNonEmpty bool) (*string, error) {
 	raw, ok := args[key]
 	if !ok {
 		return nil, nil
@@ -75,14 +77,17 @@ func (args configurationArgs) stringField(key string, limit int) (*string, error
 		return nil, fmt.Errorf("%s must be a string", key)
 	}
 	value = strings.TrimSpace(value)
-	if len(value) > limit || (key == "name" && value == "") {
+	if requireNonEmpty && value == "" {
+		return nil, fmt.Errorf("%s must not be empty", key)
+	}
+	if len(value) > limit {
 		return nil, fmt.Errorf("invalid %s length", key)
 	}
 	return &value, nil
 }
 
 func (args configurationArgs) id(key string) (uuid.UUID, error) {
-	value, err := args.stringField(key, 64)
+	value, err := args.stringField(key, 64, true)
 	if err != nil || value == nil {
 		return uuid.Nil, fmt.Errorf("valid %s is required", key)
 	}
@@ -110,13 +115,13 @@ func configurationStringValue(s *string) string {
 }
 
 func parseAgentModePatch(args configurationArgs) (patch models.AgentModePatch, err error) {
-	if patch.Name, err = args.stringField("name", 256); err != nil {
+	if patch.Name, err = args.stringField("name", 256, true); err != nil {
 		return
 	}
-	if patch.Description, err = args.stringField("description", 4096); err != nil {
+	if patch.Description, err = args.stringField("description", 4096, false); err != nil {
 		return
 	}
-	if patch.PromptSnippet, err = args.stringField("prompt_snippet", 64*1024); err != nil {
+	if patch.PromptSnippet, err = args.stringField("prompt_snippet", 64*1024, false); err != nil {
 		return
 	}
 	if raw, ok := args["skill_ids"]; ok {
@@ -137,19 +142,19 @@ func parseAgentModePatch(args configurationArgs) (patch models.AgentModePatch, e
 }
 
 func parseAgentSkillPatch(args configurationArgs) (patch models.AgentSkillPatch, err error) {
-	if patch.Name, err = args.stringField("name", 1024); err != nil {
+	if patch.Name, err = args.stringField("name", 1024, true); err != nil {
 		return
 	}
-	if patch.Description, err = args.stringField("description", 4096); err != nil {
+	if patch.Description, err = args.stringField("description", 4096, true); err != nil {
 		return
 	}
-	if patch.Content, err = args.stringField("content", 64*1024); err != nil {
+	if patch.Content, err = args.stringField("content", 64*1024, true); err != nil {
 		return
 	}
-	if patch.License, err = args.stringField("license", 2000); err != nil {
+	if patch.License, err = args.stringField("license", 2000, false); err != nil {
 		return
 	}
-	patch.Compatibility, err = args.stringField("compatibility", 2000)
+	patch.Compatibility, err = args.stringField("compatibility", 2000, false)
 	return
 }
 
@@ -168,6 +173,9 @@ func modeTurnDefaults(c *chatContext) (string, models.TurnSettingValues, error) 
 	return c.resolvedModelID.String(), values, nil
 }
 
+// authorConfiguration performs direct writes only on attended, non-sandboxed turns.
+// Tool descriptions require a user request; no extra approval prompt is used. The
+// field allowlists and datastore patches protect settings and never activate a mode.
 func (a *Agent) authorConfiguration(ctx context.Context, c *chatContext, tool string, input []byte) (string, error) {
 	if c == nil || c.chat == nil || c.chat.IsSandboxed() || !c.attended() || a.ds == nil {
 		return "", errors.New("configuration can only be saved in an attended, non-sandboxed chat")
@@ -204,7 +212,7 @@ func (a *Agent) authorConfiguration(ctx context.Context, c *chatContext, tool st
 				return "", err
 			}
 			if err := a.ds.CheckUserCanUseModel(ctx, owner, c.resolvedModelID); err != nil {
-				return "", errors.New("the current model is not available for a saved mode")
+				return "", a.configurationLookupError(tool, err, "the current model is not available for a saved mode")
 			}
 			req := models.CreateMoodRequest{Name: configurationStringValue(patch.Name), Description: configurationStringValue(patch.Description), PromptSnippet: configurationStringValue(patch.PromptSnippet), TurnSettingValues: values}
 			if patch.RitualIDs != nil {
@@ -212,9 +220,10 @@ func (a *Agent) authorConfiguration(ctx context.Context, c *chatContext, tool st
 			}
 			saved, err = a.ds.CreateAgentMood(ctx, owner, c.chat.PersonalityID, model, req)
 			if err != nil {
-				return "", err
+				return "", a.configurationSaveError(tool, err)
 			}
 		} else {
+			// Parsing already requires the target ID, so one key alone is not an edit.
 			if len(args) == 1 {
 				return "", errors.New("provide at least one field to edit")
 			}
@@ -224,7 +233,7 @@ func (a *Agent) authorConfiguration(ctx context.Context, c *chatContext, tool st
 			}
 			saved, err = a.ds.UpdateAgentMood(ctx, owner, id, patch)
 			if err != nil {
-				return "", err
+				return "", a.configurationSaveError(tool, err)
 			}
 		}
 		id = saved.ID
@@ -247,7 +256,7 @@ func (a *Agent) authorConfiguration(ctx context.Context, c *chatContext, tool st
 				personalityID = uuid.Nil
 			} else if personalityID != uuid.Nil {
 				if _, err := a.ds.GetPersonality(ctx, owner, personalityID); err != nil {
-					return "", errors.New("current personality is not available")
+					return "", a.configurationLookupError(tool, err, "current personality is not available")
 				}
 			}
 			req := models.Ritual{Name: configurationStringValue(patch.Name), Description: configurationStringValue(patch.Description), Content: configurationStringValue(patch.Content), License: patch.License, Compatibility: patch.Compatibility, PersonalityID: personalityID}
@@ -256,9 +265,10 @@ func (a *Agent) authorConfiguration(ctx context.Context, c *chatContext, tool st
 			}
 			saved, err = a.ds.CreateRitual(ctx, owner, req)
 			if err != nil {
-				return "", err
+				return "", a.configurationSaveError(tool, err)
 			}
 		} else {
+			// Parsing already requires the target ID, so one key alone is not an edit.
 			if len(args) == 1 {
 				return "", errors.New("provide at least one field to edit")
 			}
@@ -268,7 +278,7 @@ func (a *Agent) authorConfiguration(ctx context.Context, c *chatContext, tool st
 			}
 			saved, err = a.ds.UpdateAgentSkill(ctx, owner, id, patch)
 			if err != nil {
-				return "", err
+				return "", a.configurationSaveError(tool, err)
 			}
 		}
 		id = saved.ID
@@ -278,4 +288,40 @@ func (a *Agent) authorConfiguration(ctx context.Context, c *chatContext, tool st
 	result["success"] = true
 	out, err := json.Marshal(result)
 	return string(out), err
+}
+
+// configurationLookupError preserves cancellation and logs only the operation and error type.
+// Driver errors may contain configuration text or other sensitive values.
+func (a *Agent) configurationLookupError(tool string, err error, message string) error {
+	if errors.Is(err, context.Canceled) {
+		return context.Canceled
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return context.DeadlineExceeded
+	}
+	if a.logger != nil {
+		a.logger.Warn("configuration operation failed", zap.String("tool", tool), zap.String("error_type", fmt.Sprintf("%T", err)))
+	}
+	return errors.New(message)
+}
+
+func (a *Agent) configurationSaveError(tool string, err error) error {
+	switch {
+	case errors.Is(err, datastore.ErrMoodNotFound):
+		return errors.New("mode not found or not accessible")
+	case errors.Is(err, datastore.ErrRitualNotFound):
+		return errors.New("skill not found or not accessible")
+	case errors.Is(err, datastore.ErrPersonalityNotFound):
+		return errors.New("personality not found or not accessible")
+	case errors.Is(err, datastore.ErrRitualSlugTaken):
+		return errors.New("another skill already uses that slug")
+	case errors.Is(err, datastore.ErrAgentModeSkillNeedsManualAttachment):
+		return errors.New("this skill has MCP connectors; attach it manually in mode settings")
+	case errors.Is(err, datastore.ErrInvalidRequestBody):
+		return errors.New("invalid configuration request")
+	case errors.Is(err, skills.ErrInvalid):
+		return errors.New("skill instructions or metadata failed validation")
+	default:
+		return a.configurationLookupError(tool, err, "could not save configuration")
+	}
 }

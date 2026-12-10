@@ -130,11 +130,15 @@ func (d *Datastore) createMood(ctx context.Context, userID uuid.UUID, req models
 		SetName(req.Name).
 		SetDescription(req.Description).
 		SetPromptSnippet(req.PromptSnippet).
-		SetRecommendedModel(model).
 		SetOwnerID(userID).
 		SetNillableReasoningEffort(entEffort[entmood.ReasoningEffort](req.ReasoningEffort)).
 		SetNillableAgentLoop(entLoop[entmood.AgentLoop](req.AgentLoop))
 
+	// Only agent creation supplies a model. Manual creation keeps the schema's
+	// existing default (empty means Auto), rather than explicitly setting it.
+	if model != "" {
+		create.SetRecommendedModel(model)
+	}
 	if len(req.ImageIDs) > 0 {
 		create.AddImageIDs(req.ImageIDs...)
 	}
