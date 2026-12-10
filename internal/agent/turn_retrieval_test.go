@@ -86,8 +86,13 @@ func (f *fakeRetrievalStore) GetRelatedMemories(_ context.Context, _, _ uuid.UUI
 }
 
 func (f *fakeRetrievalStore) ListChatRetrievedRefs(ctx context.Context, _, _ uuid.UUID, since *time.Time, _ int, _ uuid.UUID) ([]string, error) {
-	f.wait(ctx, "window")
 	f.windowSince = since
+	// Like the other sources: a lookup whose context ended fails. Returning the refs anyway races
+	// wait(), which keeps what lands at the deadline, so a "late lookup excludes nothing" case
+	// would sometimes exclude after all.
+	if err := f.wait(ctx, "window"); err != nil {
+		return nil, err
+	}
 	return f.windowRefs, nil
 }
 
