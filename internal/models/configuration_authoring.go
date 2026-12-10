@@ -1,6 +1,7 @@
 // Configuration authoring patches are intentionally narrower than ordinary API DTOs.
 // Do not embed full mode or skill models or add metered, permission, or scope fields.
-// TestAgentConfigurationPatchFieldAllowlist guards this security boundary.
+// TestAgentConfigurationPatchFieldAllowlist guards this security boundary; any change
+// to these DTOs requires a security review of the tool and datastore allowlists.
 package models
 
 import "github.com/google/uuid"
@@ -28,3 +29,7 @@ const (
 	AgentConfigurationMode  AgentConfigurationKind = "mode"
 	AgentConfigurationSkill AgentConfigurationKind = "skill"
 )
+
+// MaxAgentModeSkillIDs bounds agent attachment writes at both input and storage boundaries.
+// Manual mode editing retains its existing limits.
+const MaxAgentModeSkillIDs = 100

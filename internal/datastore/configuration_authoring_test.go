@@ -55,3 +55,23 @@ func TestAgentModePatchPreservesMeteredSettings(t *testing.T) {
 		require.Nil(t, updated.ReasoningEffort)
 	})
 }
+
+func TestAgentModeSkillLimitBeforeStorage(t *testing.T) {
+	// No datastore or transaction is initialized: validation must reject before
+	// reaching either a query or a transaction start.
+	ds := &Datastore{}
+	ctx := context.Background()
+	owner := uuid.New()
+	ids := make([]uuid.UUID, models.MaxAgentModeSkillIDs+1)
+	loop := models.AgentLoopStandard
+	_, err := ds.CreateAgentMood(ctx, owner, uuid.Nil, uuid.NewString(), models.CreateMoodRequest{
+		Name:              "Too many",
+		RitualIDs:         ids,
+		TurnSettingValues: models.TurnSettingValues{AgentLoop: &loop},
+	})
+	require.ErrorIs(t, err, ErrAgentModeSkillLimit)
+	_, err = ds.UpdateAgentMood(ctx, owner, uuid.New(), models.AgentModePatch{RitualIDs: &ids})
+	require.ErrorIs(t, err, ErrAgentModeSkillLimit)
+	require.ErrorIs(t, checkAgentModeSkills(ctx, nil, owner, ids, nil), ErrAgentModeSkillLimit)
+	require.NoError(t, checkAgentModeSkillLimit(ids[:models.MaxAgentModeSkillIDs]))
+}
