@@ -2683,6 +2683,7 @@ func (a *Agent) prepareChatContextOn(ctx context.Context, userID uuid.UUID, chat
 	expressionsEnabled := parentChat.PersonalityExpressionsEnabled
 
 	// Snapshot for configuration authoring only; inference still uses the resolved route.
+	// A fallback name without a persisted row is valid for inference but not mode creation.
 	var resolvedModelID uuid.UUID
 	if resolved.row != nil {
 		resolvedModelID = resolved.row.ID

@@ -96,3 +96,45 @@ func TestModePatchOmittedVersusEmptySkills(t *testing.T) {
 	_, err = parseAgentModePatch(args)
 	require.EqualError(t, err, "name must not be empty")
 }
+
+func TestConfigurationArgumentErrorCategories(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		raw  string
+		want string
+	}{
+		{"malformed", "{", "malformed configuration JSON object"},
+		{"unsupported", "{\"model\":\"opus\"}", "unsupported configuration field"},
+		{"duplicate", "{\"name\":\"a\",\"name\":\"b\"}", "duplicate configuration field"},
+		{"null", "{\"name\":null}", "null configuration values are not allowed"},
+		{"trailing", "{} {}", "unexpected trailing configuration arguments"},
+		{"non_object", "[]", "expected a configuration object"},
+		{"required", "{}", "name is required"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := parseConfigurationArgs([]byte(tc.raw), tools.CreateModeToolSpec)
+			require.EqualError(t, err, tc.want)
+		})
+	}
+}
+
+// An exact allowlist makes any new tool property an intentional, reviewed change.
+func TestConfigurationToolPropertyAllowlist(t *testing.T) {
+	for _, tc := range []struct {
+		spec tools.FunctionToolSpec
+		want []string
+	}{
+		{tools.CreateModeToolSpec, []string{"name", "description", "prompt_snippet", "skill_ids"}},
+		{tools.UpdateModeToolSpec, []string{"mode_id", "name", "description", "prompt_snippet", "skill_ids"}},
+		{tools.CreateSkillToolSpec, []string{"name", "description", "content", "license", "compatibility", "global"}},
+		{tools.UpdateSkillToolSpec, []string{"skill_id", "name", "description", "content", "license", "compatibility"}},
+	} {
+		t.Run(tc.spec.Name, func(t *testing.T) {
+			keys := make([]string, 0, len(tc.spec.Properties))
+			for key := range tc.spec.Properties {
+				keys = append(keys, key)
+			}
+			require.ElementsMatch(t, tc.want, keys)
+		})
+	}
+}
