@@ -13,6 +13,10 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/skills"
 )
 
+// ErrAgentModeSkillNeedsManualAttachment distinguishes valid connector-bearing skills
+// from nonexistent or inaccessible skills. Only the user may attach a new one to a mode.
+var ErrAgentModeSkillNeedsManualAttachment = errors.New("attach connector-bearing skill manually in mode settings")
+
 // checkAgentModeSkills prevents a mode authoring call from bringing new connector-bearing
 // skills into scope indirectly. Existing attached skills may be retained or removed.
 func checkAgentModeSkills(ctx context.Context, tx *ent.Tx, userID uuid.UUID, ids, existing []uuid.UUID) error {
@@ -32,7 +36,7 @@ func checkAgentModeSkills(ctx context.Context, tx *ent.Tx, userID uuid.UUID, ids
 	}
 	for _, row := range rows {
 		if !already[row.ID] && len(row.Edges.McpServers) != 0 {
-			return errors.New("attach skills with MCP connectors manually in mode settings")
+			return ErrAgentModeSkillNeedsManualAttachment
 		}
 	}
 	return nil
@@ -87,7 +91,8 @@ func (d *Datastore) UpdateAgentMood(ctx context.Context, userID, id uuid.UUID, p
 }
 
 // UpdateAgentSkill validates a merged snapshot with the existing skill rules but writes only
-// the requested instruction fields. Connector edges and allowed-tools metadata are untouched.
+// the requested instruction fields. Connector edges, scope, executable files and
+// allowed-tools metadata are untouched; the caller maps storage errors to safe tool errors.
 func (d *Datastore) UpdateAgentSkill(ctx context.Context, userID, id uuid.UUID, patch models.AgentSkillPatch) (*models.Ritual, error) {
 	tx, err := d.dbClient.Tx(ctx)
 	if err != nil {
@@ -101,6 +106,7 @@ func (d *Datastore) UpdateAgentSkill(ctx context.Context, userID, id uuid.UUID, 
 	if err != nil {
 		return nil, err
 	}
+	// Validate the merged instruction fields with the same rules as creation.
 	req := toRitualModel(row)
 	if patch.Name != nil {
 		req.Name = *patch.Name
@@ -151,11 +157,15 @@ func (d *Datastore) UpdateAgentSkill(ctx context.Context, userID, id uuid.UUID, 
 
 // AuditAgentConfiguration records successful configuration writes without copying instructions.
 func (d *Datastore) AuditAgentConfiguration(ctx context.Context, userID, chatID, id uuid.UUID, turnID, tool string, fields []string) {
+	kind := "mode"
+	if tool == "create_skill" || tool == "update_skill" {
+		kind = "skill"
+	}
 	d.writeAuditLog(ctx, auditEntry{
-		Category: "configuration",
-		Action: tool,
-		Message: "agent saved configuration",
+		Category:      "configuration",
+		Action:        tool,
+		Message:       "agent saved configuration",
 		SubjectUserID: &userID,
-		Metadata: map[string]any{"chat_id": chatID.String(), "turn_id": turnID, "id": id.String(), "fields": fields},
+		Metadata:      map[string]any{"kind": kind, "chat_id": chatID.String(), "turn_id": turnID, "id": id.String(), "fields": fields},
 	})
 }

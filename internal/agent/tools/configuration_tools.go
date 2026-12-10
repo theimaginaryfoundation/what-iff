@@ -6,10 +6,10 @@ func configurationString(description string) map[string]interface{} {
 
 func modeAuthorSpec(name string, create bool) FunctionToolSpec {
 	props := map[string]interface{}{
-		"name": configurationString("Mode name."),
-		"description": configurationString("When to use the mode."),
+		"name":           configurationString("Mode name."),
+		"description":    configurationString("When to use the mode."),
 		"prompt_snippet": configurationString("Behavior instructions."),
-		"skill_ids": map[string]interface{}{"type": "array", "items": map[string]interface{}{"type": "string"}, "description": "Owned skill UUIDs. On edit, replaces the skill list; omit to preserve it. New connector-bearing skills must be attached manually."},
+		"skill_ids":      map[string]interface{}{"type": "array", "items": map[string]interface{}{"type": "string"}, "description": "Owned skill UUIDs. On edit, replaces the entire skill list; omit to preserve it. An empty array removes ALL attached skills; send it only when the user explicitly requests that. New connector-bearing skills must be attached manually."},
 	}
 	required := []string{"name", "prompt_snippet"}
 	description := "Create a reusable mode only when the user asks. The current turn's model and agent loop are saved by the server. Does not activate it."
@@ -23,10 +23,10 @@ func modeAuthorSpec(name string, create bool) FunctionToolSpec {
 
 func skillAuthorSpec(name string, create bool) FunctionToolSpec {
 	props := map[string]interface{}{
-		"name": configurationString("Skill name."),
-		"description": configurationString("When to use the skill."),
-		"content": configurationString("Reusable skill instructions in Markdown."),
-		"license": configurationString("Optional license."),
+		"name":          configurationString("Skill name."),
+		"description":   configurationString("When to use the skill."),
+		"content":       configurationString("Reusable skill instructions in Markdown."),
+		"license":       configurationString("Optional license."),
 		"compatibility": configurationString("Optional compatibility information."),
 	}
 	required := []string{"name", "description", "content"}

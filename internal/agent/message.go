@@ -1012,9 +1012,9 @@ type chatContext struct {
 	// replaces the map whenever it builds the turn's tools.
 	withheldMCPTools map[string]string
 	// resolvedModelID is the model row selected for this turn, not the mutable thread selection.
-	resolvedModelID  uuid.UUID
-	model            string
-	modelProvider    string
+	resolvedModelID uuid.UUID
+	model           string
+	modelProvider   string
 	// connection is the provider connection the model is reached through, for a
 	// model from OpenRouter, a local server or a Custom server (ADR 0x027); nil
 	// for a model on a built-in provider's own path.
@@ -2682,6 +2682,7 @@ func (a *Agent) prepareChatContextOn(ctx context.Context, userID uuid.UUID, chat
 	// ExpressionsEnabled comes from the personality edge already eager-loaded by GetChat.
 	expressionsEnabled := parentChat.PersonalityExpressionsEnabled
 
+	// Snapshot for configuration authoring only; inference still uses the resolved route.
 	var resolvedModelID uuid.UUID
 	if resolved.row != nil {
 		resolvedModelID = resolved.row.ID
