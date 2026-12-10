@@ -38,6 +38,8 @@ export interface OnboardingState {
   catalogue?: OnboardingCatalogue;
   /** The chosen starter's chips; absent means the app's generic set. */
   starters?: OnboardingStarter[];
+  /** Onboarding is over and the deployment still has a catalogue: an account with no personalities may start over. */
+  can_restart?: boolean;
 }
 
 export interface OnboardingChoice {

@@ -23,6 +23,8 @@ type fakeStore struct {
 	records    []datastore.OnboardingChoiceRecord
 	releases   int
 	defaultErr error
+	// hasPersonality makes RestartOnboarding refuse, as the datastore does for an account that has one.
+	hasPersonality bool
 }
 
 func newFakeStore() *fakeStore {
@@ -92,6 +94,17 @@ func (f *fakeStore) SkipOnboarding(_ context.Context, userID uuid.UUID) error {
 		return datastore.ErrOnboardingNotPending
 	}
 	st.Status = datastore.OnboardingSkipped
+	return nil
+}
+
+func (f *fakeStore) RestartOnboarding(_ context.Context, userID uuid.UUID) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	st := f.states[userID]
+	if f.hasPersonality || st == nil || !(st.Status == datastore.OnboardingSkipped || (st.Status == datastore.OnboardingChosen && st.PersonalityID != nil)) {
+		return datastore.ErrOnboardingNotRestartable
+	}
+	*st = datastore.OnboardingState{Status: datastore.OnboardingPending}
 	return nil
 }
 
@@ -475,6 +488,63 @@ func TestSkip(t *testing.T) {
 	}
 	if _, err := s.Choose(context.Background(), user, "pip"); !errors.Is(err, ErrNotPending) {
 		t.Fatalf("a skipped account cannot choose, got %v", err)
+	}
+}
+
+func TestRestart(t *testing.T) {
+	ctx := context.Background()
+	store := newFakeStore()
+	user := uuid.New()
+	store.pending(user)
+	s := service(store, Config{}, staticSource(testCatalogue()), nil)
+
+	if err := s.Restart(ctx, user); !errors.Is(err, ErrNotRestartable) {
+		t.Fatalf("a pending account has nothing to restart, got %v", err)
+	}
+	if _, err := s.Choose(ctx, user, "pip"); err != nil {
+		t.Fatal(err)
+	}
+	st, _ := s.State(ctx, user)
+	if !st.CanRestart {
+		t.Fatal("a chosen account with its starter recorded can restart")
+	}
+	store.hasPersonality = true
+	if err := s.Restart(ctx, user); !errors.Is(err, ErrNotRestartable) {
+		t.Fatalf("an account with a personality cannot restart, got %v", err)
+	}
+	store.hasPersonality = false
+	if err := s.Restart(ctx, user); err != nil {
+		t.Fatal(err)
+	}
+	st, _ = s.State(ctx, user)
+	if st.Status != "pending" || st.Catalogue == nil || st.CanRestart {
+		t.Fatalf("restart reopens the chooser: %+v", st)
+	}
+	// The same chooser is usable again, and a skipped account can restart too.
+	if err := s.Skip(ctx, user); err != nil {
+		t.Fatal(err)
+	}
+	if st, _ = s.State(ctx, user); !st.CanRestart {
+		t.Fatal("a skipped account can restart")
+	}
+	if err := s.Restart(ctx, user); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Choose(ctx, user, "pip"); err != nil {
+		t.Fatalf("choose after restart: %v", err)
+	}
+}
+
+func TestRestartNeedsACatalogue(t *testing.T) {
+	store := newFakeStore()
+	user := uuid.New()
+	store.states[user] = &datastore.OnboardingState{Status: datastore.OnboardingSkipped}
+	s := service(store, Config{Mode: ModeOff}, nil, nil)
+	if err := s.Restart(context.Background(), user); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("want ErrUnavailable, got %v", err)
+	}
+	if st, _ := s.State(context.Background(), user); st.CanRestart {
+		t.Fatal("no catalogue, no restart")
 	}
 }
 

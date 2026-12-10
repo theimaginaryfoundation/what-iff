@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/theimaginaryfoundation/what-iff/ent"
+	"github.com/theimaginaryfoundation/what-iff/ent/personality"
 	"github.com/theimaginaryfoundation/what-iff/ent/user"
 	"github.com/theimaginaryfoundation/what-iff/ent/userpreference"
 )
@@ -194,6 +195,54 @@ func (d *Datastore) SkipOnboarding(ctx context.Context, userID uuid.UUID) error 
 		Category:      auditCategoryOnboarding,
 		Action:        "skipped",
 		Message:       "onboarding skipped: the account sets things up itself",
+		SubjectUserID: &subject,
+	})
+	return nil
+}
+
+// ErrOnboardingNotRestartable is returned when restarting an account whose onboarding is not
+// over yet (pending, or a choice still installing), was never offered, or that has a personality.
+var ErrOnboardingNotRestartable = errors.New("onboarding cannot be restarted for this account")
+
+// RestartOnboarding puts a finished onboarding (chosen with its starter recorded, or skipped)
+// back to pending, so an account left with no personalities can pick a starter again. It refuses
+// while the account has any personality, and while a choice is still installing (chosen, no
+// starter recorded yet): that install owns the row until it records or releases it.
+func (d *Datastore) RestartOnboarding(ctx context.Context, userID uuid.UUID) error {
+	has, err := d.dbClient.Personality.Query().Where(personality.HasUserWith(user.ID(userID))).Exist(ctx)
+	if err != nil {
+		return fmt.Errorf("restart onboarding: check personalities: %w", err)
+	}
+	if has {
+		return ErrOnboardingNotRestartable
+	}
+	n, err := d.dbClient.UserPreference.Update().
+		Where(
+			userpreference.HasUserWith(user.ID(userID)),
+			userpreference.Or(
+				userpreference.OnboardingStatusEQ(userpreference.OnboardingStatusSkipped),
+				userpreference.And(
+					userpreference.OnboardingStatusEQ(userpreference.OnboardingStatusChosen),
+					userpreference.StarterPersonalityIDNotNil(),
+				),
+			),
+		).
+		SetOnboardingStatus(userpreference.OnboardingStatusPending).
+		ClearStarterOptionID().
+		ClearStarterPersonalityID().
+		SetOnboardingUpdatedAt(time.Now()).
+		Save(ctx)
+	if err != nil {
+		return fmt.Errorf("restart onboarding: %w", err)
+	}
+	if n == 0 {
+		return ErrOnboardingNotRestartable
+	}
+	subject := userID
+	d.writeAuditLog(ctx, auditEntry{
+		Category:      auditCategoryOnboarding,
+		Action:        "restarted",
+		Message:       "onboarding restarted: the account has no personalities and is choosing a starter again",
 		SubjectUserID: &subject,
 	})
 	return nil

@@ -23,6 +23,11 @@
         Generate a personality
       </button>
       <button type="button" class="welcome__secondary" (click)="createManually.emit()">Create manually</button>
+      @if (canChooseStarter()) {
+        <button type="button" class="welcome__secondary" (click)="chooseStarter.emit()" data-testid="welcome-choose-starter">
+          Pick a starter
+        </button>
+      }
       <app-marketplace-browse-link kind="personality" variant="welcome" />
     </div>
     <p class="welcome__hint">Generate asks a few quick questions and builds one for you, in about two minutes.</p>

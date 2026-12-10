@@ -5630,6 +5630,61 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/onboarding/restart": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start onboarding over
+         * @description Puts an account that finished onboarding (chose a starter, or skipped) back to pending, so one that deleted its only personality can pick a starter again. Refused while the account has any personality, or while a choice is still installing. `can_restart` on the account's onboarding says whether this deployment and account allow it.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Onboarding is pending again */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description This deployment offers no onboarding */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Onboarding cannot be restarted for this account */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/speech/preview": {
         parameters: {
             query?: never;
@@ -17775,6 +17830,8 @@ export interface components {
             catalogue?: components["schemas"]["OnboardingCatalogue"];
             /** @description The chosen starter's chips; absent means the app's generic set. */
             starters?: components["schemas"]["OnboardingStarter"][];
+            /** @description True when onboarding is over (chosen or skipped) and the deployment still has a catalogue, so an account with no personalities may start over (POST /onboarding/restart). */
+            can_restart?: boolean;
         };
         OnboardingChoice: {
             /** Format: uuid */

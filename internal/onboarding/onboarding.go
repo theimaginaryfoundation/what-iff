@@ -127,6 +127,7 @@ type Store interface {
 	ReleaseOnboardingChoice(ctx context.Context, userID uuid.UUID, optionID string) error
 	RecordOnboardingChoice(ctx context.Context, rec datastore.OnboardingChoiceRecord) error
 	SkipOnboarding(ctx context.Context, userID uuid.UUID) error
+	RestartOnboarding(ctx context.Context, userID uuid.UUID) error
 	CreatePersonality(ctx context.Context, userID uuid.UUID, p models.Personality) (*models.Personality, error)
 	SetDefaultPersonality(ctx context.Context, userID, personalityID uuid.UUID) error
 	AppendPersonalityScratchpad(ctx context.Context, userID, personalityID uuid.UUID, note string, maxChars int) (*models.Personality, error)
@@ -140,6 +141,8 @@ var (
 	ErrUnknownOption = errors.New("that starter is not in the onboarding catalogue")
 	// ErrNotPending: the account already chose or skipped, or was never offered onboarding.
 	ErrNotPending = errors.New("onboarding is not pending for this account")
+	// ErrNotRestartable: onboarding cannot start over for this account (see Restart).
+	ErrNotRestartable = errors.New("onboarding cannot be restarted for this account")
 	// ErrInstallFailed: the chosen starter could not be installed; the account may choose again.
 	ErrInstallFailed = errors.New("the starter could not be set up")
 )
@@ -268,6 +271,10 @@ type State struct {
 	Catalogue *PublicCatalogue `json:"catalogue,omitempty"`
 	// Starters are the chosen option's chips (empty: the app's generic set).
 	Starters []Starter `json:"starters,omitempty"`
+	// CanRestart is true when onboarding is over (chosen or skipped) and the deployment still has
+	// a catalogue, so an account with no personalities may pick a starter again (Restart). The
+	// app offers it only where it already shows that the account has none; Restart enforces it.
+	CanRestart bool `json:"can_restart,omitempty"`
 }
 
 // PublicCatalogue is the catalogue without prompts or source references.
@@ -331,10 +338,14 @@ func (s *Service) State(ctx context.Context, userID uuid.UUID) (State, error) {
 		}
 	case datastore.OnboardingChosen:
 		if cat, err := s.Catalogue(ctx); err == nil {
+			out.CanRestart = st.PersonalityID != nil
 			if category, opt, ok := cat.FindOption(st.OptionID); ok {
 				out.Starters = StartersFor(category, opt)
 			}
 		}
+	case datastore.OnboardingSkipped:
+		_, err := s.Catalogue(ctx)
+		out.CanRestart = err == nil
 	}
 	return out, nil
 }
@@ -475,6 +486,23 @@ func (s *Service) Skip(ctx context.Context, userID uuid.UUID) error {
 	if err := s.store.SkipOnboarding(ctx, userID); err != nil {
 		if errors.Is(err, datastore.ErrOnboardingNotPending) {
 			return ErrNotPending
+		}
+		return err
+	}
+	return nil
+}
+
+// Restart puts an account that finished onboarding (chose a starter, or skipped) back to pending,
+// so that after deleting its only personality it can pick a starter again instead of being left
+// with the wizard. It refuses an account that has any personality, one still installing its
+// choice, one never offered onboarding, and a deployment with no catalogue.
+func (s *Service) Restart(ctx context.Context, userID uuid.UUID) error {
+	if _, err := s.Catalogue(ctx); err != nil {
+		return ErrUnavailable
+	}
+	if err := s.store.RestartOnboarding(ctx, userID); err != nil {
+		if errors.Is(err, datastore.ErrOnboardingNotRestartable) {
+			return ErrNotRestartable
 		}
 		return err
 	}

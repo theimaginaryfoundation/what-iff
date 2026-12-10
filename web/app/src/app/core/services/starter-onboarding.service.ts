@@ -53,6 +53,15 @@ export class StarterOnboardingService {
     );
   }
 
+  /**
+   * Reopens the starter chooser for an account that deleted its only personality. Errors reach
+   * the caller (409: it has one again, or a choice is still installing). The cached state is
+   * dropped so the guard and the chooser read the new "pending" from the server.
+   */
+  restart(): Observable<void> {
+    return this.http.post<void>(`${this.apiUrl}/restart`, {}).pipe(tap(() => this.state.set(null)));
+  }
+
   /** Forgets the cached state. Called on logout. */
   clearCache(): void {
     this.state.set(null);

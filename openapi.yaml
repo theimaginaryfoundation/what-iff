@@ -3256,6 +3256,32 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+  /onboarding/restart:
+    post:
+      summary: Start onboarding over
+      description: >-
+        Puts an account that finished onboarding (chose a starter, or skipped) back to pending, so
+        one that deleted its only personality can pick a starter again. Refused while the account
+        has any personality, or while a choice is still installing. `can_restart` on the account's
+        onboarding says whether this deployment and account allow it.
+      tags: [Onboarding]
+      security:
+        - bearerAuth: []
+      responses:
+        '204':
+          description: Onboarding is pending again
+        '404':
+          description: This deployment offers no onboarding
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Onboarding cannot be restarted for this account
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /speech/preview:
     post:
       summary: Try a voice
@@ -12124,6 +12150,11 @@ components:
           description: The chosen starter's chips; absent means the app's generic set.
           items:
             $ref: '#/components/schemas/OnboardingStarter'
+        can_restart:
+          type: boolean
+          description: >-
+            True when onboarding is over (chosen or skipped) and the deployment still has a
+            catalogue, so an account with no personalities may start over (POST /onboarding/restart).
     OnboardingChoice:
       type: object
       required: [personality_id, name]

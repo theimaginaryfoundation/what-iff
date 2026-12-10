@@ -1,5 +1,5 @@
 // Package starters serves new-account onboarding (ADR 0x057): the account's onboarding state
-// with the starter catalogue, choosing a starter, and skipping it.
+// with the starter catalogue, choosing a starter, skipping it, and starting over.
 package starters
 
 import (
@@ -23,6 +23,7 @@ type Service interface {
 	State(ctx context.Context, userID uuid.UUID) (onboarding.State, error)
 	Choose(ctx context.Context, userID uuid.UUID, optionID string) (onboarding.Choice, error)
 	Skip(ctx context.Context, userID uuid.UUID) error
+	Restart(ctx context.Context, userID uuid.UUID) error
 }
 
 // Handler serves the onboarding routes.
@@ -41,6 +42,7 @@ func (h *Handler) RegisterRoutes(router *mux.Router) {
 	router.HandleFunc("/onboarding", h.GetState).Methods(http.MethodGet)
 	router.HandleFunc("/onboarding/choose", h.Choose).Methods(http.MethodPost)
 	router.HandleFunc("/onboarding/skip", h.Skip).Methods(http.MethodPost)
+	router.HandleFunc("/onboarding/restart", h.Restart).Methods(http.MethodPost)
 }
 
 // ChooseRequest picks a starter from the catalogue.
@@ -102,12 +104,27 @@ func (h *Handler) Skip(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// Restart reopens the starter chooser for an account that has no personalities left.
+func (h *Handler) Restart(w http.ResponseWriter, r *http.Request) {
+	userID, ok := h.user(w, r)
+	if !ok {
+		return
+	}
+	if err := h.svc.Restart(r.Context(), userID); err != nil {
+		h.respondErr(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 func (h *Handler) respondErr(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, onboarding.ErrUnknownOption):
 		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, onboarding.ErrUnknownOption.Error(), nil)
 	case errors.Is(err, onboarding.ErrNotPending):
 		handlerutils.RespondWithError(w, h.logger, http.StatusConflict, handlerutils.CodeNotSet, onboarding.ErrNotPending.Error(), nil)
+	case errors.Is(err, onboarding.ErrNotRestartable):
+		handlerutils.RespondWithError(w, h.logger, http.StatusConflict, handlerutils.CodeNotSet, onboarding.ErrNotRestartable.Error(), nil)
 	case errors.Is(err, onboarding.ErrUnavailable):
 		handlerutils.RespondWithError(w, h.logger, http.StatusNotFound, handlerutils.CodeNotSet, onboarding.ErrUnavailable.Error(), nil)
 	case errors.Is(err, onboarding.ErrInstallFailed):

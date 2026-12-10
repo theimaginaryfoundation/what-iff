@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component, computed, DestroyRef, inject, OnInit, signal } from '@angular/core';
-import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
+import { takeUntilDestroyed, toObservable, toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router } from '@angular/router';
 import { catchError, firstValueFrom, of, switchMap } from 'rxjs';
 import { filter, map } from 'rxjs/operators';
@@ -12,6 +12,7 @@ import {
   PaginatedPersonalityResponse,
 } from '../../core/models/personality.model';
 import { PersonalityService } from '../../core/services/personality.service';
+import { StarterOnboardingService } from '../../core/services/starter-onboarding.service';
 import { PersonalityCardImportOutcome, PersonalityCardService } from '../../core/services/personality-card.service';
 import { apiErrorMessage, hasErrorCode } from '../../core/utils/api-error.helpers';
 import { ConfirmationService } from '../../core/services/confirmation.service';
@@ -73,6 +74,7 @@ export class PersonalitiesPageComponent implements OnInit {
   private readonly destroyRef = inject(DestroyRef);
   private readonly editorSession = inject(PersonalityEditorSessionService);
   /** Whether this server runs remote sync, so the first-run welcome can offer it. */
+  private readonly onboarding = inject(StarterOnboardingService);
   private readonly remoteSync = inject(RemoteSyncService);
   readonly remoteSyncAvailable = toSignal(this.remoteSync.available(), { initialValue: false });
   /** Threads remote sync already copied here, for the first-run welcome (null when none). */
@@ -141,6 +143,20 @@ export class PersonalitiesPageComponent implements OnInit {
   readonly hasResults = computed(() => this.visiblePersonalities().length > 0);
   /** First run: no personalities at all (not merely none matching the filters). */
   readonly showWelcome = computed(() => !this.isLoading() && this.personalities().length === 0);
+
+  /**
+   * Whether the welcome card offers the starter chooser again (ADR 0x057): onboarding is over and
+   * the deployment has a catalogue. Read only once the card shows, so accounts with personalities
+   * never pay for it.
+   */
+  readonly canRestartOnboarding = toSignal(
+    toObservable(this.showWelcome).pipe(
+      filter(show => show),
+      switchMap(() => this.onboarding.load()),
+      map(state => !!state.can_restart),
+    ),
+    { initialValue: false },
+  );
 
   ngOnInit(): void {
     this.loadPreferences();
@@ -297,6 +313,20 @@ export class PersonalitiesPageComponent implements OnInit {
   /** Fresh users with an existing export/history can jump straight to Import & Export. */
   goToImport(): void {
     this.router.navigate(['/data']);
+  }
+
+  /** Reopens the starter chooser for an account that deleted its only personality. */
+  async chooseStarter(): Promise<void> {
+    try {
+      await firstValueFrom(this.onboarding.restart());
+    } catch (err) {
+      // 409: a personality appeared in another tab, or a choice is still installing. Stay here;
+      // the page's own list reload shows what is true.
+      console.warn('Could not restart onboarding', err);
+      this.loadPersonalities();
+      return;
+    }
+    await this.router.navigate(['/welcome']);
   }
 
   goToRemoteSync(): void {

@@ -18,9 +18,10 @@ import (
 )
 
 type fakeService struct {
-	chooseErr error
-	skipErr   error
-	chosen    string
+	chooseErr  error
+	skipErr    error
+	restartErr error
+	chosen     string
 }
 
 func (f *fakeService) State(context.Context, uuid.UUID) (onboarding.State, error) {
@@ -36,6 +37,8 @@ func (f *fakeService) Choose(_ context.Context, _ uuid.UUID, optionID string) (o
 }
 
 func (f *fakeService) Skip(context.Context, uuid.UUID) error { return f.skipErr }
+
+func (f *fakeService) Restart(context.Context, uuid.UUID) error { return f.restartErr }
 
 func serve(t *testing.T, svc Service, method, path, body string, authed bool) *httptest.ResponseRecorder {
 	t.Helper()
@@ -93,5 +96,25 @@ func TestSkip(t *testing.T) {
 	}
 	if rec := serve(t, &fakeService{skipErr: onboarding.ErrNotPending}, http.MethodPost, "/onboarding/skip", "", true); rec.Code != http.StatusConflict {
 		t.Fatalf("skip twice: %d", rec.Code)
+	}
+}
+
+func TestRestart(t *testing.T) {
+	cases := []struct {
+		err  error
+		want int
+	}{
+		{nil, http.StatusNoContent},
+		{onboarding.ErrNotRestartable, http.StatusConflict},
+		{onboarding.ErrUnavailable, http.StatusNotFound},
+		{errors.New("db down"), http.StatusInternalServerError},
+	}
+	for _, tc := range cases {
+		if rec := serve(t, &fakeService{restartErr: tc.err}, http.MethodPost, "/onboarding/restart", "", true); rec.Code != tc.want {
+			t.Errorf("%v: got %d want %d", tc.err, rec.Code, tc.want)
+		}
+	}
+	if rec := serve(t, &fakeService{}, http.MethodPost, "/onboarding/restart", "", false); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated: %d", rec.Code)
 	}
 }

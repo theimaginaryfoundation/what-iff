@@ -11,9 +11,12 @@ The chosen starter is installed, made the default, and has a short list of activ
 - Install a chosen option once per account: its `source` through a build-registered `Installer`, else (or on failure) its inline personality.
   Then seed its scratchpad (`ScratchpadSeed`), make it the default personality, and record it on the preferences and in the audit log (category `onboarding`).
 - Record a skip, which leaves the account to the personality wizard.
+- Restart a finished onboarding (chose or skipped) when the account has deleted every personality, so it can pick a starter again.
+  `State.CanRestart` tells the app whether to offer it.
+  The datastore refuses while any personality exists or a choice is still installing.
 
 ## Key types and entry points
-- `NewService(store, logger, cfg)`; `Service.MarkNewAccount`, `State`, `Choose`, `Skip`, `Catalogue`, `Enabled`.
+- `NewService(store, logger, cfg)`; `Service.MarkNewAccount`, `State`, `Choose`, `Skip`, `Restart`, `Catalogue`, `Enabled`.
 - `Config` / `ParseConfig` (`ONBOARDING_CATALOGUE`): unset (only with a linked source), `builtin`, `off`, or a file path.
 - `Catalogue`, `Category`, `Option`, `SourceRef`, `PersonalitySpec`, `Starter`; `Validate`, `FindOption`, `ActivitiesFor`, `StartersFor`, `Public`.
 - `BuiltinCatalogue`, `LoadCatalogueFile`, `LoadCatalogueFS`, `ParseCatalogue` (`catalogue_load.go`).
@@ -41,6 +44,6 @@ The chosen starter is installed, made the default, and has a short list of activ
 - The app opens the intro thread itself (web `IntroChatService`), so no chat exists before the account has a model it can use.
 
 ## Testing
-- `onboarding_test.go` (fake store): config parsing, the built-in catalogue loads and resolves its prompt files, validation, catalogue resolution and every fallback, `Enabled` and marking per mode, the public view, choosing inline and from a source, every source-failure fallback, a failure releasing the claim, repeat and conflicting choices, a hung-up client, skipping, and the scratchpad seed.
+- `onboarding_test.go` (fake store): config parsing, the built-in catalogue loads and resolves its prompt files, validation, catalogue resolution and every fallback, `Enabled` and marking per mode, the public view, choosing inline and from a source, every source-failure fallback, a failure releasing the claim, repeat and conflicting choices, a hung-up client, skipping, restarting, and the scratchpad seed.
 - `internal/datastore/onboarding_test.go`: the state machine's conditional updates and audit rows.
 - `internal/handlers/starters/handler_test.go`: routes and status codes.

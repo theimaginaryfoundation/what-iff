@@ -110,3 +110,42 @@ func TestSkipOnboarding(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, none.Status)
 }
+
+func TestRestartOnboarding(t *testing.T) {
+	setUserTestJWTSecrets(t)
+	ds, cleanup := newUserTestDatastore(t)
+	defer cleanup()
+	createUserTestRole(t, ds, "user")
+	ctx := context.Background()
+	userID := createProvisionedTestUser(t, ds, "restarter")
+
+	// Never offered, or still pending: nothing to restart.
+	require.ErrorIs(t, ds.RestartOnboarding(ctx, userID), ErrOnboardingNotRestartable)
+	_, err := ds.MarkOnboardingPending(ctx, userID)
+	require.NoError(t, err)
+	require.ErrorIs(t, ds.RestartOnboarding(ctx, userID), ErrOnboardingNotRestartable)
+
+	// A choice that is still installing (no starter recorded) is not restartable.
+	claimed, err := ds.ClaimOnboardingChoice(ctx, userID, "saffron")
+	require.NoError(t, err)
+	require.True(t, claimed)
+	require.ErrorIs(t, ds.RestartOnboarding(ctx, userID), ErrOnboardingNotRestartable)
+
+	// Once the starter is recorded and the person has deleted it, they can start over.
+	starter, err := ds.CreatePersonality(ctx, userID, models.Personality{Name: "Saffron", SystemPrompt: "sp", ImageStyle: "auto"})
+	require.NoError(t, err)
+	require.NoError(t, ds.RecordOnboardingChoice(ctx, OnboardingChoiceRecord{UserID: userID, OptionID: "saffron", PersonalityID: starter.ID, PersonalityName: "Saffron", Source: "inline"}))
+	require.ErrorIs(t, ds.RestartOnboarding(ctx, userID), ErrOnboardingNotRestartable, "refused while any personality exists")
+	require.NoError(t, ds.dbClient.Personality.DeleteOneID(starter.ID).Exec(ctx))
+	require.NoError(t, ds.RestartOnboarding(ctx, userID))
+	st, err := ds.GetOnboardingState(ctx, userID)
+	require.NoError(t, err)
+	require.Equal(t, OnboardingPending, st.Status)
+	require.Empty(t, st.OptionID)
+	require.Nil(t, st.PersonalityID)
+
+	// A second restart (a double click) is refused, and the chooser can be skipped and restarted.
+	require.ErrorIs(t, ds.RestartOnboarding(ctx, userID), ErrOnboardingNotRestartable)
+	require.NoError(t, ds.SkipOnboarding(ctx, userID))
+	require.NoError(t, ds.RestartOnboarding(ctx, userID))
+}

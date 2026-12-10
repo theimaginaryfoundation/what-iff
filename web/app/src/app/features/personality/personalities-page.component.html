@@ -69,6 +69,8 @@
       (generate)="navigateGenerate()"
       (createManually)="openCreate()"
       (importData)="goToImport()"
+      [canChooseStarter]="canRestartOnboarding()"
+      (chooseStarter)="chooseStarter()"
       [remoteSyncAvailable]="remoteSyncAvailable()"
       [remoteSyncWaiting]="remoteSyncWaiting()"
       (openRemoteSync)="goToRemoteSync()"

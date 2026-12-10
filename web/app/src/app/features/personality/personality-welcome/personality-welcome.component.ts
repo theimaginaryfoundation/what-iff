@@ -28,6 +28,9 @@ export class PersonalityWelcomeComponent {
   readonly generate = output<void>();
   readonly createManually = output<void>();
   readonly importData = output<void>();
+  /** Offers the new-account starter chooser again (the account chose or skipped it earlier). */
+  readonly canChooseStarter = input(false);
+  readonly chooseStarter = output<void>();
   /** Offers remote sync (keeping a copy of whatiff.chat threads here) when the server runs it. */
   readonly remoteSyncAvailable = input(false);
   readonly openRemoteSync = output<void>();

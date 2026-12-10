@@ -160,3 +160,6 @@ A person who wants their own companion later can ask the starter (**Make me a pe
 5. **Open-source default.** Should `ONBOARDING_CATALOGUE` default to `builtin`? It changes the first-run e2e journeys and visual baselines.
 6. **Nexus install counts.** Onboarding installs count towards a listing's install count, as any install does. Fine, or exclude them?
 7. **Re-running onboarding.** Should an account be able to see the chooser again later (a "Start over with a different starter" link), or is the Personalities page enough?
+   Built for the narrow case that hurt in testing: an account that deletes its only personality (the starter) is stuck on the empty Personalities card, with no way back to the starters.
+   The empty card now has a "Pick a starter" button (`POST /onboarding/restart`, offered via `can_restart`), which puts a chosen or skipped account back to pending.
+   The server refuses while the account has any personality, so it is not a general "switch starter" link; whether it should be is still open.
