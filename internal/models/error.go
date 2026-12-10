@@ -110,6 +110,10 @@ const (
 	// ErrCodeAccountDeletionNotSelfService: this account's deletion is managed elsewhere (for
 	// example by the partner that provisioned it), so it cannot be requested here.
 	ErrCodeAccountDeletionNotSelfService = "account_deletion_not_self_service"
+	// ErrCodeSignupRestricted: this deployment does not accept a new account for this request,
+	// either because its email domain is not on the sign-up policy or because sign-up is closed.
+	// Answered with 403; existing accounts still sign in.
+	ErrCodeSignupRestricted = "signup_restricted"
 
 	// Why a provider connection could not be made: listing the provider's
 	// models failed (ADR 0x027). Details is {"preset": "<id>"}.
@@ -203,6 +207,7 @@ var AllErrorCodes = []string{
 	ErrCodeAccountPendingDeletion,
 	ErrCodeAccountDeletionCodeInvalid,
 	ErrCodeAccountDeletionNotSelfService,
+	ErrCodeSignupRestricted,
 	ErrCodeProviderUnreachable,
 	ErrCodeProviderKeyRejected,
 	ErrCodeProviderIncompatible,

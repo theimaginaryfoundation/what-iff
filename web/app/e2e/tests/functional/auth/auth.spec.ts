@@ -14,7 +14,7 @@ test.use({ storageState: { cookies: [], origins: [] } });
  * Register/login through the real UI (not the API helper in fixtures/).
  * The register case is a direct regression test for the removal of the
  * hardcoded dev-signup domain restriction — an arbitrary email must succeed
- * under ENV=development with no ALLOWED_EMAILS set.
+ * under ENV=development with no SIGNUP_ALLOWED_DOMAINS set.
  *
  * Registration here is local username/password with no terms-of-service or
  * email-verification step.

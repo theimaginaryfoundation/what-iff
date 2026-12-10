@@ -12,6 +12,7 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/handlerutils"
 	"github.com/theimaginaryfoundation/what-iff/internal/middleware"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
+	"github.com/theimaginaryfoundation/what-iff/internal/signup"
 	"github.com/theimaginaryfoundation/what-iff/internal/storage"
 	"github.com/theimaginaryfoundation/what-iff/internal/userhooks"
 
@@ -41,10 +42,12 @@ type userStore interface {
 
 // Handler handles user-related API requests
 type Handler struct {
-	store         userStore
-	logger        *zap.Logger
-	allowedEmails []string
-	environment   string
+	store       userStore
+	logger      *zap.Logger
+	environment string
+	// signupPolicy limits which email domains may register (SIGNUP_ALLOWED_DOMAINS). The zero
+	// value accepts every address.
+	signupPolicy signup.Policy
 	// fileStore holds the user's uploads; account deletion removes users/{id}/ and exports/{id}/. Nil
 	// (no store configured) skips that cleanup.
 	fileStore storage.FileStore
@@ -60,13 +63,19 @@ type Handler struct {
 }
 
 // NewHandler creates a new Handler instance.
-func NewHandler(store userStore, logger *zap.Logger, allowedEmails []string, environment string) *Handler {
+func NewHandler(store userStore, logger *zap.Logger, environment string) *Handler {
 	return &Handler{
-		store:         store,
-		logger:        logger,
-		allowedEmails: allowedEmails,
-		environment:   strings.ToLower(strings.TrimSpace(environment)),
+		store:       store,
+		logger:      logger,
+		environment: strings.ToLower(strings.TrimSpace(environment)),
 	}
+}
+
+// WithSignupPolicy limits registration to the policy's email domains. Pass the policy given to
+// Datastore.SetSignupPolicy, so local registration and external sign-ups follow one rule.
+func (h *Handler) WithSignupPolicy(p signup.Policy) *Handler {
+	h.signupPolicy = p
+	return h
 }
 
 // WithImageGenerationProviders sets how the image vendors reported as
@@ -134,20 +143,13 @@ func (h *Handler) Register(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Check email allowlist (if configured)
-	if len(h.allowedEmails) > 0 {
-		allowed := false
-		for _, allowedEmail := range h.allowedEmails {
-			if emailLower == allowedEmail {
-				allowed = true
-				break
-			}
-		}
-		if !allowed {
-			h.logger.Info("registration blocked - email not on allowlist", zap.String("email", req.Email))
-			handlerutils.RespondWithError(w, h.logger, http.StatusForbidden, handlerutils.CodeNotSet, "Registration is currently restricted. Contact support if you believe this is an error.", nil)
-			return
-		}
+	// Sign-up policy (SIGNUP_ALLOWED_DOMAINS). Cognito sign-ups are checked where the account is
+	// provisioned (Datastore.CheckSignupAllowed).
+	if err := h.signupPolicy.Check(emailLower); err != nil {
+		_, domain, _ := strings.Cut(emailLower, "@") // log the domain only, not the address
+		h.logger.Info("registration blocked - email domain not allowed", zap.String("domain", domain))
+		handlerutils.RespondWithError(w, h.logger, http.StatusForbidden, models.ErrCodeSignupRestricted, "Registration is currently restricted. Contact support if you believe this is an error.", nil)
+		return
 	}
 
 	// Create user using datastore

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/theimaginaryfoundation/what-iff/ent"
+	"github.com/theimaginaryfoundation/what-iff/internal/signup"
 	"github.com/theimaginaryfoundation/what-iff/internal/telemetry"
 
 	"go.uber.org/zap"
@@ -25,6 +26,8 @@ type Datastore struct {
 	// lastSharePrune is when (by the try's time, Unix nanoseconds) they last ran.
 	sharePruneEvery time.Duration
 	lastSharePrune  atomic.Int64
+	// signupPolicy limits which email domains may get a new account (SetSignupPolicy).
+	signupPolicy signup.Policy
 }
 
 // NewDatastore creates a new Datastore.

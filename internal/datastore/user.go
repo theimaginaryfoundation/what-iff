@@ -16,6 +16,7 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/i18n"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"github.com/theimaginaryfoundation/what-iff/internal/modeltypes"
+	"github.com/theimaginaryfoundation/what-iff/internal/signup"
 
 	"github.com/google/uuid"
 	"go.uber.org/zap"
@@ -714,6 +715,20 @@ var getOrCreateExternalUser func(ctx context.Context, d *Datastore, cognitoSub, 
 // ErrExternalAuthNotConfigured is returned when external-identity provisioning is
 // requested in a build without an external-auth implementation linked.
 var ErrExternalAuthNotConfigured = errors.New("external authentication is not configured")
+
+// ErrSignupRestricted is returned when a new account's email domain isn't one the deployment
+// accepts sign-ups from (signup.ErrRestricted).
+var ErrSignupRestricted = signup.ErrRestricted
+
+// SetSignupPolicy sets which email domains may get a new account (SIGNUP_ALLOWED_DOMAINS).
+// Call it during setup, before the datastore is shared: it is a plain write, and later reads
+// (CheckSignupAllowed, from request handlers) take no lock.
+func (d *Datastore) SetSignupPolicy(p signup.Policy) { d.signupPolicy = p }
+
+// CheckSignupAllowed returns ErrSignupRestricted when email may not get a new account. Account
+// provisioning calls it before creating a user; signing in to an existing account, or linking one,
+// is not a sign-up and is not checked.
+func (d *Datastore) CheckSignupAllowed(email string) error { return d.signupPolicy.Check(email) }
 
 // GetOrCreateExternalUser retrieves or creates a user by an upstream provider's
 // subject claim, delegating to the linked external-auth implementation. The

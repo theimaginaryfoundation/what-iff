@@ -18313,6 +18313,7 @@ components:
         - account_pending_deletion
         - account_deletion_code_invalid
         - account_deletion_not_self_service
+        - signup_restricted
         - provider_unreachable
         - provider_key_rejected
         - provider_incompatible
