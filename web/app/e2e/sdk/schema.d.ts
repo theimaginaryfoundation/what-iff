@@ -18453,7 +18453,7 @@ export interface components {
             oauth_refresh_fail_count?: number;
             oauth_has_refresh_token?: boolean;
             oauth_has_access_token?: boolean;
-            /** @description Runtime connector status (for example active, refresh_failed, invalid, disabled). */
+            /** @description Runtime connector status (for example active, refresh_failed, needs_more_access, invalid, disabled). needs_more_access means the server asked for scopes the OAuth sign-in did not grant; the connector keeps working for the rest, and the next sign-in asks for the saved scopes plus the new ones. */
             status: string;
             /** @description Optional machine/user-readable reason associated with the current status. */
             status_reason?: string;

@@ -1077,6 +1077,10 @@ type chatContext struct {
 	// mcpServers caches the connectors in scope for this turn (thread-attached plus the active
 	// skills' connectors) for the list/load/unload tools and dynamic mcp__ tool dispatch.
 	mcpServers []*models.MCPServer
+	// connectorSetupScope freezes the permitted MCP IDs before a setup card is shown.
+	// Non-nil (even empty) is the canonical frozen indicator used by
+	// connectorsDeferredThisTurn; only nil means unfrozen on a fresh turn.
+	connectorSetupScope map[uuid.UUID]struct{}
 	// mcpRitualIDs are the skill/ritual IDs whose connectors are in scope this turn, so a late
 	// resolve (cache miss) reaches the same connectors prepareTurnMCPToolSpecs registered.
 	mcpRitualIDs []uuid.UUID

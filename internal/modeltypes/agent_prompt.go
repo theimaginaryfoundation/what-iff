@@ -38,6 +38,8 @@ const (
 	// AgentPromptKindURL is an MCP URL-mode elicitation: the person opens a link to do something
 	// outside the app (sign in, enter a key), then says they are done.
 	AgentPromptKindURL AgentPromptKind = "url"
+	// AgentPromptKindConnectorSetup proposes a connector; only the web client can create it.
+	AgentPromptKindConnectorSetup AgentPromptKind = "connector_setup"
 )
 
 // AgentPromptStatus is where a prompt stands.

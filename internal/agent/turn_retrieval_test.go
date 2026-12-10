@@ -86,7 +86,9 @@ func (f *fakeRetrievalStore) GetRelatedMemories(_ context.Context, _, _ uuid.UUI
 }
 
 func (f *fakeRetrievalStore) ListChatRetrievedRefs(ctx context.Context, _, _ uuid.UUID, since *time.Time, _ int, _ uuid.UUID) ([]string, error) {
-	f.wait(ctx, "window")
+	if err := f.wait(ctx, "window"); err != nil {
+		return nil, err
+	}
 	f.windowSince = since
 	return f.windowRefs, nil
 }
@@ -157,7 +159,7 @@ func TestResolveTurnContextBudget_ExtendedWindowAndAdvanced(t *testing.T) {
 	chat := &models.Chat{ID: uuid.New(), ContextDepth: depthPtr(models.ContextDepthExtended)}
 	b := resolveTurnContextBudget(&chatContext{chat: chat})
 	assert.Equal(t, 75_000, b.MaxLastInputTokens)
-	assert.Equal(t, 6, b.CarryOverMaxTurns)
+	assert.Equal(t, 16, b.CarryOverMaxTurns)
 	assert.True(t, b.Retrieval.Plan)
 
 	// Advanced keeps today's window but the extended retrieval.
@@ -165,6 +167,8 @@ func TestResolveTurnContextBudget_ExtendedWindowAndAdvanced(t *testing.T) {
 	b = resolveTurnContextBudget(adv)
 	assert.Equal(t, checkpointMaxLastInputTokens, b.MaxLastInputTokens)
 	assert.Equal(t, carryOverMaxTurns, b.CarryOverMaxTurns)
+	assert.Equal(t, carryOverMaxTokens, b.CarryOverMaxTokens, "the standard bridge, uncapped")
+	assert.Zero(t, b.CarryOverMaxTurnTokens)
 	assert.True(t, b.Retrieval.Plan)
 	assert.Equal(t, models.ContextDepthExtended, chat.EffectiveContextDepth(), "the chat itself is not changed")
 }

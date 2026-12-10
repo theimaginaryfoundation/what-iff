@@ -113,6 +113,7 @@ func (d *Datastore) toMCPServerModel(e *ent.MCPServer) *models.MCPServer {
 		OAuthClientID:              strings.TrimSpace(e.OauthClientID),
 		OAuthClientSecret:          decryptedOAuthClientSecret,
 		OAuthScopes:                e.OauthScopes,
+		OAuthSignInScopes:          e.OauthSigninScopes,
 		OAuthPKCEPolicy:            strings.TrimSpace(e.OauthPkcePolicy),
 		OAuthResource:              e.OauthResource,
 		OAuthIssuer:                e.OauthIssuer,

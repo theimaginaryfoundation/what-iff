@@ -161,6 +161,16 @@ type enableConnectorsResult struct {
 
 var errConnectorToolsSandboxed = errors.New("connectors can't be turned on in a sandboxed conversation")
 
+// Setup freezes connector scope even when the card is cancelled. Do not offer
+// tools that would be outside that scope, including pre-approved enables.
+var errConnectorEnableDeferred = errors.New("connector setup has frozen this turn's connector scope; enable connectors on the next turn")
+
+// A non-nil snapshot, including an empty one, means setup froze the scope.
+// Check at preparation and execution to preserve the approval boundary.
+func (c *chatContext) connectorsDeferredThisTurn() bool {
+	return c != nil && c.connectorSetupScope != nil
+}
+
 // prepareEnableConnectors checks an enable_connectors call and describes it for the approval card.
 func (a *Agent) prepareEnableConnectors(ctx context.Context, chatCtx *chatContext, input []byte) (*pendingApproval, error) {
 	if chatCtx == nil || chatCtx.chat == nil {
@@ -168,6 +178,9 @@ func (a *Agent) prepareEnableConnectors(ctx context.Context, chatCtx *chatContex
 	}
 	if chatCtx.chat.IsSandboxed() {
 		return nil, errConnectorToolsSandboxed
+	}
+	if chatCtx.connectorsDeferredThisTurn() {
+		return nil, errConnectorEnableDeferred
 	}
 	store := a.connectorStore()
 	if store == nil {
@@ -270,6 +283,9 @@ func (a *Agent) prepareEnableConnectors(ctx context.Context, chatCtx *chatContex
 // executeEnableConnectors attaches the connectors once approved (or pre-approved) and makes their
 // tools usable in this turn where the provider allows it.
 func (a *Agent) executeEnableConnectors(ctx context.Context, chatCtx *chatContext, store connectorToolStore, toEnable []*models.MCPServer, alreadyOn []enabledConnector, approval approvalRecord) (string, error) {
+	if chatCtx.connectorsDeferredThisTurn() {
+		return "", errConnectorEnableDeferred
+	}
 	res := enableConnectorsResult{AlreadyOn: alreadyOn}
 	if len(toEnable) == 0 {
 		res.Note = "All of these connectors are already on in this thread."
@@ -432,7 +448,7 @@ func connectorNames(servers []*models.MCPServer) []string {
 // otherConnectorsForList is the list tool's source for other_installed: nil (none listed) when
 // the turn doesn't offer enable_connectors.
 func (a *Agent) otherConnectorsForList(chatCtx *chatContext) func(context.Context) []*models.MCPServer {
-	if !chatCtx.toolOffered(agenttools.EnableConnectorsToolSpec.Name) {
+	if chatCtx.connectorsDeferredThisTurn() || !chatCtx.toolOffered(agenttools.EnableConnectorsToolSpec.Name) {
 		return nil
 	}
 	return func(ctx context.Context) []*models.MCPServer {

@@ -58,6 +58,7 @@ func (a *Agent) prepareTurnMCPToolSpecs(ctx context.Context, chatCtx *chatContex
 	servers := a.getChatMCPServers(ctx, userID, chatID, ritualIDs)
 	if chatCtx != nil {
 		chatCtx.mcpRitualIDs = ritualIDs
+		servers = chatCtx.filterConnectorSetupScope(servers)
 	}
 	loadedByServer := map[uuid.UUID][]string{}
 	if a.ds != nil {
@@ -106,10 +107,27 @@ func (a *Agent) mcpServersInScope(ctx context.Context, chatCtx *chatContext) ([]
 	if !allowlistAdmitsMCP(chatCtx.toolAllowlist) {
 		return nil, nil
 	}
-	if len(chatCtx.mcpServers) > 0 {
-		return chatCtx.mcpServers, nil
+	if chatCtx.connectorSetupScope != nil || len(chatCtx.mcpServers) > 0 {
+		return chatCtx.filterConnectorSetupScope(chatCtx.mcpServers), nil
 	}
 	return a.resolveChatMCPServers(ctx, chatCtx.userID, chatCtx.chat.ID, chatCtx.mcpRitualIDs)
+}
+
+// filterConnectorSetupScope keeps a setup card from expanding the active turn's MCP
+// inventory through a cache miss, context rebuild or skill refresh.
+func (c *chatContext) filterConnectorSetupScope(servers []*models.MCPServer) []*models.MCPServer {
+	if c.connectorSetupScope == nil {
+		return servers
+	}
+	var allowed []*models.MCPServer
+	for _, server := range servers {
+		if server != nil {
+			if _, ok := c.connectorSetupScope[server.ID]; ok {
+				allowed = append(allowed, server)
+			}
+		}
+	}
+	return allowed
 }
 
 // resolveChatMCPServers merges the thread-attached connectors with those linked to the given
@@ -214,7 +232,22 @@ func (a *Agent) discoverMCPToolsWithSpecs(ctx context.Context, userID uuid.UUID,
 			continue
 		}
 		if healthy[s.ID] {
-			_ = a.ds.UpdateMCPServerRuntimeState(ctx, userID, s.ID, models.MCPServerStatusActive, cutToolListReason(out.Cut[s.ID]), countByConnector[s.ID], &now, &now)
+			status, reason := models.MCPServerStatusActive, cutToolListReason(out.Cut[s.ID])
+			if s.Status == models.MCPServerStatusNeedsMoreAccess {
+				// Listing works, but a tool asked for more access: that stands until a sign-in.
+				status, reason = s.Status, s.StatusReason
+			}
+			_ = a.ds.UpdateMCPServerRuntimeState(ctx, userID, s.ID, status, reason, countByConnector[s.ID], &now, &now)
+			continue
+		}
+		if scopes, ok := out.NeedScopes[s.ID]; ok {
+			// The server wants more access even to list its tools (step-up): not a broken
+			// connector, unless the access was already asked for and refused.
+			up := a.stepUpMCPAccess(ctx, userID, s, &mcpclient.InsufficientScopeError{ServerID: s.ID, Scopes: scopes})
+			if up.marked {
+				continue
+			}
+			_ = a.ds.UpdateMCPServerRuntimeState(ctx, userID, s.ID, models.MCPServerStatusInvalid, up.reason, 0, &now, nil)
 			continue
 		}
 		if errMsg := strings.TrimSpace(out.Errors[s.ID]); errMsg != "" {

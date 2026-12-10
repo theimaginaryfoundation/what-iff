@@ -10,18 +10,21 @@ import (
 // MCPServer represents a user-configured remote MCP server.
 // AuthToken is intentionally excluded from JSON responses.
 type MCPServer struct {
-	ID              uuid.UUID `json:"id"`
-	UserID          uuid.UUID `json:"user_id"`
-	Name            string    `json:"name"`
-	Description     string    `json:"description"`
-	ServerURL       string    `json:"server_url"`
-	AuthMode        string    `json:"auth_mode"`
-	AuthToken       string    `json:"-"`
-	OAuthAuthURL    string    `json:"oauth_auth_url,omitempty"`
-	OAuthTokenURL   string    `json:"oauth_token_url,omitempty"`
-	OAuthClientID   string    `json:"oauth_client_id,omitempty"`
-	OAuthScopes     []string  `json:"oauth_scopes,omitempty"`
-	OAuthPKCEPolicy string    `json:"oauth_pkce_policy,omitempty"`
+	ID            uuid.UUID `json:"id"`
+	UserID        uuid.UUID `json:"user_id"`
+	Name          string    `json:"name"`
+	Description   string    `json:"description"`
+	ServerURL     string    `json:"server_url"`
+	AuthMode      string    `json:"auth_mode"`
+	AuthToken     string    `json:"-"`
+	OAuthAuthURL  string    `json:"oauth_auth_url,omitempty"`
+	OAuthTokenURL string    `json:"oauth_token_url,omitempty"`
+	OAuthClientID string    `json:"oauth_client_id,omitempty"`
+	OAuthScopes   []string  `json:"oauth_scopes,omitempty"`
+	// OAuthSignInScopes are the scopes the last completed sign-in asked for (internal; nil when
+	// unknown, for connectors signed in before it was recorded).
+	OAuthSignInScopes []string `json:"-"`
+	OAuthPKCEPolicy   string   `json:"oauth_pkce_policy,omitempty"`
 	// OAuthResource, OAuthIssuer, OAuthIssParamSupported and OAuthClientRegistration are
 	// set when the OAuth settings were discovered from the server (issue #517); see
 	// MCPOAuthDiscovery. Empty for settings typed in by hand.
@@ -106,6 +109,10 @@ const (
 	MCPServerStatusRefreshError = "refresh_failed"
 	MCPServerStatusInvalid      = "invalid"
 	MCPServerStatusDisabled     = "disabled"
+	// MCPServerStatusNeedsMoreAccess: the server asked for scopes the OAuth token lacks (step-up
+	// authorization). The connector still works for what it can reach; reconnecting asks for the
+	// saved scopes plus the new ones, and a completed sign-in sets it back to active.
+	MCPServerStatusNeedsMoreAccess = "needs_more_access"
 )
 
 type MCPServerFilters struct {

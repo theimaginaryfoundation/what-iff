@@ -234,7 +234,7 @@
             (loadOlder)="session.loadOlderMessages()"
           />
           @if (session.pendingPrompt(); as prompt) {
-            <app-agent-prompt-card [prompt]="prompt" (answer)="session.answerPrompt(prompt.id, $event)" />
+            <app-agent-prompt-card [prompt]="prompt" [chatId]="session.thread()?.id ?? null" (answer)="session.answerPrompt(prompt.id, $event)" />
           }
           <app-background-notices [chatId]="session.thread()?.id ?? null" [settled]="session.settledTurns()" />
           <app-chat-command-panel-host

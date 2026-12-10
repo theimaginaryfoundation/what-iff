@@ -61,6 +61,8 @@ Files work a little differently: any personality can *read* an agent file, but o
 
 When your personality saves a memory about a particular person, place or thing, it also files that fact on the subject's page. Say "remember that Dana just moved to Lisbon" and you get a memory *and* a new line on Dana's page, which is created if it doesn't exist yet. One memory can be filed under up to three subjects, and a memory that links names like `[[Dana Lee]]` is filed on those pages too. The memory step on the reply tells you which pages were created, added to, left alone, or skipped and why.
 
+Pages link to each other as they grow. When a new line on a page names another person, place or project that already has a page (or one that is being filed in the same step), the first mention is turned into a `[[link]]` for you. A page never links to itself, names it already links aren't linked again, and a line gets at most four links, so pages stay readable. Your memory keeps its original wording; only the line on the page gets the links.
+
 Some memories never go on a page:
 
 - **Pages you edited last are left alone.** If you were the last to change a page, saving a memory won't touch it. Your wording wins.

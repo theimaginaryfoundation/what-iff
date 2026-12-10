@@ -282,10 +282,10 @@ func TestTurnOnlyToolSpecs_AskUserOnlyWithPromptJob(t *testing.T) {
 		return out
 	}
 	assert.Empty(t, names(&chatContext{}))
-	assert.Equal(t, []string{agenttools.AskUserToolSpec.Name}, names(promptTestChatCtx()))
+	assert.Equal(t, []string{agenttools.AskUserToolSpec.Name, agenttools.SetupConnectorToolSpec.Name}, names(promptTestChatCtx()))
 	adv := promptTestChatCtx()
 	adv.turnSettings = models.TurnSettings{AgentLoop: models.AgentLoopAdvanced}
-	assert.Equal(t, []string{agenttools.UpdatePlanToolSpec.Name, agenttools.AskUserToolSpec.Name}, names(adv))
+	assert.Equal(t, []string{agenttools.UpdatePlanToolSpec.Name, agenttools.AskUserToolSpec.Name, agenttools.SetupConnectorToolSpec.Name}, names(adv))
 }
 
 func TestInteractivePromptJob(t *testing.T) {
@@ -349,4 +349,52 @@ func TestPromptWaiters_WakeIsNonBlocking(t *testing.T) {
 	done()
 	w.wake(id) // after unregister: no-op
 	assert.False(t, errors.Is(nil, context.Canceled))
+}
+
+func TestConnectorSetupScopeDefersNewConnectors(t *testing.T) {
+	ctx := context.Background()
+	oldID, newID := uuid.New(), uuid.New()
+	old := &models.MCPServer{ID: oldID}
+	added := &models.MCPServer{ID: newID}
+	c := &chatContext{
+		mcpServers:          []*models.MCPServer{old, added},
+		connectorSetupScope: map[uuid.UUID]struct{}{oldID: {}},
+	}
+	a := &Agent{}
+	scope, err := a.mcpServersInScope(ctx, c)
+	require.NoError(t, err)
+	require.Equal(t, []*models.MCPServer{old}, scope)
+	c.connectorSetupScope = map[uuid.UUID]struct{}{}
+	c.mcpServers = nil
+	scope, err = a.mcpServersInScope(ctx, c)
+	require.NoError(t, err)
+	require.Empty(t, scope, "an empty frozen scope must not resolve newly attached connectors")
+	require.Empty(t, c.filterConnectorSetupScope([]*models.MCPServer{added}))
+	fresh := &chatContext{}
+	require.Equal(t, []*models.MCPServer{added}, fresh.filterConnectorSetupScope([]*models.MCPServer{added}))
+}
+
+func TestConnectorSetupPromptStripsResponseText(t *testing.T) {
+	payload := models.AgentPromptPayload{Kind: models.AgentPromptKindConnectorSetup}
+	got, err := validatePromptResponse(payload, models.AgentPromptResponse{
+		Action: models.AgentPromptAccept, Note: "not for the model",
+		Content: map[string]any{"secret": "not for the model"},
+	})
+	require.NoError(t, err)
+	require.Equal(t, models.AgentPromptResponse{Action: models.AgentPromptAccept}, got)
+}
+
+func TestConnectorSetupRequiresInteractiveConversation(t *testing.T) {
+	a := &Agent{}
+	ctx := context.Background()
+	_, err := a.setupConnectorTool(ctx, nil, nil)
+	require.ErrorContains(t, err, "active conversation")
+	c := promptTestChatCtx()
+	c.chat.ContextScope = models.ContextScopeSandbox
+	_, err = a.setupConnectorTool(ctx, c, nil)
+	require.ErrorContains(t, err, "sandboxed")
+	c = promptTestChatCtx()
+	c.promptJob = nil
+	_, err = a.setupConnectorTool(ctx, c, nil)
+	require.ErrorContains(t, err, "attended interactive web turn")
 }

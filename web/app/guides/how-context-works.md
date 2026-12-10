@@ -66,7 +66,7 @@ Checkpoint markers appear in the chat timeline so you can see exactly when compa
 ![Checkpoint marker at the bottom of the chat timeline](images/how-context-works/context-2.png)
 *A checkpoint marker in the chat timeline marks where compaction occurred.*
 
-> **Note:** after summarization, approximately one to two turns from the prior period are carried forward to preserve conversational continuity.
+> **Note:** after summarization, the last few turns from the prior period are carried forward, word for word, to preserve conversational continuity: up to three turns on Standard, and with [Extended context depth](#context-depth) up to sixteen, within a size limit, so a long reply is trimmed in the middle rather than crowding the others out. Each checkpoint carries the tail of the stretch it just summarized, so the carried turns always move forward with the conversation.
 
 ## Why this architecture matters
 

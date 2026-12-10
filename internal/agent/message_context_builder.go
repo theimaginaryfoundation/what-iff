@@ -31,12 +31,15 @@ const (
 // messageContextBuilder is the single owner of request-context construction for chat turns.
 // It builds provider-specific request payloads from shared chat state, history, and user input.
 type messageContextBuilder struct {
-	ds                   *datastore.Datastore
-	fileStore            storage.FileStore
-	telemetry            *telemetry.Telemetry
-	tokenCounter         *provider.TokenCounter
-	loadHistoryOverride  func(ctx context.Context, userID, chatID, excludeMessageID uuid.UUID, pageSize int, minDate *time.Time, logContext string) []*models.ChatMessage
-	expressionThumbCache *expressionPortraitThumbCache
+	ds                  *datastore.Datastore
+	fileStore           storage.FileStore
+	telemetry           *telemetry.Telemetry
+	tokenCounter        *provider.TokenCounter
+	loadHistoryOverride func(ctx context.Context, userID, chatID, excludeMessageID uuid.UUID, pageSize int, minDate *time.Time, logContext string) []*models.ChatMessage
+	// recentMessagesOverride replaces the datastore read of recent messages (newest first, the
+	// filters' MinDate and MaxDate applied); tests only.
+	recentMessagesOverride func(ctx context.Context, userID, chatID uuid.UUID, pageSize int, filters models.ChatMessageFilters) []*models.ChatMessage
+	expressionThumbCache   *expressionPortraitThumbCache
 	// memoryIDLookup re-checks persisted memory ids against the chat a sandboxed turn replays them
 	// into; nil uses ds.
 	memoryIDLookup memoryIDLookup
@@ -286,6 +289,9 @@ func (b *messageContextBuilder) loadHistoryMessages(ctx context.Context, userID,
 // logContext is included in the debug log on error.
 func (b *messageContextBuilder) fetchRecentMessages(ctx context.Context, userID, chatID uuid.UUID, excludeMessageID *uuid.UUID, pageSize int, filters models.ChatMessageFilters, logContext string) []*models.ChatMessage {
 	filters.SkipTotal = true
+	if b.recentMessagesOverride != nil {
+		return dropUnusableMessages(b.recentMessagesOverride(ctx, userID, chatID, pageSize, filters), excludeMessageID)
+	}
 	resp, err := b.ds.ListChatMessages(ctx, userID, chatID, 1, pageSize, filters)
 	if err != nil {
 		b.telemetry.Logger.Info(logContext+": failed to fetch messages", zap.Error(err),
@@ -296,15 +302,32 @@ func (b *messageContextBuilder) fetchRecentMessages(ctx context.Context, userID,
 		// continue composing context without hard-failing the turn.
 		return []*models.ChatMessage{}
 	}
-	out := make([]*models.ChatMessage, 0, len(resp.Results))
+	msgs := make([]*models.ChatMessage, 0, len(resp.Results))
 	for _, item := range resp.Results {
-		msg, ok := item.(*models.ChatMessage)
-		if !ok || msg == nil || (excludeMessageID != nil && msg.ID == *excludeMessageID) || strings.TrimSpace(msg.Message) == "" {
+		if msg, ok := item.(*models.ChatMessage); ok {
+			msgs = append(msgs, msg)
+		}
+	}
+	return dropUnusableMessages(msgs, excludeMessageID)
+}
+
+// dropUnusableMessages keeps the messages a replay can use: not nil, not the excluded (current)
+// one, with a body.
+func dropUnusableMessages(msgs []*models.ChatMessage, excludeMessageID *uuid.UUID) []*models.ChatMessage {
+	out := make([]*models.ChatMessage, 0, len(msgs))
+	for _, msg := range msgs {
+		if msg == nil || (excludeMessageID != nil && msg.ID == *excludeMessageID) || strings.TrimSpace(msg.Message) == "" {
 			continue
 		}
 		out = append(out, msg)
 	}
 	return out
+}
+
+// carryOverFetchLimit is how many recent messages the carry-over selector reads: two per turn plus
+// the odd unpaired one, never fewer than the 50 it has always read.
+func carryOverFetchLimit(maxTurns int) int {
+	return max(50, 4*maxTurns)
 }
 
 // selectCarryOverTurns is the canonical carry-over selector used across providers.
@@ -313,16 +336,16 @@ func (b *messageContextBuilder) selectCarryOverTurns(
 	ctx context.Context,
 	userID, chatID uuid.UUID,
 	excludeMessageID *uuid.UUID,
-	maxTurns, maxTokens int,
+	maxTurns, maxTokens, maxTurnTokens int,
 	lastCheckpointAt *time.Time,
 	logContext string,
 ) ([][2]*models.ChatMessage, error) {
 	if maxTurns <= 0 || maxTokens <= 0 {
 		return nil, fmt.Errorf("max turns or max tokens is less than 0")
 	}
-	recent := b.fetchRecentMessages(ctx, userID, chatID, excludeMessageID, 50, models.ChatMessageFilters{MaxDate: lastCheckpointAt}, logContext)
+	recent := b.fetchRecentMessages(ctx, userID, chatID, excludeMessageID, carryOverFetchLimit(maxTurns), models.ChatMessageFilters{MaxDate: lastCheckpointAt}, logContext)
 
-	return b.tokenCounter.SelectCarryOverTurns(recent, maxTurns, maxTokens), nil
+	return b.tokenCounter.SelectCarryOverTurnsCapped(recent, maxTurns, maxTokens, maxTurnTokens), nil
 }
 
 // buildHistoryContext starts the turn's context: the system material (base and personality
@@ -354,7 +377,7 @@ func (b *messageContextBuilder) buildHistoryContext(ctx context.Context, userID 
 	}
 
 	if chat.LastCheckpointAt != nil {
-		carryOver, err = b.selectCarryOverTurns(ctx, userID, chat.ID, excludeMessageID, budget.CarryOverMaxTurns, budget.CarryOverMaxTokens, chat.LastCheckpointAt, "checkpoint carry-over")
+		carryOver, err = b.selectCarryOverTurns(ctx, userID, chat.ID, excludeMessageID, budget.CarryOverMaxTurns, budget.CarryOverMaxTokens, budget.CarryOverMaxTurnTokens, chat.LastCheckpointAt, "checkpoint carry-over")
 		if err != nil {
 			return nil, nil, nil, err
 		}
