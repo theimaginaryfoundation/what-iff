@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/openai/openai-go/v3/responses"
+	"github.com/theimaginaryfoundation/what-iff/internal/agent/mcpclient"
 	"github.com/theimaginaryfoundation/what-iff/internal/agent/provider"
 	"github.com/theimaginaryfoundation/what-iff/internal/agent/tools"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
@@ -246,6 +247,14 @@ func (a *Agent) dispatchMCPToolUse(ctx context.Context, chatCtx *chatContext, us
 	// A server may ask the person for input while its tool runs (elicitation, ADR 0x042).
 	out, err := a.mcpClient.CallToolByFullNameWithSessionStateDetailed(a.elicitationContext(ctx, chatCtx), servers, use.Name, use.Input, sessionStateFromChatContext(chatCtx))
 	if err != nil {
+		var scopeErr *mcpclient.InsufficientScopeError
+		if errors.As(err, &scopeErr) {
+			if server := findMCPServerByID(servers, scopeErr.ServerID); server != nil {
+				return "", nil, &stepUpError{message: a.stepUpMCPAccess(ctx, chatCtx.userID, server, scopeErr).message, cause: scopeErr}
+			}
+			a.logger.Warn("an MCP server asked for more access, but its connector is not in this turn's scope",
+				zap.String("mcp_server_id", scopeErr.ServerID.String()))
+		}
 		return "", nil, err
 	}
 	if err := out.Err(); err != nil {

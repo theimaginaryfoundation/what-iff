@@ -2,6 +2,7 @@ package datastore
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"time"
 
@@ -159,10 +160,39 @@ func (d *Datastore) SaveMCPServerOAuthTokens(ctx context.Context, userID, mcpSer
 		upd = upd.SetOauthRefreshToken(cipher)
 	}
 	if hasAccessToken {
-		// A fresh access token indicates recovery from prior OAuth auth/refresh errors.
-		upd = upd.SetOauthRefreshFailCount(0).
-			SetStatus(models.MCPServerStatusActive).
-			SetStatusReason("")
+		// A fresh access token indicates recovery from prior OAuth auth/refresh errors. A refresh
+		// carries the same scopes, though, so it doesn't settle a request for more access
+		// (needs_more_access): only a sign-in (AuthenticatedAt set) does.
+		upd = upd.SetOauthRefreshFailCount(0)
+		if set.AuthenticatedAt != nil {
+			// A sign-in asked for the connector's saved scopes: record them, so a later refusal
+			// can tell scopes waiting for a reconnect from scopes the provider didn't grant.
+			cur, err := tx.MCPServer.Query().
+				Where(entmcp.ID(mcpServerID), entmcp.HasOwnerWith(user.ID(userID))).
+				Select(entmcp.FieldOauthScopes).
+				Only(ctx)
+			if err != nil && !ent.IsNotFound(err) {
+				_ = tx.Rollback()
+				return fmt.Errorf("read the connector's scopes: %w", err)
+			}
+			if cur != nil {
+				upd = upd.SetOauthSigninScopes(cur.OauthScopes)
+			}
+		}
+		keepStepUp := false
+		if set.AuthenticatedAt == nil {
+			keepStepUp, err = tx.MCPServer.Query().
+				Where(entmcp.ID(mcpServerID), entmcp.HasOwnerWith(user.ID(userID)),
+					entmcp.StatusEQ(models.MCPServerStatusNeedsMoreAccess)).
+				Exist(ctx)
+			if err != nil {
+				_ = tx.Rollback()
+				return fmt.Errorf("check whether the connector needs more access: %w", err)
+			}
+		}
+		if !keepStepUp {
+			upd = upd.SetStatus(models.MCPServerStatusActive).SetStatusReason("")
+		}
 	}
 	if set.AccessTokenExpiresAt != nil {
 		upd = upd.SetOauthAccessTokenExpiresAt(set.AccessTokenExpiresAt.UTC())
@@ -213,11 +243,13 @@ func (d *Datastore) MarkMCPServerOAuthRefreshFailure(ctx context.Context, userID
 	if terminal {
 		status = models.MCPServerStatusInvalid
 	}
-	if _, err := tx.MCPServer.UpdateOneID(server.ID).
-		SetOauthRefreshFailCount(failCount).
-		SetStatus(status).
-		SetStatusReason(strings.TrimSpace(reason)).
-		Save(ctx); err != nil {
+	upd := tx.MCPServer.UpdateOneID(server.ID).SetOauthRefreshFailCount(failCount)
+	// A transient failure doesn't replace needs_more_access: the sign-in it asks for fixes both,
+	// and the next refresh would otherwise see no step-up to keep. A terminal one still wins.
+	if terminal || server.Status != models.MCPServerStatusNeedsMoreAccess {
+		upd = upd.SetStatus(status).SetStatusReason(strings.TrimSpace(reason))
+	}
+	if _, err := upd.Save(ctx); err != nil {
 		_ = tx.Rollback()
 		return err
 	}
@@ -258,8 +290,10 @@ func (d *Datastore) ListOAuthMCPServersDueForRefresh(ctx context.Context, before
 }
 
 func (d *Datastore) MarkMCPServerOAuthExpiring(ctx context.Context, userID, mcpServerID uuid.UUID, reason string) error {
+	// needs_more_access stays: a sign-in is already due, and it says more than "expiring".
 	if _, err := d.dbClient.MCPServer.Update().
-		Where(entmcp.ID(mcpServerID), entmcp.HasOwnerWith(user.ID(userID))).
+		Where(entmcp.ID(mcpServerID), entmcp.HasOwnerWith(user.ID(userID)),
+			entmcp.StatusNEQ(models.MCPServerStatusNeedsMoreAccess)).
 		SetStatus(models.MCPServerStatusExpiring).
 		SetStatusReason(strings.TrimSpace(reason)).
 		Save(ctx); err != nil {

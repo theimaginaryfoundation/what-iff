@@ -87,6 +87,11 @@ Orchestrates assistant behavior: user turns, OpenAI/Anthropic calls, tool execut
   A turn is attended when it has a prompt job (`chatContext.attended`); the same rule sets what the turn's MCP sessions claim (`sessionStateFromChatContext`, ADR 0x042 §4), so relay, job and subagent turns claim neither elicitation nor views.
   An MCP App view's own reads and tool calls claim views but not elicitation (`appViewSessions`).
 - **Unattended writes (ADR 0x061):** `discoverMCPFunctionToolSpecs` offers an unattended turn only the tools its connector's `UnattendedWrites` allows (the client refuses the rest too), while the connector's `tool_count` still counts every tool.
+- **Step-up authorization (`mcp_step_up.go`):** when a server asks for more access (`mcpclient.InsufficientScopeError`), `stepUpMCPAccess` saves the next sign-in's scopes as the saved ones plus the new ones, marks the connector `needs_more_access` and tells the model the owner can reconnect it.
+  It asks for the union, not only the named scopes: a provider may replace the old token on re-authorization, and the named scopes alone could drop access the connector had.
+  Scopes already asked for aren't asked for again (the provider refused them), nor is anything when the challenge names no usable scopes (a reconnect would ask for the same ones), and a header token only gets the reason.
+  A healthy discovery keeps `needs_more_access` and its reason until a sign-in clears it.
+  "Already asked for" means asked for by the last sign-in (`OAuthSignInScopes`, recorded at each sign-in, or at the first step-up as a baseline), not merely saved: scopes saved at an earlier refusal are still waiting, so a second refusal before a reconnect keeps (or restores) the mark and the reconnect message.
   The tools it leaves out are kept on the turn (`chatContext.withheldMCPTools`) with the setting's refusal, so `dispatchToolUse` answers a call to one with that reason, not "not available".
   `load_tools` on an unattended turn holds the same tools back (`withheld` in its result) and says why, instead of reporting them loaded.
   A tool list cut at a cap leaves the connector active with a status reason saying how many tools are offered (`cutToolListReason`).

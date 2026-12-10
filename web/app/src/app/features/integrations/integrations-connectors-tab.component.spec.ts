@@ -454,6 +454,7 @@ describe('IntegrationsConnectorsTabComponent', () => {
     expect(component.authActionLabel(makeServer({ auth_mode: 'header' }))).toBe('');
     expect(component.authActionLabel(makeServer({ auth_mode: 'oauth', oauth_has_access_token: false, oauth_has_refresh_token: false }))).toBe('Authenticate');
     expect(component.authActionLabel(makeServer({ auth_mode: 'oauth', oauth_has_access_token: true }))).toBe('Reauthenticate');
+    expect(component.authActionLabel(makeServer({ auth_mode: 'oauth', oauth_has_access_token: true, status: 'needs_more_access' }))).toBe('Reconnect for more access');
   });
 
   it('starts oauth only for oauth connectors', () => {

@@ -232,7 +232,22 @@ func (a *Agent) discoverMCPToolsWithSpecs(ctx context.Context, userID uuid.UUID,
 			continue
 		}
 		if healthy[s.ID] {
-			_ = a.ds.UpdateMCPServerRuntimeState(ctx, userID, s.ID, models.MCPServerStatusActive, cutToolListReason(out.Cut[s.ID]), countByConnector[s.ID], &now, &now)
+			status, reason := models.MCPServerStatusActive, cutToolListReason(out.Cut[s.ID])
+			if s.Status == models.MCPServerStatusNeedsMoreAccess {
+				// Listing works, but a tool asked for more access: that stands until a sign-in.
+				status, reason = s.Status, s.StatusReason
+			}
+			_ = a.ds.UpdateMCPServerRuntimeState(ctx, userID, s.ID, status, reason, countByConnector[s.ID], &now, &now)
+			continue
+		}
+		if scopes, ok := out.NeedScopes[s.ID]; ok {
+			// The server wants more access even to list its tools (step-up): not a broken
+			// connector, unless the access was already asked for and refused.
+			up := a.stepUpMCPAccess(ctx, userID, s, &mcpclient.InsufficientScopeError{ServerID: s.ID, Scopes: scopes})
+			if up.marked {
+				continue
+			}
+			_ = a.ds.UpdateMCPServerRuntimeState(ctx, userID, s.ID, models.MCPServerStatusInvalid, up.reason, 0, &now, nil)
 			continue
 		}
 		if errMsg := strings.TrimSpace(out.Errors[s.ID]); errMsg != "" {
