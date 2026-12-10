@@ -1,0 +1,281 @@
+package agent
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"sort"
+	"strings"
+
+	"github.com/google/uuid"
+	"github.com/theimaginaryfoundation/what-iff/internal/agent/tools"
+	"github.com/theimaginaryfoundation/what-iff/internal/models"
+	"github.com/theimaginaryfoundation/what-iff/internal/skills"
+)
+
+type configurationArgs map[string]json.RawMessage
+
+// Decode exact allowed keys (including case) rather than accepting the permissive
+// case-insensitive aliases of encoding/json structs. No duplicate or null fields.
+func parseConfigurationArgs(input []byte, spec tools.FunctionToolSpec) (configurationArgs, error) {
+	if len(input) > 128*1024 {
+		return nil, errors.New("configuration arguments too large")
+	}
+	dec := json.NewDecoder(bytes.NewReader(input))
+	start, err := dec.Token()
+	if err != nil || start != json.Delim('{') {
+		return nil, errors.New("expected a configuration object")
+	}
+	args := configurationArgs{}
+	for dec.More() {
+		key, err := dec.Token()
+		if err != nil {
+			return nil, errors.New("invalid configuration arguments")
+		}
+		name, ok := key.(string)
+		if !ok {
+			return nil, errors.New("invalid configuration field")
+		}
+		if _, ok := spec.Properties[name]; !ok {
+			return nil, errors.New("unsupported configuration field; model, loop and permissions are not editable")
+		}
+		if _, ok := args[name]; ok {
+			return nil, errors.New("duplicate configuration field")
+		}
+		var value json.RawMessage
+		if err := dec.Decode(&value); err != nil || bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
+			return nil, errors.New("invalid or null configuration value")
+		}
+		args[name] = value
+	}
+	if _, err := dec.Token(); err != nil {
+		return nil, errors.New("invalid configuration object")
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return nil, errors.New("unexpected trailing configuration arguments")
+	}
+	for _, key := range spec.Required {
+		if _, ok := args[key]; !ok {
+			return nil, fmt.Errorf("%s is required", key)
+		}
+	}
+	return args, nil
+}
+
+func (args configurationArgs) stringField(key string, limit int) (*string, error) {
+	raw, ok := args[key]
+	if !ok {
+		return nil, nil
+	}
+	var value string
+	if err := json.Unmarshal(raw, &value); err != nil {
+		return nil, fmt.Errorf("%s must be a string", key)
+	}
+	value = strings.TrimSpace(value)
+	if len(value) > limit || (key == "name" && value == "") {
+		return nil, fmt.Errorf("invalid %s length", key)
+	}
+	return &value, nil
+}
+
+func (args configurationArgs) id(key string) (uuid.UUID, error) {
+	value, err := args.stringField(key, 64)
+	if err != nil || value == nil {
+		return uuid.Nil, fmt.Errorf("valid %s is required", key)
+	}
+	id, err := uuid.Parse(*value)
+	if err != nil || id == uuid.Nil {
+		return uuid.Nil, fmt.Errorf("valid %s is required", key)
+	}
+	return id, nil
+}
+
+func (args configurationArgs) fields() []string {
+	out := make([]string, 0, len(args))
+	for k := range args {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func configurationStringValue(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
+}
+
+func parseAgentModePatch(args configurationArgs) (patch models.AgentModePatch, err error) {
+	if patch.Name, err = args.stringField("name", 256); err != nil {
+		return
+	}
+	if patch.Description, err = args.stringField("description", 4096); err != nil {
+		return
+	}
+	if patch.PromptSnippet, err = args.stringField("prompt_snippet", 64*1024); err != nil {
+		return
+	}
+	if raw, ok := args["skill_ids"]; ok {
+		var ids []uuid.UUID
+		if err = json.Unmarshal(raw, &ids); err != nil || len(ids) > 100 {
+			return patch, errors.New("skill_ids must be an array of at most 100 UUIDs")
+		}
+		seen := map[uuid.UUID]bool{}
+		for _, id := range ids {
+			if id == uuid.Nil || seen[id] {
+				return patch, errors.New("invalid or duplicate skill ID")
+			}
+			seen[id] = true
+		}
+		patch.RitualIDs = &ids
+	}
+	return
+}
+
+func parseAgentSkillPatch(args configurationArgs) (patch models.AgentSkillPatch, err error) {
+	if patch.Name, err = args.stringField("name", 1024); err != nil {
+		return
+	}
+	if patch.Description, err = args.stringField("description", 4096); err != nil {
+		return
+	}
+	if patch.Content, err = args.stringField("content", 64*1024); err != nil {
+		return
+	}
+	if patch.License, err = args.stringField("license", 2000); err != nil {
+		return
+	}
+	patch.Compatibility, err = args.stringField("compatibility", 2000)
+	return
+}
+
+func modeTurnDefaults(c *chatContext) (string, models.TurnSettingValues, error) {
+	if c == nil || c.resolvedModelID == uuid.Nil {
+		return "", models.TurnSettingValues{}, errors.New("current model has no saved identity; select a model before creating a mode")
+	}
+	loop := models.AgentLoopStandard
+	if c.turnSettings.Advanced() {
+		loop = models.AgentLoopAdvanced
+	}
+	values := models.TurnSettingValues{AgentLoop: &loop}
+	if effort := c.turnSettings.ReasoningEffort; effort != "" {
+		values.ReasoningEffort = &effort
+	}
+	return c.resolvedModelID.String(), values, nil
+}
+
+func (a *Agent) authorConfiguration(ctx context.Context, c *chatContext, tool string, input []byte) (string, error) {
+	if c == nil || c.chat == nil || c.chat.IsSandboxed() || !c.attended() || a.ds == nil {
+		return "", errors.New("configuration can only be saved in an attended, non-sandboxed chat")
+	}
+	var spec tools.FunctionToolSpec
+	switch tool {
+	case tools.CreateModeToolSpec.Name:
+		spec = tools.CreateModeToolSpec
+	case tools.UpdateModeToolSpec.Name:
+		spec = tools.UpdateModeToolSpec
+	case tools.CreateSkillToolSpec.Name:
+		spec = tools.CreateSkillToolSpec
+	case tools.UpdateSkillToolSpec.Name:
+		spec = tools.UpdateSkillToolSpec
+	default:
+		return "", errors.New("unknown configuration action")
+	}
+	args, err := parseConfigurationArgs(input, spec)
+	if err != nil {
+		return "", err
+	}
+	owner := c.chat.UserID
+	var id uuid.UUID
+	var result map[string]any
+	if tool == tools.CreateModeToolSpec.Name || tool == tools.UpdateModeToolSpec.Name {
+		patch, err := parseAgentModePatch(args)
+		if err != nil {
+			return "", err
+		}
+		var saved *models.Mood
+		if tool == tools.CreateModeToolSpec.Name {
+			model, values, err := modeTurnDefaults(c)
+			if err != nil {
+				return "", err
+			}
+			if err := a.ds.CheckUserCanUseModel(ctx, owner, c.resolvedModelID); err != nil {
+				return "", errors.New("the current model is not available for a saved mode")
+			}
+			req := models.CreateMoodRequest{Name: configurationStringValue(patch.Name), Description: configurationStringValue(patch.Description), PromptSnippet: configurationStringValue(patch.PromptSnippet), TurnSettingValues: values}
+			if patch.RitualIDs != nil {
+				req.RitualIDs = *patch.RitualIDs
+			}
+			saved, err = a.ds.CreateAgentMood(ctx, owner, c.chat.PersonalityID, model, req)
+			if err != nil {
+				return "", err
+			}
+		} else {
+			if len(args) == 1 {
+				return "", errors.New("provide at least one field to edit")
+			}
+			id, err := args.id("mode_id")
+			if err != nil {
+				return "", err
+			}
+			saved, err = a.ds.UpdateAgentMood(ctx, owner, id, patch)
+			if err != nil {
+				return "", err
+			}
+		}
+		id = saved.ID
+		result = map[string]any{"mode_id": id, "name": saved.Name, "recommended_model": saved.RecommendedModel, "agent_loop": saved.AgentLoop, "reasoning_effort": saved.ReasoningEffort, "skill_ids": saved.RitualIDs, "activation_changed": false}
+	} else {
+		patch, err := parseAgentSkillPatch(args)
+		if err != nil {
+			return "", err
+		}
+		var saved *models.Ritual
+		if tool == tools.CreateSkillToolSpec.Name {
+			global := false
+			if raw, ok := args["global"]; ok {
+				if err := json.Unmarshal(raw, &global); err != nil {
+					return "", errors.New("global must be a boolean")
+				}
+			}
+			personalityID := c.chat.PersonalityID
+			if global {
+				personalityID = uuid.Nil
+			} else if personalityID != uuid.Nil {
+				if _, err := a.ds.GetPersonality(ctx, owner, personalityID); err != nil {
+					return "", errors.New("current personality is not available")
+				}
+			}
+			req := models.Ritual{Name: configurationStringValue(patch.Name), Description: configurationStringValue(patch.Description), Content: configurationStringValue(patch.Content), License: patch.License, Compatibility: patch.Compatibility, PersonalityID: personalityID}
+			if err := skills.Normalize(&req, true); err != nil {
+				return "", err
+			}
+			saved, err = a.ds.CreateRitual(ctx, owner, req)
+			if err != nil {
+				return "", err
+			}
+		} else {
+			if len(args) == 1 {
+				return "", errors.New("provide at least one field to edit")
+			}
+			id, err := args.id("skill_id")
+			if err != nil {
+				return "", err
+			}
+			saved, err = a.ds.UpdateAgentSkill(ctx, owner, id, patch)
+			if err != nil {
+				return "", err
+			}
+		}
+		id = saved.ID
+		result = map[string]any{"skill_id": id, "name": saved.Name, "slug": saved.Slug, "personality_id": saved.PersonalityID}
+	}
+	a.ds.AuditAgentConfiguration(ctx, owner, c.chat.ID, id, c.turnID, tool, args.fields())
+	result["success"] = true
+	out, err := json.Marshal(result)
+	return string(out), err
+}

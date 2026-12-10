@@ -51,6 +51,18 @@ func toMoodModel(e *ent.Mood) *models.Mood {
 
 // CreateMood persists a new mood for a user.
 func (d *Datastore) CreateMood(ctx context.Context, userID uuid.UUID, req models.CreateMoodRequest) (*models.Mood, error) {
+	return d.createMood(ctx, userID, req, "", uuid.Nil, false)
+}
+
+// CreateAgentMood atomically saves the trusted turn model and attaches the mode to its personality.
+func (d *Datastore) CreateAgentMood(ctx context.Context, userID, personalityID uuid.UUID, model string, req models.CreateMoodRequest) (*models.Mood, error) {
+	if model == "" || req.AgentLoop == nil {
+		return nil, ErrInvalidRequestBody
+	}
+	return d.createMood(ctx, userID, req, model, personalityID, true)
+}
+
+func (d *Datastore) createMood(ctx context.Context, userID uuid.UUID, req models.CreateMoodRequest, model string, personalityID uuid.UUID, agent bool) (*models.Mood, error) {
 	tx, err := d.dbClient.Tx(ctx)
 	if err != nil {
 		d.logger.Error(i18n.T("tx.start_failed"), zap.Error(err))
@@ -98,10 +110,27 @@ func (d *Datastore) CreateMood(ctx context.Context, userID uuid.UUID, req models
 		}
 	}
 
+	if agent {
+		if err := checkAgentModeSkills(ctx, tx, userID, req.RitualIDs, nil); err != nil {
+			tx.Rollback()
+			return nil, err
+		}
+	}
+	if personalityID != uuid.Nil {
+		owned, err := tx.Personality.Query().Where(entpersonality.ID(personalityID), entpersonality.HasUserWith(entuser.ID(userID))).Exist(ctx)
+		if err != nil || !owned {
+			tx.Rollback()
+			if err != nil {
+				return nil, err
+			}
+			return nil, ErrPersonalityNotFound
+		}
+	}
 	create := tx.Mood.Create().
 		SetName(req.Name).
 		SetDescription(req.Description).
 		SetPromptSnippet(req.PromptSnippet).
+		SetRecommendedModel(model).
 		SetOwnerID(userID).
 		SetNillableReasoningEffort(entEffort[entmood.ReasoningEffort](req.ReasoningEffort)).
 		SetNillableAgentLoop(entLoop[entmood.AgentLoop](req.AgentLoop))
@@ -113,6 +142,9 @@ func (d *Datastore) CreateMood(ctx context.Context, userID uuid.UUID, req models
 		create.AddRitualIDs(req.RitualIDs...)
 	}
 
+	if personalityID != uuid.Nil {
+		create.AddPersonalityIDs(personalityID)
+	}
 	created, err := create.Save(ctx)
 	if err != nil {
 		tx.Rollback()
@@ -121,6 +153,7 @@ func (d *Datastore) CreateMood(ctx context.Context, userID uuid.UUID, req models
 
 	result, err := tx.Mood.Query().
 		Where(entmood.ID(created.ID)).
+		WithPersonalities().
 		WithImages().
 		WithRituals().
 		Only(ctx)

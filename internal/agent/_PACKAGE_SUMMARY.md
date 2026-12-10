@@ -575,3 +575,5 @@ Subpackages: `provider/` (model context & SDK mapping), `tools/` (per-tool imple
   Its response carries only the user's action and never credentials.
   From the time the card opens (including dismissal or expiry), the turn's MCP scope is frozen; `enable_connectors` refuses before approval or attachment until the next turn.
   Already-in-scope connectors remain available, and normal same-turn enabling is unchanged on turns that have not shown a setup card.
+
+- **Conversational configuration:** `create_mode`, `update_mode`, `create_skill`, `update_skill` are loadable direct-write tools for attended, non-sandboxed turns. New modes use the resolved turn model ID and loop; mode edits use field-specific writes that never touch model, loop or reasoning effort. Existing `change_mode` semantics are unchanged. Skill edits never write MCP edges or tool permissions. Newly attached connector-bearing skills require manual configuration. Changes are saved without activating the mode or refreshing current-turn connector scope.
