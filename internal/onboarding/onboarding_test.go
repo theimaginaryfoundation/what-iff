@@ -643,6 +643,63 @@ func TestNoPicturesWinsOverExpressionsEnabled(t *testing.T) {
 	}
 }
 
+func TestStateShowsPortraitsAndMarksStartersWithoutPictures(t *testing.T) {
+	ctx := context.Background()
+	cat := &Catalogue{Categories: []Category{{ID: "work", Label: "Work", Options: []Option{
+		{ID: "inline", Name: "Inline", Personality: &PersonalitySpec{Name: "Inline", SystemPrompt: "p"}},
+		{ID: "portrait", Name: "Portrait", Source: &SourceRef{Kind: "test-present", Ref: "with"}},
+		{ID: "plain", Name: "Plain", Source: &SourceRef{Kind: "test-present", Ref: "without"}},
+		{ID: "own", Name: "Own", AvatarURL: "https://example.test/own.png", Source: &SourceRef{Kind: "test-present", Ref: "with"}},
+		{ID: "unknown", Name: "Unknown", Source: &SourceRef{Kind: "test-present", Ref: "?"}},
+		{ID: "panics", Name: "Panics", Source: &SourceRef{Kind: "test-present", Ref: "panic"}},
+	}}, {ID: "more", Label: "More", Options: []Option{
+		{ID: "unlinked", Name: "Unlinked", Source: &SourceRef{Kind: "nobody", Ref: "x"}},
+	}}}}
+	if err := cat.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	RegisterPresenter("test-present", func(_ context.Context, ref SourceRef) (Presentation, bool) {
+		switch ref.Ref {
+		case "with":
+			return Presentation{AvatarPath: "/nexus/listings/1/cover"}, true
+		case "without":
+			return Presentation{NoPictures: true}, true
+		case "panic":
+			panic("boom")
+		}
+		return Presentation{}, false
+	})
+	t.Cleanup(func() { RegisterPresenter("test-present", nil) })
+
+	store := newFakeStore()
+	user := uuid.New()
+	store.pending(user)
+	st, err := service(store, Config{}, staticSource(cat), nil).State(ctx, user)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]PublicOption{}
+	for _, c := range st.Catalogue.Categories {
+		for _, o := range c.Options {
+			got[o.ID] = o
+		}
+	}
+	want := map[string]PublicOption{
+		"inline":   {ID: "inline", Name: "Inline", NoPictures: true},
+		"portrait": {ID: "portrait", Name: "Portrait", AvatarPath: "/nexus/listings/1/cover"},
+		"plain":    {ID: "plain", Name: "Plain", NoPictures: true},
+		"own":      {ID: "own", Name: "Own", AvatarURL: "https://example.test/own.png"},
+		"unknown":  {ID: "unknown", Name: "Unknown"},
+		"panics":   {ID: "panics", Name: "Panics"},
+		"unlinked": {ID: "unlinked", Name: "Unlinked"},
+	}
+	for id, w := range want {
+		if got[id] != w {
+			t.Errorf("%s: got %+v, want %+v", id, got[id], w)
+		}
+	}
+}
+
 func TestRestartNeedsACatalogue(t *testing.T) {
 	store := newFakeStore()
 	user := uuid.New()

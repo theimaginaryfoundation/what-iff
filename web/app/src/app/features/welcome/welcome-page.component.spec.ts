@@ -12,6 +12,7 @@ import { PersonalityPresenceService } from '../../core/services/personality-pres
 import { IntroChatService } from '../chat/intro/intro-chat.service';
 import { StarterOnboardingService } from '../../core/services/starter-onboarding.service';
 import { OnboardingState } from '../../core/models/starter-onboarding.model';
+import { environment } from '../../../environments/environment';
 
 describe('WelcomePageComponent', () => {
   let onboarding: { load: ReturnType<typeof vi.fn>; choose: ReturnType<typeof vi.fn>; skip: ReturnType<typeof vi.fn> };
@@ -302,6 +303,44 @@ describe('WelcomePageComponent', () => {
     await vi.waitFor(() =>
       expect(router.navigate).toHaveBeenCalledWith(['/personality'], { queryParams: { setup: '1' }, replaceUrl: true }),
     );
+  });
+
+  it("shows a starter's portrait, and marks one that comes without pictures", async () => {
+    const el = await render({
+      status: 'pending',
+      starter_personality_id: null,
+      catalogue: {
+        heading: 'What brings you here?',
+        categories: [
+          {
+            id: 'work',
+            label: 'Work',
+            options: [
+              { id: 'pip', name: 'Pip', avatar_path: '/nexus/listings/l-1/cover?v=3' },
+              { id: 'plain', name: 'Plain', no_pictures: true },
+              { id: 'own', name: 'Own', avatar_url: 'https://cdn.test/own.png', avatar_path: '/ignored' },
+            ],
+          },
+        ],
+      },
+    });
+    click(el, 'welcome-category-work');
+
+    const pip = el.querySelector('[data-testid="welcome-option-portrait-pip"]') as HTMLImageElement;
+    expect(pip.getAttribute('src')).toBe(`${environment.apiUrl}/nexus/listings/l-1/cover?v=3`);
+    expect(pip.alt).toBe('Portrait of Pip');
+    expect(el.querySelector('[data-testid="welcome-option-no-pictures-pip"]')).toBeNull();
+
+    expect(el.querySelector('[data-testid="welcome-option-portrait-plain"]')).toBeNull();
+    expect(el.querySelector('[data-testid="welcome-option-no-pictures-plain"]')?.textContent).toContain('No pictures');
+
+    expect((el.querySelector('[data-testid="welcome-option-portrait-own"]') as HTMLImageElement).getAttribute('src')).toBe(
+      'https://cdn.test/own.png',
+    );
+
+    pip.dispatchEvent(new Event('error'));
+    fixture.detectChanges();
+    expect(el.querySelector('[data-testid="welcome-option-portrait-pip"]')).toBeNull(); // falls back to the initial
   });
 
   it('leaves for the chat when onboarding is not pending', async () => {

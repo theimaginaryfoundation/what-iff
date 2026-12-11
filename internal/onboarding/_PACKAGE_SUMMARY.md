@@ -19,7 +19,7 @@ The chosen starter is installed, made the default, and has a short list of activ
 ## Key types and entry points
 - `NewService(store, logger, cfg)`; `Service.MarkNewAccount`, `State`, `Choose`, `Skip`, `Restart`, `Catalogue`, `Enabled`.
 - `Config` / `ParseConfig` (`ONBOARDING_CATALOGUE`): unset (only with a linked source), `builtin`, `off`, or a file path.
-- `Catalogue`, `Category`, `Option`, `SourceRef`, `PersonalitySpec` (inline personality; `image_style: "none"` is the no-pictures starter), `Starter`; `Validate`, `FindOption`, `ActivitiesFor`, `StartersFor`, `Public`.
+- `Catalogue`, `Category`, `Option`, `SourceRef`, `Presentation`/`Presenter`/`RegisterPresenter` (a build describes a source's personality for the chooser: portrait path, no pictures), `PersonalitySpec` (inline personality; `image_style: "none"` is the no-pictures starter), `Starter`; `Validate`, `FindOption`, `ActivitiesFor`, `StartersFor`, `Public`.
 - `BuiltinCatalogue`, `LoadCatalogueFile`, `LoadCatalogueFS`, `ParseCatalogue` (`catalogue_load.go`).
 - Seams: `SetCatalogueSource(CatalogueSource)` and `RegisterInstaller(kind, Installer)`; `ErrCatalogueNotConfigured`.
 - Errors for callers: `ErrUnavailable`, `ErrUnknownOption`, `ErrNotPending`, `ErrInstallFailed`.

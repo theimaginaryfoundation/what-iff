@@ -13,7 +13,12 @@ export interface OnboardingOption {
   name: string;
   tagline?: string;
   accent_color?: string;
+  /** A picture the catalogue sets for the card. */
   avatar_url?: string;
+  /** When avatar_url is empty, the starter's own portrait as a path on the API (prefix apiUrl). */
+  avatar_path?: string;
+  /** The starter comes without a portrait or pictures. */
+  no_pictures?: boolean;
 }
 
 export interface OnboardingCategory {

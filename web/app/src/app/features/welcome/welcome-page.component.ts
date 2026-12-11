@@ -11,6 +11,7 @@ import { ChatService } from '../../core/services/chat.service';
 import { PersonalityPresenceService } from '../../core/services/personality-presence.service';
 import { StarterOnboardingService } from '../../core/services/starter-onboarding.service';
 import { ButtonComponent } from '../../shared/ui/button/button.component';
+import { environment } from '../../../environments/environment';
 import { IntroChatService } from '../chat/intro/intro-chat.service';
 
 /**
@@ -75,8 +76,15 @@ import { IntroChatService } from '../chat/intro/intro-chat.service';
                     [attr.data-testid]="'welcome-option-' + option.id"
                     (click)="choose(option)"
                   >
-                    @if (option.avatar_url) {
-                      <img class="welcome__avatar" [src]="option.avatar_url" alt="" />
+                    @if (avatarSrc(option); as src) {
+                      <img
+                        class="welcome__avatar"
+                        [src]="src"
+                        [alt]="'Portrait of ' + option.name"
+                        loading="lazy"
+                        (error)="avatarFailed(option)"
+                        [attr.data-testid]="'welcome-option-portrait-' + option.id"
+                      />
                     } @else {
                       <span class="welcome__avatar welcome__avatar--initial" aria-hidden="true">{{ initial(option) }}</span>
                     }
@@ -84,6 +92,9 @@ import { IntroChatService } from '../chat/intro/intro-chat.service';
                       <span class="welcome__card-title">{{ option.name }}</span>
                       @if (option.tagline) {
                         <span class="welcome__card-sub">{{ option.tagline }}</span>
+                      }
+                      @if (option.no_pictures) {
+                        <span class="welcome__tag" [attr.data-testid]="'welcome-option-no-pictures-' + option.id">No pictures: text only</span>
                       }
                     </span>
                     @if (choosing() === option.id) {
@@ -207,9 +218,19 @@ import { IntroChatService } from '../chat/intro/intro-chat.service';
     .welcome__avatar {
       border-radius: 9999px;
       flex: none;
-      height: 2.75rem;
+      height: 3.5rem;
       object-fit: cover;
-      width: 2.75rem;
+      width: 3.5rem;
+    }
+    .welcome__tag {
+      align-self: flex-start;
+      border: 1px solid var(--border);
+      border-radius: 9999px;
+      color: var(--text-secondary);
+      font-size: var(--text-xs);
+      line-height: 1.4;
+      margin-top: 0.25rem;
+      padding: 0.05rem 0.5rem;
     }
     .welcome__avatar--initial {
       align-items: center;
@@ -410,6 +431,20 @@ export class WelcomePageComponent implements OnInit {
   private async checkForPersonalities(): Promise<void> {
     const has = await firstValueFrom(this.presence.hasPersonality().pipe(catchError(() => of(false))));
     this.hasPersonalities.set(has);
+  }
+
+  /** Options whose portrait failed to load: they show their initial instead of a broken image. */
+  private readonly failedAvatars = signal<ReadonlySet<string>>(new Set());
+
+  /** The card's picture: the catalogue's own, else the starter's portrait (a path on the API). */
+  avatarSrc(option: OnboardingOption): string | null {
+    if (this.failedAvatars().has(option.id)) return null;
+    if (option.avatar_url) return option.avatar_url;
+    return option.avatar_path ? `${environment.apiUrl}${option.avatar_path}` : null;
+  }
+
+  avatarFailed(option: OnboardingOption): void {
+    this.failedAvatars.update(ids => new Set(ids).add(option.id));
   }
 
   initial(option: OnboardingOption): string {

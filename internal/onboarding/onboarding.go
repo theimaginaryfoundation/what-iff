@@ -83,10 +83,30 @@ type Installed struct {
 // Installer installs the personality a SourceRef of its kind names into the account.
 type Installer func(ctx context.Context, userID uuid.UUID, ref SourceRef) (Installed, error)
 
+// Presentation is what the chooser can tell about the personality a source names before it is
+// installed.
+type Presentation struct {
+	// AvatarPath is the starter's portrait as a path on the API (e.g. "/nexus/listings/{id}/cover");
+	// the app prefixes its API URL. Empty: no portrait.
+	AvatarPath string
+	// NoPictures is true when the starter comes without a portrait and pictures (no expressions,
+	// or image style "none"), so the chooser can say so before someone picks it.
+	NoPictures bool
+}
+
+// Presenter describes the personality a SourceRef of its kind names, for the chooser. ok false
+// means it does not know (the option is shown without a portrait or a pictures label). It runs on
+// every catalogue read for a pending account, so it should be quick (cache what it looks up).
+type Presenter func(ctx context.Context, ref SourceRef) (p Presentation, ok bool)
+
+// presentTimeout bounds describing all of a catalogue's sources on one read.
+const presentTimeout = 2 * time.Second
+
 var (
 	seamMu     sync.RWMutex
 	catSource  CatalogueSource
 	installers = map[string]Installer{}
+	presenters = map[string]Presenter{}
 )
 
 // SetCatalogueSource links the build's catalogue source (nil unlinks it).
@@ -105,6 +125,23 @@ func RegisterInstaller(kind string, inst Installer) {
 		return
 	}
 	installers[kind] = inst
+}
+
+// RegisterPresenter links the presenter for SourceRef.Kind kind (nil unregisters it).
+func RegisterPresenter(kind string, p Presenter) {
+	seamMu.Lock()
+	defer seamMu.Unlock()
+	if p == nil {
+		delete(presenters, kind)
+		return
+	}
+	presenters[kind] = p
+}
+
+func linkedPresenter(kind string) Presenter {
+	seamMu.RLock()
+	defer seamMu.RUnlock()
+	return presenters[kind]
 }
 
 func linkedSource() CatalogueSource {
@@ -300,7 +337,14 @@ type PublicOption struct {
 	Name        string `json:"name"`
 	Tagline     string `json:"tagline,omitempty"`
 	AccentColor string `json:"accent_color,omitempty"`
-	AvatarURL   string `json:"avatar_url,omitempty"`
+	// AvatarURL is the picture the catalogue sets for the card.
+	AvatarURL string `json:"avatar_url,omitempty"`
+	// AvatarPath, when AvatarURL is empty, is the starter's own portrait as a path on the API
+	// (from a Presenter); the app prefixes its API URL.
+	AvatarPath string `json:"avatar_path,omitempty"`
+	// NoPictures is true when the starter comes without a portrait or pictures: an inline
+	// personality (it is installed from its prompt alone), or a source its Presenter says has none.
+	NoPictures bool `json:"no_pictures,omitempty"`
 }
 
 // Public strips the catalogue down to what the chooser shows.
@@ -316,7 +360,11 @@ func (c *Catalogue) Public() *PublicCatalogue {
 			if accent == "" && o.Personality != nil {
 				accent = o.Personality.AccentColor
 			}
-			pc.Options = append(pc.Options, PublicOption{ID: o.ID, Name: o.Name, Tagline: o.Tagline, AccentColor: accent, AvatarURL: o.AvatarURL})
+			pc.Options = append(pc.Options, PublicOption{
+				ID: o.ID, Name: o.Name, Tagline: o.Tagline, AccentColor: accent, AvatarURL: o.AvatarURL,
+				// An inline personality is installed from its prompt alone: no portrait, no pictures.
+				NoPictures: o.Source == nil,
+			})
 		}
 		out.Categories = append(out.Categories, pc)
 	}
@@ -335,7 +383,7 @@ func (s *Service) State(ctx context.Context, userID uuid.UUID) (State, error) {
 		// No catalogue (onboarding since turned off, or it fails to load): the app falls back to
 		// the wizard.
 		if cat, err := s.Catalogue(ctx); err == nil {
-			out.Catalogue = cat.Public()
+			out.Catalogue = s.present(ctx, cat)
 		}
 	case datastore.OnboardingChosen:
 		if cat, err := s.Catalogue(ctx); err == nil {
@@ -349,6 +397,45 @@ func (s *Service) State(ctx context.Context, userID uuid.UUID) (State, error) {
 		out.CanRestart = err == nil
 	}
 	return out, nil
+}
+
+// present is cat.Public() with what each source's Presenter knows about its personality filled in.
+// A presenter that fails, panics or runs out of time leaves its option as Public() made it.
+func (s *Service) present(ctx context.Context, cat *Catalogue) *PublicCatalogue {
+	out := cat.Public()
+	pctx, cancel := context.WithTimeout(ctx, presentTimeout)
+	defer cancel()
+	for i, c := range cat.Categories {
+		for j, o := range c.Options {
+			if o.Source == nil {
+				continue
+			}
+			p := linkedPresenter(o.Source.Kind)
+			if p == nil || pctx.Err() != nil {
+				continue
+			}
+			got, ok := callPresenter(pctx, p, *o.Source)
+			if !ok {
+				continue
+			}
+			pub := &out.Categories[i].Options[j]
+			if pub.AvatarURL == "" {
+				pub.AvatarPath = got.AvatarPath
+			}
+			pub.NoPictures = got.NoPictures
+		}
+	}
+	return out
+}
+
+// callPresenter runs a Presenter, reading a panic as "does not know".
+func callPresenter(ctx context.Context, p Presenter, ref SourceRef) (got Presentation, ok bool) {
+	defer func() {
+		if v := recover(); v != nil {
+			got, ok = Presentation{}, false
+		}
+	}()
+	return p(ctx, ref)
 }
 
 // Choice is the starter a Choose installed.
