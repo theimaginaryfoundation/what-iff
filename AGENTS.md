@@ -18,7 +18,7 @@
 - `make vet` — static analysis; `make test` — run Go tests; `make build` — verify the build (cross-compiles a throwaway `linux/amd64` binary; the `bootstrap` output name is a legacy artifact of the retired Lambda target).
 - `make tidy` — check `go.mod`/`go.sum` are tidy; `make test-short` — tests without verbose output.
 - `make generate` — regenerate Ent code after schema changes.
-- `make pre-commit` — run all pre-commit checks (`fmt vet tidy test build check-no-local-models`). CI runs the same formatting/vet/tidy/build checks but regenerates Ent code first and uses `make test-ci` (mock LLM, dummy keys, race detector) as its test gate; the frontend is validated by its own `frontend-pr-validation` workflow. Passing locally is a strong signal, not a guarantee.
+- `make pre-commit` — run all pre-commit checks (`fmt vet tidy test build check-no-local-models check-compose-defaults check-public-hygiene check-package-summaries`). CI runs the same formatting/vet/tidy/build checks but regenerates Ent code first and uses `make test-ci` (mock LLM, dummy keys, race detector) as its test gate; the frontend is validated by its own `frontend-pr-validation` workflow. Passing locally is a strong signal, not a guarantee.
 - Frontend: `cd web/app && npm install && npm start`.
 - Docker stack: `docker compose up --build`.
 - **CI stays on `make` wherever a target exists.** A workflow step must not
@@ -70,6 +70,7 @@ Large files and near-duplicate code are a recurring review finding here. They bu
 - Conventional Commits (seen in history): `feat:`, `fix:`, `docs:`, `ci:`, etc.
   - Example: `feat(auth): implement JIT user provisioning`.
 - Before pushing: `make pre-commit` (or `make install-hooks` once to auto-run checks).
+- **If you touched a `_PACKAGE_SUMMARY.md`, run `make reflow-package-summaries` and commit the result.** CI fails a summary line that holds more than one sentence (`check-package-summaries`). It is the check most often missed when `make pre-commit` can't run in full (for example on Windows, where `make test` needs CGO) and you run the other checks by hand. The reflow needs only Python 3.
 - **If you touched `openapi.yaml`, regenerate the e2e SDK and commit it** — `cd web/app && npm run sdk:generate`. The spec is a frontend build input, so a backend-only PR that skips this fails `frontend-pr-validation`. Rationale and gotchas in the [architecture summary](docs/ARCHITECTURE_SUMMARY.md).
 - PRs: clear description, linked issues, focused diff, tests added/updated, docs updated (README/ARCHITECTURE/OpenAPI, and the [user guides](#user-guides)). Include screenshots for UI changes.
 
