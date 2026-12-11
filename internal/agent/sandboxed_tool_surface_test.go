@@ -165,11 +165,18 @@ func TestSandboxedChatToolSurface_ExactOfferedSets(t *testing.T) {
 	}
 
 	// A turn nobody can answer (a job run, a webhook, a relay-driven turn) loses the tools that
-	// need the person's approval, sandbox or not.
+	// need the person's approval, sandbox or not. update_mode / update_skill stay for their adds
+	// (TestConfigurationTools_NobodyToAskOnlyAdds); enable_connectors follows its own policy.
 	noHuman := &models.Chat{ID: uuid.New(), UserID: uuid.New(), ToolsEnabled: true}
 	policy := a.buildTurnToolPolicy(context.Background(), &chatContext{chat: noHuman}, noHuman.UserID, &models.ChatMessage{})
+	noHumanOffered := sortedNames(policy.offeredAgentToolNames())
+	require.Contains(t, noHumanOffered, agenttools.UpdateModeToolSpec.Name)
+	require.Contains(t, noHumanOffered, agenttools.UpdateSkillToolSpec.Name)
 	for _, name := range agenttools.ApprovalRequiredToolNames() {
-		require.NotContains(t, sortedNames(policy.offeredAgentToolNames()), name)
+		if preApprovableWithoutHuman[name] {
+			continue
+		}
+		require.NotContains(t, noHumanOffered, name)
 		if _, conditional := conditionalSandboxedTools[name]; conditional {
 			continue // not offered by a bare agent at all (enable_connectors: TestApplyEnableConnectorsPolicy)
 		}

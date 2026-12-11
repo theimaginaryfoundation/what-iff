@@ -716,6 +716,7 @@ func (a *Agent) buildModelContextForChatMessage(ctx context.Context, userID uuid
 		IsAutoMood:                 chatCtx.chat.IsAutoMood,
 		MoodToolsAvailable:         moodToolsAvailable,
 		ModeAuthoringAvailable:     policy.offersTool(tools.UpdateModeToolSpec.Name),
+		ModeAuthoringAddOnly:       chatCtx.promptJob == nil,
 		Attachments:                chatMessage.Attachments,
 		ImageBytes:                 imageBytes,
 		ExpressionsEnabled:         chatCtx.expressionsEnabled,

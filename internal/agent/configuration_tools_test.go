@@ -248,8 +248,18 @@ func TestConfigurationTools_AreLoadableApprovalTools(t *testing.T) {
 		assert.True(t, agenttools.ToolRequiresApproval(spec.Name), spec.Name)
 		assert.Contains(t, agenttools.LoadableFunctionToolNames(), spec.Name)
 		assert.Contains(t, (&Agent{}).builtinApprovalGatedTools(nil), spec.Name, "runs through the gate")
-		assert.False(t, preApprovableWithoutHuman[spec.Name], "attended turns only, adds included")
 	}
+	assert.False(t, preApprovableWithoutHuman[agenttools.CreateModeToolSpec.Name], "creating needs a person")
+	assert.False(t, preApprovableWithoutHuman[agenttools.CreateSkillToolSpec.Name], "creating needs a person")
+	assert.True(t, preApprovableWithoutHuman[agenttools.UpdateModeToolSpec.Name], "a job may add to its mode")
+	assert.True(t, preApprovableWithoutHuman[agenttools.UpdateSkillToolSpec.Name], "a job may add to its skills")
+
+	disabled := map[string]bool{}
+	disableApprovalToolsWithoutHuman(&chatContext{}, disabled)
+	assert.True(t, disabled[agenttools.CreateModeToolSpec.Name])
+	assert.True(t, disabled[agenttools.CreateSkillToolSpec.Name])
+	assert.False(t, disabled[agenttools.UpdateModeToolSpec.Name], "offered to a job for its adds")
+	assert.False(t, disabled[agenttools.UpdateSkillToolSpec.Name], "offered to a job for its adds")
 }
 
 func TestUpdateMode_AppendToActiveModeAsksNobody(t *testing.T) {
@@ -470,12 +480,39 @@ func TestConfigurationTools_RefusedInASandbox(t *testing.T) {
 	assert.Empty(t, h.store.moodWrites)
 }
 
-func TestConfigurationTools_NobodyToAskMeansNoWrite(t *testing.T) {
+// A turn nobody can answer (a job, a webhook or relay run) can add to its mode and skills, the way
+// it can already update its own job instructions; anything that needs approval fails closed.
+func TestConfigurationTools_NobodyToAskOnlyAdds(t *testing.T) {
 	h := newConfigurationHarness(t)
 	h.chatCtx.promptJob = nil
-	o := wait(t, h.call(t, context.Background(), agenttools.UpdateModeToolSpec.Name, map[string]any{"context_append": "x"}))
-	require.ErrorIs(t, o.err, errApprovalUnavailable)
-	assert.Empty(t, h.store.moodWrites)
+	ctx := context.Background()
+
+	o := wait(t, h.call(t, ctx, agenttools.UpdateModeToolSpec.Name, map[string]any{"context_append": "Batch-cook on Sundays.", "add_skills": []string{"shopping-list"}}))
+	require.NoError(t, o.err)
+	assert.Equal(t, "Gluten-free household.\nBatch-cook on Sundays.", h.store.mood(h.cooking.ID).PromptSnippet)
+
+	o = wait(t, h.call(t, ctx, agenttools.UpdateSkillToolSpec.Name, map[string]any{"skill": "shopping-list", "content_append": "Put frozen food last."}))
+	require.NoError(t, o.err)
+	got, _ := h.store.GetRitual(ctx, uuid.Nil, h.lists.ID)
+	assert.Equal(t, "Group by aisle.\n\nPut frozen food last.", got.Content)
+	writes := len(h.store.moodWrites)
+
+	for _, call := range []struct {
+		tool string
+		args map[string]any
+	}{
+		{agenttools.UpdateModeToolSpec.Name, map[string]any{"context_edits": []map[string]string{{"find": "Gluten-free household.", "replace": "x"}}}},
+		{agenttools.UpdateModeToolSpec.Name, map[string]any{"add_skills": []string{"slack-post"}}},
+		{agenttools.UpdateSkillToolSpec.Name, map[string]any{"skill": "shopping-list", "name": "Lists"}},
+		{agenttools.CreateSkillToolSpec.Name, map[string]any{"name": "Meal plan", "description": "Weekly plan.", "content": "Plan 5 dinners."}},
+		{agenttools.CreateModeToolSpec.Name, map[string]any{"name": "Writing", "description": "Blog posts."}},
+	} {
+		o := wait(t, h.call(t, ctx, call.tool, call.args))
+		require.ErrorIs(t, o.err, errApprovalUnavailable, "%s %v", call.tool, call.args)
+	}
+	assert.Len(t, h.store.moodWrites, writes, "nothing that needs approval was saved")
+	got, _ = h.store.GetRitual(ctx, uuid.Nil, h.lists.ID)
+	assert.Equal(t, "Shopping list", got.Name)
 }
 
 func TestModeBlock_AsksToKeepTheModeCurrent(t *testing.T) {
@@ -487,6 +524,11 @@ func TestModeBlock_AsksToKeepTheModeCurrent(t *testing.T) {
 	full := formatMoodContextBlock(&models.Mood{Name: "Cooking", PromptSnippet: "Gluten-free."}, nil, moodContextOptions{AuthoringAvailable: true})
 	assert.Less(t, strings.Index(full, "Gluten-free."), strings.Index(full, modeUpkeepNote), "the note follows the context")
 	assert.NotContains(t, full, "no context yet")
+
+	job := formatMoodContextBlock(empty, nil, moodContextOptions{AuthoringAvailable: true, AuthoringAddOnly: true})
+	assert.Contains(t, job, modeUpkeepNoteAddOnly)
+	assert.NotContains(t, job, "create_skill", "a job can't create skills")
+	assert.NotContains(t, job, "context_edits", "or edit the mode")
 }
 
 func TestConfigurationDeveloperNote(t *testing.T) {
@@ -499,8 +541,13 @@ func TestConfigurationDeveloperNote(t *testing.T) {
 	chat.chat.IsAutoMood = true
 	assert.Contains(t, configurationDeveloperNote(offered, chat), "create_mode")
 
-	off := turnToolPolicy{toolsEnabled: true, disabledTools: map[string]bool{
+	job := turnToolPolicy{toolsEnabled: true, disabledTools: map[string]bool{
 		agenttools.CreateSkillToolSpec.Name: true, agenttools.CreateModeToolSpec.Name: true,
 	}}
-	assert.Empty(t, configurationDeveloperNote(off, chat))
+	jobNote := configurationDeveloperNote(job, chat)
+	assert.Contains(t, jobNote, "update_skill (content_append)")
+	assert.NotContains(t, jobNote, "create_")
+
+	job.disabledTools[agenttools.UpdateSkillToolSpec.Name] = true
+	assert.Empty(t, configurationDeveloperNote(job, chat))
 }

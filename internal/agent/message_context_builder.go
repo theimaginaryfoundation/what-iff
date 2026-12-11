@@ -98,7 +98,9 @@ type messageContextBuildRequest struct {
 	// ModeAuthoringAvailable: update_mode is offered this turn, so the mode block asks the model
 	// to keep the active mode current.
 	ModeAuthoringAvailable bool
-	Attachments            []*models.FileAttachment
+	// ModeAuthoringAddOnly: nobody can approve on this turn, so the mode block asks only for adds.
+	ModeAuthoringAddOnly bool
+	Attachments          []*models.FileAttachment
 	// ImageBytes maps attachment ID → raw image bytes for the current turn's vision input.
 	ImageBytes map[uuid.UUID][]byte
 
@@ -169,6 +171,7 @@ func (b *messageContextBuilder) buildTurn(ctx context.Context, req messageContex
 		IsAutoMood:         req.IsAutoMood,
 		MoodToolsAvailable: req.MoodToolsAvailable,
 		AuthoringAvailable: req.ModeAuthoringAvailable,
+		AuthoringAddOnly:   req.ModeAuthoringAddOnly,
 	})
 	appendSkillsContext(modelCtx, req.ActiveSkills, req.SkillsIndex)
 	if req.ExpressionsEnabled {
