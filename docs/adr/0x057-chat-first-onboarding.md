@@ -136,7 +136,7 @@ A person who wants their own companion later can ask the starter (**Make me a pe
 
 - A new person answers two taps' worth of questions and lands in a conversation with a personality suited to why they came, which already has a plan for showing them around.
 - The lineup and the activities are content, not code: the hosted service edits them in the admin app and can point options at Nexus listings; self-hosters can ship a JSON file.
-- Someone has to write and maintain the starter personalities. The built-in catalogue ships with Eddy plus short placeholder starters for the other categories, clearly marked as placeholders.
+- Someone has to write and maintain the starter personalities. The built-in catalogue ships one starter per category, their prompts written with WhatIff's own personality generator.
 - Signup no longer installs anything, so it is no slower than before. The install happens on the choose request instead (up to ~20s in the worst case for a slow Nexus install, with a spinner).
 - The seeded section uses part of the starter's scratchpad budget (a few hundred characters) until the starter removes it.
 - Four nullable columns on `user_preferences`; ent auto-migrate adds them. Nothing is backfilled.

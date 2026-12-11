@@ -108,7 +108,7 @@
         {
           "id": "atlas",
           "name": "Atlas",
-          "tagline": "A patient tutor who starts where you are",
+          "tagline": "A patient owl tutor who starts where you are",
           "accent_color": "#16a085",
           "personality": { "name": "Atlas", "system_prompt_file": "personalities/atlas.md", "accent_color": "#16a085" }
         }
@@ -136,7 +136,7 @@
         {
           "id": "quill",
           "name": "Quill",
-          "tagline": "A playful creative partner who follows your lead",
+          "tagline": "A bookish creative partner who follows your lead",
           "accent_color": "#c0398f",
           "personality": { "name": "Quill", "system_prompt_file": "personalities/quill.md", "accent_color": "#c0398f" }
         }
@@ -163,11 +163,11 @@
       ],
       "options": [
         {
-          "id": "eddy-guide",
-          "name": "Eddy",
-          "tagline": "A friendly otter who'll show you around",
-          "accent_color": "#7c5cff",
-          "personality": { "name": "Eddy", "system_prompt_file": "personalities/eddy.md", "accent_color": "#7c5cff" }
+          "id": "wren",
+          "name": "Wren",
+          "tagline": "A friendly guide who'll show you around",
+          "accent_color": "#4f7f52",
+          "personality": { "name": "Wren", "system_prompt_file": "personalities/wren.md", "accent_color": "#4f7f52" }
         }
       ]
     }

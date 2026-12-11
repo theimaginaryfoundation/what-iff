@@ -42,7 +42,7 @@ The chosen starter is installed, made the default, and has a short list of activ
 - Option ids are unique across the whole catalogue (the account records the option, and its chips are looked up by it later).
   The same personality can appear under two categories with different ids.
 - Catalogue JSON rejects unknown fields so a typo is not silently ignored.
-- The built-in catalogue's Pip, Saffron, Atlas and Quill are placeholders (`catalogue/README.md`); Eddy is the maintainers' starter.
+- The built-in catalogue has one starter per category: Eddy, Pip, Saffron, Atlas, Quill and Wren (`catalogue/README.md`).
 - The app opens the intro thread itself (web `IntroChatService`), so no chat exists before the account has a model it can use.
 
 ## Testing
