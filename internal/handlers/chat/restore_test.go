@@ -9,6 +9,7 @@ import (
 	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
+	"github.com/theimaginaryfoundation/what-iff/internal/agent"
 	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 )
@@ -73,5 +74,26 @@ func TestRestoreChat_NotFoundAndConflict(t *testing.T) {
 		} else {
 			require.Equal(t, http.StatusConflict, w.Code)
 		}
+	}
+}
+
+func TestRestoreChat_UnsupportedBackendDoesNotMutateGuidedThread(t *testing.T) {
+	for _, backend := range []string{"mock", "local"} {
+		t.Run(backend, func(t *testing.T) {
+			owner, id := uuid.New(), uuid.New()
+			router, mock := newRehydrationHandler(t, &fakeStore{
+				getChatFn: func(context.Context, uuid.UUID, uuid.UUID) (*models.Chat, error) {
+					return &models.Chat{ID: id, Archived: boolPtr(true)}, nil
+				},
+				restoreChatFn: func(context.Context, uuid.UUID, uuid.UUID, string) (*models.Chat, error) {
+					t.Fatal("unsupported guided restore must not mutate the thread")
+					return nil, nil
+				},
+			}, agent.AgentConfig{LLMBackend: backend, LocalLLMModel: "test-model"})
+			w := serve(router, owner, http.MethodPost, "/chat/"+id.String()+"/restore", `{"guidance":"Keep decisions"}`)
+			require.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
+			require.Contains(t, w.Body.String(), "Guided unarchive is unavailable")
+			require.NoError(t, mock.ExpectationsWereMet())
+		})
 	}
 }

@@ -2,14 +2,14 @@ package agent
 
 import (
 	"context"
-	"github.com/DATA-DOG/go-sqlmock"
-	"github.com/google/uuid"
-	"github.com/theimaginaryfoundation/what-iff/internal/telemetry"
 	"testing"
 	"time"
 
+	"github.com/DATA-DOG/go-sqlmock"
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
+	"github.com/theimaginaryfoundation/what-iff/internal/telemetry"
 )
 
 func TestRestoreGuidance_ReadyGateAndPrompt(t *testing.T) {
@@ -36,9 +36,8 @@ func TestRestoredWindowStart_GuidedOmitsAllOldRawTurns(t *testing.T) {
 	require.Empty(t, messagesFrom(msgs, cutoff), "even recent raw turns must not bypass the guided summary")
 }
 
-// A short native conversation must still be rebuilt when the user supplied guidance, even if
-// an older checkpoint exists. No recent raw turns or old summary are retained in live context.
-func TestRunThreadRehydration_GuidedShortThreadReplacesOldWindow(t *testing.T) {
+// An unsupported backend must fail without persisting a fake checkpoint or moving the window.
+func TestRunThreadRehydration_GuidedMockPreservesExistingWindow(t *testing.T) {
 	ds, mock, cleanup := newTestDatastore(t)
 	defer cleanup()
 	msgs := turnMsgs(2)
@@ -46,13 +45,12 @@ func TestRunThreadRehydration_GuidedShortThreadReplacesOldWindow(t *testing.T) {
 	mock.ExpectExec("UPDATE .*chats.*").WillReturnResult(sqlmock.NewResult(0, 1))
 	expectGetChatMessagesForSummarySuccess(mock, msgs)
 	mock.ExpectQuery("SELECT .*").WillReturnRows(sqlmock.NewRows([]string{"checkpoint_summary", "last_checkpoint_at", "restore_guidance"}).AddRow("stale old summary", msgs[0].SentAt, "Keep decisions. Omit drafts."))
-	mock.ExpectExec("UPDATE .*chats.*").WithArgs(
-		sqlmock.AnyArg(), "Mock rehydration summary of 4 imported messages.", 2,
-		msgs[len(msgs)-1].SentAt.Add(time.Microsecond), "ready", sqlmock.AnyArg(), sqlmock.AnyArg(),
-	).WillReturnResult(sqlmock.NewResult(0, 1))
+	// Only the failure-state update is expected, not a checkpoint write.
+	mock.ExpectExec("UPDATE .*chats.*").WillReturnResult(sqlmock.NewResult(0, 1))
 	expectJobStatusUpdateNotFound(mock)
 	a := newTestAgent(ds)
 	a.mockLLM = true
-	require.Equal(t, telemetry.JobOutcomeSuccess, a.runThreadRehydration(context.Background(), uuid.New(), uuid.New(), uuid.New()))
+	require.False(t, a.SupportsGuidedRestore())
+	require.Equal(t, telemetry.JobOutcomeFailed, a.runThreadRehydration(context.Background(), uuid.New(), uuid.New(), uuid.New()))
 	require.NoError(t, mock.ExpectationsWereMet())
 }

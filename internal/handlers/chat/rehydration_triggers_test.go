@@ -24,7 +24,7 @@ import (
 // newRehydrationHandler wires a chat handler to a real agent over a sqlmock datastore, so a test
 // can tell whether a request tried to start rehydration: starting one begins with a conditional
 // UPDATE on chats, which the test expects (or, to prove none happens, expects and then finds unmet).
-func newRehydrationHandler(t *testing.T, store *fakeStore) (*mux.Router, sqlmock.Sqlmock) {
+func newRehydrationHandler(t *testing.T, store *fakeStore, configs ...agent.AgentConfig) (*mux.Router, sqlmock.Sqlmock) {
 	t.Helper()
 	db, mock, err := sqlmock.New()
 	require.NoError(t, err)
@@ -33,7 +33,11 @@ func newRehydrationHandler(t *testing.T, store *fakeStore) (*mux.Router, sqlmock
 	ds, err := datastore.NewDatastore(client, db, zap.NewNop(), "12345678901234567890123456789012", nil)
 	require.NoError(t, err)
 
-	h := NewHandler(store, zap.NewNop(), agent.NewAgent(ds, zap.NewNop(), nil, nil, agent.AgentConfig{}), HandlerConfig{})
+	cfg := agent.AgentConfig{}
+	if len(configs) > 0 {
+		cfg = configs[0]
+	}
+	h := NewHandler(store, zap.NewNop(), agent.NewAgent(ds, zap.NewNop(), nil, nil, cfg), HandlerConfig{})
 	router := mux.NewRouter()
 	h.RegisterRoutes(router)
 	return router, mock

@@ -170,6 +170,12 @@ func (a *Agent) EnqueueThreadRehydration(ctx context.Context, userID, chatID uui
 	return true
 }
 
+// SupportsGuidedRestore reports whether this backend can rebuild a real working summary.
+// Mock/local backends intentionally do not implement the summarization utility.
+func (a *Agent) SupportsGuidedRestore() bool {
+	return a != nil && !a.nonVendorLLM()
+}
+
 // runThreadRehydration executes the summarization and persists the checkpoint + window pointer.
 // On any failure it marks the chat rehydration_state=failed so the inference gate stops waiting.
 // It returns the job outcome for telemetry (success, failed or panic).
@@ -216,6 +222,12 @@ func (a *Agent) runThreadRehydration(ctx context.Context, userID, chatID, jobID 
 	}
 	pending, priorSummary := msgs, ""
 	guidance := strings.TrimSpace(prior.RestoreGuidance)
+	// Never replace real working context with the import-only mock placeholder.
+	// Also protect queued restores if the deployment backend changed after confirmation.
+	if guidance != "" && !a.SupportsGuidedRestore() {
+		a.failRehydration(ctx, userID, chatID, jobID, "guided restore is unavailable in mock/local mode; unarchive without guidance or use a summarization-capable backend")
+		return telemetry.JobOutcomeFailed
+	}
 	if guidance == "" && prior.Summary != "" && prior.WindowStart != nil {
 		// Empty when nothing came after the summary: the split below then finds no turns to
 		// summarize and the thread is simply marked ready again.

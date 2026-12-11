@@ -54,6 +54,10 @@ func (h *Handler) RestoreChat(w http.ResponseWriter, r *http.Request) {
 		handlerutils.RespondWithError(w, h.logger, status, handlerutils.CodeNotSet, message, err)
 		return
 	}
+	if guidance != "" && !h.agent.SupportsGuidedRestore() {
+		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Guided unarchive is unavailable on this backend. Leave the guidance blank to unarchive without rebuilding context.", nil)
+		return
+	}
 	chat, err := h.ds.RestoreChat(r.Context(), userID, chatID, guidance)
 	if err != nil {
 		status, message := http.StatusInternalServerError, "Failed to unarchive thread"
