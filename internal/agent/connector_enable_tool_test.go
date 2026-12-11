@@ -224,18 +224,14 @@ func TestEnableConnectors_WithoutAHumanOnlyPreApprovedConnectorsTurnOn(t *testin
 	assert.Empty(t, h2.store.adds, "a call that needs approval turns nothing on, not even its pre-approved part")
 }
 
-// The other approval tools still fail closed without a human: only enable_connectors and the
-// mode/skill adds run their prepare there.
+// The other approval tools still fail closed without a human: only enable_connectors runs its
+// prepare there.
 func TestApprovalGate_OnlyPreApprovableToolsRunWithoutAHuman(t *testing.T) {
 	h := newApprovalHarness(t, time.Minute)
 	h.chatCtx.promptJob = nil
 	o := wait(t, h.call(t, context.Background(), agenttools.UpdatePersonalityToolSpec.Name, map[string]any{"name": "New name"}))
 	require.ErrorIs(t, o.err, errApprovalUnavailable)
-	assert.Equal(t, map[string]bool{
-		agenttools.EnableConnectorsToolSpec.Name: true,
-		agenttools.UpdateModeToolSpec.Name:       true,
-		agenttools.UpdateSkillToolSpec.Name:      true,
-	}, preApprovableWithoutHuman)
+	assert.Equal(t, map[string]bool{agenttools.EnableConnectorsToolSpec.Name: true}, preApprovableWithoutHuman)
 }
 
 func TestEnableConnectors_RegistersToolsOnTheRunningAdapterWhenItCan(t *testing.T) {

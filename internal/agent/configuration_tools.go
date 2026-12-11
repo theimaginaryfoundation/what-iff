@@ -807,11 +807,6 @@ func configurationDeveloperNote(policy turnToolPolicy, chatCtx *chatContext) str
 	modesOffered := policy.offersTool(tools.CreateModeToolSpec.Name) && chatCtx != nil && chatCtx.chat != nil &&
 		(chatCtx.chat.IsAutoMood || chatCtx.activeMood != nil)
 	if !skillsOffered && !modesOffered {
-		// A turn nobody can approve (a job, a webhook or relay run) is offered only the adds; the
-		// mode block covers the active mode, so this covers skills.
-		if policy.offersTool(tools.UpdateSkillToolSpec.Name) {
-			return "Skills: when this run shows a skill you loaded was missing something (a step, a format detail, a gotcha), add it with update_skill (content_append) and mention it in your output. Nobody can approve changes on this run, so you can only add to skills and modes; say what else you would change instead."
-		}
 		return ""
 	}
 	var b strings.Builder

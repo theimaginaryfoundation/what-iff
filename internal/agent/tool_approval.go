@@ -112,13 +112,8 @@ func (a *Agent) builtinApprovalGatedTools(chatCtx *chatContext) map[string]appro
 // webhook or relay run) may still call: their prepare is cheap, and a call the person has already
 // allowed in their settings (pendingApproval.preApproved) runs; any other call is refused like the
 // rest. enable_connectors: connectors set to let agents turn them on without asking.
-// update_mode / update_skill: adds (context_append, content_append, add_skills without
-// connectors), so a job can keep its own mode and skills current the way it can already update
-// its own job instructions; edits still need a person.
 var preApprovableWithoutHuman = map[string]bool{
 	agenttools.EnableConnectorsToolSpec.Name: true,
-	agenttools.UpdateModeToolSpec.Name:       true,
-	agenttools.UpdateSkillToolSpec.Name:      true,
 }
 
 // runApprovalGated runs one call of an approval-required tool through the gate.

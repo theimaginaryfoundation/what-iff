@@ -264,8 +264,8 @@ func (p turnToolPolicy) offersTool(name string) bool {
 // disableApprovalToolsWithoutHuman leaves out the tools that need the person's approval
 // (tools.ApprovalRequiredToolNames) on a turn nobody can answer: scheduled and webhook runs,
 // relay-driven turns. The gate refuses them there too; this keeps the model from being offered
-// what it can't use. A tool in preApprovableWithoutHuman stays offered: enable_connectors is left
-// to its own policy (applyEnableConnectorsPolicy), and update_mode / update_skill run their adds.
+// what it can't use. A tool in preApprovableWithoutHuman is left to its own policy
+// (applyEnableConnectorsPolicy).
 func disableApprovalToolsWithoutHuman(chatCtx *chatContext, disabledTools map[string]bool) {
 	if chatCtx != nil && chatCtx.promptJob != nil {
 		return
