@@ -21,6 +21,11 @@ import { matchesQuery } from '../../../helpers/panel-search.helpers';
 import { ImageModelPickerComponent } from './image-model-picker.component';
 import { ToolGroup, groupTools } from '../../../helpers/tool-groups.helpers';
 
+/** A Tools tab section with the rows the search leaves in view. */
+interface ShownToolGroup extends ToolGroup {
+  shown: ToolMeta[];
+}
+
 /** Where the Tools tab remembers which groups are open, across threads and visits. */
 const EXPANDED_GROUPS_KEY = 'whatiff.contextTools.expandedGroups';
 
@@ -90,6 +95,7 @@ type ToolContextTab = 'available' | 'history';
                     type="button"
                     class="tool-group__toggle"
                     [attr.aria-expanded]="isGroupExpanded(group.key)"
+                    [attr.aria-disabled]="query() ? true : null"
                     [attr.aria-controls]="'tool-group-list-' + group.key"
                     (click)="toggleGroupExpanded(group.key)"
                   >
@@ -108,7 +114,7 @@ type ToolContextTab = 'available' | 'history';
                 </div>
                 @if (isGroupExpanded(group.key)) {
                   <ul class="list tool-group__list" [id]="'tool-group-list-' + group.key">
-                    @for (tool of group.tools; track tool.name) {
+                    @for (tool of group.shown; track tool.name) {
                       <li [class.list__item--with-extra]="tool.name === 'generate_image'">
                         <label class="tool-item" [uiTooltip]="tool.guide ?? ''" placement="left">
                           <ui-checkbox
@@ -571,10 +577,22 @@ export class ContextToolsTabComponent implements OnChanges {
   readonly visibleTools = computed(() =>
     this.tools().filter(tool => matchesQuery(this.query(), friendlyToolName(tool.name), tool.description)),
   );
-  /** The visible tools in their Tools tab sections. */
-  readonly toolGroups = computed(() => groupTools(this.visibleTools()));
+  /**
+   * The Tools tab sections that have a visible tool. A section's `tools` is all of its tools, so the
+   * header's count and checkbox always cover the whole section; `shown` is the rows a search leaves.
+   */
+  readonly toolGroups = computed((): ShownToolGroup[] => {
+    const visible = new Set(this.visibleTools().map(tool => tool.name));
+    return groupTools(this.tools())
+      .map(group => ({ ...group, shown: group.tools.filter(tool => visible.has(tool.name)) }))
+      .filter(group => group.shown.length > 0);
+  });
   /** Sections the person opened. All start closed; while searching every section with a match is open. */
   readonly expandedGroups = signal<ReadonlySet<string>>(loadExpandedGroups());
+  /** The disabled tools the person set while a save is pending; null once the chat from the server is current. */
+  private readonly pendingDisabled = signal<ReadonlySet<string> | null>(null);
+  /** Tool saves run in order on this chain. */
+  private toolSaves: Promise<void> = Promise.resolve();
   readonly visibleSkills = computed(() =>
     this.loadedSkills().filter(skill => matchesQuery(this.query(), skill.name, skill.slug, skill.description)),
   );
@@ -607,6 +625,7 @@ export class ContextToolsTabComponent implements OnChanges {
     const prevId = chatChange.previousValue?.id;
     const nextId = chatChange.currentValue?.id;
     if (prevId !== nextId) {
+      this.pendingDisabled.set(null);
       void this.loadForChat();
     }
   }
@@ -616,8 +635,11 @@ export class ContextToolsTabComponent implements OnChanges {
   }
 
   toggleGroupExpanded(key: string): void {
+    // While searching every section with a match is open whatever was saved, so a click there would
+    // change nothing on screen and quietly save the section as closed.
+    if (this.query()) return;
     const next = new Set(this.expandedGroups());
-    if (this.isGroupExpanded(key)) {
+    if (next.has(key)) {
       next.delete(key);
     } else {
       next.add(key);
@@ -638,20 +660,27 @@ export class ContextToolsTabComponent implements OnChanges {
   }
 
   isToolEnabled(toolName: string): boolean {
-    const chat = this.chat();
-    const disabled = chat?.disabled_tools ?? [];
-    return !disabled.includes(toolName);
+    return !this.disabledTools().has(toolName);
+  }
+
+  /** The thread's disabled tools as the person last set them: the pending set while a save is under way. */
+  private disabledTools(): ReadonlySet<string> {
+    return this.pendingDisabled() ?? new Set(this.chat()?.disabled_tools ?? []);
   }
 
   toggleTool(toolName: string, enabled: boolean): Promise<void> {
     return this.setToolsEnabled([{ name: toolName }], enabled);
   }
 
-  /** Turns tools on or off for this thread in one update (a single tool, or a whole section). */
-  async setToolsEnabled(tools: readonly Pick<ToolMeta, 'name'>[], enabled: boolean): Promise<void> {
+  /**
+   * Turns tools on or off for this thread (a single tool, or a whole section). The checkboxes show the
+   * change at once. Saves go out one at a time, each sending the latest set, so two quick clicks can't
+   * undo each other; a failed save puts the boxes back to what the server has.
+   */
+  setToolsEnabled(tools: readonly Pick<ToolMeta, 'name'>[], enabled: boolean): Promise<void> {
     const chat = this.chat();
-    if (!chat) return;
-    const disabled = new Set(chat.disabled_tools ?? []);
+    if (!chat) return Promise.resolve();
+    const disabled = new Set(this.disabledTools());
     for (const { name } of tools) {
       if (enabled) {
         disabled.delete(name);
@@ -659,11 +688,23 @@ export class ContextToolsTabComponent implements OnChanges {
         disabled.add(name);
       }
     }
+    this.pendingDisabled.set(disabled);
+    this.toolSaves = this.toolSaves.then(() => this.saveDisabledTools(chat.id));
+    return this.toolSaves;
+  }
 
+  private async saveDisabledTools(chatId: string): Promise<void> {
+    const wanted = this.pendingDisabled();
+    // Nothing left to send: an earlier save already sent this set, failed, or the thread changed.
+    if (!wanted || this.chat()?.id !== chatId) return;
     try {
-      const updated = await firstValueFrom(this.chatService.patchChat(chat.id, { disabled_tools: [...disabled] }));
+      const updated = await firstValueFrom(this.chatService.patchChat(chatId, { disabled_tools: [...wanted] }));
+      if (this.chat()?.id !== chatId) return;
       this.contextPanel.setActiveChat(updated);
+      if (this.pendingDisabled() === wanted) this.pendingDisabled.set(null);
     } catch (error) {
+      if (this.chat()?.id !== chatId) return;
+      this.pendingDisabled.set(null);
       this.error.set(apiErrorMessage(error, 'Failed to update tool settings'));
     }
   }
