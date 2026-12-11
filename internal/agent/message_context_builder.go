@@ -412,6 +412,9 @@ func (b *messageContextBuilder) buildHistoryContext(ctx context.Context, userID 
 	turns := withExpressionCandidateStates(ctx, b.expressionLookup(), userID, assistantTurnsFromHistory(history))
 	appendPersistedToolResults(modelCtx, selectPersistedToolResults(turns))
 	appendMCPAppModelContexts(modelCtx, mcpAppModelContexts(history))
+	// What entity_get, agent_file_read and find_context read earlier in this window, kept for the
+	// compaction log (#623); not rendered.
+	modelCtx.LoadedContext = append(modelCtx.LoadedContext, toolLoadedContext(toolCallsOf(history))...)
 
 	return modelCtx, carryOver, history, nil
 }
@@ -690,6 +693,8 @@ func appendMergedAdditionalContext(modelCtx *provider.ModelContext, items []mode
 	byType := make(map[string][]string)
 	memoryRefs := make([]provider.ContextMemoryRef, 0, len(items))
 	var retrieved []string
+	// The retrieved items are also kept structured for the compaction log (#623).
+	modelCtx.LoadedContext = append(modelCtx.LoadedContext, retrievedLoadedContext(items)...)
 	for _, it := range items {
 		// A document comment is rendered in its message's turn (withFileCommentContext).
 		if strings.TrimSpace(it.Content) == "" || it.Type == models.AdditionalContextTypeFileComment {

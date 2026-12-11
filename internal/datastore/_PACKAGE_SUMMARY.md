@@ -292,6 +292,7 @@ Application **repository layer** over Ent: CRUD, ownership checks, pagination, v
 - **Sandboxed chats:** the SQL side of the sandbox.
   `GetRelatedMemories` scopes a sandboxed chat to its own Chat-scoped memories in the `WHERE` clause (so it still gets a full set of matches), and `GetRelatedSummaryMemories` takes the one chat whose summary may be searched.
   `ListMemoryMergeEvents` takes `OnlyChatID` (fold events whose survivor memory was created in that chat; link events are excluded).
+  `CreateCompactionEvent` also stores the segment's non-memory loaded context (`loaded_context`: entities, summaries, files, conversation chunks, by type); events from before it read back with none.
   `SetCompactionEventExtractionLog` replaces a compaction event's `extraction_log` (ADR 0x058); the extraction loop saves it before its first call and after every round.
   `MemoryIDsCreatedInChat` re-checks persisted memory ids against the chat's own memories.
   `toChatModel` leaves out the personality scratchpad for a sandboxed chat; `GetChat` fills `Chat.Scratchpad` with the chat's own sandbox scratchpad for its current personality instead (`sandbox_scratchpad.go`: `SandboxScratchpad` rows keyed by chat and personality, FK-cascaded from the chat, the personality and the user), so a turn and `GetChatContext` see only that.

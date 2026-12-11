@@ -202,6 +202,20 @@ export interface CompactionLoadedMemory {
   confidence?: number;
 }
 
+/** The kinds of non-memory context a compaction records. */
+export type CompactionContextType = 'entity' | 'summary' | 'file' | 'thread';
+
+/** One piece of non-memory context that was live in the compacted segment (an excerpt, not the full text). */
+export interface CompactionLoadedContext {
+  type: CompactionContextType;
+  /** The handle that identifies it, e.g. "entity:alex"; absent for a conversation chunk. */
+  ref?: string;
+  name?: string;
+  /** "retrieved" (pre-turn retrieval) or the tool that read it. */
+  via?: string;
+  content?: string;
+}
+
 /** The audit record for one conversation checkpoint ("compaction"). */
 export interface CompactionEvent {
   id: string;
@@ -216,6 +230,8 @@ export interface CompactionEvent {
   old_scratchpad?: CheckpointSnapshot | null;
   new_scratchpad?: CheckpointSnapshot | null;
   loaded_memories?: CompactionLoadedMemory[];
+  /** Entities, summaries, files and conversation chunks the segment loaded; absent on older checkpoints. */
+  loaded_context?: CompactionLoadedContext[];
   created_memories?: CompactionLoadedMemory[];
   merge_events?: MemoryMergeEvent[];
   /** What the checkpoint's memory extraction did (ADR 0x058); absent on older checkpoints. */
