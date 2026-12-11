@@ -128,12 +128,42 @@ func isEnrichmentToolCallName(name string) bool {
 	return name == memoryEnrichmentToolCallName || name == contextEnrichmentToolCallName
 }
 
+// historyToolCallOutcomes are the status and action words a result may put in the record, each
+// marked true when it means nothing happened. Any other value is left out: the record goes back to
+// the model as app-written text, so it never carries a word a tool (an MCP server among them)
+// chose freely.
+var historyToolCallOutcomes = map[string]bool{
+	// Statuses.
+	"ok": false, "completed": false, "created": false, "updated": false, "deleted": false,
+	"archived": false, "restored": false, "installed": false, "answered": false, "pending": false,
+	"in_progress": false, "active": false, "paused": false, "ready": false, "later": false,
+	"unchanged": false, "skipped": false,
+	"declined": true, "no_answer": true, "failed": true, "conflict": true, "incomplete": true,
+	"not_found": true,
+	// Actions.
+	"create": false, "update": false, "append": false, "add": false, "list": false, "delete": false,
+	"read": false, "write": false, "move": false, "copy": false, "patch": false, "search": false,
+	"reply": false, "resolve": false, "render": false, "validate": false, "layout": false,
+	"set_label": false, "set_style": false, "add_node": false, "add_edge": false, "remove": false,
+	"rename": false, "archive": false, "restore": false,
+}
+
 // summarizeHistoryToolCall is how a call ended, in a few words: the error, or the outcome its
 // result reports (status, action, or success) with the name and short id of what it made or
 // changed. Never the output itself: that stays in the persisted-results block.
+//
+// An MCP tool's result and error text come from its server, so for those only the outcome and id
+// are kept: no error reason and no name.
 func summarizeHistoryToolCall(tc *models.ToolCall) string {
+	external := strings.HasPrefix(strings.TrimSpace(tc.ToolName), mcpToolNamePrefix)
+	withReason := func(outcome, reason string) string {
+		if external || reason == "" {
+			return outcome
+		}
+		return outcome + ": " + clipRunes(reason, historyToolCallErrorRunes)
+	}
 	if e := strings.TrimSpace(tc.ToolError); e != "" {
-		return "error: " + clipRunes(e, historyToolCallErrorRunes)
+		return withReason("error", e)
 	}
 	out := strings.TrimSpace(tc.ToolOutput)
 	if out == "" {
@@ -153,29 +183,37 @@ func summarizeHistoryToolCall(tc *models.ToolCall) string {
 		outcome, failed = "not approved", true
 	}
 	for _, key := range []string{"status", "action"} {
-		if s := stringField(res, key); s != "" {
-			outcome = s
+		s := strings.ToLower(stringField(res, key))
+		if failure, known := historyToolCallOutcomes[s]; known {
+			outcome, failed = s, failed || failure
 			break
 		}
 	}
 	if e := stringField(res, "error"); e != "" {
-		return outcome + ": " + clipRunes(e, historyToolCallErrorRunes)
+		// A result that reports an error and no failure of its own (entity_get's not-found, say)
+		// still failed: never "ok: <error>".
+		if !failed {
+			outcome = "error"
+		}
+		return withReason(outcome, e)
 	}
 	if failed {
 		return outcome
 	}
 
 	parts := []string{outcome}
-	for _, key := range []string{"name", "title"} {
-		if s := stringField(res, key); s != "" {
-			parts = append(parts, fmt.Sprintf("%q", clipRunes(s, historyToolCallNameRunes)))
-			break
+	if !external {
+		for _, key := range []string{"name", "title"} {
+			if s := stringField(res, key); s != "" {
+				parts = append(parts, fmt.Sprintf("%q", clipRunes(s, historyToolCallNameRunes)))
+				break
+			}
 		}
 	}
 	if !historyToolCallsSkipID[tc.ToolName] {
 		for _, key := range historyToolCallIDKeys {
-			if s := stringField(res, key); s != "" {
-				parts = append(parts, "("+shortID(s)+")")
+			if id := shortID(stringField(res, key)); id != "" {
+				parts = append(parts, "("+id+")")
 				break
 			}
 		}
@@ -189,10 +227,16 @@ func stringField(res map[string]any, key string) string {
 	return strings.Join(strings.Fields(s), " ")
 }
 
-// shortID is the first historyToolCallIDRunes runes of id, as ids are shown in the chat.
+// shortID is the first historyToolCallIDRunes characters of id, as ids are shown in the chat, or ""
+// when id is not id-shaped (letters, digits, '-' and '_' only).
 func shortID(id string) string {
-	if r := []rune(id); len(r) > historyToolCallIDRunes {
-		return string(r[:historyToolCallIDRunes])
+	for _, r := range id {
+		if !(r == '-' || r == '_' || ('0' <= r && r <= '9') || ('a' <= r && r <= 'z') || ('A' <= r && r <= 'Z')) {
+			return ""
+		}
+	}
+	if len(id) > historyToolCallIDRunes {
+		return id[:historyToolCallIDRunes]
 	}
 	return id
 }
