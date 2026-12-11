@@ -229,11 +229,17 @@ type moodContextOptions struct {
 	// AuthoringAvailable: update_mode is offered, so the block asks the model to keep the mode
 	// current, and is sent even for a mode with no context yet.
 	AuthoringAvailable bool
+	// AuthoringAddOnly: nobody can approve on this turn (a job, a webhook or relay run), so the
+	// note only asks for adds.
+	AuthoringAddOnly bool
 }
 
 // modeUpkeepNote asks the model to keep the active mode current as it works. Adding is free, so
 // the bar is "will this matter every time"; the reply mention keeps the person aware of it.
 const modeUpkeepNote = "Keep this mode current as you work. When you learn something that will matter every time you work in this mode (a fact, preference or constraint), add it to the mode's context with update_mode (context_append; no approval needed) and say so in a few words in your reply. When the user shows you how they want a recurring task in this mode done, offer to save it as a skill with create_skill and attach_to_mode \"current\". If a line of this mode's context is wrong or out of date, propose a fix with update_mode (context_edits)."
+
+// modeUpkeepNoteAddOnly is modeUpkeepNote for a turn nobody can approve: only adds run there.
+const modeUpkeepNoteAddOnly = "Keep this mode current as you work. When you learn something that will matter every time you work in this mode (a fact, preference or constraint), add it to the mode's context with update_mode (context_append) and mention it in your output. Nobody can approve changes on this run, so you can only add to the mode; if a line of its context is wrong or out of date, say what you would change instead."
 
 // formatMoodContextBlock builds the developer-facing mode context segment, including
 // the mode name, policy, prompt snippet, attached skills, and optional tool guidance.
@@ -275,7 +281,11 @@ func formatMoodContextBlock(mood *models.Mood, rituals []*models.Ritual, opts mo
 			b.WriteString("\n\nThis mode has no context yet.")
 		}
 		b.WriteString("\n\n")
-		b.WriteString(modeUpkeepNote)
+		if opts.AuthoringAddOnly {
+			b.WriteString(modeUpkeepNoteAddOnly)
+		} else {
+			b.WriteString(modeUpkeepNote)
+		}
 	}
 	return b.String()
 }

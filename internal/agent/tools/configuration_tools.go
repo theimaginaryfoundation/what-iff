@@ -52,7 +52,7 @@ Changing what is there needs the user's approval: they see a before and after, a
 - context_edits: find-and-replace edits to the context, to correct or remove a line that is wrong or out of date. Each find must match one passage of the current context exactly (copy it word for word); an empty replace deletes it.
 - context: a whole new context, only to rewrite it from scratch (never with context_edits or context_append).
 - name, description, model ("auto" for the thread's model), remove_skills.
-Attaching a skill that brings connectors also needs approval.
+Attaching a skill that brings connectors also needs approval. On a run nobody is watching (a scheduled job, a webhook), only the adds work.
 
 If a change isn't approved, don't propose it again unless the user asks.`
 
@@ -110,7 +110,7 @@ Changing what is there needs the user's approval: they see a before and after, a
 - content: replace all the instructions, only for a rewrite (never with content_edits or content_append).
 - name, description.
 
-It never changes the skill's connectors, allowed tools, scope or files. If a change isn't approved, don't propose it again unless the user asks.`
+It never changes the skill's connectors, allowed tools, scope or files. On a run nobody is watching (a scheduled job, a webhook), only content_append works. If a change isn't approved, don't propose it again unless the user asks.`
 
 // UpdateSkillToolSpec is the update_skill tool.
 var UpdateSkillToolSpec = FunctionToolSpec{
