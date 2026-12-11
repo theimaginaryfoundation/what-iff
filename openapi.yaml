@@ -12103,6 +12103,17 @@ components:
           type: string
         avatar_url:
           type: string
+          description: A picture the catalogue sets for the card.
+        avatar_path:
+          type: string
+          description: >-
+            When avatar_url is empty, the starter's own portrait as a path on the API (for example
+            /nexus/listings/{id}/cover); prefix the API base URL.
+        no_pictures:
+          type: boolean
+          description: >-
+            The starter comes without a portrait or pictures (an inline personality, or a source
+            with none), so the chooser can say so before it is picked.
     OnboardingCategory:
       type: object
       required: [id, label, options]

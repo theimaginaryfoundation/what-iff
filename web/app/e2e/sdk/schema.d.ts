@@ -17804,7 +17804,12 @@ export interface components {
             name: string;
             tagline?: string;
             accent_color?: string;
+            /** @description A picture the catalogue sets for the card. */
             avatar_url?: string;
+            /** @description When avatar_url is empty, the starter's own portrait as a path on the API (for example /nexus/listings/{id}/cover); prefix the API base URL. */
+            avatar_path?: string;
+            /** @description The starter comes without a portrait or pictures (an inline personality, or a source with none), so the chooser can say so before it is picked. */
+            no_pictures?: boolean;
         };
         OnboardingCategory: {
             id: string;

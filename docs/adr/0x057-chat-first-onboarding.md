@@ -64,6 +64,8 @@ An option's personality comes from one of two places:
 
 When an option has both, the source is tried first and the inline personality is the fallback.
 
+The chooser shows each starter's portrait, or says it comes without pictures, before it is picked. An option's `avatar_url` wins. An inline-only option is always marked "no pictures", since it installs from its prompt alone. For a source, a build may register a presenter per kind (`onboarding.RegisterPresenter`) that reports the personality's portrait (`avatar_path`, a path on the API) and whether it has pictures; the hosted service's presenter reads the Nexus listing's cover and image settings.
+
 Where the catalogue comes from:
 
 | Deployment | Catalogue |

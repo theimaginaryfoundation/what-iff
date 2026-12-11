@@ -1,9 +1,12 @@
 <section class="welcome" aria-labelledby="welcome-title">
   @if (adding()) {
-    <button type="button" class="welcome__inline-action" (click)="backToPersonalities.emit()" data-testid="welcome-back-to-personalities">
-      ← Back to my personalities
-    </button>
-    <h2 id="welcome-title" class="welcome__title">Add a personality</h2>
+    <header class="welcome__add-header">
+      <button type="button" class="welcome__back" (click)="backToPersonalities.emit()" data-testid="welcome-back-to-personalities">
+        <span aria-hidden="true">←</span> My personalities
+      </button>
+      <h2 id="welcome-title" class="welcome__title welcome__title--add">Add a personality</h2>
+      <p class="welcome__lead">Pick how you'd like to add one.</p>
+    </header>
   } @else {
     <p class="welcome__eyebrow">Welcome to WhatIff</p>
     <h2 id="welcome-title" class="welcome__title">What if your AI could grow with you?</h2>
@@ -22,8 +25,10 @@
     </ul>
   }
 
-  <div class="welcome__start">
-    <h3 class="welcome__start-title">{{ adding() ? "Pick how you'd like to add one" : "Start by creating your first personality" }}</h3>
+  <div class="welcome__start" [class.welcome__start--adding]="adding()">
+    @if (!adding()) {
+      <h3 class="welcome__start-title">Start by creating your first personality</h3>
+    }
     <div class="welcome__actions">
       <button type="button" class="welcome__primary" (click)="generate.emit()">
         <ui-sparkle-icon [size]="14" />

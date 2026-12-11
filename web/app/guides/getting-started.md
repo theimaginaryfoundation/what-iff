@@ -17,7 +17,7 @@ This guide walks you from a fresh account to a working conversation in one sitti
 
 ## 1) Create your first personality
 
-A new account first sees **What brings you here?** Pick what fits (a companion, work, cooking, learning, writing, or just looking around), then pick one of the ready-made personalities for it, and you land in a chat with them. They keep a short list of things to show you, and ask their first questions as tappable choices. If you'd rather build your own from scratch, choose **I'll set things up myself** to go to the steps below. You can sign out or go back from that page at any time.
+A new account first sees **What brings you here?** Pick what fits (a companion, work, cooking, learning, writing, or just looking around), then pick one of the ready-made personalities for it (each card shows its portrait, or says **No pictures** if it chats in text only), and you land in a chat with them. They keep a short list of things to show you, and ask their first questions as tappable choices. If you'd rather build your own from scratch, choose **I'll set things up myself** to go to the steps below. You can sign out or go back from that page at any time.
 
 WhatIff is personality-first. Instead of a generic assistant, you define the collaborator you want (tone, role, boundaries, and visual identity) before the first message is sent.
 
