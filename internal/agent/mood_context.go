@@ -226,7 +226,14 @@ func (a *Agent) persistActiveMood(ctx context.Context, userID, chatID uuid.UUID,
 type moodContextOptions struct {
 	IsAutoMood         bool
 	MoodToolsAvailable bool
+	// AuthoringAvailable: update_mode is offered, so the block asks the model to keep the mode
+	// current, and is sent even for a mode with no context yet.
+	AuthoringAvailable bool
 }
+
+// modeUpkeepNote asks the model to keep the active mode current as it works. Adding is free, so
+// the bar is "will this matter every time"; the reply mention keeps the person aware of it.
+const modeUpkeepNote = "Keep this mode current as you work. When you learn something that will matter every time you work in this mode (a fact, preference or constraint), add it to the mode's context with update_mode (context_append; no approval needed) and say so in a few words in your reply. When the user shows you how they want a recurring task in this mode done, offer to save it as a skill with create_skill and attach_to_mode \"current\". If a line of this mode's context is wrong or out of date, propose a fix with update_mode (context_edits)."
 
 // formatMoodContextBlock builds the developer-facing mode context segment, including
 // the mode name, policy, prompt snippet, attached skills, and optional tool guidance.
@@ -236,7 +243,7 @@ func formatMoodContextBlock(mood *models.Mood, rituals []*models.Ritual, opts mo
 	}
 	snippet := strings.TrimSpace(mood.PromptSnippet)
 	ritualText := formatMoodRitualsForContext(rituals)
-	if snippet == "" && ritualText == "" {
+	if snippet == "" && ritualText == "" && !opts.AuthoringAvailable {
 		return ""
 	}
 
@@ -262,6 +269,13 @@ func formatMoodContextBlock(mood *models.Mood, rituals []*models.Ritual, opts mo
 	if ritualText != "" {
 		b.WriteString("\n\nSkills preloaded by this mode (their instructions are in the active skills block): ")
 		b.WriteString(ritualText)
+	}
+	if opts.AuthoringAvailable {
+		if snippet == "" {
+			b.WriteString("\n\nThis mode has no context yet.")
+		}
+		b.WriteString("\n\n")
+		b.WriteString(modeUpkeepNote)
 	}
 	return b.String()
 }

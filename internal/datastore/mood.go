@@ -51,10 +51,48 @@ func toMoodModel(e *ent.Mood) *models.Mood {
 
 // CreateMood persists a new mood for a user.
 func (d *Datastore) CreateMood(ctx context.Context, userID uuid.UUID, req models.CreateMoodRequest) (*models.Mood, error) {
+	return d.createMood(ctx, userID, req, nil)
+}
+
+// CreateAgentMood atomically saves an approved create_mode: the mode, its model and loop, and its
+// attachment to the personality. Unlike manual CreateMood it requires an explicit loop; model is
+// the model the person approved, "" for Auto (the thread's model).
+func (d *Datastore) CreateAgentMood(ctx context.Context, userID, personalityID uuid.UUID, model string, req models.CreateMoodRequest) (*models.Mood, error) {
+	if req.AgentLoop == nil {
+		return nil, ErrInvalidRequestBody
+	}
+	if err := checkAgentModeSkillLimit(req.RitualIDs); err != nil {
+		return nil, err
+	}
+	return d.createMood(ctx, userID, req, &agentMoodCreation{model: model, personalityID: personalityID})
+}
+
+// agentMoodCreation is non-nil only for agent-authorized creation. A single typed
+// option prevents a manual caller from accidentally supplying agent-only settings.
+type agentMoodCreation struct {
+	model         string
+	personalityID uuid.UUID
+}
+
+// createMood shares ownership checks and persistence. Manual creation passes nil
+// and retains schema defaults. Agent creation requires a trusted model and loop,
+// checks the skill limit and connector policy, and attaches only to an owned personality.
+func (d *Datastore) createMood(ctx context.Context, userID uuid.UUID, req models.CreateMoodRequest, agent *agentMoodCreation) (*models.Mood, error) {
+	var personalityID uuid.UUID
+	if agent != nil {
+		personalityID = agent.personalityID
+	}
+	// Preserve the existing manual API errors; classify unexpected agent storage failures.
+	storageError := func(phase string, err error) error {
+		if agent != nil {
+			return agentConfigurationStorageError(phase, err)
+		}
+		return err
+	}
 	tx, err := d.dbClient.Tx(ctx)
 	if err != nil {
 		d.logger.Error(i18n.T("tx.start_failed"), zap.Error(err))
-		return nil, err
+		return nil, storageError("begin", err)
 	}
 	defer func() {
 		if v := recover(); v != nil {
@@ -81,7 +119,7 @@ func (d *Datastore) CreateMood(ctx context.Context, userID uuid.UUID, req models
 		}
 	}
 
-	if len(req.RitualIDs) > 0 {
+	if agent == nil && len(req.RitualIDs) > 0 {
 		count, countErr := tx.Ritual.Query().
 			Where(
 				entritual.IDIn(req.RitualIDs...),
@@ -98,6 +136,23 @@ func (d *Datastore) CreateMood(ctx context.Context, userID uuid.UUID, req models
 		}
 	}
 
+	if agent != nil {
+		// The person approved the mode with these skills, connectors included.
+		if err := checkAgentModeSkills(ctx, tx, userID, req.RitualIDs, nil, true); err != nil {
+			tx.Rollback()
+			return nil, err
+		}
+	}
+	if personalityID != uuid.Nil {
+		owned, err := tx.Personality.Query().Where(entpersonality.ID(personalityID), entpersonality.HasUserWith(entuser.ID(userID))).Exist(ctx)
+		if err != nil || !owned {
+			tx.Rollback()
+			if err != nil {
+				return nil, agentConfigurationStorageError("lookup", err)
+			}
+			return nil, ErrPersonalityNotFound
+		}
+	}
 	create := tx.Mood.Create().
 		SetName(req.Name).
 		SetDescription(req.Description).
@@ -106,6 +161,11 @@ func (d *Datastore) CreateMood(ctx context.Context, userID uuid.UUID, req models
 		SetNillableReasoningEffort(entEffort[entmood.ReasoningEffort](req.ReasoningEffort)).
 		SetNillableAgentLoop(entLoop[entmood.AgentLoop](req.AgentLoop))
 
+	// Only agent creation supplies a model. Manual creation keeps the schema's
+	// existing default (empty means Auto), rather than explicitly setting it.
+	if agent != nil && agent.model != "" {
+		create.SetRecommendedModel(agent.model)
+	}
 	if len(req.ImageIDs) > 0 {
 		create.AddImageIDs(req.ImageIDs...)
 	}
@@ -113,24 +173,28 @@ func (d *Datastore) CreateMood(ctx context.Context, userID uuid.UUID, req models
 		create.AddRitualIDs(req.RitualIDs...)
 	}
 
+	if personalityID != uuid.Nil {
+		create.AddPersonalityIDs(personalityID)
+	}
 	created, err := create.Save(ctx)
 	if err != nil {
 		tx.Rollback()
-		return nil, err
+		return nil, storageError("write", err)
 	}
 
 	result, err := tx.Mood.Query().
 		Where(entmood.ID(created.ID)).
+		WithPersonalities().
 		WithImages().
 		WithRituals().
 		Only(ctx)
 	if err != nil {
 		tx.Rollback()
-		return nil, err
+		return nil, storageError("readback", err)
 	}
 
 	if err := tx.Commit(); err != nil {
-		return nil, err
+		return nil, storageError("commit", err)
 	}
 	return toMoodModel(result), nil
 }

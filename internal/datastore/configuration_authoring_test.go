@@ -1,0 +1,127 @@
+package datastore
+
+import (
+	"context"
+	"testing"
+
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
+	"github.com/theimaginaryfoundation/what-iff/internal/models"
+)
+
+func TestAgentModePatchPreservesMeteredSettings(t *testing.T) {
+	ds, cleanup := newMoodCatalogTestDatastore(t)
+	defer cleanup()
+	ctx := context.Background()
+	owner := createMoodTestUser(t, ds)
+	personality := createMoodTestPersonality(t, ds, owner)
+	loop := models.AgentLoopStandard
+	model := uuid.NewString()
+	created, err := ds.CreateAgentMood(ctx, owner, personality, model, models.CreateMoodRequest{Name: "Planning", TurnSettingValues: models.TurnSettingValues{AgentLoop: &loop}})
+	require.NoError(t, err)
+	require.Equal(t, model, created.RecommendedModel)
+	require.Equal(t, loop, *created.AgentLoop)
+	require.Contains(t, created.PersonalityIDs, personality)
+
+	// A person may change these settings manually. The agent patch must not overwrite them.
+	newModel := uuid.NewString()
+	newLoop := models.AgentLoopAdvanced
+	_, err = ds.UpdateMood(ctx, owner, created.ID, models.UpdateMoodRequest{Name: "Planning", RecommendedModel: newModel, TurnSettingValues: models.TurnSettingValues{AgentLoop: &newLoop}})
+	require.NoError(t, err)
+	prompt := "Check assumptions before writing code."
+	updated, err := ds.UpdateAgentMood(ctx, owner, created.ID, models.AgentModePatch{PromptSnippet: &prompt}, false)
+	require.NoError(t, err)
+	require.Equal(t, "Planning", updated.Name)
+	require.Equal(t, prompt, updated.PromptSnippet)
+	require.Equal(t, newModel, updated.RecommendedModel)
+	require.Equal(t, newLoop, *updated.AgentLoop)
+	require.Contains(t, updated.PersonalityIDs, personality)
+	t.Run("rejects_other_user", func(t *testing.T) {
+		other := createMoodTestUser(t, ds)
+		_, err := ds.UpdateAgentMood(ctx, other, created.ID, models.AgentModePatch{PromptSnippet: &prompt}, false)
+		require.ErrorIs(t, err, ErrMoodNotFound)
+	})
+
+	t.Run("manual_create_and_legacy_patch_preserve_auto", func(t *testing.T) {
+		legacy, err := ds.CreateMood(ctx, owner, models.CreateMoodRequest{Name: "Legacy"})
+		require.NoError(t, err)
+		require.Empty(t, legacy.RecommendedModel)
+		require.Nil(t, legacy.AgentLoop)
+		require.Nil(t, legacy.ReasoningEffort)
+		updated, err := ds.UpdateAgentMood(ctx, owner, legacy.ID, models.AgentModePatch{PromptSnippet: &prompt}, false)
+		require.NoError(t, err)
+		require.Empty(t, updated.RecommendedModel)
+		require.Nil(t, updated.AgentLoop)
+		require.Nil(t, updated.ReasoningEffort)
+	})
+}
+
+func TestAgentModeSkillLimitBeforeStorage(t *testing.T) {
+	// No datastore or transaction is initialized: validation must reject before
+	// reaching either a query or a transaction start.
+	ds := &Datastore{}
+	ctx := context.Background()
+	owner := uuid.New()
+	ids := make([]uuid.UUID, models.MaxAgentModeSkillIDs+1)
+	loop := models.AgentLoopStandard
+	_, err := ds.CreateAgentMood(ctx, owner, uuid.Nil, uuid.NewString(), models.CreateMoodRequest{
+		Name:              "Too many",
+		RitualIDs:         ids,
+		TurnSettingValues: models.TurnSettingValues{AgentLoop: &loop},
+	})
+	require.ErrorIs(t, err, ErrAgentModeSkillLimit)
+	_, err = ds.UpdateAgentMood(ctx, owner, uuid.New(), models.AgentModePatch{RitualIDs: &ids}, false)
+	require.ErrorIs(t, err, ErrAgentModeSkillLimit)
+	require.ErrorIs(t, checkAgentModeSkills(ctx, nil, owner, ids, nil, false), ErrAgentModeSkillLimit)
+	require.NoError(t, checkAgentModeSkillLimit(ids[:models.MaxAgentModeSkillIDs]))
+}
+
+func TestRollbackAgentConfigurationAcceptsNil(t *testing.T) {
+	ds := &Datastore{}
+	require.NotPanics(t, func() { ds.rollbackAgentConfiguration(nil) })
+}
+
+func TestAgentModePatchSetsAnApprovedModel(t *testing.T) {
+	ds, cleanup := newMoodCatalogTestDatastore(t)
+	defer cleanup()
+	ctx := context.Background()
+	owner := createMoodTestUser(t, ds)
+	mood, err := ds.CreateMood(ctx, owner, models.CreateMoodRequest{Name: "Coding"})
+	require.NoError(t, err)
+	model := uuid.NewString()
+	updated, err := ds.UpdateAgentMood(ctx, owner, mood.ID, models.AgentModePatch{RecommendedModel: &model}, true)
+	require.NoError(t, err)
+	require.Equal(t, model, updated.RecommendedModel)
+	auto := ""
+	updated, err = ds.UpdateAgentMood(ctx, owner, mood.ID, models.AgentModePatch{RecommendedModel: &auto}, true)
+	require.NoError(t, err)
+	require.Empty(t, updated.RecommendedModel)
+}
+
+func TestAgentModeConnectorSkillsNeedApproval(t *testing.T) {
+	ds, cleanup := newTestDatastore(t, createMemoryImportTestSchema, createAccountBackupTestSchema, createFileAttachmentTestSchema, createMCPServerTestSchema)
+	defer cleanup()
+	ctx := context.Background()
+	owner := createMoodTestUser(t, ds)
+	server, err := ds.CreateMCPServer(ctx, owner, baseMCPServerModel())
+	require.NoError(t, err)
+	servers := []uuid.UUID{server.ID}
+	skill, err := ds.CreateRitual(ctx, owner, models.Ritual{Slug: "slack-post", Name: "Slack post", Description: "Posting in Slack.", Content: "Be brief.", MCPServerIDs: &servers})
+	require.NoError(t, err)
+	mood, err := ds.CreateMood(ctx, owner, models.CreateMoodRequest{Name: "Work"})
+	require.NoError(t, err)
+	ids := []uuid.UUID{skill.ID}
+
+	_, err = ds.UpdateAgentMood(ctx, owner, mood.ID, models.AgentModePatch{RitualIDs: &ids}, false)
+	require.ErrorIs(t, err, ErrAgentModeSkillNeedsManualAttachment)
+	unchanged, err := ds.GetMood(ctx, owner, mood.ID)
+	require.NoError(t, err)
+	require.Empty(t, unchanged.RitualIDs)
+
+	updated, err := ds.UpdateAgentMood(ctx, owner, mood.ID, models.AgentModePatch{RitualIDs: &ids}, true)
+	require.NoError(t, err)
+	require.Equal(t, ids, updated.RitualIDs)
+	// Once attached, an unapproved write that keeps it is fine.
+	_, err = ds.UpdateAgentMood(ctx, owner, mood.ID, models.AgentModePatch{RitualIDs: &ids}, false)
+	require.NoError(t, err)
+}

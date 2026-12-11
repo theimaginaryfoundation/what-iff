@@ -575,3 +575,12 @@ Subpackages: `provider/` (model context & SDK mapping), `tools/` (per-tool imple
   Its response carries only the user's action and never credentials.
   From the time the card opens (including dismissal or expiry), the turn's MCP scope is frozen; `enable_connectors` refuses before approval or attachment until the next turn.
   Already-in-scope connectors remain available, and normal same-turn enabling is unchanged on turns that have not shown a setup card.
+
+- **Mode and skill authoring (`configuration_tools.go`):** `create_mode`, `update_mode`, `create_skill`, `update_skill` are loadable approval-required tools (ADR 0x042 gate) for attended, non-sandboxed turns.
+  Creating a mode or skill, or changing what one holds (name, description, model, a context or instruction edit, detaching a skill, attaching a connector-bearing skill), shows an approval card with a before and after.
+  A call that only adds (`context_append`, `add_skills` without connectors, `content_append`) is prepared as `preApproved` and runs without a card, applied to the record as it is at execute.
+  Gated edits are refused with `status: conflict` when the approved "before" changed meanwhile.
+  A new mode takes the turn's model and loop unless the call names a model; it is attached to the chat's personality and not activated (in auto mode the result points the model at `change_mode`).
+  Skill edits never write connectors, allowed tools, scope or files.
+  Nudges: the active mode's block carries `modeUpkeepNote` when `update_mode` is offered (and is sent even for an empty mode), and `configurationDeveloperNote` tells the model when to propose skills (always) and modes (auto mode or inside a mode).
+  Datastore failures reach the model only as the mapped messages in `configuration_errors.go`.

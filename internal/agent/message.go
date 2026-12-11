@@ -675,6 +675,9 @@ func (a *Agent) buildModelContextForChatMessage(ctx context.Context, userID uuid
 		note := enableConnectorsDeveloperNote(chatCtx.promptJob != nil)
 		additionalDevContext = strings.TrimSpace(additionalDevContext + "\n\n" + note)
 	}
+	if note := configurationDeveloperNote(policy, chatCtx); note != "" {
+		additionalDevContext = strings.TrimSpace(additionalDevContext + "\n\n" + note)
+	}
 	if policy.toolsEnabled {
 		if loadable := loadableToolsDeveloperContext(policy.offeredAgentToolNames(), a.loadedBuiltinToolSet(ctx, userID, chatCtx), canLoad); loadable != "" {
 			if additionalDevContext != "" {
@@ -712,6 +715,7 @@ func (a *Agent) buildModelContextForChatMessage(ctx context.Context, userID uuid
 		SkillsIndex:                skillsIndex,
 		IsAutoMood:                 chatCtx.chat.IsAutoMood,
 		MoodToolsAvailable:         moodToolsAvailable,
+		ModeAuthoringAvailable:     policy.offersTool(tools.UpdateModeToolSpec.Name),
 		Attachments:                chatMessage.Attachments,
 		ImageBytes:                 imageBytes,
 		ExpressionsEnabled:         chatCtx.expressionsEnabled,
@@ -1011,8 +1015,11 @@ type chatContext struct {
 	// Turn-scoped like offeredTools: a chatContext is built per turn, and prepareTurnMCPToolSpecs
 	// replaces the map whenever it builds the turn's tools.
 	withheldMCPTools map[string]string
-	model            string
-	modelProvider    string
+	// resolvedModelID is a stored model row snapshot for authoring only. It may diverge
+	// from model, the inference route name, if the thread selection changes mid-turn.
+	resolvedModelID uuid.UUID
+	model           string
+	modelProvider   string
 	// connection is the provider connection the model is reached through, for a
 	// model from OpenRouter, a local server or a Custom server (ADR 0x027); nil
 	// for a model on a built-in provider's own path.
@@ -2680,7 +2687,14 @@ func (a *Agent) prepareChatContextOn(ctx context.Context, userID uuid.UUID, chat
 	// ExpressionsEnabled comes from the personality edge already eager-loaded by GetChat.
 	expressionsEnabled := parentChat.PersonalityExpressionsEnabled
 
+	// Snapshot for configuration authoring only; inference still uses the resolved route.
+	// A fallback name without a persisted row is valid for inference but not mode creation.
+	var resolvedModelID uuid.UUID
+	if resolved.row != nil {
+		resolvedModelID = resolved.row.ID
+	}
 	return &chatContext{
+		resolvedModelID:        resolvedModelID,
 		userID:                 userID,
 		chat:                   parentChat,
 		memories:               memories,
