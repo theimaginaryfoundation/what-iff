@@ -19,6 +19,15 @@ import { TooltipDirective } from '../../../../../shared/ui/tooltip/tooltip.direc
 import { CheckboxComponent } from '../../../../../shared/ui/checkbox/checkbox.component';
 import { matchesQuery } from '../../../helpers/panel-search.helpers';
 import { ImageModelPickerComponent } from './image-model-picker.component';
+import { ToolGroup, groupTools } from '../../../helpers/tool-groups.helpers';
+
+/** A Tools tab section with the rows the search leaves in view. */
+interface ShownToolGroup extends ToolGroup {
+  shown: ToolMeta[];
+}
+
+/** Where the Tools tab remembers which groups are open, across threads and visits. */
+const EXPANDED_GROUPS_KEY = 'whatiff.contextTools.expandedGroups';
 
 type ToolContextTab = 'available' | 'history';
 
@@ -78,23 +87,53 @@ type ToolContextTab = 'available' | 'history';
               for this thread only. A sandboxed thread starts with most tools off.
             </ui-help-hint>
           </div>
-          <ul class="list">
-            @for (tool of visibleTools(); track tool.name) {
-              <li [class.list__item--with-extra]="tool.name === 'generate_image'">
-                <label class="tool-item" [uiTooltip]="tool.guide ?? ''" placement="left">
+          <div class="tool-groups">
+            @for (group of toolGroups(); track group.key) {
+              <section class="tool-group" [attr.data-testid]="'tool-group-' + group.key">
+                <div class="tool-group__header">
+                  <button
+                    type="button"
+                    class="tool-group__toggle"
+                    [attr.aria-expanded]="isGroupExpanded(group.key)"
+                    [attr.aria-disabled]="query() ? true : null"
+                    [attr.aria-controls]="'tool-group-list-' + group.key"
+                    (click)="toggleGroupExpanded(group.key)"
+                  >
+                    <span class="tool-group__chevron" aria-hidden="true"></span>
+                    <span class="tool-group__name">{{ group.label }}</span>
+                    <span class="tool-group__count">{{ groupCountLabel(group) }}</span>
+                  </button>
                   <ui-checkbox
-                    [checked]="isToolEnabled(tool.name)"
-                    (checkedChange)="toggleTool(tool.name, $event)"
+                    [checked]="enabledCount(group) === group.tools.length"
+                    [indeterminate]="enabledCount(group) > 0 && enabledCount(group) < group.tools.length"
+                    [ariaLabel]="'All ' + group.label + ' tools'"
+                    [tooltip]="'Turn every ' + group.label + ' tool on or off for this thread'"
+                    [testId]="'tool-group-toggle-' + group.key"
+                    (checkedChange)="setToolsEnabled(group.tools, $event)"
                   />
-                  <span>{{ friendlyToolName(tool.name) }}</span>
-                  <small>{{ tool.description }}</small>
-                </label>
-                @if (tool.name === 'generate_image') {
-                  <app-image-model-picker />
+                </div>
+                @if (isGroupExpanded(group.key)) {
+                  <ul class="list tool-group__list" [id]="'tool-group-list-' + group.key">
+                    @for (tool of group.shown; track tool.name) {
+                      <li [class.list__item--with-extra]="tool.name === 'generate_image'">
+                        <label class="tool-item" [uiTooltip]="tool.guide ?? ''" placement="left">
+                          <ui-checkbox
+                            [checked]="isToolEnabled(tool.name)"
+                            (checkedChange)="toggleTool(tool.name, $event)"
+                          />
+                          <span>{{ friendlyToolName(tool.name) }}</span>
+                          <small>{{ tool.description }}</small>
+                        </label>
+                        @if (tool.name === 'generate_image') {
+                          <app-image-model-picker />
+                        }
+                      </li>
+                    }
+                  </ul>
                 }
-              </li>
+              </section>
             }
-          </ul>
+          </div>
           @if (query() && totalMatches() === 0) {
             <p class="state">Nothing matches "{{ query() }}".</p>
           }
@@ -245,6 +284,81 @@ type ToolContextTab = 'available' | 'history';
         padding: 0;
         display: grid;
         gap: 0.45rem;
+      }
+
+      .tool-groups {
+        display: grid;
+        gap: 0.375rem;
+      }
+
+      .tool-group {
+        border: 1px solid var(--color-border-base);
+        border-radius: 0.5rem;
+        background: var(--color-surface-base);
+      }
+
+      .tool-group__header {
+        align-items: center;
+        display: flex;
+        gap: 0.5rem;
+        padding-right: 0.5rem;
+      }
+
+      .tool-group__toggle {
+        align-items: center;
+        background: transparent;
+        border: 0;
+        border-radius: 0.5rem;
+        color: var(--color-text-primary);
+        cursor: pointer;
+        display: flex;
+        flex: 1;
+        gap: 0.5rem;
+        min-height: 2.25rem;
+        min-width: 0;
+        padding: 0.375rem 0.5rem;
+        text-align: left;
+      }
+
+      .tool-group__toggle:focus-visible {
+        outline: 2px solid var(--color-accent);
+        outline-offset: -2px;
+      }
+
+      .tool-group__chevron {
+        border-bottom: 2px solid var(--color-text-muted);
+        border-right: 2px solid var(--color-text-muted);
+        flex: none;
+        height: 0.4rem;
+        transform: rotate(-45deg);
+        transition: transform 0.15s ease;
+        width: 0.4rem;
+      }
+
+      .tool-group__toggle[aria-expanded='true'] .tool-group__chevron {
+        transform: rotate(45deg);
+      }
+
+      .tool-group__name {
+        font-size: 0.8125rem;
+        font-weight: 700;
+      }
+
+      .tool-group__count {
+        color: var(--color-text-muted);
+        font-size: 0.75rem;
+        margin-left: auto;
+        white-space: nowrap;
+      }
+
+      .tool-group__list {
+        border-top: 1px solid var(--color-border-base);
+        padding: 0.5rem 0.625rem 0.125rem;
+      }
+
+      .tool-group__list > li:last-child,
+      .tool-group__list > li:last-child .tool-item {
+        border-bottom: 0;
       }
 
       .tool-item {
@@ -463,6 +577,22 @@ export class ContextToolsTabComponent implements OnChanges {
   readonly visibleTools = computed(() =>
     this.tools().filter(tool => matchesQuery(this.query(), friendlyToolName(tool.name), tool.description)),
   );
+  /**
+   * The Tools tab sections that have a visible tool. A section's `tools` is all of its tools, so the
+   * header's count and checkbox always cover the whole section; `shown` is the rows a search leaves.
+   */
+  readonly toolGroups = computed((): ShownToolGroup[] => {
+    const visible = new Set(this.visibleTools().map(tool => tool.name));
+    return groupTools(this.tools())
+      .map(group => ({ ...group, shown: group.tools.filter(tool => visible.has(tool.name)) }))
+      .filter(group => group.shown.length > 0);
+  });
+  /** Sections the person opened. All start closed; while searching every section with a match is open. */
+  readonly expandedGroups = signal<ReadonlySet<string>>(loadExpandedGroups());
+  /** The disabled tools the person set while a save is pending; null once the chat from the server is current. */
+  private readonly pendingDisabled = signal<ReadonlySet<string> | null>(null);
+  /** Tool saves run in order on this chain. */
+  private toolSaves: Promise<void> = Promise.resolve();
   readonly visibleSkills = computed(() =>
     this.loadedSkills().filter(skill => matchesQuery(this.query(), skill.name, skill.slug, skill.description)),
   );
@@ -495,30 +625,86 @@ export class ContextToolsTabComponent implements OnChanges {
     const prevId = chatChange.previousValue?.id;
     const nextId = chatChange.currentValue?.id;
     if (prevId !== nextId) {
+      this.pendingDisabled.set(null);
       void this.loadForChat();
     }
   }
 
-  isToolEnabled(toolName: string): boolean {
-    const chat = this.chat();
-    const disabled = chat?.disabled_tools ?? [];
-    return !disabled.includes(toolName);
+  isGroupExpanded(key: string): boolean {
+    return !!this.query() || this.expandedGroups().has(key);
   }
 
-  async toggleTool(toolName: string, enabled: boolean): Promise<void> {
-    const chat = this.chat();
-    if (!chat) return;
-    const disabled = new Set(chat.disabled_tools ?? []);
-    if (enabled) {
-      disabled.delete(toolName);
+  toggleGroupExpanded(key: string): void {
+    // While searching every section with a match is open whatever was saved, so a click there would
+    // change nothing on screen and quietly save the section as closed.
+    if (this.query()) return;
+    const next = new Set(this.expandedGroups());
+    if (next.has(key)) {
+      next.delete(key);
     } else {
-      disabled.add(toolName);
+      next.add(key);
     }
+    this.expandedGroups.set(next);
+    saveExpandedGroups(next);
+  }
 
+  enabledCount(group: ToolGroup): number {
+    return group.tools.filter(tool => this.isToolEnabled(tool.name)).length;
+  }
+
+  groupCountLabel(group: ToolGroup): string {
+    const on = this.enabledCount(group);
+    if (on === group.tools.length) return group.tools.length === 1 ? 'On' : 'All on';
+    if (on === 0) return group.tools.length === 1 ? 'Off' : 'All off';
+    return `${on} of ${group.tools.length} on`;
+  }
+
+  isToolEnabled(toolName: string): boolean {
+    return !this.disabledTools().has(toolName);
+  }
+
+  /** The thread's disabled tools as the person last set them: the pending set while a save is under way. */
+  private disabledTools(): ReadonlySet<string> {
+    return this.pendingDisabled() ?? new Set(this.chat()?.disabled_tools ?? []);
+  }
+
+  toggleTool(toolName: string, enabled: boolean): Promise<void> {
+    return this.setToolsEnabled([{ name: toolName }], enabled);
+  }
+
+  /**
+   * Turns tools on or off for this thread (a single tool, or a whole section). The checkboxes show the
+   * change at once. Saves go out one at a time, each sending the latest set, so two quick clicks can't
+   * undo each other; a failed save puts the boxes back to what the server has.
+   */
+  setToolsEnabled(tools: readonly Pick<ToolMeta, 'name'>[], enabled: boolean): Promise<void> {
+    const chat = this.chat();
+    if (!chat) return Promise.resolve();
+    const disabled = new Set(this.disabledTools());
+    for (const { name } of tools) {
+      if (enabled) {
+        disabled.delete(name);
+      } else {
+        disabled.add(name);
+      }
+    }
+    this.pendingDisabled.set(disabled);
+    this.toolSaves = this.toolSaves.then(() => this.saveDisabledTools(chat.id));
+    return this.toolSaves;
+  }
+
+  private async saveDisabledTools(chatId: string): Promise<void> {
+    const wanted = this.pendingDisabled();
+    // Nothing left to send: an earlier save already sent this set, failed, or the thread changed.
+    if (!wanted || this.chat()?.id !== chatId) return;
     try {
-      const updated = await firstValueFrom(this.chatService.patchChat(chat.id, { disabled_tools: [...disabled] }));
+      const updated = await firstValueFrom(this.chatService.patchChat(chatId, { disabled_tools: [...wanted] }));
+      if (this.chat()?.id !== chatId) return;
       this.contextPanel.setActiveChat(updated);
+      if (this.pendingDisabled() === wanted) this.pendingDisabled.set(null);
     } catch (error) {
+      if (this.chat()?.id !== chatId) return;
+      this.pendingDisabled.set(null);
       this.error.set(apiErrorMessage(error, 'Failed to update tool settings'));
     }
   }
@@ -620,5 +806,23 @@ export class ContextToolsTabComponent implements OnChanges {
     } finally {
       this.mcpLoading.set(false);
     }
+  }
+}
+
+function loadExpandedGroups(): ReadonlySet<string> {
+  try {
+    const raw = localStorage.getItem(EXPANDED_GROUPS_KEY);
+    const keys: unknown = raw ? JSON.parse(raw) : [];
+    return new Set(Array.isArray(keys) ? keys.filter((k): k is string => typeof k === 'string') : []);
+  } catch {
+    return new Set();
+  }
+}
+
+function saveExpandedGroups(keys: ReadonlySet<string>): void {
+  try {
+    localStorage.setItem(EXPANDED_GROUPS_KEY, JSON.stringify([...keys]));
+  } catch {
+    // Storage is full or blocked: the open sections just aren't remembered.
   }
 }
