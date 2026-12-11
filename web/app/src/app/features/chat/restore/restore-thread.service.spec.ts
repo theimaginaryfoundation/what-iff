@@ -51,6 +51,35 @@ describe('RestoreThreadService', () => {
     expect(service.targets()).toEqual([]);
   });
 
+  it('preserves each saved instruction on blank bulk confirmation and retry', async () => {
+    const a = { ...chat('a'), restore_guidance: 'Keep A' };
+    const b = { ...chat('b'), restore_guidance: 'Keep B' };
+    threads.setThreadArchived.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+    service.request([a, b]);
+    service.guidance.set('  ');
+    await service.confirm();
+    expect(threads.setThreadArchived).toHaveBeenNthCalledWith(1, a, false, 'Keep A');
+    expect(threads.setThreadArchived).toHaveBeenNthCalledWith(2, b, false, 'Keep B');
+    expect(service.bulk()).toBe(true);
+    await service.confirm();
+    expect(threads.setThreadArchived).toHaveBeenLastCalledWith(b, false, 'Keep B');
+    expect(service.bulk()).toBe(false);
+  });
+
+  it('allows an explicit single-thread clear and applies a nonempty shared replacement', async () => {
+    const a = { ...chat('a'), restore_guidance: 'Keep A' };
+    const b = { ...chat('b'), restore_guidance: 'Keep B' };
+    service.request([a]);
+    service.guidance.set('');
+    await service.confirm();
+    expect(threads.setThreadArchived).toHaveBeenLastCalledWith(a, false, '');
+    service.request([a, b]);
+    service.guidance.set('New shared note');
+    await service.confirm();
+    expect(threads.setThreadArchived).toHaveBeenNthCalledWith(2, a, false, 'New shared note');
+    expect(threads.setThreadArchived).toHaveBeenNthCalledWith(3, b, false, 'New shared note');
+  });
+
   it('empty guidance follows normal restore and overlong guidance is rejected', async () => {
     service.request([chat('a')]);
     service.guidance.set('x'.repeat(4001));

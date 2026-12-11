@@ -7,8 +7,8 @@
   <textarea id="restore-guidance" rows="5" maxlength="4000" [disabled]="restore.busy()"
     [ngModel]="restore.guidance()" (ngModelChange)="restore.guidance.set($event)" aria-describedby="restore-guidance-help restore-guidance-scope"
     placeholder="Keep the final decisions, budget and next steps. Leave out abandoned plans and small talk."></textarea>
-  @if (restore.targets().length > 1) { <p>The same instructions apply to each selected thread.</p> }
-  <p id="restore-guidance-scope" class="restore__scope">Your instructions guide the working summary and future replies. The full transcript and existing memories remain available; nothing is deleted or hidden. With instructions, a new summary is prepared and may use credits. Leave blank to unarchive normally.</p>
+  @if (restore.bulk()) { <p>A new note replaces each selected thread’s saved instructions. Leave blank to keep each thread’s existing instructions, including on retry.</p> }
+  <p id="restore-guidance-scope" class="restore__scope">Your instructions guide the working summary and future replies. The full transcript and existing memories remain available; nothing is deleted or hidden. With instructions, a new summary is prepared and may use credits. @if (!restore.bulk()) { Leave blank to unarchive normally without saved instructions. }</p>
   @if (restore.error()) { <p class="restore__error" role="alert">{{ restore.error() }}</p> }
   <div modal-footer class="restore__actions">
     <ui-button variant="secondary" [disabled]="restore.busy()" (activate)="restore.cancel()">Cancel</ui-button>

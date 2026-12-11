@@ -164,11 +164,17 @@ export class ThreadListPanel {
    * still in flight.
    */
   private async waitForThreadPatch(expected = 1): Promise<void> {
+    return this.waitForThreadMutation('PATCH', expected);
+  }
+
+  private async waitForThreadMutation(method: 'PATCH' | 'POST', expected = 1): Promise<void> {
     const seen: Response[] = [];
     await this.page.waitForResponse(
       response => {
-        if (response.request().method() !== 'PATCH') return false;
-        if (!/\/api\/chat\/[^/]+$/.test(new URL(response.url()).pathname)) return false;
+        if (response.request().method() !== method) return false;
+        const path = new URL(response.url()).pathname;
+        const matches = method === 'PATCH' ? /\/api\/chat\/[^/]+$/.test(path) : /\/api\/chat\/[^/]+\/restore$/.test(path);
+        if (!matches) return false;
         seen.push(response);
         return seen.length >= expected;
       },
@@ -176,7 +182,7 @@ export class ThreadListPanel {
     );
     const failed = seen.find(response => !response.ok());
     if (failed) {
-      throw new Error(`Thread mutation rejected: PATCH ${new URL(failed.url()).pathname} returned ${failed.status()}`);
+      throw new Error(`Thread mutation rejected: ${method} ${new URL(failed.url()).pathname} returned ${failed.status()}`);
     }
   }
 
@@ -197,9 +203,10 @@ export class ThreadListPanel {
   }
 
   async restore(name: string): Promise<void> {
-    const patched = this.waitForThreadPatch();
     await this.row(name).getByRole('button', { name: 'Restore thread from archive' }).click();
-    await patched;
+    const restored = this.waitForThreadMutation('POST');
+    await this.page.getByRole('button', { name: 'Unarchive', exact: true }).click();
+    await restored;
   }
 
   async toggleStar(name: string): Promise<void> {
@@ -246,7 +253,7 @@ export class ThreadListPanel {
    *
    * Pass `expectedPatches` — the number of threads selected — for the actions
    * that write (Archive, Restore), so the call doesn't return while the
-   * per-thread PATCHes are still in flight; the same optimistic-update race
+   * per-thread PATCHes (archive) or restore POSTs are still in flight; the same optimistic-update race
    * `waitForThreadPatch` documents applies here, once per selected row. Omit
    * it for Delete (a DELETE, not a PATCH) and for "Assign to personality…",
    * which only opens the picker.
@@ -255,9 +262,14 @@ export class ThreadListPanel {
     action: 'Archive' | 'Restore' | 'Delete' | 'Assign to personality…',
     expectedPatches?: number,
   ): Promise<void> {
-    const patched = expectedPatches ? this.waitForThreadPatch(expectedPatches) : undefined;
+    const patched = action !== 'Restore' && expectedPatches ? this.waitForThreadPatch(expectedPatches) : undefined;
     await this.openBulkMenu();
     await this.bulkMenu.getByRole('option', { name: action, exact: true }).click();
+    if (action === 'Restore') {
+      const restored = this.waitForThreadMutation('POST', expectedPatches ?? 1);
+      await this.page.getByRole('button', { name: 'Unarchive', exact: true }).click();
+      await restored;
+    }
     await patched;
   }
 
