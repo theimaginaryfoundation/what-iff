@@ -129,6 +129,7 @@ Application **repository layer** over Ent: CRUD, ownership checks, pagination, v
 | `NewDatastore` | Requires Ent client, `sql.DB`, logger, token encryption secret, and optional metrics (`nil` in tests). |
 | Methods on `Datastore` | Domain-specific; handlers depend on narrow interfaces where possible (`handlers/*/provider.go`). |
 | `AdminImportAccountBackup` | Admin-only restore of an account packet containing chats, personalities, memories, moods, and agent jobs. |
+| `OnUserProvisioned` / `RunUserProvisionedHooks` | Post-commit hooks for a just-created account (`user_provisioned.go`). `CreateUser` runs them; an external-provider creation path a build links must call `RunUserProvisionedHooks` itself. `internal/onboarding` registers one. |
 
 ## Dependencies
 
@@ -140,6 +141,10 @@ Application **repository layer** over Ent: CRUD, ownership checks, pagination, v
 - **Memory import metrics:** `importMemories` (behind `ImportMemories` and `ImportMemoriesWithBatchEmbeddings`, used by `/memory/import` and account import) records `parse`, `embed` and `store` times on `whatiff.file.operation.duration` (operation `memory_import`), with embed and store summed across batches so each import records one value per phase.
   It also records per-import memory counts (imported, skipped, failed) on `whatiff.file.operation.items`, including on partial failures.
 - **Chat message context items:** `createContextItemsBulk` returns errors to callers; failed inserts **roll back** the surrounding transaction and increment `telemetry.ChatMessageContextItemsPersistFailures` when metrics are configured.
+- **Account provisioning hooks:** `userCreatedTxHook` runs inside the creation transaction (an error rolls the signup back); `OnUserProvisioned` hooks run after commit, synchronously, and cannot fail it (a panicking hook is logged and skipped).
+  Use the latter for setup that must not fail a signup, such as marking the account for onboarding.
+- **Onboarding state** (`onboarding.go`, ADR 0x057): `user_preferences.onboarding_status` moves from `pending` to `chosen` or `skipped` only through conditional updates (`MarkOnboardingPending`, `ClaimOnboardingChoice`, `SkipOnboarding`), so each happens at most once per account.
+  `ReleaseOnboardingChoice` puts a claim back to `pending` only while it has no starter recorded; `RecordOnboardingChoice` stores the starter and audits the outcome (category `onboarding`).
 - **Mark all read:** `MarkAllChatMessagesRead` flips every unread assistant message in the user's own chats (archived included) to read in one scoped UPDATE, so it either clears everything or nothing.
   Other users' chats are excluded by the owner predicate, not by a pre-check.
 - **Message pagination:** `ListChatMessages` is newest-first and offset-paginated for the chat UI's initial page.

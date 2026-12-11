@@ -284,6 +284,10 @@ func (d *Datastore) CreateUser(ctx context.Context, userReq models.UserRegisterR
 		return nil, nil, err
 	}
 
+	// Post-commit provisioning (e.g. the onboarding starter personality); best-effort, never
+	// fails the signup.
+	d.RunUserProvisionedHooks(ctx, u.ID)
+
 	return toUserModel(u), &models.TokenPair{
 		AccessToken:  tokenPair.AccessToken,
 		RefreshToken: tokenPair.RefreshToken,

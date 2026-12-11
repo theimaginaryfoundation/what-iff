@@ -45,7 +45,7 @@
 
     @if (!(step() === 2 && pastOnboarding())) {
     <ol class="key-prompt__steps">
-      @for (s of steps; track s.title; let i = $index) {
+      @for (s of steps(); track s.title; let i = $index) {
         <li class="key-prompt__step" [class.key-prompt__step--current]="i === step()" [class.key-prompt__step--done]="i < step()">
           <span class="key-prompt__step-title">
             @if (i < step()) {

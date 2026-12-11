@@ -33,6 +33,13 @@ export const routes: Routes = [
       .then(m => m.PendingDeletionPageComponent)
   },
   {
+    // New-account onboarding (ADR 0x057): "what brings you here?" and a starter personality.
+    // Outside the app layout, like the restore screen: there is nothing else to use yet.
+    path: 'welcome',
+    canActivate: [authGuard],
+    loadComponent: () => import('./features/welcome/welcome-page.component').then(m => m.WelcomePageComponent),
+  },
+  {
     path: '',
     component: AppLayoutComponent,
     canActivateChild: [authGuard, personalitySetupGuard],

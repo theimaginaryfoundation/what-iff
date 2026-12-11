@@ -122,6 +122,10 @@ type Config struct {
 	// https://app.example.com/api. When set, export emails carry links to this API that redirect
 	// to a fresh presigned URL, instead of presigned URLs that die with the signing credentials.
 	PublicAPIURL string
+	// OnboardingCatalogue (ONBOARDING_CATALOGUE) is new-account onboarding (internal/onboarding,
+	// ADR 0x057): unset offers the starter chooser only when the build links a catalogue source,
+	// "builtin" offers the built-in catalogue, a path offers that JSON file, "off" never offers it.
+	OnboardingCatalogue string
 	// EnableAgentJobsScheduler starts the in-process AgentJob scheduler (single-server MVP).
 	EnableAgentJobsScheduler bool
 	// AgentJobsSchedulerDistributed enables Postgres-backed leader election so only one
@@ -435,6 +439,7 @@ func NewConfig() *Config {
 		ClientIPHeader:                      strings.TrimSpace(os.Getenv("CLIENT_IP_HEADER")),
 		ClientIPProxySecret:                 os.Getenv("CLIENT_IP_PROXY_SECRET"),
 		PublicAPIURL:                        strings.TrimSpace(os.Getenv("PUBLIC_API_URL")),
+		OnboardingCatalogue:                 os.Getenv("ONBOARDING_CATALOGUE"),
 		EnableAgentJobsScheduler:            enableAgentJobsScheduler,
 		AgentJobsSchedulerDistributed:       agentJobsSchedulerDistributed,
 		AgentJobsSchedulerLockKey:           agentJobsSchedulerLockKey,

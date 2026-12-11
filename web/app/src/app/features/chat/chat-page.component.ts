@@ -106,6 +106,11 @@ import { parseHotkey, normalizeKey } from '../../core/utils/hotkey.utils';
 import { writeTextToClipboard } from '../../core/utils/clipboard.helpers';
 import { messageCopyText } from './helpers/narration.helpers';
 import { Ritual } from '../../core/models/ritual.model';
+import { ProviderKeysService } from '../../core/services/provider-keys.service';
+import { hasDefaultModel } from '../../core/utils/default-model';
+import { IntroChatService } from './intro/intro-chat.service';
+import { IntroStartersComponent } from './intro/intro-starters.component';
+import { StarterPrompt, introWelcomeLine } from './intro/intro-starters';
 
 const PORTRAIT_SOURCE_WIDTH = 200;
 const PORTRAIT_SOURCE_HEIGHT = 267;
@@ -134,6 +139,7 @@ const DEFAULT_ASSISTANT_ACCENT = 'hsl(220 70% 50%)';
     ThreadListPanelComponent,
     ContextPanelToggleComponent,
     ThreadSandboxedChipComponent,
+    IntroStartersComponent,
     HelpHintComponent,
     TooltipDirective,
     BrainIconComponent,
@@ -475,6 +481,30 @@ export class ChatPageComponent implements OnInit, OnDestroy {
     this.sendGate.setActiveModel(this.activeModel());
   });
   private readonly accountPreferences = toSignal(inject(UserPreferencesService).preferences$, { initialValue: null });
+  private readonly introChat = inject(IntroChatService);
+  /** The thread id in the current route, or null on bare /chat. */
+  private routeThreadId: string | null = null;
+  /** Set on destroy, so an intro thread resolving after the person left does not pull them back. */
+  private pageDestroyed = false;
+  private readonly providerKeys = inject(ProviderKeysService);
+  /** Starter prompts for a new account's first thread with its starter (see IntroChatService). */
+  readonly introStarters = this.introChat.starters;
+  /** An empty thread with the account's starter personality shows a welcome line and starters. */
+  readonly showIntroStarters = computed(
+    () =>
+      !this.session.loading() &&
+      this.groups().length === 0 &&
+      this.introChat.isIntroThread(this.session.thread(), this.accountPreferences()?.starter_personality_id),
+  );
+  /** Fetches the chosen starter's chips the first time the intro starters show. */
+  private readonly loadIntroStarters = effect(() => {
+    if (this.showIntroStarters()) untracked(() => this.introChat.loadStarters());
+  });
+  readonly introWelcome = computed(() => introWelcomeLine(this.selectedPersonalityName()));
+  /** The account still has to add a provider key or pick a model (the first-run prompt is open). */
+  readonly introSetupPending = computed(
+    () => this.providerKeys.needsFirstKey() || (this.providerKeys.accountsSupplyKeys() && !hasDefaultModel(this.accountPreferences())),
+  );
   /** What a thread that sets no turn setting of its own inherits (ADR 0x026), for the composer's picker. */
   readonly inheritedTurnSettings = computed((): InheritedTurnSettings => ({
     personality: this.selectedPersonality(),
@@ -671,6 +701,7 @@ ${text}`
     this.subscriptions.add(
       this.route.paramMap.subscribe(params => {
         const id = params.get('id');
+        this.routeThreadId = id;
         if (id) {
           this.threadList.setActiveThreadId(id);
           this.session.setActive(id);
@@ -688,6 +719,7 @@ ${text}`
         this.threadList.setActiveThreadId(null);
         this.threadSummary.set('');
         this.summaryModalOpen.set(false);
+        void this.openIntroChatIfNew();
       }),
     );
     this.subscriptions.add(
@@ -726,6 +758,7 @@ ${text}`
   }
 
   ngOnDestroy(): void {
+    this.pageDestroyed = true;
     this.speechAutoplay.setOpenChat(null);
     if (this.workspace.host() === 'chat') this.workspace.hide();
     if (this.clearCopyFeedbackTimer) {
@@ -750,6 +783,25 @@ ${text}`
     this.threadList.setActiveThreadId(chat.id);
     await this.router.navigate(['/chat', chat.id]);
     void this.threadList.refresh();
+  }
+
+  /** A brand-new account with a starter guide lands in a thread with it instead of an empty page. */
+  private async openIntroChatIfNew(): Promise<void> {
+    const chat = await this.introChat.openIntroChat();
+    // The person may have opened a thread, or left the chat page, meanwhile.
+    if (!chat || this.routeThreadId || this.pageDestroyed) return;
+    this.threadList.setActiveThreadId(chat.id);
+    await this.router.navigate(['/chat', chat.id], { replaceUrl: true });
+    void this.threadList.refresh();
+  }
+
+  /** A starter chip: send it, or leave it in the composer when sending is held up. */
+  async onIntroStarter(starter: StarterPrompt): Promise<void> {
+    if (this.introSetupPending() || this.sendGate.blocked()) {
+      this.session.draft.set(starter.prompt);
+      return;
+    }
+    await this.send(starter.prompt);
   }
 
   openPersonaPicker(mode: 'attach' | 'new-thread' = 'attach'): void {

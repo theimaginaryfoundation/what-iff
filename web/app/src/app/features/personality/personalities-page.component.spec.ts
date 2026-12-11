@@ -11,6 +11,7 @@ import { PersonalityService } from '../../core/services/personality.service';
 import { PersonalityCardImportOutcome, PersonalityCardService } from '../../core/services/personality-card.service';
 import { ConfirmationService } from '../../core/services/confirmation.service';
 import { UserPreferencesService } from '../../core/services/user-preferences.service';
+import { StarterOnboardingService } from '../../core/services/starter-onboarding.service';
 import { GeneratePersonalityModalService } from '../../core/services/generate-personality-modal.service';
 import { Personality, PaginatedPersonalityResponse } from '../../core/models/personality.model';
 import { UserPreferences, UserPreferencesUpdateRequest } from '../../core/models/user.model';
@@ -342,5 +343,82 @@ describe('PersonalitiesPageComponent', () => {
         component.confirmCreateDespiteWarning();
 
         expect(personalityService.createPersonality).toHaveBeenCalled();
+    });
+    describe('starting over from the empty card (ADR 0x057)', () => {
+        const emptyList: PaginatedPersonalityResponse = { results: [], total_count: 0, page: 1 };
+        let onboarding: StarterOnboardingService;
+
+        function showEmptyCard(canRestart: boolean) {
+            vi.spyOn(onboarding, 'load').mockReturnValue(of({ status: 'chosen', starter_personality_id: null, can_restart: canRestart }));
+            personalityService.listPersonalities.mockReturnValue(of(emptyList));
+            component.loadPersonalities();
+            fixture.detectChanges();
+        }
+
+        beforeEach(() => {
+            onboarding = TestBed.inject(StarterOnboardingService);
+        });
+
+        it('never reads onboarding while the account has personalities', () => {
+            const load = vi.spyOn(onboarding, 'load');
+            fixture.detectChanges();
+            expect(load).not.toHaveBeenCalled();
+        });
+
+        it('offers a starter when onboarding can restart, and reopens the chooser', async () => {
+            const restart = vi.spyOn(onboarding, 'restart').mockReturnValue(of(undefined));
+            showEmptyCard(true);
+            await vi.waitFor(() => {
+                fixture.detectChanges();
+                expect(fixture.nativeElement.querySelector('[data-testid="welcome-choose-starter"]')).not.toBeNull();
+            });
+
+            (fixture.nativeElement.querySelector('[data-testid="welcome-choose-starter"]') as HTMLButtonElement).click();
+
+            await vi.waitFor(() => expect(router.navigate).toHaveBeenCalledWith(['/welcome']));
+            expect(restart).toHaveBeenCalledTimes(1);
+        });
+
+        it('offers nothing when the deployment or account cannot restart', async () => {
+            showEmptyCard(false);
+            await fixture.whenStable();
+            fixture.detectChanges();
+            expect(fixture.nativeElement.querySelector('[data-testid="welcome-choose-starter"]')).toBeNull();
+        });
+
+        it('ends the grid with a dashed add card that opens the start options, with a way back', async () => {
+            vi.spyOn(onboarding, 'load').mockReturnValue(of({ status: 'chosen', starter_personality_id: null, can_restart: true }));
+            fixture.detectChanges();
+            const addCard = () => fixture.nativeElement.querySelector('[data-testid="personality-add-card"]') as HTMLButtonElement | null;
+            expect(addCard()).not.toBeNull();
+            expect(fixture.nativeElement.querySelector('[data-testid="welcome-choose-starter"]')).toBeNull();
+
+            addCard()!.click();
+            fixture.detectChanges();
+            expect(fixture.nativeElement.querySelector('app-personality-card-grid')).toBeNull();
+            expect(fixture.nativeElement.querySelector('app-personality-welcome')?.textContent).toContain('Add a personality');
+            await vi.waitFor(() => {
+                fixture.detectChanges();
+                // The account still has personalities, and can still pick a starter from here.
+                expect(fixture.nativeElement.querySelector('[data-testid="welcome-choose-starter"]')).not.toBeNull();
+            });
+
+            (fixture.nativeElement.querySelector('[data-testid="welcome-back-to-personalities"]') as HTMLButtonElement).click();
+            fixture.detectChanges();
+            expect(fixture.nativeElement.querySelector('app-personality-card-grid')).not.toBeNull();
+            expect(addCard()).not.toBeNull();
+        });
+
+        it('stays on the page and reloads when the restart is refused', async () => {
+            vi.spyOn(onboarding, 'restart').mockReturnValue(throwError(() => new HttpErrorResponse({ status: 409 })));
+            vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+            showEmptyCard(true);
+            personalityService.listPersonalities.mockClear();
+
+            await component.chooseStarter();
+
+            expect(router.navigate).not.toHaveBeenCalled();
+            expect(personalityService.listPersonalities).toHaveBeenCalled();
+        });
     });
 });

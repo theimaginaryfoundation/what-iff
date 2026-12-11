@@ -70,6 +70,24 @@ describe('ProviderKeyPromptComponent', () => {
     return fixture;
   }
 
+  it('lists "Create a personality" only for an account that has none yet (a starter counts)', () => {
+    access.set({ keys_from: 'account', providers: [], custom_addresses: true });
+    const titles = (fixture: ReturnType<typeof render>) =>
+      [...(fixture.nativeElement as HTMLElement).querySelectorAll('.key-prompt__step-title')].map(t => t.textContent?.trim());
+
+    let fixture = render();
+    TestBed.tick();
+    fixture.detectChanges();
+    expect(titles(fixture)).toContain('Create a personality');
+
+    presence.hasPersonality.mockReturnValue(of(true));
+    fixture = render();
+    TestBed.tick();
+    fixture.detectChanges();
+    expect(titles(fixture)).not.toContain('Create a personality');
+    expect(titles(fixture)).toContain('Start chatting');
+  });
+
   it('loads access and preferences when the app starts', () => {
     render();
     TestBed.tick();

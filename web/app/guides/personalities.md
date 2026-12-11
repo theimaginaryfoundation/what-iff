@@ -19,11 +19,13 @@ Everything below lives on the **Personalities** page in the sidebar.
 
 ## <a id="create"></a>Creating a Personality
 
-The Personalities page has three ways to start:
+The Personalities page has three ways to start, plus ready-made starters:
 
 - **Generate:** answer a few questions and WhatIff drafts the personality for you. Only the first question is required. You'll also pick an **Image style** for its portrait (or **No Image**), and you can upload a **Reference Image** to base the look on. On **Meet Your New Personality**, check the name, portrait and prompt, then select **Accept & create**, or use **Regenerate**, **Edit answers** or **Start over**.
 - **Create Manually:** give it a **Name** and a **System prompt** and you're done. Good when you already know exactly who you want, or you're bringing a prompt from somewhere else.
 - **Import card:** bring in a SillyTavern character card (`.json` or `.png`). A PNG card's picture becomes the cover image, and any character-book entries come along as files the personality can look things up in.
+
+- **Pick a starter:** a ready-made personality for what you came for (a companion, work, cooking, learning, writing). New accounts are offered these first. Later, select the dashed **Add a personality** card at the end of your personalities (or the empty page's **Pick a starter** button) to see the options again. A starter you add this way is added beside your others and doesn't change your default.
 
 <!-- slot: find-shared -->
 <!-- /slot -->

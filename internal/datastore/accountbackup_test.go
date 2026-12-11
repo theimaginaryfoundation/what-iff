@@ -88,7 +88,11 @@ func createAccountBackupTestSchema(t *testing.T, db *sql.DB) {
 			default_model uuid NULL,
 			default_personality uuid,
 			reasoning_effort text,
-			agent_loop text
+			agent_loop text,
+			onboarding_status text,
+			onboarding_updated_at datetime,
+			starter_option_id text,
+			starter_personality_id uuid
 		)`,
 		`CREATE TABLE rituals (
 			id uuid PRIMARY KEY,

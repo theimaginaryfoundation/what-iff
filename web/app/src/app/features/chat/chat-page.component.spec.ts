@@ -1,6 +1,6 @@
 import type { MockedObject } from "vitest";
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { provideZonelessChangeDetection } from '@angular/core';
+import { provideZonelessChangeDetection, signal } from '@angular/core';
 import { provideHttpClient, withXhr } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { ActivatedRoute, convertToParamMap, Router } from '@angular/router';
@@ -26,6 +26,10 @@ import { ImageGalleryService } from '../../core/services/image-gallery.service';
 import { ContextPanelService, DESKTOP_OPEN_STORAGE_KEY } from './services/context-panel.service';
 import { ThreadSandboxService } from './services/thread-sandbox.service';
 import { ChatSendGate, NoopChatSendGate } from './services/chat-send-gate';
+import { IntroChatService } from './intro/intro-chat.service';
+import { INTRO_STARTERS, StarterPrompt } from './intro/intro-starters';
+import { UserPreferencesService } from '../../core/services/user-preferences.service';
+import { UserPreferences } from '../../core/models/user.model';
 
 describe('ChatPageComponent', () => {
     let fixture: ComponentFixture<ChatPageComponent>;
@@ -42,6 +46,12 @@ describe('ChatPageComponent', () => {
     let fileAttachmentService: FileAttachmentServiceMock;
     let messageService: MessageServiceMock;
     let router: RouterMock;
+    let introChat: {
+        openIntroChat: ReturnType<typeof vi.fn>;
+        isIntroThread: IntroChatService['isIntroThread'];
+        starters: IntroChatService['starters'];
+        loadStarters: ReturnType<typeof vi.fn>;
+    };
     let personalityService: {
         listPersonalities: ReturnType<typeof vi.fn>;
         invalidate: ReturnType<typeof vi.fn>;
@@ -122,6 +132,12 @@ describe('ChatPageComponent', () => {
             getImageUrl: vi.fn().mockName("ImageGalleryService.getImageUrl"),
             getFileInfo: vi.fn().mockName("ImageGalleryService.getFileInfo").mockReturnValue(of({ id: 'f-1', user_id: 'u', name: 'a.txt', file_type: 'text/plain', created_at: '' })),
         } as unknown as ImageGalleryServiceMock;
+        introChat = {
+            openIntroChat: vi.fn().mockName('IntroChatService.openIntroChat').mockResolvedValue(null),
+            isIntroThread: IntroChatService.prototype.isIntroThread,
+            starters: signal<readonly StarterPrompt[]>(INTRO_STARTERS),
+            loadStarters: vi.fn().mockName('IntroChatService.loadStarters'),
+        };
         router = {
             navigate: vi.fn().mockName("Router.navigate"),
             events: EMPTY
@@ -186,6 +202,7 @@ describe('ChatPageComponent', () => {
                 { provide: ModelService, useValue: modelService },
                 { provide: PersonalityService, useValue: personalityService },
                 { provide: ChatSendGate, useClass: NoopChatSendGate },
+                { provide: IntroChatService, useValue: introChat },
             ],
         }).compileComponents();
 
@@ -633,6 +650,100 @@ describe('ChatPageComponent', () => {
         fixture.detectChanges();
 
         expect(router.navigate).toHaveBeenCalledWith(['/chat', 'last-chat'], { replaceUrl: true });
+    });
+
+    describe('intro chat for a new account', () => {
+        beforeEach(() => {
+            const extra = personalityService as unknown as Record<'listExpressions' | 'getPersonality', ReturnType<typeof vi.fn>>;
+            extra.listExpressions = vi.fn().mockReturnValue(of([]));
+            extra.getPersonality = vi.fn().mockReturnValue(of(makeTestPersonality({ id: 'guide-1', name: 'Guide' })));
+        });
+
+        const setPreferences = (prefs: Partial<UserPreferences>) => {
+            const service = TestBed.inject(UserPreferencesService) as unknown as {
+                preferencesSubject: BehaviorSubject<UserPreferences | null>;
+            };
+            service.preferencesSubject.next({ user_id: 'user-1', default_model_id: 'model-1', ...prefs } as UserPreferences);
+        };
+
+        it('opens the intro chat on bare /chat when the account has nothing to return to', async () => {
+            chatService.getLastChatId.mockReturnValue(null);
+            introChat.openIntroChat.mockResolvedValue({ ...chat, id: 'intro-1' });
+            params$.next(convertToParamMap({}));
+
+            fixture.detectChanges();
+            await fixture.whenStable();
+
+            expect(introChat.openIntroChat).toHaveBeenCalled();
+            expect(router.navigate).toHaveBeenCalledWith(['/chat', 'intro-1'], { replaceUrl: true });
+        });
+
+        it('does not look for an intro chat when returning to the last thread', () => {
+            chatService.getLastChatId.mockReturnValue('last-chat');
+            params$.next(convertToParamMap({}));
+
+            fixture.detectChanges();
+
+            expect(introChat.openIntroChat).not.toHaveBeenCalled();
+        });
+
+        it('shows the welcome line and starters in an empty thread with the starter, and sends the chosen one', async () => {
+            chatService.getChat.mockReturnValue(of({ ...chat, personality_id: 'guide-1', personality_name: 'Guide' }));
+            setPreferences({ starter_personality_id: 'guide-1' });
+            fixture.detectChanges();
+            await fixture.whenStable();
+            fixture.detectChanges();
+
+            const intro = fixture.nativeElement.querySelector('app-intro-starters') as HTMLElement;
+            expect(intro).not.toBeNull();
+            expect(intro.textContent).toContain('Guide is here to help you find your feet');
+            const chip = Array.from(intro.querySelectorAll('button')).find(b => b.textContent?.includes('Show me around')) as HTMLButtonElement;
+            chip.click();
+            await fixture.whenStable();
+
+            expect(messageService.sendMessage).toHaveBeenCalledWith('chat-1', expect.objectContaining({
+                message: expect.stringContaining('Show me around'),
+            }));
+        });
+
+        it("shows the chosen starter's own chips when the catalogue gave some", async () => {
+            introChat.starters = signal<readonly StarterPrompt[]>([{ label: "What's for dinner?", prompt: 'Dinner ideas please' }]);
+            chatService.getChat.mockReturnValue(of({ ...chat, personality_id: 'guide-1', personality_name: 'Saffron' }));
+            setPreferences({ starter_personality_id: 'guide-1' });
+            fixture = TestBed.createComponent(ChatPageComponent);
+            fixture.detectChanges();
+            await fixture.whenStable();
+            fixture.detectChanges();
+
+            const intro = fixture.nativeElement.querySelector('app-intro-starters') as HTMLElement;
+            expect(intro.textContent).toContain("What's for dinner?");
+            expect(intro.textContent).not.toContain('Show me around');
+            expect(introChat.loadStarters).toHaveBeenCalled();
+        });
+
+        it('shows no starters in a thread with another personality', async () => {
+            chatService.getChat.mockReturnValue(of({ ...chat, personality_id: 'someone-else' }));
+            setPreferences({ starter_personality_id: 'guide-1' });
+            fixture.detectChanges();
+            await fixture.whenStable();
+            fixture.detectChanges();
+
+            expect(fixture.nativeElement.querySelector('app-intro-starters')).toBeNull();
+        });
+
+        it('puts the starter in the composer instead of sending while setup is unfinished', async () => {
+            chatService.getChat.mockReturnValue(of({ ...chat, personality_id: 'guide-1' }));
+            setPreferences({ starter_personality_id: 'guide-1', default_model_id: '00000000-0000-0000-0000-000000000000' });
+            fixture.detectChanges();
+            await fixture.whenStable();
+            const component = fixture.componentInstance;
+            vi.spyOn(component, 'introSetupPending').mockReturnValue(true);
+
+            await component.onIntroStarter({ label: 'Surprise me', prompt: 'Surprise me!' });
+
+            expect(messageService.sendMessage).not.toHaveBeenCalled();
+            expect(component.session.draft()).toBe('Surprise me!');
+        });
     });
 
     it('renders thread manager in main content when no active thread', async () => {

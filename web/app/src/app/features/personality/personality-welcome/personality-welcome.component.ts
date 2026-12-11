@@ -25,9 +25,18 @@ import { MarketplaceBrowseLinkComponent } from '../../../extensions/marketplace-
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class PersonalityWelcomeComponent {
+  /**
+   * Shown from the personalities page's "add" card, for an account that already has personalities:
+   * the same start options, framed as adding another, with a way back to the grid.
+   */
+  readonly adding = input(false);
+  readonly backToPersonalities = output<void>();
   readonly generate = output<void>();
   readonly createManually = output<void>();
   readonly importData = output<void>();
+  /** Offers the new-account starter chooser again (the account chose or skipped it earlier). */
+  readonly canChooseStarter = input(false);
+  readonly chooseStarter = output<void>();
   /** Offers remote sync (keeping a copy of whatiff.chat threads here) when the server runs it. */
   readonly remoteSyncAvailable = input(false);
   readonly openRemoteSync = output<void>();

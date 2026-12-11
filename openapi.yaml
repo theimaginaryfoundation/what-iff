@@ -3165,6 +3165,125 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
 
+  /onboarding:
+    get:
+      summary: Get new-account onboarding
+      description: >-
+        The account's onboarding (ADR 0x057): its status, the starter catalogue while it is
+        pending, and the chosen starter's chips once it has chosen. The catalogue leaves out
+        prompts and where each starter is installed from.
+      tags: [Onboarding]
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: The account's onboarding
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OnboardingState'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /onboarding/choose:
+    post:
+      summary: Choose a starter personality
+      description: >-
+        Installs the catalogue option's starter personality for an account whose onboarding is
+        pending, seeds its scratchpad with the category's activities, and makes it the default
+        personality. Once only: repeating the same choice after it succeeded returns the same
+        starter; a different choice is a 409. If the install fails the account can choose again.
+      tags: [Onboarding]
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [option_id]
+              properties:
+                option_id:
+                  type: string
+      responses:
+        '200':
+          description: The installed starter
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OnboardingChoice'
+        '400':
+          description: No option_id, or it is not in the catalogue
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: This deployment offers no onboarding
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: The account already chose or skipped, or was never offered onboarding
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '502':
+          description: The starter could not be installed; the account may choose again
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /onboarding/skip:
+    post:
+      summary: Skip onboarding
+      description: Records that a pending account sets things up itself (the personality wizard).
+      tags: [Onboarding]
+      security:
+        - bearerAuth: []
+      responses:
+        '204':
+          description: Skipped
+        '409':
+          description: Onboarding is not pending for this account
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /onboarding/restart:
+    post:
+      summary: Start onboarding over
+      description: >-
+        Puts an account that finished onboarding (chose a starter, or skipped) back to pending, so
+        it can pick a starter again: after deleting every personality, or from the personalities
+        page's "add" card. An account that already has personalities keeps them and its default
+        personality; the new starter is added beside them. Refused while a choice is still
+        installing. `can_restart` on the account's onboarding says whether this deployment and
+        account allow it.
+      tags: [Onboarding]
+      security:
+        - bearerAuth: []
+      responses:
+        '204':
+          description: Onboarding is pending again
+        '404':
+          description: This deployment offers no onboarding
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Onboarding cannot be restarted for this account
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /speech/preview:
     post:
       summary: Try a voice
@@ -11953,6 +12072,104 @@ components:
       description: Static webhook API token created via /webhook-tokens. Webhook calls act as the user who created the token, limited to the scopes the token was created with (`messages:write`, `chat:read`); a route that needs a scope the token lacks returns 403.
 
   schemas:
+    OnboardingStatus:
+      type: string
+      enum: [pending, chosen, skipped]
+      readOnly: true
+      description: |
+        New-account onboarding (ADR 0x057): pending while the account may still choose a
+        starter, chosen once it has, skipped when it set things up itself. Absent for accounts
+        never offered onboarding.
+    OnboardingStarter:
+      type: object
+      required: [label, prompt]
+      properties:
+        label:
+          type: string
+        prompt:
+          type: string
+          description: The message choosing the chip sends.
+    OnboardingOption:
+      type: object
+      required: [id, name]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        tagline:
+          type: string
+        accent_color:
+          type: string
+        avatar_url:
+          type: string
+    OnboardingCategory:
+      type: object
+      required: [id, label, options]
+      properties:
+        id:
+          type: string
+        label:
+          type: string
+        description:
+          type: string
+        emoji:
+          type: string
+        options:
+          type: array
+          items:
+            $ref: '#/components/schemas/OnboardingOption'
+    OnboardingCatalogue:
+      type: object
+      required: [heading, categories]
+      properties:
+        heading:
+          type: string
+        subheading:
+          type: string
+        categories:
+          type: array
+          items:
+            $ref: '#/components/schemas/OnboardingCategory'
+    OnboardingState:
+      type: object
+      required: [status, starter_personality_id]
+      properties:
+        status:
+          type: string
+          enum: ['', pending, chosen, skipped]
+          description: Empty when the account was never offered onboarding.
+        option_id:
+          type: string
+        starter_personality_id:
+          type: string
+          format: uuid
+          nullable: true
+        catalogue:
+          $ref: '#/components/schemas/OnboardingCatalogue'
+        starters:
+          type: array
+          description: The chosen starter's chips; absent means the app's generic set.
+          items:
+            $ref: '#/components/schemas/OnboardingStarter'
+        can_restart:
+          type: boolean
+          description: >-
+            True when onboarding is over (chosen or skipped) and the deployment still has a
+            catalogue, so the account may start over (POST /onboarding/restart).
+    OnboardingChoice:
+      type: object
+      required: [personality_id, name]
+      properties:
+        personality_id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        starters:
+          type: array
+          items:
+            $ref: '#/components/schemas/OnboardingStarter'
     FileEditGrant:
       type: object
       description: One of the user's files the agent of a chat may change (ADR 0x046)
@@ -12387,6 +12604,18 @@ components:
             own where accounts supply keys), in the order a settings UI should offer them. Read-only; ignored on update. When the stored
             `image_generation_provider` is not in this list, image generation uses the first
             entry instead.
+        starter_personality_id:
+          type: string
+          format: uuid
+          nullable: true
+          readOnly: true
+          description: |
+            The starter personality the account chose in new-account onboarding (ADR 0x057),
+            which the app opens the account's first chat with. Null until one was chosen and
+            installed. The personality may since have been deleted, so clients should check it
+            still exists. Read-only; ignored on update.
+        onboarding_status:
+          $ref: '#/components/schemas/OnboardingStatus'
         experimental_memory_extraction_loop:
           type: boolean
           description: |
@@ -18462,6 +18691,8 @@ components:
         - sections
 
 tags:
+  - name: Onboarding
+    description: New accounts choose a starter personality to begin with (ADR 0x057)
   - name: System
     description: System health and status endpoints
   - name: Share Links

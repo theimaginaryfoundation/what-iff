@@ -35,6 +35,17 @@ describe('PersonalityWelcomeComponent', () => {
     expect(emitted).toEqual(['generate', 'create', 'import']);
   });
 
+  it('offers the starter chooser only when the account may start over', () => {
+    expect(host.querySelector('[data-testid="welcome-choose-starter"]')).toBeNull();
+
+    fixture.componentRef.setInput('canChooseStarter', true);
+    fixture.detectChanges();
+    let chosen = false;
+    fixture.componentInstance.chooseStarter.subscribe(() => (chosen = true));
+    (host.querySelector('[data-testid="welcome-choose-starter"]') as HTMLButtonElement).click();
+    expect(chosen).toBe(true);
+  });
+
   it('offers remote sync only when the server runs it', () => {
     expect(host.querySelector('[data-testid="welcome-remote-sync"]')).toBeNull();
 
