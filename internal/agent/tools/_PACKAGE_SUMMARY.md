@@ -151,6 +151,6 @@ Provider-neutral function tool catalog plus concrete tool implementations, JSON 
 - [Architecture summary](../../../docs/ARCHITECTURE_SUMMARY.md) — agent layer and tools; **Model context** for how tools attach to chat turns.
 - [ADR 0x036](../../../docs/adr/0x036-agent-memory-archive.md) — `archive_memory`.
 
-- **Configuration authoring (`configuration_tools.go`):** four loadable tools allow directly requested mode/skill creation and edits.
-  Schemas intentionally omit model, loop, permission and connector fields; the agent validates exact keys and datastore writes preserve protected settings.
-  No approval card.
+- **Mode and skill authoring (`configuration_tools.go`):** specs and parsers for `create_mode`, `update_mode`, `create_skill`, `update_skill` (RequiresApproval, Loadable).
+  `OnlyAdds` marks the calls that need no approval; `ApplyTextEdits` / `AppendText` are the find-and-replace and append helpers (adds are de-duplicated).
+  Empty strings mean "leave it", as in the personality tools.

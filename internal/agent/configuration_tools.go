@@ -1,12 +1,10 @@
 package agent
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
+	"errors"
 	"fmt"
-	"io"
-	"sort"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -17,367 +15,800 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/skills"
 )
 
-// Mode-specific byte ceilings bound tool input. Skill ceilings are derived from the
-// canonical skills.Normalize limits (rune limits permit up to UTFMax bytes per rune).
+// Mode and skill authoring: create_mode, update_mode, create_skill and update_skill. All four are
+// approval-required catalog tools (tool_approval.go). Creating a mode or skill, and changing what
+// one already holds (its name, description, model, a context or instruction edit, detaching a
+// skill), is shown to the person on an approval card. A call that only adds (context_append,
+// add_skills, content_append) is prepared as pre-approved and runs straight away, so agents can
+// keep a mode or skill current as they learn without asking each time; attaching a skill that
+// brings connectors is the exception, as it widens what the mode can reach.
+//
+// Every prepare reads the current record and works out the change; every execute reads it again
+// and refuses a gated change whose "before" moved on meanwhile (the person approved that change,
+// not one over different text). Adds apply to the fresh record.
+
+// Bounds on what an agent can store in a mode. Skill fields use the skills package's limits.
 const (
-	maxConfigurationArgsBytes = 128 * 1024
-	maxModeNameBytes          = 256
-	maxModeDescriptionBytes   = 4096
-	maxModePromptBytes        = 64 * 1024
-	maxConfigurationIDBytes   = 64
+	maxModeNameRunes        = 100
+	maxModeDescriptionRunes = 1000
+	maxModeContextBytes     = 64 * 1024
 )
 
 const configurationAuditTimeout = 2 * time.Second
 
-type configurationArgs map[string]json.RawMessage
+// configurationToolStore is the slice of the datastore the authoring tools need (a test hook can
+// replace it).
+type configurationToolStore interface {
+	GetMood(ctx context.Context, userID, id uuid.UUID) (*models.Mood, error)
+	GetMoodsForPersonality(ctx context.Context, userID, personalityID uuid.UUID) ([]*models.Mood, error)
+	CreateAgentMood(ctx context.Context, userID, personalityID uuid.UUID, model string, req models.CreateMoodRequest) (*models.Mood, error)
+	UpdateAgentMood(ctx context.Context, userID, id uuid.UUID, patch models.AgentModePatch, allowConnectorSkills bool) (*models.Mood, error)
+	GetRitual(ctx context.Context, userID, id uuid.UUID) (*models.Ritual, error)
+	GetRitualBySlug(ctx context.Context, userID uuid.UUID, slug string) (*models.Ritual, error)
+	ListRitualsInChatScope(ctx context.Context, userID, personalityID uuid.UUID) ([]*models.Ritual, error)
+	RitualSlugTaken(ctx context.Context, userID uuid.UUID, slug string, excludeID uuid.UUID) (bool, error)
+	CreateRitual(ctx context.Context, userID uuid.UUID, ritual models.Ritual) (*models.Ritual, error)
+	UpdateAgentSkill(ctx context.Context, userID, id uuid.UUID, patch models.AgentSkillPatch) (*models.Ritual, error)
+	CheckUserCanUseModel(ctx context.Context, userID, modelID uuid.UUID) error
+	AuditAgentConfiguration(ctx context.Context, userID, chatID, id, promptID uuid.UUID, turnID, tool string, kind models.AgentConfigurationKind, fields []string)
+}
 
-// This parser is specific to the four flat configuration tool schemas: string and
-// boolean fields and arrays of UUID strings only. It is not a general schema validator.
-// The patch parsers validate the values; this layer checks exact keys, required fields,
-// duplicates and nulls. Nested objects need a separately reviewed schema and parser.
-func parseConfigurationArgs(input []byte, spec tools.FunctionToolSpec) (configurationArgs, error) {
-	if len(input) > maxConfigurationArgsBytes {
-		return nil, configurationFailure("validation", "arguments_too_large", fmt.Sprintf("configuration arguments exceed %d bytes; shorten the request", maxConfigurationArgsBytes), nil)
+func (a *Agent) configurationStore() configurationToolStore {
+	if a.testHooks.ConfigurationStore != nil {
+		return a.testHooks.ConfigurationStore
 	}
-	dec := json.NewDecoder(bytes.NewReader(input))
-	start, err := dec.Token()
+	if a.ds == nil {
+		return nil
+	}
+	return a.ds
+}
+
+var errConfigurationSandboxed = errors.New("modes and skills can't be created or changed from a sandboxed conversation")
+
+// configurationPreconditions are what every authoring tool needs before anything else.
+func (a *Agent) configurationPreconditions(chatCtx *chatContext) error {
+	if chatCtx == nil || chatCtx.chat == nil {
+		return fmt.Errorf("this tool needs an active conversation")
+	}
+	if chatCtx.chat.IsSandboxed() {
+		return errConfigurationSandboxed
+	}
+	if a.configurationStore() == nil {
+		return fmt.Errorf("modes and skills are not available")
+	}
+	return nil
+}
+
+// auditConfiguration records a committed save. It is best-effort and bounded independently of the
+// turn: an audit outage must not turn a committed save into a failed tool call.
+func (a *Agent) auditConfiguration(ctx context.Context, chatCtx *chatContext, id uuid.UUID, approval approvalRecord, tool string, kind models.AgentConfigurationKind, fields []string) {
+	auditCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), configurationAuditTimeout)
+	defer cancel()
+	a.configurationStore().AuditAgentConfiguration(auditCtx, chatCtx.chat.UserID, chatCtx.chat.ID, id, approval.promptID, chatCtx.turnID, tool, kind, fields)
+}
+
+// ── Lookups ─────────────────────────────────────────────────────────────────────────────────────
+
+// personalityModes are the modes attached to the chat's personality (what list_modes shows).
+func (a *Agent) personalityModes(ctx context.Context, chatCtx *chatContext) []*models.Mood {
+	if chatCtx.chat.PersonalityID == uuid.Nil {
+		return nil
+	}
+	moods, err := a.configurationStore().GetMoodsForPersonality(ctx, chatCtx.chat.UserID, chatCtx.chat.PersonalityID)
 	if err != nil {
-		return nil, configurationJSONError("malformed configuration JSON", dec, err)
+		return nil
 	}
-	if start != json.Delim('{') {
-		return nil, configurationFailure("validation", "expected_object", "expected a configuration object", nil)
+	return moods
+}
+
+func modeNames(moods []*models.Mood) string {
+	names := make([]string, 0, len(moods))
+	for _, m := range moods {
+		names = append(names, fmt.Sprintf("%q", m.Name))
 	}
-	args := configurationArgs{}
-	for dec.More() {
-		key, err := dec.Token()
+	if len(names) == 0 {
+		return "this personality has no modes yet (create one with create_mode)"
+	}
+	return "this personality's modes are " + strings.Join(names, ", ")
+}
+
+// resolveMode finds the mode a call names: "" or "current" is the active mode, a UUID is any mode
+// the user owns, and anything else is matched by name against this personality's modes.
+func (a *Agent) resolveMode(ctx context.Context, chatCtx *chatContext, ref string) (*models.Mood, error) {
+	ref = strings.TrimSpace(ref)
+	userID := chatCtx.chat.UserID
+	if ref == "" || strings.EqualFold(ref, "current") {
+		if chatCtx.activeMood == nil {
+			return nil, fmt.Errorf("you are not in a mode right now, so name the mode to change; %s", modeNames(a.personalityModes(ctx, chatCtx)))
+		}
+		ref = chatCtx.activeMood.ID.String()
+	}
+	if id, err := uuid.Parse(ref); err == nil {
+		mood, err := a.configurationStore().GetMood(ctx, userID, id)
 		if err != nil {
-			return nil, configurationJSONError("malformed configuration JSON", dec, err)
+			return nil, a.configurationLookupError(err, "mode not found; "+modeNames(a.personalityModes(ctx, chatCtx)))
 		}
-		name, ok := key.(string)
-		if !ok {
-			return nil, configurationFailure("validation", "invalid_field", "invalid configuration field", nil)
-		}
-		if _, ok := spec.Properties[name]; !ok {
-			return nil, configurationFailure("validation", "unsupported_field", "unsupported configuration field; use only the fields offered by this tool", nil)
-		}
-		if _, ok := args[name]; ok {
-			return nil, configurationFailure("validation", "duplicate_field", fmt.Sprintf("duplicate configuration field: %s; supply it only once", name), nil)
-		}
-		var value json.RawMessage
-		if err := dec.Decode(&value); err != nil {
-			return nil, configurationJSONError("malformed configuration JSON value", dec, err)
-		}
-		if bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
-			return nil, configurationFailure("validation", "null_field", fmt.Sprintf("null configuration values are not allowed for %s; omit it to preserve its value", name), nil)
-		}
-		args[name] = value
+		return mood, nil
 	}
-	if _, err := dec.Token(); err != nil {
-		return nil, configurationJSONError("malformed configuration JSON object", dec, err)
-	}
-	if _, err := dec.Token(); err != io.EOF {
-		return nil, configurationJSONError("unexpected trailing configuration arguments", dec, err)
-	}
-	for _, key := range spec.Required {
-		if _, ok := args[key]; !ok {
-			return nil, configurationFailure("validation", "required_field", fmt.Sprintf("%s is required", key), nil)
+	moods := a.personalityModes(ctx, chatCtx)
+	for _, m := range moods {
+		if strings.EqualFold(strings.TrimSpace(m.Name), ref) {
+			// The list omits nothing the tools need, but read the full record like the id path.
+			return a.resolveMode(ctx, chatCtx, m.ID.String())
 		}
 	}
-	return args, nil
+	return nil, fmt.Errorf("no mode named %q; %s", ref, modeNames(moods))
 }
 
-func (args configurationArgs) stringField(key string, limit int, requireNonEmpty bool) (*string, error) {
-	raw, ok := args[key]
-	if !ok {
-		return nil, nil
-	}
-	var value string
-	if err := json.Unmarshal(raw, &value); err != nil {
-		return nil, configurationFailure("validation", "invalid_type", fmt.Sprintf("%s must be a string", key), err)
-	}
-	value = strings.TrimSpace(value)
-	if requireNonEmpty && value == "" {
-		return nil, configurationFailure("validation", "empty_field", fmt.Sprintf("%s must not be empty", key), nil)
-	}
-	if len(value) > limit {
-		return nil, configurationFailure("validation", "field_too_long", fmt.Sprintf("%s exceeds %d bytes", key, limit), nil)
-	}
-	return &value, nil
-}
-
-// IDs are normalized by trimming outer whitespace before UUID validation.
-func (args configurationArgs) id(key string) (uuid.UUID, error) {
-	value, err := args.stringField(key, maxConfigurationIDBytes, true)
-	if err != nil || value == nil {
-		return uuid.Nil, configurationFailure("validation", "invalid_id", fmt.Sprintf("valid %s is required; select an ID from the saved list", key), err)
-	}
-	id, err := uuid.Parse(*value)
-	if err != nil || id == uuid.Nil {
-		return uuid.Nil, configurationFailure("validation", "invalid_id", fmt.Sprintf("valid %s is required; select an ID from the saved list", key), err)
-	}
-	return id, nil
-}
-
-func (args configurationArgs) fields() []string {
-	out := make([]string, 0, len(args))
-	for k := range args {
-		out = append(out, k)
-	}
-	sort.Strings(out)
-	return out
-}
-
-func configurationStringValue(s *string) string {
-	if s == nil {
-		return ""
-	}
-	return *s
-}
-
-// Omission preserves a field; parseConfigurationArgs has already rejected null.
-// Empty name is invalid, but empty description/prompt or skill list deliberately clears it.
-func parseAgentModePatch(args configurationArgs) (patch models.AgentModePatch, err error) {
-	if patch.Name, err = args.stringField("name", maxModeNameBytes, true); err != nil {
-		return
-	}
-	if patch.Description, err = args.stringField("description", maxModeDescriptionBytes, false); err != nil {
-		return
-	}
-	if patch.PromptSnippet, err = args.stringField("prompt_snippet", maxModePromptBytes, false); err != nil {
-		return
-	}
-	// Absent means preserve the current attachments; present [] means clear all.
-	if raw, ok := args["skill_ids"]; ok {
-		var ids []uuid.UUID
-		if err = json.Unmarshal(raw, &ids); err != nil {
-			return patch, configurationFailure("validation", "invalid_skill_ids", "skill_ids must be an array of UUIDs", err)
+// resolveSkill finds a skill by id, or by slug or name among the skills this chat can use, then by
+// slug among all the user's skills.
+func (a *Agent) resolveSkill(ctx context.Context, chatCtx *chatContext, ref string) (*models.Ritual, error) {
+	ref = strings.TrimSpace(ref)
+	userID := chatCtx.chat.UserID
+	if id, err := uuid.Parse(ref); err == nil {
+		r, err := a.configurationStore().GetRitual(ctx, userID, id)
+		if err != nil {
+			return nil, a.configurationLookupError(err, fmt.Sprintf("no skill with id %s; list(kind=\"skills\") shows them", ref))
 		}
-		// Early feedback uses the same shared limit as the datastore boundary.
-		if len(ids) > models.MaxAgentModeSkillIDs {
-			return patch, configurationFailure("validation", "skill_limit", fmt.Sprintf("a mode can contain at most %d agent-selected skills", models.MaxAgentModeSkillIDs), nil)
-		}
-		seen := map[uuid.UUID]bool{}
-		for _, id := range ids {
-			if id == uuid.Nil || seen[id] {
-				return patch, configurationFailure("validation", "invalid_skill_id", "invalid or duplicate skill ID; select distinct IDs from the saved skill list", nil)
-			}
-			seen[id] = true
-		}
-		patch.RitualIDs = &ids
+		return r, nil
 	}
-	return
-}
-
-// Null is disallowed by parseConfigurationArgs. Required skill text cannot be empty;
-// an explicit empty license or compatibility clears only that optional field.
-func parseAgentSkillPatch(args configurationArgs) (patch models.AgentSkillPatch, err error) {
-	if patch.Name, err = args.stringField("name", skills.MaxNameLen*utf8.UTFMax, true); err != nil {
-		return
-	}
-	if patch.Description, err = args.stringField("description", skills.MaxDescriptionLen*utf8.UTFMax, true); err != nil {
-		return
-	}
-	if patch.Content, err = args.stringField("content", skills.MaxBodyBytes, true); err != nil {
-		return
-	}
-	if patch.License, err = args.stringField("license", skills.MaxLicenseLen*utf8.UTFMax, false); err != nil {
-		return
-	}
-	if patch.Compatibility, err = args.stringField("compatibility", skills.MaxCompatibilityLen*utf8.UTFMax, false); err != nil {
-		return
-	}
-	for _, field := range []struct {
-		name     string
-		value    *string
-		maxRunes int
-		required bool
-		noTags   bool
-	}{
-		{"name", patch.Name, skills.MaxNameLen, true, true},
-		{"description", patch.Description, skills.MaxDescriptionLen, true, true},
-		{"content", patch.Content, skills.MaxBodyBytes, true, false},
-		{"license", patch.License, skills.MaxLicenseLen, false, false},
-		{"compatibility", patch.Compatibility, skills.MaxCompatibilityLen, false, false},
-	} {
-		if field.value == nil {
-			continue
-		}
-		value := strings.TrimSpace(skills.SanitizeText(*field.value))
-		switch {
-		case field.required && value == "":
-			return patch, configurationFailure("validation", "empty_field", fmt.Sprintf("%s must not be empty after normalization", field.name), nil)
-		case utf8.RuneCountInString(value) > field.maxRunes:
-			return patch, configurationFailure("validation", "field_too_long", fmt.Sprintf("%s exceeds %d characters", field.name, field.maxRunes), nil)
-		case field.noTags:
-			if err := skills.RejectTags(field.name, value); err != nil {
-				return patch, configurationFailure("validation", "invalid_tags", fmt.Sprintf("%s cannot contain XML or HTML tags", field.name), err)
-			}
+	inScope, _ := a.configurationStore().ListRitualsInChatScope(ctx, userID, chatCtx.chat.PersonalityID)
+	for _, r := range inScope {
+		if strings.EqualFold(r.Slug, ref) || strings.EqualFold(strings.TrimSpace(r.Name), ref) {
+			return a.configurationStore().GetRitual(ctx, userID, r.ID)
 		}
 	}
-	return
+	r, err := a.configurationStore().GetRitualBySlug(ctx, userID, strings.ToLower(ref))
+	if err != nil {
+		return nil, a.configurationLookupError(err, fmt.Sprintf("no skill %q; use the slug from the skills list in your instructions or list(kind=\"skills\")", ref))
+	}
+	return r, nil
 }
 
-// turnSettings is a value on chatContext; its zero value resolves to the standard loop.
-func modeTurnDefaults(c *chatContext) (string, models.TurnSettingValues, error) {
-	if c == nil || c.resolvedModelID == uuid.Nil {
-		return "", models.TurnSettingValues{}, configurationFailure("lookup", "model_identity_missing", "current model has no saved identity; select a model before creating a mode", nil)
+func skillLabel(r *models.Ritual) string {
+	if name := strings.TrimSpace(r.Name); name != "" && !strings.EqualFold(name, r.Slug) {
+		return fmt.Sprintf("%s (%s)", name, r.Slug)
 	}
+	return r.Slug
+}
+
+func hasConnectors(r *models.Ritual) bool {
+	return r.MCPServerIDs != nil && len(*r.MCPServerIDs) > 0
+}
+
+// modelAuto is the model value meaning "no model of its own": the mode keeps the thread's model.
+const modelAuto = "auto"
+
+// resolveModeModel turns a call's model into the value stored on the mode ("" for Auto) and the
+// label the approval card shows.
+func (a *Agent) resolveModeModel(ctx context.Context, chatCtx *chatContext, ref string) (stored, label string, err error) {
+	if strings.EqualFold(strings.TrimSpace(ref), modelAuto) {
+		return "", "Auto (the thread's model)", nil
+	}
+	m, err := a.resolveModelByReference(ctx, ref, modelResolverOptions{AllowDisplayName: true, AllowPrefixMatch: true, UserID: chatCtx.chat.UserID})
+	if err == nil {
+		err = a.configurationStore().CheckUserCanUseModel(ctx, chatCtx.chat.UserID, m.ID)
+	}
+	if err != nil {
+		return "", "", fmt.Errorf("model %q isn't available to this account; use list(kind=\"models\") to pick one, or \"auto\"", ref)
+	}
+	return m.ID.String(), modelDisplayName(m), nil
+}
+
+// modeModelLabel describes a mode's stored model for the approval card.
+func (a *Agent) modeModelLabel(ctx context.Context, chatCtx *chatContext, stored string) string {
+	if strings.TrimSpace(stored) == "" {
+		return "Auto (the thread's model)"
+	}
+	if m, err := a.resolveModelByReference(ctx, stored, modelResolverOptions{AllowDisplayName: true, UserID: chatCtx.chat.UserID}); err == nil {
+		return modelDisplayName(m)
+	}
+	return stored
+}
+
+func modelDisplayName(m *models.Model) string {
+	if d := strings.TrimSpace(m.DisplayName); d != "" {
+		return d
+	}
+	return m.Name
+}
+
+// turnModeDefaults are the model and turn settings a new mode takes when the call names no model:
+// the ones this turn runs on.
+func (a *Agent) turnModeDefaults(ctx context.Context, chatCtx *chatContext) (stored, label string, values models.TurnSettingValues) {
 	loop := models.AgentLoopStandard
-	if c.turnSettings.Advanced() {
+	if chatCtx.turnSettings.Advanced() {
 		loop = models.AgentLoopAdvanced
 	}
-	values := models.TurnSettingValues{AgentLoop: &loop}
-	if effort := c.turnSettings.ReasoningEffort; effort != "" {
+	values.AgentLoop = &loop
+	if effort := chatCtx.turnSettings.ReasoningEffort; effort != "" {
 		values.ReasoningEffort = &effort
 	}
-	return c.resolvedModelID.String(), values, nil
+	if chatCtx.resolvedModelID == uuid.Nil {
+		// A model with no stored row (a fallback route) can't be saved: the mode keeps the
+		// thread's model instead, and the card says so.
+		return "", "Auto (the thread's model)", values
+	}
+	stored = chatCtx.resolvedModelID.String()
+	return stored, a.modeModelLabel(ctx, chatCtx, stored), values
 }
 
-// authorConfiguration performs direct writes only on attended, non-sandboxed turns.
-// Tool descriptions require a user request; no extra approval prompt is used. The
-// field allowlists and datastore patches protect settings and never activate a mode.
-func (a *Agent) authorConfiguration(ctx context.Context, c *chatContext, tool string, input []byte) (output string, err error) {
-	defer func() {
-		if err != nil {
-			err = a.reportConfigurationFailure(c, tool, err)
-		}
-	}()
-	if c == nil || c.chat == nil || c.chat.IsSandboxed() || !c.attended() || a.ds == nil {
-		return "", configurationFailure("policy", "unavailable", "configuration can only be saved in an attended, non-sandboxed chat", nil)
+func loopLabel(v models.TurnSettingValues) string {
+	if v.AgentLoop != nil && *v.AgentLoop == models.AgentLoopAdvanced {
+		return "Advanced"
 	}
-	var spec tools.FunctionToolSpec
-	var kind models.AgentConfigurationKind
-	var handler func(context.Context, *chatContext, string, configurationArgs) (uuid.UUID, map[string]any, error)
-	switch tool {
-	case tools.CreateModeToolSpec.Name:
-		spec, kind, handler = tools.CreateModeToolSpec, models.AgentConfigurationMode, a.handleModeConfiguration
-	case tools.UpdateModeToolSpec.Name:
-		spec, kind, handler = tools.UpdateModeToolSpec, models.AgentConfigurationMode, a.handleModeConfiguration
-	case tools.CreateSkillToolSpec.Name:
-		spec, kind, handler = tools.CreateSkillToolSpec, models.AgentConfigurationSkill, a.handleSkillConfiguration
-	case tools.UpdateSkillToolSpec.Name:
-		spec, kind, handler = tools.UpdateSkillToolSpec, models.AgentConfigurationSkill, a.handleSkillConfiguration
-	default:
-		return "", configurationFailure("policy", "unknown_action", "unknown configuration action", nil)
-	}
-	args, err := parseConfigurationArgs(input, spec)
-	if err != nil {
-		return "", err
-	}
-	id, result, err := handler(ctx, c, tool, args)
-	if err != nil {
-		return "", err
-	}
-	// The save is committed. Audit failure is logged internally, never returned as a
-	// failed save. Preserve request values but bound the post-commit attempt independently
-	// of turn cancellation so an audit outage cannot indefinitely delay confirmation.
-	auditCtx, cancelAudit := context.WithTimeout(context.WithoutCancel(ctx), configurationAuditTimeout)
-	defer cancelAudit()
-	a.ds.AuditAgentConfiguration(auditCtx, c.chat.UserID, c.chat.ID, id, c.turnID, tool, kind, args.fields())
-	result["success"] = true
-	out, err := json.Marshal(result)
-	if err != nil {
-		return "", configurationFailure("response", "response_failed", "configuration was saved, but its confirmation could not be displayed; check the saved list before retrying", err)
-	}
-	return string(out), nil
+	return "Standard"
 }
 
-func (a *Agent) handleModeConfiguration(ctx context.Context, c *chatContext, tool string, args configurationArgs) (uuid.UUID, map[string]any, error) {
-	patch, err := parseAgentModePatch(args)
-	if err != nil {
-		return uuid.Nil, nil, err
+func checkModeFields(name, description, context string) error {
+	switch {
+	case utf8.RuneCountInString(name) > maxModeNameRunes:
+		return fmt.Errorf("name is at most %d characters", maxModeNameRunes)
+	case utf8.RuneCountInString(description) > maxModeDescriptionRunes:
+		return fmt.Errorf("description is at most %d characters", maxModeDescriptionRunes)
+	case len(context) > maxModeContextBytes:
+		return fmt.Errorf("the mode's context is at most %d KB; condense it with context_edits", maxModeContextBytes>>10)
 	}
-	owner := c.chat.UserID
-	var saved *models.Mood
-	if tool == tools.CreateModeToolSpec.Name {
-		model, values, err := modeTurnDefaults(c)
-		if err != nil {
-			return uuid.Nil, nil, err
-		}
-		if err := a.ds.CheckUserCanUseModel(ctx, owner, c.resolvedModelID); err != nil {
-			return uuid.Nil, nil, a.configurationLookupError(tool, err, "the current model is not available for a saved mode; select an available model and try again")
-		}
-		req := models.CreateMoodRequest{
-			Name:              configurationStringValue(patch.Name),
-			Description:       configurationStringValue(patch.Description),
-			PromptSnippet:     configurationStringValue(patch.PromptSnippet),
-			TurnSettingValues: values,
-		}
-		if patch.RitualIDs != nil {
-			req.RitualIDs = *patch.RitualIDs
-		}
-		saved, err = a.ds.CreateAgentMood(ctx, owner, c.chat.PersonalityID, model, req)
-		if err != nil {
-			return uuid.Nil, nil, a.configurationSaveError(tool, err)
-		}
-	} else {
-		// The target ID alone is not an edit.
-		if len(args) == 1 {
-			return uuid.Nil, nil, configurationFailure("validation", "empty_patch", "provide at least one field to edit", nil)
-		}
-		id, err := args.id("mode_id")
-		if err != nil {
-			return uuid.Nil, nil, err
-		}
-		saved, err = a.ds.UpdateAgentMood(ctx, owner, id, patch)
-		if err != nil {
-			return uuid.Nil, nil, a.configurationSaveError(tool, err)
-		}
-	}
-	return saved.ID, map[string]any{"mode_id": saved.ID, "name": saved.Name, "recommended_model": saved.RecommendedModel, "agent_loop": saved.AgentLoop, "reasoning_effort": saved.ReasoningEffort, "skill_ids": saved.RitualIDs, "activation_changed": false}, nil
+	return nil
 }
 
-func (a *Agent) handleSkillConfiguration(ctx context.Context, c *chatContext, tool string, args configurationArgs) (uuid.UUID, map[string]any, error) {
-	patch, err := parseAgentSkillPatch(args)
-	if err != nil {
-		return uuid.Nil, nil, err
+// ── create_mode ─────────────────────────────────────────────────────────────────────────────────
+
+func (a *Agent) prepareCreateMode(ctx context.Context, chatCtx *chatContext, input []byte) (*pendingApproval, error) {
+	if err := a.configurationPreconditions(chatCtx); err != nil {
+		return nil, err
 	}
-	owner := c.chat.UserID
-	var saved *models.Ritual
-	if tool == tools.CreateSkillToolSpec.Name {
-		global := false
-		if raw, ok := args["global"]; ok {
-			if err := json.Unmarshal(raw, &global); err != nil {
-				return uuid.Nil, nil, configurationFailure("validation", "invalid_type", "global must be a boolean", err)
+	personalityID := chatCtx.chat.PersonalityID
+	if personalityID == uuid.Nil {
+		return nil, fmt.Errorf("this conversation has no personality to attach a mode to")
+	}
+	args, err := tools.ParseCreateModeArgs(input)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkModeFields(args.Name, args.Description, args.Context); err != nil {
+		return nil, err
+	}
+	existing := a.personalityModes(ctx, chatCtx)
+	for _, m := range existing {
+		if strings.EqualFold(strings.TrimSpace(m.Name), args.Name) {
+			return nil, fmt.Errorf("this personality already has a mode named %q; change it with update_mode instead", m.Name)
+		}
+	}
+	model, modelLabel, values := a.turnModeDefaults(ctx, chatCtx)
+	if args.Model != "" {
+		if model, modelLabel, err = a.resolveModeModel(ctx, chatCtx, args.Model); err != nil {
+			return nil, err
+		}
+	}
+	var skillIDs []uuid.UUID
+	var skillLabels []string
+	for _, ref := range args.Skills {
+		r, err := a.resolveSkill(ctx, chatCtx, ref)
+		if err != nil {
+			return nil, err
+		}
+		if !slices.Contains(skillIDs, r.ID) {
+			skillIDs = append(skillIDs, r.ID)
+			skillLabels = append(skillLabels, skillLabel(r))
+		}
+	}
+	changes := []models.AgentPromptChange{
+		{Field: "name", Label: "Name", After: args.Name},
+		{Field: "description", Label: "When to use it", After: args.Description},
+		{Field: "context", Label: "Context", After: args.Context, Long: true},
+		{Field: "model", Label: "Model", After: modelLabel},
+		{Field: "agent_loop", Label: "Agent loop", After: loopLabel(values)},
+	}
+	if len(skillLabels) > 0 {
+		changes = append(changes, models.AgentPromptChange{Field: "skills", Label: "Skills", After: strings.Join(skillLabels, ", ")})
+	}
+	req := models.CreateMoodRequest{
+		Name:              args.Name,
+		Description:       args.Description,
+		PromptSnippet:     args.Context,
+		RitualIDs:         skillIDs,
+		TurnSettingValues: values,
+	}
+	return &pendingApproval{
+		title:   fmt.Sprintf("Create the mode “%s”", args.Name),
+		message: "Nothing is created unless you approve. It is added to this personality's modes but not switched on; you can edit or delete it on the Modes page.",
+		changes: changes,
+		execute: func(ctx context.Context, approval approvalRecord) (string, error) {
+			saved, err := a.configurationStore().CreateAgentMood(ctx, chatCtx.chat.UserID, personalityID, model, req)
+			if err != nil {
+				return "", a.configurationSaveError(err)
+			}
+			a.auditConfiguration(ctx, chatCtx, saved.ID, approval, tools.CreateModeToolSpec.Name, models.AgentConfigurationMode, changeFields(changes))
+			instruction := "Created. It is not active yet: the user can switch to it from the mode picker"
+			if chatCtx.chat.IsAutoMood {
+				instruction += ", and auto mode picks it when a message fits its description"
+			}
+			res := map[string]any{
+				"status":      "created",
+				"approved":    true,
+				"mode_id":     saved.ID.String(),
+				"name":        saved.Name,
+				"instruction": instruction + ".",
+			}
+			if approval.note != "" {
+				res["note"] = approval.note
+			}
+			return marshalToolJSON(res)
+		},
+	}, nil
+}
+
+// ── update_mode ─────────────────────────────────────────────────────────────────────────────────
+
+// modeUpdatePlan is a prepared update_mode.
+type modeUpdatePlan struct {
+	before *models.Mood
+	args   tools.UpdateModeArgs
+	// context is the whole new context for a gated context change (edits or a replacement); nil
+	// when the call only appends, which applies to the fresh context at execute.
+	context *string
+	model   *string
+	add     []uuid.UUID
+	remove  []uuid.UUID
+	changes []models.AgentPromptChange
+}
+
+func (a *Agent) prepareUpdateMode(ctx context.Context, chatCtx *chatContext, input []byte) (*pendingApproval, error) {
+	if err := a.configurationPreconditions(chatCtx); err != nil {
+		return nil, err
+	}
+	args, err := tools.ParseUpdateModeArgs(input)
+	if err != nil {
+		return nil, err
+	}
+	mood, err := a.resolveMode(ctx, chatCtx, args.Mode)
+	if err != nil {
+		return nil, err
+	}
+	plan := &modeUpdatePlan{before: mood, args: args}
+	gated := !args.OnlyAdds()
+
+	if args.Name != nil && *args.Name != mood.Name {
+		plan.changes = append(plan.changes, models.AgentPromptChange{Field: "name", Label: "Name", Before: ptr(mood.Name), After: *args.Name})
+	}
+	if args.Description != nil && *args.Description != mood.Description {
+		plan.changes = append(plan.changes, models.AgentPromptChange{Field: "description", Label: "When to use it", Before: ptr(mood.Description), After: *args.Description})
+	}
+	if args.Model != nil {
+		stored, label, err := a.resolveModeModel(ctx, chatCtx, *args.Model)
+		if err != nil {
+			return nil, err
+		}
+		if stored != mood.RecommendedModel {
+			plan.model = &stored
+			plan.changes = append(plan.changes, models.AgentPromptChange{Field: "model", Label: "Model", Before: ptr(a.modeModelLabel(ctx, chatCtx, mood.RecommendedModel)), After: label})
+		}
+	}
+	if args.ChangesContext() {
+		var next string
+		if args.Context != nil {
+			next = *args.Context
+		} else {
+			next, err = tools.ApplyTextEdits(mood.PromptSnippet, args.ContextEdits, args.ContextAppend, "\n", "context_edits", "mode context")
+			if err != nil {
+				return nil, err
 			}
 		}
-		personalityID := c.chat.PersonalityID
-		if global {
-			personalityID = uuid.Nil
-		} else if personalityID != uuid.Nil {
-			if _, err := a.ds.GetPersonality(ctx, owner, personalityID); err != nil {
-				return uuid.Nil, nil, a.configurationLookupError(tool, err, "current personality is not available; select an available personality and try again")
+		if next != strings.TrimSpace(mood.PromptSnippet) {
+			if gated {
+				plan.context = &next
 			}
-		}
-		req := models.Ritual{
-			Name:          configurationStringValue(patch.Name),
-			Description:   configurationStringValue(patch.Description),
-			Content:       configurationStringValue(patch.Content),
-			License:       patch.License,
-			Compatibility: patch.Compatibility,
-			PersonalityID: personalityID,
-		}
-		// CreateRitual expects normalized input; this is the sole normalization call
-		// on the create path, including derivation of the slug from the display name.
-		if err := skills.Normalize(&req, true); err != nil {
-			return uuid.Nil, nil, a.configurationSaveError(tool, err)
-		}
-		saved, err = a.ds.CreateRitual(ctx, owner, req)
-		if err != nil {
-			return uuid.Nil, nil, a.configurationSaveError(tool, err)
-		}
-	} else {
-		if len(args) == 1 {
-			return uuid.Nil, nil, configurationFailure("validation", "empty_patch", "provide at least one field to edit", nil)
-		}
-		id, err := args.id("skill_id")
-		if err != nil {
-			return uuid.Nil, nil, err
-		}
-		saved, err = a.ds.UpdateAgentSkill(ctx, owner, id, patch)
-		if err != nil {
-			return uuid.Nil, nil, a.configurationSaveError(tool, err)
+			plan.changes = append(plan.changes, models.AgentPromptChange{Field: "context", Label: "Context", Before: ptr(mood.PromptSnippet), After: next, Long: true})
 		}
 	}
-	return saved.ID, map[string]any{"skill_id": saved.ID, "name": saved.Name, "slug": saved.Slug, "personality_id": saved.PersonalityID}, nil
+	var addLabels, removeLabels []string
+	for _, ref := range args.AddSkills {
+		r, err := a.resolveSkill(ctx, chatCtx, ref)
+		if err != nil {
+			return nil, err
+		}
+		if slices.Contains(mood.RitualIDs, r.ID) || slices.Contains(plan.add, r.ID) {
+			continue
+		}
+		if hasConnectors(r) {
+			gated = true
+		}
+		plan.add = append(plan.add, r.ID)
+		addLabels = append(addLabels, skillLabel(r))
+	}
+	for _, ref := range args.RemoveSkills {
+		r, err := a.resolveSkill(ctx, chatCtx, ref)
+		if err != nil {
+			return nil, err
+		}
+		if !slices.Contains(mood.RitualIDs, r.ID) {
+			return nil, fmt.Errorf("skill %q isn't attached to the mode %q", r.Slug, mood.Name)
+		}
+		if !slices.Contains(plan.remove, r.ID) {
+			plan.remove = append(plan.remove, r.ID)
+			removeLabels = append(removeLabels, skillLabel(r))
+		}
+	}
+	if len(addLabels) > 0 {
+		plan.changes = append(plan.changes, models.AgentPromptChange{Field: "add_skills", Label: "Attach skills", After: strings.Join(addLabels, ", ")})
+	}
+	if len(removeLabels) > 0 {
+		plan.changes = append(plan.changes, models.AgentPromptChange{Field: "remove_skills", Label: "Detach skills", After: strings.Join(removeLabels, ", ")})
+	}
+	if len(plan.changes) == 0 {
+		return nil, fmt.Errorf("nothing would change in the mode %q: it already has what you sent", mood.Name)
+	}
+	name, description := mood.Name, mood.Description
+	if args.Name != nil {
+		name = *args.Name
+	}
+	if args.Description != nil {
+		description = *args.Description
+	}
+	contextAfter := mood.PromptSnippet
+	if c := changeAfter(plan.changes, "context"); c != nil {
+		contextAfter = *c
+	}
+	if err := checkModeFields(name, description, contextAfter); err != nil {
+		return nil, err
+	}
+	return &pendingApproval{
+		title:       fmt.Sprintf("Change the mode “%s”", mood.Name),
+		message:     "Nothing changes unless you approve. You can edit the mode yourself on the Modes page at any time.",
+		changes:     plan.changes,
+		preApproved: !gated,
+		execute: func(ctx context.Context, approval approvalRecord) (string, error) {
+			return a.executeUpdateMode(ctx, chatCtx, plan, gated, approval)
+		},
+	}, nil
+}
+
+// changeAfter is the planned value of a field, or nil when the plan doesn't change it.
+func changeAfter(changes []models.AgentPromptChange, field string) *string {
+	for _, c := range changes {
+		if c.Field == field {
+			v := c.After
+			return &v
+		}
+	}
+	return nil
+}
+
+func (a *Agent) executeUpdateMode(ctx context.Context, chatCtx *chatContext, plan *modeUpdatePlan, gated bool, approval approvalRecord) (string, error) {
+	userID := chatCtx.chat.UserID
+	fresh, err := a.configurationStore().GetMood(ctx, userID, plan.before.ID)
+	if err != nil {
+		return "", a.configurationLookupError(err, "the mode no longer exists")
+	}
+	var stale []string
+	if plan.args.Name != nil && fresh.Name != plan.before.Name {
+		stale = append(stale, "name")
+	}
+	if plan.args.Description != nil && fresh.Description != plan.before.Description {
+		stale = append(stale, "description")
+	}
+	if plan.model != nil && fresh.RecommendedModel != plan.before.RecommendedModel {
+		stale = append(stale, "model")
+	}
+	if plan.context != nil && fresh.PromptSnippet != plan.before.PromptSnippet {
+		stale = append(stale, "context")
+	}
+	if len(stale) > 0 {
+		return marshalToolJSON(map[string]any{
+			"status":      "conflict",
+			"changed":     false,
+			"fields":      stale,
+			"instruction": "The mode was changed elsewhere while the user was deciding, so nothing was saved. Tell the user; propose the change again only if they still want it.",
+		})
+	}
+
+	var patch models.AgentModePatch
+	var fields []string
+	if plan.args.Name != nil && *plan.args.Name != fresh.Name {
+		patch.Name, fields = plan.args.Name, append(fields, "name")
+	}
+	if plan.args.Description != nil && *plan.args.Description != fresh.Description {
+		patch.Description, fields = plan.args.Description, append(fields, "description")
+	}
+	if plan.model != nil {
+		patch.RecommendedModel, fields = plan.model, append(fields, "model")
+	}
+	switch {
+	case plan.context != nil:
+		patch.PromptSnippet, fields = plan.context, append(fields, "context")
+	case plan.args.ContextAppend != nil:
+		next := tools.AppendText(fresh.PromptSnippet, *plan.args.ContextAppend, "\n")
+		if next != strings.TrimSpace(fresh.PromptSnippet) {
+			if len(next) > maxModeContextBytes {
+				return "", fmt.Errorf("the mode's context is full (%d KB); condense it with context_edits before adding more", maxModeContextBytes>>10)
+			}
+			patch.PromptSnippet, fields = &next, append(fields, "context")
+		}
+	}
+	if len(plan.add) > 0 || len(plan.remove) > 0 {
+		ids := slices.DeleteFunc(slices.Clone(fresh.RitualIDs), func(id uuid.UUID) bool { return slices.Contains(plan.remove, id) })
+		for _, id := range plan.add {
+			if !slices.Contains(ids, id) {
+				ids = append(ids, id)
+			}
+		}
+		if !slices.Equal(ids, fresh.RitualIDs) {
+			patch.RitualIDs, fields = &ids, append(fields, "skills")
+		}
+	}
+	if len(fields) == 0 {
+		return marshalToolJSON(map[string]any{"status": "unchanged", "changed": false, "instruction": "The mode already had this, so nothing was saved."})
+	}
+	saved, err := a.configurationStore().UpdateAgentMood(ctx, userID, fresh.ID, patch, gated)
+	if err != nil {
+		return "", a.configurationSaveError(err)
+	}
+	a.auditConfiguration(ctx, chatCtx, saved.ID, approval, tools.UpdateModeToolSpec.Name, models.AgentConfigurationMode, fields)
+	if chatCtx.activeMood != nil && chatCtx.activeMood.ID == saved.ID {
+		chatCtx.activeMood = saved
+	}
+	res := map[string]any{
+		"status":   "updated",
+		"mode":     saved.Name,
+		"fields":   fields,
+		"approved": gated,
+	}
+	if gated {
+		res["instruction"] = "Saved. The change applies from your next reply."
+	} else {
+		res["instruction"] = "Saved without asking, as it only adds. Mention what you added in a few words in your reply."
+	}
+	if approval.note != "" {
+		res["note"] = approval.note
+	}
+	return marshalToolJSON(res)
+}
+
+// ── create_skill ────────────────────────────────────────────────────────────────────────────────
+
+func (a *Agent) prepareCreateSkill(ctx context.Context, chatCtx *chatContext, input []byte) (*pendingApproval, error) {
+	if err := a.configurationPreconditions(chatCtx); err != nil {
+		return nil, err
+	}
+	args, err := tools.ParseCreateSkillArgs(input)
+	if err != nil {
+		return nil, err
+	}
+	userID := chatCtx.chat.UserID
+	skill := models.Ritual{Name: args.Name, Description: args.Description, Content: args.Content}
+	scope := "All personalities"
+	if !args.Global && chatCtx.chat.PersonalityID != uuid.Nil {
+		skill.PersonalityID = chatCtx.chat.PersonalityID
+		scope = "This personality"
+	}
+	// The same normalisation as the skills API (it derives the slug from the name); its errors
+	// describe what to fix.
+	if err := skills.Normalize(&skill, true); err != nil {
+		return nil, err
+	}
+	if taken, err := a.configurationStore().RitualSlugTaken(ctx, userID, skill.Slug, uuid.Nil); err == nil && taken {
+		return nil, fmt.Errorf("there is already a skill with the slug %q; change it with update_skill, or pick another name", skill.Slug)
+	}
+	var mode *models.Mood
+	if args.AttachToMode != "" {
+		if mode, err = a.resolveMode(ctx, chatCtx, args.AttachToMode); err != nil {
+			return nil, err
+		}
+	}
+	changes := []models.AgentPromptChange{
+		{Field: "name", Label: "Name", After: skill.Name},
+		{Field: "description", Label: "When to use it", After: skill.Description},
+		{Field: "content", Label: "Instructions", After: skill.Content, Long: true},
+		{Field: "scope", Label: "Available to", After: scope},
+	}
+	if mode != nil {
+		changes = append(changes, models.AgentPromptChange{Field: "mode", Label: "Preloaded in mode", After: mode.Name})
+	}
+	return &pendingApproval{
+		title:   fmt.Sprintf("Save the skill “%s”", skill.Name),
+		message: "Nothing is saved unless you approve. You can edit or delete it on the Skills page.",
+		changes: changes,
+		execute: func(ctx context.Context, approval approvalRecord) (string, error) {
+			saved, err := a.configurationStore().CreateRitual(ctx, userID, skill)
+			if err != nil {
+				return "", a.configurationSaveError(err)
+			}
+			a.auditConfiguration(ctx, chatCtx, saved.ID, approval, tools.CreateSkillToolSpec.Name, models.AgentConfigurationSkill, changeFields(changes))
+			res := map[string]any{
+				"status":      "created",
+				"approved":    true,
+				"skill_id":    saved.ID.String(),
+				"slug":        saved.Slug,
+				"instruction": "Saved. It is listed among your skills from your next reply; load it with load_skill when a task calls for it.",
+			}
+			if mode != nil {
+				if err := a.attachSkillToMode(ctx, chatCtx, mode.ID, saved.ID, approval); err != nil {
+					res["instruction"] = fmt.Sprintf("The skill was saved, but attaching it to the mode %q failed (%v). Tell the user; they can attach it on the Modes page.", mode.Name, err)
+				} else {
+					res["mode"] = mode.Name
+				}
+			}
+			if approval.note != "" {
+				res["note"] = approval.note
+			}
+			return marshalToolJSON(res)
+		},
+	}, nil
+}
+
+// attachSkillToMode adds a skill to a mode's skills, as read now.
+func (a *Agent) attachSkillToMode(ctx context.Context, chatCtx *chatContext, modeID, skillID uuid.UUID, approval approvalRecord) error {
+	mood, err := a.configurationStore().GetMood(ctx, chatCtx.chat.UserID, modeID)
+	if err != nil {
+		return a.configurationLookupError(err, "the mode no longer exists")
+	}
+	if slices.Contains(mood.RitualIDs, skillID) {
+		return nil
+	}
+	ids := append(slices.Clone(mood.RitualIDs), skillID)
+	if _, err := a.configurationStore().UpdateAgentMood(ctx, chatCtx.chat.UserID, modeID, models.AgentModePatch{RitualIDs: &ids}, true); err != nil {
+		return a.configurationSaveError(err)
+	}
+	a.auditConfiguration(ctx, chatCtx, modeID, approval, tools.CreateSkillToolSpec.Name, models.AgentConfigurationMode, []string{"skills"})
+	return nil
+}
+
+// ── update_skill ────────────────────────────────────────────────────────────────────────────────
+
+func (a *Agent) prepareUpdateSkill(ctx context.Context, chatCtx *chatContext, input []byte) (*pendingApproval, error) {
+	if err := a.configurationPreconditions(chatCtx); err != nil {
+		return nil, err
+	}
+	args, err := tools.ParseUpdateSkillArgs(input)
+	if err != nil {
+		return nil, err
+	}
+	skill, err := a.resolveSkill(ctx, chatCtx, args.Skill)
+	if err != nil {
+		return nil, err
+	}
+	gated := !args.OnlyAdds()
+	var changes []models.AgentPromptChange
+	if args.Name != nil && *args.Name != skill.Name {
+		changes = append(changes, models.AgentPromptChange{Field: "name", Label: "Name", Before: ptr(skill.Name), After: *args.Name})
+	}
+	if args.Description != nil && *args.Description != skill.Description {
+		changes = append(changes, models.AgentPromptChange{Field: "description", Label: "When to use it", Before: ptr(skill.Description), After: *args.Description})
+	}
+	var content *string
+	if args.Content != nil || len(args.ContentEdits) > 0 || args.ContentAppend != nil {
+		next := ""
+		if args.Content != nil {
+			next = *args.Content
+		} else if next, err = tools.ApplyTextEdits(skill.Content, args.ContentEdits, args.ContentAppend, "\n\n", "content_edits", "skill instructions"); err != nil {
+			return nil, err
+		}
+		if next != strings.TrimSpace(skill.Content) {
+			if gated {
+				content = &next
+			}
+			changes = append(changes, models.AgentPromptChange{Field: "content", Label: "Instructions", Before: ptr(skill.Content), After: next, Long: true})
+		}
+	}
+	if len(changes) == 0 {
+		return nil, fmt.Errorf("nothing would change in the skill %q: it already has what you sent", skill.Slug)
+	}
+	// Check the result against the skills API's rules now, so a bad call fails before anyone is asked.
+	check := *skill
+	if args.Name != nil {
+		check.Name = *args.Name
+	}
+	if args.Description != nil {
+		check.Description = *args.Description
+	}
+	if c := changeAfter(changes, "content"); c != nil {
+		check.Content = *c
+	}
+	if err := skills.Normalize(&check, false); err != nil {
+		return nil, err
+	}
+	return &pendingApproval{
+		title:       fmt.Sprintf("Change the skill “%s”", skill.Name),
+		message:     "Nothing changes unless you approve. You can edit the skill yourself on the Skills page at any time.",
+		changes:     changes,
+		preApproved: !gated,
+		execute: func(ctx context.Context, approval approvalRecord) (string, error) {
+			return a.executeUpdateSkill(ctx, chatCtx, skill, args, content, gated, approval)
+		},
+	}, nil
+}
+
+func (a *Agent) executeUpdateSkill(ctx context.Context, chatCtx *chatContext, before *models.Ritual, args tools.UpdateSkillArgs, content *string, gated bool, approval approvalRecord) (string, error) {
+	userID := chatCtx.chat.UserID
+	fresh, err := a.configurationStore().GetRitual(ctx, userID, before.ID)
+	if err != nil {
+		return "", a.configurationLookupError(err, "the skill no longer exists")
+	}
+	var stale []string
+	if args.Name != nil && fresh.Name != before.Name {
+		stale = append(stale, "name")
+	}
+	if args.Description != nil && fresh.Description != before.Description {
+		stale = append(stale, "description")
+	}
+	if content != nil && fresh.Content != before.Content {
+		stale = append(stale, "content")
+	}
+	if len(stale) > 0 {
+		return marshalToolJSON(map[string]any{
+			"status":      "conflict",
+			"changed":     false,
+			"fields":      stale,
+			"instruction": "The skill was changed elsewhere while the user was deciding, so nothing was saved. Tell the user; propose the change again only if they still want it.",
+		})
+	}
+	var patch models.AgentSkillPatch
+	var fields []string
+	if args.Name != nil && *args.Name != fresh.Name {
+		patch.Name, fields = args.Name, append(fields, "name")
+	}
+	if args.Description != nil && *args.Description != fresh.Description {
+		patch.Description, fields = args.Description, append(fields, "description")
+	}
+	switch {
+	case content != nil:
+		patch.Content, fields = content, append(fields, "content")
+	case args.ContentAppend != nil:
+		next := tools.AppendText(fresh.Content, *args.ContentAppend, "\n\n")
+		if next != strings.TrimSpace(fresh.Content) {
+			patch.Content, fields = &next, append(fields, "content")
+		}
+	}
+	if len(fields) == 0 {
+		return marshalToolJSON(map[string]any{"status": "unchanged", "changed": false, "instruction": "The skill already had this, so nothing was saved."})
+	}
+	saved, err := a.configurationStore().UpdateAgentSkill(ctx, userID, fresh.ID, patch)
+	if err != nil {
+		if errors.Is(err, skills.ErrInvalid) {
+			return "", err
+		}
+		return "", a.configurationSaveError(err)
+	}
+	a.auditConfiguration(ctx, chatCtx, saved.ID, approval, tools.UpdateSkillToolSpec.Name, models.AgentConfigurationSkill, fields)
+	res := map[string]any{
+		"status":   "updated",
+		"skill":    saved.Slug,
+		"fields":   fields,
+		"approved": gated,
+	}
+	if gated {
+		res["instruction"] = "Saved. Load the skill again (load_skill) if you need its new instructions in this thread."
+	} else {
+		res["instruction"] = "Saved without asking, as it only adds. Mention what you added in a few words in your reply."
+	}
+	if approval.note != "" {
+		res["note"] = approval.note
+	}
+	return marshalToolJSON(res)
+}
+
+// ── Nudges ──────────────────────────────────────────────────────────────────────────────────────
+
+// configurationDeveloperNote tells the model, on a turn that offers the authoring tools, when to
+// reach for them. Without it agents never think to: modes and skills read as the user's settings,
+// not something the agent maintains. The active mode's own block carries the "keep this mode
+// current" note (modeUpkeepNote); this one covers proposing new skills and modes.
+func configurationDeveloperNote(policy turnToolPolicy, chatCtx *chatContext) string {
+	skillsOffered := policy.offersTool(tools.CreateSkillToolSpec.Name)
+	modesOffered := policy.offersTool(tools.CreateModeToolSpec.Name) && chatCtx != nil && chatCtx.chat != nil &&
+		(chatCtx.chat.IsAutoMood || chatCtx.activeMood != nil)
+	if !skillsOffered && !modesOffered {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("Skills and modes: you help maintain how you work with this user. ")
+	if skillsOffered {
+		b.WriteString("A skill is a saved how-to for one recurring task. When the user explains or corrects how they want a repeatable task done, or you work out a procedure together that you'll need again, offer to save it with create_skill once the task is done. When a skill you loaded turns out to be missing something, add it with update_skill (content_append). ")
+	}
+	if modesOffered {
+		b.WriteString("A mode is a way of working for one kind of conversation, with its own standing context, skills and model. When this conversation settles into a recurring kind of work that none of this personality's modes covers, propose one with create_mode. ")
+	}
+	b.WriteString("Creating one, or changing what one holds, shows the user an approval card, so propose it with the tool rather than asking first; adding to one needs no approval. Don't propose for one-off tasks, and don't repeat a proposal the user declined. Load these tools with load_tools when you need them.")
+	return b.String()
 }

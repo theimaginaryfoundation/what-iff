@@ -156,22 +156,6 @@ func (a *Agent) toolHandlers(chatCtx *chatContext) map[string]toolHandler {
 			out, err := a.runSubagentTool(ctx, chatCtx, input)
 			return out, nil, err
 		},
-		tools.CreateModeToolSpec.Name: func(ctx context.Context, input []byte) (string, []*models.FileAttachment, error) {
-			out, err := a.authorConfiguration(ctx, chatCtx, tools.CreateModeToolSpec.Name, input)
-			return out, nil, err
-		},
-		tools.UpdateModeToolSpec.Name: func(ctx context.Context, input []byte) (string, []*models.FileAttachment, error) {
-			out, err := a.authorConfiguration(ctx, chatCtx, tools.UpdateModeToolSpec.Name, input)
-			return out, nil, err
-		},
-		tools.CreateSkillToolSpec.Name: func(ctx context.Context, input []byte) (string, []*models.FileAttachment, error) {
-			out, err := a.authorConfiguration(ctx, chatCtx, tools.CreateSkillToolSpec.Name, input)
-			return out, nil, err
-		},
-		tools.UpdateSkillToolSpec.Name: func(ctx context.Context, input []byte) (string, []*models.FileAttachment, error) {
-			out, err := a.authorConfiguration(ctx, chatCtx, tools.UpdateSkillToolSpec.Name, input)
-			return out, nil, err
-		},
 		tools.CreateAgentJobToolSpec.Name: func(ctx context.Context, input []byte) (string, []*models.FileAttachment, error) {
 			out, err := a.createAgentJobTool(ctx, chatCtx.chat, input)
 			return out, nil, err
