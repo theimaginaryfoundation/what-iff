@@ -32,6 +32,11 @@ const (
 	SegmentKindScratchpad        ModelContextSegmentKind = "scratchpad"
 	SegmentKindCheckpointSummary ModelContextSegmentKind = "checkpoint_summary"
 	SegmentKindHistoryTurn       ModelContextSegmentKind = "history_turn"
+	// SegmentKindHistoryToolCalls follows a replayed assistant turn that called tools: a short
+	// app-written list of the calls and their outcomes, derived from the stored tool rows. It is
+	// rendered in a non-assistant role (developer, or user where there is none) so the model reads
+	// it as a record kept by the app, not as something it wrote and might imitate.
+	SegmentKindHistoryToolCalls  ModelContextSegmentKind = "history_tool_calls"
 	SegmentKindMemoryContext     ModelContextSegmentKind = "memory_context"
 	SegmentKindAttachmentContext ModelContextSegmentKind = "attachment_context"
 	SegmentKindToolResult        ModelContextSegmentKind = "tool_result"

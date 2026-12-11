@@ -438,6 +438,9 @@ func (b *messageContextBuilder) appendHistoryMessage(
 	}
 	images := historyImagesForMessage(ctx, b.telemetry.Logger, b.fileStore, userID, chatID, msg, inlineImages)
 	modelCtx.AppendHistoryTurn(role, body, images, true)
+	// What the turn actually called, so a reply's claims can be told from its calls
+	// (history_tool_calls.go). After the turn, not inside its text: see appendHistoryToolCalls.
+	appendHistoryToolCalls(modelCtx, msg)
 }
 
 // assistantTurnsFromHistory returns the assistant messages from a chronological history
