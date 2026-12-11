@@ -196,6 +196,11 @@ test('enables and disables a tool for the conversation', async ({ chatPage, seed
   await chatPage.openContextPanel();
   await chatPage.selectContextTab('Tools');
 
+  // Tools are grouped into sections that start closed; web search is under Activities.
+  const activities = chatPage.contextPanel.getByRole('button', { name: /^Activities/ });
+  await activities.click();
+  await expect(activities).toHaveAttribute('aria-expanded', 'true');
+
   const webSearchToggle = chatPage.contextPanel.getByRole('checkbox', { name: /^Web Search/ });
   await expect(webSearchToggle).toBeChecked();
 
