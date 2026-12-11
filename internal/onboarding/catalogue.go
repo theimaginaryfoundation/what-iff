@@ -6,6 +6,8 @@ import (
 	"regexp"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/theimaginaryfoundation/what-iff/internal/models"
 )
 
 // Catalogue is what the new-account chooser offers: categories ("what brings you here?"), each
@@ -75,6 +77,27 @@ type PersonalitySpec struct {
 	// (relative to the catalogue) holding the prompt. It is read into SystemPrompt on load.
 	SystemPromptFile string `json:"system_prompt_file,omitempty"`
 	AccentColor      string `json:"accent_color,omitempty"`
+	// ImageStyle is the personality's image style (the same values as its settings: "auto", "anime",
+	// ...). "none" is the no-pictures option: the personality never generates pictures and its
+	// expressions are off, so an account that picks it lands straight in no-picture mode. Empty
+	// leaves the style unset, as for any new personality.
+	ImageStyle string `json:"image_style,omitempty"`
+	// ExpressionsEnabled turns the personality's expression pictures on or off in chat. Unset means
+	// on, except for ImageStyle "none", which always turns them off.
+	ExpressionsEnabled *bool `json:"expressions_enabled,omitempty"`
+}
+
+// NoPictures reports whether the personality is the no-pictures kind: image style "none".
+func (p *PersonalitySpec) NoPictures() bool {
+	return p != nil && p.ImageStyle == models.ImageStyleNone
+}
+
+// expressionsOn is whether the personality's expressions are on.
+func (p *PersonalitySpec) expressionsOn() bool {
+	if p.NoPictures() {
+		return false
+	}
+	return p.ExpressionsEnabled == nil || *p.ExpressionsEnabled
 }
 
 // Starter is a chip in the first thread: a label and the message choosing it sends.
@@ -105,6 +128,7 @@ const (
 	maxScratchpadIntroLen  = 600
 	maxHeadingLen          = 120
 	maxAvatarURLLen        = 2048
+	maxImageStyleLen       = 40
 	maxSourceRefLen        = 200
 	maxSourceKindLen       = 40
 	maxSubheadingLen       = 200
@@ -196,6 +220,7 @@ func (c *Catalogue) Validate() error {
 					v.add(fmt.Sprintf("%s.personality.system_prompt: at most %d characters", oat, maxSystemPromptRunes))
 				}
 				v.maxLen(oat+".personality.accent_color", p.AccentColor, maxAccentColorLen)
+				v.maxLen(oat+".personality.image_style", p.ImageStyle, maxImageStyleLen)
 			}
 		}
 	}

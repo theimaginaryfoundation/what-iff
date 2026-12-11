@@ -23,7 +23,7 @@ type fakeStore struct {
 	records    []datastore.OnboardingChoiceRecord
 	releases   int
 	defaultErr error
-	// hasPersonality makes RestartOnboarding refuse, as the datastore does for an account that has one.
+	// hasPersonality is what HasPersonality reports: the account already has a personality.
 	hasPersonality bool
 }
 
@@ -101,11 +101,17 @@ func (f *fakeStore) RestartOnboarding(_ context.Context, userID uuid.UUID) error
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	st := f.states[userID]
-	if f.hasPersonality || st == nil || !(st.Status == datastore.OnboardingSkipped || (st.Status == datastore.OnboardingChosen && st.PersonalityID != nil)) {
+	if st == nil || !(st.Status == datastore.OnboardingSkipped || (st.Status == datastore.OnboardingChosen && st.PersonalityID != nil)) {
 		return datastore.ErrOnboardingNotRestartable
 	}
 	*st = datastore.OnboardingState{Status: datastore.OnboardingPending}
 	return nil
+}
+
+func (f *fakeStore) HasPersonality(context.Context, uuid.UUID) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.hasPersonality, nil
 }
 
 func (f *fakeStore) CreatePersonality(_ context.Context, _ uuid.UUID, p models.Personality) (*models.Personality, error) {
@@ -206,6 +212,40 @@ func TestBuiltinCatalogueLoadsAndIsValid(t *testing.T) {
 	again, _ := BuiltinCatalogue()
 	if again.Categories[0].Label == "changed" {
 		t.Fatal("BuiltinCatalogue returned shared state")
+	}
+}
+
+func TestCategoryOffersSeveralStarters(t *testing.T) {
+	spec := func(name string) *PersonalitySpec { return &PersonalitySpec{Name: name, SystemPrompt: name + " prompt"} }
+	cat := &Catalogue{Categories: []Category{
+		{ID: "work", Label: "Work", Options: []Option{
+			{ID: "pip", Name: "Pip", Personality: spec("Pip")},
+			{ID: "quill", Name: "Quill", Personality: spec("Quill")},
+		}},
+		// The same personality may be offered under another category with its own option id.
+		{ID: "writing", Label: "Writing", Options: []Option{
+			{ID: "quill-writing", Name: "Quill", Personality: spec("Quill")},
+			{ID: "marlow", Name: "Marlow", Personality: spec("Marlow")},
+		}},
+	}}
+	if err := cat.Validate(); err != nil {
+		t.Fatalf("two starters per category must be valid: %v", err)
+	}
+	pub := cat.Public()
+	for _, c := range pub.Categories {
+		if len(c.Options) != 2 {
+			t.Fatalf("category %s: the chooser should get both starters, got %d", c.ID, len(c.Options))
+		}
+	}
+	// Each option installs on its own, whichever category it sits under.
+	ctx := context.Background()
+	store := newFakeStore()
+	user := uuid.New()
+	store.pending(user)
+	s := service(store, Config{}, staticSource(cat), nil)
+	choice, err := s.Choose(ctx, user, "quill-writing")
+	if err != nil || choice.Name != "Quill" {
+		t.Fatalf("choose the second option of a category: %+v, %v", choice, err)
 	}
 }
 
@@ -508,11 +548,8 @@ func TestRestart(t *testing.T) {
 	if !st.CanRestart {
 		t.Fatal("a chosen account with its starter recorded can restart")
 	}
+	// An account that still has personalities may restart too (the "add" card).
 	store.hasPersonality = true
-	if err := s.Restart(ctx, user); !errors.Is(err, ErrNotRestartable) {
-		t.Fatalf("an account with a personality cannot restart, got %v", err)
-	}
-	store.hasPersonality = false
 	if err := s.Restart(ctx, user); err != nil {
 		t.Fatal(err)
 	}
@@ -532,6 +569,75 @@ func TestRestart(t *testing.T) {
 	}
 	if _, err := s.Choose(ctx, user, "pip"); err != nil {
 		t.Fatalf("choose after restart: %v", err)
+	}
+}
+
+func TestChooseKeepsTheDefaultOfAnAccountWithPersonalities(t *testing.T) {
+	ctx := context.Background()
+	store := newFakeStore()
+	store.hasPersonality = true
+	user := uuid.New()
+	store.pending(user)
+	s := service(store, Config{}, staticSource(testCatalogue()), nil)
+
+	choice, err := s.Choose(ctx, user, "pip")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if choice.PersonalityID == uuid.Nil || len(store.created) != 1 {
+		t.Fatalf("the starter is still installed: %+v, created %d", choice, len(store.created))
+	}
+	if _, ok := store.defaults[user]; ok {
+		t.Fatal("an account that already has personalities keeps its default")
+	}
+}
+
+func TestChooseInstallsANoPicturesStarter(t *testing.T) {
+	ctx := context.Background()
+	off := false
+	cat := &Catalogue{Categories: []Category{{ID: "work", Label: "Work", Options: []Option{
+		{ID: "plain", Name: "Plain", Personality: &PersonalitySpec{Name: "Plain", SystemPrompt: "p", ImageStyle: "none"}},
+		{ID: "quiet", Name: "Quiet", Personality: &PersonalitySpec{Name: "Quiet", SystemPrompt: "q", ExpressionsEnabled: &off}},
+		{ID: "lively", Name: "Lively", Personality: &PersonalitySpec{Name: "Lively", SystemPrompt: "l", ImageStyle: "anime"}},
+		{ID: "default", Name: "Default", Personality: &PersonalitySpec{Name: "Default", SystemPrompt: "d"}},
+	}}}}
+	if err := cat.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		id, style string
+		expr      bool
+	}{
+		{"plain", "none", false},
+		{"quiet", "", false},
+		{"lively", "anime", true},
+		{"default", "", true},
+	} {
+		store := newFakeStore()
+		user := uuid.New()
+		store.pending(user)
+		s := service(store, Config{}, staticSource(cat), nil)
+		if _, err := s.Choose(ctx, user, tc.id); err != nil {
+			t.Fatalf("%s: %v", tc.id, err)
+		}
+		if len(store.created) != 1 {
+			t.Fatalf("%s: created %d", tc.id, len(store.created))
+		}
+		got := store.created[0]
+		if got.ImageStyle != tc.style || got.ExpressionsEnabled != tc.expr {
+			t.Fatalf("%s: image style %q expressions %v, want %q %v", tc.id, got.ImageStyle, got.ExpressionsEnabled, tc.style, tc.expr)
+		}
+	}
+}
+
+func TestNoPicturesWinsOverExpressionsEnabled(t *testing.T) {
+	on := true
+	spec := &PersonalitySpec{ImageStyle: "none", ExpressionsEnabled: &on}
+	if !spec.NoPictures() || spec.expressionsOn() {
+		t.Fatal(`image style "none" always turns expressions off`)
+	}
+	if (*PersonalitySpec)(nil).NoPictures() {
+		t.Fatal("no spec is not a no-pictures spec")
 	}
 }
 
@@ -555,5 +661,10 @@ func TestScratchpadSeed(t *testing.T) {
 	seed := ScratchpadSeed(&Catalogue{}, &Category{Label: "Learning"}, []string{"  Find  out\nwhat they know "})
 	if !strings.Contains(seed, "came for: Learning.") || !strings.Contains(seed, "\n- Find out what they know\n") || !strings.HasSuffix(seed, "delete this whole section.") {
 		t.Fatalf("seed %q", seed)
+	}
+	// The nudge toward the question tool is code, so a catalogue's own intro keeps it.
+	custom := ScratchpadSeed(&Catalogue{ScratchpadIntro: "Custom intro."}, &Category{Label: "Learning"}, []string{"Find out what they know"})
+	if !strings.Contains(custom, "Custom intro.") || !strings.Contains(custom, "ask_user") {
+		t.Fatalf("custom intro dropped the ask_user nudge: %q", custom)
 	}
 }

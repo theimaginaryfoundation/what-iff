@@ -128,6 +128,7 @@ type Store interface {
 	RecordOnboardingChoice(ctx context.Context, rec datastore.OnboardingChoiceRecord) error
 	SkipOnboarding(ctx context.Context, userID uuid.UUID) error
 	RestartOnboarding(ctx context.Context, userID uuid.UUID) error
+	HasPersonality(ctx context.Context, userID uuid.UUID) (bool, error)
 	CreatePersonality(ctx context.Context, userID uuid.UUID, p models.Personality) (*models.Personality, error)
 	SetDefaultPersonality(ctx context.Context, userID, personalityID uuid.UUID) error
 	AppendPersonalityScratchpad(ctx context.Context, userID, personalityID uuid.UUID, note string, maxChars int) (*models.Personality, error)
@@ -272,8 +273,8 @@ type State struct {
 	// Starters are the chosen option's chips (empty: the app's generic set).
 	Starters []Starter `json:"starters,omitempty"`
 	// CanRestart is true when onboarding is over (chosen or skipped) and the deployment still has
-	// a catalogue, so an account with no personalities may pick a starter again (Restart). The
-	// app offers it only where it already shows that the account has none; Restart enforces it.
+	// a catalogue, so the account may pick a starter again (Restart): after deleting every
+	// personality, or from the personalities page's "add" card.
 	CanRestart bool `json:"can_restart,omitempty"`
 }
 
@@ -358,7 +359,8 @@ type Choice struct {
 }
 
 // Choose installs the option's starter for a pending account: claims the choice (once), installs
-// the personality, seeds its scratchpad with the activities, makes it the default and records it.
+// the personality, seeds its scratchpad with the activities, makes it the default (unless the
+// account already has personalities) and records it.
 // If the install fails the claim is released, so the person can choose again. Choosing the same
 // option again after it succeeded returns the same starter.
 func (s *Service) Choose(ctx context.Context, userID uuid.UUID, optionID string) (Choice, error) {
@@ -389,6 +391,15 @@ func (s *Service) Choose(ctx context.Context, userID uuid.UUID, optionID string)
 	defer cancel()
 	log := s.logger.With(zap.String("user_id", userID.String()), zap.String("option_id", optionID))
 
+	// An account that already has personalities (it came back through the "add" card) keeps its
+	// default: the starter is added beside them rather than taking over. If this cannot be
+	// read, treat the account as having some, which also leaves its default alone.
+	hadPersonality, perr := s.store.HasPersonality(ctx, userID)
+	if perr != nil {
+		log.Warn("onboarding: could not check the account's personalities", zap.Error(perr))
+		hadPersonality = true
+	}
+
 	rec := datastore.OnboardingChoiceRecord{UserID: userID, OptionID: optionID}
 	installed, source, fallbackReason, err := s.install(ctx, userID, opt)
 	rec.FallbackReason = fallbackReason
@@ -410,8 +421,10 @@ func (s *Service) Choose(ctx context.Context, userID uuid.UUID, optionID string)
 			log.Warn("onboarding: could not seed the starter's scratchpad", zap.Error(err))
 		}
 	}
-	if err := s.store.SetDefaultPersonality(ctx, userID, installed.PersonalityID); err != nil {
-		log.Warn("onboarding: could not make the starter the default personality", zap.Error(err))
+	if !hadPersonality {
+		if err := s.store.SetDefaultPersonality(ctx, userID, installed.PersonalityID); err != nil {
+			log.Warn("onboarding: could not make the starter the default personality", zap.Error(err))
+		}
 	}
 	if err := s.store.RecordOnboardingChoice(ctx, rec); err != nil {
 		log.Warn("onboarding: could not record the starter", zap.Error(err))
@@ -460,7 +473,7 @@ func (s *Service) install(ctx context.Context, userID uuid.UUID, opt *Option) (I
 	if accent == "" {
 		accent = opt.AccentColor
 	}
-	model := models.Personality{Name: p.Name, SystemPrompt: p.SystemPrompt, ExpressionsEnabled: true}
+	model := models.Personality{Name: p.Name, SystemPrompt: p.SystemPrompt, ImageStyle: p.ImageStyle, ExpressionsEnabled: p.expressionsOn()}
 	if accent != "" {
 		model.AccentColor = &accent
 	}

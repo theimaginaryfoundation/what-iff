@@ -25,6 +25,12 @@ import { MarketplaceBrowseLinkComponent } from '../../../extensions/marketplace-
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class PersonalityWelcomeComponent {
+  /**
+   * Shown from the personalities page's "add" card, for an account that already has personalities:
+   * the same start options, framed as adding another, with a way back to the grid.
+   */
+  readonly adding = input(false);
+  readonly backToPersonalities = output<void>();
   readonly generate = output<void>();
   readonly createManually = output<void>();
   readonly importData = output<void>();

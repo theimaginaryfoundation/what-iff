@@ -59,7 +59,7 @@ It is JSON with a published shape (`internal/onboarding.Catalogue`, validated on
 
 An option's personality comes from one of two places:
 
-- **`personality`**: the personality inline (name, prompt, accent). Always installable.
+- **`personality`**: the personality inline (name, prompt, accent, and optionally `image_style` and `expressions_enabled`). Always installable. `"image_style": "none"` makes the **no-pictures** starter: the account lands straight in no-picture mode (no portraits, expressions off) without having to find the setting. An inline personality has no pictures of its own, so a starter with pictures is a `source` (a Nexus listing carries its own image style and expression set).
 - **`source`**: a reference a build knows how to install (`kind` plus `ref`). Builds register an installer per kind (`onboarding.RegisterInstaller`). The hosted service registers `nexus`, so an option can be a published Nexus listing, installed through the normal Nexus install path (it keeps its install link and can follow updates).
 
 When an option has both, the source is tried first and the inline personality is the fallback.
@@ -162,4 +162,5 @@ A person who wants their own companion later can ask the starter (**Make me a pe
 7. **Re-running onboarding.** Should an account be able to see the chooser again later (a "Start over with a different starter" link), or is the Personalities page enough?
    Built for the narrow case that hurt in testing: an account that deletes its only personality (the starter) is stuck on the empty Personalities card, with no way back to the starters.
    The empty card now has a "Pick a starter" button (`POST /onboarding/restart`, offered via `can_restart`), which puts a chosen or skipped account back to pending.
-   The server refuses while the account has any personality, so it is not a general "switch starter" link; whether it should be is still open.
+   Team feedback (2026-12-10): the Personalities page now also has a dotted "Add a personality" card that opens that same card view (generate, create, import, Nexus, "Pick a starter"), so the starters are reachable for accounts that still have personalities.
+   The server therefore no longer refuses a restart while personalities exist; a starter picked that way is added beside them and does not become the default.

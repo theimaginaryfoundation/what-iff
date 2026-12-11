@@ -62,6 +62,13 @@ describe('IntroChatService', () => {
     expect(chatService.createChat).not.toHaveBeenCalled();
   });
 
+  it('opens a thread right after a starter is chosen, even when the account already has threads', async () => {
+    chatService.listChatsPage.mockReturnValue(of({ results: [introChat], total_count: 3, page: 1 }));
+    await expect(service.openIntroChat({ afterChoice: true })).resolves.toEqual(introChat);
+    expect(chatService.listChatsPage).not.toHaveBeenCalled();
+    expect(chatService.createChat).toHaveBeenCalledWith({ name: INTRO_CHAT_NAME, personality_id: 'guide-1' });
+  });
+
   it('resolves null, and does not retry, when the starter was deleted', async () => {
     chatService.createChat.mockReturnValue(throwError(() => new Error('personality not found')));
     vi.spyOn(console, 'warn').mockImplementation(() => undefined);

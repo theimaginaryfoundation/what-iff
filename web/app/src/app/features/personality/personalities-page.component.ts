@@ -143,6 +143,13 @@ export class PersonalitiesPageComponent implements OnInit {
   readonly hasResults = computed(() => this.visiblePersonalities().length > 0);
   /** First run: no personalities at all (not merely none matching the filters). */
   readonly showWelcome = computed(() => !this.isLoading() && this.personalities().length === 0);
+  /**
+   * The "add a personality" card was chosen: show the first-run card's start options (starter,
+   * generate, create, import, Nexus) over the grid, with a way back.
+   */
+  readonly addMode = signal(false);
+  /** The first-run card shows: no personalities yet, or the add card was chosen. */
+  readonly showStartCard = computed(() => this.showWelcome() || this.addMode());
 
   /**
    * Whether the welcome card offers the starter chooser again (ADR 0x057): onboarding is over and
@@ -150,7 +157,7 @@ export class PersonalitiesPageComponent implements OnInit {
    * never pay for it.
    */
   readonly canRestartOnboarding = toSignal(
-    toObservable(this.showWelcome).pipe(
+    toObservable(this.showStartCard).pipe(
       filter(show => show),
       switchMap(() => this.onboarding.load()),
       map(state => !!state.can_restart),

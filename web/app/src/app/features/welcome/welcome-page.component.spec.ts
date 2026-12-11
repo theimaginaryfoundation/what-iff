@@ -1,11 +1,15 @@
 import { provideZonelessChangeDetection } from '@angular/core';
 import { HttpErrorResponse } from '@angular/common/http';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { Router } from '@angular/router';
-import { of, throwError } from 'rxjs';
+import { Location } from '@angular/common';
+import { ActivatedRoute, Router, convertToParamMap } from '@angular/router';
+import { BehaviorSubject, of, throwError } from 'rxjs';
 
 import { WelcomePageComponent } from './welcome-page.component';
+import { AuthService } from '../../core/services/auth.service';
 import { ChatService } from '../../core/services/chat.service';
+import { PersonalityPresenceService } from '../../core/services/personality-presence.service';
+import { IntroChatService } from '../chat/intro/intro-chat.service';
 import { StarterOnboardingService } from '../../core/services/starter-onboarding.service';
 import { OnboardingState } from '../../core/models/starter-onboarding.model';
 
@@ -13,6 +17,12 @@ describe('WelcomePageComponent', () => {
   let onboarding: { load: ReturnType<typeof vi.fn>; choose: ReturnType<typeof vi.fn>; skip: ReturnType<typeof vi.fn> };
   let router: { navigate: ReturnType<typeof vi.fn> };
   let chats: { clearLastChatId: ReturnType<typeof vi.fn> };
+  let auth: { logoutPreferred: ReturnType<typeof vi.fn> };
+  let presence: { hasPersonality: ReturnType<typeof vi.fn> };
+  let intro: { openIntroChat: ReturnType<typeof vi.fn> };
+  let location: { back: ReturnType<typeof vi.fn> };
+  /** The page's query params, which the router mock updates as navigating would. */
+  let params$: BehaviorSubject<ReturnType<typeof convertToParamMap>>;
   let fixture: ComponentFixture<WelcomePageComponent>;
 
   const pending: OnboardingState = {
@@ -57,8 +67,22 @@ describe('WelcomePageComponent', () => {
       choose: vi.fn().mockReturnValue(of({ personality_id: 'p-1', name: 'Saffron' })),
       skip: vi.fn().mockReturnValue(of(undefined)),
     };
-    router = { navigate: vi.fn().mockResolvedValue(true) };
+    params$ = new BehaviorSubject(convertToParamMap({}));
+    router = {
+      navigate: vi.fn().mockImplementation(async (_commands: unknown[], extras?: { queryParams?: Record<string, string | null> }) => {
+        if (extras?.queryParams && 'category' in extras.queryParams) {
+          const category = extras.queryParams['category'];
+          params$.next(convertToParamMap(category ? { category } : {}));
+        }
+        return true;
+      }),
+    };
     chats = { clearLastChatId: vi.fn() };
+    auth = { logoutPreferred: vi.fn().mockResolvedValue(undefined) };
+    presence = { hasPersonality: vi.fn().mockReturnValue(of(false)) };
+    intro = { openIntroChat: vi.fn().mockResolvedValue(null) };
+    // The browser's back button pops the category step.
+    location = { back: vi.fn().mockImplementation(() => params$.next(convertToParamMap({}))) };
     TestBed.configureTestingModule({
       imports: [WelcomePageComponent],
       providers: [
@@ -66,6 +90,11 @@ describe('WelcomePageComponent', () => {
         { provide: StarterOnboardingService, useValue: onboarding },
         { provide: Router, useValue: router },
         { provide: ChatService, useValue: chats },
+        { provide: AuthService, useValue: auth },
+        { provide: PersonalityPresenceService, useValue: presence },
+        { provide: IntroChatService, useValue: intro },
+        { provide: Location, useValue: location },
+        { provide: ActivatedRoute, useValue: { queryParamMap: params$.asObservable() } },
       ],
     });
   });
@@ -84,6 +113,58 @@ describe('WelcomePageComponent', () => {
 
     click(el, 'welcome-back');
     expect(el.querySelector('h1')?.textContent).toContain('What brings you here?');
+    // The step was a history entry, so "Back" pops it rather than stacking another.
+    expect(location.back).toHaveBeenCalled();
+  });
+
+  it('puts the category in the URL, so the browser back button returns to the list', async () => {
+    const el = await render();
+    click(el, 'welcome-category-cooking');
+    expect(router.navigate).toHaveBeenCalledWith([], expect.objectContaining({ queryParams: { category: 'cooking' } }));
+
+    params$.next(convertToParamMap({})); // the browser's back button
+    fixture.detectChanges();
+    expect(el.querySelector('h1')?.textContent).toContain('What brings you here?');
+  });
+
+  it('opens straight on a category from the URL, and Back replaces rather than pops', async () => {
+    params$.next(convertToParamMap({ category: 'work' }));
+    const el = await render();
+    expect(el.querySelector('h1')?.textContent).toContain('Who would you like to start with?');
+
+    click(el, 'welcome-back');
+    expect(location.back).not.toHaveBeenCalled();
+    expect(router.navigate).toHaveBeenCalledWith([], expect.objectContaining({ queryParams: { category: null }, replaceUrl: true }));
+    expect(el.querySelector('h1')?.textContent).toContain('What brings you here?');
+  });
+
+  it('ignores a category the catalogue does not have', async () => {
+    params$.next(convertToParamMap({ category: 'nope' }));
+    const el = await render();
+    expect(el.querySelector('h1')?.textContent).toContain('What brings you here?');
+  });
+
+  it('always offers a way out: sign out', async () => {
+    const el = await render();
+    (el.querySelector('[data-testid="welcome-signout"] button') as HTMLButtonElement).click();
+    expect(auth.logoutPreferred).toHaveBeenCalled();
+    expect(el.querySelector('[data-testid="welcome-leave"]')).toBeNull();
+  });
+
+  it('lets an account that has personalities go back to them', async () => {
+    presence.hasPersonality.mockReturnValue(of(true));
+    const el = await render();
+    click(el, 'welcome-leave');
+    await fixture.whenStable();
+    expect(onboarding.skip).toHaveBeenCalled(); // not left pending
+    expect(router.navigate).toHaveBeenCalledWith(['/personality'], { replaceUrl: true });
+  });
+
+  it('makes the skip option a real button, not a text link', async () => {
+    const el = await render();
+    const skip = el.querySelector('[data-testid="welcome-skip"] button') as HTMLButtonElement;
+    expect(skip.className).toContain('border-[var(--btn-secondary-border)]');
+    expect(skip.className).toContain('min-h-11');
   });
 
   it('moves keyboard focus to the heading of each new step', async () => {
@@ -118,7 +199,18 @@ describe('WelcomePageComponent', () => {
     expect(onboarding.choose).toHaveBeenCalledWith('saffron');
     // A last thread left in this browser by an earlier session must not hide the intro thread.
     expect(chats.clearLastChatId).toHaveBeenCalled();
-    expect(router.navigate).toHaveBeenCalledWith(['/chat'], { replaceUrl: true });
+    expect(intro.openIntroChat).toHaveBeenCalledWith({ afterChoice: true });
+    await vi.waitFor(() => expect(router.navigate).toHaveBeenCalledWith(['/chat'], { replaceUrl: true }));
+  });
+
+  it('opens a thread with the new starter when one is created', async () => {
+    intro.openIntroChat.mockResolvedValue({ id: 'chat-9' });
+    const el = await render();
+    click(el, 'welcome-category-cooking');
+    click(el, 'welcome-option-saffron');
+    await fixture.whenStable();
+
+    await vi.waitFor(() => expect(router.navigate).toHaveBeenCalledWith(['/chat', 'chat-9'], { replaceUrl: true }));
   });
 
   it('shows an error and lets them pick again when the install fails', async () => {
@@ -130,7 +222,7 @@ describe('WelcomePageComponent', () => {
     fixture.detectChanges();
 
     expect(el.querySelector('[role="alert"]')?.textContent).toContain("We couldn't set up Saffron");
-    expect(router.navigate).not.toHaveBeenCalled();
+    expect(router.navigate).not.toHaveBeenCalledWith(expect.arrayContaining(['/chat']), expect.anything());
     expect((el.querySelector('[data-testid="welcome-option-basil"]') as HTMLButtonElement).disabled).toBe(false);
   });
 

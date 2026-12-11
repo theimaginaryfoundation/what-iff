@@ -201,21 +201,23 @@ func (d *Datastore) SkipOnboarding(ctx context.Context, userID uuid.UUID) error 
 }
 
 // ErrOnboardingNotRestartable is returned when restarting an account whose onboarding is not
-// over yet (pending, or a choice still installing), was never offered, or that has a personality.
+// over yet (pending, or a choice still installing) or was never offered.
 var ErrOnboardingNotRestartable = errors.New("onboarding cannot be restarted for this account")
 
-// RestartOnboarding puts a finished onboarding (chosen with its starter recorded, or skipped)
-// back to pending, so an account left with no personalities can pick a starter again. It refuses
-// while the account has any personality, and while a choice is still installing (chosen, no
-// starter recorded yet): that install owns the row until it records or releases it.
-func (d *Datastore) RestartOnboarding(ctx context.Context, userID uuid.UUID) error {
+// HasPersonality reports whether the account owns any personality.
+func (d *Datastore) HasPersonality(ctx context.Context, userID uuid.UUID) (bool, error) {
 	has, err := d.dbClient.Personality.Query().Where(personality.HasUserWith(user.ID(userID))).Exist(ctx)
 	if err != nil {
-		return fmt.Errorf("restart onboarding: check personalities: %w", err)
+		return false, fmt.Errorf("check personalities: %w", err)
 	}
-	if has {
-		return ErrOnboardingNotRestartable
-	}
+	return has, nil
+}
+
+// RestartOnboarding puts a finished onboarding (chosen with its starter recorded, or skipped)
+// back to pending, so the account can pick a starter again: after deleting every personality, or
+// from the personalities page's "add" card. It refuses while a choice is still installing
+// (chosen, no starter recorded yet): that install owns the row until it records or releases it.
+func (d *Datastore) RestartOnboarding(ctx context.Context, userID uuid.UUID) error {
 	n, err := d.dbClient.UserPreference.Update().
 		Where(
 			userpreference.HasUserWith(user.ID(userID)),
@@ -242,7 +244,7 @@ func (d *Datastore) RestartOnboarding(ctx context.Context, userID uuid.UUID) err
 	d.writeAuditLog(ctx, auditEntry{
 		Category:      auditCategoryOnboarding,
 		Action:        "restarted",
-		Message:       "onboarding restarted: the account has no personalities and is choosing a starter again",
+		Message:       "onboarding restarted: the account is choosing a starter again",
 		SubjectUserID: &subject,
 	})
 	return nil

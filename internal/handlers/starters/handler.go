@@ -104,7 +104,7 @@ func (h *Handler) Skip(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// Restart reopens the starter chooser for an account that has no personalities left.
+// Restart reopens the starter chooser for an account that finished onboarding.
 func (h *Handler) Restart(w http.ResponseWriter, r *http.Request) {
 	userID, ok := h.user(w, r)
 	if !ok {

@@ -7,14 +7,14 @@
           A personality is who you chat with: its voice, expertise, memory and avatar. You can have several and pick one for each thread.
         </ui-help-hint>
       </h1>
-      @if (!showWelcome()) {
+      @if (!showStartCard()) {
         <p class="mt-1 text-[0.8125rem] text-(--color-text-secondary)">
           Your cast of AI personalities. Each has a unique voice, expertise, and memory.
         </p>
       }
     </div>
     <!-- The first-run welcome has its own, fuller start actions; don't show a second set here. -->
-    <div class="flex flex-wrap items-center gap-2" [hidden]="showWelcome()">
+    <div class="flex flex-wrap items-center gap-2" [hidden]="showStartCard()">
       <app-marketplace-browse-link kind="personality" />
       <button
         type="button"
@@ -58,14 +58,18 @@
     >
       Loading personalities…
     </div>
-  } @else if (hasResults()) {
+  } @else if (hasResults() && !addMode()) {
     <app-personality-card-grid
       [personalities]="visiblePersonalities()"
       [defaultPersonalityId]="defaultPersonalityId()"
+      [showAddCard]="true"
+      (addPersonality)="addMode.set(true)"
       (action)="onAction($event)"
     />
-  } @else if (showWelcome()) {
+  } @else if (showStartCard()) {
     <app-personality-welcome
+      [adding]="addMode()"
+      (backToPersonalities)="addMode.set(false)"
       (generate)="navigateGenerate()"
       (createManually)="openCreate()"
       (importData)="goToImport()"

@@ -386,6 +386,29 @@ describe('PersonalitiesPageComponent', () => {
             expect(fixture.nativeElement.querySelector('[data-testid="welcome-choose-starter"]')).toBeNull();
         });
 
+        it('ends the grid with a dashed add card that opens the start options, with a way back', async () => {
+            vi.spyOn(onboarding, 'load').mockReturnValue(of({ status: 'chosen', starter_personality_id: null, can_restart: true }));
+            fixture.detectChanges();
+            const addCard = () => fixture.nativeElement.querySelector('[data-testid="personality-add-card"]') as HTMLButtonElement | null;
+            expect(addCard()).not.toBeNull();
+            expect(fixture.nativeElement.querySelector('[data-testid="welcome-choose-starter"]')).toBeNull();
+
+            addCard()!.click();
+            fixture.detectChanges();
+            expect(fixture.nativeElement.querySelector('app-personality-card-grid')).toBeNull();
+            expect(fixture.nativeElement.querySelector('app-personality-welcome')?.textContent).toContain('Add a personality');
+            await vi.waitFor(() => {
+                fixture.detectChanges();
+                // The account still has personalities, and can still pick a starter from here.
+                expect(fixture.nativeElement.querySelector('[data-testid="welcome-choose-starter"]')).not.toBeNull();
+            });
+
+            (fixture.nativeElement.querySelector('[data-testid="welcome-back-to-personalities"]') as HTMLButtonElement).click();
+            fixture.detectChanges();
+            expect(fixture.nativeElement.querySelector('app-personality-card-grid')).not.toBeNull();
+            expect(addCard()).not.toBeNull();
+        });
+
         it('stays on the page and reloads when the restart is refused', async () => {
             vi.spyOn(onboarding, 'restart').mockReturnValue(throwError(() => new HttpErrorResponse({ status: 409 })));
             vi.spyOn(console, 'warn').mockImplementation(() => undefined);

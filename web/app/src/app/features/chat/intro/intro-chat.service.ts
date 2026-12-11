@@ -48,9 +48,11 @@ export class IntroChatService {
   /**
    * Opens the intro thread when the account should get one, or resolves null. Never rejects:
    * anything going wrong just leaves the person on the normal empty /chat.
+   * `afterChoice` is for the moment a starter has just been chosen: an account that already has
+   * threads (it came back through the personalities page's "add" card) still gets one with it.
    */
-  openIntroChat(): Promise<Chat | null> {
-    this.inFlight ??= this.resolve().finally(() => {
+  openIntroChat(options: { afterChoice?: boolean } = {}): Promise<Chat | null> {
+    this.inFlight ??= this.resolve(options.afterChoice ?? false).finally(() => {
       this.inFlight = null;
     });
     return this.inFlight;
@@ -61,7 +63,7 @@ export class IntroChatService {
     return !!chat?.personality_id && !!starterPersonalityId && chat.personality_id === starterPersonalityId;
   }
 
-  private async resolve(): Promise<Chat | null> {
+  private async resolve(afterChoice: boolean): Promise<Chat | null> {
     try {
       const prefs = await firstValueFrom(this.preferences.getUserPreferences());
       const starterId = prefs?.starter_personality_id?.trim();
@@ -69,10 +71,12 @@ export class IntroChatService {
         return null;
       }
       this.tried.add(starterId);
-      const page = await firstValueFrom(this.chatService.listChatsPage(1, 1));
-      const existing = page?.total_count ?? page?.results?.length ?? 0;
-      if (existing > 0) {
-        return null;
+      if (!afterChoice) {
+        const page = await firstValueFrom(this.chatService.listChatsPage(1, 1));
+        const existing = page?.total_count ?? page?.results?.length ?? 0;
+        if (existing > 0) {
+          return null;
+        }
       }
       // Another tab, or this page before a reload, may already be creating it: the thread list
       // above cannot show a thread whose create has not landed yet.

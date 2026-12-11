@@ -11,14 +11,15 @@ The chosen starter is installed, made the default, and has a short list of activ
 - Install a chosen option once per account: its `source` through a build-registered `Installer`, else (or on failure) its inline personality.
   Then seed its scratchpad (`ScratchpadSeed`), make it the default personality, and record it on the preferences and in the audit log (category `onboarding`).
 - Record a skip, which leaves the account to the personality wizard.
-- Restart a finished onboarding (chose or skipped) when the account has deleted every personality, so it can pick a starter again.
+- Restart a finished onboarding (chose or skipped), so the account can pick a starter again: after deleting every personality, or from the personalities page's "add" card.
   `State.CanRestart` tells the app whether to offer it.
-  The datastore refuses while any personality exists or a choice is still installing.
+  The datastore refuses only while a choice is still installing.
+  An account that already has personalities keeps its default: the starter is added beside them and does not become the default.
 
 ## Key types and entry points
 - `NewService(store, logger, cfg)`; `Service.MarkNewAccount`, `State`, `Choose`, `Skip`, `Restart`, `Catalogue`, `Enabled`.
 - `Config` / `ParseConfig` (`ONBOARDING_CATALOGUE`): unset (only with a linked source), `builtin`, `off`, or a file path.
-- `Catalogue`, `Category`, `Option`, `SourceRef`, `PersonalitySpec`, `Starter`; `Validate`, `FindOption`, `ActivitiesFor`, `StartersFor`, `Public`.
+- `Catalogue`, `Category`, `Option`, `SourceRef`, `PersonalitySpec` (inline personality; `image_style: "none"` is the no-pictures starter), `Starter`; `Validate`, `FindOption`, `ActivitiesFor`, `StartersFor`, `Public`.
 - `BuiltinCatalogue`, `LoadCatalogueFile`, `LoadCatalogueFS`, `ParseCatalogue` (`catalogue_load.go`).
 - Seams: `SetCatalogueSource(CatalogueSource)` and `RegisterInstaller(kind, Installer)`; `ErrCatalogueNotConfigured`.
 - Errors for callers: `ErrUnavailable`, `ErrUnknownOption`, `ErrNotPending`, `ErrInstallFailed`.
@@ -37,6 +38,7 @@ The chosen starter is installed, made the default, and has a short list of activ
   A file that fails to load falls back to the built-in one, logged at start.
 - Activities go into the scratchpad, not the system prompt: the scratchpad is per account, already in every turn's context, and rewritten at checkpoints, so the starter can tick items off and remove the section.
   It is appended after any scratchpad a marketplace listing shipped with.
+  The seed also carries one fixed line (code, so a catalogue's own `scratchpad_intro` keeps it) nudging the starter to ask its getting-to-know-you questions with the `ask_user` tool rather than ending a turn on a list of questions.
 - Option ids are unique across the whole catalogue (the account records the option, and its chips are looked up by it later).
   The same personality can appear under two categories with different ids.
 - Catalogue JSON rejects unknown fields so a typo is not silently ignored.

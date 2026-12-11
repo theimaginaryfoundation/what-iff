@@ -1,18 +1,28 @@
-import { ChangeDetectionStrategy, Component, ElementRef, Injector, OnInit, afterNextRender, computed, inject, signal, viewChild } from '@angular/core';
+import { ChangeDetectionStrategy, Component, ElementRef, Injector, OnInit, afterNextRender, computed, effect, inject, signal, viewChild } from '@angular/core';
+import { Location } from '@angular/common';
 import { HttpErrorResponse } from '@angular/common/http';
-import { Router } from '@angular/router';
-import { firstValueFrom } from 'rxjs';
+import { toSignal } from '@angular/core/rxjs-interop';
+import { ActivatedRoute, Router } from '@angular/router';
+import { catchError, firstValueFrom, map, of } from 'rxjs';
 
 import { OnboardingCatalogue, OnboardingCategory, OnboardingOption } from '../../core/models/starter-onboarding.model';
+import { AuthService } from '../../core/services/auth.service';
 import { ChatService } from '../../core/services/chat.service';
+import { PersonalityPresenceService } from '../../core/services/personality-presence.service';
 import { StarterOnboardingService } from '../../core/services/starter-onboarding.service';
 import { ButtonComponent } from '../../shared/ui/button/button.component';
+import { IntroChatService } from '../chat/intro/intro-chat.service';
 
 /**
  * New-account onboarding (ADR 0x057): "what brings you here?", then which starter personality to
  * begin with. Choosing installs it (the server seeds its scratchpad with things to show the
  * person) and opens the chat, where the first thread is created with it. "I'll set things up
  * myself" goes to the personality wizard instead.
+ *
+ * The page sits outside the app layout, so it carries its own way out: "Sign out", and (for an
+ * account that already has personalities, which got here from the add card) a way back. The
+ * category step is a history entry (`?category=`), so the browser's back button steps from the
+ * starters to the categories.
  */
 @Component({
   selector: 'app-welcome-page',
@@ -22,6 +32,16 @@ import { ButtonComponent } from '../../shared/ui/button/button.component';
   template: `
     <main class="welcome" data-testid="welcome-page">
       <section class="welcome__panel" [attr.aria-busy]="loading()">
+        <div class="welcome__topbar">
+          @if (hasPersonalities()) {
+            <button type="button" class="welcome__back" (click)="leave()" [disabled]="!!choosing()" data-testid="welcome-leave">
+              ← Back to my personalities
+            </button>
+          }
+          <ui-button class="welcome__signout" variant="ghost" size="sm" (activate)="signOut()" data-testid="welcome-signout">
+            Sign out
+          </ui-button>
+        </div>
         @if (loading()) {
           <p class="welcome__muted">Loading…</p>
         } @else if (catalogue(); as cat) {
@@ -88,7 +108,7 @@ import { ButtonComponent } from '../../shared/ui/button/button.component';
             <p class="welcome__error" role="alert">{{ message }}</p>
           }
           <div class="welcome__footer">
-            <ui-button variant="ghost" size="sm" [disabled]="!!choosing()" [loading]="skipping()" (activate)="skip()" data-testid="welcome-skip">
+            <ui-button variant="secondary" size="md" [disabled]="!!choosing()" [loading]="skipping()" (activate)="skip()" data-testid="welcome-skip">
               I'll set things up myself
             </ui-button>
           </div>
@@ -232,7 +252,17 @@ import { ButtonComponent } from '../../shared/ui/button/button.component';
     .welcome__footer {
       display: flex;
       justify-content: center;
-      margin-top: 0.5rem;
+      margin-top: 1rem;
+    }
+    .welcome__topbar {
+      align-items: center;
+      display: flex;
+      gap: 1rem;
+      justify-content: space-between;
+      min-height: 2.25rem;
+    }
+    .welcome__signout {
+      margin-left: auto;
     }
   `,
 })
@@ -240,12 +270,23 @@ export class WelcomePageComponent implements OnInit {
   private readonly onboarding = inject(StarterOnboardingService);
   private readonly router = inject(Router);
   private readonly chats = inject(ChatService);
+  private readonly route = inject(ActivatedRoute);
+  private readonly location = inject(Location);
+  private readonly auth = inject(AuthService);
+  private readonly presence = inject(PersonalityPresenceService);
+  private readonly intro = inject(IntroChatService);
   private readonly heading = viewChild<ElementRef<HTMLElement>>('heading');
   private readonly injector = inject(Injector);
 
   readonly loading = signal(true);
   readonly catalogue = signal<OnboardingCatalogue | null>(null);
-  private readonly categoryId = signal<string | null>(null);
+  /** The chosen category lives in the URL, so the browser's back button steps back to the list. */
+  private readonly categoryId = toSignal(this.route.queryParamMap.pipe(map(params => params.get('category'))), { initialValue: null });
+  /** The category step was pushed by this page, so "Back" can pop it instead of stacking another. */
+  private pushedCategory = false;
+  private focusedCategory: string | null | undefined;
+  /** The account already has personalities: it came here from the add card, and can go back. */
+  readonly hasPersonalities = signal(false);
   readonly category = computed<OnboardingCategory | null>(
     () => this.catalogue()?.categories.find(c => c.id === this.categoryId()) ?? null,
   );
@@ -254,7 +295,17 @@ export class WelcomePageComponent implements OnInit {
   readonly skipping = signal(false);
   readonly error = signal<string | null>(null);
 
+  /** Moves focus to the new step's heading when the step changes (a click, or the browser's back). */
+  private readonly focusOnStepChange = effect(() => {
+    const id = this.category()?.id ?? null;
+    const first = this.focusedCategory === undefined;
+    const changed = this.focusedCategory !== id;
+    this.focusedCategory = id;
+    if (!first && changed) this.focusHeading();
+  });
+
   async ngOnInit(): Promise<void> {
+    void this.checkForPersonalities();
     const state = await firstValueFrom(this.onboarding.load());
     if (state.status !== 'pending' || !state.catalogue?.categories?.length) {
       // Nothing to choose (already chose, skipped, or never offered): the app's guard decides.
@@ -267,14 +318,42 @@ export class WelcomePageComponent implements OnInit {
 
   pick(category: OnboardingCategory): void {
     this.error.set(null);
-    this.categoryId.set(category.id);
-    this.focusHeading();
+    this.pushedCategory = true;
+    void this.router.navigate([], { relativeTo: this.route, queryParams: { category: category.id }, queryParamsHandling: 'merge' });
   }
 
   back(): void {
     this.error.set(null);
-    this.categoryId.set(null);
-    this.focusHeading();
+    if (this.pushedCategory) {
+      this.pushedCategory = false;
+      this.location.back();
+      return;
+    }
+    // Opened straight on a category (a reload or a shared link): there is no step to pop.
+    void this.router.navigate([], { relativeTo: this.route, queryParams: { category: null }, queryParamsHandling: 'merge', replaceUrl: true });
+  }
+
+  /** Leaves the app's sign-in, so nobody is stuck on a page with nothing else on it. */
+  signOut(): void {
+    void this.auth.logoutPreferred();
+  }
+
+  /**
+   * Back to the personalities page, for an account that has some. The chooser was reopened from
+   * there, so this puts onboarding back to "skipped" (it would otherwise stay pending).
+   */
+  async leave(): Promise<void> {
+    try {
+      await firstValueFrom(this.onboarding.skip());
+    } catch {
+      // Not pending any more (another tab): nothing to put back.
+    }
+    await this.router.navigate(['/personality'], { replaceUrl: true });
+  }
+
+  private async checkForPersonalities(): Promise<void> {
+    const has = await firstValueFrom(this.presence.hasPersonality().pipe(catchError(() => of(false))));
+    this.hasPersonalities.set(has);
   }
 
   initial(option: OnboardingOption): string {
@@ -290,7 +369,10 @@ export class WelcomePageComponent implements OnInit {
       // A brand-new account has no last thread. One left in this browser by an earlier session
       // (expired rather than logged out) would send /chat there and skip the intro thread.
       this.chats.clearLastChatId();
-      await this.router.navigate(['/chat'], { replaceUrl: true });
+      // Straight into a thread with the new starter, also for an account that already has
+      // threads (the chat page opens one itself only for an account with none).
+      const intro = await this.intro.openIntroChat({ afterChoice: true });
+      await this.router.navigate(intro ? ['/chat', intro.id] : ['/chat'], { replaceUrl: true });
     } catch (err) {
       if (err instanceof HttpErrorResponse && err.status === 409) {
         // Chosen elsewhere (another tab) or skipped: carry on with whatever the account has.
