@@ -152,10 +152,18 @@ func (a *Agent) resolveSkill(ctx context.Context, chatCtx *chatContext, ref stri
 		}
 		return r, nil
 	}
-	inScope, _ := a.configurationStore().ListRitualsInChatScope(ctx, userID, chatCtx.chat.PersonalityID)
+	inScope, err := a.configurationStore().ListRitualsInChatScope(ctx, userID, chatCtx.chat.PersonalityID)
+	if err != nil {
+		// A failed read must not turn into "no skill": the agent would tell the person it's gone.
+		return nil, a.configurationLookupError(err, fmt.Sprintf("no skill %q; use the slug from the skills list in your instructions or list(kind=\"skills\")", ref))
+	}
 	for _, r := range inScope {
 		if strings.EqualFold(r.Slug, ref) || strings.EqualFold(strings.TrimSpace(r.Name), ref) {
-			return a.configurationStore().GetRitual(ctx, userID, r.ID)
+			skill, err := a.configurationStore().GetRitual(ctx, userID, r.ID)
+			if err != nil {
+				return nil, a.configurationLookupError(err, fmt.Sprintf("no skill %q; use the slug from the skills list in your instructions or list(kind=\"skills\")", ref))
+			}
+			return skill, nil
 		}
 	}
 	r, err := a.configurationStore().GetRitualBySlug(ctx, userID, strings.ToLower(ref))

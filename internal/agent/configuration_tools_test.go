@@ -31,6 +31,8 @@ type memConfigurationStore struct {
 	audits             []configurationAudit
 	unusableModels     map[uuid.UUID]bool
 	afterPrepareChange func()
+	// listSkillsErr, when set, fails ListRitualsInChatScope (a storage failure).
+	listSkillsErr error
 }
 
 type configurationAudit struct {
@@ -157,6 +159,9 @@ func (s *memConfigurationStore) GetRitualBySlug(_ context.Context, _ uuid.UUID, 
 func (s *memConfigurationStore) ListRitualsInChatScope(_ context.Context, _, personalityID uuid.UUID) ([]*models.Ritual, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.listSkillsErr != nil {
+		return nil, s.listSkillsErr
+	}
 	var out []*models.Ritual
 	for _, r := range s.skills {
 		if r.PersonalityID == uuid.Nil || r.PersonalityID == personalityID {
@@ -460,6 +465,15 @@ func TestUpdateSkill_AppendAsksNobodyEditsAsk(t *testing.T) {
 	require.NoError(t, wait(t, ch).err)
 	got, _ = h.store.GetRitual(context.Background(), uuid.Nil, h.lists.ID)
 	assert.Equal(t, "Group by store section.\n\nPut frozen food last.", got.Content)
+}
+
+func TestUpdateSkill_FailedSkillListIsNotNoSuchSkill(t *testing.T) {
+	h := newConfigurationHarness(t)
+	h.store.listSkillsErr = errors.New("db hiccup")
+	o := wait(t, h.call(t, context.Background(), agenttools.UpdateSkillToolSpec.Name, map[string]any{"skill": "Shopping list", "content_append": "x"}))
+	require.Error(t, o.err)
+	assert.Contains(t, o.err.Error(), "could not read")
+	assert.NotContains(t, o.err.Error(), "no skill")
 }
 
 func TestUpdateSkill_MissedFindShowsTheInstructions(t *testing.T) {
