@@ -54,11 +54,11 @@ func (d *Datastore) CreateMood(ctx context.Context, userID uuid.UUID, req models
 	return d.createMood(ctx, userID, req, nil)
 }
 
-// CreateAgentMood atomically saves the trusted turn model and attaches the mode to its personality.
-// Unlike manual CreateMood, it requires the model and explicit loop resolved by the
-// agent's modeTurnDefaults; never allow authoring to fall back to Auto.
+// CreateAgentMood atomically saves an approved create_mode: the mode, its model and loop, and its
+// attachment to the personality. Unlike manual CreateMood it requires an explicit loop; model is
+// the model the person approved, "" for Auto (the thread's model).
 func (d *Datastore) CreateAgentMood(ctx context.Context, userID, personalityID uuid.UUID, model string, req models.CreateMoodRequest) (*models.Mood, error) {
-	if model == "" || req.AgentLoop == nil {
+	if req.AgentLoop == nil {
 		return nil, ErrInvalidRequestBody
 	}
 	if err := checkAgentModeSkillLimit(req.RitualIDs); err != nil {
@@ -137,7 +137,8 @@ func (d *Datastore) createMood(ctx context.Context, userID uuid.UUID, req models
 	}
 
 	if agent != nil {
-		if err := checkAgentModeSkills(ctx, tx, userID, req.RitualIDs, nil); err != nil {
+		// The person approved the mode with these skills, connectors included.
+		if err := checkAgentModeSkills(ctx, tx, userID, req.RitualIDs, nil, true); err != nil {
 			tx.Rollback()
 			return nil, err
 		}
@@ -162,7 +163,7 @@ func (d *Datastore) createMood(ctx context.Context, userID uuid.UUID, req models
 
 	// Only agent creation supplies a model. Manual creation keeps the schema's
 	// existing default (empty means Auto), rather than explicitly setting it.
-	if agent != nil {
+	if agent != nil && agent.model != "" {
 		create.SetRecommendedModel(agent.model)
 	}
 	if len(req.ImageIDs) > 0 {

@@ -676,6 +676,9 @@ func (a *Agent) buildModelContextForChatMessage(ctx context.Context, userID uuid
 		note := enableConnectorsDeveloperNote(chatCtx.promptJob != nil)
 		additionalDevContext = strings.TrimSpace(additionalDevContext + "\n\n" + note)
 	}
+	if note := configurationDeveloperNote(policy, chatCtx); note != "" {
+		additionalDevContext = strings.TrimSpace(additionalDevContext + "\n\n" + note)
+	}
 	if policy.toolsEnabled {
 		if loadable := loadableToolsDeveloperContext(policy.offeredAgentToolNames(), a.loadedBuiltinToolSet(ctx, userID, chatCtx), canLoad); loadable != "" {
 			if additionalDevContext != "" {
@@ -713,6 +716,7 @@ func (a *Agent) buildModelContextForChatMessage(ctx context.Context, userID uuid
 		SkillsIndex:                skillsIndex,
 		IsAutoMood:                 chatCtx.chat.IsAutoMood,
 		MoodToolsAvailable:         moodToolsAvailable,
+		ModeAuthoringAvailable:     policy.offersTool(tools.UpdateModeToolSpec.Name),
 		Attachments:                chatMessage.Attachments,
 		ImageBytes:                 imageBytes,
 		ExpressionsEnabled:         chatCtx.expressionsEnabled,

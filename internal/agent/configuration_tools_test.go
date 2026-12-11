@@ -3,233 +3,504 @@ package agent
 import (
 	"context"
 	"errors"
-	"fmt"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"github.com/theimaginaryfoundation/what-iff/internal/agent/tools"
+	agenttools "github.com/theimaginaryfoundation/what-iff/internal/agent/tools"
 	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
-	"github.com/theimaginaryfoundation/what-iff/internal/skills"
-	"go.uber.org/zap"
-	"go.uber.org/zap/zaptest/observer"
 )
 
-func TestConfigurationArgumentsRejectProtectedSettings(t *testing.T) {
-	for name, raw := range map[string]string{
-		"model":             "{\"name\":\"a\",\"prompt_snippet\":\"b\",\"model\":\"opus\"}",
-		"recommended_model": "{\"name\":\"a\",\"prompt_snippet\":\"b\",\"recommended_model\":\"opus\"}",
-		"case_alias":        "{\"name\":\"a\",\"prompt_snippet\":\"b\",\"Agent_Loop\":\"advanced\"}",
-		"protected_null":    "{\"name\":\"a\",\"prompt_snippet\":\"b\",\"reasoning_effort\":null}",
-		"duplicate":         "{\"name\":\"a\",\"name\":\"b\",\"prompt_snippet\":\"c\"}",
-		"trailing":          "{\"name\":\"a\",\"prompt_snippet\":\"b\"} {}",
-	} {
-		t.Run(name, func(t *testing.T) {
-			_, err := parseConfigurationArgs([]byte(raw), tools.CreateModeToolSpec)
-			require.Error(t, err)
-		})
-	}
-	for _, field := range []string{"model", "recommended_model", "agent_loop", "reasoning_effort", "settings"} {
-		_, err := parseConfigurationArgs([]byte("{\"mode_id\":\""+uuid.NewString()+"\",\""+field+"\":\"x\"}"), tools.UpdateModeToolSpec)
-		require.Error(t, err)
-	}
-	for _, field := range []string{"mcp_server_ids", "allowed_tools", "personality_id", "disable_model_invocation"} {
-		_, err := parseConfigurationArgs([]byte("{\"skill_id\":\""+uuid.NewString()+"\",\""+field+"\":\"x\"}"), tools.UpdateSkillToolSpec)
-		require.Error(t, err)
-	}
+// memConfigurationStore is an in-memory configurationToolStore.
+type memConfigurationStore struct {
+	mu                 sync.Mutex
+	moods              map[uuid.UUID]*models.Mood
+	byPersonality      map[uuid.UUID][]uuid.UUID
+	skills             map[uuid.UUID]*models.Ritual
+	moodWrites         []models.AgentModePatch
+	connectorAllowed   []bool
+	createdMoods       []models.CreateMoodRequest
+	createdModels      []string
+	skillWrites        []models.AgentSkillPatch
+	audits             []configurationAudit
+	unusableModels     map[uuid.UUID]bool
+	afterPrepareChange func()
 }
 
-func TestModeAuthoringUsesResolvedModelAndLoop(t *testing.T) {
-	id := uuid.New()
-	c := &chatContext{resolvedModelID: id, chat: &models.Chat{ModelID: uuid.New()}}
-	model, settings, err := modeTurnDefaults(c)
-	require.NoError(t, err)
-	require.Equal(t, id.String(), model)
-	require.Equal(t, models.AgentLoopStandard, *settings.AgentLoop)
-	c.turnSettings.AgentLoop = models.AgentLoopAdvanced
-	model, settings, err = modeTurnDefaults(c)
-	require.NoError(t, err)
-	require.Equal(t, id.String(), model)
-	require.Equal(t, models.AgentLoopAdvanced, *settings.AgentLoop)
-	c.resolvedModelID = uuid.Nil
-	_, _, err = modeTurnDefaults(c)
-	require.Error(t, err)
+type configurationAudit struct {
+	tool     string
+	id       uuid.UUID
+	promptID uuid.UUID
+	fields   []string
 }
 
-func TestConfigurationToolsDoNotRequireApproval(t *testing.T) {
-	disabled := map[string]bool{}
-	disableLiveUserOnlyToolsWithoutHuman(nil, disabled)
-	for _, spec := range []tools.FunctionToolSpec{tools.CreateModeToolSpec, tools.UpdateModeToolSpec, tools.CreateSkillToolSpec, tools.UpdateSkillToolSpec} {
-		require.False(t, tools.ToolRequiresApproval(spec.Name))
-		require.Contains(t, tools.LoadableFunctionToolNames(), spec.Name)
-		require.True(t, disabled[spec.Name])
+func newMemConfigurationStore() *memConfigurationStore {
+	return &memConfigurationStore{
+		moods:         map[uuid.UUID]*models.Mood{},
+		byPersonality: map[uuid.UUID][]uuid.UUID{},
+		skills:        map[uuid.UUID]*models.Ritual{},
 	}
 }
 
-func TestConfigurationSaveErrorsAreSafe(t *testing.T) {
-	a := &Agent{}
-	require.ErrorContains(t, a.configurationSaveError("update_mode", errors.New("SQL secret payload")), "could not confirm that configuration was saved")
-	require.ErrorContains(t, a.configurationSaveError("update_mode", datastore.ErrMoodNotFound), "mode not found or not accessible")
-	require.EqualError(t, a.configurationSaveError("update_mode", datastore.ErrAgentModeSkillNeedsManualAttachment), "this skill has MCP connectors; attach it manually in mode settings")
-	require.ErrorContains(t, a.configurationSaveError("create_skill", skills.ErrInvalid), "skill instructions or metadata failed validation")
-	require.ErrorIs(t, a.configurationSaveError("update_mode", context.Canceled), context.Canceled)
-	require.ErrorIs(t, a.configurationSaveError("update_mode", context.DeadlineExceeded), context.DeadlineExceeded)
+func cloneMood(m *models.Mood) *models.Mood {
+	c := *m
+	c.RitualIDs = slices.Clone(m.RitualIDs)
+	return &c
 }
 
-func TestModePatchOmittedVersusEmptySkills(t *testing.T) {
-	id := uuid.NewString()
-	args, err := parseConfigurationArgs([]byte("{\"mode_id\":\""+id+"\",\"description\":\"\"}"), tools.UpdateModeToolSpec)
-	require.NoError(t, err)
-	patch, err := parseAgentModePatch(args)
-	require.NoError(t, err)
-	require.Nil(t, patch.RitualIDs)
-	require.NotNil(t, patch.Description)
-	require.Empty(t, *patch.Description)
-
-	args, err = parseConfigurationArgs([]byte("{\"mode_id\":\""+id+"\",\"skill_ids\":[]}"), tools.UpdateModeToolSpec)
-	require.NoError(t, err)
-	patch, err = parseAgentModePatch(args)
-	require.NoError(t, err)
-	require.NotNil(t, patch.RitualIDs)
-	require.Empty(t, *patch.RitualIDs)
-
-	args, err = parseConfigurationArgs([]byte("{\"mode_id\":\""+id+"\",\"name\":\"   \"}"), tools.UpdateModeToolSpec)
-	require.NoError(t, err)
-	_, err = parseAgentModePatch(args)
-	require.EqualError(t, err, "name must not be empty")
+func (s *memConfigurationStore) addMood(personalityID uuid.UUID, m models.Mood) *models.Mood {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	m.ID = uuid.New()
+	s.moods[m.ID] = &m
+	s.byPersonality[personalityID] = append(s.byPersonality[personalityID], m.ID)
+	return cloneMood(&m)
 }
 
-func TestConfigurationArgumentErrorCategories(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		raw  string
-		code string
-		want string
-	}{
-		{"empty_input", "", "invalid_json", "malformed configuration JSON"},
-		{"incomplete_object", "{", "invalid_json", "malformed configuration JSON"},
-		{"incomplete_value", "{\"name\":", "invalid_json", "malformed configuration JSON"},
-		{"invalid_value", "{\"name\":?}", "invalid_json", "malformed configuration JSON"},
-		{"unsupported", "{\"model\":\"opus\"}", "unsupported_field", "unsupported configuration field"},
-		{"duplicate", "{\"name\":\"a\",\"name\":\"b\"}", "duplicate_field", "duplicate configuration field"},
-		{"null", "{\"name\":null}", "null_field", "null configuration values are not allowed"},
-		{"trailing", "{} {}", "invalid_json", "unexpected trailing configuration arguments"},
-		{"non_object", "[]", "expected_object", "expected a configuration object"},
-		{"required", "{}", "required_field", "name is required"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			_, err := parseConfigurationArgs([]byte(tc.raw), tools.CreateModeToolSpec)
-			require.ErrorContains(t, err, tc.want)
-			var failure *configurationError
-			require.ErrorAs(t, err, &failure)
-			require.Equal(t, "validation", failure.phase)
-			require.Equal(t, tc.code, failure.code)
-		})
+func (s *memConfigurationStore) addSkill(r models.Ritual) *models.Ritual {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r.ID = uuid.New()
+	s.skills[r.ID] = &r
+	c := r
+	return &c
+}
+
+func (s *memConfigurationStore) mood(id uuid.UUID) *models.Mood {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return cloneMood(s.moods[id])
+}
+
+func (s *memConfigurationStore) GetMood(_ context.Context, _, id uuid.UUID) (*models.Mood, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	m, ok := s.moods[id]
+	if !ok {
+		return nil, datastore.ErrMoodNotFound
+	}
+	return cloneMood(m), nil
+}
+
+func (s *memConfigurationStore) GetMoodsForPersonality(_ context.Context, _, personalityID uuid.UUID) ([]*models.Mood, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []*models.Mood
+	for _, id := range s.byPersonality[personalityID] {
+		out = append(out, cloneMood(s.moods[id]))
+	}
+	return out, nil
+}
+
+func (s *memConfigurationStore) CreateAgentMood(_ context.Context, _, personalityID uuid.UUID, model string, req models.CreateMoodRequest) (*models.Mood, error) {
+	s.createdMoods = append(s.createdMoods, req)
+	s.createdModels = append(s.createdModels, model)
+	return s.addMood(personalityID, models.Mood{Name: req.Name, Description: req.Description, PromptSnippet: req.PromptSnippet, RecommendedModel: model, RitualIDs: req.RitualIDs, TurnSettingValues: req.TurnSettingValues}), nil
+}
+
+func (s *memConfigurationStore) UpdateAgentMood(_ context.Context, _, id uuid.UUID, patch models.AgentModePatch, allowConnectorSkills bool) (*models.Mood, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	m, ok := s.moods[id]
+	if !ok {
+		return nil, datastore.ErrMoodNotFound
+	}
+	s.moodWrites = append(s.moodWrites, patch)
+	s.connectorAllowed = append(s.connectorAllowed, allowConnectorSkills)
+	if patch.Name != nil {
+		m.Name = *patch.Name
+	}
+	if patch.Description != nil {
+		m.Description = *patch.Description
+	}
+	if patch.PromptSnippet != nil {
+		m.PromptSnippet = *patch.PromptSnippet
+	}
+	if patch.RecommendedModel != nil {
+		m.RecommendedModel = *patch.RecommendedModel
+	}
+	if patch.RitualIDs != nil {
+		m.RitualIDs = slices.Clone(*patch.RitualIDs)
+	}
+	return cloneMood(m), nil
+}
+
+func (s *memConfigurationStore) GetRitual(_ context.Context, _, id uuid.UUID) (*models.Ritual, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, ok := s.skills[id]
+	if !ok {
+		return nil, datastore.ErrRitualNotFound
+	}
+	c := *r
+	return &c, nil
+}
+
+func (s *memConfigurationStore) GetRitualBySlug(_ context.Context, _ uuid.UUID, slug string) (*models.Ritual, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, r := range s.skills {
+		if r.Slug == slug {
+			c := *r
+			return &c, nil
+		}
+	}
+	return nil, datastore.ErrRitualNotFound
+}
+
+func (s *memConfigurationStore) ListRitualsInChatScope(_ context.Context, _, personalityID uuid.UUID) ([]*models.Ritual, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []*models.Ritual
+	for _, r := range s.skills {
+		if r.PersonalityID == uuid.Nil || r.PersonalityID == personalityID {
+			c := *r
+			out = append(out, &c)
+		}
+	}
+	return out, nil
+}
+
+func (s *memConfigurationStore) RitualSlugTaken(_ context.Context, _ uuid.UUID, slug string, _ uuid.UUID) (bool, error) {
+	_, err := s.GetRitualBySlug(context.Background(), uuid.Nil, slug)
+	return err == nil, nil
+}
+
+func (s *memConfigurationStore) CreateRitual(_ context.Context, _ uuid.UUID, r models.Ritual) (*models.Ritual, error) {
+	return s.addSkill(r), nil
+}
+
+func (s *memConfigurationStore) UpdateAgentSkill(_ context.Context, _, id uuid.UUID, patch models.AgentSkillPatch) (*models.Ritual, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, ok := s.skills[id]
+	if !ok {
+		return nil, datastore.ErrRitualNotFound
+	}
+	s.skillWrites = append(s.skillWrites, patch)
+	if patch.Name != nil {
+		r.Name = *patch.Name
+	}
+	if patch.Description != nil {
+		r.Description = *patch.Description
+	}
+	if patch.Content != nil {
+		r.Content = *patch.Content
+	}
+	c := *r
+	return &c, nil
+}
+
+func (s *memConfigurationStore) CheckUserCanUseModel(_ context.Context, _, modelID uuid.UUID) error {
+	if s.unusableModels[modelID] {
+		return datastore.ErrExperimentalModelNotAllowed
+	}
+	return nil
+}
+
+func (s *memConfigurationStore) AuditAgentConfiguration(_ context.Context, _, _, id, promptID uuid.UUID, _, tool string, _ models.AgentConfigurationKind, fields []string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.audits = append(s.audits, configurationAudit{tool: tool, id: id, promptID: promptID, fields: fields})
+}
+
+type configurationHarness struct {
+	*approvalHarness
+	store   *memConfigurationStore
+	cooking *models.Mood
+	lists   *models.Ritual
+	slack   *models.Ritual
+}
+
+// newConfigurationHarness: the chat is in the "Cooking" mode, which has the shopping-list skill;
+// a Slack skill (with a connector) is not attached.
+func newConfigurationHarness(t *testing.T) *configurationHarness {
+	t.Helper()
+	h := newApprovalHarness(t, time.Minute)
+	store := newMemConfigurationStore()
+	h.a.testHooks.ConfigurationStore = store
+	personality := h.chatCtx.chat.PersonalityID
+	lists := store.addSkill(models.Ritual{Slug: "shopping-list", Name: "Shopping list", Description: "How we write shopping lists.", Content: "Group by aisle.", PersonalityID: personality})
+	connectors := []uuid.UUID{uuid.New()}
+	slack := store.addSkill(models.Ritual{Slug: "slack-post", Name: "Slack post", Description: "Posting in Slack.", Content: "Be brief.", MCPServerIDs: &connectors})
+	cooking := store.addMood(personality, models.Mood{Name: "Cooking", Description: "Food and meal planning.", PromptSnippet: "Gluten-free household.", RitualIDs: []uuid.UUID{lists.ID}})
+	h.chatCtx.activeMood = cooking
+	return &configurationHarness{approvalHarness: h, store: store, cooking: cooking, lists: lists, slack: slack}
+}
+
+func noPrompt(t *testing.T, h *configurationHarness) {
+	t.Helper()
+	select {
+	case <-h.prompts.created:
+		t.Fatal("an add must not show an approval card")
+	default:
 	}
 }
 
-// An exact allowlist makes any new tool property an intentional, reviewed change.
-func TestConfigurationToolPropertyAllowlist(t *testing.T) {
-	for _, tc := range []struct {
-		spec tools.FunctionToolSpec
-		want []string
-	}{
-		{tools.CreateModeToolSpec, []string{"name", "description", "prompt_snippet", "skill_ids"}},
-		{tools.UpdateModeToolSpec, []string{"mode_id", "name", "description", "prompt_snippet", "skill_ids"}},
-		{tools.CreateSkillToolSpec, []string{"name", "description", "content", "license", "compatibility", "global"}},
-		{tools.UpdateSkillToolSpec, []string{"skill_id", "name", "description", "content", "license", "compatibility"}},
-	} {
-		t.Run(tc.spec.Name, func(t *testing.T) {
-			keys := make([]string, 0, len(tc.spec.Properties))
-			for key := range tc.spec.Properties {
-				keys = append(keys, key)
-			}
-			require.ElementsMatch(t, tc.want, keys)
-		})
+func TestConfigurationTools_AreLoadableApprovalTools(t *testing.T) {
+	for _, spec := range []agenttools.FunctionToolSpec{agenttools.CreateModeToolSpec, agenttools.UpdateModeToolSpec, agenttools.CreateSkillToolSpec, agenttools.UpdateSkillToolSpec} {
+		assert.True(t, agenttools.ToolRequiresApproval(spec.Name), spec.Name)
+		assert.Contains(t, agenttools.LoadableFunctionToolNames(), spec.Name)
+		assert.Contains(t, (&Agent{}).builtinApprovalGatedTools(nil), spec.Name, "runs through the gate")
+		assert.False(t, preApprovableWithoutHuman[spec.Name], "attended turns only, adds included")
 	}
 }
 
-func TestConfigurationFailureReportsSafePhaseAndCode(t *testing.T) {
-	a := &Agent{}
-	const secret = "private SQL payload"
-	for _, tc := range []struct {
-		name string
-		err  error
-		want string
-	}{
-		{"save", a.configurationSaveError("create_mode", errors.New(secret)), "[save/save_unconfirmed]"},
-		{"lookup", a.configurationLookupError("create_mode", errors.New(secret), "model unavailable"), "[lookup/lookup_failed]"},
-		{"storage lookup", a.configurationSaveError("update_mode", &datastore.AgentConfigurationStorageError{Phase: "lookup", Cause: errors.New(secret)}), "[lookup/lookup_failed]"},
-		{"storage begin", a.configurationSaveError("update_mode", &datastore.AgentConfigurationStorageError{Phase: "begin", Cause: errors.New(secret)}), "[save/transaction_start_failed]"},
-		{"storage write", a.configurationSaveError("update_skill", &datastore.AgentConfigurationStorageError{Phase: "write", Cause: errors.New(secret)}), "[save/write_failed]"},
-		{"storage readback", a.configurationSaveError("update_skill", &datastore.AgentConfigurationStorageError{Phase: "readback", Cause: errors.New(secret)}), "[save/readback_failed]"},
-		{"storage commit", a.configurationSaveError("update_skill", &datastore.AgentConfigurationStorageError{Phase: "commit", Cause: errors.New(secret)}), "[save/commit_unconfirmed]"},
-		{"wrapped sentinel", a.configurationSaveError("update_skill", fmt.Errorf("%s: %w", secret, datastore.ErrRitualNotFound)), "[lookup/skill_not_found]"},
-		{"limit", a.configurationSaveError("update_mode", datastore.ErrAgentModeSkillLimit), "[validation/skill_limit]"},
-		{"unclassified", errors.New(secret), "[operation/unexpected_failure]"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			err := a.reportConfigurationFailure(nil, "update_mode", tc.err)
-			require.ErrorContains(t, err, tc.want)
-			require.NotContains(t, err.Error(), secret)
-		})
-	}
-	_, err := parseConfigurationArgs([]byte("{\"name\":?}"), tools.CreateModeToolSpec)
-	var failure *configurationError
-	require.ErrorAs(t, err, &failure)
-	require.Equal(t, "invalid_json", failure.code)
-	require.NotNil(t, failure.cause)
-	require.ErrorContains(t, a.reportConfigurationFailure(nil, "create_mode", err), "[validation/invalid_json]")
-	require.ErrorIs(t, a.reportConfigurationFailure(nil, "update_mode", context.Canceled), context.Canceled)
+func TestUpdateMode_AppendToActiveModeAsksNobody(t *testing.T) {
+	h := newConfigurationHarness(t)
+	o := wait(t, h.call(t, context.Background(), agenttools.UpdateModeToolSpec.Name, map[string]any{
+		"context_append": "Partner is pregnant: no raw fish or unpasteurised cheese.",
+	}))
+	require.NoError(t, o.err)
+	noPrompt(t, h)
+	res := decode(t, o.out)
+	assert.Equal(t, "updated", res["status"])
+	assert.Equal(t, false, res["approved"])
+	assert.Equal(t, "Gluten-free household.\nPartner is pregnant: no raw fish or unpasteurised cheese.", h.store.mood(h.cooking.ID).PromptSnippet)
+	require.Len(t, h.store.audits, 1)
+	assert.Equal(t, uuid.Nil, h.store.audits[0].promptID)
+	assert.Equal(t, []string{"context"}, h.store.audits[0].fields)
+	assert.Equal(t, []bool{false}, h.store.connectorAllowed, "an unapproved write may not bring connectors in")
 }
 
-func TestSkillPatchReportsSpecificTextValidation(t *testing.T) {
-	args, err := parseConfigurationArgs([]byte("{\"name\":\"<tag>\",\"description\":\"test\",\"content\":\"test\"}"), tools.CreateSkillToolSpec)
+func TestUpdateMode_AppendLandsOnTheContextAsItIsNow(t *testing.T) {
+	h := newConfigurationHarness(t)
+	// The person edits the mode after the turn started; the add goes on their version.
+	_, err := h.store.UpdateAgentMood(context.Background(), uuid.Nil, h.cooking.ID, models.AgentModePatch{PromptSnippet: ptr("Gluten-free and dairy-free household.")}, false)
 	require.NoError(t, err)
-	_, err = parseAgentSkillPatch(args)
-	require.ErrorContains(t, err, "name cannot contain XML or HTML tags")
-
-	raw := fmt.Sprintf("{\"name\":%q,\"description\":\"test\",\"content\":\"test\"}", strings.Repeat("a", skills.MaxNameLen+1))
-	args, err = parseConfigurationArgs([]byte(raw), tools.CreateSkillToolSpec)
-	require.NoError(t, err)
-	_, err = parseAgentSkillPatch(args)
-	require.ErrorContains(t, err, "name exceeds")
+	o := wait(t, h.call(t, context.Background(), agenttools.UpdateModeToolSpec.Name, map[string]any{"context_append": "Likes spicy food."}))
+	require.NoError(t, o.err)
+	assert.Equal(t, "Gluten-free and dairy-free household.\nLikes spicy food.", h.store.mood(h.cooking.ID).PromptSnippet)
 }
 
-func TestConfigurationDiagnosticLogDoesNotExposeCause(t *testing.T) {
-	core, logs := observer.New(zap.WarnLevel)
-	a := &Agent{logger: zap.New(core)}
-	const private = "private raw SQL value"
-	err := a.reportConfigurationFailure(nil, "create_skill", a.configurationSaveError("create_skill", fmt.Errorf("wrapped: %w", errors.New(private))))
-	require.ErrorContains(t, err, "[save/save_unconfirmed]")
-	entries := logs.All()
-	require.Len(t, entries, 1)
-	fields := entries[0].ContextMap()
-	require.Equal(t, "save", fields["phase"])
-	require.Equal(t, "save_unconfirmed", fields["code"])
-	require.Equal(t, "create_skill", fields["tool"])
-	require.Contains(t, fields, "cause_type")
-	require.NotContains(t, fmt.Sprint(fields), private)
+func TestUpdateMode_AppendOfWhatIsThereChangesNothing(t *testing.T) {
+	h := newConfigurationHarness(t)
+	o := wait(t, h.call(t, context.Background(), agenttools.UpdateModeToolSpec.Name, map[string]any{"context_append": "Gluten-free household."}))
+	require.Error(t, o.err)
+	assert.Contains(t, o.err.Error(), "nothing would change")
+	assert.Empty(t, h.store.moodWrites)
 }
 
-func TestConfigurationCauseTypesTracksNestedErrors(t *testing.T) {
-	const secret = "private error message"
-	nested := fmt.Errorf("outer: %w", &datastore.AgentConfigurationStorageError{
-		Phase: "write",
-		Cause: fmt.Errorf("inner: %w", errors.New(secret)),
+func TestUpdateMode_AttachingASkillAsksNobodyUnlessItBringsConnectors(t *testing.T) {
+	h := newConfigurationHarness(t)
+	plain := h.store.addSkill(models.Ritual{Slug: "meal-plan", Name: "Meal plan", Description: "Weekly meal plans.", Content: "Seven dinners."})
+	o := wait(t, h.call(t, context.Background(), agenttools.UpdateModeToolSpec.Name, map[string]any{"add_skills": []string{"meal-plan"}}))
+	require.NoError(t, o.err)
+	noPrompt(t, h)
+	assert.Equal(t, []uuid.UUID{h.lists.ID, plain.ID}, h.store.mood(h.cooking.ID).RitualIDs)
+
+	ch := h.call(t, context.Background(), agenttools.UpdateModeToolSpec.Name, map[string]any{"add_skills": []string{"slack-post"}})
+	p := nextPrompt(t, h.prompts)
+	assert.Equal(t, "Change the mode “Cooking”", p.Payload.Title)
+	require.Len(t, p.Payload.Changes, 1)
+	assert.Equal(t, "Slack post (slack-post)", p.Payload.Changes[0].After)
+	h.answer(t, p, models.AgentPromptResponse{Action: models.AgentPromptAccept})
+	require.NoError(t, wait(t, ch).err)
+	assert.Contains(t, h.store.mood(h.cooking.ID).RitualIDs, h.slack.ID)
+	assert.Equal(t, []bool{false, true}, h.store.connectorAllowed)
+	assert.Equal(t, p.ID, h.store.audits[1].promptID)
+}
+
+func TestUpdateMode_EditsNeedApprovalAndShowBeforeAndAfter(t *testing.T) {
+	h := newConfigurationHarness(t)
+	ch := h.call(t, context.Background(), agenttools.UpdateModeToolSpec.Name, map[string]any{
+		"mode":          "cooking",
+		"context_edits": []map[string]string{{"find": "Gluten-free household.", "replace": "Gluten-free household (coeliac: no cross-contamination)."}},
+		"description":   "Food, recipes and meal planning.",
 	})
-	types := configurationCauseTypes(nested)
-	require.Len(t, types, 4)
-	require.Contains(t, types, "*datastore.AgentConfigurationStorageError")
-	require.NotContains(t, fmt.Sprint(types), secret)
+	p := nextPrompt(t, h.prompts)
+	assert.Empty(t, h.store.moodWrites, "nothing is written before the answer")
+	require.Len(t, p.Payload.Changes, 2)
+	assert.Equal(t, "description", p.Payload.Changes[0].Field)
+	assert.Equal(t, "Food and meal planning.", *p.Payload.Changes[0].Before)
+	assert.Equal(t, "context", p.Payload.Changes[1].Field)
+	assert.Equal(t, "Gluten-free household.", *p.Payload.Changes[1].Before)
+	assert.True(t, p.Payload.Changes[1].Long)
 
-	joined := errors.Join(nested, errors.New(secret))
-	require.Len(t, configurationCauseTypes(joined), 6)
-	var deep error = errors.New(secret)
-	for i := 0; i < 30; i++ {
-		deep = fmt.Errorf("wrap: %w", deep)
+	h.answer(t, p, models.AgentPromptResponse{Action: models.AgentPromptDecline, Note: "keep it short"})
+	res := decode(t, wait(t, ch).out)
+	assert.Equal(t, "declined", res["status"])
+	assert.Empty(t, h.store.moodWrites)
+}
+
+func TestUpdateMode_ApprovedEditIsRefusedWhenTheModeMovedOn(t *testing.T) {
+	h := newConfigurationHarness(t)
+	ch := h.call(t, context.Background(), agenttools.UpdateModeToolSpec.Name, map[string]any{
+		"context_edits": []map[string]string{{"find": "Gluten-free", "replace": "Wheat-free"}},
+	})
+	p := nextPrompt(t, h.prompts)
+	_, err := h.store.UpdateAgentMood(context.Background(), uuid.Nil, h.cooking.ID, models.AgentModePatch{PromptSnippet: ptr("Vegetarian household.")}, false)
+	require.NoError(t, err)
+	h.answer(t, p, models.AgentPromptResponse{Action: models.AgentPromptAccept})
+	res := decode(t, wait(t, ch).out)
+	assert.Equal(t, "conflict", res["status"])
+	assert.Equal(t, "Vegetarian household.", h.store.mood(h.cooking.ID).PromptSnippet)
+}
+
+func TestUpdateMode_ModelChangeToAutoNeedsApproval(t *testing.T) {
+	h := newConfigurationHarness(t)
+	h.store.mu.Lock()
+	h.store.moods[h.cooking.ID].RecommendedModel = uuid.NewString()
+	h.store.mu.Unlock()
+	ch := h.call(t, context.Background(), agenttools.UpdateModeToolSpec.Name, map[string]any{"model": "auto"})
+	p := nextPrompt(t, h.prompts)
+	require.Len(t, p.Payload.Changes, 1)
+	assert.Equal(t, "Auto (the thread's model)", p.Payload.Changes[0].After)
+	h.answer(t, p, models.AgentPromptResponse{Action: models.AgentPromptAccept})
+	require.NoError(t, wait(t, ch).err)
+	assert.Empty(t, h.store.mood(h.cooking.ID).RecommendedModel)
+}
+
+func TestUpdateMode_OutsideAModeNamesTheModes(t *testing.T) {
+	h := newConfigurationHarness(t)
+	h.chatCtx.activeMood = nil
+	o := wait(t, h.call(t, context.Background(), agenttools.UpdateModeToolSpec.Name, map[string]any{"context_append": "x"}))
+	require.Error(t, o.err)
+	assert.Contains(t, o.err.Error(), `"Cooking"`)
+}
+
+func TestCreateMode_SavedOnlyOnceApproved(t *testing.T) {
+	h := newConfigurationHarness(t)
+	h.chatCtx.resolvedModelID = uuid.New()
+	h.chatCtx.turnSettings.AgentLoop = models.AgentLoopAdvanced
+	ch := h.call(t, context.Background(), agenttools.CreateModeToolSpec.Name, map[string]any{
+		"name":        "System design",
+		"description": "Designing software systems and architecture.",
+		"context":     "Prefers boring technology.",
+		"skills":      []string{"shopping-list"},
+	})
+	p := nextPrompt(t, h.prompts)
+	assert.Empty(t, h.store.createdMoods)
+	assert.Equal(t, "Create the mode “System design”", p.Payload.Title)
+	fields := map[string]string{}
+	for _, c := range p.Payload.Changes {
+		fields[c.Field] = c.After
 	}
-	require.Len(t, configurationCauseTypes(deep), 16)
+	assert.Equal(t, "Advanced", fields["agent_loop"])
+	assert.Equal(t, "Shopping list (shopping-list)", fields["skills"])
+
+	h.answer(t, p, models.AgentPromptResponse{Action: models.AgentPromptAccept})
+	res := decode(t, wait(t, ch).out)
+	assert.Equal(t, "created", res["status"])
+	require.Len(t, h.store.createdMoods, 1)
+	assert.Equal(t, h.chatCtx.resolvedModelID.String(), h.store.createdModels[0], "the turn's model by default")
+	assert.Equal(t, models.AgentLoopAdvanced, *h.store.createdMoods[0].AgentLoop)
+	assert.Equal(t, []uuid.UUID{h.lists.ID}, h.store.createdMoods[0].RitualIDs)
+	moods, _ := h.store.GetMoodsForPersonality(context.Background(), uuid.Nil, h.chatCtx.chat.PersonalityID)
+	assert.Len(t, moods, 2, "attached to this personality")
+	assert.Equal(t, p.ID, h.store.audits[0].promptID)
+}
+
+func TestCreateMode_RefusesADuplicateName(t *testing.T) {
+	h := newConfigurationHarness(t)
+	o := wait(t, h.call(t, context.Background(), agenttools.CreateModeToolSpec.Name, map[string]any{"name": "cooking", "description": "Food."}))
+	require.Error(t, o.err)
+	assert.Contains(t, o.err.Error(), "update_mode")
+}
+
+func TestCreateSkill_AttachesToTheCurrentModeOnceApproved(t *testing.T) {
+	h := newConfigurationHarness(t)
+	ch := h.call(t, context.Background(), agenttools.CreateSkillToolSpec.Name, map[string]any{
+		"name":           "Meal prep",
+		"description":    "Planning a week of meal prep.",
+		"content":        "1. Pick five dinners.\n2. Shop on Sunday.",
+		"attach_to_mode": "current",
+	})
+	p := nextPrompt(t, h.prompts)
+	assert.Equal(t, "Save the skill “Meal prep”", p.Payload.Title)
+	h.answer(t, p, models.AgentPromptResponse{Action: models.AgentPromptAccept})
+	res := decode(t, wait(t, ch).out)
+	assert.Equal(t, "meal-prep", res["slug"])
+	assert.Equal(t, "Cooking", res["mode"])
+	created, err := h.store.GetRitualBySlug(context.Background(), uuid.Nil, "meal-prep")
+	require.NoError(t, err)
+	assert.Equal(t, h.chatCtx.chat.PersonalityID, created.PersonalityID, "this personality's unless global")
+	assert.Contains(t, h.store.mood(h.cooking.ID).RitualIDs, created.ID)
+}
+
+func TestCreateSkill_RefusesATakenSlug(t *testing.T) {
+	h := newConfigurationHarness(t)
+	o := wait(t, h.call(t, context.Background(), agenttools.CreateSkillToolSpec.Name, map[string]any{"name": "Shopping list", "description": "x", "content": "y"}))
+	require.Error(t, o.err)
+	assert.Contains(t, o.err.Error(), "update_skill")
+}
+
+func TestUpdateSkill_AppendAsksNobodyEditsAsk(t *testing.T) {
+	h := newConfigurationHarness(t)
+	o := wait(t, h.call(t, context.Background(), agenttools.UpdateSkillToolSpec.Name, map[string]any{"skill": "shopping-list", "content_append": "Put frozen food last."}))
+	require.NoError(t, o.err)
+	noPrompt(t, h)
+	got, _ := h.store.GetRitual(context.Background(), uuid.Nil, h.lists.ID)
+	assert.Equal(t, "Group by aisle.\n\nPut frozen food last.", got.Content)
+
+	ch := h.call(t, context.Background(), agenttools.UpdateSkillToolSpec.Name, map[string]any{
+		"skill":         "Shopping list",
+		"content_edits": []map[string]string{{"find": "Group by aisle.", "replace": "Group by store section."}},
+	})
+	p := nextPrompt(t, h.prompts)
+	require.Len(t, p.Payload.Changes, 1)
+	assert.Equal(t, "Group by store section.\n\nPut frozen food last.", p.Payload.Changes[0].After)
+	h.answer(t, p, models.AgentPromptResponse{Action: models.AgentPromptAccept})
+	require.NoError(t, wait(t, ch).err)
+	got, _ = h.store.GetRitual(context.Background(), uuid.Nil, h.lists.ID)
+	assert.Equal(t, "Group by store section.\n\nPut frozen food last.", got.Content)
+}
+
+func TestUpdateSkill_MissedFindShowsTheInstructions(t *testing.T) {
+	h := newConfigurationHarness(t)
+	o := wait(t, h.call(t, context.Background(), agenttools.UpdateSkillToolSpec.Name, map[string]any{
+		"skill": "shopping-list", "content_edits": []map[string]string{{"find": "Sort alphabetically", "replace": "x"}},
+	}))
+	require.Error(t, o.err)
+	assert.True(t, errors.Is(o.err, agenttools.ErrPromptEditNoMatch))
+	assert.Contains(t, o.err.Error(), "Group by aisle.")
+}
+
+func TestConfigurationTools_RefusedInASandbox(t *testing.T) {
+	h := newConfigurationHarness(t)
+	h.chatCtx.chat.ContextScope = models.ContextScopeSandbox
+	o := wait(t, h.call(t, context.Background(), agenttools.UpdateModeToolSpec.Name, map[string]any{"context_append": "x"}))
+	require.ErrorIs(t, o.err, errConfigurationSandboxed)
+	assert.Empty(t, h.store.moodWrites)
+}
+
+func TestConfigurationTools_NobodyToAskMeansNoWrite(t *testing.T) {
+	h := newConfigurationHarness(t)
+	h.chatCtx.promptJob = nil
+	o := wait(t, h.call(t, context.Background(), agenttools.UpdateModeToolSpec.Name, map[string]any{"context_append": "x"}))
+	require.ErrorIs(t, o.err, errApprovalUnavailable)
+	assert.Empty(t, h.store.moodWrites)
+}
+
+func TestModeBlock_AsksToKeepTheModeCurrent(t *testing.T) {
+	empty := &models.Mood{Name: "Cooking"}
+	assert.Empty(t, formatMoodContextBlock(empty, nil, moodContextOptions{}), "an empty mode adds nothing without the tools")
+	block := formatMoodContextBlock(empty, nil, moodContextOptions{AuthoringAvailable: true})
+	assert.Contains(t, block, "This mode has no context yet.")
+	assert.Contains(t, block, modeUpkeepNote)
+	full := formatMoodContextBlock(&models.Mood{Name: "Cooking", PromptSnippet: "Gluten-free."}, nil, moodContextOptions{AuthoringAvailable: true})
+	assert.Less(t, strings.Index(full, "Gluten-free."), strings.Index(full, modeUpkeepNote), "the note follows the context")
+	assert.NotContains(t, full, "no context yet")
+}
+
+func TestConfigurationDeveloperNote(t *testing.T) {
+	offered := turnToolPolicy{toolsEnabled: true, disabledTools: map[string]bool{}}
+	chat := &chatContext{chat: &models.Chat{}}
+	note := configurationDeveloperNote(offered, chat)
+	assert.Contains(t, note, "create_skill")
+	assert.NotContains(t, note, "create_mode", "modes only come up in auto mode or inside a mode")
+
+	chat.chat.IsAutoMood = true
+	assert.Contains(t, configurationDeveloperNote(offered, chat), "create_mode")
+
+	off := turnToolPolicy{toolsEnabled: true, disabledTools: map[string]bool{
+		agenttools.CreateSkillToolSpec.Name: true, agenttools.CreateModeToolSpec.Name: true,
+	}}
+	assert.Empty(t, configurationDeveloperNote(off, chat))
 }

@@ -253,7 +253,11 @@ func (a *Agent) applyEnableConnectorsPolicy(ctx context.Context, chatCtx *chatCo
 
 // offersEnableConnectors reports whether the turn offers enable_connectors.
 func (p turnToolPolicy) offersEnableConnectors() bool {
-	name := agenttools.EnableConnectorsToolSpec.Name
+	return p.offersTool(agenttools.EnableConnectorsToolSpec.Name)
+}
+
+// offersTool reports whether the turn offers the named catalog tool (loaded or loadable).
+func (p turnToolPolicy) offersTool(name string) bool {
 	return p.toolsEnabled && p.toolAllowed(name) && !p.disabledTools[name]
 }
 

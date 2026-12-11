@@ -17,8 +17,8 @@ import (
 )
 
 // ErrAgentModeSkillNeedsManualAttachment distinguishes valid connector-bearing skills
-// from nonexistent or inaccessible skills. Only the user may attach a new one to a mode.
-// Both CreateAgentMood and UpdateAgentMood can return this error.
+// from nonexistent or inaccessible skills. An agent attaches a new one to a mode only with
+// the person's approval (allowConnectorSkills); UpdateAgentMood returns this error otherwise.
 var ErrAgentModeSkillNeedsManualAttachment = errors.New("attach connector-bearing skill manually in mode settings")
 
 // ErrAgentModeSkillLimit rejects oversized attachment lists before querying storage.
@@ -60,12 +60,13 @@ func (d *Datastore) rollbackAgentConfiguration(tx *ent.Tx) {
 	}
 }
 
-// checkAgentModeSkills prevents a mode authoring call from bringing new connector-bearing
-// skills into scope indirectly. Existing attached skills may be retained or removed.
+// checkAgentModeSkills checks that every skill is the owner's, and, unless allowConnectorSkills
+// (the person approved the change), that the call brings no new connector-bearing skill into
+// scope indirectly. Existing attached skills may be retained or removed.
 // SECURITY: existing must be the complete, authoritative set of attached skill IDs read
 // from the owned mode in this same transaction, never from caller input, a cache, or a
 // filtered listing. Pass nil only when creating a mode that has no existing attachments.
-func checkAgentModeSkills(ctx context.Context, tx *ent.Tx, userID uuid.UUID, ids, existing []uuid.UUID) error {
+func checkAgentModeSkills(ctx context.Context, tx *ent.Tx, userID uuid.UUID, ids, existing []uuid.UUID, allowConnectorSkills bool) error {
 	if err := checkAgentModeSkillLimit(ids); err != nil {
 		return err
 	}
@@ -79,6 +80,9 @@ func checkAgentModeSkills(ctx context.Context, tx *ent.Tx, userID uuid.UUID, ids
 	if len(rows) != len(ids) {
 		return ErrRitualNotFound
 	}
+	if allowConnectorSkills {
+		return nil
+	}
 	already := make(map[uuid.UUID]bool, len(existing))
 	for _, id := range existing {
 		already[id] = true
@@ -91,11 +95,11 @@ func checkAgentModeSkills(ctx context.Context, tx *ent.Tx, userID uuid.UUID, ids
 	return nil
 }
 
-// UpdateAgentMood is a field-specific update: it never writes the model, reasoning effort
-// or loop, even if a concurrent manual update changes them after our read.
-// Like CreateAgentMood, it can return ErrAgentModeSkillLimit, ErrRitualNotFound or
+// UpdateAgentMood is a field-specific update: it writes only the patch's fields (never the
+// reasoning effort or loop), so a concurrent manual update to any other field is kept.
+// It can return ErrAgentModeSkillLimit, ErrRitualNotFound or
 // ErrAgentModeSkillNeedsManualAttachment before writing any requested changes.
-func (d *Datastore) UpdateAgentMood(ctx context.Context, userID, id uuid.UUID, patch models.AgentModePatch) (*models.Mood, error) {
+func (d *Datastore) UpdateAgentMood(ctx context.Context, userID, id uuid.UUID, patch models.AgentModePatch, allowConnectorSkills bool) (*models.Mood, error) {
 	if patch.RitualIDs != nil {
 		if err := checkAgentModeSkillLimit(*patch.RitualIDs); err != nil {
 			return nil, err
@@ -123,13 +127,16 @@ func (d *Datastore) UpdateAgentMood(ctx context.Context, userID, id uuid.UUID, p
 	if patch.PromptSnippet != nil {
 		update.SetPromptSnippet(*patch.PromptSnippet)
 	}
+	if patch.RecommendedModel != nil {
+		update.SetRecommendedModel(*patch.RecommendedModel)
+	}
 	if patch.RitualIDs != nil {
 		// Use the complete relationship from the authoritative owner-scoped query above.
 		old := make([]uuid.UUID, 0, len(row.Edges.Rituals))
 		for _, skill := range row.Edges.Rituals {
 			old = append(old, skill.ID)
 		}
-		if err := checkAgentModeSkills(ctx, tx, userID, *patch.RitualIDs, old); err != nil {
+		if err := checkAgentModeSkills(ctx, tx, userID, *patch.RitualIDs, old, allowConnectorSkills); err != nil {
 			return nil, err
 		}
 		update.ClearRituals().AddRitualIDs((*patch.RitualIDs)...)
@@ -214,15 +221,20 @@ func (d *Datastore) UpdateAgentSkill(ctx context.Context, userID, id uuid.UUID, 
 }
 
 // AuditAgentConfiguration records successful configuration writes without copying instructions.
+// promptID is the person's approval, or uuid.Nil for an add that needed none.
 // Like the other agent audit helpers, this is best-effort after commit: writeAuditLog
 // logs storage failures, but they must not turn an already committed save into a retry.
 // The agent supplies a bounded post-commit context; writeAuditLog uses it for the database call.
-func (d *Datastore) AuditAgentConfiguration(ctx context.Context, userID, chatID, id uuid.UUID, turnID, tool string, kind models.AgentConfigurationKind, fields []string) {
+func (d *Datastore) AuditAgentConfiguration(ctx context.Context, userID, chatID, id, promptID uuid.UUID, turnID, tool string, kind models.AgentConfigurationKind, fields []string) {
+	metadata := map[string]any{"kind": kind, "chat_id": chatID.String(), "turn_id": turnID, "id": id.String(), "fields": fields, "approved": promptID != uuid.Nil}
+	if promptID != uuid.Nil {
+		metadata["prompt_id"] = promptID.String()
+	}
 	d.writeAuditLog(ctx, auditEntry{
 		Category:      "configuration",
 		Action:        tool,
 		Message:       "agent saved configuration",
 		SubjectUserID: &userID,
-		Metadata:      map[string]any{"kind": kind, "chat_id": chatID.String(), "turn_id": turnID, "id": id.String(), "fields": fields},
+		Metadata:      metadata,
 	})
 }

@@ -22,18 +22,9 @@ import (
 // has delivered its candidates.
 
 // liveUserOnlyTools are offered only on a turn the person is there for (an interactive web turn,
-// one with a promptJob). Expression candidates need a person to act on them;
-// configuration tools save account-wide behavior directly and are intentionally limited
-// to attended requests, even though they do not require an approval prompt.
-var liveUserOnlyTools = []string{
-	agenttools.GenerateExpressionsToolSpec.Name,
-	// Security policy: these persist account configuration without a confirmation card.
-	// The handler also refuses unattended turns; keep both enforcement layers.
-	agenttools.CreateModeToolSpec.Name,
-	agenttools.UpdateModeToolSpec.Name,
-	agenttools.CreateSkillToolSpec.Name,
-	agenttools.UpdateSkillToolSpec.Name,
-}
+// one with a promptJob): their result is something the person acts on in the chat, so a scheduled
+// run, a webhook or a relay-driven turn would leave it waiting for nobody.
+var liveUserOnlyTools = []string{agenttools.GenerateExpressionsToolSpec.Name}
 
 // disableLiveUserOnlyToolsWithoutHuman leaves liveUserOnlyTools out of a turn nobody is there for.
 // The handlers refuse there too.

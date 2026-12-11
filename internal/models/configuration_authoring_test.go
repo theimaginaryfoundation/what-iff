@@ -23,10 +23,11 @@ func TestAgentConfigurationPatchFieldAllowlist(t *testing.T) {
 			name: "mode",
 			typ:  reflect.TypeOf(AgentModePatch{}),
 			want: map[string]reflect.Type{
-				"Name":          stringPointer,
-				"Description":   stringPointer,
-				"PromptSnippet": stringPointer,
-				"RitualIDs":     reflect.TypeOf((*[]uuid.UUID)(nil)),
+				"Name":             stringPointer,
+				"Description":      stringPointer,
+				"PromptSnippet":    stringPointer,
+				"RecommendedModel": stringPointer,
+				"RitualIDs":        reflect.TypeOf((*[]uuid.UUID)(nil)),
 			},
 		},
 		{
