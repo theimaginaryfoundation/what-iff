@@ -276,6 +276,34 @@ describe('WelcomePageComponent', () => {
     expect(el.querySelector('[role="alert"]')).not.toBeNull();
   });
 
+  it('offers a retry instead of leaving when onboarding could not be read', async () => {
+    onboarding.load.mockReturnValueOnce(of({ status: '', starter_personality_id: null, unreachable: true }));
+    const el = await render();
+    fixture.detectChanges();
+
+    expect(el.querySelector('[data-testid="welcome-load-failed"]')).not.toBeNull();
+    expect(router.navigate).not.toHaveBeenCalledWith(['/chat'], expect.anything());
+    expect(el.querySelector('[data-testid="welcome-signout"]')).not.toBeNull();
+
+    (el.querySelector('[data-testid="welcome-retry"] button') as HTMLButtonElement).click();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(el.querySelector('[data-testid="welcome-load-failed"]')).toBeNull();
+    expect(el.querySelector('[data-testid="welcome-category-work"]')).not.toBeNull();
+  });
+
+  it('can still go to the wizard when onboarding could not be read, even if there is none to skip', async () => {
+    onboarding.load.mockReturnValueOnce(of({ status: '', starter_personality_id: null, unreachable: true }));
+    onboarding.skip.mockReturnValue(throwError(() => new HttpErrorResponse({ status: 404 })));
+    const el = await render();
+    fixture.detectChanges();
+    (el.querySelector('[data-testid="welcome-skip"] button') as HTMLButtonElement).click();
+
+    await vi.waitFor(() =>
+      expect(router.navigate).toHaveBeenCalledWith(['/personality'], { queryParams: { setup: '1' }, replaceUrl: true }),
+    );
+  });
+
   it('leaves for the chat when onboarding is not pending', async () => {
     await render({ status: 'chosen', starter_personality_id: 'p-1' });
     expect(router.navigate).toHaveBeenCalledWith(['/chat'], { replaceUrl: true });

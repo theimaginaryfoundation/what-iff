@@ -44,6 +44,18 @@ import { IntroChatService } from '../chat/intro/intro-chat.service';
         </div>
         @if (loading()) {
           <p class="welcome__muted">Loading…</p>
+        } @else if (loadFailed()) {
+          <h1 #heading tabindex="-1">Getting you started</h1>
+          <p class="welcome__error" role="alert" data-testid="welcome-load-failed">We couldn't load your starters just now.</p>
+          @if (error(); as message) {
+            <p class="welcome__error" role="alert">{{ message }}</p>
+          }
+          <div class="welcome__footer welcome__footer--row">
+            <ui-button variant="primary" size="md" [disabled]="skipping()" (activate)="retryLoad()" data-testid="welcome-retry">Try again</ui-button>
+            <ui-button variant="secondary" size="md" [loading]="skipping()" (activate)="skip()" data-testid="welcome-skip">
+              I'll set things up myself
+            </ui-button>
+          </div>
         } @else if (catalogue(); as cat) {
           @if (category(); as cat2) {
             <button type="button" class="welcome__back" (click)="back()" [disabled]="!!choosing()" data-testid="welcome-back">
@@ -254,6 +266,10 @@ import { IntroChatService } from '../chat/intro/intro-chat.service';
       justify-content: center;
       margin-top: 1rem;
     }
+    .welcome__footer--row {
+      flex-wrap: wrap;
+      gap: 0.75rem;
+    }
     .welcome__topbar {
       align-items: center;
       display: flex;
@@ -279,6 +295,8 @@ export class WelcomePageComponent implements OnInit {
   private readonly injector = inject(Injector);
 
   readonly loading = signal(true);
+  /** Onboarding could not be read (the server or network is having a moment): offer a retry. */
+  readonly loadFailed = signal(false);
   readonly catalogue = signal<OnboardingCatalogue | null>(null);
   /** The chosen category lives in the URL, so the browser's back button steps back to the list. */
   private readonly categoryId = toSignal(this.route.queryParamMap.pipe(map(params => params.get('category'))), { initialValue: null });
@@ -306,7 +324,25 @@ export class WelcomePageComponent implements OnInit {
 
   async ngOnInit(): Promise<void> {
     void this.checkForPersonalities();
+    await this.loadCatalogue();
+  }
+
+  /** Reads onboarding again after a failed read. */
+  async retryLoad(): Promise<void> {
+    this.error.set(null);
+    this.loadFailed.set(false);
+    this.loading.set(true);
+    await this.loadCatalogue();
+  }
+
+  private async loadCatalogue(): Promise<void> {
     const state = await firstValueFrom(this.onboarding.load());
+    if (state.unreachable) {
+      // Leaving would land a brand-new account in the wizard, past the chooser it should get.
+      this.loadFailed.set(true);
+      this.loading.set(false);
+      return;
+    }
     if (state.status !== 'pending' || !state.catalogue?.categories?.length) {
       // Nothing to choose (already chose, skipped, or never offered): the app's guard decides.
       await this.router.navigate(['/chat'], { replaceUrl: true });
@@ -364,7 +400,8 @@ export class WelcomePageComponent implements OnInit {
       await firstValueFrom(this.onboarding.skip());
       return true;
     } catch (err) {
-      if (err instanceof HttpErrorResponse && err.status === 409) return true;
+      // 409: chosen or skipped elsewhere. 404: this deployment has no onboarding to skip.
+      if (err instanceof HttpErrorResponse && (err.status === 409 || err.status === 404)) return true;
       this.error.set("We couldn't save that just now. Try again, or sign out.");
       return false;
     }

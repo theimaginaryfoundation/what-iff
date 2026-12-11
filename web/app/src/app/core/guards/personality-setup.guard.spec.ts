@@ -93,6 +93,14 @@ describe('personalitySetupGuard', () => {
         expect((value as UrlTree).toString()).toBe('/personality?setup=1');
     });
 
+    it('sends a new account to the chooser, which offers a retry, when onboarding could not be read', async () => {
+        personalityService.listPersonalities.mockReturnValue(of({ results: [], total_count: 0, page: 1 }));
+        onboarding.load.mockReturnValue(of({ status: '', starter_personality_id: null, unreachable: true }));
+
+        const value = await runGuard('/chat');
+        expect((value as UrlTree).toString()).toBe('/welcome');
+    });
+
     it('does not read onboarding once a personality exists', async () => {
         personalityService.listPersonalities.mockReturnValue(of({ results: [{ id: 'p-1' } as any], total_count: 1, page: 1 }));
 

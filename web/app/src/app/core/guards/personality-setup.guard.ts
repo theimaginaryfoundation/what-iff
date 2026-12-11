@@ -33,7 +33,9 @@ function isExemptPath(url: string | undefined | null): boolean {
 /**
  * Ensures users with zero personalities get somewhere they can make or choose one before using
  * chat and other app features: the starter chooser (`/welcome`) while new-account onboarding is
- * pending (ADR 0x057), otherwise the personalities page in setup mode (the wizard).
+ * pending (ADR 0x057), otherwise the personalities page in setup mode (the wizard). When
+ * onboarding could not be read, the chooser too: it says so and offers a retry, the wizard and
+ * signing out, where the wizard would quietly skip a brand-new account's chooser.
  */
 export const personalitySetupGuard: CanActivateChildFn = (_route, state) => {
   if (isExemptPath(state.url ?? '')) {
@@ -55,7 +57,11 @@ export const personalitySetupGuard: CanActivateChildFn = (_route, state) => {
       // Only an account with no personality pays for this read.
       return onboarding
         .load()
-        .pipe(map(o => (o.status === 'pending' && o.catalogue?.categories?.length ? router.createUrlTree(['/welcome']) : wizard())));
+        .pipe(
+          map(o =>
+            o.unreachable || (o.status === 'pending' && o.catalogue?.categories?.length) ? router.createUrlTree(['/welcome']) : wizard(),
+          ),
+        );
     }),
     catchError(err => {
       console.error('personalitySetupGuard: failed to load personalities', err);

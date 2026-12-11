@@ -38,7 +38,10 @@ export class IntroChatService {
     const known = this.onboarding.state();
     if (this.startersRequested || (known && known.status !== 'pending')) return;
     this.startersRequested = true;
-    this.onboarding.load().subscribe();
+    this.onboarding.load().subscribe(state => {
+      // Not read this time: ask again on the next visit.
+      if (state.unreachable) this.startersRequested = false;
+    });
   }
 
   /** Starters already tried in this app session, so a failure is not retried on every visit. */
