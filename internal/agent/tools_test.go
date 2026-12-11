@@ -133,3 +133,13 @@ func TestGetAvailableToolsGuidesFollowWebSearchMode(t *testing.T) {
 		assert.NotEmpty(t, guide, "%s should have a tooltip guide", name)
 	}
 }
+
+func TestGetAvailableToolsCarriesTheirGroup(t *testing.T) {
+	groups := map[string]string{}
+	for _, m := range GetAvailableTools(context.Background(), true) {
+		groups[m.Name] = m.Group
+	}
+	require.Equal(t, string(agenttools.ToolGroupActivities), groups[agenttools.ToolNameWebSearch])
+	require.Equal(t, string(agenttools.ToolGroupMemory), groups[agenttools.CreateMemoryToolSpec.Name])
+	require.Equal(t, string(agenttools.ToolGroupSetup), groups[agenttools.UpdateModeToolSpec.Name])
+}

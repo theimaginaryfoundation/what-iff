@@ -8,6 +8,8 @@ export interface ToolMeta {
   description: string;
   /** What the tool can do and which options it takes; shown as its tooltip. */
   guide?: string;
+  /** The Tools tab section it is listed under (see TOOL_GROUPS); missing means "Other". */
+  group?: string;
 }
 
 @Injectable({
