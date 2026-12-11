@@ -236,6 +236,27 @@ func TestLoadTurnRecall_ExtendedFetchesAllSources(t *testing.T) {
 	assert.Equal(t, models.AdditionalContextTypeFilePointer, r.retrieved[len(r.retrieved)-1].Type)
 }
 
+// The display row is "Load Context" only on a turn whose retrieval ran extended; every other turn
+// keeps "Load Memory", and the persisted row follows the same name as the live one.
+func TestLoadTurnRecall_ExtendedNamesTheRowLoadContext(t *testing.T) {
+	store := retrievalTestStore()
+	a := extendedTestAgent(store, models.RetrievalPlan{ShouldEnrich: true, Query: "garden"})
+	msg := &models.ChatMessage{Message: "How is the garden? Ask Alex."}
+
+	extended := a.loadTurnRecall(context.Background(), nil, uuid.New(), msg, &models.Chat{PersonalityID: uuid.New(), ContextDepth: depthPtr(models.ContextDepthExtended)})
+	require.True(t, extended.extended)
+	calls := memoryToolCallsForChatContext(&chatContext{memories: []string{"Likes tomatoes"}, extendedRecall: extended.extended})
+	require.Len(t, calls, 1)
+	assert.Equal(t, "Load Context", calls[0].ToolName)
+	failed := memoryToolCallsForChatContext(&chatContext{memoryEnrichmentFailed: true, extendedRecall: true})
+	require.Len(t, failed, 1)
+	assert.Equal(t, "Load Context", failed[0].ToolName)
+
+	std := memoryToolCallsForChatContext(&chatContext{memories: []string{"Likes tomatoes"}})
+	require.Len(t, std, 1)
+	assert.Equal(t, "Load Memory", std[0].ToolName)
+}
+
 func TestLoadTurnRecall_ExtendedDropsLateSources(t *testing.T) {
 	prev := contextBudgetForChat
 	t.Cleanup(func() { contextBudgetForChat = prev })

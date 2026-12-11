@@ -40,6 +40,8 @@ type memoryLoadProgress struct {
 	jobID  uuid.UUID
 	now    func() time.Time
 
+	// extended names the row "Load Context" instead of "Load Memory" (useContextName).
+	extended bool
 	// entry is the memory-load row, nil until retrieval starts and again if it found nothing.
 	entry *models.ChatTurnToolCall
 	// written is set once the row reached the job, so an empty result knows to clear it.
@@ -59,6 +61,14 @@ func (a *Agent) newMemoryLoadProgress(job *models.Job) *memoryLoadProgress {
 	return &memoryLoadProgress{ds: a.ds, logger: logger, userID: job.UserID, jobID: job.ID, now: time.Now}
 }
 
+// useContextName makes the row read "Load Context": the turn's retrieval is extended, so it loads
+// more than memories. Call it before Started. Nil-safe.
+func (p *memoryLoadProgress) useContextName() {
+	if p != nil {
+		p.extended = true
+	}
+}
+
 // Started shows the memory-load row as running. Call it only when retrieval really runs.
 func (p *memoryLoadProgress) Started(ctx context.Context) {
 	if p == nil {
@@ -66,7 +76,7 @@ func (p *memoryLoadProgress) Started(ctx context.Context) {
 	}
 	p.entry = &models.ChatTurnToolCall{
 		ID:        memoryProgressToolID,
-		Name:      memoryEnrichmentToolCallName,
+		Name:      enrichmentToolCallName(p.extended),
 		Status:    models.ChatTurnToolRunning,
 		StartedAt: p.now().UTC(),
 	}

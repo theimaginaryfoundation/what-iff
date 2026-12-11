@@ -109,6 +109,9 @@ type turnRecall struct {
 	failed       bool
 	// retrieved are the items besides memories (ADR 0x056).
 	retrieved []models.AdditionalContextItem
+	// extended is set when the extended plan ran (loadExtendedRecall), so the turn's display row
+	// reads "Load Context".
+	extended bool
 }
 
 func (a *Agent) retrievalStore() turnRetrievalStore {
@@ -149,10 +152,11 @@ func (a *Agent) loadTurnRecall(ctx context.Context, progress *memoryLoadProgress
 func (a *Agent) loadExtendedRecall(ctx context.Context, progress *memoryLoadProgress, userID uuid.UUID, chatMessage *models.ChatMessage, chat *models.Chat, budget retrievalBudget) turnRecall {
 	defer a.timeTurnStage(ctx, turnStageMemoryEnrichment)()
 	runs := a.memoryEnrichmentRuns()
+	progress.useContextName()
 	if progress != nil && runs {
 		progress.Started(ctx)
 	}
-	var r turnRecall
+	r := turnRecall{extended: true}
 	if runs && a.ds != nil {
 		lines, err := a.turnUserNameLines(ctx, userID, chat.ID, chat.IsSandboxed())
 		if err != nil {

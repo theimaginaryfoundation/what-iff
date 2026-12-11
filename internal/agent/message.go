@@ -983,7 +983,10 @@ type chatContext struct {
 	liveMemories []*models.Memory
 	// retrievedItems are this turn's retrieved items besides memories (ADR 0x056,
 	// turn_retrieval.go): persisted on the user message and rendered with the memories.
-	retrievedItems         []models.AdditionalContextItem
+	retrievedItems []models.AdditionalContextItem
+	// extendedRecall is set when the turn's retrieval ran the extended plan (turnRecall.extended).
+	// It only names the display row "Load Context" instead of "Load Memory".
+	extendedRecall         bool
 	prefetchedMemoryCount  int // leading liveMemories from enrichment; the rest came from tools
 	memoryEnrichmentFailed bool
 	// userNameLine is this turn's profile line naming the user (the first line of memories on a
@@ -2529,7 +2532,25 @@ func (b *jobDraftDeltaBuffer) persist(chunk string) {
 // memories are re-fetched fresh each turn.
 const memoryEnrichmentToolCallName = "Load Memory"
 
+// contextEnrichmentToolCallName is that same row on a turn whose retrieval ran the extended plan
+// (ADR 0x056): it loads entities, other conversations' summaries and file pointers as well as
+// memories, so "Load Memory" understated it. Rows saved before the rename keep the old name.
+const contextEnrichmentToolCallName = "Load Context"
+
+// enrichmentToolCallName is the row's name for a turn: "Load Context" when its retrieval ran
+// extended, "Load Memory" otherwise.
+func enrichmentToolCallName(extended bool) string {
+	if extended {
+		return contextEnrichmentToolCallName
+	}
+	return memoryEnrichmentToolCallName
+}
+
 func memoryToolCall(memories []string) *models.ToolCall {
+	return enrichmentToolCall(false, memories)
+}
+
+func enrichmentToolCall(extended bool, memories []string) *models.ToolCall {
 	header := "Retrieved memories:"
 	// Retrieved context alone (no memories) gets its own header rather than an empty memory list.
 	if len(memories) > 0 && memories[0] == retrievedDisplayHeader {
@@ -2537,16 +2558,16 @@ func memoryToolCall(memories []string) *models.ToolCall {
 	}
 	output := fmt.Sprintf("%s\n\n %s", header, strings.Join(memories, "\n\n"))
 	return &models.ToolCall{
-		ToolName:   memoryEnrichmentToolCallName,
+		ToolName:   enrichmentToolCallName(extended),
 		ToolOutput: output,
 	}
 }
 
 const memoryEnrichmentFailureMessage = "Failed to retrieve memories"
 
-func failedMemoryEnrichmentToolCall() *models.ToolCall {
+func failedMemoryEnrichmentToolCall(extended bool) *models.ToolCall {
 	return &models.ToolCall{
-		ToolName:  memoryEnrichmentToolCallName,
+		ToolName:  enrichmentToolCallName(extended),
 		ToolError: memoryEnrichmentFailureMessage,
 	}
 }
@@ -2590,15 +2611,15 @@ func memoryToolCallsForChatContext(chatCtx *chatContext) []*models.ToolCall {
 		return nil
 	}
 	if chatCtx.memoryEnrichmentFailed {
-		return []*models.ToolCall{failedMemoryEnrichmentToolCall()}
+		return []*models.ToolCall{failedMemoryEnrichmentToolCall(chatCtx.extendedRecall)}
 	}
 	// A recall-off turn retrieved nothing: its user-name line alone is no "Load Memory" call.
 	if len(chatCtx.memories) > 0 && !chatCtx.recallOffWithoutMemories() {
-		return []*models.ToolCall{memoryToolCall(append(append([]string{}, chatCtx.memories...), retrievedDisplayLines(chatCtx.retrievedItems)...))}
+		return []*models.ToolCall{enrichmentToolCall(chatCtx.extendedRecall, append(append([]string{}, chatCtx.memories...), retrievedDisplayLines(chatCtx.retrievedItems)...))}
 	}
 	// Retrieved items alone (no memories, such as an entity hint) still show what was loaded.
 	if len(chatCtx.retrievedItems) > 0 {
-		return []*models.ToolCall{memoryToolCall(retrievedDisplayLines(chatCtx.retrievedItems))}
+		return []*models.ToolCall{enrichmentToolCall(chatCtx.extendedRecall, retrievedDisplayLines(chatCtx.retrievedItems))}
 	}
 	return nil
 }
@@ -2666,6 +2687,7 @@ func (a *Agent) prepareChatContextOn(ctx context.Context, userID uuid.UUID, chat
 		userNameLine:           userNameLine,
 		liveMemories:           liveMemories,
 		retrievedItems:         recall.retrieved,
+		extendedRecall:         recall.extended,
 		prefetchedMemoryCount:  len(liveMemories),
 		memoryEnrichmentFailed: memoryEnrichmentFailed,
 		model:                  resolved.name,
