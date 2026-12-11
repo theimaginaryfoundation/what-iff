@@ -287,7 +287,10 @@ func (b *messageContextBuilder) buildHistoryContext(ctx context.Context, userID 
 	}
 
 	budget := resolveContextBudget(chat)
-	if chat.LastCheckpointAt != nil {
+	// A guided summary is authoritative for pre-checkpoint context. Until a distinct
+	// persistent restore boundary exists, disable carry-over on guided threads rather
+	// than replaying raw turns that the user asked the summary to omit.
+	if chat.LastCheckpointAt != nil && strings.TrimSpace(chat.RestoreGuidance) == "" {
 		carryOver, err = b.selectCarryOverTurns(ctx, userID, chat.ID, excludeMessageID, budget.CarryOverMaxTurns, budget.CarryOverMaxTokens, chat.LastCheckpointAt, "checkpoint carry-over")
 		if err != nil {
 			return nil, nil, nil, err
