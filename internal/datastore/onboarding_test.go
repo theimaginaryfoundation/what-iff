@@ -119,11 +119,17 @@ func TestRestartOnboarding(t *testing.T) {
 	ctx := context.Background()
 	userID := createProvisionedTestUser(t, ds, "restarter")
 
-	// Never offered, or still pending: nothing to restart.
-	require.ErrorIs(t, ds.RestartOnboarding(ctx, userID), ErrOnboardingNotRestartable)
-	_, err := ds.MarkOnboardingPending(ctx, userID)
+	// Never offered (an account from before the deployment had onboarding): it can open the
+	// chooser from the personalities page.
+	require.NoError(t, ds.RestartOnboarding(ctx, userID))
+	st, err := ds.GetOnboardingState(ctx, userID)
 	require.NoError(t, err)
+	require.Equal(t, OnboardingPending, st.Status)
+	// Still pending: nothing to restart.
 	require.ErrorIs(t, ds.RestartOnboarding(ctx, userID), ErrOnboardingNotRestartable)
+	marked, err := ds.MarkOnboardingPending(ctx, userID)
+	require.NoError(t, err)
+	require.False(t, marked, "already pending")
 
 	// A choice that is still installing (no starter recorded) is not restartable.
 	claimed, err := ds.ClaimOnboardingChoice(ctx, userID, "saffron")
@@ -141,7 +147,7 @@ func TestRestartOnboarding(t *testing.T) {
 	// An account that still has personalities may start over too (the "add" card on the
 	// personalities page): keeping them is the app's concern, not a reason to refuse.
 	require.NoError(t, ds.RestartOnboarding(ctx, userID))
-	st, err := ds.GetOnboardingState(ctx, userID)
+	st, err = ds.GetOnboardingState(ctx, userID)
 	require.NoError(t, err)
 	require.Equal(t, OnboardingPending, st.Status)
 	require.NoError(t, ds.SkipOnboarding(ctx, userID))

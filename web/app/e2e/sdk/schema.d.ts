@@ -5641,7 +5641,7 @@ export interface paths {
         put?: never;
         /**
          * Start onboarding over
-         * @description Puts an account that finished onboarding (chose a starter, or skipped) back to pending, so it can pick a starter again: after deleting every personality, or from the personalities page's "add" card. An account that already has personalities keeps them and its default personality; the new starter is added beside them. Refused while a choice is still installing. `can_restart` on the account's onboarding says whether this deployment and account allow it.
+         * @description Puts an account that finished onboarding (chose a starter, or skipped), or was never offered it (made before the deployment had onboarding), to pending, so it can pick a starter: after deleting every personality, or from the personalities page's "add" card. An account that already has personalities keeps them and its default personality; the new starter is added beside them. Refused while a choice is still installing. `can_restart` on the account's onboarding says whether this deployment and account allow it.
          */
         post: {
             parameters: {
@@ -17835,7 +17835,7 @@ export interface components {
             catalogue?: components["schemas"]["OnboardingCatalogue"];
             /** @description The chosen starter's chips; absent means the app's generic set. */
             starters?: components["schemas"]["OnboardingStarter"][];
-            /** @description True when onboarding is over (chosen or skipped) and the deployment still has a catalogue, so the account may start over (POST /onboarding/restart). */
+            /** @description True when onboarding is over (chosen or skipped) or was never offered, and the deployment has a catalogue, so the account may open the starter chooser (POST /onboarding/restart). */
             can_restart?: boolean;
         };
         OnboardingChoice: {
