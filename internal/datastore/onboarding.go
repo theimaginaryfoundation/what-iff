@@ -201,7 +201,7 @@ func (d *Datastore) SkipOnboarding(ctx context.Context, userID uuid.UUID) error 
 }
 
 // ErrOnboardingNotRestartable is returned when restarting an account whose onboarding is not
-// over yet (pending, or a choice still installing) or was never offered.
+// over yet (pending, or a choice still installing).
 var ErrOnboardingNotRestartable = errors.New("onboarding cannot be restarted for this account")
 
 // HasPersonality reports whether the account owns any personality.
@@ -213,15 +213,18 @@ func (d *Datastore) HasPersonality(ctx context.Context, userID uuid.UUID) (bool,
 	return has, nil
 }
 
-// RestartOnboarding puts a finished onboarding (chosen with its starter recorded, or skipped)
-// back to pending, so the account can pick a starter again: after deleting every personality, or
-// from the personalities page's "add" card. It refuses while a choice is still installing
-// (chosen, no starter recorded yet): that install owns the row until it records or releases it.
+// RestartOnboarding puts the account's onboarding to pending, so it can pick a starter: after
+// deleting every personality, or from the personalities page's "add" card. That covers a finished
+// onboarding (chosen with its starter recorded, or skipped) and one never offered (an account made
+// before the deployment had onboarding, which has never seen the starters). It refuses while
+// onboarding is pending or a choice is still installing (chosen, no starter recorded yet): that
+// install owns the row until it records or releases it.
 func (d *Datastore) RestartOnboarding(ctx context.Context, userID uuid.UUID) error {
 	n, err := d.dbClient.UserPreference.Update().
 		Where(
 			userpreference.HasUserWith(user.ID(userID)),
 			userpreference.Or(
+				userpreference.OnboardingStatusIsNil(),
 				userpreference.OnboardingStatusEQ(userpreference.OnboardingStatusSkipped),
 				userpreference.And(
 					userpreference.OnboardingStatusEQ(userpreference.OnboardingStatusChosen),
