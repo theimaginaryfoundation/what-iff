@@ -343,12 +343,31 @@ export class WelcomePageComponent implements OnInit {
    * there, so this puts onboarding back to "skipped" (it would otherwise stay pending).
    */
   async leave(): Promise<void> {
+    if (this.choosing() || this.skipping()) return;
+    this.skipping.set(true);
     try {
-      await firstValueFrom(this.onboarding.skip());
-    } catch {
-      // Not pending any more (another tab): nothing to put back.
+      if (!(await this.markSkipped())) return;
+    } finally {
+      this.skipping.set(false);
     }
     await this.router.navigate(['/personality'], { replaceUrl: true });
+  }
+
+  /**
+   * Tells the server the account is done choosing. True when it is, or already was (409: chosen or
+   * skipped in another tab). Any other failure leaves onboarding pending on the server, so this
+   * says so and returns false: carrying on would only bounce back here, or leave the two out of step.
+   */
+  private async markSkipped(): Promise<boolean> {
+    this.error.set(null);
+    try {
+      await firstValueFrom(this.onboarding.skip());
+      return true;
+    } catch (err) {
+      if (err instanceof HttpErrorResponse && err.status === 409) return true;
+      this.error.set("We couldn't save that just now. Try again, or sign out.");
+      return false;
+    }
   }
 
   private async checkForPersonalities(): Promise<void> {
@@ -386,11 +405,11 @@ export class WelcomePageComponent implements OnInit {
   }
 
   async skip(): Promise<void> {
+    if (this.choosing() || this.skipping()) return;
     this.skipping.set(true);
     try {
-      await firstValueFrom(this.onboarding.skip());
-    } catch {
-      // Already chosen or skipped elsewhere: the wizard (or the guard) sorts it out.
+      // Already chosen or skipped elsewhere (409): the wizard (or the guard) sorts it out.
+      if (!(await this.markSkipped())) return;
     } finally {
       this.skipping.set(false);
     }

@@ -155,9 +155,8 @@ describe('WelcomePageComponent', () => {
     presence.hasPersonality.mockReturnValue(of(true));
     const el = await render();
     click(el, 'welcome-leave');
-    await fixture.whenStable();
+    await vi.waitFor(() => expect(router.navigate).toHaveBeenCalledWith(['/personality'], { replaceUrl: true }));
     expect(onboarding.skip).toHaveBeenCalled(); // not left pending
-    expect(router.navigate).toHaveBeenCalledWith(['/personality'], { replaceUrl: true });
   });
 
   it('makes the skip option a real button, not a text link', async () => {
@@ -243,6 +242,38 @@ describe('WelcomePageComponent', () => {
 
     expect(onboarding.skip).toHaveBeenCalled();
     expect(router.navigate).toHaveBeenCalledWith(['/personality'], { queryParams: { setup: '1' }, replaceUrl: true });
+  });
+
+  it('stays put and says so when skipping fails on the server', async () => {
+    onboarding.skip.mockReturnValue(throwError(() => new HttpErrorResponse({ status: 503 })));
+    const el = await render();
+    (el.querySelector('[data-testid="welcome-skip"] button') as HTMLButtonElement).click();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    expect(router.navigate).not.toHaveBeenCalledWith(['/personality'], expect.anything());
+    expect(el.querySelector('[role="alert"]')?.textContent).toContain("couldn't save");
+  });
+
+  it('carries on to the wizard when skip finds onboarding already finished', async () => {
+    onboarding.skip.mockReturnValue(throwError(() => new HttpErrorResponse({ status: 409 })));
+    const el = await render();
+    (el.querySelector('[data-testid="welcome-skip"] button') as HTMLButtonElement).click();
+    await fixture.whenStable();
+
+    expect(router.navigate).toHaveBeenCalledWith(['/personality'], { queryParams: { setup: '1' }, replaceUrl: true });
+  });
+
+  it('stays on the page when going back to personalities cannot be saved', async () => {
+    presence.hasPersonality.mockReturnValue(of(true));
+    onboarding.skip.mockReturnValue(throwError(() => new HttpErrorResponse({ status: 500 })));
+    const el = await render();
+    click(el, 'welcome-leave');
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    expect(router.navigate).not.toHaveBeenCalledWith(['/personality'], expect.anything());
+    expect(el.querySelector('[role="alert"]')).not.toBeNull();
   });
 
   it('leaves for the chat when onboarding is not pending', async () => {
