@@ -581,6 +581,7 @@ Subpackages: `provider/` (model context & SDK mapping), `tools/` (per-tool imple
   A call that only adds (`context_append`, `add_skills` without connectors, `content_append`) is prepared as `preApproved` and runs without a card, applied to the record as it is at execute.
   A turn nobody can answer (a job, a webhook or relay run) is offered only `update_mode` and `update_skill` (`preApprovableWithoutHuman`), so it can add but not edit or create, the way a job can already update its own instructions.
   Gated edits are refused with `status: conflict` when the approved "before" changed meanwhile.
-  A new mode takes the turn's model and loop unless the call names a model; it is attached to the chat's personality and not activated (in auto mode the result points the model at `change_mode`). Skill edits never write connectors, allowed tools, scope or files.
+  A new mode takes the turn's model and loop unless the call names a model; it is attached to the chat's personality and not activated (in auto mode the result points the model at `change_mode`).
+  Skill edits never write connectors, allowed tools, scope or files.
   Nudges: the active mode's block carries `modeUpkeepNote` when `update_mode` is offered (`modeUpkeepNoteAddOnly` on a turn nobody can answer; the block is sent even for an empty mode), and `configurationDeveloperNote` tells the model when to propose skills (always) and modes (auto mode or inside a mode).
   Datastore failures reach the model only as the mapped messages in `configuration_errors.go`.
