@@ -13,14 +13,14 @@ export class RestoreThreadService {
   readonly bulk = signal(false);
   private generation = 0;
 
-  request(chats: readonly Chat[]): void {
+  request(chats: readonly Chat[], bulk = false): void {
     if (this.targets().length || this.busy()) return;
     // Deduplicate archived targets by ID, retaining the last instance.
     const targets = [...new Map(chats.filter(chat => chat.archived).map(chat => [chat.id, chat])).values()];
     if (!targets.length) return;
     this.targets.set(targets);
-    this.bulk.set(targets.length > 1);
-    this.guidance.set(targets.length === 1 ? targets[0].restore_guidance ?? '' : '');
+    this.bulk.set(bulk || targets.length > 1);
+    this.guidance.set(this.bulk() ? '' : targets[0].restore_guidance ?? '');
     this.error.set('');
   }
 

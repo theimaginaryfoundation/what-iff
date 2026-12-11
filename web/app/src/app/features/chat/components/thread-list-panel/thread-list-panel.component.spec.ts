@@ -105,7 +105,7 @@ describe('ThreadListPanelComponent', () => {
         const request = vi.spyOn(restore, 'request');
         service.setAllSelected(['phantom'], true);
         component.runBulkRestore();
-        expect(request).toHaveBeenCalledWith([expect.objectContaining({ id: 'phantom' })]);
+        expect(request).toHaveBeenCalledWith([expect.objectContaining({ id: 'phantom' })], true);
         expect(chatService.patchChat).not.toHaveBeenCalled();
     });
 

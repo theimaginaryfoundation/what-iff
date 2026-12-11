@@ -66,6 +66,15 @@ describe('RestoreThreadService', () => {
     expect(service.bulk()).toBe(false);
   });
 
+  it('preserves guidance for a single selected thread in bulk mode', async () => {
+    const target = { ...chat('a'), restore_guidance: 'Keep A' };
+    service.request([target], true);
+    expect(service.bulk()).toBe(true);
+    expect(service.guidance()).toBe('');
+    await service.confirm();
+    expect(threads.setThreadArchived).toHaveBeenCalledWith(target, false, 'Keep A');
+  });
+
   it('allows an explicit single-thread clear and applies a nonempty shared replacement', async () => {
     const a = { ...chat('a'), restore_guidance: 'Keep A' };
     const b = { ...chat('b'), restore_guidance: 'Keep B' };

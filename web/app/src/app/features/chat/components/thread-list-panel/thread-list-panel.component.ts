@@ -1030,7 +1030,7 @@ export class ThreadListPanelComponent implements OnInit {
   }
 
   runBulkRestore(): void {
-    this.restore.request(this.threads.loadedThreads().filter(thread => this.threads.selectedIds().has(thread.id)));
+    this.restore.request(this.threads.loadedThreads().filter(thread => this.threads.selectedIds().has(thread.id)), true);
   }
 
   async runBulkDelete(): Promise<void> {
