@@ -105,19 +105,27 @@ func TestConfigurationArgumentErrorCategories(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		raw  string
+		code string
 		want string
 	}{
-		{"malformed", "{", "malformed configuration JSON object"},
-		{"unsupported", "{\"model\":\"opus\"}", "unsupported configuration field"},
-		{"duplicate", "{\"name\":\"a\",\"name\":\"b\"}", "duplicate configuration field"},
-		{"null", "{\"name\":null}", "null configuration values are not allowed"},
-		{"trailing", "{} {}", "unexpected trailing configuration arguments"},
-		{"non_object", "[]", "expected a configuration object"},
-		{"required", "{}", "name is required"},
+		{"empty_input", "", "invalid_json", "malformed configuration JSON"},
+		{"incomplete_object", "{", "invalid_json", "malformed configuration JSON"},
+		{"incomplete_value", "{\"name\":", "invalid_json", "malformed configuration JSON"},
+		{"invalid_value", "{\"name\":?}", "invalid_json", "malformed configuration JSON"},
+		{"unsupported", "{\"model\":\"opus\"}", "unsupported_field", "unsupported configuration field"},
+		{"duplicate", "{\"name\":\"a\",\"name\":\"b\"}", "duplicate_field", "duplicate configuration field"},
+		{"null", "{\"name\":null}", "null_field", "null configuration values are not allowed"},
+		{"trailing", "{} {}", "invalid_json", "unexpected trailing configuration arguments"},
+		{"non_object", "[]", "expected_object", "expected a configuration object"},
+		{"required", "{}", "required_field", "name is required"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := parseConfigurationArgs([]byte(tc.raw), tools.CreateModeToolSpec)
 			require.ErrorContains(t, err, tc.want)
+			var failure *configurationError
+			require.ErrorAs(t, err, &failure)
+			require.Equal(t, "validation", failure.phase)
+			require.Equal(t, tc.code, failure.code)
 		})
 	}
 }
