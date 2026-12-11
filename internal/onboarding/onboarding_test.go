@@ -216,7 +216,9 @@ func TestBuiltinCatalogueLoadsAndIsValid(t *testing.T) {
 }
 
 func TestCategoryOffersSeveralStarters(t *testing.T) {
-	spec := func(name string) *PersonalitySpec { return &PersonalitySpec{Name: name, SystemPrompt: name + " prompt"} }
+	spec := func(name string) *PersonalitySpec {
+		return &PersonalitySpec{Name: name, SystemPrompt: name + " prompt"}
+	}
 	cat := &Catalogue{Categories: []Category{
 		{ID: "work", Label: "Work", Options: []Option{
 			{ID: "pip", Name: "Pip", Personality: spec("Pip")},

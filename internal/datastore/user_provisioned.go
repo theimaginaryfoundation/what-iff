@@ -35,7 +35,8 @@ func (d *Datastore) RunUserProvisionedHooks(ctx context.Context, userID uuid.UUI
 		return
 	}
 	d.provisionMu.RLock()
-	hooks := append([]UserProvisionedHook(nil), d.provisionHooks...)
+	hooks := make([]UserProvisionedHook, len(d.provisionHooks))
+	copy(hooks, d.provisionHooks)
 	d.provisionMu.RUnlock()
 	for _, h := range hooks {
 		d.runUserProvisionedHook(ctx, h, userID)
