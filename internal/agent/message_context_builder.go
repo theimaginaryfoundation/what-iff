@@ -337,13 +337,13 @@ func (b *messageContextBuilder) selectCarryOverTurns(
 	userID, chatID uuid.UUID,
 	excludeMessageID *uuid.UUID,
 	maxTurns, maxTokens, maxTurnTokens int,
-	lastCheckpointAt *time.Time,
+	minDate, lastCheckpointAt *time.Time,
 	logContext string,
 ) ([][2]*models.ChatMessage, error) {
 	if maxTurns <= 0 || maxTokens <= 0 {
 		return nil, fmt.Errorf("max turns or max tokens is less than 0")
 	}
-	recent := b.fetchRecentMessages(ctx, userID, chatID, excludeMessageID, carryOverFetchLimit(maxTurns), models.ChatMessageFilters{MaxDate: lastCheckpointAt}, logContext)
+	recent := b.fetchRecentMessages(ctx, userID, chatID, excludeMessageID, carryOverFetchLimit(maxTurns), models.ChatMessageFilters{MinDate: minDate, MaxDate: lastCheckpointAt}, logContext)
 
 	return b.tokenCounter.SelectCarryOverTurnsCapped(recent, maxTurns, maxTokens, maxTurnTokens), nil
 }
@@ -364,6 +364,9 @@ func (b *messageContextBuilder) buildHistoryContext(ctx context.Context, userID 
 	}
 	sysText := joinSystemPrompt(basePrompt, chat.SystemPrompt)
 	modelCtx.Append(provider.SegmentKindSystemPrompt, provider.RoleDeveloper, sysText, true)
+	if guidance := restoreGuidanceContext(chat.RestoreGuidance); guidance != "" {
+		modelCtx.Append(provider.SegmentKindDeveloperContext, provider.RoleDeveloper, guidance, true)
+	}
 
 	if chat.CheckpointSummary != "" {
 		modelCtx.Append(provider.SegmentKindCheckpointSummary, provider.RoleDeveloper, chat.CheckpointSummary, true)
@@ -376,8 +379,8 @@ func (b *messageContextBuilder) buildHistoryContext(ctx context.Context, userID 
 		modelCtx.Append(provider.SegmentKindPreContext, provider.RoleDeveloper, preContext, true)
 	}
 
-	if chat.LastCheckpointAt != nil {
-		carryOver, err = b.selectCarryOverTurns(ctx, userID, chat.ID, excludeMessageID, budget.CarryOverMaxTurns, budget.CarryOverMaxTokens, budget.CarryOverMaxTurnTokens, chat.LastCheckpointAt, "checkpoint carry-over")
+	if minDate, maxDate, ok := checkpointCarryOverBounds(chat); ok {
+		carryOver, err = b.selectCarryOverTurns(ctx, userID, chat.ID, excludeMessageID, budget.CarryOverMaxTurns, budget.CarryOverMaxTokens, budget.CarryOverMaxTurnTokens, minDate, maxDate, "checkpoint carry-over")
 		if err != nil {
 			return nil, nil, nil, err
 		}

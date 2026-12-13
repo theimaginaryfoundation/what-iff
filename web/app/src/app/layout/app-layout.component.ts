@@ -1,3 +1,5 @@
+import { RestoreThreadService } from '../features/chat/restore/restore-thread.service';
+import { RestoreThreadDialogComponent } from '../features/chat/restore/restore-thread-dialog.component';
 import {
   ChangeDetectionStrategy,
   Component,
@@ -75,6 +77,7 @@ import { TimezonePausedNoticeComponent } from './timezone-paused-notice/timezone
   selector: 'app-layout',
   standalone: true,
   imports: [
+    RestoreThreadDialogComponent,
     FileWorkspacePanelComponent,
     AppSidebarComponent,
     CommandPaletteComponent,
@@ -97,6 +100,7 @@ import { TimezonePausedNoticeComponent } from './timezone-paused-notice/timezone
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class AppLayoutComponent implements OnInit, OnDestroy {
+  readonly restoreThreads = inject(RestoreThreadService);
   readonly nav = inject(NavService);
   private readonly palette = inject(CommandPaletteService);
   private readonly shortcuts = inject(KeyboardShortcutService);
@@ -237,6 +241,7 @@ export class AppLayoutComponent implements OnInit, OnDestroy {
   }
 
   ngOnDestroy(): void {
+    this.restoreThreads.reset();
     this.releaseMobileNavTrap();
     this.subscriptions.unsubscribe();
     this.shortcutHandle?.();

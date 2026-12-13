@@ -57,7 +57,7 @@ const (
 // state (ready/failed), or the timeout/ctx elapses. It is a no-op for threads that are not pending
 // (native threads, already-ready imports). This is the "stall the inference job" gate: it lets a user
 // send a message immediately after restoring a thread while the summary finishes, instead of blocking
-// the UI. On timeout it returns and the caller proceeds with whatever context exists (degraded).
+// the UI. On timeout normal imports degrade; prepareChatContextOn rejects guided restores until ready.
 //
 // It also starts the summary for an imported thread that has none yet, so a turn that arrives without
 // the thread ever being opened (webhook, API, scheduled job, a thread that was unarchived in bulk)
@@ -131,6 +131,8 @@ func isRehydrationInFlight(state string) bool {
 // summary that is not already in flight or done, so repeats are no-ops. includeArchived lets a turn
 // into an archived thread start it; opening one never does. It is safe to call on the request
 // goroutine: it detaches the context so the work outlives the HTTP response.
+// An explicitly guided unarchive also starts preparation immediately and may
+// claim a native conversation or a failed guided attempt with an older checkpoint.
 func (a *Agent) EnqueueThreadRehydration(ctx context.Context, userID, chatID uuid.UUID, includeArchived bool) bool {
 	// The caller's user is authoritative: a turn's context may not carry it.
 	detachedCtx, _ := middleware.CopyUserToIDContext(context.WithValue(ctx, middleware.UserIDKey, userID), context.Background())
@@ -165,6 +167,12 @@ func (a *Agent) EnqueueThreadRehydration(ctx context.Context, userID, chatID uui
 		outcome = a.runThreadRehydration(detachedCtx, userID, chatID, job.ID)
 	}()
 	return true
+}
+
+// SupportsGuidedRestore reports whether this backend can rebuild a real working summary.
+// Mock/local backends intentionally do not implement the summarization utility.
+func (a *Agent) SupportsGuidedRestore() bool {
+	return a != nil && !a.nonVendorLLM()
 }
 
 // runThreadRehydration executes the summarization and persists the checkpoint + window pointer.
@@ -207,13 +215,23 @@ func (a *Agent) runThreadRehydration(ctx context.Context, userID, chatID, jobID 
 		return telemetry.JobOutcomeFailed
 	}
 	pending, priorSummary := msgs, ""
-	if prior.Summary != "" && prior.WindowStart != nil {
+	guidance := strings.TrimSpace(prior.RestoreGuidance)
+	// Never replace real working context with the import-only mock placeholder.
+	if guidance != "" && !a.SupportsGuidedRestore() {
+		a.failRehydration(ctx, userID, chatID, jobID, "guided restore is unavailable in mock/local mode; unarchive without guidance or use a summarization-capable backend")
+		return telemetry.JobOutcomeFailed
+	}
+	if guidance == "" && prior.Summary != "" && prior.WindowStart != nil {
 		// Empty when nothing came after the summary: the split below then finds no turns to
 		// summarize and the thread is simply marked ready again.
 		pending, priorSummary = messagesFrom(msgs, *prior.WindowStart), prior.Summary
 	}
 
 	summarizeMsgs, windowStartIdx, needs := splitForRehydration(pending, rehydrationKeepTurns)
+	if guidance != "" && len(msgs) > 0 {
+		// Rebuild from the original transcript and exclude old raw turns from the live window.
+		summarizeMsgs, needs = msgs, true
+	}
 	if !needs {
 		// Thread is short enough to load in full; no summary needed. Mark ready without a checkpoint
 		// so the entire (small) history is used as context. (A caught-up thread keeps its summary.)
@@ -224,7 +242,7 @@ func (a *Agent) runThreadRehydration(ctx context.Context, userID, chatID, jobID 
 		// Seed long-term memories from the (short) thread too — even a few turns can carry durable
 		// facts. Runs after the gate is released; best-effort so it never fails the job. A caught-up
 		// thread has nothing new outside the live window, which its own checkpoints will cover.
-		if priorSummary == "" {
+		if priorSummary == "" && guidance == "" {
 			a.extractAndStoreImportedMemories(ctx, userID, chatID, msgs)
 		}
 		if _, err := a.ds.UpdateJobStatus(ctx, userID, jobID, models.JobStatusComplete, ""); err != nil {
@@ -256,18 +274,18 @@ func (a *Agent) runThreadRehydration(ctx context.Context, userID, chatID, jobID 
 			a.failRehydration(ctx, userID, chatID, jobID, fmt.Sprintf("load chat: %v", err))
 			return telemetry.JobOutcomeFailed
 		}
-		summary, err = a.summarizeImportedThread(ctx, userID, instructions, priorSummary, summarizeMsgs)
+		summary, err = a.summarizeImportedThreadWithGuidance(ctx, userID, instructions, priorSummary, summarizeMsgs, guidance)
 		if err != nil {
 			a.failRehydration(ctx, userID, chatID, jobID, fmt.Sprintf("summarize: %v", err))
 			return telemetry.JobOutcomeFailed
 		}
 	}
 
-	windowStart := pending[windowStartIdx].SentAt
+	windowStart := restoredWindowStart(pending, windowStartIdx, guidance != "")
 	// The checkpoint cadence counts every reply before the window, summarized now or before.
 	assistantCount := countAssistantMessagesBefore(msgs, windowStart)
 
-	if err := a.ds.SetImportedThreadRehydrated(ctx, userID, chatID, summary, assistantCount, windowStart); err != nil {
+	if err := a.ds.SetImportedThreadRehydrated(ctx, userID, chatID, summary, assistantCount, windowStart, guidance != ""); err != nil {
 		a.failRehydration(ctx, userID, chatID, jobID, fmt.Sprintf("persist: %v", err))
 		return telemetry.JobOutcomeFailed
 	}
@@ -289,7 +307,10 @@ func (a *Agent) runThreadRehydration(ctx context.Context, userID, chatID, jobID 
 	if priorSummary != "" {
 		memorySource = summarizeMsgs
 	}
-	a.extractAndStoreImportedMemories(ctx, userID, chatID, memorySource)
+	// Do not mine new long-term memories from omitted raw history during a guided restore.
+	if guidance == "" {
+		a.extractAndStoreImportedMemories(ctx, userID, chatID, memorySource)
+	}
 
 	if _, err := a.ds.UpdateJobStatus(ctx, userID, jobID, models.JobStatusComplete, ""); err != nil {
 		a.logger.Warn("thread rehydration: failed to complete job", zap.String("job_id", jobID.String()), zap.Error(err))
@@ -397,6 +418,10 @@ func buildTranscript(msgs []models.ChatMessage) string {
 // summary's ("" is What Iff's own, checkpointConversationSummaryInstructions); the map step's
 // section summaries keep rehydrationChunkInstructions.
 func (a *Agent) summarizeImportedThread(ctx context.Context, userID uuid.UUID, instructions, prior string, msgs []models.ChatMessage) (string, error) {
+	return a.summarizeImportedThreadWithGuidance(ctx, userID, instructions, prior, msgs, "")
+}
+
+func (a *Agent) summarizeImportedThreadWithGuidance(ctx context.Context, userID uuid.UUID, instructions, prior string, msgs []models.ChatMessage, guidance string) (string, error) {
 	transcript := buildTranscript(msgs)
 	if strings.TrimSpace(transcript) == "" {
 		return "", fmt.Errorf("empty transcript")
@@ -404,6 +429,7 @@ func (a *Agent) summarizeImportedThread(ctx context.Context, userID uuid.UUID, i
 	if instructions == "" {
 		instructions = checkpointConversationSummaryInstructions
 	}
+	instructions = summaryInstructionsWithRestoreGuidance(instructions, guidance)
 
 	if len(transcript) <= rehydrationSinglePassChars {
 		return a.summarizeText(ctx, userID, instructions, withPriorSummary(prior, transcript), rehydrationSummaryMaxTokens)
@@ -413,7 +439,7 @@ func (a *Agent) summarizeImportedThread(ctx context.Context, userID uuid.UUID, i
 	chunks := chunkMessagesByChars(msgs, rehydrationChunkChars)
 	partials := make([]string, 0, len(chunks))
 	for i, chunk := range chunks {
-		part, err := a.summarizeText(ctx, userID, rehydrationChunkInstructions, buildTranscript(chunk), rehydrationChunkMaxTokens)
+		part, err := a.summarizeText(ctx, userID, summaryInstructionsWithRestoreGuidance(rehydrationChunkInstructions, guidance), buildTranscript(chunk), rehydrationChunkMaxTokens)
 		if err != nil {
 			return "", fmt.Errorf("summarizing chunk %d/%d: %w", i+1, len(chunks), err)
 		}
@@ -423,6 +449,15 @@ func (a *Agent) summarizeImportedThread(ctx context.Context, userID uuid.UUID, i
 	// Reduce: roll the section summaries up into one cohesive summary.
 	rollupInput := fmt.Sprintf("The following are ordered section summaries of one long conversation. Produce a single cohesive summary as instructed.\n\n%s", strings.Join(partials, "\n\n"))
 	return a.summarizeText(ctx, userID, instructions, withPriorSummary(prior, rollupInput), rehydrationSummaryMaxTokens)
+}
+
+// restoredWindowStart excludes pre-restore raw turns for guided restores, using the database's
+// microsecond precision. Standard restores retain their existing recent-turn window.
+func restoredWindowStart(msgs []models.ChatMessage, index int, guided bool) time.Time {
+	if guided {
+		return msgs[len(msgs)-1].SentAt.Add(time.Microsecond)
+	}
+	return msgs[index].SentAt
 }
 
 // withPriorSummary puts a thread's existing summary ahead of what continues it, so one summary

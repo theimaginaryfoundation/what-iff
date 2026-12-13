@@ -6,6 +6,9 @@
 
 ## Responsibilities
 
+- `Chat.RestoreGuidance` exposes optional saved unarchive preferences; ordinary chat updates do not write it.
+  `ChatSummary.RestoreGuidance` is internal-only (`json:"-"`), keeping user preferences out of the webhook summary payload.
+
 - Request/response structs for chats, messages, memories, personalities, rituals, models, jobs, agent jobs (including schedule types), billing-related payloads, file attachments, MCP servers, users, quotas, etc.
 - **Defaults and validation helpers** where present (e.g. `model_defaults.go` for model configuration).
 - **Personality validation (`personality_validate.go`):** `NormalizeAndValidatePersonality` is the one set of create/save rules (name, prompt within `TextLimitHardMax` UTF-16 units, accent colour, thumbnail framing, turn settings) that the REST handlers and the agent's personality tools share; `TextLimitHardMax` / `UTF16CodeUnitCount` live here and `handlerutils` re-exports them.

@@ -297,9 +297,9 @@ func TestMessageContextBuilder_SelectCarryOverTurns_InvalidMax(t *testing.T) {
 	require.NoError(t, err)
 
 	uid, cid := uuid.New(), uuid.New()
-	_, err = b.selectCarryOverTurns(ctx, uid, cid, nil, 0, 100, 0, nil, "test")
+	_, err = b.selectCarryOverTurns(ctx, uid, cid, nil, 0, 100, 0, nil, nil, "test")
 	require.Error(t, err)
-	_, err = b.selectCarryOverTurns(ctx, uid, cid, nil, 1, 0, 0, nil, "test")
+	_, err = b.selectCarryOverTurns(ctx, uid, cid, nil, 1, 0, 0, nil, nil, "test")
 	require.Error(t, err)
 }
 
@@ -342,4 +342,36 @@ func TestFetchRecentMessages_DatastoreErrorReturnsEmptySlice(t *testing.T) {
 	msgs := b.fetchRecentMessages(context.Background(), uuid.New(), uuid.New(), nil, 10, models.ChatMessageFilters{}, "test")
 	require.NotNil(t, msgs)
 	require.Empty(t, msgs)
+}
+
+func TestMessageContextBuilder_GuidedRestoreDoesNotReplayPreCheckpointTurns(t *testing.T) {
+	t.Parallel()
+	cutoff := time.Now().UTC()
+	chat := &models.Chat{
+		ID:                uuid.New(),
+		RestoreGuidance:   "Omit drafts",
+		RestoreBoundaryAt: &cutoff,
+		CheckpointSummary: "Approved decision",
+		LastCheckpointAt:  &cutoff,
+		RehydrationState:  models.RehydrationStateReady,
+	}
+	// The builder has no datastore: any carry-over query would fail this test.
+	// The normal history loader must still run with the checkpoint lower bound.
+	b, err := newMessageContextBuilder(nil, &telemetry.Telemetry{Logger: zap.NewNop()}, nil,
+		func(_ context.Context, _, _ uuid.UUID, _ uuid.UUID, _ int, minDate *time.Time, _ string) []*models.ChatMessage {
+			require.NotNil(t, minDate)
+			require.Equal(t, cutoff, *minDate)
+			return []*models.ChatMessage{{Origin: models.MessageOriginUser, Message: "New post-restore turn", SentAt: cutoff.Add(time.Second)}}
+		}, nil)
+	require.NoError(t, err)
+	mc, carryOver, history, err := b.buildHistoryContext(context.Background(), uuid.New(), chat, resolveContextBudget(chat), nil, false, "", "")
+	require.NoError(t, err)
+	require.Empty(t, carryOver)
+	require.Len(t, history, 1)
+	var joined string
+	for _, segment := range mc.Segments {
+		joined += segment.Content + "\n"
+	}
+	require.Contains(t, joined, "Approved decision")
+	require.Contains(t, joined, "New post-restore turn")
 }
