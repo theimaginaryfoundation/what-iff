@@ -156,7 +156,7 @@ func textEditsProp(description, what string) map[string]interface{} {
 const (
 	maxAuthoringRefs  = 50
 	MaxAppendRunes    = 2000
-	maxAuthoringEdits = 20
+	maxAuthoringEdits = maxPromptEdits
 )
 
 // CreateModeArgs is a parsed create_mode call.
@@ -435,13 +435,29 @@ func ApplyTextEdits(text string, edits []PromptEdit, appendText *string, sep, fi
 }
 
 // AppendText adds addition to the end of text after sep (a newline for a mode's context lines, a
-// blank line for a new paragraph of skill instructions). An addition the text already contains is
-// not added twice.
+// blank line for a new paragraph of skill instructions). Only an exact block (or contiguous
+// sequence of blocks) is considered a duplicate, never a substring within another instruction.
 func AppendText(text, addition, sep string) string {
 	addition = strings.TrimSpace(addition)
 	text = strings.TrimRight(text, " \t\r\n")
-	if addition == "" || strings.Contains(text, addition) {
+	if addition == "" {
 		return text
+	}
+	if sep != "" {
+		blocks := strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), sep)
+		wanted := strings.Split(strings.ReplaceAll(addition, "\r\n", "\n"), sep)
+		for i := 0; i+len(wanted) <= len(blocks); i++ {
+			match := true
+			for j, block := range wanted {
+				if strings.TrimSpace(blocks[i+j]) != strings.TrimSpace(block) {
+					match = false
+					break
+				}
+			}
+			if match {
+				return text
+			}
+		}
 	}
 	if text == "" {
 		return addition
