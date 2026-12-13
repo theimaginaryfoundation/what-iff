@@ -580,7 +580,7 @@ Subpackages: `provider/` (model context & SDK mapping), `tools/` (per-tool imple
   Creating a mode or skill, or changing what one holds (name, description, model, a context or instruction edit, detaching a skill, attaching a connector-bearing skill), shows an approval card with a before and after.
   A call that only adds (`context_append`, `add_skills` without connectors, `content_append`) is prepared as `preApproved` and runs without a card, applied to the record as it is at execute.
   Gated edits are refused with `status: conflict` when the approved "before" changed meanwhile.
-  A new mode takes the turn's model and loop unless the call names a model; it is attached to the chat's personality and not activated (in auto mode the result points the model at `change_mode`).
+  A new mode takes the turn's model, loop and reasoning effort unless the call names a model; it is attached to the chat's personality and not activated (in auto mode the result points the model at `change_mode`).
   Skill edits never write connectors, allowed tools, scope or files.
   Nudges: the active mode's block carries `modeUpkeepNote` when `update_mode` is offered (and is sent even for an empty mode), and `configurationDeveloperNote` tells the model when to propose skills (always) and modes (auto mode or inside a mode).
-  Datastore failures reach the model only as the mapped messages in `configuration_errors.go`.
+  Datastore failures reach the model only as the mapped messages in `configuration_errors.go`; logs include the error type and allowlisted storage phase, never the raw cause.

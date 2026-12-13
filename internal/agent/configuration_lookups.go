@@ -8,7 +8,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
-	"github.com/theimaginaryfoundation/what-iff/internal/skills"
 )
 
 // ── Lookups ─────────────────────────────────────────────────────────────────────────────────────
