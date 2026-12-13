@@ -66,6 +66,9 @@ Run `make reflow-package-summaries` to fix a file mechanically; CI enforces it w
  ## High-Level System Architecture
  ### Frontend
 - Angular SPA in `web/app/`.
+- **Learning constellation:** `features/constellation/` is lazy-loaded from the sidebar action beside Help.
+  Its radial map, curriculum and per-account browser learning ledger are frontend-only; completion is self-reported and never changes product permissions.
+  It uses `shared/ui/overlay` for focus trapping, Escape and body locking, and links objectives to the public documentation guides.
 - Talks to the REST API defined in `openapi.yaml`, handles auth, chat, memories, personalities, rituals, file uploads, and job tracking.
 - **New-account onboarding (ADR 0x057):** a new account is marked `pending` after it is committed (`internal/onboarding`, a datastore `OnUserProvisioned` hook) when the deployment has a starter catalogue. The app's setup guard sends such an account to `/welcome` (`features/welcome`), where it picks a category and a starter personality; `POST /onboarding/choose` installs it, seeds its scratchpad with the category's activities and makes it the default, and the app then opens the first thread with it, showing that starter's chips (`features/chat/intro`). The catalogue is data: built in (`internal/onboarding/catalogue/`), a JSON file, or a build-linked source (`onboarding.SetCatalogueSource`), and an option can name a personality a build-registered installer provides (`onboarding.RegisterInstaller`). With `ONBOARDING_CATALOGUE` unset and no source linked, new accounts keep the create-your-first-personality wizard, so the open-source build is unchanged by default.
 - **User guides:** the guides live in `web/app/guides/` as Markdown, next to the code they describe, and ship inside the app at `/guides` (`features/guides/`).
