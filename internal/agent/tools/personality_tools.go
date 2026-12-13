@@ -265,20 +265,36 @@ var ErrPromptEditNoMatch = errors.New("no match")
 // exactly once in the text as edited so far; then append, if any, is added as a new paragraph.
 // The error names the edit (prompt_edits[i]) so the model can fix that one.
 func ApplyPromptEdits(prompt string, edits []PromptEdit, appendText *string) (string, error) {
-	out := prompt
-	for i, e := range edits {
-		switch n := strings.Count(out, e.Find); {
-		case n == 0:
-			return "", fmt.Errorf("prompt_edits[%d]: %w for find %q", i, ErrPromptEditNoMatch, abbreviate(e.Find, 80))
-		case n > 1:
-			return "", fmt.Errorf("prompt_edits[%d]: find %q occurs %d times in your personality prompt; include more of the surrounding text so it matches once", i, abbreviate(e.Find, 80), n)
-		}
-		out = strings.Replace(out, e.Find, e.Replace, 1)
+	out, err := applyFindReplace(prompt, edits, "prompt_edits", "your personality prompt", false)
+	if err != nil {
+		return "", err
 	}
 	if appendText != nil {
 		out = strings.TrimRight(out, " \t\n") + "\n\n" + *appendText
 	}
 	return strings.TrimSpace(out), nil
+}
+
+// applyFindReplace shares exact, ordered matching without changing each tool's append policy.
+func applyFindReplace(text string, edits []PromptEdit, field, what string, showText bool) (string, error) {
+	out := text
+	for i, e := range edits {
+		switch n := strings.Count(out, e.Find); {
+		case n == 0:
+			if showText {
+				return "", fmt.Errorf("%s[%d]: %w for find %q. Copy the passage exactly from the current %s, which is:\n<<<\n%s\n>>>", field, i, ErrPromptEditNoMatch, abbreviate(e.Find, 80), what, abbreviate(text, 12000))
+			}
+			return "", fmt.Errorf("%s[%d]: %w for find %q", field, i, ErrPromptEditNoMatch, abbreviate(e.Find, 80))
+		case n > 1:
+			location := what
+			if showText {
+				location = "the " + what
+			}
+			return "", fmt.Errorf("%s[%d]: find %q occurs %d times in %s; include more of the surrounding text so it matches once", field, i, abbreviate(e.Find, 80), n, location)
+		}
+		out = strings.Replace(out, e.Find, e.Replace, 1)
+	}
+	return out, nil
 }
 
 // abbreviate shortens s to at most n runes for an error message.

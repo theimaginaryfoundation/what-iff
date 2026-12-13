@@ -418,15 +418,9 @@ func ParseUpdateSkillArgs(raw []byte) (UpdateSkillArgs, error) {
 // ApplyTextEdits applies find-and-replace edits and then an append (joined with sep) to text, like
 // ApplyPromptEdits, naming the field and the text in its errors.
 func ApplyTextEdits(text string, edits []PromptEdit, appendText *string, sep, field, what string) (string, error) {
-	out := text
-	for i, e := range edits {
-		switch n := strings.Count(out, e.Find); {
-		case n == 0:
-			return "", fmt.Errorf("%s[%d]: %w for find %q. Copy the passage exactly from the current %s, which is:\n<<<\n%s\n>>>", field, i, ErrPromptEditNoMatch, abbreviate(e.Find, 80), what, abbreviate(text, 12000))
-		case n > 1:
-			return "", fmt.Errorf("%s[%d]: find %q occurs %d times in the %s; include more of the surrounding text so it matches once", field, i, abbreviate(e.Find, 80), n, what)
-		}
-		out = strings.Replace(out, e.Find, e.Replace, 1)
+	out, err := applyFindReplace(text, edits, field, what, true)
+	if err != nil {
+		return "", err
 	}
 	if appendText != nil {
 		out = AppendText(out, *appendText, sep)

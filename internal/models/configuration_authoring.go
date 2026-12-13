@@ -9,20 +9,22 @@ import "github.com/google/uuid"
 // AgentModePatch deliberately excludes image and personality associations and the turn settings
 // (agent loop, reasoning effort). RecommendedModel is set only by an approved update_mode.
 type AgentModePatch struct {
-	Name             *string
-	Description      *string
-	PromptSnippet    *string
-	RecommendedModel *string
-	RitualIDs        *[]uuid.UUID
+	Name                  *string
+	Description           *string
+	PromptSnippet         *string
+	ExpectedPromptSnippet *string // Compare-and-swap guard for a text write, not a writable field.
+	RecommendedModel      *string
+	RitualIDs             *[]uuid.UUID
 }
 
 // AgentSkillPatch deliberately excludes permission, scope, slug and file changes.
 type AgentSkillPatch struct {
-	Name          *string
-	Description   *string
-	Content       *string
-	License       *string
-	Compatibility *string
+	Name            *string
+	Description     *string
+	Content         *string
+	ExpectedContent *string // Compare-and-swap guard for a text write, not a writable field.
+	License         *string
+	Compatibility   *string
 }
 
 type AgentConfigurationKind string

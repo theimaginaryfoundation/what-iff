@@ -113,6 +113,9 @@ func (s *memConfigurationStore) UpdateAgentMood(_ context.Context, _, id uuid.UU
 	if !ok {
 		return nil, datastore.ErrMoodNotFound
 	}
+	if patch.ExpectedPromptSnippet != nil && m.PromptSnippet != *patch.ExpectedPromptSnippet {
+		return nil, datastore.ErrAgentConfigurationConflict
+	}
 	s.moodWrites = append(s.moodWrites, patch)
 	s.connectorAllowed = append(s.connectorAllowed, allowConnectorSkills)
 	if patch.Name != nil {
@@ -187,6 +190,9 @@ func (s *memConfigurationStore) UpdateAgentSkill(_ context.Context, _, id uuid.U
 	r, ok := s.skills[id]
 	if !ok {
 		return nil, datastore.ErrRitualNotFound
+	}
+	if patch.ExpectedContent != nil && r.Content != *patch.ExpectedContent {
+		return nil, datastore.ErrAgentConfigurationConflict
 	}
 	s.skillWrites = append(s.skillWrites, patch)
 	if patch.Name != nil {
@@ -374,6 +380,7 @@ func TestCreateMode_SavedOnlyOnceApproved(t *testing.T) {
 	h := newConfigurationHarness(t)
 	h.chatCtx.resolvedModelID = uuid.New()
 	h.chatCtx.turnSettings.AgentLoop = models.AgentLoopAdvanced
+	h.chatCtx.turnSettings.ReasoningEffort = "high"
 	ch := h.call(t, context.Background(), agenttools.CreateModeToolSpec.Name, map[string]any{
 		"name":        "System design",
 		"description": "Designing software systems and architecture.",
@@ -388,6 +395,7 @@ func TestCreateMode_SavedOnlyOnceApproved(t *testing.T) {
 		fields[c.Field] = c.After
 	}
 	assert.Equal(t, "Advanced", fields["agent_loop"])
+	assert.Equal(t, "high", fields["reasoning_effort"])
 	assert.Equal(t, "Shopping list (shopping-list)", fields["skills"])
 
 	h.answer(t, p, models.AgentPromptResponse{Action: models.AgentPromptAccept})
@@ -517,4 +525,23 @@ func TestConfigurationDeveloperNote(t *testing.T) {
 		agenttools.CreateSkillToolSpec.Name: true, agenttools.CreateModeToolSpec.Name: true,
 	}}
 	assert.Empty(t, configurationDeveloperNote(off, chat))
+}
+
+func TestUpdateMode_RefusesDuplicateRenameAndOtherPersonality(t *testing.T) {
+	h := newConfigurationHarness(t)
+	h.store.addMood(h.chatCtx.chat.PersonalityID, models.Mood{Name: "Baking"})
+	other := h.store.addMood(uuid.New(), models.Mood{Name: "Private mode"})
+	o := wait(t, h.call(t, context.Background(), agenttools.UpdateModeToolSpec.Name, map[string]any{"name": "baking"}))
+	require.ErrorContains(t, o.err, "already has a mode")
+	o = wait(t, h.call(t, context.Background(), agenttools.UpdateModeToolSpec.Name, map[string]any{"mode": other.ID.String(), "context_append": "Not allowed"}))
+	require.ErrorContains(t, o.err, "in this personality")
+	assert.Empty(t, h.store.moodWrites)
+}
+
+func TestUpdateMode_RefusesCrossPersonalitySkill(t *testing.T) {
+	h := newConfigurationHarness(t)
+	h.store.addSkill(models.Ritual{Slug: "private-skill", Name: "Private skill", PersonalityID: uuid.New()})
+	o := wait(t, h.call(t, context.Background(), agenttools.UpdateModeToolSpec.Name, map[string]any{"add_skills": []string{"private-skill"}}))
+	require.ErrorContains(t, o.err, "another personality")
+	assert.Empty(t, h.store.moodWrites)
 }

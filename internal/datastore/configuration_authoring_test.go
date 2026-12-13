@@ -125,3 +125,20 @@ func TestAgentModeConnectorSkillsNeedApproval(t *testing.T) {
 	_, err = ds.UpdateAgentMood(ctx, owner, mood.ID, models.AgentModePatch{RitualIDs: &ids}, false)
 	require.NoError(t, err)
 }
+
+func TestAgentModeTextCompareAndSwap(t *testing.T) {
+	ds, cleanup := newMoodCatalogTestDatastore(t)
+	defer cleanup()
+	ctx := context.Background()
+	owner := createMoodTestUser(t, ds)
+	created, err := ds.CreateMood(ctx, owner, models.CreateMoodRequest{Name: "Cooking", PromptSnippet: "Original"})
+	require.NoError(t, err)
+	old, first, second := "Original", "Original\nFirst", "Original\nSecond"
+	_, err = ds.UpdateAgentMood(ctx, owner, created.ID, models.AgentModePatch{PromptSnippet: &first, ExpectedPromptSnippet: &old}, false)
+	require.NoError(t, err)
+	_, err = ds.UpdateAgentMood(ctx, owner, created.ID, models.AgentModePatch{PromptSnippet: &second, ExpectedPromptSnippet: &old}, false)
+	require.ErrorIs(t, err, ErrAgentConfigurationConflict)
+	got, err := ds.GetMood(ctx, owner, created.ID)
+	require.NoError(t, err)
+	require.Equal(t, first, got.PromptSnippet)
+}

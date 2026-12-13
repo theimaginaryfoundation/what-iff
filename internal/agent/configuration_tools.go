@@ -90,15 +90,29 @@ func (a *Agent) auditConfiguration(ctx context.Context, chatCtx *chatContext, id
 // ── Lookups ─────────────────────────────────────────────────────────────────────────────────────
 
 // personalityModes are the modes attached to the chat's personality (what list_modes shows).
-func (a *Agent) personalityModes(ctx context.Context, chatCtx *chatContext) []*models.Mood {
+func (a *Agent) personalityModes(ctx context.Context, chatCtx *chatContext) ([]*models.Mood, error) {
 	if chatCtx.chat.PersonalityID == uuid.Nil {
-		return nil
+		return nil, nil
 	}
 	moods, err := a.configurationStore().GetMoodsForPersonality(ctx, chatCtx.chat.UserID, chatCtx.chat.PersonalityID)
 	if err != nil {
-		return nil
+		return nil, a.configurationLookupError(err, "this personality no longer exists")
 	}
-	return moods
+	return moods, nil
+}
+
+// checkModeName rejects ambiguous names, including a rename after an approval delay.
+func (a *Agent) checkModeName(ctx context.Context, chatCtx *chatContext, name string, excludeID uuid.UUID) error {
+	moods, err := a.personalityModes(ctx, chatCtx)
+	if err != nil {
+		return err
+	}
+	for _, m := range moods {
+		if m.ID != excludeID && strings.EqualFold(strings.TrimSpace(m.Name), strings.TrimSpace(name)) {
+			return fmt.Errorf("this personality already has a mode named %q; change it with update_mode instead", m.Name)
+		}
+	}
+	return nil
 }
 
 func modeNames(moods []*models.Mood) string {
@@ -112,32 +126,49 @@ func modeNames(moods []*models.Mood) string {
 	return "this personality's modes are " + strings.Join(names, ", ")
 }
 
-// resolveMode finds the mode a call names: "" or "current" is the active mode, a UUID is any mode
-// the user owns, and anything else is matched by name against this personality's modes.
+// resolveMode finds only modes attached to this personality, or the active mode.
 func (a *Agent) resolveMode(ctx context.Context, chatCtx *chatContext, ref string) (*models.Mood, error) {
 	ref = strings.TrimSpace(ref)
-	userID := chatCtx.chat.UserID
+	moods, err := a.personalityModes(ctx, chatCtx)
+	if err != nil {
+		return nil, err
+	}
 	if ref == "" || strings.EqualFold(ref, "current") {
 		if chatCtx.activeMood == nil {
-			return nil, fmt.Errorf("you are not in a mode right now, so name the mode to change; %s", modeNames(a.personalityModes(ctx, chatCtx)))
+			return nil, fmt.Errorf("you are not in a mode right now, so name the mode to change; %s", modeNames(moods))
 		}
 		ref = chatCtx.activeMood.ID.String()
 	}
-	if id, err := uuid.Parse(ref); err == nil {
-		mood, err := a.configurationStore().GetMood(ctx, userID, id)
-		if err != nil {
-			return nil, a.configurationLookupError(err, "mode not found; "+modeNames(a.personalityModes(ctx, chatCtx)))
+	id, idErr := uuid.Parse(ref)
+	var match uuid.UUID
+	if idErr == nil {
+		if chatCtx.activeMood != nil && chatCtx.activeMood.ID == id {
+			match = id
 		}
-		return mood, nil
-	}
-	moods := a.personalityModes(ctx, chatCtx)
-	for _, m := range moods {
-		if strings.EqualFold(strings.TrimSpace(m.Name), ref) {
-			// The list omits nothing the tools need, but read the full record like the id path.
-			return a.resolveMode(ctx, chatCtx, m.ID.String())
+		for _, m := range moods {
+			if m.ID == id {
+				match = id
+				break
+			}
+		}
+	} else {
+		for _, m := range moods {
+			if strings.EqualFold(strings.TrimSpace(m.Name), ref) {
+				if match != uuid.Nil && match != m.ID {
+					return nil, fmt.Errorf("more than one mode is named %q; use its id", ref)
+				}
+				match = m.ID
+			}
 		}
 	}
-	return nil, fmt.Errorf("no mode named %q; %s", ref, modeNames(moods))
+	if match == uuid.Nil {
+		return nil, fmt.Errorf("no mode named or identified by %q in this personality; %s", ref, modeNames(moods))
+	}
+	mood, err := a.configurationStore().GetMood(ctx, chatCtx.chat.UserID, match)
+	if err != nil {
+		return nil, a.configurationLookupError(err, "mode not found; "+modeNames(moods))
+	}
+	return mood, nil
 }
 
 // resolveSkill finds a skill by id, or by slug or name among the skills this chat can use, then by
@@ -242,7 +273,10 @@ func (a *Agent) turnModeDefaults(ctx context.Context, chatCtx *chatContext) (sto
 }
 
 func loopLabel(v models.TurnSettingValues) string {
-	if v.AgentLoop != nil && *v.AgentLoop == models.AgentLoopAdvanced {
+	if v.AgentLoop == nil {
+		return "Default (not pinned)"
+	}
+	if *v.AgentLoop == models.AgentLoopAdvanced {
 		return "Advanced"
 	}
 	return "Standard"
@@ -277,17 +311,16 @@ func (a *Agent) prepareCreateMode(ctx context.Context, chatCtx *chatContext, inp
 	if err := checkModeFields(args.Name, args.Description, args.Context); err != nil {
 		return nil, err
 	}
-	existing := a.personalityModes(ctx, chatCtx)
-	for _, m := range existing {
-		if strings.EqualFold(strings.TrimSpace(m.Name), args.Name) {
-			return nil, fmt.Errorf("this personality already has a mode named %q; change it with update_mode instead", m.Name)
-		}
+	if err := a.checkModeName(ctx, chatCtx, args.Name, uuid.Nil); err != nil {
+		return nil, err
 	}
 	model, modelLabel, values := a.turnModeDefaults(ctx, chatCtx)
 	if args.Model != "" {
 		if model, modelLabel, err = a.resolveModeModel(ctx, chatCtx, args.Model); err != nil {
 			return nil, err
 		}
+		// An explicitly selected model must not inherit another model's reasoning settings.
+		values = models.TurnSettingValues{}
 	}
 	var skillIDs []uuid.UUID
 	var skillLabels []string
@@ -295,6 +328,9 @@ func (a *Agent) prepareCreateMode(ctx context.Context, chatCtx *chatContext, inp
 		r, err := a.resolveSkill(ctx, chatCtx, ref)
 		if err != nil {
 			return nil, err
+		}
+		if r.PersonalityID != uuid.Nil && r.PersonalityID != chatCtx.chat.PersonalityID {
+			return nil, fmt.Errorf("skill %q belongs to another personality; attach it manually in mode settings", r.Slug)
 		}
 		if !slices.Contains(skillIDs, r.ID) {
 			skillIDs = append(skillIDs, r.ID)
@@ -308,6 +344,11 @@ func (a *Agent) prepareCreateMode(ctx context.Context, chatCtx *chatContext, inp
 		{Field: "model", Label: "Model", After: modelLabel},
 		{Field: "agent_loop", Label: "Agent loop", After: loopLabel(values)},
 	}
+	effort := "Default (not pinned)"
+	if values.ReasoningEffort != nil {
+		effort = *values.ReasoningEffort
+	}
+	changes = append(changes, models.AgentPromptChange{Field: "reasoning_effort", Label: "Reasoning effort", After: effort})
 	if len(skillLabels) > 0 {
 		changes = append(changes, models.AgentPromptChange{Field: "skills", Label: "Skills", After: strings.Join(skillLabels, ", ")})
 	}
@@ -323,6 +364,9 @@ func (a *Agent) prepareCreateMode(ctx context.Context, chatCtx *chatContext, inp
 		message: "Nothing is created unless you approve. It is added to this personality's modes but not switched on; you can edit or delete it on the Modes page.",
 		changes: changes,
 		execute: func(ctx context.Context, approval approvalRecord) (string, error) {
+			if err := a.checkModeName(ctx, chatCtx, args.Name, uuid.Nil); err != nil {
+				return "", err
+			}
 			saved, err := a.configurationStore().CreateAgentMood(ctx, chatCtx.chat.UserID, personalityID, model, req)
 			if err != nil {
 				return "", a.configurationSaveError(err)
@@ -378,6 +422,9 @@ func (a *Agent) prepareUpdateMode(ctx context.Context, chatCtx *chatContext, inp
 	gated := !args.OnlyAdds()
 
 	if args.Name != nil && *args.Name != mood.Name {
+		if err := a.checkModeName(ctx, chatCtx, *args.Name, mood.ID); err != nil {
+			return nil, err
+		}
 		plan.changes = append(plan.changes, models.AgentPromptChange{Field: "name", Label: "Name", Before: ptr(mood.Name), After: *args.Name})
 	}
 	if args.Description != nil && *args.Description != mood.Description {
@@ -419,6 +466,9 @@ func (a *Agent) prepareUpdateMode(ctx context.Context, chatCtx *chatContext, inp
 		if slices.Contains(mood.RitualIDs, r.ID) || slices.Contains(plan.add, r.ID) {
 			continue
 		}
+		if r.PersonalityID != uuid.Nil && r.PersonalityID != chatCtx.chat.PersonalityID {
+			return nil, fmt.Errorf("skill %q belongs to another personality; attach it manually in mode settings", r.Slug)
+		}
 		if hasConnectors(r) {
 			gated = true
 		}
@@ -443,6 +493,11 @@ func (a *Agent) prepareUpdateMode(ctx context.Context, chatCtx *chatContext, inp
 	}
 	if len(removeLabels) > 0 {
 		plan.changes = append(plan.changes, models.AgentPromptChange{Field: "remove_skills", Label: "Detach skills", After: strings.Join(removeLabels, ", ")})
+	}
+	// A connector attachment may have made this plan gated after computing its context.
+	// Pin the exact context shown on the approval card in that case, too.
+	if gated {
+		plan.context = changeAfter(plan.changes, "context")
 	}
 	if len(plan.changes) == 0 {
 		return nil, fmt.Errorf("nothing would change in the mode %q: it already has what you sent", mood.Name)
@@ -485,9 +540,9 @@ func changeAfter(changes []models.AgentPromptChange, field string) *string {
 
 func (a *Agent) executeUpdateMode(ctx context.Context, chatCtx *chatContext, plan *modeUpdatePlan, gated bool, approval approvalRecord) (string, error) {
 	userID := chatCtx.chat.UserID
-	fresh, err := a.configurationStore().GetMood(ctx, userID, plan.before.ID)
+	fresh, err := a.resolveMode(ctx, chatCtx, plan.before.ID.String())
 	if err != nil {
-		return "", a.configurationLookupError(err, "the mode no longer exists")
+		return "", err
 	}
 	var stale []string
 	if plan.args.Name != nil && fresh.Name != plan.before.Name {
@@ -514,6 +569,9 @@ func (a *Agent) executeUpdateMode(ctx context.Context, chatCtx *chatContext, pla
 	var patch models.AgentModePatch
 	var fields []string
 	if plan.args.Name != nil && *plan.args.Name != fresh.Name {
+		if err := a.checkModeName(ctx, chatCtx, *plan.args.Name, fresh.ID); err != nil {
+			return "", err
+		}
 		patch.Name, fields = plan.args.Name, append(fields, "name")
 	}
 	if plan.args.Description != nil && *plan.args.Description != fresh.Description {
@@ -525,7 +583,7 @@ func (a *Agent) executeUpdateMode(ctx context.Context, chatCtx *chatContext, pla
 	switch {
 	case plan.context != nil:
 		patch.PromptSnippet, fields = plan.context, append(fields, "context")
-	case plan.args.ContextAppend != nil:
+	case plan.args.ContextAppend != nil && !gated:
 		next := tools.AppendText(fresh.PromptSnippet, *plan.args.ContextAppend, "\n")
 		if next != strings.TrimSpace(fresh.PromptSnippet) {
 			if len(next) > maxModeContextBytes {
@@ -547,6 +605,9 @@ func (a *Agent) executeUpdateMode(ctx context.Context, chatCtx *chatContext, pla
 	}
 	if len(fields) == 0 {
 		return marshalToolJSON(map[string]any{"status": "unchanged", "changed": false, "instruction": "The mode already had this, so nothing was saved."})
+	}
+	if patch.PromptSnippet != nil {
+		patch.ExpectedPromptSnippet = &fresh.PromptSnippet
 	}
 	saved, err := a.configurationStore().UpdateAgentMood(ctx, userID, fresh.ID, patch, gated)
 	if err != nil {
@@ -595,7 +656,11 @@ func (a *Agent) prepareCreateSkill(ctx context.Context, chatCtx *chatContext, in
 	if err := skills.Normalize(&skill, true); err != nil {
 		return nil, err
 	}
-	if taken, err := a.configurationStore().RitualSlugTaken(ctx, userID, skill.Slug, uuid.Nil); err == nil && taken {
+	taken, err := a.configurationStore().RitualSlugTaken(ctx, userID, skill.Slug, uuid.Nil)
+	if err != nil {
+		return nil, a.configurationLookupError(err, "could not check the skill name")
+	}
+	if taken {
 		return nil, fmt.Errorf("there is already a skill with the slug %q; change it with update_skill, or pick another name", skill.Slug)
 	}
 	var mode *models.Mood
@@ -647,15 +712,15 @@ func (a *Agent) prepareCreateSkill(ctx context.Context, chatCtx *chatContext, in
 
 // attachSkillToMode adds a skill to a mode's skills, as read now.
 func (a *Agent) attachSkillToMode(ctx context.Context, chatCtx *chatContext, modeID, skillID uuid.UUID, approval approvalRecord) error {
-	mood, err := a.configurationStore().GetMood(ctx, chatCtx.chat.UserID, modeID)
+	mood, err := a.resolveMode(ctx, chatCtx, modeID.String())
 	if err != nil {
-		return a.configurationLookupError(err, "the mode no longer exists")
+		return err
 	}
 	if slices.Contains(mood.RitualIDs, skillID) {
 		return nil
 	}
 	ids := append(slices.Clone(mood.RitualIDs), skillID)
-	if _, err := a.configurationStore().UpdateAgentMood(ctx, chatCtx.chat.UserID, modeID, models.AgentModePatch{RitualIDs: &ids}, true); err != nil {
+	if _, err := a.configurationStore().UpdateAgentMood(ctx, chatCtx.chat.UserID, modeID, models.AgentModePatch{RitualIDs: &ids}, false); err != nil {
 		return a.configurationSaveError(err)
 	}
 	a.auditConfiguration(ctx, chatCtx, modeID, approval, tools.CreateSkillToolSpec.Name, models.AgentConfigurationMode, []string{"skills"})
@@ -770,6 +835,9 @@ func (a *Agent) executeUpdateSkill(ctx context.Context, chatCtx *chatContext, be
 	}
 	if len(fields) == 0 {
 		return marshalToolJSON(map[string]any{"status": "unchanged", "changed": false, "instruction": "The skill already had this, so nothing was saved."})
+	}
+	if patch.Content != nil {
+		patch.ExpectedContent = &fresh.Content
 	}
 	saved, err := a.configurationStore().UpdateAgentSkill(ctx, userID, fresh.ID, patch)
 	if err != nil {

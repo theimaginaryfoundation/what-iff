@@ -17,6 +17,7 @@ var configurationSaveFailures = []struct {
 	target  error
 	message string
 }{
+	{datastore.ErrAgentConfigurationConflict, "the mode or skill changed during the save; nothing was written. Re-read it before retrying; request fresh approval for any approved edit"},
 	{datastore.ErrMoodNotFound, "mode not found or not yours"},
 	{datastore.ErrRitualNotFound, "skill not found or not yours"},
 	{datastore.ErrPersonalityNotFound, "this conversation's personality no longer exists"},
@@ -41,7 +42,7 @@ func (a *Agent) configurationSaveError(err error) error {
 	}
 	a.logConfigurationFailure(err)
 	var storage *datastore.AgentConfigurationStorageError
-	if errors.As(err, &storage) && (storage.Phase == "begin" || storage.Phase == "lookup") {
+	if errors.As(err, &storage) && (storage.Phase == "begin" || storage.Phase == "lookup" || storage.Phase == "write" || storage.Phase == "readback") {
 		return errors.New("could not save it (nothing was written); try again once")
 	}
 	return errors.New("could not confirm it was saved; check the mode or skill before trying again")

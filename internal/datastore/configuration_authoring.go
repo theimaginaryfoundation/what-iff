@@ -24,6 +24,9 @@ var ErrAgentModeSkillNeedsManualAttachment = errors.New("attach connector-bearin
 // ErrAgentModeSkillLimit rejects oversized attachment lists before querying storage.
 var ErrAgentModeSkillLimit = errors.New("too many skills for agent mode authoring")
 
+// ErrAgentConfigurationConflict means the expected text changed before a conditional write.
+var ErrAgentConfigurationConflict = errors.New("configuration changed before save")
+
 // AgentConfigurationStorageError identifies an unexpected storage phase while
 // keeping the raw driver error out of the public Error string.
 type AgentConfigurationStorageError struct {
@@ -118,6 +121,9 @@ func (d *Datastore) UpdateAgentMood(ctx context.Context, userID, id uuid.UUID, p
 		return nil, agentConfigurationStorageError("lookup", err)
 	}
 	update := tx.Mood.UpdateOneID(id)
+	if patch.ExpectedPromptSnippet != nil {
+		update.Where(entmood.PromptSnippetEQ(*patch.ExpectedPromptSnippet))
+	}
 	if patch.Name != nil {
 		update.SetName(*patch.Name)
 	}
@@ -142,6 +148,9 @@ func (d *Datastore) UpdateAgentMood(ctx context.Context, userID, id uuid.UUID, p
 		update.ClearRituals().AddRitualIDs((*patch.RitualIDs)...)
 	}
 	if _, err := update.Save(ctx); err != nil {
+		if patch.ExpectedPromptSnippet != nil && ent.IsNotFound(err) {
+			return nil, ErrAgentConfigurationConflict
+		}
 		return nil, agentConfigurationStorageError("write", err)
 	}
 	result, err := tx.Mood.Query().Where(entmood.ID(id)).WithImages().WithRituals().WithPersonalities().Only(ctx)
@@ -192,6 +201,9 @@ func (d *Datastore) UpdateAgentSkill(ctx context.Context, userID, id uuid.UUID, 
 		return nil, err
 	}
 	update := tx.Ritual.UpdateOneID(id)
+	if patch.ExpectedContent != nil {
+		update.Where(entritual.ContentEQ(*patch.ExpectedContent))
+	}
 	if patch.Name != nil {
 		update.SetName(req.Name)
 	}
@@ -208,6 +220,9 @@ func (d *Datastore) UpdateAgentSkill(ctx context.Context, userID, id uuid.UUID, 
 		update.SetCompatibility(req.CompatibilityText())
 	}
 	if _, err := update.Save(ctx); err != nil {
+		if patch.ExpectedContent != nil && ent.IsNotFound(err) {
+			return nil, ErrAgentConfigurationConflict
+		}
 		return nil, agentConfigurationStorageError("write", err)
 	}
 	result, err := tx.Ritual.Query().Where(entritual.ID(id)).WithPersonality().WithMcpServers().Only(ctx)
