@@ -29,6 +29,9 @@ var ErrAgentConfigurationConflict = errors.New("configuration changed before sav
 
 // AgentConfigurationStorageError identifies an unexpected storage phase while
 // keeping the raw driver error out of the public Error string.
+// Phase must be a fixed internal storage-stage label. Cause is for raw driver or Ent errors
+// and error classification only; never construct it from user-provided text or include it in
+// user messages or logs. Even raw driver errors may contain private configuration or SQL values.
 type AgentConfigurationStorageError struct {
 	Phase string
 	Cause error

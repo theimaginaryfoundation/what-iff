@@ -17,7 +17,10 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 )
 
-// memConfigurationStore is an in-memory configurationToolStore.
+// memConfigurationStore is an in-memory configurationToolStore. Store methods lock
+// mutable state. Tests inspect recorded slices only after the call finishes (or while
+// it is blocked on an approval card) and set fault injection fields before starting a call.
+// A harness is not shared between parallel test cases.
 type memConfigurationStore struct {
 	mu                 sync.Mutex
 	moods              map[uuid.UUID]*models.Mood
@@ -59,6 +62,11 @@ func cloneMood(m *models.Mood) *models.Mood {
 func (s *memConfigurationStore) addMood(personalityID uuid.UUID, m models.Mood) *models.Mood {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.addMoodLocked(personalityID, m)
+}
+
+// addMoodLocked requires s.mu to be held.
+func (s *memConfigurationStore) addMoodLocked(personalityID uuid.UUID, m models.Mood) *models.Mood {
 	m.ID = uuid.New()
 	s.moods[m.ID] = &m
 	s.byPersonality[personalityID] = append(s.byPersonality[personalityID], m.ID)
@@ -101,9 +109,11 @@ func (s *memConfigurationStore) GetMoodsForPersonality(_ context.Context, _, per
 }
 
 func (s *memConfigurationStore) CreateAgentMood(_ context.Context, _, personalityID uuid.UUID, model string, req models.CreateMoodRequest) (*models.Mood, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.createdMoods = append(s.createdMoods, req)
 	s.createdModels = append(s.createdModels, model)
-	return s.addMood(personalityID, models.Mood{Name: req.Name, Description: req.Description, PromptSnippet: req.PromptSnippet, RecommendedModel: model, RitualIDs: req.RitualIDs, TurnSettingValues: req.TurnSettingValues}), nil
+	return s.addMoodLocked(personalityID, models.Mood{Name: req.Name, Description: req.Description, PromptSnippet: req.PromptSnippet, RecommendedModel: model, RitualIDs: req.RitualIDs, TurnSettingValues: req.TurnSettingValues}), nil
 }
 
 func (s *memConfigurationStore) UpdateAgentMood(_ context.Context, _, id uuid.UUID, patch models.AgentModePatch, allowConnectorSkills bool) (*models.Mood, error) {
@@ -209,6 +219,8 @@ func (s *memConfigurationStore) UpdateAgentSkill(_ context.Context, _, id uuid.U
 }
 
 func (s *memConfigurationStore) CheckUserCanUseModel(_ context.Context, _, modelID uuid.UUID) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if s.unusableModels[modelID] {
 		return datastore.ErrExperimentalModelNotAllowed
 	}
@@ -544,4 +556,49 @@ func TestUpdateMode_RefusesCrossPersonalitySkill(t *testing.T) {
 	o := wait(t, h.call(t, context.Background(), agenttools.UpdateModeToolSpec.Name, map[string]any{"add_skills": []string{"private-skill"}}))
 	require.ErrorContains(t, o.err, "another personality")
 	assert.Empty(t, h.store.moodWrites)
+}
+
+func TestMemConfigurationStoreConcurrentCreates(t *testing.T) {
+	store := newMemConfigurationStore()
+	personalityID := uuid.New()
+	const count = 16
+	var wg sync.WaitGroup
+	for i := 0; i < count; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, _ = store.CreateAgentMood(context.Background(), uuid.Nil, personalityID, "model", models.CreateMoodRequest{Name: "Test"})
+		}()
+	}
+	wg.Wait()
+	moods, err := store.GetMoodsForPersonality(context.Background(), uuid.Nil, personalityID)
+	require.NoError(t, err)
+	require.Len(t, moods, count)
+	require.Len(t, store.createdMoods, count)
+	require.Len(t, store.createdModels, count)
+}
+
+func TestCreateSkill_AttachmentFailureDoesNotExposeErrorOrRetryCreate(t *testing.T) {
+	h := newConfigurationHarness(t)
+	ch := h.call(t, context.Background(), agenttools.CreateSkillToolSpec.Name, map[string]any{
+		"name":           "Meal prep",
+		"description":    "Planning meals.",
+		"content":        "Pick five dinners.",
+		"attach_to_mode": "current",
+	})
+	p := nextPrompt(t, h.prompts)
+	h.store.mu.Lock()
+	delete(h.store.moods, h.cooking.ID)
+	delete(h.store.byPersonality, h.chatCtx.chat.PersonalityID)
+	h.store.mu.Unlock()
+	h.answer(t, p, models.AgentPromptResponse{Action: models.AgentPromptAccept})
+	o := wait(t, ch)
+	require.NoError(t, o.err)
+	res := decode(t, o.out)
+	assert.Equal(t, "created", res["status"])
+	assert.Equal(t, "unconfirmed", res["attachment_status"])
+	assert.Contains(t, res["instruction"], "Do not create the skill again")
+	assert.NotContains(t, res["instruction"], "mode not found")
+	_, err := h.store.GetRitualBySlug(context.Background(), uuid.Nil, "meal-prep")
+	require.NoError(t, err)
 }

@@ -12,7 +12,7 @@ import (
 
 // Datastore errors from the mode and skill authoring tools reach the model, so only these
 // deliberately chosen messages cross the boundary: driver and SQL errors can carry private or
-// untrusted text. Anything else becomes a generic message and is logged by type only.
+// untrusted text. Anything else becomes a generic message and is logged by type and safe phase only.
 var configurationSaveFailures = []struct {
 	target  error
 	message string
@@ -62,7 +62,19 @@ func (a *Agent) configurationLookupError(err error, message string) error {
 }
 
 func (a *Agent) logConfigurationFailure(err error) {
-	if a.logger != nil {
-		a.logger.Warn("mode/skill authoring: storage failure", zap.String("error_type", fmt.Sprintf("%T", err)))
+	if a.logger == nil {
+		return
 	}
+	fields := []zap.Field{zap.String("error_type", fmt.Sprintf("%T", err))}
+	var storage *datastore.AgentConfigurationStorageError
+	if errors.As(err, &storage) && storage != nil {
+		// Only known constant labels may cross the logging boundary. Never log Cause.
+		phase := "unknown"
+		switch storage.Phase {
+		case "begin", "lookup", "write", "readback", "commit":
+			phase = storage.Phase
+		}
+		fields = append(fields, zap.String("storage_phase", phase))
+	}
+	a.logger.Warn("mode/skill authoring: storage failure", fields...)
 }

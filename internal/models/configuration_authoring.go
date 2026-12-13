@@ -35,5 +35,8 @@ const (
 )
 
 // MaxAgentModeSkillIDs bounds agent attachment writes at both input and storage boundaries.
-// Manual mode editing retains its existing limits.
+// It is a hard safety cap on the total resulting attachment list, not a tunable UX limit.
+// Exceeding it rejects the whole agent write before storage work, rather than truncating skills.
+// Revisit both the tool and datastore checks if this cap changes. Manual editing retains its
+// existing limits.
 const MaxAgentModeSkillIDs = 100
