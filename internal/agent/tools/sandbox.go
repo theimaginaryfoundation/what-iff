@@ -17,7 +17,8 @@ import (
 //   - conversations: only this one (conversationReadable);
 //   - files: only the files uploaded to this conversation (fileInChatScope), not the personality's
 //     documents or the account's library;
-//   - the personality-wide scratchpad is not readable or writable, and account-wide listings
+//   - the personality-wide scratchpad is not readable or writable (the chat keeps its own sandbox
+//     scratchpad instead, which update_scratchpad writes), and account-wide listings
 //     (jobs, skills, personalities, other conversations) are not available;
 //   - memories it creates are always Chat-scoped, so nothing it learns reaches the account.
 //

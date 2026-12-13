@@ -3,6 +3,8 @@ package provider
 import (
 	"errors"
 	"strings"
+
+	"github.com/theimaginaryfoundation/what-iff/internal/openaierr"
 )
 
 // contextOverflowMarkers are how the providers word a request whose input does not fit the
@@ -28,7 +30,7 @@ func IsContextOverflowError(err error) bool {
 	if errors.As(err, &sv) {
 		return false
 	}
-	msg := strings.ToLower(err.Error())
+	msg := strings.ToLower(openaierr.Text(err))
 	for _, m := range contextOverflowMarkers {
 		if strings.Contains(msg, m) {
 			return true

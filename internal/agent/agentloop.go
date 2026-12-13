@@ -64,6 +64,10 @@ func (a *Agent) runToolRounds(
 		return a.appendPostToolLoopGeneratedAttachments(ctx, chatCtx, allGeneratedAttachments)
 	}
 
+	// A connector turned on mid-turn (enable_connectors) adds its tools to this adapter.
+	if chatCtx != nil {
+		chatCtx.addLateTools = lateToolAdder(adapter)
+	}
 	for round := 0; round < maxToolCallRounds; round++ {
 		// Send only the tools loaded so far: a load_tools call in the previous round shows its
 		// tools in this one (see provider.ToolScoper).
@@ -167,6 +171,9 @@ func (a *Agent) executeToolUses(ctx context.Context, chatCtx *chatContext, round
 		progress.Started(round, use)
 		results[i], generatedAttachments[i], toolErrs[i] = a.executeToolUseWithRecovery(ctx, chatCtx, use)
 		progress.Finished(results[i])
+		// What the tool made is not stored until the reply is; later calls this turn still reach it
+		// (reference_images, find_context fetch: what-iff#547).
+		chatCtx.rememberTurnFiles(generatedAttachments[i])
 		a.notifyToolUseGeneratedAttachments(chatCtx, use, generatedAttachments[i])
 		results[i].Images = append(results[i].Images, toolResultImagesFromAttachments(generatedAttachments[i])...)
 	}

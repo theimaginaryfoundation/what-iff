@@ -7,6 +7,7 @@ import { routes } from './app.routes';
 import { latexMathExtension } from './core/utils/latex-math.helpers';
 import { mermaidExtension } from './core/utils/mermaid.helpers';
 import { authInterceptor } from './core/interceptors/auth.interceptor';
+import { accountLockInterceptor } from './core/interceptors/account-lock.interceptor';
 import { extraHttpInterceptors } from './extensions/http-interceptors';
 import { ExternalAuthProvider } from './core/auth/external-auth.provider';
 import { externalAuthProviders } from './extensions/external-auth.providers';
@@ -23,7 +24,7 @@ export const appConfig: ApplicationConfig = {
     // Fetch the lazy route chunks in the background after boot, so the first tap on a nav item
     // does not wait on a chunk download before anything happens (#348).
     provideRouter(routes, withPreloading(PreloadAllModules)),
-    provideHttpClient(withXhr(), withInterceptors([authInterceptor, ...extraHttpInterceptors])),
+    provideHttpClient(withXhr(), withInterceptors([authInterceptor, accountLockInterceptor, ...extraHttpInterceptors])),
     provideMarkdown({
       sanitize: { provide: SANITIZE, useValue: SecurityContext.HTML },
       markedExtensions: [

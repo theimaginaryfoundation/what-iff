@@ -23,6 +23,9 @@ const (
 	CallPathExpressionPick CallPath = "expression_pick"
 	CallPathScheduleParse  CallPath = "schedule_parse"
 	CallPathSubagent       CallPath = "subagent"
+	// CallPathCompletion is a stateless completion a plugin makes for an account
+	// (plugins.Completer).
+	CallPathCompletion CallPath = "completion"
 )
 
 type ctxKeyCallPath struct{}

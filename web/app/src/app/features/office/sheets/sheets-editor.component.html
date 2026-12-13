@@ -81,7 +81,7 @@
         [saveStatus]="saveStatus()"
         [replyRequest]="replyRequest()"
         emptyHint="Select a cell and choose Comment to start a thread."
-        (select)="comments.select($event)"
+        (selectThread)="comments.select($event)"
         (create)="comments.create($event)"
         (cancelDraft)="comments.cancelDraft()"
         (reply)="comments.reply($event)"

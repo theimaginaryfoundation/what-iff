@@ -6,6 +6,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/theimaginaryfoundation/what-iff/ent"
 	entchat "github.com/theimaginaryfoundation/what-iff/ent/chat"
+	entfileattachment "github.com/theimaginaryfoundation/what-iff/ent/fileattachment"
 	"github.com/theimaginaryfoundation/what-iff/ent/fileeditgrant"
 	"github.com/theimaginaryfoundation/what-iff/ent/user"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
@@ -170,4 +171,111 @@ func (d *Datastore) RevokeFileEdit(ctx context.Context, userID, chatID, fileID u
 		).
 		Exec(ctx)
 	return err
+}
+
+// PageFilesWithin is those of ids (the files a page loaded; a chat copy stands for its original)
+// that are the user's gallery files in folder or the folders inside it: originals, and no skill's
+// files. In the order given, each once, at most limit. It is what a comment on the page's element
+// grants the agent (ADR 0x050 §5); the top level is no project folder, and gives none.
+func (d *Datastore) PageFilesWithin(ctx context.Context, userID uuid.UUID, folder string, ids []uuid.UUID, limit int) ([]uuid.UUID, error) {
+	if folder == "" || len(ids) == 0 || limit <= 0 {
+		return nil, nil
+	}
+	rows, err := d.dbClient.FileAttachment.Query().
+		Where(entfileattachment.IDIn(ids...), entfileattachment.HasOwnerWith(user.ID(userID))).
+		Select(entfileattachment.FieldID, entfileattachment.FieldOriginalID).
+		All(ctx)
+	if err != nil {
+		return nil, err
+	}
+	original := make(map[uuid.UUID]uuid.UUID, len(rows))
+	candidates := make([]uuid.UUID, 0, len(rows))
+	for _, r := range rows {
+		o := r.ID
+		if r.OriginalID != nil {
+			o = *r.OriginalID
+		}
+		original[r.ID] = o
+		candidates = append(candidates, o)
+	}
+	within, err := d.dbClient.FileAttachment.Query().
+		Where(galleryMutableFiles(userID, models.GalleryKindAll)...).
+		Where(
+			entfileattachment.IDIn(candidates...),
+			entfileattachment.Or(entfileattachment.FolderEQ(folder), entfileattachment.FolderHasPrefix(folder+"/")),
+		).
+		IDs(ctx)
+	if err != nil {
+		return nil, err
+	}
+	ok := make(map[uuid.UUID]bool, len(within))
+	for _, id := range within {
+		ok[id] = true
+	}
+	out := make([]uuid.UUID, 0, len(within))
+	seen := map[uuid.UUID]bool{}
+	for _, id := range ids {
+		o, found := original[id]
+		if !found || !ok[o] || seen[o] {
+			continue
+		}
+		seen[o] = true
+		out = append(out, o)
+		if len(out) == limit {
+			break
+		}
+	}
+	return out, nil
+}
+
+// GrantFileEdits is GrantFileEdit for several of the user's files at once, which must be
+// originals (PageFilesWithin's): one read of the chat and of its grants, then a write for each
+// grant made or moved. It returns what changed, for UndoFileEditGrant.
+func (d *Datastore) GrantFileEdits(ctx context.Context, userID, chatID uuid.UUID, ids []uuid.UUID) ([]models.FileEditGrantChange, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	chat, err := d.dbClient.Chat.Query().Where(entchat.ID(chatID), entchat.HasOwnerWith(user.ID(userID))).WithPersonality().Only(ctx)
+	if ent.IsNotFound(err) {
+		return nil, ErrChatNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	personality := chatPersonality(chat)
+	existing, err := d.dbClient.FileEditGrant.Query().
+		Where(fileeditgrant.FileAttachmentIDIn(ids...), fileeditgrant.ChatID(chatID)).
+		All(ctx)
+	if err != nil {
+		return nil, err
+	}
+	byFile := make(map[uuid.UUID]*ent.FileEditGrant, len(existing))
+	for _, g := range existing {
+		byFile[g.FileAttachmentID] = g
+	}
+	var changes []models.FileEditGrantChange
+	for _, id := range ids {
+		change := models.FileEditGrantChange{ChatID: chatID, FileID: id}
+		if g := byFile[id]; g != nil {
+			if samePersonality(g.PersonalityID, personality) {
+				continue
+			}
+			change.Moved, change.PreviousPersonality = true, g.PersonalityID
+			if err := d.setGrantPersonality(ctx, g, personality); err != nil {
+				return changes, err
+			}
+			changes = append(changes, change)
+			continue
+		}
+		err := d.dbClient.FileEditGrant.Create().SetFileAttachmentID(id).SetChatID(chatID).SetNillablePersonalityID(personality).Exec(ctx)
+		if ent.IsConstraintError(err) {
+			continue // granted meanwhile
+		}
+		if err != nil {
+			return changes, err
+		}
+		change.Created = true
+		changes = append(changes, change)
+	}
+	return changes, nil
 }

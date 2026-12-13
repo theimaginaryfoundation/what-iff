@@ -37,7 +37,7 @@ import {
   missingParameterLabels,
   scheduleFailureReason,
 } from './helpers/job-status.helpers';
-import { canRunJobNow, hasMissingParameters } from './helpers/job-vm.helpers';
+import { canRunJobNow, hasMissingParameters, runNowTooltip } from './helpers/job-vm.helpers';
 import { EntityMarketplaceOutletComponent } from '../../extensions/entity-marketplace-outlet.component';
 import { JobFormComponent } from './components/job-form.component';
 import { JobRunHistoryComponent } from './components/job-run-history.component';
@@ -90,6 +90,7 @@ export class JobDetailPageComponent implements OnInit, OnDestroy, LeaveConfirmab
   readonly scheduleFailureReason = scheduleFailureReason;
   readonly missingParameterLabels = missingParameterLabels;
   readonly hasMissingParameters = hasMissingParameters;
+  readonly runNowTooltip = runNowTooltip;
 
   ngOnInit(): void {
     const id = this.route.snapshot.paramMap.get('id');
@@ -232,6 +233,8 @@ export class JobDetailPageComponent implements OnInit, OnDestroy, LeaveConfirmab
       schedule_input: scheduleInput,
       timezone: payload.timezone ?? this.job()?.timezone ?? 'UTC',
     };
+    // Sent either way, so the request always says what the form showed.
+    request.follow_user_timezone = !!payload.follow_user_timezone;
     const title = (payload.title ?? '').trim();
     if (title) request.title = title;
     const chatId = (payload.chat_id ?? '').trim();

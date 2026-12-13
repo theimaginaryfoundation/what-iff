@@ -1,6 +1,7 @@
 package models
 
 import (
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -14,6 +15,16 @@ type AgentJobScheduleType string
 const (
 	AgentJobScheduleTypeCron AgentJobScheduleType = "cron"
 	AgentJobScheduleTypeAt   AgentJobScheduleType = "at"
+	// AgentJobScheduleTypeRepeat runs a job RepeatMaxRuns times, RepeatIntervalMinutes apart, then
+	// completes it (ADR 0x060).
+	AgentJobScheduleTypeRepeat AgentJobScheduleType = "repeat"
+)
+
+// Repeat schedule bounds (ADR 0x060). The minimum interval matches the recurring minimum.
+const (
+	MinRepeatIntervalMinutes = 5
+	MaxRepeatIntervalMinutes = 30 * 24 * 60
+	MaxRepeatRuns            = 1000
 )
 
 // AgentJobStatus represents the lifecycle state of an AgentJob.
@@ -42,11 +53,24 @@ type AgentJob struct {
 	Schedule      *string              `json:"schedule,omitempty"`
 	RunAt         *time.Time           `json:"run_at,omitempty"`
 	Timezone      string               `json:"timezone"`
-	Status        AgentJobStatus       `json:"status"`
-	NextRunAt     *time.Time           `json:"next_run_at,omitempty"`
-	LastRunAt     *time.Time           `json:"last_run_at,omitempty"`
-	LastError     string               `json:"last_error,omitempty"`
-	RunCount      int                  `json:"run_count"`
+	// FollowUserTimezone makes a recurring schedule run in the owner's current timezone rather than Timezone.
+	FollowUserTimezone bool `json:"follow_user_timezone"`
+	// EffectiveTimezone is the timezone the schedule runs in right now: the owner's current
+	// timezone for a job that follows it, else Timezone. Derived when the job is loaded.
+	EffectiveTimezone string `json:"effective_timezone,omitempty"`
+	// LastRunTimezone is the timezone the schedule was in when the job last ran (nil before the
+	// first run recorded with it).
+	LastRunTimezone *string        `json:"-"`
+	Status          AgentJobStatus `json:"status"`
+	NextRunAt       *time.Time     `json:"next_run_at,omitempty"`
+	LastRunAt       *time.Time     `json:"last_run_at,omitempty"`
+	LastError       string         `json:"last_error,omitempty"`
+	RunCount        int            `json:"run_count"`
+	// RepeatIntervalMinutes and RepeatMaxRuns describe a repeat schedule (nil otherwise);
+	// RepeatRunCount is how many runs of the current series are done (ADR 0x060).
+	RepeatIntervalMinutes *int `json:"repeat_interval_minutes,omitempty"`
+	RepeatMaxRuns         *int `json:"repeat_max_runs,omitempty"`
+	RepeatRunCount        int  `json:"repeat_run_count"`
 	// Parameters define the prompt's `{{name}}` placeholders (ADR 0x044); they travel with a shared job.
 	Parameters []modeltypes.JobParameter `json:"parameters"`
 	// ParameterValues are the owner's values; never published.
@@ -60,6 +84,31 @@ type AgentJob struct {
 	TurnSettingValues
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
+}
+
+// ScheduleTimezone is the IANA timezone the job's schedule runs in: EffectiveTimezone when it
+// was derived, else Timezone.
+func (j AgentJob) ScheduleTimezone() string {
+	if tz := strings.TrimSpace(j.EffectiveTimezone); tz != "" {
+		return tz
+	}
+	return strings.TrimSpace(j.Timezone)
+}
+
+// RepeatInterval is the time between a repeat job's runs (0 when it isn't a repeat job).
+func (j AgentJob) RepeatInterval() time.Duration {
+	if j.ScheduleType != AgentJobScheduleTypeRepeat || j.RepeatIntervalMinutes == nil {
+		return 0
+	}
+	return time.Duration(*j.RepeatIntervalMinutes) * time.Minute
+}
+
+// RepeatRunsLeft is how many runs a repeat series has left (0 when it isn't a repeat job).
+func (j AgentJob) RepeatRunsLeft() int {
+	if j.ScheduleType != AgentJobScheduleTypeRepeat || j.RepeatMaxRuns == nil {
+		return 0
+	}
+	return max(*j.RepeatMaxRuns-j.RepeatRunCount, 0)
 }
 
 // AgentJobFilters defines filters for listing AgentJobs.

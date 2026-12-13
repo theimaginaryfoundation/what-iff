@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
@@ -55,6 +56,70 @@ type ExpressionCandidatesProgress struct {
 	Expressions      []string              `json:"expressions"`
 	ReferenceImageID *uuid.UUID            `json:"reference_image_id,omitempty"`
 	Candidates       []ExpressionCandidate `json:"candidates,omitempty"`
+	// Origin is ExpressionCandidatesOriginAgent for a run generate_expressions started and
+	// ExpressionCandidatesOriginModal for the Generate modal's ("" on modal runs from before
+	// tagging). An agent run's candidates are shown on a chat card, not in the modal. The ones
+	// nobody keeps from a tagged run are swept (SweepExpressionCandidates); untagged runs never are.
+	Origin string `json:"origin,omitempty"`
+	// ChatID is the thread an agent run was started from.
+	ChatID *uuid.UUID `json:"chat_id,omitempty"`
+	// PersonalityName names the personality an agent run was for, for the chat card's heading.
+	PersonalityName string `json:"personality_name,omitempty"`
+	// Requested is how many leading Expressions the agent asked for; the rest only padded the
+	// grid's prompt, and those cells are never uploaded, so Candidates holds the requested ones.
+	Requested int `json:"requested,omitempty"`
+	// SweptAt is set once the sweeper has deleted the run's unkept candidates.
+	SweptAt *time.Time `json:"swept_at,omitempty"`
+}
+
+// ExpressionCandidatesOriginAgent tags a candidate run an agent started (generate_expressions).
+const ExpressionCandidatesOriginAgent = models.ExpressionRunOriginAgent
+
+// ExpressionCandidatesOriginModal tags a candidate run the Generate modal started.
+const ExpressionCandidatesOriginModal = models.ExpressionRunOriginModal
+
+// ParseExpressionCandidatesProgress decodes a candidate run's Job.Progress; ok is false for any
+// other payload.
+func ParseExpressionCandidatesProgress(progress string) (ExpressionCandidatesProgress, bool) {
+	var p ExpressionCandidatesProgress
+	if progress == "" || json.Unmarshal([]byte(progress), &p) != nil || p.Mode != ExpressionCandidatesMode {
+		return ExpressionCandidatesProgress{}, false
+	}
+	return p, true
+}
+
+// expressionCandidatesRun is what an agent-started run adds to a candidate job.
+type expressionCandidatesRun struct {
+	origin          string
+	chatID          *uuid.UUID
+	personalityName string
+	requested       int
+	// onGenerated runs once, after the candidates are recorded on the job (the run succeeded and
+	// the person can see them). generate_expressions bills there, so a failed run costs nothing.
+	onGenerated func(ctx context.Context, candidates []ExpressionCandidate)
+}
+
+// uploadCount is how many of the grid's keys become candidates: the requested leading ones for an
+// agent run, all of them for the modal's.
+func (r expressionCandidatesRun) uploadCount(keys int) int {
+	if r.requested > 0 && r.requested < keys {
+		return r.requested
+	}
+	return keys
+}
+
+// progress is the run's Job.Progress payload; candidates are nil until the run completes.
+func (r expressionCandidatesRun) progress(keys []string, referenceImageID *uuid.UUID, candidates []ExpressionCandidate) ExpressionCandidatesProgress {
+	return ExpressionCandidatesProgress{
+		Mode:             ExpressionCandidatesMode,
+		Expressions:      keys,
+		ReferenceImageID: referenceImageID,
+		Candidates:       candidates,
+		Origin:           r.origin,
+		ChatID:           r.chatID,
+		PersonalityName:  r.personalityName,
+		Requested:        r.requested,
+	}
 }
 
 // EnqueueExpressionCandidatesJob starts a background expression_grid job that generates nine
@@ -62,6 +127,11 @@ type ExpressionCandidatesProgress struct {
 // grounds both the likeness pass and the image model. The caller reviews the candidates and assigns
 // the keepers through the regular expression upsert endpoint.
 func (a *Agent) EnqueueExpressionCandidatesJob(ctx context.Context, userID, personalityID uuid.UUID, keys []string, referenceImageID *uuid.UUID) (*models.Job, error) {
+	return a.enqueueExpressionCandidatesJob(ctx, userID, personalityID, keys, referenceImageID, expressionCandidatesRun{origin: ExpressionCandidatesOriginModal})
+}
+
+// enqueueExpressionCandidatesJob is EnqueueExpressionCandidatesJob with the run's origin and hooks.
+func (a *Agent) enqueueExpressionCandidatesJob(ctx context.Context, userID, personalityID uuid.UUID, keys []string, referenceImageID *uuid.UUID, run expressionCandidatesRun) (*models.Job, error) {
 	if a == nil || a.ds == nil {
 		return nil, fmt.Errorf("expression candidates job: agent not configured")
 	}
@@ -97,11 +167,7 @@ func (a *Agent) EnqueueExpressionCandidatesJob(ctx context.Context, userID, pers
 	}
 
 	keys = append([]string(nil), keys...)
-	progress, err := json.Marshal(ExpressionCandidatesProgress{
-		Mode:             ExpressionCandidatesMode,
-		Expressions:      keys,
-		ReferenceImageID: referenceImageID,
-	})
+	progress, err := json.Marshal(run.progress(keys, referenceImageID, nil))
 	if err != nil {
 		return nil, fmt.Errorf("encode expression candidates progress: %w", err)
 	}
@@ -123,7 +189,7 @@ func (a *Agent) EnqueueExpressionCandidatesJob(ctx context.Context, userID, pers
 
 	jobID := newJob.ID
 	go a.runPersonalityMediaJob(detachedCtx, newJob, func(runCtx context.Context) (uuid.UUID, error) {
-		return a.runExpressionCandidatesJob(runCtx, userID, jobID, personalityID, keys, referenceImageID)
+		return a.runExpressionCandidatesJob(runCtx, userID, jobID, personalityID, keys, referenceImageID, run)
 	})
 
 	return newJob, nil
@@ -132,17 +198,22 @@ func (a *Agent) EnqueueExpressionCandidatesJob(ctx context.Context, userID, pers
 // runExpressionCandidatesJob is the background body of a candidate run: generate, then record the
 // candidates on the job's progress. If recording fails the uploads are deleted, since nothing
 // else would ever point at them.
-func (a *Agent) runExpressionCandidatesJob(ctx context.Context, userID, jobID, personalityID uuid.UUID, keys []string, referenceImageID *uuid.UUID) (uuid.UUID, error) {
-	candidates, err := a.GenerateExpressionCandidates(ctx, userID, personalityID, keys, referenceImageID)
+func (a *Agent) runExpressionCandidatesJob(ctx context.Context, userID, jobID, personalityID uuid.UUID, keys []string, referenceImageID *uuid.UUID, run expressionCandidatesRun) (uuid.UUID, error) {
+	upload := run.uploadCount(len(keys))
+	var candidates []ExpressionCandidate
+	var err error
+	if hook := a.testHooks.GenerateExpressionCandidates; hook != nil {
+		candidates, err = hook(ctx, userID, personalityID, keys, referenceImageID)
+		if len(candidates) > upload {
+			candidates = candidates[:upload]
+		}
+	} else {
+		candidates, err = a.generateExpressionCandidates(ctx, userID, personalityID, keys, referenceImageID, upload)
+	}
 	if err != nil {
 		return uuid.Nil, err
 	}
-	done, err := json.Marshal(ExpressionCandidatesProgress{
-		Mode:             ExpressionCandidatesMode,
-		Expressions:      keys,
-		ReferenceImageID: referenceImageID,
-		Candidates:       candidates,
-	})
+	done, err := json.Marshal(run.progress(keys, referenceImageID, candidates))
 	if err == nil {
 		err = a.ds.UpdateJobProgress(ctx, userID, jobID, string(done))
 	}
@@ -150,16 +221,30 @@ func (a *Agent) runExpressionCandidatesJob(ctx context.Context, userID, jobID, p
 		a.deleteExpressionCandidates(ctx, userID, candidates)
 		return uuid.Nil, fmt.Errorf("record expression candidates: %w", err)
 	}
+	if run.onGenerated != nil {
+		run.onGenerated(ctx, candidates)
+	}
 	return personalityID, nil
 }
 
 // GenerateExpressionCandidates generates a 3×3 grid for nine row-major keys and uploads each cell
-// as a personality-pinned gallery image, without touching expression slots. When referenceImageID
+// as a personality-pinned gallery image (generateExpressionCandidates with every cell uploaded), without touching expression slots. When referenceImageID
 // is set, the image is sent to both the likeness pass and the image model (falling back to
 // prompt-only generation if the reference call is rejected). On a mid-upload failure the
 // already-uploaded candidates are deleted so a failed run leaves nothing behind.
-// Cost matches GenerateDefaultExpressionGrid (~nano chat + one medium image); not quota-metered.
+// Cost matches GenerateDefaultExpressionGrid (~nano chat + one image at expressionGridImageQuality).
+// Not metered here: the Generate modal is free; generate_expressions bills its runs (onGenerated).
 func (a *Agent) GenerateExpressionCandidates(ctx context.Context, userID, personalityID uuid.UUID, keys []string, referenceImageID *uuid.UUID) ([]ExpressionCandidate, error) {
+	return a.generateExpressionCandidates(ctx, userID, personalityID, keys, referenceImageID, len(keys))
+}
+
+// generateExpressionCandidates renders the grid for all nine keys but uploads only the first
+// upload cells. An agent that asks for fewer than nine expressions gets just those: the grid needs
+// nine labels to draw, and the cells that only filled it are dropped rather than stored.
+func (a *Agent) generateExpressionCandidates(ctx context.Context, userID, personalityID uuid.UUID, keys []string, referenceImageID *uuid.UUID, upload int) ([]ExpressionCandidate, error) {
+	if upload <= 0 || upload > len(keys) {
+		upload = len(keys)
+	}
 	if err := a.checkExpressionGridConfigured(); err != nil {
 		return nil, err
 	}
@@ -188,8 +273,8 @@ func (a *Agent) GenerateExpressionCandidates(ctx context.Context, userID, person
 	}
 
 	folder := models.ExpressionFolder(person.Name)
-	out := make([]ExpressionCandidate, 0, len(keys))
-	for i, key := range keys {
+	out := make([]ExpressionCandidate, 0, upload)
+	for i, key := range keys[:upload] {
 		imgID, err := a.uploadExpressionCellAttachment(ctx, userID, personalityID, folder, key, cells[i])
 		if err != nil {
 			a.deleteExpressionCandidates(ctx, userID, out)
@@ -202,21 +287,48 @@ func (a *Agent) GenerateExpressionCandidates(ctx context.Context, userID, person
 
 // deleteExpressionCandidates best-effort removes uploaded candidate images (stored objects + row).
 func (a *Agent) deleteExpressionCandidates(ctx context.Context, userID uuid.UUID, candidates []ExpressionCandidate) {
+	ids := make([]uuid.UUID, 0, len(candidates))
 	for _, c := range candidates {
-		if att, err := a.ds.GetFileAttachment(ctx, userID, c.ImageID); err == nil && att != nil && a.fileStore != nil {
+		ids = append(ids, c.ImageID)
+	}
+	if err := a.deleteExpressionImages(ctx, userID, ids); err != nil {
+		a.logger.Warn("expression candidates: failed to delete candidates after failure", zap.Error(err))
+	}
+}
+
+// deleteExpressionImages deletes candidate images (stored object, thumbnail and row) and reports
+// every one it could not delete. An image already gone counts as deleted. When the stored object
+// can't be deleted the row is kept, so a later attempt still finds it; when the row can't be read,
+// the row delete is still tried (the object may then be left behind) and the failure reported.
+func (a *Agent) deleteExpressionImages(ctx context.Context, userID uuid.UUID, imageIDs []uuid.UUID) error {
+	var errs []error
+	for _, id := range imageIDs {
+		att, err := a.ds.GetFileAttachment(ctx, userID, id)
+		switch {
+		case errors.Is(err, datastore.ErrFileAttachmentNotFound) || (err == nil && att == nil):
+			continue
+		case err != nil:
+			// The stored object can't be found without the row; still try the row, as before, and
+			// report the failure.
+			errs = append(errs, fmt.Errorf("load %s: %w", id, err))
+			if err := a.ds.DeleteFileAttachment(ctx, userID, id); err != nil {
+				errs = append(errs, fmt.Errorf("delete %s: %w", id, err))
+			}
+			continue
+		}
+		if a.fileStore != nil {
 			if att.S3Key != "" {
 				if err := a.fileStore.DeleteFile(ctx, att.S3Key); err != nil {
-					a.logger.Warn("expression candidates: failed to delete candidate object",
-						zap.String("s3_key", att.S3Key),
-						zap.Error(err))
+					errs = append(errs, fmt.Errorf("delete object of %s: %w", id, err))
+					continue
 				}
 			}
-			_ = a.fileStore.DeleteFile(ctx, storage.FileKeyForImageThumbnail(userID, c.ImageID))
+			// The thumbnail is derived and may never have been made; a miss is not a failure.
+			_ = a.fileStore.DeleteFile(ctx, storage.FileKeyForImageThumbnail(userID, id))
 		}
-		if err := a.ds.DeleteFileAttachment(ctx, userID, c.ImageID); err != nil {
-			a.logger.Warn("expression candidates: failed to delete candidate after failure",
-				zap.String("image_id", c.ImageID.String()),
-				zap.Error(err))
+		if err := a.ds.DeleteFileAttachment(ctx, userID, id); err != nil {
+			errs = append(errs, fmt.Errorf("delete %s: %w", id, err))
 		}
 	}
+	return errors.Join(errs...)
 }

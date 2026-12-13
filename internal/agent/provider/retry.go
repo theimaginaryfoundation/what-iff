@@ -10,6 +10,7 @@ import (
 
 	anthropic "github.com/anthropics/anthropic-sdk-go"
 	"github.com/openai/openai-go/v3"
+	"github.com/theimaginaryfoundation/what-iff/internal/openaierr"
 	"github.com/theimaginaryfoundation/what-iff/internal/telemetry"
 	"github.com/tidwall/gjson"
 	"go.uber.org/zap"
@@ -58,6 +59,8 @@ func retryLLMCall[T any](
 		if err == nil {
 			return resp, nil
 		}
+		// openai-go's error text is a bare status; put the provider's own fields back.
+		err = openaierr.WithDetail(err)
 		reason, retryable := retryReason(err)
 		if !retryable || streamedText || n >= llmMaxAttempts-1 {
 			return nil, err

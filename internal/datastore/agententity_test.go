@@ -241,6 +241,41 @@ func TestAgentEntity_UserEditListAndDelete(t *testing.T) {
 	require.ErrorIs(t, err, ErrAgentEntityNotFound)
 }
 
+func TestAgentEntity_ResolveMatchesLiveKeysInEveryScope(t *testing.T) {
+	ds, db, cleanup := newAgentEntityTestDatastore(t)
+	defer cleanup()
+	ctx := context.Background()
+	userID := insertEntityTestUser(t, db)
+	pinner := insertEntityTestPersonality(t, db, userID, "Pinner", true)
+
+	_, err := ds.CreateAgentEntity(ctx, userID, models.AgentEntityWriter{}, "Project Orchard", "A project.")
+	require.NoError(t, err)
+	_, err = ds.CreateAgentEntity(ctx, userID, models.AgentEntityWriter{ActivePersonalityID: pinner}, "Rex", "A dog.")
+	require.NoError(t, err)
+	_, err = ds.CreateAgentEntity(ctx, userID, models.AgentEntityWriter{}, "Oslo", "A city.")
+	require.NoError(t, err)
+	_, err = ds.ArchiveAgentEntity(ctx, userID, models.AgentEntityWriter{}, "Oslo")
+	require.NoError(t, err)
+
+	got, err := ds.ResolveAgentEntities(ctx, userID, []string{"project orchard", "rex", "oslo", "nobody"})
+	require.NoError(t, err)
+	titles := make([]string, 0, len(got))
+	for _, e := range got {
+		titles = append(titles, e.Title)
+	}
+	require.Equal(t, []string{"Project Orchard", "Rex"}, titles, "archived and unknown keys do not resolve; pinned ones do")
+	require.Equal(t, "Pinner", got[1].PinnedPersonalityName)
+
+	stranger := insertEntityTestUser(t, db)
+	got, err = ds.ResolveAgentEntities(ctx, stranger, []string{"rex"})
+	require.NoError(t, err)
+	require.Empty(t, got, "another account's entities never resolve")
+
+	got, err = ds.ResolveAgentEntities(ctx, userID, nil)
+	require.NoError(t, err)
+	require.Empty(t, got)
+}
+
 func TestAgentEntity_PrefixListShowsWhatAReadSees(t *testing.T) {
 	ds, db, cleanup := newAgentEntityTestDatastore(t)
 	defer cleanup()

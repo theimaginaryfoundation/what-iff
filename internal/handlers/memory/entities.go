@@ -67,6 +67,61 @@ func (h *Handler) ListAgentEntities(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// maxEntityResolveBytes bounds a resolve request body: 200 names of at most 200 characters.
+const maxEntityResolveBytes = 256 << 10
+
+type resolveAgentEntitiesRequest struct {
+	Names []string `json:"names"`
+}
+
+type resolveAgentEntitiesResponse struct {
+	Results []*models.AgentEntity `json:"results"`
+}
+
+// ResolveAgentEntities handles POST /memory/entities/resolve: the UI sends the names in the
+// [[Name]] links it is about to show (in memories and files, issue #431) and gets back the live
+// entities they name, matched by normalized key in any scope. A name with no entity is simply
+// absent from the results; the UI shows it as an unresolved link.
+func (h *Handler) ResolveAgentEntities(w http.ResponseWriter, r *http.Request) {
+	userID, ok := middleware.GetUserIDFromContext(r.Context())
+	if !ok {
+		handlerutils.RespondWithError(w, h.logger, http.StatusUnauthorized, handlerutils.CodeNotSet, "Unauthorized", nil)
+		return
+	}
+	var req resolveAgentEntitiesRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxEntityResolveBytes)).Decode(&req); err != nil {
+		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Invalid request body", err)
+		return
+	}
+	if len(req.Names) > models.MaxEntityResolveNames {
+		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Too many names; send at most 200", nil)
+		return
+	}
+	entities, err := h.ds.ResolveAgentEntities(r.Context(), userID, entityResolveKeys(req.Names))
+	if err != nil {
+		handlerutils.RespondWithError(w, h.logger, http.StatusInternalServerError, handlerutils.CodeNotSet, "Failed to resolve entities", err)
+		return
+	}
+	handlerutils.RespondWithJSON(w, h.logger, http.StatusOK, resolveAgentEntitiesResponse{Results: entities})
+}
+
+// entityResolveKeys normalizes the linked names to entity keys the way entity writes do
+// (models.NormalizeEntityKey, after dropping a [[Name|shown text]] link's shown text), dropping
+// duplicates and names that cannot be a key.
+func entityResolveKeys(names []string) []string {
+	keys := make([]string, 0, len(names))
+	seen := make(map[string]bool, len(names))
+	for _, name := range names {
+		key, err := models.NormalizeEntityKey(models.EntityLinkName(name))
+		if err != nil || seen[key] {
+			continue
+		}
+		seen[key] = true
+		keys = append(keys, key)
+	}
+	return keys
+}
+
 type patchAgentEntityRequest struct {
 	Body *string `json:"body"`
 }

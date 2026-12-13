@@ -229,6 +229,19 @@ describe('PersonalityEditModalComponent', () => {
         expect('reasoning_effort' in changed).toBe(false);
     });
 
+    it('has the voice section, and keeps the draft when the voice is saved on its own', () => {
+        expect(fixture.nativeElement.querySelector('[data-testid="personality-voice"]')).toBeTruthy();
+        vi.spyOn(component.voiceChanged, 'emit').mockReturnValue(undefined);
+        component.setDraftField('name', 'Unsaved Vera');
+        const voice = { model_id: 'tts', voice: 'Kore' } as unknown as Personality['voice'];
+
+        component.onVoiceChanged({ ...personality, voice });
+
+        expect(component.voiced()?.voice).toEqual(voice);
+        expect(component.voiceChanged.emit).toHaveBeenCalledWith({ ...personality, voice });
+        expect(component.draft()?.name).toBe('Unsaved Vera');
+    });
+
     it('routes view memories action to memories list', () => {
         component.viewMemories();
         expect(router.navigate).toHaveBeenCalledWith(['/memories'], {

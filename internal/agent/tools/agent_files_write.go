@@ -43,6 +43,7 @@ Pick the action first, then send only its fields:
 - "move": move or rename file to path.
 
 Paths look like "notes/journal.md": folders, then a name. Names without an extension get ".md"; text types only (%s). Keep your files in a folder of your own, such as "notes/", rather than at the top level.
+A file's path is the same everywhere: in these tools, in the Files tab, and at /workspace/<path> where you run commands. Folder names are lower case.
 
 A file holds at most %d KB, and one call sends at most %d KB.
 
@@ -68,7 +69,7 @@ var AgentFileWriteToolSpec = FunctionToolSpec{
 		},
 		"content": map[string]interface{}{
 			"type":        "string",
-			"description": "The text to write (create) or add (append).",
+			"description": "The text to write (create) or add (append). In Markdown, refer to a person, place or project that has an entity in the entity wiki as [[Name]] (its entity name); the user sees it as a link to that entity's page.",
 		},
 		"diff": map[string]interface{}{
 			"type":        "string",

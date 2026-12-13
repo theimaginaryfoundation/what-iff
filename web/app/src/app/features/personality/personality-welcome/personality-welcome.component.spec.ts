@@ -35,6 +35,17 @@ describe('PersonalityWelcomeComponent', () => {
     expect(emitted).toEqual(['generate', 'create', 'import']);
   });
 
+  it('offers the starter chooser only when the account may start over', () => {
+    expect(host.querySelector('[data-testid="welcome-choose-starter"]')).toBeNull();
+
+    fixture.componentRef.setInput('canChooseStarter', true);
+    fixture.detectChanges();
+    let chosen = false;
+    fixture.componentInstance.chooseStarter.subscribe(() => (chosen = true));
+    (host.querySelector('[data-testid="welcome-choose-starter"]') as HTMLButtonElement).click();
+    expect(chosen).toBe(true);
+  });
+
   it('offers remote sync only when the server runs it', () => {
     expect(host.querySelector('[data-testid="welcome-remote-sync"]')).toBeNull();
 
@@ -50,7 +61,7 @@ describe('PersonalityWelcomeComponent', () => {
 
   it('links to the getting started guide in a new tab', () => {
     const link = host.querySelector('.welcome__guide') as HTMLAnchorElement;
-    expect(link.href).toBe('https://whatiff.chat/guides/getting-started.html');
+    expect(link.getAttribute('href')).toBe('/guides/getting-started');
     expect(link.target).toBe('_blank');
     expect(link.rel).toContain('noopener');
   });

@@ -157,6 +157,67 @@ describe('CompactionLogPageComponent', () => {
         expect(component.isLoadedMemoriesCollapsed(event)).toBe(false);
     });
 
+    it('shows no other-context section for a checkpoint recorded before loaded context existed', () => {
+        expect(fixture.nativeElement.textContent).not.toContain('Other loaded context');
+        expect(component.loadedContextGroups(event)).toEqual([]);
+    });
+
+    it('lists the non-memory context a segment loaded, grouped by type', () => {
+        const withContext: CompactionEvent = {
+            ...event,
+            id: 'checkpoint-ctx',
+            loaded_context: [
+                { type: 'file', ref: 'file:f1', name: 'notes/journal.md', via: 'agent_file_read', content: 'Tuesday: rain' },
+                { type: 'entity', ref: 'entity:alex', via: 'retrieved', content: '- entity "Alex": runs the book club' },
+                { type: 'thread', name: 'Trip planning', via: 'find_context', content: 'user: where to?' },
+                { type: 'summary', ref: 'summary:c9', name: 'Rome', via: 'find_context', content: 'went to Rome' },
+                { type: 'entity', ref: 'entity:sam', name: 'Sam', via: 'entity_get', content: 'Sam is a neighbour' },
+            ],
+        };
+        component.events.set([withContext]);
+        fixture.detectChanges();
+        component.toggleExpanded(withContext);
+        fixture.detectChanges();
+
+        // A fixed order: entities, summaries, files, then conversation excerpts.
+        expect(component.loadedContextGroups(withContext).map(g => [g.type, g.items.length])).toEqual([
+            ['entity', 2],
+            ['summary', 1],
+            ['file', 1],
+            ['thread', 1],
+        ]);
+        const text = fixture.nativeElement.textContent;
+        expect(text).toContain('Other loaded context (5)');
+        expect(text).toContain('Entities (2)');
+        expect(text).toContain('Conversation summaries (1)');
+        expect(text).toContain('Files (1)');
+        expect(text).toContain('Conversation excerpts (1)');
+        expect(text).toContain('notes/journal.md');
+        expect(text).toContain('entity:alex'); // no name: the ref stands in
+        expect(text).toContain('Fetched before the turn');
+        expect(text).toContain('Read with agent_file_read');
+        expect(text).toContain('Tuesday: rain');
+    });
+
+    it('collapses the other-context segment', () => {
+        const withContext: CompactionEvent = {
+            ...event,
+            id: 'checkpoint-ctx-2',
+            loaded_context: [{ type: 'entity', ref: 'entity:alex', name: 'Alex', via: 'retrieved', content: 'runs the book club' }],
+        };
+        component.events.set([withContext]);
+        fixture.detectChanges();
+        component.toggleExpanded(withContext);
+        fixture.detectChanges();
+        expect(fixture.nativeElement.textContent).toContain('runs the book club');
+
+        component.toggleLoadedContext(withContext);
+        fixture.detectChanges();
+        expect(component.isLoadedContextCollapsed(withContext)).toBe(true);
+        expect(fixture.nativeElement.textContent).toContain('Other loaded context (1)');
+        expect(fixture.nativeElement.textContent).not.toContain('runs the book club');
+    });
+
     it('renders created memories from a checkpoint', () => {
         const withCreated: CompactionEvent = {
             ...event,
@@ -171,6 +232,26 @@ describe('CompactionLogPageComponent', () => {
         const text = fixture.nativeElement.textContent;
         expect(text).toContain('New memories (1)');
         expect(text).toContain('User is allergic to shellfish.');
+    });
+
+    it("labels a sandboxed thread's own scratchpad as this thread only", () => {
+        const snapshot = (id: string, content: string, chatId: string | null) => ({
+            id,
+            kind: 'scratchpad' as const,
+            chat_id: chatId,
+            personality_id: 'personality-9',
+            content,
+            created_at: '2026-08-11T12:00:00Z',
+        });
+        const shared: CompactionEvent = { ...event, id: 'checkpoint-3', old_scratchpad: snapshot('s1', 'old', null), new_scratchpad: snapshot('s2', 'new', null) };
+        const sandboxed: CompactionEvent = { ...event, id: 'checkpoint-4', old_scratchpad: snapshot('s3', 'old', 'chat-1'), new_scratchpad: snapshot('s4', 'new', 'chat-1') };
+        for (const [ev, label] of [[shared, '(personality-wide)'], [sandboxed, '(this thread only)']] as const) {
+            component.events.set([ev]);
+            fixture.detectChanges();
+            component.toggleExpanded(ev);
+            fixture.detectChanges();
+            expect(fixture.nativeElement.textContent).toContain(label);
+        }
     });
 
     it('maps checkpoint reason codes to human-readable labels', () => {
@@ -208,6 +289,27 @@ describe('CompactionLogPageComponent', () => {
         fixture.detectChanges();
         expect(component.isSectionCollapsed(event, 'summary')).toBe(false);
         expect(fixture.nativeElement.textContent).toContain('Thread summary');
+    });
+
+    it('opened from a thread (?chat=), filters to it and expands its newest checkpoint', async () => {
+        const memoryService = TestBed.inject(MemoryService) as MockedObject<MemoryService>;
+        memoryService.listCompactionEvents.mockClear();
+        const older: CompactionEvent = { ...event, id: 'checkpoint-0', created_at: '2026-08-10T12:00:00Z' };
+        memoryService.listCompactionEvents.mockReturnValue(of({ results: [event, older], total_count: 2, page: 1 }));
+        await TestBed.inject(Router).navigate([], { queryParams: { chat: 'chat-1' } });
+
+        const linked = TestBed.createComponent(CompactionLogPageComponent);
+        linked.detectChanges();
+
+        expect(linked.componentInstance.selectedChatID()).toBe('chat-1');
+        expect(memoryService.listCompactionEvents).toHaveBeenCalledWith(1, 20, { chat_id: 'chat-1', personality_id: undefined });
+        expect(linked.componentInstance.isExpanded(event)).toBe(true);
+        expect(linked.componentInstance.isExpanded(older)).toBe(false);
+
+        linked.componentInstance.load(1);
+        linked.componentInstance.toggleExpanded(event);
+        linked.componentInstance.load(1);
+        expect(linked.componentInstance.isExpanded(event)).toBe(false);
     });
 
     it('opens the originating thread at the checkpoint message', () => {

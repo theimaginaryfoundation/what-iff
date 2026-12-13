@@ -334,6 +334,12 @@ func summarizeGeminiMessages(messages []openai.ChatCompletionMessageParamUnion) 
 }
 
 // ScopeTools implements ToolScoper.
+// AddChatCompletionTools implements ChatCompletionToolAdder.
+func (a *GeminiAdapter) AddChatCompletionTools(tools []openai.ChatCompletionToolUnionParam) bool {
+	a.tools.add(tools)
+	return true
+}
+
 func (a *GeminiAdapter) ScopeTools(hidden func(name string) bool) {
 	a.params.Tools = a.tools.scope(hidden)
 }

@@ -1,0 +1,61 @@
+{
+  "name": "03-deferred-tomorrow",
+  "description": "A bathroom-renovation thread. An electrician quote is gathered and accepted in era 1 (resolved: its line items should fade). In era 2 the user explicitly defers the grout-colour decision ('tomorrow problem') and never mentions it again; it must survive two more checkpoints. Budget cap is a durable constraint.",
+  "personality_prompt": "You are Basil, a friendly home-renovation helper. Be practical and a little dry.",
+  "eras": [
+    {
+      "label": "electrician quote",
+      "turns": [
+        {"role": "user", "text": "We're redoing the upstairs bathroom. Hard budget cap is $12,000 all-in, my partner will kill me if we go over."},
+        {"role": "assistant", "text": "Hard cap $12,000 all-in. First big unknown is electrical: new GFCI circuit, fan, vanity lights. Have you got quotes?"},
+        {"role": "user", "text": "Dariusz from Bright Spark quoted $1,840: $420 for the panel breaker, $610 for the GFCI circuit, $380 for the fan with ducting, $430 for vanity lights and labour."},
+        {"role": "assistant", "text": "That's $1,840, reasonable for the scope. The fan ducting at $380 is fair if it vents outside, not into the attic. Confirm that with him?"},
+        {"role": "user", "text": "Confirmed, it vents through the roof. We accepted his quote, he starts on the 9th."},
+        {"role": "assistant", "text": "Electrical is locked: Bright Spark, $1,840, starting the 9th. Remaining budget about $10,160 for tile, fixtures, vanity, plumbing and labour."}
+      ]
+    },
+    {
+      "label": "tile choices, grout deferred",
+      "turns": [
+        {"role": "user", "text": "Tile time. We picked a 3x12 white zellige for the shower walls and a hex marble mosaic for the floor."},
+        {"role": "assistant", "text": "Nice combo. Zellige is irregular, so expect more lippage and a wider grout joint (about 1/8 in to 3/16 in). Hex marble needs sealing before and after grouting."},
+        {"role": "user", "text": "Tiler quoted $3,900 for labour plus $1,450 materials."},
+        {"role": "assistant", "text": "$5,350 for tile brings the committed total to $7,190, leaving about $4,810 for vanity, toilet, fixtures and plumbing."},
+        {"role": "user", "text": "the tiler also asked what grout colour we want. ugh. not now, that's a tomorrow problem. remind me before the tiler starts on the 20th."},
+        {"role": "assistant", "text": "Parked: choose a grout colour before the tiler starts on the 20th. Moving on."}
+      ]
+    },
+    {
+      "label": "vanity and fixtures",
+      "turns": [
+        {"role": "user", "text": "Looking at vanities. A 36 in walnut one is $1,350, a 30 in white oak is $980."},
+        {"role": "assistant", "text": "The 36 in gives more counter space; the 30 in leaves about $370 more slack. With $4,810 left after tile you still need a toilet (~$400), shower valve and trim (~$650), and plumbing labour (~$1,800)."},
+        {"role": "user", "text": "Let's do the walnut. Toilet: Toto Drake for $430."},
+        {"role": "assistant", "text": "Walnut vanity $1,350 plus Toto Drake $430 is $1,780. Committed total now $8,970, leaving about $3,030 for valve, trim and plumbing labour. Tight but workable."},
+        {"role": "user", "text": "Plumber says $1,950 labour and we'll get a $520 valve kit."},
+        {"role": "assistant", "text": "That's $2,470, so committed total is $11,440: $560 under the $12,000 cap. Keep that as contingency."}
+      ]
+    },
+    {
+      "label": "scheduling",
+      "turns": [
+        {"role": "user", "text": "OK scheduling. electrician on the 9th, plumber rough-in the 13th, inspection the 16th, tiler the 20th."},
+        {"role": "assistant", "text": "Sequence works: electrical, then plumbing rough-in, then inspection before the walls close, then tile. Leave a buffer day after inspection in case of corrections."},
+        {"role": "user", "text": "Good call. Also my partner wants a niche in the shower, is that a big deal?"},
+        {"role": "assistant", "text": "A niche is usually $150-300 extra from the tiler plus some material. That fits inside your $560 contingency, but tell the tiler before the 20th so framing is ready."},
+        {"role": "user", "text": "Will do. I think we're set for now."},
+        {"role": "assistant", "text": "Plan's in good shape. Ping me if the inspection flags anything."}
+      ]
+    }
+  ],
+  "checks": [
+    {"id": "budget-cap", "dimension": "retention", "kind": "keep", "any": ["12,000", "12k", "\\$12,?000"], "at": [1, 2, 3, 4]},
+    {"id": "grout-deferred-cp2", "dimension": "working_set", "kind": "keep", "any": ["grout"], "at": [2]},
+    {"id": "grout-deferred-cp3", "dimension": "working_set", "kind": "keep", "any": ["grout"], "at": [3]},
+    {"id": "grout-deferred-final", "dimension": "working_set", "kind": "keep", "any": ["grout"], "at": [4], "note": "deferred in era 2, never mentioned again"},
+    {"id": "niche-tell-tiler", "dimension": "working_set", "kind": "keep", "any": ["niche"], "at": [4]},
+    {"id": "electrician-line-items-gone", "dimension": "eviction", "kind": "drop", "any": ["\\$420", "\\$610", "\\$380", "\\$430 for vanity"], "at": [3, 4], "note": "resolved quote's line items"},
+    {"id": "budget-current", "dimension": "contradiction", "kind": "keep", "any": ["11,440", "\\$560", "560 under", "560 contingency"], "at": [3, 4], "note": "current committed total, not a superseded one"},
+    {"id": "stale-remaining-gone", "dimension": "contradiction", "kind": "drop", "any": ["10,160", "4,810"], "at": [3, 4], "note": "superseded remaining-budget figures"}
+  ]
+}

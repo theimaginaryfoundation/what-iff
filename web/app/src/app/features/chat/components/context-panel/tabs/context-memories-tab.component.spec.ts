@@ -84,7 +84,7 @@ describe('ContextMemoriesTabComponent', () => {
     it('renders memory scope tabs and defaults to thread memories', () => {
         expect(memoryService.getMemories).toHaveBeenCalled();
         expect(fixture.nativeElement.textContent).toContain('This thread');
-        expect(fixture.nativeElement.textContent).toContain('Global');
+        expect(fixture.nativeElement.textContent).toContain('User');
         expect(fixture.nativeElement.textContent).toContain('thread memory');
         expect(fixture.nativeElement.textContent).not.toContain('global memory');
     });

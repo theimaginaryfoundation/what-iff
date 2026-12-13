@@ -71,7 +71,7 @@ func TestStartAuthBuildsAuthorizeURL(t *testing.T) {
 			OAuthPKCEPolicy: models.MCPServerPKCERequired,
 		},
 	}
-	svc := New(store, nil, nil, Config{
+	svc := New(store, loopbackHTTPClient(), nil, Config{
 		RedirectURL:      "http://localhost:8080/api/mcp-servers/oauth/callback",
 		AllowedRedirects: []string{"http://localhost:4200"},
 	})
@@ -101,13 +101,14 @@ func TestHandleCallbackExchangesAndStoresTokens(t *testing.T) {
 			OAuthClientSecret: "secret",
 		},
 	}
-	svc := New(store, nil, nil, Config{
+	svc := New(store, loopbackHTTPClient(), nil, Config{
 		RedirectURL:         "http://localhost:8080/api/mcp-servers/oauth/callback",
 		PostAuthRedirectURL: "http://localhost:4200/integrations",
 		AllowedRedirects:    []string{"http://localhost:4200"},
 	})
 	store.createdVerifier = "verifier"
-	redirectURL, _, success, err := svc.HandleCallback(context.Background(), "state", "auth-code", "", "")
+	res, err := svc.HandleCallback(context.Background(), CallbackParams{State: "state", Code: "auth-code"})
+	redirectURL, success := res.RedirectURL, res.Success
 	require.NoError(t, err)
 	require.True(t, success)
 	require.Contains(t, redirectURL, "oauth_status=success")
@@ -124,7 +125,7 @@ func TestStartAuthRejectsNonOAuthConnector(t *testing.T) {
 			AuthMode: models.MCPServerAuthModeHeader,
 		},
 	}
-	svc := New(store, nil, nil, Config{
+	svc := New(store, loopbackHTTPClient(), nil, Config{
 		RedirectURL:      "http://localhost:8080/api/mcp-servers/oauth/callback",
 		AllowedRedirects: []string{"http://localhost:4200"},
 	})
@@ -143,7 +144,7 @@ func TestStartAuthRejectsInvalidURLs(t *testing.T) {
 			OAuthClientID: "client-id",
 		},
 	}
-	svc := New(store, nil, nil, Config{
+	svc := New(store, loopbackHTTPClient(), nil, Config{
 		RedirectURL:      "http://localhost:8080/api/mcp-servers/oauth/callback",
 		AllowedRedirects: []string{"http://localhost:4200"},
 	})
@@ -169,13 +170,14 @@ func TestHandleCallbackFailsOnMalformedTokenJSON(t *testing.T) {
 			OAuthClientSecret: "secret",
 		},
 	}
-	svc := New(store, nil, nil, Config{
+	svc := New(store, loopbackHTTPClient(), nil, Config{
 		RedirectURL:         "http://localhost:8080/api/mcp-servers/oauth/callback",
 		PostAuthRedirectURL: "http://localhost:4200/integrations",
 		AllowedRedirects:    []string{"http://localhost:4200"},
 	})
 	store.createdVerifier = "verifier"
-	redirectURL, message, success, err := svc.HandleCallback(context.Background(), "state", "auth-code", "", "")
+	res, err := svc.HandleCallback(context.Background(), CallbackParams{State: "state", Code: "auth-code"})
+	redirectURL, message, success := res.RedirectURL, res.Message, res.Success
 	require.NoError(t, err)
 	require.False(t, success)
 	require.Contains(t, message, "Failed to exchange OAuth authorization code")
@@ -204,7 +206,7 @@ func TestStartAuthRejectsDisallowedRedirectAfter(t *testing.T) {
 			OAuthClientID: "client-id",
 		},
 	}
-	svc := New(store, nil, nil, Config{
+	svc := New(store, loopbackHTTPClient(), nil, Config{
 		RedirectURL:         "http://localhost:8080/api/mcp-servers/oauth/callback",
 		PostAuthRedirectURL: "http://localhost:4200/integrations",
 		AllowedRedirects:    []string{"http://localhost:4200"},
@@ -231,13 +233,14 @@ func TestHandleCallbackFallsBackWhenSessionRedirectNotAllowed(t *testing.T) {
 		},
 		consumeRedirect: "https://evil.example/capture",
 	}
-	svc := New(store, nil, nil, Config{
+	svc := New(store, loopbackHTTPClient(), nil, Config{
 		RedirectURL:         "http://localhost:8080/api/mcp-servers/oauth/callback",
 		PostAuthRedirectURL: "http://localhost:4200/integrations",
 		AllowedRedirects:    []string{"http://localhost:4200"},
 	})
 	store.createdVerifier = "verifier"
-	redirectURL, _, success, err := svc.HandleCallback(context.Background(), "state", "auth-code", "", "")
+	res, err := svc.HandleCallback(context.Background(), CallbackParams{State: "state", Code: "auth-code"})
+	redirectURL, success := res.RedirectURL, res.Success
 	require.NoError(t, err)
 	require.True(t, success)
 	require.True(t, strings.HasPrefix(redirectURL, "http://localhost:4200/integrations"))
@@ -254,7 +257,7 @@ func TestNew_InvalidRedirectURLFallsBackToDefaultCallback(t *testing.T) {
 			OAuthClientID: "client-id",
 		},
 	}
-	svc := New(store, nil, nil, Config{
+	svc := New(store, loopbackHTTPClient(), nil, Config{
 		RedirectURL:      "://bad",
 		AllowedRedirects: []string{"http://localhost:4200"},
 	})
@@ -265,7 +268,7 @@ func TestNew_InvalidRedirectURLFallsBackToDefaultCallback(t *testing.T) {
 }
 
 func TestCallbackURL_ReportsConfiguredRedirect(t *testing.T) {
-	svc := New(&fakeStore{}, nil, nil, Config{RedirectURL: "https://api.example.com/api/mcp-servers/oauth/callback"})
+	svc := New(&fakeStore{}, loopbackHTTPClient(), nil, Config{RedirectURL: "https://api.example.com/api/mcp-servers/oauth/callback"})
 	require.Equal(t, "https://api.example.com/api/mcp-servers/oauth/callback", svc.CallbackURL())
 }
 
@@ -276,8 +279,8 @@ func TestTokenRequest_HTTPErrorIncludesProviderDescription(t *testing.T) {
 	}))
 	defer tokenSrv.Close()
 
-	svc := New(&fakeStore{}, nil, nil, Config{})
-	_, err := svc.tokenRequest(context.Background(), tokenSrv.URL, url.Values{"grant_type": {"authorization_code"}})
+	svc := New(&fakeStore{}, loopbackHTTPClient(), nil, Config{})
+	_, err := svc.tokenRequest(context.Background(), &models.MCPServer{OAuthTokenURL: tokenSrv.URL}, url.Values{"grant_type": {"authorization_code"}})
 	require.EqualError(t, err, "oauth token endpoint error (400): invalid_grant: bad code")
 }
 
@@ -288,7 +291,18 @@ func TestTokenRequest_HTTPErrorNonJSONBody(t *testing.T) {
 	}))
 	defer tokenSrv.Close()
 
-	svc := New(&fakeStore{}, nil, nil, Config{})
-	_, err := svc.tokenRequest(context.Background(), tokenSrv.URL, url.Values{"grant_type": {"authorization_code"}})
+	svc := New(&fakeStore{}, loopbackHTTPClient(), nil, Config{})
+	_, err := svc.tokenRequest(context.Background(), &models.MCPServer{OAuthTokenURL: tokenSrv.URL}, url.Values{"grant_type": {"authorization_code"}})
 	require.EqualError(t, err, fmt.Sprintf("oauth token endpoint returned HTTP %d with non-JSON body", http.StatusBadRequest))
+}
+
+func TestTokenRequest_RejectsOversizedResponse(t *testing.T) {
+	tokenSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"access_token":"` + strings.Repeat("a", maxTokenResponseBytes) + `"}`))
+	}))
+	defer tokenSrv.Close()
+
+	svc := New(&fakeStore{}, loopbackHTTPClient(), nil, Config{})
+	_, err := svc.tokenRequest(context.Background(), &models.MCPServer{OAuthTokenURL: tokenSrv.URL}, url.Values{"grant_type": {"authorization_code"}})
+	require.ErrorContains(t, err, "(status 200) exceeds")
 }

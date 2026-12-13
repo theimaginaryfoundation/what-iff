@@ -174,17 +174,22 @@ func (c *Client) CallAppTool(ctx context.Context, server *models.MCPServer, tool
 	if len(args) == 0 || !json.Valid(args) {
 		args = json.RawMessage(`{}`)
 	}
+	// The same fixed arguments as a model's call, so a call does not depend on who made it.
+	args, err = mergeFixedArguments(server, args)
+	if err != nil {
+		return nil, fmt.Errorf("decode tool input: %w", err)
+	}
 	return c.rpcCallTool(ctx, server, map[string]any{"name": toolName, "arguments": args}, sessions, toolName)
 }
 
 // toolMeta looks up a tool's UI metadata on server from the discovery cache (refreshing it).
 func (c *Client) toolMeta(ctx context.Context, server *models.MCPServer, toolName string, sessions SessionState) (toolUIMeta, bool, error) {
-	if _, err := c.discoverConnectorTools(ctx, server.UserID, server, sessions); err != nil {
+	if _, _, err := c.discoverConnectorTools(ctx, server.UserID, server, sessions); err != nil {
 		return toolUIMeta{}, false, err
 	}
 	c.mu.RLock()
 	defer c.mu.RUnlock()
-	e, ok := c.cache[server.ID.String()]
+	e, ok := c.cache[discoveryCacheKey(server, sessions)]
 	if !ok {
 		return toolUIMeta{}, false, nil
 	}
@@ -192,12 +197,59 @@ func (c *Client) toolMeta(ctx context.Context, server *models.MCPServer, toolNam
 	return meta, ok, nil
 }
 
-// appOnlyTool reports whether the cached discovery lists name as a tool only an MCP App's view may
-// call, which the model must not reach even by guessing its name.
-func (c *Client) appOnlyTool(server *models.MCPServer, name string) bool {
+// AppToolDefinition is the MCP Tool that opened a view, as the view is told about it in
+// ui/initialize (hostContext.toolInfo.tool). The ext-apps SDK validates it as an MCP Tool, so
+// InputSchema is always an object schema ({"type":"object"} when the server gave none usable).
+type AppToolDefinition struct {
+	Name        string         `json:"name"`
+	Title       string         `json:"title,omitempty"`
+	Description string         `json:"description,omitempty"`
+	InputSchema map[string]any `json:"inputSchema"`
+}
+
+func appToolDefinition(t mcpToolDefinition) AppToolDefinition {
+	schema := make(map[string]any, len(t.InputSchema)+1)
+	for k, v := range t.InputSchema {
+		schema[k] = v
+	}
+	// An MCP tool's inputSchema is always an object schema; a missing or odd type would fail the
+	// view's own validation of the whole initialize result.
+	schema["type"] = "object"
+	return AppToolDefinition{
+		Name:        strings.TrimSpace(t.Name),
+		Title:       t.Title,
+		Description: t.Description,
+		InputSchema: schema,
+	}
+}
+
+// AppToolDefinition returns the definition of server's tool toolName from the discovery cache
+// (refreshing it); ok is false when the server no longer lists that tool.
+func (c *Client) AppToolDefinition(ctx context.Context, server *models.MCPServer, toolName string, sessions SessionState) (AppToolDefinition, bool, error) {
+	if sessions == nil {
+		sessions = make(SessionState)
+	}
+	if _, _, err := c.discoverConnectorTools(ctx, server.UserID, server, sessions); err != nil {
+		return AppToolDefinition{}, false, err
+	}
 	c.mu.RLock()
 	defer c.mu.RUnlock()
-	e, ok := c.cache[server.ID.String()]
+	e, ok := c.cache[discoveryCacheKey(server, sessions)]
+	if !ok {
+		return AppToolDefinition{}, false, nil
+	}
+	def, ok := e.defs[toolName]
+	return def, ok, nil
+}
+
+// appOnlyTool reports whether the cached discovery lists name as a tool only an MCP App's view may
+// call, which the model must not reach even by guessing its name. The cache is keyed per connector
+// and per claimed client features (discoveryCacheKey), so this reads the listing made for this
+// session's features; with no such listing cached it reports false.
+func (c *Client) appOnlyTool(server *models.MCPServer, name string, sessions SessionState) bool {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	e, ok := c.cache[discoveryCacheKey(server, sessions)]
 	if !ok {
 		return false
 	}

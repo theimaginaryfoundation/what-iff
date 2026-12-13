@@ -16,10 +16,11 @@ import { UserPreferencesService } from '../../core/services/user-preferences.ser
 import type { Model } from '../../core/models/model.model';
 import type { UserPreferences } from '../../core/models/user.model';
 import { ProviderKeysService } from '../../core/services/provider-keys.service';
+import { UtilityModelsService } from '../../core/services/utility-models.service';
 import { ProviderAccess } from '../../core/models/provider-key.model';
 
 describe('ProfileSettingsModalComponent (open-source profile-only)', () => {
-  let modelService: { getModels: ReturnType<typeof vi.fn>; models$: Subject<Model[]> };
+  let modelService: { getModels: ReturnType<typeof vi.fn>; getAudioModels: ReturnType<typeof vi.fn>; models$: Subject<Model[]> };
   let preferencesService: {
     getUserPreferences: ReturnType<typeof vi.fn>;
     updateUserPreferences: ReturnType<typeof vi.fn>;
@@ -109,6 +110,7 @@ describe('ProfileSettingsModalComponent (open-source profile-only)', () => {
           { id: 'model-2', name: 'model-two', display_name: 'Model Two', description: '', tool_support: true },
         ]),
       ),
+      getAudioModels: vi.fn().mockReturnValue(of([])),
     };
     personalityService = {
       listPersonalities: vi.fn().mockReturnValue(
@@ -142,6 +144,8 @@ describe('ProfileSettingsModalComponent (open-source profile-only)', () => {
         { provide: ExternalAuthProvider, useFactory: () => externalAuth },
         { provide: LoggerService, useValue: logger },
         { provide: ProviderKeysService, useValue: providerKeys },
+        // The background and dictation model sections load their roles; none here.
+        { provide: UtilityModelsService, useValue: { get: () => of({ accounts_choose: false, roles: [], speech_roles: [] }) } },
       ],
     }).compileComponents();
   });
@@ -248,9 +252,7 @@ describe('ProfileSettingsModalComponent (open-source profile-only)', () => {
     await openAndWaitForProfile(fixture);
 
     const modelSelect = fixture.nativeElement.querySelector('[data-testid="default-model-select"]') as HTMLSelectElement;
-    const personalitySelect = fixture.nativeElement.querySelector(
-      '[data-testid="default-personality-select"]',
-    ) as HTMLSelectElement;
+    const personalitySelect = fixture.nativeElement.querySelector('[data-testid="default-personality-select"]') as HTMLSelectElement;
     expect(modelSelect.value).toBe('model-2');
     expect(personalitySelect.value).toBe('personality-1');
   });
@@ -267,16 +269,27 @@ describe('ProfileSettingsModalComponent (open-source profile-only)', () => {
     expect(modelSelect.selectedOptions[0]?.textContent).toContain('Current default is unavailable');
   });
 
-  it("names the connection a model comes from in the default-model list", async () => {
+  it('names the connection a model comes from in the default-model list', async () => {
     modelService.getModels.mockReturnValue(
       of([
         { id: 'model-1', name: 'gpt-5.1', display_name: 'GPT-5.1', description: '', provider: 'openai', tool_support: true },
-        { id: 'model-2', name: 'qwen3:4b', display_name: 'qwen3:4b', description: '', provider: 'ollama', tool_support: true, connection_id: 'c1', connection_name: 'Desk Ollama' },
+        {
+          id: 'model-2',
+          name: 'qwen3:4b',
+          display_name: 'qwen3:4b',
+          description: '',
+          provider: 'ollama',
+          tool_support: true,
+          connection_id: 'c1',
+          connection_name: 'Desk Ollama',
+        },
       ]),
     );
     const fixture = TestBed.createComponent(ProfileSettingsModalComponent);
     await openAndWaitForProfile(fixture);
-    const options = [...(fixture.nativeElement.querySelector('[data-testid="default-model-select"]') as HTMLSelectElement).options].map(o => o.textContent?.trim());
+    const options = [...(fixture.nativeElement.querySelector('[data-testid="default-model-select"]') as HTMLSelectElement).options].map(o =>
+      o.textContent?.trim(),
+    );
     expect(options).toEqual(['GPT-5.1', 'qwen3:4b · Desk Ollama']);
   });
 
@@ -306,7 +319,12 @@ describe('ProfileSettingsModalComponent (open-source profile-only)', () => {
     await openAndWaitForProfile(fixture);
 
     modelService.models$.next([{ id: 'model-9', name: 'gpt-5.4', display_name: 'gpt-5.4', description: '', tool_support: true }]);
-    preferencesService.preferences$.next({ id: 'prefs-1', user_id: 'user-1', default_model_id: 'model-9', favorite_model_ids: [] } as UserPreferences);
+    preferencesService.preferences$.next({
+      id: 'prefs-1',
+      user_id: 'user-1',
+      default_model_id: 'model-9',
+      favorite_model_ids: [],
+    } as UserPreferences);
     fixture.detectChanges();
 
     const modelSelect = fixture.nativeElement.querySelector('[data-testid="default-model-select"]') as HTMLSelectElement;
@@ -409,17 +427,64 @@ describe('ProfileSettingsModalComponent (open-source profile-only)', () => {
     expect(component.currentUser()?.email).toBe('testuser@example.com');
   });
 
-  it('places Export Data at the end of the settings form and opens Import & Export', async () => {
+  it('applies a picked text size to this device and ignores values outside the list', async () => {
+    const fixture = TestBed.createComponent(ProfileSettingsModalComponent);
+    const component = fixture.componentInstance;
+    await openAndWaitForProfile(fixture);
+
+    const select = fixture.nativeElement.querySelector('[data-testid="text-size-select"]') as HTMLSelectElement;
+    select.value = 'larger';
+    select.dispatchEvent(new Event('change'));
+    expect(component.textSize()).toBe('larger');
+
+    component.onTextSizeChange('huge');
+    expect(component.textSize()).toBe('larger');
+
+    component.onTextSizeChange('default');
+    expect(component.textSize()).toBe('default');
+  });
+
+  it('links to Import & Export just above Delete account', async () => {
     const fixture = TestBed.createComponent(ProfileSettingsModalComponent);
     await openAndWaitForProfile(fixture);
 
     const row = fixture.nativeElement.querySelector('.profile-settings__data-action') as HTMLElement;
-    expect(row.textContent).toContain('Export Data');
+    expect(row.textContent).toContain('Import & Export');
+    expect(row.textContent).toContain('import memories from a CSV');
+    expect(row.nextElementSibling?.tagName.toLowerCase()).toBe('app-delete-account-section');
     const button = row.querySelector('button') as HTMLButtonElement;
-    expect(button.textContent).toContain('Export');
+    expect(button.textContent).toContain('Open');
 
     button.click();
     expect(router.navigate).toHaveBeenCalledWith(['/data']);
+  });
+
+  describe('experimental memory extraction', () => {
+    function toggle(fixture: { nativeElement: HTMLElement }): HTMLInputElement {
+      return fixture.nativeElement.querySelector('[data-testid="extraction-loop-toggle"]') as HTMLInputElement;
+    }
+
+    it('shows the stored opt-in, off by default', async () => {
+      const fixture = TestBed.createComponent(ProfileSettingsModalComponent);
+      await openAndWaitForProfile(fixture);
+
+      expect(fixture.nativeElement.querySelector('[data-testid="extraction-loop"]')?.textContent).toContain('Memory (experimental)');
+      expect(toggle(fixture).checked).toBe(false);
+    });
+
+    it('saves the opt-in without dropping other preferences', async () => {
+      const fixture = TestBed.createComponent(ProfileSettingsModalComponent);
+      await openAndWaitForProfile(fixture);
+
+      toggle(fixture).click();
+      await fixture.whenStable();
+
+      expect(preferencesService.updateUserPreferences).toHaveBeenCalledWith(
+        expect.objectContaining({ default_model_id: 'model-1', experimental_memory_extraction_loop: true }),
+      );
+      fixture.detectChanges();
+      expect(toggle(fixture).checked).toBe(true);
+    });
   });
 
   describe('image generation', () => {

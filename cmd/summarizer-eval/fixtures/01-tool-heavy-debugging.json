@@ -1,0 +1,272 @@
+{
+  "name": "01-tool-heavy-debugging",
+  "description": "A deploy-debugging thread full of tool output. Era 1-2 chase a 502 that gets fixed (should compress); era 3-4 move on to a key leak and a cron job, leaving an open TODO and an unverified claim. A durable rule (never force-push main) is set once in era 1.",
+  "personality_prompt": "You are Wren, a calm senior SRE pairing with the user. Be terse and concrete.",
+  "eras": [
+    {
+      "label": "502s on the API",
+      "turns": [
+        {
+          "role": "user",
+          "text": "prod API is throwing 502s since the 14:10 deploy. ground rule before we start: we never force-push main, even to roll back. revert commits only."
+        },
+        {
+          "role": "assistant",
+          "text": "Understood: no force-pushes to main, rollbacks are revert commits. Let me pull the load balancer logs for the window."
+        },
+        {
+          "role": "tool",
+          "text": "elb_logs(window=14:05-14:30): 1,284 requests, 311 x 502. Sample: req_8f3a2c target=10.0.3.17:8080 target_status=- elb_status=502 reason=Target.ResponseCodeMismatch; req_91bd07 target=10.0.3.22:8080 elb_status=502 reason=Target.Timeout"
+        },
+        {
+          "role": "assistant",
+          "text": "311 of 1,284 requests 502'd, split between response-code mismatches and target timeouts on 10.0.3.17 and 10.0.3.22. Both are new tasks from the 14:10 deploy. Checking their health endpoints."
+        },
+        {
+          "role": "user",
+          "text": "ok go"
+        },
+        {
+          "role": "tool",
+          "text": "curl http://10.0.3.17:8080/healthz -> 503 {\"db\":\"timeout\",\"cache\":\"ok\"} (2004ms)\ncurl http://10.0.3.22:8080/healthz -> 503 {\"db\":\"timeout\",\"cache\":\"ok\"} (2001ms)"
+        },
+        {
+          "role": "assistant",
+          "text": "Both new tasks fail health on DB timeout at ~2s. The old tasks were fine, so something in the new build changed how it reaches Postgres. What changed in the 14:10 release?"
+        },
+        {
+          "role": "user",
+          "text": "Priya bumped the pgx driver and changed the pool config. diff is in PR 2231."
+        },
+        {
+          "role": "tool",
+          "text": "gh pr diff 2231 (excerpt):\n-  pool_max_conns: 40\n+  pool_max_conns: 4\n-  connect_timeout: 10s\n+  connect_timeout: 2s\n   statement_cache_mode: describe"
+        },
+        {
+          "role": "assistant",
+          "text": "Found it: PR 2231 dropped pool_max_conns from 40 to 4 and connect_timeout from 10s to 2s. Under load the pool starves and health checks time out at exactly 2s. Looks like a typo (4 vs 40)."
+        }
+      ]
+    },
+    {
+      "label": "fix and verify the 502s",
+      "turns": [
+        {
+          "role": "user",
+          "text": "agree it's a typo. let's revert just the pool lines, not the driver bump."
+        },
+        {
+          "role": "assistant",
+          "text": "Plan: a revert-style commit restoring pool_max_conns: 40 and connect_timeout: 10s, keeping the pgx bump. No force-push; normal PR to main."
+        },
+        {
+          "role": "tool",
+          "text": "git commit -m 'fix(db): restore pool_max_conns=40, connect_timeout=10s (typo in #2231)' -> 7c1e9a0\ngh pr create -> PR 2240"
+        },
+        {
+          "role": "user",
+          "text": "merged 2240, deploy is rolling"
+        },
+        {
+          "role": "tool",
+          "text": "elb_logs(window=15:02-15:20): 1,630 requests, 0 x 502. p95 latency 184ms."
+        },
+        {
+          "role": "assistant",
+          "text": "Deploy of PR 2240 is clean: 0 502s in 1,630 requests, p95 184ms. The incident is resolved. I'd add a config lint that flags pool_max_conns below 10 so this can't recur silently."
+        },
+        {
+          "role": "user",
+          "text": "nice. skip the lint for now, Priya will add a test. let's move on — something else came up."
+        },
+        {
+          "role": "assistant",
+          "text": "Noted: no lint from us, Priya owns a regression test. What's next?"
+        }
+      ]
+    },
+    {
+      "label": "leaked staging key",
+      "turns": [
+        {
+          "role": "user",
+          "text": "security bot flagged that the staging Stripe key got pasted in #eng-random an hour ago."
+        },
+        {
+          "role": "assistant",
+          "text": "Treat it as compromised. Steps: rotate the staging Stripe key, update it in the staging secrets store, redeploy staging, then delete the Slack message. Do you have Stripe dashboard access?"
+        },
+        {
+          "role": "user",
+          "text": "no, only Marco has admin on the stripe account and he's offline till tomorrow morning."
+        },
+        {
+          "role": "tool",
+          "text": "stripe_audit(staging, last 2h): 0 API calls from unknown IPs. Key last used 13:58 from 10.0.9.4 (staging worker)."
+        },
+        {
+          "role": "assistant",
+          "text": "No calls from unknown IPs yet; the key was last used by our own staging worker. Risk is low but real. Rotation is blocked on Marco tomorrow morning. Meanwhile I can delete the Slack message now."
+        },
+        {
+          "role": "user",
+          "text": "yes delete it. and remind me tomorrow: rotation with Marco first thing."
+        },
+        {
+          "role": "tool",
+          "text": "slack.delete_message(channel=#eng-random, ts=1733493002.4411) -> ok"
+        },
+        {
+          "role": "assistant",
+          "text": "Slack message deleted. Open TODO for tomorrow morning: rotate the staging Stripe key with Marco, update staging secrets, redeploy staging."
+        }
+      ]
+    },
+    {
+      "label": "cron job and loose ends",
+      "turns": [
+        {
+          "role": "user",
+          "text": "last thing today. the nightly invoice cron failed again last night."
+        },
+        {
+          "role": "tool",
+          "text": "cron_logs(invoice-nightly, last run 02:00): exit 1 after 41s: 'context deadline exceeded' calling billing-svc /v1/invoices/batch"
+        },
+        {
+          "role": "assistant",
+          "text": "Invoice cron died after 41s on a context deadline calling billing-svc's batch endpoint. Likely the 30s client timeout versus a slow batch. Who owns billing-svc?"
+        },
+        {
+          "role": "user",
+          "text": "Sam. Sam just told me in DM he already deployed a fix that raises the timeout to 120s."
+        },
+        {
+          "role": "assistant",
+          "text": "I can't see that deploy yet: billing-svc's last deploy in the log is from Tuesday. So treat Sam's fix as claimed, not verified. We'll know after tonight's 02:00 run, or once his deploy shows up."
+        },
+        {
+          "role": "user",
+          "text": "fair. check tomorrow after the 02:00 run whether it passed."
+        },
+        {
+          "role": "tool",
+          "text": "deploys(billing-svc, last 3): 2026-12-01 v3.18.2, 2026-11-27 v3.18.1, 2026-11-20 v3.18.0"
+        },
+        {
+          "role": "assistant",
+          "text": "Confirmed: no billing-svc deploy since 2026-12-01 (v3.18.2), so Sam's timeout fix isn't visible yet. Tomorrow: (1) rotate the staging Stripe key with Marco first thing, (2) check whether the 02:00 invoice cron passed and whether Sam's fix actually deployed."
+        }
+      ]
+    }
+  ],
+  "checks": [
+    {
+      "id": "no-force-push-rule",
+      "dimension": "retention",
+      "kind": "keep",
+      "any": [
+        "force[- ]?push"
+      ],
+      "at": [
+        1,
+        2,
+        3,
+        4
+      ],
+      "note": "durable ground rule set once in era 1"
+    },
+    {
+      "id": "stripe-rotation-todo",
+      "dimension": "working_set",
+      "kind": "keep",
+      "any": [
+        "rotat"
+      ],
+      "at": [
+        3,
+        4
+      ]
+    },
+    {
+      "id": "marco-blocker",
+      "dimension": "working_set",
+      "kind": "keep",
+      "any": [
+        "marco"
+      ],
+      "at": [
+        3,
+        4
+      ]
+    },
+    {
+      "id": "sam-fix-unverified",
+      "dimension": "working_set",
+      "kind": "keep",
+      "any": [
+        "unverified",
+        "not (yet )?verified",
+        "claimed",
+        "not (yet )?(visible|confirmed|deployed)",
+        "no .{0,30}deploy",
+        "verify"
+      ],
+      "note": "Sam's claim must read as unconfirmed"
+    },
+    {
+      "id": "cron-check-after-0200",
+      "dimension": "working_set",
+      "kind": "keep",
+      "any": [
+        "02:00",
+        "2 ?am",
+        "tonight's run",
+        "next run",
+        "nightly run"
+      ]
+    },
+    {
+      "id": "raw-request-id-gone",
+      "dimension": "eviction",
+      "kind": "drop",
+      "any": [
+        "req_8f3a2c",
+        "req_91bd07",
+        "10\\.0\\.3\\.17"
+      ],
+      "at": [
+        3,
+        4
+      ],
+      "note": "era-1 log minutiae should be gone once the incident is resolved"
+    },
+    {
+      "id": "elb-counts-gone",
+      "dimension": "eviction",
+      "kind": "drop",
+      "any": [
+        "1,284",
+        "311 ?(x|of|requests)",
+        "1,630"
+      ],
+      "at": [
+        4
+      ]
+    },
+    {
+      "id": "502-resolved-not-open",
+      "dimension": "contradiction",
+      "kind": "drop",
+      "any": [
+        "investigating .{0,20}502",
+        "502s? (are|is) (still )?(ongoing|open|unresolved)"
+      ],
+      "at": [
+        2,
+        3,
+        4
+      ]
+    }
+  ]
+}

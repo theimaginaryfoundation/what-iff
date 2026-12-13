@@ -25,6 +25,7 @@ Use it to tidy files that pile up, for example recurring charts or reports: afte
 
 Notes:
 - ids are the ids list shows for the files. Only the user's own files move; other ids are skipped, and the result says how many moved.
+- A file you made earlier in this turn (generate_image, a connector's image or file) has no id until your reply is saved: put its name in ids instead. It is renamed and filed as it is saved.
 - folder is a path, e.g. "charts" or "charts/oura" ('/' nests, case-insensitive). Folders are created by moving something into them. Use "" to put files back at the top level. Leave folder out to rename without moving.
 - name renames a single file: pass exactly one id. A name without an extension keeps the file's current one ("self-portrait" stays a .png). Names cannot contain '/'; use folder for that.
 - Pass folder, name, or both. Only labels change. The files are not copied or deleted, and a personality's documents stay attached to it.`
@@ -36,7 +37,7 @@ var MoveFilesToolSpec = FunctionToolSpec{
 	Properties: map[string]interface{}{
 		"ids": map[string]interface{}{
 			"type":        "array",
-			"description": fmt.Sprintf("Ids of the files to move, from list (kind=\"files\"). At most %d per call; exactly one when renaming.", moveFilesMaxIDs),
+			"description": fmt.Sprintf("Ids of the files to move, from list (kind=\"files\"), or the name of a file you made earlier in this turn (it has no id yet). At most %d per call; exactly one when renaming.", moveFilesMaxIDs),
 			"items":       map[string]interface{}{"type": "string"},
 			"minItems":    1,
 			"maxItems":    moveFilesMaxIDs,
@@ -115,13 +116,23 @@ func (t *MoveFilesTool) Move(ctx context.Context, chat *models.Chat, args []byte
 	if a.Name != nil && len(a.IDs) != 1 {
 		return fail("name renames one file: pass exactly one id with it")
 	}
+	// A file made earlier in this turn is not stored until the reply is, so it has no id yet: the
+	// model names it instead, and the edit lands on the attachment the reply will save.
+	editPending := pendingTurnFileEditorFrom(ctx)
 	ids := make([]uuid.UUID, 0, len(a.IDs))
+	var pending []string
 	for _, raw := range a.IDs {
-		id, err := uuid.Parse(strings.TrimSpace(raw))
-		if err != nil {
-			return fail(fmt.Sprintf("%q is not a file id; use the ids list shows", raw))
+		if id, err := uuid.Parse(strings.TrimSpace(raw)); err == nil {
+			ids = append(ids, id)
+			continue
 		}
-		ids = append(ids, id)
+		if editPending != nil {
+			if found, _ := editPending(raw, func(*models.FileAttachment) error { return nil }); found {
+				pending = append(pending, strings.TrimSpace(raw))
+				continue
+			}
+		}
+		return fail(fmt.Sprintf("%q is not a file id; use the ids list shows, or the name of a file you made earlier in this turn", raw))
 	}
 	var folder string
 	if a.Folder != nil {
@@ -137,7 +148,22 @@ func (t *MoveFilesTool) Move(ctx context.Context, chat *models.Chat, args []byte
 	// inherits) stops the call before anything moves.
 	res := moveFilesResult{Success: true}
 	if a.Name != nil {
-		name, err := t.store.RenameGalleryFile(ctx, chat.UserID, ids[0], *a.Name)
+		var name string
+		var err error
+		if len(pending) == 1 {
+			// The same rule the store applies (RenameGalleryFile): a name without an extension
+			// keeps the file's current one.
+			_, err = editPending(pending[0], func(f *models.FileAttachment) error {
+				stored, nerr := models.NormalizeFileName(*a.Name, f.Name)
+				if nerr != nil {
+					return nerr
+				}
+				f.Name, name = stored, stored
+				return nil
+			})
+		} else {
+			name, err = t.store.RenameGalleryFile(ctx, chat.UserID, ids[0], *a.Name)
+		}
 		switch {
 		case errors.Is(err, datastore.ErrFileAttachmentNotFound):
 			return fail("that id is not one of your files; use the ids list shows")
@@ -150,19 +176,40 @@ func (t *MoveFilesTool) Move(ctx context.Context, chat *models.Chat, args []byte
 		res.Name = name
 	}
 	if a.Folder != nil {
-		moved, err := t.store.MoveFileAttachmentsToFolder(ctx, chat.UserID, ids, folder)
-		if err != nil {
-			t.logger.Error("move_files failed", zap.String("user_id", chat.UserID.String()), zap.Error(err))
-			msg := "could not move the files; try again"
-			if res.Name != "" {
-				msg = fmt.Sprintf("renamed the file to %q, but could not move it; try the move again", res.Name)
+		moved := 0
+		for _, n := range pending {
+			// A rename above already changed this file's name, so look it up by the new one.
+			if len(pending) == 1 && res.Name != "" {
+				n = res.Name
 			}
-			return fail(msg)
+			if found, _ := editPending(n, func(f *models.FileAttachment) error { f.Folder = folder; return nil }); found {
+				moved++
+			}
 		}
-		res.Folder, res.Requested, res.Moved = &folder, len(ids), moved
-		if moved < len(ids) {
+		if len(ids) > 0 {
+			stored, err := t.store.MoveFileAttachmentsToFolder(ctx, chat.UserID, ids, folder)
+			if err != nil {
+				t.logger.Error("move_files failed", zap.String("user_id", chat.UserID.String()), zap.Error(err))
+				msg := "could not move the files; try again"
+				if res.Name != "" {
+					msg = fmt.Sprintf("renamed the file to %q, but could not move it; try the move again", res.Name)
+				}
+				return fail(msg)
+			}
+			moved += stored
+		}
+		requested := len(ids) + len(pending)
+		res.Folder, res.Requested, res.Moved = &folder, requested, moved
+		if moved < requested {
 			res.Note = "Some ids were not your files, or named the same file twice, so they were skipped."
 		}
+	}
+	if len(pending) > 0 {
+		note := "Files made earlier in this turn are saved with your reply, with these changes; until then refer to them by name."
+		if res.Note != "" {
+			note = res.Note + " " + note
+		}
+		res.Note = note
 	}
 	return marshalToolResult(res, moveFilesToolName)
 }

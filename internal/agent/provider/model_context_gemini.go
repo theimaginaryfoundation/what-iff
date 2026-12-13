@@ -35,12 +35,23 @@ func renderGeminiMessages(ctx *ModelContext) []openai.ChatCompletionMessageParam
 			messages = append(messages, openai.SystemMessage("Current Scratchpad contents:\n"+seg.Content))
 		case SegmentKindCheckpointSummary:
 			messages = append(messages, openai.SystemMessage("Conversation checkpoint summary:\n"+seg.Content))
+		case SegmentKindPreContext:
+			// With the other system material, after the scratchpad and summary.
+			messages = append(messages, openai.SystemMessage(seg.Content))
+		case SegmentKindPostContext:
+			// No developer role here: a user message just before the new turn, as for the other
+			// developer context.
+			messages = append(messages, openai.UserMessage(seg.Content))
 		case SegmentKindHistoryTurn:
 			if seg.Role == RoleAssistant {
 				messages = append(messages, openai.AssistantMessage(seg.Content))
 			} else {
 				messages = append(messages, openai.UserMessage(seg.Content))
 			}
+		case SegmentKindHistoryToolCalls:
+			// No developer role here, and a system message mid-conversation is not accepted
+			// everywhere: a user message after the assistant turn, like the other developer context.
+			messages = append(messages, openai.UserMessage(seg.Content))
 		case SegmentKindMemoryContext:
 			messages = append(messages,
 				openai.UserMessage(fmt.Sprintf("[CONTEXT] Here are potentially relevant memories:\n\n%s", seg.Content)),
@@ -48,7 +59,7 @@ func renderGeminiMessages(ctx *ModelContext) []openai.ChatCompletionMessageParam
 			)
 		case SegmentKindUserMessage, SegmentKindExpressionPortrait:
 			appendGeminiUserTurn(&messages, seg.Content, seg.UserImages)
-		case SegmentKindDeveloperContext, SegmentKindMood, SegmentKindSkills, SegmentKindSkillsIndex, SegmentKindAttachmentContext, SegmentKindToolResult:
+		case SegmentKindDeveloperContext, SegmentKindRetrievedContext, SegmentKindMood, SegmentKindSkills, SegmentKindSkillsIndex, SegmentKindAttachmentContext, SegmentKindToolResult:
 			if strings.TrimSpace(seg.Content) == "" {
 				break
 			}

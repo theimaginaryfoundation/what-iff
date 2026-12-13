@@ -14,6 +14,7 @@ import (
 	"github.com/gorilla/mux"
 	"github.com/stretchr/testify/require"
 	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
+	"github.com/theimaginaryfoundation/what-iff/internal/mcpoauth"
 	"github.com/theimaginaryfoundation/what-iff/internal/middleware"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"go.uber.org/zap"
@@ -23,6 +24,9 @@ type fakeProvider struct {
 	getFn          func(ctx context.Context, userID, id uuid.UUID) (*models.MCPServer, error)
 	runtimeUpdates []runtimeUpdateCall
 	runtimeErr     error
+	created        *models.MCPServer
+	updated        *models.MCPServer
+	secretUpdate   models.MCPOAuthSecretUpdate
 }
 
 type runtimeUpdateCall struct {
@@ -35,8 +39,9 @@ type runtimeUpdateCall struct {
 	HealthyAt   *time.Time
 }
 
-func (f *fakeProvider) CreateMCPServer(context.Context, uuid.UUID, models.MCPServer) (*models.MCPServer, error) {
-	return nil, nil
+func (f *fakeProvider) CreateMCPServer(_ context.Context, _ uuid.UUID, server models.MCPServer) (*models.MCPServer, error) {
+	f.created = &server
+	return &server, nil
 }
 func (f *fakeProvider) GetMCPServer(ctx context.Context, userID, id uuid.UUID) (*models.MCPServer, error) {
 	if f.getFn != nil {
@@ -47,8 +52,9 @@ func (f *fakeProvider) GetMCPServer(ctx context.Context, userID, id uuid.UUID) (
 func (f *fakeProvider) ListMCPServers(context.Context, uuid.UUID, int, int, models.MCPServerFilters) (*models.PaginatedResponse, error) {
 	return nil, nil
 }
-func (f *fakeProvider) UpdateMCPServer(context.Context, uuid.UUID, models.MCPServer, models.MCPServerAuthTokenUpdate, models.MCPOAuthSecretUpdate, *[]uuid.UUID) (*models.MCPServer, error) {
-	return nil, nil
+func (f *fakeProvider) UpdateMCPServer(_ context.Context, _ uuid.UUID, server models.MCPServer, _ models.MCPServerAuthTokenUpdate, secret models.MCPOAuthSecretUpdate, _ *[]uuid.UUID) (*models.MCPServer, error) {
+	f.updated, f.secretUpdate = &server, secret
+	return &server, nil
 }
 func (f *fakeProvider) UpdateMCPServerRuntimeState(_ context.Context, userID, mcpServerID uuid.UUID, status, reason string, toolCount int, checkedAt, healthyAt *time.Time) error {
 	f.runtimeUpdates = append(f.runtimeUpdates, runtimeUpdateCall{
@@ -69,6 +75,8 @@ type fakeProber struct {
 	err       error
 	last      *models.MCPServer
 	calls     int
+	// block, when set, holds ProbeConnection until it is closed.
+	block chan struct{}
 }
 
 type fakeOAuthService struct {
@@ -82,6 +90,18 @@ type fakeOAuthService struct {
 	lastStartID  uuid.UUID
 	lastUserID   uuid.UUID
 	lastRedirect string
+
+	lastCallback        mcpoauth.CallbackParams
+	callbackUserID      uuid.UUID
+	callbackConnectorID uuid.UUID
+	discovery           *mcpoauth.Discovery
+	discoverErr         error
+	plan                string
+	registration        mcpoauth.Registration
+	lastDiscoverURL     string
+	lastAutoClientID    string
+	lastAutoPrevious    *models.MCPServer
+	metadataDoc         any
 }
 
 func (f *fakeOAuthService) StartAuth(_ context.Context, userID, connectorID uuid.UUID, redirectAfter string) (string, error) {
@@ -94,16 +114,49 @@ func (f *fakeOAuthService) StartAuth(_ context.Context, userID, connectorID uuid
 	return f.startURL, nil
 }
 
-func (f *fakeOAuthService) HandleCallback(_ context.Context, _, _, _, _ string) (string, string, bool, error) {
+func (f *fakeOAuthService) HandleCallback(_ context.Context, p mcpoauth.CallbackParams) (mcpoauth.CallbackResult, error) {
+	f.lastCallback = p
 	if f.callbackErr != nil {
-		return f.callbackURL, f.callbackMsg, f.callbackPass, f.callbackErr
+		return mcpoauth.CallbackResult{RedirectURL: f.callbackURL, Message: f.callbackMsg, Success: f.callbackPass}, f.callbackErr
 	}
-	return f.callbackURL, "ok", true, nil
+	return mcpoauth.CallbackResult{RedirectURL: f.callbackURL, Message: "ok", Success: true, UserID: f.callbackUserID, ConnectorID: f.callbackConnectorID}, nil
+}
+
+func (f *fakeOAuthService) Discover(_ context.Context, serverURL string) (*mcpoauth.Discovery, error) {
+	f.lastDiscoverURL = serverURL
+	if f.discoverErr != nil {
+		return nil, f.discoverErr
+	}
+	return f.discovery, nil
+}
+
+func (f *fakeOAuthService) RegistrationPlan(*mcpoauth.Discovery) string { return f.plan }
+
+func (f *fakeOAuthService) AutoConfigure(_ context.Context, serverURL, clientID, clientSecret string, previous *models.MCPServer) (*mcpoauth.AutoConfig, error) {
+	f.lastDiscoverURL, f.lastAutoClientID, f.lastAutoPrevious = serverURL, clientID, previous
+	if f.discoverErr != nil {
+		return nil, f.discoverErr
+	}
+	reg := f.registration
+	if clientID != "" {
+		reg = mcpoauth.Registration{Method: models.MCPOAuthRegistrationManual, ClientID: clientID, ClientSecret: clientSecret}
+	}
+	return &mcpoauth.AutoConfig{Discovery: f.discovery, Registration: reg}, nil
+}
+
+func (f *fakeOAuthService) ClientMetadataDocument() (any, bool) {
+	if f.metadataDoc == nil {
+		return nil, false
+	}
+	return f.metadataDoc, true
 }
 
 func (f *fakeOAuthService) CallbackURL() string { return f.callback }
 
 func (f *fakeProber) ProbeConnection(_ context.Context, server *models.MCPServer) (int, error) {
+	if f.block != nil {
+		<-f.block
+	}
 	f.calls++
 	if server != nil {
 		copy := *server
@@ -493,4 +546,66 @@ func TestHandleMCPServerOAuthCallback_KnownErrorWithoutRedirectReturnsBadRequest
 	rr := httptest.NewRecorder()
 	router.ServeHTTP(rr, req)
 	require.Equal(t, http.StatusBadRequest, rr.Code)
+}
+
+func TestSavingMCPServerValidatesURLs(t *testing.T) {
+	t.Parallel()
+	existingID := uuid.New()
+	legacy := &models.MCPServer{ID: existingID, Name: "n", Description: "d", ServerURL: "https://10.0.0.5/mcp", AuthMode: models.MCPServerAuthModeHeader}
+	provider := &fakeProvider{getFn: func(context.Context, uuid.UUID, uuid.UUID) (*models.MCPServer, error) {
+		copy := *legacy
+		return &copy, nil
+	}}
+	resolve := func(_ context.Context, host string) ([]net.IPAddr, error) {
+		if host == "internal.example" {
+			return []net.IPAddr{{IP: net.ParseIP("10.1.2.3")}}, nil
+		}
+		// Names with both public and private records: any private answer refuses the name, whatever order DNS returns.
+		if host == "mixed.example" {
+			return []net.IPAddr{{IP: net.ParseIP("8.8.8.8")}, {IP: net.ParseIP("10.1.2.3")}}, nil
+		}
+		if host == "mixed-reversed.example" {
+			return []net.IPAddr{{IP: net.ParseIP("10.1.2.3")}, {IP: net.ParseIP("8.8.8.8")}}, nil
+		}
+		return []net.IPAddr{{IP: net.ParseIP("8.8.8.8")}}, nil
+	}
+	header := func(serverURL string) string {
+		return `{"name":"n","description":"d","server_url":"` + serverURL + `"}`
+	}
+	oauth := func(tokenURL string) string {
+		return `{"name":"n","description":"d","server_url":"https://8.8.8.8/mcp","auth_mode":"oauth","oauth_auth_url":"https://auth.example/authorize","oauth_token_url":"` + tokenURL + `","oauth_client_id":"c"}`
+	}
+	update := "/mcp-servers/" + existingID.String()
+
+	for _, tc := range []struct {
+		name, method, target, body string
+		allowLocal                 bool
+		want                       int
+	}{
+		{"create metadata address", http.MethodPost, "/mcp-servers", header("https://169.254.169.254/latest"), false, http.StatusBadRequest},
+		{"create private address", http.MethodPost, "/mcp-servers", header("https://10.0.0.5/mcp"), false, http.StatusBadRequest},
+		{"create CGNAT address", http.MethodPost, "/mcp-servers", header("https://100.64.1.1/mcp"), false, http.StatusBadRequest},
+		{"create NAT64 metadata address", http.MethodPost, "/mcp-servers", header("https://[64:ff9b::a9fe:a9fe]/mcp"), false, http.StatusBadRequest},
+		{"create hostname resolving to private", http.MethodPost, "/mcp-servers", header("https://internal.example/mcp"), false, http.StatusBadRequest},
+		{"create hostname resolving to public then private", http.MethodPost, "/mcp-servers", header("https://mixed.example/mcp"), false, http.StatusBadRequest},
+		{"create hostname resolving to private then public", http.MethodPost, "/mcp-servers", header("https://mixed-reversed.example/mcp"), false, http.StatusBadRequest},
+		{"create localhost when not allowed", http.MethodPost, "/mcp-servers", header("http://localhost:8765/mcp"), false, http.StatusBadRequest},
+		{"create public address", http.MethodPost, "/mcp-servers", header("https://8.8.8.8/mcp"), false, http.StatusCreated},
+		{"create plain http public address", http.MethodPost, "/mcp-servers", header("http://8.8.8.8/mcp"), false, http.StatusBadRequest},
+		{"create loopback literal over http when allowed", http.MethodPost, "/mcp-servers", header("http://127.0.0.1:8765/mcp"), true, http.StatusCreated},
+		{"create IPv6 loopback over http when allowed", http.MethodPost, "/mcp-servers", header("http://[::1]:8765/mcp"), true, http.StatusCreated},
+		{"create private address even when local allowed", http.MethodPost, "/mcp-servers", header("https://192.168.1.1/mcp"), true, http.StatusBadRequest},
+		{"create oauth with http token url", http.MethodPost, "/mcp-servers", oauth("http://auth.example/token"), false, http.StatusBadRequest},
+		{"create oauth with internal token url", http.MethodPost, "/mcp-servers", oauth("https://internal.example/token"), false, http.StatusBadRequest},
+		{"create oauth with public endpoints", http.MethodPost, "/mcp-servers", oauth("https://auth.example/token"), false, http.StatusCreated},
+		{"update to private address", http.MethodPatch, update, `{"server_url":"https://192.168.1.1/mcp"}`, false, http.StatusBadRequest},
+		{"update legacy connector without changing its url", http.MethodPatch, update, `{"name":"renamed"}`, false, http.StatusOK},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			router := newRouterWithConfig(provider, &fakeProber{}, Config{AllowLocalhostConnections: tc.allowLocal, ResolveHostIPs: resolve})
+			rr := httptest.NewRecorder()
+			router.ServeHTTP(rr, newAuthedRequest(t, tc.method, tc.target, []byte(tc.body)))
+			require.Equal(t, tc.want, rr.Code, rr.Body.String())
+		})
+	}
 }

@@ -88,7 +88,7 @@ import { CheckboxComponent } from '../../../../shared/ui/checkbox/checkbox.compo
             <button
               type="button"
               class="thread-row__main"
-              (click)="select.emit(thread().id)"
+              (click)="selectThread.emit(thread().id)"
               (dblclick)="editing.set(true)"
               [attr.aria-label]="'Open thread ' + thread().name + unreadAriaSuffix()"
             >
@@ -102,7 +102,7 @@ import { CheckboxComponent } from '../../../../shared/ui/checkbox/checkbox.compo
                 class="thread-row__badge"
                 [uiTooltip]="unreadLabel()"
                 [attr.aria-label]="unreadLabel() + ', open thread'"
-                (click)="select.emit(thread().id)"
+                (click)="selectThread.emit(thread().id)"
               >{{ thread().unread_count }}</button>
             }
             <button
@@ -619,7 +619,8 @@ export class ThreadRowComponent {
   /** Bulk-selection: whether this row's checkbox is checked. */
   readonly checked = input(false);
 
-  readonly select = output<string>();
+  /** Not `select`: an output named like a DOM event also binds that native event, which bubbles from text inputs. */
+  readonly selectThread = output<string>();
   readonly toggleSelect = output<string>();
   readonly rename = output<{ thread: Chat; name: string }>();
   readonly togglePin = output<Chat>();
@@ -698,6 +699,6 @@ export class ThreadRowComponent {
     if (!target) return;
     if (target.closest('.thread-row__star')) return;
     if (target.closest('button, input, select, textarea, a, [role="button"]')) return;
-    this.select.emit(this.thread().id);
+    this.selectThread.emit(this.thread().id);
   }
 }

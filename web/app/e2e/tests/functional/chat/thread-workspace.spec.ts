@@ -174,7 +174,7 @@ test('creates, edits and deletes a thread memory from the context panel', async 
   await expect(chatPage.contextPanel).toContainText('No memories yet.');
 });
 
-test('switches the in-chat memories panel to the Global tab and opens the full list', async ({ chatPage, seed, userWithPersonality }) => {
+test('switches the in-chat memories panel to the User tab and opens the full list', async ({ chatPage, seed, userWithPersonality }) => {
   const memory = (await seed.memories(1))[0];
   const thread = await seed.thread();
   await chatPage.navigateTo(thread.id as string);
@@ -182,7 +182,7 @@ test('switches the in-chat memories panel to the Global tab and opens the full l
   await chatPage.openContextPanel();
   await chatPage.selectContextTab('Memories');
 
-  await chatPage.contextPanel.getByRole('tab', { name: 'Global' }).click();
+  await chatPage.contextPanel.getByRole('tab', { name: 'User' }).click();
   await expect(chatPage.contextPanel).toContainText(memory.content as string);
 
   await chatPage.contextPanel.getByRole('button', { name: 'Manage all memories' }).click();

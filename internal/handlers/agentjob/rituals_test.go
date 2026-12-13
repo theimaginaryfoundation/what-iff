@@ -41,7 +41,7 @@ func (f *fakeRitualOpsProvider) UpdateAgentJobTitle(ctx context.Context, userID,
 func (f *fakeRitualOpsProvider) UpdateAgentJobParameters(ctx context.Context, userID, id uuid.UUID, patch models.AgentJobParametersPatch) (*models.AgentJob, error) {
 	return nil, errors.New("not implemented")
 }
-func (f *fakeRitualOpsProvider) UpdateAgentJobSchedule(ctx context.Context, userID, id uuid.UUID, scheduleInput string, scheduleType models.AgentJobScheduleType, schedule *string, runAt *time.Time, timezone string, nextRunAt *time.Time) (*models.AgentJob, error) {
+func (f *fakeRitualOpsProvider) UpdateAgentJobSchedule(ctx context.Context, userID, id uuid.UUID, sched models.AgentJobScheduleUpdate) (*models.AgentJob, error) {
 	return nil, errors.New("not implemented")
 }
 func (f *fakeRitualOpsProvider) UpdateAgentJobStatus(ctx context.Context, userID, id uuid.UUID, status models.AgentJobStatus, lastError string) (*models.AgentJob, error) {
@@ -330,4 +330,12 @@ func TestRemoveAgentJobRitual_InternalError(t *testing.T) {
 	if w.Code != http.StatusInternalServerError {
 		t.Fatalf("expected %d, got %d: %s", http.StatusInternalServerError, w.Code, w.Body.String())
 	}
+}
+
+func (f *fakeRitualOpsProvider) SetAgentJobFollowUserTimezone(ctx context.Context, userID, id uuid.UUID, follow bool) (*models.AgentJob, error) {
+	return nil, errors.New("not implemented")
+}
+
+func (f *fakeRitualOpsProvider) SetAgentJobNextRunAt(ctx context.Context, userID, id uuid.UUID, nextRunAt *time.Time) (*models.AgentJob, error) {
+	return nil, errors.New("not implemented")
 }

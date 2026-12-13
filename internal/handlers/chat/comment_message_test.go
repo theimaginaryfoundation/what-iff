@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -127,4 +129,94 @@ func TestFileEditGrants_ListAndRevoke(t *testing.T) {
 
 	rec = call(http.MethodDelete, "/chat/x/file-edit-grants/y", map[string]string{"chatId": chatID.String(), "fileId": "nope"}, h.RevokeFileEditGrant)
 	require.Equal(t, http.StatusBadRequest, rec.Code)
+}
+
+func TestCreateChatMessage_ACommentOnAPageGrantsTheFilesItLoadedFromItsFolder(t *testing.T) {
+	userID, chatID := uuid.New(), uuid.New()
+	page, script, style, unused, elsewhere := uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New()
+	files := map[uuid.UUID]*models.FileAttachment{
+		page:   {ID: page, Name: "index.html", Folder: "site"},
+		script: {ID: script, Name: "app.js", Folder: "site/src"},
+	}
+	store := &fakeStore{
+		getFileAttachmentFn: func(_ context.Context, _, id uuid.UUID) (*models.FileAttachment, error) {
+			if f := files[id]; f != nil {
+				return f, nil
+			}
+			return nil, datastore.ErrFileAttachmentNotFound
+		},
+		// The folder holds a file the page never loads; the page loads one from elsewhere.
+		folderFiles: map[string][]uuid.UUID{"site": {page, script, style, unused}},
+	}
+	ag := &capturingAgent{}
+	h := &Handler{ds: store, logger: zap.NewNop(), messageAgent: ag}
+	comment := func(fileID uuid.UUID, folder string, loaded ...uuid.UUID) string {
+		ids := make([]string, len(loaded))
+		for i, id := range loaded {
+			ids[i] = fmt.Sprintf("%q", id)
+		}
+		return fmt.Sprintf(`{"message":"@Iris make it blue","origin":"user","comment":{"file_id":%q,"thread_id":"t1","project_folder":%q,"page_files":[%s]}}`,
+			fileID, folder, strings.Join(ids, ","))
+	}
+
+	// A thread kept with the script that made the element grants the script, then the page's other
+	// files in the folder: not the folder's file the page doesn't load, nor one outside the folder.
+	rec := postMessage(t, h, userID, chatID, comment(script, "Site", page, script, style, elsewhere))
+	require.Equal(t, http.StatusAccepted, rec.Code, rec.Body.String())
+	require.Equal(t, [][2]uuid.UUID{{chatID, script}, {chatID, page}, {chatID, style}}, store.grants)
+	require.Contains(t, ag.got.AdditionalContext[0].Content, `you may also change the 2 other files the page loads from it`)
+
+	// A folder the file is not in, the top level's whole gallery, or the skills folder is refused or grants no more.
+	store.grants = nil
+	rec = postMessage(t, h, userID, chatID, comment(page, "other", style))
+	require.Equal(t, http.StatusBadRequest, rec.Code)
+	require.Empty(t, store.grants, "a refused comment grants nothing")
+	rec = postMessage(t, h, userID, chatID, comment(page, "skills/x", style))
+	require.Equal(t, http.StatusBadRequest, rec.Code)
+	rec = postMessage(t, h, userID, chatID, comment(page, "/", style))
+	require.Equal(t, http.StatusAccepted, rec.Code)
+	require.Equal(t, [][2]uuid.UUID{{chatID, page}}, store.grants)
+
+	// A page that loads too many files to be given whole grants only the file, and says so.
+	store.grants = nil
+	many := make([]uuid.UUID, maxProjectGrant+1)
+	for i := range many {
+		many[i] = uuid.New()
+	}
+	rec = postMessage(t, h, userID, chatID, comment(page, "site", many...))
+	require.Equal(t, http.StatusAccepted, rec.Code)
+	require.Equal(t, [][2]uuid.UUID{{chatID, page}}, store.grants)
+	require.Contains(t, ag.got.AdditionalContext[0].Content, "only the commented file may be changed")
+}
+
+// A chat copy whose original was deleted is in no folder: commenting on it grants only it.
+func TestCreateChatMessage_APageCommentOnACopyWithoutItsOriginalGrantsOnlyIt(t *testing.T) {
+	userID, chatID, copyID, gone, style := uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New()
+	store := &fakeStore{
+		getFileAttachmentFn: func(_ context.Context, _, id uuid.UUID) (*models.FileAttachment, error) {
+			if id == copyID {
+				return &models.FileAttachment{ID: copyID, Name: "index.html", OriginalID: &gone}, nil
+			}
+			return nil, datastore.ErrFileAttachmentNotFound
+		},
+		folderFiles: map[string][]uuid.UUID{"site": {style}},
+	}
+	h := &Handler{ds: store, logger: zap.NewNop(), messageAgent: &capturingAgent{}}
+	rec := postMessage(t, h, userID, chatID, fmt.Sprintf(`{"message":"@Iris fix it","origin":"user","comment":{"file_id":%q,"thread_id":"t1","project_folder":"site","page_files":[%q]}}`, copyID, style))
+	require.Equal(t, http.StatusAccepted, rec.Code, rec.Body.String())
+	require.Equal(t, [][2]uuid.UUID{{chatID, copyID}}, store.grants)
+}
+
+func TestCreateChatMessage_APageCommentThatFailsToSendGrantsNothing(t *testing.T) {
+	userID, chatID, page, style := uuid.New(), uuid.New(), uuid.New(), uuid.New()
+	store := &fakeStore{
+		getFileAttachmentFn: func(context.Context, uuid.UUID, uuid.UUID) (*models.FileAttachment, error) {
+			return &models.FileAttachment{ID: page, Name: "index.html", Folder: "site"}, nil
+		},
+		folderFiles: map[string][]uuid.UUID{"site": {page, style}},
+	}
+	h := &Handler{ds: store, logger: zap.NewNop(), messageAgent: &failingAgent{}}
+	rec := postMessage(t, h, userID, chatID, `{"message":"@Iris fix it","origin":"user","comment":{"file_id":"`+page.String()+`","thread_id":"t1","project_folder":"site","page_files":["`+style.String()+`"]}}`)
+	require.Equal(t, http.StatusInternalServerError, rec.Code)
+	require.Empty(t, store.grants, "every grant made for the send is taken back")
 }

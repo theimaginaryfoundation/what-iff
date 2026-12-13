@@ -1,6 +1,7 @@
 package server
 
 import (
+	"fmt"
 	"os"
 	"strconv"
 	"strings"
@@ -50,6 +51,14 @@ type Config struct {
 	// "host.docker.internal" in the container image, where localhost is the
 	// container itself. It fills in the Ollama and LM Studio presets' addresses.
 	LocalServerHost string
+	// ProviderConnectionsPublicOnly sends every request to a provider
+	// connection's own address (OpenRouter, a server at an address, Custom)
+	// through a client that connects to public addresses only, checked after
+	// DNS resolution on every connection, and follows redirects only within
+	// the same origin (PROVIDER_CONNECTIONS_PUBLIC_ONLY, ADR 0x027). It is the
+	// guard a deployment needs before letting accounts choose a provider's
+	// address; a server on this computer or network is then unreachable.
+	ProviderConnectionsPublicOnly bool
 	// LLMRequestTimeout, LLMStreamTimeout and LLMStreamIdleTimeout bound each HTTP attempt
 	// of a provider SDK call (LLM_REQUEST_TIMEOUT, LLM_STREAM_TIMEOUT,
 	// LLM_STREAM_IDLE_TIMEOUT; Go durations, 0 disables). Defaults and their rationale are
@@ -80,18 +89,43 @@ type Config struct {
 	XiaomiKey       string
 	XiaomiBaseURL   string
 	// First-party web search (ADR 0x021). An empty key leaves the tools off.
-	ParallelAPIKey               string
-	ParallelSearchMode           string
-	TokenEncryptionSecret        string
-	MCPOAuthRedirectURL          string
-	MCPOAuthPostAuthURL          string
-	MCPOAuthAllowedRedirects     []string
+	ParallelAPIKey           string
+	ParallelSearchMode       string
+	TokenEncryptionSecret    string
+	MCPOAuthRedirectURL      string
+	MCPOAuthPostAuthURL      string
+	MCPOAuthAllowedRedirects []string
+	// MCPOAuthClientMetadataURL is where this deployment's OAuth Client ID Metadata Document is
+	// served (MCP_OAUTH_CLIENT_METADATA_URL, issue #517); empty derives it from the callback URL.
+	MCPOAuthClientMetadataURL    string
 	MCPAllowLocalhostConnections bool
 	MCPOAuthSweepInterval        time.Duration
 	MCPOAuthRefreshAhead         time.Duration
 	MCPOAuthMaxFailures          int
+	// AccountDeletionGracePeriod is how long a confirmed account deletion waits before the purge
+	// (ACCOUNT_DELETION_GRACE_PERIOD, default 14 days, i.e. 336h).
+	AccountDeletionGracePeriod time.Duration
+	// AccountDeletionPurgeInterval is how often each instance looks for due deletions
+	// (ACCOUNT_DELETION_PURGE_INTERVAL, default 10m).
+	AccountDeletionPurgeInterval time.Duration
 	AllowedEmails                []string
 	RequireBilling               bool // Feature flag to enable/disable billing
+	// ClientIPHeader names a header the deployment's proxy sets to the visitor's address and a
+	// visitor cannot set (CLIENT_IP_HEADER, e.g. CloudFront-Viewer-Address); share-link unlock
+	// limits use it (ADR 0x051 §4). Empty uses the connection's address.
+	ClientIPHeader string
+	// ClientIPProxySecret (CLIENT_IP_PROXY_SECRET), when set, must arrive in the
+	// X-Client-IP-Proxy-Secret header for ClientIPHeader to be trusted: set it where the API can be
+	// reached other than through the proxy that sets the address header.
+	ClientIPProxySecret string
+	// PublicAPIURL (PUBLIC_API_URL) is the API's public address as a browser reaches it, e.g.
+	// https://app.example.com/api. When set, export emails carry links to this API that redirect
+	// to a fresh presigned URL, instead of presigned URLs that die with the signing credentials.
+	PublicAPIURL string
+	// OnboardingCatalogue (ONBOARDING_CATALOGUE) is new-account onboarding (internal/onboarding,
+	// ADR 0x057): unset offers the starter chooser only when the build links a catalogue source,
+	// "builtin" offers the built-in catalogue, a path offers that JSON file, "off" never offers it.
+	OnboardingCatalogue string
 	// EnableAgentJobsScheduler starts the in-process AgentJob scheduler (single-server MVP).
 	EnableAgentJobsScheduler bool
 	// AgentJobsSchedulerDistributed enables Postgres-backed leader election so only one
@@ -114,9 +148,6 @@ type Config struct {
 	AgentJobsSchedulerLockRetryInterval time.Duration
 	// AgentJobsSchedulerLockRetryJitter adds random delay to lock retries to reduce contention spikes.
 	AgentJobsSchedulerLockRetryJitter time.Duration
-	StripeSecretKey                   string
-	StripePublishableKey              string
-	StripeWebhookSecret               string
 	// RegressionMode enables admin/debug endpoints (never set in production).
 	RegressionMode bool
 
@@ -205,6 +236,7 @@ func NewConfig() *Config {
 	if localServerHost == "" {
 		localServerHost = "localhost"
 	}
+	providerConnectionsPublicOnly := strings.TrimSpace(os.Getenv("PROVIDER_CONNECTIONS_PUBLIC_ONLY")) == "true"
 
 	openAIKey := os.Getenv("OPENAI_API_KEY")
 	anthropicKey := os.Getenv("ANTHROPIC_API_KEY")
@@ -227,6 +259,7 @@ func NewConfig() *Config {
 	if mcpOAuthRedirectURL == "" {
 		mcpOAuthRedirectURL = "http://localhost:8080/api/mcp-servers/oauth/callback"
 	}
+	mcpOAuthClientMetadataURL := strings.TrimSpace(os.Getenv("MCP_OAUTH_CLIENT_METADATA_URL"))
 	mcpOAuthPostAuthURL := strings.TrimSpace(os.Getenv("MCP_OAUTH_POST_AUTH_URL"))
 	if mcpOAuthPostAuthURL == "" {
 		mcpOAuthPostAuthURL = "http://localhost:4200/integrations"
@@ -247,6 +280,12 @@ func NewConfig() *Config {
 			mcpOAuthSweepInterval = parsed
 		}
 	}
+	// Floors keep a mistyped value ("1ms") from purging before anyone can restore, or from
+	// polling the database in a tight loop.
+	accountDeletionGrace := atLeast("ACCOUNT_DELETION_GRACE_PERIOD",
+		positiveDurationEnv("ACCOUNT_DELETION_GRACE_PERIOD", 14*24*time.Hour), time.Minute)
+	accountDeletionPurgeInterval := atLeast("ACCOUNT_DELETION_PURGE_INTERVAL",
+		positiveDurationEnv("ACCOUNT_DELETION_PURGE_INTERVAL", 10*time.Minute), 10*time.Second)
 	mcpOAuthRefreshAhead := 15 * time.Minute
 	if v := strings.TrimSpace(os.Getenv("MCP_OAUTH_REFRESH_AHEAD")); v != "" {
 		if parsed, err := time.ParseDuration(v); err == nil && parsed > 0 {
@@ -339,11 +378,6 @@ func NewConfig() *Config {
 
 	callTimeouts := provider.DefaultCallTimeouts()
 
-	// Load Stripe configuration (only needed if billing is required)
-	stripeSecretKey := os.Getenv("STRIPE_SECRET_KEY")
-	stripePublishableKey := os.Getenv("STRIPE_PUBLISHABLE_KEY")
-	stripeWebhookSecret := os.Getenv("STRIPE_WEBHOOK_SECRET")
-
 	regressionMode := os.Getenv("REGRESSION_MODE") == "true"
 
 	s3FileBucket := os.Getenv("S3_FILE_BUCKET")
@@ -365,6 +399,7 @@ func NewConfig() *Config {
 		LocalLLMBaseURL:                     localLLMBaseURL,
 		LocalLLMModel:                       localLLMModel,
 		LocalServerHost:                     localServerHost,
+		ProviderConnectionsPublicOnly:       providerConnectionsPublicOnly,
 		LLMRequestTimeout:                   durationEnv("LLM_REQUEST_TIMEOUT", callTimeouts.Request),
 		LLMStreamTimeout:                    durationEnv("LLM_STREAM_TIMEOUT", callTimeouts.Stream),
 		LLMStreamIdleTimeout:                durationEnv("LLM_STREAM_IDLE_TIMEOUT", callTimeouts.StreamIdle),
@@ -392,21 +427,25 @@ func NewConfig() *Config {
 		MCPOAuthRedirectURL:                 mcpOAuthRedirectURL,
 		MCPOAuthPostAuthURL:                 mcpOAuthPostAuthURL,
 		MCPOAuthAllowedRedirects:            mcpOAuthAllowedRedirects,
+		MCPOAuthClientMetadataURL:           mcpOAuthClientMetadataURL,
 		MCPAllowLocalhostConnections:        mcpAllowLocalhostConnections,
 		MCPOAuthSweepInterval:               mcpOAuthSweepInterval,
 		MCPOAuthRefreshAhead:                mcpOAuthRefreshAhead,
 		MCPOAuthMaxFailures:                 mcpOAuthMaxFailures,
+		AccountDeletionGracePeriod:          accountDeletionGrace,
+		AccountDeletionPurgeInterval:        accountDeletionPurgeInterval,
 		AllowedEmails:                       allowedEmails,
 		RequireBilling:                      requireBilling,
+		ClientIPHeader:                      strings.TrimSpace(os.Getenv("CLIENT_IP_HEADER")),
+		ClientIPProxySecret:                 os.Getenv("CLIENT_IP_PROXY_SECRET"),
+		PublicAPIURL:                        strings.TrimSpace(os.Getenv("PUBLIC_API_URL")),
+		OnboardingCatalogue:                 os.Getenv("ONBOARDING_CATALOGUE"),
 		EnableAgentJobsScheduler:            enableAgentJobsScheduler,
 		AgentJobsSchedulerDistributed:       agentJobsSchedulerDistributed,
 		AgentJobsSchedulerLockKey:           agentJobsSchedulerLockKey,
 		MemoryEmbeddingBackfillLockKey:      memoryEmbeddingBackfillLockKey,
 		AgentJobsSchedulerLockRetryInterval: agentJobsSchedulerLockRetryInterval,
 		AgentJobsSchedulerLockRetryJitter:   agentJobsSchedulerLockRetryJitter,
-		StripeSecretKey:                     stripeSecretKey,
-		StripePublishableKey:                stripePublishableKey,
-		StripeWebhookSecret:                 stripeWebhookSecret,
 		RegressionMode:                      regressionMode,
 		S3FileBucket:                        s3FileBucket,
 		AWSRegion:                           awsRegion,
@@ -444,4 +483,31 @@ func getenvFirst(keys ...string) string {
 		}
 	}
 	return ""
+}
+
+// positiveDurationEnv reads a Go duration from name, keeping def when it is unset, unparsable or
+// not positive.
+func positiveDurationEnv(name string, def time.Duration) time.Duration {
+	if v := strings.TrimSpace(os.Getenv(name)); v != "" {
+		if parsed, err := time.ParseDuration(v); err == nil && parsed > 0 {
+			return parsed
+		}
+	}
+	return def
+}
+
+// atLeast raises d to min, warning on stderr (config loads before the logger) when it does.
+func atLeast(name string, d, min time.Duration) time.Duration {
+	if d < min {
+		fmt.Fprintf(os.Stderr, "%s=%s is below the minimum; using %s\n", name, d, min)
+		return min
+	}
+	return d
+}
+
+// immediateAccountDeletionAllowed reports whether DELETE /api/user/delete may delete an account at
+// once, skipping the emailed code and the grace period: only in regression deployments
+// (REGRESSION_MODE, dev) and ENV=test (CI e2e, whose clean-up uses it).
+func (c *Config) immediateAccountDeletionAllowed() bool {
+	return c.RegressionMode || strings.EqualFold(strings.TrimSpace(c.Environment), "test")
 }

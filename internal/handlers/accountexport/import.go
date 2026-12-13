@@ -768,6 +768,17 @@ func toImportConversations(parsed []exporter.ParsedConversation, personalityIDs 
 				personalityID = &destinationID
 			}
 		}
+		// A sandboxed thread's own scratchpads follow their personalities to the destination;
+		// one whose personality was not imported has nobody to belong to and is dropped.
+		var sandboxScratchpads map[uuid.UUID]string
+		for _, sp := range c.WhatiffSandboxScratchpads {
+			if destinationID, found := personalityIDs[sp.PersonalityID]; found && sp.Content != "" {
+				if sandboxScratchpads == nil {
+					sandboxScratchpads = make(map[uuid.UUID]string)
+				}
+				sandboxScratchpads[destinationID] = sp.Content
+			}
+		}
 		// The export's uuid is the source chat's own id. Carrying it lets the importer skip a
 		// round-trip into the origin account (where a native chat with this id already exists but
 		// has no import_hash to match). A non-uuid source id simply leaves this nil.
@@ -791,6 +802,7 @@ func toImportConversations(parsed []exporter.ParsedConversation, personalityIDs 
 			IsFavorite:                 c.WhatiffIsFavorite,
 			IsAutoMood:                 c.WhatiffIsAutoMood,
 			ContextScope:               models.ContextScope(c.WhatiffContextScope),
+			SandboxScratchpads:         sandboxScratchpads,
 			TurnSettings:               models.TurnSettingValuesFromStrings(c.WhatiffReasoningEffort, c.WhatiffAgentLoop),
 			AccountExport:              true,
 			RestoreReady:               strings.TrimSpace(c.WhatiffCheckpointSummary) != "",

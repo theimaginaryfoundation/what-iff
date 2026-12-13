@@ -33,14 +33,24 @@ type Chat struct {
 	Tags             []string   `json:"tags,omitempty"`
 	// IsFavorite is nil when the field was not provided (PATCH semantics).
 	// When non-nil, it reflects an explicit true/false from the caller.
-	IsFavorite      *bool     `json:"is_favorite,omitempty"`
+	IsFavorite *bool `json:"is_favorite,omitempty"`
+	// VoiceAutoplay overrides the personality's voice autoplay for this chat (ADR 0x052 §9):
+	// nil follows the personality. Set on its own route.
+	VoiceAutoplay   *bool     `json:"voice_autoplay"`
 	PersonalityID   uuid.UUID `json:"personality_id"`
 	PersonalityName string    `json:"personality_name,omitempty"`
 	// PersonalityExpressionsEnabled is populated from the personality edge on GetChat
 	// (not stored on the chat row). Defaults to true when no personality is assigned.
-	PersonalityExpressionsEnabled bool   `json:"-"`
-	SystemPrompt                  string `json:"-"`
-	Scratchpad                    string `json:"-"`
+	PersonalityExpressionsEnabled bool `json:"-"`
+	// ContextDepth overrides the personality's context depth for this chat (ADR 0x056); nil
+	// follows the personality. SetContextDepth marks it as sent on an update (nil then clears).
+	ContextDepth    *ContextDepth `json:"context_depth"`
+	SetContextDepth bool          `json:"-"`
+	// PersonalityContextDepth is the personality's context depth, populated from the personality
+	// edge on GetChat (not stored on the chat row). See EffectiveContextDepth.
+	PersonalityContextDepth *ContextDepth `json:"-"`
+	SystemPrompt            string        `json:"-"`
+	Scratchpad              string        `json:"-"`
 	// ActiveMoodID is the effective mood currently used for response generation.
 	ActiveMoodID *uuid.UUID `json:"active_mood_id,omitempty"`
 	// IsAutoMood controls mood selection policy (true = auto, false = manually pinned mood).

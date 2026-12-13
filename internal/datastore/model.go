@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/theimaginaryfoundation/what-iff/ent"
@@ -25,6 +26,7 @@ var (
 	ErrInvalidProvider             = errors.New("invalid model provider")
 	ErrInvalidSubscriptionTier     = errors.New("invalid model subscription tier")
 	ErrInvalidReasoningSupport     = errors.New("invalid model reasoning support override")
+	ErrInvalidSpeechPrice          = fmt.Errorf("a speech price must be between 0 and %d", maxSpeechPrice)
 )
 
 func toModelModel(e *ent.Model) *models.Model {
@@ -37,10 +39,21 @@ func toModelModel(e *ent.Model) *models.Model {
 		ToolSupport:        e.ToolSupport,
 		VisionSupport:      e.VisionSupport != nil && *e.VisionSupport,
 		BaseCreditsPerSlab: e.BaseCreditsPerSlab,
+		CreditsPer1kChars:  e.CreditsPer1kChars,
+		CreditsPerMinute:   e.CreditsPerMinute,
 		SubscriptionTier:   string(e.SubscriptionTier),
 		Deleted:            e.Deleted,
 		IsDefault:          e.IsDefault,
 		ConnectionID:       e.ConnectionID,
+		Kind:               models.ModelKind(e.Kind),
+		SpeechVoices:       e.SpeechVoices,
+	}
+	if m.Kind == models.ModelKindSpeech {
+		known, ok := models.LookupKnownSpeechModel(models.ModelProvider(m.Provider), m.Name)
+		m.SpeechStyle = !ok || known.Style
+		if ok {
+			m.AvailableVoices = known.Voices
+		}
 	}
 	if conn := e.Edges.Connection; conn != nil {
 		m.ConnectionName = conn.Name
@@ -130,10 +143,13 @@ func (d *Datastore) ListModels(ctx context.Context) ([]*models.Model, error) {
 	// The deployment's own catalog only: models from an account's provider
 	// connections are that account's, and ListModelsForUser adds them.
 	dbModels, err := tx.Model.Query().
-		Where(entmodel.Deleted(false), entmodel.ConnectionIDIsNil()).
+		Where(entmodel.Deleted(false), entmodel.ConnectionIDIsNil(), entmodel.KindEQ(entmodel.KindChat)).
 		All(ctx)
 	if err != nil {
 		d.logger.Error(i18n.T1("query.failed", "Entity", "models"), zap.Error(err))
+		if rerr := tx.Rollback(); rerr != nil {
+			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+		}
 		return nil, err
 	}
 
@@ -211,6 +227,7 @@ func (d *Datastore) connectionModels(ctx context.Context, userID uuid.UUID) ([]*
 		Where(
 			entmodel.Deleted(false),
 			entmodel.HasConnectionWith(providerconnection.UserID(userID)),
+			entmodel.KindEQ(entmodel.KindChat),
 		).
 		WithConnection().
 		Order(ent.Asc(entmodel.FieldDisplayName)).
@@ -226,12 +243,51 @@ func (d *Datastore) connectionModels(ctx context.Context, userID uuid.UUID) ([]*
 	return out, nil
 }
 
+// ListAudioModelsForUser returns the speech or transcription models (kind) an
+// account can use (ADR 0x052): the deployment's catalog ones, then those on the
+// account's own provider connections, each by name. Chat lists never include
+// them, and a chat kind is models.ErrInvalidModelKind: ListModelsForUser lists those.
+func (d *Datastore) ListAudioModelsForUser(ctx context.Context, userID uuid.UUID, kind models.ModelKind) ([]*models.Model, error) {
+	if !kind.IsAudio() {
+		return nil, models.ErrInvalidModelKind
+	}
+	rows, err := d.dbClient.Model.Query().
+		Where(
+			entmodel.Deleted(false),
+			entmodel.KindEQ(entmodel.Kind(kind)),
+			entmodel.Or(
+				entmodel.ConnectionIDIsNil(),
+				entmodel.HasConnectionWith(providerconnection.UserID(userID)),
+			),
+		).
+		WithConnection().
+		Order(ent.Asc(entmodel.FieldDisplayName)).
+		All(ctx)
+	if err != nil {
+		d.logger.Error(i18n.T1("query.failed", "Entity", "models"), zap.Error(err))
+		return nil, err
+	}
+	out := make([]*models.Model, len(rows))
+	for i, row := range rows {
+		out[i] = toModelModel(row)
+	}
+	// The catalog first, keeping the query's name order within each group.
+	sort.SliceStable(out, func(i, j int) bool { return out[i].ConnectionID == nil && out[j].ConnectionID != nil })
+	return out, nil
+}
+
 func assertUserCanUseModelTx(ctx context.Context, tx *ent.Tx, userID uuid.UUID, modelID uuid.UUID) error {
+	return assertUserCanUseModelOfKindTx(ctx, tx, userID, modelID, models.ModelKindChat)
+}
+
+// assertUserCanUseModelOfKindTx is assertUserCanUseModelTx for a model of kind:
+// one of another kind does not exist to the check (ADR 0x052).
+func assertUserCanUseModelOfKindTx(ctx context.Context, tx *ent.Tx, userID uuid.UUID, modelID uuid.UUID, kind models.ModelKind) error {
 	if modelID == uuid.Nil {
 		return nil
 	}
 	dbModel, err := tx.Model.Query().
-		Where(entmodel.ID(modelID), entmodel.Deleted(false)).
+		Where(entmodel.ID(modelID), entmodel.Deleted(false), entmodel.KindEQ(entmodel.Kind(kind))).
 		Only(ctx)
 	if err != nil {
 		if ent.IsNotFound(err) {
@@ -271,6 +327,42 @@ func assertUserCanUseModelTx(ctx context.Context, tx *ent.Tx, userID uuid.UUID, 
 
 func (d *Datastore) assertUserCanUseModel(ctx context.Context, tx *ent.Tx, userID uuid.UUID, modelID uuid.UUID) error {
 	return assertUserCanUseModelTx(ctx, tx, userID, modelID)
+}
+
+// CheckUserCanUseModel runs the check that creating or updating a chat runs on its model, outside
+// a write: nil when userID may pick modelID, else ErrModelNotFound (no such model, retired or
+// deleted, or another account's connection model) or ErrExperimentalModelNotAllowed. A nil id is
+// ErrModelNotFound here, since the caller is naming a model.
+func (d *Datastore) CheckUserCanUseModel(ctx context.Context, userID, modelID uuid.UUID) error {
+	if modelID == uuid.Nil {
+		return ErrModelNotFound
+	}
+	tx, err := d.dbClient.Tx(ctx)
+	if err != nil {
+		d.logger.Error(i18n.T("tx.start_failed"), zap.Error(err))
+		return err
+	}
+	// Read-only: always rolled back.
+	defer func() {
+		if rerr := tx.Rollback(); rerr != nil {
+			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+		}
+	}()
+	return assertUserCanUseModelTx(ctx, tx, userID, modelID)
+}
+
+// CheckUserCanUseModelOfKind is CheckUserCanUseModel for a model of another kind: a voice
+// for a personality, or a dictation model.
+func (d *Datastore) CheckUserCanUseModelOfKind(ctx context.Context, userID, modelID uuid.UUID, kind models.ModelKind) error {
+	if modelID == uuid.Nil {
+		return ErrModelNotFound
+	}
+	tx, err := d.dbClient.Tx(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }() // read-only
+	return assertUserCanUseModelOfKindTx(ctx, tx, userID, modelID, kind)
 }
 
 // AdminPatchUserExperimentalModels toggles experimental model access for a user.
@@ -421,7 +513,7 @@ func (d *Datastore) GetModelByName(ctx context.Context, name string) (*models.Mo
 		return nil, ErrModelNotFound
 	}
 	dbModel, err := d.dbClient.Model.Query().
-		Where(entmodel.Name(name), entmodel.Deleted(false), entmodel.ConnectionIDIsNil()).
+		Where(entmodel.Name(name), entmodel.Deleted(false), entmodel.ConnectionIDIsNil(), entmodel.KindEQ(entmodel.KindChat)).
 		Only(ctx)
 	if err != nil {
 		if ent.IsNotFound(err) {
@@ -514,6 +606,17 @@ func (d *Datastore) AdminGetModel(ctx context.Context, id uuid.UUID) (*models.Mo
 	return toModelModel(dbModel), nil
 }
 
+// AdminModelKind is the kind AdminCreateModel gives req: the known table's for a model it knows
+// (on the provider an empty one defaults to), else the requested kind.
+func AdminModelKind(req models.CreateModelRequest) (models.ModelKind, error) {
+	providerValue, err := normalizeModelProvider(req.Provider)
+	if err != nil {
+		return "", err
+	}
+	kind, _, err := models.ResolveSpeechModel(models.ModelProvider(providerValue), strings.TrimSpace(req.Name), req.Kind, req.SpeechVoices)
+	return kind, err
+}
+
 func (d *Datastore) AdminCreateModel(ctx context.Context, req models.CreateModelRequest) (*models.Model, error) {
 	tx, err := d.dbClient.Tx(ctx)
 	if err != nil {
@@ -551,20 +654,51 @@ func (d *Datastore) AdminCreateModel(ctx context.Context, req models.CreateModel
 		return nil, err
 	}
 
+	kind, voices, err := models.ResolveSpeechModel(models.ModelProvider(providerValue), name, req.Kind, req.SpeechVoices)
+	if err != nil {
+		if rerr := tx.Rollback(); rerr != nil {
+			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+		}
+		return nil, err
+	}
+	audio := kind.IsAudio()
+	if !validSpeechPrice(req.CreditsPer1kChars) || !validSpeechPrice(req.CreditsPerMinute) {
+		if rerr := tx.Rollback(); rerr != nil {
+			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+		}
+		return nil, ErrInvalidSpeechPrice
+	}
+
 	existing, err := tx.Model.Query().
 		Where(entmodel.Name(name), entmodel.ConnectionIDIsNil()).
 		Only(ctx)
 	if err == nil {
+		existingKind := models.ModelKind(existing.Kind)
+		if existingKind == "" {
+			existingKind = models.ModelKindChat
+		}
+		if existing.Deleted && existingKind != kind {
+			// Chats, personalities and settings may still name the deleted row; restoring it as
+			// another kind would hand them a model they can't run on.
+			if rerr := tx.Rollback(); rerr != nil {
+				d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+			}
+			return nil, fmt.Errorf("%w: a deleted %s model has this name; restore it as one or choose another name", models.ErrInvalidModelKind, existingKind)
+		}
 		if existing.Deleted {
 			restored, rerr := tx.Model.UpdateOneID(existing.ID).
 				SetDeleted(false).
 				SetDisplayName(displayName).
 				SetDescription(req.Description).
 				SetProvider(providerValue).
-				SetToolSupport(req.ToolSupport).
-				SetVisionSupport(req.VisionSupport).
+				SetToolSupport(req.ToolSupport && !audio).
+				SetVisionSupport(req.VisionSupport && !audio).
 				SetBaseCreditsPerSlab(normalizeBaseCreditsPerSlab(req.BaseCreditsPerSlab)).
 				SetSubscriptionTier(subscriptionTier).
+				SetKind(entmodel.Kind(kind)).
+				SetSpeechVoices(voices).
+				SetCreditsPer1kChars(req.CreditsPer1kChars).
+				SetCreditsPerMinute(req.CreditsPerMinute).
 				Save(ctx)
 			if rerr != nil {
 				d.logger.Error(i18n.T1("update.failed", "Entity", "model"), zap.Error(rerr))
@@ -608,10 +742,14 @@ func (d *Datastore) AdminCreateModel(ctx context.Context, req models.CreateModel
 		SetDisplayName(displayName).
 		SetDescription(req.Description).
 		SetProvider(providerValue).
-		SetToolSupport(req.ToolSupport).
-		SetVisionSupport(req.VisionSupport).
+		SetToolSupport(req.ToolSupport && !audio).
+		SetVisionSupport(req.VisionSupport && !audio).
 		SetBaseCreditsPerSlab(normalizeBaseCreditsPerSlab(req.BaseCreditsPerSlab)).
 		SetSubscriptionTier(subscriptionTier).
+		SetKind(entmodel.Kind(kind)).
+		SetSpeechVoices(voices).
+		SetCreditsPer1kChars(req.CreditsPer1kChars).
+		SetCreditsPerMinute(req.CreditsPerMinute).
 		SetDeleted(false).
 		Save(ctx)
 	if err != nil {
@@ -745,6 +883,38 @@ func (d *Datastore) AdminUpdateModel(ctx context.Context, id uuid.UUID, req mode
 	if req.BaseCreditsPerSlab != nil {
 		update.SetBaseCreditsPerSlab(normalizeBaseCreditsPerSlab(*req.BaseCreditsPerSlab))
 	}
+	if req.CreditsPer1kChars != nil {
+		if !validSpeechPrice(*req.CreditsPer1kChars) {
+			if rerr := tx.Rollback(); rerr != nil {
+				d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+			}
+			return nil, ErrInvalidSpeechPrice
+		}
+		update.SetCreditsPer1kChars(*req.CreditsPer1kChars)
+	}
+	if req.CreditsPerMinute != nil {
+		if !validSpeechPrice(*req.CreditsPerMinute) {
+			if rerr := tx.Rollback(); rerr != nil {
+				d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+			}
+			return nil, ErrInvalidSpeechPrice
+		}
+		update.SetCreditsPerMinute(*req.CreditsPerMinute)
+	}
+	if req.SpeechVoices != nil {
+		voices, verr := models.CheckSpeechVoices(models.ModelProvider(current.Provider), current.Name, req.SpeechVoices)
+		// kind is NOT NULL with a chat default, so every row has one.
+		if verr == nil && current.Kind != entmodel.KindSpeech {
+			verr = models.ErrInvalidSpeechVoices
+		}
+		if verr != nil {
+			if rerr := tx.Rollback(); rerr != nil {
+				d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+			}
+			return nil, verr
+		}
+		update.SetSpeechVoices(voices)
+	}
 	if req.SubscriptionTier != nil {
 		subscriptionTier, err := normalizeModelSubscriptionTier(*req.SubscriptionTier)
 		if err != nil {
@@ -851,7 +1021,7 @@ func (d *Datastore) AdminSetDefaultModel(ctx context.Context, id uuid.UUID) (*mo
 
 	// The target must exist and be active (soft-deleted models cannot be the default).
 	if _, err := tx.Model.Query().
-		Where(entmodel.ID(id), entmodel.Deleted(false), entmodel.ConnectionIDIsNil()).
+		Where(entmodel.ID(id), entmodel.Deleted(false), entmodel.ConnectionIDIsNil(), entmodel.KindEQ(entmodel.KindChat)).
 		Only(ctx); err != nil {
 		if ent.IsNotFound(err) {
 			if rerr := tx.Rollback(); rerr != nil {
@@ -911,7 +1081,7 @@ func (d *Datastore) AdminSetDefaultModel(ctx context.Context, id uuid.UUID) (*mo
 // the default model" outside of a user-creation transaction.
 func (d *Datastore) ResolveDefaultModelName(ctx context.Context) string {
 	if m, err := d.dbClient.Model.Query().
-		Where(entmodel.IsDefault(true), entmodel.Deleted(false), entmodel.ConnectionIDIsNil()).
+		Where(entmodel.IsDefault(true), entmodel.Deleted(false), entmodel.ConnectionIDIsNil(), entmodel.KindEQ(entmodel.KindChat)).
 		First(ctx); err == nil && m != nil {
 		return m.Name
 	}
@@ -927,7 +1097,7 @@ func (d *Datastore) ResolveDefaultModelName(ctx context.Context) string {
 // on one of its connections (ADR 0x027).
 func resolveDefaultModelTx(ctx context.Context, tx *ent.Tx) (*ent.Model, error) {
 	m, err := tx.Model.Query().
-		Where(entmodel.IsDefault(true), entmodel.Deleted(false), entmodel.ConnectionIDIsNil()).
+		Where(entmodel.IsDefault(true), entmodel.Deleted(false), entmodel.ConnectionIDIsNil(), entmodel.KindEQ(entmodel.KindChat)).
 		First(ctx)
 	switch {
 	case err == nil:
@@ -936,7 +1106,7 @@ func resolveDefaultModelTx(ctx context.Context, tx *ent.Tx) (*ent.Model, error) 
 		return nil, err
 	}
 	m, err = tx.Model.Query().
-		Where(entmodel.Name(getDefaultModelName()), entmodel.Deleted(false), entmodel.ConnectionIDIsNil()).
+		Where(entmodel.Name(getDefaultModelName()), entmodel.Deleted(false), entmodel.ConnectionIDIsNil(), entmodel.KindEQ(entmodel.KindChat)).
 		Only(ctx)
 	switch {
 	case err == nil:
@@ -945,6 +1115,15 @@ func resolveDefaultModelTx(ctx context.Context, tx *ent.Tx) (*ent.Model, error) 
 		return nil, err
 	}
 	return tx.Model.Query().
-		Where(entmodel.Deleted(false), entmodel.ConnectionIDIsNil()).
+		Where(entmodel.Deleted(false), entmodel.ConnectionIDIsNil(), entmodel.KindEQ(entmodel.KindChat)).
 		First(ctx)
+}
+
+// maxSpeechPrice bounds a speech price, in credits per unit: far above any real one, and
+// low enough that a track's total can never overflow when it is rounded to credits.
+const maxSpeechPrice = 1_000_000
+
+// validSpeechPrice is a price an admin can set: a number from zero to maxSpeechPrice.
+func validSpeechPrice(p float64) bool {
+	return p >= 0 && p <= maxSpeechPrice
 }

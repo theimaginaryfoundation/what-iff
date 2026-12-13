@@ -28,7 +28,9 @@ type agentJobUpdateStore interface {
 	UpdateAgentJobParameters(ctx context.Context, userID, id uuid.UUID, patch models.AgentJobParametersPatch) (*models.AgentJob, error)
 	SetAgentJobChat(ctx context.Context, userID, id uuid.UUID, chatID *uuid.UUID) (*models.AgentJob, error)
 	SetAgentJobOverrides(ctx context.Context, userID, id uuid.UUID, patch models.SetAgentJobOverridesPatch) (*models.AgentJob, error)
-	UpdateAgentJobSchedule(ctx context.Context, userID, id uuid.UUID, scheduleInput string, scheduleType models.AgentJobScheduleType, schedule *string, runAt *time.Time, timezone string, nextRunAt *time.Time) (*models.AgentJob, error)
+	SetAgentJobFollowUserTimezone(ctx context.Context, userID, id uuid.UUID, follow bool) (*models.AgentJob, error)
+	SetAgentJobNextRunAt(ctx context.Context, userID, id uuid.UUID, nextRunAt *time.Time) (*models.AgentJob, error)
+	UpdateAgentJobSchedule(ctx context.Context, userID, id uuid.UUID, sched models.AgentJobScheduleUpdate) (*models.AgentJob, error)
 	UpdateAgentJobStatus(ctx context.Context, userID, id uuid.UUID, status models.AgentJobStatus, lastError string) (*models.AgentJob, error)
 	AddAgentJobRitual(ctx context.Context, userID, jobID, ritualID uuid.UUID) error
 	RemoveAgentJobRitual(ctx context.Context, userID, jobID, ritualID uuid.UUID) error
@@ -57,22 +59,27 @@ type updateAgentJobToolArgs struct {
 	// leave the others alone (ADR 0x044).
 	Parameters      *[]modeltypes.JobParameter `json:"parameters"`
 	ParameterValues *[]jobParamValueArg        `json:"parameter_values"`
+	// FollowUserTimezone is set only when the user asks for the job to follow them (or stop).
+	FollowUserTimezone *bool `json:"follow_user_timezone"`
 }
 
 type updateAgentJobToolResult struct {
-	Success      bool       `json:"success"`
-	AgentJobID   string     `json:"agent_job_id,omitempty"`
-	Updated      []string   `json:"updated,omitempty"`
-	Title        string     `json:"title,omitempty"`
-	Prompt       string     `json:"prompt,omitempty"`
-	Schedule     string     `json:"schedule_input,omitempty"`
-	HumanSummary string     `json:"human_summary,omitempty"`
-	Timezone     string     `json:"timezone,omitempty"`
-	Status       string     `json:"status,omitempty"`
-	NextRunAt    *time.Time `json:"next_run_at,omitempty"`
-	ThreadID     string     `json:"thread_id,omitempty"`
-	ModelID      string     `json:"model_id,omitempty"`
-	SkillIDs     []string   `json:"skill_ids,omitempty"`
+	Success      bool     `json:"success"`
+	AgentJobID   string   `json:"agent_job_id,omitempty"`
+	Updated      []string `json:"updated,omitempty"`
+	Title        string   `json:"title,omitempty"`
+	Prompt       string   `json:"prompt,omitempty"`
+	Schedule     string   `json:"schedule_input,omitempty"`
+	HumanSummary string   `json:"human_summary,omitempty"`
+	Timezone     string   `json:"timezone,omitempty"`
+	// FollowsUserTimezone is true when the job follows the user's current timezone.
+	FollowsUserTimezone bool `json:"follows_user_timezone,omitempty"`
+	jobRepeatResult
+	Status    string     `json:"status,omitempty"`
+	NextRunAt *time.Time `json:"next_run_at,omitempty"`
+	ThreadID  string     `json:"thread_id,omitempty"`
+	ModelID   string     `json:"model_id,omitempty"`
+	SkillIDs  []string   `json:"skill_ids,omitempty"`
 
 	Parameters        []modeltypes.JobParameter     `json:"parameters,omitempty"`
 	ParameterValues   modeltypes.JobParameterValues `json:"parameter_values,omitempty"`
@@ -86,7 +93,7 @@ func (a *Agent) updateAgentJobTool(ctx context.Context, chat *models.Chat, args 
 	u := agentJobUpdater{
 		store: a.ds,
 		parseSchedule: func(ctx context.Context, userID uuid.UUID, input, tz string, now time.Time) (*models.AgentJobSchedulePreview, error) {
-			return schedule.Parse(ctx, a.OpenAIProvider, userID, input, tz, now)
+			return schedule.Parse(ctx, a, userID, input, tz, now)
 		},
 		resolveModel: func(ctx context.Context, ref string) (uuid.UUID, error) {
 			m, err := a.resolveModelByReference(ctx, ref, modelResolverOptions{AllowDisplayName: true, AllowPrefixMatch: true, UserID: chat.UserID})
@@ -126,7 +133,7 @@ func (u *agentJobUpdater) update(ctx context.Context, chat *models.Chat, args []
 		return fail("job_id must be a job id from list (kind=\"jobs\")")
 	}
 	if a.Title == nil && a.Prompt == nil && a.ScheduleInput == nil && a.ModelOverride == nil &&
-		a.ThreadID == nil && a.SkillIDs == nil && a.Status == nil && a.Parameters == nil && a.ParameterValues == nil {
+		a.ThreadID == nil && a.SkillIDs == nil && a.Status == nil && a.Parameters == nil && a.ParameterValues == nil && a.FollowUserTimezone == nil {
 		return fail("nothing to update: pass at least one field to change (to read a job in full, use list with kind=\"jobs\" and the job's id as filter)")
 	}
 
@@ -272,14 +279,25 @@ func (u *agentJobUpdater) update(ctx context.Context, chat *models.Chat, args []
 		}
 		done = append(done, "skill_ids")
 	}
-	if preview != nil {
-		var nextRunAt *time.Time
-		if len(preview.NextRuns) > 0 {
-			n := preview.NextRuns[0]
-			nextRunAt = &n
+	if a.FollowUserTimezone != nil {
+		if job, err = u.store.SetAgentJobFollowUserTimezone(ctx, userID, jobID, *a.FollowUserTimezone); err != nil {
+			return failWrite("follow_user_timezone", err)
 		}
-		if job, err = u.store.UpdateAgentJobSchedule(ctx, userID, jobID, scheduleInput, preview.ScheduleType,
-			preview.Schedule, preview.RunAt, preview.Timezone, nextRunAt); err != nil {
+		// The job may now run in another timezone; report its next run there.
+		if job, err = schedule.StoreNextRun(ctx, u.store, job, time.Now()); err != nil {
+			return failWrite("follow_user_timezone", err)
+		}
+		done = append(done, "follow_user_timezone")
+	}
+	if preview != nil {
+		if job, err = u.store.UpdateAgentJobSchedule(ctx, userID, jobID, preview.ScheduleUpdate(scheduleInput)); err != nil {
+			if errors.Is(err, datastore.ErrAgentJobRepeatRunsDone) {
+				msg := err.Error()
+				if len(done) > 0 {
+					msg = fmt.Sprintf("updated %s, but %s", strings.Join(done, ", "), msg)
+				}
+				return fail(msg)
+			}
 			return failWrite("schedule_input", err)
 		}
 		done = append(done, "schedule_input")
@@ -294,6 +312,10 @@ func (u *agentJobUpdater) update(ctx context.Context, chat *models.Chat, args []
 				}
 				return fail(msg)
 			}
+			return failWrite("status", err)
+		}
+		// A resumed job's next run may have passed while it was paused.
+		if job, err = schedule.StoreNextRun(ctx, u.store, job, time.Now()); err != nil {
 			return failWrite("status", err)
 		}
 		done = append(done, "status")
@@ -363,6 +385,9 @@ func jobUpdateResult(job *models.AgentJob, updated []string) updateAgentJobToolR
 		Status:     string(job.Status),
 		NextRunAt:  job.NextRunAt,
 
+		FollowsUserTimezone: job.FollowUserTimezone,
+		jobRepeatResult:     repeatResultOf(job),
+
 		Parameters:        job.Parameters,
 		ParameterValues:   job.ParameterValues,
 		MissingParameters: job.MissingParameters,
@@ -391,4 +416,25 @@ func marshalUpdateAgentJobToolResult(result updateAgentJobToolResult) (string, e
 		return "", err
 	}
 	return string(b), nil
+}
+
+// jobRepeatResult reports a repeat job's series to the model (ADR 0x060); empty for other jobs.
+type jobRepeatResult struct {
+	ScheduleType          models.AgentJobScheduleType `json:"schedule_type,omitempty"`
+	RepeatIntervalMinutes *int                        `json:"repeat_interval_minutes,omitempty"`
+	RepeatMaxRuns         *int                        `json:"repeat_max_runs,omitempty"`
+	RepeatRunsDone        *int                        `json:"repeat_runs_done,omitempty"`
+}
+
+func repeatResultOf(job *models.AgentJob) jobRepeatResult {
+	if job == nil || job.ScheduleType != models.AgentJobScheduleTypeRepeat {
+		return jobRepeatResult{}
+	}
+	done := job.RepeatRunCount
+	return jobRepeatResult{
+		ScheduleType:          job.ScheduleType,
+		RepeatIntervalMinutes: job.RepeatIntervalMinutes,
+		RepeatMaxRuns:         job.RepeatMaxRuns,
+		RepeatRunsDone:        &done,
+	}
 }

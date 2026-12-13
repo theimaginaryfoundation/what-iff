@@ -252,7 +252,7 @@
           [saveStatus]="saveStatus()"
           [replyRequest]="replyRequest()"
           emptyHint="Select a shape, or nothing for the whole slide, and choose Comment."
-          (select)="comments.select($event)"
+          (selectThread)="comments.select($event)"
           (create)="comments.create($event)"
           (cancelDraft)="comments.cancelDraft()"
           (reply)="comments.reply($event)"

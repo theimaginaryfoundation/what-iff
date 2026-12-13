@@ -24,8 +24,7 @@ type ToolConfig struct {
 
 // sandboxedChatDisabledTools are the function tools a sandboxed chat is never offered, whatever
 // the user's disabled_tools say: the catalog entries whose SandboxPolicy is SandboxNever
-// (update_scratchpad writes the personality-wide scratchpad shared across the owner's chats;
-// create_agent_job and update_agent_job manage jobs that run in chats that are not sandboxed; move_files sorts
+// (create_agent_job and update_agent_job manage jobs that run in chats that are not sandboxed; move_files sorts
 // the owner's account-wide gallery). The handlers refuse as well (defence in depth), and dispatch
 // enforces the offered set. Tools with SandboxDefaultOff are not here: they start in a new
 // sandbox's disabled_tools instead (models.SandboxDefaultDisabledTools), where the owner can turn
@@ -65,6 +64,16 @@ func (c *chatContext) setOfferedTools(names map[string]struct{}) {
 	c.offeredTools = names
 }
 
+// withheldMCPTool returns the refusal for an MCP tool this turn was not offered because of its
+// connector's unattended_writes setting.
+func (c *chatContext) withheldMCPTool(name string) (string, bool) {
+	if c == nil {
+		return "", false
+	}
+	reason, ok := c.withheldMCPTools[name]
+	return reason, ok
+}
+
 // toolOffered reports whether the model was offered the named tool. It fails closed: a context
 // that never recorded an offered set offers nothing.
 func (c *chatContext) toolOffered(name string) bool {
@@ -97,6 +106,10 @@ type turnToolPolicy struct {
 	// native tool where the provider has one.
 	firstPartyWebSearch bool
 	nativeWebSearch     bool
+	// allowedTools, when non-nil, is the only set of function tools the turn may offer (see
+	// toolAllowlistForChat). A catalog tool it leaves out is also in disabledTools; a turn-only or
+	// MCP tool joins disabledTools when restrictToAllowlist filters its spec.
+	allowedTools map[string]bool
 }
 
 // ToolMeta describes an available agent tool for use in the tools API.
@@ -180,12 +193,21 @@ func (a *Agent) buildTurnToolPolicy(ctx context.Context, chatCtx *chatContext, u
 	if !chatCtx.skillUnloadOffered() {
 		disabledTools[agenttools.UnloadSkillToolSpec.Name] = true
 	}
+	// A turn kept out of memory is not offered create_memory either (models.TurnOptions.MemorySave).
+	disableMemoryWriteTools(chatCtx, disabledTools)
+	// Tools whose result the person acts on in the chat only where the person is (generate_expressions).
+	disableLiveUserOnlyToolsWithoutHuman(chatCtx, disabledTools)
+	// Approval-required tools only where someone can approve them (enforced approvals, ADR 0x042).
+	disableApprovalToolsWithoutHuman(chatCtx, disabledTools)
 	policy := turnToolPolicy{
 		toolsEnabled:  chatCtx.chat.ToolsEnabled,
 		disabledTools: disabledTools,
 		showMoodTools: a.shouldExposeMoodTools(ctx, userID, chatCtx.chat),
 		ritualIDs:     ritualIDs,
 	}
+	// A build's allowlist is applied before the tools-enabled early return and before the web
+	// search decision, so neither path can offer a tool it leaves out.
+	applyToolAllowlist(ctx, a, chatCtx, &policy)
 	if !policy.toolsEnabled {
 		return policy
 	}
@@ -197,8 +219,58 @@ func (a *Agent) buildTurnToolPolicy(ctx context.Context, chatCtx *chatContext, u
 		}
 	}
 	applyWebSearchPolicy(&policy, a.webSearch)
+	a.applyEnableConnectorsPolicy(ctx, chatCtx, &policy)
 
 	return policy
+}
+
+// applyEnableConnectorsPolicy offers enable_connectors only where there is a connector to turn on:
+// the turn may use MCP tools and the user has a connector that is not on in the thread.
+func (a *Agent) applyEnableConnectorsPolicy(ctx context.Context, chatCtx *chatContext, policy *turnToolPolicy) {
+	name := agenttools.EnableConnectorsToolSpec.Name
+	if policy.disabledTools[name] {
+		return
+	}
+	// The connectors in scope include the turn's skills'; the first policy build of a turn runs
+	// before prepareTurnMCPToolSpecs records them.
+	if chatCtx.mcpRitualIDs == nil {
+		chatCtx.mcpRitualIDs = policy.ritualIDs
+	}
+	if !policy.offersMCP() {
+		policy.disabledTools[name] = true
+		return
+	}
+	// Where nobody can approve (a job, a webhook or relay run), only a connector the user lets
+	// agents turn on without asking can be turned on (preApprovableWithoutHuman).
+	humanPresent := chatCtx.promptJob != nil
+	for _, srv := range a.otherInstalledConnectors(ctx, chatCtx) {
+		if humanPresent || srv.AgentCanEnable {
+			return
+		}
+	}
+	policy.disabledTools[name] = true
+}
+
+// offersEnableConnectors reports whether the turn offers enable_connectors.
+func (p turnToolPolicy) offersEnableConnectors() bool {
+	name := agenttools.EnableConnectorsToolSpec.Name
+	return p.toolsEnabled && p.toolAllowed(name) && !p.disabledTools[name]
+}
+
+// disableApprovalToolsWithoutHuman leaves out the tools that need the person's approval
+// (tools.ApprovalRequiredToolNames) on a turn nobody can answer: scheduled and webhook runs,
+// relay-driven turns. The gate refuses them there too; this keeps the model from being offered
+// what it can't use. A tool in preApprovableWithoutHuman is left to its own policy
+// (applyEnableConnectorsPolicy).
+func disableApprovalToolsWithoutHuman(chatCtx *chatContext, disabledTools map[string]bool) {
+	if chatCtx != nil && chatCtx.promptJob != nil {
+		return
+	}
+	for _, name := range agenttools.ApprovalRequiredToolNames() {
+		if !preApprovableWithoutHuman[name] {
+			disabledTools[name] = true
+		}
+	}
 }
 
 // applyWebSearchPolicy decides between first-party and vendor-native web search for a turn.

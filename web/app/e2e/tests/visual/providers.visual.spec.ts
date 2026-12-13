@@ -57,7 +57,8 @@ test(
 
 /**
  * A connection's model chooser, searched. Under the mock backend every provider
- * lists the same two models, so the listing is deterministic.
+ * lists the same two models, plus the voice and dictation models the app knows
+ * for it (OpenAI's: gpt-transcribe), so the listing is deterministic.
  */
 test(
   'model chooser, searched',
@@ -69,7 +70,7 @@ test(
     await providers.row('openai').getByRole('button', { name: 'Models' }).click();
     await expect(providers.chooser).toContainText('Mock Large');
     await providers.searchModels('small');
-    await expect(providers.chooser).toContainText('1 of 2');
+    await expect(providers.chooser).toContainText('1 of 3');
 
     await expect(page).toHaveScreenshot('model-chooser-searched.png', {
       animations: 'disabled',

@@ -61,4 +61,15 @@ describe('RenderedTextMap', () => {
     const inDiagram = source.indexOf('flow --> here');
     expect(map.range(inDiagram, inDiagram + 'flow --> here'.length)).toBeNull();
   });
+
+  it('maps a [[Name|shown text]] entity link by the text it shows', () => {
+    const source = 'Lunch with [[Dana Lee|Dana]] and [[Rex]] today.\n';
+    const root = document.createElement('div');
+    root.innerHTML = '<p>Lunch with <a class="entity-link">Dana</a> and <a class="entity-link">Rex</a> today.</p>';
+    document.body.appendChild(root);
+    const map = new RenderedTextMap(root, source);
+    const quote = '[[Dana Lee|Dana]] and [[Rex]]';
+    const start = source.indexOf(quote);
+    expect(map.range(start, start + quote.length)!.toString()).toBe('Dana and Rex');
+  });
 });

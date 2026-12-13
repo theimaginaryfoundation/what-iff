@@ -15,6 +15,8 @@ const (
 	FileOpMemoryImport  = "memory_import"
 	FileOpAccountImport = "account_import"
 	FileOpAccountExport = "account_export"
+	// FileOpAccountFilesExport is the files export (the bytes of the user's files, in ZIP parts).
+	FileOpAccountFilesExport = "account_files_export"
 )
 
 // Stages for the stage attribute on FileOperationDuration.
@@ -30,8 +32,8 @@ const (
 	FileStageConversations = "conversations" // account_import (includes summary indexing)
 	FileStageSummaries     = "summaries"     // account_import: summary embedding + upsert
 	FileStageMemories      = "memories"      // account_import: nested memory import
-	FileStageBuildZip      = "build_zip"     // account_export
-	FileStageEmail         = "email"         // account_export: delivery email
+	FileStageBuildZip      = "build_zip"     // account_export, account_files_export (with the upload)
+	FileStageEmail         = "email"         // account_export, account_files_export: delivery email
 )
 
 // Item kinds for the kind attribute on FileOperationItems.

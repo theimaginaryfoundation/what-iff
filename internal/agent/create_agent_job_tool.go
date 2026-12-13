@@ -28,6 +28,8 @@ type createAgentJobToolArgs struct {
 	ModelOverride    string   `json:"model_override,omitempty"`
 	UseCurrentThread *bool    `json:"use_current_thread,omitempty"`
 	ThreadID         string   `json:"thread_id,omitempty"`
+	// FollowUserTimezone is set only when the user asks for the job to follow them when they travel.
+	FollowUserTimezone bool `json:"follow_user_timezone,omitempty"`
 	// Parameters define the prompt's {{name}} placeholders; ParameterValues fill them (ADR 0x044).
 	Parameters      []modeltypes.JobParameter `json:"parameters,omitempty"`
 	ParameterValues []jobParamValueArg        `json:"parameter_values,omitempty"`
@@ -40,10 +42,15 @@ type createAgentJobToolResult struct {
 	Schedule     *string                     `json:"schedule,omitempty"`
 	RunAt        *time.Time                  `json:"run_at,omitempty"`
 	Timezone     string                      `json:"timezone,omitempty"`
-	HumanSummary string                      `json:"human_summary,omitempty"`
-	NextRunAt    *time.Time                  `json:"next_run_at,omitempty"`
-	ThreadID     string                      `json:"thread_id,omitempty"`
-	Status       models.AgentJobStatus       `json:"status,omitempty"`
+	// RepeatIntervalMinutes and RepeatMaxRuns describe a repeat schedule (ADR 0x060).
+	RepeatIntervalMinutes *int `json:"repeat_interval_minutes,omitempty"`
+	RepeatMaxRuns         *int `json:"repeat_max_runs,omitempty"`
+	// FollowsUserTimezone is true when the job follows the user's current timezone.
+	FollowsUserTimezone bool                  `json:"follows_user_timezone,omitempty"`
+	HumanSummary        string                `json:"human_summary,omitempty"`
+	NextRunAt           *time.Time            `json:"next_run_at,omitempty"`
+	ThreadID            string                `json:"thread_id,omitempty"`
+	Status              models.AgentJobStatus `json:"status,omitempty"`
 	// MissingParameters are the parameters still without a value (ADR 0x044).
 	MissingParameters []string `json:"missing_parameters,omitempty"`
 	Note              string   `json:"note,omitempty"`
@@ -126,7 +133,7 @@ func (a *Agent) createAgentJobTool(ctx context.Context, chat *models.Chat, args 
 	}
 
 	now := time.Now()
-	preview, err := schedule.Parse(ctx, a.OpenAIProvider, chat.UserID, scheduleInput, tz, now)
+	preview, err := schedule.Parse(ctx, a, chat.UserID, scheduleInput, tz, now)
 	if err != nil {
 		return marshalAgentJobToolResult(createAgentJobToolResult{
 			Success: false,
@@ -141,16 +148,20 @@ func (a *Agent) createAgentJobTool(ctx context.Context, chat *models.Chat, args 
 	}
 
 	newJob := models.AgentJob{
-		Title:         toolArgs.Title,
-		Prompt:        prompt,
-		ScheduleInput: scheduleInput,
-		ScheduleType:  preview.ScheduleType,
-		Schedule:      preview.Schedule,
-		RunAt:         preview.RunAt,
-		Timezone:      preview.Timezone,
-		Status:        models.AgentJobStatusActive,
-		NextRunAt:     nextRunAt,
-		RunCount:      0,
+		Title:              toolArgs.Title,
+		Prompt:             prompt,
+		ScheduleInput:      scheduleInput,
+		ScheduleType:       preview.ScheduleType,
+		Schedule:           preview.Schedule,
+		RunAt:              preview.RunAt,
+		Timezone:           preview.Timezone,
+		FollowUserTimezone: toolArgs.FollowUserTimezone,
+		Status:             models.AgentJobStatusActive,
+		NextRunAt:          nextRunAt,
+		RunCount:           0,
+
+		RepeatIntervalMinutes: preview.RepeatIntervalMinutes,
+		RepeatMaxRuns:         preview.RepeatMaxRuns,
 
 		Parameters:      toolArgs.Parameters,
 		ParameterValues: paramValues,
@@ -203,15 +214,19 @@ func (a *Agent) createAgentJobTool(ctx context.Context, chat *models.Chat, args 
 	}
 
 	result := createAgentJobToolResult{
-		Success:      true,
-		AgentJobID:   created.ID.String(),
-		ScheduleType: created.ScheduleType,
-		Schedule:     created.Schedule,
-		RunAt:        created.RunAt,
-		Timezone:     created.Timezone,
-		HumanSummary: preview.HumanSummary,
-		NextRunAt:    created.NextRunAt,
-		Status:       created.Status,
+		Success:             true,
+		AgentJobID:          created.ID.String(),
+		ScheduleType:        created.ScheduleType,
+		Schedule:            created.Schedule,
+		RunAt:               created.RunAt,
+		Timezone:            created.Timezone,
+		FollowsUserTimezone: created.FollowUserTimezone,
+		HumanSummary:        preview.HumanSummary,
+		NextRunAt:           created.NextRunAt,
+		Status:              created.Status,
+
+		RepeatIntervalMinutes: created.RepeatIntervalMinutes,
+		RepeatMaxRuns:         created.RepeatMaxRuns,
 
 		MissingParameters: created.MissingParameters,
 		Note:              missingParamsNote(created.MissingParameters),

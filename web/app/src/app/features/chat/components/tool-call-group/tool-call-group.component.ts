@@ -3,13 +3,15 @@ import { ChangeDetectionStrategy, Component, computed, input, output, signal } f
 import { ChatTurnAdvancedProgress } from '../../../../core/models/job.model';
 import { ToolCall, ToolCallView } from '../../../../core/models/toolcall.model';
 import { AdvancedRunProgressComponent } from '../advanced-run-progress/advanced-run-progress.component';
+import { ExpressionCandidatesCardComponent } from '../expression-candidates-card/expression-candidates-card.component';
+import { GENERATE_EXPRESSIONS_TOOL, parseGenerateExpressionsOutput } from '../expression-candidates-card/expression-candidates-card.helpers';
 import { ToolCallComponent } from '../tool-call/tool-call.component';
 import { TooltipDirective } from '../../../../shared/ui/tooltip/tooltip.directive';
 
 @Component({
   selector: 'app-tool-call-group',
   standalone: true,
-  imports: [AdvancedRunProgressComponent, ToolCallComponent, TooltipDirective],
+  imports: [AdvancedRunProgressComponent, ExpressionCandidatesCardComponent, ToolCallComponent, TooltipDirective],
   template: `
     <section class="tool-call-group" [attr.aria-label]="live() ? 'Tool calls in progress' : 'Tool calls'">
       @if (advanced(); as progress) {
@@ -41,6 +43,10 @@ import { TooltipDirective } from '../../../../shared/ui/tooltip/tooltip.directiv
         @for (toolCall of toolCalls(); track toolCall.id) {
           <app-tool-call [toolCall]="toolCall" [status]="toolCall.status ?? null" (openDetail)="openDetail.emit($event)" />
         }
+      }
+      <!-- Cards a person acts on stay visible when the group is collapsed. -->
+      @for (call of cardCalls(); track call.id) {
+        <app-expression-candidates-card class="tool-call-group__card" [toolCall]="call" />
       }
     </section>
   `,
@@ -122,6 +128,10 @@ import { TooltipDirective } from '../../../../shared/ui/tooltip/tooltip.directiv
     .tool-call-group__items {
       margin-top: -1px;
     }
+
+    .tool-call-group__card {
+      margin-top: 0.5rem;
+    }
   `],
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
@@ -153,6 +163,17 @@ export class ToolCallGroupComponent {
     }
     return starts;
   });
+
+  /** Finished generate_expressions calls, shown as their candidates card below the timeline. */
+  readonly cardCalls = computed(() =>
+    this.toolCalls().filter(
+      call =>
+        call.tool_name === GENERATE_EXPRESSIONS_TOOL &&
+        call.status !== 'running' &&
+        !call.tool_error &&
+        parseGenerateExpressionsOutput(call.tool_output) !== null,
+    ),
+  );
 
   hasMultipleCalls(): boolean {
     return this.toolCalls().length > 1;

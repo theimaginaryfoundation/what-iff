@@ -54,6 +54,11 @@ func (Chat) Fields() []ent.Field {
 			Optional().
 			Validate(modeltypes.ValidateChatTags).
 			Comment("User-defined labels for this chat thread; max 10 tags with max 10 characters per tag"),
+		// Whether this chat's replies are read aloud as they arrive (ADR 0x052 §9): NULL follows
+		// the personality's voice_autoplay.
+		field.Bool("voice_autoplay").
+			Optional().
+			Nillable(),
 		field.Bool("is_favorite").
 			Default(false).
 			Comment("Whether this thread is marked as a user favorite"),
@@ -83,6 +88,11 @@ func (Chat) Fields() []ent.Field {
 		field.String("rehydration_state").
 			Optional().
 			Comment("Lazy-summarization lifecycle for imported threads: ''/'pending'/'processing'/'ready'/'failed', or 'stale' when remote sync appended more past the summary than a reply reads (the next use catches it up). Empty means no rehydration needed (e.g. native threads)"),
+		field.Enum("context_depth").
+			Values("standard", "extended").
+			Optional().
+			Nillable().
+			Comment("Context depth (ADR 0x056): how much a turn retrieves before it runs. NULL means not set (follow the personality)."),
 	}, turnSettingFields("thread")...)
 }
 

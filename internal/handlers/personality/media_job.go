@@ -58,8 +58,13 @@ func (h *Handler) buildActivePersonalityMediaJob(ctx context.Context, userID uui
 		pid := refID.String()
 		out.PersonalityID = &pid
 		out.ExpressionMode = "default"
-		if agent.IsExpressionCandidatesProgress(job.Progress) {
+		if p, ok := agent.ParseExpressionCandidatesProgress(job.Progress); ok {
 			out.ExpressionMode = agent.ExpressionCandidatesMode
+			out.ExpressionOrigin = p.Origin
+			if p.ChatID != nil {
+				chatID := p.ChatID.String()
+				out.ExpressionChatID = &chatID
+			}
 		}
 		if person, err := h.ds.GetPersonality(ctx, userID, refID); err == nil && person != nil {
 			name := person.Name

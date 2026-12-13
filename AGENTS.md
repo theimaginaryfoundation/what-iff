@@ -8,6 +8,7 @@
 - Data layer: Ent ORM generated code in `ent/`; edit schemas in `ent/schema` and run `make generate` (do not edit generated files in `ent/` directly).
 - Frontend (Angular): `web/app/`.
 - Docs: `docs/`, `ARCHITECTURE.md`, `openapi.yaml`, `scripts/`.
+- User guides: `web/app/guides/` (Markdown, shown in the app at `/guides`).
 
 ## Build, Test, and Development Commands
 - `make help` — list tasks.
@@ -17,7 +18,7 @@
 - `make vet` — static analysis; `make test` — run Go tests; `make build` — verify the build (cross-compiles a throwaway `linux/amd64` binary; the `bootstrap` output name is a legacy artifact of the retired Lambda target).
 - `make tidy` — check `go.mod`/`go.sum` are tidy; `make test-short` — tests without verbose output.
 - `make generate` — regenerate Ent code after schema changes.
-- `make pre-commit` — run all pre-commit checks (`fmt vet tidy test build check-no-local-models`). CI runs the same formatting/vet/tidy/build checks but regenerates Ent code first and uses `make test-ci` (mock LLM, dummy keys, race detector) as its test gate; the frontend is validated by its own `frontend-pr-validation` workflow. Passing locally is a strong signal, not a guarantee.
+- `make pre-commit` — run all pre-commit checks (`fmt vet tidy test build check-no-local-models check-compose-defaults check-public-hygiene check-package-summaries`). CI runs the same formatting/vet/tidy/build checks but regenerates Ent code first and uses `make test-ci` (mock LLM, dummy keys, race detector) as its test gate; the frontend is validated by its own `frontend-pr-validation` workflow. Passing locally is a strong signal, not a guarantee.
 - Frontend: `cd web/app && npm install && npm start`.
 - Docker stack: `docker compose up --build`.
 - **CI stays on `make` wherever a target exists.** A workflow step must not
@@ -40,6 +41,7 @@
 - Keep handlers thin; business logic in services/datastore. Avoid editing files under `ent/` manually.
 - API changes must update `openapi.yaml` and related docs.
 - Frontend UI: read [`web/app/docs/ui-style-standards.md`](web/app/docs/ui-style-standards.md) before adding or changing screens in `web/app`. Use the `shared/ui` primitives and theme tokens, not browser defaults or one-off Tailwind: `ui-checkbox` for every checkbox (never a bare `<input type="checkbox">`), and `ui-data-table` + `ui-bulk-action-bar` for tables with selection.
+- Frontend UX direction: for new screens and meaningful UI updates, also follow [`docs/design-guide.md`](docs/design-guide.md) (the MVP design guide: user job first, full state paths, accessibility, responsive checks). Apply it to the area you are changing; it is not a reason to retrofit working UI or a blanket requirement for unrelated PRs.
 
 ### Structure & reuse
 Large files and near-duplicate code are a recurring review finding here. They build up one reasonable-looking addition at a time. Check for them as part of the change, not afterwards:
@@ -68,8 +70,9 @@ Large files and near-duplicate code are a recurring review finding here. They bu
 - Conventional Commits (seen in history): `feat:`, `fix:`, `docs:`, `ci:`, etc.
   - Example: `feat(auth): implement JIT user provisioning`.
 - Before pushing: `make pre-commit` (or `make install-hooks` once to auto-run checks).
+- **If you touched a `_PACKAGE_SUMMARY.md`, run `make reflow-package-summaries` and commit the result.** CI fails a summary line that holds more than one sentence (`check-package-summaries`). It is the check most often missed when `make pre-commit` can't run in full (for example on Windows, where `make test` needs CGO) and you run the other checks by hand. The reflow needs only Python 3.
 - **If you touched `openapi.yaml`, regenerate the e2e SDK and commit it** — `cd web/app && npm run sdk:generate`. The spec is a frontend build input, so a backend-only PR that skips this fails `frontend-pr-validation`. Rationale and gotchas in the [architecture summary](docs/ARCHITECTURE_SUMMARY.md).
-- PRs: clear description, linked issues, focused diff, tests added/updated, docs updated (README/ARCHITECTURE/OpenAPI). Include screenshots for UI changes.
+- PRs: clear description, linked issues, focused diff, tests added/updated, docs updated (README/ARCHITECTURE/OpenAPI, and the [user guides](#user-guides)). Include screenshots for UI changes.
 
 ## Architecture & package docs
 
@@ -97,6 +100,18 @@ boundaries — **in the same PR**. The summary's "Documentation maintenance"
 section is the authoritative version of this rule; follow it there rather than
 relying on this summary of it. If the architecture summary itself looks
 outdated, flag it rather than silently working around it.
+
+## User guides
+
+The guides in `web/app/guides/` are part of the product, and they are released with the code.
+**A change to what people see or do updates the guides in the same PR**, screenshots included: new or renamed screens, buttons and settings, changed steps, limits or defaults, new features, and environment variables a guide lists.
+Internal refactors need nothing.
+
+1. Run `make guides-affected` on your branch: it lists guides describing code you touched. Also search the guides for the words on the screen you changed.
+2. Follow the `user-guides` skill to write, take screenshots and handle wording that differs between editions.
+3. Run `make guides-check`.
+
+If nothing needs changing, say so in the PR rather than leaving the reviewer to wonder.
 
 ## AI Agent Rules
 - Cursor/agent guidance lives in `.cursor/rules/*.mdc` (`general`, `api`, `datastore`, `ent`, `ui`, `uitesting`). Consult the relevant file before making substantive changes in that area.

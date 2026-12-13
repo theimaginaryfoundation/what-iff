@@ -27,6 +27,7 @@ import (
 // Bot is what the supervisor needs to connect one bot.
 type Bot struct {
 	ID        uuid.UUID
+	OwnerID   uuid.UUID // the account the bot belongs to, for reading its bindings
 	Token     string
 	BotUserID string
 	// MessageContent is true when the bot's application has the privileged
@@ -53,12 +54,14 @@ type StatusStore interface {
 	SetDiscordBotStatus(ctx context.Context, id uuid.UUID, status models.DiscordBotStatus, lastError string) error
 }
 
-// Sink receives what a bot sees: messages, and renames of channels. It is called on the
-// connection's event goroutine, so it must return quickly (hand work off) and be safe
-// for concurrent use across bots.
+// Sink receives what a bot sees: messages, renames of channels, and each server's channels
+// when a connection opens. It is called on the connection's event goroutine, so it must
+// return quickly (hand work off) and be safe for concurrent use across bots.
 type Sink interface {
 	HandleInbound(ctx context.Context, bot Bot, msg discordrelay.InboundMessage)
 	ChannelRenamed(ctx context.Context, bot Bot, channelID, name string)
+	// ChannelsSeen is a server's text channels as they are now (ID to name), from GUILD_CREATE.
+	ChannelsSeen(ctx context.Context, bot Bot, channels map[string]string)
 }
 
 // Handlers are a connection's event callbacks.
@@ -66,6 +69,9 @@ type Handlers struct {
 	Message func(discordrelay.InboundMessage)
 	// ChannelRenamed is told a channel's new name (CHANNEL_UPDATE).
 	ChannelRenamed func(channelID, name string)
+	// ChannelsSeen is told a server's channels, ID to name, when the connection opens
+	// (GUILD_CREATE), so renames made while it was closed are picked up.
+	ChannelsSeen func(channels map[string]string)
 }
 
 // Lock, Locker and Conn are relaykit's.
@@ -122,6 +128,9 @@ func (s *Supervisor) inner() *relaykit.Supervisor[Bot] {
 					Message: func(msg discordrelay.InboundMessage) { s.Sink.HandleInbound(ctx, bot, msg) },
 					ChannelRenamed: func(channelID, name string) {
 						s.Sink.ChannelRenamed(ctx, bot, channelID, name)
+					},
+					ChannelsSeen: func(channels map[string]string) {
+						s.Sink.ChannelsSeen(ctx, bot, channels)
 					},
 				})
 				if err != nil {

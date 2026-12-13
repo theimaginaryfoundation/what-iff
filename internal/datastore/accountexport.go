@@ -11,6 +11,7 @@ import (
 	entjob "github.com/theimaginaryfoundation/what-iff/ent/job"
 	entmemory "github.com/theimaginaryfoundation/what-iff/ent/memory"
 	"github.com/theimaginaryfoundation/what-iff/ent/personality"
+	entsandboxscratchpad "github.com/theimaginaryfoundation/what-iff/ent/sandboxscratchpad"
 	"github.com/theimaginaryfoundation/what-iff/ent/user"
 	"github.com/theimaginaryfoundation/what-iff/internal/exporter"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
@@ -122,8 +123,10 @@ func (d *Datastore) exportConversationInput(ctx context.Context, c *ent.Chat) (e
 	var lastMessageID uuid.UUID
 	hasCursor := false
 	for {
+		// Superseded messages (past versions) are left out: the archive has no field for them, so
+		// an import would bring them back as live messages.
 		query := d.dbClient.ChatMessage.Query().
-			Where(chatmessage.HasChatWith(entchat.ID(c.ID)))
+			Where(chatmessage.HasChatWith(entchat.ID(c.ID)), chatmessage.SupersededAtIsNil())
 		if hasCursor {
 			// sent_at alone is not unique, so retain the ID tie-breaker used by the
 			// chronological ordering. The schema requires sent_at to be non-null.
@@ -165,6 +168,21 @@ func (d *Datastore) exportConversationInput(ctx context.Context, c *ent.Chat) (e
 		}
 	}
 
+	// A sandboxed chat's own scratchpads travel with it.
+	var sandboxScratchpads []exporter.SandboxScratchpadInput
+	if c.ContextScope == entchat.ContextScopeSandbox {
+		rows, err := d.dbClient.SandboxScratchpad.Query().
+			Where(entsandboxscratchpad.ChatID(c.ID)).
+			Order(ent.Asc(entsandboxscratchpad.FieldPersonalityID)).
+			All(ctx)
+		if err != nil {
+			return exporter.ConversationInput{}, err
+		}
+		for _, r := range rows {
+			sandboxScratchpads = append(sandboxScratchpads, exporter.SandboxScratchpadInput{PersonalityID: r.PersonalityID, Content: r.Content})
+		}
+	}
+
 	effort, loop := turnSettingsFromEnt(c.ReasoningEffort, c.AgentLoop).Strings()
 	return exporter.ConversationInput{
 		ID:                         c.ID,
@@ -182,6 +200,7 @@ func (d *Datastore) exportConversationInput(ctx context.Context, c *ent.Chat) (e
 		ContextScope:               string(models.ContextScope(c.ContextScope).OrDefault()),
 		ReasoningEffort:            effort,
 		AgentLoop:                  loop,
+		SandboxScratchpads:         sandboxScratchpads,
 	}, nil
 }
 

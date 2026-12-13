@@ -35,7 +35,17 @@ func createMCPServerTestSchema(t *testing.T, db *sql.DB) {
 			oauth_client_id text,
 			oauth_client_secret text,
 			oauth_scopes json,
+			oauth_signin_scopes json,
 			oauth_pkce_policy text NOT NULL DEFAULT 'supported',
+			oauth_resource text NOT NULL DEFAULT '',
+			oauth_issuer text NOT NULL DEFAULT '',
+			oauth_iss_param_supported bool NOT NULL DEFAULT false,
+			oauth_client_registration text NOT NULL DEFAULT '',
+			oauth_token_auth_method text NOT NULL DEFAULT '',
+			fixed_arguments json,
+			unattended_writes text not null default 'allow',
+			views_disabled bool not null default false,
+			custom_headers json,
 			oauth_access_token text,
 			oauth_refresh_token text,
 			oauth_access_token_expires_at datetime,
@@ -49,6 +59,7 @@ func createMCPServerTestSchema(t *testing.T, db *sql.DB) {
 			last_healthy_at datetime,
 			tool_count integer NOT NULL DEFAULT 0,
 			default_enabled bool NOT NULL DEFAULT false,
+			agent_can_enable bool NOT NULL DEFAULT false,
 			user_mcp_servers uuid NOT NULL
 		)`,
 		`CREATE TABLE chat_mcp_servers (
@@ -917,4 +928,112 @@ func TestUpdateMCPServer_DoesNotOverwriteRuntimeState(t *testing.T) {
 	require.NotNil(t, got.OAuthRefreshTokenExpiresAt)
 	require.NotNil(t, got.OAuthAuthenticatedAt)
 	require.NotNil(t, got.OAuthLastRefreshAt)
+}
+
+// A connector moved to another OAuth client, or another authorization server, loses its
+// tokens: they belong to the old one (issue #517).
+func TestUpdateMCPServer_AnotherOAuthClientClearsTokens(t *testing.T) {
+	ds, cleanup := newMCPServerTestDatastore(t)
+	defer cleanup()
+	ctx := context.Background()
+
+	userID := createMCPServerTestUser(t, ds)
+	server := baseMCPServerModel()
+	server.AuthMode = models.MCPServerAuthModeOAuth
+	server.OAuthResource = "https://mcp.example.com/mcp"
+	server.OAuthIssuer = "https://auth.example.com"
+	server.OAuthIssParamSupported = true
+	server.OAuthClientRegistration = models.MCPOAuthRegistrationDynamic
+	server.OAuthClientID = "dynamic-client"
+	created, err := ds.CreateMCPServer(ctx, userID, server)
+	require.NoError(t, err)
+	require.Equal(t, "https://mcp.example.com/mcp", created.OAuthResource)
+	require.Equal(t, "https://auth.example.com", created.OAuthIssuer)
+	require.True(t, created.OAuthIssParamSupported)
+	require.Equal(t, models.MCPOAuthRegistrationDynamic, created.OAuthClientRegistration)
+
+	now := time.Now().UTC()
+	signIn := func() {
+		require.NoError(t, ds.SaveMCPServerOAuthTokens(ctx, userID, created.ID, models.MCPOAuthTokenSet{
+			AccessToken: "access-token", RefreshToken: "refresh-token", AuthenticatedAt: &now, LastRefreshAt: &now,
+		}))
+	}
+	signIn()
+
+	renamed := *created
+	renamed.Name = "Renamed"
+	got, err := ds.UpdateMCPServer(ctx, userID, renamed, models.MCPServerAuthTokenUpdate{}, models.MCPOAuthSecretUpdate{}, nil)
+	require.NoError(t, err)
+	require.Equal(t, "access-token", got.OAuthAccessToken, "the same client keeps its tokens")
+
+	for name, change := range map[string]func(*models.MCPServer){
+		"another client":               func(s *models.MCPServer) { s.OAuthClientID = "another-client" },
+		"another authorization server": func(s *models.MCPServer) { s.OAuthIssuer = "https://other-auth.example.com" },
+		"another token endpoint":       func(s *models.MCPServer) { s.OAuthTokenURL = "https://other.example.com/token" },
+		// A reused dynamic client keeps client, issuer and token URL; the token's audience is still the old server.
+		"a sibling MCP server on the same authorization server": func(s *models.MCPServer) {
+			s.ServerURL = "https://mcp.example.com/other"
+			s.OAuthResource = "https://mcp.example.com/other"
+		},
+		// A typed-in client has no discovered resource: the server URL alone moves it.
+		"another server URL": func(s *models.MCPServer) { s.ServerURL = "https://elsewhere.example.com/mcp" },
+	} {
+		signIn()
+		current, err := ds.GetMCPServer(ctx, userID, created.ID)
+		require.NoError(t, err)
+		next := *current
+		change(&next)
+		got, err := ds.UpdateMCPServer(ctx, userID, next, models.MCPServerAuthTokenUpdate{}, models.MCPOAuthSecretUpdate{}, nil)
+		require.NoError(t, err, name)
+		require.Empty(t, got.OAuthAccessToken, name)
+		require.Empty(t, got.OAuthRefreshToken, name)
+		require.Nil(t, got.OAuthAuthenticatedAt, name)
+		if next.OAuthClientID == current.OAuthClientID {
+			require.Equal(t, current.OAuthClientID, got.OAuthClientID, "%s keeps the client ID", name)
+		}
+	}
+}
+
+func TestMCPServer_FixedArguments_RoundTripAndClear(t *testing.T) {
+	ds, cleanup := newMCPServerTestDatastore(t)
+	defer cleanup()
+	ctx := context.Background()
+	userID := createMCPServerTestUser(t, ds)
+
+	fixed := map[string]any{"meta": map[string]any{"ucp-agent": map[string]any{"profile": "https://example.com/p.json"}}}
+	server := baseMCPServerModel()
+	server.FixedArguments = fixed
+	created, err := ds.CreateMCPServer(ctx, userID, server)
+	require.NoError(t, err)
+	require.Equal(t, fixed, created.FixedArguments)
+
+	got, err := ds.GetMCPServer(ctx, userID, created.ID)
+	require.NoError(t, err)
+	require.Equal(t, fixed, got.FixedArguments)
+
+	// An update that carries them keeps them (the handler copies the saved model).
+	renamed := *got
+	renamed.Name = "Renamed"
+	got, err = ds.UpdateMCPServer(ctx, userID, renamed, models.MCPServerAuthTokenUpdate{}, models.MCPOAuthSecretUpdate{}, nil)
+	require.NoError(t, err)
+	require.Equal(t, fixed, got.FixedArguments)
+
+	// An update with none clears them.
+	cleared := *got
+	cleared.FixedArguments = nil
+	got, err = ds.UpdateMCPServer(ctx, userID, cleared, models.MCPServerAuthTokenUpdate{}, models.MCPOAuthSecretUpdate{}, nil)
+	require.NoError(t, err)
+	require.Empty(t, got.FixedArguments)
+	got, err = ds.GetMCPServer(ctx, userID, created.ID)
+	require.NoError(t, err)
+	require.Empty(t, got.FixedArguments)
+}
+
+func TestCreateMCPServer_WithoutFixedArgumentsHasNone(t *testing.T) {
+	ds, cleanup := newMCPServerTestDatastore(t)
+	defer cleanup()
+	userID := createMCPServerTestUser(t, ds)
+	created, err := ds.CreateMCPServer(context.Background(), userID, baseMCPServerModel())
+	require.NoError(t, err)
+	require.Empty(t, created.FixedArguments)
 }

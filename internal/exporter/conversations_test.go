@@ -85,6 +85,37 @@ func TestConversationsRoundTripSandboxed(t *testing.T) {
 	}
 }
 
+// A sandboxed thread's own scratchpads round-trip, ordered by personality, with empty ones
+// dropped; a thread without any writes nothing new.
+func TestConversationsRoundTripSandboxScratchpads(t *testing.T) {
+	now := time.Date(2026, 10, 1, 12, 0, 0, 0, time.UTC)
+	msg := []MessageInput{{Origin: models.MessageOriginUser, Text: "hi", SentAt: now}}
+	a := uuid.MustParse("00000000-0000-0000-0000-00000000000a")
+	b := uuid.MustParse("00000000-0000-0000-0000-00000000000b")
+	data, err := BuildConversationsJSON([]ConversationInput{
+		{ID: uuid.New(), Title: "sandbox", CreatedAt: now, Messages: msg, ContextScope: "sandbox",
+			SandboxScratchpads: []SandboxScratchpadInput{{PersonalityID: b, Content: "b notes"}, {PersonalityID: a, Content: "a notes"}, {PersonalityID: uuid.New(), Content: ""}}},
+		{ID: uuid.New(), Title: "ordinary", CreatedAt: now.Add(time.Second), Messages: msg},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsed, err := ParseConversations(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []SandboxScratchpadInput{{PersonalityID: a, Content: "a notes"}, {PersonalityID: b, Content: "b notes"}}
+	if got := parsed[0].WhatiffSandboxScratchpads; len(got) != 2 || got[0] != want[0] || got[1] != want[1] {
+		t.Fatalf("sandbox scratchpads = %+v, want %+v", got, want)
+	}
+	if parsed[1].WhatiffSandboxScratchpads != nil {
+		t.Fatalf("an ordinary thread has no sandbox scratchpads: %+v", parsed[1].WhatiffSandboxScratchpads)
+	}
+	if strings.Count(string(data), "whatiff_sandbox_scratchpads") != 1 {
+		t.Fatalf("only the sandboxed thread writes the field: %s", data)
+	}
+}
+
 // The streamed conversations.json is byte-identical to encoding the whole array at once (the
 // format exports had before streaming), including the empty and all-dropped cases.
 func TestConversationsWriterMatchesWholeArrayEncoding(t *testing.T) {

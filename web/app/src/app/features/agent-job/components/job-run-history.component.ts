@@ -1,6 +1,7 @@
-import { ChangeDetectionStrategy, Component, input } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, input } from '@angular/core';
 
 import { AgentJob } from '../../../core/models/agent-job.model';
+import { repeatProgressLabel, repeatScheduleLabel } from '../helpers/job-repeat.helpers';
 import { formatDate } from '../helpers/job-vm.helpers';
 
 @Component({
@@ -12,6 +13,9 @@ import { formatDate } from '../helpers/job-vm.helpers';
 })
 export class JobRunHistoryComponent {
   readonly job = input.required<AgentJob>();
+  /** "3 of 5 runs" for a repeat job (ADR 0x060), else null. */
+  readonly repeatProgress = computed(() => repeatProgressLabel(this.job()));
+  readonly repeatSchedule = computed(() => repeatScheduleLabel(this.job()));
 
   fmt(value?: string | null): string {
     return formatDate(value);

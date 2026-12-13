@@ -302,16 +302,25 @@ type AttachmentObject struct {
 	ChatID, PersonalityID *uuid.UUID
 }
 
-// ReadAttachment is the attachment's stored bytes: its canonical key, else (for rows stored
-// before keys were recorded) the key derived from it; empty when neither holds any.
-func ReadAttachment(ctx context.Context, fs FileStore, a AttachmentObject) ([]byte, error) {
+// Keys are the keys the attachment's object may be stored under, in the order to try: its
+// canonical key, then (for rows stored before keys were recorded) the key derived from the row,
+// when that differs. Every reader of attachment objects resolves keys through this.
+func (a AttachmentObject) Keys() []string {
 	keys := make([]string, 0, 2)
 	if k := strings.TrimSpace(a.S3Key); k != "" {
 		keys = append(keys, k)
 	}
 	// FileKeyForAttachment takes the CHAT id, not the chat message id.
-	keys = append(keys, FileKeyForAttachment(a.UserID, a.ID, a.Name, a.FileType, a.ChatID, a.PersonalityID))
-	for _, key := range keys {
+	if derived := FileKeyForAttachment(a.UserID, a.ID, a.Name, a.FileType, a.ChatID, a.PersonalityID); len(keys) == 0 || keys[0] != derived {
+		keys = append(keys, derived)
+	}
+	return keys
+}
+
+// ReadAttachment is the attachment's stored bytes, from the first of a.Keys() that holds any;
+// empty when none does.
+func ReadAttachment(ctx context.Context, fs FileStore, a AttachmentObject) ([]byte, error) {
+	for _, key := range a.Keys() {
 		blob, err := fs.DownloadFile(ctx, key)
 		if err != nil {
 			return nil, err

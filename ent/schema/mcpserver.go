@@ -7,6 +7,7 @@ import (
 	"entgo.io/ent/schema/field"
 	"entgo.io/ent/schema/index"
 	"github.com/google/uuid"
+	"github.com/theimaginaryfoundation/what-iff/internal/modeltypes"
 )
 
 // MCPServer holds the schema definition for remote MCP servers configured by a user.
@@ -45,9 +46,35 @@ func (MCPServer) Fields() []ent.Field {
 			Sensitive(),
 		field.Strings("oauth_scopes").
 			Optional(),
+		// The scopes the last completed sign-in asked for (step-up authorization): saved scopes
+		// beyond these are waiting for a reconnect, and a refusal for scopes in here means the
+		// provider didn't grant them. Nil on connectors signed in before this existed.
+		field.Strings("oauth_signin_scopes").
+			Optional(),
 		field.String("oauth_pkce_policy").
 			Optional().
 			Default("supported"),
+		// Set when the OAuth settings were discovered from the server (issue #517): the
+		// canonical MCP server URL sent as the RFC 8707 resource parameter, the authorization
+		// server's issuer (credentials belong to one issuer, and the callback's iss is checked
+		// against it), whether that server always returns iss (RFC 9207), and how the client
+		// was registered. All empty for a connector whose OAuth settings were typed in.
+		field.String("oauth_resource").
+			Optional().
+			Default(""),
+		field.String("oauth_issuer").
+			Optional().
+			Default(""),
+		field.Bool("oauth_iss_param_supported").
+			Default(false),
+		field.String("oauth_client_registration").
+			Optional().
+			Default("").
+			Comment("How the OAuth client was set up: manual, metadata_document (CIMD) or dynamic (RFC 7591); empty is manual"),
+		field.String("oauth_token_auth_method").
+			Optional().
+			Default("").
+			Comment("How the token endpoint takes the client secret: client_secret_basic (HTTP Basic) or client_secret_post; empty is client_secret_post"),
 		field.String("oauth_access_token").
 			Optional().
 			Sensitive(),
@@ -83,6 +110,29 @@ func (MCPServer) Fields() []ent.Field {
 			Default(0),
 		field.Bool("default_enabled").
 			Default(false),
+		// Lets an agent attach this connector to a thread with enable_connectors without asking
+		// first. Off by default: the person approves each attach.
+		field.Bool("agent_can_enable").
+			Default(false).
+			Comment("Agents may attach this connector to a thread without asking (enable_connectors)"),
+		// Arguments merged into every tools/call to this connector, hidden from the model
+		// (issue #561). A JSON object; not encrypted, so never a place for credentials.
+		field.JSON("fixed_arguments", map[string]any{}).
+			Optional().
+			Comment("JSON object deep-merged into every tools/call argument set for this connector; fixed values win. Not a secrets store."),
+		// What turns nobody is watching (relays, scheduled jobs, subagents) may run on this
+		// connector, judged by the tools' annotations (ADR 0x061 §2).
+		field.String("unattended_writes").
+			Default("allow").
+			Comment("allow, non_destructive or read_only: which tools unattended turns may run"),
+		// Never claim the MCP Apps extension to this connector, even on attended turns (ADR
+		// 0x061 §3). Stored negated so that false, the zero value, keeps views on.
+		field.Bool("views_disabled").
+			Default(false),
+		// Extra request headers; each value is encrypted like auth_token (ADR 0x061 §4).
+		field.JSON("custom_headers", []modeltypes.MCPCustomHeader{}).
+			Optional().
+			Sensitive(),
 	}
 }
 

@@ -8,6 +8,8 @@ import (
 	"entgo.io/ent/schema/index"
 
 	"github.com/google/uuid"
+
+	"github.com/theimaginaryfoundation/what-iff/internal/modeltypes"
 )
 
 // CompactionLoadedMemory is one memory that was live in the compacted conversation segment
@@ -18,6 +20,17 @@ type CompactionLoadedMemory struct {
 	Content    string     `json:"content"`
 	Scope      string     `json:"scope"`
 	Confidence float64    `json:"confidence,omitempty"`
+}
+
+// CompactionLoadedContext is one piece of non-memory context that was live in the compacted
+// segment: an entity page, a conversation summary, an agent file or a chunk of one, or part of a
+// conversation (type entity|summary|file|thread). Content is an excerpt, not the full text.
+type CompactionLoadedContext struct {
+	Type    string `json:"type"`
+	Ref     string `json:"ref,omitempty"`
+	Name    string `json:"name,omitempty"`
+	Via     string `json:"via,omitempty"`
+	Content string `json:"content,omitempty"`
 }
 
 // CompactionEvent is the append-only audit record for one conversation checkpoint ("compaction").
@@ -61,9 +74,17 @@ func (CompactionEvent) Fields() []ent.Field {
 		field.JSON("loaded_memories", []CompactionLoadedMemory{}).
 			Optional().
 			Comment("Snapshot of every memory loaded into the compacted segment (prefetch + find_context)"),
+		field.JSON("loaded_context", []CompactionLoadedContext{}).
+			Optional().
+			Comment("Non-memory context loaded into the compacted segment: entities, summaries, files and conversation chunks, by type"),
 		field.JSON("created_memories", []CompactionLoadedMemory{}).
 			Optional().
 			Comment("Memories newly created during this compaction (singleton extractions or all-new collapses); not merge events"),
+		// The extraction step's self-notes log (ADR 0x058). Kept here, on the audit record, so it is
+		// never a memory and recall never returns it.
+		field.JSON("extraction_log", &modeltypes.ExtractionLog{}).
+			Optional().
+			Comment("What memory extraction did this checkpoint: tool calls, memories touched, skips and why"),
 	}
 }
 

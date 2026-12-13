@@ -316,6 +316,20 @@ describe('PersonalityExpressionsManagerComponent', () => {
             expect(mediaJobs.pollUntilTerminal).toHaveBeenCalledWith('job-1');
         });
 
+        it("leaves an agent's candidate run to its chat card", async () => {
+            mediaJobs.refreshActiveJob.mockReturnValue(of({ ...active, expression_mode: 'candidates', expression_origin: 'agent' }));
+            fixture = TestBed.createComponent(PersonalityExpressionsManagerComponent);
+            component = fixture.componentInstance;
+            fixture.componentRef.setInput('personalityId', 'p-1');
+            fixture.componentRef.setInput('expressions', expressions);
+            fixture.detectChanges();
+            await fixture.whenStable();
+            expect(component.isGenerateOpen()).toBe(false);
+            expect(component.defaultGridRunning()).toBe(false);
+            expect(jobService.getJob).not.toHaveBeenCalled();
+            expect(mediaJobs.pollUntilTerminal).not.toHaveBeenCalled();
+        });
+
         it('shows Generating… for a default-grid run', async () => {
             await init(undefined);
             expect(component.isGenerateOpen()).toBe(false);

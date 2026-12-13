@@ -1,9 +1,10 @@
 import { DatePipe } from '@angular/common';
-import { ChangeDetectionStrategy, Component, computed, inject, input, OnInit, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, effect, inject, input, OnInit, signal, untracked } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 
 import { AgentEntity, AgentEntityFilters, MAX_ENTITY_BODY_CHARS } from '../../../core/models/agent-entity.model';
 import { AgentEntityService } from '../../../core/services/agent-entity.service';
+import { EntityLinkResolverService } from '../../../core/services/entity-link-resolver.service';
 import { TooltipDirective } from '../../../shared/ui/tooltip/tooltip.directive';
 import { SearchIconComponent } from '../../../shared/ui/icons/icons';
 import { GLOBAL_SCOPE_LABEL } from '../helpers/memory-vm.helpers';
@@ -17,6 +18,8 @@ interface EntityVm {
   entity: AgentEntity;
   scopeLabel: string;
   segments: EntitySegment[];
+  /** The page searched for by its exact name, as when a [[link]] was followed here. */
+  exact: boolean;
 }
 
 /**
@@ -24,6 +27,9 @@ interface EntityVm {
  * (ADR 0x034). The user can search, follow [[links]], edit a page's text and delete pages. Agents
  * create pages; there is no create here yet. A page an agent deletes is archived: the Archived view
  * lists those, to restore or delete for good.
+ *
+ * This is also where a [[Name]] link in a memory or file leads (issue #431): the Memories page
+ * passes the link's name in as initialQuery, and the list opens searched for it, that page first.
  */
 @Component({
   selector: 'app-entity-list',
@@ -35,9 +41,14 @@ interface EntityVm {
 })
 export class EntityListComponent implements OnInit {
   private readonly entityService = inject(AgentEntityService);
+  private readonly linkResolver = inject(EntityLinkResolverService);
   private loadRequestID = 0;
+  /** The initialQuery last searched for; null until the first load. */
+  private appliedInitialQuery: string | null = null;
 
   readonly personalities = input<MemoryPersonalityOption[]>([]);
+  /** A name to open the list searched for (a followed [[link]]); changing it searches again. */
+  readonly initialQuery = input<string>('');
 
   readonly maxChars = MAX_ENTITY_BODY_CHARS;
   readonly globalPersonalityFilter = GLOBAL_PERSONALITY_FILTER;
@@ -73,11 +84,34 @@ export class EntityListComponent implements OnInit {
       entity,
       scopeLabel: entity.pinned_personality_id ? (entity.pinned_personality_name ?? 'Personality') : this.globalScopeLabel,
       segments: entitySegments(entity.body),
+      exact: !!exact && entity.key === exact,
     }));
   });
 
+  constructor() {
+    // A later link to another entity, while the list is open, searches for that one. The first
+    // value is searched for by ngOnInit's load.
+    effect(() => {
+      const query = this.initialQuery().trim();
+      untracked(() => {
+        if (this.appliedInitialQuery === null || query === this.appliedInitialQuery) return;
+        this.searchFor(query);
+      });
+    });
+  }
+
   ngOnInit(): void {
+    const query = this.initialQuery().trim();
+    this.appliedInitialQuery = query;
+    this.searchDraft.set(query);
+    this.query.set(query);
     this.load(1);
+  }
+
+  private searchFor(query: string): void {
+    this.appliedInitialQuery = query;
+    this.searchDraft.set(query);
+    this.onSearchSubmit();
   }
 
   load(page: number): void {
@@ -128,6 +162,7 @@ export class EntityListComponent implements OnInit {
     this.entityService.restore(entity.id).subscribe({
       next: () => {
         this.saving.set(false);
+        this.linkResolver.invalidate();
         this.reloadAfterRemoval();
       },
       error: (err: Error) => {
@@ -163,6 +198,7 @@ export class EntityListComponent implements OnInit {
         this.entities.update(list => list.map(e => (e.id === updated.id ? updated : e)));
         this.editingId.set(null);
         this.saving.set(false);
+        this.linkResolver.invalidate();
       },
       error: (err: Error) => {
         this.rowError.set({ id: entity.id, message: err.message || 'Could not save the entity' });
@@ -183,6 +219,7 @@ export class EntityListComponent implements OnInit {
       next: () => {
         this.saving.set(false);
         this.confirmDeleteId.set(null);
+        this.linkResolver.invalidate();
         this.reloadAfterRemoval();
       },
       error: (err: Error) => {

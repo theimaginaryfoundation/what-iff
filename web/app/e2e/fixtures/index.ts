@@ -44,9 +44,12 @@ import {
   type Ritual,
   type WebhookToken,
 } from '../sdk/client';
-import { deleteUser, giveProviderKey, newTestUserDetails, registerUser, type TestUser } from './api';
+import { deleteUser, giveBackgroundModels, giveProviderKey, newTestUserDetails, registerUser, type TestUser } from './api';
 import { signInAsStaticAccount, staticTestAccountConfigured } from './static-account';
 import { seedName, shortId, uniqueId } from './unique';
+
+/** POST /memory/batch's item cap (openapi MemoryBatchCreateRequest.items.maxItems). */
+const MEMORY_BATCH_MAX = 100;
 
 export type { TestUser };
 
@@ -55,8 +58,12 @@ export type { TestUser };
  * callable form exists for tests that need a *second* user beyond the one
  * the fixture provides. Returns the user and its access token (from
  * registration) so the caller can clean it up itself.
+ *
+ * Like the fixture's account, it starts past the first-run prompt: `providerKey` and
+ * `backgroundModels` both default to true. Background models are given only with the key, the
+ * order an account sets them up in, so `providerKey: false` skips both.
  */
-export async function authenticateAsNewUser(options: { providerKey?: boolean } = {}): Promise<{
+export async function authenticateAsNewUser(options: { providerKey?: boolean; backgroundModels?: boolean } = {}): Promise<{
   user: TestUser;
   accessToken: string;
 }> {
@@ -66,6 +73,10 @@ export async function authenticateAsNewUser(options: { providerKey?: boolean } =
   // is about key setup itself.
   if (options.providerKey ?? true) {
     await giveProviderKey(accessToken, user.password);
+    // Likewise past choosing background models, unless the test is about that step.
+    if (options.backgroundModels ?? true) {
+      await giveBackgroundModels(accessToken);
+    }
   }
   return { user, accessToken };
 }
@@ -173,10 +184,15 @@ function makeSeed(client: ApiClient, tracked: Tracked): Seed {
         }
         return item;
       });
-      const result = await createMemoriesBatch(client, items);
-      const created = result.results ?? [];
-      for (const memory of created) {
-        track(tracked.memories, memory.id);
+      // POST /memory/batch takes at most MEMORY_BATCH_MAX items (openapi maxItems), so a larger seed
+      // (the pagination test's 101) goes in consecutive batches.
+      const created: Memory[] = [];
+      for (let start = 0; start < items.length; start += MEMORY_BATCH_MAX) {
+        const result = await createMemoriesBatch(client, items.slice(start, start + MEMORY_BATCH_MAX));
+        for (const memory of result.results ?? []) {
+          track(tracked.memories, memory.id);
+          created.push(memory);
+        }
       }
       return created;
     },

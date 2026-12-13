@@ -32,7 +32,7 @@ func TestOpenAIAdapterAppendToolResults(t *testing.T) {
 			},
 			expectedCount: 1,
 			validateMessages: func(t *testing.T, messages []responses.ResponseInputItemUnionParam) {
-				assert.Equal(t, "call1", messages[0].OfFunctionCallOutput.CallID)
+				assert.Equal(t, "call1", messages[0].OfFunctionCallOutput.CallID.Value)
 				assert.Equal(t, `{"result": "success"}`, messages[0].OfFunctionCallOutput.Output.OfString.Value)
 			},
 		},
@@ -43,7 +43,7 @@ func TestOpenAIAdapterAppendToolResults(t *testing.T) {
 			},
 			expectedCount: 1,
 			validateMessages: func(t *testing.T, messages []responses.ResponseInputItemUnionParam) {
-				assert.Equal(t, "call2", messages[0].OfFunctionCallOutput.CallID)
+				assert.Equal(t, "call2", messages[0].OfFunctionCallOutput.CallID.Value)
 				assert.Equal(t, `{"message":"Tool executed successfully with no output"}`, messages[0].OfFunctionCallOutput.Output.OfString.Value)
 			},
 		},
@@ -54,7 +54,7 @@ func TestOpenAIAdapterAppendToolResults(t *testing.T) {
 			},
 			expectedCount: 1,
 			validateMessages: func(t *testing.T, messages []responses.ResponseInputItemUnionParam) {
-				assert.Equal(t, "call3", messages[0].OfFunctionCallOutput.CallID)
+				assert.Equal(t, "call3", messages[0].OfFunctionCallOutput.CallID.Value)
 				assert.Equal(t, "tool execution failed", messages[0].OfFunctionCallOutput.Output.OfString.Value)
 			},
 		},
@@ -65,7 +65,7 @@ func TestOpenAIAdapterAppendToolResults(t *testing.T) {
 			},
 			expectedCount: 1,
 			validateMessages: func(t *testing.T, messages []responses.ResponseInputItemUnionParam) {
-				assert.Equal(t, "call4", messages[0].OfFunctionCallOutput.CallID)
+				assert.Equal(t, "call4", messages[0].OfFunctionCallOutput.CallID.Value)
 				assert.Equal(t, "unknown error occurred", messages[0].OfFunctionCallOutput.Output.OfString.Value)
 			},
 		},
@@ -78,13 +78,13 @@ func TestOpenAIAdapterAppendToolResults(t *testing.T) {
 			},
 			expectedCount: 3,
 			validateMessages: func(t *testing.T, messages []responses.ResponseInputItemUnionParam) {
-				assert.Equal(t, "call5", messages[0].OfFunctionCallOutput.CallID)
+				assert.Equal(t, "call5", messages[0].OfFunctionCallOutput.CallID.Value)
 				assert.Equal(t, `{"status": "ok"}`, messages[0].OfFunctionCallOutput.Output.OfString.Value)
 
-				assert.Equal(t, "call6", messages[1].OfFunctionCallOutput.CallID)
+				assert.Equal(t, "call6", messages[1].OfFunctionCallOutput.CallID.Value)
 				assert.Equal(t, "failed", messages[1].OfFunctionCallOutput.Output.OfString.Value)
 
-				assert.Equal(t, "call7", messages[2].OfFunctionCallOutput.CallID)
+				assert.Equal(t, "call7", messages[2].OfFunctionCallOutput.CallID.Value)
 				assert.Equal(t, `{"message":"Tool executed successfully with no output"}`, messages[2].OfFunctionCallOutput.Output.OfString.Value)
 			},
 		},

@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
-	"go.uber.org/zap"
 )
 
 // Server-to-client requests (ADR 0x042). On Streamable HTTP a server may send requests of its own on
@@ -41,22 +40,6 @@ const (
 	// SHOULD rate-limit); later requests are cancelled without asking.
 	maxElicitationsPerCall = 5
 )
-
-// clientCapabilities is what the client tells servers it supports in initialize: elicitation in
-// both modes, and the MCP Apps extension (ui:// HTML resources rendered in the chat).
-func clientCapabilities() map[string]any {
-	return map[string]any{
-		"elicitation": map[string]any{
-			"form": map[string]any{},
-			"url":  map[string]any{},
-		},
-		"extensions": map[string]any{
-			MCPAppsExtension: map[string]any{
-				"mimeTypes": []string{MCPAppMIMEType},
-			},
-		},
-	}
-}
 
 // ElicitationRequest is an elicitation/create request's params.
 type ElicitationRequest struct {
@@ -122,7 +105,7 @@ type streamCall struct {
 
 // readStreamedResponse reads an SSE reply event by event until the response to our request
 // arrives, answering any server request on the way. Bytes read are bounded by
-// maxRPCResponseBytes, server notifications are skipped (logged at debug).
+// maxRPCResponseBytes; server notifications go to handleNotification.
 func (s *streamCall) readStreamedResponse(ctx context.Context, body io.Reader) (rpcResponse, error) {
 	reader := bufio.NewReader(&countingReader{r: body, max: maxRPCResponseBytes, onRead: s.idle.touch})
 	var data []string
@@ -152,7 +135,7 @@ func (s *streamCall) readStreamedResponse(ctx context.Context, body io.Reader) (
 				return nil, err
 			}
 		default:
-			s.c.logger.Debug("mcp server notification on a reply stream", zap.String("method", msg.Method))
+			s.handleNotification(msg)
 		}
 		return nil, nil
 	}
@@ -286,6 +269,11 @@ func (c *Client) newRPCRequest(ctx context.Context, server *models.MCPServer, pa
 	}
 	if token != "" {
 		httpReq.Header.Set("Authorization", token)
+	}
+	// The connector's custom headers (ADR 0x061 §4). Names the client sets itself are refused
+	// when they are saved, so these never replace the ones above.
+	for _, h := range server.CustomHeaders {
+		httpReq.Header.Set(h.Name, h.Value)
 	}
 	return httpReq, nil
 }

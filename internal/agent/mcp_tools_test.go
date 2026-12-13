@@ -43,14 +43,14 @@ func TestGetSubagentMCPTools_ReturnsFunctionToolsFromDiscovery(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	a := &Agent{mcpClient: mcpclient.New(nil, nil)}
+	a := &Agent{mcpClient: mcpclient.New(loopbackMCPHTTPClient(), nil)}
 	server := &models.MCPServer{
 		ID:        uuid.New(),
 		Name:      "tracker",
 		ServerURL: srv.URL,
 		Status:    models.MCPServerStatusActive,
 	}
-	tools := a.discoverMCPFunctionToolSpecs(context.Background(), uuid.New(), []*models.MCPServer{server}, nil)
+	tools, _ := a.discoverMCPFunctionToolSpecs(context.Background(), uuid.New(), []*models.MCPServer{server}, nil)
 	require.Len(t, tools, 1)
 	require.Contains(t, tools[0].Name, "mcp__")
 }

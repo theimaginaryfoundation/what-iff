@@ -135,6 +135,27 @@ func TestAPIAuthAndErrors(t *testing.T) {
 	assert.True(t, IsChannelError(err))
 }
 
+func TestAPIMissingScopeNamesTheScope(t *testing.T) {
+	f := newFakeWebAPI(t)
+	f.methods["conversations.list"] = func(url.Values) (int, any) {
+		return http.StatusOK, map[string]any{"ok": false, "error": "missing_scope", "needed": "channels:read", "provided": "chat:write,users:read"}
+	}
+	_, err := f.api().Channels(context.Background(), "xoxb-1")
+	var slackErr *Error
+	require.ErrorAs(t, err, &slackErr)
+	assert.Equal(t, "missing_scope", slackErr.Code, "the code is unchanged, so code checks still work")
+	assert.Equal(t, "channels:read", slackErr.Needed)
+	assert.Equal(t, "chat:write,users:read", slackErr.Provided)
+	assert.EqualError(t, err, "slack conversations.list: missing_scope (needs channels:read; has chat:write,users:read)")
+	assert.False(t, IsAuthError(err))
+	assert.False(t, IsChannelError(err))
+	assert.False(t, IsTransient(err))
+
+	// Slack may name only the needed scope, or neither.
+	assert.EqualError(t, &Error{Method: "m", Code: "missing_scope", Needed: "channels:read"}, "slack m: missing_scope (needs channels:read)")
+	assert.EqualError(t, &Error{Method: "m", Code: "missing_scope"}, "slack m: missing_scope")
+}
+
 func TestAPIPostMessage(t *testing.T) {
 	f := newFakeWebAPI(t)
 	f.methods["chat.postMessage"] = func(url.Values) (int, any) { return ok(map[string]any{"ts": "123.456"}) }

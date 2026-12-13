@@ -102,6 +102,30 @@ var GenAIRetries = Counter{"whatiff.gen_ai.retries", "{retry}", "LLM call retrie
 // gen_ai.provider.name, gen_ai.request.model, call_path.
 var GenAISafetyBlocks = Counter{"whatiff.gen_ai.safety_blocks", "{block}", "LLM responses blocked by provider safety systems."}
 
+// GenAIImagesDropped counts images left out of an LLM request because the provider can't
+// take them, one per image, so one request can add several. Attributes: gen_ai.provider.name, call_path, reason (no_data: only a reference,
+// no bytes to send inline; unsupported_type: a media type the API rejects).
+var GenAIImagesDropped = Counter{"whatiff.gen_ai.images_dropped", "{image}", "Images left out of an LLM request the provider couldn't take."}
+
+// UtilityModelFallbacks counts utility calls that passed over a chosen model they couldn't use
+// (turned off, gone, or its connection unreachable) or settings they couldn't read, falling
+// back to the next choice or the role's built-in model. Attributes: role, scope (account,
+// deployment; empty when the settings couldn't be read), reason (unavailable, unreadable).
+var UtilityModelFallbacks = Counter{"whatiff.utility.model_fallbacks", "{call}", "Utility calls that fell back past a chosen model."}
+
+// SpeechDuration is how long one speech call took (ADR 0x052): a transcription, or one
+// synthesised segment. Attributes: gen_ai.provider.name, gen_ai.request.model, operation
+// (transcription, synthesis).
+var SpeechDuration = Histogram{"whatiff.speech.duration", unitSeconds, "Duration of speech synthesis and transcription calls.", BucketsSlow}
+
+// SpeechClipDuration is the length of each dictated clip transcribed. Attributes:
+// gen_ai.provider.name, gen_ai.request.model.
+var SpeechClipDuration = Histogram{"whatiff.speech.clip.duration", unitSeconds, "Length of dictated clips transcribed.", BucketsSlow}
+
+// SpeechFailures counts speech calls that failed. Attributes: gen_ai.provider.name,
+// gen_ai.request.model, operation (transcription, synthesis).
+var SpeechFailures = Counter{"whatiff.speech.failures", "{call}", "Speech synthesis and transcription calls that failed."}
+
 // GenAIContextTokens is the estimated size of each context segment sent with a turn.
 // Attributes: segment, call_path.
 var GenAIContextTokens = Histogram{"whatiff.gen_ai.context.tokens", "{token}", "Estimated tokens per model context segment.", BucketsTokens}
@@ -111,6 +135,11 @@ var GenAIContextTokens = Histogram{"whatiff.gen_ai.context.tokens", "{token}", "
 // ToolDuration is one tool call. Attributes: tool (a known tool name, "mcp" or "other"),
 // error.type. Its count doubles as the tool call rate.
 var ToolDuration = Histogram{"whatiff.agent.tool.duration", unitSeconds, "Duration of agent tool calls.", BucketsSlow}
+
+// MemoryExtractionRounds is the number of model calls one checkpoint's memory extraction loop made
+// (ADR 0x058): p50 should sit at 2-3, and a drift toward the cap is worth a look. Attributes:
+// outcome (done: the model finished; capped: stopped at the round cap; failed).
+var MemoryExtractionRounds = Histogram{"whatiff.memory.extraction.rounds", "{round}", "Model calls per checkpoint memory-extraction loop.", BucketsCount}
 
 // ToolCallsPerTurn is the number of tool calls in one generation. Attributes: call_path.
 var ToolCallsPerTurn = Histogram{"whatiff.agent.turn.tool_calls", "{call}", "Tool calls per generation.", BucketsCount}

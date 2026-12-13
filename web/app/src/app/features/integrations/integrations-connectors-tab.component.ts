@@ -12,16 +12,30 @@ import {
   CreateMCPServerRequest,
   UpdateMCPServerRequest,
   TestMCPServerConnectionRequest,
-  TestMCPServerConnectionResponse
+  TestMCPServerConnectionResponse,
+  MCPServerOAuthDiscovery,
+  MCPUnattendedWrites
 } from '../../core/models/mcp-server.model';
+import { apiErrorMessage, hasErrorCode } from '../../core/utils/api-error.helpers';
 import { Ritual } from '../../core/models/ritual.model';
 import { EntityMarketplaceOutletComponent } from '../../extensions/entity-marketplace-outlet.component';
 import { CheckboxComponent } from '../../shared/ui/checkbox/checkbox.component';
+import { ButtonComponent } from '../../shared/ui/button/button.component';
+import { IconButtonComponent } from '../../shared/ui/icon-button/icon-button.component';
+import { TrashIconComponent } from '../../shared/ui/icons/icons';
+import { formatFixedArguments, parseFixedArguments } from './fixed-arguments.helpers';
+import {
+  CustomHeaderRow,
+  MAX_CUSTOM_HEADERS,
+  customHeadersError,
+  customHeadersPayload,
+  rowsFromSavedNames
+} from './custom-headers.helpers';
 
 @Component({
   selector: 'app-integrations-connectors-tab',
   standalone: true,
-  imports: [CheckboxComponent, CommonModule, FormsModule, HelpHintComponent, TooltipDirective, EntityMarketplaceOutletComponent],
+  imports: [ButtonComponent, CheckboxComponent, IconButtonComponent, TrashIconComponent, CommonModule, FormsModule, HelpHintComponent, TooltipDirective, EntityMarketplaceOutletComponent],
   changeDetection: ChangeDetectionStrategy.Eager,
   templateUrl: './integrations-connectors-tab.component.html'
 })
@@ -54,7 +68,27 @@ export class IntegrationsConnectorsTabComponent implements OnInit {
   formClearOAuthClientSecret = signal(false);
   formOAuthScopes = signal('');
   formOAuthPKCEPolicy = signal<'required' | 'supported' | 'not_supported'>('supported');
+  /**
+   * How the OAuth sign-in is set up: read from the server (issue #517), or typed in. New
+   * connectors start automatic; a connector set up by hand stays manual until switched.
+   */
+  formOAuthSetup = signal<'auto' | 'manual'>('auto');
+  /** In automatic setup, whether the person has their own client ID to use. */
+  formOAuthOwnClient = signal(false);
+  discovery = signal<MCPServerOAuthDiscovery | null>(null);
+  discoveryState = signal<'idle' | 'checking' | 'found' | 'not_required' | 'failed'>('idle');
+  discoveryError = signal('');
   formDefaultEnabled = signal(false);
+  formAgentCanEnable = signal(false);
+  /** Fixed tool arguments as JSON text (issue #561); blank means none. */
+  formFixedArguments = signal('');
+  /** What turns nobody is watching may run on this connector (ADR 0x061). */
+  formUnattendedWrites = signal<MCPUnattendedWrites>('allow');
+  /** Interactive views (MCP Apps) shown for this connector; saved negated as views_disabled. */
+  formViewsEnabled = signal(true);
+  /** Custom request headers; saved values stay on the server (see CustomHeaderRow). */
+  formCustomHeaders = signal<CustomHeaderRow[]>([]);
+  readonly maxCustomHeaders = MAX_CUSTOM_HEADERS;
   rituals = signal<Ritual[]>([]);
   selectedRitualIds = signal<string[]>([]);
   testResult = signal<TestMCPServerConnectionResponse | null>(null);
@@ -64,16 +98,45 @@ export class IntegrationsConnectorsTabComponent implements OnInit {
   oauthRedirectUriState = signal<'idle' | 'loading' | 'loaded' | 'error'>('idle');
   redirectUriCopied = signal(false);
 
+  /** Why the fixed-arguments text can't be saved, or empty when it can. */
+  fixedArgumentsError = computed(() => {
+    const parsed = parseFixedArguments(this.formFixedArguments());
+    return parsed.ok ? '' : parsed.error;
+  });
+
+  /** Why the custom headers can't be saved, or empty when they can. */
+  customHeadersError = computed(() => customHeadersError(this.formCustomHeaders()));
+
+  /** Whether any header row still stands for a saved value, to explain the empty field. */
+  hasSavedCustomHeader = computed(() => this.formCustomHeaders().some((row) => !!row.savedName));
+
   canSave = computed(() => {
-    return this.formName().trim() !== '' &&
+    return this.fixedArgumentsError() === '' &&
+      this.customHeadersError() === '' &&
+      this.formName().trim() !== '' &&
       this.formDescription().trim() !== '' &&
       this.formServerURL().trim() !== '' &&
       !this.isSaving();
   });
 
-  canTest = computed(() => {
-    return this.formAuthMode() !== 'oauth' && this.formServerURL().trim() !== '' && !this.isTesting() && !this.isSaving();
+  /** An OAuth connector can be tested once it is signed in, with its token. */
+  canTestOAuth = computed(() => {
+    const editing = this.editingServer();
+    return !!editing && editing.auth_mode === 'oauth' && !!editing.oauth_has_access_token &&
+      this.formServerURL().trim() === editing.server_url;
   });
+
+  canTest = computed(() => {
+    return (this.formAuthMode() !== 'oauth' || this.canTestOAuth()) &&
+      this.formServerURL().trim() !== '' && !this.isTesting() && !this.isSaving();
+  });
+
+  /** Whether the client ID and secret fields show in automatic setup. */
+  showOwnClientFields = computed(() =>
+    this.formOAuthOwnClient() || this.discovery()?.registration === 'manual');
+
+  /** Whether the redirect URI shows: someone may have to register it with a provider. */
+  showRedirectUri = computed(() => this.formOAuthSetup() === 'manual' || this.showOwnClientFields());
 
   constructor() {
     // Fetched the first time the OAuth fields show, so header-token-only users never ask.
@@ -147,9 +210,38 @@ export class IntegrationsConnectorsTabComponent implements OnInit {
     this.formClearOAuthClientSecret.set(false);
     this.formOAuthScopes.set('');
     this.formOAuthPKCEPolicy.set('supported');
+    this.formOAuthSetup.set('auto');
+    this.formOAuthOwnClient.set(false);
+    this.clearDiscovery();
     this.formDefaultEnabled.set(false);
+    this.formAgentCanEnable.set(false);
+    this.formFixedArguments.set('');
+    this.setConnectorSettingsFor(null);
     this.selectedRitualIds.set([]);
     this.clearTestResult();
+  }
+
+  /** Loads the settings of ADR 0x061 into the form; null for a new connector's defaults. */
+  private setConnectorSettingsFor(server: MCPServer | null): void {
+    this.formUnattendedWrites.set(server?.unattended_writes ?? 'allow');
+    this.formViewsEnabled.set(!server?.views_disabled);
+    this.formCustomHeaders.set(rowsFromSavedNames(server?.custom_header_names));
+  }
+
+  addCustomHeader(): void {
+    if (this.formCustomHeaders().length >= MAX_CUSTOM_HEADERS) return;
+    this.formCustomHeaders.update((rows) => [...rows, { name: '', value: '' }]);
+    this.onFormValueChange();
+  }
+
+  removeCustomHeader(index: number): void {
+    this.formCustomHeaders.update((rows) => rows.filter((_, i) => i !== index));
+    this.onFormValueChange();
+  }
+
+  updateCustomHeader(index: number, field: 'name' | 'value', text: string): void {
+    this.formCustomHeaders.update((rows) => rows.map((row, i) => (i === index ? { ...row, [field]: text } : row)));
+    this.onFormValueChange();
   }
 
   startEdit(server: MCPServer): void {
@@ -169,7 +261,11 @@ export class IntegrationsConnectorsTabComponent implements OnInit {
         this.formClearOAuthClientSecret.set(false);
         this.formOAuthScopes.set((full.oauth_scopes || []).join(' '));
         this.formOAuthPKCEPolicy.set((full.oauth_pkce_policy || 'supported') as 'required' | 'supported' | 'not_supported');
+        this.setOAuthSetupFor(full);
         this.formDefaultEnabled.set(full.default_enabled);
+        this.formAgentCanEnable.set(!!full.agent_can_enable);
+        this.formFixedArguments.set(formatFixedArguments(full.fixed_arguments));
+        this.setConnectorSettingsFor(full);
         this.selectedRitualIds.set(full.ritual_ids ? [...full.ritual_ids] : []);
         this.clearTestResult();
       },
@@ -188,7 +284,11 @@ export class IntegrationsConnectorsTabComponent implements OnInit {
         this.formClearOAuthClientSecret.set(false);
         this.formOAuthScopes.set((server.oauth_scopes || []).join(' '));
         this.formOAuthPKCEPolicy.set((server.oauth_pkce_policy || 'supported') as 'required' | 'supported' | 'not_supported');
+        this.setOAuthSetupFor(server);
         this.formDefaultEnabled.set(server.default_enabled);
+        this.formAgentCanEnable.set(!!server.agent_can_enable);
+        this.formFixedArguments.set(formatFixedArguments(server.fixed_arguments));
+        this.setConnectorSettingsFor(server);
         this.selectedRitualIds.set(server.ritual_ids ? [...server.ritual_ids] : []);
         this.clearTestResult();
       }
@@ -258,6 +358,61 @@ export class IntegrationsConnectorsTabComponent implements OnInit {
     this.clearTestResult();
   }
 
+  /** The connector URL changed: what was read from the old one no longer applies. */
+  onServerURLChange(value: string): void {
+    this.formServerURL.set(value);
+    this.clearDiscovery();
+    this.clearTestResult();
+  }
+
+  setOAuthSetup(setup: 'auto' | 'manual'): void {
+    this.formOAuthSetup.set(setup);
+    this.clearTestResult();
+  }
+
+  /**
+   * Reads how to sign in to the connector from its server, to show before saving. Saving reads
+   * it again (and registers a client), so this is a preview, not a step the save depends on.
+   */
+  checkOAuth(): void {
+    const url = this.formServerURL().trim();
+    if (!url || this.discoveryState() === 'checking') return;
+    this.discoveryState.set('checking');
+    this.discoveryError.set('');
+    this.discovery.set(null);
+    this.mcpServerService.discoverOAuth(url).subscribe({
+      next: (d) => {
+        this.discovery.set(d);
+        this.discoveryState.set('found');
+      },
+      error: (err) => {
+        if (hasErrorCode(err, 'mcp_oauth_not_required')) {
+          this.discoveryState.set('not_required');
+        } else {
+          this.discoveryState.set('failed');
+        }
+        this.discoveryError.set(apiErrorMessage(err, "Couldn't read this server's sign-in settings."));
+      }
+    });
+  }
+
+  /** The server needs no sign-in: back to a header token, which may be left empty. */
+  useHeaderAuth(): void {
+    this.formAuthMode.set('header');
+    this.clearDiscovery();
+  }
+
+  registrationNote(d: MCPServerOAuthDiscovery): string {
+    switch (d.registration) {
+      case 'metadata_document':
+        return 'WhatIff identifies itself to this server with its own client description. Nothing to register.';
+      case 'dynamic':
+        return 'WhatIff registers itself with this server when you save. Nothing to set up.';
+      default:
+        return "This server can't register WhatIff by itself. Register an OAuth app with the provider, using the redirect URI below, and enter its client ID.";
+    }
+  }
+
   test(): void {
     if (!this.canTest()) return;
 
@@ -295,13 +450,20 @@ export class IntegrationsConnectorsTabComponent implements OnInit {
             auth_mode: this.formAuthMode(),
             authentication: this.formClearAuthentication() ? null : this.formAuthentication(),
             default_enabled: this.formDefaultEnabled(),
+            agent_can_enable: this.formAgentCanEnable(),
+            fixed_arguments: this.fixedArgumentsValue(),
+            unattended_writes: this.formUnattendedWrites(),
+            views_disabled: !this.formViewsEnabled(),
+            custom_headers: customHeadersPayload(this.formCustomHeaders()),
             ritual_ids: [...this.selectedRitualIds()],
-            oauth_auth_url: this.formOAuthAuthURL().trim() || undefined,
-            oauth_token_url: this.formOAuthTokenURL().trim() || undefined,
-            oauth_client_id: this.formOAuthClientID().trim() || undefined,
-            oauth_client_secret: this.formClearOAuthClientSecret() ? null : (this.formOAuthClientSecret().trim() || undefined),
-            oauth_scopes: this.formOAuthScopes().trim() === '' ? [] : this.formOAuthScopes().trim().split(/\s+/),
-            oauth_pkce_policy: this.formOAuthPKCEPolicy()
+            ...(this.autoOAuthOnUpdate(editing) ? this.autoOAuthFields() : {
+              oauth_auth_url: this.formOAuthAuthURL().trim() || undefined,
+              oauth_token_url: this.formOAuthTokenURL().trim() || undefined,
+              oauth_client_id: this.formOAuthClientID().trim() || undefined,
+              oauth_client_secret: this.formClearOAuthClientSecret() ? null : (this.formOAuthClientSecret().trim() || undefined),
+              oauth_scopes: this.formOAuthScopes().trim() === '' ? [] : this.formOAuthScopes().trim().split(/\s+/),
+              oauth_pkce_policy: this.formOAuthPKCEPolicy()
+            })
           };
           return this.mcpServerService.updateMCPServer(editing.id, payload);
         })()
@@ -313,12 +475,20 @@ export class IntegrationsConnectorsTabComponent implements OnInit {
             auth_mode: this.formAuthMode(),
             authentication: this.formAuthentication(),
             default_enabled: this.formDefaultEnabled(),
-            oauth_auth_url: this.formOAuthAuthURL().trim() || undefined,
-            oauth_token_url: this.formOAuthTokenURL().trim() || undefined,
-            oauth_client_id: this.formOAuthClientID().trim() || undefined,
-            oauth_client_secret: this.formOAuthClientSecret().trim() || undefined,
-            oauth_scopes: this.formOAuthScopes().trim() === '' ? [] : this.formOAuthScopes().trim().split(/\s+/),
-            oauth_pkce_policy: this.formOAuthPKCEPolicy()
+            agent_can_enable: this.formAgentCanEnable(),
+            ...(this.fixedArgumentsValue() ? { fixed_arguments: this.fixedArgumentsValue() } : {}),
+            // Like fixed_arguments, sent only when not the default.
+            ...(this.formUnattendedWrites() !== 'allow' ? { unattended_writes: this.formUnattendedWrites() } : {}),
+            ...(!this.formViewsEnabled() ? { views_disabled: true } : {}),
+            ...(this.formCustomHeaders().length ? { custom_headers: customHeadersPayload(this.formCustomHeaders()) } : {}),
+            ...(this.formAuthMode() === 'oauth' && this.formOAuthSetup() === 'auto' ? this.autoOAuthFields() : {
+              oauth_auth_url: this.formOAuthAuthURL().trim() || undefined,
+              oauth_token_url: this.formOAuthTokenURL().trim() || undefined,
+              oauth_client_id: this.formOAuthClientID().trim() || undefined,
+              oauth_client_secret: this.formOAuthClientSecret().trim() || undefined,
+              oauth_scopes: this.formOAuthScopes().trim() === '' ? [] : this.formOAuthScopes().trim().split(/\s+/),
+              oauth_pkce_policy: this.formOAuthPKCEPolicy()
+            })
           };
           return this.mcpServerService.createMCPServer(payload);
         })();
@@ -372,6 +542,9 @@ export class IntegrationsConnectorsTabComponent implements OnInit {
 
   authActionLabel(server: MCPServer): string {
     if ((server.auth_mode || 'header') !== 'oauth') return '';
+    // The server asked for access the sign-in didn't grant (MCPServerStatusNeedsMoreAccess on the
+    // server); reconnecting asks for it.
+    if (server.status === 'needs_more_access') return 'Reconnect for more access';
     return server.oauth_has_refresh_token || server.oauth_has_access_token ? 'Reauthenticate' : 'Authenticate';
   }
 
@@ -392,8 +565,48 @@ export class IntegrationsConnectorsTabComponent implements OnInit {
     });
   }
 
+  /** The parsed fixed arguments to send: an object, or null to have none (clears a saved one). */
+  private fixedArgumentsValue(): Record<string, unknown> | null {
+    const parsed = parseFixedArguments(this.formFixedArguments());
+    return parsed.ok ? parsed.value : null;
+  }
+
   private clearTestResult(): void {
     this.testResult.set(null);
+  }
+
+  private clearDiscovery(): void {
+    this.discovery.set(null);
+    this.discoveryState.set('idle');
+    this.discoveryError.set('');
+  }
+
+  /** Automatic for a connector whose sign-in was read from its server, manual otherwise. */
+  private setOAuthSetupFor(server: MCPServer): void {
+    this.formOAuthSetup.set(server.auth_mode !== 'oauth' || server.oauth_issuer ? 'auto' : 'manual');
+    this.formOAuthOwnClient.set(server.oauth_client_registration === 'manual' && !!server.oauth_issuer);
+    this.clearDiscovery();
+  }
+
+  /**
+   * Whether an update reads the sign-in from the server again: in automatic setup, when the
+   * connector is new to it, its URL changed, or the person checked the server again.
+   */
+  private autoOAuthOnUpdate(editing: MCPServer): boolean {
+    if (this.formAuthMode() !== 'oauth' || this.formOAuthSetup() !== 'auto') return false;
+    return editing.auth_mode !== 'oauth' || !editing.oauth_issuer ||
+      this.formServerURL().trim() !== editing.server_url || this.discoveryState() === 'found' ||
+      this.formOAuthOwnClient() !== (editing.oauth_client_registration === 'manual');
+  }
+
+  /** The fields an automatic setup sends: just the flag, and the person's own client if any. */
+  private autoOAuthFields(): Partial<CreateMCPServerRequest> {
+    const own = this.showOwnClientFields();
+    return {
+      oauth_auto: true,
+      oauth_client_id: own ? (this.formOAuthClientID().trim() || undefined) : undefined,
+      oauth_client_secret: own ? (this.formOAuthClientSecret().trim() || undefined) : undefined
+    };
   }
 
   private buildTestPayload(): TestMCPServerConnectionRequest {
@@ -405,6 +618,10 @@ export class IntegrationsConnectorsTabComponent implements OnInit {
 
     if (editing) {
       payload.connector_id = editing.id;
+    }
+    // Left out, the test uses the saved headers; sent when the form has some or removed them all.
+    if (this.formCustomHeaders().length || editing?.custom_header_names?.length) {
+      payload.custom_headers = customHeadersPayload(this.formCustomHeaders());
     }
 
     if (this.formClearAuthentication()) {

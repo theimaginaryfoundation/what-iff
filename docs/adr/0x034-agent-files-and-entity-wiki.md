@@ -139,6 +139,12 @@ The API is `GET /memory/entities` (`archived=true` for the archived ones), `PATC
 A user edit clears the "last written by" provenance.
 Creating entities from the UI is not in this change.
 
+`[[Name]]` links work outside entity pages too (issue #431): memory text (cards, the focus panel and the memory page) and formatted Markdown files (the file viewer and the editor's preview) show each link as a link to the entity's page, which is the Entities tab searched for the name (`/memories?status=entities&entity=Name`, the exact match first and outlined).
+`[[Name|shown text]]` names the entity Name and shows the other words; links in code are left as text.
+The UI looks the names up in one batch per tick with `POST /memory/entities/resolve` (live entities of any scope, matched by normalized key, cached for a minute), and a name with no live entity (never written, deleted, or archived) shows as plain text with a dotted underline and a "No entity named …" tooltip.
+Raw text views stay raw.
+The create_memory and agent_file_write tools mention the syntax, so agents use it there as they do in entity pages.
+
 ### 10. Containers stay private
 
 The private build adds `load_file_to_container`, which copies a file into the conversation's c4a container, and guidance that points agents at the container for anything beyond these basics (running code, transforming data, large edits).

@@ -22,6 +22,14 @@ const maxElicitationsPerTurn = 10
 // maxElicitationMessageChars bounds the server's message shown on the card.
 const maxElicitationMessageChars = 2000
 
+// attended reports whether a person can answer this turn: it has a prompt job (a web chat turn).
+// Relay turns, scheduled jobs and subagents are unattended. It decides both whether MCP servers
+// are told the turn can elicit and show views (sessionStateFromChatContext) and whether an
+// elicitation is actually asked (elicitationContext), so the claim and the behaviour agree.
+func (c *chatContext) attended() bool {
+	return c != nil && c.promptJob != nil
+}
+
 // mcpElicitor answers elicitation requests for one turn.
 type mcpElicitor struct {
 	a       *Agent
@@ -31,7 +39,7 @@ type mcpElicitor struct {
 // elicitationContext makes MCP tool calls on ctx ask the person when a server elicits, on a turn
 // someone can answer.
 func (a *Agent) elicitationContext(ctx context.Context, chatCtx *chatContext) context.Context {
-	if chatCtx == nil || chatCtx.promptJob == nil {
+	if !chatCtx.attended() {
 		return ctx
 	}
 	return mcpclient.WithElicitationHandler(ctx, &mcpElicitor{a: a, chatCtx: chatCtx})

@@ -18,11 +18,13 @@ package plugins
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/gorilla/mux"
 	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
+	"github.com/theimaginaryfoundation/what-iff/internal/providerconnections"
 	"github.com/theimaginaryfoundation/what-iff/internal/storage"
 	"go.uber.org/zap"
 )
@@ -60,11 +62,47 @@ type Deps struct {
 	// messages from outside the app (another chat service, say). It is nil when
 	// the server was built without an agent; callers must check before use.
 	Turns TurnStarter
+	// TurnRevisions takes a turn back or answers it again, for plugins that start
+	// turns through Turns. It is nil when the server was built without an agent;
+	// callers must check before use.
+	TurnRevisions TurnReviser
 	// Attachments saves a file to one of a user's chats, for plugins that receive
 	// files from outside the app (a picture posted in another chat service, say).
 	// The attachment it returns goes on the UserTurn's message. It is nil when the
 	// server was built without an agent; callers must check before use.
 	Attachments AttachmentIngester
+	// ProviderConnections manages a user's provider connections (ADR 0x027) for
+	// a plugin that provisions them on the user's behalf, from a backend that
+	// holds its users' keys, say. It checks a connection exactly as the routes
+	// do and keeps to the deployment's address policy. Where the deployment
+	// supplies the keys, it refuses connections to the built-in providers,
+	// whose models would run on the deployment's keys.
+	ProviderConnections *providerconnections.Provisioner
+	// AccountDeletion schedules and restores account deletions without the owner's emailed code,
+	// for a plugin entitled to decide for accounts it manages (a partner deleting a user it
+	// provisioned). Nil when the server has none; callers must check before use.
+	AccountDeletion AccountDeleter
+	// Completions makes one stateless model call on a user's behalf (messages in,
+	// text out; no chat, memory or tools), for plugins that offer model access
+	// outside a conversation. It is nil when the server was built without an
+	// agent; callers must check before use.
+	Completions Completer
+}
+
+// AccountDeleter schedules an account's deletion after the grace period, locking it at once, and
+// restores it until it is purged (internal/accountdeletion.Service).
+type AccountDeleter interface {
+	ScheduleWithoutCode(ctx context.Context, userID uuid.UUID) (time.Time, error)
+	Restore(ctx context.Context, userID uuid.UUID) error
+}
+
+// Completer makes one stateless model call as a user, on a model the user may use, through
+// the same provider paths and metering a chat turn on that model gets (models.CompletionRequest).
+// The errors are the agent's: models.ErrInvalidCompletionRequest, agent.ErrTurnModelUnavailable,
+// agent.ErrCompletionModelUnreachable, agent.ErrQuotaExceeded and *agent.CompletionCallError;
+// anything else is an internal failure.
+type Completer interface {
+	Complete(ctx context.Context, req models.CompletionRequest) (*models.Completion, error)
 }
 
 // UserTurn is one message to answer as if the user had sent it in the app.
@@ -92,6 +130,40 @@ type UserTurn struct {
 // does not belong to UserID is not found.
 type TurnStarter interface {
 	StartUserTurn(ctx context.Context, turn UserTurn) (*models.ChatMessageResponse, error)
+}
+
+// TurnRegeneration answers a saved user message again (TurnReviser.RegenerateTurn).
+type TurnRegeneration struct {
+	// UserID owns the chat. The run, and its metering, are this user's.
+	UserID uuid.UUID
+	// Timezone is the user's IANA timezone, as for UserTurn. Empty means the server default.
+	Timezone string
+	// UserMessageID is the user message whose turn is regenerated: the latest in its chat.
+	UserMessageID uuid.UUID
+	// Options are the new run's per-turn options; nil runs it as an ordinary turn.
+	Options *models.TurnOptions
+	// Source names the plugin, for the meter, as for UserTurn. Empty means "plugin".
+	Source string
+}
+
+// TurnReviser takes a turn back (supersedes it) or regenerates its reply, the way
+// agent.SupersedeTurn and agent.RegenerateTurn do: superseded messages are kept,
+// but left out of the model's context and of message listings. Only the latest
+// turn in a chat can be revised, and the errors are the agent's
+// (agent.ErrTurnNotLatest and the rest; datastore.ErrChatMessageNotFound for a
+// message that is not the user's).
+type TurnReviser interface {
+	// SupersedeTurn takes back the turn userMessageID starts and stops the
+	// turn's own runs that are still going (not other runs in the chat); a
+	// reply one of them saves while it winds down is not live. Taking back a
+	// turn already taken back succeeds.
+	SupersedeTurn(ctx context.Context, userID, userMessageID uuid.UUID) error
+	// RegenerateTurn supersedes the turn's replies and answers its user message
+	// again, with turn.Options (they are not stored: pass the turn's pre/post
+	// context and the rest again). One run at a time: while a run of the turn is
+	// unfinished, a regenerate is agent.ErrTurnRunning. The response carries the
+	// user message id and the new job id.
+	RegenerateTurn(ctx context.Context, turn TurnRegeneration) (*models.ChatMessageResponse, error)
 }
 
 // AttachmentUpload is one file to save to a chat.

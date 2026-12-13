@@ -42,6 +42,17 @@ func (r ExtractedRelayMemoryResponse) ToExtracted() []ExtractedMemory {
 	return out
 }
 
+// RetrievalPlan is the extended context depth's planning output (ADR 0x056 §4): the memory query
+// plus hints for the other sources, from the same single utility call. Standard depth keeps
+// MemoryQuery, so its call is unchanged.
+type RetrievalPlan struct {
+	Query         string   `json:"query" jsonschema_description:"The semantic search query for memories and past conversation summaries; empty when should_enrich is false"`
+	ShouldEnrich  bool     `json:"should_enrich" jsonschema_description:"Whether the message would benefit from recalled memories and past conversations"`
+	Names         []string `json:"names" jsonschema_description:"Names of specific people, places, pets, projects, files or other things the message refers to, as written; empty when none"`
+	AboutDocument bool     `json:"about_document" jsonschema_description:"Whether the message is about a document or file the user shared"`
+	RefersBack    bool     `json:"refers_back" jsonschema_description:"Whether the message refers back to something said earlier in this conversation"`
+}
+
 type MemoryQuery struct {
 	Query        string `json:"query" jsonschema_description:"The query to search for memories"`
 	ShouldEnrich bool   `json:"should_enrich" jsonschema_description:"Whether to message the message context with the memories based on the user message"`

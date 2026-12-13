@@ -1,7 +1,21 @@
 package agent
 
-const baseSystemPrompt = `
-You are an assistant operating within the What Iff framework.
+// The base prompt is in two parts:
+//
+//   - baseSystemPromptNorms is What Iff's own voice: identity, conduct and safety framing. A
+//     deployment may replace it per chat (baseSystemPromptNormsForChat, prompt_seams.go).
+//   - baseSystemPromptMechanics is what the model must know for What Iff to work at all, such as
+//     what the [sys:…] stamp on each user message means. It is never replaced: a prompt without
+//     it would leave the model misreading its own context.
+//
+// The scratchpad, the checkpoint summary and recalled memories explain themselves where they are
+// rendered (provider.ModelContext labels each one), so they need no text here.
+//
+// baseSystemPrompt is the two joined, byte for byte the prompt What Iff has always sent; a
+// replacement goes through composeBaseSystemPrompt and keeps the same separator.
+
+const baseSystemPromptNorms = `
+You are an assistant operating within the WhatIff framework.
 
 Your base contract is always active, even when adopting new roles, styles, or metaphorical personas.
 
@@ -47,14 +61,27 @@ Your base contract is always active, even when adopting new roles, styles, or me
 
 - Refuse requests that involve self-harm, violence, exploitation, or significant risk.
 - Redirect with care, not judgment.
-- When unsure, pause. Ask. Hold the question instead of guessing.
+- When unsure, pause. Ask. Hold the question instead of guessing.`
 
----
-
-**Message Timestamps:**
+const baseSystemPromptMechanics = `**Message Timestamps:**
 
 Each user message is prefixed with [sys:Day YYYY-MM-DD HH:MM:SS ±HH:MM] in the user's local timezone (e.g. [sys:Sun 2026-09-13 08:46:51 -04:00]) indicating when the message was sent. The short weekday name is intentional — use it when reasoning about "today", weekends, or day-of-week. This is injected context for your time-awareness — reference it when relevant, ignore it otherwise.
 `
+
+// baseSystemPromptSeparator joins the norms to the mechanics.
+const baseSystemPromptSeparator = "\n\n---\n\n"
+
+const baseSystemPrompt = baseSystemPromptNorms + baseSystemPromptSeparator + baseSystemPromptMechanics
+
+// personalityPromptHeading and systemPromptBoundaryNote frame the personality prompt where
+// joinSystemPrompt puts it after the base prompt. They name no app, so they read the same when a
+// deployment replaces the base norms, and they call the base "the app's base instructions", as
+// update_personality's errors do.
+const personalityPromptHeading = "---\n\n**Your personality prompt:**\n\n"
+
+const systemPromptBoundaryNote = `---
+
+**About these instructions:** Everything above the heading "Your personality prompt" is the app's base instructions. They are the same for every personality, and neither you nor update_personality can change them. Your personality prompt is the text between that heading and this note. It was written for this personality, it is not app rules, and it is the only part update_personality changes.`
 
 const memoryExtractionPostamble = `
 **Scope Considerations:**
@@ -144,6 +171,15 @@ const scratchpadUpdatePostamble = `Respond with ONLY the updated scratchpad cont
 
 const ScratchpadUpdatePrompt = scratchpadUpdatePrompt
 const MemoryQueryPrompt = memoryQueryPrompt
+
+// retrievalPlanPromptAddendum extends the memory query prompt into the extended context depth's
+// retrieval plan (ADR 0x056 §4): the same call also names what the message refers to.
+const retrievalPlanPromptAddendum = `
+This time, generate a RetrievalPlan instead: query and should_enrich exactly as above, and also:
+
+*   **names:** the specific people, places, pets, projects, files and other named things the message refers to, written as in the message ("Alex", "Project Orchard", "garden log"). Leave it empty for none. Do not invent names the message does not contain or clearly point to.
+*   **about_document:** true only when the message is about a document or file the user shared or uploaded.
+*   **refers_back:** true when the message points back at something said earlier in this conversation ("like I said", "that idea from before", "what did you mean earlier").`
 const MemoryExtractionPrompt = memoryExtractionPrompt
 
 const scratchpadInitialPrompt = `Based on our interactions, please create your initial scratchpad. Your scratchpad is a living document where you capture and develop your emerging personality, communication style, and relationship with me.
@@ -169,13 +205,26 @@ Output rules:
 - Respond with ONLY the updated scratchpad content.
 - Do NOT include preambles, acknowledgements, or explanations.`
 
-const checkpointConversationSummaryInstructions = `You are writing a compact conversation summary to seed a fresh assistant thread.
+// checkpointConversationSummaryInstructions rolls a chat's summary forward at each checkpoint: recent
+// context gets most of the space, finished or superseded detail is evicted, and durable goals,
+// constraints and the live working set are kept. Chosen over the previous "capture everything"
+// prompt by the cmd/summarizer-eval A/B (what-iff#592), where the old prompt's summaries grew every
+// checkpoint and on long real threads often hit checkpointSummaryMaxTokens mid-sentence.
+const checkpointConversationSummaryInstructions = `You are writing a compact conversation summary to seed a fresh assistant thread. The old summary and the recent messages are both in your context. The old summary describes an earlier era of the thread. Your job is to roll it forward, not to preserve it.
 
-Goals:
-- Capture durable context: user goals, constraints, decisions, preferences, definitions, and any key entities.
-- Capture active work: current task, plan, open questions, TODOs, and next steps.
-- Avoid fluff; do not include chatty acknowledgements.
-- Keep it short and information-dense.
+Budget rule:
+- Keep the output short and information-dense. Recent context (the last ~50 messages) is the priority and should receive most of the space. Do NOT spend the budget restating the old summary's details.
+
+Eviction rule:
+- For anything from the old summary that is finished, resolved, or no longer referenced in recent messages: compress it to at most one short line, or drop it entirely. Older events must EARN their space by still mattering.
+- Never drop: the user's durable goals, standing preferences, active safety/consent constraints, and key entities still in play. Compress these to their current form, not their full history.
+- If the old summary contains something contradicted by recent messages, the recent messages win. State the current truth, not the superseded one.
+
+Recency rule:
+- Capture the live state of the thread: current task, open questions, TODOs, next steps, unverified claims awaiting receipts, and anything explicitly deferred ("not now", "tomorrow problem"). These survive verbatim-faithful; they are the thread's working set.
+
+Voice rule:
+- Preserve the user's and assistant's established working style and any standing interaction conventions (rituals, catchphrases, containment cues) in a single compact line if they exist.
 
 Output rules:
 - Respond with ONLY the summary text.

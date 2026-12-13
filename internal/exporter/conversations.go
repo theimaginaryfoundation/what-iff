@@ -39,6 +39,20 @@ type ConversationInput struct {
 	// ReasoningEffort / AgentLoop are the thread's turn settings (ADR 0x026); empty is not set.
 	ReasoningEffort string
 	AgentLoop       string
+	// SandboxScratchpads are a sandboxed chat's own scratchpads, one per personality it ran as.
+	SandboxScratchpads []SandboxScratchpadInput
+}
+
+// SandboxScratchpadInput is the scratchpad a personality keeps inside one sandboxed chat.
+type SandboxScratchpadInput struct {
+	PersonalityID uuid.UUID
+	Content       string
+}
+
+// exportSandboxScratchpad is a SandboxScratchpadInput as written to conversations.json.
+type exportSandboxScratchpad struct {
+	PersonalityID uuid.UUID `json:"personality_id"`
+	Content       string    `json:"content"`
 }
 
 // MessageInput is one user/assistant message. Non-chat roles (system/tool) are filtered upstream.
@@ -68,6 +82,8 @@ type exportConversation struct {
 	// Omitted when not set, so exports of threads without turn settings look as before.
 	WhatiffReasoningEffort string `json:"whatiff_reasoning_effort,omitempty"`
 	WhatiffAgentLoop       string `json:"whatiff_agent_loop,omitempty"`
+	// A sandboxed thread's own scratchpads (one per personality); omitted when it has none.
+	WhatiffSandboxScratchpads []exportSandboxScratchpad `json:"whatiff_sandbox_scratchpads,omitempty"`
 }
 
 type exportChatMessage struct {
@@ -120,6 +136,7 @@ type ParsedConversation struct {
 	WhatiffContextScope             string
 	WhatiffReasoningEffort          string
 	WhatiffAgentLoop                string
+	WhatiffSandboxScratchpads       []SandboxScratchpadInput
 }
 
 // ParsedMessage is one decoded message; Sender is "human" or "assistant".
@@ -157,6 +174,7 @@ func ParseConversations(data []byte) ([]ParsedConversation, error) {
 			WhatiffContextScope:             c.WhatiffContextScope,
 			WhatiffReasoningEffort:          c.WhatiffReasoningEffort,
 			WhatiffAgentLoop:                c.WhatiffAgentLoop,
+			WhatiffSandboxScratchpads:       parsedSandboxScratchpads(c.WhatiffSandboxScratchpads),
 		})
 	}
 	return out, nil
@@ -281,7 +299,33 @@ func projectConversation(c ConversationInput) (exportConversation, bool) {
 		WhatiffContextScope:             exportedContextScope(c.ContextScope),
 		WhatiffReasoningEffort:          c.ReasoningEffort,
 		WhatiffAgentLoop:                c.AgentLoop,
+		WhatiffSandboxScratchpads:       exportedSandboxScratchpads(c.SandboxScratchpads),
 	}, true
+}
+
+// exportedSandboxScratchpads writes the non-empty scratchpads ordered by personality, so identical
+// account state exports byte-identically; nil when there are none.
+func exportedSandboxScratchpads(in []SandboxScratchpadInput) []exportSandboxScratchpad {
+	var out []exportSandboxScratchpad
+	for _, s := range in {
+		if s.Content == "" {
+			continue
+		}
+		out = append(out, exportSandboxScratchpad{PersonalityID: s.PersonalityID, Content: s.Content})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].PersonalityID.String() < out[j].PersonalityID.String() })
+	return out
+}
+
+func parsedSandboxScratchpads(in []exportSandboxScratchpad) []SandboxScratchpadInput {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]SandboxScratchpadInput, len(in))
+	for i, s := range in {
+		out[i] = SandboxScratchpadInput{PersonalityID: s.PersonalityID, Content: s.Content}
+	}
+	return out
 }
 
 // exportedContextScope is the scope written to an export: nothing for the account default, so

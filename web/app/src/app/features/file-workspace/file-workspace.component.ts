@@ -30,18 +30,24 @@ import {
   DownloadIconComponent,
   EditIconComponent,
   ExpandIconComponent,
+  LinkIconComponent,
   XIconComponent,
 } from '../../shared/ui/icons/icons';
 import { ModalComponent } from '../../shared/ui/modal/modal.component';
 import { TooltipDirective } from '../../shared/ui/tooltip/tooltip.directive';
 import { CommentAgentService } from '../office/comments/comment-agent.service';
 import { CommentsPanelState } from '../office/comments/comments-panel-state.service';
-import { COMMENT_SAVER, CommentSaveResult, CommentSaver, FileEditor } from './editors/file-editor';
+import { COMMENT_SAVER, CommentSaveResult, CommentSaver, FileEditor, WORKSPACE_CONTEXT, WorkspaceContext } from './editors/file-editor';
 import { ImageMarkupComponent, MarkupResult } from './markup/image-markup.component';
 import { galleryDisplayBaseName, galleryFilenameFromBaseName } from '../gallery/helpers/gallery-filename.helpers';
 import { FilePreviewKind, fileTypeLabel, previewKindFor } from '../gallery/helpers/file-preview.helpers';
 import { folderLabel, folderPathError, normalizeFolderPath } from '../gallery/helpers/gallery-folder.helpers';
 import { formatSource, sourceForImage } from '../gallery/helpers/image-source.helpers';
+import { ShareLinkService } from '../../core/services/share-link.service';
+import { ShareDialogComponent } from '../sharing/share-dialog.component';
+import { isShareable } from '../sharing/sharing.helpers';
+import { FolderFiles } from '../web-preview/folder-files.service';
+import { projectPageOf } from '../web-preview/project-page';
 import { FileWorkspaceService } from './file-workspace.service';
 import { EDITOR_LOADER, VIEWER_LOADER, hasEditor, viewerFor } from './viewers/registry';
 
@@ -73,14 +79,19 @@ const MARKUP_TYPES = new Set(['image/png', 'image/jpeg', 'image/jpg', 'image/web
     XIconComponent,
     ModalComponent,
     ImageMarkupComponent,
+    LinkIconComponent,
+    ShareDialogComponent,
   ],
   templateUrl: './file-workspace.component.html',
   styleUrl: './file-workspace.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
   // The viewer it hosts saves comments made while viewing through it (ADR 0x045).
-  providers: [{ provide: COMMENT_SAVER, useExisting: forwardRef(() => FileWorkspaceComponent) }],
+  providers: [
+    { provide: COMMENT_SAVER, useExisting: forwardRef(() => FileWorkspaceComponent) },
+    { provide: WORKSPACE_CONTEXT, useExisting: forwardRef(() => FileWorkspaceComponent) },
+  ],
 })
-export class FileWorkspaceComponent implements CommentSaver {
+export class FileWorkspaceComponent implements CommentSaver, WorkspaceContext {
   private readonly files = inject(FileAttachmentService);
   private readonly confirmationService = inject(ConfirmationService);
   private readonly workspace = inject(FileWorkspaceService);
@@ -143,6 +154,21 @@ export class FileWorkspaceComponent implements CommentSaver {
     const source = sourceForImage(file);
     return source === 'unknown' ? '' : formatSource(source);
   });
+
+  /**
+   * The page of the project this file is part of (ADR 0x050 §2), so a script or stylesheet opens
+   * the page it builds; null while looking, or when there is none.
+   */
+  readonly projectPage = signal<FileAttachment | null>(null);
+  private readonly shareLinks = inject(ShareLinkService);
+  /**
+   * Whether the file can be shared (ADR 0x051): a build with a share site, and a kind the share
+   * site shows. Every file the workspace opens is the user's (the server checks again); a phone
+   * can share too, as sharing changes nothing in the file.
+   */
+  readonly canShare = computed(() => this.shareLinks.enabled && isShareable(this.file()));
+  readonly shareOpen = signal(false);
+  private readonly folders = inject(FolderFiles);
 
   readonly state = signal<LoadState>('idle');
   readonly blob = signal<Blob | null>(null);
@@ -232,6 +258,17 @@ export class FileWorkspaceComponent implements CommentSaver {
         }),
       );
       onCleanup(() => subscription.unsubscribe());
+    });
+    effect(onCleanup => {
+      const file = this.file();
+      const chatId = this.chatId();
+      let current = true;
+      onCleanup(() => (current = false));
+      untracked(() => this.projectPage.set(null));
+      void projectPageOf(file, this.folders, chatId).then(
+        page => current && this.projectPage.set(page),
+        () => undefined,
+      );
     });
     // A new blob (after a save or a reload) or new metadata reaches the open editor.
     effect(() => {
@@ -510,6 +547,12 @@ export class FileWorkspaceComponent implements CommentSaver {
   private readonly commentAgent = inject(CommentAgentService);
   /** Whether the agent of the chat the file is open in may change it (the user mentioned it in a comment on it there). */
   readonly agentMayEdit = signal(false);
+  /** Opens the project's page in place of this file. */
+  openProjectPage(): void {
+    const page = this.projectPage();
+    if (page) this.workspace.requestOpen(page.id);
+  }
+
   readonly agentName = computed(() => this.commentAgent.agent()?.name ?? 'The agent');
   private readonly loadAgentGrant = effect(onCleanup => {
     const chatId = this.chatId();

@@ -4,7 +4,7 @@ import { Observable, throwError } from 'rxjs';
 import { catchError } from 'rxjs/operators';
 import { environment } from '../../../environments/environment';
 import { PaginatedResponse } from '../models/common.model';
-import { apiErrorMessage } from '../utils/api-error.helpers';
+import { apiErrorEnvelope, apiErrorMessage, hasErrorCode } from '../utils/api-error.helpers';
 import {
   AgentJob,
   AgentJobFilters,
@@ -14,6 +14,53 @@ import {
   UpdateAgentJobRequest,
   UpdateAgentJobStatusRequest
 } from '../models/agent-job.model';
+
+/**
+ * The message for a failed "Run now". A run refused by the per-user job run limit
+ * (429 `job_run_limit_reached`) names the reset time in the viewer's own clock,
+ * read from `details.retry_at`; the server's message (which uses UTC) is the
+ * fallback when it has no reset time. Only `retry_at` is read from the details.
+ * Every other failure uses the envelope's message, as the other calls here do.
+ */
+export function runNowErrorMessage(error: unknown, locale?: string, now: Date = new Date()): string {
+  if (hasErrorCode(error, 'job_run_limit_reached')) {
+    const details = apiErrorEnvelope(error)?.details;
+    const raw = details && typeof details === 'object' ? (details as { retry_at?: unknown }).retry_at : undefined;
+    const retryAt = typeof raw === 'string' ? new Date(raw) : null;
+    if (retryAt && !Number.isNaN(retryAt.getTime())) {
+      return `Job run limit reached — try again at ${retryAtLabel(retryAt, now, locale)}.`;
+    }
+  }
+  return apiErrorMessage(error, 'Failed to run job now');
+}
+
+/**
+ * The reset time as shown to the viewer: rounded up to the next whole minute, so
+ * a retry at the time shown is past the reset, with the date added when the reset
+ * is not today (refused at 23:50 with a reset at 00:12 reads "Nov 4, 12:12 AM").
+ */
+export function retryAtLabel(retryAt: Date, now: Date, locale?: string): string {
+  const shown = new Date(Math.ceil(retryAt.getTime() / 60_000) * 60_000);
+  const sameDay = shown.getFullYear() === now.getFullYear()
+    && shown.getMonth() === now.getMonth()
+    && shown.getDate() === now.getDate();
+  const options: Intl.DateTimeFormatOptions = sameDay
+    ? { hour: 'numeric', minute: '2-digit' }
+    : { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' };
+  return shown.toLocaleString(locale ?? [], options);
+}
+
+/**
+ * A catchError handler that logs the failure like every AgentJob call does and
+ * rethrows it as an Error carrying `toMessage(error)`.
+ */
+function serviceErrorHandler(toMessage: (error: HttpErrorResponse) => string): (error: HttpErrorResponse) => Observable<never> {
+  return (error: HttpErrorResponse) => {
+    const errorMessage = toMessage(error);
+    console.error('AgentJob Service Error:', errorMessage);
+    return throwError(() => new Error(errorMessage));
+  };
+}
 
 @Injectable({
   providedIn: 'root'
@@ -67,7 +114,7 @@ export class AgentJobService {
 
   runNow(id: string): Observable<{ status: string }> {
     return this.http.post<{ status: string }>(`${this.apiUrl}/${id}/run`, {})
-      .pipe(catchError(this.handleError));
+      .pipe(catchError(serviceErrorHandler((error) => runNowErrorMessage(error))));
   }
 
   addRitual(jobId: string, ritualId: string): Observable<void> {
@@ -80,11 +127,6 @@ export class AgentJobService {
       .pipe(catchError(this.handleError));
   }
 
-  private handleError(error: HttpErrorResponse): Observable<never> {
-    const errorMessage = apiErrorMessage(error, 'An error occurred');
-
-    console.error('AgentJob Service Error:', errorMessage);
-    return throwError(() => new Error(errorMessage));
-  }
+  private handleError = serviceErrorHandler((error) => apiErrorMessage(error, 'An error occurred'));
 }
 

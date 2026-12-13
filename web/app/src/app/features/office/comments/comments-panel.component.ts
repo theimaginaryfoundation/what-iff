@@ -85,7 +85,8 @@ export class CommentsPanelComponent {
   /** Said when there are no threads, about how to start one. */
   readonly emptyHint = input('Select something and choose Comment to start a thread.');
 
-  readonly select = output<string>();
+  /** Not `select`: an output named like a DOM event also binds that native event, which bubbles from text inputs. */
+  readonly selectThread = output<string>();
   readonly create = output<CommentDraft>();
   readonly cancelDraft = output<void>();
   readonly reply = output<ReplyEvent>();
@@ -118,7 +119,7 @@ export class CommentsPanelComponent {
       if (!focus || !this.threads().some(t => t.id === focus)) return;
       untracked(() => {
         this.panelState.focus.set(null);
-        this.select.emit(focus);
+        this.selectThread.emit(focus);
       });
     });
     effect(() => {
@@ -173,12 +174,12 @@ export class CommentsPanelComponent {
   }
 
   protected onSelect(thread: CommentThread<unknown>): void {
-    if (thread.id !== this.activeId()) this.select.emit(thread.id);
+    if (thread.id !== this.activeId()) this.selectThread.emit(thread.id);
   }
 
   protected startReply(threadId: string): void {
     this.replying.set(threadId);
-    this.select.emit(threadId);
+    this.selectThread.emit(threadId);
   }
 
   protected postReply(threadId: string, draft: CommentDraft): void {

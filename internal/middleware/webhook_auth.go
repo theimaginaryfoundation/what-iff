@@ -6,6 +6,7 @@ package middleware
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"slices"
 	"strings"
@@ -44,6 +45,13 @@ func WebhookAuthMiddleware(store webhookTokenAuthenticator, logger *zap.Logger) 
 				if err == datastore.ErrWebhookTokenInvalid {
 					handlerutils.RespondWithError(w, logger, http.StatusUnauthorized, handlerutils.CodeNotSet,
 						"Invalid webhook token", nil)
+					return
+				}
+				if errors.Is(err, datastore.ErrAccountPendingDeletion) {
+					// The token's account is locked for deletion: its tokens are paused until the
+					// owner restores it, and deleted with it otherwise.
+					handlerutils.RespondWithError(w, logger, http.StatusForbidden, models.ErrCodeAccountPendingDeletion,
+						"This token's account is scheduled for deletion", nil)
 					return
 				}
 				logger.Error("failed to authenticate webhook token", zap.Error(err))

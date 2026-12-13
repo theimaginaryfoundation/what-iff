@@ -25,6 +25,8 @@
 
 .files-tab__actions {
   display: flex;
+  // Wrap rather than run past the 320px side panel at a larger text size.
+  flex-wrap: wrap;
   gap: 0.5rem;
 }
 

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"mime"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
+	"github.com/theimaginaryfoundation/what-iff/internal/netguard"
 	"go.uber.org/zap"
 )
 
@@ -39,11 +41,21 @@ type ConnectorTool struct {
 	Required        []string
 	// UIResourceURI is the tool's MCP App view (ui://), when it has one (ADR 0x042).
 	UIResourceURI string
+	// ReadOnly and NonDestructive are the server's annotations (readOnlyHint true,
+	// destructiveHint false), read only to restrict unattended turns (ADR 0x061 §1). Both are
+	// false when the server says nothing, which the spec reads as a destructive write.
+	ReadOnly       bool
+	NonDestructive bool
 }
 
 type DiscoveryResult struct {
 	Tools  []ConnectorTool
 	Errors map[uuid.UUID]string
+	// Cut is, for each connector whose tools/list stopped at a cap, how many tools were kept.
+	Cut map[uuid.UUID]int
+	// NeedScopes is, for each connector whose server refused discovery for lack of access
+	// (InsufficientScopeError), the scopes it says it needs.
+	NeedScopes map[uuid.UUID][]string
 }
 
 type Client struct {
@@ -62,13 +74,20 @@ type cacheEntry struct {
 	// tools are the tools the model may call (a tool visible only to apps is left out).
 	tools []ConnectorTool
 	// meta is every tool's MCP App metadata by its own name, app-only tools included.
-	meta    map[string]toolUIMeta
+	meta map[string]toolUIMeta
+	// defs is every tool's definition by its own name, for an MCP App view's toolInfo.
+	defs map[string]AppToolDefinition
+	// cut is whether tools/list stopped at a cap.
+	cut     bool
 	expires time.Time
 }
 
+// New builds a client. A nil httpClient means a public-addresses-only one
+// (netguard.PublicOnlyControl): connector URLs are user-chosen, so the default fails closed, and
+// only an explicit client (a local-development opt-in, or a test's loopback server) widens it.
 func New(httpClient *http.Client, logger *zap.Logger) *Client {
 	if httpClient == nil {
-		httpClient = &http.Client{Timeout: 15 * time.Second}
+		httpClient = netguard.NewHTTPClient(netguard.PublicOnlyControl, 15*time.Second)
 	}
 	if logger == nil {
 		logger = zap.NewNop()
@@ -85,9 +104,24 @@ func New(httpClient *http.Client, logger *zap.Logger) *Client {
 }
 
 func (c *Client) Invalidate(connectorID uuid.UUID) {
+	prefix := connectorID.String() + discoveryCacheDelimiter
 	c.mu.Lock()
-	delete(c.cache, connectorID.String())
+	for k := range c.cache {
+		if strings.HasPrefix(k, prefix) {
+			delete(c.cache, k)
+		}
+	}
 	c.mu.Unlock()
+}
+
+// discoveryCacheDelimiter separates a discovery-cache key's connector ID from its features.
+const discoveryCacheDelimiter = "|"
+
+// discoveryCacheKey is server's discovery-cache entry for a turn with sessions' features: a server
+// may list its tools differently for a client that shows views, so one turn's list is never reused
+// by another kind. Invalidate drops every entry whose key starts with the ID and the delimiter.
+func discoveryCacheKey(server *models.MCPServer, sessions SessionState) string {
+	return server.ID.String() + discoveryCacheDelimiter + serverFeatures(server, sessions).encode()
 }
 
 // SessionState holds per-request-flow MCP session IDs. Callers should scope it
@@ -103,7 +137,7 @@ func (c *Client) ProbeConnection(ctx context.Context, server *models.MCPServer) 
 	if server == nil {
 		return 0, fmt.Errorf("server is required")
 	}
-	tools, err := c.listToolsRPC(ctx, server, make(SessionState))
+	tools, _, err := c.listToolsRPC(ctx, server, make(SessionState))
 	if err != nil {
 		return 0, err
 	}
@@ -116,8 +150,10 @@ func (c *Client) DiscoverTools(ctx context.Context, userID uuid.UUID, servers []
 
 func (c *Client) DiscoverToolsWithSessionState(ctx context.Context, userID uuid.UUID, servers []*models.MCPServer, sessions SessionState) (DiscoveryResult, error) {
 	res := DiscoveryResult{
-		Tools:  make([]ConnectorTool, 0),
-		Errors: make(map[uuid.UUID]string),
+		Tools:      make([]ConnectorTool, 0),
+		Errors:     make(map[uuid.UUID]string),
+		Cut:        make(map[uuid.UUID]int),
+		NeedScopes: make(map[uuid.UUID][]string),
 	}
 	eligibleConnectors := 0
 	for _, s := range servers {
@@ -129,10 +165,17 @@ func (c *Client) DiscoverToolsWithSessionState(ctx context.Context, userID uuid.
 			continue
 		}
 		eligibleConnectors++
-		tools, err := c.discoverConnectorTools(ctx, userID, s, sessions)
+		tools, cut, err := c.discoverConnectorTools(ctx, userID, s, sessions)
 		if err != nil {
 			res.Errors[s.ID] = err.Error()
+			var scopeErr *InsufficientScopeError
+			if errors.As(err, &scopeErr) {
+				res.NeedScopes[s.ID] = scopeErr.Scopes
+			}
 			continue
+		}
+		if cut {
+			res.Cut[s.ID] = len(tools)
 		}
 		res.Tools = append(res.Tools, tools...)
 	}
@@ -148,33 +191,38 @@ func connectorEligible(s *models.MCPServer) bool {
 		status = models.MCPServerStatusActive
 	}
 	switch status {
-	case models.MCPServerStatusActive, models.MCPServerStatusExpiring, models.MCPServerStatusRefreshError:
+	case models.MCPServerStatusActive, models.MCPServerStatusExpiring, models.MCPServerStatusRefreshError,
+		models.MCPServerStatusNeedsMoreAccess:
 		return true
 	default:
 		return false
 	}
 }
 
-func (c *Client) discoverConnectorTools(ctx context.Context, userID uuid.UUID, server *models.MCPServer, sessions SessionState) ([]ConnectorTool, error) {
-	cacheKey := server.ID.String()
+func (c *Client) discoverConnectorTools(ctx context.Context, userID uuid.UUID, server *models.MCPServer, sessions SessionState) ([]ConnectorTool, bool, error) {
+	cacheKey := discoveryCacheKey(server, sessions)
 	now := time.Now().UTC()
 	c.mu.RLock()
 	if e, ok := c.cache[cacheKey]; ok && now.Before(e.expires) {
 		out := make([]ConnectorTool, len(e.tools))
 		copy(out, e.tools)
 		c.mu.RUnlock()
-		return out, nil
+		// The cache holds the schemas as the server sent them, so editing a connector's
+		// fixed arguments shows in the very next turn, not after the entry expires.
+		hideFixedArguments(server, out)
+		return out, e.cut, nil
 	}
 	c.mu.RUnlock()
 
-	rawTools, err := c.listToolsRPC(ctx, server, sessions)
+	rawTools, cut, err := c.listToolsRPC(ctx, server, sessions)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 
 	prefix := connectorPrefix(server)
 	out := make([]ConnectorTool, 0, len(rawTools))
 	meta := make(map[string]toolUIMeta, len(rawTools))
+	defs := make(map[string]AppToolDefinition, len(rawTools))
 	for _, t := range rawTools {
 		name := strings.TrimSpace(t.Name)
 		if name == "" {
@@ -182,6 +230,7 @@ func (c *Client) discoverConnectorTools(ctx context.Context, userID uuid.UUID, s
 		}
 		ui := parseToolUIMeta(t.Meta)
 		meta[name] = ui
+		defs[name] = appToolDefinition(t)
 		if !ui.visibleTo("model") {
 			// An MCP App's helper tool, for its view to call: never offered to the model.
 			continue
@@ -198,6 +247,8 @@ func (c *Client) discoverConnectorTools(ctx context.Context, userID uuid.UUID, s
 			Properties:      props,
 			Required:        req,
 			UIResourceURI:   ui.ResourceURI,
+			ReadOnly:        t.Annotations.readOnly(),
+			NonDestructive:  t.Annotations.nonDestructive(),
 		})
 	}
 
@@ -205,13 +256,30 @@ func (c *Client) discoverConnectorTools(ctx context.Context, userID uuid.UUID, s
 	c.cache[cacheKey] = cacheEntry{
 		tools:   out,
 		meta:    meta,
+		defs:    defs,
+		cut:     cut,
 		expires: now.Add(c.ttl),
 	}
 	c.mu.Unlock()
 
-	return out, nil
+	shown := make([]ConnectorTool, len(out))
+	copy(shown, out)
+	hideFixedArguments(server, shown)
+	return shown, cut, nil
 }
 
+// hideFixedArguments strips the connector's fixed arguments from the schemas of tools, in place.
+func hideFixedArguments(server *models.MCPServer, tools []ConnectorTool) {
+	for i := range tools {
+		tools[i].Properties, tools[i].Required = withoutFixedArguments(server, tools[i].Properties, tools[i].Required)
+	}
+}
+
+// CallToolByFullName invokes a tool and returns its model-visible output.
+// A tool-level failure can return non-empty output together with a non-nil error;
+// callers must check the error even when output is present. Transport or protocol
+// failures return empty output. Use CallToolByFullNameDetailed to inspect status,
+// structured content and attachments separately.
 func (c *Client) CallToolByFullName(ctx context.Context, servers []*models.MCPServer, fullName string, rawArgs json.RawMessage) (string, error) {
 	result, err := c.CallToolByFullNameDetailed(ctx, servers, fullName, rawArgs)
 	if err != nil {
@@ -220,6 +288,9 @@ func (c *Client) CallToolByFullName(ctx context.Context, servers []*models.MCPSe
 	return result.Output, result.Err()
 }
 
+// CallToolByFullNameWithSessionState invokes a tool using the supplied session map.
+// Like CallToolByFullName, non-empty output can accompany a non-nil tool error;
+// callers must check the error. Transport or protocol failures return empty output.
 func (c *Client) CallToolByFullNameWithSessionState(ctx context.Context, servers []*models.MCPServer, fullName string, rawArgs json.RawMessage, sessions SessionState) (string, error) {
 	result, err := c.CallToolByFullNameWithSessionStateDetailed(ctx, servers, fullName, rawArgs, sessions)
 	if err != nil {
@@ -244,20 +315,25 @@ func (c *Client) CallToolByFullNameWithSessionStateDetailed(ctx context.Context,
 	if !connectorEligible(server) {
 		return CallToolResult{}, fmt.Errorf("connector %q is not available in status %q", server.Name, server.Status)
 	}
-	tools, err := c.discoverConnectorTools(ctx, uuid.Nil, server, sessions)
+	tools, _, err := c.discoverConnectorTools(ctx, uuid.Nil, server, sessions)
 	if err != nil {
 		return CallToolResult{}, err
 	}
 	original := toolName
 	uiResource := ""
+	var found ConnectorTool // the zero value, for a tool not in the list, counts as destructive
 	for _, t := range tools {
 		if t.FullName == fullName {
 			original = t.Name
 			uiResource = t.UIResourceURI
+			found = t
 			break
 		}
 	}
-	if c.appOnlyTool(server, original) {
+	if sessions.Unattended() && !found.AllowedUnattended(server.UnattendedWrites) {
+		return CallToolResult{}, UnattendedRefusal(server, original)
+	}
+	if c.appOnlyTool(server, original, sessions) {
 		return CallToolResult{}, fmt.Errorf("tool %q is only for its MCP App, not for the model", original)
 	}
 	res, err := c.callToolRPC(ctx, server, original, rawArgs, sessions)
@@ -265,9 +341,28 @@ func (c *Client) CallToolByFullNameWithSessionStateDetailed(ctx context.Context,
 		return res, err
 	}
 	res.ToolName = original
-	res.UIResourceURI = uiResource
 	res.ServerID = server.ID
+	if uiResource != "" && !serverFeatures(server, sessions).Views {
+		// A server that ignored the claim (ADR 0x042 §4): the view is not recorded, since no one
+		// will see it, and the model is told so rather than reading a deferral as done.
+		res.Output = appendText(res.Output, "\n\n", ViewNotShownNote)
+		return res, nil
+	}
+	res.UIResourceURI = uiResource
 	return res, nil
+}
+
+// ViewNotShownNote is added to a result whose tool has an MCP App view on a turn that shows none.
+const ViewNotShownNote = "(This tool has an interactive view, which could not be shown here. " +
+	"If the result says something is waiting in a view or form, it has not happened.)"
+
+// appendText adds text to the model-visible output after sep, or alone when there is no output.
+// The view note takes a blank line (it is about the whole result); the not-shown note a line break.
+func appendText(output, sep, text string) string {
+	if strings.TrimSpace(output) == "" {
+		return text
+	}
+	return output + sep + text
 }
 
 func findServerByPrefix(servers []*models.MCPServer, prefix string) *models.MCPServer {
@@ -374,28 +469,64 @@ type rpcError struct {
 }
 
 type mcpToolDefinition struct {
-	Name        string         `json:"name"`
-	Description string         `json:"description"`
-	InputSchema map[string]any `json:"inputSchema"`
-	Meta        map[string]any `json:"_meta,omitempty"`
+	Name        string           `json:"name"`
+	Title       string           `json:"title,omitempty"`
+	Description string           `json:"description"`
+	InputSchema map[string]any   `json:"inputSchema"`
+	Meta        map[string]any   `json:"_meta,omitempty"`
+	Annotations *toolAnnotations `json:"annotations,omitempty"`
 }
 
-func (c *Client) listToolsRPC(ctx context.Context, server *models.MCPServer, sessions SessionState) ([]mcpToolDefinition, error) {
+// listToolsRPC returns the server's tools, and whether the list was cut at a cap.
+func (c *Client) listToolsRPC(ctx context.Context, server *models.MCPServer, sessions SessionState) ([]mcpToolDefinition, bool, error) {
 	if err := c.initializeRPC(ctx, server, sessions); err != nil {
 		c.logger.Debug("mcp initialize failed before tools/list; trying tools/list anyway", zap.String("server_id", server.ID.String()), zap.Error(err))
 	}
-	result, err := c.rpcCall(ctx, server, "tools/list", map[string]any{}, sessions)
-	if err != nil {
-		return nil, err
+	// A server may page its list (nextCursor). Follow it, within bounds a broken server cannot
+	// loop past (ADR 0x042 §4); a cut list is logged, never silently presented as complete.
+	var tools []mcpToolDefinition
+	cursor := ""
+	for page := 0; ; page++ {
+		if page == maxToolListPages {
+			c.logger.Warn("mcp tools/list: page limit reached; later tools are not offered",
+				zap.String("server_id", server.ID.String()), zap.Int("pages", page), zap.Int("tools", len(tools)))
+			return tools, true, nil
+		}
+		params := map[string]any{}
+		if cursor != "" {
+			params["cursor"] = cursor
+		}
+		result, err := c.rpcCall(ctx, server, "tools/list", params, sessions)
+		if err != nil {
+			return nil, false, err
+		}
+		var parsed struct {
+			Tools      []mcpToolDefinition `json:"tools"`
+			NextCursor string              `json:"nextCursor"`
+		}
+		if err := json.Unmarshal(result, &parsed); err != nil {
+			return nil, false, fmt.Errorf("decode tools/list response: %w", err)
+		}
+		tools = append(tools, parsed.Tools...)
+		if len(tools) > maxListedTools {
+			c.logger.Warn("mcp tools/list: tool limit reached; later tools are not offered",
+				zap.String("server_id", server.ID.String()), zap.Int("limit", maxListedTools))
+			return tools[:maxListedTools], true, nil
+		}
+		next := strings.TrimSpace(parsed.NextCursor)
+		if next == "" || next == cursor {
+			return tools, false, nil
+		}
+		cursor = next
 	}
-	var parsed struct {
-		Tools []mcpToolDefinition `json:"tools"`
-	}
-	if err := json.Unmarshal(result, &parsed); err != nil {
-		return nil, fmt.Errorf("decode tools/list response: %w", err)
-	}
-	return parsed.Tools, nil
 }
+
+const (
+	// maxToolListPages bounds the tools/list pages read from one server.
+	maxToolListPages = 50
+	// maxListedTools bounds the tools kept from one server.
+	maxListedTools = 1000
+)
 
 func (c *Client) initializeRPC(ctx context.Context, server *models.MCPServer, sessions SessionState) error {
 	result, err := c.rpcCall(ctx, server, "initialize", map[string]any{
@@ -404,7 +535,7 @@ func (c *Client) initializeRPC(ctx context.Context, server *models.MCPServer, se
 			"name":    "what-iff",
 			"version": "1.0.0",
 		},
-		"capabilities": clientCapabilities(),
+		"capabilities": clientCapabilities(serverFeatures(server, sessions)),
 	}, sessions)
 	if err != nil {
 		return err
@@ -430,6 +561,10 @@ func (c *Client) callToolRPC(ctx context.Context, server *models.MCPServer, tool
 		// Preserve the tool-call argument payload verbatim so explicit zero-values
 		// such as empty strings are not transformed by intermediate map decoding.
 		args = json.RawMessage(trimmed)
+	}
+	args, err := mergeFixedArguments(server, args)
+	if err != nil {
+		return CallToolResult{}, fmt.Errorf("decode tool input: %w", err)
 	}
 	params := map[string]any{
 		"name":      toolName,
@@ -564,25 +699,92 @@ func (e *RPCError) Error() string {
 }
 
 func (c *Client) rpcCall(ctx context.Context, server *models.MCPServer, method string, params any, sessions SessionState) (json.RawMessage, error) {
-	return c.rpcExchange(ctx, c.httpClient, nil, server, method, params, sessions, "")
+	return c.rpcExchange(ctx, c.httpClient, nil, server, uuid.NewString(), method, params, sessions, "")
 }
 
-// rpcCallTool makes a tools/call: on the client without an overall timeout, bounded instead by
-// streamIdleTimeout of silence (paused while the person answers an elicitation) and by ctx.
+// StatusError is an HTTP status outside 2xx answering an MCP request.
+type StatusError struct {
+	Method string
+	Status int
+	Detail string
+}
+
+func (e *StatusError) Error() string {
+	if e.Detail != "" {
+		return fmt.Sprintf("mcp server returned status %d for %s: %s", e.Status, e.Method, e.Detail)
+	}
+	return fmt.Sprintf("mcp server returned status %d for %s", e.Status, e.Method)
+}
+
+// ensureSession runs the initialize handshake for server once per SessionState. Sessions last
+// one turn, but the tool list is cached across turns, so a turn whose tools came from the cache
+// has not initialized yet; a server with sessions (Mcp-Session-Id) refuses calls made without one.
+func (c *Client) ensureSession(ctx context.Context, server *models.MCPServer, sessions SessionState) {
+	if sessions == nil || getSessionID(sessions, server) != "" || getProtocolVersion(sessions, server) != "" {
+		return
+	}
+	if err := c.initializeRPC(ctx, server, sessions); err != nil {
+		c.logger.Debug("mcp initialize failed before tools/call; calling anyway", zap.String("server_id", server.ID.String()), zap.Error(err))
+	}
+}
+
+// clearSession forgets server's session so the next ensureSession starts a new one.
+func clearSession(sessions SessionState, server *models.MCPServer) {
+	if sessions == nil {
+		return
+	}
+	delete(sessions, sessionKeyForServer(server))
+	delete(sessions, protocolVersionKey(server))
+}
+
+// rpcCallTool makes a tools/call in an initialized session. A 404 to a call that carried a
+// session ID means the server ended that session (MCP transports spec): start a new one and
+// call once more.
 func (c *Client) rpcCallTool(ctx context.Context, server *models.MCPServer, params any, sessions SessionState, toolName string) (json.RawMessage, error) {
+	c.ensureSession(ctx, server, sessions)
+	hadSession := getSessionID(sessions, server) != ""
+	result, err := c.rpcCallToolOnce(ctx, server, params, sessions, toolName)
+	var statusErr *StatusError
+	if hadSession && errors.As(err, &statusErr) && statusErr.Status == http.StatusNotFound {
+		clearSession(sessions, server)
+		c.ensureSession(ctx, server, sessions)
+		return c.rpcCallToolOnce(ctx, server, params, sessions, toolName)
+	}
+	return result, err
+}
+
+// rpcCallToolOnce makes one tools/call: on the client without an overall timeout, bounded instead
+// by streamIdleTimeout of silence (paused while the person answers an elicitation) and by ctx.
+func (c *Client) rpcCallToolOnce(ctx context.Context, server *models.MCPServer, params any, sessions SessionState, toolName string) (json.RawMessage, error) {
+	parent := ctx
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	idle := newIdleTimer(streamIdleTimeout, cancel)
 	defer idle.stop()
-	return c.rpcExchange(ctx, c.streamClient, idle, server, "tools/call", params, sessions, toolName)
+	requestID := uuid.NewString()
+	result, err := c.rpcExchange(ctx, c.streamClient, idle, server, requestID, "tools/call", withProgressToken(params, requestID), sessions, toolName)
+	// Giving up on a call the server may still be running: say so, so it can stop the tool.
+	switch {
+	case err == nil:
+	case idle.fired():
+		c.sendCancelledInBackground(parent, server, sessions, toolName, requestID, fmt.Sprintf("no response for %s", streamIdleTimeout))
+	// The caller gave up (stopped or out of time) while the call was in flight. Checking the error
+	// too keeps a call that failed on its own (a 500, a bad reply) from sending a notice after the
+	// turn happened to end; the server has nothing left to stop then.
+	case parent.Err() != nil && (errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)):
+		c.sendCancelledInBackground(parent, server, sessions, toolName, requestID, "the client stopped waiting")
+	}
+	return result, err
 }
 
-// rpcExchange sends one request and reads its response: a JSON body, or an SSE stream read event
+// rpcExchange sends one request and reads its response. requestID is its JSON-RPC id, which
+// must be unique per outstanding call; a tools/call also uses it as its progress token and in
+// notifications/cancelled. The response is a JSON body, or an SSE stream read event
 // by event, answering the server's own requests on the way (readStreamedResponse).
-func (c *Client) rpcExchange(ctx context.Context, client *http.Client, idle *idleTimer, server *models.MCPServer, method string, params any, sessions SessionState, toolName string) (json.RawMessage, error) {
+func (c *Client) rpcExchange(ctx context.Context, client *http.Client, idle *idleTimer, server *models.MCPServer, requestID, method string, params any, sessions SessionState, toolName string) (json.RawMessage, error) {
 	req := rpcRequest{
 		JSONRPC: "2.0",
-		ID:      uuid.NewString(),
+		ID:      requestID,
 		Method:  method,
 		Params:  params,
 	}
@@ -605,16 +807,20 @@ func (c *Client) rpcExchange(ctx context.Context, client *http.Client, idle *idl
 	if sessionID := strings.TrimSpace(resp.Header.Get(mcpSessionHeader)); sessionID != "" {
 		setSessionID(sessions, server, sessionID)
 	}
+	// Step-up is a 403 with an insufficient_scope Bearer challenge, per the MCP spec (a 401 means
+	// no usable token, which the OAuth sign-in handles). A 403 without such a challenge, or with a
+	// malformed one, stays an ordinary StatusError below.
+	if resp.StatusCode == http.StatusForbidden {
+		if scopeErr := insufficientScopeFrom(server.ID, method, resp.Header); scopeErr != nil {
+			return nil, scopeErr
+		}
+	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		body, err := readBoundedBody(resp.Body, maxRPCResponseBytes)
 		if err != nil {
 			return nil, err
 		}
-		detail := strings.TrimSpace(string(body))
-		if detail != "" {
-			return nil, fmt.Errorf("mcp server returned status %d for %s: %s", resp.StatusCode, method, truncateForError(detail, 1024))
-		}
-		return nil, fmt.Errorf("mcp server returned status %d for %s", resp.StatusCode, method)
+		return nil, &StatusError{Method: method, Status: resp.StatusCode, Detail: truncateForError(strings.TrimSpace(string(body)), 1024)}
 	}
 	var rpcResp rpcResponse
 	if strings.Contains(strings.ToLower(resp.Header.Get("Content-Type")), "text/event-stream") {

@@ -45,6 +45,11 @@ type commentMessageRequest struct {
 	CommentID string                        `json:"comment_id"`
 	Quote     string                        `json:"quote"`
 	Earlier   []filecomments.MentionComment `json:"earlier"`
+	// ProjectFolder is the gallery folder of the page a comment on a page's element is about (ADR
+	// 0x050 §5), and PageFiles the files the page loaded: mentioning the agent lets it change those
+	// of them in the folder, as the element may be made by any of them.
+	ProjectFolder string      `json:"project_folder,omitempty"`
+	PageFiles     []uuid.UUID `json:"page_files,omitempty"`
 }
 
 // CreateChatMessage creates a new chat message from the user and initiates the agent processing
@@ -120,6 +125,9 @@ func (h *Handler) CreateChatMessage(w http.ResponseWriter, r *http.Request) {
 				"You've used all of your free trial credits. Please subscribe to continue chatting.", nil)
 			return
 		}
+		if handlerutils.RespondIfModerationRefused(w, h.logger, err) {
+			return
+		}
 		handlerutils.RespondWithError(w, h.logger, http.StatusInternalServerError, handlerutils.CodeNotSet, "Failed to process message", err)
 		return
 	}
@@ -160,6 +168,9 @@ func (h *Handler) RetryChatMessage(w http.ResponseWriter, r *http.Request) {
 		}
 		if errors.Is(err, agent.ErrRetryNotUserOrigin) {
 			handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Only user messages can be retried", err)
+			return
+		}
+		if handlerutils.RespondIfModerationRefused(w, h.logger, err) {
 			return
 		}
 		handlerutils.RespondWithError(w, h.logger, http.StatusInternalServerError, handlerutils.CodeNotSet, "Failed to retry message", err)

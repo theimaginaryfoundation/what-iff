@@ -256,7 +256,8 @@ func (t *RecallTool) investigate(ctx context.Context, chat *models.Chat, a recal
 
 // fetch retrieves a specific item by memory/file ID or by filename. UUID targets are tried as a
 // memory first, then as a file attachment; "memory:…" targets resolve only as memories; other
-// non-UUID targets are matched by exact filename.
+// non-UUID targets are matched by exact filename, first among the files tools made earlier in this
+// turn (not stored yet, see WithPendingTurnFiles), then among the stored files.
 func (t *RecallTool) fetch(ctx context.Context, chat *models.Chat, a recallArgs) (string, []*models.Memory, []*models.FileAttachment, error) {
 	target, ok := validateNonEmptyString(a.Target)
 	if !ok {
@@ -324,12 +325,20 @@ func (t *RecallTool) fetch(ctx context.Context, chat *models.Chat, a recallArgs)
 		return t.fail(recallModeFetch, fmt.Sprintf("no memory, file, or conversation summary found for id %q", target))
 	}
 
+	// A file a tool made earlier in this turn is not stored yet (what-iff#547): it has no ID and no
+	// row, so look for it by name among the turn's pending files first. Generated names are unique,
+	// and when a stored file shares the name the one the model just made is the one it means.
+	if pending := pendingTurnFile(ctx, target); pending != nil {
+		return t.fetchPendingTurnFile(pending)
+	}
+
 	// Filename match — exact only, to avoid the fuzzy filter resolving to the wrong file.
 	fa, suggestions, err := t.resolveFileByName(ctx, chat, target)
 	if err != nil {
 		return t.fail(recallModeFetch, err.Error())
 	}
 	if fa == nil {
+		suggestions = append(pendingTurnFileSuggestions(ctx, target), suggestions...)
 		note := fmt.Sprintf("No file exactly named %q.", target)
 		if len(suggestions) > 0 {
 			note += " Nearby files: " + strings.Join(suggestions, ", ") + ". Retry fetch with an exact name or the file's ID."
@@ -366,7 +375,8 @@ func (t *RecallTool) fetchBookmark(ctx context.Context, userID, chatID, messageI
 		t.logger.Warn("recall: fetch bookmark failed", zap.Error(err))
 		return t.fail(recallModeFetch, "failed to load bookmark")
 	}
-	if message == nil || !message.Bookmarked || message.ChatID != chatID {
+	// A superseded (taken back) message is out of the conversation, bookmarked or not.
+	if message == nil || !message.Bookmarked || message.ChatID != chatID || message.SupersededAt != nil {
 		return t.fail(recallModeFetch, "no bookmarked message found for that conversation")
 	}
 	return t.ok(recallResult{
@@ -946,6 +956,9 @@ func toRecallLifecycleEvent(ev *models.MemoryMergeEvent) recallLifecycleEvent {
 	}
 	if ev.RevertedAt != nil {
 		out.RevertedAt = ev.RevertedAt.UTC().Format(time.RFC3339)
+	}
+	if ev.Archival != nil {
+		out.Reason = ev.Archival.Reason
 	}
 	for _, m := range ev.SourceMembers {
 		out.SourceMembers = append(out.SourceMembers, TruncateRunes(m.Content, recallLifecyclePreviewLen))

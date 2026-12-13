@@ -66,9 +66,38 @@ The result the model reads is JSON: the answers, `approved` with the note, `decl
 - The header's ✕ dismisses without answering: `decline` for the agent's questions, `cancel` for an MCP elicitation, whose own footer keeps an explicit Decline.
 - Actions use the compact `xs` button size; the radio is the shared `ui-radio`, and the tabs are `ui-tabs` at `size="sm"`.
 
-**Approval gating is agent-asked only for now (Gori's call).**
-Enforced gating, where the app asks before certain tools run (MCP tools by annotation, built-in side-effect tools such as Discord/Slack posts and agent jobs), is the stretch goal and is not built here.
-It would reuse this mechanism with a third `source`.
+**Approval gating started agent-asked only (Gori's call); enforced approvals followed (2026-12).**
+Enforced gating means the app, not the agent, asks before certain tools run. It reuses this mechanism with a third `source`, `tool_approval`:
+
+- A catalog tool is marked `RequiresApproval` (`internal/agent/tools/catalog.go`). Today that is `create_personality`, `update_personality` and `enable_connectors`.
+- The dispatcher (`dispatchToolUse`) runs such a tool through the gate (`internal/agent/tool_approval.go`), never through a plain handler: a handler registered under an approval-required name is refused.
+- The gate first *prepares* the call: it validates the arguments and works out the exact change without making it. A bad call fails here as an ordinary tool error, and nobody is asked.
+- It then shows an approval card built from the prepared change (`payload.changes`: field, label, before, after), not from the model's description of it, and blocks like `ask_user`.
+- Approve runs the tool. Decline, dismiss, Stop or no answer in time returns a result saying nothing changed and not to retry unasked; the tool never runs. No answer also ends the turn (`awaitingUser`).
+- It fails closed. A turn nobody can answer (agent-job runs, webhooks, relay-driven turns, sub-agents: no `promptJob`) is not offered these tools (`disableApprovalToolsWithoutHuman` in `buildTurnToolPolicy`), and the gate refuses if one is called anyway. The one exception is `enable_connectors` (`preApprovableWithoutHuman`): there it can still turn on connectors the user set to turn on without asking, and nothing else (see below).
+- An approved update re-reads what it changes before saving. If a field moved on while the person decided, it saves nothing (`conflict`): they approved that change, not one over different text.
+- The card shows the change in full: long text (a prompt) whole for a create and as a line diff for an update; short values as before → after. A footer says WhatIff will always ask before this kind of change (per tool, e.g. "before updating a personality").
+
+The personality tools are the first users:
+
+- `create_personality` takes either a system prompt the agent wrote (with a name), or `answers`: free-form question-and-answer pairs that the guide's personality generator (`GeneratePersonalityFromAnswers`) turns into the prompt and name ideas before the card is shown. The tool description points the agent at `ask_user` to gather answers first. The name is optional with answers (the first idea is used; the others are listed on the card). It sets no accent colour (not worth the tokens), and there is no description field on personalities.
+- `update_personality` changes only the personality the chat speaks as. It can change the prompt, name, accent colour, expressions on/off, and the labels of existing expressions.
+- `update_personality` edits the prompt in place rather than taking it whole (changed after QA, 2026-12): `prompt_edits` (find/replace, each find matching exactly once) and `prompt_append`. A whole `system_prompt` is kept for a rewrite from scratch, and can't be combined with edits.
+  Resending the full prompt was fragile, and a model asked to "start from your current prompt" can't tell its personality's text from the base instructions it also sees. In QA it pasted the base prompt into its own.
+  So new text that copies two or more lines of the base instructions is refused. A find that misses gets the personality prompt back to copy from, and a find in the base instructions is told those can't be changed.
+- Both validate with the REST handlers' rules (`models.NormalizeAndValidatePersonality`). Both save through the REST paths: a prompt edit lands in the prompt history, where it can be reverted.
+- Both write an audit-log entry (category `personality`, action `agent_create` / `agent_update`, with the approval's prompt id).
+- Both are `SandboxNever` (a sandbox sees no account content) and `Loadable`. They are user-toggleable in the Tools tab, and a build's allowlist or a Mode's tool gating applies to them like any catalog tool.
+
+`enable_connectors` (2026-12) turns on, in the thread, connectors the user has installed but not attached to it. Before it, an agent asked for something a missing connector does would guess, work around it, or tell the user it couldn't reach the service.
+
+- Discovery: `list(kind="mcp_servers")` lists the user's other connectors under `other_installed` with their ids, without discovering their tools. The developer context names none of them, to keep the per-turn cost flat. It adds one hint instead (`enableConnectorsDeveloperNote`): if no relevant tool is there, check the connectors that are off, because the user may have forgotten one. Both appear only when the tool is offered.
+- It is offered only where there is something to turn on: the turn may use MCP tools and the user has a connector that is not in the turn's scope (`applyEnableConnectorsPolicy`). It is `Loadable`, like the personality tools: its definition is sent once loaded, and the developer note's hint names it.
+- The card lists the connectors that turn on ("Turning on"). Its message is the agent's one-line reason, the connectors already on, and a warning for a connector whose status needs attention. It has no before → after: the card strikes out a before value, which would read as removing the connectors already on.
+- **Pre-approval.** A connector has an `agent_can_enable` flag ("Let agents turn this on without asking", off by default). When every connector a call turns on has it, the gate runs the call without a card (`pendingApproval.preApproved`); one connector without it means the whole call asks. Where nobody can answer (a job, webhook or relay run: no `promptJob`), only such connectors can be turned on. The tool is offered there only while one of them is off in the thread (`applyEnableConnectorsPolicy`), and the gate refuses any call that would need a card, including a mixed call (`runApprovalGated`, `preApprovableWithoutHuman`).
+- It attaches through `AddMCPServerToChat`, the thread picker's path, and writes an audit entry (category `connector`, action `agent_enable`, with the prompt id or `pre_approved`). It never detaches.
+- **Same turn.** A connector attached mid-turn would normally be usable only from the next turn, since a turn registers its tools with the adapter when it starts. So the agent loop gives the chat context an adder for its adapter (`lateToolAdder`: `provider.ClaudeToolAdder`, `ResponsesToolAdder` or `ChatCompletionToolAdder`), and the tool adds the new connector's tools to the adapter and the offered set. Like every MCP tool they stay hidden until `load_tools`, and the result lists them so the agent can load them straight away. Where the adapter can't take tools (Claude's beta MCP mode), the result tells the agent to end the turn and use them next time.
+- Left out on purpose: model, provider, reasoning effort and agent loop (cost), connectors and skills, voice, portrait, expression images, image style and the scratchpad (which has its own tool).
 
 ### 3. Follow-ups while a turn runs (steering)
 
@@ -93,8 +122,19 @@ The claimed job's worker sees the cancel (`watchChatJobCancel`) and exits withou
 
 ### 4. MCP elicitation, and protocol 2025-11-25
 
-- `initialize` asks for **`2025-11-25`** and advertises `elicitation: {form, url}` and the MCP Apps extension.
+- `initialize` asks for **`2025-11-25`**.
   The version the server picks is stored with the turn's session and sent back as `MCP-Protocol-Version`.
+- **`initialize` claims only what the turn can honour.**
+  A capability is a promise, and servers act on it: one that sees the MCP Apps extension may hand a tool's work to a view or form instead of doing it.
+  On a turn nobody watches (a chat relay, a scheduled job, a subagent) that work would silently never happen, while the result still read like success.
+  A turn is attended when it has a prompt job, the same condition that gives it an elicitation handler.
+  Attended turns claim `elicitation: {form, url}` and the MCP Apps extension; unattended turns claim neither; an open MCP App view claims the extension but not elicitation.
+  What a turn claims is kept with its sessions (`ClientFeatures` on the `SessionState`), and the discovery cache is keyed by connector and claim, so nothing obtained under one claim is reused under another.
+- **A view that will not be shown is said so.**
+  If a tool with a `ui://` view still runs on a turn without views (a server that lists the view whatever the client claims), the view is not recorded and the output ends with a fixed note that anything waiting in a view or form has not happened.
+- **Tool results keep every content block.**
+  Embedded resources reach the model as text or an attachment, resource links are listed as not opened, and a block that cannot be shown is named rather than dropped.
+  `tools/list` follows `nextCursor`, capped at 50 pages and 1,000 tools; a repeated cursor also ends the list, and a cut list is logged.
 - A streamed reply is now **read event by event**.
   Server requests on the stream are answered with a POST of their own: `elicitation/create` goes to the handler on the context, `ping` gets an empty result, and anything else gets -32601.
   Notifications are skipped as before.
@@ -128,7 +168,10 @@ The claimed job's worker sees the cancel (`watchChatJobCancel`) and exits withou
   - `ui/open-link` (http/https only, after the person confirms in the app's dialog, which names the host);
   - `ui/message`, which goes **into the composer for the person to send**, never straight to the agent;
   - `size-changed`, logging and `ping`.
-  `ui/update-model-context` is accepted and ignored. Only `inline` display is offered.
+  - `ui/update-model-context`, saved through **`PUT …/app/model-context`** on `ToolCall.App.model_context` (each update replaces the view's last; identical repeats are skipped in the browser).
+    Later turns carry it after the persisted tool results, framed as the connector's report about what the person sees, not as instructions, while the tool call is in the post-checkpoint history.
+
+  Only `inline` display is offered.
 - Views render under the saved reply and load when they scroll near the screen.
   Each sits in a card with a header (the tool's name, the connector, and a button to fold it away), a placeholder until the view finishes its handshake (or 1.5 s after its document loads), and a retry on errors.
   The frame's `color-scheme` follows the chat's theme, so a view that follows the theme it is given is transparent over the card rather than painted an opaque page color.
@@ -136,7 +179,7 @@ The claimed job's worker sees the cancel (`watchChatJobCancel`) and exits withou
 
 ### 6. Mock LLM directives (development)
 
-In mock mode (`LLM_BACKEND=mock`, echo), lines like `/mock-tool <name> <json>` and `/mock-wait <duration>` in a message make the mock call those tools round by round.
+In mock mode (`LLM_BACKEND=mock`, echo), lines like `/mock-tool <name> <json>` and `/mock-wait <duration>` in a message make the mock call those tools round by round, and `/mock-say <text>` streams text before the next tool call, as a model narrates before using a tool. `/mock-commentary <text>` does the same with the text labelled commentary, as OpenAI's phase does.
 It then answers with the rest of the message and a summary of the results.
 Mock turns now also offer the turn-only tools and the chat's MCP tools (a chat without connectors discovers nothing, so mock e2e stays hermetic).
 `cmd/mcp-demo-server` is a small unauthenticated MCP server with an elicitation form, a URL elicitation and an MCP App counter, for trying all of this locally.
@@ -154,13 +197,13 @@ Mock turns now also offer the turn-only tools and the chat's MCP tools (a chat w
 
 - New table `agent_prompts`; new columns `jobs.steer` and `tool_calls.app` (auto-migrated).
 - An interactive turn can now hold a worker for up to `AGENT_PROMPT_TIMEOUT` per question.
-- Every MCP connector is now initialized as `2025-11-25` with capabilities. A server that only supports an older version answers with it and is handled as before.
+- Every MCP connector is now initialized as `2025-11-25`, claiming the capabilities the turn can honour (§4). A server that only supports an older version answers with it and is handled as before.
 - MCP tool calls can run longer than 15 s.
 - The thread history shows `ask_user` as an ordinary tool call (its input and the answer JSON).
 
 ## Not done yet
 
-- **Enforced tool approvals** (§2), the stretch goal.
+- **Enforced tool approvals** (§2) cover the personality tools only. MCP tools (by annotation) and the other built-in side-effect tools (relay posts, agent jobs) could opt in by joining the gate.
 - **Live MCP Apps.** Views render on the saved reply only, not while the turn is still running (live timeline rows have no saved tool-call id).
 - **MCP Apps:** the separate-origin sandbox proxy; `ui/update-model-context` into the next turn; fullscreen/pip; `resources/read` from the view; the `permissions` (camera, microphone…) allow list; the view in Advanced runs' collapsed notes.
 - **Elicitation** in sub-agents and agent jobs (cancelled today), and `notifications/elicitation/complete`, which is ignored; the person confirms instead.

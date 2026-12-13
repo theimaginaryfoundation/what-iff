@@ -2,10 +2,12 @@ package agentjob
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 	"time"
 
+	"github.com/theimaginaryfoundation/what-iff/internal/agentjobs/schedule"
 	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/handlerutils"
 	"github.com/theimaginaryfoundation/what-iff/internal/middleware"
@@ -25,6 +27,9 @@ type updateAgentJobRequest struct {
 	ModelID       *string `json:"model_id,omitempty"`
 	ScheduleInput *string `json:"schedule_input,omitempty"`
 	Timezone      *string `json:"timezone,omitempty"`
+	// FollowUserTimezone, when present, sets whether a recurring schedule runs in the user's
+	// current timezone.
+	FollowUserTimezone *bool `json:"follow_user_timezone,omitempty"`
 	// ReasoningEffort / AgentLoop override everything else for this job's runs (ADR 0x026).
 	// Omit to keep; "" clears.
 	ReasoningEffort *string `json:"reasoning_effort,omitempty"`
@@ -209,6 +214,24 @@ func (h *Handler) UpdateAgentJob(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// Update whether the schedule follows the user's current timezone (optional).
+	if req.FollowUserTimezone != nil {
+		updated, err = h.provider.SetAgentJobFollowUserTimezone(r.Context(), userID, id, *req.FollowUserTimezone)
+		if err == nil {
+			// The job may now run in another timezone; show its next run there straight away.
+			updated, err = schedule.StoreNextRun(r.Context(), h.provider, updated, time.Now())
+		}
+		if err == datastore.ErrAgentJobNotFound {
+			handlerutils.RespondWithError(w, h.logger, http.StatusNotFound, handlerutils.CodeNotSet, "AgentJob not found", nil)
+			return
+		}
+		if err != nil {
+			h.logger.Error("failed to update agent job follow_user_timezone", zap.String("user_id", userID.String()), zap.String("agent_job_id", id.String()), zap.Error(err))
+			handlerutils.RespondWithError(w, h.logger, http.StatusInternalServerError, handlerutils.CodeNotSet, "Failed to update agent job timezone setting", err)
+			return
+		}
+	}
+
 	// Update schedule (optional, but requires schedule_input).
 	if req.ScheduleInput != nil {
 		if h.scheduleParser == nil {
@@ -235,8 +258,8 @@ func (h *Handler) UpdateAgentJob(w http.ResponseWriter, r *http.Request) {
 			tz = strings.TrimSpace(*req.Timezone)
 		}
 		if tz != "" {
-			if _, err := time.LoadLocation(tz); err != nil {
-				handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Invalid timezone (expected IANA name like America/New_York)", err)
+			if !modeltypes.ValidTimezoneName(tz) {
+				handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Invalid timezone (expected IANA name like America/New_York)", nil)
 				return
 			}
 		}
@@ -247,23 +270,11 @@ func (h *Handler) UpdateAgentJob(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		var nextRunAt *time.Time
-		if len(preview.NextRuns) > 0 {
-			n := preview.NextRuns[0]
-			nextRunAt = &n
+		updated, err = h.provider.UpdateAgentJobSchedule(r.Context(), userID, id, preview.ScheduleUpdate(scheduleInput))
+		if errors.Is(err, datastore.ErrAgentJobRepeatRunsDone) {
+			handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, err.Error(), nil)
+			return
 		}
-
-		updated, err = h.provider.UpdateAgentJobSchedule(
-			r.Context(),
-			userID,
-			id,
-			scheduleInput,
-			preview.ScheduleType,
-			preview.Schedule,
-			preview.RunAt,
-			preview.Timezone,
-			nextRunAt,
-		)
 		if err == datastore.ErrAgentJobNotFound {
 			handlerutils.RespondWithError(w, h.logger, http.StatusNotFound, handlerutils.CodeNotSet, "AgentJob not found", nil)
 			return

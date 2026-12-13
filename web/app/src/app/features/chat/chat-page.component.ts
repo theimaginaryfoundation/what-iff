@@ -63,15 +63,24 @@ import {
 import { ChatSessionService } from './chat-session.service';
 import { isChatSendFailed, isChatSendSucceeded } from './chat-send-result';
 import { ChatSendGate } from './services/chat-send-gate';
+import { SpeechPlayerService } from '../../core/services/speech-player.service';
+import { SpeechAutoplayService } from '../../core/services/speech-autoplay.service';
 import { Mood } from '../../core/models/mood.model';
 import { InheritedTurnSettings, effectiveReasoningEffort, resolveEffectiveTurnSettings } from '../../core/models/turn-settings.model';
+import { BackgroundNoticesComponent } from './components/background-notices/background-notices.component';
+import { ExpressionRunsService } from '../../core/services/expression-runs.service';
+import { ExpressionRunsTracker } from './expression-runs-tracker';
+import { expressionJobIdsShown, withExpressionRuns } from './helpers/expression-runs.helpers';
+import { GENERATE_EXPRESSIONS_TOOL } from './components/expression-candidates-card/expression-candidates-card.helpers';
 import { ChatSendOutletComponent } from '../../extensions/chat-send-outlet.component';
+import { ChatCommandPanelHostComponent } from './command-panels/chat-command-panel-host.component';
 import { DiscordComposerToggleComponent } from '../discord/discord-composer-toggle.component';
 import { BuzzComposerToggleComponent } from '../buzz/buzz-composer-toggle.component';
 import { SlackComposerToggleComponent } from '../slack/slack-composer-toggle.component';
 import { ThreadListService } from '../../core/services/thread-list.service';
 import { ThreadListPanelComponent } from './components/thread-list-panel/thread-list-panel.component';
 import { ContextPanelService, ContextPanelTab } from './services/context-panel.service';
+import { ThreadSandboxService } from './services/thread-sandbox.service';
 import { FileWorkspaceService } from '../file-workspace/file-workspace.service';
 import { ScratchpadService } from './services/scratchpad.service';
 import { ContextPanelToggleComponent } from './components/context-panel/context-panel-toggle.component';
@@ -85,6 +94,7 @@ import {
   FileIconComponent,
   LayersIconComponent,
   NoteIconComponent,
+  ShieldIconComponent,
   WrenchIconComponent,
   XIconComponent,
 } from '../../shared/ui/icons/icons';
@@ -94,7 +104,14 @@ import { JOB_RUN_COMPOSER_NOTICE, JOB_RUN_PENDING_LABEL, chatTurnWaitingLabel } 
 import { CHAT_PENDING_ASSISTANT_MESSAGE_ID } from './chat.constants';
 import { HOTKEY_RITUALS_LIMIT, HOTKEY_SEQUENCE_TIMEOUT } from '../../core/constants/app.constants';
 import { parseHotkey, normalizeKey } from '../../core/utils/hotkey.utils';
+import { writeTextToClipboard } from '../../core/utils/clipboard.helpers';
+import { messageCopyText } from './helpers/narration.helpers';
 import { Ritual } from '../../core/models/ritual.model';
+import { ProviderKeysService } from '../../core/services/provider-keys.service';
+import { hasDefaultModel } from '../../core/utils/default-model';
+import { IntroChatService } from './intro/intro-chat.service';
+import { IntroStartersComponent } from './intro/intro-starters.component';
+import { StarterPrompt, introWelcomeLine } from './intro/intro-starters';
 
 const PORTRAIT_SOURCE_WIDTH = 200;
 const PORTRAIT_SOURCE_HEIGHT = 267;
@@ -107,7 +124,9 @@ const DEFAULT_ASSISTANT_ACCENT = 'hsl(220 70% 50%)';
   imports: [
     AgentPromptCardComponent,
     CommonModule,
+    BackgroundNoticesComponent,
     ChatSendOutletComponent,
+    ChatCommandPanelHostComponent,
     DiscordComposerToggleComponent,
     BuzzComposerToggleComponent,
     SlackComposerToggleComponent,
@@ -121,6 +140,7 @@ const DEFAULT_ASSISTANT_ACCENT = 'hsl(220 70% 50%)';
     ThreadListPanelComponent,
     ContextPanelToggleComponent,
     ThreadSandboxedChipComponent,
+    IntroStartersComponent,
     HelpHintComponent,
     TooltipDirective,
     BrainIconComponent,
@@ -130,6 +150,7 @@ const DEFAULT_ASSISTANT_ACCENT = 'hsl(220 70% 50%)';
     LayersIconComponent,
     FileIconComponent,
     NoteIconComponent,
+    ShieldIconComponent,
     WrenchIconComponent,
     XIconComponent,
   ],
@@ -148,6 +169,10 @@ export class ChatPageComponent implements OnInit, OnDestroy {
   }
   readonly isSandboxed = isSandboxed;
   readonly sendGate = inject(ChatSendGate);
+  private readonly speechPlayer = inject(SpeechPlayerService);
+  private readonly speechAutoplay = inject(SpeechAutoplayService);
+  /** The chat on screen, for replies read aloud as they arrive (ADR 0x052 §9). */
+  private readonly trackOpenChat = effect(() => this.speechAutoplay.setOpenChat(this.session.thread()?.id ?? null));
   private readonly chatService = inject(ChatService);
   private readonly fileAttachmentService = inject(FileAttachmentService);
   private readonly imageGallery = inject(ImageGalleryService);
@@ -162,15 +187,40 @@ export class ChatPageComponent implements OnInit, OnDestroy {
   private readonly subscriptions = new Subscription();
   readonly threadList = inject(ThreadListService);
   readonly contextPanel = inject(ContextPanelService);
+  private readonly threadSandbox = inject(ThreadSandboxService);
   private readonly scratchpad = inject(ScratchpadService);
   private readonly mcpApps = inject(McpAppService);
 
   readonly models = toSignal(this.modelService.models$, { initialValue: [] });
   /** What the composer says while a scheduled job's run holds the thread (ADR 0x039), else null. */
   readonly composerBusyNotice = computed(() => (this.session.jobRunActive() ? JOB_RUN_COMPOSER_NOTICE : null));
+  /** The chat's agent expression runs, for cards whose tool call a stopped turn never saved. */
+  private readonly expressionRuns = new ExpressionRunsTracker(inject(ExpressionRunsService));
+  /** The live turn's generate_expressions calls and their status: a change reloads the runs. */
+  private readonly liveExpressionCalls = computed(() =>
+    this.session
+      .liveToolCalls()
+      .filter(call => call.name === GENERATE_EXPRESSIONS_TOOL)
+      .map(call => `${call.id}:${call.status}`)
+      .join(','),
+  );
+  private readonly loadExpressionRuns = effect(() => {
+    const chatId = this.session.thread()?.id ?? null;
+    this.session.settledTurns();
+    this.liveExpressionCalls();
+    untracked(() => void this.expressionRuns.load(chatId));
+  });
+
   readonly groups = computed(() => {
     const messages = this.session.messages();
     let grouped = groupMessages(messages);
+    grouped = withExpressionRuns(
+      grouped,
+      this.expressionRuns.runs(),
+      expressionJobIdsShown(messages, this.session.liveToolCalls()),
+      messages[0]?.sent_at ?? null,
+      this.session.hasMoreOlderMessages(),
+    );
     const threadId = this.session.thread()?.id;
     const jobRun = this.session.jobRun();
     const jobPending = this.session.assistantJobPending();
@@ -438,6 +488,30 @@ export class ChatPageComponent implements OnInit, OnDestroy {
     this.sendGate.setActiveModel(this.activeModel());
   });
   private readonly accountPreferences = toSignal(inject(UserPreferencesService).preferences$, { initialValue: null });
+  private readonly introChat = inject(IntroChatService);
+  /** The thread id in the current route, or null on bare /chat. */
+  private routeThreadId: string | null = null;
+  /** Set on destroy, so an intro thread resolving after the person left does not pull them back. */
+  private pageDestroyed = false;
+  private readonly providerKeys = inject(ProviderKeysService);
+  /** Starter prompts for a new account's first thread with its starter (see IntroChatService). */
+  readonly introStarters = this.introChat.starters;
+  /** An empty thread with the account's starter personality shows a welcome line and starters. */
+  readonly showIntroStarters = computed(
+    () =>
+      !this.session.loading() &&
+      this.groups().length === 0 &&
+      this.introChat.isIntroThread(this.session.thread(), this.accountPreferences()?.starter_personality_id),
+  );
+  /** Fetches the chosen starter's chips the first time the intro starters show. */
+  private readonly loadIntroStarters = effect(() => {
+    if (this.showIntroStarters()) untracked(() => this.introChat.loadStarters());
+  });
+  readonly introWelcome = computed(() => introWelcomeLine(this.selectedPersonalityName()));
+  /** The account still has to add a provider key or pick a model (the first-run prompt is open). */
+  readonly introSetupPending = computed(
+    () => this.providerKeys.needsFirstKey() || (this.providerKeys.accountsSupplyKeys() && !hasDefaultModel(this.accountPreferences())),
+  );
   /** What a thread that sets no turn setting of its own inherits (ADR 0x026), for the composer's picker. */
   readonly inheritedTurnSettings = computed((): InheritedTurnSettings => ({
     personality: this.selectedPersonality(),
@@ -575,8 +649,19 @@ export class ChatPageComponent implements OnInit, OnDestroy {
   private readonly syncActiveThreadPersonality = effect(onCleanup => {
     const personalityId = this.session.thread()?.personality_id;
     if (!personalityId) return;
+    const threadId = this.session.thread()?.id;
     const sub = this.personalityService.getPersonality(personalityId).subscribe({
-      next: personality => this.upsertPersonality(personality),
+      next: personality => {
+        this.upsertPersonality(personality);
+        // Replies get Listen when the personality has a voice (ADR 0x052).
+        if (threadId) {
+          this.speechPlayer.setChatVoice(threadId, !!personality.voice);
+          this.speechAutoplay.setChatAutoplay(threadId, {
+            personality: !!personality.voice?.autoplay,
+            override: this.session.thread()?.voice_autoplay ?? null,
+          });
+        }
+      },
     });
     onCleanup(() => sub.unsubscribe());
   });
@@ -623,6 +708,7 @@ ${text}`
     this.subscriptions.add(
       this.route.paramMap.subscribe(params => {
         const id = params.get('id');
+        this.routeThreadId = id;
         if (id) {
           this.threadList.setActiveThreadId(id);
           this.session.setActive(id);
@@ -640,6 +726,7 @@ ${text}`
         this.threadList.setActiveThreadId(null);
         this.threadSummary.set('');
         this.summaryModalOpen.set(false);
+        void this.openIntroChatIfNew();
       }),
     );
     this.subscriptions.add(
@@ -678,6 +765,8 @@ ${text}`
   }
 
   ngOnDestroy(): void {
+    this.pageDestroyed = true;
+    this.speechAutoplay.setOpenChat(null);
     if (this.workspace.host() === 'chat') this.workspace.hide();
     if (this.clearCopyFeedbackTimer) {
       clearTimeout(this.clearCopyFeedbackTimer);
@@ -701,6 +790,25 @@ ${text}`
     this.threadList.setActiveThreadId(chat.id);
     await this.router.navigate(['/chat', chat.id]);
     void this.threadList.refresh();
+  }
+
+  /** A brand-new account with a starter guide lands in a thread with it instead of an empty page. */
+  private async openIntroChatIfNew(): Promise<void> {
+    const chat = await this.introChat.openIntroChat();
+    // The person may have opened a thread, or left the chat page, meanwhile.
+    if (!chat || this.routeThreadId || this.pageDestroyed) return;
+    this.threadList.setActiveThreadId(chat.id);
+    await this.router.navigate(['/chat', chat.id], { replaceUrl: true });
+    void this.threadList.refresh();
+  }
+
+  /** A starter chip: send it, or leave it in the composer when sending is held up. */
+  async onIntroStarter(starter: StarterPrompt): Promise<void> {
+    if (this.introSetupPending() || this.sendGate.blocked()) {
+      this.session.draft.set(starter.prompt);
+      return;
+    }
+    await this.send(starter.prompt);
   }
 
   openPersonaPicker(mode: 'attach' | 'new-thread' = 'attach'): void {
@@ -850,9 +958,7 @@ ${text}`
 
   async copyMessage(message: ChatMessage): Promise<void> {
     if (message.id === CHAT_PENDING_ASSISTANT_MESSAGE_ID) return;
-    const rendered = this.session.getDisplayMessage(message);
-    const text = rendered.trim() ? rendered : message.message;
-    const copied = await this.writeToClipboard(text);
+    const copied = await this.writeToClipboard(messageCopyText(message, this.session.getDisplayMessage(message)));
     this.setCopyFeedback(copied ? 'Message copied.' : 'Could not copy message.');
   }
 
@@ -914,12 +1020,12 @@ ${text}`
     }
   }
 
-  /** Reveals the Memories tab, where the thread's sandbox is set (never toggles closed). */
-  openSandboxSettings(): void {
-    this.contextPanel.setActiveTab('memories');
-    this.contextPanel.setDesktopVisible(true);
-    if (this.contextPanel.isMobileViewport()) {
-      this.contextPanel.openMobile();
+  /** The header shield: asks to take this thread out of its sandbox (the same confirmation as the Memories panel). */
+  async removeFromSandbox(): Promise<void> {
+    const result = await this.threadSandbox.leave(this.session.thread());
+    // The owner just confirmed an irreversible change: a failed save must not pass silently.
+    if (result.status === 'failed') {
+      await this.confirmation.alert({ title: "Couldn't remove from sandbox", message: result.message, type: 'danger' });
     }
   }
 
@@ -1056,6 +1162,14 @@ ${text}`
     this.summaryModalOpen.set(false);
   }
 
+  /** Opens the compaction log filtered to this thread, its newest checkpoint expanded. */
+  openCompactionLog(): void {
+    const chatId = this.session.thread()?.id;
+    if (!chatId) return;
+    this.summaryModalOpen.set(false);
+    void this.router.navigate(['/memories'], { queryParams: { tab: 'compaction-log', chat: chatId } });
+  }
+
   startThreadRename(): void {
     const name = this.session.thread()?.name ?? '';
     this.threadNameDraft.set(name);
@@ -1138,40 +1252,8 @@ ${text}`
     }, 1800);
   }
 
-  private async writeToClipboard(text: string): Promise<boolean> {
-    const view = this.document.defaultView;
-    const navigator = view?.navigator;
-    if (!text || !navigator) return false;
-
-    try {
-      if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(text);
-        return true;
-      }
-    } catch {
-      // Fall back to execCommand path below.
-    }
-
-    const body = this.document.body;
-    if (!body) return false;
-    const textarea = this.document.createElement('textarea');
-    textarea.value = text;
-    textarea.setAttribute('readonly', '');
-    textarea.style.position = 'fixed';
-    textarea.style.top = '-9999px';
-    textarea.style.left = '-9999px';
-    body.appendChild(textarea);
-    textarea.select();
-    textarea.setSelectionRange(0, textarea.value.length);
-    let copied = false;
-    try {
-      copied = this.document.execCommand('copy');
-    } catch {
-      copied = false;
-    } finally {
-      body.removeChild(textarea);
-    }
-    return copied;
+  private writeToClipboard(text: string): Promise<boolean> {
+    return writeTextToClipboard(this.document, text);
   }
 
   private loadThreadSummary(threadId: string, resetView: boolean = true): void {

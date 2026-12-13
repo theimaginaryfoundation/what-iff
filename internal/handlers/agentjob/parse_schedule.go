@@ -8,6 +8,7 @@ import (
 
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/handlerutils"
 	"github.com/theimaginaryfoundation/what-iff/internal/middleware"
+	"github.com/theimaginaryfoundation/what-iff/internal/modeltypes"
 
 	"go.uber.org/zap"
 )
@@ -59,13 +60,16 @@ func (h *Handler) ParseSchedule(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if tz != "" {
-		if _, err := time.LoadLocation(tz); err != nil {
-			handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Invalid timezone (expected IANA name like America/New_York)", err)
+		if !modeltypes.ValidTimezoneName(tz) {
+			handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Invalid timezone (expected IANA name like America/New_York)", nil)
 			return
 		}
 	}
 
 	preview, err := h.scheduleParser.ParseAgentJobSchedule(r.Context(), userID, req.ScheduleInput, tz, now)
+	if handlerutils.RespondIfProviderNotConfigured(w, h.logger, err) || handlerutils.RespondIfUtilityRoleUnavailable(w, h.logger, err) {
+		return
+	}
 	if err != nil {
 		h.logger.Debug("failed to parse schedule", zap.Error(err))
 		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Failed to interpret schedule", err)

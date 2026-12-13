@@ -1,5 +1,5 @@
 
-import { ChangeDetectionStrategy, Component, computed, input, output, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, input, output, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 
 import {
@@ -11,6 +11,7 @@ import {
   UpdateAgentJobRequest,
 } from '../../../core/models/agent-job.model';
 import { Chat } from '../../../core/models/chat.model';
+import { CurrentTimezoneService } from '../../../core/services/current-timezone.service';
 import { Model } from '../../../core/models/model.model';
 import { Personality } from '../../../core/models/personality.model';
 import {
@@ -31,6 +32,8 @@ import {
   sameDefinitions,
   sameValues,
 } from '../helpers/job-params.helpers';
+import { isRepeatJob, repeatPreviewRuns, repeatProgressLabel, repeatScheduleLabel } from '../helpers/job-repeat.helpers';
+import { formatDate } from '../helpers/job-vm.helpers';
 import { JobParametersComponent } from './job-parameters/job-parameters.component';
 
 /**
@@ -48,6 +51,7 @@ interface JobFormSnapshot {
   modelId: string;
   reasoningEffort: ReasoningEffortUpdate;
   agentLoop: AgentLoopUpdate;
+  followUserTimezone: boolean;
   parameters: AgentJobParameter[];
   parameterValues: AgentJobParameterValues;
 }
@@ -78,6 +82,31 @@ export class JobFormComponent {
   readonly prompt = signal('');
   readonly scheduleInput = signal('');
   readonly timezone = signal('UTC');
+  readonly followUserTimezone = signal(false);
+  private readonly currentTimezone = inject(CurrentTimezoneService);
+  readonly timezoneFollowingPaused = this.currentTimezone.followingPaused;
+  readonly resumeError = this.currentTimezone.resumeError;
+  /**
+   * Following only changes recurring schedules: a one-off run is a fixed moment, and a repeat
+   * schedule's runs are a fixed time apart (ADR 0x060).
+   */
+  readonly isRecurring = computed(() => (this.preview()?.schedule_type ?? this.job().schedule_type) === 'cron');
+  /** The preview's repeat series: its first runs labelled "Run 1 of 5", and how many more. */
+  readonly repeatPreview = computed(() => {
+    const preview = this.preview();
+    if (!preview || preview.schedule_type !== 'repeat') return null;
+    return { summary: repeatScheduleLabel(preview), ...repeatPreviewRuns(preview) };
+  });
+  /**
+   * Where a saved repeat job's series stands, for the edit form: runs made so far count towards a
+   * new schedule's total, and a finished series starts over when the schedule is saved.
+   */
+  readonly repeatSeries = computed(() => {
+    const current = this.job();
+    if (this.createMode() || !isRepeatJob(current)) return null;
+    return { progress: repeatProgressLabel(current), done: current.status === 'complete', runs: current.repeat_run_count ?? 0 };
+  });
+  readonly formatDate = formatDate;
   readonly chatId = signal('');
   readonly personalityId = signal('');
   readonly modelId = signal('');
@@ -105,6 +134,7 @@ export class JobFormComponent {
       this.normalize(this.prompt()) !== this.normalize(current.prompt) ||
       this.normalize(this.scheduleInput()) !== this.normalize(current.schedule_input) ||
       this.normalizeTimezone(this.timezone()) !== this.normalizeTimezone(current.timezone) ||
+      this.followUserTimezone() !== !!current.follow_user_timezone ||
       this.normalize(this.chatId()) !== this.normalize(current.chat_id) ||
       this.normalize(this.personalityId()) !== this.normalize(current.personality_id) ||
       this.normalize(this.modelId()) !== this.normalize(current.model_id) ||
@@ -113,6 +143,13 @@ export class JobFormComponent {
       !sameDefinitions(this.parameters(), current.parameters) ||
       !sameValues(this.cleanedValues(), current.parameter_values)
     );
+  });
+  // The timezone a following job runs in right now, when it is not the job's own.
+  readonly travelTimezone = computed(() => {
+    const current = this.job();
+    const effective = this.normalize(current?.effective_timezone);
+    if (!current?.follow_user_timezone || !effective) return null;
+    return effective === this.normalizeTimezone(current.timezone) ? null : effective;
   });
 
   ngOnChanges(): void {
@@ -169,6 +206,7 @@ export class JobFormComponent {
       prompt: this.prompt().trim(),
       schedule_input: this.scheduleInput().trim(),
       timezone: this.timezone().trim() || 'UTC',
+      follow_user_timezone: this.followUserTimezone(),
       chat_id: this.chatId().trim() || '',
       personality_id: this.personalityId().trim() || '',
       model_id: this.modelId().trim() || '',
@@ -177,6 +215,10 @@ export class JobFormComponent {
       parameters: this.parameters().map(normalizeDefinition),
       parameter_values: this.cleanedValues(),
     });
+  }
+
+  resumeFollowing(): void {
+    this.currentTimezone.resume();
   }
 
   /** The values as they would be saved: only usable values of defined parameters. */
@@ -200,6 +242,7 @@ export class JobFormComponent {
     this.prompt.set(current.prompt || '');
     this.scheduleInput.set(current.schedule_input || '');
     this.timezone.set(current.timezone || 'UTC');
+    this.followUserTimezone.set(!!current.follow_user_timezone);
     this.chatId.set(current.chat_id || '');
     this.personalityId.set(current.personality_id || '');
     this.modelId.set(current.model_id || '');
@@ -212,6 +255,7 @@ export class JobFormComponent {
       prompt: this.normalize(current.prompt),
       scheduleInput: this.normalize(current.schedule_input),
       timezone: this.normalizeTimezone(current.timezone),
+      followUserTimezone: !!current.follow_user_timezone,
       chatId: this.normalize(current.chat_id),
       personalityId: this.normalize(current.personality_id),
       modelId: this.normalize(current.model_id),
@@ -230,6 +274,7 @@ export class JobFormComponent {
       this.normalize(this.prompt()) !== snapshot.prompt ||
       this.normalize(this.scheduleInput()) !== snapshot.scheduleInput ||
       this.normalizeTimezone(this.timezone()) !== snapshot.timezone ||
+      this.followUserTimezone() !== snapshot.followUserTimezone ||
       this.normalize(this.chatId()) !== snapshot.chatId ||
       this.normalize(this.personalityId()) !== snapshot.personalityId ||
       this.normalize(this.modelId()) !== snapshot.modelId ||
@@ -246,6 +291,7 @@ export class JobFormComponent {
       this.normalize(this.prompt()) === this.normalize(current.prompt) &&
       this.normalize(this.scheduleInput()) === this.normalize(current.schedule_input) &&
       this.normalizeTimezone(this.timezone()) === this.normalizeTimezone(current.timezone) &&
+      this.followUserTimezone() === !!current.follow_user_timezone &&
       this.normalize(this.chatId()) === this.normalize(current.chat_id) &&
       this.normalize(this.personalityId()) === this.normalize(current.personality_id) &&
       this.normalize(this.modelId()) === this.normalize(current.model_id) &&

@@ -33,6 +33,7 @@ func TestToolContextPolicyFor(t *testing.T) {
 		{"load_skill dropped: the skills segment carries the body", tools.LoadSkillToolSpec.Name, false, 0, false},
 		{"unload_skill dropped", tools.UnloadSkillToolSpec.Name, false, 0, false},
 		{"auto memory enrichment dropped", memoryEnrichmentToolCallName, false, 0, false},
+		{"auto context enrichment (extended) dropped", contextEnrichmentToolCallName, false, 0, false},
 		{"mcp tickets short TTL + stale", "mcp__jira__get_ticket", true, mcpMessagesTTLTurns, true},
 		{"mcp messages short TTL + stale", "mcp__slack__list_messages", true, mcpMessagesTTLTurns, true},
 		{"mcp file read longer TTL", "mcp__github__read_file", true, mcpFileReadTTLTurns, false},

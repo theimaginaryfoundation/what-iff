@@ -194,3 +194,77 @@ func TestMoveFilesRenameOfAnUnknownFileIsAResultNotAnError(t *testing.T) {
 	assert.Contains(t, res.Error, "not one of your files")
 	assert.Empty(t, store.ids, "a failed rename stops before the move")
 }
+
+// pendingEditor is a turn's not-yet-saved files as the agent hands them to move_files.
+func pendingEditor(files ...*models.FileAttachment) EditPendingTurnFile {
+	return func(name string, edit func(*models.FileAttachment) error) (bool, error) {
+		for i := len(files) - 1; i >= 0; i-- {
+			if strings.EqualFold(files[i].Name, strings.TrimSpace(name)) {
+				return true, edit(files[i])
+			}
+		}
+		return false, nil
+	}
+}
+
+func runMoveWithPending(t *testing.T, store *fakeMoveStore, edit EditPendingTurnFile, args string) moveFilesResult {
+	t.Helper()
+	tool := &MoveFilesTool{store: store, logger: zap.NewNop()}
+	chat := &models.Chat{UserID: uuid.New()}
+	out, err := tool.Move(WithPendingTurnFileEditor(context.Background(), edit), chat, []byte(args))
+	require.NoError(t, err)
+	var res moveFilesResult
+	require.NoError(t, json.Unmarshal([]byte(out), &res))
+	return res
+}
+
+// A file made earlier in the turn has no id until the reply saves it; move_files renames and files
+// it by name, on the attachment the reply will save (what-iff#547).
+func TestMoveFilesRenamesAndFilesAFileMadeThisTurn(t *testing.T) {
+	store := &fakeMoveStore{}
+	img := &models.FileAttachment{Name: "image_1.png", FileType: "image/png", FileContent: "aGk="}
+
+	res := runMoveWithPending(t, store, pendingEditor(img), `{"ids":["Image_1.png"],"name":"vix-self-portrait","folder":"Vix/Portraits"}`)
+
+	assert.True(t, res.Success, res.Error)
+	assert.Equal(t, "vix-self-portrait.png", res.Name, "a name without an extension keeps the file's own")
+	require.NotNil(t, res.Folder)
+	assert.Equal(t, "vix/portraits", *res.Folder)
+	assert.Equal(t, 1, res.Moved)
+	assert.Contains(t, res.Note, "saved with your reply")
+	assert.Equal(t, "vix-self-portrait.png", img.Name, "the pending attachment itself is renamed")
+	assert.Equal(t, "vix/portraits", img.Folder, "and filed, so the reply saves it there")
+	assert.False(t, store.called, "nothing is stored yet, so the store is not touched")
+}
+
+func TestMoveFilesMovesThisTurnsFilesWithStoredOnes(t *testing.T) {
+	store := &fakeMoveStore{}
+	a, b := &models.FileAttachment{Name: "chart-a.png"}, &models.FileAttachment{Name: "chart-b.png"}
+	stored := uuid.New()
+
+	res := runMoveWithPending(t, store, pendingEditor(a, b), fmt.Sprintf(`{"ids":["chart-a.png",%q,"chart-b.png"],"folder":"charts"}`, stored))
+
+	assert.True(t, res.Success, res.Error)
+	assert.Equal(t, 3, res.Requested)
+	assert.Equal(t, 3, res.Moved)
+	assert.Equal(t, []uuid.UUID{stored}, store.ids, "only the stored file goes to the store")
+	assert.Equal(t, "charts", a.Folder)
+	assert.Equal(t, "charts", b.Folder)
+}
+
+func TestMoveFilesAnUnknownNameIsNotAFile(t *testing.T) {
+	store := &fakeMoveStore{}
+	res := runMoveWithPending(t, store, pendingEditor(&models.FileAttachment{Name: "made.png"}), `{"ids":["other.png"],"folder":"x"}`)
+	assert.False(t, res.Success)
+	assert.Contains(t, res.Error, "made earlier in this turn")
+	assert.False(t, store.called)
+}
+
+func TestMoveFilesRefusesABadNameForThisTurnsFileAndChangesNothing(t *testing.T) {
+	img := &models.FileAttachment{Name: "image_1.png"}
+	res := runMoveWithPending(t, &fakeMoveStore{}, pendingEditor(img), `{"ids":["image_1.png"],"name":"a/b","folder":"x"}`)
+	assert.False(t, res.Success)
+	assert.Contains(t, res.Error, models.ErrInvalidFileName.Error())
+	assert.Equal(t, "image_1.png", img.Name)
+	assert.Empty(t, img.Folder, "a refused rename stops before the move")
+}

@@ -48,14 +48,18 @@ func toolContextPolicyFor(toolName string) toolContextPolicy {
 	name := strings.TrimSpace(toolName)
 
 	switch name {
-	case memoryEnrichmentToolCallName:
-		// "Load Memory" is a display-only pseudo tool call recording the automatic
+	case memoryEnrichmentToolCallName, contextEnrichmentToolCallName:
+		// "Load Memory" (or "Load Context" on an extended turn) is a display-only pseudo tool call recording the automatic
 		// per-turn memory enrichment. That same context is re-fetched and injected fresh
 		// every turn (SegmentKindMemoryContext), so persisting the historical dump would
 		// only duplicate it. Never carry it over.
 		return toolContextPolicy{persist: false}
 	case tools.GenerateImageToolSpec.Name:
 		// Generated images: keep for visual continuity, no expiry.
+		return toolContextPolicy{persist: true, ttlTurns: noTTL}
+	case tools.GenerateExpressionsToolSpec.Name:
+		// Which expressions were generated, so the agent can talk about them on later turns (the
+		// user keeps them on the chat card). Small (at most nine ids and names), so no expiry.
 		return toolContextPolicy{persist: true, ttlTurns: noTTL}
 	case tools.RunSubagentToolSpec.Name:
 		// Subagent output is expensive to reproduce and often needed exactly when it
@@ -66,12 +70,15 @@ func toolContextPolicyFor(toolName string) toolContextPolicy {
 		// Retrieval / listing results: stable enough to persist without expiry.
 		return toolContextPolicy{persist: true, ttlTurns: noTTL}
 	case tools.CreateMemoryToolSpec.Name,
+		tools.ArchiveMemoryToolSpec.Name,
 		tools.MoveFilesToolSpec.Name,
 		tools.UpdateScratchpadToolSpec.Name,
 		tools.ChangeMoodToolSpec.Name,
 		tools.CreateAgentJobToolSpec.Name,
 		tools.UpdateAgentJobToolSpec.Name,
-		tools.EntityWriteToolSpec.Name:
+		tools.EntityWriteToolSpec.Name,
+		tools.CreatePersonalityToolSpec.Name,
+		tools.UpdatePersonalityToolSpec.Name:
 		// Write/side-effect confirmations: small acknowledgements. Persisting them adds
 		// little value and their effect is captured elsewhere (scratchpad, memories,
 		// mood, jobs). Drop from cross-turn context.

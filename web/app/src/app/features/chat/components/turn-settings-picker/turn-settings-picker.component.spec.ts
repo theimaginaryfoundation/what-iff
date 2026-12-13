@@ -3,6 +3,11 @@ import { provideZonelessChangeDetection } from '@angular/core';
 
 import { TurnSettingsPickerComponent } from './turn-settings-picker.component';
 
+/** The reasoning and agent-loop radios (the context-depth group is tested on its own). */
+const TURN_RADIOS = 'input[type=radio]:not([name$="-depth"])';
+const TURN_RADIOS_CHECKED = 'input[type=radio]:not([name$="-depth"]):checked';
+const DEPTH_RADIOS = 'input[type=radio][name$="-depth"]';
+
 describe('TurnSettingsPickerComponent', () => {
     let fixture: ComponentFixture<TurnSettingsPickerComponent>;
     let host: HTMLElement;
@@ -36,7 +41,7 @@ describe('TurnSettingsPickerComponent', () => {
     }
 
     function optionLabels(): (string | undefined)[] {
-        return [...host.querySelectorAll<HTMLInputElement>('input[type=radio]')].map(radio => {
+        return [...host.querySelectorAll<HTMLInputElement>(TURN_RADIOS)].map(radio => {
             const label = radio.closest('label')!;
             return text(label.querySelector('.turn-settings__option-label') ?? label);
         });
@@ -56,7 +61,7 @@ describe('TurnSettingsPickerComponent', () => {
         fixture.componentInstance.agentLoopChange.subscribe(value => loops.push(value));
         open();
 
-        const radios = [...host.querySelectorAll<HTMLInputElement>('input[type=radio]')];
+        const radios = [...host.querySelectorAll<HTMLInputElement>(TURN_RADIOS)];
         const labels = radios.map(radio => {
             const label = radio.closest('label')!;
             return (label.querySelector('.turn-settings__option-label') ?? label).textContent?.trim();
@@ -84,8 +89,8 @@ describe('TurnSettingsPickerComponent', () => {
         fixture.detectChanges();
         expect(trigger().textContent).toContain('Standard');
         open();
-        expect(host.querySelectorAll('legend').length).toBe(1);
-        expect(host.querySelector('legend')?.textContent).toContain('Agent loop');
+        const legends = [...host.querySelectorAll('legend')].map(legend => legend.textContent?.trim());
+        expect(legends).toEqual(['Agent loop', 'Context depth']);
     });
 
     it('offers Off / On for a toggle model and checks On for any level', () => {
@@ -94,7 +99,7 @@ describe('TurnSettingsPickerComponent', () => {
         fixture.detectChanges();
         expect(trigger().textContent).toContain('On');
         open();
-        const checked = host.querySelector<HTMLInputElement>('input[type=radio]:checked');
+        const checked = host.querySelector<HTMLInputElement>(TURN_RADIOS_CHECKED);
         expect(checked?.closest('label')?.textContent?.trim()).toBe('On');
     });
 
@@ -111,7 +116,7 @@ describe('TurnSettingsPickerComponent', () => {
         open();
         expect(host.querySelector('.turn-settings__mode-note')?.textContent).toContain('Deep work mode sets High');
         // The popover still edits the thread's own value.
-        const checked = host.querySelector<HTMLInputElement>('input[type=radio]:checked');
+        const checked = host.querySelector<HTMLInputElement>(TURN_RADIOS_CHECKED);
         expect(checked?.closest('label')?.textContent?.trim()).toBe('Low');
     });
 
@@ -212,7 +217,7 @@ describe('TurnSettingsPickerComponent', () => {
         const efforts: unknown[] = [];
         fixture.componentInstance.reasoningEffortChange.subscribe(value => efforts.push(value));
         open();
-        const radios = [...host.querySelectorAll<HTMLInputElement>('input[type=radio]')];
+        const radios = [...host.querySelectorAll<HTMLInputElement>(TURN_RADIOS)];
         const labels = radios.slice(0, 4).map(radio => text(radio.closest('label')));
         expect(labels).toEqual(['Inherit (model default)', 'Low', 'Medium', 'High']);
         expect(radios[1].checked).toBe(true);
@@ -226,10 +231,10 @@ describe('TurnSettingsPickerComponent', () => {
         expect(trigger().textContent?.trim()).toBe('Default');
         expect(trigger().classList).not.toContain('turn-settings__trigger--active');
         expect(trigger().getAttribute('aria-label')).toBe('Thread settings: reasoning Model default, agent loop Standard');
-        expect(fixture.componentInstance.triggerTooltip()).toBe('Reasoning effort and agent loop for this thread');
+        expect(fixture.componentInstance.triggerTooltip()).toBe('Reasoning effort, agent loop and context depth for this thread');
 
         open();
-        const checked = [...host.querySelectorAll<HTMLInputElement>('input[type=radio]:checked')];
+        const checked = [...host.querySelectorAll<HTMLInputElement>(TURN_RADIOS_CHECKED)];
         expect(checked.map(radio => text(radio.closest('label')))).toEqual(['Inherit (model default)', 'Inherit Standard']);
     });
 
@@ -256,7 +261,7 @@ describe('TurnSettingsPickerComponent', () => {
         open();
         expect(host.querySelector('.turn-settings__mode-note')?.textContent).toContain('Research mode sets Advanced');
         // The thread's own loop (unset → Inherit) stays checked; picking edits the thread.
-        const radios = [...host.querySelectorAll<HTMLInputElement>('input[type=radio]')];
+        const radios = [...host.querySelectorAll<HTMLInputElement>(TURN_RADIOS)];
         expect(radios[0].checked).toBe(true);
         radios[2].click();
         expect(loops).toEqual(['advanced']);
@@ -295,7 +300,7 @@ describe('TurnSettingsPickerComponent', () => {
 
             open();
             expect(optionLabels()).toEqual(['Inherit (High, from personality)', 'Off', 'Low', 'Medium', 'High', 'Inherit', 'Standard', 'Advanced']);
-            const checked = [...host.querySelectorAll<HTMLInputElement>('input[type=radio]:checked')];
+            const checked = [...host.querySelectorAll<HTMLInputElement>(TURN_RADIOS_CHECKED)];
             expect(checked.map(radio => text(radio.closest('label')))).toEqual([
                 'Inherit (High, from personality)',
                 'Inherit Advanced, from personality',
@@ -351,6 +356,58 @@ describe('TurnSettingsPickerComponent', () => {
             fixture.componentRef.setInput('threadAgentLoop', 'advanced');
             fixture.detectChanges();
             expect(text(trigger())).toBe('Default · Advanced');
+        });
+    });
+
+    describe('context depth', () => {
+        function depthLabels(): (string | undefined)[] {
+            return [...host.querySelectorAll<HTMLInputElement>(DEPTH_RADIOS)].map(radio =>
+                text(radio.closest('label')!.querySelector('.turn-settings__option-label')),
+            );
+        }
+
+        it('defaults to Standard without changing the trigger, and emits the thread choice', () => {
+            fixture.detectChanges();
+            expect(text(trigger())).toBe('Standard');
+            expect(trigger().getAttribute('aria-label')).not.toContain('context depth');
+
+            const depths: unknown[] = [];
+            fixture.componentInstance.contextDepthChange.subscribe(value => depths.push(value));
+            open();
+            expect(depthLabels()).toEqual(['Inherit', 'Standard', 'Extended']);
+            const radios = [...host.querySelectorAll<HTMLInputElement>(DEPTH_RADIOS)];
+            expect(radios[0].checked).toBe(true);
+            expect(text(radios[0].closest('label'))).toContain('Standard');
+            radios[2].click();
+            radios[0].click();
+            expect(depths).toEqual(['extended', null]);
+        });
+
+        it('shows an extended thread on the trigger and highlights it', () => {
+            fixture.componentRef.setInput('threadContextDepth', 'extended');
+            fixture.detectChanges();
+            expect(text(trigger())).toBe('Standard · Extended');
+            expect(trigger().classList).toContain('turn-settings__trigger--active');
+            expect(trigger().getAttribute('aria-label')).toContain('context depth Extended');
+        });
+
+        it("inherits the personality's depth and says so", () => {
+            fixture.componentRef.setInput('personalityContextDepth', 'extended');
+            fixture.detectChanges();
+            expect(text(trigger())).toBe('Standard · Extended');
+            open();
+            const inherit = host.querySelector<HTMLInputElement>(DEPTH_RADIOS)!;
+            expect(inherit.checked).toBe(true);
+            expect(text(inherit.closest('label'))).toContain('Extended, from personality');
+        });
+
+        it("ignores the personality's depth in a sandboxed thread", () => {
+            fixture.componentRef.setInput('personalityContextDepth', 'extended');
+            fixture.componentRef.setInput('inherited', { sandboxed: true });
+            fixture.detectChanges();
+            expect(text(trigger())).toBe('Standard');
+            open();
+            expect(depthLabels()[0]).toBe('Default');
         });
     });
 });

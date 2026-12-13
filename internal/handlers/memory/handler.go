@@ -82,6 +82,7 @@ func (h *Handler) RegisterRoutes(router *mux.Router) {
 	memoryRouter.HandleFunc("/snapshots/{id}/revert", h.RevertCheckpointSnapshot).Methods("POST")
 	// Entity wiki (ADR 0x034); before /{id} so "entities" is not read as a memory id.
 	memoryRouter.HandleFunc("/entities", h.ListAgentEntities).Methods("GET")
+	memoryRouter.HandleFunc("/entities/resolve", h.ResolveAgentEntities).Methods("POST")
 	memoryRouter.HandleFunc("/entities/{id}", h.PatchAgentEntity).Methods("PATCH")
 	memoryRouter.HandleFunc("/entities/{id}", h.DeleteAgentEntity).Methods("DELETE")
 	memoryRouter.HandleFunc("/entities/{id}/restore", h.RestoreAgentEntity).Methods("POST")

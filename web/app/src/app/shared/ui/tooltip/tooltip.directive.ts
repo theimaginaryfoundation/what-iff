@@ -1,5 +1,5 @@
 import { DOCUMENT } from '@angular/common';
-import { Directive, booleanAttribute, ElementRef, HostListener, OnDestroy, Renderer2, computed, inject, input } from '@angular/core';
+import { Directive, booleanAttribute, ElementRef, HostListener, OnDestroy, Renderer2, computed, effect, inject, input } from '@angular/core';
 
 export type TooltipPlacement = 'top' | 'bottom' | 'left' | 'right';
 
@@ -44,6 +44,22 @@ export class TooltipDirective implements OnDestroy {
 
     return view.matchMedia('(pointer: coarse)').matches;
   });
+
+  constructor() {
+    // A tooltip that describes a toggle's state (a sort header, a filter) changes when the host is
+    // clicked; keep the open tooltip in step rather than showing the old text until the next hover.
+    effect(() => {
+      const text = this.uiTooltip();
+      const tooltip = this.tooltipElement;
+      if (!tooltip || !this.tooltipText || tooltip.hasAttribute('hidden')) return;
+      if (!text) {
+        this.hide();
+        return;
+      }
+      this.tooltipText.textContent = text;
+      this.positionTooltip(tooltip);
+    });
+  }
 
   @HostListener('mouseenter')
   @HostListener('focus')

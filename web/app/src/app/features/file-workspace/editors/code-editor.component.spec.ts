@@ -8,6 +8,8 @@ import { stubCommentHighlights } from '../../office/comments/comment-highlights.
 
 import { FileAttachment } from '../../../core/models/file-attachment.model';
 import { latexMathExtension } from '../../../core/utils/latex-math.helpers';
+import { PageFiles } from '../../web-preview/page-files.service';
+import { PREVIEW_URL } from '../../web-preview/preview-site.config';
 import { CodeEditorComponent } from './code-editor.component';
 import { fakeMonaco, selectInFake } from './fake-monaco.spec-helper';
 import { MONACO_LOADER } from './monaco/monaco-loader';
@@ -33,6 +35,14 @@ describe('CodeEditorComponent', () => {
         { provide: MONACO_LOADER, useValue: () => Promise.resolve(fake.monaco) },
         { provide: CommentPeopleService, useValue: { me: signal({ id: 'user:u-1', name: 'Pat Lee' }) } },
         { provide: TextCommentsService, useValue: textComments },
+        // No preview site: an .html file renders on its own (ADR 0x050 §1).
+        { provide: PREVIEW_URL, useValue: null },
+        {
+          provide: PageFiles,
+          useValue: {
+            build: vi.fn(async (_file: FileAttachment, html: string) => ({ html, missing: [], skipped: [], links: [] })),
+          },
+        },
       ],
     }).compileComponents();
     fixture = TestBed.createComponent(CodeEditorComponent);
@@ -116,6 +126,29 @@ describe('CodeEditorComponent', () => {
     fixture.componentInstance.togglePreview();
     fixture.detectChanges();
     expect(el.querySelector('.code-editor__preview')).toBeNull();
+  });
+
+  it('shows only the code when asked to, as a share does: no preview, no comments', async () => {
+    fixture.componentRef.setInput('codeOnly', true);
+    fixture.componentRef.setInput('readOnly', true);
+    await open(file({ name: 'index.html', file_type: 'text/html' }), '<p>One</p>');
+    const el = fixture.nativeElement as HTMLElement;
+    expect(el.querySelector('.code-editor__toolbar')).toBeNull();
+    expect(el.querySelector('.code-editor__preview')).toBeNull();
+    expect(el.querySelector('app-comments-panel')).toBeNull();
+    expect(el.querySelector('.code-editor__monaco')).not.toBeNull();
+  });
+
+  it('renders an HTML page beside its source, rebuilt once typing pauses', async () => {
+    await open(file({ name: 'index.html', file_type: 'text/html' }), '<p>One</p>');
+    const el = fixture.nativeElement as HTMLElement;
+    await vi.waitFor(() => expect(el.querySelector('.code-editor__preview iframe')?.getAttribute('srcdoc')).toBe('<p>One</p>'));
+    expect(el.querySelector('.code-editor__preview iframe')?.getAttribute('sandbox')).toBe('allow-scripts');
+    fake.models.get('vfs:///index.html?id=f-1')!.type('<p>Two</p>');
+    await vi.waitFor(() => {
+      fixture.detectChanges();
+      expect(el.querySelector('.code-editor__preview iframe')?.getAttribute('srcdoc')).toBe('<p>Two</p>');
+    });
   });
 
   it('replaces the text when new bytes arrive for the same file, without a second editor', async () => {

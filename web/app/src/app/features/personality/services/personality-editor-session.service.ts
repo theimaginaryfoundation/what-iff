@@ -4,6 +4,7 @@ import {
   Personality,
   PersonalityThumbnailCircle,
 } from '../../../core/models/personality.model';
+import { ContextDepth } from '../../../core/models/context-depth.model';
 import { AgentLoop, ReasoningEffort } from '../../../core/models/turn-settings.model';
 
 export interface PersonalityEditDraft {
@@ -18,6 +19,8 @@ export interface PersonalityEditDraft {
   /** Used by this personality's threads that set none of their own (ADR 0x026); null = use the account default. */
   reasoning_effort: ReasoningEffort | null;
   agent_loop: AgentLoop | null;
+  /** Context depth for its threads that set none (ADR 0x056); null = Standard. */
+  context_depth: ContextDepth | null;
 }
 
 const DEFAULT_THUMBNAIL_CIRCLE: PersonalityThumbnailCircle = { cx: 0.5, cy: 0.42, r: 0.34 };
@@ -69,6 +72,7 @@ export class PersonalityEditorSessionService {
       thumbnail_circle: personality.thumbnail_circle ?? DEFAULT_THUMBNAIL_CIRCLE,
       reasoning_effort: personality.reasoning_effort ?? null,
       agent_loop: personality.agent_loop ?? null,
+      context_depth: personality.context_depth ?? null,
     };
   }
 }

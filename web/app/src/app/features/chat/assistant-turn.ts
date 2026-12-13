@@ -43,6 +43,11 @@ export interface AssistantTurnDeps {
   watchIntervalMs?: number;
   /** Whether a watch tick may ask now: the tab is visible and the thread has loaded. */
   canWatch?: () => boolean;
+  /**
+   * Called when the active turn's job carries a speech track: the chat reads replies aloud as they
+   * arrive, and the reply can be claimed and heard as it streams (ADR 0x052 §9).
+   */
+  onSpeechTrack?: (chatId: string, trackId: string, messageId: string | null) => void;
 }
 
 /**
@@ -134,9 +139,7 @@ export class AssistantTurn {
    * phases (expression pick, conversation summarization) continue in the background —
    * they must not keep the stop button up or the composer locked.
    */
-  private readonly inferenceGenerating = computed(
-    () => this.jobPending() && !isPostInferencePhase(this._activeJobPhase()),
-  );
+  private readonly inferenceGenerating = computed(() => this.jobPending() && !isPostInferencePhase(this._activeJobPhase()));
   private readonly cancellationPending = computed(() => {
     const activeJobId = this._activeChatJobId();
     return !!activeJobId && activeJobId === this._cancelRequestedJobId();
@@ -149,11 +152,7 @@ export class AssistantTurn {
   readonly canSteer = computed(() => {
     const jobId = this._activeChatJobId();
     return (
-      this.inferenceGenerating() &&
-      !this.cancellationPending() &&
-      !this._jobRun() &&
-      !!jobId &&
-      jobId !== AssistantTurn.PENDING_SEND_JOB_ID
+      this.inferenceGenerating() && !this.cancellationPending() && !this._jobRun() && !!jobId && jobId !== AssistantTurn.PENDING_SEND_JOB_ID
     );
   });
   /** True while the assistant is generating (core inference pending and/or UI streaming). */
@@ -441,6 +440,8 @@ export class AssistantTurn {
     // composer unlocked, and its late snapshots must not overwrite the new job's phase.
     if (this._activeChatJobId() === job.id) {
       this._activeJobPhase.set(job.status);
+      const chatId = this.deps.activeThreadId();
+      if (job.speech_track_id && chatId) this.deps.onSpeechTrack?.(chatId, job.speech_track_id, job.result_id ?? null);
       // The progress payload is rewritten only when the timeline changes, while polls come every
       // second; a long Advanced run's payload (up to 60 calls and a plan) is not re-parsed when it
       // is the same string as last time.
@@ -477,8 +478,12 @@ export class AssistantTurn {
     const jobId = job.id;
     const renderedIdx = this.jobRenderedDeltaIndex.get(jobId) ?? 0;
     if (renderedIdx >= draftDeltas.length) return;
-    if (cancelPendingForJob) {
-      // Cancellation requested: advance cursor but do not keep animating more draft chunks.
+    // Only the active job writes the shared pending-assistant draft. A job stopped and then
+    // superseded by a new send keeps polling until it reaches a terminal status, and the worker
+    // may stream a little more before it honours the cancel: that text belongs to its own saved
+    // (partial) message, not to the new turn's placeholder.
+    if (cancelPendingForJob || this._activeChatJobId() !== jobId) {
+      // Advance the cursor but do not animate more draft chunks.
       this.jobRenderedDeltaIndex.set(jobId, draftDeltas.length);
       return;
     }

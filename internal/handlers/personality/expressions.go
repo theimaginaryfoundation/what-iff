@@ -18,7 +18,8 @@ import (
 	"go.uber.org/zap"
 )
 
-const maxExpressionLabelLength = 80
+// maxExpressionLabelLength is the shared limit (models.MaxPersonalityExpressionLabelLength).
+const maxExpressionLabelLength = models.MaxPersonalityExpressionLabelLength
 
 var personalityExpressionKeyPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
 
@@ -145,8 +146,8 @@ func parseUpdateExpressionRequest(body io.Reader) (models.UpdatePersonalityExpre
 			if err := json.Unmarshal(raw, &label); err != nil {
 				return models.UpdatePersonalityExpressionRequest{}, fmt.Errorf("label must be a string or null")
 			}
-			if len(label) > maxExpressionLabelLength {
-				return models.UpdatePersonalityExpressionRequest{}, fmt.Errorf("label must be at most %d characters", maxExpressionLabelLength)
+			if err := models.ValidatePersonalityExpressionLabel(label); err != nil {
+				return models.UpdatePersonalityExpressionRequest{}, err
 			}
 			req.Label = &label
 		}

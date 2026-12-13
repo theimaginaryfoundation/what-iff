@@ -30,6 +30,46 @@ describe('AgentPromptCardComponent', () => {
     fixture.detectChanges();
   }
 
+  it('shows the exact change of an enforced approval as a diff', () => {
+    render({
+      id: 'p9',
+      source: 'tool_approval',
+      expires_at: '2026-11-07T12:00:00Z',
+      payload: {
+        kind: 'approval',
+        title: 'Change the personality “Ada”',
+        tool_name: 'update_personality',
+        changes: [
+          { field: 'system_prompt', label: 'Prompt', before: 'You are Ada.\nYou are terse.', after: 'You are Ada.\nYou are warm.', long: true },
+          { field: 'name', label: 'Name', before: 'Ada', after: 'Ada Lovelace' },
+        ],
+      },
+    });
+    expect(host.textContent).toContain('Approval required');
+    expect(host.querySelector('[data-testid=agent-prompt-enforced]')?.textContent?.trim()).toBe('WhatIff will always ask you before updating a personality.');
+    const prompt = host.querySelector('[data-field=system_prompt]')!;
+    expect(prompt.querySelector('.line--removed')?.textContent).toContain('You are terse.');
+    expect(prompt.querySelector('.line--added')?.textContent).toContain('You are warm.');
+    expect(prompt.querySelectorAll('.line').length).toBe(3);
+    const name = host.querySelector('[data-field=name]')!;
+    expect(name.querySelector('del')?.textContent).toBe('Ada');
+    expect(name.querySelector('ins')?.textContent).toBe('Ada Lovelace');
+    click(host.querySelector('[data-testid=agent-prompt-approve]'));
+    expect(answers).toEqual([{ action: 'accept', note: undefined }]);
+  });
+
+  it('shows a new prompt in full when there is nothing before it', () => {
+    render({
+      id: 'p10',
+      source: 'tool_approval',
+      expires_at: '2026-11-07T12:00:00Z',
+      payload: { kind: 'approval', title: 'Create a new personality, “Bo”', changes: [{ field: 'system_prompt', label: 'Prompt', after: 'You are Bo.\nBe brief.', long: true }] },
+    });
+    const prompt = host.querySelector('[data-field=system_prompt]')!;
+    expect(prompt.querySelector('.line')).toBeNull();
+    expect(prompt.textContent).toContain('You are Bo.');
+  });
+
   it('approves with a note', () => {
     render({ id: 'p1', source: 'agent', expires_at: '2026-11-07T12:00:00Z', payload: { kind: 'approval', title: 'Delete the drafts', message: 'Three files' } });
     expect(host.textContent).toContain('Approval needed');

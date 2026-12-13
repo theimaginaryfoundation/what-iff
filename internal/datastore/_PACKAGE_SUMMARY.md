@@ -13,14 +13,19 @@ Application **repository layer** over Ent: CRUD, ownership checks, pagination, v
 
 - **`Datastore`** (`datastore.go`): holds `*ent.Client`, `*sql.DB` for raw queries, logger, optional **`telemetry.Metrics`** (for datastore counters such as context-item persist failures), and **`tokenCrypto`** for encrypting OAuth/API tokens at rest (`token_crypto.go`).
 - **Per-domain files** (each adds methods on `Datastore`):
+  - `accountdeletion.go` (`internal/accountdeletion`): the `account_deletions` row (code request, scheduled deletion, then tombstone) and the `users.deletion_scheduled_for` lock.
+    `ScheduleAccountDeletion` and `RestoreAccountDeletion` change the row and the lock in one transaction; restore is refused once the purge is due or claimed.
+    `ClaimDueAccountDeletion` claims a due row with a conditional update, so of several instances exactly one purges an account.
+    `ExecPurgeBatch` runs one batched DELETE the purge builds in the database's dialect, and `RefuseIfAccountPendingDeletion` is the lock check background paths use.
+    Times are stored in UTC so the due and claim comparisons also hold on SQLite.
   - `agent_prompt.go` (ADR 0x042): agent prompts a running turn waits on; `AnswerAgentPrompt` and `CloseAgentPrompt` are conditional on the prompt still pending, so two answers (or an answer and the expiry) cannot both land.
   - `job_steer.go` (ADR 0x042): `ClaimSteerMessages` takes the follow-ups queued behind a running turn, claiming each steer job with a conditional update (ended cancelled, `delivered_to_running_turn`).
-  - `toolcall_app.go` (ADR 0x042): `GetChatToolCall` loads a saved tool call of the account's chat (an MCP App's view is served through it); `setToolCallFields` saves `ToolCall.App`.
+  - `toolcall_app.go` (ADR 0x042): `GetChatToolCall` loads a saved tool call of the account's chat (an MCP App's view is served through it); `setToolCallFields` saves `ToolCall.App`; `SetToolCallAppModelContext` replaces the App's `model_context`.
   - Chat & messages: `chat.go`, `chatmessage.go`, `chat_checkpoint.go` (checkpoint semantics), `chatexport.go`, `mark_read` / quota helpers.
     **`ListChats`** defaults to `archived=false`; set `ChatFilters.Archived` to `true` for the archive view or `IncludeArchived` for agent discovery spanning both states; **`ChatFilters.HasMessages`** excludes empty shells (`last_message_time IS NOT NULL`); **`UpdateChat`** persists `archived` from the loaded model (including PATCH).
   - Conversation import & rehydration: `chat_import.go` (**`ImportChats`** — one tx per conversation, dedups on `(owner_id, import_hash)`, sets `source`, optional progress callback) and `chat_rehydration.go` (**`GetChatMessagesForSummary`** lean chronological transcript; **`GetChatRehydrationState`**; **`GetChatPersonalityID`** (cheap lookup of the thread's personality for memory seeding); **`SetChatRehydrationState`**; **`SetImportedThreadRehydrated`** — writes checkpoint summary + count + window pointer `last_checkpoint_at` and flips `rehydration_state=ready` in one update; **`GetChatSummary`** — the summary and window start, for the webhook summary route and the catch-up; `ClaimChatRehydration` also claims a thread remote sync flagged `stale`).
 - Account backup: `accountbackup.go` imports versioned admin ZIP archives into an existing target user with UUID-based idempotency.
-- **Audit trail:** `auditlog.go` appends rows to Ent `AuditLog` for admin model CRUD, quota bucket **consume** / lazy **refill**, account backup import, user account export/import, profile **memory ZIP** export/import, and memory scope moves (`memory` / `scope_move`, ids and levels only, never content) (best-effort writes; failures only log).
+- **Audit trail:** `auditlog.go` appends rows to Ent `AuditLog` for admin model CRUD, quota bucket **consume** / lazy **refill**, account backup import, user account export/import, profile **memory ZIP** export/import, memory scope moves (`memory` / `scope_move`, ids and levels only, never content), and personality changes an agent made with the person's approval (`personality` / `agent_create`, `agent_update`: ids, field names and the approval's prompt id, never the prompt text; `personality_agent_audit.go`) (best-effort writes; failures only log).
   - Memory & embeddings: `memory.go` (CRUD, vector search, **`DeleteMemoriesBatch`** / **`PatchMemoriesBatch`** for bulk UI actions), ZIP export, and UUID-deduped import with embedding regeneration.
     `UpsertChatSummaryMemory` maintains the singleton `Scope=Summary` checkpoint index (including immediately resumable account-imported summaries).
     **`GetMemory`** permits an owner to inspect inactive (archived/merge-retired) rows for Memory Manager detail/history, while `GetMemoryByIDPrefix` resolves only active rows by an 8–32 digit hex UUID prefix (used by `find_context` `related`/`origin` short `memory:df3e519d` hops), translating it into an indexed UUID range rather than formatting every row.
@@ -41,6 +46,11 @@ Application **repository layer** over Ent: CRUD, ownership checks, pagination, v
       `CommentFileID` follows an original that is itself a copy (bounded), so a copy made from an unlinked copy shares the set.
     `fileeditgrant.go` (ADR 0x046): `GrantFileEdit` and `HasFileEditGrant` record and check that a chat's agent may change one of the user's files, on the file's original (so its chat copies are covered), deleted with the file or the chat.
       A grant records the chat's personality when it was made and holds only while the chat still has it; `ListFileEditGrants` and `RevokeFileEdit` list and take back a chat's grants; `GrantFileEdit` returns what it changed (`models.FileEditGrantChange`) and `UndoFileEditGrant` puts that back.
+      `FolderFileIDs` lists the user's gallery files in a folder and those inside it (originals, no skill files), the project a comment on a page's element grants (ADR 0x050 §5).
+    `sharelink.go` (ADR 0x051): share links on a file's original, deleted with it; `CreateShareLink` (idempotent), `UpdateShareLink` (a new passcode bumps `passcode_generation`), `DeleteShareLink`, `ListShareLinks`, `ShareLinkForFile`.
+      The key is 128 random bits (base64url); the passcode (`NewSharePasscode`, 12 unbiased alphanumerics) is encrypted with the token key; one that cannot be decrypted is returned as `PasscodeUnreadable` rather than failing the list.
+      `ShareScope` is what sharing a file shares, from its original.
+      `SharedItemByKey` is the public lookup; `SharedProjectFiles` and `SharedProjectFile` read a shared web app's folder and nothing outside it; `RecordShareUnlockAttempt` (recorded failed; prunes tries and ended bans older than a day), `ClearShareUnlockFailure`, `DiscardShareUnlockAttempt`, `ShareUnlockAttempts`, `ShareBan` and `SetShareBan` keep the unlock limits; visitor reads select only the columns they need (`sharedFileFields`), never a file's extracted text.
     `job_steer.go`'s `ClaimSteerMessages` returns each follow-up's document comment context (`FileComments`) with its text, so a comment sent mid-run keeps what it is about.
     `agentfile.go` backs the agent file tools (ADR 0x034): `FindFileAttachmentsAtPath` (folder + case-insensitive name, gallery rows only), `SwapAgentFileObject` (compare-and-swap of an agent-authored row's `s3_key`) and `CountAgentFiles`.
     `fileattachment_content.go` backs the file workspace (ADR 0x043 §3): `SwapFileObject` (compare-and-swap of a row's `s3_key`, optionally guarded by `content_version` as If-Match, bumping the version and storing `size_bytes` and `content_sha256`; with `MoveSharedRows` every non-context-only row of the owner on the old key moves too, so a gallery file and its chat copies stay one file) and `ClearFileChunks` (drops a file's chunks and resets `chunk_status` so a save is re-indexed).
@@ -48,14 +58,17 @@ Application **repository layer** over Ent: CRUD, ownership checks, pagination, v
     `ListAgentFilesCreatedInChat` lists the agent files written in a conversation by `created_by_chat_id`, which the agent file tools now always set (ADR 0x043 §4).
     `UpdateFileAttachmentName` normalizes the name (`models.NormalizeFileName`), refuses a clash in the folder (`ErrFileAttachmentPathTaken`) and skill bundle files (`ErrSkillFileImmutable`), follows a changed extension with `file_type` when the allowlist knows it and the file stays an image or stays a non-image, and renames the chat copies sharing the object; it never sets `updated_at`, which records content changes only.
     `file_attachments.origin` is a string enum (`user`, `agent`, `skill`); `FileAttachmentFilters.Origin` narrows listings to one origin, and `toFileAttachmentModel` carries `chunk_status` as `FileAttachment.ChunkStatus`.
-  - Entity wiki: `agententity.go` (ADR 0x034) — `GetAgentEntity`, `CreateAgentEntity`, `UpdateAgentEntity` (compare-and-swap on the body, retried), `ListAgentEntities`, `SetAgentEntityBody`, `DeleteAgentEntity`.
+  - Entity wiki: `agententity.go` (ADR 0x034) — `GetAgentEntity`, `CreateAgentEntity`, `UpdateAgentEntity` (compare-and-swap on the body, retried), `ListAgentEntities`, `ResolveAgentEntities` (live entities by exact keys, any scope, for `[[Name]]` links in the UI), `SetAgentEntityBody`, `DeleteAgentEntity`.
     Visibility follows memories: global entities plus those pinned to the active personality, the pinned one winning; a new entity is pinned when the writing personality has `auto_pin_memories` on.
     `ListVisibleAgentEntities` lists what a conversation sees by key prefix (one row per key, the pinned one), without bodies.
     `ArchiveAgentEntity` is the agent's delete: it sets `archived_at` and the writer, and every live query skips archived rows (`liveAgentEntities`); the unique indexes ignore them.
     `ListAgentEntities` with `Archived` lists them for the Memories panel, `RestoreAgentEntity` brings one back (`ErrAgentEntityExists` when a live page has taken the name), and the UI's `DeleteAgentEntity` removes a row for good.
+    `GetVisibleAgentEntitiesByKeys` (`context_retrieval.go`, ADR 0x056) loads the visible pages (with bodies) for a list of keys, the pinned one winning, in the order asked (at most 50 keys); it is the read pre-turn retrieval uses and any name-matching caller can reuse.
+    `ListChatRetrievedRefs` lists the distinct refs of context items on a chat's newest N live (non-superseded) messages since a time (the checkpoint), so retrieval skips what the window already replays.
+    `GetRelatedPersonalitySummaries` finds the closest checkpoint summaries of the same personality's other chats (active, user provenance, account-scoped chats, the current chat excluded) under a distance floor; `ListPersonalityAgentFiles` lists the agent's own files for that personality, newest change first.
     **Gallery folders** are a normalized path string on `file_attachments.folder` (a label; the `s3_key` never changes), indexed with the owner.
     `FileAttachmentFilters.Folder` matches one folder exactly and `FolderPrefix` matches a folder and everything beneath it (the trailing `/` keeps `charts` from matching `charts-old`).
-    `fileattachment_folders.go` holds `ListGalleryFolders` (files of one `models.GalleryKind` directly in each folder), `MoveFileAttachmentsToFolder` and `MoveGalleryFolder` (a rename that carries every folder beneath it).
+    `fileattachment_folders.go` holds `ListGalleryFolders` (files of one `models.GalleryKind` directly in each folder), `MoveFileAttachmentsToFolder` and `MoveGalleryFolder` (a rename that carries every folder beneath it, and the root folder of a web app shared from any of them unless its new place already holds other files, ADR 0x051).
     Images and every other file (chat uploads, code-interpreter output, personality documents) share one folder tree; moves act on any kind.
     Those act only on the owner's gallery files, so reference copies are excluded, and an id naming a copy moves the original it shares an object with.
     `FileAttachmentFilters.Kind` narrows a list to images (`image/*`) or to every other file; empty or `all` does not narrow.
@@ -72,22 +85,40 @@ Application **repository layer** over Ent: CRUD, ownership checks, pagination, v
     `CreateFileAttachment`, `MoveFileAttachmentsToFolder` and `MoveGalleryFolder` refuse the reserved `skills/` folder (`models.ErrReservedFolder`) for anything but a skill's own files, so every writer is covered.
     Skill files are read-only to the gallery: `galleryMutableFiles` keeps them out of folder listings, moves and renames, and `ListFileAttachments` leaves them out unless the listing asks for `Origin = skill` or looks under the reserved `skills/` folder; `FindFileAttachmentsAtPath` still finds them, so `agent_file_read` can read them.
     `database.BackfillFileOrigins` carries the legacy `agent_authored` flag into `origin` on deployments that had it.
+    `ListFileAttachments` selects only a list's columns (never the file's bytes), including `content_version` and `updated_at`, which diagram tiles and page previews key by (ADR 0x050 §6).
+    `FileAttachmentVersions` reads many of a user's files' id, name, folder and `content_version` in one query, for checking a page picture's sources (ADR 0x050 §8).
     `chat_skill_state.go` holds the skills the agent loaded in a chat (`chat_skill_states`, ADR 0x035 §4): `ListChatLoadedSkillIDs`, `AddChatLoadedSkills`, `RemoveChatLoadedSkills`, `RetainChatLoadedSkills` (the checkpoint sweep), `ListChatSkillIDsEverLoaded` (unloading stamps `unloaded_at` and keeps the row, so this is the index's "used earlier" read), plus `ListRitualsInChatScope` (a personality's skills and the global ones, by slug) and `ListChatMessageRitualIDs` (skills a message of the chat invoked) for the skills index; `ChatToolInputsSince` (`toolcall.go`) reads a segment's `load_skill` calls.
     `personality_card.go` holds the imported SillyTavern card blob in its own `PersonalityCard` table (`GetPersonalityCard`); it is deliberately not loaded by `GetPersonality`/`ListPersonalities`, which sit on hot paths, and `CreatePersonality` writes it in the same transaction from `models.Personality.CharacterCard`.
   - Jobs: `job.go` (CRUD + **`UpdateJobProgress`** — a single scoped UPDATE for the opaque `progress` JSON, safe to call frequently from long-running jobs; **`FindActiveTurnJobForChat`** finds the turn job a client should follow in a chat, of either turn type (the oldest live one still before its reply, else the newest in post-inference phases; ADR 0x039), and **`FindLatestActiveChatMessageJob`** uses `First` so a stranded duplicate job never makes the lookup fail), `agentjob.go`, `scheduler_lock.go` (distributed scheduler lock).
   - Usage: `usagestats.go`.
     Quota-bucket types live in `internal/models` (`billing.go`, `quotabucket.go`); the quota-enforcement logic itself (free-tier limits, trial grants, subscription reconciliation) is in a private extension, not this tree.
   - Users & access: `user.go`, `userpreferences.go`, `role.go`, `admin.go`.
-  - MCP: `mcpserver.go`.
+  - MCP: `mcpserver.go`; custom header values are encrypted one by one like the auth token, and one that cannot be decrypted is dropped with an `ErrorMessage` (`mcpserver_headers.go`, ADR 0x061).
+  - MCP step-up: `MarkMCPServerNeedsMoreAccess` saves the scopes to ask for with the `needs_more_access` status (and, the first time, the sign-in baseline); `SaveMCPServerOAuthTokens` clears it on a sign-in (`AuthenticatedAt` set), records the scopes that sign-in asked for (`oauth_signin_scopes`), and keeps the status through a token refresh, which carries the old scopes.
+    `MarkMCPServerOAuthExpiring` and a transient `MarkMCPServerOAuthRefreshFailure` leave `needs_more_access` alone (a terminal failure still sets `invalid`), so the refresh sweep can't clear it.
     Per-chat loaded tools live in `chat_mcp_tool_states`: one row per connector, plus the built-in tools' row under the nil connector ID (`ListChatLoadedBuiltinTools` / `SetChatLoadedBuiltinTools`), which `ListChatMCPLoadedTools` leaves out.
     `RetainChatLoadedTools` prunes every row of a chat to a kept set in one transaction (the checkpoint's unload step), and `ChatToolNamesUsedSince` (`toolcall.go`) lists the tools a chat's messages called since a time.
   - Models: `model.go`.
     `ListModels` is the deployment's own catalog (models with no `connection_id`); `ListModelsForUser` adds the models the user enabled on their own provider connections (ADR 0x027), each with its connection's name (`connection_name`).
     An account may enable a model with a catalog model's name, so lookups by name that mean the catalog (`GetModelByName`, a new account's default, the admin create and rename checks, and boot's seeding) look only at models with no connection.
+    Every list, name lookup, default and usage check that feeds chat sees only chat models (`kind = chat`, ADR 0x052); `GetModel` by id sees every kind, for speech code.
+    `ListAudioModelsForUser` lists the speech or transcription models an account can use, the catalog's first; admin create takes a kind and voices (`models.ResolveSpeechModel`) and update can replace a speech model's voices, never its kind.
+  - Speech tracks (`speech.go`, ADR 0x052 §7): `FindOrCreateSpeechTrack` (one per message per voice), and the worker lease: `AcquireSpeechWorker` returns a token that `RenewSpeechWorker`, `AddSpeechSegment`, `WithdrawSpeechSegments` and `FinishSpeechTrack` all name, so they match no row once the lease went to another worker (`ErrSpeechLeaseLost`); a segment already there is `ErrSpeechSegmentExists`, so it isn't billed twice.
+    `ReleaseSpeechWorker` gives the lease up and leaves the track open, for a worker interrupted rather than finished.
+    The sweeper lists tracks unplayed for 30 days, whose message is gone (`NOT EXISTS`), or that a turn never tied to a reply within `UnlinkedSpeechTrackTTL` (a day), so each sweep reaches further, and `SweepSpeechTrack` deletes one only while it still is, returning its files.
+    `SpeechTrackTurn` says whether a turn's track's run is still at work (`unfinishedTurnRun`) and the reply it saved.
     `GetDisabledConnectionModel` and `ModelRowExists` let a chat or job tell a model turned off, or gone with its connection, from a retired catalog model.
     An account's default model (`user_preferences.default_model`) is optional: a new account gets the catalog's default (`resolveDefaultModelTx`: the admin-marked one, then `DEFAULT_MODEL_NAME`, then any catalog model, never a connection's), and none on an install without a catalog, until it enables a model.
     `CreateChat` without a model and with no default stores none; the chat's turns use the account's default once it has one.
+    Background notices (`background_notices.go`) record background work on a chat that failed or fell back, one per chat and step: `SettleBackgroundNotices` applies a checkpoint's outcome step by step, so one write that fails doesn't undo the others (a failed step's notice created or counted in its own transaction, a succeeded step's deleted), `ListBackgroundNotices` returns the undismissed ones, and `DismissBackgroundNotice` hides one until its cause (the code, provider or model) changes.
+    Utility model settings (`utilitymodels.go`, ADR 0x027 section 6) choose the model for a utility role at a scope, or switch it off (no `model_id`): the deployment's (no `user_id`) or an account's.
+    `ListUtilityModelSettings` returns the deployment's with the account's, `SetUtilityModel` replaces a role's choice (a nil model switches it off) and `ClearUtilityModel` removes it, leaving the role to the next scope or not set; no route clears an account's.
+    An account may choose only a model it can use (`assertUserCanUseModelTx`), and the deployment, whose choice applies to every account, only a catalog model; deleting the model or the account deletes the setting.
+    A choice of a model may carry a reasoning effort and a service tier; Off carries neither, which a second CHECK constraint holds in the database too.
+    A setting that can't exist (an unknown role, scope, effort or tier, a scope with the wrong owner, or Off with an effort or tier) is refused with `ErrInvalidUtilitySetting` before anything is written or cleared.
+    The table's CHECK constraint holds the scope-owner rule in the database too.
     `assertUserCanUseModelTx` treats a connection's model as nonexistent to anyone but the connection's owner, so it can't be set on another account's chat, job or preference.
+    `CheckUserCanUseModel` runs the same check outside a write (read-only transaction), for a caller that names a model without storing it (a turn's `TurnOptions.ModelID`).
   - Safety violations: `safety_violation_event.go`.
   - Tool call persistence: `toolcall.go`.
 - **`CheckUserPassword`** reports whether a password is the account's current one (false for identity-provider accounts); it backs `reauth`'s default confirmation.
@@ -103,6 +134,7 @@ Application **repository layer** over Ent: CRUD, ownership checks, pagination, v
 | `NewDatastore` | Requires Ent client, `sql.DB`, logger, token encryption secret, and optional metrics (`nil` in tests). |
 | Methods on `Datastore` | Domain-specific; handlers depend on narrow interfaces where possible (`handlers/*/provider.go`). |
 | `AdminImportAccountBackup` | Admin-only restore of an account packet containing chats, personalities, memories, moods, and agent jobs. |
+| `OnUserProvisioned` / `RunUserProvisionedHooks` | Post-commit hooks for a just-created account (`user_provisioned.go`). `CreateUser` runs them; an external-provider creation path a build links must call `RunUserProvisionedHooks` itself. `internal/onboarding` registers one. |
 
 ## Dependencies
 
@@ -114,6 +146,10 @@ Application **repository layer** over Ent: CRUD, ownership checks, pagination, v
 - **Memory import metrics:** `importMemories` (behind `ImportMemories` and `ImportMemoriesWithBatchEmbeddings`, used by `/memory/import` and account import) records `parse`, `embed` and `store` times on `whatiff.file.operation.duration` (operation `memory_import`), with embed and store summed across batches so each import records one value per phase.
   It also records per-import memory counts (imported, skipped, failed) on `whatiff.file.operation.items`, including on partial failures.
 - **Chat message context items:** `createContextItemsBulk` returns errors to callers; failed inserts **roll back** the surrounding transaction and increment `telemetry.ChatMessageContextItemsPersistFailures` when metrics are configured.
+- **Account provisioning hooks:** `userCreatedTxHook` runs inside the creation transaction (an error rolls the signup back); `OnUserProvisioned` hooks run after commit, synchronously, and cannot fail it (a panicking hook is logged and skipped).
+  Use the latter for setup that must not fail a signup, such as marking the account for onboarding.
+- **Onboarding state** (`onboarding.go`, ADR 0x057): `user_preferences.onboarding_status` moves from `pending` to `chosen` or `skipped` only through conditional updates (`MarkOnboardingPending`, `ClaimOnboardingChoice`, `SkipOnboarding`), so each happens at most once per account.
+  `ReleaseOnboardingChoice` puts a claim back to `pending` only while it has no starter recorded; `RecordOnboardingChoice` stores the starter and audits the outcome (category `onboarding`).
 - **Mark all read:** `MarkAllChatMessagesRead` flips every unread assistant message in the user's own chats (archived included) to read in one scoped UPDATE, so it either clears everything or nothing.
   Other users' chats are excluded by the owner predicate, not by a pre-check.
 - **Message pagination:** `ListChatMessages` is newest-first and offset-paginated for the chat UI's initial page.
@@ -132,6 +168,19 @@ Application **repository layer** over Ent: CRUD, ownership checks, pagination, v
 - **Context X-ray column:** `chat_message.context_breakdown` is a typed **`jsonb`** column (`field.JSON` over `*models.ContextBreakdown`); ent handles (un)marshalling, so `toChatMessageModel` just surfaces it (guarding empty snapshots) and `SetChatMessageContextBreakdown` sets the pointer (assistant rows only; best-effort).
   It is a scalar column rather than a `ChatMessageContextItem` row on purpose — context items are re-fed into the model context, and this snapshot must not be.
   It's a value object (write-once, read-with-parent, never queried by field), so no child table; `jsonb` (not text) keeps DB-side JSON queries open and the embedded `version` guards shape evolution.
+- **Memory-save flag:** `chat_message.exclude_from_memory` (nullable bool) marks the messages of a turn sent with memory saving off (`models.TurnOptions.MemorySave`).
+  `CreateChatMessage` writes it only when true, so every ordinary message keeps NULL, and `toChatMessageModel` reads NULL as false.
+  Copies keep it: the remote-sync fork (`copyMessagesInto`) carries the column as-is, and the account-backup restore sets it from the optional `exclude_from_memory` field (absent in older backups, so unflagged).
+  The hand-written SQLite test schemas list it, or get it from `ensureChatMessageTestColumns`.
+- **Superseded messages** (`chatmessage_supersede.go`): `chat_message.superseded_at` (nullable time) marks a message taken back, `superseded_by` (nullable uuid) the reply that replaced it on a regenerate.
+  Every chat-message read filters `superseded_at IS NULL`: `listChatMessages` (unless `ChatMessageFilters.IncludeSuperseded`, which nothing sets yet), the counts behind `ChatHasMessages` / `GetChatMessageCount`, `FirstChatMessageSentAtSince`, the unread counts, `GetLatestMessagesForChats`, the rehydration transcript, the chat/account/SFT exports and the checkpoint's tool-call reads.
+  `GetChatMessage` by id still returns a superseded message.
+  `SupersedeTurn` and `RegenerateTurn` act on the latest turn only (`ErrTurnNotLatest`), and settle by run: a turn's runs are its turn jobs (`chat_message`, and `agent_job_run` on the sync path) whose reference is the user message, and its replies are the `result_id`s those runs recorded (only a turn with no run, imported history, falls back to the assistant messages after it, except a scheduled run's).
+  Both, and `SettleTurnReply`, lock the user message row first (`lockRowForUpdate`; no clause on SQLite), so per turn they run one at a time: `RegenerateTurn` re-checks there that no run is unfinished (`ErrTurnRunning`) and creates the new run's job in the same transaction; `SupersedeTurn` returns the turn's unfinished runs for the caller to stop.
+  `SettleTurnReply` (and `finalizeChatJobWithPartial`, which takes the lock before it writes the chat row) supersedes a reply whose turn was taken back or whose run is no longer the turn's newest, records it on its run otherwise, and links `superseded_by` from the replies a regenerate replaced.
+  Both clear `chat.response_id`.
+  The bookmark lists (`ListChatMessageBookmarks`, `ListChatMessageBookmarksPage`) leave superseded messages out too.
+  The hand-written SQLite test schemas get both columns from `ensureChatMessageTestColumns` or list them.
 - **DB metric semantics:** one sample per logical ent call as the caller sees it (scanning included).
   Eager-loaded edges are folded into their parent query, and a `CreateBulk` is one `create` sample: ent re-enters every builder's hooks with the caller's own context, so nested creates on the same context are skipped (two concurrent creates sharing one context can fold into one sample, a deliberate undercount).
   ent NotFound from `First`/`Only` is produced after the query returns, so an empty result is a successful `query`; NotFound from `UpdateOne`/`DeleteOne` is `error.type=not_found`, and constraint violations are `client_error`.
@@ -154,6 +203,10 @@ Application **repository layer** over Ent: CRUD, ownership checks, pagination, v
   `toAgentJobModel` derives `missing_parameters`.
   A backup import keeps parameters that still check out and applies the same status rule.
 - **Agent jobs:** `UpdateAgentJobSchedule` (`agentjob.go`) sets status back to **active** and clears **last_error** when the job was **complete** or **failed** and the new schedule still has a **next_run_at**, so the in-process scheduler (which only schedules **active** jobs) picks it up again.
+- **Agent job run limit (`agentjob_ratelimit.go`):** `CountRecentSuccessfulAgentJobExecutions` and `ListRecentAgentJobExecutionTimes` (oldest first, for the limit's reset time) call hooks a metering implementation links in; both are empty in the open-source build.
+  An implementation counts runs, not `job_run` usage events, which are billing rows (one per Advanced step, plus `run_subagent` from any turn; issue #427, [ADR 0x053](../../docs/adr/0x053-manual-job-runs-on-any-instance.md)).
+  The times hook must list exactly the runs the count counts (grouped by `metadata.turn_id`, `job_type = 'subagent'` left out), since the reset time comes from its length.
+- **Agent job run claim (`agentjob_claim.go`, ADR 0x053):** `ClaimAgentJobRun` takes or renews `agent_jobs.run_claim_id` / `run_claimed_until` with one conditional update (free, lapsed, or already the caller's), so one job runs on one instance at a time; `ReleaseAgentJobRun` clears it only for the same claim id.
 - **Live reasoning draft:** `Job.draft_reasoning` mirrors `draft_deltas` for model reasoning (`AppendJobDraftReasoning`).
   Unlike the text draft it can be emptied mid-turn (`ResetJobDraftReasoning`) when a truncated attempt is retried, so clients render it wholesale per poll.
   `ClearJobDraftDeltas` and the terminal-finalize paths clear both drafts.
@@ -176,6 +229,12 @@ Application **repository layer** over Ent: CRUD, ownership checks, pagination, v
 - **Checkpoint window:** `UpdateChatCheckpointStateAndClearResponseID` takes the `last_checkpoint_at` to store (the agent passes just after the checkpointed reply, #268; zero means now).
   `ClaimChatCheckpoint` / `ReleaseChatCheckpoint` (`chat_checkpoint_claim.go`) take and drop `chats.checkpoint_started_at` with one conditional update each, so only one checkpoint runs per chat at a time across instances; a claim older than the stale bound is taken over.
   `FirstChatMessageSentAtSince` finds the earliest message in a chat since a time, leaving out given ids, so the agent can tell whether a message arrived mid-turn.
+- **Jobs that follow the user:** `toAgentJobModel` sets `EffectiveTimezone` to the owner's `current_timezone` for a job with `follow_user_timezone`, else the job's `timezone`.
+  Every agent-job query loads the owner edge for this.
+  `SetUserCurrentTimezone` writes only when the zone changes, conditional on the zone it read so concurrent reports cannot both apply.
+  `SetUserCurrentTimezoneAt` applies reports in the order the browser made them: one older than `current_timezone_reported_at` is ignored, and a future time counts as now.
+  It keeps a day of changes (`current_timezone_changes`); when they look like devices disagreeing (`modeltypes.TimezoneFlapping`) and the user has a following job, it pauses following (`timezone_following_paused_at`, `current_timezone` cleared) until `ResumeTimezoneFollowing`.
+  `RecordAgentJobRun` also stores the run's timezone (`last_run_timezone`) for the scheduler's no-rerun guard.
 - **`SetAgentJobOverrides`:** `personality_id` must belong to the job owner; `model_id` must be a model the owner can use (the catalog, or one of its own connections' models).
   Partial updates use `models.SetAgentJobOverridesPatch` so omitted JSON fields are not overwritten.
   Invalid IDs return `ErrInvalidRequestBody`.
@@ -186,6 +245,8 @@ Application **repository layer** over Ent: CRUD, ownership checks, pagination, v
   It is **not one transaction**; partial restores are intentional, and operators can rerun the same archive after fixing the failure.
   JSONL sections are loaded one at a time under the admin upload cap; broader/non-internal use should switch this to streaming batch processing.
   **Audit:** one `account_backup` / `import` row summarizes all sections (including memory counts); the inner memory ZIP import does **not** also write `memory_pack` rows (avoids duplicate audit entries).
+- **Files export:** `ForEachExportFile` pages the user's file rows by id (a primary-key keyset), one row per stored object (`excludeReferenceCopies`), without `file_content` or message text, with `Source` and `ChatID` filled.
+  `HasActiveJobOfType` and `HasRecentJobOfType` back its one-at-a-time and cooldown checks.
 - **User account export:** `ForEachExportConversation` hands chats to a callback one at a time, paging chats by the ordered `(created_at, id)` cursor and each chat's messages by `(sent_at, id)`, rather than `OFFSET`, so very long conversations preserve stable ordering without progressively slower page scans.
   Only one page of chat rows and one conversation's messages are in memory at once; `ExportConversationInputs` collects the same walk into a slice.
 - **Batched embedding imports:** imported embeddings use the deterministic memory UUID as their primary key and conflict on that primary key.
@@ -204,6 +265,13 @@ Application **repository layer** over Ent: CRUD, ownership checks, pagination, v
   Undo restores the survivor's content and embedding only while it still holds the fold's text (`event.Content`); a later edit or fold wins, and the rest of the fold is still undone.
   Legacy events (snapshot `Version` 0) take the absorbed set from `source_members` in the survivor's scope (the old fold never absorbed cross-scope members), reactivating only rows still inactive.
   Their embeddings were hard-deleted by the old fold, so undo logs that they need a re-embed backfill.
+- **Agent memory archive (`memory_archive.go`, ADR 0x036):** `ArchiveMemory` is the `archive_memory` tool's write, and it archives exactly as a merge retires a memory: the row, content and embedding stay and the status becomes inactive; nothing is deleted.
+  Under a row lock it also sets `archived_at` and the archiving personality and conversation, and writes an `archive` merge event carrying them and the reason in the snapshot (`MemoryMergeEvent.Archival`).
+  It refuses (`ErrMemoryNotArchivable`, text meant for the model) a memory already inactive (archived by an agent, the user or a merge), a checkpoint summary, a starred memory, or a reason over 500 characters; which memories a conversation may see is the tool's check.
+  `UndoMemoryMergeEvent` on an `archive` event restores the memory (`ErrMemoryNotFound` when the user deleted it since).
+  `UpdateMemory` setting it active (the Archived view's Unarchive) also restores it: it clears the archive columns and closes the open archive event, so that event cannot be undone over a later archive.
+  `ActiveMemoryIDs` backs the agent's re-check of memory lines replayed from earlier turns, and `MemoryIDsCreatedInChat` (the sandbox re-check) requires an active memory too, so an archived memory is not replayed.
+  No agent path deletes a memory; the user's own `DeleteMemory` is unchanged.
 - **Memory scope versus source chat:** `Memory.Scope` controls retrieval scope (`User`, `Chat`, or `Summary`); the optional `chat` edge records a memory's source conversation and is valid for User-scoped Global and Personality memories too.
   Moves preserve that provenance edge.
   **`MoveMemoryScope`** (`memory_scope_move.go`) moves one memory to global, any of the user's personalities, or any of their threads, from any level (thread to thread included).
@@ -217,7 +285,8 @@ Application **repository layer** over Ent: CRUD, ownership checks, pagination, v
   Metadata remains encoded with its human-readable message for historical storage compatibility, but `ListAccountActivity` splits valid metadata into `AccountActivityEntry.Metadata`; an uninitialized datastore returns an error rather than appearing as an empty activity log.
 - **Actor on audit rows:** `actor_user_id` is filled from request context via `internal/apicontext` (middleware dual-writes the authenticated user id next to `middleware.UserIDKey` so datastore avoids an import cycle).
   Background jobs that propagate user id should use the same dual-write when building exec contexts.
-- **`UpdateUserPreferences` writes per field, not wholesale:** the DTO has no pointers, so each field picks its own rule and they are not consistent — `default_model` is validated and written only when it differs from the stored one (absent or unchanged leaves it alone, so a retired default does not block other saves), `default_personality` is **cleared** when the incoming value is `uuid.Nil`, `theme` is skipped when empty, and `image_generation_provider` is skipped when empty and left unset (NULL) when the incoming value is the default vendor and the column is unset, since reads report NULL as that default and callers echo it back.
+- **`UpdateUserPreferences` writes per field, not wholesale:** the DTO has few pointers, so each field picks its own rule and they are not consistent — `default_model` is validated and written only when it differs from the stored one (absent or unchanged leaves it alone, so a retired default does not block other saves), `default_personality` is **cleared** when the incoming value is `uuid.Nil`, `theme` is skipped when empty, and `image_generation_provider` is skipped when empty and left unset (NULL) when the incoming value is the default vendor and the column is unset, since reads report NULL as that default and callers echo it back.
+  `experimental_memory_extraction_loop` (ADR 0x058) is the one pointer field: nil leaves it alone, so an older client writing the record back cannot switch the opt-in off.
   `SetDefaultPersonality` is the targeted write for the first-personality auto-default; it touches nothing else.
   Adding a scalar field means choosing one of those and living with the ambiguity that a zero value cannot be distinguished from an omitted one.
   **`favorite_model_ids` sidesteps it**: a nil slice means "field omitted, leave the stored list alone" and an empty non-nil slice means "clear it", a distinction JSON gives slices for free.
@@ -233,8 +302,12 @@ Application **repository layer** over Ent: CRUD, ownership checks, pagination, v
 - **Sandboxed chats:** the SQL side of the sandbox.
   `GetRelatedMemories` scopes a sandboxed chat to its own Chat-scoped memories in the `WHERE` clause (so it still gets a full set of matches), and `GetRelatedSummaryMemories` takes the one chat whose summary may be searched.
   `ListMemoryMergeEvents` takes `OnlyChatID` (fold events whose survivor memory was created in that chat; link events are excluded).
+  `CreateCompactionEvent` also stores the segment's non-memory loaded context (`loaded_context`: entities, summaries, files, conversation chunks, by type); events from before it read back with none.
+  `SetCompactionEventExtractionLog` replaces a compaction event's `extraction_log` (ADR 0x058); the extraction loop saves it before its first call and after every round.
   `MemoryIDsCreatedInChat` re-checks persisted memory ids against the chat's own memories.
-  `toChatModel` blanks the personality scratchpad for a sandboxed chat, so neither a turn nor `GetChatContext` (the owner's context panel) sees it, and the chat handler refuses a scratchpad save for a sandbox.
+  `toChatModel` leaves out the personality scratchpad for a sandboxed chat; `GetChat` fills `Chat.Scratchpad` with the chat's own sandbox scratchpad for its current personality instead (`sandbox_scratchpad.go`: `SandboxScratchpad` rows keyed by chat and personality, FK-cascaded from the chat, the personality and the user), so a turn and `GetChatContext` see only that.
+  `AppendSandboxScratchpad` and `RewriteChatScratchpad` are the sandbox counterparts of `AppendPersonalityScratchpad` and `RewritePersonalityScratchpad`: same bounds, notes appended mid-rewrite kept, and writes serialized by locking the chat row.
+  `UpdateSandboxScratchpad` refuses a chat that is no longer sandboxed (`ErrChatNotSandboxed`), `UpdateChat` deletes a chat's sandbox scratchpads when it leaves the sandbox, and a scratchpad snapshot that names a chat reverts into that sandbox.
   `CreateChat` and `UpdateChat` write `context_scope` (validated; `ErrInvalidRequestBody` for an unknown scope); `UpdateChat` writes it only when `SetContextScope` is true, so a stale copy saved by a turn cannot un-sandbox a chat.
 - **Turn settings (ADR 0x026, `turnsettings.go`):** user preferences, personalities, moods, chats and agent jobs each carry nullable `reasoning_effort` / `agent_loop` enums (one Ent enum type per entity; the generic helpers convert).
   A chat stores only its own explicit values (nothing is copied at creation); `InheritedTurnSettings` reads the personality's and account default for a turn, selecting only the two columns.
@@ -281,6 +354,8 @@ Application **repository layer** over Ent: CRUD, ownership checks, pagination, v
 ## Testing
 
 - `chat_checkpoint_test.go`, `chatmessage_test.go`, `chatmessage_mark_read_test.go` — message and checkpoint behavior.
+- `background_notices_test.go` — a notice's life: counted, invisible to another account, dismissed and staying so for the same cause, shown again for a new code or for the same code from another provider or model, one failed write not undoing the rest, cleared by success, and gone with its chat.
+- `utilitymodels_test.go` — the deployment's and an account's settings side by side (never another account's), replacing and clearing a choice, Off replacing a model and a model replacing Off, an effort and tier kept and refused when unknown or on Off, what each scope may choose, and the cascades from a deleted model or account.
 - `model_connection_test.go` — the catalog excludes connection models, a user sees only their own, and the usage check refuses another account's.
 - `turnsettings_test.go` — threads store only explicit values, `InheritedTurnSettings` reads the personality and account default, explicit-only chat writes, and preference update semantics for the turn settings.
 - `memory_test.go`, `memory2_test.go`, `filechunk_test.go` — retrieval (including **`ListMemories`** excluding Summary unless `level=summary`), ZIP export/import helpers, full import count/persist coverage, and chunks.
@@ -288,6 +363,7 @@ Application **repository layer** over Ent: CRUD, ownership checks, pagination, v
 - `memory_import_metrics_test.go` — memory import stage timings and item counts, including a failed embed stage.
 - `compaction_event_test.go`, `memory_merge_test.go`, `memory_merge_fold_test.go` — SQLite harness mirrors ent FK semantics (`memory_merge_events.compaction_event_id` → `compaction_events` ON DELETE SET NULL); compaction tests cover content-addressed snapshots, merge grouping, page-size cap, and FK null-on-delete.
   `memory_merge_fold_test.go` covers the fold rewrite rule (same content, rewrite, starred) and exact fold undo, including legacy events.
+  `memory_archive_test.go` covers the agent archive: the archive and its event, the Archived listing, each refusal, undo, Unarchive closing the event, undo after a user delete, and the replay lookups skipping archived memories.
   `TestAutoPin_AppliesToEveryMemoryCreationPath` covers the auto-pin rule on each creation path.
 - `memory_scope_move_test.go` — scope moves: record moved not copied, source thread and embedding kept, audit row, moves across personalities and threads, the sandbox rule, ownership, and that `relatedMemoryReadable` follows each move.
 - `accountbackup_test.go` — backup JSONL parsing edge cases such as large records and optional sections.
@@ -303,3 +379,4 @@ Application **repository layer** over Ent: CRUD, ownership checks, pagination, v
 ## Related documentation
 
 - [Architecture summary](../../docs/ARCHITECTURE_SUMMARY.md) — **Data layer**, **Data Access & Ent**.
+- [ADR 0x036](../../docs/adr/0x036-agent-memory-archive.md) — agents archive memories (inactive, kept, restorable) with an undoable `archive` event.

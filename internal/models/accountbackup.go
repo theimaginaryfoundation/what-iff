@@ -83,6 +83,15 @@ type AccountBackupChatMessage struct {
 	AgentRun *AgentRun `json:"agent_run,omitempty"`
 	// JobRun is the agent job a scheduled run's reply was written for (ADR 0x040).
 	JobRun *JobRun `json:"job_run,omitempty"`
+	// ExcludeFromMemory marks a message of a turn sent with memory saving off
+	// (ChatMessage.ExcludeFromMemory); absent in older backups (= not flagged).
+	ExcludeFromMemory bool `json:"exclude_from_memory,omitempty"`
+	// FinalRoundOffset is where a reply's final round starts, the part read aloud
+	// (ChatMessage.FinalRoundOffset); absent in older backups (= all of it).
+	FinalRoundOffset int `json:"final_round_offset,omitempty"`
+	// PreambleCommentary marks a reply whose text before FinalRoundOffset was vendor
+	// commentary (ChatMessage.PreambleCommentary); absent in older backups (= not).
+	PreambleCommentary bool `json:"preamble_commentary,omitempty"`
 }
 
 type AccountBackupChatMessageContextItem struct {
@@ -117,11 +126,18 @@ type AccountBackupAgentJob struct {
 	Schedule      *string              `json:"schedule,omitempty"`
 	RunAt         *time.Time           `json:"run_at,omitempty"`
 	Timezone      string               `json:"timezone"`
-	Status        AgentJobStatus       `json:"status"`
-	NextRunAt     *time.Time           `json:"next_run_at,omitempty"`
-	LastRunAt     *time.Time           `json:"last_run_at,omitempty"`
-	LastError     string               `json:"last_error,omitempty"`
-	RunCount      int                  `json:"run_count"`
+	// FollowUserTimezone is omitted by packets written before the field existed (false).
+	FollowUserTimezone bool           `json:"follow_user_timezone,omitempty"`
+	Status             AgentJobStatus `json:"status"`
+	NextRunAt          *time.Time     `json:"next_run_at,omitempty"`
+	LastRunAt          *time.Time     `json:"last_run_at,omitempty"`
+	LastError          string         `json:"last_error,omitempty"`
+	RunCount           int            `json:"run_count"`
+	// RepeatIntervalMinutes, RepeatMaxRuns and RepeatRunCount describe a repeat series (ADR
+	// 0x060); absent in packets written before repeat schedules.
+	RepeatIntervalMinutes *int `json:"repeat_interval_minutes,omitempty"`
+	RepeatMaxRuns         *int `json:"repeat_max_runs,omitempty"`
+	RepeatRunCount        int  `json:"repeat_run_count,omitempty"`
 	// Parameters and ParameterValues are the job's parameters (ADR 0x044); a backup is the
 	// owner's own data, so it keeps the values too.
 	Parameters      []modeltypes.JobParameter     `json:"parameters,omitempty"`

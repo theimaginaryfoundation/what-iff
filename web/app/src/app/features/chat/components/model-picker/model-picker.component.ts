@@ -233,7 +233,8 @@ type ViewMode = 'favorites' | 'vendor' | 'tier';
       gap: 0.25rem;
       height: 2.25rem;
       line-height: 1;
-      max-width: 8rem;
+      /* 100%: shrink with the composer's controls row instead of pushing Send off a narrow screen. */
+      max-width: min(8rem, 100%);
       padding: 0 0.5rem;
       white-space: nowrap;
     }

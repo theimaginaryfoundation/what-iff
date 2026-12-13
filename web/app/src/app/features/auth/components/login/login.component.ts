@@ -4,8 +4,8 @@ import { FormBuilder, FormGroup, Validators, ReactiveFormsModule } from '@angula
 import { Router, ActivatedRoute } from '@angular/router';
 import { AuthService } from '../../../../core/services/auth.service';
 import { UserLoginRequest } from '../../../../core/models/user.model';
-import { EyeIconComponent, EyeOffIconComponent } from '../../../../shared/ui/icons';
 import { CheckboxComponent } from '../../../../shared/ui/checkbox/checkbox.component';
+import { PasswordFieldComponent } from '../../../../shared/ui/password-field/password-field.component';
 
 /**
  * Local username/password sign-in against the built-in account store.
@@ -13,7 +13,7 @@ import { CheckboxComponent } from '../../../../shared/ui/checkbox/checkbox.compo
 @Component({
   selector: 'app-login',
   standalone: true,
-  imports: [CheckboxComponent, ReactiveFormsModule, EyeIconComponent, EyeOffIconComponent],
+  imports: [CheckboxComponent, ReactiveFormsModule, PasswordFieldComponent],
   templateUrl: './login.component.html',
   changeDetection: ChangeDetectionStrategy.Eager,
   styleUrls: ['./login.component.scss']
@@ -32,12 +32,6 @@ export class LoginComponent {
 
   isLoading = signal(false);
   errorMessage = signal<string | null>(null);
-  /** When true the password field renders as plain text; default stays masked. */
-  passwordVisible = signal(false);
-
-  togglePasswordVisibility(): void {
-    this.passwordVisible.update(visible => !visible);
-  }
 
   async onSubmit(): Promise<void> {
     if (!this.loginForm.valid) {

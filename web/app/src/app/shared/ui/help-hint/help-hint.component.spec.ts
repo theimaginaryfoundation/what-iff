@@ -49,7 +49,8 @@ describe('HelpHintComponent', () => {
     expect(panel()?.textContent).toContain('Personalities');
     expect(panel()?.textContent).toContain("A personality is who you're talking to.");
     const link = panel()?.querySelector('a') as HTMLAnchorElement;
-    expect(link.href).toBe('https://whatiff.chat/guides/getting-started.html');
+    expect(link.getAttribute('href')).toBe('/guides/getting-started');
+    expect(link.target).toBe('_blank');
     expect(link.target).toBe('_blank');
     expect(link.rel).toContain('noopener');
   });

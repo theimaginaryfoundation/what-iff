@@ -75,6 +75,14 @@ func (a *Agent) connectionFor(ctx context.Context, userID uuid.UUID, m *models.M
 		return nil, ErrModelDisabled
 	}
 	if models.ModelProvider(m.Provider).Known() {
+		// A built-in provider's model goes through that provider's own path,
+		// with the key the resolver gives. Where the deployment supplies the
+		// keys that is the deployment's, so a model an account enabled on its
+		// own connection to a built-in provider would run on the deployment's
+		// key. It is not used there (ADR 0x027).
+		if a.keyResolver != nil && !a.keyResolver.AccountsSupplyKeys() {
+			return nil, fmt.Errorf("%w: this server supplies the keys for %s", ErrConnectionUnavailable, m.Provider)
+		}
 		return nil, nil
 	}
 	if a.connections == nil {

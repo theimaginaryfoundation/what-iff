@@ -33,6 +33,14 @@ type createMemoriesBatchRequest struct {
 type createMemoriesBatchResponse struct {
 	Results      []*models.Memory `json:"results"`
 	CreatedCount int              `json:"created_count"`
+	// Failed lists the items a partial batch skipped, by their position in the request, so a
+	// caller can tell which ones were not created and why. Empty for an all-or-none batch.
+	Failed []batchCreateFailure `json:"failed"`
+}
+
+type batchCreateFailure struct {
+	Index   int    `json:"index"`
+	Message string `json:"message"`
 }
 
 func classifyMemoryWriteError(err error) (int, string) {
@@ -148,7 +156,7 @@ func (h *Handler) CreateMemoriesBatch(w http.ResponseWriter, r *http.Request) {
 		input.Items = append(input.Items, createInput)
 	}
 
-	memories, err := h.store.CreateMemoriesBatch(r.Context(), userID, input)
+	memories, skipped, err := h.store.CreateMemoriesBatch(r.Context(), userID, input)
 	if err != nil {
 		h.logger.Error("failed to create memory batch", zap.String("user_id", userID.String()), zap.Error(err))
 		status, msg := classifyMemoryWriteError(err)
@@ -157,8 +165,14 @@ func (h *Handler) CreateMemoriesBatch(w http.ResponseWriter, r *http.Request) {
 	}
 	h.embedMemories(r.Context(), userID, memoryIDs(memories))
 
+	failed := make([]batchCreateFailure, 0, len(skipped))
+	for _, f := range skipped {
+		_, msg := classifyMemoryWriteError(f.Err)
+		failed = append(failed, batchCreateFailure{Index: f.Index, Message: msg})
+	}
 	handlerutils.RespondWithJSON(w, h.logger, http.StatusCreated, createMemoriesBatchResponse{
 		Results:      memories,
 		CreatedCount: len(memories),
+		Failed:       failed,
 	})
 }

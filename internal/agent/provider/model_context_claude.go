@@ -83,8 +83,22 @@ func renderClaudeContext(ctx *ModelContext) ([]anthropic.TextBlockParam, []anthr
 				tb.CacheControl = claudeEphemeralCacheControl5m()
 			}
 			systemBlocks = append(systemBlocks, tb)
+		case SegmentKindPreContext:
+			// The last system block: after the scratchpad and summary, inside the cached prefix.
+			tb := anthropic.TextBlockParam{Text: seg.Content}
+			if mark {
+				tb.CacheControl = claudeEphemeralCacheControl5m()
+			}
+			systemBlocks = append(systemBlocks, tb)
+		case SegmentKindPostContext:
+			// Anthropic has no developer role: a user message just before the new turn.
+			messages = append(messages, anthropic.NewUserMessage(textBlockUnionWithOptionalCache(seg.Content, mark)))
 		case SegmentKindHistoryTurn:
 			appendClaudeHistoryTurn(&messages, seg, mark)
+		case SegmentKindHistoryToolCalls:
+			// Anthropic has no developer role: a user message after the assistant turn, as for the
+			// images an assistant turn carried (HistoryAssistantImageCaption).
+			messages = append(messages, anthropic.NewUserMessage(textBlockUnionWithOptionalCache(seg.Content, mark)))
 		case SegmentKindExpressionPortrait:
 			blocks := claudeUserMessageBlocksWithCaptionFirst(seg, mark)
 			if len(blocks) == 0 {
@@ -130,7 +144,7 @@ func renderClaudeContext(ctx *ModelContext) ([]anthropic.TextBlockParam, []anthr
 				break
 			}
 			messages = append(messages, anthropic.NewUserMessage(blocks...))
-		case SegmentKindDeveloperContext:
+		case SegmentKindDeveloperContext, SegmentKindRetrievedContext:
 			messages = append(messages, anthropic.NewUserMessage(textBlockUnionWithOptionalCache(seg.Content, mark)))
 		case SegmentKindMood, SegmentKindSkills, SegmentKindSkillsIndex:
 			messages = append(messages, anthropic.NewUserMessage(textBlockUnionWithOptionalCache(seg.Content, mark)))

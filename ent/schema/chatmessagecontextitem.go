@@ -38,6 +38,9 @@ func (ChatMessageContextItem) Fields() []ent.Field {
 		field.String("scope").
 			Optional().
 			Comment("Memory scope (User|Chat) for a MEMORY snippet; required to rebuild memory refs"),
+		field.String("ref").
+			Optional().
+			Comment("Fetch handle of a retrieved snippet (ADR 0x056), e.g. entity:alex or summary:<conversation-id>; identifies it for dedupe"),
 	}
 }
 

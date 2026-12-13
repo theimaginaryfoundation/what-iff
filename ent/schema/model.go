@@ -7,6 +7,8 @@ import (
 	"entgo.io/ent/schema/field"
 	"entgo.io/ent/schema/index"
 	"github.com/google/uuid"
+
+	"github.com/theimaginaryfoundation/what-iff/internal/modeltypes"
 )
 
 // Model holds the schema definition for the Model entity.
@@ -52,10 +54,31 @@ func (Model) Fields() []ent.Field {
 		field.Int64("base_credits_per_slab").
 			Default(1).
 			Comment("Credits charged per token slab for chat/job turns using this model"),
+		// Speech is priced per character rather than by base_credits_per_slab: the slab is
+		// 15,000 tokens, rounded up per call, and synthesis is billed per segment (a sentence
+		// to a paragraph). At ~1,500 audio tokens a minute a slab is ~10 minutes of audio, so
+		// slab pricing would charge a 30-second reply as ten minutes. Characters are also what
+		// every speech route can count (the OpenAI-style route reports no tokens) and what a
+		// cost can be shown in before anything is synthesised. See ADR 0x052 §11.
+		field.Float("credits_per_1k_chars").
+			Default(0).
+			Min(0).
+			Comment("Credits charged per 1,000 characters a speech model reads aloud (ADR 0x052 §11), for a linked meter; like base_credits_per_slab, it has no effect without one. Not slab-priced: a 15k-token slab is ~10 minutes of audio, rounded up per segment"),
+		field.Float("credits_per_minute").
+			Default(0).
+			Min(0).
+			Comment("Credits charged per minute a transcription model transcribes (ADR 0x052 §11), for a linked meter"),
 		field.Enum("subscription_tier").
 			Values("low", "medium", "high", "ultra").
 			Default("high").
 			Comment("Billing grade a linked meter may use; it has no effect without one"),
+		field.Enum("kind").
+			Values("chat", "speech", "transcription").
+			Default("chat").
+			Comment("What the model does (ADR 0x052): chat, speech synthesis, or transcription. Only chat models are offered for chat, subagents and the text utility roles"),
+		field.JSON("speech_voices", []modeltypes.SpeechVoice{}).
+			Optional().
+			Comment("The voices a speech model offers (ADR 0x052 §2): the known table's by default, narrowed or relabelled by whoever configures voice. Empty for other kinds"),
 		field.Bool("deleted").
 			Default(false).
 			Comment("Whether the model is soft deleted"),

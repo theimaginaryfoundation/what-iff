@@ -376,7 +376,7 @@ func TestCreateMemoriesBatch_EmptyItems(t *testing.T) {
 	ds, cleanup := newMemoryTestDatastore(t)
 	defer cleanup()
 
-	out, err := ds.CreateMemoriesBatch(ctx, uuid.New(), models.BatchCreateMemoryInput{})
+	out, _, err := ds.CreateMemoriesBatch(ctx, uuid.New(), models.BatchCreateMemoryInput{})
 	require.NoError(t, err)
 	require.Empty(t, out)
 }
@@ -397,7 +397,7 @@ func TestCreateMemoriesBatch_AllOrNoneRollsBackOnFailure(t *testing.T) {
 		},
 	}
 
-	out, err := ds.CreateMemoriesBatch(ctx, userID, input)
+	out, _, err := ds.CreateMemoriesBatch(ctx, userID, input)
 	require.Error(t, err)
 	require.Nil(t, out)
 
@@ -423,9 +423,14 @@ func TestCreateMemoriesBatch_PartialSkipsInvalidItems(t *testing.T) {
 		},
 	}
 
-	out, err := ds.CreateMemoriesBatch(ctx, userID, input)
+	out, failed, err := ds.CreateMemoriesBatch(ctx, userID, input)
 	require.NoError(t, err)
 	require.Len(t, out, 2)
+	require.Equal(t, "good one", out[0].Content, "created in request order")
+	require.Equal(t, "good two", out[1].Content)
+	require.Len(t, failed, 1, "the skipped item is reported, not dropped silently")
+	require.Equal(t, 1, failed[0].Index, "by its position in the request")
+	require.Error(t, failed[0].Err)
 
 	count, err := ds.dbClient.Memory.Query().Count(ctx)
 	require.NoError(t, err)

@@ -44,7 +44,7 @@ describe('memory-vm.helpers', () => {
     });
 
     it('formats level badge text', () => {
-        expect(levelBadgeText('global')).toBe('Global');
+        expect(levelBadgeText('global')).toBe('User');
         expect(levelBadgeText('thread')).toBe('Thread');
     });
 
@@ -152,7 +152,7 @@ describe('memory-vm.helpers', () => {
         expect(associationLabel(chatOnly)).toBe('Roadmap Chat');
 
         const neither = toMemoryCardVm(makeMemory({ level: 'global' }));
-        expect(associationLabel(neither)).toBe('Global');
+        expect(associationLabel(neither)).toBe('User');
     });
 });
 

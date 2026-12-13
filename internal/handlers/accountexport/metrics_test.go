@@ -26,13 +26,20 @@ func TestAcquireImportSlotRecordsQueueWait(t *testing.T) {
 
 	releaseFirst, err := h.acquireImportSlot(context.Background())
 	require.NoError(t, err)
+	started := make(chan struct{})
 	acquired := make(chan func())
 	go func() {
+		close(started)
 		release, _ := h.acquireImportSlot(context.Background())
 		acquired <- release
 	}()
 
+	// Hold the slot for `hold` after the second import has started, so its
+	// wait clock cannot begin after our sleep does. A little scheduling slack
+	// remains between close(started) and that clock's start, so the floor
+	// asserted below is half of hold: still clearly a real wait, not noise.
 	const hold = 50 * time.Millisecond
+	<-started
 	time.Sleep(hold)
 	select {
 	case <-acquired:
@@ -45,7 +52,7 @@ func TestAcquireImportSlotRecordsQueueWait(t *testing.T) {
 
 	jt := telemetry.AttrJobType.String(models.JobTypeAccountImport)
 	require.Equal(t, uint64(2), tm.HistogramCount(t, telemetry.JobQueueWait.Name, jt))
-	require.GreaterOrEqual(t, tm.HistogramSum(t, telemetry.JobQueueWait.Name, jt), hold.Seconds())
+	require.GreaterOrEqual(t, tm.HistogramSum(t, telemetry.JobQueueWait.Name, jt), (hold / 2).Seconds())
 }
 
 // A slot wait gives up when its context ends, and the wait is still recorded.

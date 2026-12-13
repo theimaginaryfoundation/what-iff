@@ -11,6 +11,12 @@ import { of } from 'rxjs';
 import { DiagramPictures } from '../../../diagrams/diagram-pictures.service';
 
 describe('MessageContentComponent', () => {
+  // KaTeX is a large module the component imports on first use. Load it once up front so a cold
+  // import on a busy test worker can't outlast the waitFor below (it failed as "length 0" in CI).
+  beforeAll(async () => {
+    await import('katex');
+  });
+
   let fixture: ComponentFixture<MessageContentComponent>;
   let httpMock: HttpTestingController;
 
@@ -71,6 +77,29 @@ describe('MessageContentComponent', () => {
     // Inline styles are what KaTeX layout depends on; Angular's sanitizer would have stripped them.
     expect(host.querySelector('.katex-html [style]')).not.toBeNull();
     expect(host.querySelector('em')).toBeNull();
+  });
+
+  it('adds a copy button to each code block, quote and table that copies just that block', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.spyOn(navigator, 'clipboard', 'get').mockReturnValue({ writeText } as unknown as Clipboard);
+    fixture.componentRef.setInput(
+      'content',
+      'Intro\n\n```sh\necho hi\n```\n\n> quoted *text*\n\n| A | B |\n| - | - |\n| 1 | 2 |\n',
+    );
+    fixture.detectChanges();
+    const host = fixture.nativeElement as HTMLElement;
+    await vi.waitFor(() => expect(host.querySelectorAll('.md-copy-block__button')).toHaveLength(3));
+
+    const buttons = Array.from(host.querySelectorAll<HTMLButtonElement>('.md-copy-block__button'));
+    expect(buttons.map(b => b.getAttribute('aria-label'))).toEqual([
+      'Copy code',
+      'Copy quote as markdown',
+      'Copy table as markdown',
+    ]);
+    for (const button of buttons) button.click();
+    await vi.waitFor(() => expect(writeText).toHaveBeenCalledTimes(3));
+    expect(writeText.mock.calls.map(call => call[0])).toEqual(['echo hi', '> quoted *text*', '| A | B |\n| - | - |\n| 1 | 2 |']);
+    await vi.waitFor(() => expect(buttons[0].classList).toContain('md-copy-block__button--copied'));
   });
 
   it('renders image attachments as constrained preview cards', () => {

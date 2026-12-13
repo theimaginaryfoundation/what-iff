@@ -42,7 +42,7 @@ type MemoryContextTab = 'thread' | 'global';
               [class.context-tabs__button--active]="activeMemoryTab() === 'global'"
               (click)="activeMemoryTab.set('global')"
             >
-              Global
+              User
             </button>
           </div>
         }
@@ -54,7 +54,7 @@ type MemoryContextTab = 'thread' | 'global';
         } @else {
           <ui-help-hint label="What are memories?" heading="Memories" guide="continuity" align="end">
             Things the personality has saved to remember. <strong>This thread</strong> memories are used only in this
-            thread. <strong>Global</strong> lists memories used with every personality, plus ones pinned to this
+            thread. <strong>User</strong> lists memories used with every personality, plus ones pinned to this
             personality. You can edit or remove any of them.
           </ui-help-hint>
         }
@@ -120,6 +120,10 @@ type MemoryContextTab = 'thread' | 'global';
       flex-direction: column;
       gap: 0.625rem;
       min-height: 0;
+      /* Never wider than the panel. :host is a row flexbox, so without this the tab took the
+         min-content width of its widest memory: one long URL widened it past the 320px side
+         panel and clipped the tabs, cards and buttons. */
+      min-width: 0;
     }
 
     :host {
@@ -195,6 +199,7 @@ type MemoryContextTab = 'thread' | 'global';
       font-size: 0.75rem;
       line-height: 1.35;
       margin: 0;
+      overflow-wrap: anywhere;
     }
 
     .memory-meta {
@@ -289,13 +294,43 @@ type MemoryContextTab = 'thread' | 'global';
       color: var(--color-text-primary);
       background: var(--color-surface-base);
     }
+
+    /* Phone/tablet sheet. The sheet is a fixed 85dvh (shorter still on a zoomed tablet) and the
+       Sandbox card, scope tabs and actions took all of it, leaving the scrolling list no height.
+       Here the list takes its natural height and the whole panel body scrolls instead, with the
+       actions pinned to the bottom so Add memory stays reachable. */
+    @media (max-width: 1023px) {
+      :host {
+        flex: none;
+      }
+
+      .memory-content {
+        flex: none;
+        overflow: visible;
+      }
+
+      /* Scrolling a focused edit/delete into view ignores the sticky actions below, so keep a
+         footer's height clear under each item or keyboard focus lands behind it (WCAG 2.4.11). */
+      .memory-item {
+        scroll-margin-bottom: 6rem;
+      }
+
+      .memory-actions {
+        background: var(--bg-card, var(--color-surface-card));
+        /* Sit on the sheet's bottom edge, over the panel body's 0.75rem bottom padding, so list
+           text can't show through underneath. */
+        bottom: -0.75rem;
+        padding-bottom: 1.375rem;
+        position: sticky;
+      }
+    }
   `],
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class ContextMemoriesTabComponent implements OnChanges {
   readonly chatId = input<string | null>(null);
   readonly personalityId = input<string | null>(null);
-  /** Sandboxed threads only see memories created inside them, so the Global scope is hidden. */
+  /** Sandboxed threads only see memories created inside them, so the User scope is hidden. */
   readonly sandboxed = input(false);
   readonly memoryService = inject(MemoryService);
   private readonly router = inject(Router);

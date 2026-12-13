@@ -19,6 +19,9 @@ func (a *Agent) HandleUserMessageSync(ctx context.Context, request models.ChatMe
 	}
 
 	userID, _ := middleware.GetUserIDFromContext(ctx)
+	if err := a.refuseLockedAccount(ctx, userID); err != nil {
+		return nil, err
+	}
 
 	// A client may still send a retired system ritual; it has no row to link to.
 	request.Rituals = dropRetiredRituals(request.Rituals)

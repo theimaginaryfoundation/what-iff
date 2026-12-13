@@ -4,6 +4,7 @@ import { MarkdownModule } from 'ngx-markdown';
 
 import { FileAttachment, isImageAttachment } from '../../../../core/models/file-attachment.model';
 import { FileAttachmentService } from '../../../../core/services/file-attachment.service';
+import { writeTextToClipboard } from '../../../../core/utils/clipboard.helpers';
 import { saveBlobAsFile } from '../../../../core/utils/download.helpers';
 import { renderLatexMath } from '../../../../core/utils/latex-math.helpers';
 import { renderMermaid } from '../../../../core/utils/mermaid.helpers';
@@ -12,6 +13,7 @@ import { FileWorkspaceService } from '../../../file-workspace/file-workspace.ser
 import { previewKindFor } from '../../../gallery/helpers/file-preview.helpers';
 import { DownloadIconComponent } from '../../../../shared/ui/icons/icons';
 import { TooltipDirective } from '../../../../shared/ui/tooltip/tooltip.directive';
+import { addBlockCopyButtons } from '../../helpers/block-copy.helpers';
 import { buildClipboardPayload } from '../../helpers/html-clipboard.helpers';
 import { extractImages } from '../../helpers/message-content.helpers';
 import { MessageImageAttachmentsComponent } from './message-image-attachments.component';
@@ -149,6 +151,96 @@ import { MessageImageAttachmentsComponent } from './message-image-attachments.co
         overflow-wrap: anywhere;
         word-break: break-word;
       }
+
+      /* Per-block copy buttons (block-copy.helpers.ts): hover-revealed on desktop, always shown on touch. */
+      :host ::ng-deep .md-copy-block {
+        position: relative;
+      }
+
+      :host ::ng-deep .md-copy-block--code > pre,
+      :host ::ng-deep .md-copy-block--blockquote > blockquote {
+        padding-right: 2.5rem;
+      }
+
+      /* Tables get a gutter beside the header row rather than covering its last cell. */
+      :host ::ng-deep .md-copy-block--table {
+        padding-right: 2rem;
+      }
+
+      :host ::ng-deep .message-content__markdown > .md-copy-block:first-child > :first-child {
+        margin-top: 0;
+      }
+
+      :host ::ng-deep .message-content__markdown > .md-copy-block:last-child > :first-child {
+        margin-bottom: 0;
+      }
+
+      :host ::ng-deep .md-copy-block__button {
+        align-items: center;
+        background: var(--color-surface-base);
+        border: 1px solid var(--color-border-base);
+        border-radius: 0.375rem;
+        color: var(--color-text-secondary);
+        cursor: pointer;
+        display: inline-flex;
+        gap: 0.25rem;
+        line-height: 1;
+        opacity: 0;
+        padding: 0.3rem;
+        position: absolute;
+        right: 0.375rem;
+        top: 0.375rem;
+        transition: opacity 150ms ease;
+        user-select: none;
+        z-index: 1;
+      }
+
+      :host ::ng-deep .md-copy-block--table > .md-copy-block__button {
+        right: 0;
+        top: 0.25rem;
+      }
+
+      :host ::ng-deep .md-copy-block:hover > .md-copy-block__button,
+      :host ::ng-deep .md-copy-block__button:focus-visible,
+      :host ::ng-deep .md-copy-block__button--copied,
+      :host ::ng-deep .md-copy-block__button--failed {
+        opacity: 1;
+      }
+
+      :host ::ng-deep .md-copy-block__button:hover,
+      :host ::ng-deep .md-copy-block__button:focus-visible {
+        border-color: var(--color-text-secondary);
+        color: var(--color-text-primary);
+      }
+
+      :host ::ng-deep .md-copy-block__button--copied {
+        border-color: var(--color-accent);
+        color: var(--color-accent);
+      }
+
+      :host ::ng-deep .md-copy-block__button--failed {
+        border-color: var(--color-danger);
+        color: var(--color-danger);
+      }
+
+      /* Drawn by CSS so the words never join a text selection of the message. */
+      :host ::ng-deep .md-copy-block__button--copied::after {
+        content: 'Copied!';
+        font-size: 0.7rem;
+        font-weight: 600;
+      }
+
+      :host ::ng-deep .md-copy-block__button--failed::after {
+        content: 'Copy failed';
+        font-size: 0.7rem;
+        font-weight: 600;
+      }
+
+      @media (hover: none) {
+        :host ::ng-deep .md-copy-block__button {
+          opacity: 1;
+        }
+      }
     `,
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -176,6 +268,13 @@ export class MessageContentComponent {
   onMarkdownReady(): void {
     void renderLatexMath(this.host.nativeElement);
     void renderMermaid(this.host.nativeElement);
+    const markdown = this.host.nativeElement.querySelector<HTMLElement>('.message-content__markdown');
+    if (markdown) {
+      addBlockCopyButtons(markdown, {
+        markdown: () => this.content(),
+        copy: text => writeTextToClipboard(this.document, text),
+      });
+    }
   }
 
   onCopy(event: ClipboardEvent): void {

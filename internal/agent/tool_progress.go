@@ -17,8 +17,11 @@ const (
 	// toolProgressPreviewRunes caps tool input/output previews in the live timeline. The full
 	// values land on the persisted ToolCall rows; the timeline only needs enough to recognise
 	// the call, and every write rewrites the whole payload.
-	toolProgressPreviewRunes   = 1000
-	toolProgressPersistTimeout = 2 * time.Second
+	toolProgressPreviewRunes = 1000
+	// toolProgressCardOutputRunes is the cap for the outputs the chat renders as a card while the
+	// turn is still running (toolProgressCardTools), which must arrive whole to parse.
+	toolProgressCardOutputRunes = 6000
+	toolProgressPersistTimeout  = 2 * time.Second
 	// advancedProgressMaxEntries caps the live timeline of an Advanced run (ADR 0x026), which can
 	// make hundreds of calls: every write rewrites the whole payload, so only the newest calls
 	// are kept live. Every call is still saved on the reply.
@@ -244,7 +247,7 @@ func (p *jobToolProgress) Finished(result provider.ToolResult) {
 	if result.IsErr {
 		entry.Status = models.ChatTurnToolError
 	}
-	entry.Output = tools.TruncateRunes(result.Output, toolProgressPreviewRunes)
+	entry.Output = tools.TruncateRunes(result.Output, toolProgressOutputCap(entry.Name))
 	entry.FinishedAt = &finishedAt
 	p.scheduleLocked()
 	p.mu.Unlock()
@@ -270,4 +273,19 @@ func (p *jobToolProgress) persist(payload string) {
 	if err := p.ds.UpdateJobProgress(writeCtx, p.userID, p.jobID, payload); err != nil {
 		p.logger.Warn("failed to persist chat turn progress", zap.String("job_id", p.jobID.String()), zap.Error(err))
 	}
+}
+
+// toolProgressCardTools are the tools whose live output the chat renders as a card mid-turn, so
+// the person can act on it while the turn waits (generate_expressions' candidates, while ask_user
+// asks which to keep).
+var toolProgressCardTools = map[string]struct{}{
+	tools.GenerateExpressionsToolSpec.Name: {},
+}
+
+// toolProgressOutputCap is how much of a tool's output the live timeline keeps.
+func toolProgressOutputCap(name string) int {
+	if _, ok := toolProgressCardTools[name]; ok {
+		return toolProgressCardOutputRunes
+	}
+	return toolProgressPreviewRunes
 }

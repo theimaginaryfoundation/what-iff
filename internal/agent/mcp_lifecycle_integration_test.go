@@ -270,7 +270,7 @@ func TestDispatchMCPToolUse_ScopeResolveFailureIsReported(t *testing.T) {
 	require.ErrorContains(t, err, "unable to resolve the connectors")
 }
 
-func newMCPLifecycleAgentFixture(t *testing.T, serverURL string) (*Agent, *chatContext, uuid.UUID, func()) {
+func newMCPLifecycleAgentFixture(t *testing.T, serverURL string, opts ...func(*models.MCPServer)) (*Agent, *chatContext, uuid.UUID, func()) {
 	t.Helper()
 	ctx := context.Background()
 
@@ -291,12 +291,17 @@ func newMCPLifecycleAgentFixture(t *testing.T, serverURL string) (*Agent, *chatC
 			first_name text,
 			last_name text,
 			timezone text NOT NULL DEFAULT 'America/New_York',
+			current_timezone text,
+			current_timezone_changes json,
+			current_timezone_reported_at datetime,
+			timezone_following_paused_at datetime,
 			status text NOT NULL DEFAULT 'active',
 			enable_experimental_models bool NOT NULL DEFAULT false,
 			last_login datetime,
 			last_seen datetime,
 			terms_accepted_at datetime,
 			refresh_token_id text,
+			deletion_scheduled_for datetime,
 			release_notes_seen_at datetime,
 			early_access bool NOT NULL DEFAULT false
 		)`,
@@ -327,7 +332,9 @@ func newMCPLifecycleAgentFixture(t *testing.T, serverURL string) (*Agent, *chatC
 			context_scope text NOT NULL DEFAULT 'account',
 			user_chats uuid NOT NULL,
 			reasoning_effort text,
-			agent_loop text
+			agent_loop text,
+			voice_autoplay bool NULL,
+			context_depth text NULL
 		)`,
 		`CREATE TABLE mcp_servers (
 			id uuid PRIMARY KEY,
@@ -343,7 +350,17 @@ func newMCPLifecycleAgentFixture(t *testing.T, serverURL string) (*Agent, *chatC
 			oauth_client_id text,
 			oauth_client_secret text,
 			oauth_scopes json,
+			oauth_signin_scopes json,
 			oauth_pkce_policy text NOT NULL DEFAULT 'supported',
+			oauth_resource text NOT NULL DEFAULT '',
+			oauth_issuer text NOT NULL DEFAULT '',
+			oauth_iss_param_supported bool NOT NULL DEFAULT false,
+			oauth_client_registration text NOT NULL DEFAULT '',
+			oauth_token_auth_method text NOT NULL DEFAULT '',
+			fixed_arguments json,
+			unattended_writes text not null default 'allow',
+			views_disabled bool not null default false,
+			custom_headers json,
 			oauth_access_token text,
 			oauth_refresh_token text,
 			oauth_access_token_expires_at datetime,
@@ -357,6 +374,7 @@ func newMCPLifecycleAgentFixture(t *testing.T, serverURL string) (*Agent, *chatC
 			last_healthy_at datetime,
 			tool_count integer NOT NULL DEFAULT 0,
 			default_enabled bool NOT NULL DEFAULT false,
+			agent_can_enable bool NOT NULL DEFAULT false,
 			user_mcp_servers uuid NOT NULL
 		)`,
 		`CREATE TABLE chat_mcp_servers (
@@ -424,18 +442,22 @@ func newMCPLifecycleAgentFixture(t *testing.T, serverURL string) (*Agent, *chatC
 		chatID, now, now, "test chat", userID)
 	require.NoError(t, err)
 
-	created, err := ds.CreateMCPServer(ctx, userID, models.MCPServer{
+	connector := models.MCPServer{
 		Name:        "tracker",
 		Description: "test mcp",
 		ServerURL:   serverURL,
-	})
+	}
+	for _, opt := range opts {
+		opt(&connector)
+	}
+	created, err := ds.CreateMCPServer(ctx, userID, connector)
 	require.NoError(t, err)
 	require.NoError(t, ds.AddMCPServerToChat(ctx, userID, chatID, created.ID))
 
 	agent := &Agent{
 		ds:        ds,
 		logger:    zap.NewNop(),
-		mcpClient: mcpclient.New(nil, nil),
+		mcpClient: mcpclient.New(loopbackMCPHTTPClient(), nil),
 	}
 	chatCtx := &chatContext{
 		userID: userID,

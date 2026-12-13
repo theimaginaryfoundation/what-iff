@@ -63,7 +63,7 @@ func turnImageAttachment(name string, data []byte) *models.FileAttachment {
 
 func withTurnImages(atts ...*models.FileAttachment) context.Context {
 	chatCtx := &chatContext{}
-	chatCtx.rememberTurnImages(atts)
+	chatCtx.rememberTurnFiles(atts)
 	return context.WithValue(context.Background(), turnChatContextKey{}, chatCtx)
 }
 

@@ -1,12 +1,5 @@
-import {
-  ChangeDetectionStrategy,
-  Component,
-  computed,
-  effect,
-  inject,
-  OnInit,
-  signal,
-} from '@angular/core';
+import { PersonalityVoiceComponent } from '../components/personality-voice.component';
+import { ChangeDetectionStrategy, Component, computed, effect, inject, OnInit, signal } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
@@ -37,15 +30,13 @@ import { PersonalityAttachmentsListComponent } from './personality-attachments-l
 import { PersonalityExpressionsManagerComponent } from './personality-expressions-manager.component';
 import { PersonalityMediaJobBannerComponent } from '../components/personality-media-job-banner.component';
 import { PersonalityTurnSettingsFieldsComponent } from '../components/personality-turn-settings-fields.component';
-import { TurnSettingValues, TurnSettingsPatch } from '../../../core/models/turn-settings.model';
-import {
-  BellIconComponent,
-  ContractIconComponent,
-} from '../../../shared/ui/icons/icons';
-import {
-  PersonalityEditDraft,
-  PersonalityEditorSessionService,
-} from '../services/personality-editor-session.service';
+import { TurnSettingValues } from '../../../core/models/turn-settings.model';
+import { ContextDepth } from '../../../core/models/context-depth.model';
+
+/** The personality's thread-level settings: turn settings (ADR 0x026) plus context depth (ADR 0x056). */
+type PersonalityThreadSettings = TurnSettingValues & { context_depth?: ContextDepth | null };
+import { BellIconComponent, ContractIconComponent } from '../../../shared/ui/icons/icons';
+import { PersonalityEditDraft, PersonalityEditorSessionService } from '../services/personality-editor-session.service';
 import { HelpHintComponent } from '../../../shared/ui/help-hint/help-hint.component';
 import { TooltipDirective } from '../../../shared/ui/tooltip/tooltip.directive';
 import { EntityMarketplaceOutletComponent } from '../../../extensions/entity-marketplace-outlet.component';
@@ -54,6 +45,7 @@ import { EntityMarketplaceOutletComponent } from '../../../extensions/entity-mar
   selector: 'app-personality-detail-page',
   standalone: true,
   imports: [
+    PersonalityVoiceComponent,
     PersonaAccentScopeComponent,
     PersonaCoverComponent,
     PersonalitySystemPromptEditorComponent,
@@ -110,22 +102,22 @@ export class PersonalityDetailPageComponent implements OnInit {
     if (!personality) return null;
     return toPersonalityDetailVm(personality, {
       defaultPersonalityId: this.defaultPersonalityId(),
-      coverImageUrl: personalityCoverUrl(
-        personality,
-        this.expressions(),
-        this.imageGallery.getImageUrl.bind(this.imageGallery),
-      ),
+      coverImageUrl: personalityCoverUrl(personality, this.expressions(), this.imageGallery.getImageUrl.bind(this.imageGallery)),
     });
   });
 
   readonly autoPinUpdating = signal(false);
   readonly turnSettingsUpdating = signal(false);
   /** The turn settings as shown: the draft's when one is tracked (it may hold an unsaved modal edit), else the saved ones. */
-  readonly turnSettings = computed<TurnSettingValues>(() => {
+  readonly turnSettings = computed<PersonalityThreadSettings>(() => {
     const personality = this.personality();
     const draft = this.editorSession.personalityId() === personality?.id ? this.editorSession.draft() : null;
     const source = draft ?? personality;
-    return { reasoning_effort: source?.reasoning_effort ?? null, agent_loop: source?.agent_loop ?? null };
+    return {
+      reasoning_effort: source?.reasoning_effort ?? null,
+      agent_loop: source?.agent_loop ?? null,
+      context_depth: source?.context_depth ?? null,
+    };
   });
   readonly expressionsEnabledUpdating = signal(false);
   readonly editorSaving = signal(false);
@@ -133,9 +125,7 @@ export class PersonalityDetailPageComponent implements OnInit {
 
   readonly systemPromptValue = computed<SystemPromptValue>(() => {
     const personality = this.personality();
-    const draft = this.editorSession.personalityId() === personality?.id
-      ? this.editorSession.draft()
-      : null;
+    const draft = this.editorSession.personalityId() === personality?.id ? this.editorSession.draft() : null;
     return {
       systemPrompt: draft?.system_prompt ?? personality?.system_prompt ?? '',
     };
@@ -212,6 +202,12 @@ export class PersonalityDetailPageComponent implements OnInit {
     });
   }
 
+  /** The voice was saved or removed on its own route; the rest of the personality is as it was. */
+  onVoiceChanged(updated: Personality): void {
+    const personality = this.personality();
+    if (personality) this.view.setPersonality({ ...personality, voice: updated.voice ?? null });
+  }
+
   onExpressionsEnabledChanged(enabled: boolean): void {
     const personality = this.personality();
     if (!personality || personality.expressions_enabled === enabled) return;
@@ -264,12 +260,13 @@ export class PersonalityDetailPageComponent implements OnInit {
   }
 
   /** Saves one turn setting immediately, like the auto-pin switch (other draft edits stay unsaved). */
-  onTurnSettingChange(change: TurnSettingsPatch): void {
+  onTurnSettingChange(change: PersonalityThreadSettings): void {
     const personality = this.personality();
     if (!personality) return;
     const previous = this.turnSettings();
     if ('reasoning_effort' in change) this.editorSession.update('reasoning_effort', change.reasoning_effort ?? null);
     if ('agent_loop' in change) this.editorSession.update('agent_loop', change.agent_loop ?? null);
+    if ('context_depth' in change) this.editorSession.update('context_depth', change.context_depth ?? null);
     this.turnSettingsUpdating.set(true);
     const request = this.buildUpdateRequest(personality, change);
     this.personalityService.updatePersonality(personality.id, request).subscribe({
@@ -281,6 +278,7 @@ export class PersonalityDetailPageComponent implements OnInit {
         console.error('Failed to update thread settings', err);
         this.editorSession.update('reasoning_effort', previous.reasoning_effort ?? null);
         this.editorSession.update('agent_loop', previous.agent_loop ?? null);
+        this.editorSession.update('context_depth', previous.context_depth ?? null);
         this.turnSettingsUpdating.set(false);
         await this.confirmation.alert({
           message: 'Failed to update thread settings. Please try again.',
@@ -380,10 +378,12 @@ export class PersonalityDetailPageComponent implements OnInit {
     const personality = this.personality();
     if (!personality) return;
     try {
-      const chat = await firstValueFrom(this.chatService.createChat({
-        name: DEFAULT_THREAD_NAME,
-        personality_id: personality.id,
-      }));
+      const chat = await firstValueFrom(
+        this.chatService.createChat({
+          name: DEFAULT_THREAD_NAME,
+          personality_id: personality.id,
+        }),
+      );
       this.chatService.setLastChatId(chat.id);
       this.router.navigate(['/chat', chat.id]);
     } catch (err) {
@@ -403,11 +403,7 @@ export class PersonalityDetailPageComponent implements OnInit {
    * spreading it as overrides); immediate controls pass just their own field,
    * which is what keeps them from flushing an unsaved draft on save.
    */
-  private buildUpdateRequest(
-    personality: Personality,
-    overrides: Partial<UpdatePersonalityRequest>,
-  ): UpdatePersonalityRequest {
+  private buildUpdateRequest(personality: Personality, overrides: Partial<UpdatePersonalityRequest>): UpdatePersonalityRequest {
     return buildPersonalityUpdateRequest(personality, overrides);
   }
 }
-

@@ -107,8 +107,10 @@ func (h *Handler) RevertCheckpointSnapshot(w http.ResponseWriter, r *http.Reques
 			handlerutils.RespondWithError(w, h.logger, http.StatusNotFound, handlerutils.CodeNotSet, "Snapshot not found", err)
 		case errors.Is(err, datastore.ErrCheckpointSnapshotOwnerMissing):
 			handlerutils.RespondWithError(w, h.logger, http.StatusUnprocessableEntity, handlerutils.CodeNotSet, "Snapshot cannot be reverted (missing owner reference)", err)
+		case errors.Is(err, datastore.ErrChatNotSandboxed):
+			handlerutils.RespondWithError(w, h.logger, http.StatusUnprocessableEntity, handlerutils.CodeNotSet, "Snapshot cannot be reverted: its thread has left the sandbox", err)
 		case errors.Is(err, datastore.ErrChatNotFound):
-			handlerutils.RespondWithError(w, h.logger, http.StatusNotFound, handlerutils.CodeNotSet, "Chat for summary snapshot not found", err)
+			handlerutils.RespondWithError(w, h.logger, http.StatusNotFound, handlerutils.CodeNotSet, "Chat for snapshot not found", err)
 		case errors.Is(err, datastore.ErrPersonalityNotFound):
 			handlerutils.RespondWithError(w, h.logger, http.StatusNotFound, handlerutils.CodeNotSet, "Personality for scratchpad snapshot not found", err)
 		default:

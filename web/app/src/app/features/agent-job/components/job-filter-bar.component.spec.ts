@@ -40,6 +40,7 @@ describe('JobFilterBarComponent', () => {
             'All schedule types',
             'One-off',
             'Recurring',
+            'Repeats',
         ]);
     });
 

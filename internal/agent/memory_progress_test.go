@@ -25,6 +25,26 @@ func testMemoryProgress(w jobProgressWriter) *memoryLoadProgress {
 	}
 }
 
+// An extended turn's live row reads "Load Context"; the default stays "Load Memory".
+func TestMemoryLoadProgress_RowName(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		extended bool
+		want     string
+	}{{false, "Load Memory"}, {true, "Load Context"}} {
+		w := &fakeProgressWriter{}
+		p := testMemoryProgress(w)
+		if tt.extended {
+			p.useContextName()
+		}
+		p.Started(context.Background())
+		require.NotNil(t, p.entry)
+		assert.Equal(t, tt.want, p.entry.Name)
+	}
+	var nilP *memoryLoadProgress
+	nilP.useContextName() // nil-safe
+}
+
 // writes decodes every progress payload written so far.
 func writes(t *testing.T, w *fakeProgressWriter) []models.ChatTurnProgress {
 	t.Helper()
@@ -122,7 +142,7 @@ func TestLoadTurnMemories_TimelineRow(t *testing.T) {
 func TestLoadTurnMemories_NilProgressIsSafe(t *testing.T) {
 	t.Parallel()
 	a := &Agent{logger: zap.NewNop(), testHooks: memoryHook([]string{"m1"}, nil)}
-	memories, _, failed := a.loadTurnMemories(context.Background(), nil, uuid.New(), uuid.New(), uuid.New(), "hi", false)
+	memories, _, _, failed := a.loadTurnMemories(context.Background(), nil, uuid.New(), uuid.New(), uuid.New(), "hi", false)
 	assert.False(t, failed)
 	assert.Equal(t, []string{"m1"}, memories)
 }

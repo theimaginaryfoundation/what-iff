@@ -96,6 +96,11 @@ Notes on these metrics:
 | `whatiff.gen_ai.tokens` | counter, {token} | — | provider, model, `gen_ai.token.type`, `call_path` |
 | `whatiff.gen_ai.retries` | counter | — | provider, model, `reason` (rate_limited, server_error, network, truncated, length) |
 | `whatiff.gen_ai.safety_blocks` | counter | — | provider, model, `call_path` |
+| `whatiff.utility.model_fallbacks` | counter, {call} | — | `role`, `scope` (account, deployment, empty), `reason` (unavailable, unreadable) |
+| `whatiff.speech.duration` | histogram, s | slow | provider, model, `operation` (transcription, synthesis) |
+| `whatiff.speech.clip.duration` | histogram, s (length of each dictated clip) | slow | provider, model |
+| `whatiff.speech.failures` | counter, {call} | — | provider, model, `operation` (transcription, synthesis) |
+| `whatiff.gen_ai.images_dropped` | counter, {image}, one per image (a request can add several) | — | provider, `call_path`, `reason` (no_data, unsupported_type) |
 | `whatiff.gen_ai.context.tokens` | histogram, {token} | tokens | `segment`, `call_path` |
 
 Notes on these metrics:
@@ -136,6 +141,7 @@ labelling gap worth fixing.
 | `whatiff.quota.rejections` | counter | — | `call_path` |
 | `whatiff.agent.tool.duration` | histogram, s | slow | `tool` (catalog tool name, `mcp`, `other`), `error.type` |
 | `whatiff.agent.turn.tool_calls` | histogram | counts | `call_path` |
+| `whatiff.memory.extraction.rounds` | histogram | counts | `outcome` (done, capped, failed); model calls per checkpoint extraction loop (ADR 0x058) |
 
 **Stage values:** `rehydration_wait`, `prepare_context`, `memory_enrichment` (inside
 prepare_context), `mood`, `build_context`, `inference`, `expression`, `post_process`, `chat_name`,

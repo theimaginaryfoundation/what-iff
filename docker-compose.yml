@@ -81,12 +81,15 @@ services:
       # Cognito is optional for local development. Leave blank to use local JWT auth only.
       COGNITO_USER_POOL_ID: ${COGNITO_USER_POOL_ID:-}
       COGNITO_CLIENT_ID: ${COGNITO_CLIENT_ID:-}
-      # Billing feature flag - set to "true" to enable Stripe integration
       # Remote sync (ADR 0x033): a self-hosted install is what it is for, so
       # compose turns it on. Each user still has to paste a token to use it.
       REMOTE_SYNC_ENABLED: ${REMOTE_SYNC_ENABLED:-true}
+      # Billing feature flag. The open-source server has no billing of its own,
+      # so this and the STRIPE_* / PLAN_PRICE_ID* values below do nothing unless
+      # a private billing implementation is linked into the build; that
+      # implementation reads them straight from the environment. They are
+      # passed through here so such a build can run from this compose file.
       REQUIRE_BILLING: ${REQUIRE_BILLING:-false}
-      # Stripe configuration (only used when REQUIRE_BILLING=true)
       STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
       STRIPE_PUBLISHABLE_KEY: ${STRIPE_PUBLISHABLE_KEY:-}
       STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}

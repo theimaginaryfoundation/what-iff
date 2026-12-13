@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/openai/openai-go/v3"
+	"github.com/theimaginaryfoundation/what-iff/internal/openaierr"
 	"github.com/theimaginaryfoundation/what-iff/internal/telemetry"
 	"go.uber.org/zap"
 )
@@ -40,7 +41,7 @@ func (a *OpenAIProvider) GenerateImagePNGBase64WithOptions(ctx context.Context, 
 	resp, err := a.oaiClient.Images.Generate(ctx, params)
 	endImageCall(call, resp, err)
 	if err != nil {
-		return "", err
+		return "", openaierr.WithDetail(err)
 	}
 	return a.firstImageB64(resp)
 }
@@ -68,7 +69,7 @@ func (a *OpenAIProvider) editImage(ctx context.Context, params openai.ImageEditP
 	resp, err := a.oaiClient.Images.Edit(ctx, params)
 	endImageCall(call, resp, err)
 	if err != nil {
-		return "", err
+		return "", openaierr.WithDetail(err)
 	}
 	return a.firstImageB64(resp)
 }

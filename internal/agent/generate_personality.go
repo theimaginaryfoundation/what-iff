@@ -5,17 +5,15 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
-	"github.com/openai/openai-go/v3"
-	"github.com/openai/openai-go/v3/responses"
 	"github.com/theimaginaryfoundation/what-iff/internal/agent/provider"
+	agenttools "github.com/theimaginaryfoundation/what-iff/internal/agent/tools"
 	"github.com/theimaginaryfoundation/what-iff/internal/telemetry"
 	"go.uber.org/zap"
 )
-
-const generatePersonalityModel = "gpt-5.1"
 
 const generatePersonalityPrompt = `You are designing a single, coherent system prompt for a custom AI companion ("personality") for this user.
 
@@ -78,46 +76,57 @@ var generatePersonalitySchema = provider.GenerateSchema[GeneratePersonalityResul
 
 // GeneratePersonality calls OpenAI with the user's wizard answers and returns a system prompt + about-me.
 func (a *Agent) GeneratePersonality(ctx context.Context, answers map[string]string) (*GeneratePersonalityResult, error) {
-	// Mock/local mode: deliberate denial with a clear message instead of a raw
-	// deny-transport error surfacing mid-wizard.
-	if a.nonVendorLLM() {
-		return nil, fmt.Errorf("personality generation is disabled under LLM_BACKEND=mock/local")
-	}
 	// Build the user message from the answers.
 	var sb strings.Builder
 	sb.WriteString("Here are the user's answers to the personality-building questionnaire:\n\n")
 	for key, val := range answers {
 		sb.WriteString(fmt.Sprintf("**%s**: %s\n", key, val))
 	}
+	return a.generatePersonality(ctx, sb.String())
+}
 
-	params := responses.ResponseNewParams{
-		Model:           generatePersonalityModel,
-		MaxOutputTokens: openai.Int(provider.DefaultMaxContentLength),
-		Instructions:    openai.String(generatePersonalityPrompt),
-		ServiceTier:     responses.ResponseNewParamsServiceTierPriority, // We use prio here because these are small and part of onboarding, so we want them to be fast.
-		Input: responses.ResponseNewParamsInputUnion{
-			OfString: openai.String(sb.String()),
-		},
-		Text: responses.ResponseTextConfigParam{
-			Format: responses.ResponseFormatTextConfigUnionParam{
-				OfJSONSchema: &responses.ResponseFormatTextJSONSchemaConfigParam{
-					Name:        "GeneratePersonality",
-					Schema:      generatePersonalitySchema,
-					Strict:      openai.Bool(true),
-					Description: openai.String("Generate Personality JSON"),
-					Type:        "json_schema",
-				},
-			},
-		},
+// GeneratePersonalityFromAnswers is GeneratePersonality for free-form question-and-answer pairs an
+// agent gathered (create_personality), kept in the order they were given. The generator works
+// from any description of what the user wants, not only the guide's questions.
+func (a *Agent) GeneratePersonalityFromAnswers(ctx context.Context, answers []agenttools.PersonalityAnswer) (*GeneratePersonalityResult, error) {
+	var sb strings.Builder
+	sb.WriteString("Here is what the user said about the personality they want, as questions and their answers:\n\n")
+	for _, qa := range answers {
+		sb.WriteString(fmt.Sprintf("**%s**: %s\n", qa.Question, qa.Answer))
 	}
+	return a.generatePersonality(ctx, sb.String())
+}
 
-	resp, err := a.OpenAIProvider.CallWithRetry(telemetry.WithCallPath(ctx, telemetry.CallPathGeneratePersonality), params)
+// errPersonalityGenerationUnavailable: no vendor model to generate with (LLM_BACKEND=mock/local).
+var errPersonalityGenerationUnavailable = errors.New("personality generation is disabled under LLM_BACKEND=mock/local")
+
+func (a *Agent) generatePersonality(ctx context.Context, input string) (*GeneratePersonalityResult, error) {
+	if a.testHooks.GeneratePersonality != nil {
+		return a.testHooks.GeneratePersonality(ctx, input)
+	}
+	// Mock/local mode: deliberate denial with a clear message instead of a raw
+	// deny-transport error surfacing mid-wizard.
+	if a.nonVendorLLM() {
+		return nil, errPersonalityGenerationUnavailable
+	}
+	out, err := a.CallUtility(ctx, provider.UtilityRequest{
+		Role:            provider.UtilityRolePersonality,
+		CallPath:        telemetry.CallPathGeneratePersonality,
+		Instructions:    generatePersonalityPrompt,
+		Input:           input,
+		MaxOutputTokens: provider.DefaultMaxContentLength,
+		Schema: &provider.UtilitySchema{
+			Name:        "GeneratePersonality",
+			Description: "Generate Personality JSON",
+			Schema:      generatePersonalitySchema,
+		},
+	})
 	if err != nil {
 		a.logger.Error("failed to generate personality", zap.Error(err))
-		return nil, fmt.Errorf("OpenAI call failed: %w", err)
+		return nil, fmt.Errorf("personality generation failed: %w", err)
 	}
 
-	raw := strings.TrimSpace(resp.OutputText())
+	raw := strings.TrimSpace(out)
 
 	var result GeneratePersonalityResult
 	if err := json.Unmarshal([]byte(raw), &result); err != nil {

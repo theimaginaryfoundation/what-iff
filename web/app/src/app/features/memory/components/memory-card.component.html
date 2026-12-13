@@ -112,7 +112,7 @@
         </div>
       </div>
     } @else {
-      <p class="memory-card__content">{{ memory().content }}</p>
+      <p class="memory-card__content"><app-entity-link-text [text]="memory().content" /></p>
     }
 
     <div class="memory-card__footer">

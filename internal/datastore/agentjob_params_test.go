@@ -165,7 +165,7 @@ func TestUpdateAgentJobSchedule_ReactivatedJobStillNeedsValues(t *testing.T) {
 	require.NoError(t, err)
 
 	next := time.Now().Add(time.Hour)
-	got, err := ds.UpdateAgentJobSchedule(ctx, userID, created.ID, "in an hour", models.AgentJobScheduleTypeAt, nil, &next, "UTC", &next)
+	got, err := ds.UpdateAgentJobSchedule(ctx, userID, created.ID, models.AgentJobScheduleUpdate{ScheduleInput: "in an hour", ScheduleType: models.AgentJobScheduleTypeAt, Schedule: nil, RunAt: &next, Timezone: "UTC", NextRunAt: &next})
 	require.NoError(t, err)
 	require.Equal(t, models.AgentJobStatusNeedsValues, got.Status, "a rescheduled job missing values waits for them instead of going active")
 }

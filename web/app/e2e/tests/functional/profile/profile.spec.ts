@@ -1,12 +1,5 @@
 import type { Page } from '@playwright/test';
-import {
-  test,
-  expect,
-  signInAs,
-  authenticateAsNewUser,
-  shortId,
-  attachCoverage,
-} from '../../../fixtures';
+import { test, expect, signInAs, authenticateAsNewUser, shortId, attachCoverage } from '../../../fixtures';
 import { ProfileSettingsModal } from '../../../poms';
 
 /**
@@ -26,14 +19,8 @@ async function openProfileSettings(modal: ProfileSettingsModal): Promise<Profile
  * see `onThemeModeChange()` in profile-settings-modal.component.ts) to
  * complete, so a caller can safely reload immediately after.
  */
-async function selectThemeAndWaitForSync(
-  page: Page,
-  modal: ProfileSettingsModal,
-  mode: 'light' | 'dark' | 'system',
-): Promise<void> {
-  const themeSynced = page.waitForResponse(
-    (res) => res.url().includes('/user/preferences') && res.request().method() === 'PUT',
-  );
+async function selectThemeAndWaitForSync(page: Page, modal: ProfileSettingsModal, mode: 'light' | 'dark' | 'system'): Promise<void> {
+  const themeSynced = page.waitForResponse(res => res.url().includes('/user/preferences') && res.request().method() === 'PUT');
   await modal.selectTheme(mode);
   await themeSynced;
 }
@@ -79,27 +66,31 @@ test('updating first/last name and theme persists', { tag: '@mutates-account' },
  * the account's own stored preference rather than a seeded, self-cleaning
  * entity.
  */
-test('switching to dark theme applies it and persists across reload', { tag: '@mutates-account' }, async ({ page, profileSettingsModal, testUser }) => {
-  await signInAs(page, testUser);
-  let modal = await openProfileSettings(profileSettingsModal);
+test(
+  'switching to dark theme applies it and persists across reload',
+  { tag: '@mutates-account' },
+  async ({ page, profileSettingsModal, testUser }) => {
+    await signInAs(page, testUser);
+    let modal = await openProfileSettings(profileSettingsModal);
 
-  // A brand new account's default preference is already 'dark' (ent schema
-  // default on UserPreference.theme), so select 'light' first — a native
-  // <select> only fires 'change' on an actual value transition — to
-  // guarantee the later switch to 'dark' is a real, observable change.
-  await selectThemeAndWaitForSync(page, modal, 'light');
-  await expect(modal.htmlElement).toHaveAttribute('data-theme', 'light');
+    // A brand new account's default preference is already 'dark' (ent schema
+    // default on UserPreference.theme), so select 'light' first — a native
+    // <select> only fires 'change' on an actual value transition — to
+    // guarantee the later switch to 'dark' is a real, observable change.
+    await selectThemeAndWaitForSync(page, modal, 'light');
+    await expect(modal.htmlElement).toHaveAttribute('data-theme', 'light');
 
-  await selectThemeAndWaitForSync(page, modal, 'dark');
-  await expect(modal.htmlElement).toHaveAttribute('data-theme', 'dark');
+    await selectThemeAndWaitForSync(page, modal, 'dark');
+    await expect(modal.htmlElement).toHaveAttribute('data-theme', 'dark');
 
-  // Reload and reopen to confirm the mode persisted server-side, not just in
-  // the form's local state.
-  await page.reload();
-  modal = await openProfileSettings(profileSettingsModal);
-  await expect(modal.themeSelect).toHaveValue('dark');
-  await expect(modal.htmlElement).toHaveAttribute('data-theme', 'dark');
-});
+    // Reload and reopen to confirm the mode persisted server-side, not just in
+    // the form's local state.
+    await page.reload();
+    modal = await openProfileSettings(profileSettingsModal);
+    await expect(modal.themeSelect).toHaveValue('dark');
+    await expect(modal.htmlElement).toHaveAttribute('data-theme', 'dark');
+  },
+);
 
 /**
  * Regression test for PR #291: before this fix, choosing "system" resolved
@@ -228,5 +219,45 @@ test(
 
     await expect(page.getByText(/current password is incorrect/i)).toBeVisible();
     await expect(page).not.toHaveURL(/\/auth\/login/);
+  },
+);
+
+/**
+ * @mutates-account — changes which model the account's memory tidying runs on, the least
+ * consequential role: off, only exact duplicates are folded. A fresh account in mock/local; a
+ * deployed account ends with the role on the model it had, or off if it had none (a choice can't
+ * be cleared).
+ */
+test(
+  'choosing a background model persists, and Off switches the role off',
+  { tag: '@mutates-account' },
+  async ({ page, profileSettingsModal, testUser }) => {
+    await signInAs(page, testUser);
+    let modal = await openProfileSettings(profileSettingsModal);
+    const merge = modal.backgroundModelSelect('memory_merge');
+    await expect(modal.backgroundModels).toBeVisible();
+    const before = await merge.inputValue();
+
+    // A model the role can be saved on: one whose provider has a key, and every e2e deployment
+    // has OpenAI's. The list's order isn't one to rely on, and picking the current choice saves nothing.
+    const options = await merge
+      .locator('option:not([value=""]):not([value="off"])')
+      .evaluateAll(els => els.map(el => ({ value: (el as HTMLOptionElement).value, label: el.textContent?.trim() ?? '' })));
+    const others = options.filter(o => o.value !== before);
+    const chosen = (others.find(o => /^gpt/i.test(o.label)) ?? others[0])?.value ?? '';
+    await modal.chooseBackgroundModelById('memory_merge', chosen);
+    await expect(merge).toHaveValue(chosen);
+
+    await page.reload();
+    modal = await openProfileSettings(profileSettingsModal);
+    await expect(modal.backgroundModelSelect('memory_merge')).toHaveValue(chosen);
+    await expect(modal.backgroundModelSelect('memory_merge').locator('option[value=""]')).toHaveCount(0);
+
+    await modal.chooseBackgroundModel('memory_merge', 'off');
+    await page.reload();
+    modal = await openProfileSettings(profileSettingsModal);
+    await expect(modal.backgroundModelSelect('memory_merge')).toHaveValue('off');
+
+    await modal.restoreBackgroundModel('memory_merge', before);
   },
 );

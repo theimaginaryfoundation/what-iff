@@ -277,6 +277,33 @@ func (d *Datastore) ListAgentEntities(ctx context.Context, userID uuid.UUID, f m
 	return out, total, nil
 }
 
+// ResolveAgentEntities returns the user's live entities whose key is one of keys, in any scope
+// (global or pinned), for turning [[Name]] links in memories and files into links to the entity's
+// page (issue #431). keys must already be normalized (models.NormalizeEntityKey); a key may match
+// more than one entity when a personality's page shares a global page's name. Archived entities
+// are left out, so a link to one shows as unresolved.
+func (d *Datastore) ResolveAgentEntities(ctx context.Context, userID uuid.UUID, keys []string) ([]*models.AgentEntity, error) {
+	if len(keys) == 0 {
+		return []*models.AgentEntity{}, nil
+	}
+	rows, err := d.dbClient.AgentEntity.Query().
+		Where(liveAgentEntities(userID), agententity.KeyIn(keys...)).
+		WithPinnedPersonality().
+		Order(ent.Asc(agententity.FieldKey), ent.Asc(agententity.FieldID)).
+		All(ctx)
+	if err != nil {
+		d.logger.Error("failed to resolve entities", zap.Error(err))
+		return nil, err
+	}
+	out := make([]*models.AgentEntity, 0, len(rows))
+	for _, row := range rows {
+		m := toAgentEntityModel(row)
+		m.UserID = userID
+		out = append(out, m)
+	}
+	return out, nil
+}
+
 // SetAgentEntityBody replaces the body of the user's entity id from the UI. The edit is the
 // user's, so the agent provenance is cleared. It returns ErrAgentEntityNotFound or
 // models.ErrEntityBodyTooLong.

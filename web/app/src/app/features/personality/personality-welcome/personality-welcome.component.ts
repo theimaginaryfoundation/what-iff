@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, input, output } from '@angular/core';
 
-import { guideUrl } from '../../../core/constants/guides.constants';
+import { GUIDE_LINKS } from '../../../core/constants/guides.constants';
 import { SparkleIconComponent } from '../../../shared/ui/icons/icons';
 
 /** Copied threads waiting for a persona (see PersonalityWelcomeComponent.remoteSyncWaiting). */
@@ -25,9 +25,18 @@ import { MarketplaceBrowseLinkComponent } from '../../../extensions/marketplace-
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class PersonalityWelcomeComponent {
+  /**
+   * Shown from the personalities page's "add" card, for an account that already has personalities:
+   * the same start options, framed as adding another, with a way back to the grid.
+   */
+  readonly adding = input(false);
+  readonly backToPersonalities = output<void>();
   readonly generate = output<void>();
   readonly createManually = output<void>();
   readonly importData = output<void>();
+  /** Offers the new-account starter chooser again (the account chose or skipped it earlier). */
+  readonly canChooseStarter = input(false);
+  readonly chooseStarter = output<void>();
   /** Offers remote sync (keeping a copy of whatiff.chat threads here) when the server runs it. */
   readonly remoteSyncAvailable = input(false);
   readonly openRemoteSync = output<void>();
@@ -37,7 +46,7 @@ export class PersonalityWelcomeComponent {
    */
   readonly remoteSyncWaiting = input<RemoteSyncWaiting | null>(null);
 
-  readonly gettingStartedHref = guideUrl('gettingStarted');
+  readonly gettingStartedHref = GUIDE_LINKS.gettingStarted;
 
   readonly highlights = [
     {

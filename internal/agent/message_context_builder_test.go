@@ -297,9 +297,9 @@ func TestMessageContextBuilder_SelectCarryOverTurns_InvalidMax(t *testing.T) {
 	require.NoError(t, err)
 
 	uid, cid := uuid.New(), uuid.New()
-	_, err = b.selectCarryOverTurns(ctx, uid, cid, nil, 0, 100, nil, nil, "test")
+	_, err = b.selectCarryOverTurns(ctx, uid, cid, nil, 0, 100, 0, nil, nil, "test")
 	require.Error(t, err)
-	_, err = b.selectCarryOverTurns(ctx, uid, cid, nil, 1, 0, nil, nil, "test")
+	_, err = b.selectCarryOverTurns(ctx, uid, cid, nil, 1, 0, 0, nil, nil, "test")
 	require.Error(t, err)
 }
 
@@ -364,7 +364,7 @@ func TestMessageContextBuilder_GuidedRestoreDoesNotReplayPreCheckpointTurns(t *t
 			return []*models.ChatMessage{{Origin: models.MessageOriginUser, Message: "New post-restore turn", SentAt: cutoff.Add(time.Second)}}
 		}, nil)
 	require.NoError(t, err)
-	mc, carryOver, history, err := b.buildHistoryContext(context.Background(), uuid.New(), chat, nil, false)
+	mc, carryOver, history, err := b.buildHistoryContext(context.Background(), uuid.New(), chat, resolveContextBudget(chat), nil, false, "", "")
 	require.NoError(t, err)
 	require.Empty(t, carryOver)
 	require.Len(t, history, 1)

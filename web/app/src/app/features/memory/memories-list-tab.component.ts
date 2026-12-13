@@ -24,6 +24,9 @@ import { MemoryCardGridComponent } from './components/memory-card-grid.component
 import { MemoryFocusPanelComponent } from './components/memory-focus-panel.component';
 import { MemoryScopeDialogComponent } from './components/memory-scope-dialog.component';
 import { DeleteMemoryModalComponent } from './components/delete-memory-modal.component';
+import { MemoryCreateDialogComponent, MemoryCreateLevel } from './components/memory-create-dialog.component';
+import { MemoryBulkImportDialogComponent } from './components/memory-bulk-import-dialog.component';
+import { ButtonComponent } from '../../shared/ui/button/button.component';
 import { EntityListComponent } from './components/entity-list.component';
 import { ModalComponent } from '../../shared/ui/modal/modal.component';
 import { TooltipDirective } from '../../shared/ui/tooltip/tooltip.directive';
@@ -37,12 +40,15 @@ const DESKTOP_FOCUS_QUERY = '(min-width: 961px)';
   selector: 'app-memories-list-tab',
   standalone: true,
   imports: [
+    ButtonComponent,
     CheckboxComponent,
     FormsModule,
     MemoryCardGridComponent,
     MemoryFocusPanelComponent,
     MemoryScopeDialogComponent,
     DeleteMemoryModalComponent,
+    MemoryCreateDialogComponent,
+    MemoryBulkImportDialogComponent,
     EntityListComponent,
     ModalComponent,
     CalendarIconComponent,
@@ -79,6 +85,8 @@ export class MemoriesListTabComponent implements OnInit {
   readonly mergeEventsLoading = signal(false);
   readonly dateRangeError = signal<string | null>(null);
   readonly isDesktopFocusLayout = signal(this.readDesktopFocusLayout());
+  readonly createOpen = signal(false);
+  readonly bulkImportOpen = signal(false);
   private mergeEventsLoaded = false;
 
   readonly filters = this.view.filters;
@@ -116,6 +124,8 @@ export class MemoriesListTabComponent implements OnInit {
   readonly isArchivedView = computed(() => this.statusFilter() === 'inactive');
   readonly isSummariesView = computed(() => this.statusFilter() === 'summaries');
   readonly isEntitiesView = computed(() => this.statusFilter() === 'entities');
+  /** The entity a followed [[Name]] link asks for (?status=entities&entity=Name), searched for in Entities. */
+  readonly entityLinkQuery = signal('');
   readonly isThreadView = computed(() => this.filters().scope === 'chat');
   readonly countLabel = computed(() => {
     const n = this.totalCount();
@@ -123,6 +133,15 @@ export class MemoriesListTabComponent implements OnInit {
       return `${n} summar${n === 1 ? 'y' : 'ies'}`;
     }
     return `${n} memor${n === 1 ? 'y' : 'ies'}`;
+  });
+  /** The create dialog starts where the list is looking: a filtered personality, or the Thread tab. */
+  readonly createInitialLevel = computed<MemoryCreateLevel>(() => {
+    if (this.isThreadView()) return 'thread';
+    return this.createInitialPersonalityId() ? 'personality' : 'global';
+  });
+  readonly createInitialPersonalityId = computed(() => {
+    const personalityId = this.filters().personalityId;
+    return personalityId && personalityId !== GLOBAL_PERSONALITY_FILTER ? personalityId : null;
   });
   readonly showDesktopFocusRail = computed(() => !!this.focusedMemory() && this.isDesktopFocusLayout());
   readonly showMobileFocusModal = computed(() => !!this.focusedMemory() && !this.isDesktopFocusLayout());
@@ -151,9 +170,45 @@ export class MemoriesListTabComponent implements OnInit {
       const parsed = parseQueryParams(params);
       const page = parsePage(params['page']);
       this.searchDraft.set(parsed.query);
+      this.entityLinkQuery.set(String(params['entity'] ?? '').trim());
       this.dateRangeError.set(null);
       this.view.applyFilters(parsed, page);
+      // The sidebar's "Add memory" links here with ?create=1 (merged into whatever was showing, so
+      // possibly another Memory Manager tab, which the shell overrides while the flag is set). Open the
+      // form once, then drop the flag and the tab in one navigation so this tab stays in view.
+      if (String(params['create'] ?? '') === '1') {
+        this.openCreate();
+        void this.router.navigate([], { queryParams: { create: null, tab: null }, queryParamsHandling: 'merge', replaceUrl: true });
+      }
     });
+  }
+
+  openCreate(): void {
+    this.bulkImportOpen.set(false);
+    this.createOpen.set(true);
+  }
+
+  closeCreate(): void {
+    this.createOpen.set(false);
+  }
+
+  onMemoryCreated(): void {
+    this.createOpen.set(false);
+    this.view.load(this.currentPage());
+  }
+
+  openBulkImport(): void {
+    this.createOpen.set(false);
+    this.bulkImportOpen.set(true);
+  }
+
+  closeBulkImport(): void {
+    this.bulkImportOpen.set(false);
+  }
+
+  /** Reloads behind the dialog as soon as the import finishes, so the list is current when it closes. */
+  onBulkImported(createdCount: number): void {
+    if (createdCount > 0) this.view.load(this.currentPage());
   }
 
   private bindDesktopFocusLayout(): void {

@@ -800,3 +800,39 @@ func TestListFilesOriginAndTreeView(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, decodeList(t, out).Error, "unknown origin")
 }
+
+func TestListMCPServers_ListsOtherInstalledWhenEnableConnectorsIsOffered(t *testing.T) {
+	chat := listTestChat()
+	attached := &models.MCPServer{ID: uuid.New(), Name: "attached", Status: models.MCPServerStatusActive}
+	other := &models.MCPServer{ID: uuid.New(), Name: "Calendar", Description: "Your calendar.", Status: models.MCPServerStatusActive, AgentCanEnable: true}
+	tool := newTestListTool(&fakeListStore{mcp: []*models.MCPServer{attached}})
+	scope := func(context.Context) ([]*models.MCPServer, error) { return []*models.MCPServer{attached}, nil }
+
+	out, err := tool.ListWithScope(context.Background(), chat, []byte(`{"kind":"mcp_servers"}`), ListScope{
+		MCPServers:      scope,
+		OtherConnectors: func(context.Context) []*models.MCPServer { return []*models.MCPServer{other} },
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	res := decodeList(t, out)
+	if res.Count != 1 || len(res.OtherInstalled) != 1 {
+		t.Fatalf("expected one in-scope connector and one other_installed, got %+v / %+v", res.Items, res.OtherInstalled)
+	}
+	got := res.OtherInstalled[0]
+	if got.ID != other.ID.String() || got.Name != "Calendar" || got.TurnsOnWithoutAsking == nil || !*got.TurnsOnWithoutAsking || len(got.MCPTools) != 0 {
+		t.Fatalf("unexpected other_installed entry %+v", got)
+	}
+	if !strings.Contains(res.Note, EnableConnectorsToolSpec.Name) {
+		t.Fatalf("expected the note to point at enable_connectors, got %q", res.Note)
+	}
+
+	// Without the source (enable_connectors not offered) nothing else is listed.
+	out, err = tool.ListWithScope(context.Background(), chat, []byte(`{"kind":"mcp_servers"}`), ListScope{MCPServers: scope})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if res := decodeList(t, out); len(res.OtherInstalled) != 0 {
+		t.Fatalf("expected no other_installed without enable_connectors, got %+v", res.OtherInstalled)
+	}
+}

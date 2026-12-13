@@ -156,7 +156,7 @@ describe('IntegrationsWebhooksTabComponent', () => {
     (hint.nativeElement.querySelector('button') as HTMLButtonElement).click();
     fixture.detectChanges();
     const link = hint.nativeElement.querySelector('.ui-help-hint__link') as HTMLAnchorElement;
-    expect(link.getAttribute('href')).toMatch(/\/guides\/webhooks\.html$/);
+    expect(link.getAttribute('href')).toBe('/guides/webhooks');
     expect(link.textContent).toContain('Read the webhooks guide');
   });
 

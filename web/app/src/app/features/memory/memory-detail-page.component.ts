@@ -10,6 +10,7 @@ import { DeleteMemoryModalComponent } from './components/delete-memory-modal.com
 import { CONFIDENCE_HINT, levelBadgeText, levelDescription, VERIFIED_HINT } from './helpers/memory-vm.helpers';
 import { MemoryProvenanceBadgeComponent } from './components/memory-provenance-badge.component';
 import { TooltipDirective } from '../../shared/ui/tooltip/tooltip.directive';
+import { EntityLinkTextComponent } from '../../shared/ui/entity-link-text/entity-link-text.component';
 
 @Component({
   selector: 'app-memory-detail-page',
@@ -17,6 +18,7 @@ import { TooltipDirective } from '../../shared/ui/tooltip/tooltip.directive';
   imports: [
     CommonModule,
     DatePipe,
+    EntityLinkTextComponent,
     PercentPipe,
     MemoryFormComponent,
     MemoryProvenanceBadgeComponent,

@@ -71,10 +71,42 @@ func TestParseToolCallResult_Output(t *testing.T) {
 			output:     "Structured content:\n{}",
 			structured: `{}`,
 		},
+		{
+			name:   "null structured content keeps text",
+			input:  `{"content":[{"type":"text","text":"done"}],"structuredContent": null}`,
+			output: "done",
+		},
+		{
+			name:   "whitespace surrounded null keeps error status",
+			input:  "{\"content\":[],\"isError\":true,\"structuredContent\": \n null \t}",
+			output: "MCP tool reported an error", isError: true,
+		},
+		{
+			name:   "known text survives unknown blocks, which are named",
+			input:  `{"content":[{"type":"future-block","value":"ignored"},{"type":"text","text":"known"}]}`,
+			output: "known\n(The tool returned 1 content block of type \"future-block\" that could not be shown here.)",
+		},
+		{
+			// GitHub's get_file_contents: a confirmation line plus the file as an embedded resource.
+			name: "embedded text resource reaches the model",
+			input: `{"content":[{"type":"text","text":"successfully downloaded text file (SHA: abc123)"},` +
+				`{"type":"resource","resource":{"uri":"repo://o/r/contents/README.md","mimeType":"text/markdown","text":"# Title\nBody\n"}}]}`,
+			output: "successfully downloaded text file (SHA: abc123)\nResource repo://o/r/contents/README.md (text/markdown):\n# Title\nBody",
+		},
+		{
+			name:   "resource link is listed as not opened",
+			input:  `{"content":[{"type":"resource_link","uri":"file:///logs/app.log","name":"app.log","mimeType":"text/plain"}]}`,
+			output: "Resource link \"app.log\" file:///logs/app.log (text/plain) (not opened; its contents are not in this result)",
+		},
+		{
+			name:   "unusable resource blocks are named",
+			input:  `{"content":[{"type":"text","text":"see below"},{"type":"resource","resource":{"uri":"x://empty"}},{"type":"resource_link"},{"type":"resource_link"}]}`,
+			output: "see below\n(The tool returned 1 content block of type \"resource\", 2 content blocks of type \"resource_link\" that could not be shown here.)",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			result, ok := New(nil, nil).parseToolCallResult(json.RawMessage(tt.input))
+			result, ok := New(loopbackHTTPClient(), nil).parseToolCallResult(json.RawMessage(tt.input))
 			require.True(t, ok)
 			require.Equal(t, tt.output, result.Output)
 			require.Equal(t, tt.isError, result.IsError)
@@ -106,11 +138,31 @@ func TestCallToolResult_ErrIsATypedToolReportedError(t *testing.T) {
 	require.NoError(t, (CallToolResult{Output: "fine"}).Err())
 }
 
+func TestCallToolResult_ErrTrimsRenderingOnly(t *testing.T) {
+	for _, tt := range []struct{ output, want string }{
+		{" \n rejected \t", "rejected"},
+		{" \n\t ", "MCP tool reported an error"},
+	} {
+		result := CallToolResult{IsError: true, Output: tt.output}
+		require.EqualError(t, result.Err(), tt.want)
+		require.Equal(t, tt.output, result.Output)
+	}
+}
+
 func TestParseToolCallResult_RawFallback(t *testing.T) {
-	for _, input := range []string{`{"status":"ok"}`, `{"content":[{"type":"unknown"}]}`, `not json`} {
-		_, ok := New(nil, nil).parseToolCallResult(json.RawMessage(input))
+	for _, input := range []string{`{"status":"ok"}`, `{"content":[{"type":"unknown"}]}`, `{"structuredContent":null}`, `{"structuredContent":invalid}`, `not json`} {
+		_, ok := New(loopbackHTTPClient(), nil).parseToolCallResult(json.RawMessage(input))
 		require.False(t, ok, input)
 	}
+}
+
+func TestParseToolCallResult_NullKeepsAttachments(t *testing.T) {
+	result, ok := New(loopbackHTTPClient(), nil).parseToolCallResult(json.RawMessage(`{"structuredContent":null,"content":[{"type":"blob","data":"aGVsbG8=","mimeType":"text/plain"}]}`))
+	require.True(t, ok)
+	require.Empty(t, result.Output)
+	require.Empty(t, result.StructuredContent)
+	require.Len(t, result.GeneratedAttachments, 1)
+	require.Equal(t, "aGVsbG8=", result.GeneratedAttachments[0].FileContent)
 }
 
 func TestCallToolByFullName_ToolError(t *testing.T) {
@@ -136,7 +188,7 @@ func TestCallToolByFullName_ToolError(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
-	client := New(nil, nil)
+	client := New(loopbackHTTPClient(), nil)
 	server := &models.MCPServer{ID: uuid.New(), Name: "example", ServerURL: srv.URL, Status: models.MCPServerStatusActive}
 	servers := []*models.MCPServer{server}
 	fullName := "mcp__" + connectorPrefix(server) + "__create"
@@ -157,4 +209,15 @@ func TestCallToolByFullName_ToolError(t *testing.T) {
 	output, err = client.CallToolByFullNameWithSessionState(ctx, servers, fullName, args, make(SessionState))
 	require.Equal(t, "creation rejected", output)
 	require.EqualError(t, err, output)
+}
+
+func TestParseToolCallResult_EmbeddedBlobResourceIsAttached(t *testing.T) {
+	const tinyPNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+	input := `{"content":[{"type":"resource","resource":{"uri":"repo://o/r/contents/logo.png","mimeType":"image/png","blob":"` + tinyPNG + `"}}]}`
+	result, ok := New(loopbackHTTPClient(), nil).parseToolCallResult(json.RawMessage(input))
+	require.True(t, ok)
+	require.Equal(t, "Resource repo://o/r/contents/logo.png (image/png) was attached as a file.", result.Output)
+	require.Len(t, result.GeneratedAttachments, 1)
+	require.Equal(t, "image/png", result.GeneratedAttachments[0].FileType)
+	require.Equal(t, tinyPNG, result.GeneratedAttachments[0].FileContent)
 }

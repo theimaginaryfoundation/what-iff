@@ -3,6 +3,7 @@ package provider
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 	"unicode"
 
@@ -31,6 +32,8 @@ const mockEmptyEchoFallback = "(mock echo: empty user message)"
 type MockScriptStep struct {
 	Text     string
 	ToolUses []ToolUse
+	// Commentary labels a tool round's Text as vendor commentary (the OpenAI Responses phase).
+	Commentary bool
 }
 
 // MockAdapterConfig configures a MockAdapter. The zero value is a usable echo
@@ -70,6 +73,8 @@ type MockAdapter struct {
 	// grown estimates the tokens the conversation has gained since the first call (replies, tool
 	// results, continuations), so reported input grows as a real model's does.
 	grown int64
+	// commentary tracks whether the text of rounds that called tools was all labelled commentary.
+	commentary commentaryLog
 	usageLog
 }
 
@@ -117,10 +122,10 @@ func (m *MockAdapter) Call(ctx context.Context) (*GenerateResponse, []ToolUse, e
 			} else {
 				m.addUsage(genAIUsage{Input: m.inputTokens()})
 			}
+			m.commentary.round(scripted.Text, scripted.Commentary)
 			return nil, scripted.ToolUses, nil
 		}
-		resp, err := m.streamText(ctx, scripted.Text)
-		return resp, nil, err
+		return m.streamFinal(ctx, scripted.Text)
 	}
 
 	if m.cfg.Mode == MockModeEcho {
@@ -135,11 +140,19 @@ func (m *MockAdapter) Call(ctx context.Context) (*GenerateResponse, []ToolUse, e
 }
 
 // callDirectives plays echo-mode directives (mock_directives.go): every call takes the next tool
-// directive (after any waits before it); once none is left, the mock answers.
+// directive (after any waits before it, streaming any text said before it); once none is left,
+// the mock answers.
 func (m *MockAdapter) callDirectives(ctx context.Context, directives []mockDirective, rest string) (*GenerateResponse, []ToolUse, error) {
+	var said []string
+	commentary := true
 	for m.directiveIndex < len(directives) {
 		d := directives[m.directiveIndex]
 		m.directiveIndex++
+		if d.say != "" {
+			said = append(said, d.say)
+			commentary = commentary && d.commentary
+			continue
+		}
 		if d.wait > 0 {
 			select {
 			case <-ctx.Done():
@@ -148,13 +161,31 @@ func (m *MockAdapter) callDirectives(ctx context.Context, directives []mockDirec
 			}
 			continue
 		}
-		m.addUsage(genAIUsage{Input: m.inputTokens()})
+		if len(said) > 0 {
+			if _, err := m.streamText(ctx, strings.Join(said, " ")); err != nil {
+				return nil, nil, err
+			}
+			m.commentary.round(strings.Join(said, " "), commentary)
+		} else {
+			m.addUsage(genAIUsage{Input: m.inputTokens()})
+		}
 		return nil, []ToolUse{*d.tool}, nil
 	}
 	if rest == "" {
 		rest = "Done."
 	}
-	resp, err := m.streamText(ctx, rest+mockToolSummary(m.appendedBatches)+mockUserNotesSummary(m.userNotes))
+	if len(said) > 0 {
+		rest = strings.Join(said, " ") + "\n\n" + rest
+	}
+	return m.streamFinal(ctx, rest+mockToolSummary(m.appendedBatches)+mockUserNotesSummary(m.userNotes))
+}
+
+// streamFinal streams the turn's answer, reporting whether the text before it was all commentary.
+func (m *MockAdapter) streamFinal(ctx context.Context, text string) (*GenerateResponse, []ToolUse, error) {
+	resp, err := m.streamText(ctx, text)
+	if resp != nil {
+		resp.PreambleCommentary = m.commentary.only()
+	}
 	return resp, nil, err
 }
 

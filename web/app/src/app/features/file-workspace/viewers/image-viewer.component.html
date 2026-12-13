@@ -30,7 +30,7 @@
       [readOnly]="!canComment()"
       [saveStatus]="comments.status()"
       emptyHint="Choose Comment to start a thread on the image."
-      (select)="comments.select($event)"
+      (selectThread)="comments.select($event)"
       (create)="comments.create($event)"
       (cancelDraft)="comments.cancelDraft()"
       (reply)="comments.reply($event)"

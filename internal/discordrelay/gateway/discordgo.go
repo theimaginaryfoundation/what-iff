@@ -47,6 +47,17 @@ func DiscordgoDialer(logger *zap.Logger) Dialer {
 			}
 			on.ChannelRenamed(c.ID, c.Name)
 		})
+		// Every server's channels as they are now, sent when the connection opens: renames made
+		// while it was closed (a deploy, an outage) are recorded here rather than waiting for the
+		// next tag in that channel.
+		session.AddHandler(func(_ *discordgo.Session, g *discordgo.GuildCreate) {
+			if g == nil || g.Guild == nil || on.ChannelsSeen == nil {
+				return
+			}
+			if seen := GuildChannelNames(g.Guild); len(seen) > 0 {
+				on.ChannelsSeen(seen)
+			}
+		})
 		if err := session.Open(); err != nil {
 			return nil, classifyClose(fmt.Errorf("discord gateway open: %w", err))
 		}
@@ -74,6 +85,22 @@ func classifyClose(err error) error {
 		return fmt.Errorf("%w: %w", discordrelay.ErrDisallowedIntents, err)
 	}
 	return err
+}
+
+// GuildChannelNames maps a server's channels that can be bound (not threads, which follow their
+// parent) to their current names.
+func GuildChannelNames(g *discordgo.Guild) map[string]string {
+	if g == nil {
+		return nil
+	}
+	out := make(map[string]string, len(g.Channels))
+	for _, c := range g.Channels {
+		if c == nil || c.ID == "" || c.Name == "" || c.IsThread() {
+			continue
+		}
+		out[c.ID] = c.Name
+	}
+	return out
 }
 
 // ToInbound converts a discordgo message. s may be nil (no thread lookup).

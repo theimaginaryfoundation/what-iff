@@ -129,6 +129,17 @@ export interface ChatMessage {
   model_reasoning?: string | null;
   /** Advanced turns only (ADR 0x026): the run's notes, plan and end reason. Replaces model_reasoning there. */
   agent_run?: AgentRun | null;
+  /**
+   * Assistant replies with tool rounds (ADR 0x052): where the final round starts in `message`,
+   * in UTF-8 bytes. The text before it was written before a tool call. Absent = all final round.
+   */
+  final_round_offset?: number | null;
+  /**
+   * True when the vendor labelled all the text before `final_round_offset` commentary (the
+   * OpenAI Responses phase), narration the final answer restates: the bubble folds it into
+   * collapsed progress notes. Absent for every other reply, which shows whole.
+   */
+  preamble_commentary?: boolean | null;
   sent_at: string;
   attachments?: FileAttachment[];
   rituals?: Ritual[];
@@ -183,6 +194,12 @@ export interface CommentMessage {
   comment_id: string;
   quote: string;
   earlier: { author_name: string; text: string }[];
+  /**
+   * The gallery folder of the page a thread on a page's element is on (ADR 0x050 §5), and the files
+   * the page loaded: the agent mentioned may change those of them in the folder.
+   */
+  project_folder?: string;
+  page_files?: string[];
 }
 
 export interface CreateChatMessageRequest {

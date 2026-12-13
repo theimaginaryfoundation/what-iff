@@ -106,7 +106,8 @@
   // Text
   --text-primary: #F9FAFB;
   --text-secondary: #9CA3AF;
-  --text-muted: #6B7280;
+  // 4.85:1 on --bg-card, 5.86:1 on --bg-base (AA body text). Was #6B7280 (3.0:1 on cards).
+  --text-muted: #8B95A5;
 
   // Shadows + scrollbar
   --card-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);

@@ -22,9 +22,15 @@ export interface UserResponse {
   first_name?: string;
   last_name?: string;
   timezone?: string;
+  /** Timezone the user's browser last reported; jobs that follow the user run in it. */
+  current_timezone?: string;
+  /** Set (ISO time) while following the user's timezone is paused because their devices disagreed. */
+  timezone_following_paused_at?: string | null;
   theme?: 'light' | 'dark' | 'system';
   created_at: string;
   updated_at: string;
+  /** Set while the account is scheduled for deletion and locked; only the restore screen works. */
+  deletion_scheduled_for?: string;
 }
 
 export interface LoginResponse {
@@ -85,12 +91,22 @@ export interface UserPreferences {
   /** Read-only: the image vendors this deployment has keys for, in display order. */
   image_generation_providers?: ImageGenerationProvider[];
   /**
+   * Read-only: the starter (guide) personality new-account onboarding installed, which the app
+   * opens the first chat with. Null/absent when none was installed; it may since have been deleted.
+   */
+  starter_personality_id?: string | null;
+  /**
    * Account-default reasoning effort (ADR 0x026): used at each turn whose job, mode, thread and
    * personality set none (never in a sandboxed thread). Null when not set (the model's default).
    */
   reasoning_effort?: ReasoningEffort | null;
   /** Account-default agent loop, used like `reasoning_effort`. Null when not set (standard). */
   agent_loop?: AgentLoop | null;
+  /**
+   * Opt-in to the agentic memory extraction loop at checkpoints (ADR 0x058). Always present on a
+   * response (false by default); omitted on update leaves it unchanged.
+   */
+  experimental_memory_extraction_loop?: boolean;
 }
 
 /**
@@ -111,6 +127,15 @@ export const IMAGE_GENERATION_PROVIDER_LABELS: Record<ImageGenerationProvider, s
   zai: 'Z.ai (GLM-Image)',
   qwen: 'Qwen (Qwen-Image)',
 };
+
+/** The API's answer to a browser timezone report (ADR 0x054). */
+export interface CurrentTimezoneReport {
+  current_timezone?: string;
+  /** Set while following is paused; the report was not applied. */
+  timezone_following_paused_at?: string | null;
+  /** True when this report is the one that paused following. */
+  paused_now?: boolean;
+}
 
 /** The image vendors a person can choose between, labelled: the ones this deployment has keys for. */
 export function imageGenerationProviderOptions(

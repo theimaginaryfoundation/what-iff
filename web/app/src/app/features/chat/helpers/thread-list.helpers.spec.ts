@@ -32,6 +32,33 @@ describe('thread-list.helpers', () => {
         expect(result.map(chat => chat.id)).toEqual(['b']);
     });
 
+    it('sorts each key in both directions, defaulting titles A to Z and dates newest first', () => {
+        const chats = [
+            makeChat({ id: 't10', name: 'Thread 10', created_at: '2026-01-02T00:00:00Z', updated_at: '2026-05-01T00:00:00Z' }),
+            makeChat({ id: 't2', name: 'thread 2', created_at: '2026-01-03T00:00:00Z', last_message_time: '2026-03-01T00:00:00Z' }),
+            makeChat({ id: 'apple', name: 'Apple', created_at: '2026-01-01T00:00:00Z', last_message_time: '2026-04-01T00:00:00Z' }),
+        ];
+        const order = (sort: 'recent' | 'newest' | 'alphabetical', sortDirection?: 'asc' | 'desc') =>
+            applyThreadFilters(chats, {
+                query: '',
+                pinnedOnly: false,
+                selectedTag: null,
+                selectedPersonalityId: null,
+                sidebarPersonalityIds: [],
+                sort,
+                sortDirection,
+                activeThreadId: null,
+            }).map(chat => chat.id);
+
+        expect(order('alphabetical')).toEqual(['apple', 't2', 't10']);
+        expect(order('alphabetical', 'desc')).toEqual(['t10', 't2', 'apple']);
+        expect(order('newest')).toEqual(['t2', 't10', 'apple']);
+        expect(order('newest', 'asc')).toEqual(['apple', 't10', 't2']);
+        // Last activity falls back to updated_at for a thread with no messages.
+        expect(order('recent')).toEqual(['t10', 'apple', 't2']);
+        expect(order('recent', 'asc')).toEqual(['t2', 'apple', 't10']);
+    });
+
     it('groups pinned threads separately', () => {
         const now = new Date('2026-04-15T12:00:00Z');
         const chats = [

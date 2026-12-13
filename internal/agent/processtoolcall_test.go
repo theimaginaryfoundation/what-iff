@@ -98,8 +98,16 @@ func TestGetAgentToolsList_IncludesSubagentDiscoveryTools(t *testing.T) {
 
 func TestExecutableCatalogToolsHaveHandlers(t *testing.T) {
 	a := &Agent{logger: zap.NewNop()}
-	handlers := a.toolHandlers(&chatContext{chat: &models.Chat{}})
+	chatCtx := &chatContext{chat: &models.Chat{}}
+	handlers := a.toolHandlers(chatCtx)
+	gated := a.approvalGatedTools(chatCtx)
 	for _, spec := range tools.ExecutableFunctionToolSpecs() {
+		// An approval-required tool runs through the approval gate, never a plain handler.
+		if tools.ToolRequiresApproval(spec.Name) {
+			require.Contains(t, gated, spec.Name)
+			require.NotContains(t, handlers, spec.Name)
+			continue
+		}
 		require.Contains(t, handlers, spec.Name)
 	}
 }

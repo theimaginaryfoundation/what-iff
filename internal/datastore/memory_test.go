@@ -957,12 +957,17 @@ func createMemoryImportTestSchema(t *testing.T, db *sql.DB) {
 			first_name text,
 			last_name text,
 			timezone text NOT NULL DEFAULT 'America/New_York',
+			current_timezone text,
+			current_timezone_changes json,
+			current_timezone_reported_at datetime,
+			timezone_following_paused_at datetime,
 			status text NOT NULL DEFAULT 'active',
 			enable_experimental_models bool NOT NULL DEFAULT false,
 			last_login datetime,
 			last_seen datetime,
 			terms_accepted_at datetime,
 			refresh_token_id text,
+			deletion_scheduled_for datetime,
 			-- Private-overlay user fields (user_ext.go): the composed private build
 			-- runs these tests against its own User schema, so its extra columns
 			-- must exist here too, like cognito_sub above.
@@ -993,7 +998,9 @@ func createMemoryImportTestSchema(t *testing.T, db *sql.DB) {
 			context_scope text NOT NULL DEFAULT 'account',
 			user_chats uuid NOT NULL,
 			reasoning_effort text,
-			agent_loop text
+			agent_loop text,
+			voice_autoplay bool NULL,
+			context_depth text NULL
 		)`,
 		`CREATE TABLE personalities (
 			id uuid PRIMARY KEY,
@@ -1014,7 +1021,10 @@ func createMemoryImportTestSchema(t *testing.T, db *sql.DB) {
 			image_style text NOT NULL DEFAULT 'auto',
 			user_personalities uuid NOT NULL,
 			reasoning_effort text,
-			agent_loop text
+			agent_loop text,
+			voice_model_id uuid NULL, voice text NOT NULL DEFAULT '', voice_style text NOT NULL DEFAULT '',
+			voice_autoplay bool NOT NULL DEFAULT false,
+			context_depth text NULL
 		)`,
 		`CREATE TABLE memories (
 			id uuid PRIMARY KEY,
@@ -1028,6 +1038,9 @@ func createMemoryImportTestSchema(t *testing.T, db *sql.DB) {
 			chain_metadata json,
 			link_group_id uuid,
 			starred bool NOT NULL DEFAULT false,
+			archived_at datetime,
+			archived_by_personality_id uuid,
+			archived_by_chat_id uuid,
 			created_at datetime NOT NULL,
 			updated_at datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
 			chat_memories uuid,

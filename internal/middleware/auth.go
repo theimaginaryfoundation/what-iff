@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/theimaginaryfoundation/what-iff/ent"
 	"github.com/theimaginaryfoundation/what-iff/ent/user"
@@ -85,6 +86,9 @@ func AuthMiddleware(client *ent.Client, store *datastore.Datastore, logger *zap.
 						}
 						return
 					}
+					if refuseLockedAccount(w, r, u, logger) {
+						return
+					}
 					next.ServeHTTP(w, r.WithContext(applyUserToContext(r.Context(), u)))
 					return
 				}
@@ -123,10 +127,54 @@ func AuthMiddleware(client *ent.Client, store *datastore.Datastore, logger *zap.
 					"Your session is no longer valid. Please sign in again", nil)
 				return
 			}
+			if refuseLockedAccount(w, r, u, logger) {
+				return
+			}
 
 			next.ServeHTTP(w, r.WithContext(applyUserToContext(r.Context(), u)))
 		})
 	}
+}
+
+// AccountDeletionRoutePrefix is where the account-deletion routes live under /api
+// (internal/handlers/accountdeletion). A locked account may still call them.
+const AccountDeletionRoutePrefix = "/account/deletion"
+
+// AccountExportRoutePrefix is the account export (internal/handlers/accountexport) under /api: a
+// locked account may still request an export and read its status.
+const AccountExportRoutePrefix = "/account/export"
+
+// AccountLockExempt reports whether a request is one an account scheduled for deletion may still
+// make: the deletion status and restore routes, reading its own profile (which is how the client
+// learns it is locked when it starts), and exporting its data, so an owner can still take their
+// data out before it is deleted.
+func AccountLockExempt(r *http.Request) bool {
+	p := strings.TrimSuffix(r.URL.Path, "/")
+	switch {
+	case p == "/api"+AccountDeletionRoutePrefix || strings.HasPrefix(p, "/api"+AccountDeletionRoutePrefix+"/"):
+		return true
+	case p == "/api/user/profile" && r.Method == http.MethodGet:
+		return true
+	case p == "/api/user/refresh" && r.Method == http.MethodPost:
+		return true
+	case p == "/api"+AccountExportRoutePrefix && r.Method == http.MethodPost:
+		return true
+	case strings.HasPrefix(p, "/api"+AccountExportRoutePrefix+"/") && r.Method == http.MethodGet:
+		return true
+	}
+	return false
+}
+
+// refuseLockedAccount answers 403 account_pending_deletion for an account scheduled for
+// deletion, unless the request is exempt. It reports whether it answered.
+func refuseLockedAccount(w http.ResponseWriter, r *http.Request, u *ent.User, logger *zap.Logger) bool {
+	if u.DeletionScheduledFor == nil || AccountLockExempt(r) {
+		return false
+	}
+	handlerutils.RespondWithErrorDetails(w, logger, http.StatusForbidden, models.ErrCodeAccountPendingDeletion,
+		"This account is scheduled for deletion. Restore it to use it again",
+		map[string]string{"scheduled_for": u.DeletionScheduledFor.UTC().Format(time.RFC3339)}, nil)
+	return true
 }
 
 // primaryRoleName returns the user's effective role, preferring admin/super_admin

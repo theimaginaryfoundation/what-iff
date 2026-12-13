@@ -47,6 +47,10 @@ func (d *Datastore) toMCPServerModel(e *ent.MCPServer) *models.MCPServer {
 			decryptedToken = token
 		}
 	}
+	customHeaders, headersOK := d.decryptCustomHeaders(e.ID.String(), e.CustomHeaders)
+	if !headersOK && errorMessage == "" {
+		errorMessage = "A custom header could not be decrypted. Please re-enter it and save."
+	}
 	decryptedOAuthClientSecret := ""
 	if strings.TrimSpace(e.OauthClientSecret) != "" {
 		secret, err := d.decryptTokenForRead(e.OauthClientSecret)
@@ -109,7 +113,13 @@ func (d *Datastore) toMCPServerModel(e *ent.MCPServer) *models.MCPServer {
 		OAuthClientID:              strings.TrimSpace(e.OauthClientID),
 		OAuthClientSecret:          decryptedOAuthClientSecret,
 		OAuthScopes:                e.OauthScopes,
+		OAuthSignInScopes:          e.OauthSigninScopes,
 		OAuthPKCEPolicy:            strings.TrimSpace(e.OauthPkcePolicy),
+		OAuthResource:              e.OauthResource,
+		OAuthIssuer:                e.OauthIssuer,
+		OAuthIssParamSupported:     e.OauthIssParamSupported,
+		OAuthClientRegistration:    e.OauthClientRegistration,
+		OAuthTokenAuthMethod:       e.OauthTokenAuthMethod,
 		OAuthAccessToken:           decryptedOAuthAccessToken,
 		OAuthRefreshToken:          decryptedOAuthRefreshToken,
 		OAuthAccessTokenExpiresAt:  e.OauthAccessTokenExpiresAt,
@@ -123,6 +133,12 @@ func (d *Datastore) toMCPServerModel(e *ent.MCPServer) *models.MCPServer {
 		StatusReason:               strings.TrimSpace(e.StatusReason),
 		ErrorMessage:               errorMessage,
 		DefaultEnabled:             e.DefaultEnabled,
+		AgentCanEnable:             e.AgentCanEnable,
+		FixedArguments:             e.FixedArguments,
+		UnattendedWrites:           e.UnattendedWrites,
+		ViewsDisabled:              e.ViewsDisabled,
+		CustomHeaders:              customHeaders,
+		CustomHeaderNames:          models.MCPCustomHeaderNames(customHeaders),
 		LastCheckedAt:              e.LastCheckedAt,
 		LastHealthyAt:              e.LastHealthyAt,
 		ToolCount:                  e.ToolCount,
@@ -178,7 +194,16 @@ func (d *Datastore) CreateMCPServer(ctx context.Context, userID uuid.UUID, serve
 		SetAuthMode(strings.TrimSpace(server.AuthMode)).
 		SetStatus(models.MCPServerStatusActive).
 		SetDefaultEnabled(server.DefaultEnabled).
+		SetAgentCanEnable(server.AgentCanEnable).
 		SetOwnerID(userID)
+
+	if len(server.FixedArguments) > 0 {
+		create.SetFixedArguments(server.FixedArguments)
+	}
+	if err := d.setConnectorSettings(create.Mutation(), &server); err != nil {
+		tx.Rollback()
+		return nil, err
+	}
 
 	if strings.TrimSpace(server.AuthMode) == "" {
 		create.SetAuthMode(models.MCPServerAuthModeHeader)
@@ -208,6 +233,11 @@ func (d *Datastore) CreateMCPServer(ctx context.Context, userID uuid.UUID, serve
 	if s := strings.TrimSpace(server.OAuthPKCEPolicy); s != "" {
 		create.SetOauthPkcePolicy(s)
 	}
+	create.SetOauthResource(strings.TrimSpace(server.OAuthResource)).
+		SetOauthIssuer(strings.TrimSpace(server.OAuthIssuer)).
+		SetOauthIssParamSupported(server.OAuthIssParamSupported).
+		SetOauthClientRegistration(strings.TrimSpace(server.OAuthClientRegistration)).
+		SetOauthTokenAuthMethod(strings.TrimSpace(server.OAuthTokenAuthMethod))
 	if s := strings.TrimSpace(server.OAuthClientSecret); s != "" {
 		encryptedSecret, err := d.encryptTokenForWrite(s)
 		if err != nil {
@@ -432,20 +462,20 @@ func (d *Datastore) UpdateMCPServer(ctx context.Context, userID uuid.UUID, serve
 		}
 	}()
 
-	exists, err := tx.MCPServer.Query().
+	current, err := tx.MCPServer.Query().
 		Where(
 			entmcp.ID(server.ID),
 			entmcp.HasOwnerWith(user.ID(userID)),
 		).
-		Exist(ctx)
+		Only(ctx)
+	if ent.IsNotFound(err) {
+		tx.Rollback()
+		return nil, ErrMCPServerNotFound
+	}
 	if err != nil {
 		d.logger.Error("failed to query mcp server", zap.Error(err))
 		tx.Rollback()
 		return nil, err
-	}
-	if !exists {
-		tx.Rollback()
-		return nil, ErrMCPServerNotFound
 	}
 
 	update := tx.MCPServer.UpdateOneID(server.ID).
@@ -458,13 +488,36 @@ func (d *Datastore) UpdateMCPServer(ctx context.Context, userID uuid.UUID, serve
 		SetOauthClientID(strings.TrimSpace(server.OAuthClientID)).
 		SetOauthScopes(server.OAuthScopes).
 		SetOauthPkcePolicy(strings.TrimSpace(server.OAuthPKCEPolicy)).
-		SetDefaultEnabled(server.DefaultEnabled)
+		SetOauthResource(strings.TrimSpace(server.OAuthResource)).
+		SetOauthIssuer(strings.TrimSpace(server.OAuthIssuer)).
+		SetOauthIssParamSupported(server.OAuthIssParamSupported).
+		SetOauthClientRegistration(strings.TrimSpace(server.OAuthClientRegistration)).
+		SetOauthTokenAuthMethod(strings.TrimSpace(server.OAuthTokenAuthMethod)).
+		SetDefaultEnabled(server.DefaultEnabled).
+		SetAgentCanEnable(server.AgentCanEnable)
 
+	if len(server.FixedArguments) > 0 {
+		update.SetFixedArguments(server.FixedArguments)
+	} else {
+		update.ClearFixedArguments()
+	}
+	if err := d.setConnectorSettings(update.Mutation(), &server); err != nil {
+		tx.Rollback()
+		return nil, err
+	}
 	if strings.TrimSpace(server.AuthMode) == "" {
 		update.SetAuthMode(models.MCPServerAuthModeHeader)
 	}
 	if strings.TrimSpace(server.OAuthPKCEPolicy) == "" {
 		update.SetOauthPkcePolicy(models.MCPServerPKCESupported)
+	}
+	if oauthClientChanged(current, server) {
+		// Tokens belong to one client at one authorization server: another client, or another
+		// server's tokens, must not be sent on (MCP authorization, client registration). The
+		// connector authenticates again.
+		update.ClearOauthAccessToken().ClearOauthRefreshToken().
+			ClearOauthAccessTokenExpiresAt().ClearOauthRefreshTokenExpiresAt().
+			ClearOauthAuthenticatedAt().SetOauthRefreshFailCount(0)
 	}
 
 	if authTokenUpdate.Provided {
@@ -1307,4 +1360,17 @@ func (d *Datastore) UpdateMCPServerRuntimeState(ctx context.Context, userID, mcp
 		return err
 	}
 	return nil
+}
+
+// oauthClientChanged reports whether an update moves the connector to another OAuth client,
+// authorization server or MCP server, so its tokens can't be kept. The resource and server URL
+// matter on their own: a reused dynamic client keeps its client ID, issuer and token URL when the
+// connector moves to a sibling MCP server behind the same sign-in server, and the old token's
+// audience (RFC 8707) is the old resource.
+func oauthClientChanged(current *ent.MCPServer, next models.MCPServer) bool {
+	return strings.TrimSpace(current.OauthClientID) != strings.TrimSpace(next.OAuthClientID) ||
+		strings.TrimSpace(current.OauthIssuer) != strings.TrimSpace(next.OAuthIssuer) ||
+		strings.TrimSpace(current.OauthTokenURL) != strings.TrimSpace(next.OAuthTokenURL) ||
+		strings.TrimSpace(current.OauthResource) != strings.TrimSpace(next.OAuthResource) ||
+		strings.TrimSpace(current.ServerURL) != strings.TrimSpace(next.ServerURL)
 }

@@ -58,6 +58,15 @@ func contextInputs(chatCtx *chatContext, modelContext *provider.ModelContext) *m
 		}
 	}
 
+	// Retrieved items besides memories (ADR 0x056), by handle: what the usefulness signal compares
+	// the turn's later fetches against.
+	for _, it := range chatCtx.retrievedItems {
+		if it.Ref != "" {
+			in.Retrieved = append(in.Retrieved, modeltypes.ContextRetrievedInput{Type: it.Type, Ref: it.Ref})
+		}
+	}
+	in.ContextDepth = string(chatCtx.chat.EffectiveContextDepth())
+
 	if chatCtx.activeMood != nil {
 		in.MoodID = chatCtx.activeMood.ID.String()
 	}
@@ -71,7 +80,7 @@ func contextInputs(chatCtx *chatContext, modelContext *provider.ModelContext) *m
 
 	// A manifest is only worth writing when it records something; a sandboxed chat always
 	// records, so that it was a sandbox is on file.
-	if !sandboxed && len(in.Memories) == 0 && len(in.ReplayedMemoryIDs) == 0 && !in.MemoryEnrichmentFailed &&
+	if !sandboxed && len(in.Memories) == 0 && len(in.ReplayedMemoryIDs) == 0 && len(in.Retrieved) == 0 && !in.MemoryEnrichmentFailed &&
 		in.MoodID == "" && in.ScratchpadSHA == "" && in.SummarySHA == "" {
 		return nil
 	}

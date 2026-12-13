@@ -497,8 +497,18 @@ func (d *Datastore) importBackupChatMessages(ctx context.Context, targetUserID u
 		if rec.AgentRun != nil {
 			create.SetAgentRun(rec.AgentRun)
 		}
+		if off := rec.FinalRoundOffset; off > 0 && off <= len(rec.Message) {
+			create.SetFinalRoundOffset(off)
+			if rec.PreambleCommentary {
+				create.SetPreambleCommentary(true)
+			}
+		}
 		if rec.JobRun != nil {
 			create.SetJobRun(rec.JobRun)
+		}
+		if rec.ExcludeFromMemory {
+			// As CreateChatMessage: only ever set, so an unflagged message keeps NULL.
+			create.SetExcludeFromMemory(true)
 		}
 		if rec.GenerationModel != "" {
 			create.SetGenerationModel(rec.GenerationModel)
@@ -667,8 +677,12 @@ func (d *Datastore) importBackupAgentJobs(ctx context.Context, targetUserID uuid
 			SetScheduleInput(rec.ScheduleInput).
 			SetScheduleType(agentjob.ScheduleType(rec.ScheduleType)).
 			SetTimezone(rec.Timezone).
+			SetFollowUserTimezone(rec.FollowUserTimezone).
 			SetStatus(agentjob.Status(status)).
 			SetRunCount(rec.RunCount).
+			SetNillableRepeatIntervalMinutes(rec.RepeatIntervalMinutes).
+			SetNillableRepeatMaxRuns(rec.RepeatMaxRuns).
+			SetRepeatRunCount(max(rec.RepeatRunCount, 0)).
 			SetCreatedAt(rec.CreatedAt).
 			SetUpdatedAt(rec.UpdatedAt)
 		if rec.Title != nil {

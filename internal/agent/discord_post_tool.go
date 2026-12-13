@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/google/uuid"
 	"github.com/theimaginaryfoundation/what-iff/internal/agent/tools"
@@ -296,12 +297,15 @@ func discordPost(ctx context.Context, store discordToolStore, chat *models.Chat,
 			}
 		}
 	}
+	if len(match) == 0 {
+		match = looseChannelMatches(bindings, args.Channel)
+	}
 	switch len(match) {
 	case 0:
 		if chat.IsSandboxed() {
 			return "", fmt.Errorf("this is a sandboxed thread, so it can only post to its own Discord channel (%s); %q is not available", strings.Join(ls, ", "), args.Channel)
 		}
-		return "", fmt.Errorf("unknown channel %q; use one of: %s", args.Channel, strings.Join(ls, ", "))
+		return "", fmt.Errorf("unknown channel %q; use one of: %s (these are the channels' current names: a channel renamed in Discord is listed under its new name)", args.Channel, strings.Join(ls, ", "))
 	case 1:
 	default:
 		return "", fmt.Errorf("%q matches more than one channel; use one of: %s", args.Channel, strings.Join(ls, ", "))
@@ -311,6 +315,45 @@ func discordPost(ctx context.Context, store discordToolStore, chat *models.Chat,
 		return "", fmt.Errorf("could not schedule the post: %w", err)
 	}
 	return relayPostResult(discordPostToolName, ls[match[0]]), nil
+}
+
+// looseChannelMatches finds the channels args names once case, spacing, punctuation and
+// decoration are ignored, when no exact label matched (what-iff#353). Discord channel names are
+// often decorated ("🤖・agent-speakeasy") and people and models name them loosely ("Agent
+// Speakeasy"); both mean the same channel. A "Server/channel" name is compared with the
+// qualified label, a bare one with the channel's name. Nothing matches a name that has no
+// letters or digits.
+func looseChannelMatches(bindings []models.DiscordBinding, channel string) []int {
+	guild, name := "", channel
+	if i := strings.LastIndex(channel, "/"); i >= 0 {
+		guild, name = channel[:i], channel[i+1:]
+	}
+	wantName, wantGuild := looseChannel(name), looseChannel(guild)
+	if wantName == "" {
+		return nil
+	}
+	var match []int
+	for i, b := range bindings {
+		if looseChannel(b.ChannelName) != wantName && b.ChannelID != strings.TrimSpace(name) {
+			continue
+		}
+		if wantGuild != "" && looseChannel(b.GuildName) != wantGuild {
+			continue
+		}
+		match = append(match, i)
+	}
+	return match
+}
+
+// looseChannel keeps only a name's letters and digits, lowercased.
+func looseChannel(s string) string {
+	var b strings.Builder
+	for _, r := range strings.ToLower(s) {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
 }
 
 func normalizeChannel(s string) string {

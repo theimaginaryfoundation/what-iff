@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 
 	"github.com/google/uuid"
@@ -25,7 +26,7 @@ const (
 // database; NewHandler wires the real *datastore.Datastore.
 type memoryWriteStore interface {
 	CreateMemoryFromInput(ctx context.Context, userID uuid.UUID, input models.CreateMemoryInput) (*models.Memory, error)
-	CreateMemoriesBatch(ctx context.Context, userID uuid.UUID, input models.BatchCreateMemoryInput) ([]*models.Memory, error)
+	CreateMemoriesBatch(ctx context.Context, userID uuid.UUID, input models.BatchCreateMemoryInput) ([]*models.Memory, []datastore.BatchCreateFailure, error)
 	UpdateMemory(ctx context.Context, userID, memoryID uuid.UUID, patch models.MemoryPatch) (*models.Memory, error)
 	PatchMemoriesBatch(ctx context.Context, userID uuid.UUID, input models.BatchPatchMemoryInput) (*models.BatchPatchMemoryResult, error)
 	OwnedMemoriesMissingEmbedding(ctx context.Context, userID uuid.UUID, ids []uuid.UUID) ([]models.MemoryEmbeddingCandidate, error)

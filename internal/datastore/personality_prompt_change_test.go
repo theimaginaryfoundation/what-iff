@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/theimaginaryfoundation/what-iff/ent/personality"
 	"github.com/theimaginaryfoundation/what-iff/ent/personalitypromptchange"
+	"github.com/theimaginaryfoundation/what-iff/internal/models"
 )
 
 func createPersonalityPromptChangeTestSchema(t *testing.T, db *sql.DB) {
@@ -157,4 +158,58 @@ func TestRevertPersonalityPromptChangeIsIdempotentWhenAlreadyRestored(t *testing
 	changes, err := ds.ListPersonalityPromptChanges(ctx, userID, personalityID)
 	require.NoError(t, err)
 	require.Len(t, changes, 1, "an already-restored prompt must not append a duplicate revert event")
+}
+
+// The app's personality PUT goes through UpdatePersonalityWithPromptHistory, so it must replace the
+// turn settings and context depth exactly as UpdatePersonality does (nil clears; the handler keeps
+// an omitted one). It once left context_depth untouched, so the setting never saved.
+func TestUpdatePersonalityWithPromptHistory_SetsAndClearsTurnSettingsAndContextDepth(t *testing.T) {
+	// The full update also writes the cover-image edge and reloads the moods, which the shared test DDL leaves out.
+	ds, cleanup := newTestDatastore(t, createMemoryImportTestSchema, createPersonalityPromptChangeTestSchema, func(t *testing.T, db *sql.DB) {
+		for _, stmt := range []string{
+			`ALTER TABLE personalities ADD COLUMN personality_cover_image uuid NULL`,
+			`CREATE TABLE moods (id uuid PRIMARY KEY, created_at datetime NOT NULL, updated_at datetime NOT NULL, name text NOT NULL,
+				description text NOT NULL DEFAULT '', prompt_snippet text NOT NULL DEFAULT '', thumbnail_data blob,
+				recommended_model text DEFAULT '', user_moods uuid NOT NULL, reasoning_effort text, agent_loop text)`,
+			`CREATE TABLE personality_moods (personality_id uuid NOT NULL, mood_id uuid NOT NULL, PRIMARY KEY (personality_id, mood_id))`,
+		} {
+			_, err := db.Exec(stmt)
+			require.NoError(t, err)
+		}
+	})
+	defer cleanup()
+
+	ctx := context.Background()
+	userID, personalityID := uuid.New(), uuid.New()
+	require.NoError(t, insertMemoryMergeTestUser(t, ds, userID))
+	insertCompactionTestPersonality(t, ds, userID, personalityID, "")
+
+	high, advanced, extended := models.ReasoningEffortHigh, models.AgentLoopAdvanced, models.ContextDepthExtended
+	in := models.Personality{
+		ID: personalityID, Name: "Vix", SystemPrompt: "new prompt",
+		TurnSettingValues: models.TurnSettingValues{ReasoningEffort: &high, AgentLoop: &advanced},
+		ContextDepth:      &extended,
+	}
+	out, err := ds.UpdatePersonalityWithPromptHistory(ctx, userID, in)
+	require.NoError(t, err)
+	require.Equal(t, &extended, out.ContextDepth)
+	require.Equal(t, &high, out.ReasoningEffort)
+	require.Equal(t, &advanced, out.AgentLoop)
+
+	row, err := ds.dbClient.Personality.Get(ctx, personalityID)
+	require.NoError(t, err)
+	stored := toPersonalityModel(row)
+	require.Equal(t, &extended, stored.ContextDepth, "persisted, not just echoed")
+	require.Equal(t, &high, stored.ReasoningEffort)
+
+	changes, err := ds.ListPersonalityPromptChanges(ctx, userID, personalityID)
+	require.NoError(t, err)
+	require.Len(t, changes, 1, "the prompt change is still recorded")
+
+	in.ContextDepth, in.TurnSettingValues = nil, models.TurnSettingValues{}
+	out, err = ds.UpdatePersonalityWithPromptHistory(ctx, userID, in)
+	require.NoError(t, err)
+	require.Nil(t, out.ContextDepth)
+	require.Nil(t, out.ReasoningEffort)
+	require.Nil(t, out.AgentLoop)
 }

@@ -1,14 +1,7 @@
 import { JobRun } from './message.model';
 
 export type JobStatus =
-  | 'pending'
-  | 'processing'
-  | 'inference_complete'
-  | 'expression_complete'
-  | 'compaction_complete'
-  | 'complete'
-  | 'cancelled'
-  | 'failed';
+  'pending' | 'processing' | 'inference_complete' | 'expression_complete' | 'compaction_complete' | 'complete' | 'cancelled' | 'failed';
 
 export interface Job {
   id: string;
@@ -20,6 +13,8 @@ export interface Job {
   /** Stable code for error when it has one (e.g. provider_not_configured). */
   error_code?: string;
   result_id?: string;
+  /** The reply's speech track when its chat reads replies aloud as they arrive (ADR 0x052 §9). */
+  speech_track_id?: string;
   progress_current?: number;
   progress_total?: number;
   status_message?: string;
@@ -56,10 +51,13 @@ export interface ChatTurnProgress {
   prompt?: AgentPrompt;
 }
 
-/** Who is asking: the agent's own `ask_user` call, or an MCP server's elicitation. */
-export type AgentPromptSource = 'agent' | 'mcp_elicitation';
+/**
+ * Who is asking: the agent's own `ask_user` call, an MCP server's elicitation, or the server's
+ * approval gate for a tool that may only run once the person approves the exact change.
+ */
+export type AgentPromptSource = 'agent' | 'mcp_elicitation' | 'tool_approval';
 /** The card's shape. */
-export type AgentPromptKind = 'questions' | 'approval' | 'form' | 'url';
+export type AgentPromptKind = 'questions' | 'approval' | 'form' | 'url' | 'connector_setup';
 export type AgentPromptAction = 'accept' | 'decline' | 'cancel';
 
 export interface AgentPromptOption {
@@ -90,7 +88,22 @@ export interface AgentPromptPayload {
   url?: string;
   /** The MCP connector asking (elicitation). */
   server_name?: string;
+  /** The tool an elicitation interrupted, or the tool waiting on an enforced approval. */
   tool_name?: string;
+  /** An enforced approval's exact change, field by field. */
+  changes?: AgentPromptChange[];
+}
+
+/** One field an enforced approval will set. */
+export interface AgentPromptChange {
+  /** API name, e.g. `system_prompt` or `expression_label:happy`. */
+  field: string;
+  label: string;
+  /** The current value; absent when the field is new (a create). */
+  before?: string;
+  after: string;
+  /** Multi-line text shown in full, as a line diff when `before` is set. */
+  long?: boolean;
 }
 
 /** A pending prompt as the live turn shows it ({@link ChatTurnProgress.prompt}). */

@@ -14,7 +14,7 @@ import (
 	_ "github.com/mattn/go-sqlite3"
 )
 
-func ensureChatMessageBookmarkedTestColumn(t *testing.T, db *sql.DB) {
+func ensureChatMessageTestColumns(t *testing.T, db *sql.DB) {
 	t.Helper()
 
 	var tableName string
@@ -28,20 +28,28 @@ func ensureChatMessageBookmarkedTestColumn(t *testing.T, db *sql.DB) {
 	require.NoError(t, err)
 	defer rows.Close()
 
+	// Columns added after the hand-written test schemas were, and the DDL that adds each.
+	missing := map[string]string{
+		"bookmarked":          `ALTER TABLE chat_messages ADD COLUMN bookmarked bool NOT NULL DEFAULT false`,
+		"exclude_from_memory": `ALTER TABLE chat_messages ADD COLUMN exclude_from_memory bool`,
+		"superseded_at":       `ALTER TABLE chat_messages ADD COLUMN superseded_at datetime`,
+		"superseded_by":       `ALTER TABLE chat_messages ADD COLUMN superseded_by uuid`,
+	}
 	for rows.Next() {
 		var cid int
 		var name, columnType string
 		var notNull, pk int
 		var defaultValue any
 		require.NoError(t, rows.Scan(&cid, &name, &columnType, &notNull, &defaultValue, &pk))
-		if name == "bookmarked" {
-			return
-		}
+		delete(missing, name)
 	}
 	require.NoError(t, rows.Err())
+	require.NoError(t, rows.Close())
 
-	_, err = db.Exec(`ALTER TABLE chat_messages ADD COLUMN bookmarked bool NOT NULL DEFAULT false`)
-	require.NoError(t, err)
+	for _, ddl := range missing {
+		_, err = db.Exec(ddl)
+		require.NoError(t, err)
+	}
 }
 
 // newTestDatastore opens an in-memory sqlite DB, applies the given schema-creation funcs in
@@ -56,7 +64,8 @@ func newTestDatastore(t *testing.T, schemas ...func(*testing.T, *sql.DB)) (*Data
 	for _, schema := range schemas {
 		schema(t, db)
 	}
-	ensureChatMessageBookmarkedTestColumn(t, db)
+	ensureChatMessageTestColumns(t, db)
+	ensureSandboxScratchpadTestTable(t, db)
 
 	drv := entsql.OpenDB(dialect.SQLite, db)
 	client := ent.NewClient(ent.Driver(drv))
@@ -68,4 +77,27 @@ func newTestDatastore(t *testing.T, schemas ...func(*testing.T, *sql.DB)) (*Data
 		_ = db.Close()
 	}
 	return ds, cleanup
+}
+
+// ensureSandboxScratchpadTestTable adds sandbox_scratchpads to a hand-written schema that has chats:
+// GetChat reads it for every sandboxed chat, and the table postdates most test schemas.
+func ensureSandboxScratchpadTestTable(t *testing.T, db *sql.DB) {
+	t.Helper()
+	var name string
+	err := db.QueryRow(`SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'chats'`).Scan(&name)
+	if err == sql.ErrNoRows {
+		return
+	}
+	require.NoError(t, err)
+	_, err = db.Exec(`CREATE TABLE IF NOT EXISTS sandbox_scratchpads (
+		id uuid PRIMARY KEY,
+		created_at datetime NOT NULL,
+		updated_at datetime NOT NULL,
+		user_id uuid NOT NULL,
+		chat_id uuid NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+		personality_id uuid NOT NULL,
+		content text NOT NULL DEFAULT '',
+		UNIQUE (chat_id, personality_id)
+	)`)
+	require.NoError(t, err)
 }

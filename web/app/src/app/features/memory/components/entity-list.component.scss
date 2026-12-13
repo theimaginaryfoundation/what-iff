@@ -99,6 +99,11 @@
   min-width: 0;
 }
 
+/* The page a search for its exact name (a followed [[link]]) found. */
+.entity-card--target {
+  border-color: var(--color-accent);
+}
+
 .entity-card__top {
   display: flex;
   flex-wrap: wrap;

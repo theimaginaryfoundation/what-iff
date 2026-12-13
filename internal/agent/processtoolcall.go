@@ -2,11 +2,13 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
 	"github.com/google/uuid"
 	"github.com/openai/openai-go/v3/responses"
+	"github.com/theimaginaryfoundation/what-iff/internal/agent/mcpclient"
 	"github.com/theimaginaryfoundation/what-iff/internal/agent/provider"
 	"github.com/theimaginaryfoundation/what-iff/internal/agent/tools"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
@@ -37,10 +39,22 @@ func getAgentToolsList(disabledTools map[string]bool, includeMoodTools bool) []r
 // a handler, is what authorises a call.
 func (a *Agent) dispatchToolUse(ctx context.Context, chatCtx *chatContext, use provider.ToolUse) (string, []*models.FileAttachment, error) {
 	if !chatCtx.toolOffered(use.Name) {
+		if reason, ok := chatCtx.withheldMCPTool(use.Name); ok {
+			return "", nil, errors.New(reason)
+		}
 		return "", nil, fmt.Errorf("tool %q is not available in this conversation", use.Name)
 	}
 	if chatCtx.builtinToolNeedsLoad(use.Name) {
 		return "", nil, fmt.Errorf("tool %q is not loaded in this chat; call %q with tools [%q] first", use.Name, tools.LoadToolsToolSpec.Name, use.Name)
+	}
+	// An approval-required tool runs only through the approval gate (tool_approval.go), never a
+	// plain handler of the same name, so nothing can register its way around the gate.
+	if gated, ok := a.approvalGatedTools(chatCtx)[use.Name]; ok {
+		out, err := a.runApprovalGated(withTurnChatContext(ctx, chatCtx), chatCtx, use.Name, gated, use.Input)
+		return out, nil, err
+	}
+	if tools.ToolRequiresApproval(use.Name) {
+		return "", nil, fmt.Errorf("tool %q needs the user's approval and can't run in this build", use.Name)
 	}
 	handler, ok := a.toolHandlers(chatCtx)[use.Name]
 	if !ok {
@@ -62,7 +76,11 @@ func (a *Agent) toolHandlers(chatCtx *chatContext) map[string]toolHandler {
 			return out, nil, err
 		},
 		tools.CreateMemoryToolSpec.Name: func(ctx context.Context, input []byte) (string, []*models.FileAttachment, error) {
-			out, err := a.memoryTool.CreateMemoryToolWithOrigin(ctx, chatCtx.chat, a.createMemoryOrigin(ctx, chatCtx), input)
+			out, err := a.memoryTool.CreateMemoryToolAs(ctx, chatCtx.chat, a.createMemoryOrigin(ctx, chatCtx), a.createMemoryNames(ctx, chatCtx), input)
+			return out, nil, err
+		},
+		tools.ArchiveMemoryToolSpec.Name: func(ctx context.Context, input []byte) (string, []*models.FileAttachment, error) {
+			out, err := a.archiveMemoryTool.Archive(ctx, chatCtx.chat, chatCtx.externalMemoryChat(), input)
 			return out, nil, err
 		},
 		tools.ListToolSpec.Name: func(ctx context.Context, input []byte) (string, []*models.FileAttachment, error) {
@@ -70,7 +88,8 @@ func (a *Agent) toolHandlers(chatCtx *chatContext) map[string]toolHandler {
 				MCPServers: func(ctx context.Context) ([]*models.MCPServer, error) {
 					return a.mcpServersInScope(ctx, chatCtx)
 				},
-				LoadedSkillIDs: chatCtx.loadedSkillIDs(),
+				LoadedSkillIDs:  chatCtx.loadedSkillIDs(),
+				OtherConnectors: a.otherConnectorsForList(chatCtx),
 			})
 			return out, nil, err
 		},
@@ -83,6 +102,9 @@ func (a *Agent) toolHandlers(chatCtx *chatContext) map[string]toolHandler {
 			return out, nil, err
 		},
 		tools.MoveFilesToolSpec.Name: func(ctx context.Context, input []byte) (string, []*models.FileAttachment, error) {
+			// Files made earlier in the turn are not stored yet: move_files renames and files them by
+			// name before the reply saves them (what-iff#547).
+			ctx = tools.WithPendingTurnFileEditor(ctx, chatCtx.editPendingTurnFile)
 			out, err := a.moveFilesTool.Move(ctx, chatCtx.chat, input)
 			return out, nil, err
 		},
@@ -112,6 +134,10 @@ func (a *Agent) toolHandlers(chatCtx *chatContext) map[string]toolHandler {
 		},
 		tools.UpdatePlanToolSpec.Name: func(_ context.Context, input []byte) (string, []*models.FileAttachment, error) {
 			out, err := updatePlanTool(chatCtx, input)
+			return out, nil, err
+		},
+		tools.SetupConnectorToolSpec.Name: func(ctx context.Context, input []byte) (string, []*models.FileAttachment, error) {
+			out, err := a.setupConnectorTool(ctx, chatCtx, input)
 			return out, nil, err
 		},
 		tools.AskUserToolSpec.Name: func(ctx context.Context, input []byte) (string, []*models.FileAttachment, error) {
@@ -147,9 +173,11 @@ func (a *Agent) toolHandlers(chatCtx *chatContext) map[string]toolHandler {
 			return out, nil, err
 		},
 		tools.GenerateImageToolSpec.Name: func(ctx context.Context, input []byte) (string, []*models.FileAttachment, error) {
-			out, atts, err := a.generateImageTool(ctx, chatCtx.chat, input)
-			chatCtx.rememberTurnImages(atts)
-			return out, atts, err
+			return a.generateImageTool(ctx, chatCtx.chat, input)
+		},
+		tools.GenerateExpressionsToolSpec.Name: func(ctx context.Context, input []byte) (string, []*models.FileAttachment, error) {
+			out, err := a.generateExpressionsTool(ctx, chatCtx, input)
+			return out, nil, err
 		},
 		tools.WebSearchFunctionToolSpec.Name: func(ctx context.Context, input []byte) (string, []*models.FileAttachment, error) {
 			out, err := a.webSearchTool(ctx, input)
@@ -160,6 +188,8 @@ func (a *Agent) toolHandlers(chatCtx *chatContext) map[string]toolHandler {
 			return out, nil, err
 		},
 		tools.RecallToolSpec.Name: func(ctx context.Context, input []byte) (string, []*models.FileAttachment, error) {
+			// Files made earlier in the turn are not stored yet; fetch finds them by name (what-iff#547).
+			ctx = tools.WithPendingTurnFiles(ctx, chatCtx.pendingTurnFiles)
 			out, memories, attachments, err := a.recallTool.Recall(ctx, chatCtx.chat, input)
 			if err == nil && len(memories) > 0 {
 				chatCtx.addLoadedMemories(memories)
@@ -217,6 +247,14 @@ func (a *Agent) dispatchMCPToolUse(ctx context.Context, chatCtx *chatContext, us
 	// A server may ask the person for input while its tool runs (elicitation, ADR 0x042).
 	out, err := a.mcpClient.CallToolByFullNameWithSessionStateDetailed(a.elicitationContext(ctx, chatCtx), servers, use.Name, use.Input, sessionStateFromChatContext(chatCtx))
 	if err != nil {
+		var scopeErr *mcpclient.InsufficientScopeError
+		if errors.As(err, &scopeErr) {
+			if server := findMCPServerByID(servers, scopeErr.ServerID); server != nil {
+				return "", nil, &stepUpError{message: a.stepUpMCPAccess(ctx, chatCtx.userID, server, scopeErr).message, cause: scopeErr}
+			}
+			a.logger.Warn("an MCP server asked for more access, but its connector is not in this turn's scope",
+				zap.String("mcp_server_id", scopeErr.ServerID.String()))
+		}
 		return "", nil, err
 	}
 	if err := out.Err(); err != nil {
