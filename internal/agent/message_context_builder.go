@@ -255,13 +255,13 @@ func (b *messageContextBuilder) selectCarryOverTurns(
 	userID, chatID uuid.UUID,
 	excludeMessageID *uuid.UUID,
 	maxTurns, maxTokens int,
-	lastCheckpointAt *time.Time,
+	minDate, lastCheckpointAt *time.Time,
 	logContext string,
 ) ([][2]*models.ChatMessage, error) {
 	if maxTurns <= 0 || maxTokens <= 0 {
 		return nil, fmt.Errorf("max turns or max tokens is less than 0")
 	}
-	recent := b.fetchRecentMessages(ctx, userID, chatID, excludeMessageID, 50, models.ChatMessageFilters{MaxDate: lastCheckpointAt}, logContext)
+	recent := b.fetchRecentMessages(ctx, userID, chatID, excludeMessageID, 50, models.ChatMessageFilters{MinDate: minDate, MaxDate: lastCheckpointAt}, logContext)
 
 	return b.tokenCounter.SelectCarryOverTurns(recent, maxTurns, maxTokens), nil
 }
@@ -287,11 +287,8 @@ func (b *messageContextBuilder) buildHistoryContext(ctx context.Context, userID 
 	}
 
 	budget := resolveContextBudget(chat)
-	// A guided summary is authoritative for pre-checkpoint context. Until a distinct
-	// persistent restore boundary exists, disable carry-over on guided threads rather
-	// than replaying raw turns that the user asked the summary to omit.
-	if chat.LastCheckpointAt != nil && strings.TrimSpace(chat.RestoreGuidance) == "" {
-		carryOver, err = b.selectCarryOverTurns(ctx, userID, chat.ID, excludeMessageID, budget.CarryOverMaxTurns, budget.CarryOverMaxTokens, chat.LastCheckpointAt, "checkpoint carry-over")
+	if minDate, maxDate, ok := checkpointCarryOverBounds(chat); ok {
+		carryOver, err = b.selectCarryOverTurns(ctx, userID, chat.ID, excludeMessageID, budget.CarryOverMaxTurns, budget.CarryOverMaxTokens, minDate, maxDate, "checkpoint carry-over")
 		if err != nil {
 			return nil, nil, nil, err
 		}

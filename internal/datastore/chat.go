@@ -77,6 +77,7 @@ func toChatModel(e *ent.Chat) *models.Chat {
 	}
 	chatModel.CheckpointUserMessageCount = e.CheckpointUserMessageCount
 	chatModel.LastCheckpointAt = e.LastCheckpointAt
+	chatModel.RestoreBoundaryAt = e.RestoreBoundaryAt
 
 	if e.Edges.Model != nil {
 		chatModel.ModelID = e.Edges.Model.ID

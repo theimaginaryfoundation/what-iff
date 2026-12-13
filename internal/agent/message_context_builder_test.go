@@ -297,9 +297,9 @@ func TestMessageContextBuilder_SelectCarryOverTurns_InvalidMax(t *testing.T) {
 	require.NoError(t, err)
 
 	uid, cid := uuid.New(), uuid.New()
-	_, err = b.selectCarryOverTurns(ctx, uid, cid, nil, 0, 100, nil, "test")
+	_, err = b.selectCarryOverTurns(ctx, uid, cid, nil, 0, 100, nil, nil, "test")
 	require.Error(t, err)
-	_, err = b.selectCarryOverTurns(ctx, uid, cid, nil, 1, 0, nil, "test")
+	_, err = b.selectCarryOverTurns(ctx, uid, cid, nil, 1, 0, nil, nil, "test")
 	require.Error(t, err)
 }
 
@@ -350,6 +350,7 @@ func TestMessageContextBuilder_GuidedRestoreDoesNotReplayPreCheckpointTurns(t *t
 	chat := &models.Chat{
 		ID:                uuid.New(),
 		RestoreGuidance:   "Omit drafts",
+		RestoreBoundaryAt: &cutoff,
 		CheckpointSummary: "Approved decision",
 		LastCheckpointAt:  &cutoff,
 		RehydrationState:  models.RehydrationStateReady,

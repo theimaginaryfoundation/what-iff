@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 )
@@ -28,6 +29,24 @@ func summaryInstructionsWithRestoreGuidance(instructions, guidance string) strin
 		return instructions + "\n\n" + context + "\nKeep only the requested relevant material in the restored working summary; do not repeat omitted details in an exclusions list."
 	}
 	return instructions
+}
+
+// checkpointCarryOverBounds limits raw carry-over to the post-restore era.
+// The restore checkpoint itself has no eligible previous turns. Later checkpoints
+// restore normal carry-over without reopening the earlier transcript.
+func checkpointCarryOverBounds(chat *models.Chat) (minDate, maxDate *time.Time, ok bool) {
+	if chat.LastCheckpointAt == nil {
+		return nil, nil, false
+	}
+	if chat.RestoreBoundaryAt == nil {
+		return nil, chat.LastCheckpointAt, true
+	}
+	if !chat.LastCheckpointAt.After(*chat.RestoreBoundaryAt) {
+		return nil, nil, false
+	}
+	// ListChatMessages uses an inclusive maximum; exclude the live window itself.
+	end := chat.LastCheckpointAt.Add(-time.Microsecond)
+	return chat.RestoreBoundaryAt, &end, true
 }
 
 func requireGuidedRestoreReady(chat *models.Chat) error {

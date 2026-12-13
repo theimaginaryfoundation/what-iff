@@ -8,6 +8,7 @@ Orchestrates assistant behavior: user turns, OpenAI/Anthropic calls, tool execut
 
 - Guided restores rebuild the working summary from the full transcript with saved user preferences in every summarization pass and subsequent model context (`restore_guidance.go`).
   They exclude all old raw turns from the live window, clear provider continuation, and skip new raw-transcript memory mining; existing history and memories remain accessible.
+  A persisted restore boundary skips carry-over at the restore checkpoint and allows later checkpoints to carry only post-restore turns.
   `prepareChatContextOn` rejects a guided thread until preparation is ready, preventing failed or timed-out preparation from silently falling back to old context.
   `restore_guidance_test.go` covers preference framing, readiness, and the guided cutoff.
 

@@ -201,6 +201,7 @@ Cancel performs no write or preparation; bulk confirmation applies the same pref
 `POST /chat/{id}/restore` saves the preferences and unarchives an owned idle thread atomically; blank input preserves normal lazy preparation.
 Nonempty guidance clears provider continuation and immediately rebuilds the working summary from the transcript, for native and imported chats.
 The summary replaces all old raw turns in the live window, and the preferences remain in ongoing developer context.
+The restore checkpoint records a persistent raw carry-over lower bound; subsequent checkpoints resume carry-over only for messages after that restore.
 A failed or timed-out guided preparation blocks replies until ready rather than silently using old context; opening or explicitly preparing the thread retries failure.
 Guidance controls model attention, not storage or authorization: the original transcript and existing memories remain available, and omitted material is not guaranteed inaccessible.
 Guided preparation skips automatic new long-term memory mining from the raw old transcript and may consume credits.

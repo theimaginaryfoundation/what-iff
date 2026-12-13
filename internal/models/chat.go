@@ -51,6 +51,9 @@ type Chat struct {
 	// RestoreGuidance is written only by the explicit restore operation, not stale turn saves.
 	// It steers restoration and future context use; it never deletes or hides stored history.
 	RestoreGuidance string `json:"restore_guidance,omitempty"`
+	// RestoreBoundaryAt is the first timestamp eligible for raw carry-over after guided restore.
+	// Unlike LastCheckpointAt, ordinary checkpoints do not advance it.
+	RestoreBoundaryAt *time.Time `json:"-"`
 	// Source is the origin of an imported chat (e.g. "openai", "anthropic"). Internal-only; not exposed in JSON.
 	Source *string `json:"-"`
 	// ImportHash is the per-conversation dedup key used by the import pipeline. Internal-only; not exposed in JSON.

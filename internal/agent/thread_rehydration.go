@@ -284,7 +284,7 @@ func (a *Agent) runThreadRehydration(ctx context.Context, userID, chatID, jobID 
 	// The checkpoint cadence counts every reply before the window, summarized now or before.
 	assistantCount := countAssistantMessagesBefore(msgs, windowStart)
 
-	if err := a.ds.SetImportedThreadRehydrated(ctx, userID, chatID, summary, assistantCount, windowStart); err != nil {
+	if err := a.ds.SetImportedThreadRehydrated(ctx, userID, chatID, summary, assistantCount, windowStart, guidance != ""); err != nil {
 		a.failRehydration(ctx, userID, chatID, jobID, fmt.Sprintf("persist: %v", err))
 		return telemetry.JobOutcomeFailed
 	}

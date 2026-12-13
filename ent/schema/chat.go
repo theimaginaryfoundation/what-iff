@@ -66,6 +66,10 @@ func (Chat) Fields() []ent.Field {
 		field.Text("restore_guidance").
 			Optional().
 			Comment("User-provided preferences for what to emphasize or omit from the restored working summary; not transcript deletion or a retrieval restriction"),
+		field.Time("restore_boundary_at").
+			Optional().
+			Nillable().
+			Comment("Earliest raw message eligible for automatic checkpoint carry-over after a guided restore"),
 		field.String("source").
 			Optional().
 			Comment("Origin of chat, e.g. 'openai'/'anthropic' for imported conversation exports"),

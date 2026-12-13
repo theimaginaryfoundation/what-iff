@@ -36,6 +36,28 @@ func TestRestoredWindowStart_GuidedOmitsAllOldRawTurns(t *testing.T) {
 	require.Empty(t, messagesFrom(msgs, cutoff), "even recent raw turns must not bypass the guided summary")
 }
 
+func TestCheckpointCarryOverBounds_GuidedRestoreThenLaterCheckpoint(t *testing.T) {
+	boundary := time.Now().UTC().Truncate(time.Microsecond)
+	chat := &models.Chat{RestoreGuidance: "Omit drafts", RestoreBoundaryAt: &boundary, LastCheckpointAt: &boundary}
+	_, _, ok := checkpointCarryOverBounds(chat)
+	require.False(t, ok, "the restore checkpoint has no eligible carry-over")
+
+	later := boundary.Add(time.Minute)
+	chat.LastCheckpointAt = &later
+	minDate, maxDate, ok := checkpointCarryOverBounds(chat)
+	require.True(t, ok, "ordinary checkpoints resume carry-over despite saved guidance")
+	require.Equal(t, boundary, *minDate)
+	require.Equal(t, later.Add(-time.Microsecond), *maxDate)
+	require.Equal(t, "Omit drafts", chat.RestoreGuidance)
+
+	chat.RestoreBoundaryAt = nil
+	chat.RestoreGuidance = ""
+	minDate, maxDate, ok = checkpointCarryOverBounds(chat)
+	require.True(t, ok)
+	require.Nil(t, minDate)
+	require.Equal(t, later, *maxDate)
+}
+
 // An unsupported backend must fail without persisting a fake checkpoint or moving the window.
 func TestRunThreadRehydration_GuidedMockPreservesExistingWindow(t *testing.T) {
 	ds, mock, cleanup := newTestDatastore(t)

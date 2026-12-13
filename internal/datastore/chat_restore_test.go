@@ -50,6 +50,21 @@ func TestRestoreChat_AtomicOwnershipAndPreparation(t *testing.T) {
 	claimed, err = ds.ClaimChatRehydration(ctx, owner, id, false)
 	require.NoError(t, err)
 	require.False(t, claimed, "only one worker may prepare the guided summary")
+
+	boundary := time.Now().UTC().Truncate(time.Microsecond)
+	require.NoError(t, ds.SetImportedThreadRehydrated(ctx, owner, id, "guided summary", 2, boundary, true))
+	ready, err := ds.GetChat(ctx, owner, id)
+	require.NoError(t, err)
+	require.NotNil(t, ready.RestoreBoundaryAt)
+	require.True(t, boundary.Equal(*ready.RestoreBoundaryAt))
+	require.Equal(t, "Keep decisions. Omit old drafts.", ready.RestoreGuidance)
+
+	later := boundary.Add(time.Minute)
+	require.NoError(t, ds.UpdateChatCheckpointStateAndClearResponseID(ctx, owner, id, "later summary", 3, later))
+	ready, err = ds.GetChat(ctx, owner, id)
+	require.NoError(t, err)
+	require.True(t, boundary.Equal(*ready.RestoreBoundaryAt), "ordinary checkpoints preserve the restore boundary")
+	require.True(t, later.Equal(*ready.LastCheckpointAt))
 }
 
 func TestRestoreChat_BlankKeepsNormalContext(t *testing.T) {

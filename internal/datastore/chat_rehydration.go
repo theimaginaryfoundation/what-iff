@@ -180,15 +180,19 @@ func (d *Datastore) ClaimChatRehydration(ctx context.Context, userID, chatID uui
 // the window pointer (last_checkpoint_at — history loads only messages with sent_at >= this), and
 // flips rehydration_state to "ready". Unlike UpdateChatCheckpointStateAndClearResponseID, the window
 // pointer is an explicit message timestamp (n-5 turns back) rather than time.Now().
-func (d *Datastore) SetImportedThreadRehydrated(ctx context.Context, userID, chatID uuid.UUID, summary string, checkpointUserMessageCount int, windowStart time.Time) error {
-	updated, err := d.dbClient.Chat.Update().
+// A guided restore also records a stable lower bound for future carry-over in the same update.
+func (d *Datastore) SetImportedThreadRehydrated(ctx context.Context, userID, chatID uuid.UUID, summary string, checkpointUserMessageCount int, windowStart time.Time, guided bool) error {
+	update := d.dbClient.Chat.Update().
 		Where(entchat.ID(chatID), entchat.HasOwnerWith(user.ID(userID))).
 		SetCheckpointSummary(summary).
 		SetCheckpointUserMessageCount(checkpointUserMessageCount).
 		SetLastCheckpointAt(windowStart).
 		SetRehydrationState(models.RehydrationStateReady).
-		ClearResponseID().
-		Save(ctx)
+		ClearResponseID()
+	if guided {
+		update.SetRestoreBoundaryAt(windowStart)
+	}
+	updated, err := update.Save(ctx)
 	if err != nil {
 		d.logger.Error("failed to persist imported thread rehydration", zap.String("chat_id", chatID.String()), zap.Error(err))
 		return err

@@ -977,6 +977,7 @@ func createMemoryImportTestSchema(t *testing.T, db *sql.DB) {
 			response_id text,
 			checkpoint_summary text,
 			restore_guidance text,
+			restore_boundary_at datetime,
 			checkpoint_user_message_count integer NOT NULL DEFAULT 0,
 			last_message_time datetime,
 			last_checkpoint_at datetime,
