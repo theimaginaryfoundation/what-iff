@@ -158,6 +158,9 @@ func (a *Agent) prepareUpdateSkill(ctx context.Context, chatCtx *chatContext, in
 	if c := changeAfter(changes, "content"); c != nil {
 		check.Content = *c
 	}
+	// Validate the proposed name, description and content using the existing skill rules.
+	// Execution and datastore persistence must remain limited to these instruction fields;
+	// scope, connectors, allowed tools and files belong to their existing APIs.
 	if err := skills.Normalize(&check, false); err != nil {
 		return nil, err
 	}

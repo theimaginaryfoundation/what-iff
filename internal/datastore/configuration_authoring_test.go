@@ -112,6 +112,12 @@ func TestAgentModeConnectorSkillsNeedApproval(t *testing.T) {
 	require.NoError(t, err)
 	ids := []uuid.UUID{skill.ID}
 
+	// Creation is already approval-gated and can attach the owned connector skill.
+	personality := createMoodTestPersonality(t, ds, owner)
+	created, err := ds.CreateAgentMood(ctx, owner, personality, "", models.CreateMoodRequest{Name: "Approved work", RitualIDs: ids})
+	require.NoError(t, err)
+	require.Equal(t, ids, created.RitualIDs)
+
 	_, err = ds.UpdateAgentMood(ctx, owner, mood.ID, models.AgentModePatch{RitualIDs: &ids}, false)
 	require.ErrorIs(t, err, ErrAgentModeSkillNeedsManualAttachment)
 	unchanged, err := ds.GetMood(ctx, owner, mood.ID)
@@ -141,4 +147,21 @@ func TestAgentModeTextCompareAndSwap(t *testing.T) {
 	got, err := ds.GetMood(ctx, owner, created.ID)
 	require.NoError(t, err)
 	require.Equal(t, first, got.PromptSnippet)
+}
+
+func TestCreateAgentMoodAuthorizationErrors(t *testing.T) {
+	ds, cleanup := newMoodCatalogTestDatastore(t)
+	defer cleanup()
+	ctx := context.Background()
+	owner := createMoodTestUser(t, ds)
+	other := createMoodTestUser(t, ds)
+	personality := createMoodTestPersonality(t, ds, owner)
+	foreign := createMoodTestPersonality(t, ds, other)
+	_, err := ds.CreateAgentMood(ctx, owner, foreign, "", models.CreateMoodRequest{Name: "Foreign"})
+	require.ErrorIs(t, err, ErrPersonalityNotFound)
+	_, err = ds.CreateAgentMood(ctx, owner, personality, "", models.CreateMoodRequest{Name: "Missing skill", RitualIDs: []uuid.UUID{uuid.New()}})
+	require.ErrorIs(t, err, ErrRitualNotFound)
+	moods, err := ds.GetMoodsForPersonality(ctx, owner, personality)
+	require.NoError(t, err)
+	require.Empty(t, moods)
 }

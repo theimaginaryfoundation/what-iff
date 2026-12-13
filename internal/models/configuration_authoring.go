@@ -1,7 +1,7 @@
 // Configuration authoring patches are intentionally narrower than ordinary API DTOs.
 // Do not embed full mode or skill models or add metered, permission, or scope fields.
 // TestAgentConfigurationPatchFieldAllowlist guards this security boundary; any change
-// to these DTOs requires a security review of the tool and datastore allowlists.
+// to these DTOs requires a security review of the tool and datastore allowlists (ADR 0x042).
 package models
 
 import "github.com/google/uuid"

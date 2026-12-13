@@ -42,7 +42,7 @@ func (a *Agent) configurationSaveError(err error) error {
 	}
 	a.logConfigurationFailure(err)
 	var storage *datastore.AgentConfigurationStorageError
-	if errors.As(err, &storage) && (storage.Phase == "begin" || storage.Phase == "lookup" || storage.Phase == "write" || storage.Phase == "readback") {
+	if errors.As(err, &storage) && storage != nil && storage.Phase.BeforeCommit() {
 		return errors.New("could not save it (nothing was written); try again once")
 	}
 	return errors.New("could not confirm it was saved; check the mode or skill before trying again")
@@ -69,12 +69,7 @@ func (a *Agent) logConfigurationFailure(err error) {
 	var storage *datastore.AgentConfigurationStorageError
 	if errors.As(err, &storage) && storage != nil {
 		// Only known constant labels may cross the logging boundary. Never log Cause.
-		phase := "unknown"
-		switch storage.Phase {
-		case "begin", "lookup", "write", "readback", "commit":
-			phase = storage.Phase
-		}
-		fields = append(fields, zap.String("storage_phase", phase))
+		fields = append(fields, zap.String("storage_phase", storage.Phase.SafeLabel()))
 	}
 	a.logger.Warn("mode/skill authoring: storage failure", fields...)
 }

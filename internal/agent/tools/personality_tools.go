@@ -276,6 +276,8 @@ func ApplyPromptEdits(prompt string, edits []PromptEdit, appendText *string) (st
 }
 
 // applyFindReplace shares exact, ordered matching without changing each tool's append policy.
+// field is the argument key and what names the edited text. showText is reserved for bounded,
+// owner-authorized model correction responses; never enable it for logs or raw UI errors.
 func applyFindReplace(text string, edits []PromptEdit, field, what string, showText bool) (string, error) {
 	out := text
 	for i, e := range edits {

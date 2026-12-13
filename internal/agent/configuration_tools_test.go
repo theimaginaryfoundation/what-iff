@@ -23,17 +23,16 @@ import (
 // A harness is not shared between parallel test cases.
 type memConfigurationStore struct {
 	mu                 sync.Mutex
-	moods              map[uuid.UUID]*models.Mood
-	byPersonality      map[uuid.UUID][]uuid.UUID
-	skills             map[uuid.UUID]*models.Ritual
-	moodWrites         []models.AgentModePatch
-	connectorAllowed   []bool
-	createdMoods       []models.CreateMoodRequest
-	createdModels      []string
-	skillWrites        []models.AgentSkillPatch
-	audits             []configurationAudit
-	unusableModels     map[uuid.UUID]bool
-	afterPrepareChange func()
+	moods            map[uuid.UUID]*models.Mood
+	byPersonality    map[uuid.UUID][]uuid.UUID
+	skills           map[uuid.UUID]*models.Ritual
+	moodWrites       []models.AgentModePatch
+	connectorAllowed []bool
+	createdMoods     []models.CreateMoodRequest
+	createdModels    []string
+	skillWrites      []models.AgentSkillPatch
+	audits           []configurationAudit
+	unusableModels   map[uuid.UUID]bool
 	// listSkillsErr, when set, fails ListRitualsInChatScope (a storage failure).
 	listSkillsErr error
 }
@@ -47,9 +46,10 @@ type configurationAudit struct {
 
 func newMemConfigurationStore() *memConfigurationStore {
 	return &memConfigurationStore{
-		moods:         map[uuid.UUID]*models.Mood{},
-		byPersonality: map[uuid.UUID][]uuid.UUID{},
-		skills:        map[uuid.UUID]*models.Ritual{},
+		moods:          map[uuid.UUID]*models.Mood{},
+		byPersonality:  map[uuid.UUID][]uuid.UUID{},
+		skills:         map[uuid.UUID]*models.Ritual{},
+		unusableModels: map[uuid.UUID]bool{},
 	}
 }
 

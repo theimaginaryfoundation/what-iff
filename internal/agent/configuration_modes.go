@@ -209,6 +209,11 @@ func (a *Agent) prepareUpdateMode(ctx context.Context, chatCtx *chatContext, inp
 			removeLabels = append(removeLabels, skillLabel(r))
 		}
 	}
+	if len(plan.add) > 0 || len(plan.remove) > 0 {
+		if _, err := applyModeSkillChanges(mood.RitualIDs, plan.add, plan.remove); err != nil {
+			return nil, err
+		}
+	}
 	if len(addLabels) > 0 {
 		plan.changes = append(plan.changes, models.AgentPromptChange{Field: "add_skills", Label: "Attach skills", After: strings.Join(addLabels, ", ")})
 	}
@@ -303,11 +308,9 @@ func (a *Agent) executeUpdateMode(ctx context.Context, chatCtx *chatContext, pla
 		}
 	}
 	if len(plan.add) > 0 || len(plan.remove) > 0 {
-		ids := slices.DeleteFunc(slices.Clone(fresh.RitualIDs), func(id uuid.UUID) bool { return slices.Contains(plan.remove, id) })
-		for _, id := range plan.add {
-			if !slices.Contains(ids, id) {
-				ids = append(ids, id)
-			}
+		ids, err := applyModeSkillChanges(fresh.RitualIDs, plan.add, plan.remove)
+		if err != nil {
+			return "", err
 		}
 		if !slices.Equal(ids, fresh.RitualIDs) {
 			patch.RitualIDs, fields = &ids, append(fields, "skills")
@@ -342,4 +345,21 @@ func (a *Agent) executeUpdateMode(ctx context.Context, chatCtx *chatContext, pla
 		res["note"] = approval.note
 	}
 	return marshalToolJSON(res)
+}
+
+// applyModeSkillChanges applies the same bounded attachment plan at prepare and execute.
+// It preserves unrelated attachments and never mutates the caller's current slice.
+func applyModeSkillChanges(current, add, remove []uuid.UUID) ([]uuid.UUID, error) {
+	ids := slices.DeleteFunc(slices.Clone(current), func(id uuid.UUID) bool {
+		return slices.Contains(remove, id)
+	})
+	for _, id := range add {
+		if !slices.Contains(ids, id) {
+			ids = append(ids, id)
+		}
+	}
+	if len(ids) > models.MaxAgentModeSkillIDs {
+		return nil, fmt.Errorf("a mode can have at most %d skills", models.MaxAgentModeSkillIDs)
+	}
+	return ids, nil
 }

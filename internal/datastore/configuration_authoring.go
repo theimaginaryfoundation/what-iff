@@ -27,23 +27,50 @@ var ErrAgentModeSkillLimit = errors.New("too many skills for agent mode authorin
 // ErrAgentConfigurationConflict means the expected text changed before a conditional write.
 var ErrAgentConfigurationConflict = errors.New("configuration changed before save")
 
+// AgentConfigurationStoragePhase classifies transaction failures without exposing driver text.
+type AgentConfigurationStoragePhase string
+
+const (
+	AgentConfigurationPhaseBegin    AgentConfigurationStoragePhase = "begin"
+	AgentConfigurationPhaseLookup   AgentConfigurationStoragePhase = "lookup"
+	AgentConfigurationPhaseWrite    AgentConfigurationStoragePhase = "write"
+	AgentConfigurationPhaseReadback AgentConfigurationStoragePhase = "readback"
+	AgentConfigurationPhaseCommit   AgentConfigurationStoragePhase = "commit"
+)
+
+// SafeLabel returns a known constant for diagnostics, never arbitrary input.
+func (p AgentConfigurationStoragePhase) SafeLabel() string {
+	switch p {
+	case AgentConfigurationPhaseBegin, AgentConfigurationPhaseLookup, AgentConfigurationPhaseWrite, AgentConfigurationPhaseReadback, AgentConfigurationPhaseCommit:
+		return string(p)
+	default:
+		return "unknown"
+	}
+}
+
+// BeforeCommit reports whether a failure occurred before a commit was attempted.
+// Unknown phases are conservative: the caller must verify the result before retrying.
+func (p AgentConfigurationStoragePhase) BeforeCommit() bool {
+	return p.SafeLabel() != "unknown" && p != AgentConfigurationPhaseCommit
+}
+
 // AgentConfigurationStorageError identifies an unexpected storage phase while
 // keeping the raw driver error out of the public Error string.
 // Phase must be a fixed internal storage-stage label. Cause is for raw driver or Ent errors
 // and error classification only; never construct it from user-provided text or include it in
 // user messages or logs. Even raw driver errors may contain private configuration or SQL values.
 type AgentConfigurationStorageError struct {
-	Phase string
+	Phase AgentConfigurationStoragePhase
 	Cause error
 }
 
 func (e *AgentConfigurationStorageError) Error() string {
-	return "configuration storage " + e.Phase + " failed (see logs)"
+	return "configuration storage " + e.Phase.SafeLabel() + " failed (see logs)"
 }
 
 func (e *AgentConfigurationStorageError) Unwrap() error { return e.Cause }
 
-func agentConfigurationStorageError(phase string, err error) error {
+func agentConfigurationStorageError(phase AgentConfigurationStoragePhase, err error) error {
 	return &AgentConfigurationStorageError{Phase: phase, Cause: err}
 }
 
@@ -81,7 +108,7 @@ func checkAgentModeSkills(ctx context.Context, tx *ent.Tx, userID uuid.UUID, ids
 	}
 	rows, err := tx.Ritual.Query().Where(entritual.IDIn(ids...), entritual.HasOwnerWith(entuser.ID(userID))).WithMcpServers().All(ctx)
 	if err != nil {
-		return agentConfigurationStorageError("lookup", err)
+		return agentConfigurationStorageError(AgentConfigurationPhaseLookup, err)
 	}
 	if len(rows) != len(ids) {
 		return ErrRitualNotFound
@@ -103,6 +130,8 @@ func checkAgentModeSkills(ctx context.Context, tx *ent.Tx, userID uuid.UUID, ids
 
 // UpdateAgentMood is a field-specific update: it writes only the patch's fields (never the
 // reasoning effort or loop), so a concurrent manual update to any other field is kept.
+// Attachment authorization derives existing IDs only from the complete owner-scoped
+// relationship read in this transaction, never from caller input or cached state.
 // It can return ErrAgentModeSkillLimit, ErrRitualNotFound or
 // ErrAgentModeSkillNeedsManualAttachment before writing any requested changes.
 func (d *Datastore) UpdateAgentMood(ctx context.Context, userID, id uuid.UUID, patch models.AgentModePatch, allowConnectorSkills bool) (*models.Mood, error) {
@@ -113,7 +142,7 @@ func (d *Datastore) UpdateAgentMood(ctx context.Context, userID, id uuid.UUID, p
 	}
 	tx, err := d.dbClient.Tx(ctx)
 	if err != nil {
-		return nil, agentConfigurationStorageError("begin", err)
+		return nil, agentConfigurationStorageError(AgentConfigurationPhaseBegin, err)
 	}
 	defer d.rollbackAgentConfiguration(tx)
 	row, err := tx.Mood.Query().Where(entmood.ID(id), entmood.HasOwnerWith(entuser.ID(userID))).WithRituals().Only(ctx)
@@ -121,7 +150,7 @@ func (d *Datastore) UpdateAgentMood(ctx context.Context, userID, id uuid.UUID, p
 		return nil, ErrMoodNotFound
 	}
 	if err != nil {
-		return nil, agentConfigurationStorageError("lookup", err)
+		return nil, agentConfigurationStorageError(AgentConfigurationPhaseLookup, err)
 	}
 	update := tx.Mood.UpdateOneID(id)
 	if patch.ExpectedPromptSnippet != nil {
@@ -154,14 +183,14 @@ func (d *Datastore) UpdateAgentMood(ctx context.Context, userID, id uuid.UUID, p
 		if patch.ExpectedPromptSnippet != nil && ent.IsNotFound(err) {
 			return nil, ErrAgentConfigurationConflict
 		}
-		return nil, agentConfigurationStorageError("write", err)
+		return nil, agentConfigurationStorageError(AgentConfigurationPhaseWrite, err)
 	}
 	result, err := tx.Mood.Query().Where(entmood.ID(id)).WithImages().WithRituals().WithPersonalities().Only(ctx)
 	if err != nil {
-		return nil, agentConfigurationStorageError("readback", err)
+		return nil, agentConfigurationStorageError(AgentConfigurationPhaseReadback, err)
 	}
 	if err := tx.Commit(); err != nil {
-		return nil, agentConfigurationStorageError("commit", err)
+		return nil, agentConfigurationStorageError(AgentConfigurationPhaseCommit, err)
 	}
 	return toMoodModel(result), nil
 }
@@ -172,7 +201,7 @@ func (d *Datastore) UpdateAgentMood(ctx context.Context, userID, id uuid.UUID, p
 func (d *Datastore) UpdateAgentSkill(ctx context.Context, userID, id uuid.UUID, patch models.AgentSkillPatch) (*models.Ritual, error) {
 	tx, err := d.dbClient.Tx(ctx)
 	if err != nil {
-		return nil, agentConfigurationStorageError("begin", err)
+		return nil, agentConfigurationStorageError(AgentConfigurationPhaseBegin, err)
 	}
 	defer d.rollbackAgentConfiguration(tx)
 	row, err := tx.Ritual.Query().Where(entritual.ID(id), entritual.HasOwnerWith(entuser.ID(userID))).Only(ctx)
@@ -180,10 +209,12 @@ func (d *Datastore) UpdateAgentSkill(ctx context.Context, userID, id uuid.UUID, 
 		return nil, ErrRitualNotFound
 	}
 	if err != nil {
-		return nil, agentConfigurationStorageError("lookup", err)
+		return nil, agentConfigurationStorageError(AgentConfigurationPhaseLookup, err)
 	}
 	// toRitualModel returns the canonical *models.Ritual normalization input.
 	// Validate the merged instruction fields without writing its slug, scope or connector fields.
+// Normalization must not expand the patch's explicit write allowlist; permissions and
+// relationships remain exclusively managed by their existing APIs.
 	req := toRitualModel(row)
 	if patch.Name != nil {
 		req.Name = *patch.Name
@@ -226,14 +257,14 @@ func (d *Datastore) UpdateAgentSkill(ctx context.Context, userID, id uuid.UUID, 
 		if patch.ExpectedContent != nil && ent.IsNotFound(err) {
 			return nil, ErrAgentConfigurationConflict
 		}
-		return nil, agentConfigurationStorageError("write", err)
+		return nil, agentConfigurationStorageError(AgentConfigurationPhaseWrite, err)
 	}
 	result, err := tx.Ritual.Query().Where(entritual.ID(id)).WithPersonality().WithMcpServers().Only(ctx)
 	if err != nil {
-		return nil, agentConfigurationStorageError("readback", err)
+		return nil, agentConfigurationStorageError(AgentConfigurationPhaseReadback, err)
 	}
 	if err := tx.Commit(); err != nil {
-		return nil, agentConfigurationStorageError("commit", err)
+		return nil, agentConfigurationStorageError(AgentConfigurationPhaseCommit, err)
 	}
 	return toRitualModel(result), nil
 }

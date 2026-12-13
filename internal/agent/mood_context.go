@@ -233,6 +233,7 @@ type moodContextOptions struct {
 
 // modeUpkeepNote asks the model to keep the active mode current as it works. Adding is free, so
 // the bar is "will this matter every time"; the reply mention keeps the person aware of it.
+// Keep these tool names and approval semantics aligned with the configuration catalog.
 const modeUpkeepNote = "Keep this mode current as you work. When you learn something that will matter every time you work in this mode (a fact, preference or constraint), add it to the mode's context with update_mode (context_append; no approval needed) and say so in a few words in your reply. When the user shows you how they want a recurring task in this mode done, offer to save it as a skill with create_skill and attach_to_mode \"current\". If a line of this mode's context is wrong or out of date, propose a fix with update_mode (context_edits)."
 
 // formatMoodContextBlock builds the developer-facing mode context segment, including

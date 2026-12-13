@@ -257,6 +257,7 @@ func (p turnToolPolicy) offersEnableConnectors() bool {
 }
 
 // offersTool reports whether the turn offers the named catalog tool (loaded or loadable).
+// It respects the turn's tool enablement, allowlist and individual disable flags.
 func (p turnToolPolicy) offersTool(name string) bool {
 	return p.toolsEnabled && p.toolAllowed(name) && !p.disabledTools[name]
 }

@@ -33,8 +33,8 @@ const (
 
 const configurationAuditTimeout = 2 * time.Second
 
-// configurationToolStore is the slice of the datastore the authoring tools need (a test hook can
-// replace it).
+// configurationToolStore is the narrow datastore seam for configuration authoring (a test
+// hook can replace it). Keep unrelated reads, policy and writes out of this interface.
 type configurationToolStore interface {
 	GetMood(ctx context.Context, userID, id uuid.UUID) (*models.Mood, error)
 	GetMoodsForPersonality(ctx context.Context, userID, personalityID uuid.UUID) ([]*models.Mood, error)

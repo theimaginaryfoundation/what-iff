@@ -186,7 +186,8 @@ func (a UpdateModeArgs) ChangesContext() bool {
 }
 
 // OnlyAdds reports whether the call only adds (context_append, add_skills): the changes that need no
-// approval, unless a skill being added brings connectors.
+// approval, unless a skill being added brings connectors. Keep this predicate and the tool
+// description in sync; TestConfigurationOnlyAddsApprovalContract covers the field contract.
 func (a UpdateModeArgs) OnlyAdds() bool {
 	return a.Name == nil && a.Description == nil && a.Model == nil && a.Context == nil &&
 		len(a.ContextEdits) == 0 && len(a.RemoveSkills) == 0
@@ -211,6 +212,7 @@ type UpdateSkillArgs struct {
 }
 
 // OnlyAdds reports whether the call only appends to the instructions (no approval needed).
+// Keep this aligned with UpdateSkillToolDescription and the approval contract test.
 func (a UpdateSkillArgs) OnlyAdds() bool {
 	return a.Name == nil && a.Description == nil && a.Content == nil && len(a.ContentEdits) == 0
 }
@@ -416,7 +418,9 @@ func ParseUpdateSkillArgs(raw []byte) (UpdateSkillArgs, error) {
 }
 
 // ApplyTextEdits applies find-and-replace edits and then an append (joined with sep) to text, like
-// ApplyPromptEdits, naming the field and the text in its errors.
+// ApplyPromptEdits, naming the field and the text in its errors. On a missed match the bounded,
+// owner-authorized text is returned to the model to correct its edit; never log these errors
+// or forward them as raw UI notifications.
 func ApplyTextEdits(text string, edits []PromptEdit, appendText *string, sep, field, what string) (string, error) {
 	out, err := applyFindReplace(text, edits, field, what, true)
 	if err != nil {
