@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/theimaginaryfoundation/what-iff/internal/agent/tools"
+	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"github.com/theimaginaryfoundation/what-iff/internal/skills"
 )
@@ -90,21 +91,30 @@ func (a *Agent) prepareCreateSkill(ctx context.Context, chatCtx *chatContext, in
 	}, nil
 }
 
-// attachSkillToMode adds a skill to a mode's skills, as read now.
+// attachSkillToMode adds a skill to a mode's skills, as read now. The write is guarded by that read
+// (ExpectedRitualIDs), so a skill attached or removed elsewhere meanwhile is kept; it reads again
+// once when that happens.
 func (a *Agent) attachSkillToMode(ctx context.Context, chatCtx *chatContext, modeID, skillID uuid.UUID, approval approvalRecord) error {
-	mood, err := a.resolveMode(ctx, chatCtx, modeID.String())
-	if err != nil {
-		return err
-	}
-	if slices.Contains(mood.RitualIDs, skillID) {
+	for attempt := 0; ; attempt++ {
+		mood, err := a.resolveMode(ctx, chatCtx, modeID.String())
+		if err != nil {
+			return err
+		}
+		if slices.Contains(mood.RitualIDs, skillID) {
+			return nil
+		}
+		ids := append(slices.Clone(mood.RitualIDs), skillID)
+		expected := slices.Clone(mood.RitualIDs)
+		_, err = a.configurationStore().UpdateAgentMood(ctx, chatCtx.chat.UserID, modeID, models.AgentModePatch{RitualIDs: &ids, ExpectedRitualIDs: &expected}, false)
+		if errors.Is(err, datastore.ErrAgentConfigurationConflict) && attempt == 0 {
+			continue
+		}
+		if err != nil {
+			return a.configurationSaveError(err)
+		}
+		a.auditConfiguration(ctx, chatCtx, modeID, approval, tools.CreateSkillToolSpec.Name, models.AgentConfigurationMode, []string{"skills"})
 		return nil
 	}
-	ids := append(slices.Clone(mood.RitualIDs), skillID)
-	if _, err := a.configurationStore().UpdateAgentMood(ctx, chatCtx.chat.UserID, modeID, models.AgentModePatch{RitualIDs: &ids}, false); err != nil {
-		return a.configurationSaveError(err)
-	}
-	a.auditConfiguration(ctx, chatCtx, modeID, approval, tools.CreateSkillToolSpec.Name, models.AgentConfigurationMode, []string{"skills"})
-	return nil
 }
 
 // ── update_skill ────────────────────────────────────────────────────────────────────────────────
