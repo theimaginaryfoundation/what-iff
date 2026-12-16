@@ -31,8 +31,11 @@ type DiscordBot struct {
 	MessageContent bool             `json:"message_content"`
 	Status         DiscordBotStatus `json:"status"`
 	LastError      *string          `json:"last_error,omitempty"`
-	CreatedAt      time.Time        `json:"created_at"`
-	UpdatedAt      time.Time        `json:"updated_at"`
+	// DMLinkExpiresAt is when the owner's pending DM link code stops working; nil when no
+	// link is pending. The code itself is shown once, when the link is started.
+	DMLinkExpiresAt *time.Time `json:"dm_link_expires_at,omitempty"`
+	CreatedAt       time.Time  `json:"created_at"`
+	UpdatedAt       time.Time  `json:"updated_at"`
 }
 
 // DiscordBotCreate is what is stored when a bot is added (after its token was
@@ -75,18 +78,28 @@ const (
 	DiscordBindingBroken DiscordBindingStatus = "broken"
 )
 
+// DiscordBindingKind is what a binding connects: a server channel, or the bot's
+// direct messages with its owner.
+type DiscordBindingKind string
+
+const (
+	DiscordBindingChannel DiscordBindingKind = "channel"
+	DiscordBindingDM      DiscordBindingKind = "dm"
+)
+
 // DiscordBinding ties one channel, seen by one bot, to a relay thread.
 type DiscordBinding struct {
-	ID             uuid.UUID `json:"id"`
-	BotID          uuid.UUID `json:"bot_id"`
-	ChatID         uuid.UUID `json:"chat_id"`
-	GuildID        string    `json:"guild_id"`
-	ChannelID      string    `json:"channel_id"`
-	GuildName      string    `json:"guild_name"`
-	ChannelName    string    `json:"channel_name"`
-	InboundEnabled bool      `json:"inbound_enabled"`
-	AllowUserIDs   []string  `json:"allow_user_ids"`
-	DenyUserIDs    []string  `json:"deny_user_ids"`
+	ID             uuid.UUID          `json:"id"`
+	BotID          uuid.UUID          `json:"bot_id"`
+	ChatID         uuid.UUID          `json:"chat_id"`
+	Kind           DiscordBindingKind `json:"kind"`
+	GuildID        string             `json:"guild_id"`
+	ChannelID      string             `json:"channel_id"`
+	GuildName      string             `json:"guild_name"`
+	ChannelName    string             `json:"channel_name"`
+	InboundEnabled bool               `json:"inbound_enabled"`
+	AllowUserIDs   []string           `json:"allow_user_ids"`
+	DenyUserIDs    []string           `json:"deny_user_ids"`
 	// AnswerAgents lets other bots (other personas' among them) start turns, within the
 	// relay's loop guard (docs/adr/0x031).
 	AnswerAgents bool `json:"answer_agents"`
@@ -105,7 +118,9 @@ type DiscordBinding struct {
 
 // DiscordBindingCreate is a new binding.
 type DiscordBindingCreate struct {
-	ChatID         uuid.UUID
+	ChatID uuid.UUID
+	// Kind defaults to a channel binding, which needs a GuildID; a DM binding has none.
+	Kind           DiscordBindingKind
 	GuildID        string
 	ChannelID      string
 	GuildName      string

@@ -31,9 +31,15 @@ var (
 	// ErrDiscordBotExists: the persona already has a bot, or the bot is already
 	// connected (by this or another account).
 	ErrDiscordBotExists = errors.New("discord bot already connected")
-	// ErrDiscordBindingExists: the bot already has a binding for the channel.
+	// ErrDiscordBindingExists: the bot already has a binding for the channel, or already
+	// has its DM binding.
 	ErrDiscordBindingExists = errors.New("discord channel already bound for this bot")
+	// ErrDiscordDMLinkInvalid: the code is not the bot's pending DM link code, or it expired.
+	ErrDiscordDMLinkInvalid = errors.New("discord dm link code is wrong or expired")
 )
+
+// DiscordDMLinkTTL is how long a DM link code works after the owner starts the link.
+const DiscordDMLinkTTL = 10 * time.Minute
 
 // CreateDiscordBot stores a bot for one of the user's personas, encrypting its token.
 func (d *Datastore) CreateDiscordBot(ctx context.Context, userID uuid.UUID, in models.DiscordBotCreate) (*models.DiscordBot, error) {
@@ -195,9 +201,29 @@ func (d *Datastore) CreateDiscordBinding(ctx context.Context, userID, botID uuid
 	if err := d.requireOwnedChat(ctx, userID, in.ChatID); err != nil {
 		return nil, err
 	}
+	kind := in.Kind
+	if kind == "" {
+		kind = models.DiscordBindingChannel
+	}
+	if kind == models.DiscordBindingChannel && in.GuildID == "" {
+		return nil, errors.New("create discord binding: a channel binding needs a guild id")
+	}
+	// A bot has at most one DM binding: its DMs with its owner.
+	if kind == models.DiscordBindingDM {
+		exists, err := d.dbClient.DiscordBinding.Query().
+			Where(discordbinding.KindEQ(discordbinding.KindDm), discordbinding.HasBotWith(discordbot.ID(botID))).
+			Exist(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("check discord dm binding: %w", err)
+		}
+		if exists {
+			return nil, ErrDiscordBindingExists
+		}
+	}
 	row, err := d.dbClient.DiscordBinding.Create().
 		SetBotID(botID).
 		SetChatID(in.ChatID).
+		SetKind(discordbinding.Kind(kind)).
 		SetGuildID(in.GuildID).
 		SetChannelID(in.ChannelID).
 		SetGuildName(in.GuildName).
@@ -215,6 +241,57 @@ func (d *Datastore) CreateDiscordBinding(ctx context.Context, userID, botID uuid
 		return nil, fmt.Errorf("create discord binding: %w", err)
 	}
 	return discordBindingModel(row, botID), nil
+}
+
+// StartDiscordDMLink starts linking the owner's DMs with one of their bots. It returns a
+// one-time code, good for DiscordDMLinkTTL, that the owner sends the bot in a Discord DM
+// (the relay redeems it). Only the code's hash is stored; starting again replaces the
+// previous code.
+func (d *Datastore) StartDiscordDMLink(ctx context.Context, userID, botID uuid.UUID) (code string, expiresAt time.Time, err error) {
+	if _, err := d.ownedDiscordBot(ctx, userID, botID); err != nil {
+		return "", time.Time{}, err
+	}
+	code, err = NewSharePasscode()
+	if err != nil {
+		return "", time.Time{}, fmt.Errorf("make discord dm link code: %w", err)
+	}
+	expiresAt = time.Now().Add(DiscordDMLinkTTL)
+	if err := d.dbClient.DiscordBot.UpdateOneID(botID).
+		SetDmLinkCodeHash(hashWebhookToken(code)).
+		SetDmLinkExpiresAt(expiresAt).
+		Exec(ctx); err != nil {
+		return "", time.Time{}, fmt.Errorf("start discord dm link: %w", err)
+	}
+	return code, expiresAt, nil
+}
+
+// RedeemDiscordDMLink uses up the bot's pending DM link code when code is that code and has
+// not expired, and returns the bot's credentials (with its owner). A code works once: the
+// statement that matches it also clears it. ErrDiscordDMLinkInvalid otherwise.
+func (d *Datastore) RedeemDiscordDMLink(ctx context.Context, botID uuid.UUID, code string) (*models.DiscordBotCredentials, error) {
+	code = strings.TrimSpace(code)
+	if code == "" {
+		return nil, ErrDiscordDMLinkInvalid
+	}
+	n, err := d.dbClient.DiscordBot.Update().
+		Where(discordbot.ID(botID), discordbot.DmLinkCodeHash(hashWebhookToken(code)), discordbot.DmLinkExpiresAtGT(time.Now())).
+		ClearDmLinkCodeHash().
+		ClearDmLinkExpiresAt().
+		Save(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("redeem discord dm link: %w", err)
+	}
+	if n == 0 {
+		return nil, ErrDiscordDMLinkInvalid
+	}
+	row, err := d.dbClient.DiscordBot.Query().Where(discordbot.ID(botID)).WithOwner().Only(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("load discord bot: %w", err)
+	}
+	if row.Edges.Owner == nil {
+		return nil, ErrDiscordBotNotFound
+	}
+	return d.discordCredentials(row, row.Edges.Owner.ID)
 }
 
 // ListDiscordBindings returns all of the user's bindings, oldest first.
@@ -859,7 +936,7 @@ func (d *Datastore) discordCredentials(row *ent.DiscordBot, ownerID uuid.UUID) (
 }
 
 func discordBotModel(r *ent.DiscordBot) *models.DiscordBot {
-	return &models.DiscordBot{
+	bot := &models.DiscordBot{
 		ID:             r.ID,
 		PersonalityID:  r.PersonalityID,
 		ApplicationID:  r.ApplicationID,
@@ -871,6 +948,11 @@ func discordBotModel(r *ent.DiscordBot) *models.DiscordBot {
 		CreatedAt:      r.CreatedAt,
 		UpdatedAt:      r.UpdatedAt,
 	}
+	// An expired code is no longer pending.
+	if r.DmLinkExpiresAt != nil && r.DmLinkExpiresAt.After(time.Now()) {
+		bot.DMLinkExpiresAt = r.DmLinkExpiresAt
+	}
+	return bot
 }
 
 func bindingModels(rows []*ent.DiscordBinding) []models.DiscordBinding {
@@ -890,6 +972,7 @@ func discordBindingModel(r *ent.DiscordBinding, botID uuid.UUID) *models.Discord
 		ID:                r.ID,
 		BotID:             botID,
 		ChatID:            r.ChatID,
+		Kind:              models.DiscordBindingKind(r.Kind),
 		GuildID:           r.GuildID,
 		ChannelID:         r.ChannelID,
 		GuildName:         r.GuildName,

@@ -43,6 +43,10 @@ func (DiscordBot) Fields() []ent.Field {
 		field.Bool("message_content").Default(false),
 		field.Enum("status").Values("active", "invalid_token", "intent_disabled", "disabled").Default("active"),
 		field.String("last_error").Optional().Nillable(),
+		// A pending link of the owner's DMs: the SHA-256 of the one-time code the owner sends
+		// the bot in a Discord DM, and when it stops working. Both nil when no link is pending.
+		field.String("dm_link_code_hash").Optional().Nillable().Sensitive(),
+		field.Time("dm_link_expires_at").Optional().Nillable(),
 	}
 }
 
@@ -64,7 +68,9 @@ func (DiscordBot) Indexes() []ent.Index {
 
 func (DiscordBot) Mixin() []ent.Mixin { return []ent.Mixin{TimeMixin{}} }
 
-// DiscordBinding binds one Discord channel, seen by one bot, to a relay thread.
+// DiscordBinding binds one Discord channel, seen by one bot, to a relay thread. A "dm"
+// binding is the bot's direct messages with its owner, linked with a one-time code; it has
+// no guild, and its allow list holds only the owner's Discord user id.
 type DiscordBinding struct {
 	ent.Schema
 }
@@ -74,7 +80,9 @@ func (DiscordBinding) Fields() []ent.Field {
 		field.UUID("id", uuid.UUID{}).Default(uuid.New).Immutable(),
 		// The relay thread.
 		field.UUID("chat_id", uuid.UUID{}),
-		field.String("guild_id").NotEmpty(),
+		field.Enum("kind").Values("channel", "dm").Default("channel"),
+		// Empty only for a "dm" binding (the datastore checks).
+		field.String("guild_id").Default(""),
 		field.String("channel_id").NotEmpty(),
 		// Display names, cached when the binding is made or refreshed.
 		field.String("guild_name").Default(""),
