@@ -14,6 +14,7 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
 	"github.com/theimaginaryfoundation/what-iff/internal/metering"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
+	"github.com/theimaginaryfoundation/what-iff/internal/planlimits"
 	"github.com/theimaginaryfoundation/what-iff/internal/telemetry"
 )
 
@@ -192,6 +193,13 @@ func (a *Agent) runSubagentTool(ctx context.Context, chatCtx *chatContext, args 
 	subModelTier := ""
 	if m, err := a.ds.GetModelByName(ctx, modelName); err == nil && m != nil {
 		subModelTier = m.SubscriptionTier
+		if err := planlimits.CheckModel(ctx, chatCtx.chat.UserID, m); err != nil {
+			return marshalSubagentToolResult(runSubagentToolResult{
+				Success: false,
+				Model:   modelName,
+				Error:   err.Error(),
+			})
+		}
 	}
 	qd := a.meter.Check(ctx, chatCtx.chat.UserID, subModelTier, models.ActionTypeJobRun)
 	if !qd.Allowed {

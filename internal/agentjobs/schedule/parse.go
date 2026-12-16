@@ -12,6 +12,7 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/agent/provider"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"github.com/theimaginaryfoundation/what-iff/internal/modeltypes"
+	"github.com/theimaginaryfoundation/what-iff/internal/planlimits"
 	"github.com/theimaginaryfoundation/what-iff/internal/telemetry"
 
 	"github.com/google/uuid"
@@ -57,8 +58,55 @@ func initScheduleSchema() map[string]interface{} {
 	return schema
 }
 
-// Parse converts a natural language schedule into a validated schedule spec and preview.
+// Parse converts a natural language schedule into a validated schedule spec and preview. A schedule
+// that runs more often than the account's plan allows is a *planlimits.JobIntervalError: every way of
+// saving a schedule comes through here, so this is where that limit is enforced on a save.
 func Parse(ctx context.Context, caller provider.UtilityCaller, userID uuid.UUID, scheduleInput string, timezone string, now time.Time) (*models.AgentJobSchedulePreview, error) {
+	preview, err := parse(ctx, caller, userID, scheduleInput, timezone, now)
+	if err != nil {
+		return nil, err
+	}
+	limits, err := planlimits.For(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	if limits.MinJobInterval > 0 {
+		if err := limits.CheckJobInterval(previewGap(preview, now)); err != nil {
+			return nil, err
+		}
+	}
+	return preview, nil
+}
+
+// previewGap is the shortest time between two runs of a parsed schedule, 0 when it runs once.
+func previewGap(p *models.AgentJobSchedulePreview, now time.Time) time.Duration {
+	switch p.ScheduleType {
+	case models.AgentJobScheduleTypeRepeat:
+		if p.RepeatIntervalMinutes != nil && p.RepeatMaxRuns != nil && *p.RepeatMaxRuns > 1 {
+			return time.Duration(*p.RepeatIntervalMinutes) * time.Minute
+		}
+	case models.AgentJobScheduleTypeCron:
+		if p.Schedule == nil {
+			return 0
+		}
+		loc, err := time.LoadLocation(p.Timezone)
+		if err != nil {
+			return 0
+		}
+		trigger, err := quartz.NewCronTriggerWithLoc(*p.Schedule, loc)
+		if err != nil {
+			return 0
+		}
+		gap, err := shortestCronGap(trigger, now)
+		if err != nil {
+			return 0
+		}
+		return gap
+	}
+	return 0
+}
+
+func parse(ctx context.Context, caller provider.UtilityCaller, userID uuid.UUID, scheduleInput string, timezone string, now time.Time) (*models.AgentJobSchedulePreview, error) {
 	scheduleInput = strings.TrimSpace(scheduleInput)
 	if scheduleInput == "" {
 		return nil, fmt.Errorf("schedule_input is required")
@@ -265,6 +313,26 @@ func validateCronMinimumInterval(trigger quartz.Trigger, start time.Time, minimu
 		return fmt.Errorf("invalid cron schedule: nil trigger")
 	}
 
+	minGap, err := shortestCronGap(trigger, start)
+	if err != nil {
+		return err
+	}
+	if minGap > 0 && minGap < time.Duration(minimumMinutes)*time.Minute {
+		minGapMinutes := int(minGap / time.Minute)
+		if minGapMinutes < 1 {
+			minGapMinutes = 1
+		}
+		return fmt.Errorf(
+			"minimum recurring interval is %d minutes; this schedule can run as often as every %d minutes",
+			minimumMinutes,
+			minGapMinutes,
+		)
+	}
+	return nil
+}
+
+// shortestCronGap is the shortest time between consecutive runs, over a sample of the next ones.
+func shortestCronGap(trigger quartz.Trigger, start time.Time) (time.Duration, error) {
 	var minGap time.Duration
 	prev := start.UTC().UnixNano()
 	seen := 0
@@ -272,7 +340,7 @@ func validateCronMinimumInterval(trigger quartz.Trigger, start time.Time, minimu
 	for i := 0; i < minRecurringIntervalValidationRuns; i++ {
 		nextNs, err := trigger.NextFireTime(prev)
 		if err != nil {
-			return fmt.Errorf("invalid cron schedule: failed to compute next fire time: %w", err)
+			return 0, fmt.Errorf("invalid cron schedule: failed to compute next fire time: %w", err)
 		}
 		next := time.Unix(0, nextNs).UTC()
 
@@ -286,16 +354,5 @@ func validateCronMinimumInterval(trigger quartz.Trigger, start time.Time, minimu
 		prev = nextNs
 	}
 
-	if minGap > 0 && minGap < time.Duration(minimumMinutes)*time.Minute {
-		minGapMinutes := int(minGap / time.Minute)
-		if minGapMinutes < 1 {
-			minGapMinutes = 1
-		}
-		return fmt.Errorf(
-			"minimum recurring interval is %d minutes; this schedule can run as often as every %d minutes",
-			minimumMinutes,
-			minGapMinutes,
-		)
-	}
-	return nil
+	return minGap, nil
 }

@@ -60,6 +60,7 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"github.com/theimaginaryfoundation/what-iff/internal/netguard"
 	"github.com/theimaginaryfoundation/what-iff/internal/onboarding"
+	"github.com/theimaginaryfoundation/what-iff/internal/planlimits"
 	"github.com/theimaginaryfoundation/what-iff/internal/plugins"
 	"github.com/theimaginaryfoundation/what-iff/internal/providerconnections"
 	"github.com/theimaginaryfoundation/what-iff/internal/providerkeys"
@@ -328,6 +329,10 @@ func (s *Server) setupRoutes() {
 	// cmd/api-server, same as the meter.
 	if featuregate.New != nil {
 		featuregate.Active = featuregate.New(dataStore)
+	}
+	// Optional plan limits (linked privately; nil in the open-source build, which has no plans).
+	if planlimits.New != nil {
+		planlimits.Active = planlimits.New(dataStore)
 	}
 	// Optional post-registration hook (linked privately; nil in the open-source
 	// build, where registration has no extra side effects). Registered via a blank

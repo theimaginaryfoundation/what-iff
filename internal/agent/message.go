@@ -28,6 +28,7 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/middleware"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"github.com/theimaginaryfoundation/what-iff/internal/modeltypes"
+	"github.com/theimaginaryfoundation/what-iff/internal/planlimits"
 	"github.com/theimaginaryfoundation/what-iff/internal/providerkeys"
 	"github.com/theimaginaryfoundation/what-iff/internal/pushnotify"
 	"github.com/theimaginaryfoundation/what-iff/internal/storage"
@@ -1252,7 +1253,7 @@ func (a *Agent) handleUserMessage(ctx context.Context, chatJob *models.Job, chat
 	// quota consumption at Record time is the precise enforcer.
 	qd := a.meter.Check(ctx, chatJob.UserID, chatCtx.modelSubscriptionTier, turnActionType)
 	if !qd.Allowed {
-		quotaErr := fmt.Errorf("%w for user %s", ErrQuotaExceeded, chatJob.UserID)
+		quotaErr := a.quotaExceeded(ctx, chatJob.UserID)
 		a.logger.Warn("quota check failed, rejecting message", zap.String("user_id", chatJob.UserID.String()))
 		a.recordQuotaRejection(ctx)
 		a.setJobStatusFailed(ctx, chatJob, quotaErr)
@@ -2659,6 +2660,10 @@ func (a *Agent) prepareChatContextOn(ctx context.Context, userID uuid.UUID, chat
 		return nil, ErrNoModelSelected
 	}
 	if err := a.assertUserCanRunChatModel(ctx, userID, parentChat, resolved.provider); err != nil {
+		return nil, err
+	}
+	// Every turn passes here: chat, scheduled jobs, webhooks and relays (ADR 0x062).
+	if err := planlimits.CheckModel(ctx, userID, resolved.row); err != nil {
 		return nil, err
 	}
 	connection, err := a.connectionFor(ctx, userID, resolved.row)
