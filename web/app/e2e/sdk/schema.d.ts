@@ -1476,7 +1476,7 @@ export interface paths {
         put?: never;
         /**
          * Start linking the owner's DMs with the bot
-         * @description Returns a one-time code that works for ten minutes. The owner sends it to the bot in a Discord DM, and that DM is then bound (a binding of kind dm) to a new sandboxed relay thread that answers only the Discord user who sent the code. The code is returned only here; the server keeps its hash. Starting again replaces an earlier code. Remove the dm binding to unlink.
+         * @description Returns a one-time code that works for ten minutes. The owner sends it to the bot in a Discord DM, and that DM is then bound (a binding of kind dm) to a new sandboxed relay thread that answers only the Discord user who sent the code. The code is returned only here; the server keeps its hash. Starting again replaces an earlier code. 409 while the bot's DMs are linked: remove the dm binding to unlink first.
          */
         post: {
             parameters: {
@@ -1500,6 +1500,7 @@ export interface paths {
                 };
                 401: components["responses"]["DiscordUnauthorized"];
                 404: components["responses"]["DiscordNotFound"];
+                409: components["responses"]["DiscordConflict"];
                 500: components["responses"]["DiscordServerError"];
             };
         };
@@ -21848,7 +21849,7 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
-        /** @description The personality already has a bot, the bot is already connected, or the channel is already bound for this bot */
+        /** @description The personality already has a bot, the bot is already connected, the channel is already bound for this bot, or the bot's DMs are already linked */
         DiscordConflict: {
             headers: {
                 [name: string]: unknown;

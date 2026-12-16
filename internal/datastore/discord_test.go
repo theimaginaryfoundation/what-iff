@@ -55,6 +55,7 @@ func createDiscordTestTables(t *testing.T, db *sql.DB) {
 			discord_bot_bindings uuid NOT NULL REFERENCES discord_bots(id) ON DELETE CASCADE,
 			UNIQUE (channel_id, discord_bot_bindings)
 		)`,
+		`CREATE UNIQUE INDEX discordbinding_kind_discord_bot_bindings ON discord_bindings (kind, discord_bot_bindings) WHERE kind = 'dm'`,
 		`CREATE TABLE discord_message_links (
 			id uuid PRIMARY KEY,
 			created_at datetime NOT NULL,
@@ -221,6 +222,22 @@ func TestDiscordDMLinkCodeWorksOnceAndOnlyBeforeItExpires(t *testing.T) {
 	require.NoError(t, f.ds.dbClient.DiscordBot.UpdateOneID(bot.ID).SetDmLinkExpiresAt(time.Now().Add(-time.Second)).Exec(ctx))
 	_, err = f.ds.RedeemDiscordDMLink(ctx, bot.ID, code)
 	assert.ErrorIs(t, err, ErrDiscordDMLinkInvalid, "an expired code does not work")
+
+	first, _, err := f.ds.StartDiscordDMLink(ctx, f.owner, bot.ID)
+	require.NoError(t, err)
+	second, _, err := f.ds.StartDiscordDMLink(ctx, f.owner, bot.ID)
+	require.NoError(t, err)
+	_, err = f.ds.RedeemDiscordDMLink(ctx, bot.ID, first)
+	assert.ErrorIs(t, err, ErrDiscordDMLinkInvalid, "a new code replaces the earlier one")
+
+	otherPersona := uuid.New()
+	createTestPersonality(t, f.ds, otherPersona, f.owner)
+	otherBot, err := f.ds.CreateDiscordBot(ctx, f.owner, models.DiscordBotCreate{PersonalityID: otherPersona, ApplicationID: "app2", BotUserID: "222", Token: "t"})
+	require.NoError(t, err)
+	_, err = f.ds.RedeemDiscordDMLink(ctx, otherBot.ID, second)
+	assert.ErrorIs(t, err, ErrDiscordDMLinkInvalid, "a code works only for its own bot")
+	_, err = f.ds.RedeemDiscordDMLink(ctx, bot.ID, second)
+	assert.NoError(t, err)
 }
 
 func TestDiscordDMBindingHasNoGuildAndIsOnePerBot(t *testing.T) {
@@ -237,9 +254,11 @@ func TestDiscordDMBindingHasNoGuildAndIsOnePerBot(t *testing.T) {
 
 	_, err = f.ds.CreateDiscordBinding(ctx, f.owner, bot.ID, models.DiscordBindingCreate{ChatID: f.chat, Kind: models.DiscordBindingDM, ChannelID: "dm2"})
 	assert.ErrorIs(t, err, ErrDiscordBindingExists, "one DM binding per bot")
+	_, _, err = f.ds.StartDiscordDMLink(ctx, f.owner, bot.ID)
+	assert.ErrorIs(t, err, ErrDiscordDMAlreadyLinked, "no new code while the DMs are linked")
 
 	_, err = f.ds.CreateDiscordBinding(ctx, f.owner, bot.ID, models.DiscordBindingCreate{ChatID: f.chat, ChannelID: "c1"})
-	assert.Error(t, err, "a channel binding needs a guild")
+	assert.ErrorIs(t, err, ErrDiscordBindingNeedsGuild)
 
 	channel := f.binding(t, bot.ID, "c1")
 	assert.Equal(t, models.DiscordBindingChannel, channel.Kind, "kind defaults to channel")

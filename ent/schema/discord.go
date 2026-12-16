@@ -120,6 +120,8 @@ func (DiscordBinding) Indexes() []ent.Index {
 	return []ent.Index{
 		index.Fields("channel_id").Edges("bot").Unique(),
 		index.Fields("chat_id"),
+		// A bot has at most one DM binding: its DMs with its owner.
+		index.Fields("kind").Edges("bot").Unique().Annotations(entsql.IndexWhere("kind = 'dm'")),
 	}
 }
 

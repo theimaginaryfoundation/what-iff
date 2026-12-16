@@ -42,6 +42,8 @@ type stubStore struct {
 	// bindingErr fails CreateDiscordBinding; deletedChats records DeleteChat.
 	bindingErr   error
 	deletedChats []uuid.UUID
+	// dmLinked: the bot's DMs are linked, so StartDiscordDMLink refuses.
+	dmLinked bool
 }
 
 func (s *stubStore) CreateDiscordBot(_ context.Context, _ uuid.UUID, in models.DiscordBotCreate) (*models.DiscordBot, error) {
@@ -142,6 +144,9 @@ func (s *stubStore) SetDiscordPendingPost(_ context.Context, _ uuid.UUID, bindin
 func (s *stubStore) StartDiscordDMLink(_ context.Context, _ uuid.UUID, botID uuid.UUID) (string, time.Time, error) {
 	if _, ok := s.bots[botID]; !ok {
 		return "", time.Time{}, datastore.ErrDiscordBotNotFound
+	}
+	if s.dmLinked {
+		return "", time.Time{}, datastore.ErrDiscordDMAlreadyLinked
 	}
 	return "Code123", time.Date(2026, 12, 16, 12, 10, 0, 0, time.UTC), nil
 }
@@ -340,6 +345,10 @@ func TestStartingADMLinkReturnsTheCodeOnce(t *testing.T) {
 
 	rec = serve(t, newHandler(store, &stubDiscord{}), http.MethodPost, "/bots/"+uuid.NewString()+"/dm-link", nil)
 	assert.Equal(t, http.StatusNotFound, rec.Code, "another account's bot")
+
+	store.dmLinked = true
+	rec = serve(t, newHandler(store, &stubDiscord{}), http.MethodPost, "/bots/"+botID.String()+"/dm-link", nil)
+	assert.Equal(t, http.StatusConflict, rec.Code, "already linked")
 }
 
 func TestDiscordUsername(t *testing.T) {
