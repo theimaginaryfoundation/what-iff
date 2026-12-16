@@ -834,6 +834,29 @@ paths:
         '502': { $ref: '#/components/responses/DiscordUpstreamError' }
         '500': { $ref: '#/components/responses/DiscordServerError' }
 
+  /discord/bots/{id}/dm-link:
+    parameters:
+      - $ref: '#/components/parameters/DiscordBotID'
+    post:
+      summary: Start linking the owner's DMs with the bot
+      description: >
+        Returns a one-time code that works for ten minutes. The owner sends it to the bot in a
+        Discord DM, and that DM is then bound (a binding of kind dm) to a new sandboxed relay
+        thread that answers only the Discord user who sent the code. The code is returned only
+        here; the server keeps its hash. Starting again replaces an earlier code. Remove the
+        dm binding to unlink.
+      tags: [Discord]
+      responses:
+        '200':
+          description: Link started
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DiscordDMLink'
+        '401': { $ref: '#/components/responses/DiscordUnauthorized' }
+        '404': { $ref: '#/components/responses/DiscordNotFound' }
+        '500': { $ref: '#/components/responses/DiscordServerError' }
+
   /discord/bots/{id}/guilds:
     parameters:
       - $ref: '#/components/parameters/DiscordBotID'
@@ -16903,6 +16926,10 @@ components:
         invite_url:
           type: string
           description: Link that adds the bot to a server with the permissions the relay needs
+        dm_link_expires_at:
+          type: string
+          format: date-time
+          description: When the pending DM link code stops working; absent when no link is pending
         created_at:
           type: string
           format: date-time
@@ -16910,6 +16937,17 @@ components:
           type: string
           format: date-time
       required: [id, personality_id, application_id, bot_user_id, bot_username, message_content, status, invite_url, created_at, updated_at]
+
+    DiscordDMLink:
+      type: object
+      description: A started DM link. The owner sends the code to the bot in a Discord DM before it expires.
+      properties:
+        code:
+          type: string
+        expires_at:
+          type: string
+          format: date-time
+      required: [code, expires_at]
 
     DiscordBotCreateRequest:
       type: object
@@ -16937,7 +16975,7 @@ components:
 
     DiscordBinding:
       type: object
-      description: One Discord channel, seen by one bot, bound to a relay thread.
+      description: One Discord channel, seen by one bot, bound to a relay thread. A binding of kind dm is the bot's DMs with its owner.
       properties:
         id:
           type: string
@@ -16948,8 +16986,13 @@ components:
         chat_id:
           type: string
           format: uuid
+        kind:
+          type: string
+          enum: [channel, dm]
+          description: A server channel, or the bot's DMs with its owner (linked with a code from POST /discord/bots/{id}/dm-link)
         guild_id:
           type: string
+          description: The server; empty for a dm binding
         channel_id:
           type: string
         guild_name:
@@ -16992,7 +17035,7 @@ components:
         updated_at:
           type: string
           format: date-time
-      required: [id, bot_id, chat_id, guild_id, channel_id, guild_name, channel_name, inbound_enabled, allow_user_ids, deny_user_ids, answer_agents, allow_unrestricted, status, created_at, updated_at]
+      required: [id, bot_id, chat_id, kind, guild_id, channel_id, guild_name, channel_name, inbound_enabled, allow_user_ids, deny_user_ids, answer_agents, allow_unrestricted, status, created_at, updated_at]
 
     DiscordBindingCreateRequest:
       type: object
