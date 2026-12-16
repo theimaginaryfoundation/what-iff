@@ -145,7 +145,11 @@ func (d *Datastore) UpdateAgentMood(ctx context.Context, userID, id uuid.UUID, p
 		return nil, agentConfigurationStorageError(AgentConfigurationPhaseBegin, err)
 	}
 	defer d.rollbackAgentConfiguration(tx)
-	row, err := tx.Mood.Query().Where(entmood.ID(id), entmood.HasOwnerWith(entuser.ID(userID))).WithRituals().Only(ctx)
+	// Lock the mode row before reading its skills: under READ COMMITTED a skill attached by another
+	// transaction after the read below could otherwise commit before ClearRituals and be dropped
+	// with no conflict. Every write that replaces a mode's skills (UpdateMood too) updates this row,
+	// so it waits for the lock, and this read sees its result.
+	row, err := tx.Mood.Query().Where(entmood.ID(id), entmood.HasOwnerWith(entuser.ID(userID))).WithRituals().Modify(lockRowForUpdate).Only(ctx)
 	if ent.IsNotFound(err) {
 		return nil, ErrMoodNotFound
 	}
