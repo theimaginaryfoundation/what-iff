@@ -62,17 +62,31 @@ func For(ctx context.Context, userID uuid.UUID) (Limits, error) {
 	if err != nil {
 		return Limits{}, fmt.Errorf("%w: %w", ErrUnavailable, err)
 	}
+	// A cap nobody recognizes is a mistake in the provider, not a plan without limits.
+	if l.MaxModelTier != "" && tierRank(l.MaxModelTier) == 0 {
+		return Limits{}, fmt.Errorf("%w: unknown model tier %q", ErrUnavailable, l.MaxModelTier)
+	}
+	if l.MaxImageQuality != "" && imageRank(l.MaxImageQuality) == 0 {
+		return Limits{}, fmt.Errorf("%w: unknown image quality %q", ErrUnavailable, l.MaxImageQuality)
+	}
 	return l, nil
 }
 
-// CheckModel refuses a model the account's plan does not include, with ErrModelNotInPlan.
+// CheckModel refuses a model the account's plan does not include, with ErrModelNotInPlan. A nil
+// model is one without a row, so its tier is unknown: only a plan that includes every tier may use it.
 func CheckModel(ctx context.Context, userID uuid.UUID, m *models.Model) error {
-	if Active == nil || m == nil {
+	if Active == nil {
 		return nil
 	}
 	l, err := For(ctx, userID)
 	if err != nil {
 		return err
+	}
+	if m == nil {
+		if !l.AllowsTier("") {
+			return ErrModelNotInPlan
+		}
+		return nil
 	}
 	if !l.AllowsModel(m) {
 		return fmt.Errorf("%w: %s", ErrModelNotInPlan, m.DisplayNameOrName())
@@ -83,17 +97,20 @@ func CheckModel(ctx context.Context, userID uuid.UUID, m *models.Model) error {
 // AllowsModel reports whether the plan includes the model. A model on the account's own provider
 // connection always is: it runs on their key.
 func (l Limits) AllowsModel(m *models.Model) bool {
-	if m == nil || m.ConnectionID != nil {
+	if m.ConnectionID != nil {
 		return true
 	}
 	return l.AllowsTier(m.SubscriptionTier)
 }
 
-// AllowsTier reports whether the plan includes a model tier. A tier nobody set is allowed: with the
-// plans' own catalog every model has one.
+// AllowsTier reports whether the plan includes a model tier. A tier that is missing or not recognized
+// is included only by a plan that includes every tier.
 func (l Limits) AllowsTier(tier string) bool {
-	limit := tierRank(l.MaxModelTier)
-	return limit == 0 || tierRank(tier) <= limit
+	if l.MaxModelTier == "" || l.MaxModelTier == models.ModelSubscriptionTierUltra {
+		return true
+	}
+	rank := tierRank(tier)
+	return rank > 0 && rank <= tierRank(l.MaxModelTier)
 }
 
 func tierRank(tier string) int {

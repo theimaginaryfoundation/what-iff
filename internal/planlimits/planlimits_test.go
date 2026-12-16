@@ -49,7 +49,12 @@ func TestCheckModel(t *testing.T) {
 		{"above the limit", fixed{l: Limits{MaxModelTier: "high"}}, &models.Model{Name: "big", SubscriptionTier: "ultra"}, ErrModelNotInPlan},
 		{"own connection", fixed{l: Limits{MaxModelTier: "low"}}, &models.Model{SubscriptionTier: "ultra", ConnectionID: &own}, nil},
 		{"lookup failed is not a refusal", fixed{err: errors.New("db down")}, &models.Model{SubscriptionTier: "low"}, ErrUnavailable},
-		{"no row", fixed{l: Limits{MaxModelTier: "low"}}, nil, nil},
+		{"no row, limited plan", fixed{l: Limits{MaxModelTier: "high"}}, nil, ErrModelNotInPlan},
+		{"no row, plan with every tier", fixed{l: Limits{MaxModelTier: "ultra"}}, nil, nil},
+		{"no row, no cap", fixed{}, nil, nil},
+		{"unknown tier, limited plan", fixed{l: Limits{MaxModelTier: "high"}}, &models.Model{SubscriptionTier: "mega"}, ErrModelNotInPlan},
+		{"unknown cap is not a plan without limits", fixed{l: Limits{MaxModelTier: "hihg"}}, &models.Model{SubscriptionTier: "low"}, ErrUnavailable},
+		{"unknown image cap", fixed{l: Limits{MaxImageQuality: "mid"}}, &models.Model{SubscriptionTier: "low"}, ErrUnavailable},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

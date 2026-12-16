@@ -64,6 +64,18 @@ func TestPlanLimits_EveryModelEntryPointRefuses(t *testing.T) {
 		require.False(t, res.Success)
 		require.Contains(t, res.Error, "isn't on your plan")
 	})
+	t.Run("a chat whose model was removed", func(t *testing.T) {
+		chat, err := f.ent.Chat.Create().SetName("gone").SetOwnerID(f.alice).SetModelID(f.catalog.ID).Save(ctx)
+		require.NoError(t, err)
+		require.NoError(t, f.catalog.Update().SetDeleted(true).Exec(ctx))
+		parent, err := f.a.ds.GetChat(ctx, f.alice, chat.ID)
+		require.NoError(t, err)
+		resolved := f.a.resolveModelForChat(ctx, parent)
+		require.NotEmpty(t, resolved.name)
+		require.Nil(t, resolved.row, "runs on a name alone")
+		_, err = f.a.prepareChatContext(ctx, f.alice, &models.ChatMessage{ChatID: chat.ID}, nil)
+		require.ErrorIs(t, err, planlimits.ErrModelNotInPlan)
+	})
 	require.Empty(t, meter.checks)
 	require.Empty(t, meter.records)
 }

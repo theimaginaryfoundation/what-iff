@@ -191,8 +191,14 @@ func (a *Agent) runSubagentTool(ctx context.Context, chatCtx *chatContext, args 
 	}
 
 	subModelTier := ""
-	if m, err := a.ds.GetModelByName(ctx, modelName); err == nil && m != nil {
+	m, err := a.ds.GetModelByName(ctx, modelName)
+	if err != nil {
+		m = nil // no row; a plan with limits refuses it below
+	}
+	if m != nil {
 		subModelTier = m.SubscriptionTier
+	}
+	if caps.connection == nil { // a model on the account's own connection runs on their key
 		if err := planlimits.CheckModel(ctx, chatCtx.chat.UserID, m); err != nil {
 			return marshalSubagentToolResult(runSubagentToolResult{
 				Success: false,

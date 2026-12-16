@@ -3,6 +3,7 @@ package handlerutils
 import (
 	"errors"
 	"net/http"
+	"strings"
 
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"github.com/theimaginaryfoundation/what-iff/internal/planlimits"
@@ -33,5 +34,5 @@ func sentence(s string) string {
 	if s == "" {
 		return s
 	}
-	return string(s[0]-'a'+'A') + s[1:] + "."
+	return strings.ToUpper(s[:1]) + s[1:] + "."
 }

@@ -20,7 +20,9 @@ The boundary between the core and **what an account's plan allows**: model tiers
 - No provider is linked in the open-source build, so it has no limits.
 - It is not `metering` (a refusal there ends when credits return) and not `featuregate` (whole features on or off).
 - `ErrUnavailable` means the plan could not be looked up; callers answer it as temporary, never as "not on your plan".
-- A model on the account's own provider connection is always allowed, and so is a model with no tier.
+- A model on the account's own provider connection is always allowed.
+- A model with no row, or a tier nobody recognizes, is allowed only by a plan that includes every tier.
+- A cap nobody recognizes is answered as `ErrUnavailable`, never as no limit.
 
 ## Testing
 
