@@ -117,6 +117,20 @@ WhatIff makes this a deliberate choice: you'll see a warning, and you have to ti
 
 The same goes if you turn off the sandbox on a relay thread later. Tags in that channel pause until you either acknowledge it on the Discord tab, or use **Move to another thread** to give the channel a fresh sandboxed thread. Moving is almost always the better choice.
 
+## <a id="dms"></a>Talking to It in Your DMs
+
+You can also talk with your personality one-on-one, in Discord DMs. Only you can: anyone else who DMs the bot gets no answer at all.
+
+1. On the bot's card, under **Direct messages**, select **Link my DMs**. WhatIff shows a one-time code that works for ten minutes. **Copy** puts it on your clipboard.
+2. In Discord, open a DM with the bot (select its name in a server you both share, then **Message**) and send it the code. Discord only lets you DM a bot you share a server with.
+3. The bot answers "Linked. Messages here now reach me." Back in WhatIff, select **I sent it**, and the card shows your DMs as linked.
+
+From then on, everything you send the bot in DMs gets an answer there, with no need to tag it. The conversation is kept in its own relay thread, **Discord · DMs**, which is sandboxed like a channel's: it can't reach your memories, other conversations, scratchpad or files. Your messages in it are labelled like *sam (Discord DM): …*.
+
+The code is how WhatIff knows the Discord account is yours. It's shown only once, it works only once, and WhatIff keeps only a scrambled copy of it. Lost it, or did it run out? Select **New code**.
+
+To stop, select **Unlink DMs**. The DM thread stays in your thread list, and you can link again whenever you like.
+
 ## <a id="ask-owner"></a>Asking a Server Owner to Add Your Bot
 
 Want your personality in a server you don't run, like a friend's game server or a community you're part of? Discord only lets people with the **Manage Server** permission add bots, so you'll need to ask. Happily, it's one link and about thirty seconds of their time.
@@ -164,6 +178,7 @@ If your channel is busy, an allow list is the easiest way to keep usage in check
 
 - **Pause** (on the bot's card) quiets the bot everywhere without removing anything. **Resume** brings it back.
 - **Disconnect** (on a channel) stops relaying that channel. The relay thread stays in your thread list.
+- **Unlink DMs** (under **Direct messages**) stops answering your DMs. The DM thread stays in your thread list.
 - **Remove** (on the bot's card) disconnects all of its channels and removes the bot from WhatIff. Relay threads stay in your list, and the Discord application itself isn't deleted.
 - To fully cut ties, you can also reset the token or delete the application in the Discord developer portal, and kick the bot from your server.
 
@@ -178,6 +193,8 @@ If your channel is busy, an allow list is the easiest way to keep usage in check
 | "The bot cannot see that server or channel" | Check the bot is still in the server, and that the channel's permissions let it view and send messages. |
 | A channel shows **Broken** | Its relay thread was deleted, or the bot can no longer post there. Use **Move to another thread**, or fix the bot's access in Discord and select **Try again**. |
 | It doesn't answer a tag | Check **Answer when tagged** is ticked, the person isn't blocked by the allow or deny list, and the bot isn't paused. If the thread was taken out of its sandbox, tags are paused until you move or acknowledge it. |
+| The bot doesn't answer your link code | Send the code exactly as shown (capitals matter) within ten minutes, to the right bot. If it still says nothing, select **New code** and send that. |
+| "Sorry, I couldn't link this conversation just now" | The code was right but the link couldn't be saved. Select **Link my DMs** again and send the new code. |
 | "That persona already has a bot" | Each personality has one bot. Use the existing one, or remove it first. |
 
 ## <a id="self-hosting"></a>Self-Hosting Notes
@@ -198,4 +215,4 @@ The same relay threads, allow lists and external memories work in [Slack](slack.
 
 ## Coming Later
 
-A few things aren't here yet: direct messages, slash commands, answering when someone mentions the personality by name, reading earlier channel history for context, following Discord edits and deletes, and bringing chosen memories or reference material into a sandboxed thread.
+A few things aren't here yet: direct messages from anyone but you, slash commands, answering when someone mentions the personality by name, reading earlier channel history for context, following Discord edits and deletes, and bringing chosen memories or reference material into a sandboxed thread.
