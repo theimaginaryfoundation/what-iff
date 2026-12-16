@@ -45,8 +45,8 @@ func TestAgentConfigurationPatchFieldAllowlist(t *testing.T) {
 				"ExpectedDescription": stringPointer,
 				"Content":             stringPointer,
 				"ExpectedContent":     stringPointer,
-				"License":         stringPointer,
-				"Compatibility":   stringPointer,
+				"License":             stringPointer,
+				"Compatibility":       stringPointer,
 			},
 		},
 	} {
