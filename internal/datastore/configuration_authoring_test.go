@@ -158,7 +158,11 @@ func TestAgentModeFieldsCompareAndSwap(t *testing.T) {
 	owner := createMoodTestUser(t, ds)
 	created, err := ds.CreateMood(ctx, owner, models.CreateMoodRequest{Name: "Cooking", Description: "Recipes"})
 	require.NoError(t, err)
-	skill, err := ds.CreateRitual(ctx, owner, models.Ritual{Slug: "meal-plan", Name: "Meal plan", Description: "Planning meals.", Content: "Plan a week."})
+	server, err := ds.CreateMCPServer(ctx, owner, baseMCPServerModel())
+	require.NoError(t, err)
+	servers := []uuid.UUID{server.ID}
+	// A connector-bearing skill: an agent write must never drop one the owner attached.
+	skill, err := ds.CreateRitual(ctx, owner, models.Ritual{Slug: "grocery-order", Name: "Grocery order", Description: "Ordering groceries.", Content: "Use the shop.", MCPServerIDs: &servers})
 	require.NoError(t, err)
 
 	stale, renamed, planned := "Baking", "Kitchen", "Cooking"
@@ -178,9 +182,10 @@ func TestAgentModeFieldsCompareAndSwap(t *testing.T) {
 	_, err = ds.UpdateAgentMood(ctx, owner, created.ID, models.AgentModePatch{RecommendedModel: &auto, ExpectedRecommendedModel: &auto}, true)
 	require.ErrorIs(t, err, ErrAgentConfigurationConflict)
 
-	// The skill list was planned while the mode had none; one was attached since.
+	// The skill list was planned while the mode had none; the owner attached the connector skill
+	// since (an approved attach), and the stale plan would remove it.
 	attached := []uuid.UUID{skill.ID}
-	_, err = ds.UpdateAgentMood(ctx, owner, created.ID, models.AgentModePatch{RitualIDs: &attached}, false)
+	_, err = ds.UpdateAgentMood(ctx, owner, created.ID, models.AgentModePatch{RitualIDs: &attached}, true)
 	require.NoError(t, err)
 	none, plannedSkills := []uuid.UUID{}, []uuid.UUID{}
 	_, err = ds.UpdateAgentMood(ctx, owner, created.ID, models.AgentModePatch{RitualIDs: &none, ExpectedRitualIDs: &plannedSkills}, false)
