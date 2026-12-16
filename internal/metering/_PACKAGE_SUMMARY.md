@@ -32,6 +32,7 @@ Defines the implementation-independent metering contract used by the agent.
 - Reasoning effort and the Advanced loop (ADR 0x026) are plain facts on `Usage`: `ReasoningEffort` (set only when the user selected an effort, the model honours it, and it is above the model's native level, so a lower effort never costs more than none), `AgentLoop`, `Calls` (each model call's `CallUsage`: model, input, cached input, cache writes, output and reasoning tokens) with `CallsReported` (Calls is complete; do not price `Tokens` on top), and `Step` / `TurnID` (an Advanced run is recorded once per finished step plus a final record, all with the turn's gate Decision; all carry the turn's id).
   `Decision.Err` tells a Check that could not decide from a quota refusal.
   `AdvancedLimiter` (`limits.go`) is an optional Meter capability that sets Advanced limits per account.
+  `ResetReporter` (`limits.go`) is an optional Meter capability that says when an account's credits return, so a skipped job can name the date (ADR 0x062).
   `WithPendingUsage` / `PendingUsageFromContext` (`source.go`) carry a running Advanced turn's not-yet-recorded calls into the `Check` it makes before each further model call, so a meter can stop the run before it spends past the quota.
   `WithAgentLoop` / `AgentLoopFromContext` (`source.go`) let `Check` see an Advanced turn before it runs.
   The public build prices none of it.

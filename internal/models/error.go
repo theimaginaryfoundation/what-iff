@@ -195,6 +195,8 @@ var AllErrorCodes = []string{
 	// Specific — stable contracts clients may branch on.
 	ErrCodeMessageTooLong,
 	ErrCodeQuotaExceeded,
+	ErrCodeModelNotInPlan,
+	ErrCodeJobIntervalNotInPlan,
 	ErrCodeSystemPromptTooLong,
 	ErrCodeBuzzTermsRequired,
 	ErrCodeProviderNotConfigured,

@@ -142,6 +142,7 @@ Application **repository layer** over Ent: CRUD, ownership checks, pagination, v
   It also records per-import memory counts (imported, skipped, failed) on `whatiff.file.operation.items`, including on partial failures.
 - **Chat message context items:** `createContextItemsBulk` returns errors to callers; failed inserts **roll back** the surrounding transaction and increment `telemetry.ChatMessageContextItemsPersistFailures` when metrics are configured.
 - **Account provisioning hooks:** `userCreatedTxHook` runs inside the creation transaction (an error rolls the signup back); `OnUserProvisioned` hooks run after commit, synchronously, and cannot fail it (a panicking hook is logged and skipped).
+  `userCreatedTxHook` can return a `SignupRefusedError` (code and message) to refuse an account, which handlers answer with 403; the request is on the context (`internal/signuprequest`, ADR 0x062).
   Use the latter for setup that must not fail a signup, such as marking the account for onboarding.
 - **Onboarding state** (`onboarding.go`, ADR 0x057): `user_preferences.onboarding_status` moves from `pending` to `chosen` or `skipped` only through conditional updates (`MarkOnboardingPending`, `ClaimOnboardingChoice`, `SkipOnboarding`), so each happens at most once per account.
   `ReleaseOnboardingChoice` puts a claim back to `pending` only while it has no starter recorded; `RecordOnboardingChoice` stores the starter and audits the outcome (category `onboarding`).

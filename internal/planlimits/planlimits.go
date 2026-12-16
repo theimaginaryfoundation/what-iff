@@ -138,7 +138,7 @@ func (e *JobIntervalError) Error() string {
 	return fmt.Sprintf("your plan runs each job at most once every %s; choose a slower schedule", intervalText(e.Minimum))
 }
 
-// IntervalText words an interval for a message ("hour", "30 minutes").
+// intervalText words an interval for a message ("hour", "30 minutes").
 func intervalText(d time.Duration) string {
 	if d == time.Hour {
 		return "hour"
