@@ -10,14 +10,17 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/theimaginaryfoundation/what-iff/ent"
+	"github.com/theimaginaryfoundation/what-iff/ent/buzzbinding"
 	"github.com/theimaginaryfoundation/what-iff/ent/chat"
 	"github.com/theimaginaryfoundation/what-iff/ent/discordbinding"
 	"github.com/theimaginaryfoundation/what-iff/ent/discordbot"
 	"github.com/theimaginaryfoundation/what-iff/ent/discordmessagelink"
 	"github.com/theimaginaryfoundation/what-iff/ent/discordpendingpost"
 	"github.com/theimaginaryfoundation/what-iff/ent/personality"
+	"github.com/theimaginaryfoundation/what-iff/ent/slackbinding"
 	"github.com/theimaginaryfoundation/what-iff/ent/user"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
+	"go.uber.org/zap"
 )
 
 // Discord relay storage (docs/adr/0x025-discord-relay.md). Methods taking a userID are owner-scoped:
@@ -216,7 +219,7 @@ func (d *Datastore) CreateDiscordBinding(ctx context.Context, userID, botID uuid
 	if kind == models.DiscordBindingChannel && in.GuildID == "" {
 		return nil, ErrDiscordBindingNeedsGuild
 	}
-	if err := d.requireThreadFreeFor(ctx, in.ChatID, kind, uuid.Nil); err != nil {
+	if err := requireThreadFreeFor(ctx, d.dbClient, in.ChatID, kind == models.DiscordBindingDM, uuid.Nil); err != nil {
 		return nil, err
 	}
 	// A second DM binding for the bot breaks the schema's partial unique index, and is reported
@@ -240,6 +243,70 @@ func (d *Datastore) CreateDiscordBinding(ctx context.Context, userID, botID uuid
 			return nil, ErrDiscordBindingExists
 		}
 		return nil, fmt.Errorf("create discord binding: %w", err)
+	}
+	return discordBindingModel(row, botID), nil
+}
+
+// LinkDiscordDM binds the owner's DM channel with a bot to chatID (a "dm" binding, open only to
+// the sender of the link code) and records the code message as handled, in one transaction: a
+// redelivery of that message then finds it already recorded and starts no turn. The relay calls it
+// once the code is redeemed (discordrelay's direct_messages.go). in carries the code message: its
+// channel becomes the binding's, its author the only allowed user. ErrDiscordBindingExists when the
+// bot's DMs are linked already; ErrDiscordDMThreadExclusive when chatID has another binding.
+func (d *Datastore) LinkDiscordDM(ctx context.Context, userID, botID, chatID uuid.UUID, in models.DiscordInbound) (*models.DiscordBinding, error) {
+	if _, err := d.ownedDiscordBot(ctx, userID, botID); err != nil {
+		return nil, err
+	}
+	if err := d.requireOwnedChat(ctx, userID, chatID); err != nil {
+		return nil, err
+	}
+	tx, err := d.dbClient.Tx(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("start discord dm link: %w", err)
+	}
+	binding, err := linkDiscordDM(ctx, tx.Client(), botID, chatID, in)
+	if err != nil {
+		if rerr := tx.Rollback(); rerr != nil {
+			d.logger.Warn("discord dm link: rollback failed", zap.Error(rerr))
+		}
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("commit discord dm link: %w", err)
+	}
+	return binding, nil
+}
+
+// linkDiscordDM is LinkDiscordDM's work inside its transaction.
+func linkDiscordDM(ctx context.Context, client *ent.Client, botID, chatID uuid.UUID, in models.DiscordInbound) (*models.DiscordBinding, error) {
+	if err := requireThreadFreeFor(ctx, client, chatID, true, uuid.Nil); err != nil {
+		return nil, err
+	}
+	row, err := client.DiscordBinding.Create().
+		SetBotID(botID).
+		SetChatID(chatID).
+		SetKind(discordbinding.KindDm).
+		SetChannelID(in.DiscordChannelID).
+		SetInboundEnabled(true).
+		SetAllowUserIds([]string{in.AuthorID}).
+		SetDenyUserIds([]string{}).
+		Save(ctx)
+	if err != nil {
+		if ent.IsConstraintError(err) {
+			return nil, ErrDiscordBindingExists
+		}
+		return nil, fmt.Errorf("create discord dm binding: %w", err)
+	}
+	if err := client.DiscordMessageLink.Create().
+		SetBindingID(row.ID).
+		SetDirection(discordmessagelink.DirectionInbound).
+		SetDiscordMessageID(in.DiscordMessageID).
+		SetDiscordChannelID(in.DiscordChannelID).
+		SetAuthorID(in.AuthorID).
+		SetAuthorName(in.AuthorName).
+		SetStatus(discordmessagelink.StatusReceived).
+		Exec(ctx); err != nil {
+		return nil, fmt.Errorf("record the discord dm link message: %w", err)
 	}
 	return discordBindingModel(row, botID), nil
 }
@@ -380,28 +447,42 @@ func (d *Datastore) UpdateDiscordBinding(ctx context.Context, userID, id uuid.UU
 		if err := d.requireOwnedChat(ctx, userID, *p.ChatID); err != nil {
 			return nil, err
 		}
-		if err := d.requireThreadFreeFor(ctx, *p.ChatID, current.Kind, id); err != nil {
+		if err := requireThreadFreeFor(ctx, d.dbClient, *p.ChatID, current.Kind == models.DiscordBindingDM, id); err != nil {
 			return nil, err
 		}
 	}
 	return d.patchDiscordBinding(ctx, id, p)
 }
 
-// requireThreadFreeFor refuses to put a binding of the given kind on chatID when that would make a
-// DM thread shared: a channel binding on a thread that has a DM binding, or a DM binding on a thread
-// that has any other binding. except is the binding being moved, which does not count against
-// itself.
-func (d *Datastore) requireThreadFreeFor(ctx context.Context, chatID uuid.UUID, kind models.DiscordBindingKind, except uuid.UUID) error {
-	others := d.dbClient.DiscordBinding.Query().Where(discordbinding.ChatID(chatID), discordbinding.IDNEQ(except))
-	if kind != models.DiscordBindingDM {
-		others = others.Where(discordbinding.KindEQ(discordbinding.KindDm))
+// requireThreadFreeFor keeps a Discord DM thread to itself, across every relay (Discord, Buzz,
+// Slack), since it holds the owner's private conversation and owner-only instructions. For a DM
+// binding (dm true) the thread must have no other binding of any relay; for any other binding it
+// must not be a Discord DM thread. except is the Discord binding being moved, which does not count
+// against itself. client is the datastore's, or a transaction's.
+func requireThreadFreeFor(ctx context.Context, client *ent.Client, chatID uuid.UUID, dm bool, except uuid.UUID) error {
+	discord := client.DiscordBinding.Query().Where(discordbinding.ChatID(chatID), discordbinding.IDNEQ(except))
+	if !dm {
+		shared, err := discord.Where(discordbinding.KindEQ(discordbinding.KindDm)).Exist(ctx)
+		if err != nil {
+			return fmt.Errorf("check for a discord dm thread: %w", err)
+		}
+		if shared {
+			return ErrDiscordDMThreadExclusive
+		}
+		return nil
 	}
-	shared, err := others.Exist(ctx)
-	if err != nil {
-		return fmt.Errorf("check the thread's other discord bindings: %w", err)
-	}
-	if shared {
-		return ErrDiscordDMThreadExclusive
+	for _, exists := range []func() (bool, error){
+		func() (bool, error) { return discord.Exist(ctx) },
+		func() (bool, error) { return client.BuzzBinding.Query().Where(buzzbinding.ChatID(chatID)).Exist(ctx) },
+		func() (bool, error) { return client.SlackBinding.Query().Where(slackbinding.ChatID(chatID)).Exist(ctx) },
+	} {
+		shared, err := exists()
+		if err != nil {
+			return fmt.Errorf("check the thread's other relay bindings: %w", err)
+		}
+		if shared {
+			return ErrDiscordDMThreadExclusive
+		}
 	}
 	return nil
 }

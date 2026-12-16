@@ -40,7 +40,7 @@ type fakeStore struct {
 	// The owner's DM link: the pending code ("" = none), the bot it links, and what linking made.
 	dmCode       string
 	dmBot        models.DiscordBotCredentials
-	bindErr      error // returned by CreateDiscordBinding
+	bindErr      error // returned by LinkDiscordDM
 	redeemErr    error // returned by RedeemDiscordDMLink in place of its own answer
 	createdChats []models.Chat
 	deletedChats []uuid.UUID
@@ -279,15 +279,21 @@ func (f *fakeStore) CreateChat(_ context.Context, _ uuid.UUID, chat models.Chat)
 	return &chat, nil
 }
 
-func (f *fakeStore) CreateDiscordBinding(_ context.Context, _, botID uuid.UUID, in models.DiscordBindingCreate) (*models.DiscordBinding, error) {
+func (f *fakeStore) LinkDiscordDM(_ context.Context, _, botID, chatID uuid.UUID, in models.DiscordInbound) (*models.DiscordBinding, error) {
 	f.mu.Lock()
-	defer f.mu.Unlock()
 	if f.bindErr != nil {
+		f.mu.Unlock()
 		return nil, f.bindErr
 	}
-	b := models.DiscordBinding{ID: uuid.New(), BotID: botID, ChatID: in.ChatID, Kind: in.Kind, ChannelID: in.ChannelID,
-		InboundEnabled: in.InboundEnabled, AllowUserIDs: in.AllowUserIDs, Status: models.DiscordBindingActive}
+	b := models.DiscordBinding{ID: uuid.New(), BotID: botID, ChatID: chatID, Kind: models.DiscordBindingDM, ChannelID: in.DiscordChannelID,
+		InboundEnabled: true, AllowUserIDs: []string{in.AuthorID}, Status: models.DiscordBindingActive}
 	f.targets[b.ID] = &models.DiscordBindingTarget{Binding: b, Bot: f.dmBot}
+	f.mu.Unlock()
+	// Recorded with the binding, as the datastore does in one transaction.
+	in.BindingID = b.ID
+	if _, _, err := f.RecordInboundDiscordMessage(context.Background(), in); err != nil {
+		return nil, err
+	}
 	return &b, nil
 }
 

@@ -306,6 +306,31 @@ func TestADMThreadIsNeverSharedWithAChannel(t *testing.T) {
 	assert.ErrorIs(t, err, ErrDiscordDMThreadExclusive, "a DM binding needs a thread of its own")
 }
 
+func TestLinkingDMsSavesTheBindingAndTheCodeMessageTogether(t *testing.T) {
+	f := newDiscordFixture(t)
+	ctx := context.Background()
+	bot := f.bot(t)
+	code := models.DiscordInbound{DiscordMessageID: "m1", DiscordChannelID: "dm1", AuthorID: "42", AuthorName: "sam"}
+
+	dm, err := f.ds.LinkDiscordDM(ctx, f.owner, bot.ID, f.chat, code)
+	require.NoError(t, err)
+	assert.Equal(t, models.DiscordBindingDM, dm.Kind)
+	assert.Equal(t, "dm1", dm.ChannelID)
+	assert.Equal(t, []string{"42"}, dm.AllowUserIDs)
+
+	code.BindingID = dm.ID
+	_, created, err := f.ds.RecordInboundDiscordMessage(ctx, code)
+	require.NoError(t, err)
+	assert.False(t, created, "the code message was recorded with the link, so a redelivery is not new")
+
+	other := uuid.New()
+	createTestChat(t, f.ds, other, f.owner)
+	_, err = f.ds.LinkDiscordDM(ctx, f.owner, bot.ID, other, models.DiscordInbound{DiscordMessageID: "m2", DiscordChannelID: "dm2", AuthorID: "43"})
+	assert.ErrorIs(t, err, ErrDiscordBindingExists, "one DM link per bot")
+	_, err = f.ds.LinkDiscordDM(ctx, f.other, bot.ID, other, code)
+	assert.ErrorIs(t, err, ErrDiscordBotNotFound, "owner-scoped")
+}
+
 func TestDiscordBindingsResolveAndStayOwnerScoped(t *testing.T) {
 	f := newDiscordFixture(t)
 	ctx := context.Background()

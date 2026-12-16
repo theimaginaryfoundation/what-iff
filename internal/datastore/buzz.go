@@ -435,6 +435,10 @@ func (d *Datastore) CreateBuzzBinding(ctx context.Context, userID, communityID u
 	if err := d.requireOwnedChat(ctx, userID, in.ChatID); err != nil {
 		return nil, err
 	}
+	// A Discord DM thread is never shared with another relay (requireThreadFreeFor).
+	if err := requireThreadFreeFor(ctx, d.dbClient, in.ChatID, false, uuid.Nil); err != nil {
+		return nil, err
+	}
 	row, err := d.dbClient.BuzzBinding.Create().
 		SetCommunityID(communityID).
 		SetChatID(in.ChatID).
@@ -519,6 +523,9 @@ func (d *Datastore) UpdateBuzzBinding(ctx context.Context, userID, id uuid.UUID,
 	}
 	if p.ChatID != nil {
 		if err := d.requireOwnedChat(ctx, userID, *p.ChatID); err != nil {
+			return nil, err
+		}
+		if err := requireThreadFreeFor(ctx, d.dbClient, *p.ChatID, false, uuid.Nil); err != nil {
 			return nil, err
 		}
 	}

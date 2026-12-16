@@ -55,14 +55,15 @@ func (s *Service) linkDirectMessage(ctx context.Context, botID uuid.UUID, msg In
 		s.notice(ctx, bot.Token, msg.ChannelID, msg.ID, NoticeDMLinkFailed)
 		return
 	}
-	binding, err := s.Store.CreateDiscordBinding(ctx, bot.OwnerID, botID, models.DiscordBindingCreate{
-		ChatID:         chat.ID,
-		Kind:           models.DiscordBindingDM,
-		ChannelID:      msg.ChannelID,
-		InboundEnabled: true,
-		AllowUserIDs:   []string{msg.AuthorID},
-	})
-	if err != nil {
+	// The binding and the record of the code message are saved together (LinkDiscordDM), so a
+	// redelivery of the code (a reconnect, a leader handover) is never taken for a new message
+	// in the now-bound DM.
+	if _, err := s.Store.LinkDiscordDM(ctx, bot.OwnerID, botID, chat.ID, models.DiscordInbound{
+		DiscordMessageID: msg.ID,
+		DiscordChannelID: msg.ChannelID,
+		AuthorID:         msg.AuthorID,
+		AuthorName:       msg.AuthorName,
+	}); err != nil {
 		log.Warn("discord relay: bind the DM", zap.Error(err))
 		// Do not leave the thread made for this link behind.
 		if derr := s.Store.DeleteChat(ctx, bot.OwnerID, chat.ID); derr != nil {
@@ -70,18 +71,6 @@ func (s *Service) linkDirectMessage(ctx context.Context, botID uuid.UUID, msg In
 		}
 		s.notice(ctx, bot.Token, msg.ChannelID, msg.ID, NoticeDMLinkFailed)
 		return
-	}
-	// The code message is handled: recorded like any answered message, so a redelivery of it
-	// (a reconnect, a leader handover) is not taken for a new message in the now-bound DM. The
-	// link already exists, so a failure here is only logged.
-	if _, _, err := s.Store.RecordInboundDiscordMessage(ctx, models.DiscordInbound{
-		BindingID:        binding.ID,
-		DiscordMessageID: msg.ID,
-		DiscordChannelID: msg.ChannelID,
-		AuthorID:         msg.AuthorID,
-		AuthorName:       msg.AuthorName,
-	}); err != nil {
-		log.Warn("discord relay: record the DM link message", zap.Error(err))
 	}
 	log.Info("discord relay: linked the owner's DMs", zap.String("discord_channel_id", msg.ChannelID))
 	s.notice(ctx, bot.Token, msg.ChannelID, msg.ID, NoticeDMLinked)

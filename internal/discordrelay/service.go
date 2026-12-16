@@ -42,12 +42,11 @@ type Store interface {
 	GetJob(ctx context.Context, userID, id uuid.UUID) (*models.Job, error)
 	// GetChat reads the bound thread, for the sandbox check on every tag.
 	GetChat(ctx context.Context, userID, id uuid.UUID) (*models.Chat, error)
-	// RedeemDiscordDMLink uses up the owner's pending DM link code; CreateChat,
-	// CreateDiscordBinding and DeleteChat make the DM binding and its sandboxed relay thread
-	// (direct_messages.go).
+	// RedeemDiscordDMLink uses up the owner's pending DM link code; CreateChat, LinkDiscordDM
+	// and DeleteChat make the DM binding and its sandboxed relay thread (direct_messages.go).
 	RedeemDiscordDMLink(ctx context.Context, botID uuid.UUID, code string) (*models.DiscordBotCredentials, error)
 	CreateChat(ctx context.Context, userID uuid.UUID, chat models.Chat) (*models.Chat, error)
-	CreateDiscordBinding(ctx context.Context, userID, botID uuid.UUID, in models.DiscordBindingCreate) (*models.DiscordBinding, error)
+	LinkDiscordDM(ctx context.Context, userID, botID, chatID uuid.UUID, in models.DiscordInbound) (*models.DiscordBinding, error)
 	DeleteChat(ctx context.Context, userID, id uuid.UUID) error
 }
 
