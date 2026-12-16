@@ -15,6 +15,7 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/handlerutils"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
+	"github.com/theimaginaryfoundation/what-iff/internal/signuprequest"
 
 	"github.com/google/uuid"
 	"go.uber.org/zap"
@@ -57,11 +58,14 @@ func AuthMiddleware(client *ent.Client, store *datastore.Datastore, logger *zap.
 						return
 					}
 
-					u, err := store.GetOrCreateExternalUser(r.Context(), id.Subject, id.Username, id.Email, id.FirstName, id.LastName)
+					u, err := store.GetOrCreateExternalUser(signuprequest.With(r.Context(), r, id.EmailVerified), id.Subject, id.Username, id.Email, id.FirstName, id.LastName)
 					if err != nil {
 						logger.Error("Failed to resolve user from external identity",
 							zap.String("subject", id.Subject), zap.Error(err))
+						var refused *datastore.SignupRefusedError
 						switch {
+						case errors.As(err, &refused):
+							handlerutils.RespondWithError(w, logger, http.StatusForbidden, refused.Code, refused.Message, nil)
 						case errors.Is(err, datastore.ErrExternalEmailMissing):
 							handlerutils.RespondWithError(w, logger, http.StatusBadRequest, handlerutils.CodeNotSet,
 								"We could not complete sign-in because your account is missing an email address", nil)

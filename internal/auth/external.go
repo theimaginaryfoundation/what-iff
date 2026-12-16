@@ -17,6 +17,8 @@ type ExternalIdentity struct {
 	// FirstName and LastName are optional profile attributes.
 	FirstName string
 	LastName  string
+	// EmailVerified is whether the provider confirmed the address belongs to the user.
+	EmailVerified bool
 }
 
 // ExternalAuthenticator resolves an ExternalIdentity from an incoming request.

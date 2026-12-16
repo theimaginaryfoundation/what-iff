@@ -12,6 +12,7 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/handlerutils"
 	"github.com/theimaginaryfoundation/what-iff/internal/middleware"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
+	"github.com/theimaginaryfoundation/what-iff/internal/signuprequest"
 	"github.com/theimaginaryfoundation/what-iff/internal/storage"
 	"github.com/theimaginaryfoundation/what-iff/internal/userhooks"
 
@@ -151,8 +152,14 @@ func (h *Handler) Register(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Create user using datastore
-	user, tokenPair, err := h.store.CreateUser(r.Context(), req)
+	// The address is typed, not confirmed.
+	user, tokenPair, err := h.store.CreateUser(signuprequest.With(r.Context(), r, false), req)
 	if err != nil {
+		var refused *datastore.SignupRefusedError
+		if errors.As(err, &refused) {
+			handlerutils.RespondWithError(w, h.logger, http.StatusForbidden, refused.Code, refused.Message, nil)
+			return
+		}
 		switch err {
 		case datastore.ErrUsernameExists:
 			handlerutils.RespondWithError(w, h.logger, http.StatusConflict, handlerutils.CodeNotSet, "Username already taken", nil)
