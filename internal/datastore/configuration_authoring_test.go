@@ -114,7 +114,7 @@ func TestAgentModeConnectorSkillsNeedApproval(t *testing.T) {
 
 	// Creation is already approval-gated and can attach the owned connector skill.
 	personality := createMoodTestPersonality(t, ds, owner)
-	created, err := ds.CreateAgentMood(ctx, owner, personality, "", models.CreateMoodRequest{Name: "Approved work", RitualIDs: ids})
+	created, err := ds.CreateAgentMood(ctx, owner, personality, "", models.CreateMoodRequest{Name: "Approved work", RitualIDs: ids, TurnSettingValues: standardLoopSettings()})
 	require.NoError(t, err)
 	require.Equal(t, ids, created.RitualIDs)
 
@@ -149,6 +149,69 @@ func TestAgentModeTextCompareAndSwap(t *testing.T) {
 	require.Equal(t, first, got.PromptSnippet)
 }
 
+// Every field an agent writes is guarded: a manual edit made after the change was planned is kept,
+// and the agent's write is refused.
+func TestAgentModeFieldsCompareAndSwap(t *testing.T) {
+	ds, cleanup := newTestDatastore(t, createMemoryImportTestSchema, createAccountBackupTestSchema, createFileAttachmentTestSchema, createMCPServerTestSchema)
+	defer cleanup()
+	ctx := context.Background()
+	owner := createMoodTestUser(t, ds)
+	created, err := ds.CreateMood(ctx, owner, models.CreateMoodRequest{Name: "Cooking", Description: "Recipes"})
+	require.NoError(t, err)
+	skill, err := ds.CreateRitual(ctx, owner, models.Ritual{Slug: "meal-plan", Name: "Meal plan", Description: "Planning meals.", Content: "Plan a week."})
+	require.NoError(t, err)
+
+	stale, renamed, planned := "Baking", "Kitchen", "Cooking"
+	_, err = ds.UpdateAgentMood(ctx, owner, created.ID, models.AgentModePatch{Name: &renamed, ExpectedName: &stale}, false)
+	require.ErrorIs(t, err, ErrAgentConfigurationConflict)
+	_, err = ds.UpdateAgentMood(ctx, owner, created.ID, models.AgentModePatch{Name: &renamed, ExpectedName: &planned}, false)
+	require.NoError(t, err)
+
+	staleDescription, description := "Old", "Everything about cooking"
+	_, err = ds.UpdateAgentMood(ctx, owner, created.ID, models.AgentModePatch{Description: &description, ExpectedDescription: &staleDescription}, false)
+	require.ErrorIs(t, err, ErrAgentConfigurationConflict)
+
+	// A mode made before recommended_model existed reads as Auto ("").
+	auto, model := "", uuid.NewString()
+	_, err = ds.UpdateAgentMood(ctx, owner, created.ID, models.AgentModePatch{RecommendedModel: &model, ExpectedRecommendedModel: &auto}, true)
+	require.NoError(t, err)
+	_, err = ds.UpdateAgentMood(ctx, owner, created.ID, models.AgentModePatch{RecommendedModel: &auto, ExpectedRecommendedModel: &auto}, true)
+	require.ErrorIs(t, err, ErrAgentConfigurationConflict)
+
+	// The skill list was planned while the mode had none; one was attached since.
+	attached := []uuid.UUID{skill.ID}
+	_, err = ds.UpdateAgentMood(ctx, owner, created.ID, models.AgentModePatch{RitualIDs: &attached}, false)
+	require.NoError(t, err)
+	none, plannedSkills := []uuid.UUID{}, []uuid.UUID{}
+	_, err = ds.UpdateAgentMood(ctx, owner, created.ID, models.AgentModePatch{RitualIDs: &none, ExpectedRitualIDs: &plannedSkills}, false)
+	require.ErrorIs(t, err, ErrAgentConfigurationConflict)
+
+	got, err := ds.GetMood(ctx, owner, created.ID)
+	require.NoError(t, err)
+	require.Equal(t, renamed, got.Name)
+	require.Equal(t, "Recipes", got.Description)
+	require.Equal(t, model, got.RecommendedModel)
+	require.Equal(t, attached, got.RitualIDs)
+}
+
+func TestAgentSkillFieldsCompareAndSwap(t *testing.T) {
+	ds, cleanup := newTestDatastore(t, createMemoryImportTestSchema, createAccountBackupTestSchema, createFileAttachmentTestSchema, createMCPServerTestSchema)
+	defer cleanup()
+	ctx := context.Background()
+	owner := createMoodTestUser(t, ds)
+	skill, err := ds.CreateRitual(ctx, owner, models.Ritual{Slug: "meal-plan", Name: "Meal plan", Description: "Planning meals.", Content: "Plan a week."})
+	require.NoError(t, err)
+	stale, name, description := "Old name", "Weekly meals", "Planning a week of meals."
+	_, err = ds.UpdateAgentSkill(ctx, owner, skill.ID, models.AgentSkillPatch{Name: &name, ExpectedName: &stale})
+	require.ErrorIs(t, err, ErrAgentConfigurationConflict)
+	_, err = ds.UpdateAgentSkill(ctx, owner, skill.ID, models.AgentSkillPatch{Description: &description, ExpectedDescription: &stale})
+	require.ErrorIs(t, err, ErrAgentConfigurationConflict)
+	got, err := ds.GetRitual(ctx, owner, skill.ID)
+	require.NoError(t, err)
+	require.Equal(t, "Meal plan", got.Name)
+	require.Equal(t, "Planning meals.", got.Description)
+}
+
 func TestCreateAgentMoodAuthorizationErrors(t *testing.T) {
 	ds, cleanup := newMoodCatalogTestDatastore(t)
 	defer cleanup()
@@ -157,11 +220,17 @@ func TestCreateAgentMoodAuthorizationErrors(t *testing.T) {
 	other := createMoodTestUser(t, ds)
 	personality := createMoodTestPersonality(t, ds, owner)
 	foreign := createMoodTestPersonality(t, ds, other)
-	_, err := ds.CreateAgentMood(ctx, owner, foreign, "", models.CreateMoodRequest{Name: "Foreign"})
+	_, err := ds.CreateAgentMood(ctx, owner, foreign, "", models.CreateMoodRequest{Name: "Foreign", TurnSettingValues: standardLoopSettings()})
 	require.ErrorIs(t, err, ErrPersonalityNotFound)
-	_, err = ds.CreateAgentMood(ctx, owner, personality, "", models.CreateMoodRequest{Name: "Missing skill", RitualIDs: []uuid.UUID{uuid.New()}})
+	_, err = ds.CreateAgentMood(ctx, owner, personality, "", models.CreateMoodRequest{Name: "Missing skill", RitualIDs: []uuid.UUID{uuid.New()}, TurnSettingValues: standardLoopSettings()})
 	require.ErrorIs(t, err, ErrRitualNotFound)
 	moods, err := ds.GetMoodsForPersonality(ctx, owner, personality)
 	require.NoError(t, err)
 	require.Empty(t, moods)
+}
+
+// standardLoopSettings pins the Standard loop, which CreateAgentMood requires.
+func standardLoopSettings() models.TurnSettingValues {
+	loop := models.AgentLoopStandard
+	return models.TurnSettingValues{AgentLoop: &loop}
 }

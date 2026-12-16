@@ -22,7 +22,7 @@ import (
 // it is blocked on an approval card) and set fault injection fields before starting a call.
 // A harness is not shared between parallel test cases.
 type memConfigurationStore struct {
-	mu                 sync.Mutex
+	mu               sync.Mutex
 	moods            map[uuid.UUID]*models.Mood
 	byPersonality    map[uuid.UUID][]uuid.UUID
 	skills           map[uuid.UUID]*models.Ritual

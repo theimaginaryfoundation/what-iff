@@ -153,8 +153,22 @@ func (d *Datastore) UpdateAgentMood(ctx context.Context, userID, id uuid.UUID, p
 		return nil, agentConfigurationStorageError(AgentConfigurationPhaseLookup, err)
 	}
 	update := tx.Mood.UpdateOneID(id)
+	if patch.ExpectedName != nil {
+		update.Where(entmood.NameEQ(*patch.ExpectedName))
+	}
+	if patch.ExpectedDescription != nil {
+		update.Where(entmood.DescriptionEQ(*patch.ExpectedDescription))
+	}
 	if patch.ExpectedPromptSnippet != nil {
 		update.Where(entmood.PromptSnippetEQ(*patch.ExpectedPromptSnippet))
+	}
+	if patch.ExpectedRecommendedModel != nil {
+		if *patch.ExpectedRecommendedModel == "" {
+			// Rows from before the column existed hold NULL, which reads as "" (Auto).
+			update.Where(entmood.Or(entmood.RecommendedModelEQ(""), entmood.RecommendedModelIsNil()))
+		} else {
+			update.Where(entmood.RecommendedModelEQ(*patch.ExpectedRecommendedModel))
+		}
 	}
 	if patch.Name != nil {
 		update.SetName(*patch.Name)
@@ -174,13 +188,19 @@ func (d *Datastore) UpdateAgentMood(ctx context.Context, userID, id uuid.UUID, p
 		for _, skill := range row.Edges.Rituals {
 			old = append(old, skill.ID)
 		}
+		// The new list was planned from an earlier read: a skill attached or removed elsewhere
+		// since would be lost by replacing the relationship.
+		if patch.ExpectedRitualIDs != nil && !sameIDSet(old, *patch.ExpectedRitualIDs) {
+			return nil, ErrAgentConfigurationConflict
+		}
 		if err := checkAgentModeSkills(ctx, tx, userID, *patch.RitualIDs, old, allowConnectorSkills); err != nil {
 			return nil, err
 		}
 		update.ClearRituals().AddRitualIDs((*patch.RitualIDs)...)
 	}
 	if _, err := update.Save(ctx); err != nil {
-		if patch.ExpectedPromptSnippet != nil && ent.IsNotFound(err) {
+		// The row was read above in this transaction, so not found means a guard did not match.
+		if ent.IsNotFound(err) {
 			return nil, ErrAgentConfigurationConflict
 		}
 		return nil, agentConfigurationStorageError(AgentConfigurationPhaseWrite, err)
@@ -193,6 +213,24 @@ func (d *Datastore) UpdateAgentMood(ctx context.Context, userID, id uuid.UUID, p
 		return nil, agentConfigurationStorageError(AgentConfigurationPhaseCommit, err)
 	}
 	return toMoodModel(result), nil
+}
+
+// sameIDSet reports whether a and b hold the same IDs, in any order.
+func sameIDSet(a, b []uuid.UUID) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	seen := make(map[uuid.UUID]int, len(a))
+	for _, id := range a {
+		seen[id]++
+	}
+	for _, id := range b {
+		if seen[id] == 0 {
+			return false
+		}
+		seen[id]--
+	}
+	return true
 }
 
 // UpdateAgentSkill validates a merged snapshot with the existing skill rules but writes only
@@ -213,8 +251,8 @@ func (d *Datastore) UpdateAgentSkill(ctx context.Context, userID, id uuid.UUID, 
 	}
 	// toRitualModel returns the canonical *models.Ritual normalization input.
 	// Validate the merged instruction fields without writing its slug, scope or connector fields.
-// Normalization must not expand the patch's explicit write allowlist; permissions and
-// relationships remain exclusively managed by their existing APIs.
+	// Normalization must not expand the patch's explicit write allowlist; permissions and
+	// relationships remain exclusively managed by their existing APIs.
 	req := toRitualModel(row)
 	if patch.Name != nil {
 		req.Name = *patch.Name
@@ -235,6 +273,12 @@ func (d *Datastore) UpdateAgentSkill(ctx context.Context, userID, id uuid.UUID, 
 		return nil, err
 	}
 	update := tx.Ritual.UpdateOneID(id)
+	if patch.ExpectedName != nil {
+		update.Where(entritual.NameEQ(*patch.ExpectedName))
+	}
+	if patch.ExpectedDescription != nil {
+		update.Where(entritual.DescriptionEQ(*patch.ExpectedDescription))
+	}
 	if patch.ExpectedContent != nil {
 		update.Where(entritual.ContentEQ(*patch.ExpectedContent))
 	}
@@ -254,7 +298,8 @@ func (d *Datastore) UpdateAgentSkill(ctx context.Context, userID, id uuid.UUID, 
 		update.SetCompatibility(req.CompatibilityText())
 	}
 	if _, err := update.Save(ctx); err != nil {
-		if patch.ExpectedContent != nil && ent.IsNotFound(err) {
+		// The row was read above in this transaction, so not found means a guard did not match.
+		if ent.IsNotFound(err) {
 			return nil, ErrAgentConfigurationConflict
 		}
 		return nil, agentConfigurationStorageError(AgentConfigurationPhaseWrite, err)

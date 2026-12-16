@@ -219,6 +219,13 @@ func (a *Agent) executeUpdateSkill(ctx context.Context, chatCtx *chatContext, be
 	if len(fields) == 0 {
 		return marshalToolJSON(map[string]any{"status": "unchanged", "changed": false, "instruction": "The skill already had this, so nothing was saved."})
 	}
+	// Every field written is guarded by the value it was planned against (models.AgentSkillPatch).
+	if patch.Name != nil {
+		patch.ExpectedName = &fresh.Name
+	}
+	if patch.Description != nil {
+		patch.ExpectedDescription = &fresh.Description
+	}
 	if patch.Content != nil {
 		patch.ExpectedContent = &fresh.Content
 	}

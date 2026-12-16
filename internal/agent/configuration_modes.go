@@ -36,8 +36,9 @@ func (a *Agent) prepareCreateMode(ctx context.Context, chatCtx *chatContext, inp
 		if model, modelLabel, err = a.resolveModeModel(ctx, chatCtx, args.Model); err != nil {
 			return nil, err
 		}
-		// An explicitly selected model must not inherit another model's reasoning settings.
-		values = models.TurnSettingValues{}
+		// An explicitly selected model must not inherit another model's reasoning effort. The agent
+		// loop is not a model setting, and a mode always pins one (CreateAgentMood requires it).
+		values.ReasoningEffort = nil
 	}
 	var skillIDs []uuid.UUID
 	var skillLabels []string
@@ -63,7 +64,7 @@ func (a *Agent) prepareCreateMode(ctx context.Context, chatCtx *chatContext, inp
 	}
 	effort := "Default (not pinned)"
 	if values.ReasoningEffort != nil {
-		effort = *values.ReasoningEffort
+		effort = string(*values.ReasoningEffort)
 	}
 	changes = append(changes, models.AgentPromptChange{Field: "reasoning_effort", Label: "Reasoning effort", After: effort})
 	if len(skillLabels) > 0 {
@@ -319,8 +320,22 @@ func (a *Agent) executeUpdateMode(ctx context.Context, chatCtx *chatContext, pla
 	if len(fields) == 0 {
 		return marshalToolJSON(map[string]any{"status": "unchanged", "changed": false, "instruction": "The mode already had this, so nothing was saved."})
 	}
+	// Every field written is guarded by the value it was planned against (models.AgentModePatch).
+	if patch.Name != nil {
+		patch.ExpectedName = &fresh.Name
+	}
+	if patch.Description != nil {
+		patch.ExpectedDescription = &fresh.Description
+	}
 	if patch.PromptSnippet != nil {
 		patch.ExpectedPromptSnippet = &fresh.PromptSnippet
+	}
+	if patch.RecommendedModel != nil {
+		patch.ExpectedRecommendedModel = &fresh.RecommendedModel
+	}
+	if patch.RitualIDs != nil {
+		expected := slices.Clone(fresh.RitualIDs)
+		patch.ExpectedRitualIDs = &expected
 	}
 	saved, err := a.configurationStore().UpdateAgentMood(ctx, userID, fresh.ID, patch, gated)
 	if err != nil {

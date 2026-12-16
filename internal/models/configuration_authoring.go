@@ -8,23 +8,34 @@ import "github.com/google/uuid"
 
 // AgentModePatch deliberately excludes image and personality associations and the turn settings
 // (agent loop, reasoning effort). RecommendedModel is set only by an approved update_mode.
+//
+// The Expected fields are compare-and-swap guards, not writable fields: each is the value the
+// change was planned against, and the write is refused (ErrAgentConfigurationConflict) when the
+// stored value differs, so a manual edit made meanwhile is never overwritten.
 type AgentModePatch struct {
-	Name                  *string
-	Description           *string
-	PromptSnippet         *string
-	ExpectedPromptSnippet *string // Compare-and-swap guard for a text write, not a writable field.
-	RecommendedModel      *string
-	RitualIDs             *[]uuid.UUID
+	Name                     *string
+	ExpectedName             *string
+	Description              *string
+	ExpectedDescription      *string
+	PromptSnippet            *string
+	ExpectedPromptSnippet    *string
+	RecommendedModel         *string
+	ExpectedRecommendedModel *string
+	RitualIDs                *[]uuid.UUID
+	ExpectedRitualIDs        *[]uuid.UUID // compared as a set
 }
 
-// AgentSkillPatch deliberately excludes permission, scope, slug and file changes.
+// AgentSkillPatch deliberately excludes permission, scope, slug and file changes. The Expected
+// fields are compare-and-swap guards, as in AgentModePatch.
 type AgentSkillPatch struct {
-	Name            *string
-	Description     *string
-	Content         *string
-	ExpectedContent *string // Compare-and-swap guard for a text write, not a writable field.
-	License         *string
-	Compatibility   *string
+	Name                *string
+	ExpectedName        *string
+	Description         *string
+	ExpectedDescription *string
+	Content             *string
+	ExpectedContent     *string
+	License             *string
+	Compatibility       *string
 }
 
 type AgentConfigurationKind string
