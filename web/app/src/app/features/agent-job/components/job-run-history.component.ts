@@ -2,6 +2,7 @@ import { ChangeDetectionStrategy, Component, computed, input } from '@angular/co
 
 import { AgentJob } from '../../../core/models/agent-job.model';
 import { repeatProgressLabel, repeatScheduleLabel } from '../helpers/job-repeat.helpers';
+import { planHoldNote } from '../helpers/job-status.helpers';
 import { formatDate } from '../helpers/job-vm.helpers';
 
 @Component({
@@ -16,6 +17,8 @@ export class JobRunHistoryComponent {
   /** "3 of 5 runs" for a repeat job (ADR 0x060), else null. */
   readonly repeatProgress = computed(() => repeatProgressLabel(this.job()));
   readonly repeatSchedule = computed(() => repeatScheduleLabel(this.job()));
+  /** Why the account's plan or credits hold the job back; not a failure, so not shown as one. */
+  readonly planNote = computed(() => planHoldNote(this.job()));
 
   fmt(value?: string | null): string {
     return formatDate(value);

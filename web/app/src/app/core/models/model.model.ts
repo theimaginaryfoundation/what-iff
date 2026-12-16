@@ -28,6 +28,8 @@ export interface Model {
    * where the deployment bills by tier, so it is absent otherwise.
    */
   subscription_tier?: string;
+  /** The account's plan does not include this model (ADR 0x062): show it, but it can't be used. */
+  locked?: boolean;
   /**
    * How the model takes a reasoning effort (ADR 0x026). Optional for rollout safety; absence is
    * treated as `none` (no control shown).

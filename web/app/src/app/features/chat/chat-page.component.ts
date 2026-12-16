@@ -480,6 +480,13 @@ export class ChatPageComponent implements OnInit, OnDestroy {
   private readonly syncActiveModel = effect(() => {
     this.sendGate.setActiveModel(this.activeModel());
   });
+  private readonly syncPendingMessage = effect(() => {
+    this.sendGate.setPendingMessage({
+      threadId: this.session.thread()?.id ?? null,
+      contextTokens: this.latestContextMessage()?.context_breakdown?.total_tokens ?? null,
+      draftLength: this.session.draft().length,
+    });
+  });
   private readonly accountPreferences = toSignal(inject(UserPreferencesService).preferences$, { initialValue: null });
   private readonly introChat = inject(IntroChatService);
   /** The thread id in the current route, or null on bare /chat. */

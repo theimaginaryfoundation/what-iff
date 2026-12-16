@@ -11,6 +11,7 @@ import { ConfirmationService } from '../../../core/services/confirmation.service
 import { ImageGalleryService } from '../../../core/services/image-gallery.service';
 import { ModeViewService } from '../../../core/services/mode-view.service';
 import { MCPServerService } from '../../../core/services/mcp-server.service';
+import { LockableOption, lockedOptionLabel } from '../../../core/plan/locked-models.directive';
 import { ModelService } from '../../../core/services/model.service';
 import { MoodService } from '../../../core/services/mood.service';
 import { PersonalityService } from '../../../core/services/personality.service';
@@ -132,8 +133,12 @@ export class MoodListFacade {
       personalities: this.personalityCardsForMood(mood),
     })),
   );
-  readonly modelOptions = computed<ModeSearchPickerOption[]>(() =>
-    this.allModels().map(model => ({ id: model.id, label: model.display_name })),
+  readonly modelOptions = computed<(ModeSearchPickerOption & LockableOption)[]>(() =>
+    this.allModels().map(model => ({
+      id: model.id,
+      label: lockedOptionLabel(model.display_name, model.locked),
+      locked: model.locked,
+    })),
   );
   readonly mcpNameById = computed(() => {
     const map = new Map<string, string>();
