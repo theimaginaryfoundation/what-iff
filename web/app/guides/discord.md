@@ -89,8 +89,8 @@ You can also just ask: in any of that personality's threads, say something like 
 
 Each connected channel appears on the bot's card with its status and a few handy controls.
 
-![A bot card for Vix showing Active status and buttons for Invite to a server, Use persona's name and portrait, Replace token, Pause and Remove, with the connected channel #book-club · Night Owls marked Connected and Sandboxed thread, an Answer when tagged checkbox, a Disconnect button, and the expanded Who can tag Vix here section with two allowed user ids](images/discord/bot-and-channel@2x.png)
-*A bot with one connected channel, and its allow list open.*
+![A bot card for Vix showing Active status and buttons for Invite to a server, Use persona's name and portrait, Replace token, Pause and Remove, a Direct messages section saying the DMs are linked with Open DM thread and Unlink DMs, and the connected channel #book-club · Night Owls marked Connected and Sandboxed thread, an Answer when tagged checkbox, a Disconnect button, and the expanded Who can tag Vix here section with two allowed user ids](images/discord/bot-and-channel@2x.png)
+*A bot with its DMs linked and one connected channel, its allow list open.*
 
 - **Who can tag &lt;bot> here** holds the **Allow** and **Deny** lists. An empty allow list means anyone in the channel; deny always wins.
 - **Answer when tagged**, when unticked, turns the channel into "post only": your personality can still post there from the app, but it won't answer tags.
@@ -124,6 +124,9 @@ You can also talk with your personality one-on-one, in Discord DMs. Only you can
 1. On the bot's card, under **Direct messages**, select **Link my DMs**. WhatIff shows a one-time code that works for ten minutes. **Copy** puts it on your clipboard.
 2. In Discord, open a DM with the bot (select its name in a server you both share, then **Message**) and send it the code. Discord only lets you DM a bot you share a server with.
 3. The bot answers "Linked. Messages here now reach me." Back in WhatIff, select **I sent it**, and the card shows your DMs as linked.
+
+![The Direct messages section of a bot card, asking you to send the code to Vix in a Discord DM before a set time, with the code, a Copy button, and I sent it and New code buttons](images/discord/dm-link@2x.png)
+*The code to send. It works once, for ten minutes.*
 
 From then on, everything you send the bot in DMs gets an answer there, with no need to tag it. The conversation is kept in its own relay thread, **Discord · DMs**, which is sandboxed like a channel's: it can't reach your memories, other conversations, scratchpad or files. Your messages in it are labelled like *sam (Discord DM): …*.
 
