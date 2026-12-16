@@ -45,13 +45,18 @@ async function settle(fixture: ComponentFixture<unknown>): Promise<void> {
 
 describe('DiscordDmLinkComponent', () => {
   let fixture: ComponentFixture<DiscordDmLinkComponent>;
-  let discord: { startDmLink: ReturnType<typeof vi.fn>; removeBinding: ReturnType<typeof vi.fn> };
+  let discord: {
+    startDmLink: ReturnType<typeof vi.fn>;
+    removeBinding: ReturnType<typeof vi.fn>;
+    updateBinding: ReturnType<typeof vi.fn>;
+  };
   const q = (id: string) => fixture.nativeElement.querySelector(`[data-testid=${id}]`) as HTMLElement | null;
 
-  async function create(binding: DiscordBinding | null) {
+  async function create(binding: DiscordBinding | null, forBot: DiscordBot = bot, updated: DiscordBinding | null = binding) {
     discord = {
       startDmLink: vi.fn(() => of({ code: 'Code123', expires_at: '2026-12-16T12:10:00Z' })),
       removeBinding: vi.fn(() => of(undefined)),
+      updateBinding: vi.fn(() => of(updated)),
     };
     await TestBed.configureTestingModule({
       imports: [DiscordDmLinkComponent],
@@ -63,7 +68,7 @@ describe('DiscordDmLinkComponent', () => {
       ],
     }).compileComponents();
     fixture = TestBed.createComponent(DiscordDmLinkComponent);
-    fixture.componentRef.setInput('bot', bot);
+    fixture.componentRef.setInput('bot', forBot);
     fixture.componentRef.setInput('binding', binding);
     await settle(fixture);
   }
@@ -93,6 +98,43 @@ describe('DiscordDmLinkComponent', () => {
 
     expect(discord.removeBinding).toHaveBeenCalledWith('b-dm');
     expect(unlinked).toHaveBeenCalledWith('b-dm');
+  });
+
+  it('shows which Discord account is linked', async () => {
+    await create(dm);
+    expect(q('discord-dm-account')?.textContent).toContain('42');
+  });
+
+  it('shows a broken link and tries it again', async () => {
+    const broken: DiscordBinding = { ...dm, status: 'broken', last_error: 'The relay thread was deleted.' };
+    await create(broken, bot, { ...dm, status: 'active' });
+    const changed = vi.fn();
+    fixture.componentInstance.changed.subscribe(changed);
+    expect(q('discord-dm-broken')?.textContent).toContain('The relay thread was deleted.');
+    expect(q('discord-dm-linked')).toBeNull();
+
+    await fixture.componentInstance.tryAgain(broken);
+
+    expect(discord.updateBinding).toHaveBeenCalledWith('b-dm', { reactivate: true });
+    expect(changed).toHaveBeenCalledWith(expect.objectContaining({ status: 'active' }));
+  });
+
+  it('shows DMs paused when the thread left the sandbox, with the acknowledgement', async () => {
+    await create({ ...dm, chat_sandboxed: false });
+    expect(q('discord-dm-paused')).toBeTruthy();
+    expect(fixture.nativeElement.querySelector('[data-testid=discord-dm-ack]')).toBeTruthy();
+  });
+
+  it('offers no link while the bot cannot connect', async () => {
+    await create(null, { ...bot, status: 'disabled' });
+    expect(q('discord-dm-unavailable')).toBeTruthy();
+    expect(q('discord-dm-start')).toBeNull();
+  });
+
+  it('says a code is waiting after a reload, and offers a new one', async () => {
+    await create(null, { ...bot, dm_link_expires_at: new Date(Date.now() + 5 * 60_000).toISOString() });
+    expect(q('discord-dm-pending')).toBeTruthy();
+    expect(q('discord-dm-start')?.textContent).toContain('New code');
   });
 
   it('labels the DMs as direct messages', () => {

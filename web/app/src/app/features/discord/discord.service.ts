@@ -23,6 +23,8 @@ export interface DiscordBot {
   message_content: boolean;
   status: DiscordBotStatus;
   last_error?: string | null;
+  /** When the pending DM link code stops working; absent when no link is pending. */
+  dm_link_expires_at?: string | null;
   created_at: string;
   updated_at: string;
   invite_url: string;

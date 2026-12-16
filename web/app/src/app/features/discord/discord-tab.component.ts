@@ -228,7 +228,13 @@ interface AccessDraft {
 
           <!-- Direct messages -->
           <div class="border-t border-gray-200 dark:border-gray-700">
-            <app-discord-dm-link [bot]="bot" [binding]="dmBindingFor(bot.id)" (sent)="reload()" (unlinked)="forgetBinding($event)" />
+            <app-discord-dm-link
+              [bot]="bot"
+              [binding]="dmBindingFor(bot.id)"
+              (sent)="reload()"
+              (unlinked)="forgetBinding($event)"
+              (changed)="onBindingChanged($event)"
+            />
           </div>
 
           <!-- Channels -->
@@ -540,6 +546,11 @@ export class DiscordTabComponent implements OnInit {
     return this.bindings().find(b => b.bot_id === botId && b.kind === 'dm') ?? null;
   }
 
+  /** A binding was changed elsewhere (the DM section); show it as the server returned it. */
+  onBindingChanged(updated: DiscordBinding): void {
+    this.replaceBinding(updated);
+  }
+
   /** A binding was removed elsewhere (the DM section). */
   forgetBinding(id: string): void {
     this.bindings.update(list => list.filter(b => b.id !== id));
@@ -611,7 +622,7 @@ export class DiscordTabComponent implements OnInit {
     const ok = await this.confirm.confirm({
       title: 'Remove bot',
       message:
-        'This disconnects all of its channels. The relay threads stay in your thread list. The Discord application itself is not deleted.',
+        'This disconnects all of its channels and unlinks its DMs. The relay threads stay in your thread list. The Discord application itself is not deleted.',
       confirmText: 'Remove',
       type: 'danger',
     });
