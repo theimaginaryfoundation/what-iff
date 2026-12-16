@@ -42,6 +42,7 @@ import { CheckboxComponent } from '../../shared/ui/checkbox/checkbox.component';
 import { ModalComponent } from '../../shared/ui/modal/modal.component';
 import { PasswordFieldComponent } from '../../shared/ui/password-field/password-field.component';
 import { ShieldIconComponent, UserIconComponent } from '../../shared/ui/icons/icons';
+import { LockedModelsDirective, injectModelOptionLabel } from '../../core/plan/locked-models.directive';
 import { TooltipDirective } from '../../shared/ui/tooltip/tooltip.directive';
 import { BackgroundModelsComponent } from './background-models/background-models.component';
 import { DictationModelComponent } from './voice/dictation-model.component';
@@ -64,6 +65,7 @@ import { DeleteAccountSectionComponent } from '../account-deletion/delete-accoun
     UserIconComponent,
     ShieldIconComponent,
     TooltipDirective,
+    LockedModelsDirective,
     ProvidersSectionComponent,
     BackgroundModelsComponent,
     DictationModelComponent,
@@ -138,9 +140,12 @@ export class ProfileSettingsModalComponent {
    */
   readonly hasDefaultModel = computed(() => hasDefaultModel(this.preferences()));
 
+  private readonly lockableLabel = injectModelOptionLabel();
+
   /** A model as the default-model list shows it: with the connection serving it, as the picker does. */
   modelOptionLabel(model: Model): string {
-    return isConnectionGroup(model) && model.connection_name ? `${model.display_name} · ${model.connection_name}` : model.display_name;
+    const name = isConnectionGroup(model) && model.connection_name ? `${model.display_name} · ${model.connection_name}` : model.display_name;
+    return this.lockableLabel(name, model.locked);
   }
   readonly personalities = signal<readonly Personality[]>([]);
   readonly themeMode = signal<ThemeMode>('system');

@@ -27,11 +27,13 @@
 
 - **Schedule interpretation is a utility call:** `Parse` sends a `provider.UtilityRequest` on the simple role through a `provider.UtilityCaller` (the agent), which picks the model and its API.
 - **The model reads, the server counts:** for a repeat schedule the interpreter returns only the interval, the count and an optional start; `Parse` validates them and works out the run times itself.
+- **The plan's interval (ADR 0x062):** `Parse` also refuses a schedule that runs more often than `planlimits` allows, with a `planlimits.JobIntervalError`.
 - **`AgentJobSchedulePreview.ScheduleUpdate`** turns a preview into the `models.AgentJobScheduleUpdate` that `UpdateAgentJobSchedule` saves, so the handler and the agent tool save the same fields.
 
 ## Testing
 
 - `parse_test.go` — cron minimum-interval validation.
+- `parse_plan_test.go` — the plan's interval for cron and repeat schedules.
 - `parse_request_test.go` — `Parse` asks the simple role for the `AgentJobSchedule` structured output (recording `UtilityCaller`).
 - `parse_repeat_test.go` — repeat schedules from the interpreter: the preview's runs, "starting now", bounds, a refusal passed on, and `ScheduleUpdate`.
 - `repeat_test.go` — repeat bounds, first run, preview runs, next run on the grid (paused, missing fields, last run), timezone and DST neutrality, the trigger (grid, overdue, no anchor) and storing the next run on resume.

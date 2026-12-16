@@ -4,6 +4,7 @@ import {
     jobStatusDescription,
     jobStatusLabel,
     jobStatusTone,
+    planHoldNote,
     scheduleFailureReason,
     statusDescription,
     statusLabel,
@@ -78,5 +79,19 @@ describe('job-status.helpers', () => {
         expect(
             jobStatusLabel({ ...repeat, status: 'paused', last_error: 'failed to compute next_run_at: bad interval' }),
         ).toBe('Paused: schedule error');
+    });
+
+    it('shows a job its plan or credits hold back as on hold, not failed', () => {
+        const job = {
+            status: 'active',
+            schedule_type: 'cron',
+            last_error: "Paused: you're out of credits. Runs start again after your credits reset on January 15, 2027.",
+        } as AgentJob;
+        expect(jobStatusLabel(job)).toBe('On hold');
+        expect(jobStatusTone(job)).toBe('warning');
+        expect(jobStatusDescription(job)).toContain("You're out of credits");
+        expect(jobStatusLabel({ ...job, last_error: 'Slowed: your plan runs each job at most once every hour.' })).toBe('Slowed');
+        expect(planHoldNote({ ...job, last_error: 'provider timed out' })).toBeNull();
+        expect(planHoldNote({ ...job, status: 'paused' })).toBeNull();
     });
 });

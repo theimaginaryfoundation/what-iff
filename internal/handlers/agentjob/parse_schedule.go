@@ -67,7 +67,7 @@ func (h *Handler) ParseSchedule(w http.ResponseWriter, r *http.Request) {
 	}
 
 	preview, err := h.scheduleParser.ParseAgentJobSchedule(r.Context(), userID, req.ScheduleInput, tz, now)
-	if handlerutils.RespondIfProviderNotConfigured(w, h.logger, err) || handlerutils.RespondIfUtilityRoleUnavailable(w, h.logger, err) {
+	if handlerutils.RespondIfPlanLimited(w, h.logger, err) || handlerutils.RespondIfProviderNotConfigured(w, h.logger, err) || handlerutils.RespondIfUtilityRoleUnavailable(w, h.logger, err) {
 		return
 	}
 	if err != nil {

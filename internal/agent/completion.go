@@ -25,6 +25,7 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/metering"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"github.com/theimaginaryfoundation/what-iff/internal/openaierr"
+	"github.com/theimaginaryfoundation/what-iff/internal/planlimits"
 	"github.com/theimaginaryfoundation/what-iff/internal/telemetry"
 )
 
@@ -58,7 +59,7 @@ func (e *CompletionCallError) ProviderMessage() string { return e.text }
 
 // Complete makes one completion and records its usage. Errors: models.ErrInvalidCompletionRequest,
 // ErrTurnModelUnavailable (a model the account may not use, or not a chat model),
-// ErrCompletionModelUnreachable, ErrQuotaExceeded (the meter refused), *CompletionCallError (the
+// ErrCompletionModelUnreachable, planlimits.ErrModelNotInPlan, ErrQuotaExceeded (the meter refused), *CompletionCallError (the
 // provider failed), or an internal error.
 func (a *Agent) Complete(ctx context.Context, req models.CompletionRequest) (*models.Completion, error) {
 	if err := req.Validate(); err != nil {
@@ -77,6 +78,9 @@ func (a *Agent) Complete(ctx context.Context, req models.CompletionRequest) (*mo
 	}
 	if m.EffectiveKind() != models.ModelKindChat {
 		return nil, fmt.Errorf("%w: %s is a %s model", ErrTurnModelUnavailable, m.Name, m.EffectiveKind())
+	}
+	if err := planlimits.CheckModel(ctx, req.UserID, m); err != nil {
+		return nil, err
 	}
 	conn, err := a.connectionFor(ctx, req.UserID, m)
 	if err != nil {

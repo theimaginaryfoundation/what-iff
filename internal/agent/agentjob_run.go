@@ -365,7 +365,7 @@ func (a *Agent) handleEphemeralPrompt(
 		qd = a.meter.Check(ctx, userID, chatCtx.modelSubscriptionTier, actionType)
 		if !qd.Allowed {
 			a.recordQuotaRejection(ctx)
-			return nil, fmt.Errorf("%w for user %s", ErrQuotaExceeded, userID)
+			return nil, a.quotaExceeded(ctx, userID)
 		}
 	}
 	chatCtx.meterDecision = qd

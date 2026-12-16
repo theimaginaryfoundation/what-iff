@@ -122,7 +122,10 @@ func (h *Handler) CreateChatMessage(w http.ResponseWriter, r *http.Request) {
 		undoComment()
 		if errors.Is(err, agent.ErrQuotaExceeded) {
 			handlerutils.RespondWithError(w, h.logger, http.StatusTooManyRequests, models.ErrCodeQuotaExceeded,
-				"You've used all of your free trial credits. Please subscribe to continue chatting.", nil)
+				"You're out of credits.", nil)
+			return
+		}
+		if handlerutils.RespondIfPlanLimited(w, h.logger, err) {
 			return
 		}
 		if handlerutils.RespondIfModerationRefused(w, h.logger, err) {
@@ -168,6 +171,9 @@ func (h *Handler) RetryChatMessage(w http.ResponseWriter, r *http.Request) {
 		}
 		if errors.Is(err, agent.ErrRetryNotUserOrigin) {
 			handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Only user messages can be retried", err)
+			return
+		}
+		if handlerutils.RespondIfPlanLimited(w, h.logger, err) {
 			return
 		}
 		if handlerutils.RespondIfModerationRefused(w, h.logger, err) {

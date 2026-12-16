@@ -3,6 +3,7 @@ import { provideZonelessChangeDetection, signal } from '@angular/core';
 
 import { ModelPickerComponent } from './model-picker.component';
 import { Model } from '../../../../core/models/model.model';
+import { PlanUpsell } from '../../../../core/plan/plan-upsell';
 import { ModelFavoritesService } from '../../services/model-favorites.service';
 import { ProviderKeysService } from '../../../../core/services/provider-keys.service';
 import { ProfileSettingsModalService } from '../../../profile-settings/profile-settings-modal.service';
@@ -282,6 +283,30 @@ describe('ModelPickerComponent', () => {
         expect(fixture.componentInstance.activeTier()).toBe(1);
         const names = [...fixture.nativeElement.querySelectorAll('.model-picker__option-name')].map((n: Element) => n.textContent?.trim());
         expect(names).toEqual(['GPT-4o Mini']);
+    });
+
+    it('lists a locked model, says why, and opens the plans instead of choosing it', () => {
+        const upsell = TestBed.inject(PlanUpsell);
+        vi.spyOn(upsell, 'lockedModelNote').mockReturnValue('Opus is available on paid plans.');
+        const openPlans = vi.spyOn(upsell, 'openPlans');
+        const chosen: Model[] = [];
+        fixture.componentInstance.selected.subscribe(model => chosen.push(model));
+        fixture.componentRef.setInput('models', [
+            ...models,
+            { id: 'm4', name: 'opus', display_name: 'Opus', description: '', provider: 'openai', tool_support: true, subscription_tier: 'ultra', locked: true },
+        ]);
+        fixture.nativeElement.querySelector('.model-picker__trigger').click();
+        fixture.detectChanges();
+
+        const rows = [...fixture.nativeElement.querySelectorAll('.model-picker__row')] as HTMLElement[];
+        const opus = rows.find(row => row.textContent?.includes('Opus'))!;
+        expect(opus.querySelector('[role="option"]')?.getAttribute('aria-disabled')).toBe('true');
+        expect(opus.querySelector('[data-testid="model-locked"]')?.getAttribute('aria-label')).toBe('Opus is available on paid plans.');
+        expect(rows.filter(row => row.querySelector('[data-testid="model-locked"]'))).toHaveLength(1);
+
+        (opus.querySelector('[role="option"]') as HTMLButtonElement).click();
+        expect(chosen).toEqual([]);
+        expect(openPlans).toHaveBeenCalledTimes(1);
     });
 });
 

@@ -265,6 +265,9 @@ func (h *Handler) UpdateAgentJob(w http.ResponseWriter, r *http.Request) {
 		}
 
 		preview, err := h.scheduleParser.ParseAgentJobSchedule(r.Context(), userID, scheduleInput, tz, time.Now())
+		if handlerutils.RespondIfPlanLimited(w, h.logger, err) {
+			return
+		}
 		if err != nil {
 			handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Failed to interpret schedule", err)
 			return

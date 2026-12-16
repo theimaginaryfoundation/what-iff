@@ -1,6 +1,7 @@
 import { CommonModule } from '@angular/common';
 import { ChangeDetectionStrategy, Component, ElementRef, computed, inject, input, output, signal } from '@angular/core';
 
+import { PlanUpsell } from '../../../../core/plan/plan-upsell';
 import { Model } from '../../../../core/models/model.model';
 import {
   compareModelsByName,
@@ -19,7 +20,7 @@ import { ProviderKeysService } from '../../../../core/services/provider-keys.ser
 import { ProfileSettingsModalService } from '../../../profile-settings/profile-settings-modal.service';
 import { ModelFavoritesService } from '../../services/model-favorites.service';
 import { listenForOutsideClick } from '../../../../shared/ui/helpers/outside-click.helpers';
-import { EyeOffIconComponent } from '../../../../shared/ui/icons/icons';
+import { EyeOffIconComponent, InfoIconComponent } from '../../../../shared/ui/icons/icons';
 import { TooltipDirective } from '../../../../shared/ui/tooltip/tooltip.directive';
 
 type VendorStep = 'vendor' | 'model';
@@ -31,7 +32,7 @@ type ViewMode = 'favorites' | 'vendor' | 'tier';
 @Component({
   selector: 'app-model-picker',
   standalone: true,
-  imports: [CommonModule, EyeOffIconComponent, TooltipDirective],
+  imports: [CommonModule, EyeOffIconComponent, InfoIconComponent, TooltipDirective],
   template: `
     <div class="model-picker">
       <button
@@ -174,12 +175,17 @@ type ViewMode = 'favorites' | 'vendor' | 'tier';
     </div>
 
     <ng-template #modelRow let-model>
-      <div class="model-picker__row" [class.model-picker__row--selected]="model.id === selectedId()">
+      <div
+        class="model-picker__row"
+        [class.model-picker__row--selected]="model.id === selectedId()"
+        [class.model-picker__row--locked]="model.locked"
+      >
         <button
           type="button"
           role="option"
           class="model-picker__option"
           [attr.aria-selected]="model.id === selectedId()"
+          [attr.aria-disabled]="model.locked ? true : null"
           (click)="choose(model)"
         >
           <span class="model-picker__option-name" [uiTooltip]="model.display_name" truncatedOnly>{{ model.display_name }}</span>
@@ -194,6 +200,17 @@ type ViewMode = 'favorites' | 'vendor' | 'tier';
           }
           @if (tierLabel(model); as tier) {
             <span class="model-picker__tier" [uiTooltip]="tierTooltip(model)">{{ tier }}</span>
+          }
+          @if (model.locked) {
+            <span
+              class="model-picker__locked"
+              role="img"
+              data-testid="model-locked"
+              [attr.aria-label]="lockedNote(model)"
+              [uiTooltip]="lockedNote(model)"
+            >
+              <ui-info-icon [size]="14" />
+            </span>
           }
         </button>
         <button
@@ -459,6 +476,18 @@ type ViewMode = 'favorites' | 'vendor' | 'tier';
       letter-spacing: 0.02em;
     }
 
+    .model-picker__row--locked .model-picker__option-name,
+    .model-picker__row--locked .model-picker__tier,
+    .model-picker__row--locked .model-picker__source {
+      opacity: 0.5;
+    }
+
+    .model-picker__locked {
+      color: var(--color-text-muted);
+      display: inline-flex;
+      flex-shrink: 0;
+    }
+
     .model-picker__vendor:hover,
     .model-picker__back:hover {
       background: var(--color-surface-muted);
@@ -471,6 +500,7 @@ export class ModelPickerComponent {
   private readonly favoritesService = inject(ModelFavoritesService);
   private readonly providerKeys = inject(ProviderKeysService);
   private readonly settings = inject(ProfileSettingsModalService);
+  private readonly upsell = inject(PlanUpsell);
 
   /** Accounts that bring their own keys choose their models; elsewhere the deployment does. */
   readonly canChooseModels = computed(() => this.providerKeys.accountsSupplyKeys());
@@ -640,7 +670,17 @@ export class ModelPickerComponent {
     this.backToProviders();
   }
 
+  lockedNote(model: Model): string {
+    return this.upsell.lockedModelNote(model);
+  }
+
+  /** A model the plan does not include opens the plans instead: on a phone there is no tooltip. */
   choose(model: Model): void {
+    if (model.locked) {
+      this.close();
+      this.upsell.openPlans();
+      return;
+    }
     this.selected.emit(model);
     this.close();
   }

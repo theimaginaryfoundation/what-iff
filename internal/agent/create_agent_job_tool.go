@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/theimaginaryfoundation/what-iff/internal/agentjobs/schedule"
-	"github.com/theimaginaryfoundation/what-iff/internal/featuregate"
 	"github.com/theimaginaryfoundation/what-iff/internal/middleware"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"github.com/theimaginaryfoundation/what-iff/internal/modeltypes"
@@ -72,12 +71,6 @@ func (a *Agent) createAgentJobTool(ctx context.Context, chat *models.Chat, args 
 		return marshalAgentJobToolResult(createAgentJobToolResult{
 			Success: false,
 			Error:   sandboxedAgentJobNote,
-		})
-	}
-	if !featuregate.IsEntitled(ctx, chat.UserID) {
-		return marshalAgentJobToolResult(createAgentJobToolResult{
-			Success: false,
-			Error:   "agent jobs are not available for this account",
 		})
 	}
 	scheduleInput := strings.TrimSpace(toolArgs.ScheduleInput)

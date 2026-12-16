@@ -12,6 +12,7 @@ import { extraHttpInterceptors } from './extensions/http-interceptors';
 import { ExternalAuthProvider } from './core/auth/external-auth.provider';
 import { externalAuthProviders } from './extensions/external-auth.providers';
 import { chatSendGateProviders } from './extensions/chat-send-gate.providers';
+import { planUpsellProviders } from './extensions/plan-upsell.providers';
 import { accessGateProviders } from './extensions/access-gate.providers';
 import { integrationTabProviders } from './extensions/integration-tabs.providers';
 import { threadAutomationProviders } from './extensions/thread-automations.providers';
@@ -34,6 +35,7 @@ export const appConfig: ApplicationConfig = {
     }),
     ...externalAuthProviders,
     ...chatSendGateProviders,
+    ...planUpsellProviders,
     ...accessGateProviders,
     ...integrationTabProviders,
     ...threadAutomationProviders,

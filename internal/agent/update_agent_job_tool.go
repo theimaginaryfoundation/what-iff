@@ -12,7 +12,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/theimaginaryfoundation/what-iff/internal/agentjobs/schedule"
 	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
-	"github.com/theimaginaryfoundation/what-iff/internal/featuregate"
 	"github.com/theimaginaryfoundation/what-iff/internal/middleware"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"github.com/theimaginaryfoundation/what-iff/internal/modeltypes"
@@ -119,9 +118,6 @@ func (u *agentJobUpdater) update(ctx context.Context, chat *models.Chat, args []
 	// skills and MCP servers. The tool is not offered in a sandbox; this refuses a call anyway.
 	if chat.IsSandboxed() {
 		return fail(sandboxedAgentJobNote)
-	}
-	if !featuregate.IsEntitled(ctx, chat.UserID) {
-		return fail("agent jobs are not available for this account")
 	}
 
 	var a updateAgentJobToolArgs

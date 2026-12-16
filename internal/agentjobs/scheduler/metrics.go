@@ -16,6 +16,7 @@ const (
 	runOutcomeSkippedInactive   = "skipped_inactive"
 	runOutcomeSkippedCongestion = "skipped_congestion"
 	runOutcomeSkippedNeedsValue = "skipped_needs_values" // a parameter has no value (ADR 0x044)
+	runOutcomeSkippedPlan       = "skipped_plan"         // out of credits, or not on the plan (ADR 0x062)
 	runOutcomeDeferred          = "deferred"
 	runOutcomeLoadFailed        = "load_failed"
 	runOutcomeChatResolveFailed = "chat_resolve_failed"

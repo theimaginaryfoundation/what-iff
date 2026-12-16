@@ -51,6 +51,12 @@ const (
 	// define their own copies; those collapse onto these in phase 2.
 	ErrCodeMessageTooLong = "message_too_long"
 	ErrCodeQuotaExceeded  = "quota_exceeded"
+	// ErrCodeModelNotInPlan is a model the account's plan does not include (ADR 0x062). Answered
+	// with 403. Unlike quota_exceeded, waiting does not help: another model or another plan does.
+	ErrCodeModelNotInPlan = "model_not_in_plan"
+	// ErrCodeJobIntervalNotInPlan is a job schedule that runs more often than the account's plan
+	// allows (ADR 0x062). Answered with 403.
+	ErrCodeJobIntervalNotInPlan = "job_interval_not_in_plan"
 	// ErrCodeModelWrongKind is a model chosen for a use its kind doesn't serve: a voice
 	// or dictation model for chat, or a chat model for dictation (ADR 0x052).
 	ErrCodeModelWrongKind = "model_wrong_kind"
@@ -189,6 +195,8 @@ var AllErrorCodes = []string{
 	// Specific — stable contracts clients may branch on.
 	ErrCodeMessageTooLong,
 	ErrCodeQuotaExceeded,
+	ErrCodeModelNotInPlan,
+	ErrCodeJobIntervalNotInPlan,
 	ErrCodeSystemPromptTooLong,
 	ErrCodeBuzzTermsRequired,
 	ErrCodeProviderNotConfigured,

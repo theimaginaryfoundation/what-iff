@@ -22,6 +22,7 @@ import {
   REASONING_EFFORT_OPTIONS,
   ReasoningEffortUpdate,
 } from '../../../core/models/turn-settings.model';
+import { LockedModelsDirective, injectModelOptionLabel } from '../../../core/plan/locked-models.directive';
 import { HelpHintComponent } from '../../../shared/ui/help-hint/help-hint.component';
 import { TooltipDirective } from '../../../shared/ui/tooltip/tooltip.directive';
 import {
@@ -59,7 +60,7 @@ interface JobFormSnapshot {
 @Component({
   selector: 'app-job-form',
   standalone: true,
-  imports: [FormsModule, HelpHintComponent, JobParametersComponent, TooltipDirective],
+  imports: [FormsModule, HelpHintComponent, JobParametersComponent, TooltipDirective, LockedModelsDirective],
   templateUrl: './job-form.component.html',
   styleUrl: './job-form.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -69,6 +70,7 @@ export class JobFormComponent {
   readonly createMode = input(false);
   readonly chats = input<Chat[]>([]);
   readonly personalities = input<Personality[]>([]);
+  readonly modelLabel = injectModelOptionLabel();
   readonly models = input<Model[]>([]);
   readonly saving = input(false);
   readonly preview = input<AgentJobSchedulePreview | null>(null);
