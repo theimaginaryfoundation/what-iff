@@ -87,6 +87,10 @@ const (
 	DiscordBindingDM      DiscordBindingKind = "dm"
 )
 
+// RelayPlatformDiscordDM is the relay platform of the owner's own Discord DM thread
+// (datastore.RelayPlatformForChat), which picks the DM wording of the memory extraction note.
+const RelayPlatformDiscordDM = "Discord DM"
+
 // DiscordBinding ties one channel, seen by one bot, to a relay thread.
 type DiscordBinding struct {
 	ID             uuid.UUID          `json:"id"`

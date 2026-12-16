@@ -1020,7 +1020,7 @@ func (d *Datastore) RelayPlatformForChat(ctx context.Context, userID, chatID uui
 	for _, p := range []struct {
 		name  string
 		bound func(context.Context, *ent.Client, uuid.UUID, uuid.UUID) (bool, error)
-	}{{"Buzz", externalBuzzChat}, {"Slack", externalSlackChat}, {"Discord DM", externalDiscordDMChat}, {"Discord", externalDiscordChat}} {
+	}{{"Buzz", externalBuzzChat}, {"Slack", externalSlackChat}, {models.RelayPlatformDiscordDM, externalDiscordDMChat}, {"Discord", externalDiscordChat}} {
 		ok, err := p.bound(ctx, d.dbClient, userID, chatID)
 		if err != nil {
 			return "", err

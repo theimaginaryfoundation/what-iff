@@ -12,10 +12,12 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"github.com/theimaginaryfoundation/what-iff/internal/plugins"
 	"github.com/theimaginaryfoundation/what-iff/internal/replyhook"
 	"go.uber.org/zap"
+	"go.uber.org/zap/zaptest/observer"
 )
 
 // fakeStore is an in-memory Store for one owner.
@@ -39,6 +41,7 @@ type fakeStore struct {
 	dmCode       string
 	dmBot        models.DiscordBotCredentials
 	bindErr      error // returned by CreateDiscordBinding
+	redeemErr    error // returned by RedeemDiscordDMLink in place of its own answer
 	createdChats []models.Chat
 	deletedChats []uuid.UUID
 }
@@ -257,8 +260,11 @@ func (f *fakeStore) TouchDiscordBinding(context.Context, uuid.UUID) error { retu
 func (f *fakeStore) RedeemDiscordDMLink(_ context.Context, botID uuid.UUID, code string) (*models.DiscordBotCredentials, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.redeemErr != nil {
+		return nil, f.redeemErr
+	}
 	if f.dmCode == "" || code != f.dmCode || botID != f.dmBot.ID {
-		return nil, errors.New("invalid code")
+		return nil, datastore.ErrDiscordDMLinkInvalid
 	}
 	f.dmCode = ""
 	bot := f.dmBot
@@ -1073,6 +1079,21 @@ func TestUnlinkedDMsAndOtherPeopleGetNothing(t *testing.T) {
 	h.svc.HandleInbound(h.ctx, h.target.Bot.ID, testBotUser, stranger)
 	assert.Len(t, h.discord.allPosts(), 1, "only the link notice")
 	assert.Empty(t, h.turns.started(), "nobody else's DM starts a turn")
+}
+
+func TestAStoreErrorWhileCheckingACodeIsLoggedButNotAnswered(t *testing.T) {
+	h := newHarness(t)
+	core, logs := observer.New(zap.WarnLevel)
+	h.svc.Logger = zap.New(core)
+	h.startDMLink("Code123")
+	h.store.redeemErr = errors.New("database down")
+
+	h.svc.HandleInbound(h.ctx, h.target.Bot.ID, testBotUser, dm("m1", "333", "Code123"))
+	h.svc.HandleInbound(h.ctx, h.target.Bot.ID, testBotUser, dm("m2", "333", "hello"))
+
+	assert.Empty(t, h.discord.allPosts(), "no reply either way, so a stranger learns nothing")
+	assert.Nil(t, h.store.dmBinding())
+	assert.Equal(t, 2, logs.FilterMessage("discord relay: check a DM against the link code").Len(), "the store error is logged")
 }
 
 func TestADMLinkThatCannotBeSavedRemovesItsThreadAndSaysSo(t *testing.T) {

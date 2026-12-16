@@ -2,8 +2,10 @@ package discordrelay
 
 import (
 	"context"
+	"errors"
 
 	"github.com/google/uuid"
+	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"go.uber.org/zap"
 )
@@ -31,12 +33,17 @@ func (s *Service) linkDirectMessage(ctx context.Context, botID uuid.UUID, msg In
 	if msg.AuthorIsBot {
 		return
 	}
+	log := s.Logger.With(zap.String("bot_id", botID.String()))
 	bot, err := s.Store.RedeemDiscordDMLink(ctx, botID, msg.Content)
 	if err != nil {
-		// A wrong or expired code, or any other DM: nothing to do.
+		// A wrong or expired code, or any other DM, is the common case: nothing to do. Anything
+		// else (the database unreachable, say) is logged for the operator; the DM still gets no
+		// reply, so a stranger learns nothing either way.
+		if !errors.Is(err, datastore.ErrDiscordDMLinkInvalid) {
+			log.Warn("discord relay: check a DM against the link code", zap.Error(err))
+		}
 		return
 	}
-	log := s.Logger.With(zap.String("bot_id", botID.String()))
 	// Sandboxed like a channel's relay thread (discordplugin createBinding): it reads only itself.
 	chat, err := s.Store.CreateChat(ctx, bot.OwnerID, models.Chat{
 		Name:          DMThreadName,
