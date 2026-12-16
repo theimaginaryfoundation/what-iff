@@ -343,6 +343,13 @@ func TestToInboundMapsAMessage(t *testing.T) {
 	}, in)
 }
 
+func TestToInboundMarksDirectMessages(t *testing.T) {
+	dm := ToInbound(nil, &discordgo.Message{ID: "m", ChannelID: "dm", Content: "hi", Author: &discordgo.User{ID: "222", Username: "alice"}})
+	assert.True(t, dm.DirectMessage, "a message without a server is a DM")
+	server := ToInbound(nil, &discordgo.Message{ID: "m", GuildID: "g", ChannelID: "c", Content: "hi", Author: &discordgo.User{ID: "222", Username: "alice"}})
+	assert.False(t, server.DirectMessage)
+}
+
 func TestToInboundCarriesAttachments(t *testing.T) {
 	m := &discordgo.Message{
 		ID: "m", ChannelID: "c", Content: "<@111> look",

@@ -35,6 +35,12 @@ type fakeStore struct {
 	withdrawn  []uuid.UUID // bindings whose "not sandboxed" acknowledgement was withdrawn
 	recorded   int         // links recorded, for their created_at order
 	renames    []string    // "botID/channelID=name"
+	// The owner's DM link: the pending code ("" = none), the bot it links, and what linking made.
+	dmCode       string
+	dmBot        models.DiscordBotCredentials
+	bindErr      error // returned by CreateDiscordBinding
+	createdChats []models.Chat
+	deletedChats []uuid.UUID
 }
 
 func newFakeStore(owner uuid.UUID) *fakeStore {
@@ -247,6 +253,56 @@ func (f *fakeStore) SetDiscordBotStatus(_ context.Context, id uuid.UUID, st mode
 }
 
 func (f *fakeStore) TouchDiscordBinding(context.Context, uuid.UUID) error { return nil }
+
+func (f *fakeStore) RedeemDiscordDMLink(_ context.Context, botID uuid.UUID, code string) (*models.DiscordBotCredentials, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.dmCode == "" || code != f.dmCode || botID != f.dmBot.ID {
+		return nil, errors.New("invalid code")
+	}
+	f.dmCode = ""
+	bot := f.dmBot
+	return &bot, nil
+}
+
+func (f *fakeStore) CreateChat(_ context.Context, _ uuid.UUID, chat models.Chat) (*models.Chat, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	chat.ID = uuid.New()
+	f.createdChats = append(f.createdChats, chat)
+	return &chat, nil
+}
+
+func (f *fakeStore) CreateDiscordBinding(_ context.Context, _, botID uuid.UUID, in models.DiscordBindingCreate) (*models.DiscordBinding, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.bindErr != nil {
+		return nil, f.bindErr
+	}
+	b := models.DiscordBinding{ID: uuid.New(), BotID: botID, ChatID: in.ChatID, Kind: in.Kind, ChannelID: in.ChannelID,
+		InboundEnabled: in.InboundEnabled, AllowUserIDs: in.AllowUserIDs, Status: models.DiscordBindingActive}
+	f.targets[b.ID] = &models.DiscordBindingTarget{Binding: b, Bot: f.dmBot}
+	return &b, nil
+}
+
+func (f *fakeStore) DeleteChat(_ context.Context, _, id uuid.UUID) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.deletedChats = append(f.deletedChats, id)
+	return nil
+}
+
+func (f *fakeStore) dmBinding() *models.DiscordBinding {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, t := range f.targets {
+		if t.Binding.Kind == models.DiscordBindingDM {
+			b := t.Binding
+			return &b
+		}
+	}
+	return nil
+}
 
 func (f *fakeStore) GetChatMessage(_ context.Context, _ uuid.UUID, id uuid.UUID) (*models.ChatMessage, error) {
 	f.mu.Lock()
@@ -962,4 +1018,71 @@ func TestARenamedChannelIsRecordedOnTheBinding(t *testing.T) {
 	h.store.mu.Lock()
 	assert.Len(t, h.store.renames, 1, "an unchanged name writes nothing")
 	h.store.mu.Unlock()
+}
+
+// dm is a message in a DM with the bot, in the DM channel "dm".
+func dm(id, authorID, content string) InboundMessage {
+	return InboundMessage{ID: id, ChannelID: "dm", DirectMessage: true, AuthorID: authorID, AuthorName: "bob", Content: content}
+}
+
+// startDMLink gives the harness bot a pending DM link code, as the app does.
+func (h *harness) startDMLink(code string) {
+	h.store.mu.Lock()
+	defer h.store.mu.Unlock()
+	h.store.dmCode = code
+	h.store.dmBot = h.target.Bot
+}
+
+func TestTheOwnersCodeLinksTheirDMsAndLaterDMsStartTurns(t *testing.T) {
+	h := newHarness(t)
+	h.startDMLink("Code123")
+
+	h.svc.HandleInbound(h.ctx, h.target.Bot.ID, testBotUser, dm("m1", "333", "Code123"))
+
+	b := h.store.dmBinding()
+	require.NotNil(t, b, "the code links the DM")
+	assert.Equal(t, "dm", b.ChannelID)
+	assert.Equal(t, []string{"333"}, b.AllowUserIDs, "only the sender of the code")
+	require.Len(t, h.store.createdChats, 1)
+	assert.Equal(t, models.ContextScopeSandbox, h.store.createdChats[0].ContextScope)
+	assert.Equal(t, DMThreadName, h.store.createdChats[0].Name)
+	assert.Equal(t, []post{{channel: "dm", replyTo: "m1", parts: []string{NoticeDMLinked}}}, h.discord.allPosts())
+	assert.Empty(t, h.turns.started(), "the code itself starts no turn")
+
+	h.svc.HandleInbound(h.ctx, h.target.Bot.ID, testBotUser, dm("m2", "333", "hi there"))
+	require.Eventually(t, func() bool { return len(h.turns.started()) == 1 }, time.Second, 5*time.Millisecond)
+	turn := h.turns.started()[0]
+	assert.Equal(t, b.ChatID, turn.Message.ChatID)
+	assert.Equal(t, "bob (Discord DM): hi there", turn.Message.Message)
+}
+
+func TestUnlinkedDMsAndOtherPeopleGetNothing(t *testing.T) {
+	h := newHarness(t)
+
+	h.svc.HandleInbound(h.ctx, h.target.Bot.ID, testBotUser, dm("m1", "333", "hello"))
+	h.startDMLink("Code123")
+	h.svc.HandleInbound(h.ctx, h.target.Bot.ID, testBotUser, dm("m2", "333", "Wrong12"))
+	assert.Nil(t, h.store.dmBinding())
+	assert.Empty(t, h.discord.allPosts(), "no reply to a wrong code or an unlinked DM")
+
+	h.svc.HandleInbound(h.ctx, h.target.Bot.ID, testBotUser, dm("m3", "333", "Code123"))
+	require.NotNil(t, h.store.dmBinding())
+	h.svc.HandleInbound(h.ctx, h.target.Bot.ID, testBotUser, dm("m4", "444", "let me in"))
+	stranger := dm("m5", "444", "Code123")
+	stranger.ChannelID = "dm-444"
+	h.svc.HandleInbound(h.ctx, h.target.Bot.ID, testBotUser, stranger)
+	assert.Len(t, h.discord.allPosts(), 1, "only the link notice")
+	assert.Empty(t, h.turns.started(), "nobody else's DM starts a turn")
+}
+
+func TestADMLinkThatCannotBeSavedRemovesItsThreadAndSaysSo(t *testing.T) {
+	h := newHarness(t)
+	h.startDMLink("Code123")
+	h.store.bindErr = errors.New("database down")
+
+	h.svc.HandleInbound(h.ctx, h.target.Bot.ID, testBotUser, dm("m1", "333", "Code123"))
+
+	require.Len(t, h.store.createdChats, 1)
+	assert.Equal(t, []uuid.UUID{h.store.createdChats[0].ID}, h.store.deletedChats)
+	assert.Equal(t, []post{{channel: "dm", replyTo: "m1", parts: []string{NoticeDMLinkFailed}}}, h.discord.allPosts())
 }

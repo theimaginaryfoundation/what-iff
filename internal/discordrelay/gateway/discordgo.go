@@ -12,10 +12,11 @@ import (
 )
 
 // baseIntents are what every bot connection asks for: guild metadata (so thread
-// parents resolve from the state cache) and guild messages. Without the
-// privileged Message Content intent Discord still sends the content of messages
-// that mention the bot, which is the main trigger.
-const baseIntents = discordgo.IntentsGuilds | discordgo.IntentsGuildMessages
+// parents resolve from the state cache), guild messages, and direct messages (for the
+// owner's linked DMs). Without the privileged Message Content intent Discord still
+// sends the content of messages that mention the bot, which is the main trigger, and of
+// every DM.
+const baseIntents = discordgo.IntentsGuilds | discordgo.IntentsGuildMessages | discordgo.IntentsDirectMessages
 
 // DiscordgoDialer opens real Gateway connections with discordgo.
 func DiscordgoDialer(logger *zap.Logger) Dialer {
@@ -109,8 +110,10 @@ func ToInbound(s *discordgo.Session, m *discordgo.Message) discordrelay.InboundM
 		ID:        m.ID,
 		GuildID:   m.GuildID,
 		ChannelID: m.ChannelID,
-		WebhookID: m.WebhookID,
-		Content:   m.Content,
+		// Only a DM has no server.
+		DirectMessage: m.GuildID == "",
+		WebhookID:     m.WebhookID,
+		Content:       m.Content,
 	}
 	if m.Author != nil {
 		in.AuthorID = m.Author.ID
