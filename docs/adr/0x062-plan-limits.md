@@ -46,7 +46,11 @@ The core knows nothing about plan names, prices or how to upgrade.
   It runs on the owner's key.
 - **Image quality is lowered, not refused.**
   The tool's result says so, so the model can tell the user instead of claiming the quality it asked for.
+  Where accounts bring their own provider keys, the image is made on the owner's key and no limit applies.
 - **Job frequency is checked when a schedule is saved**, and again when a run is due, for jobs saved on a plan that allowed more.
+  Only a job whose own schedule is too frequent is slowed.
+- **Run now is not limited by the interval, on purpose.**
+  It is one run the user asked for; it still needs credits and still counts towards the limit on runs in a short window.
 
 Refusals are `403 model_not_in_plan` and `403 job_interval_not_in_plan`.
 They are not `429`, because a client that retries later gets the same answer.

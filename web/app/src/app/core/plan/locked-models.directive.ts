@@ -8,9 +8,13 @@ export interface LockableOption {
   locked?: boolean;
 }
 
-/** Option text for a model in a `<select>`, marking one the plan does not include. */
-export function lockedOptionLabel(label: string, locked: boolean | undefined): string {
-  return locked ? `${label} (paid plans)` : label;
+/**
+ * Option text for a model in a `<select>`, marking one the plan does not include in the build's own
+ * words. Call it where `inject` works, such as a field initializer.
+ */
+export function injectModelOptionLabel(): (label: string, locked: boolean | undefined) => string {
+  const upsell = inject(PlanUpsell);
+  return (label, locked) => (locked ? upsell.lockedOptionLabel(label) : label);
 }
 
 /**

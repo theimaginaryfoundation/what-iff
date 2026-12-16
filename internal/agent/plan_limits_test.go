@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"github.com/theimaginaryfoundation/what-iff/internal/planlimits"
+	"github.com/theimaginaryfoundation/what-iff/internal/providerkeys"
 	"go.uber.org/zap"
 )
 
@@ -92,9 +93,10 @@ func TestPlanLimits_ImageQuality(t *testing.T) {
 		_, _ = w.Write([]byte(imagesSuccessBody("aGVsbG8=")))
 	})
 	defer srv.Close()
+	var keys providerkeys.Resolver
 	run := func(t *testing.T, quality string) (generateImageToolResult, *recordingMeter) {
 		meter := &recordingMeter{allow: true}
-		a := &Agent{logger: zap.NewNop(), OpenAIProvider: newHTTPTestOpenAIProvider(srv.URL), meter: meter}
+		a := &Agent{logger: zap.NewNop(), keyResolver: keys, OpenAIProvider: newHTTPTestOpenAIProvider(srv.URL), meter: meter}
 		args, err := json.Marshal(generateImageToolArgs{Prompt: "a cat", Quality: &quality})
 		require.NoError(t, err)
 		out, _, err := a.generateImageTool(context.Background(), &models.Chat{UserID: uuid.New(), ID: uuid.New()}, args)
@@ -114,6 +116,13 @@ func TestPlanLimits_ImageQuality(t *testing.T) {
 	res, _ = run(t, "low")
 	require.Equal(t, "low", res.Quality)
 	require.Empty(t, res.QualityNote)
+
+	// Where accounts bring their own keys the image is made on the owner's key, so no plan limits it.
+	keys = perCallerKeys{keys: map[models.ModelProvider]string{models.ModelProviderOpenAI: "k"}}
+	res, _ = run(t, "high")
+	require.Equal(t, "high", asked)
+	require.Empty(t, res.QualityNote)
+	keys = nil
 
 	linkPlan(t, fixedPlan{err: errors.New("db down")})
 	res, meter = run(t, "high")

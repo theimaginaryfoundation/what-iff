@@ -26,6 +26,7 @@
 - **Schedule failure on a recurring job:** if the next run can't be computed, the job is paused and `last_error` is prefixed with `ScheduleErrorMarker` (`job.go`).
   A user pause clears `last_error`, so paused + marker is how the web app (`scheduleFailureReason` in `job-status.helpers.ts`) shows "Paused: schedule error" with the reason instead of a plain pause.
 - **Runs the plan or credits refuse (`plan.go`, [ADR 0x062](../../../docs/adr/0x062-plan-limits.md)):** a recurring job that is out of credits, uses a model the plan lacks, or comes round sooner than the plan allows is skipped, not failed: it stays active, the run is not counted, and the next run is stored as usual.
+  Only a job whose own schedule is more frequent than the plan allows is slowed, so a run made by hand (which also moves `last_run_at`) never costs a daily job its next run.
   `last_error` keeps the reason, starting with `SkippedRunMarker` or `SlowedRunMarker`, which the web app matches (`job-status.helpers.ts`) to show "On hold" or "Slowed".
   The owner is told once, when the stored reason changes; the out-of-credits reason names the reset date, so next month's pause is told again.
   One-off jobs have no later run, so they fail.

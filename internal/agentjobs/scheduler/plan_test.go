@@ -104,6 +104,22 @@ func TestSkipForPlanInterval(t *testing.T) {
 	}
 }
 
+// A run made by hand also moves last_run_at. It must not cost a job whose schedule the plan allows
+// its next scheduled run.
+func TestSkipForPlanInterval_AfterARunMadeByHand(t *testing.T) {
+	linkPlan(t, hourlyPlan{})
+	nine := time.Date(2026, 12, 17, 9, 0, 0, 0, time.UTC)
+	byHand := nine.Add(-30 * time.Minute)
+	daily, hourly, half := cronJob("0 0 9 * * ?"), cronJob("0 0 * * * ?"), cronJob("0 0/30 * * * ?")
+	for job, want := range map[*models.AgentJob]bool{daily: false, hourly: false, half: true} {
+		job.LastRunAt = &byHand
+		ds := &congestionStoreStub{}
+		m := &Manager{ds: ds, logger: zap.NewNop()}
+		require.Equal(t, want, m.skipForPlanInterval(context.Background(), uuid.New(), uuid.New(), job, nine), *job.Schedule)
+		require.Equal(t, want, len(ds.messages) == 1, *job.Schedule)
+	}
+}
+
 func TestPlanIntervalNote(t *testing.T) {
 	linkPlan(t, hourlyPlan{})
 	m := &Manager{ds: &congestionStoreStub{}, logger: zap.NewNop()}
@@ -111,6 +127,7 @@ func TestPlanIntervalNote(t *testing.T) {
 		return m.planIntervalNote(context.Background(), uuid.New(), j, time.Now())
 	}
 	require.Contains(t, note(cronJob("0 0/30 * * * ?")), "once every hour")
+	require.Contains(t, slowedReason(2*time.Hour), "once every 2 hours")
 	require.Empty(t, note(cronJob("0 0 * * * ?")))
 	require.Empty(t, note(&models.AgentJob{ScheduleType: models.AgentJobScheduleTypeAt}))
 }

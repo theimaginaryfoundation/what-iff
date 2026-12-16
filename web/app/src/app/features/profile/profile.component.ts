@@ -17,7 +17,7 @@ import { Personality } from '../../core/models/personality.model';
 import { NULL_PERSONALITY_ID } from '../../core/constants/app.constants';
 import { ExternalAuthProvider } from '../../core/auth/external-auth.provider';
 import { listTimezones } from '../../core/utils/timezone.helpers';
-import { LockedModelsDirective, lockedOptionLabel } from '../../core/plan/locked-models.directive';
+import { LockedModelsDirective, injectModelOptionLabel } from '../../core/plan/locked-models.directive';
 import { PasswordFieldComponent } from '../../shared/ui/password-field/password-field.component';
 
 @Component({
@@ -57,7 +57,7 @@ export class ProfileComponent implements OnInit {
   currentUser = signal<UserResponse | null>(null);
   currentPreferences = signal<UserPreferences | null>(null);
   models = signal<Model[]>([]);
-  readonly modelLabel = lockedOptionLabel;
+  readonly modelLabel = injectModelOptionLabel();
   personalities = signal<Personality[]>([]);
   /** IANA timezone identifiers for the timezone selector */
   timezones = signal<string[]>([]);

@@ -60,6 +60,9 @@ func (m *Manager) skipForPlan(ctx context.Context, userID, chatID uuid.UUID, job
 // skipForPlanInterval skips a scheduled run that comes sooner after the last one than the plan
 // allows, and reports whether it did. Saving a schedule is checked too (schedule.Parse); this covers
 // a job made on a plan that allowed more. A plan that cannot be looked up skips nothing.
+//
+// Only a schedule that is itself too frequent is slowed. The last run may have been made by hand, and
+// that must not cost a daily job its run for the day.
 func (m *Manager) skipForPlanInterval(ctx context.Context, userID, chatID uuid.UUID, job *models.AgentJob, runAt time.Time) bool {
 	limits, err := planlimits.For(ctx, userID)
 	if err != nil {
@@ -69,24 +72,32 @@ func (m *Manager) skipForPlanInterval(ctx context.Context, userID, chatID uuid.U
 	if limits.MinJobInterval <= 0 || job.LastRunAt == nil || runAt.Sub(*job.LastRunAt) >= limits.MinJobInterval-planIntervalSlack {
 		return false
 	}
+	if !scheduleTooOften(limits, job, runAt) {
+		return false
+	}
 	m.recordPlanSkip(ctx, userID, chatID, job, runAt, slowedReason(limits.MinJobInterval))
 	return true
 }
 
 func slowedReason(interval time.Duration) string {
-	every := "hour"
-	if interval != time.Hour {
-		every = fmt.Sprintf("%d minutes", int(interval/time.Minute))
-	}
-	return fmt.Sprintf("%syour plan runs each job at most once every %s, so some scheduled runs are skipped.", SlowedRunMarker, every)
+	return fmt.Sprintf("%syour plan runs each job at most once every %s, so some scheduled runs are skipped.", SlowedRunMarker, planlimits.IntervalText(interval))
 }
 
 // planIntervalNote is the note a job keeps after a run that worked, when its schedule asks for more
 // runs than the plan allows; "" otherwise.
 func (m *Manager) planIntervalNote(ctx context.Context, userID uuid.UUID, job *models.AgentJob, after time.Time) string {
 	limits, err := planlimits.For(ctx, userID)
-	if err != nil || limits.MinJobInterval <= 0 {
+	if err != nil || !scheduleTooOften(limits, job, after) {
 		return ""
+	}
+	return slowedReason(limits.MinJobInterval)
+}
+
+// scheduleTooOften reports whether the job's own schedule asks for more runs than the plan allows.
+// A schedule whose times cannot be worked out does not.
+func scheduleTooOften(limits planlimits.Limits, job *models.AgentJob, after time.Time) bool {
+	if limits.MinJobInterval <= 0 {
+		return false
 	}
 	var gap time.Duration
 	switch job.ScheduleType {
@@ -95,18 +106,15 @@ func (m *Manager) planIntervalNote(ctx context.Context, userID uuid.UUID, job *m
 	case models.AgentJobScheduleTypeCron:
 		trigger, err := buildTrigger(*job, after)
 		if err != nil {
-			return ""
+			return false
 		}
 		if gap, err = minimumTriggerInterval(trigger, after, schedulerRecurrenceSampleRuns); err != nil {
-			return ""
+			return false
 		}
 	default:
-		return ""
+		return false
 	}
-	if limits.CheckJobInterval(gap) == nil {
-		return ""
-	}
-	return slowedReason(limits.MinJobInterval)
+	return limits.CheckJobInterval(gap) != nil
 }
 
 // recordPlanSkip stores the reason and the job's next run, and tells the owner when it is new.

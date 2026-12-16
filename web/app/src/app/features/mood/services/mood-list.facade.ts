@@ -11,7 +11,7 @@ import { ConfirmationService } from '../../../core/services/confirmation.service
 import { ImageGalleryService } from '../../../core/services/image-gallery.service';
 import { ModeViewService } from '../../../core/services/mode-view.service';
 import { MCPServerService } from '../../../core/services/mcp-server.service';
-import { LockableOption, lockedOptionLabel } from '../../../core/plan/locked-models.directive';
+import { LockableOption, injectModelOptionLabel } from '../../../core/plan/locked-models.directive';
 import { ModelService } from '../../../core/services/model.service';
 import { MoodService } from '../../../core/services/mood.service';
 import { PersonalityService } from '../../../core/services/personality.service';
@@ -45,6 +45,7 @@ export class MoodListFacade {
   private modeView = inject(ModeViewService);
   private confirmationService = inject(ConfirmationService);
   private router = inject(Router);
+  private readonly modelLabel = injectModelOptionLabel();
   private lastCreateTick = 0;
 
   moods = signal<Mood[]>([]);
@@ -136,7 +137,7 @@ export class MoodListFacade {
   readonly modelOptions = computed<(ModeSearchPickerOption & LockableOption)[]>(() =>
     this.allModels().map(model => ({
       id: model.id,
-      label: lockedOptionLabel(model.display_name, model.locked),
+      label: this.modelLabel(model.display_name, model.locked),
       locked: model.locked,
     })),
   );

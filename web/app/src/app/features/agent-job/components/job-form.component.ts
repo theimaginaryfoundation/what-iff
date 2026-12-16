@@ -22,7 +22,7 @@ import {
   REASONING_EFFORT_OPTIONS,
   ReasoningEffortUpdate,
 } from '../../../core/models/turn-settings.model';
-import { LockedModelsDirective, lockedOptionLabel } from '../../../core/plan/locked-models.directive';
+import { LockedModelsDirective, injectModelOptionLabel } from '../../../core/plan/locked-models.directive';
 import { HelpHintComponent } from '../../../shared/ui/help-hint/help-hint.component';
 import { TooltipDirective } from '../../../shared/ui/tooltip/tooltip.directive';
 import {
@@ -70,7 +70,7 @@ export class JobFormComponent {
   readonly createMode = input(false);
   readonly chats = input<Chat[]>([]);
   readonly personalities = input<Personality[]>([]);
-  readonly modelLabel = lockedOptionLabel;
+  readonly modelLabel = injectModelOptionLabel();
   readonly models = input<Model[]>([]);
   readonly saving = input(false);
   readonly preview = input<AgentJobSchedulePreview | null>(null);

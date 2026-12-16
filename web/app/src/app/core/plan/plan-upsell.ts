@@ -11,6 +11,8 @@ import { Model } from '../models/model.model';
 export abstract class PlanUpsell {
   /** Why the model can't be used, for its tooltip. */
   abstract lockedModelNote(model: Pick<Model, 'display_name'>): string;
+  /** Marks the model's name in a `<select>`, where an option can't have a tooltip. */
+  abstract lockedOptionLabel(label: string): string;
   /** Opens wherever the account can change its plan. */
   abstract openPlans(): void;
 }
@@ -19,6 +21,10 @@ export abstract class PlanUpsell {
 export class NoopPlanUpsell extends PlanUpsell {
   lockedModelNote(model: Pick<Model, 'display_name'>): string {
     return `${model.display_name} isn't available on your account.`;
+  }
+
+  lockedOptionLabel(label: string): string {
+    return `${label} (not available)`;
   }
 
   openPlans(): void {

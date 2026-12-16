@@ -187,10 +187,14 @@ func (a *Agent) generateImageTool(ctx context.Context, chat *models.Chat, args [
 	}
 
 	// The plan's best quality (ADR 0x062). A higher request is made at that quality, and the result
-	// says so, so the reply can tell the user what they got.
-	limits, err := planlimits.For(ctx, chat.UserID)
-	if err != nil {
-		return a.generateImageFailure(planlimits.ErrUnavailable.Error())
+	// says so, so the reply can tell the user what they got. Where accounts bring their own keys the
+	// image is made on the owner's key, which no plan limits.
+	var limits planlimits.Limits
+	if a.keyResolver == nil || !a.keyResolver.AccountsSupplyKeys() {
+		var err error
+		if limits, err = planlimits.For(ctx, chat.UserID); err != nil {
+			return a.generateImageFailure(planlimits.ErrUnavailable.Error())
+		}
 	}
 	qualityNote := ""
 	if allowed, lowered := limits.CapImageQuality(string(quality)); lowered {

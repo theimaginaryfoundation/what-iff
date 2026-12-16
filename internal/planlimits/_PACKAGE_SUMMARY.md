@@ -21,6 +21,7 @@ The boundary between the core and **what an account's plan allows**: model tiers
 - It is not `metering` (a refusal there ends when credits return) and not `featuregate` (whole features on or off).
 - `ErrUnavailable` means the plan could not be looked up; callers answer it as temporary, never as "not on your plan".
 - A model on the account's own provider connection is always allowed.
+- Image quality is not limited where accounts bring their own provider keys.
 - A model with no row, or a tier nobody recognizes, is allowed only by a plan that includes every tier.
 - A cap nobody recognizes is answered as `ErrUnavailable`, never as no limit.
 

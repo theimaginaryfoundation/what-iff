@@ -2,7 +2,7 @@ import { Component, signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { FormsModule } from '@angular/forms';
 
-import { LockedModelsDirective, lockedOptionLabel } from './locked-models.directive';
+import { LockedModelsDirective, injectModelOptionLabel } from './locked-models.directive';
 import { PlanUpsell } from './plan-upsell';
 
 @Component({
@@ -26,7 +26,7 @@ describe('LockedModelsDirective', () => {
     openPlans.mockReset();
     await TestBed.configureTestingModule({
       imports: [HostComponent],
-      providers: [{ provide: PlanUpsell, useValue: { openPlans, lockedModelNote: () => '' } }],
+      providers: [{ provide: PlanUpsell, useValue: { openPlans, lockedModelNote: () => '', lockedOptionLabel: (label: string) => `${label} (upgrade)` } }],
     }).compileComponents();
     const fixture = TestBed.createComponent(HostComponent);
     fixture.detectChanges();
@@ -58,7 +58,11 @@ describe('LockedModelsDirective', () => {
   });
 
   it('marks locked options in text, since an option has no tooltip', () => {
-    expect(lockedOptionLabel('Claude Opus', true)).toBe('Claude Opus (paid plans)');
-    expect(lockedOptionLabel('GPT', undefined)).toBe('GPT');
+    TestBed.configureTestingModule({
+      providers: [{ provide: PlanUpsell, useValue: { lockedOptionLabel: (label: string) => `${label} (upgrade)` } }],
+    });
+    const label = TestBed.runInInjectionContext(injectModelOptionLabel);
+    expect(label('Claude Opus', true)).toBe('Claude Opus (upgrade)');
+    expect(label('GPT', undefined)).toBe('GPT');
   });
 });
