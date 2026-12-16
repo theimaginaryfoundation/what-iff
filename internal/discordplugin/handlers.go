@@ -807,6 +807,9 @@ func (h *Handler) fail(w http.ResponseWriter, err error, msg string) {
 	case errors.Is(err, datastore.ErrDiscordDMAlreadyLinked):
 		handlerutils.RespondWithError(w, h.Logger, http.StatusConflict, handlerutils.CodeNotSet,
 			"Your DMs with this bot are already linked. Unlink them first to link again.", nil)
+	case errors.Is(err, datastore.ErrDiscordDMThreadExclusive):
+		handlerutils.RespondWithError(w, h.Logger, http.StatusConflict, handlerutils.CodeNotSet,
+			"That thread holds a bot's private DMs, so no channel can be connected to it. Pick another thread.", nil)
 	case errors.Is(err, datastore.ErrDiscordBindingNeedsGuild):
 		handlerutils.RespondWithError(w, h.Logger, http.StatusBadRequest, handlerutils.CodeNotSet,
 			"A channel connection needs its server.", nil)

@@ -32,7 +32,7 @@ func DiscordgoDialer(logger *zap.Logger) Dialer {
 		session.ShouldReconnectOnError = true
 		session.StateEnabled = true
 		session.AddHandler(func(s *discordgo.Session, m *discordgo.MessageCreate) {
-			if m == nil || m.Message == nil {
+			if m == nil || m.Message == nil || !Answerable(m.Message) {
 				return
 			}
 			on.Message(ToInbound(s, m.Message))
@@ -102,6 +102,17 @@ func GuildChannelNames(g *discordgo.Guild) map[string]string {
 		out[c.ID] = c.Name
 	}
 	return out
+}
+
+// Answerable reports whether a message can be a tag. In a DM every message is one, so Discord's
+// system notices there (a pinned message, a call) are left out: only what a person wrote, or a
+// reply, counts. Server messages are passed on as before; a system notice there never mentions
+// the bot.
+func Answerable(m *discordgo.Message) bool {
+	if m.GuildID != "" {
+		return true
+	}
+	return m.Type == discordgo.MessageTypeDefault || m.Type == discordgo.MessageTypeReply
 }
 
 // ToInbound converts a discordgo message. s may be nil (no thread lookup).

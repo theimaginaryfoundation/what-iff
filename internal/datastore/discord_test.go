@@ -252,15 +252,19 @@ func TestDiscordDMBindingHasNoGuildAndIsOnePerBot(t *testing.T) {
 	assert.Equal(t, models.DiscordBindingDM, dm.Kind)
 	assert.Empty(t, dm.GuildID)
 
-	_, err = f.ds.CreateDiscordBinding(ctx, f.owner, bot.ID, models.DiscordBindingCreate{ChatID: f.chat, Kind: models.DiscordBindingDM, ChannelID: "dm2"})
+	// Every other binding below gets a thread of its own: the DM thread is never shared.
+	channelChat := uuid.New()
+	createTestChat(t, f.ds, channelChat, f.owner)
+	_, err = f.ds.CreateDiscordBinding(ctx, f.owner, bot.ID, models.DiscordBindingCreate{ChatID: channelChat, Kind: models.DiscordBindingDM, ChannelID: "dm2"})
 	assert.ErrorIs(t, err, ErrDiscordBindingExists, "one DM binding per bot")
 	_, _, err = f.ds.StartDiscordDMLink(ctx, f.owner, bot.ID)
 	assert.ErrorIs(t, err, ErrDiscordDMAlreadyLinked, "no new code while the DMs are linked")
 
-	_, err = f.ds.CreateDiscordBinding(ctx, f.owner, bot.ID, models.DiscordBindingCreate{ChatID: f.chat, ChannelID: "c1"})
+	_, err = f.ds.CreateDiscordBinding(ctx, f.owner, bot.ID, models.DiscordBindingCreate{ChatID: channelChat, ChannelID: "c1"})
 	assert.ErrorIs(t, err, ErrDiscordBindingNeedsGuild)
 
-	channel := f.binding(t, bot.ID, "c1")
+	channel, err := f.ds.CreateDiscordBinding(ctx, f.owner, bot.ID, models.DiscordBindingCreate{ChatID: channelChat, GuildID: "g", ChannelID: "c1"})
+	require.NoError(t, err)
 	assert.Equal(t, models.DiscordBindingChannel, channel.Kind, "kind defaults to channel")
 
 	target, err := f.ds.FindDiscordBindingTarget(ctx, bot.ID, "dm1")
@@ -270,13 +274,36 @@ func TestDiscordDMBindingHasNoGuildAndIsOnePerBot(t *testing.T) {
 	platform, err := f.ds.RelayPlatformForChat(ctx, f.owner, f.chat)
 	require.NoError(t, err)
 	assert.Equal(t, "Discord DM", platform, "the DM thread's memory note speaks of the owner")
-	channelChat := uuid.New()
-	createTestChat(t, f.ds, channelChat, f.owner)
-	_, err = f.ds.CreateDiscordBinding(ctx, f.owner, bot.ID, models.DiscordBindingCreate{ChatID: channelChat, GuildID: "g", ChannelID: "c2"})
-	require.NoError(t, err)
 	platform, err = f.ds.RelayPlatformForChat(ctx, f.owner, channelChat)
 	require.NoError(t, err)
 	assert.Equal(t, "Discord", platform)
+}
+
+func TestADMThreadIsNeverSharedWithAChannel(t *testing.T) {
+	f := newDiscordFixture(t)
+	ctx := context.Background()
+	bot := f.bot(t)
+	_, err := f.ds.CreateDiscordBinding(ctx, f.owner, bot.ID, models.DiscordBindingCreate{ChatID: f.chat, Kind: models.DiscordBindingDM, ChannelID: "dm1"})
+	require.NoError(t, err)
+
+	_, err = f.ds.CreateDiscordBinding(ctx, f.owner, bot.ID, models.DiscordBindingCreate{ChatID: f.chat, GuildID: "g", ChannelID: "c1"})
+	assert.ErrorIs(t, err, ErrDiscordDMThreadExclusive, "a channel cannot be connected to the DM thread")
+
+	channelChat := uuid.New()
+	createTestChat(t, f.ds, channelChat, f.owner)
+	channel, err := f.ds.CreateDiscordBinding(ctx, f.owner, bot.ID, models.DiscordBindingCreate{ChatID: channelChat, GuildID: "g", ChannelID: "c1"})
+	require.NoError(t, err)
+	_, err = f.ds.UpdateDiscordBinding(ctx, f.owner, channel.ID, models.DiscordBindingPatch{ChatID: &f.chat})
+	assert.ErrorIs(t, err, ErrDiscordDMThreadExclusive, "nor moved onto it")
+	_, err = f.ds.UpdateDiscordBinding(ctx, f.owner, channel.ID, models.DiscordBindingPatch{ChatID: &channelChat})
+	assert.NoError(t, err, "a binding does not count against itself")
+
+	otherPersona := uuid.New()
+	createTestPersonality(t, f.ds, otherPersona, f.owner)
+	otherBot, err := f.ds.CreateDiscordBot(ctx, f.owner, models.DiscordBotCreate{PersonalityID: otherPersona, ApplicationID: "app2", BotUserID: "222", Token: "t"})
+	require.NoError(t, err)
+	_, err = f.ds.CreateDiscordBinding(ctx, f.owner, otherBot.ID, models.DiscordBindingCreate{ChatID: channelChat, Kind: models.DiscordBindingDM, ChannelID: "dm2"})
+	assert.ErrorIs(t, err, ErrDiscordDMThreadExclusive, "a DM binding needs a thread of its own")
 }
 
 func TestDiscordBindingsResolveAndStayOwnerScoped(t *testing.T) {

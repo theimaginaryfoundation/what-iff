@@ -350,6 +350,14 @@ func TestToInboundMarksDirectMessages(t *testing.T) {
 	assert.False(t, server.DirectMessage)
 }
 
+func TestOnlyWrittenMessagesAreAnswerableInADM(t *testing.T) {
+	assert.True(t, Answerable(&discordgo.Message{Type: discordgo.MessageTypeDefault}))
+	assert.True(t, Answerable(&discordgo.Message{Type: discordgo.MessageTypeReply}))
+	assert.False(t, Answerable(&discordgo.Message{Type: discordgo.MessageTypeChannelPinnedMessage}), "a pin in a DM is not a message to answer")
+	assert.False(t, Answerable(&discordgo.Message{Type: discordgo.MessageTypeCall}))
+	assert.True(t, Answerable(&discordgo.Message{GuildID: "g", Type: discordgo.MessageTypeChannelPinnedMessage}), "server messages are unchanged")
+}
+
 func TestToInboundCarriesAttachments(t *testing.T) {
 	m := &discordgo.Message{
 		ID: "m", ChannelID: "c", Content: "<@111> look",

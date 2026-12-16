@@ -1062,6 +1062,20 @@ func TestTheOwnersCodeLinksTheirDMsAndLaterDMsStartTurns(t *testing.T) {
 	assert.Equal(t, "bob (Discord DM): hi there", turn.Message.Message)
 }
 
+func TestARedeliveredCodeMessageStartsNoTurn(t *testing.T) {
+	h := newHarness(t)
+	h.startDMLink("Code123")
+	code := dm("m1", "333", "Code123")
+
+	h.svc.HandleInbound(h.ctx, h.target.Bot.ID, testBotUser, code)
+	require.NotNil(t, h.store.dmBinding())
+	h.svc.HandleInbound(h.ctx, h.target.Bot.ID, testBotUser, code)
+
+	assert.Never(t, func() bool { return len(h.turns.started()) > 0 }, 100*time.Millisecond, 5*time.Millisecond,
+		"the code message was recorded when the link was made")
+	assert.Len(t, h.discord.allPosts(), 1, "only the link notice")
+}
+
 func TestUnlinkedDMsAndOtherPeopleGetNothing(t *testing.T) {
 	h := newHarness(t)
 

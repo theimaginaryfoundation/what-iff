@@ -40,6 +40,10 @@ var (
 	ErrDiscordDMAlreadyLinked = errors.New("discord dms already linked for this bot")
 	// ErrDiscordBindingNeedsGuild: a channel binding was asked for without its server.
 	ErrDiscordBindingNeedsGuild = errors.New("a discord channel binding needs a guild id")
+	// ErrDiscordDMThreadExclusive: a DM thread belongs to its DM binding alone (it holds the owner's
+	// private conversation and owner-only instructions), so no channel may be bound to it, and a
+	// DM binding needs a thread nothing else is bound to.
+	ErrDiscordDMThreadExclusive = errors.New("a discord DM thread cannot share its thread with another binding")
 )
 
 // DiscordDMLinkTTL is how long a DM link code works after the owner starts the link.
@@ -212,6 +216,9 @@ func (d *Datastore) CreateDiscordBinding(ctx context.Context, userID, botID uuid
 	if kind == models.DiscordBindingChannel && in.GuildID == "" {
 		return nil, ErrDiscordBindingNeedsGuild
 	}
+	if err := d.requireThreadFreeFor(ctx, in.ChatID, kind, uuid.Nil); err != nil {
+		return nil, err
+	}
 	// A second DM binding for the bot breaks the schema's partial unique index, and is reported
 	// as ErrDiscordBindingExists below.
 	row, err := d.dbClient.DiscordBinding.Create().
@@ -365,15 +372,38 @@ func (d *Datastore) GetDiscordBinding(ctx context.Context, userID, id uuid.UUID)
 // UpdateDiscordBinding changes one of the user's bindings. Moving it to another
 // chat checks that chat is the user's.
 func (d *Datastore) UpdateDiscordBinding(ctx context.Context, userID, id uuid.UUID, p models.DiscordBindingPatch) (*models.DiscordBinding, error) {
-	if _, err := d.GetDiscordBinding(ctx, userID, id); err != nil {
+	current, err := d.GetDiscordBinding(ctx, userID, id)
+	if err != nil {
 		return nil, err
 	}
 	if p.ChatID != nil {
 		if err := d.requireOwnedChat(ctx, userID, *p.ChatID); err != nil {
 			return nil, err
 		}
+		if err := d.requireThreadFreeFor(ctx, *p.ChatID, current.Kind, id); err != nil {
+			return nil, err
+		}
 	}
 	return d.patchDiscordBinding(ctx, id, p)
+}
+
+// requireThreadFreeFor refuses to put a binding of the given kind on chatID when that would make a
+// DM thread shared: a channel binding on a thread that has a DM binding, or a DM binding on a thread
+// that has any other binding. except is the binding being moved, which does not count against
+// itself.
+func (d *Datastore) requireThreadFreeFor(ctx context.Context, chatID uuid.UUID, kind models.DiscordBindingKind, except uuid.UUID) error {
+	others := d.dbClient.DiscordBinding.Query().Where(discordbinding.ChatID(chatID), discordbinding.IDNEQ(except))
+	if kind != models.DiscordBindingDM {
+		others = others.Where(discordbinding.KindEQ(discordbinding.KindDm))
+	}
+	shared, err := others.Exist(ctx)
+	if err != nil {
+		return fmt.Errorf("check the thread's other discord bindings: %w", err)
+	}
+	if shared {
+		return ErrDiscordDMThreadExclusive
+	}
+	return nil
 }
 
 // WithdrawDiscordBindingAcknowledgement clears a binding's "not sandboxed is fine" acknowledgement.
