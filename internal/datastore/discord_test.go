@@ -267,6 +267,16 @@ func TestDiscordDMBindingHasNoGuildAndIsOnePerBot(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, models.DiscordBindingDM, target.Binding.Kind)
 	assert.Equal(t, []string{"42"}, target.Binding.AllowUserIDs)
+	platform, err := f.ds.RelayPlatformForChat(ctx, f.owner, f.chat)
+	require.NoError(t, err)
+	assert.Equal(t, "Discord DM", platform, "the DM thread's memory note speaks of the owner")
+	channelChat := uuid.New()
+	createTestChat(t, f.ds, channelChat, f.owner)
+	_, err = f.ds.CreateDiscordBinding(ctx, f.owner, bot.ID, models.DiscordBindingCreate{ChatID: channelChat, GuildID: "g", ChannelID: "c2"})
+	require.NoError(t, err)
+	platform, err = f.ds.RelayPlatformForChat(ctx, f.owner, channelChat)
+	require.NoError(t, err)
+	assert.Equal(t, "Discord", platform)
 }
 
 func TestDiscordBindingsResolveAndStayOwnerScoped(t *testing.T) {

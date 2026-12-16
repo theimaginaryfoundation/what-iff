@@ -216,7 +216,13 @@ func discordToolAvailable(chat *models.Chat) bool {
 	return chat != nil && chat.ToolsEnabled && !slices.Contains(chat.DisabledTools, discordPostToolName)
 }
 
+// dmLabel names the bot's DMs with its owner wherever a channel's name would go: a DM has none.
+const dmLabel = "DMs with your owner"
+
 func channelLabel(b models.DiscordBinding, qualified bool) string {
+	if b.Kind == models.DiscordBindingDM {
+		return dmLabel
+	}
 	name := "#" + strings.TrimPrefix(b.ChannelName, "#")
 	if b.ChannelName == "" {
 		name = "#" + b.ChannelID
@@ -264,7 +270,11 @@ func discordDeveloperContext(bindings []models.DiscordBinding, chat *models.Chat
 	}
 	for _, bd := range bindings {
 		if chat != nil && bd.ChatID == chat.ID {
-			b.WriteString(" This thread is the relay for " + channelLabel(bd, false) + ": messages from Discord appear here as \"name (Discord, #channel): text\", and your replies to them are posted back to Discord automatically, where other people can read them." + relaykit.ContinuationNote)
+			if bd.Kind == models.DiscordBindingDM {
+				b.WriteString(" This thread is your private Discord DM with your owner, who linked it to their account: their messages appear here as \"name (Discord DM): text\", and your replies to them are posted back to that DM automatically. Nobody else can read it." + relaykit.ContinuationNote)
+			} else {
+				b.WriteString(" This thread is the relay for " + channelLabel(bd, false) + ": messages from Discord appear here as \"name (Discord, #channel): text\", and your replies to them are posted back to Discord automatically, where other people can read them." + relaykit.ContinuationNote)
+			}
 			break
 		}
 	}

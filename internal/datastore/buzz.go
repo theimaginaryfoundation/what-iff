@@ -1011,7 +1011,8 @@ func (d *Datastore) buzzSpeakerForTurn(ctx context.Context, userID, chatID, chat
 }
 
 // RelayPlatformForChat names the platform a relay thread is relayed from ("Discord", "Buzz",
-// "Slack"), or "" for an ordinary chat. It picks the wording of the memory extraction note.
+// "Slack", or "Discord DM" for the owner's own DMs with a bot), or "" for an ordinary chat. It
+// picks the wording of the memory extraction note.
 func (d *Datastore) RelayPlatformForChat(ctx context.Context, userID, chatID uuid.UUID) (string, error) {
 	if chatID == uuid.Nil {
 		return "", nil
@@ -1019,7 +1020,7 @@ func (d *Datastore) RelayPlatformForChat(ctx context.Context, userID, chatID uui
 	for _, p := range []struct {
 		name  string
 		bound func(context.Context, *ent.Client, uuid.UUID, uuid.UUID) (bool, error)
-	}{{"Buzz", externalBuzzChat}, {"Slack", externalSlackChat}, {"Discord", externalDiscordChat}} {
+	}{{"Buzz", externalBuzzChat}, {"Slack", externalSlackChat}, {"Discord DM", externalDiscordDMChat}, {"Discord", externalDiscordChat}} {
 		ok, err := p.bound(ctx, d.dbClient, userID, chatID)
 		if err != nil {
 			return "", err

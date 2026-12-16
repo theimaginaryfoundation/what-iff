@@ -795,6 +795,18 @@ func externalDiscordChat(ctx context.Context, client *ent.Client, userID, chatID
 		Exist(ctx)
 }
 
+// externalDiscordDMChat reports whether chatID is the relay thread of one of the user's bots'
+// DMs with its owner (a dm binding).
+func externalDiscordDMChat(ctx context.Context, client *ent.Client, userID, chatID uuid.UUID) (bool, error) {
+	return client.DiscordBinding.Query().
+		Where(
+			discordbinding.ChatID(chatID),
+			discordbinding.KindEQ(discordbinding.KindDm),
+			discordbinding.HasBotWith(discordbot.HasOwnerWith(user.ID(userID))),
+		).
+		Exist(ctx)
+}
+
 // ExternalSpeakerForMessage returns the display name recorded for one of the user's saved
 // messages, when that message arrived through a relay (Discord, Buzz or Slack); "" otherwise.
 func (d *Datastore) ExternalSpeakerForMessage(ctx context.Context, userID, chatMessageID uuid.UUID) (string, error) {

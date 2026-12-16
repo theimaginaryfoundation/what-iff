@@ -38,6 +38,11 @@ func TestRelayThreadExtractionUsesTheSpeakerSchemaAndInstructions(t *testing.T) 
 	assert.NotContains(t, memoryExtractionSchemaFor(relay), "mutated", "providers get a copy")
 
 	assert.Contains(t, memoryExtractionDeveloperNote(relay), "NOT the account owner")
+	dm := relayChatCtx()
+	dm.relayPlatform = discordDMPlatform
+	assert.Contains(t, memoryExtractionDeveloperNote(dm), "the person writing is the account owner")
+	assert.NotContains(t, memoryExtractionDeveloperNote(dm), "NOT the account owner")
+	assert.Contains(t, props(memoryExtractionSchemaFor(dm)), "speaker", "DM memories keep their speaker and stay external")
 	assert.NotContains(t, memoryExtractionDeveloperNote(own), "Discord")
 
 	raw, err := json.Marshal(models.ExtractedRelayMemoryResponse{Memories: []models.ExtractedRelayMemory{

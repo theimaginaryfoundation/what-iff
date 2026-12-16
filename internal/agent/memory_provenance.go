@@ -98,8 +98,15 @@ func stampExtractedProvenance(collapsed []memoryutil.CollapsedExtractedMemory, e
 
 // relayMemoryExtractionNote is added to the extraction instructions in a relay thread, where
 // the extraction uses the speaker schema variant (models.ExtractedRelayMemory). platform is the
-// service the thread is relayed from ("Discord", "Buzz", "Slack").
+// service the thread is relayed from ("Discord", "Buzz", "Slack"), or "Discord DM" for the
+// owner's own DMs with the bot. What is learned there stays external like any relay's (it comes
+// from Discord, not from the app), but the speaker is the owner, so the note says so.
 func relayMemoryExtractionNote(platform string) string {
+	if platform == discordDMPlatform {
+		return `This conversation is a private Discord DM between you and the account owner, relayed into this thread. The owner linked this DM to their account, so the person writing is the account owner, labelled by display name at the start of each message ("name (Discord DM): text"). What they say here is saved as coming from Discord.
+- Set speaker to their display name exactly as labelled before "(Discord DM".
+- Write each memory about the person it concerns, by name.`
+	}
 	if platform == "" {
 		platform = "Discord"
 	}
@@ -117,6 +124,10 @@ func memoryExtractionDeveloperNote(chatCtx *chatContext) string {
 	}
 	return msg
 }
+
+// discordDMPlatform is what datastore.RelayPlatformForChat names the relay thread of the owner's
+// own Discord DMs with a bot.
+const discordDMPlatform = "Discord DM"
 
 // relayPlatformForChat names the service a relay thread is relayed from, "" for an ordinary
 // chat or when it cannot be read (the note then defaults to Discord's wording).
