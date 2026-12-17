@@ -41,6 +41,8 @@ type fakeStore struct {
 	namesReads  int
 	finds       int
 	namesDelay  time.Duration // how long a names read takes, to let concurrent messages meet
+	// listenChecks counts the listening checks each binding used.
+	listenChecks map[uuid.UUID]int
 }
 
 func newFakeStore(owner uuid.UUID) *fakeStore {
@@ -262,6 +264,33 @@ func (f *fakeStore) DiscordBotNames(context.Context, uuid.UUID) ([]string, error
 	f.mu.Unlock()
 	time.Sleep(delay)
 	return []string{name}, nil
+}
+
+func (f *fakeStore) DiscordListeningChannels(_ context.Context, botID uuid.UUID) ([]string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var channels []string
+	for _, target := range f.targets {
+		b := target.Binding
+		if target.Bot.ID == botID && b.Listen && b.InboundEnabled && b.Status == models.DiscordBindingActive {
+			channels = append(channels, b.ChannelID)
+		}
+	}
+	return channels, nil
+}
+
+// UseDiscordListenCheck counts checks per binding against its daily cap (one day in tests).
+func (f *fakeStore) UseDiscordListenCheck(_ context.Context, bindingID uuid.UUID, _ string) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.listenChecks == nil {
+		f.listenChecks = map[uuid.UUID]int{}
+	}
+	if f.listenChecks[bindingID] >= f.targets[bindingID].Binding.ListenDailyChecks {
+		return false, nil
+	}
+	f.listenChecks[bindingID]++
+	return true, nil
 }
 
 func (f *fakeStore) GetChatMessage(_ context.Context, _ uuid.UUID, id uuid.UUID) (*models.ChatMessage, error) {

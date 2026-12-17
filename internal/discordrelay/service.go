@@ -46,6 +46,10 @@ type Store interface {
 	// DiscordBotNames are the stored names a bot answers to for the name trigger: its persona's
 	// name and its Discord username as last synced.
 	DiscordBotNames(ctx context.Context, botID uuid.UUID) ([]string, error)
+	// DiscordListeningChannels are the channels where a bot listens; UseDiscordListenCheck takes
+	// one of a binding's listening checks for a UTC day (false: the day's are used up).
+	DiscordListeningChannels(ctx context.Context, botID uuid.UUID) ([]string, error)
+	UseDiscordListenCheck(ctx context.Context, bindingID uuid.UUID, day string) (bool, error)
 }
 
 // Notices posted to Discord when a tag cannot be answered. They are neutral on
@@ -103,6 +107,11 @@ type Service struct {
 	// persona.
 	Ingest plugins.AttachmentIngester
 	Fetch  Fetcher
+	// Background makes the listening decisions on the owner's simple background model. Nil turns
+	// listening off.
+	Background plugins.BackgroundCaller
+	// Listening paces listening (zero fields take the defaults).
+	Listening ListenTiming
 
 	// TypingEvery refreshes the typing indicator (Discord shows it for ~10 s).
 	TypingEvery time.Duration
@@ -130,6 +139,12 @@ type Service struct {
 	// botNames caches each bot's stored names for the name trigger (storedNames), so reading
 	// them costs at most one database read per bot every botNamesTTL.
 	botNames *botCache[[]string]
+	// listenChannels caches each bot's listening channels (hear); listening holds each place's
+	// conversation and spoke when the bot last posted there (listen.go), under listenMu.
+	listenChannels *botCache[[]string]
+	listenMu       sync.Mutex
+	listening      map[string]*listenPlace
+	spoke          map[string]time.Time
 }
 
 type inboundWork struct {
@@ -165,8 +180,10 @@ func (s *Service) setDefaults() {
 		s.RetryBackoff = 2 * time.Second
 	}
 	s.botNames = &botCache[[]string]{ttl: botNamesTTL, retry: botNamesRetry, read: s.Store.DiscordBotNames, what: "the bot's names for the name trigger"}
+	s.listenChannels = &botCache[[]string]{ttl: listenChannelsTTL, retry: listenChannelsTTL, read: s.Store.DiscordListeningChannels, what: "the bot's listening channels"}
+	s.setListenDefaults()
 	s.turns.Max = s.Policy.BatchMax
-	s.turns.Place = func(w inboundWork) string { return w.target.Binding.ID.String() + "/" + w.msg.ChannelID }
+	s.turns.Place = func(w inboundWork) string { return placeKey(w.target.Binding.ID, w.msg.ChannelID) }
 	s.turns.Run = s.runInbound
 	s.guard = s.Policy.Guard()
 	s.replies.TTL = s.TurnTimeout
@@ -185,6 +202,8 @@ func (s *Service) HandleInbound(ctx context.Context, botID uuid.UUID, botUserID 
 		// nobody is dropped here without a binding lookup; the bot's stored names cost at most one
 		// read per bot every botNamesTTL.
 		if strings.TrimSpace(msg.Content) == "" || !NamedBy(msg, botUserID, append(slices.Clone(msg.BotNames), s.storedNames(ctx, botID)...)) {
+			// Nobody addressed the bot: where it listens, the message is part of the conversation.
+			s.hear(ctx, botID, botUserID, msg)
 			return
 		}
 		reason = TriggerName
@@ -200,6 +219,7 @@ func (s *Service) HandleInbound(ctx context.Context, botID uuid.UUID, botUserID 
 		return
 	}
 	if reason == TriggerName && !b.AnswerName {
+		s.hearIn(ctx, *target, msg)
 		return
 	}
 	if msg.AuthorIsBot && !b.AnswerAgents {
@@ -219,6 +239,10 @@ func (s *Service) HandleInbound(ctx context.Context, botID uuid.UUID, botUserID 
 	}
 
 	if s.enqueue(ctx, b.ChatID, inboundWork{target: *target, msg: msg, reason: reason}) {
+		// The tag's turn answers the place: the conversation heard there is not checked again.
+		s.listenMu.Lock()
+		s.forgetHeard(placeKey(b.ID, msg.ChannelID))
+		s.listenMu.Unlock()
 		return
 	}
 	s.Logger.Warn("discord relay: queue full; dropping tag",
@@ -426,6 +450,7 @@ func (s *Service) post(ctx context.Context, target models.DiscordBindingTarget, 
 		log.Warn("discord relay: post failed", zap.Error(err))
 	default:
 		_ = s.Store.TouchDiscordBinding(ctx, b.ID)
+		s.spokeIn(b.ID, channelID)
 	}
 }
 

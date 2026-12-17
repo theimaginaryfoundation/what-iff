@@ -80,7 +80,7 @@ func apply(d plugins.Deps) {
 		logger.Warn("discord relay: no turn starter or lifecycle; replies to tags are disabled")
 		return
 	}
-	svc := &discordrelay.Service{Store: d.DataStore, Discord: rest, Turns: d.Turns, Logger: logger, Policy: relaykit.PolicyFromEnv(logger)}
+	svc := &discordrelay.Service{Store: d.DataStore, Discord: rest, Turns: d.Turns, Background: d.Background, Logger: logger, Policy: relaykit.PolicyFromEnv(logger)}
 	if d.FileStore != nil {
 		svc.Files = d.FileStore
 	}

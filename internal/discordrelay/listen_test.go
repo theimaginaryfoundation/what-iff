@@ -1,0 +1,160 @@
+package discordrelay
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/theimaginaryfoundation/what-iff/internal/models"
+)
+
+// fakeBackground answers every listening check with answer, and keeps what it was asked.
+type fakeBackground struct {
+	mu     sync.Mutex
+	answer string
+	err    error
+	calls  []models.BackgroundCall
+}
+
+func (b *fakeBackground) CallSimple(_ context.Context, req models.BackgroundCall) (string, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.calls = append(b.calls, req)
+	return b.answer, b.err
+}
+
+func (b *fakeBackground) asked() []models.BackgroundCall {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return append([]models.BackgroundCall(nil), b.calls...)
+}
+
+// listening turns listening on in the harness's channel with fast timings, and answers its
+// checks with answer.
+func (h *harness) listening(t *testing.T, answer string) *fakeBackground {
+	t.Helper()
+	bg := &fakeBackground{answer: answer}
+	h.svc.Background = bg
+	h.svc.Listening = ListenTiming{Recent: time.Minute, LullRecent: 20 * time.Millisecond, MaxRecent: 200 * time.Millisecond,
+		LullQuiet: 20 * time.Millisecond, MaxQuiet: 200 * time.Millisecond, Gap: time.Nanosecond, Keep: time.Minute}
+	h.store.mu.Lock()
+	defer h.store.mu.Unlock()
+	h.target.Binding.Listen = true
+	h.target.Binding.ListenDailyChecks = 20
+	return bg
+}
+
+// chatter is an untagged message in the bound channel.
+func (h *harness) chatter(id, author, content string) InboundMessage {
+	return InboundMessage{ID: id, GuildID: "g", ChannelID: "c", AuthorID: author, AuthorName: "user" + author, Content: content}
+}
+
+func TestListeningJoinsTheConversationAfterALull(t *testing.T) {
+	h := newHarness(t)
+	h.store.personaName = "Vix"
+	bg := h.listening(t, "JOIN")
+
+	h.svc.HandleInbound(h.ctx, h.target.Bot.ID, testBotUser, h.chatter("m1", "222", "anyone know a good pasta recipe?"))
+	h.svc.HandleInbound(h.ctx, h.target.Bot.ID, testBotUser, h.chatter("m2", "333", "carbonara, obviously"))
+	h.reply(t, 0, "Cacio e pepe, if you ask me.")
+
+	turns := h.turns.started()
+	require.Len(t, turns, 1)
+	assert.Contains(t, turns[0].Message.Message, "anyone know a good pasta recipe?")
+	assert.Contains(t, turns[0].Message.Message, "carbonara, obviously")
+	asked := bg.asked()
+	require.Len(t, asked, 1, "one check for the lull, not one per message")
+	assert.Contains(t, asked[0].Instructions, "Vix")
+	assert.Equal(t, h.target.Bot.OwnerID, asked[0].UserID)
+	assert.Equal(t, TurnSource, asked[0].Source)
+	require.Eventually(t, func() bool { return len(h.discord.allPosts()) == 1 }, time.Second, 5*time.Millisecond)
+}
+
+func TestListeningWaitsAndOffersTheWholeConversationNextTime(t *testing.T) {
+	h := newHarness(t)
+	bg := h.listening(t, "WAIT")
+
+	h.svc.HandleInbound(h.ctx, h.target.Bot.ID, testBotUser, h.chatter("m1", "222", "morning all"))
+	require.Eventually(t, func() bool { return len(bg.asked()) == 1 }, time.Second, 5*time.Millisecond)
+	h.svc.HandleInbound(h.ctx, h.target.Bot.ID, testBotUser, h.chatter("m2", "333", "morning!"))
+	require.Eventually(t, func() bool { return len(bg.asked()) == 2 }, time.Second, 5*time.Millisecond)
+
+	h.noTurnStarted(t)
+	assert.Contains(t, bg.asked()[1].Input, "morning all", "a waited-on message stays as context")
+	assert.Contains(t, bg.asked()[1].Input, "morning!")
+}
+
+func TestListeningIsOffByDefault(t *testing.T) {
+	h := newHarness(t)
+	bg := &fakeBackground{answer: "JOIN"}
+	h.svc.Background = bg
+	h.svc.HandleInbound(h.ctx, h.target.Bot.ID, testBotUser, h.chatter("m1", "222", "hello?"))
+	assert.Never(t, func() bool { return len(bg.asked()) > 0 }, 100*time.Millisecond, 5*time.Millisecond, "the switch is off")
+}
+
+func TestListeningStopsAtTheDailyCap(t *testing.T) {
+	h := newHarness(t)
+	bg := h.listening(t, "WAIT")
+	h.store.mu.Lock()
+	h.target.Binding.ListenDailyChecks = 1
+	h.store.mu.Unlock()
+	h.svc.HandleInbound(h.ctx, h.target.Bot.ID, testBotUser, h.chatter("m1", "222", "hello?"))
+	require.Eventually(t, func() bool { return len(bg.asked()) == 1 }, time.Second, 5*time.Millisecond)
+	h.svc.HandleInbound(h.ctx, h.target.Bot.ID, testBotUser, h.chatter("m2", "222", "anyone?"))
+	assert.Never(t, func() bool { return len(bg.asked()) > 1 }, 150*time.Millisecond, 5*time.Millisecond, "the day's one check is used")
+}
+
+func TestListeningSkipsPeopleTheBindingDoesNotAnswer(t *testing.T) {
+	h := newHarness(t)
+	bg := h.listening(t, "JOIN")
+	h.store.mu.Lock()
+	h.target.Binding.DenyUserIDs = []string{"999"}
+	h.store.mu.Unlock()
+
+	h.svc.HandleInbound(h.ctx, h.target.Bot.ID, testBotUser, h.chatter("m1", "999", "secret plans"))
+	assert.Never(t, func() bool { return len(bg.asked()) > 0 }, 100*time.Millisecond, 5*time.Millisecond)
+	bot := h.chatter("m2", "444", "beep")
+	bot.AuthorIsBot = true
+	h.svc.HandleInbound(h.ctx, h.target.Bot.ID, testBotUser, bot)
+	assert.Never(t, func() bool { return len(bg.asked()) > 0 }, 100*time.Millisecond, 5*time.Millisecond, "other bots only with answer_agents")
+}
+
+func TestATagAnswersThePlaceSoItsConversationIsNotCheckedAgain(t *testing.T) {
+	h := newHarness(t)
+	bg := h.listening(t, "JOIN")
+	h.svc.Listening.LullQuiet = 150 * time.Millisecond
+
+	h.svc.HandleInbound(h.ctx, h.target.Bot.ID, testBotUser, h.chatter("m1", "222", "so anyway"))
+	h.svc.HandleInbound(h.ctx, h.target.Bot.ID, testBotUser, h.tag("m2"))
+	h.reply(t, 0, "hi!")
+	assert.Never(t, func() bool { return len(bg.asked()) > 0 }, 250*time.Millisecond, 5*time.Millisecond)
+	require.Len(t, h.turns.started(), 1)
+}
+
+func TestAFailedListeningTurnPostsNoNotice(t *testing.T) {
+	h := newHarness(t)
+	bg := h.listening(t, "JOIN")
+	h.turns.mu.Lock()
+	h.turns.err = errors.New("out of credit")
+	h.turns.mu.Unlock()
+
+	h.svc.HandleInbound(h.ctx, h.target.Bot.ID, testBotUser, h.chatter("m1", "222", "what's up"))
+	require.Eventually(t, func() bool { return len(bg.asked()) == 1 }, time.Second, 5*time.Millisecond)
+	assert.Never(t, func() bool { return len(h.discord.allPosts()) > 0 }, 150*time.Millisecond, 5*time.Millisecond,
+		"nobody asked the bot, so nobody is told it could not answer")
+}
+
+func TestListeningDoesNotCheckWhenTheModelFails(t *testing.T) {
+	h := newHarness(t)
+	bg := h.listening(t, "")
+	bg.err = fmt.Errorf("no model")
+	h.svc.HandleInbound(h.ctx, h.target.Bot.ID, testBotUser, h.chatter("m1", "222", "hm"))
+	require.Eventually(t, func() bool { return len(bg.asked()) == 1 }, time.Second, 5*time.Millisecond)
+	h.noTurnStarted(t)
+}

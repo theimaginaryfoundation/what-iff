@@ -119,6 +119,18 @@ func (q *TurnQueue[W]) gather() time.Duration {
 // Everything happens under the lock the worker takes before it retires, so a message can
 // never land in a thread whose worker has just exited.
 func (q *TurnQueue[W]) Enqueue(ctx context.Context, chatID uuid.UUID, w W) bool {
+	return q.EnqueueTogether(ctx, chatID, []W{w})
+}
+
+// EnqueueTogether adds ws, all of one place (the first one's), to the thread's turns as one
+// group, so they are answered in one turn: on an idle thread they run at once, together; on a
+// busy one they join their place's waiting batch. It reports false, adding none, when they would
+// take the thread past Max waiting messages (a busy thread) or when ws is empty. Enqueue is
+// EnqueueTogether with one message.
+func (q *TurnQueue[W]) EnqueueTogether(ctx context.Context, chatID uuid.UUID, ws []W) bool {
+	if len(ws) == 0 {
+		return false
+	}
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	if q.threads == nil {
@@ -131,16 +143,16 @@ func (q *TurnQueue[W]) Enqueue(ctx context.Context, chatID uuid.UUID, w W) bool 
 		go q.work(ctx, chatID, t)
 	}
 	idle := !t.running && t.waiting == 0
-	if !idle && t.waiting >= q.max() {
+	if !idle && t.waiting+len(ws) > q.max() {
 		return false
 	}
 	place := ""
 	if q.Place != nil {
-		place = q.Place(w)
+		place = q.Place(ws[0])
 	}
 	var b *waitingBatch[W]
 	for _, cur := range t.batches {
-		// The batch that runs at once is the idle thread's first message alone.
+		// The batch that runs at once is the idle thread's first message (or group) alone.
 		if cur.place == place && !cur.now {
 			b = cur
 			break
@@ -150,8 +162,8 @@ func (q *TurnQueue[W]) Enqueue(ctx context.Context, chatID uuid.UUID, w W) bool 
 		b = &waitingBatch[W]{place: place, since: q.clock().Now(), now: idle}
 		t.batches = append(t.batches, b)
 	}
-	b.items = append(b.items, w)
-	t.waiting++
+	b.items = append(b.items, ws...)
+	t.waiting += len(ws)
 	select {
 	case t.wake <- struct{}{}:
 	default:

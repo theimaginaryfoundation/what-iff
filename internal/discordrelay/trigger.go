@@ -61,6 +61,10 @@ const (
 	// TriggerName: the message names the bot (NamedBy). It is answered only where the binding
 	// answers to its name (answer_name), which the relay checks once it has the binding.
 	TriggerName TriggerReason = "name"
+	// TriggerListen: nobody addressed the bot, but it joins the conversation where its binding
+	// listens (listen.go). It is re-checked against the binding's listen when its turn comes, and
+	// never answered with a notice.
+	TriggerListen TriggerReason = "listen"
 )
 
 // Triggered reports whether m tags the bot (by @mention, or by replying to one of

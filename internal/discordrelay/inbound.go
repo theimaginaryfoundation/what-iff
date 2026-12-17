@@ -35,11 +35,14 @@ func (s *Service) runInbound(ctx context.Context, batch []inboundWork) {
 	b, bot := fresh.Binding, fresh.Bot
 
 	msgs := make([]InboundMessage, 0, len(batch))
+	reasons := make([]TriggerReason, 0, len(batch))
 	for _, w := range batch {
-		if (w.msg.AuthorIsBot && !b.AnswerAgents) || (w.reason == TriggerName && !b.AnswerName) || !Allowed(w.msg.AuthorID, b.AllowUserIDs, b.DenyUserIDs) {
+		if (w.msg.AuthorIsBot && !b.AnswerAgents) || (w.reason == TriggerName && !b.AnswerName) || (w.reason == TriggerListen && !b.Listen) ||
+			!Allowed(w.msg.AuthorID, b.AllowUserIDs, b.DenyUserIDs) {
 			continue
 		}
 		msgs = append(msgs, w.msg)
+		reasons = append(reasons, w.reason)
 	}
 	depths, turnDepth, ok := s.guardBatch(ctx, b.ID, msgs, log)
 	if !ok {
@@ -47,8 +50,9 @@ func (s *Service) runInbound(ctx context.Context, batch []inboundWork) {
 	}
 
 	type recorded struct {
-		msg  InboundMessage
-		link *models.DiscordMessageLink
+		msg    InboundMessage
+		reason TriggerReason
+		link   *models.DiscordMessageLink
 	}
 	var tags []recorded
 	for i, msg := range msgs {
@@ -70,17 +74,18 @@ func (s *Service) runInbound(ctx context.Context, batch []inboundWork) {
 		if !created {
 			continue // already answered (a redelivered event)
 		}
-		tags = append(tags, recorded{msg: msg, link: link})
+		tags = append(tags, recorded{msg: msg, reason: reasons[i], link: link})
 	}
 	if len(tags) == 0 {
 		return
 	}
 	last := tags[len(tags)-1].msg
-	// Who is told when the turn fails: the newest person in the batch. Never a bot, which would
-	// answer the notice; and only when there is no person in the batch is nobody told.
+	// Who is told when the turn fails: the newest person in the batch who addressed the bot.
+	// Never a bot, which would answer the notice, nor someone the bot only overheard while
+	// listening; when there is no such person, nobody is told.
 	var asker *InboundMessage
 	for i := len(tags) - 1; i >= 0; i-- {
-		if !tags[i].msg.AuthorIsBot {
+		if !tags[i].msg.AuthorIsBot && tags[i].reason != TriggerListen {
 			asker = &tags[i].msg
 			break
 		}

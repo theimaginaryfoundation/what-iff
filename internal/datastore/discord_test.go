@@ -234,6 +234,16 @@ func TestListeningIsOffByDefaultAndItsChecksStopAtTheDailyCap(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, ok, "a new day starts the count again")
 
+	channels, err := f.ds.DiscordListeningChannels(ctx, bot.ID)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"c1"}, channels)
+	off := false
+	_, err = f.ds.UpdateDiscordBinding(ctx, f.owner, b.ID, models.DiscordBindingPatch{InboundEnabled: &off})
+	require.NoError(t, err)
+	channels, err = f.ds.DiscordListeningChannels(ctx, bot.ID)
+	require.NoError(t, err)
+	assert.Empty(t, channels, "a channel with inbound messages off does not listen")
+
 	created, err := f.ds.CreateDiscordBinding(ctx, f.owner, bot.ID, models.DiscordBindingCreate{ChatID: f.chat, GuildID: "g", ChannelID: "c2", Listen: true, ListenDailyChecks: 7})
 	require.NoError(t, err)
 	assert.True(t, created.Listen)

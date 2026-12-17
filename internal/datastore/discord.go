@@ -448,6 +448,25 @@ func (d *Datastore) DiscordBotNames(ctx context.Context, botID uuid.UUID) ([]str
 	return []string{persona.Name, row.BotUsername}, nil
 }
 
+// DiscordListeningChannels are the channels where a bot listens: its active bindings with
+// listening and inbound messages on. The relay caches them, so untagged messages elsewhere cost
+// no read.
+func (d *Datastore) DiscordListeningChannels(ctx context.Context, botID uuid.UUID) ([]string, error) {
+	channels, err := d.dbClient.DiscordBinding.Query().
+		Where(
+			discordbinding.HasBotWith(discordbot.ID(botID)),
+			discordbinding.Listen(true),
+			discordbinding.InboundEnabled(true),
+			discordbinding.StatusEQ(discordbinding.StatusActive),
+		).
+		Select(discordbinding.FieldChannelID).
+		Strings(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list the discord bot's listening channels: %w", err)
+	}
+	return channels, nil
+}
+
 // listenDailyChecks is a new binding's daily cap on listening decisions: the default when
 // none is given.
 func listenDailyChecks(n int) int {
