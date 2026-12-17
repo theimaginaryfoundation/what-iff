@@ -40,6 +40,7 @@ type fakeStore struct {
 	personaName string
 	namesReads  int
 	finds       int
+	namesDelay  time.Duration // how long a names read takes, to let concurrent messages meet
 }
 
 func newFakeStore(owner uuid.UUID) *fakeStore {
@@ -256,9 +257,11 @@ func (f *fakeStore) TouchDiscordBinding(context.Context, uuid.UUID) error { retu
 
 func (f *fakeStore) DiscordBotNames(context.Context, uuid.UUID) ([]string, error) {
 	f.mu.Lock()
-	defer f.mu.Unlock()
 	f.namesReads++
-	return []string{f.personaName}, nil
+	name, delay := f.personaName, f.namesDelay
+	f.mu.Unlock()
+	time.Sleep(delay)
+	return []string{name}, nil
 }
 
 func (f *fakeStore) GetChatMessage(_ context.Context, _ uuid.UUID, id uuid.UUID) (*models.ChatMessage, error) {
@@ -505,6 +508,25 @@ func TestOrdinaryChatterNeverLooksTheBindingUp(t *testing.T) {
 	defer h.store.mu.Unlock()
 	assert.Equal(t, 0, h.store.finds, "a message that names nobody never looks the binding up")
 	assert.Equal(t, 1, h.store.namesReads, "the bot's names are cached, not read for every message")
+}
+
+func TestMessagesThatFindTheNamesColdShareOneRead(t *testing.T) {
+	h := newHarness(t)
+	h.store.personaName = "Vix"
+	h.store.namesDelay = 50 * time.Millisecond
+
+	var wg sync.WaitGroup
+	for i := range 10 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			h.svc.HandleInbound(h.ctx, h.target.Bot.ID, testBotUser, h.named(fmt.Sprint("m", i), "hello everyone"))
+		}()
+	}
+	wg.Wait()
+	h.store.mu.Lock()
+	defer h.store.mu.Unlock()
+	assert.Equal(t, 1, h.store.namesReads, "one read for the burst, not one per message")
 }
 
 func TestAMessageWithNoTextIsNeverMatchedAgainstNames(t *testing.T) {

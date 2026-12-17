@@ -115,6 +115,8 @@ func TestNamedBy(t *testing.T) {
 	assert.False(t, NamedBy(msg("a b c"), botID, []string{"a", " ", ""}), "one-letter and empty names never match")
 	assert.True(t, NamedBy(msg("ΟΔΥΣΣΕΥΣ, are you there?"), botID, []string{"Οδυσσευς"}), "case folding, not just lowering: the final sigma")
 	assert.True(t, NamedBy(msg("GROSS"), botID, []string{"Groß"}), "ß folds to ss")
+	assert.False(t, NamedBy(msg("रामू आया"), botID, []string{"राम"}), "a vowel sign after the name makes a different name")
+	assert.True(t, NamedBy(msg("राम जी, नमस्ते"), botID, []string{"राम"}))
 	assert.False(t, NamedBy(msg("vix"), "", names), "an unknown bot id never matches")
 }
 

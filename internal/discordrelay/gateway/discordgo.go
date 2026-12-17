@@ -134,8 +134,15 @@ func ToInbound(s *discordgo.Session, m *discordgo.Message) discordrelay.InboundM
 		if botID != "" {
 			in.BotNames = append(in.BotNames, username)
 			if m.GuildID != "" {
-				if me, err := s.State.Member(m.GuildID, botID); err == nil && me != nil && me.Nick != "" {
-					in.BotNames = append(in.BotNames, me.Nick)
+				if me, err := s.State.Member(m.GuildID, botID); err == nil && me != nil {
+					// Member returns the cache's own record, which a nickname change updates in
+					// place, so its nickname is read under the state's lock too.
+					s.State.RLock()
+					nick := me.Nick
+					s.State.RUnlock()
+					if nick != "" {
+						in.BotNames = append(in.BotNames, nick)
+					}
 				}
 			}
 		}

@@ -125,8 +125,10 @@ func foldForNames(s string) string {
 	return cases.Fold().String(norm.NFC.String(s))
 }
 
-// wordRuneBefore and wordRuneAfter report whether a letter, digit or underscore touches the
-// match at s[start:end], so "vixen" does not name Vix but "vix," and "@vix" do.
+// wordRuneBefore and wordRuneAfter report whether a letter, digit, combining mark or underscore
+// touches the match at s[start:end], so "vixen" does not name Vix but "vix," and "@vix" do. A mark
+// counts as part of a word: in scripts such as Devanagari a vowel sign after "राम" makes "रामू",
+// a different name.
 func wordRuneBefore(s string, start int) bool {
 	r, _ := utf8.DecodeLastRuneInString(s[:start])
 	return start > 0 && isWordRune(r)
@@ -137,7 +139,9 @@ func wordRuneAfter(s string, end int) bool {
 	return end < len(s) && isWordRune(r)
 }
 
-func isWordRune(r rune) bool { return r == '_' || unicode.IsLetter(r) || unicode.IsDigit(r) }
+func isWordRune(r rune) bool {
+	return r == '_' || unicode.IsLetter(r) || unicode.IsDigit(r) || unicode.IsMark(r)
+}
 
 // Allowed applies a binding's allow and deny lists to a Discord user id. Deny
 // always wins; an empty allow list means anyone who is not denied.
