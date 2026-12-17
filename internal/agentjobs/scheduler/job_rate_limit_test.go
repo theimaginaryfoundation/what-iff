@@ -20,6 +20,7 @@ type congestionStoreStub struct {
 	times         []time.Time
 	timesErr      error
 	messages      []models.ChatMessage
+	skips         []string // reasons given to RecordAgentJobSkip
 }
 
 func (s *congestionStoreStub) TryAcquireSchedulerLeaderLock(ctx context.Context, lockKey int64) (datastore.SchedulerLeaderLock, bool, error) {
@@ -48,6 +49,11 @@ func (s *congestionStoreStub) ListRecentAgentJobExecutionTimes(ctx context.Conte
 
 func (s *congestionStoreStub) RecordAgentJobRun(ctx context.Context, userID, id uuid.UUID, lastRunAt time.Time, lastRunTimezone string, nextRunAt *time.Time, runError string, newStatus *models.AgentJobStatus) (*models.AgentJob, error) {
 	return nil, nil
+}
+
+func (s *congestionStoreStub) RecordAgentJobSkip(_ context.Context, _, _ uuid.UUID, _ *time.Time, reason string) error {
+	s.skips = append(s.skips, reason)
+	return nil
 }
 
 func (s *congestionStoreStub) SetAgentJobChat(ctx context.Context, userID, id uuid.UUID, chatID *uuid.UUID) (*models.AgentJob, error) {

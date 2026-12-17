@@ -280,6 +280,7 @@
             </label>
             <select
               id="defaultModel"
+              [uiLockedModels]="models()"
               formControlName="default_model_id"
               class="bg-gray-50 dark:bg-gray-800 border border-gray-300 dark:border-gray-600 text-gray-900 dark:text-white placeholder-gray-400 dark:placeholder-gray-500 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5"
               [class.border-red-500]="preferencesForm.get('default_model_id')?.invalid && preferencesForm.get('default_model_id')?.touched"
@@ -287,7 +288,7 @@
               <option value="">Select a default model for new chats</option>
               @for (model of models(); track trackByModelId($index, model)) {
                 <option [value]="model.id">
-                  {{ model.display_name }}
+                  {{ modelLabel(model.display_name, model.locked) }}
                 </option>
               }
             </select>

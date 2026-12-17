@@ -60,11 +60,13 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"github.com/theimaginaryfoundation/what-iff/internal/netguard"
 	"github.com/theimaginaryfoundation/what-iff/internal/onboarding"
+	"github.com/theimaginaryfoundation/what-iff/internal/planlimits"
 	"github.com/theimaginaryfoundation/what-iff/internal/plugins"
 	"github.com/theimaginaryfoundation/what-iff/internal/providerconnections"
 	"github.com/theimaginaryfoundation/what-iff/internal/providerkeys"
 	"github.com/theimaginaryfoundation/what-iff/internal/pushnotify"
 	"github.com/theimaginaryfoundation/what-iff/internal/reauth"
+	"github.com/theimaginaryfoundation/what-iff/internal/signuprequest"
 	"github.com/theimaginaryfoundation/what-iff/internal/storage"
 	"github.com/theimaginaryfoundation/what-iff/internal/telemetry"
 	"github.com/theimaginaryfoundation/what-iff/internal/userhooks"
@@ -328,6 +330,10 @@ func (s *Server) setupRoutes() {
 	// cmd/api-server, same as the meter.
 	if featuregate.New != nil {
 		featuregate.Active = featuregate.New(dataStore)
+	}
+	// Optional plan limits (linked privately; nil in the open-source build, which has no plans).
+	if planlimits.New != nil {
+		planlimits.Active = planlimits.New(dataStore)
 	}
 	// Optional post-registration hook (linked privately; nil in the open-source
 	// build, where registration has no extra side effects). Registered via a blank
@@ -713,7 +719,7 @@ func (s *Server) corsMiddleware(next http.Handler) http.Handler {
 
 		// Keep in sync with handlePreflight (and any frontend usage).
 		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
-		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, If-Match")
+		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, If-Match, "+signuprequest.DeviceIDHeader)
 		w.Header().Set("Access-Control-Expose-Headers", "Content-Disposition, Content-Length, Content-Type, ETag")
 
 		if r.Method == "OPTIONS" {
@@ -735,7 +741,7 @@ func (s *Server) handlePreflight(w http.ResponseWriter, r *http.Request) {
 	}
 
 	w.Header().Set("Access-Control-Allow-Methods", "DELETE, GET, HEAD, OPTIONS, PATCH, POST, PUT")
-	w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, If-Match")
+	w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, If-Match, "+signuprequest.DeviceIDHeader)
 	w.WriteHeader(http.StatusOK)
 }
 

@@ -156,6 +156,14 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '403':
+          description: >-
+            The deployment's own sign-up checks refused the account. The code is the deployment's
+            (`signup_...`) and the message says what to do; a deployment without checks never sends it.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '409':
           description: Username or email already exists
           content:
@@ -3260,8 +3268,8 @@ paths:
     post:
       summary: Start onboarding over
       description: >-
-        Puts an account that finished onboarding (chose a starter, or skipped) back to pending, so
-        it can pick a starter again: after deleting every personality, or from the personalities
+        Puts an account that finished onboarding (chose a starter, or skipped), or was never offered
+        it (made before the deployment had onboarding), to pending, so it can pick a starter: after deleting every personality, or from the personalities
         page's "add" card. An account that already has personalities keeps them and its default
         personality; the new starter is added beside them. Refused while a choice is still
         installing. `can_restart` on the account's onboarding says whether this deployment and
@@ -3658,6 +3666,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '403':
+          description: The schedule runs more often than the account's plan allows (`job_interval_not_in_plan`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '404':
           description: Chat not found
           content:
@@ -3685,6 +3699,12 @@ paths:
                 $ref: '#/components/schemas/AgentJobSchedulePreview'
         '400':
           description: Invalid schedule input
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: The schedule runs more often than the account's plan allows (`job_interval_not_in_plan`)
           content:
             application/json:
               schema:
@@ -3778,6 +3798,12 @@ paths:
                 $ref: '#/components/schemas/Error'
         '401':
           description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: The schedule runs more often than the account's plan allows (`job_interval_not_in_plan`)
           content:
             application/json:
               schema:
@@ -8105,6 +8131,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '403':
+          description: The model is not on the account's plan (`model_not_in_plan`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '404':
           description: Chat not found
           content:
@@ -8112,7 +8144,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '429':
-          description: Monthly free-tier message quota exceeded (upgrade required)
+          description: Out of credits (`quota_exceeded`)
           content:
             application/json:
               schema:
@@ -8373,6 +8405,12 @@ paths:
                 $ref: '#/components/schemas/Error'
         '401':
           description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: The model is not on the account's plan (`model_not_in_plan`)
           content:
             application/json:
               schema:
@@ -12166,8 +12204,8 @@ components:
         can_restart:
           type: boolean
           description: >-
-            True when onboarding is over (chosen or skipped) and the deployment still has a
-            catalogue, so the account may start over (POST /onboarding/restart).
+            True when onboarding is over (chosen or skipped) or was never offered, and the deployment
+            has a catalogue, so the account may open the starter chooser (POST /onboarding/restart).
     OnboardingChoice:
       type: object
       required: [personality_id, name]
@@ -12831,6 +12869,12 @@ components:
           description: >-
             The model's billing grade, lowest to highest. Present only where the
             deployment bills by tier; omitted where tiers have no effect.
+        locked:
+          type: boolean
+          description: >-
+            The account's plan does not include this model (ADR 0x062); a message that uses it is
+            refused with `model_not_in_plan`. Absent when the model can be used, and always absent on
+            a deployment without plans.
         deleted:
           type: boolean
           description: Whether the model is soft deleted
@@ -13087,6 +13131,9 @@ components:
         last_error:
           type: string
           nullable: true
+          description: >-
+            Why the last run failed. On an active job, text starting with `Paused: ` or `Slowed: ` is
+            instead why scheduled runs are being skipped (ADR 0x062); it clears when a run works.
         run_count:
           type: integer
           minimum: 0
@@ -18349,14 +18396,13 @@ components:
           items:
             $ref: '#/components/schemas/PlanConfig'
           description: Configured subscription tiers (Stripe price IDs and credit allotments)
-        trial_period_days:
-          type: integer
-          format: int64
-          description: Trial period in days
+        free_tier_enabled:
+          type: boolean
+          description: New accounts start on the plan marked `free` in `plans`.
         free_trial_credits:
           type: integer
           format: int64
-          description: One-time free-trial credit allowance granted to new users (0 = no trial)
+          description: One-time credits granted to new users when there is no free plan (0 = none)
       required:
         - publishable_key
 
@@ -18380,6 +18426,9 @@ components:
         legacy:
           type: boolean
           description: When true, tier is hidden from new subscribers unless they are already on it
+        free:
+          type: boolean
+          description: When true, the plan costs nothing and is never bought
         amount:
           type: integer
           format: int64
@@ -18577,6 +18626,8 @@ components:
         # Specific — stable contracts, safe to branch on.
         - message_too_long
         - quota_exceeded
+        - model_not_in_plan
+        - job_interval_not_in_plan
         - system_prompt_too_long
         - buzz_terms_required
         - provider_not_configured

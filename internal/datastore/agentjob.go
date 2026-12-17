@@ -1027,6 +1027,27 @@ func (d *Datastore) ListAgentJobsForScheduler(ctx context.Context) ([]*models.Ag
 	return out, nil
 }
 
+// RecordAgentJobSkip stores why a scheduled run was skipped and when the job runs next, without
+// counting a run: the job's run count, last run and repeat series stay as they were. reason is kept
+// in last_error, which the jobs page shows; the next run that works clears it.
+func (d *Datastore) RecordAgentJobSkip(ctx context.Context, userID, id uuid.UUID, nextRunAt *time.Time, reason string) error {
+	update := d.dbClient.AgentJob.Update().
+		Where(agentjob.ID(id), agentjob.HasOwnerWith(user.ID(userID))).
+		SetLastError(reason)
+	if nextRunAt != nil {
+		update.SetNextRunAt(*nextRunAt)
+	}
+	affected, err := update.Save(ctx)
+	if err != nil {
+		d.logger.Error(i18n.T("agentjob.record_run_failed"), zap.Error(err))
+		return normalizeAgentJobDatastoreUnexpectedError(err)
+	}
+	if affected == 0 {
+		return ErrAgentJobNotFound
+	}
+	return nil
+}
+
 // RecordAgentJobRun updates AgentJob run metadata after an execution attempt. lastRunTimezone is
 // the timezone the schedule ran in ("" leaves the stored one alone).
 func (d *Datastore) RecordAgentJobRun(ctx context.Context, userID, id uuid.UUID, lastRunAt time.Time, lastRunTimezone string, nextRunAt *time.Time, runError string, newStatus *models.AgentJobStatus) (*models.AgentJob, error) {

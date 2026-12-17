@@ -243,6 +243,15 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
+                /** @description The deployment's own sign-up checks refused the account. The code is the deployment's (`signup_...`) and the message says what to do; a deployment without checks never sends it. */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
                 /** @description Username or email already exists */
                 409: {
                     headers: {
@@ -5641,7 +5650,7 @@ export interface paths {
         put?: never;
         /**
          * Start onboarding over
-         * @description Puts an account that finished onboarding (chose a starter, or skipped) back to pending, so it can pick a starter again: after deleting every personality, or from the personalities page's "add" card. An account that already has personalities keeps them and its default personality; the new starter is added beside them. Refused while a choice is still installing. `can_restart` on the account's onboarding says whether this deployment and account allow it.
+         * @description Puts an account that finished onboarding (chose a starter, or skipped), or was never offered it (made before the deployment had onboarding), to pending, so it can pick a starter: after deleting every personality, or from the personalities page's "add" card. An account that already has personalities keeps them and its default personality; the new starter is added beside them. Refused while a choice is still installing. `can_restart` on the account's onboarding says whether this deployment and account allow it.
          */
         post: {
             parameters: {
@@ -6193,6 +6202,15 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
+                /** @description The schedule runs more often than the account's plan allows (`job_interval_not_in_plan`) */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
                 /** @description Chat not found */
                 404: {
                     headers: {
@@ -6256,6 +6274,15 @@ export interface paths {
                 };
                 /** @description Unauthorized */
                 401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description The schedule runs more often than the account's plan allows (`job_interval_not_in_plan`) */
+                403: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -6372,6 +6399,15 @@ export interface paths {
                 };
                 /** @description Unauthorized */
                 401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description The schedule runs more often than the account's plan allows (`job_interval_not_in_plan`) */
+                403: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -12411,6 +12447,15 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
+                /** @description The model is not on the account's plan (`model_not_in_plan`) */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
                 /** @description Chat not found */
                 404: {
                     headers: {
@@ -12420,7 +12465,7 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
-                /** @description Monthly free-tier message quota exceeded (upgrade required) */
+                /** @description Out of credits (`quota_exceeded`) */
                 429: {
                     headers: {
                         [name: string]: unknown;
@@ -12811,6 +12856,15 @@ export interface paths {
                 };
                 /** @description Unauthorized */
                 401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description The model is not on the account's plan (`model_not_in_plan`) */
+                403: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -17835,7 +17889,7 @@ export interface components {
             catalogue?: components["schemas"]["OnboardingCatalogue"];
             /** @description The chosen starter's chips; absent means the app's generic set. */
             starters?: components["schemas"]["OnboardingStarter"][];
-            /** @description True when onboarding is over (chosen or skipped) and the deployment still has a catalogue, so the account may start over (POST /onboarding/restart). */
+            /** @description True when onboarding is over (chosen or skipped) or was never offered, and the deployment has a catalogue, so the account may open the starter chooser (POST /onboarding/restart). */
             can_restart?: boolean;
         };
         OnboardingChoice: {
@@ -18363,6 +18417,8 @@ export interface components {
              * @enum {string}
              */
             subscription_tier?: "low" | "medium" | "high" | "ultra";
+            /** @description The account's plan does not include this model (ADR 0x062); a message that uses it is refused with `model_not_in_plan`. Absent when the model can be used, and always absent on a deployment without plans. */
+            locked?: boolean;
             /** @description Whether the model is soft deleted */
             deleted: boolean;
             /** @description Whether this is the application-wide default model (at most one active model) */
@@ -18522,6 +18578,7 @@ export interface components {
             next_run_at?: string | null;
             /** Format: date-time */
             last_run_at?: string | null;
+            /** @description Why the last run failed. On an active job, text starting with `Paused: ` or `Slowed: ` is instead why scheduled runs are being skipped (ADR 0x062); it clears when a run works. */
             last_error?: string | null;
             /** @description Every run this job has made, whatever its schedule. */
             run_count?: number;
@@ -21492,14 +21549,11 @@ export interface components {
             publishable_key: string;
             /** @description Configured subscription tiers (Stripe price IDs and credit allotments) */
             plans?: components["schemas"]["PlanConfig"][];
+            /** @description New accounts start on the plan marked `free` in `plans`. */
+            free_tier_enabled?: boolean;
             /**
              * Format: int64
-             * @description Trial period in days
-             */
-            trial_period_days?: number;
-            /**
-             * Format: int64
-             * @description One-time free-trial credit allowance granted to new users (0 = no trial)
+             * @description One-time credits granted to new users when there is no free plan (0 = none)
              */
             free_trial_credits?: number;
         };
@@ -21515,6 +21569,8 @@ export interface components {
             rank: number;
             /** @description When true, tier is hidden from new subscribers unless they are already on it */
             legacy?: boolean;
+            /** @description When true, the plan costs nothing and is never bought */
+            free?: boolean;
             /**
              * Format: int64
              * @description Price amount in cents (from Stripe)
@@ -21645,7 +21701,7 @@ export interface components {
          *       on a generic code — use the HTTP status instead.
          * @enum {string}
          */
-        ErrorCode: "bad_request" | "unauthorized" | "forbidden" | "not_found" | "method_not_allowed" | "conflict" | "payload_too_large" | "unprocessable_entity" | "too_many_requests" | "internal_error" | "bad_gateway" | "service_unavailable" | "gateway_timeout" | "client_error" | "server_error" | "message_too_long" | "quota_exceeded" | "system_prompt_too_long" | "buzz_terms_required" | "provider_not_configured" | "utility_model_not_set" | "utility_role_off" | "utility_model_unavailable" | "model_wrong_kind" | "audio_format_unsupported" | "clip_too_long" | "voice_unavailable" | "reauthentication_required" | "account_pending_deletion" | "account_deletion_code_invalid" | "account_deletion_not_self_service" | "provider_unreachable" | "provider_key_rejected" | "provider_incompatible" | "provider_unavailable" | "custom_address_not_allowed" | "provider_connection_exists" | "job_run_limit_reached" | "job_already_running" | "default_model_in_use" | "connection_name_taken" | "model_name_taken" | "no_model_selected" | "content_blocked" | "moderation_unavailable" | "mcp_oauth_not_required" | "mcp_oauth_client_id_required" | "mcp_oauth_discovery_failed";
+        ErrorCode: "bad_request" | "unauthorized" | "forbidden" | "not_found" | "method_not_allowed" | "conflict" | "payload_too_large" | "unprocessable_entity" | "too_many_requests" | "internal_error" | "bad_gateway" | "service_unavailable" | "gateway_timeout" | "client_error" | "server_error" | "message_too_long" | "quota_exceeded" | "model_not_in_plan" | "job_interval_not_in_plan" | "system_prompt_too_long" | "buzz_terms_required" | "provider_not_configured" | "utility_model_not_set" | "utility_role_off" | "utility_model_unavailable" | "model_wrong_kind" | "audio_format_unsupported" | "clip_too_long" | "voice_unavailable" | "reauthentication_required" | "account_pending_deletion" | "account_deletion_code_invalid" | "account_deletion_not_self_service" | "provider_unreachable" | "provider_key_rejected" | "provider_incompatible" | "provider_unavailable" | "custom_address_not_allowed" | "provider_connection_exists" | "job_run_limit_reached" | "job_already_running" | "default_model_in_use" | "connection_name_taken" | "model_name_taken" | "no_model_selected" | "content_blocked" | "moderation_unavailable" | "mcp_oauth_not_required" | "mcp_oauth_client_id_required" | "mcp_oauth_discovery_failed";
         /** @description `details` of a `content_blocked` error (ADR 0x055): what the deployment's content moderation refused. A deployment that counts no strikes sends 0 for `strikes` and `strike_limit`. */
         ContentBlockedDetails: {
             /**

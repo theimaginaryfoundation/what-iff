@@ -356,6 +356,10 @@ func (m *Manager) executeAgentJobWithOptions(ctx context.Context, userID, agentJ
 		return
 	}
 
+	if !opts.manual && m.skipForPlanInterval(ctx, userID, *chatID, job, runAt) {
+		return
+	}
+
 	blocked := m.handleSchedulerCongestion(ctx, userID, agentJobID, *chatID, job, runAt, opts)
 	if blocked {
 		return
@@ -397,6 +401,9 @@ func (m *Manager) executeAgentJobWithOptions(ctx context.Context, userID, agentJ
 	execCtx = models.WithJobRun(execCtx, models.JobRun{AgentJobID: agentJobID, Title: title, Prompt: prompt})
 	runStart := time.Now()
 	_, runErr := m.agent.HandleAgentJobPrompt(execCtx, *chatID, prompt, job.ModelID, job.PersonalityID, ritualIDs, nil)
+	if m.skipForPlan(ctx, userID, *chatID, job, runAt, runErr) {
+		return
+	}
 	runOutcome := runOutcomeRan
 	switch {
 	case runStopped(runErr):
@@ -420,6 +427,12 @@ func (m *Manager) executeAgentJobWithOptions(ctx context.Context, userID, agentJ
 		})
 	}
 
+	if errText == "" && statusUpdate == nil {
+		// A job its plan slows down keeps saying so on the jobs page, between runs too.
+		if errText = m.planIntervalNote(ctx, userID, job, runAt); errText != "" {
+			m.notifyOnce(ctx, userID, *chatID, job, errText)
+		}
+	}
 	m.recordAgentJobRunAttempt(ctx, userID, agentJobID, runAt, job.ScheduleTimezone(), nextRunAt, errText, statusUpdate)
 
 	// If we paused the job due to schedule misconfiguration, stop the in-memory schedule immediately.

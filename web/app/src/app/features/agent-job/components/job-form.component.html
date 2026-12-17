@@ -62,13 +62,14 @@
       Model override
       <select
         class="mt-1 w-full rounded-xl border border-border-base bg-surface-base px-3 py-2 text-sm text-text-primary"
+        [uiLockedModels]="models()"
         [ngModel]="modelId()"
         (ngModelChange)="modelId.set($event)"
         uiTooltip="Use this model on job runs only; the thread keeps its own"
         name="modelId">
         <option value="">Use thread default</option>
         @for (model of models(); track model.id) {
-          <option [value]="model.id">{{ model.display_name }}</option>
+          <option [value]="model.id">{{ modelLabel(model.display_name, model.locked) }}</option>
         }
       </select>
     </label>

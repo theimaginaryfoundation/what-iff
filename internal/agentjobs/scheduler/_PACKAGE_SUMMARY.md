@@ -18,13 +18,18 @@
 ## Non-obvious decisions
 
 - Only one instance should execute the scheduler loop in production clusters — server config documents lock key and retry tuning.
-- **Metrics** (`metrics.go`): every firing counts once on `whatiff.scheduler.runs` by outcome (`ran`, `failed`, `stopped`, `skipped_overlap`, `skipped_inactive`, `load_failed`, `chat_resolve_failed`, `skipped_congestion`, `skipped_needs_values`, `deferred`, `misfire`).
+- **Metrics** (`metrics.go`): every firing counts once on `whatiff.scheduler.runs` by outcome (`ran`, `failed`, `stopped`, `skipped_overlap`, `skipped_inactive`, `load_failed`, `chat_resolve_failed`, `skipped_congestion`, `skipped_plan`, `skipped_needs_values`, `deferred`, `misfire`).
   Runs that reach the agent also record `whatiff.scheduler.run.duration` (outcome `ran`, `failed` or `stopped`).
   `whatiff.scheduler.lateness` is start time minus the job's stored `next_run_at`, for regular firings only (manual runs and deferred retries have no planned time).
   The manager isn't handed a `*telemetry.Metrics`, so it records through `telemetry.Global()`.
   Scheduled runs create no `jobs` row, so they don't appear in the job-lifecycle metrics.
 - **Schedule failure on a recurring job:** if the next run can't be computed, the job is paused and `last_error` is prefixed with `ScheduleErrorMarker` (`job.go`).
   A user pause clears `last_error`, so paused + marker is how the web app (`scheduleFailureReason` in `job-status.helpers.ts`) shows "Paused: schedule error" with the reason instead of a plain pause.
+- **Runs the plan or credits refuse (`plan.go`, [ADR 0x062](../../../docs/adr/0x062-plan-limits.md)):** a recurring job that is out of credits, uses a model the plan lacks, or comes round sooner than the plan allows is skipped, not failed: it stays active, the run is not counted, and the next run is stored as usual.
+  Only a job whose own schedule is more frequent than the plan allows is slowed, so a run made by hand (which also moves `last_run_at`) never costs a daily job its next run.
+  `last_error` keeps the reason, starting with `SkippedRunMarker` or `SlowedRunMarker`, which the web app matches (`job-status.helpers.ts`) to show "On hold" or "Slowed".
+  The owner is told once, when the stored reason changes; the out-of-credits reason names the reset date, so next month's pause is told again.
+  One-off jobs have no later run, so they fail.
 - **Run failure text:** `last_error` and the assistant message posted on a failed run use `providerkeys.FailureText`, so a missing provider key reads "No OpenAI API key is set." rather than the transport error.
   There is no separate status value or column; keep the marker and the helper in sync.
 - **Manual runs (`run_now.go`, [ADR 0x053](../../../docs/adr/0x053-manual-job-runs-on-any-instance.md)):** `RunAgentJobNow` works on every instance while the manager is running (`running`, set by `Start` or for the whole of `Run`, leader or follower).
@@ -69,6 +74,7 @@
 - `manager_test.go`, `job_test.go` — scheduling and execution behavior with fakes/mocks; `job_test.go` also covers the last error a stopped run records.
 - `timezone_test.go` — following the user's timezone, the no-rerun guard (west, east, hourly), the eastbound catch-up (early and late sign-in, hourly), the fingerprint, and storing the next run on reconcile.
 - `repeat_test.go` — repeat jobs: status after each run, the next run recorded, counting to completion through a real execute, Run now finishing a paused series, the fingerprint, the trigger, the congestion bucket and the skipped-run pass-over.
+- `plan_test.go` — skipped runs: the reason stored, one notice per pause, the plan's interval, and one-off jobs failing.
 - `metrics_test.go` — run outcomes (overlap, inactive, load failure, chat resolve failure, congestion skip and defer) and lateness rules, via `telemetrytest.UseGlobal` (not parallel).
 
 ## Related documentation

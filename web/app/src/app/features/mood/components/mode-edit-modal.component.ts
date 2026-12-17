@@ -3,6 +3,7 @@ import { Component, HostListener, input, output, ChangeDetectionStrategy } from 
 import { FormsModule } from '@angular/forms';
 import { XIconComponent } from '../../../shared/ui/icons/icons';
 import { ModeSearchPickerComponent, ModeSearchPickerOption } from './mode-search-picker.component';
+import { LockableOption, LockedModelsDirective } from '../../../core/plan/locked-models.directive';
 import { TooltipDirective } from '../../../shared/ui/tooltip/tooltip.directive';
 import {
   AGENT_LOOP_DESCRIPTIONS,
@@ -34,14 +35,14 @@ export interface ModeEditModalState {
 @Component({
   selector: 'app-mode-edit-modal',
   standalone: true,
-  imports: [FormsModule, XIconComponent, ModeSearchPickerComponent, TooltipDirective],
+  imports: [FormsModule, XIconComponent, ModeSearchPickerComponent, TooltipDirective, LockedModelsDirective],
   templateUrl: './mode-edit-modal.component.html',
   changeDetection: ChangeDetectionStrategy.Eager,
   styleUrls: ['./mode-edit-modal.component.scss'],
 })
 export class ModeEditModalComponent {
   state = input.required<ModeEditModalState>();
-  modelOptions = input.required<ModeSearchPickerOption[]>();
+  modelOptions = input.required<(ModeSearchPickerOption & LockableOption)[]>();
   skillPickerOptions = input.required<ModeSearchPickerOption[]>();
   skillQuery = input.required<string>();
   skillDropdownOpen = input.required<boolean>();

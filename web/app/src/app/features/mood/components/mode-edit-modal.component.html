@@ -46,7 +46,7 @@
           <div class="mode-modal__section-head">
             <h3>DEFAULT MODEL</h3>
           </div>
-          <select [ngModel]="state().recommendedModel" (ngModelChange)="recommendedModelChange.emit($event)">
+          <select [uiLockedModels]="modelOptions()" [ngModel]="state().recommendedModel" (ngModelChange)="recommendedModelChange.emit($event)">
             <option value="">Auto / no recommendation</option>
             @for (model of modelOptions(); track model.id) {
               <option [value]="model.id">{{ model.label }}</option>

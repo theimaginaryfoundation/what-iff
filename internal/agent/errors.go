@@ -3,16 +3,43 @@ package agent
 import (
 	"context"
 	"errors"
+	"fmt"
+	"time"
 
 	"github.com/google/uuid"
 	"go.uber.org/zap"
 
+	"github.com/theimaginaryfoundation/what-iff/internal/metering"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
+	"github.com/theimaginaryfoundation/what-iff/internal/planlimits"
 	"github.com/theimaginaryfoundation/what-iff/internal/providerkeys"
 )
 
 // ErrQuotaExceeded indicates that the turn was rejected because a usage limit was reached.
 var ErrQuotaExceeded = errors.New("quota exceeded")
+
+// QuotaExceededError is an ErrQuotaExceeded that says when credits return.
+type QuotaExceededError struct {
+	UserID uuid.UUID
+	// ResetsAt is zero when the meter cannot say.
+	ResetsAt time.Time
+}
+
+func (e *QuotaExceededError) Error() string {
+	return fmt.Sprintf("%v for user %s", ErrQuotaExceeded, e.UserID)
+}
+
+// Is makes the error match ErrQuotaExceeded.
+func (e *QuotaExceededError) Is(target error) bool { return target == ErrQuotaExceeded }
+
+// quotaExceeded is the error of a turn the meter refused.
+func (a *Agent) quotaExceeded(ctx context.Context, userID uuid.UUID) error {
+	e := &QuotaExceededError{UserID: userID}
+	if r, ok := a.meter.(metering.ResetReporter); ok {
+		e.ResetsAt, _ = r.CreditsResetAt(ctx, userID)
+	}
+	return e
+}
 
 // failureCode is the stable code recorded with a failed job or chat turn, so
 // clients can branch on it rather than on the text, or "" when the failure has
@@ -30,6 +57,8 @@ func failureCode(err error) string {
 		return models.ErrCodeUtilityModelUnavailable
 	case errors.Is(err, ErrQuotaExceeded):
 		return models.ErrCodeQuotaExceeded
+	case errors.Is(err, planlimits.ErrModelNotInPlan):
+		return models.ErrCodeModelNotInPlan
 	case errors.Is(err, ErrNoModelSelected):
 		return models.ErrCodeNoModelSelected
 	case errors.Is(err, ErrContentBlocked):

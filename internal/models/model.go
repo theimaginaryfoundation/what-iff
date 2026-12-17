@@ -29,7 +29,10 @@ type Model struct {
 	CreditsPer1kChars float64 `json:"credits_per_1k_chars,omitempty"`
 	CreditsPerMinute  float64 `json:"credits_per_minute,omitempty"`
 	SubscriptionTier  string  `json:"subscription_tier,omitempty"`
-	Deleted           bool    `json:"deleted"`
+	// Locked marks a model the account's plan does not include (internal/planlimits): it is listed
+	// so the account can see it exists, and using it is refused. Set only on the model list.
+	Locked  bool `json:"locked,omitempty"`
+	Deleted bool `json:"deleted"`
 	// IsDefault marks the application-wide default model. At most one active model
 	// has this set; it is used as the default for new users when present.
 	IsDefault bool `json:"is_default"`
@@ -95,6 +98,14 @@ type UpdateModelRequest struct {
 	// SpeechVoices replaces a speech model's offered voices; nil leaves them. A
 	// model's kind does not change.
 	SpeechVoices []SpeechVoice `json:"speech_voices,omitempty"`
+}
+
+// DisplayNameOrName is the model's name for people.
+func (m *Model) DisplayNameOrName() string {
+	if m.DisplayName != "" {
+		return m.DisplayName
+	}
+	return m.Name
 }
 
 // EffectiveKind is the model's kind, reading an empty one as chat.

@@ -79,6 +79,10 @@ func (f *fakeDatastoreProvider) GetAgentJob(ctx context.Context, userID, id uuid
 	return nil, datastore.ErrAgentJobNotFound
 }
 
+func (f *fakeDatastoreProvider) RecordAgentJobSkip(context.Context, uuid.UUID, uuid.UUID, *time.Time, string) error {
+	return nil
+}
+
 func (f *fakeDatastoreProvider) RecordAgentJobRun(ctx context.Context, userID, id uuid.UUID, lastRunAt time.Time, lastRunTimezone string, nextRunAt *time.Time, runError string, newStatus *models.AgentJobStatus) (*models.AgentJob, error) {
 	return nil, nil
 }

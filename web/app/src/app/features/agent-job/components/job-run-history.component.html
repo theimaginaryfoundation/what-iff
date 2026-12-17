@@ -21,7 +21,11 @@
     </div>
   </dl>
 
-  @if (job().last_error) {
+  @if (planNote(); as note) {
+    <p class="mt-3 rounded-lg border border-border-base bg-surface-muted p-2 text-xs text-text-secondary" data-testid="job-plan-note">
+      {{ note.reason }}
+    </p>
+  } @else if (job().last_error) {
     <p class="mt-3 rounded-lg border border-danger/40 bg-danger/10 p-2 text-xs text-danger">
       {{ job().last_error }}
     </p>
