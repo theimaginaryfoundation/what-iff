@@ -206,7 +206,7 @@ func (a *Agent) extractMemoriesAgentic(
 	req.Schema = nil
 	req.History = append(append([]provider.UtilityMessage(nil), req.History...),
 		provider.UtilityMessage{Role: provider.UtilityMessageDeveloper, Text: extractionLoopDeveloperNote(chatCtx)})
-	req.Input = extractionLoopPrompt()
+	req.Input = a.extractionLoopPrompt(ctx, chatCtx.chat)
 	req.MaxOutputTokens = provider.DefaultMaxContentLength
 	req.SafetyUserID = userID.String()
 	adapter, err := a.utilityToolAdapter(ctx, t, req, box.specs())

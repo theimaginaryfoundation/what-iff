@@ -36,6 +36,15 @@ var checkpointSummaryInstructionsForChat func(ctx context.Context, a *Agent, cha
 // as for a personality's own prompt.
 var scratchpadUpdatePromptForChat func(ctx context.Context, a *Agent, chat *models.Chat) string
 
+// memoryExtractionPromptForChat, when non-nil, replaces the guidance part of the checkpoint memory
+// extraction prompt (memoryExtractionPrompt: what is worth remembering and how to phrase it) for a
+// chat, in both the one-shot extraction and the extraction loop. memoryExtractionPostamble is always
+// kept after it: it carries the scope and confidence definitions the extraction schema's fields
+// take, the scratchpad delta rule, and the "return an empty list" ending the loop's procedure
+// rewrites into tool calls, so an override changes what is remembered, never how it is returned.
+// Memory extraction from an imported thread (importMemoryExtractionInstructions) is unchanged.
+var memoryExtractionPromptForChat func(ctx context.Context, a *Agent, chat *models.Chat) string
+
 // composeBaseSystemPrompt is the base prompt with norms in place of What Iff's: the norms, the
 // separator, then the mechanics. Empty norms give baseSystemPrompt itself.
 func composeBaseSystemPrompt(norms string) string {
@@ -90,4 +99,10 @@ func (a *Agent) defaultScratchpadUpdatePromptFor(ctx context.Context, chat *mode
 		return s
 	}
 	return scratchpadUpdatePrompt
+}
+
+// memoryWritePromptFor is the memory extraction prompt a chat's checkpoint asks with: the
+// override's guidance, or What Iff's, then the postamble.
+func (a *Agent) memoryWritePromptFor(ctx context.Context, chat *models.Chat) string {
+	return composeMemoryWritePrompt(a.chatPromptOverride(ctx, memoryExtractionPromptForChat, chat))
 }
