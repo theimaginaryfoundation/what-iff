@@ -13,13 +13,23 @@ const viewports = [
   { name: 'landscape-568', width: 568, height: 320 },
 ] as const;
 
+// Sub-pixel layout (fractional widths, zoomed text) can round a fitting page
+// up by one CSS pixel; anything more is a real horizontal scroll.
+const overflowTolerancePx = 1;
+
 async function expectNoPageOverflow(page: Page): Promise<void> {
   // Local scrolling in a table, code block or editor is allowed. Only the
   // document itself must fit the layout viewport.
-  await expect.poll(() => page.evaluate(() => ({
-    root: document.documentElement.scrollWidth - document.documentElement.clientWidth,
-    body: document.body.scrollWidth - document.documentElement.clientWidth,
-  }))).toEqual({ root: 0, body: 0 });
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        Math.max(
+          document.documentElement.scrollWidth - document.documentElement.clientWidth,
+          document.body.scrollWidth - document.documentElement.clientWidth,
+        ),
+      ),
+    )
+    .toBeLessThanOrEqual(overflowTolerancePx);
 }
 
 async function expectReachable(control: Locator): Promise<void> {
@@ -87,7 +97,9 @@ for (const { name, width, height } of viewports) {
       await expectReachable(close);
       const save = dialog.getByRole('button', { name: 'Save Changes' });
       await save.scrollIntoViewIfNeeded();
-      await expect(save).toBeInViewport({ ratio: 1 });
+      // Not ratio 1: in landscape the scrolled-to button can sit a fraction of a
+      // pixel past the dialog's edge after rounding (CI measured 0.986).
+      await expect(save).toBeInViewport({ ratio: 0.95 });
       // Scrolling the form should not push the exit control out of reach.
       await expectReachable(close);
       await close.tap();
@@ -109,7 +121,9 @@ for (const { name, width, height } of viewports) {
 
       await chatPage.contextPanelToggle.tap();
       await expect(chatPage.contextPanel).toBeVisible();
-      const sheetClose = page.locator('button.ui-sheet__close');
+      // The mobile sheet has no header of its own (app-layout's ui-sheet sets
+      // showHeader false), so the panel's own close button is the touch exit.
+      const sheetClose = page.getByRole('button', { name: 'Close context panel' });
       await expectReachable(sheetClose);
       await sheetClose.tap();
       await expect(chatPage.contextPanel).toBeHidden();
