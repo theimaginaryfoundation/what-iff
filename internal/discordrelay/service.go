@@ -270,7 +270,10 @@ func (s *Service) storedNames(ctx context.Context, botID uuid.UUID) []string {
 		s.botNamesMu.Unlock()
 		return names, nil
 	})
-	return names.([]string)
+	// The shared call never fails (a failed read is handled inside it), and a nil result is a
+	// bot with no stored names: the comma-ok form keeps either from ever panicking here.
+	stored, _ := names.([]string)
+	return stored
 }
 
 // freshNames is botID's cached names while they have not expired.
