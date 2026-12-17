@@ -35,6 +35,9 @@ type fakeStore struct {
 	withdrawn  []uuid.UUID // bindings whose "not sandboxed" acknowledgement was withdrawn
 	recorded   int         // links recorded, for their created_at order
 	renames    []string    // "botID/channelID=name"
+	// The persona's name the name trigger reads, and how often it was read.
+	personaName      string
+	personaNameReads int
 }
 
 func newFakeStore(owner uuid.UUID) *fakeStore {
@@ -248,6 +251,13 @@ func (f *fakeStore) SetDiscordBotStatus(_ context.Context, id uuid.UUID, st mode
 
 func (f *fakeStore) TouchDiscordBinding(context.Context, uuid.UUID) error { return nil }
 
+func (f *fakeStore) DiscordBotPersonaName(context.Context, uuid.UUID) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.personaNameReads++
+	return f.personaName, nil
+}
+
 func (f *fakeStore) GetChatMessage(_ context.Context, _ uuid.UUID, id uuid.UUID) (*models.ChatMessage, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -445,6 +455,50 @@ func (h *harness) triggerFor(n int) uuid.UUID {
 		}
 	}
 	return ids[n]
+}
+
+// named is an untagged message in the bound channel that says name.
+func (h *harness) named(id, content string) InboundMessage {
+	return InboundMessage{ID: id, GuildID: "g", ChannelID: "c", AuthorID: "222", AuthorName: "alice", Content: content, BotNames: []string{"VixBot"}}
+}
+
+func (h *harness) setAnswerName(on bool) {
+	h.store.mu.Lock()
+	defer h.store.mu.Unlock()
+	h.target.Binding.AnswerName = on
+}
+
+func TestNamingTheBotStartsATurnOnlyWhereTheChannelAnswersToItsName(t *testing.T) {
+	h := newHarness(t)
+	h.store.personaName = "Vix"
+
+	h.svc.HandleInbound(h.ctx, h.target.Bot.ID, testBotUser, h.named("m1", "what do you think, vix?"))
+	h.noTurnStarted(t)
+
+	h.setAnswerName(true)
+	h.svc.HandleInbound(h.ctx, h.target.Bot.ID, testBotUser, h.named("m2", "what do you think, vix?"))
+	h.reply(t, 0, "I think so")
+	turns := h.turns.started()
+	require.Len(t, turns, 1)
+	assert.Equal(t, "alice (Discord, #general): what do you think, vix?", turns[0].Message.Message)
+
+	h.svc.HandleInbound(h.ctx, h.target.Bot.ID, testBotUser, h.named("m3", "vixbot, one more?"))
+	require.Eventually(t, func() bool { return len(h.turns.started()) == 2 }, time.Second, 5*time.Millisecond, "the bot's own username counts too")
+
+	h.svc.HandleInbound(h.ctx, h.target.Bot.ID, testBotUser, h.named("m4", "the vixen ran off"))
+	assert.Never(t, func() bool { return len(h.turns.started()) > 2 }, 100*time.Millisecond, 5*time.Millisecond, "only a whole word")
+}
+
+func TestOrdinaryChatterNeverLooksTheBindingUp(t *testing.T) {
+	h := newHarness(t)
+	h.store.personaName = "Vix"
+	h.setAnswerName(true)
+
+	for i := range 3 {
+		h.svc.HandleInbound(h.ctx, h.target.Bot.ID, testBotUser, h.named(fmt.Sprint("m", i), "hello everyone"))
+	}
+	h.noTurnStarted(t)
+	assert.Equal(t, 1, h.store.personaNameReads, "the persona's name is cached, not read for every message")
 }
 
 func TestATagStartsATurnAndTheReplyGoesBackAsADiscordReply(t *testing.T) {

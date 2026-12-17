@@ -120,6 +120,16 @@ func ToInbound(s *discordgo.Session, m *discordgo.Message) discordrelay.InboundM
 	if m.Member != nil && m.Member.Nick != "" {
 		in.AuthorName = m.Member.Nick
 	}
+	// The names the bot goes by here, for the name trigger: its username, and its nickname in
+	// this server when it has one, both from the state cache (no call to Discord).
+	if s != nil && s.State != nil && s.State.User != nil {
+		in.BotNames = append(in.BotNames, s.State.User.Username)
+		if m.GuildID != "" {
+			if me, err := s.State.Member(m.GuildID, s.State.User.ID); err == nil && me != nil && me.Nick != "" {
+				in.BotNames = append(in.BotNames, me.Nick)
+			}
+		}
+	}
 	for _, a := range m.Attachments {
 		if a != nil && a.URL != "" {
 			in.Attachments = append(in.Attachments, discordrelay.Attachment{Filename: a.Filename, ContentType: a.ContentType, URL: a.URL, Size: a.Size})

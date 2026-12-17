@@ -343,6 +343,20 @@ func TestToInboundMapsAMessage(t *testing.T) {
 	}, in)
 }
 
+func TestToInboundCarriesTheBotsNamesForTheNameTrigger(t *testing.T) {
+	s := &discordgo.Session{State: discordgo.NewState()}
+	s.State.User = &discordgo.User{ID: "111", Username: "vixbot"}
+	require.NoError(t, s.State.GuildAdd(&discordgo.Guild{ID: "g"}))
+	require.NoError(t, s.State.MemberAdd(&discordgo.Member{GuildID: "g", User: &discordgo.User{ID: "111"}, Nick: "Vix"}))
+
+	in := ToInbound(s, &discordgo.Message{ID: "m", GuildID: "g", ChannelID: "c", Content: "hi vix", Author: &discordgo.User{ID: "222", Username: "alice"}})
+	assert.Equal(t, []string{"vixbot", "Vix"}, in.BotNames)
+
+	dm := ToInbound(s, &discordgo.Message{ID: "m", ChannelID: "dm", Content: "hi", Author: &discordgo.User{ID: "222", Username: "alice"}})
+	assert.Equal(t, []string{"vixbot"}, dm.BotNames, "no server, no nickname")
+	assert.Empty(t, ToInbound(nil, &discordgo.Message{ID: "m"}).BotNames, "no session, no names")
+}
+
 func TestToInboundCarriesAttachments(t *testing.T) {
 	m := &discordgo.Message{
 		ID: "m", ChannelID: "c", Content: "<@111> look",

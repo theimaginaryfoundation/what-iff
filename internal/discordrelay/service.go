@@ -3,6 +3,7 @@ package discordrelay
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -42,6 +43,8 @@ type Store interface {
 	GetJob(ctx context.Context, userID, id uuid.UUID) (*models.Job, error)
 	// GetChat reads the bound thread, for the sandbox check on every tag.
 	GetChat(ctx context.Context, userID, id uuid.UUID) (*models.Chat, error)
+	// DiscordBotPersonaName is the name of the persona a bot speaks as, for the name trigger.
+	DiscordBotPersonaName(ctx context.Context, botID uuid.UUID) (string, error)
 }
 
 // Notices posted to Discord when a tag cannot be answered. They are neutral on
@@ -68,6 +71,10 @@ const UnrestrictedWarning = "Paused: this thread is no longer sandboxed, so Disc
 // busyNoticeEvery bounds how often one binding posts NoticeBusy, so a flood of
 // tags cannot make the bot flood the channel back.
 const busyNoticeEvery = time.Minute
+
+// personaNameTTL is how long the name trigger trusts a bot's cached persona name before reading
+// it again, so a renamed persona is answered to under its new name within a few minutes.
+const personaNameTTL = 5 * time.Minute
 
 // RelayThreadOpenWithoutAcknowledgement reports whether a thread may be driven from
 // Discord without the owner's acknowledgement: only a sandboxed one
@@ -115,6 +122,15 @@ type Service struct {
 	replies relaykit.Replies
 	// busy throttles NoticeBusy per binding.
 	busy relaykit.Throttle
+	// personaNames caches each bot's persona name for the name trigger (personaName), so an
+	// ordinary message never waits on the database.
+	personaNamesMu sync.Mutex
+	personaNames   map[uuid.UUID]cachedName
+}
+
+type cachedName struct {
+	name string
+	at   time.Time
 }
 
 type inboundWork struct {
@@ -159,8 +175,14 @@ func (s *Service) setDefaults() {
 // with the other tags of its place to be answered together (relaykit.TurnQueue).
 func (s *Service) HandleInbound(ctx context.Context, botID uuid.UUID, botUserID string, msg InboundMessage) {
 	s.defaults()
-	if _, ok := Triggered(msg, botUserID); !ok {
-		return
+	reason, ok := Triggered(msg, botUserID)
+	if !ok {
+		// Not a tag. A message that names the bot may still be one, where its binding answers to
+		// its name (checked below); anything else is dropped before any database work.
+		if !NamedBy(msg, botUserID, append(slices.Clone(msg.BotNames), s.personaName(ctx, botID))) {
+			return
+		}
+		reason = TriggerName
 	}
 	target, err := s.Store.FindDiscordBindingTarget(ctx, botID, msg.BindingChannelID())
 	if err != nil {
@@ -170,6 +192,9 @@ func (s *Service) HandleInbound(ctx context.Context, botID uuid.UUID, botUserID 
 	b := target.Binding
 	s.refreshChannelName(ctx, *target, msg)
 	if !b.InboundEnabled || b.Status != models.DiscordBindingActive {
+		return
+	}
+	if reason == TriggerName && !b.AnswerName {
 		return
 	}
 	if msg.AuthorIsBot && !b.AnswerAgents {
@@ -197,6 +222,30 @@ func (s *Service) HandleInbound(ctx context.Context, botID uuid.UUID, botUserID 
 	if !msg.AuthorIsBot && s.busyNoticeDue(b.ID) {
 		go s.notice(ctx, target.Bot.Token, msg.ChannelID, msg.ID, NoticeBusy)
 	}
+}
+
+// personaName is the name of the persona botID speaks as, from a cache refreshed every
+// personaNameTTL. A failed read keeps the name read before (or none), so the name trigger
+// carries on with the bot's other names.
+func (s *Service) personaName(ctx context.Context, botID uuid.UUID) string {
+	s.personaNamesMu.Lock()
+	cached, ok := s.personaNames[botID]
+	s.personaNamesMu.Unlock()
+	if ok && time.Since(cached.at) < personaNameTTL {
+		return cached.name
+	}
+	name, err := s.Store.DiscordBotPersonaName(ctx, botID)
+	if err != nil {
+		s.Logger.Debug("discord relay: read the persona name for the name trigger", zap.Error(err))
+		name = cached.name
+	}
+	s.personaNamesMu.Lock()
+	if s.personaNames == nil {
+		s.personaNames = map[uuid.UUID]cachedName{}
+	}
+	s.personaNames[botID] = cachedName{name: name, at: time.Now()}
+	s.personaNamesMu.Unlock()
+	return name
 }
 
 // refreshChannelName records the bound channel's current name when a message carries one that

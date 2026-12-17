@@ -85,6 +85,35 @@ func TestPromptTextTruncatesLongQuotesAndHandlesEmptyContent(t *testing.T) {
 	assert.True(t, strings.HasSuffix(got, "someone (Discord, #general): (no text)"))
 }
 
+func TestNamedBy(t *testing.T) {
+	msg := func(content string) InboundMessage {
+		return InboundMessage{ID: "m", AuthorID: "222", AuthorName: "alice", Content: content}
+	}
+	names := []string{"Vix", "Zoë Bot"}
+	cases := map[string]struct {
+		msg InboundMessage
+		ok  bool
+	}{
+		"the name in a sentence":       {msg("hey vix, are you there?"), true},
+		"any capitals":                 {msg("VIX!"), true},
+		"after an at sign":             {msg("thanks @Vix"), true},
+		"a name with a space":          {msg("is zoë bot around"), true},
+		"inside another word":          {msg("vixen are foxes"), false},
+		"followed by a digit":          {msg("vix2 is a different bot"), false},
+		"no name":                      {msg("hello everyone"), false},
+		"no text (no Message Content)": {msg(""), false},
+		"the bot itself":               {with(msg("vix here"), func(m *InboundMessage) { m.AuthorID = botID }), false},
+		"a webhook":                    {with(msg("vix here"), func(m *InboundMessage) { m.WebhookID = "w" }), false},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			assert.Equal(t, tc.ok, NamedBy(tc.msg, botID, names))
+		})
+	}
+	assert.False(t, NamedBy(msg("a b c"), botID, []string{"a", " ", ""}), "one-letter and empty names never match")
+	assert.False(t, NamedBy(msg("vix"), "", names), "an unknown bot id never matches")
+}
+
 func with(m InboundMessage, f func(*InboundMessage)) InboundMessage {
 	f(&m)
 	return m
