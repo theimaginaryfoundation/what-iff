@@ -58,7 +58,7 @@ func TestGetAgentToolsListMatchesSharedSpecsOrder(t *testing.T) {
 
 func TestGetAvailableToolsMatchesCatalogAndLogicalTools(t *testing.T) {
 	ctx := context.Background()
-	avail := GetAvailableTools(ctx)
+	avail := GetAvailableTools(ctx, true)
 	definitions := tools.FunctionToolCatalog()
 	userToggleable := make([]tools.FunctionToolDefinition, 0, len(definitions))
 	for _, def := range definitions {
@@ -69,7 +69,7 @@ func TestGetAvailableToolsMatchesCatalogAndLogicalTools(t *testing.T) {
 	require.Len(t, avail, len(userToggleable)+1, "web + user-toggleable function definitions")
 
 	require.Equal(t, tools.ToolNameWebSearch, avail[0].Name)
-	require.Equal(t, tools.AvailableToolDescriptionWebSearch, avail[0].Description)
+	require.Equal(t, tools.WebSearchDescriptionFirstParty, avail[0].Description)
 	for i, def := range userToggleable {
 		actual := avail[i+1]
 		require.Equal(t, def.Spec.Name, actual.Name)
@@ -98,8 +98,16 @@ func TestGetAgentToolsList_IncludesSubagentDiscoveryTools(t *testing.T) {
 
 func TestExecutableCatalogToolsHaveHandlers(t *testing.T) {
 	a := &Agent{logger: zap.NewNop()}
-	handlers := a.toolHandlers(&chatContext{chat: &models.Chat{}})
+	chatCtx := &chatContext{chat: &models.Chat{}}
+	handlers := a.toolHandlers(chatCtx)
+	gated := a.approvalGatedTools(chatCtx)
 	for _, spec := range tools.ExecutableFunctionToolSpecs() {
+		// An approval-required tool runs through the approval gate, never a plain handler.
+		if tools.ToolRequiresApproval(spec.Name) {
+			require.Contains(t, gated, spec.Name)
+			require.NotContains(t, handlers, spec.Name)
+			continue
+		}
 		require.Contains(t, handlers, spec.Name)
 	}
 }
@@ -117,7 +125,7 @@ func TestToolHandlers_ExtraHandlersOverrideDefaults(t *testing.T) {
 	}
 
 	a := &Agent{logger: zap.NewNop()}
-	out, _, err := a.dispatchToolUse(context.Background(), &chatContext{chat: &models.Chat{}}, provider.ToolUse{
+	out, _, err := a.dispatchToolUse(context.Background(), offering(&chatContext{chat: &models.Chat{}}, "list"), provider.ToolUse{
 		ID:    "override-list",
 		Name:  "list",
 		Input: []byte(`{}`),
@@ -136,7 +144,7 @@ func TestDispatchToolUse_CreateAgentJobValidation_NoAttachments(t *testing.T) {
 	ctx := context.Background()
 	out, attachments, callErr := a.dispatchToolUse(
 		ctx,
-		&chatContext{chat: &models.Chat{UserID: uuid.New()}},
+		offering(&chatContext{chat: &models.Chat{UserID: uuid.New()}}, "create_agent_job"),
 		provider.ToolUse{
 			ID:    "tool-create-job",
 			Name:  "create_agent_job",

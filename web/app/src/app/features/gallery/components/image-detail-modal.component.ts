@@ -19,18 +19,24 @@ import { Chat } from '../../../core/models/chat.model';
 import { ChatService } from '../../../core/services/chat.service';
 import { ConfirmationService } from '../../../core/services/confirmation.service';
 import { AuthImagePipe } from '../../../core/pipes/auth-image.pipe';
-import { DownloadIconComponent, EditIconComponent } from '../../../shared/ui/icons/icons';
+import {
+  DownloadIconComponent,
+  EditIconComponent,
+  AdjustmentsHorizontalIconComponent,
+} from '../../../shared/ui/icons/icons';
 import { ModalComponent } from '../../../shared/ui/modal/modal.component';
+import { TooltipDirective } from '../../../shared/ui/tooltip/tooltip.directive';
 import {
   galleryDisplayBaseName,
   galleryFilenameFromBaseName,
 } from '../helpers/gallery-filename.helpers';
+import { folderLabel } from '../helpers/gallery-folder.helpers';
 import { GalleryTileVm } from '../helpers/gallery-vm.helpers';
 
 @Component({
   selector: 'app-image-detail-modal',
   standalone: true,
-  imports: [AsyncPipe, DatePipe, AuthImagePipe, ModalComponent, EditIconComponent, DownloadIconComponent],
+  imports: [AsyncPipe, DatePipe, AuthImagePipe, ModalComponent, EditIconComponent, DownloadIconComponent, TooltipDirective, AdjustmentsHorizontalIconComponent],
   templateUrl: './image-detail-modal.component.html',
   styleUrl: './image-detail-modal.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -51,10 +57,14 @@ export class ImageDetailModalComponent {
   readonly next = output<void>();
   readonly previous = output<void>();
   readonly delete = output<string>();
+  /** Opens the image in the file workspace, where it can be edited (ADR 0x043 §5). */
+  readonly edit = output<string>();
   readonly assign = output<string>();
   readonly rename = output<{ id: string; name: string }>();
   readonly addToThread = output<{ imageId: string; chatId: string }>();
   readonly startNewChat = output<string>();
+  /** Asks to file this image in a folder; the page closes the popup and opens the move dialog. */
+  readonly moveToFolder = output<string>();
 
   readonly isRenaming = signal(false);
   readonly renameDraft = signal('');
@@ -62,6 +72,11 @@ export class ImageDetailModalComponent {
   readonly recentThreads = signal<Chat[]>([]);
   readonly threadsLoading = signal(false);
   readonly threadsLoadError = signal(false);
+
+  readonly folderName = computed(() => {
+    const folder = this.image()?.folder ?? '';
+    return folder === '' ? 'Top level' : folderLabel(folder);
+  });
 
   readonly displayTitle = computed(() => {
     const image = this.image();
@@ -217,5 +232,12 @@ export class ImageDetailModalComponent {
     this.recentThreads.set([]);
     this.threadsLoading.set(false);
     this.threadsLoadError.set(false);
+  }
+
+  requestMove(): void {
+    const image = this.image();
+    if (image) {
+      this.moveToFolder.emit(image.id);
+    }
   }
 }

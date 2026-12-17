@@ -96,7 +96,7 @@ Modes:
 - origin: Have a memory ID and want where it came from? Pass it as target — returns that memory plus the last ~5 turns of its source conversation ending at the memory's creation time. Same ID shapes as related. Page with next_page_token for progressively older turns; forward paging is not available.
 - conversation (alias: thread): one conversation's history from its beginning forward -> pass a conversation ID, or omit it (or pass "current_conversation") for the current conversation; filter with time_scope. Also returns that conversation's checkpoint summary, if one exists. Follow next_page_token to continue toward the end. Use to recover what was said, and when.
 - bookmarks: pinned message index for one conversation (target or current), oldest first. Returns small labels and fetch targets only; use its bookmark:<conversation-id>:<message-id> target to read one pinned message's full text.
-- lifecycle_events (alias: merge_history): paginated audit list of memory lifecycle events (fold/link and related merge-audit rows — not semantic search). Filter with query (content substring), target (a survivor memory ID), and time_scope. Responses include page, total_count, has_more, and next_page_token when more pages exist.
+- lifecycle_events (alias: merge_history): paginated audit list of memory lifecycle events (fold/link, archive_memory archives with their reason, and related merge-audit rows — not semantic search). Filter with query (content substring), target (a survivor memory ID), and time_scope. Responses include page, total_count, has_more, and next_page_token when more pages exist.
 
 Modifiers: time_scope ("last 7 days", "before 2025-01-01", "between A and B"), source_type (memories|files|conversations|summaries|all), current_conversation (scopes search/investigate to this conversation), next_page_token (page large results — fetch, conversation, origin, and lifecycle_events), max_chunks (depth; origin defaults to 5 turns; lifecycle_events defaults to 20 events per page).
 
@@ -112,7 +112,7 @@ var RecallToolSpec = FunctionToolSpec{
 		"mode": map[string]interface{}{
 			"type":        "string",
 			"enum":        []string{recallModeInvestigate, recallModeSearch, recallModeFetch, recallModeRelated, recallModeOrigin, recallModeConversation, recallModeBookmarks, recallModeThreadAlias, recallModeLifecycleEvents, recallModeMergeHistoryAlias},
-			"description": "Access mode. Optional — defaults to 'investigate' when omitted. investigate: ask a question, get a compressed sourced answer. search: semantic search returning raw chunks. fetch: retrieve a specific file, memory, conversation summary, or a bookmark fetch target returned by bookmarks mode (images attach directly to your context instead of returning chunks). related: memories similar to a given memory ID. origin: memory ID -> last ~5 source-conversation turns ending at that memory's creation time (page for more). conversation: one conversation's history from its beginning forward (target or current) by time range, including its checkpoint summary. bookmarks: compact pinned-message index for a conversation; use a returned fetch_target for the selected message. 'thread' is accepted as a legacy alias for 'conversation'. lifecycle_events: paginated audit list of memory lifecycle events (fold/link); 'merge_history' is accepted as a legacy alias.",
+			"description": "Access mode. Optional — defaults to 'investigate' when omitted. investigate: ask a question, get a compressed sourced answer. search: semantic search returning raw chunks. fetch: retrieve a specific file, memory, conversation summary, or a bookmark fetch target returned by bookmarks mode (images attach directly to your context instead of returning chunks). related: memories similar to a given memory ID. origin: memory ID -> last ~5 source-conversation turns ending at that memory's creation time (page for more). conversation: one conversation's history from its beginning forward (target or current) by time range, including its checkpoint summary. bookmarks: compact pinned-message index for a conversation; use a returned fetch_target for the selected message. 'thread' is accepted as a legacy alias for 'conversation'. lifecycle_events: paginated audit list of memory lifecycle events (fold/link/archive); 'merge_history' is accepted as a legacy alias.",
 		},
 		"query": map[string]interface{}{
 			"type":        "string",
@@ -157,12 +157,15 @@ var RecallToolSpec = FunctionToolSpec{
 // recallStore is the narrow datastore surface recall needs. *datastore.Datastore satisfies it;
 // tests inject a fake. Keeping the surface explicit documents recall's blast radius.
 type recallStore interface {
-	GetRelatedMemories(ctx context.Context, userID, chatID uuid.UUID, queryEmbedding []float32, activePersonalityID uuid.UUID) ([]*models.Memory, error)
+	// GetRelatedMemories takes whether the asking chat is sandboxed and scopes in SQL.
+	GetRelatedMemories(ctx context.Context, userID, chatID uuid.UUID, queryEmbedding []float32, activePersonalityID uuid.UUID, sandboxed bool) ([]*models.Memory, error)
 	GetMemory(ctx context.Context, userID, id uuid.UUID) (*models.Memory, error)
 	GetMemoryByIDPrefix(ctx context.Context, userID uuid.UUID, prefix string) (*models.Memory, error)
 	GetRelatedFileChunks(ctx context.Context, userID uuid.UUID, personalityID *uuid.UUID, chatID *uuid.UUID, queryEmbedding []float32, limit int) ([]datastore.FileChunkResult, error)
 	ListFileChunksForAttachment(ctx context.Context, fileAttachmentID uuid.UUID, limit int) ([]datastore.FileChunkResult, error)
 	ListFileAttachments(ctx context.Context, userID uuid.UUID, pageNum, pageSize int, filters models.FileAttachmentFilters) (*models.PaginatedResponse, error)
+	// ListFileAttachmentsInChatScope is the file scope a sandboxed chat is held to (nil personality: its own uploads only).
+	ListFileAttachmentsInChatScope(ctx context.Context, userID, chatID uuid.UUID, personalityID *uuid.UUID, limit int) ([]*models.FileAttachment, error)
 	GetFileAttachment(ctx context.Context, userID, id uuid.UUID) (*models.FileAttachment, error)
 	GetChatMessage(ctx context.Context, userID, id uuid.UUID) (*models.ChatMessage, error)
 	ListChatMessages(ctx context.Context, userID, chatID uuid.UUID, pageNum, pageSize int, filters models.ChatMessageFilters) (*models.PaginatedResponse, error)
@@ -173,7 +176,8 @@ type recallStore interface {
 	// GetChatSummaryMemory and GetRelatedSummaryMemories back source_type=summaries search, fetch
 	// by conversation ID, and the conversation-mode summary attach (see ADR 0x017).
 	GetChatSummaryMemory(ctx context.Context, userID, chatID uuid.UUID) (*models.Memory, error)
-	GetRelatedSummaryMemories(ctx context.Context, userID uuid.UUID, queryEmbedding []float32, limit int) ([]*models.Memory, error)
+	// GetRelatedSummaryMemories takes the one chat whose summary may be searched (uuid.Nil: all).
+	GetRelatedSummaryMemories(ctx context.Context, userID uuid.UUID, queryEmbedding []float32, limit int, onlyChatID uuid.UUID) ([]*models.Memory, error)
 	// ListMemoryMergeEvents backs mode=lifecycle_events.
 	ListMemoryMergeEvents(ctx context.Context, userID uuid.UUID, pageNum, pageSize int, filters models.MemoryMergeEventFilters) (*models.PaginatedResponse, error)
 }
@@ -190,7 +194,8 @@ type RecallTool struct {
 	store     recallStore
 	embed     func(ctx context.Context, input string) ([]float32, error)
 	distiller RecallDistiller
-	// fileStore resolves image bytes for fetch-mode image attachments (see fetchImage).
+	// fileStore resolves image bytes for fetch-mode image attachments (see fetchImage) and the text
+	// of files that have no chunks (see fetchUnchunkedText).
 	fileStore storage.FileStore
 	logger    *zap.Logger
 }
@@ -236,6 +241,9 @@ type recallChunk struct {
 	// ConversationID is set on "summary" chunks: the conversation the summary was checkpointed
 	// from, so the model can hop straight into conversation/fetch mode for the full source.
 	ConversationID string `json:"conversation_id,omitempty"`
+	// Provenance is set on a summary of a Discord relay thread: what it retells came from
+	// people outside the account and is unverified (memoryutil.ExternalProvenanceNote).
+	Provenance string `json:"provenance,omitempty"`
 }
 
 type recallMessage struct {
@@ -277,8 +285,10 @@ type recallLifecycleEvent struct {
 	DuplicatesFolded int      `json:"duplicates_folded,omitempty"`
 	LinkGroupID      string   `json:"link_group_id,omitempty"`
 	SourceMembers    []string `json:"source_members,omitempty"` // short content previews
-	CreatedAt        string   `json:"created_at"`
-	RevertedAt       string   `json:"reverted_at,omitempty"`
+	// Reason is why an agent archived the memory, on an archive event.
+	Reason     string `json:"reason,omitempty"`
+	CreatedAt  string `json:"created_at"`
+	RevertedAt string `json:"reverted_at,omitempty"`
 }
 
 type recallResult struct {

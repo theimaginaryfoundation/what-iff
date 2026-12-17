@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/gorilla/mux"
 	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
+	"github.com/theimaginaryfoundation/what-iff/internal/filedelete"
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/handlerutils"
 	"github.com/theimaginaryfoundation/what-iff/internal/middleware"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
@@ -99,6 +100,8 @@ func (h *Handler) ListFileAttachments(w http.ResponseWriter, r *http.Request) {
 	handlerutils.RespondWithJSON(w, h.logger, http.StatusOK, fileAttachmentsPage)
 }
 
+// DeleteFileAttachment deletes any of the caller's attachments: the row, then the stored objects
+// nothing else references (filedelete.Service.DeleteFile).
 func (h *Handler) DeleteFileAttachment(w http.ResponseWriter, r *http.Request) {
 	userID, ok := middleware.GetUserIDFromContext(r.Context())
 	if !ok {
@@ -114,28 +117,15 @@ func (h *Handler) DeleteFileAttachment(w http.ResponseWriter, r *http.Request) {
 		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Invalid attachment ID", err)
 		return
 	}
-	//TODO: Fix this to properly delete with the new file store + S3 integration.
-	fileAttachment, err := h.ds.GetFileAttachment(r.Context(), userID, id)
-	if err != nil {
+	err = filedelete.New(h.ds, h.agent.FileStore(), h.logger).DeleteFile(r.Context(), userID, id)
+	switch {
+	case err == nil:
+		handlerutils.RespondWithJSON(w, h.logger, http.StatusOK, nil)
+	case errors.Is(err, filedelete.ErrNotFound), filedelete.StageOf(err) == filedelete.StageLookup:
 		handlerutils.RespondWithError(w, h.logger, http.StatusNotFound, handlerutils.CodeNotSet, "File attachment not found", err)
-		return
-	}
-
-	if fileAttachment.FileID != nil {
-		err = h.agent.DeleteProviderFileAttachment(r.Context(), *fileAttachment.FileID)
-		if err != nil {
-			handlerutils.RespondWithError(w, h.logger, http.StatusInternalServerError, handlerutils.CodeNotSet, "Error deleting file attachment", err)
-			return
-		}
-	}
-
-	err = h.ds.DeleteFileAttachment(r.Context(), userID, id)
-	if err != nil {
+	default:
 		handlerutils.RespondWithError(w, h.logger, http.StatusInternalServerError, handlerutils.CodeNotSet, "Error deleting file attachment", err)
-		return
 	}
-
-	handlerutils.RespondWithJSON(w, h.logger, http.StatusOK, nil)
 }
 
 // GetFileAttachmentContent returns attachment bytes for the authenticated user.
@@ -163,43 +153,36 @@ func (h *Handler) GetFileAttachmentContent(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
+	// A save replaces a file's bytes under the same URL, so a cached copy must be revalidated
+	// (ADR 0x043 §3); content_version says whether it still holds.
+	etag := strconv.Quote(strconv.Itoa(attachment.ContentVersion))
+	w.Header().Set("ETag", etag)
+	w.Header().Set("Cache-Control", "private, no-cache")
+	if r.Header.Get("If-None-Match") == etag {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+
 	fileStore := h.agent.FileStore()
 	if fileStore == nil {
 		handlerutils.RespondWithError(w, h.logger, http.StatusNotFound, handlerutils.CodeNotSet, "File storage not configured", nil)
 		return
 	}
 
-	keys := make([]string, 0, 2)
-	if k := strings.TrimSpace(attachment.S3Key); k != "" {
-		keys = append(keys, k)
-	}
-	keys = append(keys, storage.FileKeyForAttachment(
-		userID,
-		attachment.ID,
-		attachment.Name,
-		attachment.FileType,
-		attachment.ChatMessageID,
-		attachment.PersonalityID,
-	))
-
-	var data []byte
-	for _, key := range keys {
-		blob, downloadErr := fileStore.DownloadFile(r.Context(), key)
-		if downloadErr != nil {
-			handlerutils.RespondWithError(
-				w,
-				h.logger,
-				http.StatusInternalServerError,
-				handlerutils.CodeNotSet,
-				fmt.Sprintf("Failed to download file attachment %q", attachment.Name),
-				downloadErr,
-			)
-			return
-		}
-		if len(blob) != 0 {
-			data = blob
-			break
-		}
+	data, downloadErr := storage.ReadAttachment(r.Context(), fileStore, storage.AttachmentObject{
+		UserID: userID, ID: attachment.ID, S3Key: attachment.S3Key, Name: attachment.Name, FileType: attachment.FileType,
+		ChatID: attachment.ChatID, PersonalityID: attachment.PersonalityID,
+	})
+	if downloadErr != nil {
+		handlerutils.RespondWithError(
+			w,
+			h.logger,
+			http.StatusInternalServerError,
+			handlerutils.CodeNotSet,
+			fmt.Sprintf("Failed to download file attachment %q", attachment.Name),
+			downloadErr,
+		)
+		return
 	}
 	if len(data) == 0 {
 		handlerutils.RespondWithError(w, h.logger, http.StatusNotFound, handlerutils.CodeNotSet, "File content not available", nil)
@@ -217,7 +200,6 @@ func (h *Handler) GetFileAttachmentContent(w http.ResponseWriter, r *http.Reques
 
 	w.Header().Set("Content-Type", contentType)
 	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", filename))
-	w.Header().Set("Cache-Control", "private, max-age=3600")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(data)

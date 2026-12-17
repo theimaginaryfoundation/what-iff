@@ -2,17 +2,42 @@ import { inject } from '@angular/core';
 import { Router, Routes } from '@angular/router';
 import { authGuard, guestGuard } from './core/guards/auth.guard';
 import { personalitySetupGuard } from './core/guards/personality-setup.guard';
+import { confirmLeaveGuard } from './core/guards/confirm-leave.guard';
 import { AppLayoutComponent } from './layout/app-layout.component';
 import { privateChildRoutes } from './extensions/private-routes';
 import { authChildRoutes } from './extensions/auth-routes';
+import { unsavedWorkspaceGuard } from './features/file-workspace/unsaved-workspace.guard';
 
 export const routes: Routes = [
+  {
+    // The user guides: no sign-in and no app layout (see GuidesPageComponent).
+    path: 'guides',
+    children: [
+      { path: '', loadComponent: () => import('./features/guides/guides-page.component').then(m => m.GuidesPageComponent) },
+      { path: ':slug', loadComponent: () => import('./features/guides/guides-page.component').then(m => m.GuidesPageComponent) },
+    ],
+  },
   {
     path: 'auth',
     canActivate: [guestGuard],
     // Auth screens (local sign-in/registration), defined in the extensions
     // module and assigned as this route's children.
-    children: authChildRoutes
+    children: authChildRoutes,
+  },
+  {
+    // The restore screen of an account scheduled for deletion: outside the app layout, since a
+    // locked account can load nothing else (core/interceptors/account-lock.interceptor.ts).
+    path: 'account-deletion',
+    canActivate: [authGuard],
+    loadComponent: () => import('./features/account-deletion/pending-deletion-page.component')
+      .then(m => m.PendingDeletionPageComponent)
+  },
+  {
+    // New-account onboarding (ADR 0x057): "what brings you here?" and a starter personality.
+    // Outside the app layout, like the restore screen: there is nothing else to use yet.
+    path: 'welcome',
+    canActivate: [authGuard],
+    loadComponent: () => import('./features/welcome/welcome-page.component').then(m => m.WelcomePageComponent),
   },
   {
     path: '',
@@ -22,54 +47,51 @@ export const routes: Routes = [
       {
         path: '',
         redirectTo: 'chat',
-        pathMatch: 'full'
+        pathMatch: 'full',
       },
       {
         path: 'dashboard',
-        loadComponent: () => import('./features/dashboard/dashboard.component')
-          .then(m => m.DashboardComponent)
+        loadComponent: () => import('./features/dashboard/dashboard.component').then(m => m.DashboardComponent),
       },
       {
         path: 'chat',
         children: [
           {
             path: '',
-            loadComponent: () => import('./features/chat/chat-page.component')
-              .then(m => m.ChatPageComponent)
+            loadComponent: () => import('./features/chat/chat-page.component').then(m => m.ChatPageComponent),
+            runGuardsAndResolvers: 'pathParamsOrQueryParamsChange',
+            canDeactivate: [unsavedWorkspaceGuard],
           },
           {
             path: ':id',
-            loadComponent: () => import('./features/chat/chat-page.component')
-              .then(m => m.ChatPageComponent)
-          }
-        ]
+            loadComponent: () => import('./features/chat/chat-page.component').then(m => m.ChatPageComponent),
+            runGuardsAndResolvers: 'pathParamsOrQueryParamsChange',
+            canDeactivate: [unsavedWorkspaceGuard],
+          },
+        ],
       },
       {
         path: 'memories',
         children: [
           {
             path: '',
-            loadComponent: () => import('./features/memory/memories-page.component')
-              .then(m => m.MemoriesPageComponent)
+            loadComponent: () => import('./features/memory/memories-page.component').then(m => m.MemoriesPageComponent),
           },
           {
             path: 'merge-history',
-            redirectTo: () =>
-              inject(Router).createUrlTree(['/memories'], { queryParams: { tab: 'merge-history' } }),
+            redirectTo: () => inject(Router).createUrlTree(['/memories'], { queryParams: { tab: 'merge-history' } }),
             pathMatch: 'full',
           },
           {
             path: 'compaction-log',
-            redirectTo: () =>
-              inject(Router).createUrlTree(['/memories'], { queryParams: { tab: 'compaction-log' } }),
+            redirectTo: () => inject(Router).createUrlTree(['/memories'], { queryParams: { tab: 'compaction-log' } }),
             pathMatch: 'full',
           },
           {
             path: ':id',
-            loadComponent: () => import('./features/memory/memory-detail-page.component')
-              .then(m => m.MemoryDetailPageComponent)
-          }
-        ]
+            loadComponent: () => import('./features/memory/memory-detail-page.component').then(m => m.MemoryDetailPageComponent),
+          },
+        ],
       },
       {
         path: 'memory',
@@ -85,25 +107,28 @@ export const routes: Routes = [
         children: [
           {
             path: '',
-            loadComponent: () => import('./features/personality/personalities-page.component')
-              .then(m => m.PersonalitiesPageComponent)
+            loadComponent: () => import('./features/personality/personalities-page.component').then(m => m.PersonalitiesPageComponent),
           },
           {
+            // The old standalone getting-started page was superseded by the first-run welcome on
+            // the personalities page; keep the URL working for any old links.
             path: 'getting-started',
-            loadComponent: () => import('./features/personality/personality-getting-started/personality-getting-started.component')
-              .then(m => m.PersonalityGettingStartedComponent)
+            redirectTo: '',
+            pathMatch: 'full',
           },
           {
             path: 'generate',
-            loadComponent: () => import('./features/personality/personality-generate/personality-generate.component')
-              .then(m => m.PersonalityGenerateComponent)
+            loadComponent: () =>
+              import('./features/personality/personality-generate/personality-generate.component').then(
+                m => m.PersonalityGenerateComponent,
+              ),
           },
           {
             path: ':id',
-            loadComponent: () => import('./features/personality/detail/personality-detail-page.component')
-              .then(m => m.PersonalityDetailPageComponent)
-          }
-        ]
+            loadComponent: () =>
+              import('./features/personality/detail/personality-detail-page.component').then(m => m.PersonalityDetailPageComponent),
+          },
+        ],
       },
       {
         path: 'personalities',
@@ -115,15 +140,13 @@ export const routes: Routes = [
         children: [
           {
             path: '',
-            loadComponent: () => import('./features/ritual/rituals-page.component')
-              .then(m => m.RitualsPageComponent)
+            loadComponent: () => import('./features/ritual/rituals-page.component').then(m => m.RitualsPageComponent),
           },
           {
             path: ':id',
-            loadComponent: () => import('./features/ritual/ritual-detail-page.component')
-              .then(m => m.RitualDetailPageComponent)
-          }
-        ]
+            loadComponent: () => import('./features/ritual/ritual-detail-page.component').then(m => m.RitualDetailPageComponent),
+          },
+        ],
       },
       {
         path: 'rituals',
@@ -148,72 +171,73 @@ export const routes: Routes = [
         children: [
           {
             path: '',
-            loadComponent: () => import('./features/mood/mood-list.component')
-              .then(m => m.MoodListComponent)
+            loadComponent: () => import('./features/mood/mood-list.component').then(m => m.MoodListComponent),
           },
           {
             path: ':id',
-            loadComponent: () => import('./features/mood/mood-list.component')
-              .then(m => m.MoodListComponent)
-          }
-        ]
+            loadComponent: () => import('./features/mood/mood-list.component').then(m => m.MoodListComponent),
+          },
+        ],
       },
       {
         path: 'agent-jobs',
         children: [
           {
             path: '',
-            loadComponent: () => import('./features/agent-job/jobs-page.component')
-              .then(m => m.JobsPageComponent)
+            loadComponent: () => import('./features/agent-job/jobs-page.component').then(m => m.JobsPageComponent),
           },
           {
             path: ':id',
-            loadComponent: () => import('./features/agent-job/job-detail-page.component')
-              .then(m => m.JobDetailPageComponent)
-          }
-        ]
+            loadComponent: () => import('./features/agent-job/job-detail-page.component').then(m => m.JobDetailPageComponent),
+            canDeactivate: [confirmLeaveGuard],
+          },
+        ],
       },
       {
         path: 'profile',
-        loadComponent: () => import('./features/profile/profile.component')
-          .then(m => m.ProfileComponent)
+        loadComponent: () => import('./features/profile/profile.component').then(m => m.ProfileComponent),
       },
       // Privately-maintained routes (billing/subscription/usage, etc.) compose
       // in here from the overlay; empty in the open-source build.
       ...privateChildRoutes,
       {
+        // Share links (ADR 0x051): every file the user has shared.
+        path: 'shared-links',
+        loadComponent: () => import('./features/sharing/shared-links-page.component').then(m => m.SharedLinksPageComponent),
+      },
+      {
         path: 'integrations',
-        loadComponent: () => import('./features/integrations/integrations.component')
-          .then(m => m.IntegrationsComponent)
+        loadComponent: () => import('./features/integrations/integrations.component').then(m => m.IntegrationsComponent),
       },
       {
         path: 'gallery',
-        loadComponent: () => import('./features/gallery/gallery-page.component')
-          .then(m => m.GalleryPageComponent)
+        loadComponent: () => import('./features/gallery/gallery-page.component').then(m => m.GalleryPageComponent),
+        runGuardsAndResolvers: 'pathParamsOrQueryParamsChange',
+        canDeactivate: [unsavedWorkspaceGuard],
       },
       {
         // Unified Import & Export ("your data") screen: account export + restore,
         // reachable from settings and the fresh-user empty state.
         path: 'data',
-        loadComponent: () => import('./features/data-portability/data-portability-page.component')
-          .then(m => m.DataPortabilityPageComponent)
+        loadComponent: () =>
+          import('./features/data-portability/data-portability-page.component').then(m => m.DataPortabilityPageComponent),
       },
       {
         // Account export/import graduated from here to /data; keep the old
         // direct URL working for anyone who bookmarked it.
         path: 'experimental',
         redirectTo: '/data',
-        pathMatch: 'full'
+        pathMatch: 'full',
       },
       {
         path: 'image-gallery',
         redirectTo: '/gallery',
-        pathMatch: 'full'
-      }
-    ]
+        pathMatch: 'full',
+      },
+    ],
   },
   {
     path: '**',
-    redirectTo: '/chat'
-  }
+    redirectTo: '/chat',
+  },
 ];

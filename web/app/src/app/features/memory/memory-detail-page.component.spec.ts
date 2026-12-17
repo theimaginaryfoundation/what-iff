@@ -101,4 +101,40 @@ describe('MemoryDetailPageComponent', () => {
       'Delete',
     ]);
   });
+
+  it('says when an agent archived an inactive memory', () => {
+    const fixture = TestBed.createComponent(MemoryDetailPageComponent);
+    const component = fixture.componentInstance;
+    fixture.detectChanges();
+    component.memory.set({
+      id: 'm-agent-archived',
+      content: 'Lives in Berlin',
+      level: 'global',
+      type: 'Context',
+      status: 'inactive',
+      confidence: 0.6,
+      starred: false,
+      archived_at: '2026-10-31T09:00:00Z',
+      created_at: '2026-05-01T00:00:00Z',
+      updated_at: '2026-10-31T09:00:00Z',
+    });
+    component.loading.set(false);
+    fixture.detectChanges();
+
+    const host = fixture.nativeElement as HTMLElement;
+    expect(host.textContent).toContain('An agent archived this memory on');
+    expect(host.textContent).not.toContain('This memory is archived or was merged away.');
+  });
+
+  it('does not show the raw backend "Type" in the metadata panel', () => {
+    const fixture = TestBed.createComponent(MemoryDetailPageComponent);
+    fixture.componentInstance.ngOnInit();
+    fixture.detectChanges();
+
+    const labels = Array.from((fixture.nativeElement as HTMLElement).querySelectorAll('aside dt')).map(dt =>
+      dt.textContent?.trim(),
+    );
+    expect(labels).toContain('Level');
+    expect(labels).not.toContain('Type');
+  });
 });

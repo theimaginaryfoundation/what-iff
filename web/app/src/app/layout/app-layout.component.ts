@@ -1,16 +1,27 @@
 import {
   ChangeDetectionStrategy,
   Component,
+  ElementRef,
   HostListener,
   OnDestroy,
   OnInit,
+  effect,
   inject,
   signal,
+  viewChild,
 } from '@angular/core';
 import { DOCUMENT } from '@angular/common';
 import { Subscription } from 'rxjs';
 import { firstValueFrom } from 'rxjs';
-import { NavigationEnd, Router, RouterOutlet } from '@angular/router';
+import {
+  NavigationCancel,
+  NavigationEnd,
+  NavigationError,
+  NavigationSkipped,
+  NavigationStart,
+  Router,
+  RouterOutlet,
+} from '@angular/router';
 import { map } from 'rxjs/operators';
 
 import { ChatService } from '../core/services/chat.service';
@@ -18,24 +29,32 @@ import { CommandPaletteService } from '../core/services/command-palette.service'
 import { KeyboardShortcutService, ShortcutHandle } from '../core/services/keyboard-shortcut.service';
 import { NavService } from '../core/services/nav.service';
 import { RightPanelService } from '../core/services/right-panel.service';
+import { FileWorkspacePanelComponent } from '../features/file-workspace/file-workspace-panel.component';
+import { FileWorkspaceService } from '../features/file-workspace/file-workspace.service';
 import { SearchApiService } from '../core/services/search-api.service';
 import { ThemeService } from '../core/services/theme.service';
 import { GeneratePersonalityModalService } from '../core/services/generate-personality-modal.service';
+import { PersonalityService } from '../core/services/personality.service';
+import { startChatFailureAlert } from '../features/personality/helpers/start-chat-failure.helpers';
 import { ProfileSettingsModalService } from '../features/profile-settings/profile-settings-modal.service';
 import { Personality } from '../core/models/personality.model';
-import { Chat } from '../core/models/chat.model';
+import { Chat, DEFAULT_THREAD_NAME } from '../core/models/chat.model';
 import { CommandPaletteComponent } from './command-palette/command-palette.component';
 import { ContextPanelService } from '../features/chat/services/context-panel.service';
 import { PersonaPickerDialogComponent } from '../features/personality/picker/persona-picker-dialog.component';
 import { PersonalityGenerateComponent } from '../features/personality/personality-generate/personality-generate.component';
 import { ProfileSettingsModalHostComponent } from '../features/profile-settings/profile-settings-modal-host.component';
+import { ProviderKeyPromptComponent } from '../features/provider-keys/provider-key-prompt.component';
 import { HelpExtensionOutletComponent } from '../extensions/help-extension-outlet.component';
 import { RightPanelHostComponent } from './right-panel/right-panel-host.component';
 import { AppSidebarComponent } from './sidebar/app-sidebar.component';
 import { ContextPanelComponent } from '../features/chat/components/context-panel/context-panel.component';
 import { ModalComponent, ModalDismissReason } from '../shared/ui/modal/modal.component';
+import { AnnouncerService } from '../core/services/announcer.service';
 import { ConfirmationService } from '../core/services/confirmation.service';
 import { SheetComponent } from '../shared/ui/sheet/sheet.component';
+import { createFocusTrap, releaseFocusTrap, type FocusTrapHandle } from '../shared/ui/helpers/focus-trap.helpers';
+import { isEscapeKey } from '../shared/ui/helpers/keyboard.helpers';
 import {
   MenuIconComponent,
   ChatIconComponent,
@@ -45,6 +64,7 @@ import {
   UserIconComponent,
   XIconComponent,
 } from '../shared/ui/icons/icons';
+import { TimezonePausedNoticeComponent } from './timezone-paused-notice/timezone-paused-notice.component';
 
 /**
  * Top-level shell. Owns the route outlet, the left sidebar, the right context
@@ -55,6 +75,7 @@ import {
   selector: 'app-layout',
   standalone: true,
   imports: [
+    FileWorkspacePanelComponent,
     AppSidebarComponent,
     CommandPaletteComponent,
     ContextPanelComponent,
@@ -63,9 +84,11 @@ import {
     PersonaPickerDialogComponent,
     PersonalityGenerateComponent,
     ProfileSettingsModalHostComponent,
+    ProviderKeyPromptComponent,
     RightPanelHostComponent,
     RouterOutlet,
     SheetComponent,
+    TimezonePausedNoticeComponent,
     MenuIconComponent,
     XIconComponent,
   ],
@@ -84,21 +107,46 @@ export class AppLayoutComponent implements OnInit, OnDestroy {
   readonly generatePersonalityModal = inject(GeneratePersonalityModalService);
   readonly profileSettingsModal = inject(ProfileSettingsModalService);
   private readonly confirmation = inject(ConfirmationService);
+  private readonly announcer = inject(AnnouncerService);
+  private readonly personalityService = inject(PersonalityService);
 
   readonly personaPickerOpen = signal(false);
   readonly showRightPanel = signal(false);
   readonly showMobileSheet = signal(false);
   readonly isMobileNav = signal(false);
+  /**
+   * True while a router navigation is pending (guards, lazy chunk). Drives the thin progress bar
+   * at the top of the page, so a tap always gets a visible response even when the next screen
+   * takes a moment (#348). The bar only appears after a short CSS delay, so instant navigations
+   * don't flash it.
+   */
+  readonly navigating = signal(false);
+  /** Path (no query or fragment) of the last completed navigation; see closeMobileSidebarOnPathChange. */
+  private lastPath = AppLayoutComponent.pathOf(this.router.url);
   readonly rightPanelService = inject(RightPanelService);
+  readonly workspace = inject(FileWorkspaceService);
   readonly rightPanelContext = inject(ContextPanelService);
   private readonly document = inject(DOCUMENT);
+  private readonly mobileMenu = viewChild<ElementRef<HTMLButtonElement>>('mobileMenu');
   private mobileNavInitialized = false;
+  private mobileNavTrap: FocusTrapHandle | null = null;
 
   private shortcutHandle: ShortcutHandle | null = null;
   private disposers: Array<() => void> = [];
   private recentThreadCommandDisposers: Array<() => void> = [];
   private readonly subscriptions = new Subscription();
   private static readonly CHAT_THREAD_PATH_PATTERN = /^\/chat\/[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+  constructor() {
+    effect(() => {
+      const drawerOpen = this.isMobileNav() && !this.nav.collapsed();
+      if (drawerOpen) {
+        setTimeout(() => this.activateMobileNavTrap(), 0);
+      } else {
+        this.releaseMobileNavTrap();
+      }
+    });
+  }
 
   ngOnInit(): void {
     this.shortcutHandle = this.shortcuts.register(
@@ -121,8 +169,19 @@ export class AppLayoutComponent implements OnInit, OnDestroy {
     this.setRightPanelVisibility(this.router.url);
     this.subscriptions.add(
       this.router.events.subscribe(event => {
+        if (event instanceof NavigationStart) {
+          this.navigating.set(true);
+        } else if (
+          event instanceof NavigationEnd ||
+          event instanceof NavigationCancel ||
+          event instanceof NavigationError ||
+          event instanceof NavigationSkipped
+        ) {
+          this.navigating.set(false);
+        }
         if (event instanceof NavigationEnd) {
           this.setRightPanelVisibility(event.urlAfterRedirects);
+          this.closeMobileSidebarOnPathChange(event.urlAfterRedirects);
         }
       }),
     );
@@ -178,6 +237,7 @@ export class AppLayoutComponent implements OnInit, OnDestroy {
   }
 
   ngOnDestroy(): void {
+    this.releaseMobileNavTrap();
     this.subscriptions.unsubscribe();
     this.shortcutHandle?.();
     this.shortcutHandle = null;
@@ -185,6 +245,14 @@ export class AppLayoutComponent implements OnInit, OnDestroy {
       dispose();
     }
     this.clearRecentThreadCommands();
+  }
+
+  @HostListener('document:keydown', ['$event'])
+  onDocumentKeydown(event: KeyboardEvent): void {
+    if (!this.isMobileNav() || this.nav.collapsed()) return;
+    if (!isEscapeKey(event)) return;
+    event.preventDefault();
+    this.closeMobileSidebar();
   }
 
   openPersonaPicker(): void {
@@ -214,22 +282,39 @@ export class AppLayoutComponent implements OnInit, OnDestroy {
     this.personaPickerOpen.set(false);
   }
 
+  /** The new-thread form's "Private (sandboxed) thread" choice for the thread about to be created. */
+  readonly newThreadSandboxed = signal(false);
+  /** The form's Thread Title; blank keeps the default name. */
+  readonly newThreadTitle = signal('');
+
   async onPersonaPicked(personality: Personality): Promise<void> {
     this.personaPickerOpen.set(false);
+    const sandbox = this.newThreadSandboxed();
+    const title = this.newThreadTitle().trim();
+    // No reset here: the dialog resets Title and Private (through the two-way bindings) each time it opens.
     try {
       const chat = await firstValueFrom(
         this.chatService.createChat({
-          name: 'New Chat',
+          name: title || DEFAULT_THREAD_NAME,
           personality_id: personality.id,
+          ...(sandbox ? { context_scope: 'sandbox' as const } : {}),
         }),
       );
       this.chatService.setLastChatId(chat.id);
       await this.router.navigate(['/chat', chat.id]);
+      this.announcer.announce(sandbox ? 'Sandboxed thread created' : 'Thread created');
       if (this.isMobileNav()) {
         this.closeMobileSidebar();
       }
     } catch (error) {
+      // Never fail silently (#318): a stale picker entry for a deleted personality used to look like
+      // a dead click. Refresh every cached personality list and say what happened.
       console.error('Failed to start chat with personality', error);
+      this.personalityService.invalidate();
+      await this.confirmation.alert({
+        ...startChatFailureAlert(personality.name, error),
+        type: 'danger',
+      });
     }
   }
 
@@ -272,8 +357,41 @@ export class AppLayoutComponent implements OnInit, OnDestroy {
     this.nav.setCollapsed(true);
   }
 
+  private activateMobileNavTrap(): void {
+    if (!this.isMobileNav() || this.nav.collapsed() || this.mobileNavTrap) return;
+    const sidebar = this.document.getElementById('app-sidebar');
+    if (!sidebar) return;
+    this.mobileNavTrap = createFocusTrap(sidebar, {
+      restoreTo: this.mobileMenu()?.nativeElement ?? null,
+    });
+  }
+
+  private releaseMobileNavTrap(): void {
+    releaseFocusTrap(this.mobileNavTrap);
+    this.mobileNavTrap = null;
+  }
+
+  /**
+   * On mobile the sidebar is a drawer over the page. Picking a destination in it has to close it:
+   * otherwise the new screen loads underneath and the tap reads as having done nothing (#348).
+   * Only a change of path counts; query-only navigations (filters inside the drawer) keep it open,
+   * and so does the Config / exit-config toggle, which navigates but only swaps the drawer's menu.
+   */
+  private closeMobileSidebarOnPathChange(url: string): void {
+    const path = AppLayoutComponent.pathOf(url);
+    const changed = path !== this.lastPath;
+    this.lastPath = path;
+    if (changed && !this.nav.isSwitchingMode && this.isMobileNav() && !this.nav.collapsed()) {
+      this.closeMobileSidebar();
+    }
+  }
+
+  private static pathOf(url: string): string {
+    return url.split('?')[0].split('#')[0];
+  }
+
   private setRightPanelVisibility(url: string): void {
-    const path = url.split('?')[0].split('#')[0];
+    const path = AppLayoutComponent.pathOf(url);
     const isDesktop = this.document.defaultView?.matchMedia('(min-width: 1024px)').matches ?? true;
     this.isMobileNav.set(!isDesktop);
     if (!isDesktop && !this.mobileNavInitialized) {

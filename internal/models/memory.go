@@ -104,13 +104,23 @@ type Memory struct {
 	// Confidence is a stored float in [0,1]. The extraction/merge LLM emits coarse buckets that
 	// map to anchors (see MemoryConfidence.Float); other signals (e.g. the reconfirmation tally)
 	// can refine it to finer values over time.
-	Confidence          float64              `json:"confidence"`
-	Starred             bool                 `json:"starred"`
+	Confidence float64 `json:"confidence"`
+	Starred    bool    `json:"starred"`
+	// Provenance is user (the default) or external: learned in a Discord relay thread from
+	// people outside the account, and unverified. SourceSpeaker is the Discord display name it came
+	// from, when known.
+	Provenance          MemoryProvenance     `json:"provenance"`
+	SourceSpeaker       *string              `json:"source_speaker,omitempty"`
 	Scope               string               `json:"-"`
 	ChainMetadata       *MemoryChainMetadata `json:"chain_metadata,omitempty"`
 	PinnedPersonalityID *uuid.UUID           `json:"pinned_personality_id,omitempty"`
-	CreatedAt           time.Time            `json:"created_at"`
-	UpdatedAt           time.Time            `json:"updated_at"`
+	// ArchivedAt is set while an agent's archive_memory archive stands (ADR 0x036): the memory is then
+	// inactive, and ArchivedByPersonalityID / ArchivedByChatID say where it was archived from.
+	ArchivedAt              *time.Time `json:"archived_at,omitempty"`
+	ArchivedByPersonalityID *uuid.UUID `json:"archived_by_personality_id,omitempty"`
+	ArchivedByChatID        *uuid.UUID `json:"archived_by_chat_id,omitempty"`
+	CreatedAt               time.Time  `json:"created_at"`
+	UpdatedAt               time.Time  `json:"updated_at"`
 	// Relevance is a transient, retrieval-time cosine similarity in [0,1] set by the vector search
 	// (GetRelatedMemories). It is not persisted; it's nil for memories not loaded via a query.
 	Relevance *float64 `json:"relevance,omitempty"`
@@ -131,6 +141,8 @@ type MemoryFilters struct {
 	MaxDate              *time.Time    `json:"max_date,omitempty"`
 	Scope                *string       `json:"-"`
 	Status               *MemoryStatus `json:"status,omitempty"`
+	// Provenance, when set, lists only memories of that provenance (the manager's External filter).
+	Provenance *MemoryProvenance `json:"provenance,omitempty"`
 }
 
 type CreateMemoryInput struct {
@@ -189,14 +201,33 @@ type MemoryPatch struct {
 	Starred                *bool             `json:"starred,omitempty"`
 	Status                 *MemoryStatus     `json:"status,omitempty"`
 	Confidence             *MemoryConfidence `json:"confidence,omitempty"`
+	// Provenance lets the owner re-label a memory: user marks an external memory as verified.
+	Provenance *MemoryProvenance `json:"provenance,omitempty"`
 }
 
-// ChatSummaryBackfillCandidate identifies a legacy checkpoint summary that has
-// not yet been copied into its singleton Summary memory.
-type ChatSummaryBackfillCandidate struct {
-	UserID  uuid.UUID
-	ChatID  uuid.UUID
-	Summary string
+// MemoryScopeMove moves one memory to another level (POST /memory/{id}/scope): a thread memory
+// up to global or personality, or a global/personality memory back to a thread. The record
+// itself moves; see datastore.MoveMemoryScope for the rules.
+type MemoryScopeMove struct {
+	Level MemoryLevel `json:"level"`
+	// ChatID is the destination of a move to thread level, and is required there: the caller
+	// always names the thread (the memory manager preselects the one the memory came from).
+	ChatID *uuid.UUID `json:"chat_id,omitempty"`
+	// PersonalityID is the personality a move to personality level pins to. For a thread memory
+	// it defaults to, and must be, the thread's own personality.
+	PersonalityID *uuid.UUID `json:"personality_id,omitempty"`
+}
+
+// MemoryEmbeddingCandidate identifies a memory that has no Embedding row and
+// the content to embed for it. CreatedAt doubles as the keyset cursor when
+// paging through backfill candidates.
+type MemoryEmbeddingCandidate struct {
+	MemoryID uuid.UUID
+	// OwnerID is the memory's account: its embedding is made as that account,
+	// with that account's provider key when keys belong to accounts.
+	OwnerID   uuid.UUID
+	Content   string
+	CreatedAt time.Time
 }
 
 // MemoryRecord is a single memory in the export (used inside each section).
@@ -207,6 +238,9 @@ type MemoryRecord struct {
 	ChatID    *uuid.UUID `json:"chat_id,omitempty"`
 	ChatName  *string    `json:"chat_name,omitempty"`
 	CreatedAt time.Time  `json:"created_at"`
+	// Provenance and SourceSpeaker round-trip too; absent in old exports, which import as user.
+	Provenance    MemoryProvenance `json:"provenance,omitempty"`
+	SourceSpeaker *string          `json:"source_speaker,omitempty"`
 }
 
 // MemoryImportResult reports import execution stats for a ZIP upload.

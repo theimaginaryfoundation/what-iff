@@ -11,6 +11,7 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/handlerutils"
 	"github.com/theimaginaryfoundation/what-iff/internal/middleware"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
+	"github.com/theimaginaryfoundation/what-iff/internal/modeltypes"
 
 	"github.com/google/uuid"
 	"go.uber.org/zap"
@@ -26,6 +27,13 @@ type createAgentJobRequest struct {
 	ChatID        *string `json:"chat_id,omitempty"`
 	PersonalityID *string `json:"personality_id,omitempty"`
 	ModelID       *string `json:"model_id,omitempty"`
+	// FollowUserTimezone runs a recurring schedule in the user's current timezone.
+	FollowUserTimezone bool `json:"follow_user_timezone,omitempty"`
+	// Parameters and ParameterValues are the job's parameters (ADR 0x044).
+	Parameters      []modeltypes.JobParameter     `json:"parameters,omitempty"`
+	ParameterValues modeltypes.JobParameterValues `json:"parameter_values,omitempty"`
+	// TurnSettingValues override everything else for this job's runs (ADR 0x026).
+	models.TurnSettingValues
 }
 
 func (h *Handler) CreateAgentJob(w http.ResponseWriter, r *http.Request) {
@@ -69,12 +77,15 @@ func (h *Handler) CreateAgentJob(w http.ResponseWriter, r *http.Request) {
 	if tz == "" {
 		tz = "UTC"
 	}
-	if _, err := time.LoadLocation(tz); err != nil {
-		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Invalid timezone (expected IANA name like America/New_York)", err)
+	if !modeltypes.ValidTimezoneName(tz) {
+		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Invalid timezone (expected IANA name like America/New_York)", nil)
 		return
 	}
 
 	preview, err := h.scheduleParser.ParseAgentJobSchedule(r.Context(), userID, scheduleInput, tz, time.Now())
+	if handlerutils.RespondIfPlanLimited(w, h.logger, err) {
+		return
+	}
 	if err != nil {
 		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Failed to interpret schedule", err)
 		return
@@ -95,17 +106,29 @@ func (h *Handler) CreateAgentJob(w http.ResponseWriter, r *http.Request) {
 	}
 
 	newJob := models.AgentJob{
-		Title:         titlePtr,
-		Prompt:        prompt,
-		ScheduleInput: scheduleInput,
-		ScheduleType:  preview.ScheduleType,
-		Schedule:      preview.Schedule,
-		RunAt:         preview.RunAt,
-		Timezone:      preview.Timezone,
-		Status:        models.AgentJobStatusActive,
-		NextRunAt:     nextRunAt,
-		RunCount:      0,
+		Title:              titlePtr,
+		Prompt:             prompt,
+		ScheduleInput:      scheduleInput,
+		ScheduleType:       preview.ScheduleType,
+		Schedule:           preview.Schedule,
+		RunAt:              preview.RunAt,
+		Timezone:           preview.Timezone,
+		FollowUserTimezone: req.FollowUserTimezone,
+		Status:             models.AgentJobStatusActive,
+		NextRunAt:          nextRunAt,
+		RunCount:           0,
+
+		RepeatIntervalMinutes: preview.RepeatIntervalMinutes,
+		RepeatMaxRuns:         preview.RepeatMaxRuns,
+
+		Parameters:      req.Parameters,
+		ParameterValues: req.ParameterValues,
 	}
+	if err := req.TurnSettingValues.Validate(); err != nil {
+		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, err.Error(), nil)
+		return
+	}
+	newJob.TurnSettingValues = req.TurnSettingValues.Normalized()
 
 	if req.ChatID != nil {
 		chatIDStr := strings.TrimSpace(*req.ChatID)
@@ -142,6 +165,9 @@ func (h *Handler) CreateAgentJob(w http.ResponseWriter, r *http.Request) {
 	}
 
 	created, err := h.provider.CreateAgentJob(r.Context(), userID, newJob)
+	if h.respondIfParamsError(w, err) {
+		return
+	}
 	if errors.Is(err, datastore.ErrChatNotFound) {
 		handlerutils.RespondWithError(w, h.logger, http.StatusNotFound, handlerutils.CodeNotSet, "Chat not found", nil)
 		return

@@ -1,18 +1,36 @@
 <section class="gallery-page mx-auto flex w-full max-w-none flex-col gap-3 p-4 md:p-6" aria-label="Image gallery">
   <header class="gallery-page__header">
     <div class="gallery-page__title-spacer" aria-hidden="true"></div>
-    <h1 class="gallery-page__title">{{ pageTitle() }}</h1>
+    <h1 class="gallery-page__title inline-flex items-center gap-1">
+      {{ pageTitle() }}
+      @if (mode() === 'gallery') {
+        <ui-help-hint label="What is the gallery?" heading="Gallery" guide="expressions">
+          Every image made by the image tool in your threads, plus images you import. Any of them can become a
+          personality's portrait or one of its expressions. Files from your threads and your personalities' documents
+          are here too: open one to read it, or file it in a folder.
+        </ui-help-hint>
+      } @else {
+        <ui-help-hint label="What are expressions?" heading="Expressions" guide="expressions">
+          Portraits shown next to a personality's replies. After each reply the personality picks the one that fits,
+          using the labels to know when each applies.
+        </ui-help-hint>
+      }
+    </h1>
     <div class="gallery-page__mode-switch" role="group" aria-label="Gallery mode">
       <button
         type="button"
         [attr.aria-pressed]="mode() === 'gallery'"
         [class.gallery-page__mode-button--active]="mode() === 'gallery'"
+        uiTooltip="Browse, search and import images"
+        placement="bottom"
         (click)="setMode('gallery')"
       >Gallery</button>
       <button
         type="button"
         [attr.aria-pressed]="mode() === 'expressions'"
         [class.gallery-page__mode-button--active]="mode() === 'expressions'"
+        uiTooltip="Set each personality's expression portraits"
+        placement="bottom"
         (click)="setMode('expressions')"
       >Expression Manager</button>
     </div>
@@ -22,71 +40,158 @@
     <app-personality-media-job-banner />
   }
 
+  @if (mode() === 'gallery' && viewerOpen()) {
+    @if (openFile(); as file) {
+      <app-file-workspace
+        [file]="file"
+        [personalityName]="file.personality_id ? personalityNames()[file.personality_id] ?? null : null"
+        backLabel="Gallery"
+        [showNavigation]="true"
+        [showMove]="true"
+        [hasPrev]="hasPrevFile()"
+        [hasNext]="hasNextFile()"
+        (close)="closeFile()"
+        (previous)="stepFile(-1)"
+        (next)="stepFile(1)"
+        (delete)="onDeleteFile($event)"
+        (rename)="onRenameFile($event)"
+        (fileChanged)="onFileChanged($event)"
+        (saveAs)="onSaveAs($event)"
+        [canEdit]="workspace.canEdit()"
+        (moveToFolder)="view.requestMove([$event])" />
+    } @else {
+      <div class="gallery-page__file-missing" [attr.role]="openFileError() ? 'alert' : 'status'">
+        <p>{{ openFileError() ?? 'Loading the file…' }}</p>
+        @if (openFileError()) {
+          <button type="button" (click)="closeFile()">Back to the gallery</button>
+        }
+      </div>
+    }
+  }
+
   @if (mode() === 'gallery') {
-    <div class="gallery-page__search-row">
-      <input
-        type="search"
-        aria-label="Search images"
-        [value]="view.filters().query"
-        (input)="onFilterChange({ query: $any($event.target).value })"
-        placeholder="Search names, prompts, threads…"
-      />
-    </div>
-
-    <div class="gallery-page__control-row">
-      <div class="gallery-page__segmented" role="group" aria-label="Filter by source">
-        <button
-          type="button"
-          [attr.aria-pressed]="view.filters().source === 'all'"
-          [class.gallery-page__segmented-button--active]="view.filters().source === 'all'"
-          (click)="setSourceFilter('all')"
-        >All {{ sourceCounts().all }}</button>
-        <button
-          type="button"
-          [attr.aria-pressed]="view.filters().source === 'generated'"
-          [class.gallery-page__segmented-button--active]="view.filters().source === 'generated'"
-          (click)="setSourceFilter('generated')"
-        >Generated {{ sourceCounts().generated }}</button>
-        <button
-          type="button"
-          [attr.aria-pressed]="view.filters().source === 'uploaded'"
-          [class.gallery-page__segmented-button--active]="view.filters().source === 'uploaded'"
-          (click)="setSourceFilter('uploaded')"
-        >Imported {{ sourceCounts().imported }}</button>
+    <div class="gallery-page__browse" [class.gallery-page__browse--hidden]="viewerOpen()">
+      <div class="gallery-page__search-row">
+        <input
+          type="search"
+          aria-label="Search the gallery"
+          [value]="view.filters().query"
+          (input)="onFilterChange({ query: $any($event.target).value })"
+          placeholder="Search names, prompts, threads…"
+        />
       </div>
 
-      <div class="gallery-page__segmented" role="group" aria-label="Sort images">
-        <button
-          type="button"
-          title="Newest first — click to flip"
-          [attr.aria-pressed]="sort() === 'created'"
-          [class.gallery-page__segmented-button--active]="sort() === 'created'"
-          (click)="setSort('created')"
-        >Created {{ sort() === 'created' ? (sortDescending() ? '▼' : '▲') : '' }}</button>
-        <button
-          type="button"
-          title="Sort by last used"
-          [attr.aria-pressed]="sort() === 'last_used'"
-          [class.gallery-page__segmented-button--active]="sort() === 'last_used'"
-          (click)="setSort('last_used')"
-        >Last used {{ sort() === 'last_used' ? (sortDescending() ? '▼' : '▲') : '' }}</button>
-      </div>
+      <div class="gallery-page__control-row">
+        <div class="gallery-page__segmented" role="group" aria-label="Filter by type">
+          @for (option of kindOptions; track option.kind) {
+            <button
+              type="button"
+              [attr.aria-pressed]="view.kind() === option.kind"
+              [class.gallery-page__segmented-button--active]="view.kind() === option.kind"
+              [uiTooltip]="option.tooltip"
+              (click)="view.setKind(option.kind)"
+            >{{ option.label }}</button>
+          }
+        </div>
 
-      <span class="gallery-page__results-summary" role="status">{{ tiles().length }} of {{ sourceCounts().all }} shown</span>
+        <div class="gallery-page__segmented" role="group" aria-label="Filter by source">
+          <button
+            type="button"
+            [attr.aria-pressed]="view.filters().source === 'all'"
+            [class.gallery-page__segmented-button--active]="view.filters().source === 'all'"
+            (click)="setSourceFilter('all')"
+          >All {{ sourceCounts().all }}</button>
+          <button
+            type="button"
+            [attr.aria-pressed]="view.filters().source === 'generated'"
+            [class.gallery-page__segmented-button--active]="view.filters().source === 'generated'"
+            uiTooltip="Made by the assistant in your threads"
+            (click)="setSourceFilter('generated')"
+          >Generated {{ sourceCounts().generated }}</button>
+          <button
+            type="button"
+            [attr.aria-pressed]="view.filters().source === 'uploaded'"
+            [class.gallery-page__segmented-button--active]="view.filters().source === 'uploaded'"
+            uiTooltip="Files and images you uploaded"
+            (click)="setSourceFilter('uploaded')"
+          >Imported {{ sourceCounts().imported }}</button>
+        </div>
+
+        <div class="gallery-page__segmented" role="group" aria-label="Sort images">
+          <button
+            type="button"
+            [uiTooltip]="sortTooltip('created')"
+            [attr.aria-pressed]="sort() === 'created'"
+            [class.gallery-page__segmented-button--active]="sort() === 'created'"
+            (click)="setSort('created')"
+          >Created {{ sort() === 'created' ? (sortDescending() ? '▼' : '▲') : '' }}</button>
+        </div>
+
+        <span class="gallery-page__results-summary" role="status">{{ tiles().length }} of {{ sourceCounts().all }} shown</span>
+
+        <div class="gallery-page__segmented" role="group" aria-label="Gallery layout">
+          @for (option of layoutOptions; track option.layout) {
+            <button
+              type="button"
+              [attr.aria-pressed]="view.layout() === option.layout"
+              [class.gallery-page__segmented-button--active]="view.layout() === option.layout"
+              [uiTooltip]="option.tooltip"
+              (click)="view.setLayout(option.layout)"
+            >{{ option.label }}</button>
+          }
+        </div>
+      </div>
     </div>
 
-    <app-gallery-grid
-      [tiles]="tiles()"
-      [loading]="view.isLoading()"
-      [loadingMore]="view.isLoadingMore()"
-      [hasMore]="view.hasMore()"
-      [error]="view.error()"
-      [assignmentEnabled]="assignmentEnabled"
-      (openImage)="onOpenImage($event)"
-      (deleteImage)="onDelete($event)"
-      (assignImage)="onRequestAssign($event)"
-      (retry)="view.refresh()"
-      (loadMore)="view.loadNextPage()" />
+    <app-gallery-folder-tools [barHidden]="viewerOpen()" />
+
+    @if (view.layout() === 'list') {
+      <app-gallery-list
+        [class.gallery-page__browse--hidden]="viewerOpen()"
+        [tiles]="tiles()"
+        [folderTiles]="view.folderTiles()"
+        [selectedIds]="view.selectedIds()"
+        [selectionState]="view.selectionState()"
+        [emptyMessage]="emptyMessage()"
+        [loading]="view.isLoading()"
+        [loadingMore]="view.isLoadingMore()"
+        [hasMore]="view.hasMore()"
+        [error]="view.error()"
+        (toggleSelect)="view.toggleSelected($event)"
+        (toggleSelectAll)="view.toggleSelectAll()"
+        (openImage)="onOpenImage($event)"
+        (openFolder)="view.openFolder($event)"
+        (deleteImage)="onDelete($event)"
+        (retry)="view.refresh()"
+        (loadMore)="view.loadNextPage()" />
+    } @else {
+      <app-gallery-grid
+        [class.gallery-page__browse--hidden]="viewerOpen()"
+        [tiles]="tiles()"
+        [folderTiles]="view.folderTiles()"
+        [selectable]="view.selectionMode()"
+        [selectedIds]="view.selectedIds()"
+        [showFolders]="!view.browsingFolders()"
+        [emptyMessage]="emptyMessage()"
+        [drag]="view.drag()"
+        (dragImage)="view.beginImageDrag($event)"
+        (dragFolder)="view.beginFolderDrag($event)"
+        (dragEnd)="view.endDrag()"
+        (dropOnFolder)="onDropOnFolder($event)"
+        (openFolder)="view.openFolder($event)"
+        (editFolder)="view.startEditingFolder($event)"
+        (toggleSelect)="view.toggleSelected($event)"
+        [loading]="view.isLoading()"
+        [loadingMore]="view.isLoadingMore()"
+        [hasMore]="view.hasMore()"
+        [error]="view.error()"
+        [assignmentEnabled]="assignmentEnabled"
+        (openImage)="onOpenImage($event)"
+        (deleteImage)="onDelete($event)"
+        (assignImage)="onRequestAssign($event)"
+        (retry)="view.refresh()"
+        (loadMore)="view.loadNextPage()" />
+    }
   } @else {
     <section class="gallery-page__expressions-shell">
       @if (personalities().length === 0) {
@@ -128,8 +233,10 @@
   (delete)="onDelete($event)"
   (assign)="onRequestAssign($event)"
   (rename)="onRename($event)"
+  (moveToFolder)="onMoveToFolder($event)"
   (addToThread)="onAddToThread($event)"
-  (startNewChat)="onStartNewChat($event)" />
+  (startNewChat)="onStartNewChat($event)"
+  (edit)="onEditImage($event)" />
 
 <app-gallery-import-modal
   [open]="importOpen()"

@@ -3,6 +3,7 @@ package chat
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -12,14 +13,16 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/theimaginaryfoundation/what-iff/internal/agent"
 	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
+	"github.com/theimaginaryfoundation/what-iff/internal/metering"
 	"github.com/theimaginaryfoundation/what-iff/internal/middleware"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"go.uber.org/zap"
 )
 
 type retryAgentStub struct {
-	resp *models.ChatMessageResponse
-	err  error
+	resp       *models.ChatMessageResponse
+	err        error
+	turnSource string
 }
 
 func (r *retryAgentStub) HandleUserMessage(ctx context.Context, request models.ChatMessage) (*models.ChatMessageResponse, error) {
@@ -27,6 +30,7 @@ func (r *retryAgentStub) HandleUserMessage(ctx context.Context, request models.C
 }
 
 func (r *retryAgentStub) RetryUserChatMessage(ctx context.Context, chatID, messageID uuid.UUID) (*models.ChatMessageResponse, error) {
+	r.turnSource = metering.TurnSourceFromContext(ctx)
 	return r.resp, r.err
 }
 
@@ -54,6 +58,7 @@ func TestRetryChatMessage_Returns202(t *testing.T) {
 	chatID := uuid.New()
 	msgID := uuid.New()
 	jobID := uuid.New()
+	retryAgent := &retryAgentStub{resp: &models.ChatMessageResponse{ID: msgID, JobID: jobID.String(), Type: agent.JobTypeChatMessage}}
 
 	h := &Handler{
 		ds: &retryStoreStub{
@@ -64,7 +69,7 @@ func TestRetryChatMessage_Returns202(t *testing.T) {
 			},
 		},
 		logger:       zap.NewNop(),
-		messageAgent: &retryAgentStub{resp: &models.ChatMessageResponse{ID: msgID, JobID: jobID.String(), Type: agent.JobTypeChatMessage}},
+		messageAgent: retryAgent,
 	}
 
 	router := mux.NewRouter()
@@ -81,6 +86,8 @@ func TestRetryChatMessage_Returns202(t *testing.T) {
 	var body models.ChatMessageResponse
 	require.NoError(t, json.NewDecoder(w.Body).Decode(&body))
 	require.Equal(t, jobID.String(), body.JobID)
+	// A retry is sent from the app, so it is an app turn (ask_user in a relay thread, metering).
+	require.Equal(t, metering.TurnSourceApp, retryAgent.turnSource)
 }
 
 func TestGetActiveChatMessageJob_NoJob204(t *testing.T) {
@@ -113,4 +120,118 @@ func TestGetActiveChatMessageJob_NoJob204(t *testing.T) {
 	router.ServeHTTP(w, req)
 
 	require.Equal(t, http.StatusNoContent, w.Code)
+}
+
+type activeChatJobStoreStub struct {
+	fakeStore
+	job     *models.Job
+	err     error
+	gotChat uuid.UUID
+	gotUser uuid.UUID
+}
+
+func (s *activeChatJobStoreStub) FindActiveTurnJobForChat(_ context.Context, userID, chatID uuid.UUID) (*models.Job, error) {
+	s.gotUser, s.gotChat = userID, chatID
+	return s.job, s.err
+}
+
+func serveActiveChatJob(t *testing.T, store *activeChatJobStoreStub, chatID string, userID uuid.UUID) *httptest.ResponseRecorder {
+	t.Helper()
+	h := &Handler{ds: store, logger: zap.NewNop()}
+	router := mux.NewRouter()
+	h.RegisterRoutes(router)
+	req := httptest.NewRequest(http.MethodGet, "/chat/"+chatID+"/active-job", nil)
+	req = req.WithContext(context.WithValue(req.Context(), middleware.UserIDKey, userID))
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	return rec
+}
+
+func TestGetActiveChatJob(t *testing.T) {
+	t.Parallel()
+
+	t.Run("running turn returns job and its user message", func(t *testing.T) {
+		t.Parallel()
+		userID, chatID, jobID, msgID := uuid.New(), uuid.New(), uuid.New(), uuid.New()
+		store := &activeChatJobStoreStub{job: &models.Job{ID: jobID, JobType: "chat_message", Status: models.JobStatusProcessing, Reference: msgID.String()}}
+
+		rec := serveActiveChatJob(t, store, chatID.String(), userID)
+
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		require.Equal(t, chatID, store.gotChat)
+		require.Equal(t, userID, store.gotUser)
+		require.JSONEq(t, `{"job_id":"`+jobID.String()+`","status":"processing","job_type":"chat_message","message_id":"`+msgID.String()+`"}`, rec.Body.String())
+	})
+
+	t.Run("scheduled run keyed by the chat answers no message and names its job", func(t *testing.T) {
+		t.Parallel()
+		userID, chatID, jobID, agentJobID := uuid.New(), uuid.New(), uuid.New(), uuid.New()
+		store := &activeChatJobStoreStub{job: &models.Job{
+			ID: jobID, JobType: "agent_job_run", Status: models.JobStatusProcessing, Reference: chatID.String(),
+			JobRun: &models.JobRun{AgentJobID: agentJobID, Title: "Morning tea", Prompt: "Suggest a tea."},
+		}}
+
+		rec := serveActiveChatJob(t, store, chatID.String(), userID)
+
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		require.JSONEq(t, `{"job_id":"`+jobID.String()+`","status":"processing","job_type":"agent_job_run",`+
+			`"job_run":{"agent_job_id":"`+agentJobID.String()+`","title":"Morning tea","prompt":"Suggest a tea."}}`, rec.Body.String())
+	})
+
+	// A webhook background run or the welcome is keyed by the chat too, but is no job's run.
+	t.Run("chat-keyed run with no job has no job_run", func(t *testing.T) {
+		t.Parallel()
+		userID, chatID, jobID := uuid.New(), uuid.New(), uuid.New()
+		store := &activeChatJobStoreStub{job: &models.Job{ID: jobID, JobType: "agent_job_run", Status: models.JobStatusProcessing, Reference: chatID.String()}}
+
+		rec := serveActiveChatJob(t, store, chatID.String(), userID)
+
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		require.JSONEq(t, `{"job_id":"`+jobID.String()+`","status":"processing","job_type":"agent_job_run"}`, rec.Body.String())
+	})
+
+	t.Run("nothing in flight is 204", func(t *testing.T) {
+		t.Parallel()
+		rec := serveActiveChatJob(t, &activeChatJobStoreStub{}, uuid.New().String(), uuid.New())
+		require.Equal(t, http.StatusNoContent, rec.Code)
+		require.Empty(t, rec.Body.String())
+	})
+
+	t.Run("invalid chat id is 400", func(t *testing.T) {
+		t.Parallel()
+		rec := serveActiveChatJob(t, &activeChatJobStoreStub{}, "not-a-uuid", uuid.New())
+		require.Equal(t, http.StatusBadRequest, rec.Code)
+	})
+
+	t.Run("store failure is 500", func(t *testing.T) {
+		t.Parallel()
+		rec := serveActiveChatJob(t, &activeChatJobStoreStub{err: errors.New("db down")}, uuid.New().String(), uuid.New())
+		require.Equal(t, http.StatusInternalServerError, rec.Code)
+	})
+}
+
+// A retry the deployment's content moderation refuses is a 451 content_blocked, not a 500.
+func TestRetryChatMessage_ModerationRefusalIs451(t *testing.T) {
+	t.Parallel()
+
+	userID, chatID, msgID := uuid.New(), uuid.New(), uuid.New()
+	h := &Handler{
+		ds:     &retryStoreStub{msg: &models.ChatMessage{ID: msgID, ChatID: chatID, Origin: models.MessageOriginUser}},
+		logger: zap.NewNop(),
+		messageAgent: &retryAgentStub{err: &models.ContentBlockedError{
+			Stage: models.ModerationStageInput, Categories: []string{"sexual/minors"},
+		}},
+	}
+	router := mux.NewRouter()
+	h.RegisterRoutes(router)
+
+	req := httptest.NewRequest(http.MethodPost, "/chat/"+chatID.String()+"/chat-message/"+msgID.String()+"/retry", nil)
+	req = req.WithContext(context.WithValue(req.Context(), middleware.UserIDKey, userID))
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+
+	require.Equal(t, http.StatusUnavailableForLegalReasons, w.Code)
+	var body models.ErrorResponse
+	require.NoError(t, json.NewDecoder(w.Body).Decode(&body))
+	require.Equal(t, models.ErrCodeContentBlocked, body.Code)
 }

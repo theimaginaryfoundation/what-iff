@@ -4,14 +4,32 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"sort"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
+	"github.com/theimaginaryfoundation/what-iff/internal/agent/mcpclient"
+	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"go.uber.org/zap"
 )
+
+// ListFileAttachmentsInChatScope mirrors the datastore: files uploaded to the chat, plus the
+// personality's documents when a personality id is given.
+func (f *fakeListStore) ListFileAttachmentsInChatScope(_ context.Context, _, chatID uuid.UUID, personalityID *uuid.UUID, _ int) ([]*models.FileAttachment, error) {
+	var out []*models.FileAttachment
+	for _, fa := range f.files {
+		if (fa.ChatID != nil && *fa.ChatID == chatID) || (personalityID != nil && fa.PersonalityID != nil && *fa.PersonalityID == *personalityID) {
+			out = append(out, fa)
+		}
+	}
+	return out, nil
+}
 
 type fakeListStore struct {
 	modelsList []*models.Model
@@ -22,6 +40,7 @@ type fakeListStore struct {
 	chats      []*models.Chat
 	jobs       []*models.AgentJob
 	mcp        []*models.MCPServer
+	loadedMCP  map[uuid.UUID][]string
 
 	// captured inputs
 	lastFileFilters models.FileAttachmentFilters
@@ -42,6 +61,9 @@ func (f *fakeListStore) ListPersonalities(_ context.Context, _ uuid.UUID, pageNu
 func (f *fakeListStore) ListRituals(_ context.Context, _ uuid.UUID, pageNum, pageSize int, _ models.RitualFilters) (*models.PaginatedResponse, error) {
 	f.lastPageNum, f.lastPageSize = pageNum, pageSize
 	return paginatePage(toAny(f.rituals), pageNum, pageSize), nil
+}
+func (f *fakeListStore) CountSkillFiles(context.Context, uuid.UUID, []uuid.UUID) (map[uuid.UUID]int, error) {
+	return map[uuid.UUID]int{}, nil
 }
 func (f *fakeListStore) ListFileAttachments(_ context.Context, _ uuid.UUID, pageNum, pageSize int, filters models.FileAttachmentFilters) (*models.PaginatedResponse, error) {
 	f.lastFileFilters = filters
@@ -72,9 +94,23 @@ func (f *fakeListStore) ListAgentJobs(_ context.Context, _ uuid.UUID, pageNum, p
 	f.lastPageNum, f.lastPageSize = pageNum, pageSize
 	return paginatePage(toAny(f.jobs), pageNum, pageSize), nil
 }
+func (f *fakeListStore) GetAgentJob(_ context.Context, _, id uuid.UUID) (*models.AgentJob, error) {
+	for _, j := range f.jobs {
+		if j.ID == id {
+			return j, nil
+		}
+	}
+	return nil, datastore.ErrAgentJobNotFound
+}
 func (f *fakeListStore) ListChatMCPServers(_ context.Context, _, chatID uuid.UUID) ([]*models.MCPServer, error) {
 	f.lastMCPChatID = chatID
 	return f.mcp, nil
+}
+func (f *fakeListStore) ListChatMCPLoadedTools(_ context.Context, _, _ uuid.UUID) (map[uuid.UUID][]string, error) {
+	if f.loadedMCP == nil {
+		return map[uuid.UUID][]string{}, nil
+	}
+	return f.loadedMCP, nil
 }
 
 func toAny[T any](in []T) []any {
@@ -110,6 +146,15 @@ func paginatePage(items []any, pageNum, pageSize int) *models.PaginatedResponse 
 
 func newTestListTool(store listStore) *ListTool {
 	return &ListTool{store: store, logger: zap.NewNop()}
+}
+
+type fakeMCPDiscoverer struct {
+	out mcpclient.DiscoveryResult
+	err error
+}
+
+func (f fakeMCPDiscoverer) DiscoverTools(_ context.Context, _ uuid.UUID, _ []*models.MCPServer) (mcpclient.DiscoveryResult, error) {
+	return f.out, f.err
 }
 
 func listTestChat() *models.Chat {
@@ -282,6 +327,70 @@ func TestListJobsOmitsNextRunWhenTerminal(t *testing.T) {
 	}
 }
 
+// A job row carries enough to find the job to change (schedule, thread, the start of the prompt),
+// and the note says where to read a prompt in full.
+func TestListJobsShowsSchedulePromptPreviewAndThread(t *testing.T) {
+	title := "check-in"
+	thread := uuid.New()
+	prompt := "  " + strings.Repeat("é", listJobPromptRunes+50) + "  "
+	store := &fakeListStore{jobs: []*models.AgentJob{
+		{ID: uuid.New(), Title: &title, Status: models.AgentJobStatusActive, ScheduleInput: "every day at 8am", Prompt: prompt, ChatID: &thread},
+	}}
+	res := runList(t, newTestListTool(store), `{"kind":"jobs"}`)
+	if res.Count != 1 {
+		t.Fatalf("expected 1 job, got %+v", res)
+	}
+	item := res.Items[0]
+	if item.Schedule != "every day at 8am" || item.ThreadID != thread.String() {
+		t.Fatalf("schedule/thread missing: %+v", item)
+	}
+	if !strings.HasPrefix(item.Description, "é") || utf8.RuneCountInString(item.Description) > listJobPromptRunes+1 {
+		t.Fatalf("prompt preview should be trimmed and cut to %d runes, got %q", listJobPromptRunes, item.Description)
+	}
+	if !strings.Contains(res.Note, "job's id as filter") {
+		t.Fatalf("note should say how to read a prompt in full: %q", res.Note)
+	}
+}
+
+// A job id as the filter reads that one job in full, whatever its status: the whole prompt (rows
+// only show its start), its model and skills.
+func TestListJobsByIDReadsTheWholeJob(t *testing.T) {
+	title := "check-in"
+	model, skillA, skillB := uuid.New(), uuid.New(), uuid.New()
+	prompt := strings.Repeat("Ask about sleep, dreams and the journal. ", 20)
+	paused := &models.AgentJob{
+		ID: uuid.New(), Title: &title, Status: models.AgentJobStatusPaused, ScheduleInput: "every day at 8am",
+		Prompt: prompt, ModelID: &model, Rituals: []*models.Ritual{{ID: skillB}, {ID: skillA}},
+	}
+	store := &fakeListStore{jobs: []*models.AgentJob{paused, {ID: uuid.New(), Status: models.AgentJobStatusActive}}}
+
+	res := runList(t, newTestListTool(store), fmt.Sprintf(`{"kind":"jobs","filter":" %s "}`, paused.ID))
+
+	if res.Count != 1 {
+		t.Fatalf("expected just the one job, got %+v", res)
+	}
+	item := res.Items[0]
+	if item.Description != strings.TrimSpace(prompt) {
+		t.Fatalf("expected the whole prompt, got %d runes", utf8.RuneCountInString(item.Description))
+	}
+	if item.Status != string(models.AgentJobStatusPaused) || item.ModelID != model.String() {
+		t.Fatalf("a paused job is read too, with its model: %+v", item)
+	}
+	want := []string{skillA.String(), skillB.String()}
+	sort.Strings(want)
+	if strings.Join(item.SkillIDs, ",") != strings.Join(want, ",") {
+		t.Fatalf("skills: got %v want %v", item.SkillIDs, want)
+	}
+	if store.lastJobFilters.Query != nil {
+		t.Fatal("an id is a lookup, not a text search")
+	}
+
+	res = runList(t, newTestListTool(store), fmt.Sprintf(`{"kind":"jobs","filter":%q}`, uuid.New()))
+	if res.Count != 0 || !strings.Contains(res.Note, "No job has that id") || res.Error != "" {
+		t.Fatalf("an unknown id is an empty result with a note: %+v", res)
+	}
+}
+
 func TestListConversations(t *testing.T) {
 	now := time.Now()
 	archived := true
@@ -340,7 +449,7 @@ func TestListWhitespaceOnlyFilterIgnored(t *testing.T) {
 func TestListMCPServersScopedToChat(t *testing.T) {
 	chat := listTestChat()
 	store := &fakeListStore{mcp: []*models.MCPServer{
-		{ID: uuid.New(), Name: "github", ServerURL: "https://mcp.example", ErrorMessage: "auth failed"},
+		{ID: uuid.New(), Name: "github", ServerURL: "https://mcp.example", Status: models.MCPServerStatusInvalid, StatusReason: "401 upstream"},
 	}}
 	tool := newTestListTool(store)
 	out, err := tool.List(context.Background(), chat, []byte(`{"kind":"mcp_servers"}`))
@@ -351,8 +460,154 @@ func TestListMCPServersScopedToChat(t *testing.T) {
 		t.Fatalf("expected MCP listing scoped to current chat %s, got %s", chat.ID, store.lastMCPChatID)
 	}
 	res := decodeList(t, out)
-	if res.Items[0].Status != "error: auth failed" || res.Items[0].URL != "https://mcp.example" {
+	if res.Items[0].Status != models.MCPServerStatusInvalid || res.Items[0].URL != "https://mcp.example" {
 		t.Fatalf("unexpected mcp item: %+v", res.Items[0])
+	}
+	if res.Items[0].StatusDetail == "" {
+		t.Fatalf("expected agent-friendly status detail, got %+v", res.Items[0])
+	}
+	if res.Error == "" {
+		t.Fatalf("expected top-level tool error when all MCP discovery fails, got %+v", res)
+	}
+}
+
+// A connector reached only through an active skill is not attached to the thread, so the plain
+// store query would miss it; the agent's scope resolver supplies it instead.
+func TestListMCPServers_UsesInScopeResolverWhenGiven(t *testing.T) {
+	chat := listTestChat()
+	attached := &models.MCPServer{ID: uuid.New(), Name: "attached", ServerURL: "https://a.example", Status: models.MCPServerStatusActive}
+	skillOnly := &models.MCPServer{ID: uuid.New(), Name: "skill-only", ServerURL: "https://s.example", Status: models.MCPServerStatusActive}
+	store := &fakeListStore{
+		mcp:       []*models.MCPServer{attached},
+		loadedMCP: map[uuid.UUID][]string{skillOnly.ID: {"mcp__skill__go"}},
+	}
+	tool := newTestListTool(store)
+	tool.SetMCPDiscoverer(fakeMCPDiscoverer{out: mcpclient.DiscoveryResult{Tools: []mcpclient.ConnectorTool{
+		{ConnectorID: skillOnly.ID, FullName: "mcp__skill__go"},
+	}}})
+
+	out, err := tool.ListInMCPScope(context.Background(), chat, []byte(`{"kind":"mcp_servers"}`), func(context.Context) ([]*models.MCPServer, error) {
+		return []*models.MCPServer{attached, skillOnly}, nil
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if store.lastMCPChatID != uuid.Nil {
+		t.Fatalf("expected the resolver, not the thread-attached store query, to supply servers")
+	}
+	res := decodeList(t, out)
+	if res.Count != 2 {
+		t.Fatalf("expected both the attached and skill-only connector, got %+v", res.Items)
+	}
+	var found bool
+	for _, it := range res.Items {
+		if it.ID == skillOnly.ID.String() {
+			found = true
+			if len(it.MCPTools) != 1 || len(it.LoadedTools) != 1 {
+				t.Fatalf("expected the skill-only connector's tools and loaded state, got %+v", it)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("skill-only connector missing from %+v", res.Items)
+	}
+
+	// Without a resolver the listing stays thread-attached only.
+	out, err = tool.List(context.Background(), chat, []byte(`{"kind":"mcp_servers"}`))
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if res := decodeList(t, out); res.Count != 1 {
+		t.Fatalf("expected only the attached connector without a resolver, got %+v", res.Items)
+	}
+}
+
+func TestListMCPServers_PartialDiscoveryFailureAddsNoteNotError(t *testing.T) {
+	chat := listTestChat()
+	store := &fakeListStore{mcp: []*models.MCPServer{
+		{ID: uuid.New(), Name: "healthy", ServerURL: "https://ok.example", Status: models.MCPServerStatusActive},
+		{ID: uuid.New(), Name: "broken", ServerURL: "https://bad.example", Status: models.MCPServerStatusInvalid},
+	}}
+	tool := newTestListTool(store)
+	out, err := tool.List(context.Background(), chat, []byte(`{"kind":"mcp_servers"}`))
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	res := decodeList(t, out)
+	if res.Error != "" {
+		t.Fatalf("expected no top-level error when at least one MCP is healthy, got %+v", res)
+	}
+	if !strings.Contains(res.Note, "unavailable for MCP tool discovery") {
+		t.Fatalf("expected partial-failure note, got %q", res.Note)
+	}
+}
+
+func TestListMCPServers_IncludesDiscoverableAndLoadedTools(t *testing.T) {
+	chat := listTestChat()
+	serverID := uuid.New()
+	store := &fakeListStore{
+		mcp: []*models.MCPServer{
+			{ID: serverID, Name: "jira", ServerURL: "https://jira.example/mcp", Status: models.MCPServerStatusActive},
+		},
+		loadedMCP: map[uuid.UUID][]string{
+			serverID: {"mcp__jira__get_issue"},
+		},
+	}
+	tool := newTestListTool(store)
+	tool.SetMCPDiscoverer(fakeMCPDiscoverer{
+		out: mcpclient.DiscoveryResult{
+			Tools: []mcpclient.ConnectorTool{
+				{ConnectorID: serverID, FullName: "mcp__jira__get_issue"},
+				{ConnectorID: serverID, FullName: "mcp__jira__search_issues"},
+			},
+		},
+	})
+	out, err := tool.List(context.Background(), chat, []byte(`{"kind":"mcp_servers"}`))
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	res := decodeList(t, out)
+	requireContains := func(items []string, want string) {
+		t.Helper()
+		for _, item := range items {
+			if item == want {
+				return
+			}
+		}
+		t.Fatalf("expected %q in %+v", want, items)
+	}
+	requireContains(res.Items[0].MCPTools, "mcp__jira__search_issues")
+	requireContains(res.Items[0].LoadedTools, "mcp__jira__get_issue")
+}
+
+func TestListMCPServers_DiscoveryErrorWithPartialToolsStillReturnsInventory(t *testing.T) {
+	chat := listTestChat()
+	serverID := uuid.New()
+	store := &fakeListStore{
+		mcp: []*models.MCPServer{
+			{ID: serverID, Name: "jira", ServerURL: "https://jira.example/mcp", Status: models.MCPServerStatusActive},
+		},
+	}
+	tool := newTestListTool(store)
+	tool.SetMCPDiscoverer(fakeMCPDiscoverer{
+		out: mcpclient.DiscoveryResult{
+			Tools: []mcpclient.ConnectorTool{
+				{ConnectorID: serverID, FullName: "mcp__jira__search_issues"},
+			},
+			Errors: map[uuid.UUID]string{serverID: "temporary timeout"},
+		},
+		err: errors.New("mcp tool discovery failed for all eligible connectors"),
+	})
+	out, err := tool.List(context.Background(), chat, []byte(`{"kind":"mcp_servers"}`))
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	res := decodeList(t, out)
+	if len(res.Items) != 1 || len(res.Items[0].MCPTools) != 1 {
+		t.Fatalf("expected one discoverable tool despite discovery error, got %+v", res)
+	}
+	if !strings.Contains(res.Note, "load_tools") {
+		t.Fatalf("expected MCP lifecycle guidance note, got %q", res.Note)
 	}
 }
 
@@ -407,6 +662,13 @@ type erroringListStore struct{}
 
 var errListStoreBoom = errors.New("boom")
 
+func (e *erroringListStore) GetAgentJob(_ context.Context, _, _ uuid.UUID) (*models.AgentJob, error) {
+	return nil, errListStoreBoom
+}
+
+func (e *erroringListStore) ListFileAttachmentsInChatScope(_ context.Context, _, _ uuid.UUID, _ *uuid.UUID, _ int) ([]*models.FileAttachment, error) {
+	return nil, errListStoreBoom
+}
 func (e *erroringListStore) ListModels(_ context.Context) ([]*models.Model, error) {
 	return nil, errListStoreBoom
 }
@@ -414,6 +676,9 @@ func (e *erroringListStore) ListPersonalities(_ context.Context, _ uuid.UUID, _,
 	return nil, errListStoreBoom
 }
 func (e *erroringListStore) ListRituals(_ context.Context, _ uuid.UUID, _, _ int, _ models.RitualFilters) (*models.PaginatedResponse, error) {
+	return nil, errListStoreBoom
+}
+func (e *erroringListStore) CountSkillFiles(context.Context, uuid.UUID, []uuid.UUID) (map[uuid.UUID]int, error) {
 	return nil, errListStoreBoom
 }
 func (e *erroringListStore) ListFileAttachments(_ context.Context, _ uuid.UUID, _, _ int, _ models.FileAttachmentFilters) (*models.PaginatedResponse, error) {
@@ -426,6 +691,9 @@ func (e *erroringListStore) ListAgentJobs(_ context.Context, _ uuid.UUID, _, _ i
 	return nil, errListStoreBoom
 }
 func (e *erroringListStore) ListChatMCPServers(_ context.Context, _, _ uuid.UUID) ([]*models.MCPServer, error) {
+	return nil, errListStoreBoom
+}
+func (e *erroringListStore) ListChatMCPLoadedTools(_ context.Context, _, _ uuid.UUID) (map[uuid.UUID][]string, error) {
 	return nil, errListStoreBoom
 }
 
@@ -441,5 +709,130 @@ func TestListFilesPersonalityScopeWithoutPersonality(t *testing.T) {
 	res := decodeList(t, out)
 	if res.Count != 0 || res.Note == "" {
 		t.Fatalf("expected empty result + note when no active personality, got %+v", res)
+	}
+}
+
+func TestListFilesByFolderPrefixShowsEachFilesFolder(t *testing.T) {
+	store := &fakeListStore{files: []*models.FileAttachment{
+		{ID: uuid.New(), Name: "hrv.png", FileType: "image/png", Folder: "charts/oura"},
+		{ID: uuid.New(), Name: "loose.png", FileType: "image/png"},
+	}}
+	tool := newTestListTool(store)
+
+	out, err := tool.List(context.Background(), listTestChat(), []byte(`{"kind":"files","file_type":"image","folder":" Charts / "}`))
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	res := decodeList(t, out)
+
+	if store.lastFileFilters.FolderPrefix == nil || *store.lastFileFilters.FolderPrefix != "charts" {
+		t.Fatalf("expected a normalized folder prefix 'charts', got %+v", store.lastFileFilters.FolderPrefix)
+	}
+	if store.lastFileFilters.Folder != nil {
+		t.Fatalf("the agent filter is a prefix, not an exact folder: %+v", store.lastFileFilters.Folder)
+	}
+	if res.Items[0].Folder != "charts/oura" || res.Items[1].Folder != "" {
+		t.Fatalf("expected each row to show its folder, got %+v", res.Items)
+	}
+}
+
+func TestListFilesWithoutAFolderOrWithTheTopLevelHasNoFolderFilter(t *testing.T) {
+	for _, args := range []string{`{"kind":"files"}`, `{"kind":"files","folder":""}`, `{"kind":"files","folder":"/"}`, `{"kind":"files","folder":"  "}`} {
+		store := &fakeListStore{}
+		tool := newTestListTool(store)
+		if _, err := tool.List(context.Background(), listTestChat(), []byte(args)); err != nil {
+			t.Fatalf("%s: unexpected error: %v", args, err)
+		}
+		if store.lastFileFilters.FolderPrefix != nil || store.lastFileFilters.Folder != nil {
+			t.Fatalf("%s: expected no folder filter, got %+v / %+v", args, store.lastFileFilters.FolderPrefix, store.lastFileFilters.Folder)
+		}
+	}
+}
+
+func TestListFilesRejectsAnInvalidFolderWithoutQuerying(t *testing.T) {
+	store := &fakeListStore{}
+	tool := newTestListTool(store)
+
+	out, err := tool.List(context.Background(), listTestChat(), []byte(`{"kind":"files","folder":"../etc"}`))
+	if err != nil {
+		t.Fatalf("a bad argument is reported to the model, not returned as an error: %v", err)
+	}
+	res := decodeList(t, out)
+	if res.Error == "" || store.lastPageNum != 0 {
+		t.Fatalf("expected an error result and no query, got %+v (page %d)", res, store.lastPageNum)
+	}
+}
+
+func TestListFilesOriginAndTreeView(t *testing.T) {
+	chat := listTestChat()
+	store := &fakeListStore{files: []*models.FileAttachment{
+		{ID: uuid.New(), Name: "journal.md", FileType: "text/markdown", Folder: "notes", Origin: models.FileOriginAgent},
+		{ID: uuid.New(), Name: "Ideas.md", FileType: "text/markdown", Folder: "notes/later", Origin: models.FileOriginAgent},
+		{ID: uuid.New(), Name: "brief.pdf", FileType: "application/pdf"},
+		{ID: uuid.New(), Name: "a.md", FileType: "text/markdown", Folder: "notes"},
+	}}
+	tool := newTestListTool(store)
+
+	out, err := tool.List(context.Background(), chat, []byte(`{"kind":"files","origin":"agent"}`))
+	require.NoError(t, err)
+	res := decodeList(t, out)
+	require.Equal(t, models.FileOriginAgent, store.lastFileFilters.Origin)
+	require.Equal(t, "agent", res.Items[0].Origin)
+	require.Empty(t, res.Items[2].Origin)
+
+	out, err = tool.List(context.Background(), chat, []byte(`{"kind":"files","view":"tree"}`))
+	require.NoError(t, err)
+	res = decodeList(t, out)
+	require.Empty(t, res.Items)
+	require.Equal(t, 4, res.Count)
+	require.Equal(t, listMaxLimit, store.lastPageSize, "a tree defaults to the largest page")
+	require.Equal(t, strings.Join([]string{
+		".",
+		"├── notes/",
+		"│   ├── later/",
+		"│   │   └── Ideas.md (agent)",
+		"│   ├── a.md",
+		"│   └── journal.md (agent)",
+		"└── brief.pdf",
+	}, "\n"), res.Tree)
+
+	out, err = tool.List(context.Background(), chat, []byte(`{"kind":"files","origin":"robots"}`))
+	require.NoError(t, err)
+	require.Contains(t, decodeList(t, out).Error, "unknown origin")
+}
+
+func TestListMCPServers_ListsOtherInstalledWhenEnableConnectorsIsOffered(t *testing.T) {
+	chat := listTestChat()
+	attached := &models.MCPServer{ID: uuid.New(), Name: "attached", Status: models.MCPServerStatusActive}
+	other := &models.MCPServer{ID: uuid.New(), Name: "Calendar", Description: "Your calendar.", Status: models.MCPServerStatusActive, AgentCanEnable: true}
+	tool := newTestListTool(&fakeListStore{mcp: []*models.MCPServer{attached}})
+	scope := func(context.Context) ([]*models.MCPServer, error) { return []*models.MCPServer{attached}, nil }
+
+	out, err := tool.ListWithScope(context.Background(), chat, []byte(`{"kind":"mcp_servers"}`), ListScope{
+		MCPServers:      scope,
+		OtherConnectors: func(context.Context) []*models.MCPServer { return []*models.MCPServer{other} },
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	res := decodeList(t, out)
+	if res.Count != 1 || len(res.OtherInstalled) != 1 {
+		t.Fatalf("expected one in-scope connector and one other_installed, got %+v / %+v", res.Items, res.OtherInstalled)
+	}
+	got := res.OtherInstalled[0]
+	if got.ID != other.ID.String() || got.Name != "Calendar" || got.TurnsOnWithoutAsking == nil || !*got.TurnsOnWithoutAsking || len(got.MCPTools) != 0 {
+		t.Fatalf("unexpected other_installed entry %+v", got)
+	}
+	if !strings.Contains(res.Note, EnableConnectorsToolSpec.Name) {
+		t.Fatalf("expected the note to point at enable_connectors, got %q", res.Note)
+	}
+
+	// Without the source (enable_connectors not offered) nothing else is listed.
+	out, err = tool.ListWithScope(context.Background(), chat, []byte(`{"kind":"mcp_servers"}`), ListScope{MCPServers: scope})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if res := decodeList(t, out); len(res.OtherInstalled) != 0 {
+		t.Fatalf("expected no other_installed without enable_connectors, got %+v", res.OtherInstalled)
 	}
 }

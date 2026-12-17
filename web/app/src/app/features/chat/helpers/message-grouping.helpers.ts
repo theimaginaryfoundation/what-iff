@@ -1,13 +1,17 @@
-import { ChatMessage } from '../../../core/models/message.model';
-import { ToolCall } from '../../../core/models/toolcall.model';
+import { ChatMessage, JobRun } from '../../../core/models/message.model';
+import { ChatTurnAdvancedProgress, ChatTurnToolCall } from '../../../core/models/job.model';
+import { ToolCall, ToolCallView } from '../../../core/models/toolcall.model';
 
 import { CHAT_PENDING_ASSISTANT_MESSAGE_ID } from '../chat.constants';
+import { toolCallsOutsideAgentRun } from './agent-run.helpers';
+import type { ExpressionRunItem } from './expression-runs.helpers';
 
 export type GroupedItem =
   | MessageGroupItem
   | ToolCallGroupItem
   | ModelChangeDividerItem
-  | SystemMessageItem;
+  | SystemMessageItem
+  | ExpressionRunItem;
 
 export interface MessageGroupItem {
   readonly kind: 'message-group';
@@ -20,7 +24,11 @@ export interface MessageGroupItem {
 export interface ToolCallGroupItem {
   readonly kind: 'tool-call-group';
   readonly message: ChatMessage;
-  readonly toolCalls: readonly ToolCall[];
+  readonly toolCalls: readonly ToolCallView[];
+  /** The in-flight turn's timeline (shown expanded, rows carry a status) rather than saved calls. */
+  readonly live?: boolean;
+  /** Live Advanced turns only (ADR 0x026): the current step and plan. */
+  readonly advanced?: ChatTurnAdvancedProgress | null;
 }
 
 export interface ModelChangeDividerItem {
@@ -67,10 +75,12 @@ export function groupMessages(messages: readonly ChatMessage[]): GroupedItem[] {
       continue;
     }
 
-    if (message.tool_calls?.length) {
-      groups.push({ kind: 'tool-call-group', message, toolCalls: message.tool_calls });
+    // An Advanced reply's step tool calls show in its working notes, not here (ADR 0x026).
+    const toolCalls = toolCallsOutsideAgentRun(message);
+    if (toolCalls.length) {
+      groups.push({ kind: 'tool-call-group', message, toolCalls });
       currentGroup = null;
-      if (!hasRenderableMessageBody(message)) {
+      if (!hasRenderableMessageBody(message) && toolCalls.length === message.tool_calls?.length) {
         continue;
       }
     }
@@ -133,6 +143,14 @@ const CHAT_PENDING_ASSISTANT_PLACEHOLDER_SENT_AT = '1970-01-01T00:00:00.000Z';
 export function pendingAssistantPlaceholderMessage(opts: {
   chatId: string;
   draftText: string;
+  /** Live model reasoning streamed so far (GLM, MiMo); empty when none. */
+  draftReasoning?: string;
+  /** Why the reply has not started (queued behind an earlier turn); shown instead of the dots. */
+  pendingStatus?: string;
+  /** Marks whose turn this is when it is not a reply to the user (a job's run, ADR 0x039). */
+  pendingLabel?: string;
+  /** The agent job a running job turn is for, from its ticket (ADR 0x040). */
+  jobRun?: JobRun | null;
   generationPersonality: string;
   thinkingImageUrl: string | null;
 }): ChatMessage {
@@ -140,6 +158,10 @@ export function pendingAssistantPlaceholderMessage(opts: {
     id: CHAT_PENDING_ASSISTANT_MESSAGE_ID,
     chat_id: opts.chatId,
     message: opts.draftText,
+    model_reasoning: opts.draftReasoning || undefined,
+    pending_status: opts.pendingStatus,
+    pending_label: opts.pendingLabel,
+    job_run: opts.jobRun ?? undefined,
     origin: 'Assistant',
     sent_at: CHAT_PENDING_ASSISTANT_PLACEHOLDER_SENT_AT,
     generation_personality: opts.generationPersonality,
@@ -171,6 +193,24 @@ export function needsPendingAssistantPlaceholder(
   return true;
 }
 
+/**
+ * True while a followed job's run (ADR 0x039) is in flight and its reply has not arrived: no
+ * Assistant message yet after the message that was newest when the run was picked up. The run
+ * answers no user message, so needsPendingAssistantPlaceholder's "last user turn" rule can't apply.
+ */
+export function needsJobRunPlaceholder(
+  messages: readonly ChatMessage[],
+  assistantJobPending: boolean,
+  afterMessageId: string | null,
+): boolean {
+  if (!assistantJobPending) return false;
+  const afterIdx = afterMessageId ? messages.findIndex(message => message.id === afterMessageId) : -1;
+  for (let i = afterIdx + 1; i < messages.length; i++) {
+    if (messages[i].origin === 'Assistant') return false;
+  }
+  return true;
+}
+
 export function appendPendingAssistantGroup(groups: readonly GroupedItem[], pendingMessage: ChatMessage): GroupedItem[] {
   const item: MessageGroupItem = {
     kind: 'message-group',
@@ -180,6 +220,58 @@ export function appendPendingAssistantGroup(groups: readonly GroupedItem[], pend
     messages: [pendingMessage],
   };
   return [...groups, item];
+}
+
+/**
+ * The in-flight turn's tool timeline as a tool-call group, placed where the saved calls will land
+ * once the reply is persisted (just before the reply), so the list doesn't jump on completion.
+ */
+export function appendLiveToolCallGroup(
+  groups: readonly GroupedItem[],
+  pendingMessage: ChatMessage,
+  liveCalls: readonly ChatTurnToolCall[],
+  advanced: ChatTurnAdvancedProgress | null = null,
+): GroupedItem[] {
+  if (liveCalls.length === 0 && !advanced) return [...groups];
+  const seen = new Map<string, number>();
+  const item: ToolCallGroupItem = {
+    kind: 'tool-call-group',
+    message: pendingMessage,
+    toolCalls: liveCalls.map(call => {
+      // View id scheme: live-<step>-<round>-<tool call id>-<occurrence>.
+      // - Not the list position: an Advanced turn keeps only its newest calls (60), so older ones
+      //   drop off the front and positions shift on every poll.
+      // - A call keeps its id from running to finished, so its row (and expansion state) is stable.
+      // - occurrence counts calls sharing step, round and id within the current window, for
+      //   providers that repeat or omit ids. If an earlier duplicate drops off the front, a later
+      //   one's occurrence (and so its id) shifts; that needs a repeated id in the same step and
+      //   round, and only re-mounts that row.
+      // - Saved messages use the persisted ToolCall ids instead, so nothing here outlives the turn.
+      const key = `${call.step ?? 0}-${call.round}-${call.id}`;
+      const occurrence = seen.get(key) ?? 0;
+      seen.set(key, occurrence + 1);
+      return liveToolCallView(call, `live-${key}-${occurrence}`, pendingMessage.id);
+    }),
+    live: true,
+    advanced,
+  };
+  return [...groups, item];
+}
+
+function liveToolCallView(call: ChatTurnToolCall, id: string, messageId: string): ToolCallView {
+  const output = call.output ?? '';
+  return {
+    id,
+    chat_message_id: messageId,
+    tool_name: call.name,
+    tool_input: call.input ?? '',
+    tool_output: call.status === 'complete' ? output : '',
+    tool_error: call.status === 'error' ? output : '',
+    created_at: call.started_at,
+    updated_at: call.finished_at ?? call.started_at,
+    ...(call.step ? { step: call.step } : {}),
+    status: call.status,
+  };
 }
 
 /**

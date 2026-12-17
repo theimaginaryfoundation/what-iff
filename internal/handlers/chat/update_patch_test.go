@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/gorilla/mux"
@@ -21,18 +22,29 @@ import (
 func boolPtr(b bool) *bool { return &b }
 
 type fakeStore struct {
-	getChatFn              func(ctx context.Context, userID, id uuid.UUID) (*models.Chat, error)
-	getChatContextFn       func(ctx context.Context, userID, chatID uuid.UUID) (*models.ChatContext, error)
-	updateScratchpadFn     func(ctx context.Context, userID uuid.UUID, personality models.Personality) (*models.Personality, error)
-	listChatsFn            func(ctx context.Context, userID uuid.UUID, pageNum, pageSize int, filters models.ChatFilters) (*models.PaginatedResponse, error)
-	updateChatFn           func(ctx context.Context, userID uuid.UUID, chat models.Chat) (*models.Chat, error)
-	markChatMessagesReadFn func(ctx context.Context, userID, chatID uuid.UUID) (int, error)
-	getModelByNameFn       func(ctx context.Context, name string) (*models.Model, error)
-	isFirstChatFn          func(ctx context.Context, userID, chatID uuid.UUID) (bool, error)
-	countAllMessagesFn     func(ctx context.Context, userID uuid.UUID, cap int) (int, error)
-	forkChatFn             func(ctx context.Context, userID uuid.UUID, params models.ForkChatParams) (*models.ForkChatResult, error)
-	listChatBranchesFn     func(ctx context.Context, userID, chatID uuid.UUID) ([]models.ChatBranchSummary, error)
-	getChatNameFn          func(ctx context.Context, userID, chatID uuid.UUID) (string, error)
+	folderFiles               map[string][]uuid.UUID
+	getChatFn                 func(ctx context.Context, userID, id uuid.UUID) (*models.Chat, error)
+	getChatContextFn          func(ctx context.Context, userID, chatID uuid.UUID) (*models.ChatContext, error)
+	updateScratchpadFn        func(ctx context.Context, userID uuid.UUID, personality models.Personality) (*models.Personality, error)
+	updateSandboxScratchpadFn func(ctx context.Context, userID, chatID, personalityID uuid.UUID, content string) error
+	listChatsFn               func(ctx context.Context, userID uuid.UUID, pageNum, pageSize int, filters models.ChatFilters) (*models.PaginatedResponse, error)
+	updateChatFn              func(ctx context.Context, userID uuid.UUID, chat models.Chat) (*models.Chat, error)
+	markChatMessagesReadFn    func(ctx context.Context, userID, chatID uuid.UUID) (int, error)
+	markAllChatMessagesReadFn func(ctx context.Context, userID uuid.UUID) (int, error)
+	getModelByNameFn          func(ctx context.Context, name string) (*models.Model, error)
+	isFirstChatFn             func(ctx context.Context, userID, chatID uuid.UUID) (bool, error)
+	countAllMessagesFn        func(ctx context.Context, userID uuid.UUID, cap int) (int, error)
+	deleteChatFn              func(ctx context.Context, userID, id uuid.UUID) error
+	listChatAttachmentRefsFn  func(ctx context.Context, userID, chatID uuid.UUID) ([]models.FileAttachment, error)
+	referencedKeysFn          func(ctx context.Context, keys []string) (map[string]bool, error)
+	existingIDsFn             func(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]bool, error)
+	createFileAttachmentFn    func(ctx context.Context, userID uuid.UUID, fileAttachment models.FileAttachment) (*models.FileAttachment, error)
+	getFileAttachmentFn       func(ctx context.Context, userID, id uuid.UUID) (*models.FileAttachment, error)
+	grants                    [][2]uuid.UUID
+	listChatMessagesFn        func(ctx context.Context, userID, chatID uuid.UUID, pageNum, pageSize int, filters models.ChatMessageFilters) (*models.PaginatedResponse, error)
+	forkChatFn                func(ctx context.Context, userID uuid.UUID, params models.ForkChatParams) (*models.ForkChatResult, error)
+	listChatBranchesFn        func(ctx context.Context, userID, chatID uuid.UUID) ([]models.ChatBranchSummary, error)
+	getChatNameFn             func(ctx context.Context, userID, chatID uuid.UUID) (string, error)
 }
 
 func (f *fakeStore) ForkChat(ctx context.Context, userID uuid.UUID, params models.ForkChatParams) (*models.ForkChatResult, error) {
@@ -70,9 +82,36 @@ func (f *fakeStore) UpdateChat(ctx context.Context, userID uuid.UUID, chat model
 	return f.updateChatFn(ctx, userID, chat)
 }
 func (f *fakeStore) DeleteChat(ctx context.Context, userID, id uuid.UUID) error {
+	if f.deleteChatFn != nil {
+		return f.deleteChatFn(ctx, userID, id)
+	}
 	return errors.New("not implemented")
 }
+func (f *fakeStore) ListChatFileAttachmentObjectRefs(ctx context.Context, userID, chatID uuid.UUID) ([]models.FileAttachment, error) {
+	if f.listChatAttachmentRefsFn != nil {
+		return f.listChatAttachmentRefsFn(ctx, userID, chatID)
+	}
+	return nil, nil
+}
+func (f *fakeStore) ExistingFileAttachmentIDs(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]bool, error) {
+	if f.existingIDsFn != nil {
+		return f.existingIDsFn(ctx, ids)
+	}
+	return map[uuid.UUID]bool{}, nil
+}
+func (f *fakeStore) ReferencedFileAttachmentKeys(ctx context.Context, keys []string) (map[string]bool, error) {
+	if f.referencedKeysFn != nil {
+		return f.referencedKeysFn(ctx, keys)
+	}
+	return map[string]bool{}, nil
+}
 func (f *fakeStore) ListChatMessages(ctx context.Context, userID, chatID uuid.UUID, pageNum, pageSize int, filters models.ChatMessageFilters) (*models.PaginatedResponse, error) {
+	if f.listChatMessagesFn != nil {
+		return f.listChatMessagesFn(ctx, userID, chatID, pageNum, pageSize, filters)
+	}
+	return nil, errors.New("not implemented")
+}
+func (f *fakeStore) ListChatMessagesBefore(ctx context.Context, userID, chatID uuid.UUID, beforeSentAt time.Time, beforeID uuid.UUID, pageSize int, filters models.ChatMessageFilters) (*models.PaginatedResponse, error) {
 	return nil, errors.New("not implemented")
 }
 func (f *fakeStore) GetChatMessage(ctx context.Context, userID, messageID uuid.UUID) (*models.ChatMessage, error) {
@@ -84,8 +123,84 @@ func (f *fakeStore) MarkChatMessagesRead(ctx context.Context, userID, chatID uui
 	}
 	return 0, errors.New("not implemented")
 }
+func (f *fakeStore) MarkAllChatMessagesRead(ctx context.Context, userID uuid.UUID) (int, error) {
+	if f.markAllChatMessagesReadFn != nil {
+		return f.markAllChatMessagesReadFn(ctx, userID)
+	}
+	return 0, errors.New("not implemented")
+}
 func (f *fakeStore) CreateFileAttachment(ctx context.Context, userID uuid.UUID, fileAttachment models.FileAttachment) (*models.FileAttachment, error) {
+	if f.createFileAttachmentFn != nil {
+		return f.createFileAttachmentFn(ctx, userID, fileAttachment)
+	}
 	return nil, errors.New("not implemented")
+}
+func (f *fakeStore) GetFileAttachment(ctx context.Context, userID, id uuid.UUID) (*models.FileAttachment, error) {
+	if f.getFileAttachmentFn != nil {
+		return f.getFileAttachmentFn(ctx, userID, id)
+	}
+	return nil, errors.New("not implemented")
+}
+func (f *fakeStore) GrantFileEdit(_ context.Context, _, chatID, fileID uuid.UUID) (models.FileEditGrantChange, error) {
+	f.grants = append(f.grants, [2]uuid.UUID{chatID, fileID})
+	return models.FileEditGrantChange{ChatID: chatID, FileID: fileID, Created: true}, nil
+}
+func (f *fakeStore) UndoFileEditGrant(ctx context.Context, userID uuid.UUID, change models.FileEditGrantChange) error {
+	if change.Created {
+		return f.RevokeFileEdit(ctx, userID, change.ChatID, change.FileID)
+	}
+	return nil
+}
+func (f *fakeStore) PageFilesWithin(_ context.Context, _ uuid.UUID, folder string, ids []uuid.UUID, limit int) ([]uuid.UUID, error) {
+	in := map[uuid.UUID]bool{}
+	for _, id := range f.folderFiles[folder] {
+		in[id] = true
+	}
+	var out []uuid.UUID
+	for _, id := range ids {
+		if in[id] && len(out) < limit {
+			out = append(out, id)
+		}
+	}
+	return out, nil
+}
+func (f *fakeStore) GrantFileEdits(ctx context.Context, userID, chatID uuid.UUID, ids []uuid.UUID) ([]models.FileEditGrantChange, error) {
+	var out []models.FileEditGrantChange
+	for _, id := range ids {
+		change, err := f.GrantFileEdit(ctx, userID, chatID, id)
+		if err != nil {
+			return out, err
+		}
+		out = append(out, change)
+	}
+	return out, nil
+}
+func (f *fakeStore) ListFileEditGrants(_ context.Context, _, chatID uuid.UUID) ([]models.FileEditGrant, error) {
+	var out []models.FileEditGrant
+	for _, g := range f.grants {
+		if g[0] == chatID {
+			out = append(out, models.FileEditGrant{FileID: g[1]})
+		}
+	}
+	return out, nil
+}
+func (f *fakeStore) HasFileEditGrant(_ context.Context, _, chatID, fileID uuid.UUID) (bool, error) {
+	for _, g := range f.grants {
+		if g == [2]uuid.UUID{chatID, fileID} {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+func (f *fakeStore) RevokeFileEdit(_ context.Context, _, chatID, fileID uuid.UUID) error {
+	kept := f.grants[:0]
+	for _, g := range f.grants {
+		if g != [2]uuid.UUID{chatID, fileID} {
+			kept = append(kept, g)
+		}
+	}
+	f.grants = kept
+	return nil
 }
 func (f *fakeStore) DeleteFileAttachment(ctx context.Context, userID, id uuid.UUID) error {
 	return errors.New("not implemented")
@@ -96,9 +211,18 @@ func (f *fakeStore) SetFileAttachmentS3Key(ctx context.Context, userID, id uuid.
 func (f *fakeStore) GetAvailableRituals(ctx context.Context, userID, chatID uuid.UUID, pageNum, pageSize int, filters models.RitualFilters) (*models.PaginatedResponse, error) {
 	return nil, errors.New("not implemented")
 }
-func (f *fakeStore) GetSystemBindingsForUser(ctx context.Context, userID uuid.UUID) ([]*models.SystemRitualBinding, error) {
+func (f *fakeStore) ListChatLoadedSkillIDs(context.Context, uuid.UUID, uuid.UUID) ([]uuid.UUID, error) {
 	return nil, nil
 }
+
+func (f *fakeStore) RemoveChatLoadedSkills(context.Context, uuid.UUID, uuid.UUID, []uuid.UUID) ([]uuid.UUID, error) {
+	return nil, nil
+}
+
+func (f *fakeStore) GetRitualsByIDs(context.Context, uuid.UUID, []uuid.UUID) ([]*models.Ritual, error) {
+	return nil, nil
+}
+
 func (f *fakeStore) ListChatMCPServers(ctx context.Context, userID, chatID uuid.UUID) ([]*models.MCPServer, error) {
 	return nil, errors.New("not implemented")
 }
@@ -147,6 +271,12 @@ func (f *fakeStore) UpdatePersonalityScratchpad(ctx context.Context, userID uuid
 	}
 	return nil, errors.New("not implemented")
 }
+func (f *fakeStore) UpdateSandboxScratchpad(ctx context.Context, userID, chatID, personalityID uuid.UUID, content string) error {
+	if f.updateSandboxScratchpadFn != nil {
+		return f.updateSandboxScratchpadFn(ctx, userID, chatID, personalityID, content)
+	}
+	return errors.New("not implemented")
+}
 func (f *fakeStore) GetUserByID(ctx context.Context, userID uuid.UUID) (*models.UserResponse, error) {
 	return nil, errors.New("not implemented")
 }
@@ -154,10 +284,25 @@ func (f *fakeStore) GetUserByID(ctx context.Context, userID uuid.UUID) (*models.
 func (f *fakeStore) SetChatMessageBookmarked(ctx context.Context, userID, messageID uuid.UUID, bookmarked bool) (*models.ChatMessage, error) {
 	return nil, errors.New("not implemented")
 }
+func (f *fakeStore) ListBackgroundNotices(ctx context.Context, userID, chatID uuid.UUID) ([]models.BackgroundNotice, error) {
+	return nil, nil
+}
+
+func (f *fakeStore) ListChatExpressionCandidateJobs(ctx context.Context, userID, chatID uuid.UUID, limit int) ([]*models.Job, error) {
+	return nil, nil
+}
+
+func (f *fakeStore) DismissBackgroundNotice(ctx context.Context, userID, chatID, id uuid.UUID) error {
+	return nil
+}
+
 func (f *fakeStore) ListChatMessageBookmarks(ctx context.Context, userID, chatID uuid.UUID) ([]*models.ChatMessage, error) {
 	return nil, errors.New("not implemented")
 }
 func (f *fakeStore) FindLatestActiveChatMessageJob(ctx context.Context, userID, userMessageID uuid.UUID) (*models.Job, error) {
+	return nil, errors.New("not implemented")
+}
+func (f *fakeStore) FindActiveTurnJobForChat(ctx context.Context, userID, chatID uuid.UUID) (*models.Job, error) {
 	return nil, errors.New("not implemented")
 }
 func (f *fakeStore) ImportChats(ctx context.Context, userID uuid.UUID, convs []models.ImportConversation, onProgress func(imported, skipped int)) (*models.ImportResult, error) {
@@ -211,6 +356,43 @@ func TestListChats_TrimsSearchFilter(t *testing.T) {
 	}
 	if gotFilters.Query == nil || *gotFilters.Query != "checkpoint" {
 		t.Fatalf("expected trimmed search filter, got %#v", gotFilters.Query)
+	}
+}
+
+func TestGetChatMessages_IncludeTotalParam(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		query    string
+		wantSkip bool
+	}{
+		{query: "", wantSkip: false},
+		{query: "&include_total=true", wantSkip: false},
+		{query: "&include_total=false", wantSkip: true},
+	} {
+		userID, chatID := uuid.New(), uuid.New()
+		var gotFilters models.ChatMessageFilters
+		store := &fakeStore{
+			listChatMessagesFn: func(ctx context.Context, uid, cid uuid.UUID, pageNum, pageSize int, filters models.ChatMessageFilters) (*models.PaginatedResponse, error) {
+				gotFilters = filters
+				return &models.PaginatedResponse{Results: []any{}, Page: pageNum}, nil
+			},
+		}
+		h := NewHandler(store, zap.NewNop(), nil, HandlerConfig{})
+		router := mux.NewRouter()
+		h.RegisterRoutes(router)
+
+		req := httptest.NewRequest(http.MethodGet, "/chat/"+chatID.String()+"/chat-message?page=1"+tc.query, nil)
+		req = req.WithContext(context.WithValue(req.Context(), middleware.UserIDKey, userID))
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+
+		if w.Code != http.StatusOK {
+			t.Fatalf("%q: expected status %d, got %d: %s", tc.query, http.StatusOK, w.Code, w.Body.String())
+		}
+		if gotFilters.SkipTotal != tc.wantSkip {
+			t.Fatalf("%q: SkipTotal = %v, want %v", tc.query, gotFilters.SkipTotal, tc.wantSkip)
+		}
 	}
 }
 

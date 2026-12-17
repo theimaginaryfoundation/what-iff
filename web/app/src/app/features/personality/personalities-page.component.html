@@ -1,10 +1,21 @@
 <section class="personalities-page flex w-full flex-1 flex-col gap-6 overflow-y-auto px-8 py-6">
   <header class="flex flex-col items-center gap-3 text-center lg:flex-row lg:items-end lg:justify-between lg:text-left">
     <div class="min-w-0">
-      <h1 class="text-[1.25rem] font-bold leading-tight text-(--color-text-primary)">Personalities</h1>
-      <p class="mt-1 text-[0.8125rem] text-(--color-text-secondary)">Your cast of AI personalities. Each has a unique voice, expertise, and memory.</p>
+      <h1 class="inline-flex items-center gap-1 text-[1.25rem] font-bold leading-tight text-(--color-text-primary)">
+        Personalities
+        <ui-help-hint label="What is a personality?" heading="Personalities" guide="gettingStarted">
+          A personality is who you chat with: its voice, expertise, memory and avatar. You can have several and pick one for each thread.
+        </ui-help-hint>
+      </h1>
+      @if (!showStartCard()) {
+        <p class="mt-1 text-[0.8125rem] text-(--color-text-secondary)">
+          Your cast of AI personalities. Each has a unique voice, expertise, and memory.
+        </p>
+      }
     </div>
-    <div class="flex flex-wrap items-center gap-2">
+    <!-- The first-run welcome has its own, fuller start actions; don't show a second set here. -->
+    <div class="flex flex-wrap items-center gap-2" [hidden]="showStartCard()">
+      <app-marketplace-browse-link kind="personality" />
       <button
         type="button"
         class="inline-flex items-center gap-1.5 rounded-lg border border-(--btn-secondary-border) bg-(--btn-secondary) px-3.5 py-[0.4375rem] text-[0.8125rem] font-semibold text-(--btn-secondary-text) hover:bg-(--color-surface-input) focus:outline-none focus-visible:ring-2 focus-visible:ring-(--color-accent)"
@@ -12,6 +23,22 @@
       >
         Create Manually
       </button>
+      <button
+        type="button"
+        class="inline-flex items-center gap-1.5 rounded-lg border border-(--btn-secondary-border) bg-(--btn-secondary) px-3.5 py-[0.4375rem] text-[0.8125rem] font-semibold text-(--btn-secondary-text) hover:bg-(--color-surface-input) focus:outline-none focus-visible:ring-2 focus-visible:ring-(--color-accent) disabled:cursor-not-allowed disabled:opacity-60"
+        [disabled]="isImportingCard()"
+        (click)="cardFileInput.click()"
+      >
+        {{ isImportingCard() ? "Importing…" : "Import card" }}
+      </button>
+      <input
+        #cardFileInput
+        class="sr-only"
+        type="file"
+        accept=".json,application/json,.png,image/png"
+        aria-label="SillyTavern character card file (JSON or PNG)"
+        (change)="onCardFileChosen($event)"
+      />
       <button
         type="button"
         class="inline-flex items-center gap-1.5 rounded-lg bg-(--cta) px-3.5 py-[0.4375rem] text-[0.8125rem] font-semibold text-(--cta-text) hover:brightness-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-(--color-accent)"
@@ -24,55 +51,40 @@
   </header>
 
   @if (isLoading()) {
-    <div class="rounded-2xl border border-(--color-border-default) bg-(--color-surface-card) p-6 text-center text-sm text-(--color-text-secondary)" role="status" aria-live="polite">
+    <div
+      class="rounded-2xl border border-(--color-border-default) bg-(--color-surface-card) p-6 text-center text-sm text-(--color-text-secondary)"
+      role="status"
+      aria-live="polite"
+    >
       Loading personalities…
     </div>
-  } @else if (hasResults()) {
+  } @else if (hasResults() && !addMode()) {
     <app-personality-card-grid
       [personalities]="visiblePersonalities()"
       [defaultPersonalityId]="defaultPersonalityId()"
+      [showAddCard]="true"
+      (addPersonality)="addMode.set(true)"
       (action)="onAction($event)"
     />
+  } @else if (showStartCard()) {
+    <app-personality-welcome
+      [adding]="addMode()"
+      (backToPersonalities)="addMode.set(false)"
+      (generate)="navigateGenerate()"
+      (createManually)="openCreate()"
+      (importData)="goToImport()"
+      [canChooseStarter]="canRestartOnboarding()"
+      (chooseStarter)="chooseStarter()"
+      [remoteSyncAvailable]="remoteSyncAvailable()"
+      [remoteSyncWaiting]="remoteSyncWaiting()"
+      (openRemoteSync)="goToRemoteSync()"
+    />
   } @else {
-    @if (needsSetup()) {
-      <div
-        class="rounded-2xl border border-(--color-accent) bg-(--color-surface-card) px-5 py-4 text-sm text-(--color-text-secondary)"
-        role="status"
-      >
-        <p class="font-semibold text-(--color-text-primary)">You need a personality to use Whatiff</p>
-        <p class="mt-1">
-          Every chat runs through a personality — its voice, memory, and avatar. Generate your own to get started.
-        </p>
-      </div>
-    }
     <div
-      class="flex flex-col items-center gap-2 rounded-2xl border border-dashed border-(--color-border-default) bg-(--color-surface-card) p-10 text-center"
+      class="rounded-2xl border border-dashed border-(--color-border-default) bg-(--color-surface-card) p-8 text-center text-sm text-(--color-text-secondary)"
       role="status"
     >
-      <h2 class="text-lg font-semibold text-(--color-text-primary)">No personalities yet</h2>
-      <p class="max-w-md text-sm text-(--color-text-secondary)">
-        Personalities shape how Whatiff talks, remembers, and shows up in chat. Generate one or create a custom personality manually.
-      </p>
-      <div class="mt-2 flex flex-wrap justify-center gap-2">
-        <button
-          type="button"
-          class="rounded-lg bg-(--color-accent) px-4 py-2 text-sm font-semibold text-white hover:brightness-95"
-          (click)="navigateGenerate()"
-        >Generate a Personality</button>
-        <button
-          type="button"
-          class="rounded-lg border border-(--color-border-default) px-4 py-2 text-sm font-medium text-(--color-text-primary) hover:bg-(--color-surface-elevated)"
-          (click)="openCreate()"
-        >Create Manually</button>
-      </div>
-      <p class="mt-3 text-sm text-(--color-text-secondary)">
-        Already have a WhatIff export, or history from ChatGPT or Claude?
-        <button
-          type="button"
-          class="font-semibold text-(--color-accent) underline underline-offset-2 hover:brightness-95"
-          (click)="goToImport()"
-        >Import it instead</button>
-      </p>
+      No personalities match the current filters.
     </div>
   }
 </section>
@@ -82,6 +94,7 @@
   [personality]="editingPersonality()"
   (dismissed)="closeEditModal()"
   (saved)="onEditSaved($event)"
+  (voiceChanged)="onEditVoiceChanged($event)"
   (deleted)="onEditDeleted($event)"
   (expandRequested)="openExpandedEditor()"
 />
@@ -125,7 +138,9 @@
       >
         {{ createPromptCharacterCountLabel() }} / {{ createPromptHardLimitLabel }} characters
       </span>
-      <span class="text-xs text-(--color-text-secondary)">You can refine cover art, expressions, and prompts later from the detail page.</span>
+      <span class="text-xs text-(--color-text-secondary)"
+        >You can refine cover art, expressions, and prompts later from the detail page.</span
+      >
     </label>
   </div>
 
@@ -134,34 +149,46 @@
       type="button"
       class="rounded-lg border border-(--color-border-default) px-4 py-2 text-sm font-medium text-(--color-text-primary) hover:bg-(--color-surface-elevated)"
       (click)="closeCreate()"
-    >Cancel</button>
+    >
+      Cancel
+    </button>
     <button
       type="button"
       class="rounded-lg bg-(--color-accent) px-4 py-2 text-sm font-semibold text-white hover:brightness-95 disabled:cursor-not-allowed disabled:opacity-60"
       [disabled]="isCreating() || !createForm().name.trim() || !createForm().system_prompt.trim() || createPromptIsOverLimit()"
       (click)="submitCreate()"
-    >{{ isCreating() ? 'Creating…' : 'Create' }}</button>
+    >
+      {{ isCreating() ? "Creating…" : "Create" }}
+    </button>
   </div>
 </ui-modal>
 
-<ui-modal [open]="createLimitWarningOpen()" [labelledBy]="'create-limit-warning-title'" size="md" (dismiss)="createLimitWarningOpen.set(false)">
+<ui-modal
+  [open]="createLimitWarningOpen()"
+  [labelledBy]="'create-limit-warning-title'"
+  size="md"
+  (dismiss)="createLimitWarningOpen.set(false)"
+>
   <div modal-header>
     <h2 id="create-limit-warning-title" class="text-lg font-semibold text-(--color-text-primary)">Large prompt warning</h2>
   </div>
   <p class="text-sm text-(--color-text-secondary)">
-    This prompt is over {{ createPromptWarningLimitLabel }} characters and may reduce model quality.
-    Create personality anyway?
+    This prompt is over {{ createPromptWarningLimitLabel }} characters and may reduce model quality. Create personality anyway?
   </p>
   <div modal-footer class="flex justify-end gap-2">
     <button
       type="button"
       class="rounded-lg border border-(--color-border-default) px-4 py-2 text-sm font-medium text-(--color-text-primary) hover:bg-(--color-surface-elevated)"
       (click)="createLimitWarningOpen.set(false)"
-    >Cancel</button>
+    >
+      Cancel
+    </button>
     <button
       type="button"
       class="rounded-lg bg-(--color-accent) px-4 py-2 text-sm font-semibold text-white hover:brightness-95"
       (click)="confirmCreateDespiteWarning()"
-    >Create anyway</button>
+    >
+      Create anyway
+    </button>
   </div>
 </ui-modal>

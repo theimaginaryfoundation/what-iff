@@ -21,35 +21,52 @@ package provider
 import (
 	"slices"
 	"strings"
+
+	"github.com/theimaginaryfoundation/what-iff/internal/models"
 )
 
 type ModelContextSegmentKind string
 
 const (
-	SegmentKindSystemPrompt       ModelContextSegmentKind = "system_prompt"
-	SegmentKindScratchpad         ModelContextSegmentKind = "scratchpad"
-	SegmentKindCheckpointSummary  ModelContextSegmentKind = "checkpoint_summary"
-	SegmentKindHistoryTurn        ModelContextSegmentKind = "history_turn"
-	SegmentKindMemoryContext      ModelContextSegmentKind = "memory_context"
-	SegmentKindAttachmentContext  ModelContextSegmentKind = "attachment_context"
-	SegmentKindToolResult         ModelContextSegmentKind = "tool_result"
-	SegmentKindMood               ModelContextSegmentKind = "mood"
-	SegmentKindDeveloperContext   ModelContextSegmentKind = "developer_context"
+	SegmentKindSystemPrompt      ModelContextSegmentKind = "system_prompt"
+	SegmentKindScratchpad        ModelContextSegmentKind = "scratchpad"
+	SegmentKindCheckpointSummary ModelContextSegmentKind = "checkpoint_summary"
+	SegmentKindHistoryTurn       ModelContextSegmentKind = "history_turn"
+	// SegmentKindHistoryToolCalls follows a replayed assistant turn that called tools: a short
+	// app-written list of the calls and their outcomes, derived from the stored tool rows. It is
+	// rendered in a non-assistant role (developer, or user where there is none) so the model reads
+	// it as a record kept by the app, not as something it wrote and might imitate.
+	SegmentKindHistoryToolCalls  ModelContextSegmentKind = "history_tool_calls"
+	SegmentKindMemoryContext     ModelContextSegmentKind = "memory_context"
+	SegmentKindAttachmentContext ModelContextSegmentKind = "attachment_context"
+	SegmentKindToolResult        ModelContextSegmentKind = "tool_result"
+	SegmentKindMood              ModelContextSegmentKind = "mood"
+	// SegmentKindSkills holds the active skills' instructions; SegmentKindSkillsIndex the list
+	// of skills the model may load (ADR 0x035).
+	SegmentKindSkills           ModelContextSegmentKind = "skills"
+	SegmentKindSkillsIndex      ModelContextSegmentKind = "skills_index"
+	SegmentKindDeveloperContext ModelContextSegmentKind = "developer_context"
+	// SegmentKindRetrievedContext holds pre-turn retrieved snippets besides memories (ADR 0x056).
+	// Providers render it as developer context; it is its own kind so the X-ray can show it.
+	SegmentKindRetrievedContext   ModelContextSegmentKind = "retrieved_context"
 	SegmentKindExpressionPortrait ModelContextSegmentKind = "expression_portrait"
 	SegmentKindUserMessage        ModelContextSegmentKind = "user_message"
+	// SegmentKindPreContext and SegmentKindPostContext carry caller-supplied text for one turn
+	// (models.TurnOptions): pre at the end of the system material, so it shares the cached
+	// prefix; post immediately before the new user message. Neither is ever stored.
+	SegmentKindPreContext  ModelContextSegmentKind = "pre_context"
+	SegmentKindPostContext ModelContextSegmentKind = "post_context"
 	// SegmentKindToolDefinitions represents request tool schemas. They are sent outside
 	// the conversational message list, so their token estimate is recorded separately.
 	SegmentKindToolDefinitions ModelContextSegmentKind = "tool_definitions"
 )
 
-// UserMessageImage is one image payload for multimodal turns. FileID is the OpenAI Files
-// API id (Responses input_image). RawBytes is used for Claude vision and OpenAI data-URL
-// fallback when FileID is absent.
+// UserMessageImage is one image payload for multimodal turns: the raw bytes, which each
+// provider's renderer sends inline (a base64 block or data URL).
 //
 // Anthropic: image blocks may only appear on user turns — never attach UserImages to an
 // assistant history segment without splitting (see package doc above).
 type UserMessageImage struct {
-	FileID    string
 	MediaType string
 	RawBytes  []byte
 }
@@ -80,8 +97,12 @@ type ModelContextSegment struct {
 // This convention allows provider renderers (especially Claude prompt caching) to
 // apply cache controls deterministically without reconstructing segment order.
 type ModelContext struct {
-	Segments                 []ModelContextSegment
-	MemoryRefs               []ContextMemoryRef
+	Segments   []ModelContextSegment
+	MemoryRefs []ContextMemoryRef
+	// LoadedContext is the non-memory context the conversation holds (retrieved entities, summaries
+	// and file pointers, and what entity_get, agent_file_read and find_context read), kept for the
+	// compaction audit; it is not rendered. Memories are in MemoryRefs.
+	LoadedContext            []models.CompactionLoadedContext
 	AdditionalTokenEstimates map[ModelContextSegmentKind]int
 }
 
@@ -174,11 +195,34 @@ func (m *ModelContext) InsertBeforeLastUserMessage(kind ModelContextSegmentKind,
 	}
 	for i := len(m.Segments) - 1; i >= 0; i-- {
 		if m.Segments[i].Kind == SegmentKindUserMessage {
+			// A turn's post context stays directly above its user message, whatever is inserted
+			// after it was placed (Advanced instructions, a run's work log).
+			for i > 0 && m.Segments[i-1].Kind == SegmentKindPostContext && kind != SegmentKindPostContext {
+				i--
+			}
 			m.Segments = slices.Insert(m.Segments, i, seg)
 			return
 		}
 	}
 	m.Segments = append(m.Segments, seg)
+}
+
+// isTurnContextSegment reports whether s is caller-supplied context for one turn.
+func isTurnContextSegment(s ModelContextSegment) bool {
+	return s.Kind == SegmentKindPreContext || s.Kind == SegmentKindPostContext
+}
+
+// WithoutTurnContext returns the context without its per-turn pre/post context segments
+// (SegmentKindPreContext, SegmentKindPostContext): m itself when it has none, else a clone. Work
+// that outlives the turn (a checkpoint's scratchpad, memories and summary, the expression pick)
+// reads this, so caller-supplied turn context never ends up in what that work stores.
+func (m *ModelContext) WithoutTurnContext() *ModelContext {
+	if m == nil || !slices.ContainsFunc(m.Segments, isTurnContextSegment) {
+		return m
+	}
+	out := m.Clone()
+	out.Segments = slices.DeleteFunc(out.Segments, isTurnContextSegment)
+	return out
 }
 
 // SetAdditionalTokenEstimate records a token estimate for request material that is
@@ -218,7 +262,7 @@ func (m *ModelContext) Clone() *ModelContext {
 			additional[kind] = tokens
 		}
 	}
-	return &ModelContext{Segments: segs, MemoryRefs: refs, AdditionalTokenEstimates: additional}
+	return &ModelContext{Segments: segs, MemoryRefs: refs, LoadedContext: slices.Clone(m.LoadedContext), AdditionalTokenEstimates: additional}
 }
 
 // StripUserMessageImages clears image payloads on every segment. Use when reusing a
@@ -250,15 +294,14 @@ func (m *ModelContext) StripUserMessageImages() {
 	m.Segments = m.Segments[:write]
 }
 
-// PrepareForTextOnlyChatCompletions strips multimodal payloads for OpenAI-compatible Chat
-// Completions providers without vision (DeepSeek, MiMo; non-vision Qwen/Mistral ids).
-// Gemini uses a separate call path; vision-capable Qwen/Mistral models skip this helper.
+// PrepareForTextOnly strips multimodal payloads for models without vision support
+// (models.Model.VisionSupport false), on any provider path.
 //
 // Invariants after preparation:
 //   - SegmentKindExpressionPortrait segments are removed entirely.
 //   - Image payloads are cleared on all remaining segments.
-//   - Image-only SegmentKindUserMessage turns become TextOnlyChatCompletionsImageFallback.
-func (m *ModelContext) PrepareForTextOnlyChatCompletions() {
+//   - Image-only SegmentKindUserMessage turns become TextOnlyImageFallback.
+func (m *ModelContext) PrepareForTextOnly() {
 	if m == nil {
 		return
 	}
@@ -271,7 +314,7 @@ func (m *ModelContext) PrepareForTextOnlyChatCompletions() {
 		if len(seg.UserImages) > 0 {
 			seg.UserImages = nil
 			if seg.Kind == SegmentKindUserMessage && strings.TrimSpace(seg.Content) == "" {
-				seg.Content = TextOnlyChatCompletionsImageFallback
+				seg.Content = TextOnlyImageFallback
 			}
 		}
 		m.Segments[write] = seg

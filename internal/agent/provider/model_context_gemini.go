@@ -1,7 +1,6 @@
 package provider
 
 import (
-	"encoding/base64"
 	"fmt"
 	"strings"
 
@@ -16,6 +15,13 @@ import (
 // the Responses API's input-item shapes, so this renderer is intentionally simpler
 // than the OpenAI Responses renderer: system-ish segments become system messages and
 // everything conversational becomes user/assistant turns.
+//
+// History is replayed as plain text: no assistant turn carries tool_calls, and tool
+// results arrive as user text. That is what keeps MiMo's thinking-mode rule out of
+// play across turns (every historical assistant tool-call message must echo its
+// reasoning_content, else a 400). If history ever starts replaying real tool calls
+// here, attach each turn's stored model_reasoning as reasoning_content, as
+// chatCompletionAssistantReplay does within a turn.
 func renderGeminiMessages(ctx *ModelContext) []openai.ChatCompletionMessageParamUnion {
 	if ctx == nil {
 		return nil
@@ -29,12 +35,23 @@ func renderGeminiMessages(ctx *ModelContext) []openai.ChatCompletionMessageParam
 			messages = append(messages, openai.SystemMessage("Current Scratchpad contents:\n"+seg.Content))
 		case SegmentKindCheckpointSummary:
 			messages = append(messages, openai.SystemMessage("Conversation checkpoint summary:\n"+seg.Content))
+		case SegmentKindPreContext:
+			// With the other system material, after the scratchpad and summary.
+			messages = append(messages, openai.SystemMessage(seg.Content))
+		case SegmentKindPostContext:
+			// No developer role here: a user message just before the new turn, as for the other
+			// developer context.
+			messages = append(messages, openai.UserMessage(seg.Content))
 		case SegmentKindHistoryTurn:
 			if seg.Role == RoleAssistant {
 				messages = append(messages, openai.AssistantMessage(seg.Content))
 			} else {
 				messages = append(messages, openai.UserMessage(seg.Content))
 			}
+		case SegmentKindHistoryToolCalls:
+			// No developer role here, and a system message mid-conversation is not accepted
+			// everywhere: a user message after the assistant turn, like the other developer context.
+			messages = append(messages, openai.UserMessage(seg.Content))
 		case SegmentKindMemoryContext:
 			messages = append(messages,
 				openai.UserMessage(fmt.Sprintf("[CONTEXT] Here are potentially relevant memories:\n\n%s", seg.Content)),
@@ -42,7 +59,7 @@ func renderGeminiMessages(ctx *ModelContext) []openai.ChatCompletionMessageParam
 			)
 		case SegmentKindUserMessage, SegmentKindExpressionPortrait:
 			appendGeminiUserTurn(&messages, seg.Content, seg.UserImages)
-		case SegmentKindDeveloperContext, SegmentKindMood, SegmentKindAttachmentContext, SegmentKindToolResult:
+		case SegmentKindDeveloperContext, SegmentKindRetrievedContext, SegmentKindMood, SegmentKindSkills, SegmentKindSkillsIndex, SegmentKindAttachmentContext, SegmentKindToolResult:
 			if strings.TrimSpace(seg.Content) == "" {
 				break
 			}
@@ -82,7 +99,7 @@ func geminiUserMessageParts(text string, images []UserMessageImage) []openai.Cha
 		if strings.TrimSpace(mt) == "" {
 			mt = "image/jpeg"
 		}
-		url := fmt.Sprintf("data:%s;base64,%s", mt, base64.StdEncoding.EncodeToString(im.RawBytes))
+		url := imageDataURL(mt, im.RawBytes)
 		parts = append(parts, openai.ImageContentPart(openai.ChatCompletionContentPartImageImageURLParam{
 			URL: url,
 		}))

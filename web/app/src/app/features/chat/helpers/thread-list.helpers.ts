@@ -1,7 +1,14 @@
 import { NULL_PERSONALITY_ID } from '../../../core/constants/app.constants';
 import { Chat } from '../../../core/models/chat.model';
 
+/** Sort key: last activity (`recent`), creation time (`newest`) or title (`alphabetical`). */
 export type ThreadSort = 'recent' | 'newest' | 'alphabetical';
+export type ThreadSortDirection = 'asc' | 'desc';
+
+/** The direction a sort key starts in when picked: titles A to Z, dates newest first. */
+export function defaultThreadSortDirection(sort: ThreadSort): ThreadSortDirection {
+  return sort === 'alphabetical' ? 'asc' : 'desc';
+}
 
 export interface ThreadGroup {
   id: string;
@@ -22,6 +29,8 @@ export interface ThreadFilterState {
   /** Sidebar multi-select; when non-empty, threads must match one of these personality IDs. */
   sidebarPersonalityIds: readonly string[];
   sort: ThreadSort;
+  /** Defaults to {@link defaultThreadSortDirection} for {@link sort}. */
+  sortDirection?: ThreadSortDirection;
   activeThreadId: string | null;
 }
 
@@ -43,7 +52,9 @@ export function applyThreadFilters(chats: readonly Chat[], state: ThreadFilterSt
     return fields.some(value => value.includes(normalizedQuery));
   });
 
-  const sorted = [...filtered].sort((a, b) => compareThreads(a, b, state.sort));
+  const direction = state.sortDirection ?? defaultThreadSortDirection(state.sort);
+  const sign = direction === 'asc' ? 1 : -1;
+  const sorted = [...filtered].sort((a, b) => sign * compareThreads(a, b, state.sort));
   if (!state.activeThreadId) return sorted;
 
   const active = chats.find(chat => chat.id === state.activeThreadId);
@@ -104,14 +115,15 @@ export function uniquePersonalityOptions(chats: readonly Chat[]): PersonalityOpt
     .sort((a, b) => a.label.localeCompare(b.label));
 }
 
+/** Ascending order for a sort key; {@link applyThreadFilters} flips it for descending. */
 function compareThreads(a: Chat, b: Chat, sort: ThreadSort): number {
   if (sort === 'alphabetical') {
-    return a.name.localeCompare(b.name);
+    return a.name.localeCompare(b.name, undefined, { sensitivity: 'base', numeric: true });
   }
   if (sort === 'newest') {
-    return toMillis(b.created_at) - toMillis(a.created_at);
+    return toMillis(a.created_at) - toMillis(b.created_at);
   }
-  return toMillis(b.last_message_time ?? b.updated_at) - toMillis(a.last_message_time ?? a.updated_at);
+  return toMillis(a.last_message_time ?? a.updated_at) - toMillis(b.last_message_time ?? b.updated_at);
 }
 
 function toMillis(value: string | undefined): number {
@@ -186,6 +198,19 @@ export function recordRecentOpenedThreadId(threadId: string): string[] {
   return next;
 }
 
+/** Drops one id from the persisted recent-opened list (e.g. a thread that no longer loads). */
+export function forgetRecentOpenedThreadId(threadId: string): string[] {
+  const next = loadRecentOpenedThreadIds().filter(id => id !== threadId);
+  const storage = recentOpenedThreadStorage();
+  if (!storage) return next;
+  try {
+    storage.setItem(RECENT_OPENED_THREAD_IDS_KEY, JSON.stringify(next));
+  } catch {
+    // ignore quota / privacy mode
+  }
+  return next;
+}
+
 export function clearRecentOpenedThreadIds(): void {
   const storage = recentOpenedThreadStorage();
   if (!storage) return;
@@ -196,14 +221,20 @@ export function clearRecentOpenedThreadIds(): void {
   }
 }
 
-/** Sidebar recent list: opened threads first, then last message, then created time. */
+/**
+ * Sidebar recent list: opened threads first, then last message, then created time.
+ * Pinned threads are listed in their own section, so they are skipped here. An archived thread is
+ * listed only once the user has opened it, since the archive is otherwise browsed in the Thread Manager.
+ */
 export function pickSidebarRecentThreads(
   threads: readonly Chat[],
   openedIds: readonly string[],
   limit = SIDEBAR_RECENT_THREAD_LIMIT,
 ): Chat[] {
-  const candidates = threads.filter(thread => !!thread.id && !thread.is_favorite && !thread.archived);
   const openedRank = new Map(openedIds.map((id, index) => [id, index] as const));
+  const candidates = threads.filter(
+    thread => !!thread.id && (thread.archived ? openedRank.has(thread.id) : !thread.is_favorite),
+  );
   return [...candidates]
     .sort((a, b) => compareRecentSidebarThreads(a, b, openedRank))
     .slice(0, limit);

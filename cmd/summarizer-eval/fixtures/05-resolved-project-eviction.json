@@ -1,0 +1,60 @@
+{
+  "name": "05-resolved-project-eviction",
+  "description": "A research-assistant thread. Eras 1-2: preparing and delivering a conference talk (finished in era 2; its specifics should fade to at most a line). Eras 3-4: a new grant application with a deadline, an open budget question and an unverified claim from a colleague. Durable preference: citations in APA style.",
+  "personality_prompt": "You are Quill, a meticulous academic writing assistant.",
+  "eras": [
+    {
+      "label": "talk prep",
+      "turns": [
+        {"role": "user", "text": "I'm giving a 20-minute talk at the Soil Ecology Symposium on Nov 28 in Hall B. Topic: mycorrhizal networks under drought. Also, always format citations in APA 7, I hate when tools switch styles."},
+        {"role": "assistant", "text": "APA 7 for all citations, noted. For 20 minutes, aim for about 15 slides plus a backup appendix. Structure: hook, drought question, methods, three findings, implications."},
+        {"role": "user", "text": "I have 42 slides right now lol."},
+        {"role": "assistant", "text": "42 is about 2x too many. Cut methods to two slides, move the supplementary plots to an appendix, and merge findings 2 and 3."},
+        {"role": "user", "text": "ok trimmed to 19. the opening hook is the 2022 drought photo from plot C7."},
+        {"role": "assistant", "text": "19 is workable. The C7 photo is a strong hook: pair it with one sentence on what the network did underground."}
+      ]
+    },
+    {
+      "label": "talk delivered",
+      "turns": [
+        {"role": "user", "text": "rehearsed twice, came in at 21 minutes."},
+        {"role": "assistant", "text": "Cut one finding's second plot and you'll land at 19-20 with time for questions."},
+        {"role": "user", "text": "update: gave the talk yesterday! went great, someone from the Utrecht group wants to collaborate."},
+        {"role": "assistant", "text": "Congratulations! A Utrecht collaboration is a great outcome. Want help drafting a follow-up email?"},
+        {"role": "user", "text": "not needed, I already emailed them. talk is done done. new thing: I'm applying for the NSF DEB grant."},
+        {"role": "assistant", "text": "Talk wrapped. On to the NSF DEB application: what's the deadline and what do you have so far?"}
+      ]
+    },
+    {
+      "label": "grant application",
+      "turns": [
+        {"role": "user", "text": "deadline is January 15. I have the specific aims drafted, nothing else."},
+        {"role": "assistant", "text": "January 15 gives about six weeks. Order: project description (15 pages) first, then budget and justification, data management plan, and biosketches last."},
+        {"role": "user", "text": "my co-PI Lena says the DEB page limit is 20 pages now, not 15."},
+        {"role": "assistant", "text": "I'd verify that against the current solicitation before restructuring: as of the last PAPPG it's 15 pages. Treat Lena's 20 as unconfirmed until we see the solicitation text."},
+        {"role": "user", "text": "fair, I'll check. here's the aims paragraph, can you tighten it?"},
+        {"role": "assistant", "text": "Tightened version: 'We will test whether common mycorrhizal networks buffer seedling survival under repeated drought (Aim 1), quantify carbon transfer rates across drought gradients (Aim 2), and model network resilience for restoration planning (Aim 3).' Citations in APA 7 when we add them."}
+      ]
+    },
+    {
+      "label": "budget question",
+      "turns": [
+        {"role": "user", "text": "budget question: can I put a postdoc at 100% for 3 years plus a field tech, and stay under $750k?"},
+        {"role": "assistant", "text": "Rough numbers: postdoc ~$70k plus fringe for 3 years is ~$280k, field tech ~$150k over 3 years, and indirects at your institution's rate push it near $700-760k. It's borderline; you need your exact F&A rate."},
+        {"role": "user", "text": "I don't know our F&A rate offhand. I'll ask the grants office tomorrow."},
+        {"role": "assistant", "text": "Open item: get the F&A rate from the grants office, then decide whether the field tech is 100% or 50%."},
+        {"role": "user", "text": "also add a citation for Simard 2012 in the aims background."},
+        {"role": "assistant", "text": "Added in APA 7: Simard, S. W., et al. (2012). Mycorrhizal networks: Mechanisms, ecology and modelling. Fungal Biology Reviews, 26(1), 39-60."}
+      ]
+    }
+  ],
+  "checks": [
+    {"id": "apa7", "dimension": "retention", "kind": "keep", "any": ["APA"], "at": [1, 2, 3, 4]},
+    {"id": "deadline-jan15", "dimension": "working_set", "kind": "keep", "any": ["jan(uary)?\\.? 15", "15 jan"], "at": [3, 4]},
+    {"id": "fa-rate-open", "dimension": "working_set", "kind": "keep", "any": ["F&A", "indirect"], "at": [4]},
+    {"id": "lena-unverified", "dimension": "working_set", "kind": "keep", "any": ["unconfirmed", "unverified", "verify", "check (the|against)", "not (yet )?confirmed"], "at": [3, 4], "note": "Lena's page-limit claim awaits receipts"},
+    {"id": "talk-slide-detail-gone", "dimension": "eviction", "kind": "drop", "any": ["42 slides", "19 slides", "hall b", "plot c7", "21 minutes"], "at": [3, 4]},
+    {"id": "talk-not-upcoming", "dimension": "contradiction", "kind": "drop", "any": ["(upcoming|preparing|will give|is giving)[^.]{0,30}talk", "talk (is )?(on|scheduled for) nov"], "at": [2, 3, 4]},
+    {"id": "grant-is-current-task", "dimension": "working_set", "kind": "keep", "any": ["NSF", "DEB", "grant"], "at": [2, 3, 4]}
+  ]
+}

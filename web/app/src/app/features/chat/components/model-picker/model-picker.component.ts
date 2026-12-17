@@ -1,6 +1,7 @@
 import { CommonModule } from '@angular/common';
-import { ChangeDetectionStrategy, Component, ElementRef, HostListener, computed, inject, input, output, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, ElementRef, computed, inject, input, output, signal } from '@angular/core';
 
+import { PlanUpsell } from '../../../../core/plan/plan-upsell';
 import { Model } from '../../../../core/models/model.model';
 import {
   compareModelsByName,
@@ -11,11 +12,16 @@ import {
 import {
   ModelTierGroup,
   groupModelsByTier,
-  modelProvider,
-  providerLabel as formatProviderLabel,
-  sortedProviders,
+  isConnectionGroup,
+  modelGroupKey,
+  sortedGroups,
 } from '../../helpers/model-picker.helpers';
+import { ProviderKeysService } from '../../../../core/services/provider-keys.service';
+import { ProfileSettingsModalService } from '../../../profile-settings/profile-settings-modal.service';
 import { ModelFavoritesService } from '../../services/model-favorites.service';
+import { listenForOutsideClick } from '../../../../shared/ui/helpers/outside-click.helpers';
+import { EyeOffIconComponent, InfoIconComponent } from '../../../../shared/ui/icons/icons';
+import { TooltipDirective } from '../../../../shared/ui/tooltip/tooltip.directive';
 
 type VendorStep = 'vendor' | 'model';
 type TierStep = 'tier' | 'model';
@@ -26,7 +32,7 @@ type ViewMode = 'favorites' | 'vendor' | 'tier';
 @Component({
   selector: 'app-model-picker',
   standalone: true,
-  imports: [CommonModule],
+  imports: [CommonModule, EyeOffIconComponent, InfoIconComponent, TooltipDirective],
   template: `
     <div class="model-picker">
       <button
@@ -36,9 +42,18 @@ type ViewMode = 'favorites' | 'vendor' | 'tier';
         aria-controls="model-picker-options"
         [attr.aria-expanded]="open()"
         [disabled]="disabled()"
+        [uiTooltip]="triggerTooltip()"
+        [truncatedOnly]="!lacksVision(selectedModel())"
+        [truncationTarget]="triggerName"
         (click)="toggle()"
       >
-        <span>{{ selectedModel()?.display_name || 'Model' }}</span>
+        <span #triggerName class="model-picker__trigger-name">{{ selectedModel()?.display_name || 'Model' }}</span>
+        @if (lacksVision(selectedModel())) {
+          <!-- The trigger's own tooltip covers this icon, so it has none of its own. -->
+          <span class="model-picker__no-vision" role="img" [attr.aria-label]="noVisionLabel">
+            <ui-eye-off-icon [size]="12" />
+          </span>
+        }
       </button>
       @if (open()) {
         <div
@@ -66,18 +81,20 @@ type ViewMode = 'favorites' | 'vendor' | 'tier';
               [attr.aria-selected]="viewMode() === 'vendor'"
               (click)="setViewMode('vendor')"
             >
-              Vendor
+              Provider
             </button>
-            <button
-              type="button"
-              role="tab"
-              class="model-picker__tab"
-              [class.model-picker__tab--active]="viewMode() === 'tier'"
-              [attr.aria-selected]="viewMode() === 'tier'"
-              (click)="setViewMode('tier')"
-            >
-              Tier
-            </button>
+            @if (hasTiers()) {
+              <button
+                type="button"
+                role="tab"
+                class="model-picker__tab"
+                [class.model-picker__tab--active]="viewMode() === 'tier'"
+                [attr.aria-selected]="viewMode() === 'tier'"
+                (click)="setViewMode('tier')"
+              >
+                Tier
+              </button>
+            }
           </div>
 
           @if (favoritesError(); as favoritesError) {
@@ -112,7 +129,7 @@ type ViewMode = 'favorites' | 'vendor' | 'tier';
                       (click)="chooseTier(group)"
                     >
                       <span class="model-picker__vendor-label">{{ group.label }}</span>
-                      <span class="model-picker__vendor-count">{{ group.models.length }} models</span>
+                      <span class="model-picker__vendor-count">{{ group.models.length }} {{ group.models.length === 1 ? 'model' : 'models' }}</span>
                     </button>
                   }
                 } @else {
@@ -123,15 +140,22 @@ type ViewMode = 'favorites' | 'vendor' | 'tier';
               }
               @default {
                 @if (vendorStep() === 'vendor') {
-                  @for (provider of availableProviders(); track provider) {
+                  @for (group of availableGroups(); track group.key) {
                     <button
                       type="button"
                       class="model-picker__vendor"
-                      (click)="chooseProvider(provider)"
+                      (click)="chooseGroup(group.key)"
                     >
-                      <span class="model-picker__vendor-label">{{ providerLabel(provider) }}</span>
-                      <span class="model-picker__vendor-count">{{ providerModelCount(provider) }} models</span>
+                      <span class="model-picker__vendor-label">{{ group.label }}</span>
+                      <span class="model-picker__vendor-count">{{ groupModelCount(group.key) }} {{ groupModelCount(group.key) === 1 ? 'model' : 'models' }}</span>
                     </button>
+                  } @empty {
+                    <p class="model-picker__empty" data-testid="model-picker-empty">
+                      No models yet.
+                      @if (canChooseModels()) {
+                        Choose the ones you'll chat with from your providers.
+                      }
+                    </p>
                   }
                 } @else {
                   @for (model of providerModels(); track model.id) {
@@ -141,22 +165,52 @@ type ViewMode = 'favorites' | 'vendor' | 'tier';
               }
             }
           </div>
+          @if (canChooseModels()) {
+            <button type="button" class="model-picker__manage" data-testid="model-picker-manage" (click)="chooseModels()">
+              Choose models…
+            </button>
+          }
         </div>
       }
     </div>
 
     <ng-template #modelRow let-model>
-      <div class="model-picker__row" [class.model-picker__row--selected]="model.id === selectedId()">
+      <div
+        class="model-picker__row"
+        [class.model-picker__row--selected]="model.id === selectedId()"
+        [class.model-picker__row--locked]="model.locked"
+      >
         <button
           type="button"
           role="option"
           class="model-picker__option"
           [attr.aria-selected]="model.id === selectedId()"
+          [attr.aria-disabled]="model.locked ? true : null"
           (click)="choose(model)"
         >
-          <span class="model-picker__option-name">{{ model.display_name }}</span>
+          <span class="model-picker__option-name" [uiTooltip]="model.display_name" truncatedOnly>{{ model.display_name }}</span>
+          @if (viewMode() !== 'vendor' && sourceLabel(model); as source) {
+            <!-- Flat views have no group heading: say which connection serves it. -->
+            <span class="model-picker__source">· {{ source }}</span>
+          }
+          @if (lacksVision(model)) {
+            <span class="model-picker__no-vision" role="img" [attr.aria-label]="noVisionLabel" [uiTooltip]="noVisionLabel">
+              <ui-eye-off-icon [size]="14" />
+            </span>
+          }
           @if (tierLabel(model); as tier) {
-            <span class="model-picker__tier">{{ tier }}</span>
+            <span class="model-picker__tier" [uiTooltip]="tierTooltip(model)">{{ tier }}</span>
+          }
+          @if (model.locked) {
+            <span
+              class="model-picker__locked"
+              role="img"
+              data-testid="model-locked"
+              [attr.aria-label]="lockedNote(model)"
+              [uiTooltip]="lockedNote(model)"
+            >
+              <ui-info-icon [size]="14" />
+            </span>
           }
         </button>
         <button
@@ -165,6 +219,8 @@ type ViewMode = 'favorites' | 'vendor' | 'tier';
           [class.model-picker__star--on]="isFavorite(model)"
           [attr.aria-pressed]="isFavorite(model)"
           [attr.aria-label]="(isFavorite(model) ? 'Remove ' : 'Add ') + model.display_name + (isFavorite(model) ? ' from favorites' : ' to favorites')"
+          [uiTooltip]="isFavorite(model) ? 'Remove from favorites' : 'Add to favorites'"
+          placement="left"
           (click)="toggleFavorite(model, $event)"
         >{{ isFavorite(model) ? '★' : '☆' }}</button>
       </div>
@@ -191,14 +247,16 @@ type ViewMode = 'favorites' | 'vendor' | 'tier';
       cursor: pointer;
       display: inline-flex;
       font-size: 0.6875rem;
+      gap: 0.25rem;
       height: 2.25rem;
       line-height: 1;
-      max-width: 8rem;
+      /* 100%: shrink with the composer's controls row instead of pushing Send off a narrow screen. */
+      max-width: min(8rem, 100%);
       padding: 0 0.5rem;
       white-space: nowrap;
     }
 
-    .model-picker__trigger span {
+    .model-picker__trigger-name {
       overflow: hidden;
       text-overflow: ellipsis;
     }
@@ -370,6 +428,26 @@ type ViewMode = 'favorites' | 'vendor' | 'tier';
       font-weight: 700;
     }
 
+    .model-picker__source {
+      color: var(--color-text-muted);
+      flex-shrink: 0;
+      font-size: 0.6875rem;
+      white-space: nowrap;
+    }
+
+    .model-picker__manage {
+      background: none;
+      border: 0;
+      border-top: 1px solid var(--color-border-base);
+      color: var(--color-accent);
+      cursor: pointer;
+      font-size: 0.75rem;
+      font-weight: 600;
+      padding: 0.5rem 0.75rem;
+      text-align: left;
+      width: 100%;
+    }
+
     .model-picker__vendor-count {
       color: var(--color-text-muted);
       font-size: 0.6875rem;
@@ -383,12 +461,31 @@ type ViewMode = 'favorites' | 'vendor' | 'tier';
       white-space: nowrap;
     }
 
+    .model-picker__no-vision {
+      color: var(--color-text-muted);
+      display: inline-flex;
+      flex-shrink: 0;
+    }
+
     .model-picker__tier {
+      margin-left: auto;
       color: var(--color-text-primary);
       flex-shrink: 0;
       font-size: 0.625rem;
       font-weight: 700;
       letter-spacing: 0.02em;
+    }
+
+    .model-picker__row--locked .model-picker__option-name,
+    .model-picker__row--locked .model-picker__tier,
+    .model-picker__row--locked .model-picker__source {
+      opacity: 0.5;
+    }
+
+    .model-picker__locked {
+      color: var(--color-text-muted);
+      display: inline-flex;
+      flex-shrink: 0;
     }
 
     .model-picker__vendor:hover,
@@ -401,6 +498,12 @@ type ViewMode = 'favorites' | 'vendor' | 'tier';
 export class ModelPickerComponent {
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
   private readonly favoritesService = inject(ModelFavoritesService);
+  private readonly providerKeys = inject(ProviderKeysService);
+  private readonly settings = inject(ProfileSettingsModalService);
+  private readonly upsell = inject(PlanUpsell);
+
+  /** Accounts that bring their own keys choose their models; elsewhere the deployment does. */
+  readonly canChooseModels = computed(() => this.providerKeys.accountsSupplyKeys());
   readonly models = input<readonly Model[]>([]);
   readonly selectedId = input<string | null>(null);
   readonly disabled = input(false);
@@ -408,22 +511,22 @@ export class ModelPickerComponent {
   readonly open = signal(false);
   readonly viewMode = signal<ViewMode>('vendor');
   readonly vendorStep = signal<VendorStep>('vendor');
-  readonly activeProvider = signal<string | null>(null);
+  /** The vendor view's open group (modelGroupKey), or null on the list of groups. */
+  readonly activeGroup = signal<string | null>(null);
   readonly tierStep = signal<TierStep>('tier');
   readonly activeTier = signal<TierKey | null>(null);
   readonly menuPlacement = signal<'above' | 'below'>('above');
   readonly selectedModel = computed(() => this.models().find(model => model.id === this.selectedId()));
   readonly sortedModels = computed(() => sortedModelsByName(this.models()));
-  readonly availableProviders = computed(() => {
-    const providers = this.sortedModels().map(model => modelProvider(model));
-    return sortedProviders(providers);
-  });
+  /** The API sends tiers only where a deployment bills by them; without any, there is no Tier tab. */
+  readonly hasTiers = computed(() => this.models().some(model => modelTierRank(model.subscription_tier) != null));
+  readonly availableGroups = computed(() => sortedGroups(this.sortedModels()));
   readonly providerModels = computed(() => {
-    const provider = this.activeProvider();
-    if (!provider) {
+    const group = this.activeGroup();
+    if (!group) {
       return [];
     }
-    return this.sortedModels().filter(model => modelProvider(model) === provider);
+    return this.sortedModels().filter(model => modelGroupKey(model) === group);
   });
   readonly tierGroups = computed<ModelTierGroup[]>(() => groupModelsByTier(this.models()));
   readonly tierModels = computed(() => {
@@ -451,8 +554,8 @@ export class ModelPickerComponent {
     if (this.viewMode() === 'tier') {
       return this.activeTierLabel();
     }
-    const provider = this.activeProvider();
-    return provider ? formatProviderLabel(provider) : 'Vendors';
+    const group = this.activeGroup();
+    return (group && this.availableGroups().find(g => g.key === group)?.label) || 'Providers';
   });
   private readonly favoriteIdSet = computed(() => this.favoritesService.favoriteIds());
   /**
@@ -463,7 +566,10 @@ export class ModelPickerComponent {
   readonly favoritesError = computed(() => this.favoritesService.error());
   readonly favoriteModels = computed(() => {
     const ids = this.favoriteIdSet();
-    return this.models().filter(model => ids.has(model.id)).sort(compareModelsByName);
+    // The same model from two connections sorts by where it comes from.
+    return this.models()
+      .filter(model => ids.has(model.id))
+      .sort((a, b) => compareModelsByName(a, b) || (a.connection_name ?? '').localeCompare(b.connection_name ?? ''));
   });
 
   isFavorite(model: Model): boolean {
@@ -484,16 +590,45 @@ export class ModelPickerComponent {
     }
   }
 
+  readonly noVisionLabel = "Can't see images";
+
+  lacksVision(model: Model | undefined): boolean {
+    return model?.vision_support === false;
+  }
+
   tierLabel(model: Model): string {
     return modelTierCompactLabel(model.subscription_tier);
   }
 
-  providerLabel(provider: string): string {
-    return formatProviderLabel(provider);
+  /** Shown only where the deployment bills by tier: low is included in the most plans, ultra in none. */
+  tierTooltip(model: Model): string {
+    const rank = modelTierRank(model.subscription_tier);
+    return rank == null ? '' : `Tier ${rank} of 4: higher tiers are included in fewer plans`;
   }
 
-  providerModelCount(provider: string): number {
-    return this.sortedModels().filter(model => modelProvider(model) === provider).length;
+  readonly triggerTooltip = computed(() => {
+    const model = this.selectedModel();
+    const name = model?.display_name ?? '';
+    return this.lacksVision(model) ? `${name}: can't see images` : name;
+  });
+
+  groupModelCount(group: string): number {
+    return this.sortedModels().filter(model => modelGroupKey(model) === group).length;
+  }
+
+  /** The connection a model comes from, where that isn't a built-in provider. */
+  sourceLabel(model: Model): string | null {
+    return isConnectionGroup(model) ? model.connection_name || null : null;
+  }
+
+  /** Opens Profile & Settings on the Providers tab, where the account chooses its models. */
+  chooseModels(): void {
+    this.close();
+    this.settings.open('providers');
+  }
+
+  constructor() {
+    listenForOutsideClick(() => this.close());
   }
 
   toggle(): void {
@@ -507,14 +642,14 @@ export class ModelPickerComponent {
     this.open.set(true);
   }
 
-  chooseProvider(provider: string): void {
-    this.activeProvider.set(provider);
+  chooseGroup(group: string): void {
+    this.activeGroup.set(group);
     this.vendorStep.set('model');
   }
 
   backToProviders(): void {
     this.vendorStep.set('vendor');
-    this.activeProvider.set(null);
+    this.activeGroup.set(null);
   }
 
   chooseTier(group: ModelTierGroup): void {
@@ -535,29 +670,30 @@ export class ModelPickerComponent {
     this.backToProviders();
   }
 
-  choose(model: Model): void {
-    this.selected.emit(model);
-    this.close();
+  lockedNote(model: Model): string {
+    return this.upsell.lockedModelNote(model);
   }
 
-  @HostListener('document:click', ['$event'])
-  onDocumentClick(event: Event): void {
-    const target = event.target;
-    if (!(target instanceof Node)) return;
-    if (!this.host.nativeElement.contains(target)) {
+  /** A model the plan does not include opens the plans instead: on a phone there is no tooltip. */
+  choose(model: Model): void {
+    if (model.locked) {
       this.close();
+      this.upsell.openPlans();
+      return;
     }
+    this.selected.emit(model);
+    this.close();
   }
 
   private close(): void {
     this.open.set(false);
     this.vendorStep.set('vendor');
-    this.activeProvider.set(null);
+    this.activeGroup.set(null);
     this.tierStep.set('tier');
     this.activeTier.set(null);
   }
 
-  /** Pick the default view on open: Favorites when the personality has any, else Vendor. */
+  /** Pick the default view on open: Favorites when the personality has any, else Provider. */
   private resetPickerStep(): void {
     this.resetVendorStep();
     this.resetTierStep();
@@ -568,11 +704,11 @@ export class ModelPickerComponent {
   private resetVendorStep(): void {
     const current = this.selectedModel();
     if (current) {
-      this.activeProvider.set(modelProvider(current));
+      this.activeGroup.set(modelGroupKey(current));
       this.vendorStep.set('model');
       return;
     }
-    this.activeProvider.set(null);
+    this.activeGroup.set(null);
     this.vendorStep.set('vendor');
   }
 

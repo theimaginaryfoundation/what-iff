@@ -18,11 +18,14 @@
           aria-expanded="true"
           [attr.aria-activedescendant]="activeRowId() || null"
           aria-autocomplete="list"
-          placeholder="Search threads, personalities, skills, memories..."
+          placeholder="Search threads, personalities, skills, memories, images..."
           [value]="service.query()"
           (input)="onInput($event)"
         />
         <span class="cmd-palette__shortcut" aria-hidden="true">esc</span>
+        <button type="button" class="cmd-palette__close" aria-label="Close command palette" (click)="onBackdropClick()">
+          <span aria-hidden="true">×</span>
+        </button>
       </div>
 
       <div
@@ -105,7 +108,7 @@
             @if (service.query()) {
               No results for "{{ service.query() }}"
             } @else {
-              Type to search threads, personalities, skills, memories.
+              Type to search threads, personalities, skills, memories and images.
             }
           </div>
         }

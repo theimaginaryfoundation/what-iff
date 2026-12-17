@@ -1,0 +1,164 @@
+@if (!barHidden()) {
+  <div class="folder-tools">
+    <div class="folder-tools__row">
+      @if (view.browsingFolders()) {
+        <nav class="folder-tools__crumbs" aria-label="Folder path">
+          @for (crumb of crumbs(); track crumb.path; let last = $last) {
+            @if (crumb.current) {
+              <span class="folder-tools__crumb folder-tools__crumb--current" aria-current="page">{{ crumb.label }}</span>
+            } @else {
+              <button
+                type="button"
+                class="folder-tools__crumb"
+                [class.folder-tools__crumb--drop]="dropHover() === crumb.path"
+                (click)="view.openFolder(crumb.path)"
+                (dragover)="onCrumbDragOver($event, crumb.path)"
+                (dragleave)="onCrumbDragLeave(crumb.path)"
+                (drop)="onCrumbDrop($event, crumb.path)"
+              >
+                {{ crumb.label }}
+              </button>
+              <span class="folder-tools__sep" aria-hidden="true">›</span>
+            }
+          }
+        </nav>
+      } @else {
+        <p class="folder-tools__note">
+          {{ view.showAll() ? "Showing everything, in all folders." : "Searching every folder." }}
+        </p>
+      }
+
+      <div class="folder-tools__actions">
+        @if (siteEntry()) {
+          <button
+            type="button"
+            class="folder-tools__button"
+            title="Open this folder's index.html, with the folder as the site"
+            (click)="openAsSite()"
+          >
+            Open as site
+          </button>
+        }
+        @if (view.browsingFolders()) {
+          <button type="button" class="folder-tools__button" (click)="startCreating()">New folder</button>
+        }
+        @if (view.layout() === "grid") {
+          <!-- The list always has checkboxes, so select mode is a grid thing. -->
+          <button
+            type="button"
+            class="folder-tools__button"
+            [attr.aria-pressed]="view.selectionMode()"
+            [class.folder-tools__button--active]="view.selectionMode()"
+            (click)="toggleSelectionMode()"
+          >
+            Select
+          </button>
+        }
+        <button
+          type="button"
+          class="folder-tools__button"
+          [class.folder-tools__button--active]="view.showAll()"
+          (click)="view.setShowAll(!view.showAll())"
+        >
+          {{ view.showAll() ? "Show folders" : "Show all" }}
+        </button>
+      </div>
+    </div>
+
+    @if (creating()) {
+      <form class="folder-tools__new" (ngSubmit)="createFolder()">
+        <label class="folder-tools__new-label" for="gallery-new-folder">
+          New folder{{ view.currentFolder() ? " in " + view.currentFolder() : "" }}
+        </label>
+        <input
+          id="gallery-new-folder"
+          name="folder-name"
+          type="text"
+          class="folder-tools__input"
+          autocomplete="off"
+          spellcheck="false"
+          placeholder="charts"
+          [ngModel]="newName()"
+          (ngModelChange)="newName.set($event)"
+        />
+        <button type="submit" class="folder-tools__button folder-tools__button--primary">Create</button>
+        <button type="button" class="folder-tools__button" (click)="cancelCreating()">Cancel</button>
+        @if (createError(); as problem) {
+          <p class="folder-tools__error" role="alert">{{ problem }}</p>
+        } @else {
+          <p class="folder-tools__hint">A folder shows up for good once something is moved into it.</p>
+        }
+      </form>
+    }
+
+    @if (showBulkBar()) {
+      <ui-bulk-action-bar
+        variant="card"
+        [count]="view.selectedCount()"
+        [actions]="bulkActions()"
+        (action)="onBulkAction($event)"
+        (clear)="view.clearSelection()"
+      >
+        @if (view.layout() === "grid") {
+          <label uiBulkLead class="folder-tools__select-all">
+            <ui-checkbox
+              inputClass="folder-tools__select-all-box"
+              [checked]="view.selectionState() === 'all'"
+              [indeterminate]="view.selectionState() === 'some'"
+              (change)="view.toggleSelectAll()"
+            />
+            {{ view.selectionState() === "all" ? "Unselect all" : "Select all" }}
+          </label>
+        }
+        @if (view.selectedCount() === 0) {
+          <span class="folder-tools__bulk-hint">Select mode: click an image or file to pick it</span>
+        } @else if (notLoadedCount() > 0) {
+          <span class="folder-tools__bulk-hint">
+            Picked from the {{ view.images().length }} loaded; {{ notLoadedCount() }} more not loaded yet
+          </span>
+        }
+        @if (deleting()) {
+          <span class="folder-tools__bulk-hint" role="status">Deleting…</span>
+        }
+        @if (view.layout() === "grid") {
+          <button uiBulkTrail type="button" class="folder-tools__bulk-done" (click)="view.setSelectionMode(false)">Done</button>
+        }
+      </ui-bulk-action-bar>
+    }
+
+    @if (view.bulkResult(); as result) {
+      <p class="folder-tools__bulk-result" [class.folder-tools__error]="result.failed" [attr.role]="result.failed ? 'alert' : 'status'">
+        {{ result.text }}
+      </p>
+    }
+
+    @if (view.folderError(); as message) {
+      @if (!moveOpen() && view.folderEditing() === null) {
+        <p class="folder-tools__error" role="alert">{{ message }}</p>
+      }
+    }
+  </div>
+}
+
+<app-gallery-move-modal
+  mode="images"
+  [open]="moveOpen()"
+  [imageCount]="moveIds().length"
+  [folders]="destinations()"
+  [currentFolder]="view.browsingFolders() ? view.currentFolder() : ''"
+  [submitting]="submitting()"
+  [serverError]="view.folderError()"
+  (close)="closeMoveImages()"
+  (submitPath)="submitMoveImages($event)"
+/>
+
+<app-gallery-move-modal
+  mode="folder"
+  [open]="view.folderEditing() !== null"
+  [folderPath]="view.folderEditing() ?? ''"
+  [folders]="destinations()"
+  [submitting]="submitting()"
+  [serverError]="view.folderError()"
+  (close)="view.stopEditingFolder()"
+  (submitPath)="submitMoveFolder($event)"
+/>

@@ -1,0 +1,175 @@
+package agent
+
+import (
+	"context"
+	"encoding/json"
+
+	"github.com/google/uuid"
+	"github.com/theimaginaryfoundation/what-iff/internal/agent/provider"
+	"github.com/theimaginaryfoundation/what-iff/internal/agent/tools"
+	"github.com/theimaginaryfoundation/what-iff/internal/memoryutil"
+	"github.com/theimaginaryfoundation/what-iff/internal/models"
+	"go.uber.org/zap"
+)
+
+// Memory provenance (models.MemoryProvenance). A relay thread (Discord, Buzz or Slack) is a
+// conversation with people outside the account: whoever the binding lets tag the bot. What the agent learns
+// there is stored as external, so it is shown to the model as unverified and attributed to its
+// speaker wherever it is read later (memoryutil.FormatMemoryForContext), and the owner can review
+// it in the memory manager. Scope is chosen exactly as in any chat (a sandboxed relay thread always
+// writes Chat scope); provenance only records where the memory came from.
+//
+// Every write path of a turn takes its provenance from chatContext.memoryProvenance:
+// create_memory (createMemoryOrigin), checkpoint extraction and its merges and links
+// (compactMemoriesFromCheckpoint). A fold's survivor becomes external when any member is
+// (datastore.WithNewMemberOrigin, models.MergeOrigins).
+
+// memoryProvenanceForChat is the provenance memories written from chat get: external for a
+// relay thread (datastore.IsExternalRelayChat, sandboxed or not), user otherwise. A
+// lookup failure in a sandboxed chat reads as external: the safe mistake is to mark the owner's
+// own words unverified, not to pass a stranger's words off as the owner's. (An ordinary chat
+// keeps user on a failure, so a database hiccup does not relabel the owner's ordinary chats.)
+func (a *Agent) memoryProvenanceForChat(ctx context.Context, userID uuid.UUID, chat *models.Chat) models.MemoryProvenance {
+	if chat == nil || chat.ID == uuid.Nil || a == nil || a.ds == nil {
+		return models.MemoryProvenanceUser
+	}
+	external, err := a.ds.IsExternalRelayChat(ctx, userID, chat.ID)
+	if err != nil {
+		if !chat.IsSandboxed() {
+			return models.MemoryProvenanceUser
+		}
+		if a.logger != nil {
+			a.logger.Warn("memory provenance lookup failed; treating the sandboxed chat's memories as external",
+				zap.String("chat_id", chat.ID.String()), zap.Error(err))
+		}
+		return models.MemoryProvenanceExternal
+	}
+	if external {
+		return models.MemoryProvenanceExternal
+	}
+	return models.MemoryProvenanceUser
+}
+
+// createMemoryOrigin is the origin create_memory writes with this turn: the chat's provenance and,
+// for an external memory, the Discord author of the message the turn answers (the tool's speaker
+// argument overrides it). The author is read when the tool runs; the relay attaches its link to
+// the saved message only after the turn has started, so the lookup also accepts the chat's
+// inbound link that has no message yet (datastore.ExternalSpeakerForTurn).
+func (a *Agent) createMemoryOrigin(ctx context.Context, chatCtx *chatContext) models.MemoryOrigin {
+	origin := models.MemoryOrigin{Provenance: models.MemoryProvenanceUser}
+	if chatCtx == nil {
+		return origin
+	}
+	origin.Provenance = chatCtx.memoryProvenance.OrDefault()
+	if !origin.External() || a.ds == nil || chatCtx.chat == nil {
+		return origin
+	}
+	speaker, err := a.ds.ExternalSpeakerForTurn(ctx, chatCtx.userID, chatCtx.chat.ID, chatCtx.triggerMessageID)
+	if err != nil {
+		if a.logger == nil {
+			return origin
+		}
+		a.logger.Warn("could not read the Discord author of the triggering message",
+			zap.String("chat_message_id", chatCtx.triggerMessageID.String()), zap.Error(err))
+		return origin
+	}
+	origin.Speaker = speaker
+	return origin
+}
+
+// externalMemoryChat reports whether this turn's memories are external.
+func (c *chatContext) externalMemoryChat() bool {
+	return c != nil && c.memoryProvenance.IsExternal()
+}
+
+// stampExtractedProvenance gives a checkpoint's extracted memories their provenance: every one is
+// external in a Discord relay thread; elsewhere none is, and a speaker means nothing.
+func stampExtractedProvenance(collapsed []memoryutil.CollapsedExtractedMemory, external bool) []memoryutil.CollapsedExtractedMemory {
+	for i := range collapsed {
+		if external {
+			collapsed[i].Provenance = models.MemoryProvenanceExternal
+			continue
+		}
+		collapsed[i].Provenance = models.MemoryProvenanceUser
+		collapsed[i].Speaker = ""
+	}
+	return collapsed
+}
+
+// relayMemoryExtractionNote is added to the extraction instructions in a relay thread, where
+// the extraction uses the speaker schema variant (models.ExtractedRelayMemory). platform is the
+// service the thread is relayed from ("Discord", "Buzz", "Slack").
+func relayMemoryExtractionNote(platform string) string {
+	if platform == "" {
+		platform = "Discord"
+	}
+	return `This conversation is a ` + platform + ` channel relayed into this thread. The people writing in it are ` + platform + ` users, each labelled by display name at the start of their message ("name (` + platform + `, #channel): text"). They are NOT the account owner ("the user" in the instructions above means the person who said it, not the owner), and what they say is unverified.
+- Attribute each memory to the person it came from: set speaker to their display name exactly as labelled before "(` + platform + `". Use an empty speaker when it is unclear who said it, or when the memory is your own observation.
+- Write each memory about the person it concerns, by name (for example "alice is learning Rust"), never as a fact about the account owner.`
+}
+
+// memoryExtractionDeveloperNote is the extraction developer message for this turn: the
+// scratchpad-aware or sandboxed variant, plus the relay note in a relay thread.
+func memoryExtractionDeveloperNote(chatCtx *chatContext) string {
+	msg := memoryExtractionDeveloperMessageFor(chatCtx)
+	if chatCtx.externalMemoryChat() {
+		msg += "\n\n" + relayMemoryExtractionNote(chatCtx.relayPlatform)
+	}
+	return msg
+}
+
+// relayPlatformForChat names the service a relay thread is relayed from, "" for an ordinary
+// chat or when it cannot be read (the note then defaults to Discord's wording).
+func (a *Agent) relayPlatformForChat(ctx context.Context, userID uuid.UUID, chat *models.Chat) string {
+	if chat == nil || chat.ID == uuid.Nil || a == nil || a.ds == nil {
+		return ""
+	}
+	platform, err := a.ds.RelayPlatformForChat(ctx, userID, chat.ID)
+	if err != nil {
+		return ""
+	}
+	return platform
+}
+
+var relayMemoryExtractionSchema = provider.GenerateSchema[models.ExtractedRelayMemoryResponse]()
+
+// memoryExtractionSchemaFor picks the extraction schema: the speaker variant in a Discord
+// relay thread, the default otherwise.
+func memoryExtractionSchemaFor(chatCtx *chatContext) map[string]interface{} {
+	if chatCtx.externalMemoryChat() {
+		return relayMemoryExtractionSchema
+	}
+	return memoryExtractionSchema
+}
+
+// decodeExtractedMemories parses an extraction response in the schema memoryExtractionSchemaFor
+// chose. The speaker is kept only in a relay thread.
+func decodeExtractedMemories(chatCtx *chatContext, raw []byte) ([]models.ExtractedMemory, error) {
+	if chatCtx.externalMemoryChat() {
+		var relay models.ExtractedRelayMemoryResponse
+		if err := json.Unmarshal(raw, &relay); err != nil {
+			return nil, err
+		}
+		return relay.ToExtracted(), nil
+	}
+	var out models.ExtractedMemoryResponse
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return nil, err
+	}
+	return out.Memories, nil
+}
+
+// createMemoryNames are the user's name as the model is told it (contextUserName) and the chat's
+// personality name, so create_memory keeps both out of entity pages (ADR 0x059). A lookup that fails
+// leaves its name empty: the save still works, only that name is not recognised.
+func (a *Agent) createMemoryNames(ctx context.Context, chatCtx *chatContext) tools.SaveNames {
+	var names tools.SaveNames
+	if a.ds == nil || chatCtx == nil || chatCtx.chat == nil {
+		return names
+	}
+	if user, err := a.ds.GetUserByID(ctx, chatCtx.userID); err == nil && user != nil {
+		names.User = a.contextUserName(ctx, user)
+	}
+	names.Assistant = a.resolvePersonalityName(ctx, chatCtx.userID, chatCtx.chat.PersonalityID)
+	return names
+}

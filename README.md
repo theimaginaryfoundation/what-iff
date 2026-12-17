@@ -54,8 +54,9 @@ Want the story behind it? Read the [Imagination Foundry blog](https://imaginatio
 
 ### 🔗 Integrations
 - **Remote MCP connectors** with per-chat activation controls
-- **Webhook API tokens** (stored as one-way hashes) with static bearer auth isolated from session JWTs
+- **Webhook API tokens** (stored as one-way hashes) with static bearer auth isolated from session JWTs, each limited to the scopes it was created with (`messages:write`, `chat:read`)
 - Webhook trigger modes for existing chats: `user`, `assistant` (write-only), and `background` (async agent trigger)
+- Webhook read routes (scope `chat:read`): threads (filterable by persona), persona names, messages, and job status; see the [webhooks guide](web/app/guides/webhooks.md) and the [integration reference](docs/integrations.md)
 
 ### 🔧 Built for operators
 - OpenAPI specification and structured logging (Zap)
@@ -76,25 +77,42 @@ Want the story behind it? Read the [Imagination Foundry blog](https://imaginatio
 
 The fastest way to run the full stack locally is Docker Compose.
 
-**Prerequisites:** Docker, and at least one model provider API key (e.g. OpenAI).
+**Prerequisites:** Docker, and an OpenAI API key, which you add in the app.
 
 ```bash
-# 1. Set the required secrets. docker-compose.yml ships no fallbacks — the server
-#    refuses to boot on a missing, short (<32 char), or default-looking value.
-export OPENAI_API_KEY="your-api-key-here"
-export JWT_SECRET="$(openssl rand -hex 32)"
-export JWT_REFRESH_SECRET="$(openssl rand -hex 32)"
-export TOKEN_ENCRYPTION_SECRET="$(openssl rand -hex 32)"
-
-# 2. Start the stack (runs migrations and seeds a default model automatically)
+# Start the stack. On first run it generates this install's secrets and runs
+# migrations.
 docker compose up --build
 ```
+
+Then open http://localhost:8081, create an account, and add your OpenAI key when the
+app asks (it lives in **Profile & Settings → Providers**, where you can add other
+providers too: OpenRouter, a model server on this computer, or any compatible server).
+Keys belong to your account and are stored encrypted; there is nothing to put in `.env`.
+
+The JWT and token-encryption secrets are generated once per install and kept in a
+Docker volume; nothing is shipped in the repository. Values you set in your shell or
+`.env` take precedence. `docker compose down -v` deletes them along with the database.
 
 | Service | URL |
 |---------|-----|
 | Frontend | http://localhost:8081 |
 | API | http://localhost:8080 |
 | PostgreSQL | localhost:5432 |
+
+**Models on this computer.** The API runs in a container, where `localhost` is the
+container itself, so it reaches a model server on your machine (Ollama, LM Studio) as
+`host.docker.internal`. Two things on the host have to allow that:
+
+- **The server has to listen beyond loopback.** Ollama listens on `127.0.0.1` by default;
+  start it with `OLLAMA_HOST=0.0.0.0`. In LM Studio, turn on serving on the local network.
+- **A host firewall has to let the Docker network in** on that port. Firewalls such as
+  ufw drop that traffic by default, even for a port Docker itself publishes. With ufw,
+  allow Docker's address range to the one port (11434 for Ollama, 1234 for LM Studio):
+
+  ```bash
+  sudo ufw allow from 172.16.0.0/12 to any port 11434 proto tcp
+  ```
 
 > Compose is for **local development only**. Its defaults (`DESTRUCTIVE_MIGRATION=false`, `DB_SSL_MODE=disable`, no secret fallbacks) are deliberately conservative — every deployed environment must set its own real secrets and connection settings explicitly.
 
@@ -124,13 +142,14 @@ Configuration is via environment variables. The essentials:
 
 | Variable | Purpose |
 |----------|---------|
-| `OPENAI_API_KEY` | Model provider key (required for AI features; add other providers' keys as needed) |
-| `JWT_SECRET`, `JWT_REFRESH_SECRET` | JWT access/refresh token signing (≥32 chars) |
-| `TOKEN_ENCRYPTION_SECRET` | Encryption key for at-rest secrets (≥32 chars) |
+| `OPENAI_API_KEY` and other provider keys | Not used by default: each account adds its own keys in the app. A deployment that supplies keys for everyone binds `providerkeys.New` to these instead |
+| `JWT_SECRET`, `JWT_REFRESH_SECRET` | JWT access/refresh token signing (≥32 chars). Generated automatically under Docker Compose |
+| `TOKEN_ENCRYPTION_SECRET` | Encryption key for at-rest secrets (≥32 chars). Generated automatically under Docker Compose |
 | `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, `DB_NAME` | PostgreSQL connection |
 | `SERVER_HOST`, `SERVER_PORT` | API bind address (default `localhost:8080`) |
 | `ENVIRONMENT` | `development` \| `staging` \| `production` |
 | `AUTO_MIGRATE` | Run migrations on boot (`true`/`false`) |
+| `LOCAL_SERVER_HOST` | The name a model server on this computer is reached by: `localhost` by default, `host.docker.internal` in the container image |
 | `DESTRUCTIVE_MIGRATION` | Allow dropping columns/indexes during auto-migrate — keep `false` in deployed envs |
 
 See `.env.example` and `docker-compose.yml` for the full set.
@@ -162,6 +181,8 @@ what-iff/
 
 - **[ARCHITECTURE.md](ARCHITECTURE.md)** — system design, patterns, and internals
 - **[openapi.yaml](openapi.yaml)** — full REST API specification
+- **[User guides](web/app/guides/)** — how to use each part of the app; the same guides open in the app from its help button
+- **[Remote sync ("mullet mode")](web/app/guides/remote-sync.md)** — keep a copy of your whatiff.chat threads on your own server and continue them there
 - **[CONTRIBUTING.md](CONTRIBUTING.md)** — how to contribute
 - **[SECURITY.md](SECURITY.md)** — reporting vulnerabilities
 

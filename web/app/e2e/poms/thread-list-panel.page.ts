@@ -19,7 +19,8 @@ export class ThreadListPanel {
     this.panel = this.page.getByRole('complementary', { name: 'Threads' });
     this.heading = this.page.getByRole('heading', { name: 'Thread Manager' });
     this.searchInput = this.page.getByPlaceholder('Search titles and tags…');
-    this.emptyMessage = this.panel.locator('.panel__empty');
+    // The list's status line (loading, error or empty), rendered by the shared ui-data-table.
+    this.emptyMessage = this.panel.locator('.ui-data-table__message');
     this.activeTab = this.page.getByRole('tab', { name: 'Active' });
     this.archivedTab = this.page.getByRole('tab', { name: 'Archived' });
     this.personalityFilter = this.page.getByLabel('Filter by personality');
@@ -41,7 +42,6 @@ export class ThreadListPanel {
    */
   async navigateTo(): Promise<void> {
     await this.page.goto('/chat');
-    await this.shell.dismissAnnouncementIfPresent();
   }
 
   /** The `<aside aria-label="Threads">` wrapper — a `complementary`, not a `region`. */
@@ -310,12 +310,20 @@ export class ThreadListPanel {
     await this.page.getByRole('button', { name: 'Cancel', exact: true }).click();
   }
 
-  /** Opens the Import & Export screen from the panel header action. */
+  /**
+   * Opens the Import & Export screen from the panel header action. Below
+   * 768px the panel hides that action, so phones use the sidebar's.
+   */
   async openImport(): Promise<void> {
+    await this.panel.waitFor();
     const headerButton = this.panel.getByRole('button', {
-      name: 'Import Conversations',
+      name: 'Import threads',
     });
-    await headerButton.click();
+    if (await headerButton.isVisible()) {
+      await headerButton.click();
+    } else {
+      await this.shell.quickAction('Import threads');
+    }
     await this.page.waitForURL(/\/data$/);
   }
 }

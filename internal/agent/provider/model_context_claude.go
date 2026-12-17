@@ -1,7 +1,6 @@
 package provider
 
 import (
-	"encoding/base64"
 	"fmt"
 	"strings"
 
@@ -49,7 +48,7 @@ func claudeUserMessageBlocksWithCaptionFirst(seg ModelContextSegment, markCache 
 		if strings.TrimSpace(mt) == "" {
 			mt = "image/jpeg"
 		}
-		enc := base64.StdEncoding.EncodeToString(im.RawBytes)
+		enc := encodeImageBase64(im.RawBytes)
 		blocks = append(blocks, anthropic.NewImageBlockBase64(mt, enc))
 	}
 	return blocks
@@ -84,8 +83,22 @@ func renderClaudeContext(ctx *ModelContext) ([]anthropic.TextBlockParam, []anthr
 				tb.CacheControl = claudeEphemeralCacheControl5m()
 			}
 			systemBlocks = append(systemBlocks, tb)
+		case SegmentKindPreContext:
+			// The last system block: after the scratchpad and summary, inside the cached prefix.
+			tb := anthropic.TextBlockParam{Text: seg.Content}
+			if mark {
+				tb.CacheControl = claudeEphemeralCacheControl5m()
+			}
+			systemBlocks = append(systemBlocks, tb)
+		case SegmentKindPostContext:
+			// Anthropic has no developer role: a user message just before the new turn.
+			messages = append(messages, anthropic.NewUserMessage(textBlockUnionWithOptionalCache(seg.Content, mark)))
 		case SegmentKindHistoryTurn:
 			appendClaudeHistoryTurn(&messages, seg, mark)
+		case SegmentKindHistoryToolCalls:
+			// Anthropic has no developer role: a user message after the assistant turn, as for the
+			// images an assistant turn carried (HistoryAssistantImageCaption).
+			messages = append(messages, anthropic.NewUserMessage(textBlockUnionWithOptionalCache(seg.Content, mark)))
 		case SegmentKindExpressionPortrait:
 			blocks := claudeUserMessageBlocksWithCaptionFirst(seg, mark)
 			if len(blocks) == 0 {
@@ -116,7 +129,7 @@ func renderClaudeContext(ctx *ModelContext) ([]anthropic.TextBlockParam, []anthr
 			}
 			blocks := make([]anthropic.ContentBlockParamUnion, 0, len(seg.UserImages)+1)
 			for _, im := range seg.UserImages {
-				enc := base64.StdEncoding.EncodeToString(im.RawBytes)
+				enc := encodeImageBase64(im.RawBytes)
 				mt := im.MediaType
 				if strings.TrimSpace(mt) == "" {
 					mt = "image/jpeg"
@@ -131,9 +144,9 @@ func renderClaudeContext(ctx *ModelContext) ([]anthropic.TextBlockParam, []anthr
 				break
 			}
 			messages = append(messages, anthropic.NewUserMessage(blocks...))
-		case SegmentKindDeveloperContext:
+		case SegmentKindDeveloperContext, SegmentKindRetrievedContext:
 			messages = append(messages, anthropic.NewUserMessage(textBlockUnionWithOptionalCache(seg.Content, mark)))
-		case SegmentKindMood:
+		case SegmentKindMood, SegmentKindSkills, SegmentKindSkillsIndex:
 			messages = append(messages, anthropic.NewUserMessage(textBlockUnionWithOptionalCache(seg.Content, mark)))
 		case SegmentKindToolResult:
 			messages = append(messages, anthropic.NewUserMessage(textBlockUnionWithOptionalCache(seg.Content, mark)))
@@ -155,7 +168,7 @@ func claudeImageBlocksFromUserImages(images []UserMessageImage, leadingText stri
 		if strings.TrimSpace(mt) == "" {
 			mt = "image/jpeg"
 		}
-		imageBlocks = append(imageBlocks, anthropic.NewImageBlockBase64(mt, base64.StdEncoding.EncodeToString(im.RawBytes)))
+		imageBlocks = append(imageBlocks, anthropic.NewImageBlockBase64(mt, encodeImageBase64(im.RawBytes)))
 	}
 	if len(imageBlocks) == 0 {
 		return nil
@@ -237,14 +250,15 @@ func (m *ModelContext) BuildClaudeParamsWithMaxTokens(model string, maxTokens in
 	}
 }
 
-// ApplyZAIThinkingBudget enables an explicit GLM/z.ai thinking budget on params and
-// raises the output cap so reasoning plus answer both fit (see the ZAI* constants).
-// Callers apply this only on the zai path; on native Anthropic we set no thinking
-// param, so reasoning stays off. Mutates params in place.
-func ApplyZAIThinkingBudget(params *anthropic.MessageNewParams) {
+// ApplyZAIReasoningEffort bounds GLM/z.ai reasoning on params: it raises the output
+// cap to ReasoningMaxOutputTokens and sets output_config.effort (see the reasoning
+// constants for why effort, not a thinking budget). Callers apply this only on the zai
+// path; native Anthropic sets neither, so reasoning stays off there. Mutates params in
+// place; a nil params is a no-op.
+func ApplyZAIReasoningEffort(params *anthropic.MessageNewParams, effort anthropic.OutputConfigEffort) {
 	if params == nil {
 		return
 	}
-	params.MaxTokens = ZAIMaxOutputTokens
-	params.Thinking = anthropic.ThinkingConfigParamOfEnabled(ZAIThinkingBudgetTokens)
+	params.MaxTokens = ReasoningMaxOutputTokens
+	params.OutputConfig.Effort = effort
 }

@@ -18,15 +18,14 @@ export class ModeEditModalPage {
     this.backdrop = this.page.locator('.mode-modal-backdrop');
     this.panel = this.page.locator('.mode-modal');
     this.nameInput = this.page.getByPlaceholder('Mode name');
-    this.descriptionInput = this.page.getByPlaceholder('How should this mode feel? e.g. Concise, direct, no filler.');
+    this.descriptionInput = this.page.getByPlaceholder('e.g. Quick questions that need short, direct answers.');
     this.saveButton = this.panel.getByRole('button', { name: 'Save', exact: true });
-    this.closeButton = this.panel.getByRole('button', { name: 'Close modal' });
+    this.closeButton = this.panel.getByRole('button', { name: 'Close', exact: true });
     this.cancelButton = this.panel.getByRole('button', { name: 'Cancel', exact: true });
   }
 
   async navigateTo(): Promise<void> {
     await this.page.goto('/mode');
-    await this.shell.dismissAnnouncementIfPresent();
   }
 
   /** Opens the modal in create mode via the sidebar's "Create mode" quick action. */
@@ -140,11 +139,9 @@ export class ModeEditModalPage {
 
   /**
    * Associates a mode card (in the grid, not the edit modal) with a
-   * personality via its inline `app-mode-association-picker`. Scoped to the
-   * button role (its accessible name is actually "+ Add personality", the
-   * leading "+" glyph included) to avoid matching the `@empty`-state
-   * `<span>` placeholder, which shares the same "Add personality" text but
-   * isn't a button.
+   * personality via its inline `app-mode-association-picker`. The accessible
+   * name of the add button is actually "+ Add personality" (leading "+" glyph
+   * included); the substring match on "Add personality" covers it.
    */
   async addPersonality(modeName: string, personalityName: string): Promise<void> {
     // Same mobile off-canvas sidebar issue as openEdit() — see closeMobileSidebarIfOpen().

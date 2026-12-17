@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -15,6 +16,9 @@ import (
 
 	"github.com/google/uuid"
 	"go.uber.org/zap"
+
+	"github.com/theimaginaryfoundation/what-iff/internal/agentjobs/params"
+	"github.com/theimaginaryfoundation/what-iff/internal/modeltypes"
 )
 
 type fakeCreateAgentJobProvider struct {
@@ -24,6 +28,9 @@ type fakeCreateAgentJobProvider struct {
 
 func (f *fakeCreateAgentJobProvider) CreateAgentJob(ctx context.Context, userID uuid.UUID, jobModel models.AgentJob) (*models.AgentJob, error) {
 	f.lastJob = jobModel
+	if _, _, err := params.Prepare(jobModel.Prompt, jobModel.Parameters, jobModel.ParameterValues); err != nil {
+		return nil, err
+	}
 	if f.created != nil {
 		return f.created, nil
 	}
@@ -42,10 +49,10 @@ func (f *fakeCreateAgentJobProvider) GetAgentJob(ctx context.Context, userID, id
 func (f *fakeCreateAgentJobProvider) UpdateAgentJobTitle(ctx context.Context, userID, id uuid.UUID, title *string) (*models.AgentJob, error) {
 	return nil, errors.New("not implemented")
 }
-func (f *fakeCreateAgentJobProvider) UpdateAgentJobPrompt(ctx context.Context, userID, id uuid.UUID, prompt string) (*models.AgentJob, error) {
+func (f *fakeCreateAgentJobProvider) UpdateAgentJobParameters(ctx context.Context, userID, id uuid.UUID, patch models.AgentJobParametersPatch) (*models.AgentJob, error) {
 	return nil, errors.New("not implemented")
 }
-func (f *fakeCreateAgentJobProvider) UpdateAgentJobSchedule(ctx context.Context, userID, id uuid.UUID, scheduleInput string, scheduleType models.AgentJobScheduleType, schedule *string, runAt *time.Time, timezone string, nextRunAt *time.Time) (*models.AgentJob, error) {
+func (f *fakeCreateAgentJobProvider) UpdateAgentJobSchedule(ctx context.Context, userID, id uuid.UUID, sched models.AgentJobScheduleUpdate) (*models.AgentJob, error) {
 	return nil, errors.New("not implemented")
 }
 func (f *fakeCreateAgentJobProvider) UpdateAgentJobStatus(ctx context.Context, userID, id uuid.UUID, status models.AgentJobStatus, lastError string) (*models.AgentJob, error) {
@@ -139,3 +146,87 @@ func TestCreateAgentJob_RequiresPromptAndSchedule(t *testing.T) {
 }
 
 func strPtr(s string) *string { return &s }
+
+func (f *fakeCreateAgentJobProvider) SetAgentJobFollowUserTimezone(ctx context.Context, userID, id uuid.UUID, follow bool) (*models.AgentJob, error) {
+	return nil, errors.New("not implemented")
+}
+
+func TestCreateAgentJob_FollowUserTimezoneIsOffUnlessAsked(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		body string
+		want bool
+	}{
+		{body: `{"prompt":"Morning check-in","schedule_input":"every day at 8am"}`, want: false},
+		{body: `{"prompt":"Morning check-in","schedule_input":"every day at 8am","follow_user_timezone":true}`, want: true},
+	} {
+		provider := &fakeCreateAgentJobProvider{}
+		handler := NewHandler(provider, &fakeScheduleParser{}, nil, zap.NewNop())
+
+		req := httptest.NewRequest(http.MethodPost, "/agent-job", strings.NewReader(tc.body))
+		req = req.WithContext(context.WithValue(req.Context(), middleware.UserIDKey, uuid.New()))
+		rec := httptest.NewRecorder()
+		handler.CreateAgentJob(rec, req)
+
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("expected status %d, got %d: %s", http.StatusCreated, rec.Code, rec.Body.String())
+		}
+		if provider.lastJob.FollowUserTimezone != tc.want {
+			t.Fatalf("body %s: follow_user_timezone = %v, want %v", tc.body, provider.lastJob.FollowUserTimezone, tc.want)
+		}
+	}
+}
+
+func (f *fakeCreateAgentJobProvider) SetAgentJobNextRunAt(ctx context.Context, userID, id uuid.UUID, nextRunAt *time.Time) (*models.AgentJob, error) {
+	return nil, errors.New("not implemented")
+}
+
+func TestCreateAgentJob_Parameters(t *testing.T) {
+	t.Parallel()
+
+	post := func(t *testing.T, provider *fakeCreateAgentJobProvider, body string) *httptest.ResponseRecorder {
+		t.Helper()
+		handler := NewHandler(provider, &fakeScheduleParser{}, nil, zap.NewNop())
+		req := httptest.NewRequest(http.MethodPost, "/agent-job", bytes.NewReader([]byte(body)))
+		req = req.WithContext(context.WithValue(req.Context(), middleware.UserIDKey, uuid.New()))
+		rec := httptest.NewRecorder()
+		handler.CreateAgentJob(rec, req)
+		return rec
+	}
+
+	t.Run("definitions and values reach the datastore", func(t *testing.T) {
+		provider := &fakeCreateAgentJobProvider{}
+		rec := post(t, provider, `{"prompt":"News on {{topics}}","schedule_input":"daily",
+			"parameters":[{"name":"topics","type":"list"}],
+			"parameter_values":{"topics":["AI","climate"]}}`)
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("expected %d, got %d: %s", http.StatusCreated, rec.Code, rec.Body.String())
+		}
+		if len(provider.lastJob.Parameters) != 1 || provider.lastJob.Parameters[0].Type != modeltypes.JobParameterList {
+			t.Fatalf("parameters = %+v", provider.lastJob.Parameters)
+		}
+		if v := provider.lastJob.ParameterValues["topics"]; !v.List || len(v.Items) != 2 {
+			t.Fatalf("values = %+v", provider.lastJob.ParameterValues)
+		}
+	})
+
+	t.Run("undefined placeholder is a 400 with details", func(t *testing.T) {
+		rec := post(t, &fakeCreateAgentJobProvider{}, `{"prompt":"News on {{topics}}","schedule_input":"daily"}`)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("expected %d, got %d: %s", http.StatusBadRequest, rec.Code, rec.Body.String())
+		}
+		var resp struct {
+			Code    string `json:"code"`
+			Details struct {
+				Undefined []string `json:"undefined_placeholders"`
+			} `json:"details"`
+		}
+		if err := json.NewDecoder(rec.Body).Decode(&resp); err != nil {
+			t.Fatal(err)
+		}
+		if resp.Code != models.ErrCodeJobParametersInvalid || len(resp.Details.Undefined) != 1 || resp.Details.Undefined[0] != "topics" {
+			t.Fatalf("response = %+v", resp)
+		}
+	})
+}

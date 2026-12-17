@@ -19,9 +19,10 @@ type Chat struct {
 	// It is used by the checkpoint decision policy (postprocessing_policy.go) to determine *when* to
 	// trigger the next checkpoint based on message cadence.
 	CheckpointUserMessageCount int `json:"-"`
-	// LastCheckpointAt is the wall-clock time at which the last checkpoint was written. It is used as
-	// a DB range cursor to scope history fetches to the current checkpoint period (messages with
-	// sent_at >= LastCheckpointAt). Both this and CheckpointUserMessageCount are always written
+	// LastCheckpointAt is where the live history window starts after the last checkpoint: just after
+	// the last message its summary covers (not when the checkpoint finished; see
+	// agent.checkpointWindowStart). It is used as a DB range cursor to scope history fetches to the
+	// current checkpoint period (messages with sent_at >= LastCheckpointAt). Both this and CheckpointUserMessageCount are always written
 	// atomically in UpdateChatCheckpointStateAndClearResponseID — they represent the same event and
 	// will never drift relative to each other.
 	LastCheckpointAt *time.Time `json:"-"`
@@ -32,14 +33,24 @@ type Chat struct {
 	Tags             []string   `json:"tags,omitempty"`
 	// IsFavorite is nil when the field was not provided (PATCH semantics).
 	// When non-nil, it reflects an explicit true/false from the caller.
-	IsFavorite      *bool     `json:"is_favorite,omitempty"`
+	IsFavorite *bool `json:"is_favorite,omitempty"`
+	// VoiceAutoplay overrides the personality's voice autoplay for this chat (ADR 0x052 §9):
+	// nil follows the personality. Set on its own route.
+	VoiceAutoplay   *bool     `json:"voice_autoplay"`
 	PersonalityID   uuid.UUID `json:"personality_id"`
 	PersonalityName string    `json:"personality_name,omitempty"`
 	// PersonalityExpressionsEnabled is populated from the personality edge on GetChat
 	// (not stored on the chat row). Defaults to true when no personality is assigned.
-	PersonalityExpressionsEnabled bool   `json:"-"`
-	SystemPrompt                  string `json:"-"`
-	Scratchpad                    string `json:"-"`
+	PersonalityExpressionsEnabled bool `json:"-"`
+	// ContextDepth overrides the personality's context depth for this chat (ADR 0x056); nil
+	// follows the personality. SetContextDepth marks it as sent on an update (nil then clears).
+	ContextDepth    *ContextDepth `json:"context_depth"`
+	SetContextDepth bool          `json:"-"`
+	// PersonalityContextDepth is the personality's context depth, populated from the personality
+	// edge on GetChat (not stored on the chat row). See EffectiveContextDepth.
+	PersonalityContextDepth *ContextDepth `json:"-"`
+	SystemPrompt            string        `json:"-"`
+	Scratchpad              string        `json:"-"`
 	// ActiveMoodID is the effective mood currently used for response generation.
 	ActiveMoodID *uuid.UUID `json:"active_mood_id,omitempty"`
 	// IsAutoMood controls mood selection policy (true = auto, false = manually pinned mood).
@@ -51,12 +62,32 @@ type Chat struct {
 	Source *string `json:"-"`
 	// ImportHash is the per-conversation dedup key used by the import pipeline. Internal-only; not exposed in JSON.
 	ImportHash *string `json:"-"`
+	// ContextScope is how much of the account the chat may read (ContextScope). A sandbox cannot
+	// read anything outside itself (memories other than those created in it, other conversations,
+	// the personality scratchpad, account-wide files, jobs, skills or personalities), writes only
+	// Chat-scoped memories, and starts with its heavier tools off and no connectors. It is chosen
+	// when the chat is created: a chat can leave the sandbox later, never enter one. CreateChat
+	// applies it; UpdateChat applies it only when SetContextScope is true. Empty reads as account.
+	ContextScope ContextScope `json:"context_scope"`
+	// SetContextScope marks ContextScope as an explicit change on UpdateChat. Internal writers
+	// (turn bookkeeping, naming) save a copy of the chat they loaded at the start of the turn;
+	// without this flag they cannot write back a stale value over a change the user made while
+	// the turn ran. Only the chat HTTP handlers set it.
+	SetContextScope bool `json:"-"`
 	// RehydrationState tracks lazy summarization of imported threads on unarchive:
 	// "" (none) / "pending" / "processing" / "ready" / "failed". Surfaced read-only so the UI can
 	// show a "preparing thread" affordance while the summary is generated.
-	RehydrationState string    `json:"rehydration_state,omitempty"`
-	CreatedAt        time.Time `json:"created_at"`
-	UpdatedAt        time.Time `json:"updated_at"`
+	RehydrationState string `json:"rehydration_state,omitempty"`
+	// TurnSettingValues are the thread's reasoning effort and agent loop (ADR 0x026), seeded at
+	// creation from the personality or account default and thread-local after. CreateChat
+	// applies them as given (nil seeds); UpdateChat writes each only when its Set flag is true.
+	TurnSettingValues
+	// SetReasoningEffort / SetAgentLoop mark an explicit change on UpdateChat, for the same reason
+	// as SetContextScope. Only the chat HTTP handlers set them.
+	SetReasoningEffort bool      `json:"-"`
+	SetAgentLoop       bool      `json:"-"`
+	CreatedAt          time.Time `json:"created_at"`
+	UpdatedAt          time.Time `json:"updated_at"`
 	// IsFirstChat is an internal-only flag set by CreateChat to indicate whether
 	// this row is the user's first chat at creation time.
 	IsFirstChat bool `json:"-"`
@@ -64,6 +95,13 @@ type Chat struct {
 	// and message this chat diverged from. Nil for non-branch threads; the parent may be deleted.
 	ForkedFromChatID    *uuid.UUID `json:"forked_from_chat_id,omitempty"`
 	ForkedFromMessageID *uuid.UUID `json:"forked_from_message_id,omitempty"`
+}
+
+// IsSandboxed reports whether the chat is a sandbox. Every sandbox rule asks this one accessor
+// (or the helpers built on it), so the boundary can later be redefined, for example as a project,
+// without touching the call sites.
+func (c *Chat) IsSandboxed() bool {
+	return c != nil && c.ContextScope == ContextScopeSandbox
 }
 
 // ChatFilters defines filters for listing chats

@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/openai/openai-go/v3/responses"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"github.com/theimaginaryfoundation/what-iff/internal/agent/provider"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"go.uber.org/zap"
@@ -31,7 +32,7 @@ func TestOpenAIAdapterAppendToolResults(t *testing.T) {
 			},
 			expectedCount: 1,
 			validateMessages: func(t *testing.T, messages []responses.ResponseInputItemUnionParam) {
-				assert.Equal(t, "call1", messages[0].OfFunctionCallOutput.CallID)
+				assert.Equal(t, "call1", messages[0].OfFunctionCallOutput.CallID.Value)
 				assert.Equal(t, `{"result": "success"}`, messages[0].OfFunctionCallOutput.Output.OfString.Value)
 			},
 		},
@@ -42,7 +43,7 @@ func TestOpenAIAdapterAppendToolResults(t *testing.T) {
 			},
 			expectedCount: 1,
 			validateMessages: func(t *testing.T, messages []responses.ResponseInputItemUnionParam) {
-				assert.Equal(t, "call2", messages[0].OfFunctionCallOutput.CallID)
+				assert.Equal(t, "call2", messages[0].OfFunctionCallOutput.CallID.Value)
 				assert.Equal(t, `{"message":"Tool executed successfully with no output"}`, messages[0].OfFunctionCallOutput.Output.OfString.Value)
 			},
 		},
@@ -53,7 +54,7 @@ func TestOpenAIAdapterAppendToolResults(t *testing.T) {
 			},
 			expectedCount: 1,
 			validateMessages: func(t *testing.T, messages []responses.ResponseInputItemUnionParam) {
-				assert.Equal(t, "call3", messages[0].OfFunctionCallOutput.CallID)
+				assert.Equal(t, "call3", messages[0].OfFunctionCallOutput.CallID.Value)
 				assert.Equal(t, "tool execution failed", messages[0].OfFunctionCallOutput.Output.OfString.Value)
 			},
 		},
@@ -64,7 +65,7 @@ func TestOpenAIAdapterAppendToolResults(t *testing.T) {
 			},
 			expectedCount: 1,
 			validateMessages: func(t *testing.T, messages []responses.ResponseInputItemUnionParam) {
-				assert.Equal(t, "call4", messages[0].OfFunctionCallOutput.CallID)
+				assert.Equal(t, "call4", messages[0].OfFunctionCallOutput.CallID.Value)
 				assert.Equal(t, "unknown error occurred", messages[0].OfFunctionCallOutput.Output.OfString.Value)
 			},
 		},
@@ -77,13 +78,13 @@ func TestOpenAIAdapterAppendToolResults(t *testing.T) {
 			},
 			expectedCount: 3,
 			validateMessages: func(t *testing.T, messages []responses.ResponseInputItemUnionParam) {
-				assert.Equal(t, "call5", messages[0].OfFunctionCallOutput.CallID)
+				assert.Equal(t, "call5", messages[0].OfFunctionCallOutput.CallID.Value)
 				assert.Equal(t, `{"status": "ok"}`, messages[0].OfFunctionCallOutput.Output.OfString.Value)
 
-				assert.Equal(t, "call6", messages[1].OfFunctionCallOutput.CallID)
+				assert.Equal(t, "call6", messages[1].OfFunctionCallOutput.CallID.Value)
 				assert.Equal(t, "failed", messages[1].OfFunctionCallOutput.Output.OfString.Value)
 
-				assert.Equal(t, "call7", messages[2].OfFunctionCallOutput.CallID)
+				assert.Equal(t, "call7", messages[2].OfFunctionCallOutput.CallID.Value)
 				assert.Equal(t, `{"message":"Tool executed successfully with no output"}`, messages[2].OfFunctionCallOutput.Output.OfString.Value)
 			},
 		},
@@ -207,7 +208,7 @@ func TestExecuteToolUseWithRecovery_RecoversPanics(t *testing.T) {
 		Input: args,
 	}
 
-	result, attachments := a.executeToolUseWithRecovery(ctx, &chatContext{}, use)
+	result, attachments, _ := a.executeToolUseWithRecovery(ctx, offering(&chatContext{}, "create_agent_job"), use)
 	assert.True(t, result.IsErr)
 	assert.Contains(t, result.Output, `tool "create_agent_job" encountered an internal error`)
 	assert.Contains(t, result.Output, "panic-tool-id")
@@ -263,9 +264,39 @@ func TestExecuteToolUses_NotifiesPerToolGeneratedAttachments(t *testing.T) {
 	uses := []provider.ToolUse{
 		{ID: "u1", Name: "fake_tool", Input: []byte(`{}`)},
 	}
-	ctx := &chatContext{chat: chat}
+	ctx := offering(&chatContext{chat: chat}, "fake_tool")
 
-	_, _, attachments := a.executeToolUses(context.Background(), ctx, uses)
+	_, _, attachments := a.executeToolUses(context.Background(), ctx, 0, uses)
 	assert.NotEmpty(t, attachments)
 	assert.Equal(t, []string{"fake_tool"}, seen)
+}
+
+// A file a tool only fetched for the model to look at (find_context's fetch mode) reaches the model
+// and is handed on with the reply's attachments, still marked ContextOnly, so saveAgentResponse
+// can show it to the person as a reference instead of a fresh copy.
+func TestExecuteToolUses_PassesContextOnlyAttachmentsOnStillMarked(t *testing.T) {
+	prevExtra := extraToolHandlersForChat
+	t.Cleanup(func() { extraToolHandlersForChat = prevExtra })
+	extraToolHandlersForChat = func(_ *Agent, _ *models.Chat) map[string]ExtraToolHandler {
+		return map[string]ExtraToolHandler{
+			"fake_fetch": func(context.Context, []byte) (string, []*models.FileAttachment, error) {
+				return `{"ok":true}`, []*models.FileAttachment{
+					{Name: "owner-photo.png", FileType: "image/png", FileContent: "aGk=", ContextOnly: true},
+					{Name: "made.png", FileType: "image/png", FileContent: "aGk="},
+				}, nil
+			},
+		}
+	}
+	a := &Agent{logger: zap.NewNop()}
+	chat := &models.Chat{ID: uuid.New(), UserID: uuid.New(), PersonalityID: uuid.New()}
+	ctx := offering(&chatContext{chat: chat}, "fake_fetch")
+
+	results, _, attachments := a.executeToolUses(context.Background(), ctx, 0, []provider.ToolUse{{ID: "u1", Name: "fake_fetch", Input: []byte(`{}`)}})
+	require.Len(t, attachments, 2, "the person sees what the model saw")
+	assert.Equal(t, "owner-photo.png", attachments[0].Name)
+	assert.True(t, attachments[0].ContextOnly)
+	assert.Equal(t, "made.png", attachments[1].Name)
+	assert.False(t, attachments[1].ContextOnly)
+	require.Len(t, results, 1)
+	assert.Len(t, results[0].Images, 2, "the model still sees both")
 }

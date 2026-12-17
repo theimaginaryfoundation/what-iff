@@ -3,10 +3,21 @@ import { ChangeDetectionStrategy, Component, computed, input, output } from '@an
 import { RouterLink } from '@angular/router';
 
 import { MemoryMergeEvent } from '../../../core/models/memory.model';
-import { associationLabel, MemoryCardVm } from '../helpers/memory-vm.helpers';
+import {
+  associationLabel,
+  levelDescription,
+  MOVE_ACTION_HINT,
+  MemoryCardVm,
+  mergeTypeDescription,
+  mergeTypeLabel,
+  VERIFIED_HINT,
+} from '../helpers/memory-vm.helpers';
 import { MemoryPersonalityOption } from './memory-form.component';
+import { MemoryProvenanceBadgeComponent } from './memory-provenance-badge.component';
 import { StarIconComponent } from '../../../shared/ui/icons/icons';
 import { TooltipDirective } from '../../../shared/ui/tooltip/tooltip.directive';
+import { EntityLinkTextComponent } from '../../../shared/ui/entity-link-text/entity-link-text.component';
+import { HelpHintComponent } from '../../../shared/ui/help-hint/help-hint.component';
 import { PersonaAccentScopeComponent } from '../../personality/picker/persona-accent-scope.component';
 import { PersonaCoverComponent } from '../../personality/picker/persona-cover.component';
 
@@ -15,9 +26,12 @@ import { PersonaCoverComponent } from '../../personality/picker/persona-cover.co
   standalone: true,
   imports: [
     DatePipe,
+    EntityLinkTextComponent,
     RouterLink,
+    MemoryProvenanceBadgeComponent,
     StarIconComponent,
     TooltipDirective,
+    HelpHintComponent,
     PersonaAccentScopeComponent,
     PersonaCoverComponent,
   ],
@@ -54,16 +68,13 @@ export class MemoryFocusPanelComponent {
   });
   readonly mergedFromIds = computed(() => this.memory().mergedFromIds);
 
-  mergeTypeLabel(event: MemoryMergeEvent): string {
-    switch (event.merge_type) {
-      case 'link':
-        return 'Linked related memories';
-      case 'fold_live':
-        return 'Memories merged';
-      default:
-        return 'Created from batch';
-    }
-  }
+  readonly mergeTypeLabel = mergeTypeLabel;
+  readonly mergeTypeDescription = mergeTypeDescription;
+  readonly verifiedHint = VERIFIED_HINT;
+  readonly levelHint = computed(() => levelDescription(this.memory().level));
+  readonly moveHint = MOVE_ACTION_HINT;
+  /** The thread a global/personality memory came from (its provenance); a thread memory's is its scope chip. */
+  readonly sourceThreadName = computed(() => (this.memory().level === 'thread' ? null : this.memory().chatName));
 
   sourceCount(event: MemoryMergeEvent): number {
     const fromMembers = event.source_members?.length ?? 0;

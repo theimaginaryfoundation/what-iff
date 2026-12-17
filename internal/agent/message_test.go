@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/theimaginaryfoundation/what-iff/internal/agent/provider"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
+	"github.com/theimaginaryfoundation/what-iff/internal/telemetry"
 	"go.uber.org/zap"
 )
 
@@ -43,11 +44,35 @@ func TestRecoverAsyncMessageJob_NoPanicIsNoop(t *testing.T) {
 	require.NoError(t, mock.ExpectationsWereMet())
 }
 
-// Test buildAttachmentLabels function
-func TestBuildAttachmentLabels_EmptyAttachments(t *testing.T) {
-	attachments := []*models.FileAttachment{}
-	labels := buildAttachmentLabels(attachments)
-	assert.Empty(t, labels, "Empty attachments should return empty labels")
+// TestRunAsyncChatMessageJob_ContainsPanic covers the goroutine body that both a new send and a
+// retry run their turn in: a panicking turn must be contained (not crash the process), still
+// release the job's cancel registration, and be recorded as a panic job outcome.
+func TestRunAsyncChatMessageJob_ContainsPanic(t *testing.T) {
+	for _, action := range []string{"processing", "retry"} {
+		t.Run(action, func(t *testing.T) {
+			ds, _, cleanup := newTestDatastore(t)
+			defer cleanup()
+			a, tm := newMetricsAgent(t)
+			a.ds = ds
+			a.runningJobCancels = map[uuid.UUID]runningJobCancel{}
+			job := &models.Job{ID: uuid.New(), UserID: uuid.New(), JobType: JobTypeChatMessage}
+			runCtx, cancel := context.WithCancel(context.Background())
+			a.registerRunningJobCancel(job.ID, job.UserID, cancel)
+
+			require.NotPanics(t, func() {
+				a.runAsyncChatMessageJob(runCtx, cancel, job, uuid.New(), action, func() error {
+					panic("boom in retried turn")
+				})
+			})
+			require.ErrorIs(t, runCtx.Err(), context.Canceled, "run context is released")
+			a.runningJobCancelsMu.Lock()
+			_, stillRegistered := a.runningJobCancels[job.ID]
+			a.runningJobCancelsMu.Unlock()
+			require.False(t, stillRegistered, "job's cancel is unregistered")
+			require.Equal(t, uint64(1), tm.HistogramCount(t, telemetry.JobDuration.Name,
+				telemetry.AttrJobType.String(JobTypeChatMessage), telemetry.AttrOutcome.String(telemetry.JobOutcomePanic)))
+		})
+	}
 }
 
 func TestCancelledInputTokensForBilling_UsesProviderUsage(t *testing.T) {
@@ -166,6 +191,15 @@ func TestAssertGenerationProducedOutput(t *testing.T) {
 		require.Contains(t, err.Error(), "cut off")
 	})
 
+	// Chat Completions providers (Xiaomi MiMo) report it as finish_reason "length".
+	t.Run("chat completions length truncation uses the truncation message", func(t *testing.T) {
+		err := a.assertGenerationProducedOutput("xiaomi", chatCtx,
+			&provider.GenerateResponse{ID: "msg_1d", StopReason: "length", OutputTokens: 16384}, nil)
+
+		require.Error(t, err)
+		require.Contains(t, err.Error(), "cut off")
+	})
+
 	// A non-truncation empty turn (extraction dropped the text, or nothing came back) keeps
 	// the diagnostic dump: the two fields that separate those causes are the whole value.
 	t.Run("non-truncation empty turn keeps the diagnostic message", func(t *testing.T) {
@@ -206,6 +240,15 @@ func TestAssertGenerationProducedOutput(t *testing.T) {
 			[]*models.FileAttachment{{Name: "image.png", FileType: "image/png"}})
 
 		require.NoError(t, err)
+	})
+
+	// A file the model only fetched to look at is not something it produced.
+	t.Run("a fetched file alone does not count as output", func(t *testing.T) {
+		err := a.assertGenerationProducedOutput("anthropic", chatCtx,
+			&provider.GenerateResponse{ID: "msg_5b", StopReason: "end_turn"},
+			[]*models.FileAttachment{{Name: "portrait.png", FileType: "image/png", ContextOnly: true}})
+
+		require.Error(t, err)
 	})
 
 	t.Run("nil attachment entries do not count as output", func(t *testing.T) {
@@ -253,54 +296,6 @@ func TestRunGeneration_FailsTurnOnEmptyModelResponse(t *testing.T) {
 	require.Nil(t, result)
 }
 
-func TestBackfillSummaryMemoriesSkipsWithoutMemoryTool(t *testing.T) {
-	a := &Agent{logger: zap.NewNop()}
-
-	stats := a.BackfillSummaryMemories(context.Background(), 10)
-
-	assert.Equal(t, 0, stats.Processed)
-	assert.Equal(t, 1, stats.Skipped)
-	assert.Equal(t, 0, stats.Failed)
-}
-
-func TestBuildAttachmentLabels_AttachmentsWithoutFileID(t *testing.T) {
-	attachments := []*models.FileAttachment{
-		{Name: "document.pdf", FileID: nil},
-		{Name: "image.png", FileID: nil},
-	}
-	labels := buildAttachmentLabels(attachments)
-	assert.Empty(t, labels, "Attachments without FileID should not generate labels")
-}
-
-func TestBuildAttachmentLabels_AttachmentsWithFileID(t *testing.T) {
-	fileID1 := "file-123"
-	fileID2 := "file-456"
-	attachments := []*models.FileAttachment{
-		{Name: "document.pdf", FileID: &fileID1},
-		{Name: "image.png", FileID: &fileID2},
-	}
-
-	labels := buildAttachmentLabels(attachments)
-
-	assert.Len(t, labels, 2, "Should generate 2 labels")
-	assert.Equal(t, "document.pdf (file_id: file-123)", labels[0])
-	assert.Equal(t, "image.png (file_id: file-456)", labels[1])
-}
-
-func TestBuildAttachmentLabels_MixedAttachments(t *testing.T) {
-	fileID1 := "file-123"
-	attachments := []*models.FileAttachment{
-		{Name: "document.pdf", FileID: &fileID1},
-		{Name: "image.png", FileID: nil},
-		{Name: "data.csv", FileID: nil},
-	}
-
-	labels := buildAttachmentLabels(attachments)
-
-	assert.Len(t, labels, 1, "Should only generate label for attachment with FileID")
-	assert.Equal(t, "document.pdf (file_id: file-123)", labels[0])
-}
-
 // Test appendMemoryMessages function
 func TestAppendMemoryMessages_NoMemories(t *testing.T) {
 	var messages []responses.ResponseInputItemUnionParam
@@ -344,55 +339,6 @@ func TestAppendMemoryMessages_PreservesExistingMessages(t *testing.T) {
 	result := appendMemoryMessages(existingMessages, memories)
 
 	assert.Len(t, result, 2, "Should preserve existing messages and add memory message")
-}
-
-// Test appendAttachmentMessages function
-func TestAppendAttachmentMessages_NoAttachments(t *testing.T) {
-	var messages []responses.ResponseInputItemUnionParam
-	attachments := []*models.FileAttachment{}
-
-	result := appendAttachmentMessages(messages, attachments)
-
-	assert.Empty(t, result, "Should return empty when no attachments with FileID")
-}
-
-func TestAppendAttachmentMessages_AttachmentsWithoutFileID(t *testing.T) {
-	var messages []responses.ResponseInputItemUnionParam
-	attachments := []*models.FileAttachment{
-		{Name: "document.pdf", FileID: nil},
-	}
-
-	result := appendAttachmentMessages(messages, attachments)
-
-	assert.Empty(t, result, "Should not add message when attachments lack FileID")
-}
-
-func TestAppendAttachmentMessages_AttachmentsWithFileID(t *testing.T) {
-	var messages []responses.ResponseInputItemUnionParam
-	fileID1 := "file-123"
-	fileID2 := "file-456"
-	attachments := []*models.FileAttachment{
-		{Name: "document.pdf", FileID: &fileID1},
-		{Name: "image.png", FileID: &fileID2},
-	}
-
-	result := appendAttachmentMessages(messages, attachments)
-
-	assert.Len(t, result, 1, "Should add one message for attachments")
-}
-
-func TestAppendAttachmentMessages_PreservesExistingMessages(t *testing.T) {
-	existingMessages := []responses.ResponseInputItemUnionParam{
-		responses.ResponseInputItemParamOfMessage("Existing message", provider.RoleUser),
-	}
-	fileID := "file-123"
-	attachments := []*models.FileAttachment{
-		{Name: "document.pdf", FileID: &fileID},
-	}
-
-	result := appendAttachmentMessages(existingMessages, attachments)
-
-	assert.Len(t, result, 2, "Should preserve existing messages and add attachment message")
 }
 
 func TestMemoryToolCallsForChatContext_MemoryEnrichmentFailed(t *testing.T) {
@@ -446,9 +392,28 @@ func TestGetMemoriesBestEffort_DegradesOnError(t *testing.T) {
 		},
 	}
 
-	memories, liveMemories, failed := a.getMemoriesBestEffort(context.Background(), uuid.New(), uuid.New(), uuid.New(), "hi")
+	memories, liveMemories, userNameLine, failed := a.getMemoriesBestEffort(context.Background(), uuid.New(), uuid.New(), uuid.New(), "hi", false)
 	assert.True(t, failed)
 	assert.Equal(t, []string{}, memories)
+	assert.Nil(t, liveMemories)
+	assert.Empty(t, userNameLine, "a failed retrieval records no user-name line")
+}
+
+func TestGetMemoriesBestEffort_KeepsTheTurnsOwnLinesOnError(t *testing.T) {
+	t.Parallel()
+
+	a := &Agent{
+		logger: zap.NewNop(),
+		testHooks: agentTestHooks{
+			GetMemoriesOverride: func(ctx context.Context, userID uuid.UUID, chatID uuid.UUID, personalityID uuid.UUID, userMessage string) ([]string, error) {
+				return []string{"The user's name is sam"}, fmt.Errorf("no key for the memory model")
+			},
+		},
+	}
+
+	memories, liveMemories, _, failed := a.getMemoriesBestEffort(context.Background(), uuid.New(), uuid.New(), uuid.New(), "hi", false)
+	assert.True(t, failed, "the memories still failed to load")
+	assert.Equal(t, []string{"The user's name is sam"}, memories)
 	assert.Nil(t, liveMemories)
 }
 
@@ -464,8 +429,9 @@ func TestGetMemoriesBestEffort_PassesThroughOnSuccess(t *testing.T) {
 		},
 	}
 
-	memories, liveMemories, failed := a.getMemoriesBestEffort(context.Background(), uuid.New(), uuid.New(), uuid.New(), "hi")
+	memories, liveMemories, userNameLine, failed := a.getMemoriesBestEffort(context.Background(), uuid.New(), uuid.New(), uuid.New(), "hi", false)
 	assert.False(t, failed)
 	assert.Equal(t, []string{"m1"}, memories)
 	assert.Nil(t, liveMemories)
+	assert.Empty(t, userNameLine, "the test override adds no user-name line")
 }

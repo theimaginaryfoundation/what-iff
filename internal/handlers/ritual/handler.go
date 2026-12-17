@@ -1,54 +1,35 @@
 package ritual
 
 import (
-	"context"
-
-	"github.com/google/uuid"
 	"github.com/gorilla/mux"
 	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
-	"github.com/theimaginaryfoundation/what-iff/internal/models"
+	"github.com/theimaginaryfoundation/what-iff/internal/storage"
 	"go.uber.org/zap"
 )
 
-// bindingStore defines the datastore operations for system ritual bindings.
-// Used for testability; *datastore.Datastore implements this interface.
-type bindingStore interface {
-	GetSystemBindingsForUser(ctx context.Context, userID uuid.UUID) ([]*models.SystemRitualBinding, error)
-	UpsertSystemBinding(ctx context.Context, userID, ritualID uuid.UUID, hotkeys string) (*models.SystemRitualBinding, error)
-	DeleteSystemBinding(ctx context.Context, userID, ritualID uuid.UUID) error
-}
-
 type Handler struct {
-	ds      *datastore.Datastore
-	binding bindingStore // if non-nil, used for binding ops; else ds
-	logger  *zap.Logger
+	ds *datastore.Datastore
+	// files holds skill bundle files (ADR 0x035 §3); nil when the deployment has no object store,
+	// in which case bundle files cannot be stored and import keeps the text only.
+	files  storage.FileStore
+	logger *zap.Logger
 }
 
-func NewHandler(ds *datastore.Datastore, logger *zap.Logger) *Handler {
-	return &Handler{ds: ds, binding: ds, logger: logger}
-}
-
-// getBindingStore returns the store to use for binding operations.
-func (h *Handler) getBindingStore() bindingStore {
-	if h.binding != nil {
-		return h.binding
-	}
-	return h.ds
+func NewHandler(ds *datastore.Datastore, files storage.FileStore, logger *zap.Logger) *Handler {
+	return &Handler{ds: ds, files: files, logger: logger}
 }
 
 func (h *Handler) RegisterRoutes(router *mux.Router) {
 	ritualRouter := router.PathPrefix("/ritual").Subrouter()
 
-	// Specific routes first (before routes with path variables)
-	ritualRouter.HandleFunc("/system", h.ListSystemRituals).Methods("GET")
-
 	ritualRouter.HandleFunc("", h.ListRituals).Methods("GET")
 	ritualRouter.HandleFunc("", h.CreateRitual).Methods("POST")
+	ritualRouter.HandleFunc("/import", h.ImportRitual).Methods("POST")
+	ritualRouter.HandleFunc("/{id}/export", h.ExportRitual).Methods("GET")
+	ritualRouter.HandleFunc("/{id}/files", h.ListSkillFiles).Methods("GET")
+	ritualRouter.HandleFunc("/{id}/files", h.UploadSkillFile).Methods("POST")
+	ritualRouter.HandleFunc("/{id}/files/{fileId}", h.DeleteSkillFile).Methods("DELETE")
 	ritualRouter.HandleFunc("/{id}", h.GetRitual).Methods("GET")
-	// System ritual binding endpoints (per-user)
-	ritualRouter.HandleFunc("/{id}/binding", h.GetBinding).Methods("GET")
-	ritualRouter.HandleFunc("/{id}/binding", h.UpsertBinding).Methods("PUT")
-	ritualRouter.HandleFunc("/{id}/binding", h.DeleteBinding).Methods("DELETE")
 	ritualRouter.HandleFunc("/{id}", h.UpdateRitual).Methods("PUT")
 	ritualRouter.HandleFunc("/{id}", h.DeleteRitual).Methods("DELETE")
 }

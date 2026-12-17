@@ -8,22 +8,30 @@ import { fromEvent } from 'rxjs';
 import { MemoryService } from '../../core/services/memory.service';
 import { MemoryViewService } from '../../core/services/memory-view.service';
 import { PersonalityService } from '../../core/services/personality.service';
-import { MemoryMergeEvent, MemorySort } from '../../core/models/memory.model';
-import { toMemoryCardVm } from './helpers/memory-vm.helpers';
+import { Memory, MemoryMergeEvent, MemoryScopeMoveInput, MemorySort } from '../../core/models/memory.model';
+import { GLOBAL_SCOPE_LABEL, toMemoryCardVm } from './helpers/memory-vm.helpers';
 import {
   parseQueryParams,
   serializeFilters,
   normalizeDateRange,
   GLOBAL_PERSONALITY_FILTER,
   MemoryViewFilters,
+  MemoryProvenanceFilter,
   MemoryStatusFilter,
 } from './helpers/memory-filter.helpers';
 import { MemoryPersonalityOption } from './components/memory-form.component';
 import { MemoryCardGridComponent } from './components/memory-card-grid.component';
 import { MemoryFocusPanelComponent } from './components/memory-focus-panel.component';
+import { MemoryScopeDialogComponent } from './components/memory-scope-dialog.component';
 import { DeleteMemoryModalComponent } from './components/delete-memory-modal.component';
+import { MemoryCreateDialogComponent, MemoryCreateLevel } from './components/memory-create-dialog.component';
+import { MemoryBulkImportDialogComponent } from './components/memory-bulk-import-dialog.component';
+import { ButtonComponent } from '../../shared/ui/button/button.component';
+import { EntityListComponent } from './components/entity-list.component';
 import { ModalComponent } from '../../shared/ui/modal/modal.component';
+import { TooltipDirective } from '../../shared/ui/tooltip/tooltip.directive';
 import { CalendarIconComponent, ChevDownIconComponent, SearchIconComponent } from '../../shared/ui/icons/icons';
+import { CheckboxComponent } from '../../shared/ui/checkbox/checkbox.component';
 
 /** Matches memories-list-tab SCSS: rail beside list at >960px, modal below. */
 const DESKTOP_FOCUS_QUERY = '(min-width: 961px)';
@@ -32,14 +40,21 @@ const DESKTOP_FOCUS_QUERY = '(min-width: 961px)';
   selector: 'app-memories-list-tab',
   standalone: true,
   imports: [
+    ButtonComponent,
+    CheckboxComponent,
     FormsModule,
     MemoryCardGridComponent,
     MemoryFocusPanelComponent,
+    MemoryScopeDialogComponent,
     DeleteMemoryModalComponent,
+    MemoryCreateDialogComponent,
+    MemoryBulkImportDialogComponent,
+    EntityListComponent,
     ModalComponent,
     CalendarIconComponent,
     ChevDownIconComponent,
     SearchIconComponent,
+    TooltipDirective,
   ],
   templateUrl: './memories-list-tab.component.html',
   styleUrl: './memories-list-tab.component.scss',
@@ -59,6 +74,10 @@ export class MemoriesListTabComponent implements OnInit {
   readonly deleteTargetIds = signal<string[]>([]);
   readonly moveMenuOpen = signal(false);
   readonly moveTargetIds = signal<string[]>([]);
+  /** Reasons the server gave for moves it refused; the other memories moved. */
+  readonly moveErrors = signal<string[]>([]);
+  /** The memories being moved into a thread (MemoryScopeDialogComponent). */
+  readonly threadDialogMemories = signal<Memory[] | null>(null);
   readonly searchDraft = signal('');
   readonly pinUpdatingId = signal<string | null>(null);
   readonly focusedId = signal<string | null>(null);
@@ -66,6 +85,8 @@ export class MemoriesListTabComponent implements OnInit {
   readonly mergeEventsLoading = signal(false);
   readonly dateRangeError = signal<string | null>(null);
   readonly isDesktopFocusLayout = signal(this.readDesktopFocusLayout());
+  readonly createOpen = signal(false);
+  readonly bulkImportOpen = signal(false);
   private mergeEventsLoaded = false;
 
   readonly filters = this.view.filters;
@@ -78,6 +99,12 @@ export class MemoriesListTabComponent implements OnInit {
   readonly selectedCount = this.view.selectedCount;
   readonly allSelected = this.view.allSelected;
   readonly globalPersonalityFilter = GLOBAL_PERSONALITY_FILTER;
+  readonly globalScopeLabel = GLOBAL_SCOPE_LABEL;
+  readonly provenanceFilterHint = computed(() =>
+    this.filters().provenance === 'external'
+      ? 'Memories learned from other people in Discord, Buzz or Slack threads (unverified)'
+      : 'Filter by where memories came from: yours, or learned from other people in Discord, Buzz or Slack threads',
+  );
   readonly deleting = this.view.deleting;
   readonly mutating = this.view.mutating;
 
@@ -96,6 +123,9 @@ export class MemoriesListTabComponent implements OnInit {
   readonly statusFilter = computed(() => this.filters().status);
   readonly isArchivedView = computed(() => this.statusFilter() === 'inactive');
   readonly isSummariesView = computed(() => this.statusFilter() === 'summaries');
+  readonly isEntitiesView = computed(() => this.statusFilter() === 'entities');
+  /** The entity a followed [[Name]] link asks for (?status=entities&entity=Name), searched for in Entities. */
+  readonly entityLinkQuery = signal('');
   readonly isThreadView = computed(() => this.filters().scope === 'chat');
   readonly countLabel = computed(() => {
     const n = this.totalCount();
@@ -103,6 +133,15 @@ export class MemoriesListTabComponent implements OnInit {
       return `${n} summar${n === 1 ? 'y' : 'ies'}`;
     }
     return `${n} memor${n === 1 ? 'y' : 'ies'}`;
+  });
+  /** The create dialog starts where the list is looking: a filtered personality, or the Thread tab. */
+  readonly createInitialLevel = computed<MemoryCreateLevel>(() => {
+    if (this.isThreadView()) return 'thread';
+    return this.createInitialPersonalityId() ? 'personality' : 'global';
+  });
+  readonly createInitialPersonalityId = computed(() => {
+    const personalityId = this.filters().personalityId;
+    return personalityId && personalityId !== GLOBAL_PERSONALITY_FILTER ? personalityId : null;
   });
   readonly showDesktopFocusRail = computed(() => !!this.focusedMemory() && this.isDesktopFocusLayout());
   readonly showMobileFocusModal = computed(() => !!this.focusedMemory() && !this.isDesktopFocusLayout());
@@ -131,9 +170,45 @@ export class MemoriesListTabComponent implements OnInit {
       const parsed = parseQueryParams(params);
       const page = parsePage(params['page']);
       this.searchDraft.set(parsed.query);
+      this.entityLinkQuery.set(String(params['entity'] ?? '').trim());
       this.dateRangeError.set(null);
       this.view.applyFilters(parsed, page);
+      // The sidebar's "Add memory" links here with ?create=1 (merged into whatever was showing, so
+      // possibly another Memory Manager tab, which the shell overrides while the flag is set). Open the
+      // form once, then drop the flag and the tab in one navigation so this tab stays in view.
+      if (String(params['create'] ?? '') === '1') {
+        this.openCreate();
+        void this.router.navigate([], { queryParams: { create: null, tab: null }, queryParamsHandling: 'merge', replaceUrl: true });
+      }
     });
+  }
+
+  openCreate(): void {
+    this.bulkImportOpen.set(false);
+    this.createOpen.set(true);
+  }
+
+  closeCreate(): void {
+    this.createOpen.set(false);
+  }
+
+  onMemoryCreated(): void {
+    this.createOpen.set(false);
+    this.view.load(this.currentPage());
+  }
+
+  openBulkImport(): void {
+    this.createOpen.set(false);
+    this.bulkImportOpen.set(true);
+  }
+
+  closeBulkImport(): void {
+    this.bulkImportOpen.set(false);
+  }
+
+  /** Reloads behind the dialog as soon as the import finishes, so the list is current when it closes. */
+  onBulkImported(createdCount: number): void {
+    if (createdCount > 0) this.view.load(this.currentPage());
   }
 
   private bindDesktopFocusLayout(): void {
@@ -168,6 +243,12 @@ export class MemoriesListTabComponent implements OnInit {
   }
 
   setStatusFilter(status: MemoryStatusFilter): void {
+    if (status === 'entities') {
+      this.clearSelection();
+      this.clearFocus();
+      this.onFilterChanged({ status, scope: 'all', level: 'all' });
+      return;
+    }
     if (status === 'summaries') {
       this.clearSelection();
       this.clearFocus();
@@ -186,6 +267,11 @@ export class MemoriesListTabComponent implements OnInit {
 
   setSort(sort: MemorySort): void {
     this.onFilterChanged({ sort });
+  }
+
+  setProvenanceFilter(provenance: MemoryProvenanceFilter): void {
+    this.clearSelection();
+    this.onFilterChanged({ provenance });
   }
 
   onSearchSubmit(): void {
@@ -380,14 +466,22 @@ export class MemoriesListTabComponent implements OnInit {
     });
   }
 
+  /**
+   * The one Move menu, for the bulk bar on every tab and for a single card or the focus panel:
+   * global, any personality, or a thread. Every level can go anywhere (the server refuses only a
+   * sandboxed thread the memory was not made in); summaries stay with their thread.
+   */
   openMoveMenu(ids: string[]): void {
     const memoriesByID = new Map(this.view.memories().map(memory => [memory.id, memory]));
-    const eligibleIDs = ids.filter(id => memoriesByID.get(id)?.level !== 'thread');
-    // A stale or mixed selection must not repeatedly retry an invalid thread move.
+    const eligibleIDs = ids.filter(id => {
+      const level = memoriesByID.get(id)?.level;
+      return level !== undefined && level !== 'summary';
+    });
     if (eligibleIDs.length !== ids.length) {
       this.view.setSelectedIds(eligibleIDs);
     }
     if (eligibleIDs.length === 0) return;
+    this.moveErrors.set([]);
     this.moveTargetIds.set(eligibleIDs);
     this.moveMenuOpen.set(true);
   }
@@ -395,39 +489,56 @@ export class MemoriesListTabComponent implements OnInit {
   closeMoveMenu(): void {
     this.moveMenuOpen.set(false);
     this.moveTargetIds.set([]);
+    this.moveErrors.set([]);
   }
 
+  /** Moves the menu's memories to global (null) or to a personality, through the scope endpoint. */
   moveToPersonality(personalityId: string | null): void {
     const ids = this.moveTargetIds();
     if (ids.length === 0) return;
-    const patch =
-      personalityId === null
-        ? { level: 'global' as const, pinned_personality_id: null }
-        : { level: 'personality' as const, pinned_personality_id: personalityId };
-
-    const request$ =
-      ids.length === 1
-        ? this.view.patchOne(ids[0], patch)
-        : (() => {
-            this.view.setSelectedIds(ids);
-            return this.view.patchSelected(patch);
-          })();
-
-    request$.subscribe({
-      next: () => {
-        this.closeMoveMenu();
+    const move: MemoryScopeMoveInput =
+      personalityId === null ? { level: 'global' } : { level: 'personality', personality_id: personalityId };
+    this.moveErrors.set([]);
+    this.view.moveScope(ids, move).subscribe({
+      next: reasons => {
         this.view.load(this.currentPage());
+        if (reasons.length === 0) {
+          this.closeMoveMenu();
+          return;
+        }
+        // The rest have moved; the menu stays open to say which could not.
+        this.moveErrors.set(reasons);
       },
-      error: () => this.closeMoveMenu(),
+      // moveScope reports each refusal as a reason; this is only for a failure outside the requests.
+      error: () => {
+        this.view.load(this.currentPage());
+        this.moveErrors.set(['Failed to move memories']);
+      },
     });
+  }
+
+  /** From the Move menu: pick a thread for the menu's memories. */
+  moveToThread(): void {
+    const ids = new Set(this.moveTargetIds());
+    const memories = this.view.memories().filter(memory => ids.has(memory.id));
+    this.closeMoveMenu();
+    if (memories.length > 0) this.threadDialogMemories.set(memories);
   }
 
   onMoveOne(memoryId: string): void {
     this.openMoveMenu([memoryId]);
   }
 
+  closeThreadDialog(): void {
+    this.threadDialogMemories.set(null);
+  }
+
+  onThreadMoved(): void {
+    this.threadDialogMemories.set(null);
+    this.view.load(this.currentPage());
+  }
+
   onMoveSelected(): void {
-    if (this.isThreadView()) return;
     this.openMoveMenu([...this.selectedIds()]);
   }
 }

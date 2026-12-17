@@ -11,6 +11,16 @@ import (
 	"go.uber.org/zap"
 )
 
+// --- isDefaultChatName ---
+
+func TestIsDefaultChatName(t *testing.T) {
+	t.Parallel()
+	require.True(t, isDefaultChatName("New thread"))
+	require.True(t, isDefaultChatName("New Chat"), "legacy clients still send the old placeholder")
+	require.False(t, isDefaultChatName("Trip planning"))
+	require.False(t, isDefaultChatName(""))
+}
+
 // --- mockChatName ---
 
 func TestMockChatName(t *testing.T) {
@@ -71,7 +81,7 @@ func TestGenerateChatName_SuccessReturnsOutputText(t *testing.T) {
 	defer srv.Close()
 
 	a := &Agent{logger: zap.NewNop(), OpenAIProvider: newHTTPTestOpenAIProvider(srv.URL)}
-	got, err := a.generateChatName(context.Background(), "hi")
+	got, err := a.generateChatName(withTestUtilityModels(context.Background()), "hi")
 	require.NoError(t, err)
 	require.Equal(t, "My New Chat", got)
 }

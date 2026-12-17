@@ -2,6 +2,7 @@ package datastore
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"time"
 
@@ -9,6 +10,8 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/ent"
 	entchat "github.com/theimaginaryfoundation/what-iff/ent/chat"
 	"github.com/theimaginaryfoundation/what-iff/ent/chatmessage"
+	entchatskillstate "github.com/theimaginaryfoundation/what-iff/ent/chatskillstate"
+	entfileattachment "github.com/theimaginaryfoundation/what-iff/ent/fileattachment"
 	entmemory "github.com/theimaginaryfoundation/what-iff/ent/memory"
 	entmodel "github.com/theimaginaryfoundation/what-iff/ent/model"
 	entmood "github.com/theimaginaryfoundation/what-iff/ent/mood"
@@ -46,6 +49,7 @@ func toChatModel(e *ent.Chat) *models.Chat {
 		IsAutoMood:      e.IsAutoMood,
 		Archived:        &arch,
 		IsFavorite:      &fav,
+		VoiceAutoplay:   e.VoiceAutoplay,
 		CreatedAt:       e.CreatedAt,
 		UpdatedAt:       e.UpdatedAt,
 	}
@@ -60,6 +64,7 @@ func toChatModel(e *ent.Chat) *models.Chat {
 	chatModel.RehydrationState = e.RehydrationState
 	chatModel.ForkedFromChatID = e.ForkedFromChatID
 	chatModel.ForkedFromMessageID = e.ForkedFromMessageID
+	chatModel.ContextScope = models.ContextScope(e.ContextScope).OrDefault()
 
 	if e.ResponseID != "" {
 		chatModel.ResponseID = &e.ResponseID
@@ -86,9 +91,16 @@ func toChatModel(e *ent.Chat) *models.Chat {
 		chatModel.PersonalityID = e.Edges.Personality.ID
 		chatModel.PersonalityName = e.Edges.Personality.Name
 		chatModel.SystemPrompt = e.Edges.Personality.SystemPrompt
-		chatModel.Scratchpad = e.Edges.Personality.Scratchpad
+		// The personality scratchpad is shared by all of its conversations, so a sandboxed chat is
+		// never handed it: this is the one place it enters a Chat model. GetChat gives a sandboxed
+		// chat its own sandbox scratchpad instead.
+		if !chatModel.IsSandboxed() {
+			chatModel.Scratchpad = e.Edges.Personality.Scratchpad
+		}
 		chatModel.PersonalityExpressionsEnabled = e.Edges.Personality.ExpressionsEnabled
+		chatModel.PersonalityContextDepth = contextDepthFromEnt(e.Edges.Personality.ContextDepth)
 	}
+	chatModel.ContextDepth = contextDepthFromEnt(e.ContextDepth)
 
 	if len(e.DisabledTools) > 0 {
 		chatModel.DisabledTools = e.DisabledTools
@@ -101,6 +113,7 @@ func toChatModel(e *ent.Chat) *models.Chat {
 		id := e.Edges.ActiveMood.ID
 		chatModel.ActiveMoodID = &id
 	}
+	chatModel.TurnSettingValues = turnSettingsFromEnt(e.ReasoningEffort, e.AgentLoop)
 
 	return &chatModel
 }
@@ -151,6 +164,9 @@ func (d *Datastore) CreateChat(ctx context.Context, userID uuid.UUID, chat model
 		Only(ctx)
 	if err != nil {
 		d.logger.Error(i18n.T1("query.failed", "Entity", "user preferences"), zap.Error(err))
+		if rerr := tx.Rollback(); rerr != nil {
+			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+		}
 		return nil, err
 	}
 
@@ -208,6 +224,11 @@ func (d *Datastore) CreateChat(ctx context.Context, userID uuid.UUID, chat model
 		}
 	}
 
+	// Only explicit turn settings are stored on the thread (ADR 0x026); inherited ones are
+	// resolved at each turn (InheritedTurnSettings).
+	chat.TurnSettingValues = chat.TurnSettingValues.Normalized()
+	chat.ContextDepth = models.NormalizedContextDepth(chat.ContextDepth)
+
 	normalizedTags, err := modeltypes.NormalizeAndValidateChatTags(chat.Tags)
 	if err != nil {
 		if rerr := tx.Rollback(); rerr != nil {
@@ -249,16 +270,44 @@ func (d *Datastore) CreateChat(ctx context.Context, userID uuid.UUID, chat model
 	}
 	isFirstChat := existingChatCount == 0
 
+	scope := chat.ContextScope.OrDefault()
+	if !scope.Valid() {
+		if rerr := tx.Rollback(); rerr != nil {
+			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+		}
+		return nil, fmt.Errorf("%w: invalid context_scope: %s", ErrInvalidRequestBody, scope)
+	}
+	disabledTools := append([]string(nil), chat.DisabledTools...)
+	if scope == models.ContextScopeSandbox && chat.DisabledTools == nil {
+		// A sandbox starts with the tools that spend the owner's credits or act beyond the
+		// conversation switched off (models.SandboxDefaultDisabledTools); the owner turns each one
+		// on deliberately. A caller that passes its own list (a backup restore) keeps it.
+		disabledTools = models.SandboxDefaultDisabledTools()
+	}
+
 	// Create chat.
 	// Use SetTags (replace semantics) rather than Ent AppendTags to keep validation
 	// consistent with schema + shared normalizer across all write paths.
 	create := tx.Chat.Create().
 		SetName(chat.Name).
 		SetOwnerID(userID).
-		SetModelID(chat.ModelID).
 		SetTags(normalizedTags).
 		SetNillableIsFavorite(chat.IsFavorite).
-		SetIsAutoMood(true)
+		SetIsAutoMood(true).
+		SetContextScope(entchat.ContextScope(scope)).
+		SetNillableReasoningEffort(entEffort[entchat.ReasoningEffort](chat.ReasoningEffort)).
+		SetNillableAgentLoop(entLoop[entchat.AgentLoop](chat.AgentLoop)).
+		SetNillableContextDepth(entContextDepth[entchat.ContextDepth](chat.ContextDepth))
+	// No model means the account's default, which an account that has not
+	// enabled a model yet does not have (ADR 0x027).
+	if chat.ModelID != uuid.Nil {
+		create.SetModelID(chat.ModelID)
+	}
+	if len(disabledTools) > 0 {
+		// Server-created threads (a Discord relay thread, say) start with tools switched off in the
+		// same transaction, so the thread never exists with them on.
+		create.SetDisabledTools(disabledTools)
+	}
 
 	if chat.LastMessageTime != nil {
 		create.SetLastMessageTime(*chat.LastMessageTime)
@@ -395,6 +444,50 @@ func (d *Datastore) ClearChatResponseID(ctx context.Context, userID, chatID uuid
 	return tx.Commit()
 }
 
+// UpdateChatContinuity records what a finished turn produced: the provider response the next turn
+// chains from and the last-message time the thread list sorts by. Nothing else is written.
+//
+// Turns run on the chat they loaded when they started. Saving that whole copy back through
+// UpdateChat rewrote every user-editable field (model, personality, pinned mode, disabled tools,
+// tags, favorite, archived) to its turn-start value, so a change made while the reply was
+// generating silently reverted when the turn saved (#347). A nil lastMessageTime leaves it alone.
+func (d *Datastore) UpdateChatContinuity(ctx context.Context, userID, chatID uuid.UUID, responseID string, lastMessageTime *time.Time) error {
+	update := d.dbClient.Chat.Update().
+		Where(entchat.ID(chatID), entchat.HasOwnerWith(user.ID(userID))).
+		SetResponseID(responseID)
+	if lastMessageTime != nil {
+		update.SetLastMessageTime(*lastMessageTime)
+	}
+	n, err := update.Save(ctx)
+	if err != nil {
+		d.logger.Error(i18n.T1("update.failed", "Entity", "chat"), zap.Error(err))
+		return err
+	}
+	if n == 0 {
+		return ErrChatNotFound
+	}
+	return nil
+}
+
+// RenameChatIfNamed sets the chat's name only while it is still one of the given names (the
+// placeholder a new thread starts with), so a generated title never overwrites a name the user
+// typed while the first reply was generating. Like UpdateChatContinuity it writes nothing else.
+// It reports whether the name was written.
+func (d *Datastore) RenameChatIfNamed(ctx context.Context, userID, chatID uuid.UUID, name string, currentNames ...string) (bool, error) {
+	if len(currentNames) == 0 {
+		return false, nil
+	}
+	n, err := d.dbClient.Chat.Update().
+		Where(entchat.ID(chatID), entchat.HasOwnerWith(user.ID(userID)), entchat.NameIn(currentNames...)).
+		SetName(name).
+		Save(ctx)
+	if err != nil {
+		d.logger.Error(i18n.T1("update.failed", "Entity", "chat"), zap.Error(err))
+		return false, err
+	}
+	return n > 0, nil
+}
+
 // UpdateChatCheckpointStateAndClearResponseID atomically updates the stored checkpoint state and clears the
 // stored OpenAI response ID so the next user message starts a new Responses thread.
 //
@@ -405,9 +498,16 @@ func (d *Datastore) ClearChatResponseID(ctx context.Context, userID, chatID uuid
 // queries. A count alone can't serve as a DB predicate without an extra round-trip to get the current
 // total, so both are kept.
 //
+// windowStart is the LastCheckpointAt to store: the start of the live history window, just after the
+// last message the summary covers (agent.checkpointWindowStart), so a message sent while the
+// checkpoint ran is not hidden behind it. A zero windowStart stores the current time.
+//
 // This combines UpdateChatCheckpointState and ClearChatResponseID into a single transaction to avoid
 // transient inconsistent state and reduce database round trips.
-func (d *Datastore) UpdateChatCheckpointStateAndClearResponseID(ctx context.Context, userID, chatID uuid.UUID, checkpointSummary string, checkpointUserMessageCount int) error {
+func (d *Datastore) UpdateChatCheckpointStateAndClearResponseID(ctx context.Context, userID, chatID uuid.UUID, checkpointSummary string, checkpointUserMessageCount int, windowStart time.Time) error {
+	if windowStart.IsZero() {
+		windowStart = time.Now()
+	}
 	tx, err := d.dbClient.Tx(ctx)
 	if err != nil {
 		d.logger.Error(i18n.T("tx.start_failed"), zap.Error(err))
@@ -426,7 +526,7 @@ func (d *Datastore) UpdateChatCheckpointStateAndClearResponseID(ctx context.Cont
 		SetCheckpointSummary(checkpointSummary).
 		SetCheckpointUserMessageCount(checkpointUserMessageCount).
 		SetResponseID("").
-		SetLastCheckpointAt(time.Now()).
+		SetLastCheckpointAt(windowStart).
 		Save(ctx)
 	if err != nil {
 		d.logger.Error(i18n.T("chat.checkpoint_response_id.update_failed"), zap.Error(err))
@@ -525,13 +625,28 @@ func (d *Datastore) GetChat(ctx context.Context, userID, id uuid.UUID) (*models.
 		}
 	}
 
+	// A sandboxed chat reads its own scratchpad for its personality (SandboxScratchpad), never the
+	// personality's (toChatModel leaves that out).
+	var sandboxScratchpad string
+	if entChat.ContextScope == entchat.ContextScopeSandbox && entChat.Edges.Personality != nil {
+		sandboxScratchpad, err = sandboxScratchpadTx(ctx, tx, id, entChat.Edges.Personality.ID)
+		if err != nil {
+			d.logger.Error(i18n.T1("query.failed", "Entity", "sandbox scratchpad"), zap.Error(err))
+			return nil, rollbackWith(tx, d.logger, err)
+		}
+	}
+
 	// Commit transaction
 	if err := tx.Commit(); err != nil {
 		d.logger.Error(i18n.T("tx.commit_failed"), zap.Error(err))
 		return nil, err
 	}
 
-	return toChatModel(entChat), nil
+	chatModel := toChatModel(entChat)
+	if chatModel.IsSandboxed() {
+		chatModel.Scratchpad = sandboxScratchpad
+	}
+	return chatModel, nil
 }
 
 // GetChatContext returns the current scratchpad/summary for a chat.
@@ -541,6 +656,8 @@ func (d *Datastore) GetChatContext(ctx context.Context, userID, chatID uuid.UUID
 		return nil, err
 	}
 
+	// A sandboxed chat's context view shows its own sandbox scratchpad (GetChat), never the
+	// personality's.
 	return &models.ChatContext{
 		ChatID:           chat.ID,
 		ActiveScratchpad: chat.Scratchpad,
@@ -713,6 +830,7 @@ func (d *Datastore) ListChats(ctx context.Context, userID uuid.UUID, pageNum, pa
 				chatmessage.HasChatWith(entchat.IDIn(chatIDs...)),
 				chatmessage.OriginEQ(chatmessage.Origin(models.MessageOriginAssistant)),
 				chatmessage.ReadStatusEQ(chatmessage.ReadStatusUnread),
+				chatmessage.SupersededAtIsNil(),
 			).
 			GroupBy(chatmessage.ChatColumn).
 			Aggregate(ent.Count()).
@@ -936,6 +1054,40 @@ func (d *Datastore) UpdateChat(ctx context.Context, userID uuid.UUID, chat model
 	}
 	update.SetIsAutoMood(chat.IsAutoMood)
 	update.SetNillableArchived(chat.Archived)
+	// Only an explicit change writes the scope (see models.Chat.SetContextScope): a stale copy saved
+	// by a turn that started before the user changed it must not write the old value back.
+	if chat.SetContextScope {
+		scope := chat.ContextScope.OrDefault()
+		if !scope.Valid() {
+			if rerr := tx.Rollback(); rerr != nil {
+				d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+			}
+			return nil, fmt.Errorf("%w: invalid context_scope: %s", ErrInvalidRequestBody, scope)
+		}
+		update.SetContextScope(entchat.ContextScope(scope))
+		// A chat leaving the sandbox reads its personality's scratchpad from now on and can never
+		// be sandboxed again, so its sandbox scratchpads would only be dead data.
+		if scope == models.ContextScopeAccount {
+			if err := deleteSandboxScratchpadsTx(ctx, tx, chat.ID); err != nil {
+				d.logger.Error(i18n.T1("delete.failed", "Entity", "sandbox scratchpad"), zap.Error(err))
+				return nil, rollbackWith(tx, d.logger, err)
+			}
+		}
+	}
+	// Turn settings follow the same explicit-change rule as the scope.
+	if chat.SetReasoningEffort {
+		setReasoningEffort[entchat.ReasoningEffort, entchat.AgentLoop](update, chat.ReasoningEffort)
+	}
+	if chat.SetAgentLoop {
+		setAgentLoop[entchat.ReasoningEffort, entchat.AgentLoop](update, chat.AgentLoop)
+	}
+	if chat.SetContextDepth {
+		if d := models.NormalizedContextDepth(chat.ContextDepth); d != nil {
+			update.SetContextDepth(entchat.ContextDepth(*d))
+		} else {
+			update.ClearContextDepth()
+		}
+	}
 
 	entChat, err := update.Save(ctx)
 	if err != nil {
@@ -1015,6 +1167,24 @@ func (d *Datastore) DeleteChat(ctx context.Context, userID, id uuid.UUID) error 
 		return ErrChatNotFound
 	}
 
+	// Skill states carry the chat ID without a foreign key, so nothing cascades to them.
+	if _, err := tx.ChatSkillState.Delete().Where(entchatskillstate.ChatID(id)).Exec(ctx); err != nil {
+		d.logger.Error(i18n.T1("delete.failed", "Entity", "chat skill state"), zap.Error(err))
+		if rerr := tx.Rollback(); rerr != nil {
+			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+		}
+		return err
+	}
+
+	// The cascade removes the chat's files and their comment sets: hand those to copies elsewhere.
+	if err := handOverCopiesOf(ctx, tx, userID, entfileattachment.HasChatMessageWith(chatmessage.HasChatWith(entchat.ID(id)))); err != nil {
+		d.logger.Error("failed to hand a chat's files' comments to their copies", zap.Error(err))
+		if rerr := tx.Rollback(); rerr != nil {
+			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+		}
+		return err
+	}
+
 	// Delete chat (this will cascade delete messages due to FK constraint)
 	err = tx.Chat.DeleteOneID(id).Exec(ctx)
 	if err != nil {
@@ -1065,6 +1235,13 @@ func (d *Datastore) SetChatActiveMood(ctx context.Context, userID, chatID uuid.U
 		}
 		if !exists {
 			return ErrMoodNotFound
+		}
+	}
+
+	if modelID != nil && *modelID != uuid.Nil {
+		// The mood's model is checked like any chat model: a chat model, and one this account may use.
+		if err := d.CheckUserCanUseModel(ctx, userID, *modelID); err != nil {
+			return err
 		}
 	}
 

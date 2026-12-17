@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/theimaginaryfoundation/what-iff/internal/models"
+
 	"github.com/google/uuid"
 	"github.com/gorilla/mux"
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/handlerutils"
@@ -36,7 +38,7 @@ func (h *Handler) CreateFileAttachment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	fileAttachment, tempFilePath, err := handlerutils.UploadFileAttachment(w, r, h.logger, h.agent.OpenAIProvider, userID, map[string]string{"personality_id": id.String()})
+	fileAttachment, tempFilePath, err := handlerutils.UploadFileAttachment(w, r, h.logger, userID)
 	if err != nil {
 		return
 	}
@@ -50,6 +52,7 @@ func (h *Handler) CreateFileAttachment(w http.ResponseWriter, r *http.Request) {
 
 	createdAttachment, err := h.ds.CreateFileAttachment(r.Context(), userID, fileAttachment)
 	if err != nil {
+		handlerutils.AbandonFileAttachmentUpload(r.Context(), fileAttachment, tempFilePath)
 		handlerutils.RespondWithError(w, h.logger, http.StatusInternalServerError, handlerutils.CodeNotSet, "Error creating file attachment", err)
 		return
 	}
@@ -70,9 +73,14 @@ func (h *Handler) CreateFileAttachment(w http.ResponseWriter, r *http.Request) {
 			zap.String("s3_key", s3Key),
 			zap.Error(err))
 	}
+	if strings.HasPrefix(fileAttachment.FileType, models.ImageMIMEPrefix) {
+		// Thumbnail is best-effort — failure never blocks the upload response.
+		handlerutils.UploadThumbnailFromPath(r.Context(), h.agent.FileStore(), h.logger, userID, createdAttachment.ID, tempFilePath)
+	}
 
 	handlerutils.TriggerAsyncFileChunking(
 		h.logger,
+		userID,
 		h.agent.ChunkPipeline(),
 		createdAttachment.ID,
 		tempFilePath,

@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
+	"io"
 	"net/http"
 
 	"github.com/google/uuid"
@@ -46,29 +46,24 @@ func (h *Handler) UpdatePersonalityWithPromptHistory(w http.ResponseWriter, r *h
 		return
 	}
 
+	// Kept raw to tell an omitted turn setting or context depth from a cleared one.
 	var req models.Personality
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	body, err := io.ReadAll(r.Body)
+	if err == nil {
+		err = json.Unmarshal(body, &req)
+	}
+	if err != nil {
 		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Invalid request body", err)
 		return
 	}
-	if req.Name == "" {
-		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Personality name is required", nil)
-		return
-	}
-	if req.SystemPrompt == "" {
-		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "System prompt is required", nil)
-		return
-	}
-	if handlerutils.UTF16CodeUnitCount(req.SystemPrompt) > handlerutils.TextLimitHardMax {
-		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, models.ErrCodeSystemPromptTooLong,
-			fmt.Sprintf("System prompt exceeds maximum length of %d characters", handlerutils.TextLimitHardMax), nil)
-		return
-	}
-	if err := normalizeAndValidateStyling(&req); err != nil {
-		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, err.Error(), nil)
+	if !h.validatePersonalityRequest(w, &req) {
 		return
 	}
 	req.ID = personalityID
+	if err := h.keepOmittedSettings(r.Context(), userID, body, &req); err != nil {
+		h.respondKeepSettingsFailed(w, userID, personalityID, err)
+		return
+	}
 
 	updated, err := store.UpdatePersonalityWithPromptHistory(r.Context(), userID, req)
 	if ent.IsNotFound(err) || errors.Is(err, datastore.ErrPersonalityNotFound) {
@@ -86,6 +81,7 @@ func (h *Handler) UpdatePersonalityWithPromptHistory(w http.ResponseWriter, r *h
 		return
 	}
 
+	h.attachUsageStats(r.Context(), userID, updated)
 	handlerutils.RespondWithJSON(w, h.logger, http.StatusOK, updated)
 }
 

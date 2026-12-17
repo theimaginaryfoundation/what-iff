@@ -1,8 +1,56 @@
 <section class="skills-page mx-auto flex w-full max-w-4xl flex-col gap-4 p-4 md:p-6">
   <header class="skills-page__header">
-    <h1>Skills</h1>
-    <p>Reusable prompt templates. Type / in chat to call a skill.</p>
+    <div>
+      <h1 class="skills-page__title">
+        Skills
+        <ui-help-hint label="What is a skill?" heading="Skills" guide="advanced">
+          A skill is a saved prompt. Calling it with '/' adds its content to your message and turns on its MCP servers for
+          that turn. Global skills work in every thread; personality skills only in that personality's threads.
+        </ui-help-hint>
+      </h1>
+      <p>Reusable prompt templates. Type / in chat to call a skill.</p>
+    </div>
+    <div class="skills-page__header-actions">
+      <button
+        type="button"
+        class="skills-page__import-btn"
+        uiTooltip="Import a SKILL.md or an Agent Skills zip"
+        [disabled]="importing()"
+        (click)="bundleInput.click()">
+        <ui-upload-icon [size]="12" />
+        {{ importing() ? 'Importing…' : 'Import skill' }}
+      </button>
+      <input
+        #bundleInput
+        class="sr-only"
+        type="file"
+        accept=".zip,.md,application/zip,text/markdown"
+        aria-label="Agent Skills bundle (zip) or SKILL.md"
+        (change)="onBundleFileChosen($event)" />
+      <app-marketplace-browse-link kind="skill" />
+    </div>
   </header>
+
+  @if (importNotice(); as notice) {
+    <aside
+      class="skills-page__notice"
+      [class.skills-page__notice--danger]="notice.kind === 'danger'"
+      [attr.role]="notice.kind === 'danger' ? 'alert' : 'status'">
+      <div class="skills-page__notice-body">
+        <strong>{{ notice.title }}</strong>
+        @if (notice.lines.length > 0) {
+          <ul>
+            @for (line of notice.lines; track $index) {
+              <li>{{ line }}</li>
+            }
+          </ul>
+        }
+      </div>
+      <button type="button" class="skills-page__icon-btn" aria-label="Dismiss" (click)="dismissImportNotice()">
+        <ui-x-icon [size]="12" />
+      </button>
+    </aside>
+  }
 
   <section class="skills-page__controls">
     <div class="skills-page__search-wrap">
@@ -10,11 +58,12 @@
       <input
         type="text"
         placeholder="Search skills..."
+        aria-label="Search skills"
         [value]="filters().query"
         (input)="onSearch($any($event.target).value)" />
     </div>
     <div class="skills-page__sort-wrap">
-      <select [value]="filters().sort" (change)="onSortChanged($any($event.target).value)">
+      <select aria-label="Sort skills" [value]="filters().sort" (change)="onSortChanged($any($event.target).value)">
         <option value="name_asc">Name (A-Z)</option>
         <option value="created_desc">Created date</option>
         <option value="updated_desc">Last updated</option>
@@ -53,33 +102,53 @@
                   [style.--persona-accent]="rowAccent(row)"
                   [style.--persona-accent-surface]="rowAccentSurface(row)" />
               } @else {
-                <span class="skills-page__card-global-avatar">G</span>
+                <span class="skills-page__card-global-avatar" aria-hidden="true" [uiTooltip]="rowScopeHint(row)">G</span>
               }
-              <span class="skills-page__card-persona-label">{{ rowPersonaLabel(row) }}</span>
+              <span class="skills-page__card-persona-label" [uiTooltip]="rowScopeHint(row)">{{ rowPersonaLabel(row) }}</span>
             </div>
 
             <div class="skills-page__card-copy">
-              <span class="skills-page__card-title">{{ row.name }}</span>
+              <span class="skills-page__card-title">
+                {{ row.name }}
+                <app-entity-marketplace-outlet class="skills-page__card-badge" kind="skill" [entityId]="row.id" />
+              </span>
               <div class="skills-page__card-description">{{ row.description }}</div>
               <div class="skills-page__card-meta">
-                <div>Created <span>{{ row.isSystem ? '-' : (row.createdAt | date:'MMM d h:mm a' | uppercase) }}</span></div>
-                <div>Updated <span>{{ row.isSystem ? '-' : (row.updatedAt | date:'MMM d h:mm a' | uppercase) }}</span></div>
+                <div>Created <span>{{ row.createdAt | date:'MMM d h:mm a' | uppercase }}</span></div>
+                <div>Updated <span>{{ row.updatedAt | date:'MMM d h:mm a' | uppercase }}</span></div>
               </div>
             </div>
 
             <div class="skills-page__card-actions">
-              <button type="button" class="skills-page__call-btn" (click)="callRitual(row)">
+              <button
+                type="button"
+                class="skills-page__call-btn"
+                [uiTooltip]="callHint(row)"
+                (click)="callRitual(row)">
                 <ui-bolt-icon [size]="11" />
                 Call
               </button>
-              <button type="button" class="skills-page__icon-btn" title="Edit" (click)="onOpen(row.id)">
+              <button
+                type="button"
+                class="skills-page__icon-btn"
+                [attr.aria-label]="'Edit ' + row.name"
+                uiTooltip="Edit skill"
+                (click)="onOpen(row.id)">
                 <ui-edit-icon [size]="13" />
               </button>
               <button
                 type="button"
+                class="skills-page__icon-btn"
+                [attr.aria-label]="'Export ' + row.name"
+                uiTooltip="Export as SKILL.md bundle"
+                (click)="exportRitual(row)">
+                <ui-download-icon [size]="13" />
+              </button>
+              <button
+                type="button"
                 class="skills-page__icon-btn skills-page__icon-btn--delete"
-                title="Delete"
-                [disabled]="row.isSystem"
+                [attr.aria-label]="'Delete ' + row.name"
+                uiTooltip="Delete skill"
                 (click)="onDelete(row.id)">
                 <ui-trash-icon [size]="13" />
               </button>
@@ -118,18 +187,23 @@
         <h2 id="skill-editor-title" class="skills-editor-modal__title">
           {{ creating() ? 'Create Skill' : 'Edit Skill' }}
         </h2>
+        @if (editingRitual(); as editing) {
+          <app-entity-marketplace-outlet kind="skill" [entityId]="editing.id" />
+        }
       </div>
       <div class="skills-editor-modal__body">
         <app-ritual-form
           [ritual]="editingRitual()"
           [personalities]="personalities()"
+          [mcpServers]="mcpServers()"
+          [tools]="tools()"
           [saving]="editorSaving()"
           [deleting]="false"
           [creating]="creating()"
-          [isSystem]="editingSystem()"
           [error]="editorError()"
           (cancel)="closeEditor()"
-          (save)="onSaveFromEditor($event)" />
+          (save)="onSaveFromEditor($event)"
+          (imported)="onImportedIntoEditor($event)" />
       </div>
     </div>
   </div>
@@ -138,6 +212,6 @@
 <app-persona-picker-dialog
   [open]="personaPickerOpen()"
   [title]="'New chat with personality'"
-  (select)="onPersonaPickedForCall($event)"
+  (personalityPicked)="onPersonaPickedForCall($event)"
   (cancel)="closePersonaPicker()"
   (create)="closePersonaPicker()" />

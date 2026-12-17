@@ -4,13 +4,15 @@ import { ActivatedRoute, Router } from '@angular/router';
 import { MemoriesListTabComponent } from './memories-list-tab.component';
 import { MemoryMergeHistoryPageComponent } from './memory-merge-history-page.component';
 import { CompactionLogPageComponent } from './compaction-log-page.component';
+import { HelpHintComponent } from '../../shared/ui/help-hint/help-hint.component';
+import { TooltipDirective } from '../../shared/ui/tooltip/tooltip.directive';
 
 export type MemoriesPageTab = 'memories' | 'merge-history' | 'compaction-log';
 
 @Component({
   selector: 'app-memories-page',
   standalone: true,
-  imports: [MemoriesListTabComponent, MemoryMergeHistoryPageComponent, CompactionLogPageComponent],
+  imports: [MemoriesListTabComponent, MemoryMergeHistoryPageComponent, CompactionLogPageComponent, HelpHintComponent, TooltipDirective],
   templateUrl: './memories-page.component.html',
   styleUrl: './memories-page.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -23,7 +25,10 @@ export class MemoriesPageComponent implements OnInit {
 
   ngOnInit(): void {
     this.route.queryParams.subscribe(params => {
-      this.activeTab.set(normalizeTab(params['tab']));
+      // "Add memory" (?create=1) opens the form on the Memories tab, whichever tab was showing; the
+      // list tab then drops both `create` and `tab` from the URL in one navigation.
+      const creating = String(params['create'] ?? '') === '1';
+      this.activeTab.set(creating ? 'memories' : normalizeTab(params['tab']));
     });
   }
 

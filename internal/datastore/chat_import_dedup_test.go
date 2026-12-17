@@ -35,7 +35,12 @@ func importDedupSchema(t *testing.T, db *sql.DB) {
 			name text NOT NULL,
 			import_hash text,
 			source text,
-			user_chats uuid NOT NULL
+			context_scope text NOT NULL DEFAULT 'account',
+			user_chats uuid NOT NULL,
+			reasoning_effort text,
+			agent_loop text,
+			voice_autoplay bool NULL,
+			context_depth text NULL
 		)`,
 	} {
 		if _, err := db.Exec(stmt); err != nil {

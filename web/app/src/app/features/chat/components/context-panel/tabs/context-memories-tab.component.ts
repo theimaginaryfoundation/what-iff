@@ -4,38 +4,60 @@ import { Router } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 
 import { Memory } from '../../../../../core/models/memory.model';
+import { ConfirmationService } from '../../../../../core/services/confirmation.service';
 import { MemoryService } from '../../../../../core/services/memory.service';
 import { apiErrorMessage } from '../../../../../core/utils/api-error.helpers';
 import { ButtonComponent } from '../../../../../shared/ui/button/button.component';
 import { ModalComponent } from '../../../../../shared/ui/modal/modal.component';
+
+import { HelpHintComponent } from '../../../../../shared/ui/help-hint/help-hint.component';
+import { TooltipDirective } from '../../../../../shared/ui/tooltip/tooltip.directive';
 
 type MemoryContextTab = 'thread' | 'global';
 
 @Component({
   selector: 'app-context-memories-tab',
   standalone: true,
-  imports: [CommonModule, ButtonComponent, ModalComponent],
+  imports: [CommonModule, ButtonComponent, ModalComponent, HelpHintComponent, TooltipDirective],
   template: `
     <section class="tab-body">
-      <div class="context-tabs" role="tablist" aria-label="Memory scope">
-        <button
-          type="button"
-          role="tab"
-          [attr.aria-selected]="activeMemoryTab() === 'thread'"
-          [class.context-tabs__button--active]="activeMemoryTab() === 'thread'"
-          (click)="activeMemoryTab.set('thread')"
-        >
-          This Thread
-        </button>
-        <button
-          type="button"
-          role="tab"
-          [attr.aria-selected]="activeMemoryTab() === 'global'"
-          [class.context-tabs__button--active]="activeMemoryTab() === 'global'"
-          (click)="activeMemoryTab.set('global')"
-        >
-          Global
-        </button>
+      <div class="memory-scope-row">
+        @if (sandboxed()) {
+          <p class="sandbox-note">Sandboxed: showing only memories created in this thread.</p>
+        } @else {
+          <div class="context-tabs" role="tablist" aria-label="Memory scope">
+            <button
+              type="button"
+              role="tab"
+              [attr.aria-selected]="activeMemoryTab() === 'thread'"
+              [class.context-tabs__button--active]="activeMemoryTab() === 'thread'"
+              (click)="activeMemoryTab.set('thread')"
+            >
+              This thread
+            </button>
+            <button
+              type="button"
+              role="tab"
+              [attr.aria-selected]="activeMemoryTab() === 'global'"
+              [class.context-tabs__button--active]="activeMemoryTab() === 'global'"
+              (click)="activeMemoryTab.set('global')"
+            >
+              User
+            </button>
+          </div>
+        }
+        @if (sandboxed()) {
+          <ui-help-hint label="What are memories?" heading="Memories" guide="continuity" align="end">
+            This thread is sandboxed, so it only sees memories created inside it. Memories it saves are visible only
+            here. You can edit or remove any of them.
+          </ui-help-hint>
+        } @else {
+          <ui-help-hint label="What are memories?" heading="Memories" guide="continuity" align="end">
+            Things the personality has saved to remember. <strong>This thread</strong> memories are used only in this
+            thread. <strong>User</strong> lists memories used with every personality, plus ones pinned to this
+            personality. You can edit or remove any of them.
+          </ui-help-hint>
+        }
       </div>
 
       <div class="memory-content">
@@ -49,7 +71,9 @@ type MemoryContextTab = 'thread' | 'global';
       </div>
 
       <div class="memory-actions">
-        <button type="button" class="add-memory" (click)="openCreateModal()">Add Memory</button>
+        <button type="button" class="add-memory" uiTooltip="Adds a memory for this thread only" (click)="openCreateModal()">
+          Add memory
+        </button>
         <button type="button" (click)="goToMemoryList()">Manage all memories</button>
       </div>
     </section>
@@ -96,12 +120,33 @@ type MemoryContextTab = 'thread' | 'global';
       flex-direction: column;
       gap: 0.625rem;
       min-height: 0;
+      /* Never wider than the panel. :host is a row flexbox, so without this the tab took the
+         min-content width of its widest memory: one long URL widened it past the 320px side
+         panel and clipped the tabs, cards and buttons. */
+      min-width: 0;
     }
 
     :host {
       display: flex;
       flex: 1;
       min-height: 0;
+    }
+
+    .memory-scope-row {
+      align-items: center;
+      display: flex;
+      gap: 0.25rem;
+    }
+
+    .memory-scope-row .context-tabs {
+      flex: 1;
+    }
+
+    .sandbox-note {
+      color: var(--color-text-secondary);
+      flex: 1;
+      font-size: 0.75rem;
+      margin: 0;
     }
 
     .context-tabs {
@@ -154,6 +199,7 @@ type MemoryContextTab = 'thread' | 'global';
       font-size: 0.75rem;
       line-height: 1.35;
       margin: 0;
+      overflow-wrap: anywhere;
     }
 
     .memory-meta {
@@ -248,14 +294,47 @@ type MemoryContextTab = 'thread' | 'global';
       color: var(--color-text-primary);
       background: var(--color-surface-base);
     }
+
+    /* Phone/tablet sheet. The sheet is a fixed 85dvh (shorter still on a zoomed tablet) and the
+       Sandbox card, scope tabs and actions took all of it, leaving the scrolling list no height.
+       Here the list takes its natural height and the whole panel body scrolls instead, with the
+       actions pinned to the bottom so Add memory stays reachable. */
+    @media (max-width: 1023px) {
+      :host {
+        flex: none;
+      }
+
+      .memory-content {
+        flex: none;
+        overflow: visible;
+      }
+
+      /* Scrolling a focused edit/delete into view ignores the sticky actions below, so keep a
+         footer's height clear under each item or keyboard focus lands behind it (WCAG 2.4.11). */
+      .memory-item {
+        scroll-margin-bottom: 6rem;
+      }
+
+      .memory-actions {
+        background: var(--bg-card, var(--color-surface-card));
+        /* Sit on the sheet's bottom edge, over the panel body's 0.75rem bottom padding, so list
+           text can't show through underneath. */
+        bottom: -0.75rem;
+        padding-bottom: 1.375rem;
+        position: sticky;
+      }
+    }
   `],
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class ContextMemoriesTabComponent implements OnChanges {
   readonly chatId = input<string | null>(null);
   readonly personalityId = input<string | null>(null);
+  /** Sandboxed threads only see memories created inside them, so the User scope is hidden. */
+  readonly sandboxed = input(false);
   readonly memoryService = inject(MemoryService);
   private readonly router = inject(Router);
+  private readonly confirmationService = inject(ConfirmationService);
 
   readonly loading = signal(false);
   readonly error = signal<string | null>(null);
@@ -264,7 +343,7 @@ export class ContextMemoriesTabComponent implements OnChanges {
   readonly globalMemories = signal<Memory[]>([]);
   readonly personalityMemories = signal<Memory[]>([]);
   readonly visibleMemories = computed(() =>
-    this.activeMemoryTab() === 'thread'
+    this.sandboxed() || this.activeMemoryTab() === 'thread'
       ? this.threadMemories()
       : [...this.globalMemories(), ...this.personalityMemories()],
   );
@@ -274,13 +353,14 @@ export class ContextMemoriesTabComponent implements OnChanges {
   readonly editingId = signal<string | null>(null);
 
   ngOnChanges(changes: SimpleChanges): void {
-    if (changes['chatId'] || changes['personalityId']) {
+    if (changes['chatId'] || changes['personalityId'] || changes['sandboxed']) {
       void this.refresh();
     }
   }
 
   async refresh(): Promise<void> {
     const chatId = this.chatId();
+    const sandboxed = this.sandboxed();
     this.error.set(null);
     this.loading.set(true);
     try {
@@ -288,8 +368,8 @@ export class ContextMemoriesTabComponent implements OnChanges {
         chatId
           ? firstValueFrom(this.memoryService.getMemories(1, 20, { chat_id: chatId, level: 'thread' }))
           : Promise.resolve({ results: [] }),
-        firstValueFrom(this.memoryService.getMemories(1, 20, { level: 'global' })),
-        this.personalityId()
+        sandboxed ? Promise.resolve({ results: [] }) : firstValueFrom(this.memoryService.getMemories(1, 20, { level: 'global' })),
+        this.personalityId() && !sandboxed
           ? firstValueFrom(this.memoryService.getMemories(1, 20, { pinned_personality_id: this.personalityId()! }))
           : Promise.resolve({ results: [] }),
       ]);
@@ -343,7 +423,14 @@ export class ContextMemoriesTabComponent implements OnChanges {
   }
 
   async deleteMemory(memory: Memory): Promise<void> {
-    if (!confirm('Delete this memory?')) return;
+    const confirmed = await this.confirmationService.confirm({
+      title: 'Delete Memory',
+      message: 'Delete this memory? This cannot be undone.',
+      type: 'danger',
+      confirmText: 'Delete',
+      cancelText: 'Cancel',
+    });
+    if (!confirmed) return;
     try {
       await firstValueFrom(this.memoryService.deleteMemory(memory.id));
       await this.refresh();

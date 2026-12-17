@@ -3,6 +3,16 @@ import { Component, HostListener, input, output, ChangeDetectionStrategy } from 
 import { FormsModule } from '@angular/forms';
 import { XIconComponent } from '../../../shared/ui/icons/icons';
 import { ModeSearchPickerComponent, ModeSearchPickerOption } from './mode-search-picker.component';
+import { LockableOption, LockedModelsDirective } from '../../../core/plan/locked-models.directive';
+import { TooltipDirective } from '../../../shared/ui/tooltip/tooltip.directive';
+import {
+  AGENT_LOOP_DESCRIPTIONS,
+  AGENT_LOOP_OPTIONS,
+  AgentLoop,
+  REASONING_EFFORT_DESCRIPTION,
+  REASONING_EFFORT_OPTIONS,
+  ReasoningEffort,
+} from '../../../core/models/turn-settings.model';
 
 export interface ModeEditModalState {
   mode: 'create' | 'edit' | null;
@@ -15,6 +25,9 @@ export interface ModeEditModalState {
   /** Text injected into the system prompt while this mode is active. */
   promptSnippet: string;
   recommendedModel: string;
+  /** Turn settings while this mode is active (ADR 0x026); `''` = don't change the thread's. */
+  reasoningEffort: ReasoningEffort | '';
+  agentLoop: AgentLoop | '';
   attachedSkills: { id: string; label: string }[];
   attachedMCPServers: { id: string; label: string }[];
 }
@@ -22,14 +35,14 @@ export interface ModeEditModalState {
 @Component({
   selector: 'app-mode-edit-modal',
   standalone: true,
-  imports: [FormsModule, XIconComponent, ModeSearchPickerComponent],
+  imports: [FormsModule, XIconComponent, ModeSearchPickerComponent, TooltipDirective, LockedModelsDirective],
   templateUrl: './mode-edit-modal.component.html',
   changeDetection: ChangeDetectionStrategy.Eager,
   styleUrls: ['./mode-edit-modal.component.scss'],
 })
 export class ModeEditModalComponent {
   state = input.required<ModeEditModalState>();
-  modelOptions = input.required<ModeSearchPickerOption[]>();
+  modelOptions = input.required<(ModeSearchPickerOption & LockableOption)[]>();
   skillPickerOptions = input.required<ModeSearchPickerOption[]>();
   skillQuery = input.required<string>();
   skillDropdownOpen = input.required<boolean>();
@@ -46,11 +59,18 @@ export class ModeEditModalComponent {
   descriptionChange = output<string>();
   promptSnippetChange = output<string>();
   recommendedModelChange = output<string>();
+  reasoningEffortChange = output<string>();
+  agentLoopChange = output<string>();
   skillQueryChange = output<string>();
   openSkillDropdown = output<void>();
   closeSkillDropdown = output<void>();
   addAttachedSkill = output<string>();
   removeAttachedSkill = output<string>();
+
+  readonly reasoningEffortOptions = REASONING_EFFORT_OPTIONS;
+  readonly reasoningEffortDescription = REASONING_EFFORT_DESCRIPTION;
+  readonly agentLoopOptions = AGENT_LOOP_OPTIONS;
+  readonly agentLoopDescriptions = AGENT_LOOP_DESCRIPTIONS;
 
   @HostListener('document:keydown.escape')
   onEscape(): void {

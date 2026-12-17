@@ -1,9 +1,17 @@
 import { Injectable, inject } from '@angular/core';
-import { HttpClient, HttpParams } from '@angular/common/http';
+import { HttpClient, HttpParams, HttpResponse } from '@angular/common/http';
 import { Observable } from 'rxjs';
-import { map } from 'rxjs/operators';
 import { environment } from '@environments/environment';
-import { Ritual, CreateRitualRequest, UpdateRitualRequest, RitualFilters, PaginatedRitualResponse } from '../models/ritual.model';
+import {
+  Ritual,
+  CreateRitualRequest,
+  UpdateRitualRequest,
+  RitualFilters,
+  PaginatedRitualResponse,
+  RitualImportResult,
+  RitualFile,
+  LoadedSkill,
+} from '../models/ritual.model';
 
 @Injectable({
   providedIn: 'root'
@@ -11,13 +19,6 @@ import { Ritual, CreateRitualRequest, UpdateRitualRequest, RitualFilters, Pagina
 export class RitualService {
   private http = inject(HttpClient);
   private apiUrl = `${environment.apiUrl}/ritual`;
-
-  listSystemRituals(): Observable<Ritual[]> {
-    // Backend currently returns a plain array; tolerate both array and paginated shapes.
-    return this.http
-      .get<Ritual[] | PaginatedRitualResponse>(`${this.apiUrl}/system`)
-      .pipe(map((r) => (Array.isArray(r) ? r : r?.results ?? [])));
-  }
 
   listRituals(page: number = 1, limit: number = 10, filters: RitualFilters = {}): Observable<PaginatedRitualResponse> {
     let params = new HttpParams()
@@ -73,6 +74,54 @@ export class RitualService {
     return this.http.delete<void>(`${this.apiUrl}/${id}`);
   }
 
+  /**
+   * Imports a skill from an Agent Skills bundle: a zip with SKILL.md at its root or in one top-level
+   * folder, or a lone SKILL.md. A taken slug gets a numeric suffix; the result's warnings say so.
+   */
+  importBundle(file: File, personalityId?: string | null, intoRitualId?: string | null): Observable<RitualImportResult> {
+    const form = new FormData();
+    form.append('file', file, file.name);
+    if (personalityId) {
+      form.append('personality_id', personalityId);
+    }
+    if (intoRitualId) {
+      form.append('ritual_id', intoRitualId);
+    }
+    return this.http.post<RitualImportResult>(`${this.apiUrl}/import`, form);
+  }
+
+  /** The skill's bundle files (reference documents, scripts, assets). */
+  listSkillFiles(ritualId: string): Observable<RitualFile[]> {
+    return this.http.get<RitualFile[]>(`${this.apiUrl}/${ritualId}/files`);
+  }
+
+  /** Adds a file to the bundle at `path` (e.g. "references/FORMS.md"); a file already there is replaced. */
+  uploadSkillFile(ritualId: string, file: File, path: string): Observable<RitualFile> {
+    const form = new FormData();
+    form.append('file', file, file.name);
+    form.append('path', path);
+    return this.http.post<RitualFile>(`${this.apiUrl}/${ritualId}/files`, form);
+  }
+
+  deleteSkillFile(ritualId: string, fileId: string): Observable<void> {
+    return this.http.delete<void>(`${this.apiUrl}/${ritualId}/files/${fileId}`);
+  }
+
+  /** The skills the agent loaded in a thread with load_skill, oldest load first. */
+  listLoadedSkills(chatId: string): Observable<LoadedSkill[]> {
+    return this.http.get<LoadedSkill[]>(`${environment.apiUrl}/chat/${chatId}/loaded-skills`);
+  }
+
+  /** Forgets a skill the agent loaded in a thread; its instructions leave the context from the next turn. */
+  unloadSkill(chatId: string, ritualId: string): Observable<void> {
+    return this.http.delete<void>(`${environment.apiUrl}/chat/${chatId}/loaded-skills/${ritualId}`);
+  }
+
+  /** The skill as an Agent Skills zip; the Content-Disposition header carries `<slug>.zip`. */
+  exportRitual(id: string): Observable<HttpResponse<Blob>> {
+    return this.http.get(`${this.apiUrl}/${id}/export`, { responseType: 'blob', observe: 'response' });
+  }
+
   getAvailableRituals(chatId: string, page: number = 1, limit: number = 10, filters: RitualFilters = {}): Observable<PaginatedRitualResponse> {
     let params = new HttpParams()
       .set('page', page.toString())
@@ -98,17 +147,5 @@ export class RitualService {
     }
 
     return this.http.get<PaginatedRitualResponse>(`${environment.apiUrl}/chat/${chatId}/available-rituals`, { params });
-  }
-
-  assignSystemRitualHotkey(ritualId: string, hotkeys: string): Observable<any> {
-    return this.http.put<any>(`${this.apiUrl}/${ritualId}/binding`, { hotkeys });
-  }
-
-  deleteSystemRitualHotkey(ritualId: string): Observable<void> {
-    return this.http.delete<void>(`${this.apiUrl}/${ritualId}/binding`);
-  }
-
-  getSystemRitualBinding(ritualId: string): Observable<any> {
-    return this.http.get<any>(`${this.apiUrl}/${ritualId}/binding`);
   }
 }

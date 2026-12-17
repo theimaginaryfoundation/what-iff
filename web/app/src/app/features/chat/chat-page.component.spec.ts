@@ -1,10 +1,10 @@
 import type { MockedObject } from "vitest";
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { provideZonelessChangeDetection } from '@angular/core';
+import { provideZonelessChangeDetection, signal } from '@angular/core';
 import { provideHttpClient, withXhr } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { ActivatedRoute, convertToParamMap, Router } from '@angular/router';
-import { BehaviorSubject, EMPTY, of } from 'rxjs';
+import { BehaviorSubject, EMPTY, Subject, of, throwError } from 'rxjs';
 import { provideMarkdown } from 'ngx-markdown';
 
 import { ChatPageComponent } from './chat-page.component';
@@ -15,20 +15,28 @@ import { DraftMessageService } from '../../core/services/draft-message.service';
 import { JobService } from '../../core/services/job.service';
 import { MessageService } from '../../core/services/message.service';
 import { ModelService } from '../../core/services/model.service';
-import { PersonalityService } from '../../core/services/personality.service';
+import { PersonalityChange, PersonalityService } from '../../core/services/personality.service';
+import { ConfirmationService } from '../../core/services/confirmation.service';
+import { makeTestPersonality } from '../../core/models/personality.test-fixtures';
 import { Chat } from '../../core/models/chat.model';
 import { FileAttachment } from '../../core/models/file-attachment.model';
 import { RightPanelService } from '../../core/services/right-panel.service';
+import { FileWorkspaceService } from '../file-workspace/file-workspace.service';
 import { ImageGalleryService } from '../../core/services/image-gallery.service';
-import { ContextPanelService } from './services/context-panel.service';
+import { ContextPanelService, DESKTOP_OPEN_STORAGE_KEY } from './services/context-panel.service';
+import { ThreadSandboxService } from './services/thread-sandbox.service';
 import { ChatSendGate, NoopChatSendGate } from './services/chat-send-gate';
+import { IntroChatService } from './intro/intro-chat.service';
+import { INTRO_STARTERS, StarterPrompt } from './intro/intro-starters';
+import { UserPreferencesService } from '../../core/services/user-preferences.service';
+import { UserPreferences } from '../../core/models/user.model';
 
 describe('ChatPageComponent', () => {
     let fixture: ComponentFixture<ChatPageComponent>;
     let params$: BehaviorSubject<ReturnType<typeof convertToParamMap>>;
     let queryParams$: BehaviorSubject<ReturnType<typeof convertToParamMap>>;
     type ChatServiceMock = Pick<MockedObject<ChatService>, 'createChat' | 'createWelcomeMessage' | 'getChat' | 'getChatContext' | 'getLastChatId' | 'listChats' | 'patchChat' | 'setLastChatId' | 'clearLastChatId' | 'exportChat' | 'markChatRead' | 'listAllChats' | 'getChatLineage' | 'forkChat'>;
-    type ImageGalleryServiceMock = Pick<MockedObject<ImageGalleryService>, 'referenceImage' | 'getImageUrl'>;
+    type ImageGalleryServiceMock = Pick<MockedObject<ImageGalleryService>, 'referenceImage' | 'getImageUrl' | 'getFileInfo'>;
     type FileAttachmentServiceMock = Pick<MockedObject<FileAttachmentService>, 'uploadChatFileAttachment'>;
     type MessageServiceMock = Pick<MockedObject<MessageService>, 'clearMessages' | 'listMessages' | 'listBookmarks' | 'sendMessage' | 'setCurrentChatId' | 'markAssistantMessagesRead' | 'messages$'>;
     type RouterMock = Pick<MockedObject<Router>, 'navigate' | 'events'>;
@@ -38,6 +46,17 @@ describe('ChatPageComponent', () => {
     let fileAttachmentService: FileAttachmentServiceMock;
     let messageService: MessageServiceMock;
     let router: RouterMock;
+    let introChat: {
+        openIntroChat: ReturnType<typeof vi.fn>;
+        isIntroThread: IntroChatService['isIntroThread'];
+        starters: IntroChatService['starters'];
+        loadStarters: ReturnType<typeof vi.fn>;
+    };
+    let personalityService: {
+        listPersonalities: ReturnType<typeof vi.fn>;
+        invalidate: ReturnType<typeof vi.fn>;
+        changes$: Subject<PersonalityChange>;
+    };
 
     const chat: Chat = {
         id: 'chat-1',
@@ -94,14 +113,17 @@ describe('ChatPageComponent', () => {
         };
         const jobService = {
             pollJob: vi.fn().mockName("JobService.pollJob"),
-            isJobBeingPolled: vi.fn().mockName("JobService.isJobBeingPolled")
+            isJobBeingPolled: vi.fn().mockName("JobService.isJobBeingPolled"),
+            getActiveChatJob: vi.fn().mockName("JobService.getActiveChatJob")
         };
         const modelService = {
             getModels: vi.fn().mockName("ModelService.getModels"),
             models$: new BehaviorSubject([]).asObservable()
         };
-        const personalityService = {
-            listPersonalities: vi.fn().mockName("PersonalityService.listPersonalities")
+        personalityService = {
+            listPersonalities: vi.fn().mockName("PersonalityService.listPersonalities"),
+            invalidate: vi.fn().mockName("PersonalityService.invalidate"),
+            changes$: new Subject<PersonalityChange>(),
         };
         personalityService.listPersonalities.mockReturnValue(of({ results: [], total_count: 0, page: 1 }));
         fileAttachmentService = {
@@ -109,8 +131,15 @@ describe('ChatPageComponent', () => {
         } as unknown as FileAttachmentServiceMock;
         imageGallery = {
             referenceImage: vi.fn().mockName("ImageGalleryService.referenceImage"),
-            getImageUrl: vi.fn().mockName("ImageGalleryService.getImageUrl")
+            getImageUrl: vi.fn().mockName("ImageGalleryService.getImageUrl"),
+            getFileInfo: vi.fn().mockName("ImageGalleryService.getFileInfo").mockReturnValue(of({ id: 'f-1', user_id: 'u', name: 'a.txt', file_type: 'text/plain', created_at: '' })),
         } as unknown as ImageGalleryServiceMock;
+        introChat = {
+            openIntroChat: vi.fn().mockName('IntroChatService.openIntroChat').mockResolvedValue(null),
+            isIntroThread: IntroChatService.prototype.isIntroThread,
+            starters: signal<readonly StarterPrompt[]>(INTRO_STARTERS),
+            loadStarters: vi.fn().mockName('IntroChatService.loadStarters'),
+        };
         router = {
             navigate: vi.fn().mockName("Router.navigate"),
             events: EMPTY
@@ -145,6 +174,7 @@ describe('ChatPageComponent', () => {
         imageGallery.referenceImage.mockReturnValue(of(fileAttachment({ id: 'gallery-ref-1', name: 'fox.png' })));
         jobService.pollJob.mockReturnValue(of(null as any));
         jobService.isJobBeingPolled.mockReturnValue(false);
+        jobService.getActiveChatJob.mockReturnValue(of(null));
         modelService.getModels.mockReturnValue(of([]));
         streamingService.getDisplayMessage.mockImplementation(message => message.message);
         streamingService.getDisplayRevision.mockReturnValue(0);
@@ -175,10 +205,12 @@ describe('ChatPageComponent', () => {
                 { provide: ModelService, useValue: modelService },
                 { provide: PersonalityService, useValue: personalityService },
                 { provide: ChatSendGate, useClass: NoopChatSendGate },
+                { provide: IntroChatService, useValue: introChat },
             ],
         }).compileComponents();
 
         localStorage.removeItem('contextPanel.tabsByChat.v1');
+        localStorage.removeItem(DESKTOP_OPEN_STORAGE_KEY);
         TestBed.inject(ChatSendGate).clearCache();
 
         fixture = TestBed.createComponent(ChatPageComponent);
@@ -227,6 +259,118 @@ describe('ChatPageComponent', () => {
         expect(memoriesButton.getAttribute('aria-current')).toBe('true');
     });
 
+    describe('remembering the context panel open or closed (#300)', () => {
+        async function render(): Promise<void> {
+            fixture.detectChanges();
+            await fixture.whenStable();
+            fixture.detectChanges();
+        }
+
+        it('reopens closed after the user closed it, and open after they reopened it', async () => {
+            const rightPanel = TestBed.inject(RightPanelService);
+            await render();
+            expect(rightPanel.visible()).toBe(true);
+
+            // Clicking the active tab's rail button closes the panel.
+            (fixture.nativeElement.querySelector('.chat-page__context-rail [aria-label="Open scratchpad"]') as HTMLButtonElement).click();
+            expect(rightPanel.visible()).toBe(false);
+
+            // Leaving the page hides the panel without counting as the user closing it...
+            fixture.destroy();
+            expect(rightPanel.visible()).toBe(false);
+
+            // ...and the next load ("refresh") restores the closed state.
+            fixture = TestBed.createComponent(ChatPageComponent);
+            await render();
+            expect(rightPanel.visible()).toBe(false);
+
+            fixture.componentInstance.openContextPanel('tools');
+            fixture.destroy();
+            fixture = TestBed.createComponent(ChatPageComponent);
+            await render();
+            expect(rightPanel.visible()).toBe(true);
+        });
+    });
+
+    describe('sandboxed thread', () => {
+        it('shows no indicator for a thread that is not sandboxed', async () => {
+            fixture.detectChanges();
+            await fixture.whenStable();
+            fixture.detectChanges();
+
+            expect(fixture.nativeElement.querySelector('app-thread-sandboxed-chip button')).toBeNull();
+        });
+
+        it('shows a shield-only button when the thread is sandboxed', async () => {
+            chatService.getChat.mockReturnValue(of({ ...chat, context_scope: 'sandbox' }));
+            fixture.detectChanges();
+            await fixture.whenStable();
+            fixture.detectChanges();
+
+            const chip = fixture.nativeElement.querySelector('app-thread-sandboxed-chip button') as HTMLButtonElement;
+            expect(chip?.getAttribute('aria-label')).toContain('Sandboxed thread');
+        });
+
+        it('asks for confirmation to remove the thread from the sandbox when the chip is clicked', async () => {
+            chatService.getChat.mockReturnValue(of({ ...chat, context_scope: 'sandbox' }));
+            const leave = vi.spyOn(TestBed.inject(ThreadSandboxService), 'leave').mockResolvedValue({ status: 'cancelled' });
+            fixture.detectChanges();
+            await fixture.whenStable();
+            fixture.detectChanges();
+
+            (fixture.nativeElement.querySelector('app-thread-sandboxed-chip button') as HTMLButtonElement).click();
+
+            expect(leave).toHaveBeenCalledTimes(1);
+        });
+
+        it('shows the error when removing the thread from the sandbox fails', async () => {
+            chatService.getChat.mockReturnValue(of({ ...chat, context_scope: 'sandbox' }));
+            vi.spyOn(TestBed.inject(ThreadSandboxService), 'leave').mockResolvedValue({ status: 'failed', message: 'Server said no' });
+            const alert = vi.spyOn(TestBed.inject(ConfirmationService), 'alert').mockResolvedValue(undefined);
+            fixture.detectChanges();
+            await fixture.whenStable();
+
+            await fixture.componentInstance.removeFromSandbox();
+
+            expect(alert).toHaveBeenCalledWith(expect.objectContaining({ message: 'Server said no', type: 'danger' }));
+        });
+
+        it('closes the context panel when a file opens, and lets the rail bring it back over the file', async () => {
+            const context = TestBed.inject(ContextPanelService);
+            const workspace = TestBed.inject(FileWorkspaceService);
+            fixture.detectChanges();
+            await fixture.whenStable();
+            context.setDesktopVisible(true);
+
+            workspace.show('chat', 'f-1', { chatId: chat.id });
+            fixture.detectChanges();
+            await fixture.whenStable();
+            expect(TestBed.inject(RightPanelService).visible()).toBe(false);
+
+            context.setDesktopVisible(true);
+            fixture.detectChanges();
+            await fixture.whenStable();
+            expect(TestBed.inject(RightPanelService).visible()).toBe(true);
+            workspace.hide();
+        });
+
+        it('adopts a sandbox change saved from the context panel so the chip appears without a reload', async () => {
+            const context = TestBed.inject(ContextPanelService);
+            fixture.detectChanges();
+            await fixture.whenStable();
+            fixture.detectChanges();
+            expect(fixture.nativeElement.querySelector('app-thread-sandboxed-chip button')).toBeNull();
+
+            context.publishThreadUpdate({ ...chat, context_scope: 'sandbox' });
+            fixture.detectChanges();
+            await fixture.whenStable();
+            fixture.detectChanges();
+
+            expect(fixture.nativeElement.querySelector('app-thread-sandboxed-chip button')).not.toBeNull();
+            expect(context.activeChat()?.context_scope).toBe('sandbox');
+        });
+    });
+
     it('exports the active thread from the compact title bar', () => {
         fixture.detectChanges();
 
@@ -234,6 +378,28 @@ describe('ChatPageComponent', () => {
         exportButton.click();
 
         expect(chatService.exportChat).toHaveBeenCalledWith('chat-1');
+    });
+
+    it('copies only the final answer of a reply with folded commentary, and all of any other', async () => {
+        fixture.detectChanges();
+        const writeText = vi.fn().mockResolvedValue(undefined);
+        Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+        const narration = 'Let me look that up.\n\n';
+        const reply = {
+            id: 'm-1',
+            chat_id: 'chat-1',
+            origin: 'Assistant' as const,
+            sent_at: '',
+            message: `${narration}Your tomatoes go in next week.`,
+            final_round_offset: new TextEncoder().encode(narration).length,
+            preamble_commentary: true,
+        };
+
+        await fixture.componentInstance.copyMessage(reply);
+        await fixture.componentInstance.copyMessage({ ...reply, final_round_offset: undefined });
+        await fixture.componentInstance.copyMessage({ ...reply, preamble_commentary: undefined });
+
+        expect(writeText.mock.calls).toEqual([['Your tomatoes go in next week.'], [reply.message], [reply.message]]);
     });
 
     it('renames the active thread when title edit blurs with a dirty non-empty value', async () => {
@@ -318,6 +484,54 @@ describe('ChatPageComponent', () => {
         expect(bar.querySelector('.chat-page__branch-link')).toBeNull();
     });
 
+    it("links the summary to this thread's compaction log, from the banner and the modal", () => {
+        fixture.detectChanges();
+        router.navigate.mockClear();
+        const chatId = fixture.componentInstance.session.thread()?.id;
+        expect(chatId).toBeTruthy();
+
+        const link = fixture.nativeElement.querySelector('[data-testid="summary-compaction-log"]') as HTMLButtonElement;
+        link.click();
+        expect(router.navigate).toHaveBeenCalledWith(['/memories'], { queryParams: { tab: 'compaction-log', chat: chatId } });
+
+        router.navigate.mockClear();
+        (fixture.nativeElement.querySelector('.chat-page__summary-bar') as HTMLButtonElement).click();
+        fixture.detectChanges();
+        (fixture.nativeElement.querySelector('.chat-page__summary-modal-log') as HTMLButtonElement).click();
+        fixture.detectChanges();
+        expect(router.navigate).toHaveBeenCalledWith(['/memories'], { queryParams: { tab: 'compaction-log', chat: chatId } });
+        expect(fixture.nativeElement.querySelector('.chat-page__summary-modal')).toBeNull();
+    });
+
+    describe('personality picker (#318)', () => {
+        it('reports a failed new-thread pick instead of silently doing nothing, and refreshes personalities', async () => {
+            fixture.detectChanges();
+            const alert = vi.spyOn(TestBed.inject(ConfirmationService), 'alert').mockResolvedValue(undefined);
+            chatService.createChat.mockReturnValue(throwError(() => new Error('Personality not found')));
+            router.navigate.mockClear();
+
+            fixture.componentInstance.openPersonaPicker('new-thread');
+            await fixture.componentInstance.onPersonaPicked(makeTestPersonality({ id: 'gone', name: 'Imported Card' }));
+
+            expect(personalityService.invalidate).toHaveBeenCalled();
+            expect(alert).toHaveBeenCalledWith(expect.objectContaining({
+                type: 'danger',
+                title: 'Could not start a chat with Imported Card',
+                message: expect.stringContaining('Personality not found'),
+            }));
+            expect(router.navigate).not.toHaveBeenCalled();
+        });
+
+        it('reloads its personality list when a personality changes elsewhere', () => {
+            fixture.detectChanges();
+            const before = personalityService.listPersonalities.mock.calls.length;
+
+            personalityService.changes$.next({ kind: 'created', personality: makeTestPersonality({ id: 'new' }) });
+
+            expect(personalityService.listPersonalities.mock.calls.length).toBe(before + 1);
+        });
+    });
+
     it('closes the active thread and returns to the thread manager', async () => {
         fixture.detectChanges();
 
@@ -394,6 +608,77 @@ describe('ChatPageComponent', () => {
         expect(fixture.componentInstance.pendingAttachments()).toEqual([]);
     });
 
+    it('keeps files attached while a send was in flight for the next message', async () => {
+        fixture.detectChanges();
+        const first = new File(['a'], 'first.txt', { type: 'text/plain' });
+        const second = new File(['b'], 'second.txt', { type: 'text/plain' });
+        fileAttachmentService.uploadChatFileAttachment.mockImplementation((_chatId: string, file: File) =>
+            of(fileAttachment({ id: `att-${file.name}`, name: file.name })));
+        fixture.componentInstance.onFilesSelected([first]);
+        const post$ = new Subject<any>();
+        messageService.sendMessage.mockReturnValue(post$ as any);
+
+        const sending = fixture.componentInstance.send('Use this file');
+        fixture.componentInstance.onFilesSelected([second]);
+        post$.next({ id: 'msg-1', job_id: '', type: 'message' });
+        post$.complete();
+        await sending;
+
+        expect(messageService.sendMessage).toHaveBeenCalledWith('chat-1', expect.objectContaining({
+            attachments: [expect.objectContaining({ id: 'att-first.txt' })],
+        }));
+        expect(fixture.componentInstance.pendingAttachments().map(a => a.attachment?.id)).toEqual(['att-second.txt']);
+    });
+
+    it('leaves the composer textarea editable while a reply is in flight, with sending and other controls locked', async () => {
+        (TestBed.inject(JobService) as MockedObject<JobService>).pollJob.mockReturnValue(new Subject<any>() as any);
+        messageService.sendMessage.mockReturnValue(of({ id: 'msg-1', job_id: 'job-1', type: 'message' }));
+        fixture.detectChanges();
+        await fixture.whenStable();
+
+        await fixture.componentInstance.send('first');
+        fixture.detectChanges();
+
+        const root: HTMLElement = fixture.nativeElement;
+        expect(fixture.componentInstance.session.composerBusy()).toBe(true);
+        expect((root.querySelector('#chat-composer-input') as HTMLTextAreaElement).disabled).toBe(false);
+        expect((root.querySelector('button[aria-label="Open chat options"]') as HTMLButtonElement).disabled).toBe(true);
+        expect(root.querySelector('button[aria-label="Send message"]')).toBeNull();
+        expect(root.querySelector('button[aria-label="Stop response"]')).not.toBeNull();
+    });
+
+    describe('attached threads on send', () => {
+        const refId = '11111111-1111-4111-8111-111111111111';
+        const referenced = { id: refId, user_id: 'user-1', name: 'Old research', created_at: '', updated_at: '' };
+
+        it('sends the reference block ahead of the text and clears the chips on success', async () => {
+            fixture.detectChanges();
+            await fixture.whenStable();
+            const contextPanel = TestBed.inject(ContextPanelService);
+            contextPanel.toggleComposerThreadReference(referenced);
+
+            await fixture.componentInstance.send('Summarise it');
+
+            expect(messageService.sendMessage).toHaveBeenCalledWith('chat-1', expect.objectContaining({
+                message: `[Referenced thread "Old research" — read it with find_context mode="conversation" target="${refId}"]\nSummarise it`,
+            }));
+            expect(contextPanel.composerThreadReferences()).toEqual([]);
+        });
+
+        it('keeps the chips and a prefix-free draft when the send fails', async () => {
+            fixture.detectChanges();
+            await fixture.whenStable();
+            const contextPanel = TestBed.inject(ContextPanelService);
+            contextPanel.toggleComposerThreadReference(referenced);
+            messageService.sendMessage.mockReturnValue(throwError(() => new Error('network down')));
+
+            await fixture.componentInstance.send('Summarise it');
+
+            expect(contextPanel.composerThreadReferences()).toEqual([referenced]);
+            expect(TestBed.inject(DraftMessageService).saveDraft).toHaveBeenCalledWith('chat-1', 'Summarise it');
+        });
+    });
+
     it('redirects bare /chat to the last active chat', () => {
         chatService.getLastChatId.mockReturnValue('last-chat');
         params$.next(convertToParamMap({}));
@@ -401,6 +686,100 @@ describe('ChatPageComponent', () => {
         fixture.detectChanges();
 
         expect(router.navigate).toHaveBeenCalledWith(['/chat', 'last-chat'], { replaceUrl: true });
+    });
+
+    describe('intro chat for a new account', () => {
+        beforeEach(() => {
+            const extra = personalityService as unknown as Record<'listExpressions' | 'getPersonality', ReturnType<typeof vi.fn>>;
+            extra.listExpressions = vi.fn().mockReturnValue(of([]));
+            extra.getPersonality = vi.fn().mockReturnValue(of(makeTestPersonality({ id: 'guide-1', name: 'Guide' })));
+        });
+
+        const setPreferences = (prefs: Partial<UserPreferences>) => {
+            const service = TestBed.inject(UserPreferencesService) as unknown as {
+                preferencesSubject: BehaviorSubject<UserPreferences | null>;
+            };
+            service.preferencesSubject.next({ user_id: 'user-1', default_model_id: 'model-1', ...prefs } as UserPreferences);
+        };
+
+        it('opens the intro chat on bare /chat when the account has nothing to return to', async () => {
+            chatService.getLastChatId.mockReturnValue(null);
+            introChat.openIntroChat.mockResolvedValue({ ...chat, id: 'intro-1' });
+            params$.next(convertToParamMap({}));
+
+            fixture.detectChanges();
+            await fixture.whenStable();
+
+            expect(introChat.openIntroChat).toHaveBeenCalled();
+            expect(router.navigate).toHaveBeenCalledWith(['/chat', 'intro-1'], { replaceUrl: true });
+        });
+
+        it('does not look for an intro chat when returning to the last thread', () => {
+            chatService.getLastChatId.mockReturnValue('last-chat');
+            params$.next(convertToParamMap({}));
+
+            fixture.detectChanges();
+
+            expect(introChat.openIntroChat).not.toHaveBeenCalled();
+        });
+
+        it('shows the welcome line and starters in an empty thread with the starter, and sends the chosen one', async () => {
+            chatService.getChat.mockReturnValue(of({ ...chat, personality_id: 'guide-1', personality_name: 'Guide' }));
+            setPreferences({ starter_personality_id: 'guide-1' });
+            fixture.detectChanges();
+            await fixture.whenStable();
+            fixture.detectChanges();
+
+            const intro = fixture.nativeElement.querySelector('app-intro-starters') as HTMLElement;
+            expect(intro).not.toBeNull();
+            expect(intro.textContent).toContain('Guide is here to help you find your feet');
+            const chip = Array.from(intro.querySelectorAll('button')).find(b => b.textContent?.includes('Show me around')) as HTMLButtonElement;
+            chip.click();
+            await fixture.whenStable();
+
+            expect(messageService.sendMessage).toHaveBeenCalledWith('chat-1', expect.objectContaining({
+                message: expect.stringContaining('Show me around'),
+            }));
+        });
+
+        it("shows the chosen starter's own chips when the catalogue gave some", async () => {
+            introChat.starters = signal<readonly StarterPrompt[]>([{ label: "What's for dinner?", prompt: 'Dinner ideas please' }]);
+            chatService.getChat.mockReturnValue(of({ ...chat, personality_id: 'guide-1', personality_name: 'Saffron' }));
+            setPreferences({ starter_personality_id: 'guide-1' });
+            fixture = TestBed.createComponent(ChatPageComponent);
+            fixture.detectChanges();
+            await fixture.whenStable();
+            fixture.detectChanges();
+
+            const intro = fixture.nativeElement.querySelector('app-intro-starters') as HTMLElement;
+            expect(intro.textContent).toContain("What's for dinner?");
+            expect(intro.textContent).not.toContain('Show me around');
+            expect(introChat.loadStarters).toHaveBeenCalled();
+        });
+
+        it('shows no starters in a thread with another personality', async () => {
+            chatService.getChat.mockReturnValue(of({ ...chat, personality_id: 'someone-else' }));
+            setPreferences({ starter_personality_id: 'guide-1' });
+            fixture.detectChanges();
+            await fixture.whenStable();
+            fixture.detectChanges();
+
+            expect(fixture.nativeElement.querySelector('app-intro-starters')).toBeNull();
+        });
+
+        it('puts the starter in the composer instead of sending while setup is unfinished', async () => {
+            chatService.getChat.mockReturnValue(of({ ...chat, personality_id: 'guide-1' }));
+            setPreferences({ starter_personality_id: 'guide-1', default_model_id: '00000000-0000-0000-0000-000000000000' });
+            fixture.detectChanges();
+            await fixture.whenStable();
+            const component = fixture.componentInstance;
+            vi.spyOn(component, 'introSetupPending').mockReturnValue(true);
+
+            await component.onIntroStarter({ label: 'Surprise me', prompt: 'Surprise me!' });
+
+            expect(messageService.sendMessage).not.toHaveBeenCalled();
+            expect(component.session.draft()).toBe('Surprise me!');
+        });
     });
 
     it('renders thread manager in main content when no active thread', async () => {

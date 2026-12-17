@@ -2,6 +2,8 @@ import { Component, computed, DestroyRef, inject, input, OnInit, output, signal,
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { AsyncPipe, NgClass } from '@angular/common';
 import { FormsModule } from '@angular/forms';
+import { ProviderKeysService } from '../../../core/services/provider-keys.service';
+import { ProfileSettingsModalService } from '../../profile-settings/profile-settings-modal.service';
 import { Router } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { GeneratePersonalityModalService } from '../../../core/services/generate-personality-modal.service';
@@ -9,7 +11,10 @@ import { PersonalityGenFlowService } from '../../../core/services/personality-ge
 import { PersonalityMediaJobService } from '../../../core/services/personality-media-job.service';
 import { ImageGalleryService } from '../../../core/services/image-gallery.service';
 import { ConfirmationService } from '../../../core/services/confirmation.service';
+import { DEFAULT_THREAD_NAME } from '../../../core/models/chat.model';
 import { ChatService } from '../../../core/services/chat.service';
+import { HelpHintComponent } from '../../../shared/ui/help-hint/help-hint.component';
+import { TooltipDirective } from '../../../shared/ui/tooltip/tooltip.directive';
 import {
   CUSTOM_IMAGE_STYLE_MAX_LEN,
   effectiveImageStyle,
@@ -20,6 +25,7 @@ import {
   PersonalityGenFlow,
 } from '../../../core/models/personality-gen-flow.model';
 import { AuthImagePipe } from '../../../core/pipes/auth-image.pipe';
+import { utilityRoleUnavailableMessage } from '../../../core/utils/utility-role-copy';
 
 // ─── Question definitions (stub text — replace later) ───────────────────────
 
@@ -81,7 +87,7 @@ export const WIZARD_PAGES: readonly WizardPage[] = [
 @Component({
   selector: 'app-personality-generate',
   standalone: true,
-  imports: [AsyncPipe, AuthImagePipe, FormsModule, NgClass],
+  imports: [AsyncPipe, AuthImagePipe, FormsModule, NgClass, HelpHintComponent, TooltipDirective],
   templateUrl: './personality-generate.component.html',
   changeDetection: ChangeDetectionStrategy.Eager,
   styleUrls: ['./personality-generate.component.scss'],
@@ -98,6 +104,24 @@ export class PersonalityGenerateComponent implements OnInit {
   private confirmationService = inject(ConfirmationService);
   private chatService = inject(ChatService);
   private readonly destroyRef = inject(DestroyRef);
+  private readonly providerKeys = inject(ProviderKeysService);
+  private readonly settings = inject(ProfileSettingsModalService);
+
+  /** Leaves the wizard (its answers are saved as a draft) for the Providers tab. */
+  addProviderKey(): void {
+    this.errorNeedsKey.set(false);
+    this.errorNeedsBackgroundModel.set(false);
+    this.generateModal.hide();
+    this.settings.open('providers');
+  }
+
+  chooseBackgroundModel(): void {
+    this.errorNeedsKey.set(false);
+    this.errorNeedsBackgroundModel.set(false);
+    this.generateModal.hide();
+    this.settings.open('profile');
+  }
+
 
   readonly pages = WIZARD_PAGES;
   readonly imageStyles = IMAGE_STYLES;
@@ -108,6 +132,10 @@ export class PersonalityGenerateComponent implements OnInit {
   flow = signal<PersonalityGenFlow | null>(null);
   isLoading = signal(true);
   errorMessage = signal<string | null>(null);
+  /** The last failure was a missing provider key the account can add itself. */
+  errorNeedsKey = signal(false);
+  /** The failure is a background model the person hasn't chosen, or switched off. */
+  errorNeedsBackgroundModel = signal(false);
 
   // Wizard navigation.
   currentStep = signal(0);
@@ -188,6 +216,8 @@ export class PersonalityGenerateComponent implements OnInit {
   loadFlow(): void {
     this.isLoading.set(true);
     this.errorMessage.set(null);
+    this.errorNeedsKey.set(false);
+    this.errorNeedsBackgroundModel.set(false);
 
     this.genFlowService.getOrCreateFlow().subscribe({
       next: (flow) => {
@@ -240,8 +270,22 @@ export class PersonalityGenerateComponent implements OnInit {
     return this.currentStep() > 0;
   }
 
+  /** True once there is something to reset: past the first step or any answer typed. "Start Over"
+   * shows only then, so a brand-new user isn't offered to reset a form they haven't touched. */
+  hasProgress(): boolean {
+    return this.canGoBack() || Object.values(this.answers()).some(value => typeof value === 'string' && value.trim() !== '');
+  }
+
   isLastPage(): boolean {
     return this.currentStep() === this.totalSteps - 1;
+  }
+
+  /**
+   * True once at least one field has an answer. The phone footer's "Generate now" uses it to
+   * disable itself, and `finishAndGenerate()` checks it before generating, so both apply one rule.
+   */
+  canGenerate(): boolean {
+    return this.hasAtLeastOneAnswer(this.answers());
   }
 
   jumpToStep(step: number): void {
@@ -292,7 +336,7 @@ export class PersonalityGenerateComponent implements OnInit {
     if (!f) return;
     const currentAnswers = this.answers();
 
-    if (!this.hasAtLeastOneAnswer(currentAnswers)) {
+    if (!this.canGenerate()) {
       this.errorMessage.set('You must set at least one field to generate a personality.');
       return;
     }
@@ -305,12 +349,16 @@ export class PersonalityGenerateComponent implements OnInit {
       // Answers are unchanged — reuse existing generated output.
       this.isEditingAnswers.set(false);
       this.errorMessage.set(null);
+    this.errorNeedsKey.set(false);
+    this.errorNeedsBackgroundModel.set(false);
       return;
     }
 
     // Save the last page first, then trigger generation.
     this.isGenerating.set(true);
     this.errorMessage.set(null);
+    this.errorNeedsKey.set(false);
+    this.errorNeedsBackgroundModel.set(false);
 
     const refIdForGen = this.referenceImageId();
     this.genFlowService.updateFlow(f.id, {
@@ -372,6 +420,8 @@ export class PersonalityGenerateComponent implements OnInit {
 
     this.isGenerating.set(true);
     this.errorMessage.set(null);
+    this.errorNeedsKey.set(false);
+    this.errorNeedsBackgroundModel.set(false);
     this.selectedNameIndex.set(0);
     this.resetPortraitJob();
 
@@ -397,6 +447,8 @@ export class PersonalityGenerateComponent implements OnInit {
 
     this.isAccepting.set(true);
     this.errorMessage.set(null);
+    this.errorNeedsKey.set(false);
+    this.errorNeedsBackgroundModel.set(false);
 
     const acceptReq: { name: string; cover_image_id?: string } = { name: this.selectedName() };
     const coverId = this.coverImageId();
@@ -409,7 +461,7 @@ export class PersonalityGenerateComponent implements OnInit {
         try {
           const chat = await firstValueFrom(
             this.chatService.createChat({
-              name: 'New Chat',
+              name: DEFAULT_THREAD_NAME,
               personality_id: personality.id,
             }),
           );
@@ -471,6 +523,8 @@ export class PersonalityGenerateComponent implements OnInit {
 
     this.isResetting.set(true);
     this.errorMessage.set(null);
+    this.errorNeedsKey.set(false);
+    this.errorNeedsBackgroundModel.set(false);
 
     this.genFlowService.resetFlow(f.id).subscribe({
       next: (resetFlow) => {
@@ -516,6 +570,8 @@ export class PersonalityGenerateComponent implements OnInit {
     this.isEditingAnswers.set(true);
     this.currentStep.set(this.totalSteps - 1);
     this.errorMessage.set(null);
+    this.errorNeedsKey.set(false);
+    this.errorNeedsBackgroundModel.set(false);
   }
 
   goBackToList(): void {
@@ -604,7 +660,14 @@ export class PersonalityGenerateComponent implements OnInit {
             this.refreshFlowAfterGeneration(flowId);
           } else if (job.status === 'failed') {
             this.isGenerating.set(false);
-            this.errorMessage.set(job.error || 'AI generation failed. Please try again.');
+            const accountsChoose = this.providerKeys.accountsSupplyKeys();
+            this.errorMessage.set(
+              utilityRoleUnavailableMessage(job.error_code, 'personality', accountsChoose) ?? (job.error || 'AI generation failed. Please try again.'),
+            );
+            this.errorNeedsKey.set(job.error_code === 'provider_not_configured' && accountsChoose);
+            this.errorNeedsBackgroundModel.set(
+              accountsChoose && utilityRoleUnavailableMessage(job.error_code, 'personality', true) !== null,
+            );
           }
         },
         error: () => {
@@ -663,6 +726,21 @@ export class PersonalityGenerateComponent implements OnInit {
 
   isImageStyleSelected(value: string): boolean {
     return this.imageStyleSelection() === value;
+  }
+
+  /** Tooltip for the special style pills; presets are self-explanatory. */
+  imageStyleTooltip(style: (typeof IMAGE_STYLES)[number]): string {
+    const emphasis = 'emphasis' in style ? style.emphasis : undefined;
+    switch (emphasis) {
+      case 'auto':
+        return 'Let the app pick a style that suits this personality';
+      case 'none':
+        return 'Skip the portrait; no images are generated';
+      case 'other':
+        return 'Describe your own style';
+      default:
+        return '';
+    }
   }
 
   imageStylePillClass(style: (typeof IMAGE_STYLES)[number]): string {

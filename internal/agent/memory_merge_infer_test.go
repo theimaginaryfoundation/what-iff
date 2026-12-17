@@ -222,6 +222,62 @@ func TestPlanMemoryCompaction_CreateNeedsEmbedding(t *testing.T) {
 	require.Empty(t, plan.Links)
 }
 
+// A fold whose canonical phrasing differs from the survivor's content needs an embedding of the
+// canonical content so the datastore can rewrite and re-embed the survivor (#249). A difference in
+// case or whitespace alone does not.
+func TestPlanMemoryCompaction_SurvivorRewriteNeedsEmbedding(t *testing.T) {
+	survivorID := uuid.New()
+	absorbedID := uuid.New()
+	candidates := []memoryMergeCandidate{
+		{Content: "Likes tea", Scope: "User", Confidence: models.MemoryConfidenceMedium, MemoryID: &survivorID},
+		{Content: "Drinks oolong most mornings", Scope: "User", Confidence: models.MemoryConfidenceHigh, MemoryID: &absorbedID},
+	}
+	cases := []struct {
+		canonical string
+		want      bool
+	}{
+		{canonical: "Likes tea, especially oolong in the morning", want: true},
+		{canonical: "  likes   TEA ", want: false},
+	}
+	for _, tc := range cases {
+		plan := planMemoryCompaction([]models.MemoryMergeGroupProposal{{
+			MemberIndices:    []int{0, 1},
+			Relation:         models.MemoryMergeRelationMerge,
+			CanonicalContent: tc.canonical,
+			Scope:            "User",
+			Confidence:       models.MemoryConfidenceHigh,
+		}}, candidates)
+		require.Len(t, plan.Folds, 1)
+		require.Equal(t, survivorID, *plan.Folds[0].SurvivorID)
+		require.Equal(t, tc.want, plan.Folds[0].NeedsEmbedding, tc.canonical)
+	}
+}
+
+// The datastore never rewords a starred survivor, so the planner does not pay for an embedding of
+// the canonical content when it can see the survivor is starred.
+func TestPlanMemoryCompaction_StarredSurvivorSkipsEmbedding(t *testing.T) {
+	survivorID := uuid.New()
+	absorbedID := uuid.New()
+	live := []*models.Memory{
+		{ID: survivorID, Content: "Likes tea", Scope: "User", Confidence: 0.6, Starred: true},
+		{ID: absorbedID, Content: "Drinks oolong most mornings", Scope: "User", Confidence: 0.6},
+	}
+	candidates := buildMemoryMergeCandidates(nil, live, nil)
+	require.Len(t, candidates, 2)
+	require.True(t, candidates[0].Starred)
+
+	plan := planMemoryCompaction([]models.MemoryMergeGroupProposal{{
+		MemberIndices:    []int{0, 1},
+		Relation:         models.MemoryMergeRelationMerge,
+		CanonicalContent: "Likes tea, especially oolong in the morning",
+		Scope:            "User",
+		Confidence:       models.MemoryConfidenceHigh,
+	}}, candidates)
+	require.Len(t, plan.Folds, 1)
+	require.Equal(t, survivorID, *plan.Folds[0].SurvivorID)
+	require.False(t, plan.Folds[0].NeedsEmbedding)
+}
+
 // Singleton new extractions still plan as folds so PersistMemoryMergeGroup can create the row and
 // attach it to compaction.created_memories (no merge event).
 func TestStandaloneNewExtractionStillPlansAsFold(t *testing.T) {
@@ -337,16 +393,18 @@ func TestFallbackExactMergeGroups_GroupsExactDuplicates(t *testing.T) {
 	}
 }
 
-// --- inferMemoryMergeGroupsOpenAI ---
+// --- inferMemoryMergeGroupsOnModel ---
 
-func TestInferMemoryMergeGroupsOpenAI_NilProviderReturnsError(t *testing.T) {
+// Merging runs on its role's model, whichever provider that is: without one chosen, the call
+// fails as not set rather than for want of an OpenAI client.
+func TestInferMemoryMergeGroupsOnModel_NotSetReturnsError(t *testing.T) {
 	t.Parallel()
 	a := &Agent{logger: zap.NewNop()}
-	_, err := a.inferMemoryMergeGroupsOpenAI(context.Background(), uuid.New(), "", nil)
-	require.ErrorContains(t, err, "OpenAIProvider is nil")
+	_, err := a.inferMemoryMergeGroupsOnModel(context.Background(), uuid.New(), "", []memoryMergeCandidate{{Content: "a"}, {Content: "b"}})
+	require.ErrorIs(t, err, ErrUtilityRoleNotSet)
 }
 
-func TestInferMemoryMergeGroupsOpenAI_ProviderErrorIsReturned(t *testing.T) {
+func TestInferMemoryMergeGroupsOnModel_ProviderErrorIsReturned(t *testing.T) {
 	t.Parallel()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusBadRequest)
@@ -355,11 +413,11 @@ func TestInferMemoryMergeGroupsOpenAI_ProviderErrorIsReturned(t *testing.T) {
 
 	a := &Agent{logger: zap.NewNop(), OpenAIProvider: newHTTPTestOpenAIProvider(srv.URL)}
 	candidates := []memoryMergeCandidate{{Content: "Likes tea", Scope: "User"}}
-	_, err := a.inferMemoryMergeGroupsOpenAI(context.Background(), uuid.New(), "persona", candidates)
+	_, err := a.inferMemoryMergeGroupsOnModel(context.Background(), uuid.New(), "persona", candidates)
 	require.Error(t, err)
 }
 
-func TestInferMemoryMergeGroupsOpenAI_TruncatedJSONIsSalvaged(t *testing.T) {
+func TestInferMemoryMergeGroupsOnModel_TruncatedJSONIsSalvaged(t *testing.T) {
 	t.Parallel()
 	raw := `{\"groups\":[{\"member_indices\":[0],\"relation\":\"merge\",\"canonical_content\":\"\",\"scope\":\"User\",\"confidence\":\"medium\"},{\"member_indices\":[1],\"relation\":\"merge\",\"canonical_content\":\"never fini`
 	srv := jsonResponsesServer(t, responseTextJSONBody("resp_1", raw))
@@ -370,22 +428,23 @@ func TestInferMemoryMergeGroupsOpenAI_TruncatedJSONIsSalvaged(t *testing.T) {
 		{Content: "Likes tea", Scope: "User"},
 		{Content: "Likes coffee", Scope: "User"},
 	}
-	groups, err := a.inferMemoryMergeGroupsOpenAI(context.Background(), uuid.New(), "", candidates)
+	groups, err := a.inferMemoryMergeGroupsOnModel(withTestUtilityModels(context.Background()), uuid.New(), "", candidates)
 	require.NoError(t, err)
 	require.Len(t, groups, 1, "only the complete group survives salvage")
 }
 
-func TestInferMemoryMergeGroupsOpenAI_UnparsableNonJSONReturnsError(t *testing.T) {
+func TestInferMemoryMergeGroupsOnModel_UnparsableNonJSONReturnsError(t *testing.T) {
 	t.Parallel()
 	srv := jsonResponsesServer(t, responseTextJSONBody("resp_1", "not valid json at all"))
 	defer srv.Close()
 
 	a := &Agent{logger: zap.NewNop(), OpenAIProvider: newHTTPTestOpenAIProvider(srv.URL)}
-	_, err := a.inferMemoryMergeGroupsOpenAI(context.Background(), uuid.New(), "persona", nil)
+	candidates := []memoryMergeCandidate{{Content: "Likes tea", Scope: "User"}, {Content: "Enjoys tea", Scope: "User"}}
+	_, err := a.inferMemoryMergeGroupsOnModel(withTestUtilityModels(context.Background()), uuid.New(), "persona", candidates)
 	require.ErrorContains(t, err, "parse memory merge grouping")
 }
 
-func TestInferMemoryMergeGroupsOpenAI_SuccessParsesGroups(t *testing.T) {
+func TestInferMemoryMergeGroupsOnModel_SuccessParsesGroups(t *testing.T) {
 	t.Parallel()
 	raw := `{\"groups\":[{\"member_indices\":[0,1],\"relation\":\"merge\",\"canonical_content\":\"Likes tea\",\"scope\":\"User\",\"confidence\":\"medium\"}]}`
 	srv := jsonResponsesServer(t, responseTextJSONBody("resp_1", raw))
@@ -396,7 +455,7 @@ func TestInferMemoryMergeGroupsOpenAI_SuccessParsesGroups(t *testing.T) {
 		{Content: "Likes tea", Scope: "User"},
 		{Content: "Likes tea a lot", Scope: "User"},
 	}
-	groups, err := a.inferMemoryMergeGroupsOpenAI(context.Background(), uuid.New(), "", candidates)
+	groups, err := a.inferMemoryMergeGroupsOnModel(withTestUtilityModels(context.Background()), uuid.New(), "", candidates)
 	require.NoError(t, err)
 	require.Len(t, groups, 1)
 	require.Equal(t, []int{0, 1}, groups[0].MemberIndices)

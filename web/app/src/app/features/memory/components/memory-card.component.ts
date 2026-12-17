@@ -2,16 +2,40 @@ import { DatePipe } from '@angular/common';
 import { ChangeDetectionStrategy, Component, computed, input, output, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 
-import { associationLabel, isUserScopedMemoryLevel, MemoryCardVm } from '../helpers/memory-vm.helpers';
+import {
+  associationLabel,
+  CONFIDENCE_HINT,
+  GLOBAL_SCOPE_LABEL,
+  isUserScopedMemoryLevel,
+  levelDescription,
+  MOVE_ACTION_HINT,
+  MemoryCardVm,
+  VERIFIED_HINT,
+} from '../helpers/memory-vm.helpers';
 import { MemoryPersonalityOption } from './memory-form.component';
+import { MemoryProvenanceBadgeComponent } from './memory-provenance-badge.component';
 import { GlobeIconComponent, StarIconComponent } from '../../../shared/ui/icons/icons';
 import { PersonaAccentScopeComponent } from '../../personality/picker/persona-accent-scope.component';
 import { PersonaCoverComponent } from '../../personality/picker/persona-cover.component';
+import { TooltipDirective } from '../../../shared/ui/tooltip/tooltip.directive';
+import { EntityLinkTextComponent } from '../../../shared/ui/entity-link-text/entity-link-text.component';
+import { CheckboxComponent } from '../../../shared/ui/checkbox/checkbox.component';
 
 @Component({
   selector: 'app-memory-card',
   standalone: true,
-  imports: [DatePipe, FormsModule, GlobeIconComponent, StarIconComponent, PersonaAccentScopeComponent, PersonaCoverComponent],
+  imports: [
+    CheckboxComponent,
+    DatePipe,
+    EntityLinkTextComponent,
+    FormsModule,
+    GlobeIconComponent,
+    MemoryProvenanceBadgeComponent,
+    StarIconComponent,
+    PersonaAccentScopeComponent,
+    PersonaCoverComponent,
+    TooltipDirective,
+  ],
   templateUrl: './memory-card.component.html',
   styleUrl: './memory-card.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -33,6 +57,12 @@ export class MemoryCardComponent {
   readonly move = output<string>();
   readonly archive = output<string>();
   readonly delete = output<string>();
+
+  readonly globalScopeLabel = GLOBAL_SCOPE_LABEL;
+  readonly confidenceHint = CONFIDENCE_HINT;
+  readonly verifiedHint = VERIFIED_HINT;
+  readonly levelHint = computed(() => levelDescription(this.memory().level));
+  readonly moveHint = MOVE_ACTION_HINT;
 
   readonly editing = signal(false);
   readonly draft = signal('');
@@ -109,7 +139,6 @@ export class MemoryCardComponent {
   onMove(event?: Event): void {
     event?.stopPropagation();
     this.menuOpen.set(false);
-    if (this.memory().level === 'thread') return;
     this.move.emit(this.memory().id);
   }
 

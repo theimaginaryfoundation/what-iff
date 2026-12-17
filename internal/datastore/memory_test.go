@@ -957,12 +957,22 @@ func createMemoryImportTestSchema(t *testing.T, db *sql.DB) {
 			first_name text,
 			last_name text,
 			timezone text NOT NULL DEFAULT 'America/New_York',
+			current_timezone text,
+			current_timezone_changes json,
+			current_timezone_reported_at datetime,
+			timezone_following_paused_at datetime,
 			status text NOT NULL DEFAULT 'active',
 			enable_experimental_models bool NOT NULL DEFAULT false,
 			last_login datetime,
 			last_seen datetime,
 			terms_accepted_at datetime,
-			refresh_token_id text
+			refresh_token_id text,
+			deletion_scheduled_for datetime,
+			-- Private-overlay user fields (user_ext.go): the composed private build
+			-- runs these tests against its own User schema, so its extra columns
+			-- must exist here too, like cognito_sub above.
+			release_notes_seen_at datetime,
+			early_access bool NOT NULL DEFAULT false
 		)`,
 		`CREATE TABLE chats (
 			id uuid PRIMARY KEY,
@@ -974,6 +984,7 @@ func createMemoryImportTestSchema(t *testing.T, db *sql.DB) {
 			checkpoint_user_message_count integer NOT NULL DEFAULT 0,
 			last_message_time datetime,
 			last_checkpoint_at datetime,
+			checkpoint_started_at datetime,
 			disabled_tools json,
 			tags json,
 			is_favorite bool NOT NULL DEFAULT false,
@@ -982,7 +993,12 @@ func createMemoryImportTestSchema(t *testing.T, db *sql.DB) {
 			chat_model uuid,
 			chat_personality uuid,
 			chat_active_mood uuid,
-			user_chats uuid NOT NULL
+			context_scope text NOT NULL DEFAULT 'account',
+			user_chats uuid NOT NULL,
+			reasoning_effort text,
+			agent_loop text,
+			voice_autoplay bool NULL,
+			context_depth text NULL
 		)`,
 		`CREATE TABLE personalities (
 			id uuid PRIMARY KEY,
@@ -1001,7 +1017,12 @@ func createMemoryImportTestSchema(t *testing.T, db *sql.DB) {
 			thumbnail_circle json,
 			expressions_enabled bool NOT NULL DEFAULT true,
 			image_style text NOT NULL DEFAULT 'auto',
-			user_personalities uuid NOT NULL
+			user_personalities uuid NOT NULL,
+			reasoning_effort text,
+			agent_loop text,
+			voice_model_id uuid NULL, voice text NOT NULL DEFAULT '', voice_style text NOT NULL DEFAULT '',
+			voice_autoplay bool NOT NULL DEFAULT false,
+			context_depth text NULL
 		)`,
 		`CREATE TABLE memories (
 			id uuid PRIMARY KEY,
@@ -1010,9 +1031,14 @@ func createMemoryImportTestSchema(t *testing.T, db *sql.DB) {
 			type text NOT NULL DEFAULT 'Context',
 			status text NOT NULL DEFAULT 'active',
 			confidence real NOT NULL DEFAULT 0.6,
+			provenance text NOT NULL DEFAULT 'user',
+			source_speaker text,
 			chain_metadata json,
 			link_group_id uuid,
 			starred bool NOT NULL DEFAULT false,
+			archived_at datetime,
+			archived_by_personality_id uuid,
+			archived_by_chat_id uuid,
 			created_at datetime NOT NULL,
 			updated_at datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
 			chat_memories uuid,
@@ -1029,6 +1055,9 @@ func createMemoryImportTestSchema(t *testing.T, db *sql.DB) {
 		_, err := db.Exec(stmt)
 		require.NoError(t, err)
 	}
+	// A summary's provenance depends on whether its chat is a Discord relay thread
+	// (externalRelayChat), so every schema with chats and memories has the relay tables too.
+	createDiscordTestTables(t, db)
 }
 
 func buildZipReaderForTest(t *testing.T, entries map[string]string) *zip.Reader {

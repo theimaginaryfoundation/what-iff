@@ -5,10 +5,14 @@ import {
   ChatIconComponent,
   ClockIconComponent,
   ImageIconComponent,
+  LinkIconComponent,
   SmileIconComponent,
   UsersIconComponent,
   WrenchIconComponent,
 } from '../../shared/ui/icons/icons';
+import { extraConfigNavItems } from '../../extensions/nav-items';
+import { environment } from '../../../environments/environment';
+import { shareSiteUrl } from '../../core/services/share-link.service';
 
 /**
  * Sidebar nav modes. Mirrors Concept D's left-sidebar `navMode` state. Mode is
@@ -25,29 +29,82 @@ export type NavMode = 'app' | 'config';
 export interface NavItem {
   readonly id: string;
   readonly label: string;
+  /** What the section is for; shown as the nav tooltip in every sidebar state. */
+  readonly hint: string;
   readonly route: string;
   readonly icon: Type<unknown>;
 }
 
+/** What the mode switch leads to, shared by the expanded and collapsed sidebar. */
+export const CONFIG_MODE_HINT = 'Memories, modes, skills, tools and jobs';
+export const APP_MODE_HINT = 'Back to chat, personalities and gallery';
+
+/**
+ * Tooltip for a nav control. When the label is on screen the hint says what it's for; when the
+ * control is icon-only the tooltip is its only name, so it leads with the label.
+ */
+export function navTooltip(label: string, hint: string, labelVisible: boolean): string {
+  if (labelVisible) return hint;
+  return `${label}: ${hint.charAt(0).toLowerCase()}${hint.slice(1)}`;
+}
+
 const APP_NAV_ITEMS: ReadonlyArray<NavItem> = [
-  { id: 'chat', label: 'Chat', route: '/chat', icon: ChatIconComponent },
-  { id: 'personalities', label: 'Personalities', route: '/personality', icon: UsersIconComponent },
-  { id: 'gallery', label: 'Gallery', route: '/gallery', icon: ImageIconComponent },
+  {
+    id: 'chat',
+    label: 'Chat',
+    hint: 'Your threads. Click again to open or close the Thread Manager',
+    route: '/chat',
+    icon: ChatIconComponent,
+  },
+  {
+    id: 'personalities',
+    label: 'Personalities',
+    hint: 'The characters you talk to: prompt, portraits and notes',
+    route: '/personality',
+    icon: UsersIconComponent,
+  },
+  {
+    id: 'gallery',
+    label: 'Gallery',
+    hint: "Images you've generated or imported, and expressions",
+    route: '/gallery',
+    icon: ImageIconComponent,
+  },
 ];
 
 const CONFIG_BASE_ITEMS: ReadonlyArray<NavItem> = [
-  { id: 'memories', label: 'Memories', route: '/memories', icon: BrainIconComponent },
-  { id: 'modes', label: 'Modes', route: '/mode', icon: SmileIconComponent },
-  { id: 'skills', label: 'Skills', route: '/skills', icon: BoltIconComponent },
-  { id: 'tools', label: 'Tools', route: '/integrations', icon: WrenchIconComponent },
-  { id: 'jobs', label: 'Jobs', route: '/agent-jobs', icon: ClockIconComponent },
+  {
+    id: 'memories',
+    label: 'Memories',
+    hint: 'What your personalities remember across threads',
+    route: '/memories',
+    icon: BrainIconComponent,
+  },
+  {
+    id: 'modes',
+    label: 'Modes',
+    hint: 'Sets of instructions, skills and a model a thread can switch into',
+    route: '/mode',
+    icon: SmileIconComponent,
+  },
+  { id: 'skills', label: 'Skills', hint: "Saved instructions you add to a message with '/'", route: '/skills', icon: BoltIconComponent },
+  { id: 'tools', label: 'Tools', hint: 'Connectors (MCP servers) and webhook tokens', route: '/integrations', icon: WrenchIconComponent },
+  { id: 'jobs', label: 'Jobs', hint: 'Prompts your personalities run on a schedule', route: '/agent-jobs', icon: ClockIconComponent },
+  {
+    id: 'shared',
+    label: 'Shared',
+    hint: 'Files you shared with a link, to copy a link or stop sharing',
+    route: '/shared-links',
+    icon: LinkIconComponent,
+  },
 ];
 
 /**
- * Slot for Phase 13 (Tools) and Phase 14 (Features Toggles) to register their
- * own config-mode entries without forking this module. Stays empty in Phase 03.
+ * Extra config-mode entries contributed by the build (see
+ * `extensions/nav-items.ts`, a swap-point file). Empty in the open-source build;
+ * a private build appends its own sections here without forking this module.
  */
-export const extraConfigItems: ReadonlyArray<NavItem> = [];
+export const extraConfigItems: ReadonlyArray<NavItem> = extraConfigNavItems;
 
 /**
  * App-mode primary nav: chat / personalities / gallery.
@@ -57,10 +114,11 @@ export function appNavItems(): ReadonlyArray<NavItem> {
 }
 
 /**
- * Config-mode nav. Jobs is always included. `extraConfigItems` is appended last.
+ * Config-mode nav. Jobs is always included; Shared only where the build names a share site, as
+ * nothing can be shared without one. `extraConfigItems` is appended last.
  */
-export function configNavItems(): ReadonlyArray<NavItem> {
-  const items: NavItem[] = [...CONFIG_BASE_ITEMS];
+export function configNavItems(sharing = !!shareSiteUrl(environment.shareUrl)): ReadonlyArray<NavItem> {
+  const items: NavItem[] = CONFIG_BASE_ITEMS.filter(item => sharing || item.id !== 'shared');
   items.push(...extraConfigItems);
   return items;
 }
@@ -77,11 +135,18 @@ export function isConfigPath(url: string): boolean {
   const path = stripQueryAndHash(url);
   const segments = path.split('/').filter(Boolean);
   if (segments.length === 0) return false;
-  return CONFIG_TOP_SEGMENTS.has(segments[0]);
+  if (CONFIG_TOP_SEGMENTS.has(segments[0])) return true;
+  // Build-contributed config pages (extensions/nav-items.ts) are config too.
+  return extraConfigItems.some(item => topSegment(item.route) === segments[0]);
+}
+
+function topSegment(route: string): string | undefined {
+  return route.split('/').filter(Boolean)[0];
 }
 
 const CONFIG_TOP_SEGMENTS: ReadonlySet<string> = new Set([
   'memories',
+  'shared-links',
   'memory',
   'mode',
   'skills',

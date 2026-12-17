@@ -201,6 +201,15 @@ export class ChatService {
       .pipe(catchError(this.handleError));
   }
 
+  /**
+   * Starts an imported thread's one-time summary (and memory seeding) right away. Otherwise it starts
+   * when the thread is first opened after being restored, or when a message is sent into it.
+   */
+  rehydrateChat(chatId: string): Observable<Chat> {
+    return this.http.post<Chat>(`${this.apiUrl}/${chatId}/rehydrate`, {})
+      .pipe(catchError(this.handleError));
+  }
+
   getChatContext(chatId: string): Observable<ChatContext> {
     return this.http.get<ChatContext>(`${this.apiUrl}/${chatId}/context`)
       .pipe(catchError(this.handleError));
@@ -291,6 +300,25 @@ export class ChatService {
 
           const activeChat = this.activeChatSubject.getValue();
           if (activeChat && activeChat.id === chatId) {
+            this.activeChatSubject.next({ ...activeChat, unread_count: 0 });
+          }
+        }),
+        catchError(this.handleError)
+      );
+  }
+
+  /**
+   * Marks every unread message across all of the user's chats (archived included) as read.
+   * The server applies it as one all-or-nothing update, so the cached badges are only
+   * cleared once it succeeds.
+   */
+  markAllChatsRead(): Observable<MarkChatReadResponse> {
+    return this.http.post<MarkChatReadResponse>(`${this.apiUrl}/mark-all-read`, {})
+      .pipe(
+        tap(() => {
+          this.chatsSubject.next(this.chatsSubject.getValue().map(chat => ({ ...chat, unread_count: 0 })));
+          const activeChat = this.activeChatSubject.getValue();
+          if (activeChat) {
             this.activeChatSubject.next({ ...activeChat, unread_count: 0 });
           }
         }),

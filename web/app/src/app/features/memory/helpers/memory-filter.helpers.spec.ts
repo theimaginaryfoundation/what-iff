@@ -31,6 +31,10 @@ describe('memory-filter.helpers', () => {
     expect(parsed.level).toBe('all');
   });
 
+  it('keeps the Entities status tab from the URL', () => {
+    expect(parseQueryParams({ status: 'entities' }).status).toBe('entities');
+  });
+
   it('serializes non-default filters', () => {
     const params = serializeFilters({
       ...DEFAULT_MEMORY_VIEW_FILTERS,
@@ -82,7 +86,7 @@ describe('memory-filter.helpers', () => {
     expect(api.status).toBe('active');
   });
 
-  it('maps the Global persona option to global_only without a personality ID', () => {
+  it('maps the User persona option to global_only without a personality ID', () => {
     const api = toApiFilters({
       ...DEFAULT_MEMORY_VIEW_FILTERS,
       personalityId: GLOBAL_PERSONALITY_FILTER,
@@ -263,5 +267,21 @@ describe('memory-filter.helpers', () => {
     expect(normalizeDateRange('2026-1-1', '').minDate).toBe('');
     expect(normalizeDateRange('2026/01/01', '').minDate).toBe('');
     expect(normalizeDateRange('  2026-01-01  ', '').minDate).toBe('2026-01-01');
+  });
+});
+
+describe('memory-filter.helpers provenance', () => {
+  it('defaults to All and omits it from the URL and the API query', () => {
+    expect(DEFAULT_MEMORY_VIEW_FILTERS.provenance).toBe('all');
+    expect(serializeFilters(DEFAULT_MEMORY_VIEW_FILTERS)).not.toHaveProperty('provenance');
+    expect(toApiFilters(DEFAULT_MEMORY_VIEW_FILTERS).provenance).toBeUndefined();
+  });
+
+  it('round-trips External through the URL and sends it to the list query', () => {
+    const params = serializeFilters({ ...DEFAULT_MEMORY_VIEW_FILTERS, provenance: 'external' });
+    expect(params['provenance']).toBe('external');
+    expect(parseQueryParams(params).provenance).toBe('external');
+    expect(toApiFilters(parseQueryParams(params)).provenance).toBe('external');
+    expect(parseQueryParams({ provenance: 'discord' }).provenance).toBe('all');
   });
 });

@@ -2,9 +2,9 @@ package provider
 
 import (
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"go.uber.org/zap"
 	"slices"
 	"strings"
 
@@ -27,15 +27,25 @@ func claudeToolName(t anthropic.ToolUnionParam) string {
 	return ""
 }
 
-// claudeWebSearchTool adds Anthropic's native web search capability.
-var claudeWebSearchTool = anthropic.ToolUnionParam{
-	OfWebSearchTool20250305: &anthropic.WebSearchTool20250305Param{},
-}
-
 // ClaudeFunctionTool builds an Anthropic function tool param from a provider-neutral
 // function spec. Tool selection stays in the agent layer; this only handles SDK shape.
 func ClaudeFunctionTool(name, description string, properties map[string]interface{}, required []string, strict bool) anthropic.ToolUnionParam {
+	// Sanitizing drops schema keywords Anthropic doesn't support. Strict tools then get
+	// additionalProperties: false on every nested object schema, which Anthropic requires
+	// for them. Non-strict tools keep their nested schemas as declared: an MCP server's
+	// free-form map ({"type": "object"} or a schema-valued additionalProperties) must
+	// stay open, or the model is told the parameter takes no keys.
 	sanitizedProperties := sanitizeClaudeSchemaProperties(properties)
+	if strict {
+		sanitizedProperties = closeObjectSchemaProperties(sanitizedProperties)
+	}
+	if sanitizedProperties == nil {
+		// input_schema always encodes "properties": {}, never null.
+		sanitizedProperties = map[string]interface{}{}
+	}
+	if required == nil {
+		required = []string{}
+	}
 
 	return anthropic.ToolUnionParam{
 		OfTool: &anthropic.ToolParam{
@@ -98,6 +108,7 @@ func sanitizeClaudeSchemaValue(v interface{}) interface{} {
 type ClaudeAdapter struct {
 	provider   *ClaudeProvider
 	params     anthropic.MessageNewParams
+	tools      scopedToolList[anthropic.ToolUnionParam]
 	useBetaMCP bool
 	betaParams anthropic.BetaMessageNewParams
 	initErr    error
@@ -107,6 +118,48 @@ type ClaudeAdapter struct {
 	rawMessages        []*anthropic.Message
 	rawBetaMessages    []*anthropic.BetaMessage
 	textDeltaHandler   func(delta string)
+
+	// reasoning collects thinking blocks from every non-beta call this turn.
+	reasoning reasoningLog
+	// liveReasoning streams thinking deltas as they arrive (see SetReasoningStream).
+	liveReasoning reasoningRelay
+	// truncationFallback, when set, is applied once to params and the call re-issued
+	// if a response is cut off at max_tokens before any reply text (see
+	// SetTruncationFallback). Cleared after use so a turn retries at most once.
+	truncationFallback func(params *anthropic.MessageNewParams)
+	// replayThinking keeps thinking blocks in the assistant turns replayed across tool rounds
+	// (SetReplayThinking).
+	replayThinking bool
+	// lastFinal / lastFinalBeta are the most recent final replies, which ContinueWith records.
+	lastFinal     *anthropic.Message
+	lastFinalBeta *anthropic.BetaMessage
+	usageLog
+}
+
+// SetReplayThinking makes the adapter pass thinking blocks back across tool rounds, as the
+// API requires once a reasoning effort turns thinking on (ApplyClaudeReasoning).
+func (a *ClaudeAdapter) SetReplayThinking(replay bool) {
+	a.replayThinking = replay
+}
+
+// ContinueWith implements Continuer: it appends the last final reply and then text as a user
+// turn, so the next Call continues from there.
+func (a *ClaudeAdapter) ContinueWith(text string) {
+	if a.useBetaMCP {
+		if a.lastFinalBeta != nil {
+			// Block by block, not lastFinalBeta.ToParam(): the whole-message form can mangle
+			// web-search content on resubmit.
+			appendClaudeBetaAssistantTurn(&a.betaParams, a.lastFinalBeta, nil)
+			a.lastFinalBeta = nil
+		}
+		a.betaParams.Messages = append(a.betaParams.Messages, anthropic.NewBetaUserMessage(anthropic.NewBetaTextBlock(text)))
+		return
+	}
+	if a.lastFinal != nil {
+		appendClaudeAssistantTurn(&a.params, a.lastFinal, nil, a.replayThinking)
+		a.lastFinal = nil
+	}
+	a.params.Messages = append(a.params.Messages, anthropic.NewUserMessage(anthropic.NewTextBlock(text)))
 }
 
 // ClaudeMCPConfig contains Anthropic-beta MCP server definitions and corresponding toolsets.
@@ -133,6 +186,7 @@ func NewClaudeAdapter(provider *ClaudeProvider, params anthropic.MessageNewParam
 	adapter := &ClaudeAdapter{
 		provider: provider,
 		params:   params,
+		tools:    claudeScopedTools(params.Tools),
 	}
 	if mcpConfig == nil || len(mcpConfig.Servers) == 0 {
 		return adapter
@@ -171,37 +225,42 @@ func (a *ClaudeAdapter) Call(ctx context.Context) (*GenerateResponse, []ToolUse,
 		}
 		a.webSearchCompleted += countWebSearchToolResultsInBetaMessage(msg)
 		a.rawBetaMessages = append(a.rawBetaMessages, msg)
+		a.addUsage(anthropicBetaUsage(msg.Usage))
 		toolUses := extractClaudeBetaToolUses(msg)
 		if len(toolUses) == 0 {
+			a.lastFinalBeta = msg
 			return a.provider.BetaToGenerateResponse(msg), nil, nil
 		}
 		appendClaudeBetaAssistantLoopTurn(&a.betaParams, msg, toolUses)
 		return nil, toolUses, nil
 	}
 
-	var (
-		msg *anthropic.Message
-		err error
-	)
-	if a.textDeltaHandler != nil {
-		msg, err = a.provider.CallWithRetryStreaming(ctx, a.params, a.textDeltaHandler)
-	} else {
-		msg, err = a.provider.Call(ctx, a.params)
-	}
+	msg, err := a.callMessages(ctx)
 	if err != nil {
 		return nil, nil, WrapSafetyViolationError(models.SafetyViolationProviderAnthropic, fmt.Errorf("Anthropic API call failed: %w", err))
 	}
-	a.webSearchCompleted += countWebSearchToolResultsInMessage(msg)
-	a.rawMessages = append(a.rawMessages, msg)
 
 	toolUses := extractClaudeToolUses(msg)
 	if len(toolUses) == 0 {
-		return a.provider.ToGenerateResponse(msg), nil, nil
+		if msg != nil && msg.StopReason == anthropic.StopReasonToolUse {
+			// The model ended to call a tool but no tool_use block survived: the call is lost.
+			// It is still returned as the final answer rather than failing the turn (the text is
+			// the best reply there is); its StopReason stays "tool_use", which is the flag callers
+			// and the agent loop's per-round log see.
+			types := make([]string, 0, len(msg.Content))
+			for _, block := range msg.Content {
+				types = append(types, block.Type)
+			}
+			a.provider.zapLog().Warn("response stopped for tool use but carried no tool call",
+				zap.String("model", string(msg.Model)), zap.Strings("block_types", types))
+		}
+		a.lastFinal = msg
+		return a.toGenerateResponse(msg), nil, nil
 	}
 
 	// Persist assistant loop context for the next Call: replay native web search blocks
 	// (with encrypted_content) via per-block ToParam(), not full msg.ToParam().
-	appendClaudeAssistantLoopTurn(&a.params, msg, toolUses)
+	appendClaudeAssistantTurn(&a.params, msg, toolUses, a.replayThinking)
 
 	return nil, toolUses, nil
 }
@@ -254,6 +313,8 @@ func (a *ClaudeAdapter) ForceFinalResponse(ctx context.Context) (*GenerateRespon
 		}
 		a.webSearchCompleted += countWebSearchToolResultsInBetaMessage(msg)
 		a.rawBetaMessages = append(a.rawBetaMessages, msg)
+		a.addUsage(anthropicBetaUsage(msg.Usage))
+		a.lastFinalBeta = msg
 		return a.provider.BetaToGenerateResponse(msg), nil
 	}
 
@@ -262,21 +323,72 @@ func (a *ClaudeAdapter) ForceFinalResponse(ctx context.Context) (*GenerateRespon
 		anthropic.NewTextBlock("Please provide your best final response based on the information gathered so far without additional tool calls."),
 	))
 
-	var (
-		msg *anthropic.Message
-		err error
-	)
-	if a.textDeltaHandler != nil {
-		msg, err = a.provider.CallWithRetryStreaming(ctx, a.params, a.textDeltaHandler)
-	} else {
-		msg, err = a.provider.Call(ctx, a.params)
-	}
+	msg, err := a.callMessages(ctx)
 	if err != nil {
 		return nil, WrapSafetyViolationError(models.SafetyViolationProviderAnthropic, fmt.Errorf("Anthropic final-response call failed: %w", err))
 	}
+	a.lastFinal = msg
+	return a.toGenerateResponse(msg), nil
+}
+
+// SetTruncationFallback installs a one-shot params adjustment for when a response is
+// cut off at max_tokens before producing any reply text. The truncated response is
+// discarded (no text deltas were streamed, so nothing reached the user), fn is applied
+// to the adapter's params — and stays applied for the rest of the turn — and the call
+// is re-issued once. Used on the z.ai path to drop GLM's reasoning effort, since its
+// thinking cannot be turned off.
+func (a *ClaudeAdapter) SetTruncationFallback(fn func(params *anthropic.MessageNewParams)) {
+	a.truncationFallback = fn
+}
+
+// callMessages issues one non-beta Messages call (streaming when a delta handler is
+// set), applying the truncation fallback at most once, and records the response's
+// web-search results, raw message, and reasoning.
+func (a *ClaudeAdapter) callMessages(ctx context.Context) (*anthropic.Message, error) {
+	msg, err := a.callMessagesOnce(ctx)
+	if err == nil && a.truncationFallback != nil && claudeTruncatedWithoutText(msg) {
+		a.provider.recordRetry(ctx, string(a.params.Model), retryReasonTruncated)
+		// The discarded call was still made and billed by the provider: meter it too.
+		a.addUsage(anthropicUsage(msg.Usage))
+		fallback := a.truncationFallback
+		a.truncationFallback = nil
+		fallback(&a.params)
+		a.liveReasoning.reset()
+		msg, err = a.callMessagesOnce(ctx)
+	}
+	if err != nil {
+		return nil, err
+	}
 	a.webSearchCompleted += countWebSearchToolResultsInMessage(msg)
 	a.rawMessages = append(a.rawMessages, msg)
-	return a.provider.ToGenerateResponse(msg), nil
+	a.addUsage(anthropicUsage(msg.Usage))
+	a.reasoning.add(ExtractClaudeThinking(msg))
+	return msg, nil
+}
+
+func (a *ClaudeAdapter) callMessagesOnce(ctx context.Context) (*anthropic.Message, error) {
+	a.liveReasoning.beginCall()
+	if a.textDeltaHandler != nil {
+		var live ReasoningStream
+		if a.liveReasoning.enabled() {
+			live = ReasoningStream{OnDelta: a.liveReasoning.delta, OnReset: a.liveReasoning.reset}
+		}
+		return a.provider.CallWithRetryStreamingReasoning(ctx, a.params, a.textDeltaHandler, live)
+	}
+	return a.provider.Call(ctx, a.params)
+}
+
+// SetReasoningStream streams thinking deltas live on streaming, non-beta calls (z.ai
+// GLM; native Anthropic never enables thinking, and the beta MCP path is
+// Anthropic-only). Implements ReasoningStreamer.
+func (a *ClaudeAdapter) SetReasoningStream(stream ReasoningStream) {
+	a.liveReasoning = reasoningRelay{stream: stream, kept: &a.reasoning}
+}
+
+func (a *ClaudeAdapter) toGenerateResponse(msg *anthropic.Message) *GenerateResponse {
+	resp := a.provider.ToGenerateResponse(msg)
+	resp.Reasoning = a.reasoning.String()
+	return resp
 }
 
 // AllRawMessages returns Anthropic message payloads observed this turn.
@@ -303,32 +415,6 @@ func (a *ClaudeAdapter) AllRawBetaMessages() []*anthropic.BetaMessage {
 // across all adapter Call and ForceFinalResponse invocations this turn.
 func (a *ClaudeAdapter) WebSearchCompletedCount() int {
 	return a.webSearchCompleted
-}
-
-func countWebSearchToolResultsInMessage(msg *anthropic.Message) int {
-	if msg == nil {
-		return 0
-	}
-	n := 0
-	for _, block := range msg.Content {
-		if _, ok := block.AsAny().(anthropic.WebSearchToolResultBlock); ok {
-			n++
-		}
-	}
-	return n
-}
-
-func countWebSearchToolResultsInBetaMessage(msg *anthropic.BetaMessage) int {
-	if msg == nil {
-		return 0
-	}
-	n := 0
-	for _, block := range msg.Content {
-		if _, ok := block.AsAny().(anthropic.BetaWebSearchToolResultBlock); ok {
-			n++
-		}
-	}
-	return n
 }
 
 // extractClaudeToolUses returns all tool-use blocks from a Message normalised
@@ -372,7 +458,18 @@ func extractClaudeBetaToolUses(msg *anthropic.BetaMessage) []ToolUse {
 }
 
 func appendClaudeBetaAssistantLoopTurn(params *anthropic.BetaMessageNewParams, msg *anthropic.BetaMessage, uses []ToolUse) {
-	if params == nil || msg == nil || len(uses) == 0 {
+	if len(uses) == 0 {
+		return
+	}
+	appendClaudeBetaAssistantTurn(params, msg, uses)
+}
+
+// appendClaudeBetaAssistantTurn appends msg as an assistant turn block by block, as
+// appendClaudeAssistantTurn does on the non-beta path: native web-search blocks are replayed with
+// per-block ToParam() (or as text when they cannot be), and only the tool_use blocks in uses are
+// kept. ContinueWith passes no uses, for a final reply.
+func appendClaudeBetaAssistantTurn(params *anthropic.BetaMessageNewParams, msg *anthropic.BetaMessage, uses []ToolUse) {
+	if params == nil || msg == nil {
 		return
 	}
 	useIDs := make(map[string]struct{}, len(uses))
@@ -424,7 +521,14 @@ func appendClaudeBetaAssistantLoopTurn(params *anthropic.BetaMessageNewParams, m
 // Full Message.ToParam() is avoided — it can mangle web search content on resubmit.
 // Non-replayable web search payloads fall back to formatted user text.
 func appendClaudeAssistantLoopTurn(params *anthropic.MessageNewParams, msg *anthropic.Message, uses []ToolUse) {
-	if params == nil || msg == nil || len(uses) == 0 {
+	appendClaudeAssistantTurn(params, msg, uses, false)
+}
+
+// appendClaudeAssistantTurn is appendClaudeAssistantLoopTurn that can also replay thinking
+// blocks (required when thinking is on: ADR 0x026) and record a final reply with no tool use
+// (ContinueWith).
+func appendClaudeAssistantTurn(params *anthropic.MessageNewParams, msg *anthropic.Message, uses []ToolUse, replayThinking bool) {
+	if params == nil || msg == nil {
 		return
 	}
 	useIDs := make(map[string]struct{}, len(uses))
@@ -458,6 +562,11 @@ func appendClaudeAssistantLoopTurn(params *anthropic.MessageNewParams, msg *anth
 			if _, ok := useIDs[v.ID]; ok {
 				blocks = append(blocks, block.ToParam())
 			}
+		case anthropic.ThinkingBlock, anthropic.RedactedThinkingBlock:
+			// Passed back unchanged (signature included), in their original position.
+			if replayThinking {
+				blocks = append(blocks, block.ToParam())
+			}
 		}
 	}
 
@@ -471,22 +580,6 @@ func appendClaudeAssistantLoopTurn(params *anthropic.MessageNewParams, msg *anth
 	if len(webSearchTextFallback) > 0 {
 		appendClaudeInLoopWebSearchContextText(params, ClaudeInLoopWebSearchContextHeader+strings.Join(webSearchTextFallback, "\n\n"))
 	}
-}
-
-func claudeWebSearchToolResultReplayable(ws anthropic.WebSearchToolResultBlock) bool {
-	if len(claudeWebSearchResultsFromContent(ws.Content)) > 0 {
-		return true
-	}
-	err := ws.Content.AsResponseWebSearchToolResultError()
-	return err.ErrorCode != ""
-}
-
-func claudeBetaWebSearchToolResultReplayable(ws anthropic.BetaWebSearchToolResultBlock) bool {
-	if len(ws.Content.AsBetaWebSearchResultBlockArray()) > 0 {
-		return true
-	}
-	err := ws.Content.AsResponseWebSearchToolResultError()
-	return err.ErrorCode != ""
 }
 
 func appendClaudeToolResultImages(params *anthropic.MessageNewParams, results []ToolResult) {
@@ -526,7 +619,7 @@ func claudeBetaImageBlocksFromUserImages(images []UserMessageImage, leadingText 
 			mt = "image/jpeg"
 		}
 		imageBlocks = append(imageBlocks, anthropic.NewBetaImageBlock(anthropic.BetaBase64ImageSourceParam{
-			Data:      base64.StdEncoding.EncodeToString(im.RawBytes),
+			Data:      encodeImageBase64(im.RawBytes),
 			MediaType: anthropic.BetaBase64ImageSourceMediaType(mt),
 		}))
 	}
@@ -540,24 +633,6 @@ func claudeBetaImageBlocksFromUserImages(images []UserMessageImage, leadingText 
 	return append(blocks, imageBlocks...)
 }
 
-func appendClaudeInLoopWebSearchContextText(params *anthropic.MessageNewParams, text string) {
-	if params == nil || strings.TrimSpace(text) == "" {
-		return
-	}
-	params.Messages = append(params.Messages, anthropic.NewUserMessage(
-		anthropic.NewTextBlock(text),
-	))
-}
-
-func appendClaudeBetaInLoopWebSearchContextText(params *anthropic.BetaMessageNewParams, text string) {
-	if params == nil || strings.TrimSpace(text) == "" {
-		return
-	}
-	params.Messages = append(params.Messages, anthropic.NewBetaUserMessage(
-		anthropic.NewBetaTextBlock(text),
-	))
-}
-
 // BuildClaudeBetaMCPParams converts standard MessageNewParams + an MCP config into
 // BetaMessageNewParams. Exported so subagent tooling can use it without going through the adapter.
 func BuildClaudeBetaMCPParams(params anthropic.MessageNewParams, mcpConfig *ClaudeMCPConfig) (anthropic.BetaMessageNewParams, error) {
@@ -565,13 +640,12 @@ func BuildClaudeBetaMCPParams(params anthropic.MessageNewParams, mcpConfig *Clau
 }
 
 func buildClaudeBetaMCPParams(params anthropic.MessageNewParams, mcpConfig *ClaudeMCPConfig) (anthropic.BetaMessageNewParams, error) {
+	// Sampling knobs (temperature, top_k, top_p) are deliberately not carried over: requests
+	// never set them (see docs/ARCHITECTURE_SUMMARY.md, "No sampling knobs").
 	out := anthropic.BetaMessageNewParams{
 		MaxTokens:     params.MaxTokens,
 		Model:         params.Model,
 		InferenceGeo:  params.InferenceGeo,
-		Temperature:   params.Temperature,
-		TopK:          params.TopK,
-		TopP:          params.TopP,
 		StopSequences: append([]string(nil), params.StopSequences...),
 	}
 
@@ -611,9 +685,10 @@ func buildClaudeBetaMCPParams(params anthropic.MessageNewParams, mcpConfig *Clau
 	out.Betas = append(out.Betas, anthropic.AnthropicBetaMCPClient2025_11_20)
 	out.MCPServers = append(out.MCPServers, mcpConfig.Servers...)
 	out.Tools = append(out.Tools, mcpConfig.Toolsets...)
-	// copyViaJSON uses encoding/json; ToolInputSchemaParam stores additionalProperties in
-	// ExtraFields (json:"-"), which does not round-trip into BetaToolInputSchemaParam. The
-	// beta Messages API requires additionalProperties: false on every object in input_schema.
+	// ToolInputSchemaParam stores the top-level additionalProperties in ExtraFields
+	// (json:"-"), which does not survive conversion into BetaToolInputSchemaParam, so it is
+	// set again here. Nested object schemas are closed only for strict tools, matching
+	// ClaudeFunctionTool: non-strict tools (MCP tools among them) keep free-form maps open.
 	patchBetaToolsInputSchemaAdditionalProperties(out.Tools)
 	return out, nil
 }
@@ -652,7 +727,7 @@ func toolParamToBeta(tp *anthropic.ToolParam) (anthropic.BetaToolParam, error) {
 	if err := copyViaJSON("input_schema", tp.InputSchema, &betaSchema); err != nil {
 		return anthropic.BetaToolParam{}, err
 	}
-	patchBetaToolInputSchema(&betaSchema)
+	patchBetaToolInputSchema(&betaSchema, tp.Strict.Valid() && tp.Strict.Value)
 	return anthropic.BetaToolParam{
 		InputSchema:         betaSchema,
 		Name:                tp.Name,
@@ -707,11 +782,11 @@ func patchBetaToolsInputSchemaAdditionalProperties(tools []anthropic.BetaToolUni
 		if t == nil {
 			continue
 		}
-		patchBetaToolInputSchema(&t.InputSchema)
+		patchBetaToolInputSchema(&t.InputSchema, t.Strict.Valid() && t.Strict.Value)
 	}
 }
 
-func patchBetaToolInputSchema(schema *anthropic.BetaToolInputSchemaParam) {
+func patchBetaToolInputSchema(schema *anthropic.BetaToolInputSchemaParam, strict bool) {
 	if schema == nil {
 		return
 	}
@@ -719,9 +794,21 @@ func patchBetaToolInputSchema(schema *anthropic.BetaToolInputSchemaParam) {
 		schema.ExtraFields = make(map[string]any)
 	}
 	schema.ExtraFields["additionalProperties"] = false
-	if schema.Properties != nil {
+	if strict && schema.Properties != nil {
 		schema.Properties = ensureObjectSchemaAdditionalProperties(schema.Properties)
 	}
+}
+
+// closeObjectSchemaProperties returns a copy of a properties map (name → schema) with
+// ensureObjectSchemaAdditionalProperties applied to each schema. It copies rather than
+// mutating because callers pass maps owned by shared package-level tool specs. A nil
+// map comes back empty, not nil, so input_schema always encodes "properties": {}.
+func closeObjectSchemaProperties(properties map[string]interface{}) map[string]interface{} {
+	out := make(map[string]interface{}, len(properties))
+	for name, schema := range properties {
+		out[name] = ensureObjectSchemaAdditionalProperties(schema)
+	}
+	return out
 }
 
 // ensureObjectSchemaAdditionalProperties walks a JSON-schema-shaped value and sets
@@ -773,4 +860,23 @@ func copyViaJSONIfPresent[S any, D any](field string, src S, dst *D) error {
 		return fmt.Errorf("unmarshal %s: %w", field, err)
 	}
 	return nil
+}
+
+// ScopeTools implements ToolScoper. The beta MCP path builds its tool list once from the scoped
+// set at construction and is left as is.
+// AddClaudeTools implements ClaudeToolAdder. The beta MCP connector mode sends no function tool
+// list of its own to scope, so it takes none.
+func (a *ClaudeAdapter) AddClaudeTools(tools []anthropic.ToolUnionParam) bool {
+	if a.useBetaMCP {
+		return false
+	}
+	a.tools.add(tools)
+	return true
+}
+
+func (a *ClaudeAdapter) ScopeTools(hidden func(name string) bool) {
+	if a.useBetaMCP {
+		return
+	}
+	a.params.Tools = a.tools.scope(hidden)
 }

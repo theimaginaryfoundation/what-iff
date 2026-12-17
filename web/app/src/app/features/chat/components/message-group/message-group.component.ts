@@ -1,10 +1,14 @@
 import { CommonModule } from '@angular/common';
-import { ChangeDetectionStrategy, Component, computed, input, output } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, input, output } from '@angular/core';
 
 import { ChatMessage } from '../../../../core/models/message.model';
 import { ChatBranchSummary } from '../../../../core/models/chat.model';
+import { ProviderKeysService } from '../../../../core/services/provider-keys.service';
+import { ProfileSettingsModalService } from '../../../profile-settings/profile-settings-modal.service';
+import { ToolCall } from '../../../../core/models/toolcall.model';
 import { AuthImagePipe } from '../../../../core/pipes/auth-image.pipe';
 import { MessageBubbleComponent } from '../message-bubble/message-bubble.component';
+import { TooltipDirective } from '../../../../shared/ui/tooltip/tooltip.directive';
 
 interface AssistantVisual {
   avatarUrl: string | null;
@@ -16,7 +20,7 @@ interface AssistantVisual {
 @Component({
   selector: 'app-message-group',
   standalone: true,
-  imports: [CommonModule, AuthImagePipe, MessageBubbleComponent],
+  imports: [CommonModule, AuthImagePipe, MessageBubbleComponent, TooltipDirective],
   template: `
     <section
       class="message-group"
@@ -30,7 +34,7 @@ interface AssistantVisual {
       @if (origin() === 'Assistant' && showAssistantAvatar()) {
         <div class="message-group__avatar-column">
           @if (expressionKeySnippet(); as exprKey) {
-            <div class="message-group__expression-key" [attr.title]="exprKey">{{ exprKey }}</div>
+            <div class="message-group__expression-key" [uiTooltip]="'Expression the personality chose for this reply: ' + exprKey">{{ exprKey }}</div>
           }
           <div class="message-group__avatar" aria-hidden="true">
             <span class="message-group__avatar-main">
@@ -99,11 +103,18 @@ interface AssistantVisual {
             [branchingEnabled]="branchingEnabled()"
             (branch)="branch.emit($event)"
             (openBranch)="openBranch.emit($event)"
+            (openToolCall)="openToolCall.emit($event)"
           />
         }
         @if (userGenerationError(); as errInfo) {
           <div class="message-group__gen-error message-group__gen-error--user" role="alert">
             <span class="message-group__gen-error-text">{{ errInfo.text }}</span>
+            @if (errInfo.needsKey) {
+              <button type="button" class="message-group__gen-error-retry" (click)="openProviderKeys()">Add key</button>
+            }
+            @if (errInfo.needsModel) {
+              <button type="button" class="message-group__gen-error-retry" (click)="openModelChooser()">Choose models</button>
+            }
             <button
               type="button"
               class="message-group__gen-error-retry"
@@ -116,7 +127,10 @@ interface AssistantVisual {
         @if (assistantCheckpointLine(); as ck) {
           <div class="message-group__checkpoint" role="status" [attr.aria-label]="ck">
             <span class="message-group__checkpoint-line" aria-hidden="true"></span>
-            <span class="message-group__checkpoint-pill">{{ ck }}</span>
+            <span
+              class="message-group__checkpoint-pill"
+              uiTooltip="Checkpoint: notes about you refreshed, older turns folded into the summary"
+            >{{ ck }}</span>
             <span class="message-group__checkpoint-line" aria-hidden="true"></span>
           </div>
         }
@@ -432,11 +446,15 @@ export class MessageGroupComponent {
   readonly branch = output<ChatMessage>();
   readonly openBranch = output<ChatBranchSummary>();
   protected readonly noBranches: readonly ChatBranchSummary[] = [];
+  readonly openToolCall = output<ToolCall>();
 
   /** When false, hide the entire assistant image column (expression, portrait, thinking). */
   readonly showAssistantAvatar = computed(() => this.assistantVisual()?.expressionsEnabled !== false);
 
-  readonly userGenerationError = computed((): { text: string; message: ChatMessage } | null => {
+  private readonly providerKeys = inject(ProviderKeysService);
+  private readonly settings = inject(ProfileSettingsModalService);
+
+  readonly userGenerationError = computed((): { text: string; message: ChatMessage; needsKey: boolean; needsModel: boolean } | null => {
     if (this.origin() !== 'User') {
       return null;
     }
@@ -444,8 +462,25 @@ export class MessageGroupComponent {
     if (!target?.last_error_message?.trim()) {
       return null;
     }
-    return { text: target.last_error_message.trim(), message: target };
+    // A missing key is the account's to fix only where accounts bring their own keys.
+    const needsKey = target.last_error_code === 'provider_not_configured' && this.providerKeys.accountsSupplyKeys();
+    // No model yet (an install without a model catalog, ADR 0x027): say what to do, not only what happened.
+    const needsModel = target.last_error_code === 'no_model_selected';
+    const text = needsModel
+      ? "No model to reply with yet. Choose which of your providers' models to chat with, then retry."
+      : target.last_error_message.trim();
+    return { text, message: target, needsKey, needsModel };
   });
+
+  /** Opens Profile & Settings on the Providers tab. */
+  openProviderKeys(): void {
+    this.settings.open('providers');
+  }
+
+  /** Opens the model chooser for the account's first connection. */
+  openModelChooser(): void {
+    this.settings.openModelChooser();
+  }
 
   /** Shown after assistant bubbles when a post-turn checkpoint (scratchpad + summary) completed. */
   readonly assistantCheckpointLine = computed((): string | null => {

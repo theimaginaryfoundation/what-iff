@@ -92,14 +92,14 @@ func TestParseTimeScope(t *testing.T) {
 
 func TestTruncateRunes(t *testing.T) {
 	// Short strings pass through untouched.
-	if got := truncateRunes("hello", 10); got != "hello" {
+	if got := TruncateRunes("hello", 10); got != "hello" {
 		t.Fatalf("expected passthrough, got %q", got)
 	}
 	// A string of multibyte runes truncated mid-way must stay valid UTF-8 and not split a rune.
 	emoji := strings.Repeat("🙂", 20) // each is 4 bytes, 1 rune
-	got := truncateRunes(emoji, 5)
+	got := TruncateRunes(emoji, 5)
 	if !utf8.ValidString(got) {
-		t.Fatalf("truncateRunes produced invalid UTF-8: %q", got)
+		t.Fatalf("TruncateRunes produced invalid UTF-8: %q", got)
 	}
 	// 5 kept runes + the ellipsis rune.
 	if n := utf8.RuneCountInString(got); n != 6 {
@@ -189,6 +189,10 @@ type fakeRecallStore struct {
 	lastMergeFilters   models.MemoryMergeEventFilters
 	lastMergePageNum   int
 	lastMergePageSize  int
+	// lastRelatedSandboxed and lastSummaryOnlyChat record the sandbox scope the tool passed down.
+	lastRelatedSandboxed bool
+	lastSummaryOnlyChat  uuid.UUID
+	scopeCalls           int
 }
 
 type recallImageStore struct{ content []byte }
@@ -199,8 +203,26 @@ func (s recallImageStore) DownloadFile(context.Context, string) ([]byte, error) 
 }
 func (s recallImageStore) DeleteFile(context.Context, string) error { return nil }
 
-func (f *fakeRecallStore) GetRelatedMemories(_ context.Context, _, _ uuid.UUID, _ []float32, _ uuid.UUID) ([]*models.Memory, error) {
-	return f.relatedMemories, nil
+func (f *fakeRecallStore) GetRelatedMemories(_ context.Context, _, chatID uuid.UUID, _ []float32, _ uuid.UUID, sandboxed bool) ([]*models.Memory, error) {
+	f.lastRelatedSandboxed = sandboxed
+	out := make([]*models.Memory, 0, len(f.relatedMemories))
+	for _, m := range f.relatedMemories { // mirror the SQL scope the real store applies
+		if sandboxed && !(memoryScopeOf(m) == MemoryScopeChat && m.ChatID == chatID) {
+			continue
+		}
+		out = append(out, m)
+	}
+	return out, nil
+}
+func (f *fakeRecallStore) ListFileAttachmentsInChatScope(_ context.Context, _, chatID uuid.UUID, personalityID *uuid.UUID, _ int) ([]*models.FileAttachment, error) {
+	f.scopeCalls++
+	var out []*models.FileAttachment
+	for _, fa := range f.fileList {
+		if (fa.ChatID != nil && *fa.ChatID == chatID) || (personalityID != nil && fa.PersonalityID != nil && *fa.PersonalityID == *personalityID) {
+			out = append(out, fa)
+		}
+	}
+	return out, nil
 }
 func (f *fakeRecallStore) GetMemory(_ context.Context, _, id uuid.UUID) (*models.Memory, error) {
 	if m, ok := f.memoryByID[id]; ok {
@@ -215,7 +237,7 @@ func (f *fakeRecallStore) GetMemoryByIDPrefix(_ context.Context, _ uuid.UUID, pr
 		compact := strings.ReplaceAll(id.String(), "-", "")
 		if strings.HasPrefix(compact, prefix) {
 			if match != nil {
-				return nil, fmt.Errorf("memory ID prefix %q is ambiguous; pass the full UUID", prefix)
+				return nil, fmt.Errorf("%w (%q); pass the full UUID", datastore.ErrMemoryIDPrefixAmbiguous, prefix)
 			}
 			match = m
 		}
@@ -329,9 +351,17 @@ func (f *fakeRecallStore) GetChatSummaryMemory(_ context.Context, _, chatID uuid
 	}
 	return nil, nil
 }
-func (f *fakeRecallStore) GetRelatedSummaryMemories(_ context.Context, _ uuid.UUID, _ []float32, limit int) ([]*models.Memory, error) {
+func (f *fakeRecallStore) GetRelatedSummaryMemories(_ context.Context, _ uuid.UUID, _ []float32, limit int, onlyChatID uuid.UUID) ([]*models.Memory, error) {
 	f.lastSummaryLimit = limit
-	return f.relatedSummaries, nil
+	f.lastSummaryOnlyChat = onlyChatID
+	out := make([]*models.Memory, 0, len(f.relatedSummaries))
+	for _, m := range f.relatedSummaries { // mirror the SQL scope the real store applies
+		if onlyChatID != uuid.Nil && m.ChatID != onlyChatID {
+			continue
+		}
+		out = append(out, m)
+	}
+	return out, nil
 }
 func (f *fakeRecallStore) ListMemoryMergeEvents(_ context.Context, _ uuid.UUID, pageNum, pageSize int, filters models.MemoryMergeEventFilters) (*models.PaginatedResponse, error) {
 	f.lastMergePageNum = pageNum
@@ -587,7 +617,7 @@ func TestRecallFetchMemoryByID(t *testing.T) {
 }
 
 func TestRecallFetchByFilenameExactVsFuzzy(t *testing.T) {
-	exact := &models.FileAttachment{ID: uuid.New(), Name: "vix_steering_buckets.md"}
+	exact := &models.FileAttachment{ID: uuid.New(), Name: "vix_steering_buckets.md", ChunkStatus: "chunked"}
 	other := &models.FileAttachment{ID: uuid.New(), Name: "notes_about_vix.md"}
 
 	// Fuzzy-only match: the filter surfaces `other`, but its name isn't exact -> suggestion note.
@@ -666,6 +696,9 @@ func TestRecallFetchImageAttachesToContext(t *testing.T) {
 	if atts[0].FileContent == "" {
 		t.Fatal("expected FileContent to be set on the returned attachment")
 	}
+	if !atts[0].ContextOnly {
+		t.Fatal("a fetched image is for the model to look at, not part of the reply (ContextOnly)")
+	}
 	decoded, decErr := base64.StdEncoding.DecodeString(atts[0].FileContent)
 	if decErr != nil || string(decoded) != string(raw) {
 		t.Fatalf("expected the attachment's FileContent to decode to the source bytes, got %q err=%v", atts[0].FileContent, decErr)
@@ -686,7 +719,7 @@ func TestRecallFetchImageAttachesToContext(t *testing.T) {
 // Non-image files must still return chunks (not attachments), unaffected by the image path.
 func TestRecallFetchNonImageReturnsChunksNotAttachments(t *testing.T) {
 	faID := uuid.New()
-	fa := &models.FileAttachment{ID: faID, Name: "notes.md", FileType: "text/markdown"}
+	fa := &models.FileAttachment{ID: faID, Name: "notes.md", FileType: "text/markdown", ChunkStatus: "chunked"}
 	store := &fakeRecallStore{
 		fileByID:     map[uuid.UUID]*models.FileAttachment{faID: fa},
 		chunksForAtt: []datastore.FileChunkResult{{FileName: fa.Name, Sequence: 0, Content: "body"}},
@@ -1389,6 +1422,25 @@ func TestParseBookmarkFetchTargetAndBuilder(t *testing.T) {
 	require.Error(t, err)
 }
 
+// A bookmarked message that was taken back (superseded) is out of the conversation: fetching its
+// bookmark fails as for a message that is not there, and its text is not returned.
+func TestRecallFetchBookmark_RefusesASupersededMessage(t *testing.T) {
+	chat := recallTestChat()
+	live := &models.ChatMessage{ID: uuid.New(), ChatID: chat.ID, Message: "LIVE-TEXT", Bookmarked: true}
+	gone := time.Now()
+	taken := &models.ChatMessage{ID: uuid.New(), ChatID: chat.ID, Message: "TAKEN-BACK-TEXT", Bookmarked: true, SupersededAt: &gone}
+	rt := newTestRecallTool(&fakeRecallStore{messages: []*models.ChatMessage{live, taken}})
+
+	out, _, _, err := rt.Recall(context.Background(), chat, []byte(`{"mode":"fetch","target":"`+bookmarkFetchTarget(chat.ID, live.ID)+`"}`))
+	require.NoError(t, err)
+	require.Contains(t, out, "LIVE-TEXT")
+
+	out, _, _, err = rt.Recall(context.Background(), chat, []byte(`{"mode":"fetch","target":"`+bookmarkFetchTarget(chat.ID, taken.ID)+`"}`))
+	require.NoError(t, err)
+	require.NotContains(t, out, "TAKEN-BACK-TEXT")
+	require.NotEmpty(t, decodeRecall(t, out).Error)
+}
+
 func TestConversationWindow_UsesCursorBounds(t *testing.T) {
 	now := time.Now().UTC()
 	min := now.Add(-2 * time.Hour).Format(time.RFC3339Nano)
@@ -1400,4 +1452,29 @@ func TestConversationWindow_UsesCursorBounds(t *testing.T) {
 	require.NotNil(t, window.Max)
 	require.Equal(t, min, window.Min.UTC().Format(time.RFC3339Nano))
 	require.Equal(t, max, window.Max.UTC().Format(time.RFC3339Nano))
+}
+
+// A text file with no chunks (an agent file, or an upload not chunked yet) is read straight from the
+// object store; a chunked one still pages through chunks.
+func TestRecallFetchUnchunkedTextReadsTheObject(t *testing.T) {
+	userID := uuid.New()
+	journalKey := storage.AgentFileKeyPrefix(userID) + "journal.md"
+	agentFile := &models.FileAttachment{ID: uuid.New(), UserID: userID, Name: "journal.md", FileType: "text/markdown", S3Key: journalKey, Origin: models.FileOriginAgent}
+	pending := &models.FileAttachment{ID: uuid.New(), Name: "brief.txt", FileType: "text/plain", S3Key: "k/brief", ChunkStatus: "pending"}
+	rt := newTestRecallTool(&fakeRecallStore{
+		fileByID:     map[uuid.UUID]*models.FileAttachment{agentFile.ID: agentFile, pending.ID: pending},
+		chunksForAtt: []datastore.FileChunkResult{{FileName: "unexpected", Content: "chunk"}},
+	})
+	rt.fileStore = &memObjects{objs: map[string][]byte{journalKey: []byte("# Journal\n"), "k/brief": []byte("Ship it.")}}
+
+	for _, tc := range []struct {
+		fa   *models.FileAttachment
+		want string
+	}{{agentFile, "# Journal\n"}, {pending, "Ship it."}} {
+		out, _, _, err := rt.Recall(context.Background(), recallTestChat(), []byte(`{"mode":"fetch","target":"`+tc.fa.ID.String()+`"}`))
+		require.NoError(t, err)
+		res := decodeRecall(t, out)
+		require.Len(t, res.Chunks, 1, tc.fa.Name)
+		require.Equal(t, tc.want, res.Chunks[0].Text)
+	}
 }

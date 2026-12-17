@@ -144,6 +144,7 @@ crash.log
 crash.*.log
 
 # AI working files (private workspace for session continuity)
+/mcp-smoke.local.json
 .ghost/
 .claude/*
 # ...but track shared, versioned Claude Code skills
@@ -169,6 +170,8 @@ docs/conversations.json
 testdata/chat-import/large-conversations.json
 # Derived at build time by web/app/scripts/write-version.mjs
 web/app/public/version.json
+# Derived at build time by web/app/scripts/guides/build.mjs
+web/app/public/assets/guides/
 
 # Ent generated code — produced by `go generate ./ent` (the Makefile `generate`
 # target, run in CI and the Dockerfile before every build). The schema under

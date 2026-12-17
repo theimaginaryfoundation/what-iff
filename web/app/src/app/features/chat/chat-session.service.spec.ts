@@ -14,15 +14,15 @@ import { MessageService } from '../../core/services/message.service';
 import { Chat } from '../../core/models/chat.model';
 import { ChatMessage } from '../../core/models/message.model';
 import { ChatSendGate } from './services/chat-send-gate';
-import { CHAT_PENDING_ASSISTANT_MESSAGE_ID } from './chat.constants';
+import { CHAT_JOB_POLL_INTERVAL_MS, CHAT_PENDING_ASSISTANT_MESSAGE_ID, MESSAGE_JUMP_PAGE_SIZE } from './chat.constants';
 
 describe('ChatSessionService', () => {
     type ChatServiceMock = Pick<MockedObject<ChatService>, 'createChat' | 'getChat' | 'patchChat' | 'setLastChatId' | 'markChatRead'>;
     type ThreadListServiceMock = Pick<MockedObject<ThreadListService>, 'clearUnreadForThread'>;
-    type MessageServiceMock = Pick<MockedObject<MessageService>, 'clearMessages' | 'listMessages' | 'reconcileLatestPage' | 'sendMessage' | 'retryUserMessage' | 'setCurrentChatId' | 'markAssistantMessagesRead' | 'messages$'>;
+    type MessageServiceMock = Pick<MockedObject<MessageService>, 'clearMessages' | 'listMessages' | 'reconcileLatestPage' | 'sendMessage' | 'retryUserMessage' | 'setCurrentChatId' | 'markAssistantMessagesRead' | 'getMessage' | 'addMessageToList' | 'messages$'>;
     type ChatStreamingServiceMock = Pick<MockedObject<ChatStreamingService>, 'appendServerChunks' | 'clearMessageState' | 'completeStreaming' | 'configure' | 'destroy' | 'getDisplayMessage' | 'getDisplayRevision' | 'setCompletionCallback' | 'startStreaming' | 'stopStreaming'>;
     type DraftMessageServiceMock = Pick<MockedObject<DraftMessageService>, 'clearDraft' | 'getDraft' | 'saveDraft'>;
-    type JobServiceMock = Pick<MockedObject<JobService>, 'pollJob' | 'getActiveChatMessageJob' | 'isJobBeingPolled' | 'cancelJob'>;
+    type JobServiceMock = Pick<MockedObject<JobService>, 'pollJob' | 'getActiveChatJob' | 'isJobBeingPolled' | 'cancelJob'>;
     type ChatSendGateMock = Pick<MockedObject<ChatSendGate>, 'refresh'>;
 
     let service: ChatSessionService;
@@ -34,6 +34,13 @@ describe('ChatSessionService', () => {
     let jobService: JobServiceMock;
     let sendGate: ChatSendGateMock;
     let messages$: BehaviorSubject<ChatMessage[]>;
+
+    /** An assistant row arriving now is not treated as the reply to a pending turn. */
+    function expectLateAssistantNotStreamed(): void {
+        streamingService.startStreaming.mockClear();
+        messages$.next([message('late-assistant', 'Assistant')]);
+        expect(streamingService.startStreaming).not.toHaveBeenCalled();
+    }
 
     const chat: Chat = {
         id: 'chat-1',
@@ -60,7 +67,8 @@ describe('ChatSessionService', () => {
             markChatRead: vi.fn().mockName("ChatService.markChatRead")
         } as unknown as ChatServiceMock;
         threadList = {
-            clearUnreadForThread: vi.fn().mockName("ThreadListService.clearUnreadForThread")
+            clearUnreadForThread: vi.fn().mockName("ThreadListService.clearUnreadForThread"),
+            rememberOpenedThread: vi.fn().mockName("ThreadListService.rememberOpenedThread")
         } as unknown as ThreadListServiceMock;
         messageService = {
             clearMessages: vi.fn().mockName("MessageService.clearMessages"),
@@ -70,6 +78,8 @@ describe('ChatSessionService', () => {
             retryUserMessage: vi.fn().mockName("MessageService.retryUserMessage"),
             setCurrentChatId: vi.fn().mockName("MessageService.setCurrentChatId"),
             markAssistantMessagesRead: vi.fn().mockName("MessageService.markAssistantMessagesRead"),
+            getMessage: vi.fn().mockName("MessageService.getMessage"),
+            addMessageToList: vi.fn().mockName("MessageService.addMessageToList"),
             messages$: messages$.asObservable()
         } as unknown as MessageServiceMock;
         streamingService = {
@@ -91,12 +101,12 @@ describe('ChatSessionService', () => {
         } as unknown as DraftMessageServiceMock;
         jobService = {
             pollJob: vi.fn().mockName("JobService.pollJob"),
-            getActiveChatMessageJob: vi.fn().mockName("JobService.getActiveChatMessageJob"),
+            getActiveChatJob: vi.fn().mockName("JobService.getActiveChatJob"),
             isJobBeingPolled: vi.fn().mockName("JobService.isJobBeingPolled"),
             cancelJob: vi.fn().mockName("JobService.cancelJob")
         } as unknown as JobServiceMock;
         jobService.isJobBeingPolled.mockReturnValue(false);
-        jobService.getActiveChatMessageJob.mockReturnValue(of(null));
+        jobService.getActiveChatJob.mockReturnValue(of(null));
         jobService.cancelJob.mockReturnValue(of({
             id: 'job-1',
             user_id: 'user-1',
@@ -115,7 +125,7 @@ describe('ChatSessionService', () => {
         chatService.createChat.mockReturnValue(of(chat));
         chatService.markChatRead.mockReturnValue(of({ updated_count: 0 }));
         messageService.listMessages.mockReturnValue(of({ results: [], page: 1, total_count: 0 }));
-        messageService.reconcileLatestPage.mockReturnValue(of({ appended: 0, total: 0, gap: false }));
+        messageService.reconcileLatestPage.mockReturnValue(of({ appended: 0, gap: false }));
         messageService.sendMessage.mockReturnValue(of({ id: 'user-msg', job_id: 'job-1', type: 'chat_message' }));
         messageService.retryUserMessage.mockReturnValue(of({ id: 'user-msg', job_id: 'job-2', type: 'chat_message' }));
         draftService.getDraft.mockReturnValue({ chatId: 'chat-1', message: 'saved draft', timestamp: Date.now() });
@@ -166,10 +176,21 @@ describe('ChatSessionService', () => {
         expect(sendGate.refresh).toHaveBeenCalled();
     });
 
-    it('clears expectingAssistantResponse when job polling finalizes without assistant message', async () => {
+    it('refetches the thread when a chat job finishes, so turn-side changes reach the header and picker', async () => {
+        service.setActive('chat-1');
+        // The turn generated a title and a mode switch moved the thread to another model.
+        chatService.getChat.mockReturnValue(of({ ...chat, name: 'Lighthouse story', model_id: 'model-9' }) as any);
+
+        await service.sendMessage('hello');
+
+        expect(service.thread()?.name).toBe('Lighthouse story');
+        expect(service.thread()?.model_id).toBe('model-9');
+    });
+
+    it('stops expecting a reply when job polling finalizes without assistant message', async () => {
         service.setActive('chat-1');
         await service.sendMessage('hello');
-        expect(service['expectingAssistantResponse']).toBe(false);
+        expectLateAssistantNotStreamed();
     });
 
     it('sends a message and starts job polling', async () => {
@@ -181,7 +202,7 @@ describe('ChatSessionService', () => {
             message: 'hello',
             origin: 'User',
         }));
-        expect(jobService.pollJob).toHaveBeenCalledWith('job-1', 'chat-1');
+        expect(jobService.pollJob).toHaveBeenCalledWith('job-1', 'chat-1', CHAT_JOB_POLL_INTERVAL_MS);
     });
 
     it('streams the next assistant message after a send', async () => {
@@ -240,6 +261,61 @@ describe('ChatSessionService', () => {
         expect(streamingService.appendServerChunks).toHaveBeenCalledWith(CHAT_PENDING_ASSISTANT_MESSAGE_ID, ['Part 1']);
     });
 
+    it('mirrors live draft reasoning wholesale per snapshot, including a server reset', async () => {
+        const activeJob$ = new Subject<any>();
+        jobService.pollJob.mockReturnValue(activeJob$ as any);
+        service.setActive('chat-1');
+
+        const result = await service.sendMessage('hello');
+        expect(isChatSendSucceeded(result)).toBe(true);
+
+        const snapshot = (status: string, draft_reasoning?: string[]) => ({
+            id: 'job-1',
+            user_id: 'user-1',
+            status,
+            job_type: 'chat_message',
+            reference: 'user-msg',
+            draft_reasoning,
+            created_at: '',
+            updated_at: '',
+        });
+
+        activeJob$.next(snapshot('processing', ['Let me ', 'think']));
+        expect(service.pendingAssistantDraftReasoning()).toBe('Let me think');
+
+        // Truncated attempt discarded server-side: the array restarts, and so does the draft.
+        activeJob$.next(snapshot('processing', ['Fresh start']));
+        expect(service.pendingAssistantDraftReasoning()).toBe('Fresh start');
+
+        // Past processing the server has cleared the draft; the last snapshot stays up
+        // until the saved message replaces the placeholder.
+        activeJob$.next({ ...snapshot('inference_complete'), result_id: 'assistant-1' });
+        expect(service.pendingAssistantDraftReasoning()).toBe('Fresh start');
+    });
+
+    it('sends a follow-up to the running turn and keeps following it (ADR 0x042)', async () => {
+        const activeJob$ = new Subject<any>();
+        jobService.pollJob.mockReturnValue(activeJob$ as any);
+        service.setActive('chat-1');
+        expect(isChatSendSucceeded(await service.sendMessage('research this'))).toBe(true);
+        activeJob$.next({ id: 'job-1', user_id: 'user-1', status: 'processing', job_type: 'chat_message', reference: 'user-msg', created_at: '', updated_at: '' });
+        expect(service.canSteer()).toBe(true);
+
+        messageService.sendMessage.mockClear();
+        jobService.pollJob.mockClear();
+        const result = await service.sendMessage('also check the 2025 numbers');
+
+        expect(isChatSendSucceeded(result)).toBe(true);
+        expect(messageService.sendMessage).toHaveBeenCalledWith('chat-1', expect.objectContaining({ message: 'also check the 2025 numbers', steer: true }));
+        expect(jobService.pollJob).not.toHaveBeenCalled();
+        expect(service.isGenerating()).toBe(true);
+        expect(service.draft()).toBe('');
+
+        // Files wait for the reply to finish.
+        expect((await service.sendMessage('see file', [{ id: 'f', name: 'a.png' } as never])).status).toBe('skipped');
+        activeJob$.complete();
+    });
+
     it('stops reporting generating once core inference completes, before post-inference phases', async () => {
         const activeJob$ = new Subject<any>();
         jobService.pollJob.mockReturnValue(activeJob$ as any);
@@ -286,7 +362,8 @@ describe('ChatSessionService', () => {
 
     it('cancels active streaming', () => {
         service.setActive('chat-1');
-        service['expectingAssistantResponse'] = true;
+        jobService.pollJob.mockReturnValue(new Subject<any>() as any);
+        service.startAssistantJobPolling('job-1', 'chat-1');
         messages$.next([message('assistant-1', 'Assistant')]);
 
         service.cancelStreaming();
@@ -348,9 +425,43 @@ describe('ChatSessionService', () => {
         activeJob$.complete();
     });
 
-    it('falls back to stopping local streaming when no active job id exists', () => {
+    it('keeps a stopped job\'s late text out of the next turn\'s placeholder', async () => {
+        const stopped$ = new Subject<any>();
+        const next$ = new Subject<any>();
+        jobService.pollJob.mockImplementation(((jobId: string) => (jobId === 'job-1' ? stopped$ : next$)) as any);
+        messageService.sendMessage.mockReturnValue(of({ id: 'user-msg-2', job_id: 'job-2', type: 'chat_message' }));
         service.setActive('chat-1');
-        service['_streamingMessageId'].set('assistant-1');
+        service.startAssistantJobPolling('job-1', 'chat-1');
+        const snapshot = (id: string, draft_deltas: string[]) => ({
+            id, user_id: 'user-1', status: 'processing', job_type: 'chat_message', reference: `${id}-user`,
+            draft_deltas, created_at: '', updated_at: '',
+        });
+        stopped$.next(snapshot('job-1', ['Part 1']));
+
+        // Stop, then send again before job-1 reaches a terminal status.
+        service.cancelGeneration();
+        await service.sendMessage('again');
+
+        // The worker streamed a little more before honouring the cancel: that tail is job-1's.
+        stopped$.next(snapshot('job-1', ['Part 1', ' and a late tail']));
+        expect(service.pendingAssistantDraftText()).toBe('');
+
+        next$.next(snapshot('job-2', ['New reply']));
+        expect(service.pendingAssistantDraftText()).toBe('New reply');
+        stopped$.complete();
+        next$.complete();
+    });
+
+    it('falls back to stopping local streaming when no active job id exists', () => {
+        // The reply is still animating in after its job's bookkeeping was already cleared.
+        const job$ = new Subject<any>();
+        jobService.pollJob.mockReturnValue(job$ as any);
+        service.setActive('chat-1');
+        service.startAssistantJobPolling('job-1', 'chat-1');
+        messages$.next([message('assistant-1', 'Assistant')]);
+        job$.complete();
+        expect(service.assistantJobPending()).toBe(false);
+        streamingService.stopStreaming.mockClear();
 
         service.cancelGeneration();
 
@@ -359,42 +470,81 @@ describe('ChatSessionService', () => {
     });
 
     it('does not resume polling for terminal active-job snapshots', () => {
-        const user = message('user-1', 'User');
-        messages$.next([user]);
-        jobService.getActiveChatMessageJob.mockReturnValue(of({ job_id: 'job-1', status: 'cancelled' }));
+        messages$.next([message('user-1', 'User')]);
+        jobService.getActiveChatJob.mockReturnValue(of({ job_id: 'job-1', status: 'cancelled', message_id: 'user-1' }));
         service.setActive('chat-1');
 
-        expect(jobService.getActiveChatMessageJob).toHaveBeenCalledWith('chat-1', 'user-1');
+        expect(jobService.getActiveChatJob).toHaveBeenCalledWith('chat-1');
         expect(jobService.pollJob).not.toHaveBeenCalled();
         expect(service.assistantJobPending()).toBe(false);
     });
 
-    it('does not resume polling when assistant reply exists but messages are transiently misordered', () => {
-        const assistant = message('assistant-1', 'Assistant', { sent_at: '2024-01-01T00:00:02Z' });
-        const user = message('user-1', 'User', { sent_at: '2024-01-01T00:00:01Z' });
-        messages$.next([assistant, user]);
-        jobService.getActiveChatMessageJob.mockReturnValue(of({ job_id: 'job-1', status: 'processing' }));
+    it('does not resume polling when the server reports no running turn for the thread', () => {
+        // The server is authoritative: a list that "looks" unanswered (or misordered) does not
+        // start a poll on its own.
+        messages$.next([message('user-1', 'User')]);
+        jobService.getActiveChatJob.mockReturnValue(of(null));
 
         service.setActive('chat-1');
 
-        expect(jobService.getActiveChatMessageJob).not.toHaveBeenCalled();
+        expect(jobService.getActiveChatJob).toHaveBeenCalledWith('chat-1');
         expect(jobService.pollJob).not.toHaveBeenCalled();
         expect(service.assistantJobPending()).toBe(false);
     });
 
-    it('does not resume polling when newest user turn already has assistant reply despite list-order mismatch', () => {
-        const olderUser = message('user-older', 'User', { sent_at: '2024-01-01T00:00:01Z' });
-        const newestUser = message('user-new', 'User', { sent_at: '2024-01-01T00:00:05Z' });
-        const newestAssistant = message('assistant-new', 'Assistant', { sent_at: '2024-01-01T00:00:06Z' });
-        // Deliberately misordered payload where newest user is not the last user in array order.
-        messages$.next([newestAssistant, newestUser, olderUser]);
-        jobService.getActiveChatMessageJob.mockReturnValue(of({ job_id: 'job-1', status: 'processing' }));
+    it('resumes a running turn even when the loaded page already ends in an assistant message', () => {
+        // e.g. a webhook/assistant-mode message landed after the user's turn; the old
+        // "newest user turn has no reply" heuristic would have skipped this running job.
+        messageService.listMessages.mockImplementation(() => {
+            messages$.next([message('user-1', 'User'), message('assistant-webhook', 'Assistant')]);
+            return of({ results: [], page: 1, total_count: 2 });
+        });
+        jobService.getActiveChatJob.mockReturnValue(of({ job_id: 'job-1', status: 'processing', message_id: 'user-1' }));
+        jobService.pollJob.mockReturnValue(new Subject<any>() as any);
 
         service.setActive('chat-1');
 
-        expect(jobService.getActiveChatMessageJob).not.toHaveBeenCalled();
+        expect(jobService.pollJob).toHaveBeenCalledWith('job-1', 'chat-1', CHAT_JOB_POLL_INTERVAL_MS);
+        expect(service.assistantJobPending()).toBe(true);
+        expect(messageService.getMessage).not.toHaveBeenCalled();
+    });
+
+    it("loads the running turn's user message when it is missing from the page", () => {
+        // Sent from another tab/device after this page was loaded.
+        messageService.listMessages.mockImplementation(() => {
+            messages$.next([message('user-old', 'User'), message('assistant-old', 'Assistant')]);
+            return of({ results: [], page: 1, total_count: 2 });
+        });
+        const newTurn = message('user-new', 'User');
+        messageService.getMessage.mockReturnValue(of(newTurn));
+        jobService.getActiveChatJob.mockReturnValue(of({ job_id: 'job-2', status: 'pending', message_id: 'user-new' }));
+        jobService.pollJob.mockReturnValue(new Subject<any>() as any);
+
+        service.setActive('chat-1');
+
+        expect(messageService.getMessage).toHaveBeenCalledWith('user-new');
+        expect(messageService.addMessageToList).toHaveBeenCalledWith(newTurn);
+        expect(jobService.pollJob).toHaveBeenCalledWith('job-2', 'chat-1', CHAT_JOB_POLL_INTERVAL_MS);
+    });
+
+    it("does not look up the thread's job again while this tab is already polling one", async () => {
+        service.setActive('chat-1');
+        jobService.pollJob.mockReturnValue(new Subject<any>() as any);
+        await service.sendMessage('hello');
+        jobService.getActiveChatJob.mockClear();
+
+        service.syncActiveThread(true);
+
+        expect(jobService.getActiveChatJob).not.toHaveBeenCalled();
+    });
+
+    it('ignores a failed active-job lookup', () => {
+        jobService.getActiveChatJob.mockReturnValue(throwError(() => new Error('offline')));
+
+        service.setActive('chat-1');
+
         expect(jobService.pollJob).not.toHaveBeenCalled();
-        expect(service.assistantJobPending()).toBe(false);
+        expect(service.error()).toBeNull();
     });
 
     it('bumps the context checkpoint token when a checkpoint lands after load', () => {
@@ -443,11 +593,42 @@ describe('ChatSessionService', () => {
         service.setModel({ id: 'model-1', name: 'm', display_name: 'Model', description: '', tool_support: true });
 
         expect(chatService.patchChat).toHaveBeenCalledWith('chat-1', { model_id: 'model-1' });
-        expect(service.model()?.id).toBe('model-1');
         expect(service.thread()?.model_id).toBe('model-1');
+        // The overlay only lives while the PATCH is in flight; afterwards the thread is the truth.
+        expect(service.model()).toBeNull();
+    });
+
+    it('shows the pick while the PATCH is in flight, then follows the thread', () => {
+        const patch$ = new Subject<any>();
+        chatService.patchChat.mockReturnValue(patch$ as any);
+        service.setActive('chat-1');
+        service.setModel({ id: 'model-1', name: 'm', display_name: 'Model', description: '', tool_support: true });
+        expect(service.model()?.id).toBe('model-1');
+
+        patch$.next({ ...chat, model_id: 'model-1', model_name: 'm' });
+        expect(service.model()).toBeNull();
+
+        // A later server-side change (e.g. a mode switch moved the thread to its recommended model)
+        // must reach the picker instead of being masked by the user's earlier pick.
+        chatService.getChat.mockReturnValue(of({ ...chat, model_id: 'model-9', model_name: 'm9' }) as any);
+        service.syncActiveThread(true);
+        expect(service.model()?.id ?? service.thread()?.model_id).toBe('model-9');
+    });
+
+    it('does not patch the previous thread while the next one is still loading', () => {
+        service.setActive('chat-1');
+        chatService.getChat.mockReturnValue(new Subject<any>() as any);
+        service.setActive('chat-2');
+        chatService.patchChat.mockClear();
+
+        service.setModel({ id: 'model-1', name: 'm', display_name: 'Model', description: '', tool_support: true });
+
+        expect(chatService.patchChat).not.toHaveBeenCalled();
     });
 
     it('resets the optimistic model selection when switching threads', () => {
+        const patch$ = new Subject<any>();
+        chatService.patchChat.mockReturnValue(patch$ as any);
         service.setActive('chat-1');
         service.setModel({ id: 'model-1', name: 'm', display_name: 'Model', description: '', tool_support: true });
         expect(service.model()?.id).toBe('model-1');
@@ -465,8 +646,99 @@ describe('ChatSessionService', () => {
         service.setModel({ id: 'model-2', name: 'glm-5.2', display_name: 'GLM-5.2', description: '', tool_support: true });
 
         expect(service.error()).toBe('Failed to update model. Please try again.');
-        expect(service.model()?.id).toBe('model-1');
+        expect(service.model()).toBeNull();
         expect(service.thread()?.model_id).toBe('model-1');
+    });
+
+    it('patches turn settings onto the active thread, sending an empty string to clear', () => {
+        const patch$ = new Subject<any>();
+        chatService.patchChat.mockReturnValue(patch$ as any);
+        service.setActive('chat-1');
+
+        service.setReasoningEffort('high');
+        expect(chatService.patchChat).toHaveBeenCalledWith('chat-1', { reasoning_effort: 'high' });
+        expect(service.thread()?.reasoning_effort).toBe('high');
+
+        // A second change while the first PATCH is in flight survives the first response.
+        service.setAgentLoop('advanced');
+        expect(chatService.patchChat).toHaveBeenLastCalledWith('chat-1', { agent_loop: 'advanced' });
+        patch$.next({ ...chat, reasoning_effort: 'high', agent_loop: null });
+        expect(service.thread()?.agent_loop).toBe('advanced');
+
+        service.setReasoningEffort(null);
+        expect(chatService.patchChat).toHaveBeenLastCalledWith('chat-1', { reasoning_effort: '' });
+        expect(service.thread()?.reasoning_effort).toBeNull();
+    });
+
+    it('rolls back a turn setting when its PATCH fails', () => {
+        service.setActive('chat-1');
+        chatService.patchChat.mockReturnValue(throwError(() => new Error('patch failed')));
+
+        service.setAgentLoop('advanced');
+
+        expect(service.thread()?.agent_loop ?? null).toBeNull();
+        expect(service.error()).toBeTruthy();
+    });
+
+    it('keeps a later turn-setting change when an earlier PATCH fails', () => {
+        const first$ = new Subject<any>();
+        const second$ = new Subject<any>();
+        chatService.patchChat.mockReturnValueOnce(first$ as any).mockReturnValueOnce(second$ as any);
+        service.setActive('chat-1');
+
+        service.setReasoningEffort('high');
+        service.setReasoningEffort('low');
+        first$.error(new Error('first failed'));
+
+        expect(service.thread()?.reasoning_effort).toBe('low');
+        expect(service.error()).toBeTruthy();
+    });
+
+    it('ignores an empty turn-settings patch', () => {
+        service.setActive('chat-1');
+        chatService.patchChat.mockClear();
+        const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+
+        (service as unknown as { setTurnSettings(values: object): void }).setTurnSettings({});
+
+        expect(chatService.patchChat).not.toHaveBeenCalled();
+        expect(consoleError).toHaveBeenCalled();
+        consoleError.mockRestore();
+    });
+
+    it('does not patch an unchanged turn setting', () => {
+        service.setActive('chat-1');
+        chatService.patchChat.mockClear();
+        service.setAgentLoop(null);
+        expect(chatService.patchChat).not.toHaveBeenCalled();
+    });
+
+    it('patches the context depth, keeps it across a turn-setting response, and clears with an empty string', () => {
+        const patch$ = new Subject<any>();
+        chatService.patchChat.mockReturnValue(patch$ as any);
+        service.setActive('chat-1');
+
+        service.setContextDepth('extended');
+        expect(chatService.patchChat).toHaveBeenCalledWith('chat-1', { context_depth: 'extended' });
+        expect(service.thread()?.context_depth).toBe('extended');
+
+        service.setAgentLoop('advanced');
+        patch$.next({ ...chat, agent_loop: 'advanced', context_depth: null });
+        expect(service.thread()?.context_depth).toBe('extended');
+
+        service.setContextDepth(null);
+        expect(chatService.patchChat).toHaveBeenLastCalledWith('chat-1', { context_depth: '' });
+        expect(service.thread()?.context_depth).toBeNull();
+    });
+
+    it('rolls back the context depth when its PATCH fails', () => {
+        service.setActive('chat-1');
+        chatService.patchChat.mockReturnValue(throwError(() => new Error('patch failed')));
+
+        service.setContextDepth('extended');
+
+        expect(service.thread()?.context_depth ?? null).toBeNull();
+        expect(service.error()).toBeTruthy();
     });
 
     it('patches active mode onto the active chat', () => {
@@ -496,6 +768,24 @@ describe('ChatSessionService', () => {
         expect(service.thread()).toEqual(chat);
     });
 
+    describe('adoptThreadUpdate', () => {
+        it('replaces the active thread with the newer server copy', () => {
+            service.setActive('chat-1');
+
+            service.adoptThreadUpdate({ ...chat, context_scope: 'sandbox' });
+
+            expect(service.thread()?.context_scope).toBe('sandbox');
+        });
+
+        it('ignores an update for a thread that is no longer active', () => {
+            service.setActive('chat-1');
+
+            service.adoptThreadUpdate({ ...chat, id: 'chat-other', context_scope: 'sandbox' });
+
+            expect(service.thread()?.context_scope).toBeUndefined();
+        });
+    });
+
     it('ignores stale load errors after switching threads', () => {
         const firstChat$ = new Subject<Chat>();
         const firstMessages$ = new Subject<{
@@ -522,6 +812,57 @@ describe('ChatSessionService', () => {
         expect(service.loading()).toBe(true);
     });
 
+    it('walks the keyset cursor with the jump batch until the bookmark target loads', async () => {
+        const target = message('target', 'User');
+        // Initial load: no messages yet, but a total and a continuation cursor mean there is
+        // history to walk back through.
+        messageService.listMessages.mockReturnValueOnce(
+            of({ results: [], page: 1, total_count: 100, next_cursor: 'cursor-1' }),
+        );
+        // Older batch: the target now appears in the shared message stream.
+        messageService.listMessages.mockImplementationOnce(() => {
+            messages$.next([target]);
+            return of({ results: [target], page: 1, total_count: 100, next_cursor: 'cursor-2' });
+        });
+
+        service.setActive('chat-1');
+        const found = await service.loadOlderMessagesUntil('target');
+
+        expect(found).toBe(true);
+        // The older fetch used the larger jump batch and the cursor from the initial response —
+        // not a page number.
+        expect(messageService.listMessages).toHaveBeenLastCalledWith('chat-1', 1, MESSAGE_JUMP_PAGE_SIZE, undefined, 'cursor-1');
+    });
+
+    it('stops walking and reports not-found when the cursor runs out before the target', async () => {
+        messageService.listMessages.mockReturnValueOnce(
+            of({ results: [], page: 1, total_count: 100, next_cursor: 'cursor-1' }),
+        );
+        // Older batch returns no continuation cursor: the oldest message is loaded, target absent.
+        messageService.listMessages.mockReturnValueOnce(
+            of({ results: [], page: 1, total_count: 100, next_cursor: '' }),
+        );
+
+        service.setActive('chat-1');
+        const found = await service.loadOlderMessagesUntil('missing');
+
+        expect(found).toBe(false);
+    });
+
+    it('has older messages exactly when the page carries a next_cursor, whatever the total', () => {
+        // The API was asked to skip the count (total_count 0), yet the cursor says older history exists.
+        messageService.listMessages.mockReturnValueOnce(
+            of({ results: [], page: 1, total_count: 0, next_cursor: 'cursor-1' }),
+        );
+        service.setActive('chat-1');
+        expect(service.hasMoreOlderMessages()).toBe(true);
+
+        // No cursor means the oldest message is loaded, even if a total is present.
+        messageService.listMessages.mockReturnValueOnce(of({ results: [], page: 1, total_count: 100 }));
+        service.setActive('chat-2');
+        expect(service.hasMoreOlderMessages()).toBe(false);
+    });
+
     it('restores draft and error state when send fails', async () => {
         service.setActive('chat-1');
         service.draft.set('hello');
@@ -541,6 +882,96 @@ describe('ChatSessionService', () => {
         expect(streamingService.startStreaming).not.toHaveBeenCalled();
     });
 
+    describe('sendComment (ADR 0x046)', () => {
+        const comment = { file_id: 'f1', thread_id: 't1', comment_id: 'c1', quote: 'plan', earlier: [] };
+        const ref = { file_id: 'f1', file_name: 'plan.md', thread_id: 't1', comment_id: 'c1', quote: 'plan' };
+
+        it('sends the comment as a message with its thread, leaving the draft alone', async () => {
+            service.setActive('chat-1');
+            service.draft.set('half typed');
+
+            expect(await service.sendComment('chat-1', ' @Scribe why? ', comment, ref)).toEqual({ status: 'sent' });
+            expect(messageService.sendMessage).toHaveBeenCalledWith('chat-1', { message: '@Scribe why?', origin: 'User', comment }, ref);
+            expect(jobService.pollJob).toHaveBeenCalledWith('job-1', 'chat-1', CHAT_JOB_POLL_INTERVAL_MS);
+            expect(service.draft()).toBe('half typed');
+        });
+
+        it('is a follow-up while a reply is running', async () => {
+            const activeJob$ = new Subject<any>();
+            jobService.pollJob.mockReturnValue(activeJob$ as any);
+            service.setActive('chat-1');
+            await service.sendMessage('research this');
+            activeJob$.next({ id: 'job-1', user_id: 'user-1', status: 'processing', job_type: 'chat_message', reference: 'user-msg', created_at: '', updated_at: '' });
+            messageService.sendMessage.mockClear();
+            jobService.pollJob.mockClear();
+
+            expect(await service.sendComment('chat-1', '@Scribe also this', comment, ref)).toEqual({ status: 'sent' });
+            expect(messageService.sendMessage).toHaveBeenCalledWith('chat-1', expect.objectContaining({ comment, steer: true }), ref);
+            expect(jobService.pollJob).not.toHaveBeenCalled();
+            expect(service.isGenerating()).toBe(true);
+            activeJob$.complete();
+        });
+
+        it('shows why a failed send failed and keeps the draft', async () => {
+            service.setActive('chat-1');
+            service.draft.set('half typed');
+            messageService.sendMessage.mockReturnValue(throwError(() => new Error('network down')));
+
+            expect((await service.sendComment('chat-1', '@Scribe why?', comment, ref)).status).toBe('failed');
+            expect(service.error()).toBe('network down');
+            expect(service.draft()).toBe('half typed');
+            expect(service.isGenerating()).toBe(false);
+        });
+
+        it('sends nothing without text', async () => {
+            service.setActive('chat-1');
+            expect((await service.sendComment('chat-1', '   ', comment, ref)).status).toBe('skipped');
+            expect(messageService.sendMessage).not.toHaveBeenCalled();
+        });
+
+        it('sends a comment posted in another chat to that chat, leaving this one as it is', async () => {
+            service.setActive('chat-1');
+            expect(await service.sendComment('chat-0', '@Scribe why?', comment, ref)).toEqual({ status: 'sent' });
+            expect(messageService.sendMessage).toHaveBeenCalledWith('chat-0', { message: '@Scribe why?', origin: 'User', comment }, ref);
+            expect(jobService.pollJob).not.toHaveBeenCalled();
+            expect(service.isGenerating()).toBe(false);
+        });
+    });
+
+    it('prepends the context prefix to the payload only, never to the saved/restored draft', async () => {
+        const prefix = '[Referenced thread "A" — read it with find_context mode="conversation" target="11111111-1111-4111-8111-111111111111"]\n';
+        service.setActive('chat-1');
+        service.draft.set('hello');
+        messageService.sendMessage.mockReturnValue(throwError(() => new Error('network down')));
+
+        const result = await service.sendMessage(' hello ', [], [], { contextPrefix: prefix });
+
+        expect(isChatSendFailed(result)).toBe(true);
+        expect(messageService.sendMessage).toHaveBeenCalledWith('chat-1', expect.objectContaining({
+            message: `${prefix}hello`,
+        }));
+        expect(draftService.saveDraft).toHaveBeenCalledWith('chat-1', 'hello');
+        expect(service.draft()).toBe('hello');
+    });
+
+    it('puts a failed send back in front of a follow-up typed while it was in flight', async () => {
+        service.setActive('chat-1');
+        const post$ = new Subject<any>();
+        messageService.sendMessage.mockReturnValue(post$ as any);
+
+        const pending = service.sendMessage('first');
+        expect(service.composerBusy()).toBe(true);
+        expect(service.draft()).toBe('');
+        service.draft.set('follow-up');
+        post$.error(new Error('network down'));
+        const result = await pending;
+
+        expect(isChatSendFailed(result)).toBe(true);
+        expect(service.draft()).toBe('first\n\nfollow-up');
+        expect(draftService.saveDraft).toHaveBeenCalledWith('chat-1', 'first\n\nfollow-up');
+        expect(service.composerBusy()).toBe(false);
+    });
+
     it('surfaces an error and resets polling state when job polling errors', async () => {
         jobService.pollJob.mockReturnValue(throwError(() => new Error('poll failed')));
         service.setActive('chat-1');
@@ -548,8 +979,179 @@ describe('ChatSessionService', () => {
         const result = await service.sendMessage('hello');
         expect(isChatSendSucceeded(result)).toBe(true);
         expect(service.error()).toBe('poll failed');
-        expect(service['expectingAssistantResponse']).toBe(false);
         expect(service.assistantJobPending()).toBe(false);
+        expectLateAssistantNotStreamed();
+    });
+
+    describe('thread switch while a job is in flight (#144)', () => {
+        // Thread A = "Riven" (chat-1, e.g. an imported thread whose turn is stalled
+        // behind the rehydration gate); thread B = "Maggie" (chat-2).
+        let jobA$: Subject<any>;
+        let jobB$: Subject<any>;
+
+        function jobSnapshot(id: string, overrides: Record<string, unknown> = {}) {
+            return {
+                id,
+                user_id: 'user-1',
+                status: 'processing',
+                job_type: 'chat_message',
+                reference: `${id}-user`,
+                created_at: '',
+                updated_at: '',
+                ...overrides,
+            };
+        }
+
+        beforeEach(() => {
+            jobA$ = new Subject<any>();
+            jobB$ = new Subject<any>();
+            chatService.getChat.mockImplementation(id => of(id === 'chat-2' ? secondChat : chat));
+            draftService.getDraft.mockReturnValue(null);
+            jobService.pollJob.mockImplementation(jobId => (jobId === 'job-A' ? jobA$ : jobB$) as any);
+            messageService.sendMessage.mockImplementation(chatId =>
+                of(chatId === 'chat-2'
+                    ? { id: 'user-B', job_id: 'job-B', type: 'chat_message' }
+                    : { id: 'user-A', job_id: 'job-A', type: 'chat_message' }),
+            );
+        });
+
+        it('does not render the previous thread\'s reply into the newly active thread\'s pending bubble', async () => {
+            service.setActive('chat-1');
+            expect(isChatSendSucceeded(await service.sendMessage('continue, Riven'))).toBe(true);
+
+            service.setActive('chat-2');
+            expect(isChatSendSucceeded(await service.sendMessage('hi Maggie'))).toBe(true);
+            expect(service.assistantJobPending()).toBe(true);
+            streamingService.appendServerChunks.mockClear();
+
+            // Thread A's slow turn starts streaming only after the user moved to thread B.
+            jobA$.next(jobSnapshot('job-A', { draft_deltas: ['Riven reply'] }));
+
+            expect(service.pendingAssistantDraftText()).toBe('');
+            expect(streamingService.appendServerChunks).not.toHaveBeenCalled();
+
+            jobB$.next(jobSnapshot('job-B', { draft_deltas: ['Maggie reply'] }));
+            expect(service.pendingAssistantDraftText()).toBe('Maggie reply');
+            expect(streamingService.appendServerChunks).toHaveBeenCalledTimes(1);
+            expect(streamingService.appendServerChunks).toHaveBeenCalledWith(CHAT_PENDING_ASSISTANT_MESSAGE_ID, ['Maggie reply']);
+        });
+
+        it('does not let the previous thread\'s job completion tear down the active thread\'s turn', async () => {
+            service.setActive('chat-1');
+            await service.sendMessage('continue, Riven');
+            service.setActive('chat-2');
+            await service.sendMessage('hi Maggie');
+            jobB$.next(jobSnapshot('job-B', { draft_deltas: ['Maggie reply'] }));
+            sendGate.refresh.mockClear();
+
+            jobA$.next(jobSnapshot('job-A', { status: 'complete', result_id: 'assistant-A' }));
+            jobA$.complete();
+
+            expect(service.assistantJobPending()).toBe(true);
+            expect(service.pendingAssistantDraftText()).toBe('Maggie reply');
+            expect(service.streamingMessageId()).toBe(CHAT_PENDING_ASSISTANT_MESSAGE_ID);
+            expect(service.error()).toBeNull();
+        });
+
+        it('stops polling the previous thread\'s job when the active thread changes', async () => {
+            service.setActive('chat-1');
+            await service.sendMessage('continue, Riven');
+            expect(jobA$.observed).toBe(true);
+
+            service.setActive('chat-2');
+
+            expect(jobA$.observed).toBe(false);
+            expect(service.assistantJobPending()).toBe(false);
+            expect(service.isGenerating()).toBe(false);
+        });
+
+        it('ignores a send that resolves after the user switched threads', async () => {
+            const post$ = new Subject<any>();
+            messageService.sendMessage.mockReturnValue(post$ as any);
+            service.setActive('chat-1');
+            const pending = service.sendMessage('continue, Riven');
+
+            service.setActive('chat-2');
+            post$.next({ id: 'user-A', job_id: 'job-A', type: 'chat_message' });
+            post$.complete();
+            expect(isChatSendSucceeded(await pending)).toBe(true);
+
+            expect(jobService.pollJob).not.toHaveBeenCalled();
+            expect(service.assistantJobPending()).toBe(false);
+            expectLateAssistantNotStreamed();
+        });
+
+        it('does not restore a failed send\'s text into the newly active thread\'s composer', async () => {
+            const post$ = new Subject<any>();
+            messageService.sendMessage.mockReturnValue(post$ as any);
+            service.setActive('chat-1');
+            const pending = service.sendMessage('continue, Riven');
+
+            service.setActive('chat-2');
+            post$.error(new Error('network down'));
+            expect(isChatSendFailed(await pending)).toBe(true);
+
+            expect(service.draft()).toBe('');
+            expect(service.error()).toBeNull();
+            // The unsent text is still preserved for the thread it was written in.
+            expect(draftService.saveDraft).toHaveBeenCalledWith('chat-1', 'continue, Riven');
+        });
+
+        it('does not post to the previous thread while the new thread is still loading', async () => {
+            const secondChat$ = new Subject<Chat>();
+            chatService.getChat.mockImplementation(id => (id === 'chat-2' ? secondChat$ : of(chat)));
+            service.setActive('chat-1');
+            service.setActive('chat-2');
+            // Sidebar/URL already show chat-2, but its metadata has not arrived yet.
+            expect(service.thread()?.id).toBe('chat-1');
+            service.draft.set('hi Maggie');
+
+            const result = await service.sendMessage('hi Maggie');
+
+            expect(result.status).toBe('skipped');
+            expect(messageService.sendMessage).not.toHaveBeenCalled();
+            expect(service.draft()).toBe('hi Maggie');
+
+            secondChat$.next(secondChat);
+            expect(isChatSendSucceeded(await service.sendMessage('hi Maggie'))).toBe(true);
+            expect(messageService.sendMessage).toHaveBeenCalledWith('chat-2', expect.objectContaining({ message: 'hi Maggie' }));
+        });
+
+        it('ignores thread patches that resolve after the user switched threads', async () => {
+            const patch$ = new Subject<Chat>();
+            chatService.patchChat.mockReturnValue(patch$);
+            service.setActive('chat-1');
+            service.setPersonality('personality-riven');
+
+            service.setActive('chat-2');
+            patch$.next({ ...chat, personality_id: 'personality-riven' });
+
+            expect(service.thread()).toEqual(secondChat);
+            expect(isChatSendSucceeded(await service.sendMessage('hi Maggie'))).toBe(true);
+            expect(messageService.sendMessage).toHaveBeenCalledWith('chat-2', expect.anything());
+            expect(messageService.sendMessage).not.toHaveBeenCalledWith('chat-1', expect.anything());
+        });
+
+        it('resumes the previous thread\'s job polling when navigating back to it', async () => {
+            service.setActive('chat-1');
+            await service.sendMessage('continue, Riven');
+            service.setActive('chat-2');
+            expect(jobA$.observed).toBe(false);
+
+            messageService.listMessages.mockImplementation(() => {
+                messages$.next([message('user-A', 'User')]);
+                return of({ results: [message('user-A', 'User')], page: 1, total_count: 1 });
+            });
+            jobService.getActiveChatJob.mockReturnValue(of({ job_id: 'job-A', status: 'processing', message_id: 'user-A' } as any));
+            jobService.pollJob.mockClear();
+
+            service.setActive('chat-1');
+
+            expect(jobService.pollJob).toHaveBeenCalledWith('job-A', 'chat-1', CHAT_JOB_POLL_INTERVAL_MS);
+            expect(service.assistantJobPending()).toBe(true);
+            jobA$.next(jobSnapshot('job-A', { draft_deltas: ['Riven reply'] }));
+            expect(service.pendingAssistantDraftText()).toBe('Riven reply');
+        });
     });
 });
 

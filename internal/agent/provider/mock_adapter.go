@@ -3,6 +3,7 @@ package provider
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 	"unicode"
 
@@ -27,10 +28,12 @@ const (
 const mockEmptyEchoFallback = "(mock echo: empty user message)"
 
 // MockScriptStep is one Call round in scripted mode: either a tool-use round
-// (ToolUses non-empty, Text ignored) or a final text round.
+// (ToolUses non-empty, with Text streamed first as a preamble when set) or a final text round.
 type MockScriptStep struct {
 	Text     string
 	ToolUses []ToolUse
+	// Commentary labels a tool round's Text as vendor commentary (the OpenAI Responses phase).
+	Commentary bool
 }
 
 // MockAdapterConfig configures a MockAdapter. The zero value is a usable echo
@@ -54,14 +57,38 @@ type MockAdapterConfig struct {
 // exercised. Build one per request — it holds per-turn state and must not be
 // shared.
 type MockAdapter struct {
-	cfg          MockAdapterConfig
-	callCount    int
-	fixedIndex   int
-	deltaHandler func(delta string)
+	cfg        MockAdapterConfig
+	callCount  int
+	fixedIndex int
+	// directiveIndex is the next echo-mode directive to play (mock_directives.go).
+	directiveIndex int
+	deltaHandler   func(delta string)
 
 	// appendedBatches records AppendToolResults input for test inspection.
 	appendedBatches [][]ToolResult
+	// continuations records ContinueWith input for test inspection.
+	continuations []string
+	// userNotes records AppendUserNote input (steering) for test inspection.
+	userNotes []string
+	// grown estimates the tokens the conversation has gained since the first call (replies, tool
+	// results, continuations), so reported input grows as a real model's does.
+	grown int64
+	// commentary tracks whether the text of rounds that called tools was all labelled commentary.
+	commentary commentaryLog
+	usageLog
 }
+
+// inputTokens is the estimated input of the next call.
+func (m *MockAdapter) inputTokens() int64 { return estimateMockTokens(m.cfg.EchoText) + m.grown }
+
+// ContinueWith implements Continuer; the mock only records the text.
+func (m *MockAdapter) ContinueWith(text string) {
+	m.continuations = append(m.continuations, text)
+	m.grown += estimateMockTokens(text)
+}
+
+// Continuations exposes the recorded ContinueWith input for tests.
+func (m *MockAdapter) Continuations() []string { return m.continuations }
 
 // NewMockAdapter builds a per-request MockAdapter. An unknown or empty mode
 // falls back to echo.
@@ -87,20 +114,88 @@ func (m *MockAdapter) Call(ctx context.Context) (*GenerateResponse, []ToolUse, e
 		}
 		scripted := m.cfg.Script[step]
 		if len(scripted.ToolUses) > 0 {
+			// Text alongside tool calls streams first, as a real model's preamble does.
+			if scripted.Text != "" {
+				if _, err := m.streamText(ctx, scripted.Text); err != nil {
+					return nil, nil, err
+				}
+			} else {
+				m.addUsage(genAIUsage{Input: m.inputTokens()})
+			}
+			m.commentary.round(scripted.Text, scripted.Commentary)
 			return nil, scripted.ToolUses, nil
 		}
-		resp, err := m.streamText(ctx, scripted.Text)
-		return resp, nil, err
+		return m.streamFinal(ctx, scripted.Text)
+	}
+
+	if m.cfg.Mode == MockModeEcho {
+		directives, rest := parseMockDirectives(m.cfg.EchoText)
+		if len(directives) > 0 {
+			return m.callDirectives(ctx, directives, rest)
+		}
 	}
 
 	resp, err := m.streamText(ctx, m.pickText())
 	return resp, nil, err
 }
 
-// AppendToolResults folds executed tool results back in. The mock has no
-// conversation state to grow, so it only records them for inspection.
+// callDirectives plays echo-mode directives (mock_directives.go): every call takes the next tool
+// directive (after any waits before it, streaming any text said before it); once none is left,
+// the mock answers.
+func (m *MockAdapter) callDirectives(ctx context.Context, directives []mockDirective, rest string) (*GenerateResponse, []ToolUse, error) {
+	var said []string
+	commentary := true
+	for m.directiveIndex < len(directives) {
+		d := directives[m.directiveIndex]
+		m.directiveIndex++
+		if d.say != "" {
+			said = append(said, d.say)
+			commentary = commentary && d.commentary
+			continue
+		}
+		if d.wait > 0 {
+			select {
+			case <-ctx.Done():
+				return nil, nil, ctx.Err()
+			case <-time.After(d.wait):
+			}
+			continue
+		}
+		if len(said) > 0 {
+			if _, err := m.streamText(ctx, strings.Join(said, " ")); err != nil {
+				return nil, nil, err
+			}
+			m.commentary.round(strings.Join(said, " "), commentary)
+		} else {
+			m.addUsage(genAIUsage{Input: m.inputTokens()})
+		}
+		return nil, []ToolUse{*d.tool}, nil
+	}
+	if rest == "" {
+		rest = "Done."
+	}
+	if len(said) > 0 {
+		rest = strings.Join(said, " ") + "\n\n" + rest
+	}
+	return m.streamFinal(ctx, rest+mockToolSummary(m.appendedBatches)+mockUserNotesSummary(m.userNotes))
+}
+
+// streamFinal streams the turn's answer, reporting whether the text before it was all commentary.
+func (m *MockAdapter) streamFinal(ctx context.Context, text string) (*GenerateResponse, []ToolUse, error) {
+	resp, err := m.streamText(ctx, text)
+	if resp != nil {
+		resp.PreambleCommentary = m.commentary.only()
+	}
+	return resp, nil, err
+}
+
+// AppendToolResults folds executed tool results back in. The mock keeps no conversation, so it
+// records them for inspection and counts their size toward later calls' input.
 func (m *MockAdapter) AppendToolResults(results []ToolResult) {
 	m.appendedBatches = append(m.appendedBatches, results)
+	for _, r := range results {
+		m.grown += estimateMockTokens(r.Output)
+	}
 }
 
 // AppendedBatches exposes the recorded AppendToolResults input for tests.
@@ -158,12 +253,15 @@ func (m *MockAdapter) streamText(ctx context.Context, text string) (*GenerateRes
 			m.deltaHandler(delta)
 		}
 	}
+	input, output := m.inputTokens(), estimateMockTokens(text)
+	m.addUsage(genAIUsage{Input: input, Output: output})
+	m.grown += output
 	return &GenerateResponse{
 		ID:           "mock-" + uuid.NewString(),
 		CreatedAt:    time.Now().Unix(),
 		Text:         text,
-		InputTokens:  estimateMockTokens(m.cfg.EchoText),
-		OutputTokens: estimateMockTokens(text),
+		InputTokens:  input,
+		OutputTokens: output,
 	}, nil
 }
 

@@ -41,6 +41,20 @@ export interface PersonalityCardActionEvent {
           />
         </div>
       }
+      @if (showAddCard()) {
+        <div role="listitem" class="personality-card-grid__cell">
+          <button
+            type="button"
+            class="personality-card-grid__add flex h-full min-h-40 w-full flex-col items-center justify-center gap-1.5 rounded-2xl border-2 border-dashed border-(--color-border-default) bg-transparent p-4 text-center text-(--color-text-secondary) transition-colors hover:border-(--color-accent) hover:text-(--color-text-primary) focus:outline-none focus-visible:ring-2 focus-visible:ring-(--color-accent)"
+            data-testid="personality-add-card"
+            (click)="addPersonality.emit()"
+          >
+            <span class="text-2xl leading-none" aria-hidden="true">+</span>
+            <span class="text-sm font-semibold">Add a personality</span>
+            <span class="text-xs">Pick a starter, generate, create or browse Nexus</span>
+          </button>
+        </div>
+      }
     </div>
   `,
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -48,7 +62,10 @@ export interface PersonalityCardActionEvent {
 export class PersonalityCardGridComponent {
   readonly personalities = input.required<readonly Personality[]>();
   readonly defaultPersonalityId = input<string | null>(null);
+  /** Ends the grid with a dashed "add a personality" card (the page opens its add-options view). */
+  readonly showAddCard = input(false);
 
+  readonly addPersonality = output<void>();
   readonly action = output<PersonalityCardActionEvent>();
 
   onAction(personality: Personality, action: PersonalityCardAction): void {

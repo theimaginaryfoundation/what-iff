@@ -5,26 +5,45 @@ import { TooltipDirective } from '../../../../shared/ui/tooltip/tooltip.directiv
 
 import { Chat } from '../../../../core/models/chat.model';
 import { Personality } from '../../../../core/models/personality.model';
-import { ThreadListService } from '../../../../core/services/thread-list.service';
+import { ThreadListScope, ThreadListService } from '../../../../core/services/thread-list.service';
 import { ConfirmationService } from '../../../../core/services/confirmation.service';
+import { apiErrorMessage } from '../../../../core/utils/api-error.helpers';
 import { ModalComponent } from '../../../../shared/ui/modal/modal.component';
+import { HelpHintComponent } from '../../../../shared/ui/help-hint/help-hint.component';
+import { BulkAction, BulkActionBarComponent } from '../../../../shared/ui/bulk-action-bar/bulk-action-bar.component';
+import { DataTableComponent } from '../../../../shared/ui/data-table/data-table.component';
+import { StarIconComponent } from '../../../../shared/ui/icons/icons';
+import { ThreadSort, ThreadSortDirection, defaultThreadSortDirection } from '../../helpers/thread-list.helpers';
 import { ThreadRowComponent } from './thread-row.component';
 
 const MAX_THREAD_TAGS = 10;
 const MAX_THREAD_TAG_LENGTH = 10;
 
-type ThreadListTab = 'active' | 'archived';
+/** Header tooltip wording per sort key and direction. */
+const SORT_LABELS: Record<ThreadSort, { name: string } & Record<ThreadSortDirection, string>> = {
+  alphabetical: { name: 'title', asc: 'A to Z', desc: 'Z to A' },
+  newest: { name: 'creation date', asc: 'oldest first', desc: 'newest first' },
+  recent: { name: 'last activity', asc: 'least recent first', desc: 'most recent first' },
+};
+
+type ThreadListTab = ThreadListScope;
 
 @Component({
   selector: 'app-thread-list-panel',
   standalone: true,
-  imports: [ModalComponent, ThreadRowComponent, TooltipDirective],
+  imports: [BulkActionBarComponent, DataTableComponent, HelpHintComponent, ModalComponent, StarIconComponent, ThreadRowComponent, TooltipDirective],
   template: `
     <aside class="panel" aria-label="Threads">
       <header class="panel__header">
         <div class="panel__title-row">
           <div class="panel__title-spacer"></div>
-          <h2>Thread Manager</h2>
+          <h2 class="panel__title">
+            Thread Manager
+            <ui-help-hint label="What is the Thread Manager?" heading="Thread Manager">
+              Search, filter, star, tag, archive and delete your threads. Archived threads are read-only until you
+              restore them.
+            </ui-help-hint>
+          </h2>
           <div class="panel__title-actions">
             <button type="button" class="panel__back-btn" (click)="goBack()" aria-label="Go back">
               <svg width="13" height="13" viewBox="0 0 13 13" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -34,9 +53,24 @@ type ThreadListTab = 'active' | 'archived';
             </button>
             <button
               type="button"
+              class="panel__mark-read-btn"
+              aria-label="Mark all threads as read"
+              [uiTooltip]="markAllReadTooltip()"
+              placement="left"
+              [disabled]="markingAllRead() || threads.unreadThreadCount() === 0"
+              (click)="markAllRead()"
+            >
+              <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="1.5,7.5 4,10 9,4"/>
+                <polyline points="6.5,9 7.5,10 12.5,4"/>
+              </svg>
+              <span class="panel__mark-read-label">Mark all read</span>
+            </button>
+            <button
+              type="button"
               class="panel__import-btn"
-              aria-label="Import Conversations"
-              uiTooltip="Import Conversations"
+              aria-label="Import threads"
+              uiTooltip="Import threads from ChatGPT, Claude or a WhatIff export"
               placement="left"
               (click)="navigateToData()"
             >
@@ -63,9 +97,22 @@ type ThreadListTab = 'active' | 'archived';
             <button
               type="button"
               role="tab"
+              [attr.aria-selected]="threadListTab() === 'jobs'"
+              [class.panel__tab--active]="threadListTab() === 'jobs'"
+              (click)="onThreadListTab('jobs')"
+              uiTooltip="Threads your scheduled jobs post into, active or archived"
+              placement="bottom"
+            >
+              Jobs
+            </button>
+            <button
+              type="button"
+              role="tab"
               [attr.aria-selected]="threadListTab() === 'archived'"
               [class.panel__tab--active]="threadListTab() === 'archived'"
               (click)="onThreadListTab('archived')"
+              uiTooltip="Read-only threads you've archived; restore one to chat in it again"
+              placement="bottom"
             >
               Archived
             </button>
@@ -105,6 +152,15 @@ type ThreadListTab = 'active' | 'archived';
         </div>
       </header>
 
+      @if (markAllReadError(); as error) {
+        <div class="panel__notice panel__notice--error" role="alert">
+          <span>{{ error }}</span>
+          <button type="button" (click)="markAllRead(true)">Retry</button>
+          <button type="button" (click)="markAllReadError.set(null)" aria-label="Dismiss">×</button>
+        </div>
+      }
+      <p class="panel__sr-only" role="status" aria-live="polite">{{ markAllReadStatus() }}</p>
+
       @if (threads.listTruncated()) {
         <p class="panel__truncate-hint" role="status">
           Showing the most recent threads (list capped for performance).
@@ -112,34 +168,12 @@ type ThreadListTab = 'active' | 'archived';
       }
 
       @if (threads.selectedCount() > 0) {
-        <div class="panel__bulk-bar" role="region" aria-label="Bulk actions">
-          <span class="panel__bulk-count" aria-live="polite">{{ threads.selectedCount() }} selected</span>
-          <div class="panel__bulk-action" (focusout)="closeBulkMenuSoon()" (keydown.escape)="bulkActionMenuOpen.set(false)">
-            <button
-              type="button"
-              class="panel__bulk-action-btn"
-              aria-haspopup="listbox"
-              [attr.aria-expanded]="bulkActionMenuOpen()"
-              (click)="bulkActionMenuOpen.set(!bulkActionMenuOpen())"
-            >
-              Choose action <span aria-hidden="true">▾</span>
-            </button>
-            @if (bulkActionMenuOpen()) {
-              <div class="panel__bulk-action-menu" role="listbox" aria-label="Bulk actions">
-                @if (threadListTab() === 'active') {
-                  <button type="button" role="option" (mousedown)="runBulkArchive()">Archive</button>
-                } @else {
-                  <button type="button" role="option" (mousedown)="runBulkRestore()">Restore</button>
-                }
-                <button type="button" role="option" (mousedown)="openBulkPersonalityPicker()">Assign to personality…</button>
-                <button type="button" role="option" class="panel__bulk-action-menu-item--danger" (mousedown)="runBulkDelete()">Delete</button>
-              </div>
-            }
-          </div>
-          <button type="button" class="panel__bulk-clear" (click)="threads.clearSelection()" aria-label="Clear selection">
-            Clear <span aria-hidden="true">×</span>
-          </button>
-        </div>
+        <ui-bulk-action-bar
+          [count]="threads.selectedCount()"
+          [actions]="bulkActions()"
+          (action)="onBulkAction($event)"
+          (clear)="threads.clearSelection()"
+        />
       }
 
       <section
@@ -149,91 +183,108 @@ type ThreadListTab = 'active' | 'archived';
         aria-label="Thread manager table"
         (keydown)="onListboxKeydown($event)"
       >
-        <div class="panel__table-shell">
-          @if (threads.error(); as error) {
-            <p class="panel__empty panel__error" role="alert">{{ error }}</p>
-          } @else if (threads.loading()) {
-            <p class="panel__empty">Loading threads…</p>
-          } @else if (visibleThreads().length === 0) {
-            <p class="panel__empty">
-              {{ threadListTab() === 'archived' ? 'No archived threads' : 'No threads found' }}
-            </p>
-          } @else {
-            <table>
-              <thead>
-                <tr>
-                  <th scope="col" class="panel__select-col">
-                    <input
-                      type="checkbox"
-                      class="panel__select-all"
-                      [checked]="selectAllState() === 'all'"
-                      [indeterminate]="selectAllState() === 'some'"
-                      (change)="onSelectAllChange()"
-                      aria-label="Select all threads"
-                    />
-                  </th>
-                  <th scope="col">
-                    <button type="button" (click)="threads.pinnedOnly.set(!threads.pinnedOnly())">
-                      STARRED? <span aria-hidden="true">⬍</span>
-                    </button>
-                  </th>
-                  <th scope="col">
-                    <label>
-                      PERSONALITY
-                      <select
-                        [value]="threads.selectedPersonalityId() ?? ''"
-                        (change)="threads.selectedPersonalityId.set($any($event.target).value || null)"
-                        aria-label="Filter by personality"
-                      >
-                        <option value="">All</option>
-                        @for (personality of threads.personalities(); track personality.id) {
-                          <option [value]="personality.id">{{ personality.label }}</option>
-                        }
-                      </select>
-                    </label>
-                  </th>
-                  <th scope="col">
-                    <button type="button" (click)="threads.sort.set('alphabetical')">
-                      TITLE <span aria-hidden="true">⬍</span>
-                    </button>
-                  </th>
-                  <th scope="col">
-                    <button type="button" (click)="threads.sort.set('newest')">
-                      CREATED <span aria-hidden="true">⬍</span>
-                    </button>
-                  </th>
-                  <th scope="col">
-                    <button type="button" (click)="threads.sort.set('recent')">
-                      UPDATED <span aria-hidden="true">▼</span>
-                    </button>
-                  </th>
-                  <th scope="col">TAGS</th>
-                  <th scope="col">{{ threadListTab() === 'archived' ? 'RESTORE?' : 'ARCHIVE?' }}</th>
-                  <th scope="col" class="panel__delete-col"><span class="panel__sr-only">Delete</span></th>
-                </tr>
-              </thead>
-              <tbody role="listbox" aria-label="Thread list">
-                @for (thread of visibleThreads(); track thread.id) {
-                  <app-thread-row
-                    [thread]="thread"
-                    [active]="activeThreadId() === thread.id"
-                    [personality]="personalityForThread(thread)"
-                    [isArchivedView]="threadListTab() === 'archived'"
-                    [checked]="threads.selectedIds().has(thread.id)"
-                    (select)="selectThread.emit($event)"
-                    (toggleSelect)="threads.toggleSelected($event)"
-                    (rename)="rename($event.thread, $event.name)"
-                    (togglePin)="togglePin($event)"
-                    (editTags)="editTags($event)"
-                    (deleteThread)="deleteThread($event)"
-                    (archiveThread)="archiveThread($event)"
-                    (restoreThread)="restoreThread($event)"
-                  />
-                }
-              </tbody>
-            </table>
+        <ui-data-table
+          class="panel__table"
+          [message]="tableMessage()"
+          [messageTone]="threads.error() ? 'error' : 'muted'"
+          [selectAllState]="selectAllState()"
+          selectAllLabel="Select all threads"
+          selectAllTooltip="Select all threads for bulk actions"
+          bodyRole="listbox"
+          bodyLabel="Thread list"
+          (selectAllChange)="onSelectAllChange()"
+        >
+          <ng-container ngProjectAs="[uiTableHead]">
+            <th scope="col">
+              <!-- A filter, not a sort: a pressed/unpressed toggle with no sort arrow. -->
+              <button
+                type="button"
+                class="panel__starred-filter"
+                [class.panel__starred-filter--on]="threads.pinnedOnly()"
+                [attr.aria-pressed]="threads.pinnedOnly()"
+                [uiTooltip]="threads.pinnedOnly() ? 'Showing starred threads only — click to show all' : 'Show starred threads only'"
+                (click)="threads.pinnedOnly.set(!threads.pinnedOnly())"
+              >
+                <ui-star-icon [size]="12" [filled]="threads.pinnedOnly()" />
+                STARRED?
+              </button>
+            </th>
+            <th scope="col">
+              <label>
+                PERSONALITY
+                <select
+                  [value]="threads.selectedPersonalityId() ?? ''"
+                  (change)="threads.selectedPersonalityId.set($any($event.target).value || null)"
+                  aria-label="Filter by personality"
+                >
+                  <option value="">All</option>
+                  @for (personality of threads.personalities(); track personality.id) {
+                    <option [value]="personality.id">{{ personality.label }}</option>
+                  }
+                </select>
+              </label>
+            </th>
+            <th scope="col" [attr.aria-sort]="ariaSort('alphabetical')">
+              <button
+                type="button"
+                class="panel__sort-btn"
+                [class.panel__sort-btn--active]="threads.sort() === 'alphabetical'"
+                [uiTooltip]="sortTooltip('alphabetical')"
+                (click)="threads.toggleSort('alphabetical')"
+              >
+                TITLE <span class="panel__sort-indicator" aria-hidden="true">{{ sortIndicator('alphabetical') }}</span>
+              </button>
+            </th>
+            @if (threadListTab() === 'jobs') {
+              <th scope="col" class="panel__job-col">JOB</th>
+            }
+            <th scope="col" class="panel__created-col" [attr.aria-sort]="ariaSort('newest')">
+              <button
+                type="button"
+                class="panel__sort-btn"
+                [class.panel__sort-btn--active]="threads.sort() === 'newest'"
+                [uiTooltip]="sortTooltip('newest')"
+                (click)="threads.toggleSort('newest')"
+              >
+                CREATED <span class="panel__sort-indicator" aria-hidden="true">{{ sortIndicator('newest') }}</span>
+              </button>
+            </th>
+            <th scope="col" [attr.aria-sort]="ariaSort('recent')">
+              <button
+                type="button"
+                class="panel__sort-btn"
+                [class.panel__sort-btn--active]="threads.sort() === 'recent'"
+                [uiTooltip]="sortTooltip('recent')"
+                (click)="threads.toggleSort('recent')"
+              >
+                UPDATED <span class="panel__sort-indicator" aria-hidden="true">{{ sortIndicator('recent') }}</span>
+              </button>
+            </th>
+            <th scope="col" class="panel__tags-col">TAGS</th>
+            <th scope="col">{{ archiveColumnLabel() }}</th>
+            <th scope="col" class="panel__delete-col"><span class="panel__sr-only">Delete</span></th>
+          </ng-container>
+          @for (thread of visibleThreads(); track thread.id) {
+            <app-thread-row
+              [thread]="thread"
+              [active]="activeThreadId() === thread.id"
+              [personality]="personalityForThread(thread)"
+              [isArchivedView]="threadListTab() === 'archived' || (threadListTab() === 'jobs' && !!thread.archived)"
+              [showJobColumn]="threadListTab() === 'jobs'"
+              [jobs]="threads.jobsByChatId().get(thread.id) ?? null"
+              [automations]="threads.automationsByChatId().get(thread.id) ?? null"
+              [checked]="threads.selectedIds().has(thread.id)"
+              (selectThread)="selectThread.emit($event)"
+              (toggleSelect)="threads.toggleSelected($event)"
+              (rename)="rename($event.thread, $event.name)"
+              (togglePin)="togglePin($event)"
+              (editTags)="editTags($event)"
+              (deleteThread)="deleteThread($event)"
+              (archiveThread)="archiveThread($event)"
+              (restoreThread)="restoreThread($event)"
+            />
           }
-        </div>
+        </ui-data-table>
       </section>
     </aside>
 
@@ -341,6 +392,13 @@ type ThreadListTab = 'active' | 'archived';
       text-align: center;
     }
 
+    .panel__title {
+      align-items: center;
+      display: inline-flex;
+      gap: 0.25rem;
+      justify-content: center;
+    }
+
     .panel__title-actions {
       align-items: center;
       display: flex;
@@ -349,6 +407,7 @@ type ThreadListTab = 'active' | 'archived';
     }
 
     .panel__back-btn,
+    .panel__mark-read-btn,
     .panel__import-btn {
       align-items: center;
       background: transparent;
@@ -369,6 +428,40 @@ type ThreadListTab = 'active' | 'archived';
       }
     }
 
+    .panel__mark-read-btn:disabled {
+      cursor: default;
+      opacity: 0.5;
+
+      &:hover {
+        border-color: var(--color-border-base);
+        color: var(--color-text-secondary);
+      }
+    }
+
+    .panel__notice {
+      align-items: center;
+      border-bottom: 1px solid var(--color-border-base);
+      display: flex;
+      font-size: 0.8125rem;
+      gap: 0.5rem;
+      justify-content: center;
+      padding: 0.5rem 1.25rem;
+
+      button {
+        background: transparent;
+        border: 1px solid currentColor;
+        border-radius: 6px;
+        color: inherit;
+        cursor: pointer;
+        font-size: 0.75rem;
+        padding: 1px 8px;
+      }
+    }
+
+    .panel__notice--error {
+      color: var(--color-danger, #c0392b);
+    }
+
     .panel__truncate-hint {
       background: var(--color-surface-elevated, var(--color-surface-base));
       border-bottom: 1px solid var(--color-border-base);
@@ -387,91 +480,8 @@ type ThreadListTab = 'active' | 'archived';
       text-align: center;
     }
 
-    .panel__select-col {
-      text-align: center;
-      width: 2.5rem;
-    }
-
-    .panel__bulk-bar {
-      align-items: center;
-      background: color-mix(in srgb, var(--color-accent) 10%, transparent);
-      border-bottom: 1px solid var(--color-border-base);
-      display: flex;
-      gap: 0.75rem;
-      padding: 0.5rem 1.25rem;
-    }
-
-    .panel__bulk-count {
-      color: var(--color-accent);
-      font-size: 0.75rem;
-      font-weight: 700;
-    }
-
-    .panel__bulk-action {
-      position: relative;
-    }
-
-    .panel__bulk-action-btn {
-      align-items: center;
-      background: var(--color-surface-base);
-      border: 1px solid var(--color-accent);
-      border-radius: 0.375rem;
-      color: var(--color-accent);
-      cursor: pointer;
-      display: inline-flex;
-      font-size: 0.75rem;
-      font-weight: 600;
-      gap: 0.25rem;
-      padding: 0.35rem 0.75rem;
-    }
-
-    .panel__bulk-action-menu {
-      background: var(--color-surface-elevated);
-      border: 1px solid var(--color-border-base);
-      border-radius: 0.5rem;
-      box-shadow: 0 0.5rem 1.5rem color-mix(in srgb, black 18%, transparent);
-      left: 0;
-      min-width: 12rem;
-      overflow: hidden;
-      position: absolute;
-      top: calc(100% + 0.25rem);
-      z-index: 10;
-    }
-
-    .panel__bulk-action-menu button {
-      background: transparent;
-      border: 0;
-      color: var(--color-text-primary);
-      cursor: pointer;
-      display: flex;
-      font-size: 0.75rem;
-      padding: 0.5rem 0.75rem;
-      text-align: left;
-      width: 100%;
-    }
-
-    .panel__bulk-action-menu button:hover,
-    .panel__bulk-action-menu button:focus-visible {
-      background: var(--color-surface-muted);
-    }
-
-    .panel__bulk-action-menu-item--danger {
-      color: var(--danger);
-    }
-
-    .panel__bulk-clear {
-      background: transparent;
-      border: 0;
-      color: var(--color-text-muted);
-      cursor: pointer;
-      font-size: 0.75rem;
-      font-weight: 600;
-      margin-left: auto;
-      padding: 0.35rem 0.5rem;
-    }
-
-    .panel__bulk-clear:hover {
-      color: var(--color-text-primary);
+    .panel__job-col {
+      min-width: 11rem;
     }
 
     .bulk-personality-picker {
@@ -639,53 +649,43 @@ type ThreadListTab = 'active' | 'archived';
       padding: 1.25rem;
     }
 
-    .panel__table-shell {
+    .panel__table {
+      --ui-data-table-min-width: 52rem;
+    }
+
+    .panel__sort-btn--active {
+      color: var(--color-text-primary);
+    }
+
+    .panel__sort-indicator {
+      display: inline-block;
+      font-size: 0.75em;
+      opacity: 0.45;
+      text-align: center;
+      width: 0.8em;
+    }
+
+    .panel__sort-btn--active .panel__sort-indicator {
+      color: var(--color-accent);
+      opacity: 1;
+    }
+
+    /* The starred filter is an on/off toggle (pill like the row star buttons), not a sort header. */
+    .panel__starred-filter {
       border: 1px solid var(--color-border-base);
-      border-radius: 0.5rem;
-      min-width: 52rem;
-      overflow: hidden;
+      border-radius: 999px;
+      padding: 0.15rem 0.5rem;
     }
 
-    table {
-      border-collapse: collapse;
-      width: 100%;
+    .panel__starred-filter:hover {
+      border-color: var(--color-text-muted);
     }
 
-    th {
-      background: var(--color-surface-muted);
-      color: var(--color-text-muted);
-      font-size: 0.68rem;
-      font-weight: 800;
-      letter-spacing: 0.04em;
-      padding: 0.5rem 0.75rem;
-      text-align: left;
-      white-space: nowrap;
-    }
-
-    th button,
-    th label {
-      align-items: center;
-      background: transparent;
-      border: 0;
-      color: inherit;
-      display: inline-flex;
-      font: inherit;
-      gap: 0.25rem;
-      letter-spacing: inherit;
-      padding: 0;
-    }
-
-    th button {
-      cursor: pointer;
-    }
-
-    th select {
-      background: transparent;
-      border: 0;
-      color: inherit;
-      font: inherit;
-      max-width: 1.25rem;
-      outline: 0;
+    .panel__starred-filter--on,
+    .panel__starred-filter--on:hover {
+      background: color-mix(in srgb, var(--color-accent) 14%, transparent);
+      border-color: var(--color-accent);
+      color: var(--color-accent);
     }
 
     .panel__delete-col {
@@ -705,25 +705,9 @@ type ThreadListTab = 'active' | 'archived';
       width: 1px;
     }
 
-    .panel__empty,
-    .panel__error {
-      color: var(--color-text-muted);
-      margin: 0;
-      padding: 2.5rem;
-      text-align: center;
-    }
-
-    .panel__error {
-      color: var(--color-danger);
-    }
-
     @media (max-width: 1023px) {
       .panel__body {
         padding: 0.875rem;
-      }
-
-      .panel__table-shell {
-        min-width: 0;
       }
 
       .panel__toolbar {
@@ -739,10 +723,6 @@ type ThreadListTab = 'active' | 'archived';
       .panel__search input {
         font-size: 1rem;
       }
-
-      th select {
-        max-width: 5.5rem;
-      }
     }
 
     @media (max-width: 767px) {
@@ -754,16 +734,14 @@ type ThreadListTab = 'active' | 'archived';
         padding: 0.75rem;
       }
 
-      .panel__table-shell {
-        overflow-x: auto;
-      }
-
-      th:nth-child(4),
-      th:nth-child(6) {
+      /* Matches the cells thread-row hides at this width. */
+      .panel__created-col,
+      .panel__tags-col {
         display: none;
       }
 
-      .panel__import-btn {
+      .panel__import-btn,
+      .panel__mark-read-label {
         display: none;
       }
 
@@ -912,7 +890,52 @@ export class ThreadListPanelComponent implements OnInit {
   readonly tagInputValue = signal('');
   readonly tagEditError = signal<string | null>(null);
   readonly tagEditTitleId = `thread-tag-edit-${Math.random().toString(36).slice(2, 10)}`;
-  readonly bulkActionMenuOpen = signal(false);
+  readonly markingAllRead = signal(false);
+  readonly markAllReadError = signal<string | null>(null);
+  /** Screen-reader announcement for the outcome of Mark all read. */
+  readonly markAllReadStatus = signal('');
+  readonly markAllReadTooltip = computed(() =>
+    this.threads.unreadThreadCount() === 0
+      ? 'No unread threads'
+      : 'Mark every thread as read, including archived ones. Nothing is deleted.',
+  );
+  readonly emptyMessage = computed(() => {
+    switch (this.threadListTab()) {
+      case 'archived':
+        return 'No archived threads';
+      case 'jobs':
+        return 'No threads have a scheduled job yet. A job gets its thread the first time it runs.';
+      default:
+        return 'No threads found';
+    }
+  });
+  readonly archiveColumnLabel = computed(() => {
+    switch (this.threadListTab()) {
+      case 'archived':
+        return 'RESTORE?';
+      case 'jobs':
+        return 'ARCHIVE / RESTORE';
+      default:
+        return 'ARCHIVE?';
+    }
+  });
+  /** The bulk bar's menu: archive or restore as the tab allows, then personality and delete. */
+  readonly bulkActions = computed<BulkAction[]>(() => {
+    const tab = this.threadListTab();
+    return [
+      ...(tab !== 'archived' ? [{ id: 'archive', label: 'Archive' }] : []),
+      ...(tab !== 'active' ? [{ id: 'restore', label: 'Restore' }] : []),
+      { id: 'personality', label: 'Assign to personality…' },
+      { id: 'delete', label: 'Delete', danger: true },
+    ];
+  });
+  /** What the table shows instead of rows: the error, a loading note, or why it is empty. */
+  readonly tableMessage = computed(() => {
+    const error = this.threads.error();
+    if (error) return error;
+    if (this.threads.loading()) return 'Loading threads…';
+    return this.visibleThreads().length === 0 ? this.emptyMessage() : null;
+  });
   readonly bulkPersonalityPickerOpen = signal(false);
   readonly bulkPersonalityTitleId = `thread-bulk-personality-${Math.random().toString(36).slice(2, 10)}`;
   readonly selectAllState = computed(() =>
@@ -929,6 +952,28 @@ export class ThreadListPanelComponent implements OnInit {
       .slice(0, 8);
   });
   readonly showTagDropdown = computed(() => this.tagDropdownFocused() && this.tagOptions().length > 0);
+  /** `aria-sort` for a sortable header: set on the sorted column only (ARIA allows one per table). */
+  ariaSort(sort: ThreadSort): 'ascending' | 'descending' | null {
+    if (this.threads.sort() !== sort) return null;
+    return this.threads.sortDirection() === 'asc' ? 'ascending' : 'descending';
+  }
+
+  /** Arrow for a sortable header: the direction on the sorted column, a neutral mark elsewhere. */
+  sortIndicator(sort: ThreadSort): string {
+    if (this.threads.sort() !== sort) return '⬍';
+    return this.threads.sortDirection() === 'asc' ? '▲' : '▼';
+  }
+
+  sortTooltip(sort: ThreadSort): string {
+    const labels = SORT_LABELS[sort];
+    if (this.threads.sort() !== sort) {
+      return `Sort by ${labels.name}, ${labels[defaultThreadSortDirection(sort)]}`;
+    }
+    const current = this.threads.sortDirection();
+    const next = current === 'asc' ? 'desc' : 'asc';
+    return `Sorted ${labels[current]}. Click for ${labels[next]}`;
+  }
+
   readonly visibleThreads = computed(() => {
     const selected = this.selectedTagFilters();
     if (selected.length === 0) return this.threads.filteredThreads();
@@ -973,12 +1018,12 @@ export class ThreadListPanelComponent implements OnInit {
   }
 
   ngOnInit(): void {
-    this.threads.setArchivedPanelOnly(this.threadListTab() === 'archived');
+    this.threads.setScope(this.threadListTab());
   }
 
   onThreadListTab(tab: ThreadListTab): void {
     this.threadListTab.set(tab);
-    this.threads.setArchivedPanelOnly(tab === 'archived');
+    this.threads.setScope(tab);
   }
 
   async rename(thread: Chat, name: string): Promise<void> {
@@ -1009,27 +1054,72 @@ export class ThreadListPanelComponent implements OnInit {
     await this.threads.setThreadArchived(thread, false);
   }
 
+  /**
+   * Clears unread badges on every thread the user owns after a confirmation.
+   * @param skipConfirm true when retrying a clear the user already confirmed
+   */
+  async markAllRead(skipConfirm = false): Promise<void> {
+    if (this.markingAllRead()) return;
+    if (!skipConfirm) {
+      const count = this.threads.unreadThreadCount();
+      const confirmed = await this.confirmation.confirm({
+        title: 'Mark all threads as read?',
+        message:
+          `This clears the unread badge on ${count} thread${count === 1 ? '' : 's'} here, plus any of your ` +
+          "archived threads. No messages are deleted, but unread markers can't be restored.",
+        confirmText: 'Mark all read',
+        cancelText: 'Cancel',
+        type: 'warning',
+      });
+      if (!confirmed) return;
+    }
+    this.markingAllRead.set(true);
+    this.markAllReadError.set(null);
+    this.markAllReadStatus.set('');
+    try {
+      const updated = await this.threads.markAllRead();
+      this.markAllReadStatus.set(
+        updated === 0 ? 'Nothing was unread' : `Marked ${updated} message${updated === 1 ? '' : 's'} as read`,
+      );
+    } catch (error) {
+      const reason = apiErrorMessage(error, 'Request failed').replace(/\.$/, '');
+      this.markAllReadError.set(`Could not mark threads as read (${reason}). No threads were changed.`);
+    } finally {
+      this.markingAllRead.set(false);
+    }
+  }
+
   onSelectAllChange(): void {
     const ids = this.visibleThreads().map(thread => thread.id);
     this.threads.setAllSelected(ids, this.selectAllState() !== 'all');
   }
 
-  closeBulkMenuSoon(): void {
-    setTimeout(() => this.bulkActionMenuOpen.set(false), 150);
+  onBulkAction(id: string): void {
+    switch (id) {
+      case 'archive':
+        void this.runBulkArchive();
+        return;
+      case 'restore':
+        void this.runBulkRestore();
+        return;
+      case 'personality':
+        this.openBulkPersonalityPicker();
+        return;
+      case 'delete':
+        void this.runBulkDelete();
+        return;
+    }
   }
 
   async runBulkArchive(): Promise<void> {
-    this.bulkActionMenuOpen.set(false);
     await this.threads.bulkSetArchived([...this.threads.selectedIds()], true);
   }
 
   async runBulkRestore(): Promise<void> {
-    this.bulkActionMenuOpen.set(false);
     await this.threads.bulkSetArchived([...this.threads.selectedIds()], false);
   }
 
   async runBulkDelete(): Promise<void> {
-    this.bulkActionMenuOpen.set(false);
     const count = this.threads.selectedCount();
     const confirmed = await this.confirmation.confirm({
       title: 'Delete threads?',
@@ -1043,7 +1133,6 @@ export class ThreadListPanelComponent implements OnInit {
   }
 
   openBulkPersonalityPicker(): void {
-    this.bulkActionMenuOpen.set(false);
     this.bulkPersonalityPickerOpen.set(true);
   }
 

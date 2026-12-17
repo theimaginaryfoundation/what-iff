@@ -27,8 +27,10 @@ type toolContextPolicy struct {
 const (
 	webSearchTTLTurns   = 5
 	mcpFileReadTTLTurns = 10
-	mcpMessagesTTLTurns = 3
-	noTTL               = 0
+	// agentStoreReadTTLTurns keeps agent_file_read and entity_get results (ADR 0x034).
+	agentStoreReadTTLTurns = 10
+	mcpMessagesTTLTurns    = 3
+	noTTL                  = 0
 )
 
 // MCP tool-name prefixes. Provider-side MCP tool calls are not currently persisted
@@ -46,14 +48,18 @@ func toolContextPolicyFor(toolName string) toolContextPolicy {
 	name := strings.TrimSpace(toolName)
 
 	switch name {
-	case memoryEnrichmentToolCallName:
-		// "Load Memory" is a display-only pseudo tool call recording the automatic
+	case memoryEnrichmentToolCallName, contextEnrichmentToolCallName:
+		// "Load Memory" (or "Load Context" on an extended turn) is a display-only pseudo tool call recording the automatic
 		// per-turn memory enrichment. That same context is re-fetched and injected fresh
 		// every turn (SegmentKindMemoryContext), so persisting the historical dump would
 		// only duplicate it. Never carry it over.
 		return toolContextPolicy{persist: false}
 	case tools.GenerateImageToolSpec.Name:
 		// Generated images: keep for visual continuity, no expiry.
+		return toolContextPolicy{persist: true, ttlTurns: noTTL}
+	case tools.GenerateExpressionsToolSpec.Name:
+		// Which expressions were generated, so the agent can talk about them on later turns (the
+		// user keeps them on the chat card). Small (at most nine ids and names), so no expiry.
 		return toolContextPolicy{persist: true, ttlTurns: noTTL}
 	case tools.RunSubagentToolSpec.Name:
 		// Subagent output is expensive to reproduce and often needed exactly when it
@@ -64,15 +70,54 @@ func toolContextPolicyFor(toolName string) toolContextPolicy {
 		// Retrieval / listing results: stable enough to persist without expiry.
 		return toolContextPolicy{persist: true, ttlTurns: noTTL}
 	case tools.CreateMemoryToolSpec.Name,
+		tools.ArchiveMemoryToolSpec.Name,
+		tools.MoveFilesToolSpec.Name,
 		tools.UpdateScratchpadToolSpec.Name,
 		tools.ChangeMoodToolSpec.Name,
-		tools.CreateAgentJobToolSpec.Name:
+		tools.CreateModeToolSpec.Name,
+		tools.UpdateModeToolSpec.Name,
+		tools.CreateSkillToolSpec.Name,
+		tools.UpdateSkillToolSpec.Name,
+		tools.CreateAgentJobToolSpec.Name,
+		tools.UpdateAgentJobToolSpec.Name,
+		tools.EntityWriteToolSpec.Name,
+		tools.CreatePersonalityToolSpec.Name,
+		tools.UpdatePersonalityToolSpec.Name:
 		// Write/side-effect confirmations: small acknowledgements. Persisting them adds
 		// little value and their effect is captured elsewhere (scratchpad, memories,
 		// mood, jobs). Drop from cross-turn context.
 		return toolContextPolicy{persist: false}
-	case tools.ToolNameWebSearch:
-		// Web search snapshots go stale; keep for a handful of turns.
+	case tools.AgentFileWriteToolSpec.Name:
+		// Unlike the scratchpad or memories, an agent file's effect is visible to the model only
+		// through list, so keep the ack (action, id, path and size; never the content) for the
+		// rest of the conversation. Otherwise a recurring job "create"s the same file again next
+		// run and loses a turn to the refusal.
+		return toolContextPolicy{persist: true, ttlTurns: noTTL}
+	case tools.AgentFileReadToolSpec.Name, tools.EntityGetToolSpec.Name:
+		// File reads can be long (up to ~24k chars) and both go stale once the agent writes again;
+		// keep them for a while, then re-read.
+		return toolContextPolicy{persist: true, ttlTurns: agentStoreReadTTLTurns}
+	case tools.DiagramToolSpec.Name:
+		// A diagram list can be long and goes stale with the next change, like a file read; a
+		// change's ack is small but names elements a later list shows anyway.
+		return toolContextPolicy{persist: true, ttlTurns: agentStoreReadTTLTurns}
+	case tools.LoadSkillToolSpec.Name:
+		// A load_skill result carries the skill's instructions for the rest of its own turn. From
+		// the next turn the skills segment carries them for as long as the skill stays loaded, so
+		// replaying the result would send the body twice (ADR 0x035 §2). The connector inventory
+		// it also held is a list(kind="mcp_servers") call away, and the tools it loaded stay loaded.
+		return toolContextPolicy{persist: false}
+	case tools.UnloadSkillToolSpec.Name:
+		return toolContextPolicy{persist: false}
+	case discordPostToolName, slackPostToolName, buzzPostToolName:
+		// Relay post acks: kept so the model knows which earlier replies it posted (and does not
+		// post one twice), but replayed in the past tense (relayPostReplay), because the result
+		// as returned speaks of "the reply you are writing now" and a later turn read it as
+		// applying to its own reply (#389).
+		return toolContextPolicy{persist: true, ttlTurns: noTTL}
+	case tools.ToolNameWebSearch, tools.ToolNameFetchPage:
+		// Web search snapshots and fetched pages go stale; keep for a handful of turns. Pages can
+		// be long (up to ~20k chars), so they must not fall through to the no-expiry default.
 		return toolContextPolicy{persist: true, ttlTurns: webSearchTTLTurns}
 	}
 

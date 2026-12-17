@@ -1,3 +1,7 @@
+import { ContextDepth } from './context-depth.model';
+import { PersonalityVoice } from './speech.model';
+import { AgentLoop, ReasoningEffort } from './turn-settings.model';
+
 export interface Personality {
   id: string;
   name: string;
@@ -26,6 +30,21 @@ export interface Personality {
   expressions_enabled: boolean;
   /** Preferred image generation style (e.g. 'auto', 'anime', 'none'). */
   image_style: string;
+  /** The personality's voice (ADR 0x052); absent for none. Set on its own route, never by a personality save. */
+  voice?: PersonalityVoice | null;
+  /**
+   * Reasoning effort for this personality's threads that set none of their own, over the account
+   * default (ADR 0x026). Read at each turn, so a change applies to existing threads; not used in
+   * sandboxed threads.
+   */
+  reasoning_effort?: ReasoningEffort | null;
+  /** Agent loop for this personality's threads that set none of their own, like `reasoning_effort`. */
+  agent_loop?: AgentLoop | null;
+  /**
+   * Context depth for this personality's threads that set none of their own (ADR 0x056); null is
+   * Standard. Read at each turn; not used in sandboxed threads.
+   */
+  context_depth?: ContextDepth | null;
   created_at: string;
   updated_at: string;
   stats: PersonalityUsageStats;
@@ -115,6 +134,56 @@ export interface UpdatePersonalityRequest {
   expressions_enabled?: boolean;
   /** Preferred image generation style. */
   image_style?: string;
+  /** Omit to keep it (unlike most fields here); null clears it (back to the account default). */
+  reasoning_effort?: ReasoningEffort | null;
+  /** Omit to keep it (unlike most fields here); null clears it (back to the account default). */
+  agent_loop?: AgentLoop | null;
+  /** Omit to keep it (unlike most fields here); null clears it (back to Standard). */
+  context_depth?: ContextDepth | null;
+}
+
+/**
+ * Builds a full PUT body from a saved personality plus the fields being changed. The update
+ * endpoint has PUT semantics, so any field left out is cleared (the cover image, accent color and
+ * thumbnail circle included); always start from this rather than listing fields by hand. The turn
+ * settings are the exception: the server keeps them when omitted, so they are sent only when an
+ * override names them, and a value this client does not know is never written back.
+ */
+export function buildPersonalityUpdateRequest(
+  personality: Personality,
+  overrides: Partial<UpdatePersonalityRequest> = {},
+): UpdatePersonalityRequest {
+  return {
+    name: personality.name,
+    system_prompt: personality.system_prompt,
+    auto_pin_memories: personality.auto_pin_memories,
+    cover_image_id: personality.cover_image_id,
+    accent_color: personality.accent_color,
+    thumbnail_circle: personality.thumbnail_circle,
+    scratchpad: personality.scratchpad,
+    scratchpad_update_prompt: personality.scratchpad_update_prompt,
+    archival_model: personality.archival_model,
+    memory_search_prompt: personality.memory_search_prompt,
+    memory_write_prompt: personality.memory_write_prompt,
+    expressions_enabled: personality.expressions_enabled,
+    image_style: personality.image_style,
+    ...overrides,
+  };
+}
+
+/** A character-book entry the importer could not flatten into the prompt; upload it as a file. */
+export interface PersonalityCardLoreFile {
+  name: string;
+  file_name: string;
+  keys: string[];
+  content: string;
+}
+
+/** Response of importing a SillyTavern character card. */
+export interface PersonalityCardImportResult {
+  personality: Personality;
+  lore_files: PersonalityCardLoreFile[];
+  warnings: string[];
 }
 
 export interface PaginatedPersonalityResponse {

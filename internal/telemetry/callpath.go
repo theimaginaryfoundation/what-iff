@@ -13,16 +13,19 @@ const (
 	CallPathScratchpad          CallPath = "scratchpad"
 	CallPathMemory              CallPath = "memory"
 	CallPathConversationSummary CallPath = "conversation_summary"
-	CallPathImageRitual         CallPath = "image_ritual"
 	CallPathChatName            CallPath = "chat_name"
 	CallPathGeneratePersonality CallPath = "generate_personality"
 	CallPathExpressionGrid      CallPath = "expression_grid"
 	CallPathPersonalityPortrait CallPath = "personality_portrait"
-	CallPathGateRisk            CallPath = "gate_risk"
-	CallPathGateContradiction   CallPath = "gate_contradiction"
-	CallPathGateInput           CallPath = "gate_input"
-	CallPathScheduleParse       CallPath = "schedule_parse"
-	CallPathSubagent            CallPath = "subagent"
+	// CallPathModeSelect is the per-turn mood/mode auto-selection side call.
+	CallPathModeSelect CallPath = "mode_select"
+	// CallPathExpressionPick is the per-turn expression portrait picker side call.
+	CallPathExpressionPick CallPath = "expression_pick"
+	CallPathScheduleParse  CallPath = "schedule_parse"
+	CallPathSubagent       CallPath = "subagent"
+	// CallPathCompletion is a stateless completion a plugin makes for an account
+	// (plugins.Completer).
+	CallPathCompletion CallPath = "completion"
 )
 
 type ctxKeyCallPath struct{}

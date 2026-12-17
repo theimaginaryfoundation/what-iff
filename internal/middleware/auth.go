@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/theimaginaryfoundation/what-iff/ent"
 	"github.com/theimaginaryfoundation/what-iff/ent/user"
@@ -13,6 +14,8 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/auth"
 	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/handlerutils"
+	"github.com/theimaginaryfoundation/what-iff/internal/models"
+	"github.com/theimaginaryfoundation/what-iff/internal/signuprequest"
 
 	"github.com/google/uuid"
 	"go.uber.org/zap"
@@ -24,6 +27,8 @@ const (
 	UserIDKey         contextKey = "user_id"
 	UserRoleKey       contextKey = "user_role"
 	WebhookTokenIDKey contextKey = "webhook_token_id"
+	// WebhookScopesKey holds the []models.WebhookScope the authenticated webhook token may use.
+	WebhookScopesKey contextKey = "webhook_scopes"
 	// ClientTimezoneKey holds an optional IANA timezone name (e.g. "America/Los_Angeles") passed from the UI.
 	ClientTimezoneKey contextKey = "client_timezone"
 )
@@ -53,11 +58,14 @@ func AuthMiddleware(client *ent.Client, store *datastore.Datastore, logger *zap.
 						return
 					}
 
-					u, err := store.GetOrCreateExternalUser(r.Context(), id.Subject, id.Username, id.Email, id.FirstName, id.LastName)
+					u, err := store.GetOrCreateExternalUser(signuprequest.With(r.Context(), r, id.EmailVerified), id.Subject, id.Username, id.Email, id.FirstName, id.LastName)
 					if err != nil {
 						logger.Error("Failed to resolve user from external identity",
 							zap.String("subject", id.Subject), zap.Error(err))
+						var refused *datastore.SignupRefusedError
 						switch {
+						case errors.As(err, &refused):
+							handlerutils.RespondWithError(w, logger, http.StatusForbidden, refused.Code, refused.Message, nil)
 						case errors.Is(err, datastore.ErrExternalEmailMissing):
 							handlerutils.RespondWithError(w, logger, http.StatusBadRequest, handlerutils.CodeNotSet,
 								"We could not complete sign-in because your account is missing an email address", nil)
@@ -80,6 +88,9 @@ func AuthMiddleware(client *ent.Client, store *datastore.Datastore, logger *zap.
 							handlerutils.RespondWithError(w, logger, http.StatusInternalServerError, handlerutils.CodeNotSet,
 								"Sign-in failed. Please try again", nil)
 						}
+						return
+					}
+					if refuseLockedAccount(w, r, u, logger) {
 						return
 					}
 					next.ServeHTTP(w, r.WithContext(applyUserToContext(r.Context(), u)))
@@ -120,10 +131,54 @@ func AuthMiddleware(client *ent.Client, store *datastore.Datastore, logger *zap.
 					"Your session is no longer valid. Please sign in again", nil)
 				return
 			}
+			if refuseLockedAccount(w, r, u, logger) {
+				return
+			}
 
 			next.ServeHTTP(w, r.WithContext(applyUserToContext(r.Context(), u)))
 		})
 	}
+}
+
+// AccountDeletionRoutePrefix is where the account-deletion routes live under /api
+// (internal/handlers/accountdeletion). A locked account may still call them.
+const AccountDeletionRoutePrefix = "/account/deletion"
+
+// AccountExportRoutePrefix is the account export (internal/handlers/accountexport) under /api: a
+// locked account may still request an export and read its status.
+const AccountExportRoutePrefix = "/account/export"
+
+// AccountLockExempt reports whether a request is one an account scheduled for deletion may still
+// make: the deletion status and restore routes, reading its own profile (which is how the client
+// learns it is locked when it starts), and exporting its data, so an owner can still take their
+// data out before it is deleted.
+func AccountLockExempt(r *http.Request) bool {
+	p := strings.TrimSuffix(r.URL.Path, "/")
+	switch {
+	case p == "/api"+AccountDeletionRoutePrefix || strings.HasPrefix(p, "/api"+AccountDeletionRoutePrefix+"/"):
+		return true
+	case p == "/api/user/profile" && r.Method == http.MethodGet:
+		return true
+	case p == "/api/user/refresh" && r.Method == http.MethodPost:
+		return true
+	case p == "/api"+AccountExportRoutePrefix && r.Method == http.MethodPost:
+		return true
+	case strings.HasPrefix(p, "/api"+AccountExportRoutePrefix+"/") && r.Method == http.MethodGet:
+		return true
+	}
+	return false
+}
+
+// refuseLockedAccount answers 403 account_pending_deletion for an account scheduled for
+// deletion, unless the request is exempt. It reports whether it answered.
+func refuseLockedAccount(w http.ResponseWriter, r *http.Request, u *ent.User, logger *zap.Logger) bool {
+	if u.DeletionScheduledFor == nil || AccountLockExempt(r) {
+		return false
+	}
+	handlerutils.RespondWithErrorDetails(w, logger, http.StatusForbidden, models.ErrCodeAccountPendingDeletion,
+		"This account is scheduled for deletion. Restore it to use it again",
+		map[string]string{"scheduled_for": u.DeletionScheduledFor.UTC().Format(time.RFC3339)}, nil)
+	return true
 }
 
 // primaryRoleName returns the user's effective role, preferring admin/super_admin
@@ -210,10 +265,30 @@ func GetClientTimezoneFromContext(ctx context.Context) (string, bool) {
 	return tz, ok
 }
 
+// GetWebhookScopesFromContext gets the authenticated webhook token's scopes from the request
+// context. The second result is false outside a webhook-authenticated request.
+func GetWebhookScopesFromContext(ctx context.Context) ([]models.WebhookScope, bool) {
+	scopes, ok := ctx.Value(WebhookScopesKey).([]models.WebhookScope)
+	return scopes, ok
+}
+
 // GetWebhookTokenIDFromContext gets the webhook token ID from the request context.
 func GetWebhookTokenIDFromContext(ctx context.Context) (uuid.UUID, bool) {
 	tokenID, ok := ctx.Value(WebhookTokenIDKey).(uuid.UUID)
 	return tokenID, ok
+}
+
+// ContextWithUser returns ctx carrying userID (and timezone, when set) the way the
+// auth middlewares record them, for work that runs as a user without an HTTP
+// request (a plugin starting a turn, say). Role is not set: code reached this
+// way must not depend on one.
+func ContextWithUser(ctx context.Context, userID uuid.UUID, timezone string) context.Context {
+	ctx = apicontext.WithUserID(ctx, userID)
+	ctx = context.WithValue(ctx, UserIDKey, userID)
+	if timezone != "" {
+		ctx = context.WithValue(ctx, ClientTimezoneKey, timezone)
+	}
+	return ctx
 }
 
 // CopyUserIDToContext sets the user ID in a new context from the request context

@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1.7
 
-FROM golang:1.27.1 AS builder
+FROM golang:1.27.5 AS builder
 
 WORKDIR /app
 
@@ -39,12 +39,16 @@ WORKDIR /app
 COPY --from=builder --chown=nonroot:nonroot /app/api-server ./api-server
 COPY --from=builder --chown=nonroot:nonroot /tmp/chat-app-files /tmp/chat-app-files
 
+# Inside the container, localhost is the container itself; a model server on
+# the same computer (Ollama, LM Studio) is reached through the host's name.
 ENV SERVER_HOST=0.0.0.0 \
-    SERVER_PORT=8080
+    SERVER_PORT=8080 \
+    LOCAL_SERVER_HOST=host.docker.internal
 
 EXPOSE 8080
 
 # Note: Docker HEALTHCHECK not included (distroless has no shell/wget)
-# ALB target group performs health checks via HTTP GET /api/health
+# ALB target group performs health checks via HTTP GET /api/health/live (liveness only;
+# /api/health and /api/health/ready also ping the database)
 
 ENTRYPOINT ["/app/api-server"]

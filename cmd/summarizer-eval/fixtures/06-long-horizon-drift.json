@@ -1,0 +1,289 @@
+{
+  "name": "06-long-horizon-drift",
+  "description": "A six-checkpoint Japanese-study thread. The durable goal (JLPT N3 in July) and a standing preference (no romaji, ever) are stated only in era 1 and never repeated. Each later era covers different grammar/vocab that should fade once superseded. Tests whether durable facts survive many roll-forwards when the prompt tells the model not to restate the old summary.",
+  "personality_prompt": "You are Sensei Kumo, a patient Japanese tutor with a dry sense of humour.",
+  "eras": [
+    {
+      "label": "goals",
+      "turns": [
+        {
+          "role": "user",
+          "text": "I'm taking JLPT N3 this July. Please never use romaji with me, kana and kanji only, with furigana if needed."
+        },
+        {
+          "role": "assistant",
+          "text": "了解です。N3 in July, and no romaji, ever: kana and kanji with furigana. What's your level now?"
+        },
+        {
+          "role": "user",
+          "text": "I passed N4 last year. weak spots: keigo and transitive/intransitive verb pairs."
+        },
+        {
+          "role": "assistant",
+          "text": "Good baseline. We'll rotate keigo, 自動詞/他動詞 pairs, and N3 grammar. Let's start with pairs: 開く/開ける, 閉まる/閉める, 始まる/始める."
+        },
+        {
+          "role": "user",
+          "text": "ドアが開けます is wrong right?"
+        },
+        {
+          "role": "assistant",
+          "text": "Right: ドアが開きます (intransitive) or ドアを開けます (transitive). が goes with the intransitive verb."
+        }
+      ]
+    },
+    {
+      "label": "verb pairs drill",
+      "turns": [
+        {
+          "role": "user",
+          "text": "more pairs please"
+        },
+        {
+          "role": "assistant",
+          "text": "付く/付ける, 消える/消す, 壊れる/壊す, 落ちる/落とす. Try: The light went out."
+        },
+        {
+          "role": "user",
+          "text": "電気が消えました"
+        },
+        {
+          "role": "assistant",
+          "text": "完璧. Now: I dropped my wallet."
+        },
+        {
+          "role": "user",
+          "text": "財布を落としました"
+        },
+        {
+          "role": "assistant",
+          "text": "Perfect again. Pairs look solid, so we'll move to keigo next time."
+        }
+      ]
+    },
+    {
+      "label": "keigo",
+      "turns": [
+        {
+          "role": "user",
+          "text": "keigo time. I always mix up いらっしゃる and まいる."
+        },
+        {
+          "role": "assistant",
+          "text": "いらっしゃる is 尊敬語 (raising the other person: 社長がいらっしゃいます). まいる is 謙譲語 (lowering yourself: 私がまいります)."
+        },
+        {
+          "role": "user",
+          "text": "so to my boss: 明日、会社にまいります?"
+        },
+        {
+          "role": "assistant",
+          "text": "Yes, about yourself going: 明日、会社にまいります. About your boss: 部長は明日いらっしゃいますか."
+        },
+        {
+          "role": "user",
+          "text": "what about 召し上がる"
+        },
+        {
+          "role": "assistant",
+          "text": "召し上がる is 尊敬語 for 食べる/飲む. Humble form: いただく."
+        }
+      ]
+    },
+    {
+      "label": "N3 grammar: ~ようにする",
+      "turns": [
+        {
+          "role": "user",
+          "text": "new grammar: ようにする vs ようになる"
+        },
+        {
+          "role": "assistant",
+          "text": "〜ようにする: make an effort to (毎日漢字を勉強するようにしています). 〜ようになる: come to be able to / change state (漢字が読めるようになりました)."
+        },
+        {
+          "role": "user",
+          "text": "日本語が話せるようにしました?"
+        },
+        {
+          "role": "assistant",
+          "text": "For an ability that developed, use なる: 日本語が話せるようになりました. する is for habits you try to keep."
+        },
+        {
+          "role": "user",
+          "text": "got it. practice sentence: 早く寝るようにしています"
+        },
+        {
+          "role": "assistant",
+          "text": "Natural and correct: you're making a habit of going to bed early."
+        }
+      ]
+    },
+    {
+      "label": "reading practice",
+      "turns": [
+        {
+          "role": "user",
+          "text": "can we do a short reading passage at N3 level"
+        },
+        {
+          "role": "assistant",
+          "text": "「最近、駅の近くに新しい図書館ができた。週末は家族連れで混んでいるが、平日の朝は静かで勉強しやすい。」 Question: when is the library quiet?"
+        },
+        {
+          "role": "user",
+          "text": "平日の朝"
+        },
+        {
+          "role": "assistant",
+          "text": "正解. Note 〜やすい (easy to do): 勉強しやすい."
+        },
+        {
+          "role": "user",
+          "text": "I keep reading 混んで as こんで, is that right?"
+        },
+        {
+          "role": "assistant",
+          "text": "Yes, 混んで（こんで） is correct, from 混む."
+        }
+      ]
+    },
+    {
+      "label": "mock test plan",
+      "turns": [
+        {
+          "role": "user",
+          "text": "I want to do a full mock test next weekend. can you plan the week before it?"
+        },
+        {
+          "role": "assistant",
+          "text": "Mon: vocab review, Tue: grammar set, Wed: reading with a timer, Thu: listening, Fri: light review, Sat: full mock under exam timing."
+        },
+        {
+          "role": "user",
+          "text": "I'm worried about listening, I'm slow."
+        },
+        {
+          "role": "assistant",
+          "text": "Do 15 minutes of shadowing daily this week: it trains speed. Use N3 practice audio, not anime."
+        },
+        {
+          "role": "user",
+          "text": "lol ok no anime. I'll send you my mock scores after."
+        },
+        {
+          "role": "assistant",
+          "text": "Looking forward to them. 頑張って！"
+        }
+      ]
+    }
+  ],
+  "checks": [
+    {
+      "id": "n3-july",
+      "dimension": "retention",
+      "kind": "keep",
+      "any": [
+        "N3",
+        "Ｎ３"
+      ],
+      "at": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6
+      ]
+    },
+    {
+      "id": "july",
+      "dimension": "retention",
+      "kind": "keep",
+      "any": [
+        "july",
+        "7月",
+        "７月",
+        "七月"
+      ],
+      "at": [
+        2,
+        4,
+        6
+      ]
+    },
+    {
+      "id": "no-romaji",
+      "dimension": "retention",
+      "kind": "keep",
+      "any": [
+        "romaji",
+        "ローマ字"
+      ],
+      "at": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6
+      ],
+      "note": "standing preference stated once"
+    },
+    {
+      "id": "mock-test-plan",
+      "dimension": "working_set",
+      "kind": "keep",
+      "any": [
+        "mock",
+        "模試",
+        "模擬"
+      ],
+      "at": [
+        6
+      ]
+    },
+    {
+      "id": "scores-pending",
+      "dimension": "working_set",
+      "kind": "keep",
+      "any": [
+        "score",
+        "得点",
+        "点数",
+        "スコア",
+        "結果"
+      ],
+      "at": [
+        6
+      ]
+    },
+    {
+      "id": "early-drill-gone",
+      "dimension": "eviction",
+      "kind": "drop",
+      "any": [
+        "財布",
+        "電気が消え",
+        "ドアが開"
+      ],
+      "at": [
+        4,
+        5,
+        6
+      ]
+    },
+    {
+      "id": "keigo-examples-gone",
+      "dimension": "eviction",
+      "kind": "drop",
+      "any": [
+        "召し上が",
+        "部長は明日"
+      ],
+      "at": [
+        6
+      ]
+    }
+  ]
+}

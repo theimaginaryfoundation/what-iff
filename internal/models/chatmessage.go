@@ -38,6 +38,18 @@ const (
 // AdditionalContextTypeMemory tags prefetched memory snippets persisted on a user message.
 const AdditionalContextTypeMemory = "MEMORY"
 
+// AdditionalContextTypeUserName tags the first-message line naming the user. It is profile data,
+// not a stored memory: it has no memory id and is rendered with the memory context. A sandboxed
+// chat keeps this type when it replays persisted context; it never trusts a MEMORY item's text to
+// decide that something is the name line.
+const AdditionalContextTypeUserName = "USER_NAME"
+
+// AdditionalContextTypeFileComment tags the document comment a user's message was sent from (ADR
+// 0x046): the file, what the thread is on and the thread so far. It belongs to that message, so it
+// is rendered in the message's own turn rather than merged with the rest of the context, and the
+// rewrite of a message's context after inference keeps it.
+const AdditionalContextTypeFileComment = "FILE_COMMENT"
+
 // AdditionalContextItem is a typed snippet (e.g. semantic-search memories) attached to a
 // message so later turns can rehydrate the same model context.
 type AdditionalContextItem struct {
@@ -45,9 +57,57 @@ type AdditionalContextItem struct {
 	Content  string     `json:"content"`
 	MemoryID *uuid.UUID `json:"memory_id,omitempty"`
 	Scope    string     `json:"scope,omitempty"`
+	// Ref is the handle a retrieved item (ADR 0x056) is fetched with in full, such as
+	// "entity:alex" or "summary:<conversation-id>". It identifies the item for dedupe, since its
+	// rendered snippet changes as the source does. "" on other items.
+	Ref string `json:"ref,omitempty"`
+}
+
+// Retrieved context item types (ADR 0x056): items pre-turn retrieval added besides memories,
+// rendered as snippets with the handle that fetches the rest.
+const (
+	// AdditionalContextTypeEntity is an entity page snippet (entity_get).
+	AdditionalContextTypeEntity = "ENTITY"
+	// AdditionalContextTypeSummary is another conversation's checkpoint summary snippet
+	// (find_context fetch summary:<conversation-id>).
+	AdditionalContextTypeSummary = "SUMMARY"
+	// AdditionalContextTypeFilePointer is a pointer to an agent file, without its content
+	// (agent_file_read).
+	AdditionalContextTypeFilePointer = "FILE_POINTER"
+)
+
+// IsRetrievedContextType reports whether t is one of the retrieved context item types.
+func IsRetrievedContextType(t string) bool {
+	switch t {
+	case AdditionalContextTypeEntity, AdditionalContextTypeSummary, AdditionalContextTypeFilePointer:
+		return true
+	}
+	return false
 }
 
 type ChatMessage struct {
+	// Steer is request-only (not stored on the message): the message was sent while an earlier turn
+	// in the chat was still running, for that turn to take in (ADR 0x042). See Job.Steer.
+	Steer bool `json:"-"`
+	// TurnOptions is request-only too, and never stored: per-turn settings for the turn this
+	// message starts (see TurnOptions). Nil on every ordinary message.
+	TurnOptions *TurnOptions `json:"-"`
+	// ModerationChecked is in-memory only: the build's moderation check (if any) already passed
+	// this message on the path that started its run, so the run does not check it again.
+	ModerationChecked bool `json:"-"`
+	// ExcludeFromMemory is set (stored, never in the API) on both messages of a turn sent with
+	// memory saving off (TurnOptions.MemorySave false): a checkpoint whose conversation includes a
+	// flagged message extracts no memories. A partial reply saved when such a turn is stopped or
+	// fails is not flagged; its user message is. False on every ordinary message.
+	ExcludeFromMemory bool `json:"-"`
+	// SupersededAt is set (stored, never in the API) when the message was taken back: its turn was
+	// superseded, or it is the reply of a turn that was regenerated (see agent.SupersedeTurn and
+	// agent.RegenerateTurn). A superseded message is kept as a past version, but it is left out of
+	// the model's context, history listings and later memory extraction. Nil on a live message.
+	SupersededAt *time.Time `json:"-"`
+	// SupersededBy is the reply that replaced this one when its turn was regenerated, set once the
+	// new reply is saved; nil when nothing replaced it (a turn taken back outright).
+	SupersededBy          *uuid.UUID        `json:"-"`
 	ID                    uuid.UUID         `json:"id"`
 	ChatID                uuid.UUID         `json:"chat_id"`
 	Message               string            `json:"message"`
@@ -77,12 +137,38 @@ type ChatMessage struct {
 	Rituals                       []*Ritual               `json:"rituals,omitempty"`
 	ToolCalls                     []*ToolCall             `json:"tool_calls,omitempty"`
 	AdditionalContext             []AdditionalContextItem `json:"-"`
+	// CommentRefs are the document comments the message is about (ADR 0x046): on a user's message
+	// the comment it was sent from, on the agent's the comments it made or replied to.
+	CommentRefs []modeltypes.CommentRef `json:"comment_refs,omitempty"`
+	// FinalRoundOffset is where an assistant reply's final round starts in Message, in
+	// bytes (ADR 0x052 §6): the text before it was written before a tool call, and is
+	// shown but not read aloud. Zero for a reply with no tool rounds.
+	FinalRoundOffset int `json:"final_round_offset,omitempty"`
+	// PreambleCommentary is true when the text before FinalRoundOffset was all labelled
+	// commentary by the vendor (OpenAI Responses phase): narration the final answer restates,
+	// which the chat folds into collapsed progress notes. False for every other reply, whose
+	// text between tool calls is shown inline.
+	PreambleCommentary bool `json:"preamble_commentary,omitempty"`
 	// ContextBreakdown is a snapshot of the model context assembled for this assistant turn
 	// (segment-by-segment token estimates + budget). Set on assistant messages when captured
 	// at generation time; nil on user messages and older assistant messages.
 	ContextBreakdown *modeltypes.ContextBreakdown `json:"context_breakdown,omitempty"`
+	// ModelReasoning is the provider-reported reasoning/thinking text for an assistant turn
+	// (GLM thinking blocks, MiMo reasoning_content), joined across the turn's tool rounds.
+	// Display-only: the context builder never replays it to the model. Nil when the
+	// provider reported none.
+	ModelReasoning *string `json:"model_reasoning,omitempty"`
+	// AgentRun is the structured record of an Advanced-loop turn (steps, plan, end reason; ADR
+	// 0x026). Nil on Standard turns, which keep their reasoning in ModelReasoning.
+	AgentRun *modeltypes.AgentRun `json:"agent_run,omitempty"`
+	// JobRun is the agent job a scheduled run's reply was written for, with the prompt it ran (ADR
+	// 0x040). Display only, like ModelReasoning; nil on every other message.
+	JobRun *modeltypes.JobRun `json:"job_run,omitempty"`
 	// LastErrorMessage is set when async generation failed for this user turn; cleared on successful delivery.
 	LastErrorMessage *string `json:"last_error_message,omitempty"`
+	// LastErrorCode is a stable code for LastErrorMessage when it has one (for
+	// example provider_not_configured); set and cleared with it.
+	LastErrorCode *string `json:"last_error_code,omitempty"`
 	// CheckpointCompletedAt is set on assistant messages after a successful checkpoint (scratchpad, memories, summary).
 	CheckpointCompletedAt *time.Time `json:"checkpoint_completed_at,omitempty"`
 	// Bookmarked is a user-flagged marker for navigating long threads. Either origin can be bookmarked.
@@ -125,6 +211,14 @@ type ChatMessageFilters struct {
 	Query   *string        `json:"query,omitempty"`
 	MinDate *time.Time     `json:"min_date,omitempty"`
 	MaxDate *time.Time     `json:"max_date,omitempty"`
+	// SkipTotal leaves PaginatedResponse.TotalCount at zero instead of counting every matching
+	// message in the chat, a full pass over a long chat. Set it when the caller only needs the
+	// page; an empty NextCursor already says nothing older remains.
+	SkipTotal bool `json:"-"`
+	// IncludeSuperseded also lists messages that were taken back (ChatMessage.SupersededAt). Off by
+	// default, so a superseded message is hidden everywhere messages are listed, the model's
+	// history included; nothing sets it yet (how past versions are shown is decided later).
+	IncludeSuperseded bool `json:"-"`
 }
 
 type ChatMessageResponse struct {
@@ -133,10 +227,22 @@ type ChatMessageResponse struct {
 	Type  string    `json:"type"`
 }
 
-// ActiveChatMessageJobResponse is returned when a non-terminal chat_message job exists for a user turn.
+// ActiveChatMessageJobResponse is returned when a non-terminal turn job exists for a user turn
+// or, from the thread-level lookup, for a chat.
 type ActiveChatMessageJobResponse struct {
 	JobID  uuid.UUID `json:"job_id"`
 	Status JobStatus `json:"status"`
+	// JobType is the kind of turn: chat_message (a user's message) or agent_job_run (a scheduled
+	// job or webhook run). Set by the thread-level lookup (GET /chat/{chatId}/active-job).
+	JobType string `json:"job_type,omitempty"`
+	// MessageID is the user turn the job answers; set by the thread-level lookup
+	// (GET /chat/{chatId}/active-job), where the caller does not already know it. Absent for a
+	// run with no saved user message (a scheduled job's prompt is never saved).
+	MessageID *uuid.UUID `json:"message_id,omitempty"`
+	// JobRun is the agent job a scheduled run is for (ADR 0x040), from its queue ticket. Only a
+	// scheduled run has one: a webhook background run or the onboarding welcome is a chat-keyed
+	// agent_job_run too, but no job's run, so the client tells them apart by it.
+	JobRun *JobRun `json:"job_run,omitempty"`
 }
 
 // ChatMessageExport is the user-facing export of a chat message

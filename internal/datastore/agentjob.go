@@ -2,6 +2,7 @@ package datastore
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"time"
 
@@ -12,8 +13,10 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/ent/personality"
 	entritual "github.com/theimaginaryfoundation/what-iff/ent/ritual"
 	"github.com/theimaginaryfoundation/what-iff/ent/user"
+	"github.com/theimaginaryfoundation/what-iff/internal/agentjobs/params"
 	"github.com/theimaginaryfoundation/what-iff/internal/i18n"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
+	"github.com/theimaginaryfoundation/what-iff/internal/modeltypes"
 
 	"github.com/google/uuid"
 	"go.uber.org/zap"
@@ -66,27 +69,58 @@ func toAgentJobModel(e *ent.AgentJob) *models.AgentJob {
 		}
 	}
 
+	// A job that follows its owner runs in the owner's last-reported timezone once one is known.
+	effectiveTZ := e.Timezone
+	if e.FollowUserTimezone && e.Edges.Owner != nil {
+		if tz := strings.TrimSpace(e.Edges.Owner.CurrentTimezone); tz != "" {
+			effectiveTZ = tz
+		}
+	}
+
+	parameters := e.Parameters
+	if parameters == nil {
+		parameters = []modeltypes.JobParameter{}
+	}
+	values := e.ParameterValues
+	if values == nil {
+		values = modeltypes.JobParameterValues{}
+	}
+	missing := params.Missing(parameters, values)
+	if missing == nil {
+		missing = []string{}
+	}
+
 	return &models.AgentJob{
-		ID:            e.ID,
-		UserID:        userID,
-		ChatID:        chatID,
-		PersonalityID: personalityID,
-		ModelID:       modelID,
-		Title:         title,
-		Prompt:        e.Prompt,
-		ScheduleInput: e.ScheduleInput,
-		ScheduleType:  models.AgentJobScheduleType(e.ScheduleType),
-		Schedule:      schedule,
-		RunAt:         runAt,
-		Timezone:      e.Timezone,
-		Status:        models.AgentJobStatus(e.Status),
-		NextRunAt:     nextRunAt,
-		LastRunAt:     lastRunAt,
-		LastError:     lastError,
-		RunCount:      e.RunCount,
-		Rituals:       rituals,
-		CreatedAt:     e.CreatedAt,
-		UpdatedAt:     e.UpdatedAt,
+		ID:                    e.ID,
+		UserID:                userID,
+		ChatID:                chatID,
+		PersonalityID:         personalityID,
+		ModelID:               modelID,
+		Title:                 title,
+		Prompt:                e.Prompt,
+		ScheduleInput:         e.ScheduleInput,
+		ScheduleType:          models.AgentJobScheduleType(e.ScheduleType),
+		Schedule:              schedule,
+		RunAt:                 runAt,
+		Timezone:              e.Timezone,
+		FollowUserTimezone:    e.FollowUserTimezone,
+		EffectiveTimezone:     effectiveTZ,
+		LastRunTimezone:       e.LastRunTimezone,
+		Status:                models.AgentJobStatus(e.Status),
+		NextRunAt:             nextRunAt,
+		LastRunAt:             lastRunAt,
+		LastError:             lastError,
+		RunCount:              e.RunCount,
+		RepeatIntervalMinutes: e.RepeatIntervalMinutes,
+		RepeatMaxRuns:         e.RepeatMaxRuns,
+		RepeatRunCount:        e.RepeatRunCount,
+		Parameters:            parameters,
+		ParameterValues:       values,
+		MissingParameters:     missing,
+		Rituals:               rituals,
+		TurnSettingValues:     turnSettingsFromEnt(e.ReasoningEffort, e.AgentLoop),
+		CreatedAt:             e.CreatedAt,
+		UpdatedAt:             e.UpdatedAt,
 	}
 }
 
@@ -115,14 +149,28 @@ func (d *Datastore) CreateAgentJob(ctx context.Context, userID uuid.UUID, jobMod
 		return nil, ErrUnauthorized
 	}
 
+	defs, values, err := params.Prepare(jobModel.Prompt, jobModel.Parameters, jobModel.ParameterValues)
+	if err != nil {
+		tx.Rollback()
+		return nil, err
+	}
+	jobModel.Status = params.StatusAfterSave(jobModel.Status, len(params.Missing(defs, values)) > 0)
+
 	create := tx.AgentJob.Create().
 		SetOwnerID(userID).
 		SetPrompt(jobModel.Prompt).
+		SetParameters(defs).
+		SetParameterValues(values).
 		SetScheduleInput(jobModel.ScheduleInput).
 		SetScheduleType(agentjob.ScheduleType(jobModel.ScheduleType)).
 		SetTimezone(jobModel.Timezone).
+		SetFollowUserTimezone(jobModel.FollowUserTimezone).
 		SetStatus(agentjob.Status(jobModel.Status)).
-		SetRunCount(jobModel.RunCount)
+		SetRunCount(jobModel.RunCount).
+		SetNillableRepeatIntervalMinutes(jobModel.RepeatIntervalMinutes).
+		SetNillableRepeatMaxRuns(jobModel.RepeatMaxRuns).
+		SetNillableReasoningEffort(entEffort[agentjob.ReasoningEffort](jobModel.ReasoningEffort)).
+		SetNillableAgentLoop(entLoop[agentjob.AgentLoop](jobModel.AgentLoop))
 
 	if jobModel.Title != nil {
 		create.SetNillableTitle(jobModel.Title)
@@ -339,7 +387,13 @@ func shouldReactivateAgentJobAfterScheduleSave(prev agentjob.Status, nextRunAt *
 }
 
 // UpdateAgentJobSchedule updates schedule-related fields for an AgentJob.
-func (d *Datastore) UpdateAgentJobSchedule(ctx context.Context, userID, id uuid.UUID, scheduleInput string, scheduleType models.AgentJobScheduleType, schedule *string, runAt *time.Time, timezone string, nextRunAt *time.Time) (*models.AgentJob, error) {
+//
+// A repeat schedule saved over a repeat series that is under way keeps the runs it has done (ADR
+// 0x060): the new number of runs must be more than that (ErrAgentJobRepeatRunsDone otherwise).
+// Any other save starts a new series: over a finished series, or over a job that wasn't a repeat
+// job. A schedule that isn't a repeat clears the repeat fields.
+func (d *Datastore) UpdateAgentJobSchedule(ctx context.Context, userID, id uuid.UUID, sched models.AgentJobScheduleUpdate) (*models.AgentJob, error) {
+	scheduleInput, scheduleType, schedule, runAt, timezone, nextRunAt := sched.ScheduleInput, sched.ScheduleType, sched.Schedule, sched.RunAt, sched.Timezone, sched.NextRunAt
 	tx, err := d.dbClient.Tx(ctx)
 	if err != nil {
 		d.logger.Error(i18n.T("tx.start_failed"), zap.Error(err))
@@ -391,8 +445,30 @@ func (d *Datastore) UpdateAgentJobSchedule(ctx context.Context, userID, id uuid.
 		update.SetNextRunAt(*nextRunAt)
 	}
 
+	if scheduleType == models.AgentJobScheduleTypeRepeat {
+		if sched.RepeatIntervalMinutes == nil || sched.RepeatMaxRuns == nil {
+			tx.Rollback()
+			return nil, ErrInvalidAgentSchedule
+		}
+		done := 0
+		if repeatSeriesUnderWay(existing) {
+			done = existing.RepeatRunCount
+		}
+		if *sched.RepeatMaxRuns <= done {
+			tx.Rollback()
+			return nil, &RepeatRunsDoneError{Done: done}
+		}
+		update.SetRepeatIntervalMinutes(*sched.RepeatIntervalMinutes).
+			SetRepeatMaxRuns(*sched.RepeatMaxRuns).
+			SetRepeatRunCount(done)
+	} else {
+		update.ClearRepeatIntervalMinutes().ClearRepeatMaxRuns().SetRepeatRunCount(0)
+	}
+
 	if shouldReactivateAgentJobAfterScheduleSave(existing.Status, nextRunAt) {
-		update = update.SetStatus(agentjob.StatusActive).ClearLastError()
+		// A job missing a parameter value waits for it instead (ADR 0x044).
+		status := params.StatusAfterSave(models.AgentJobStatusActive, len(params.Missing(existing.Parameters, existing.ParameterValues)) > 0)
+		update = update.SetStatus(agentjob.Status(status)).ClearLastError()
 	}
 
 	affected, err := update.Save(ctx)
@@ -425,6 +501,12 @@ func (d *Datastore) UpdateAgentJobSchedule(ctx context.Context, userID, id uuid.
 	return toAgentJobModel(entJob), nil
 }
 
+// repeatSeriesUnderWay reports whether a job is a repeat job whose series has not finished, so a
+// new repeat schedule continues it.
+func repeatSeriesUnderWay(e *ent.AgentJob) bool {
+	return e.ScheduleType == agentjob.ScheduleTypeRepeat && e.Status != agentjob.StatusComplete && e.Status != agentjob.StatusFailed
+}
+
 // UpdateAgentJobStatus updates the status of an AgentJob.
 func (d *Datastore) UpdateAgentJobStatus(ctx context.Context, userID, id uuid.UUID, status models.AgentJobStatus, lastError string) (*models.AgentJob, error) {
 	tx, err := d.dbClient.Tx(ctx)
@@ -438,6 +520,24 @@ func (d *Datastore) UpdateAgentJobStatus(ctx context.Context, userID, id uuid.UU
 			panic(v)
 		}
 	}()
+
+	if status == models.AgentJobStatusActive {
+		existing, err := tx.AgentJob.Query().
+			Where(agentjob.ID(id), agentjob.HasOwnerWith(user.ID(userID))).
+			Only(ctx)
+		if err != nil {
+			tx.Rollback()
+			if ent.IsNotFound(err) {
+				return nil, ErrAgentJobNotFound
+			}
+			d.logger.Error(i18n.T1("query.failed", "Entity", "agent job"), zap.Error(err))
+			return nil, normalizeAgentJobDatastoreUnexpectedError(err)
+		}
+		if missing := params.Missing(existing.Parameters, existing.ParameterValues); len(missing) > 0 {
+			tx.Rollback()
+			return nil, fmt.Errorf("%w: %w", ErrAgentJobNeedsValues, &params.MissingError{Names: missing})
+		}
+	}
 
 	update := tx.AgentJob.Update().
 		Where(agentjob.ID(id), agentjob.HasOwnerWith(user.ID(userID))).
@@ -532,11 +632,30 @@ func (d *Datastore) UpdateAgentJobTitle(ctx context.Context, userID, id uuid.UUI
 	return toAgentJobModel(entJob), nil
 }
 
-// UpdateAgentJobPrompt updates the prompt of an AgentJob.
-func (d *Datastore) UpdateAgentJobPrompt(ctx context.Context, userID, id uuid.UUID, prompt string) (*models.AgentJob, error) {
+// SetAgentJobFollowUserTimezone sets whether the job's recurring schedule follows the owner's
+// current timezone.
+func (d *Datastore) SetAgentJobFollowUserTimezone(ctx context.Context, userID, id uuid.UUID, follow bool) (*models.AgentJob, error) {
+	return d.updateAgentJobField(ctx, userID, id, "agent job follow_user_timezone", func(u *ent.AgentJobUpdate) {
+		u.SetFollowUserTimezone(follow)
+	})
+}
+
+// SetAgentJobNextRunAt stores the scheduler's preview of the job's next run (nil clears it).
+func (d *Datastore) SetAgentJobNextRunAt(ctx context.Context, userID, id uuid.UUID, nextRunAt *time.Time) (*models.AgentJob, error) {
+	return d.updateAgentJobField(ctx, userID, id, "agent job next_run_at", func(u *ent.AgentJobUpdate) {
+		if nextRunAt == nil {
+			u.ClearNextRunAt()
+		} else {
+			u.SetNextRunAt(*nextRunAt)
+		}
+	})
+}
+
+// updateAgentJobField applies set to one owned AgentJob and returns the job as it now stands.
+func (d *Datastore) updateAgentJobField(ctx context.Context, userID, id uuid.UUID, entity string, set func(*ent.AgentJobUpdate)) (*models.AgentJob, error) {
 	tx, err := d.dbClient.Tx(ctx)
 	if err != nil {
-		d.logger.Error("failed to start transaction", zap.Error(err))
+		d.logger.Error(i18n.T("tx.start_failed"), zap.Error(err))
 		return nil, normalizeAgentJobDatastoreUnexpectedError(err)
 	}
 	defer func() {
@@ -547,12 +666,12 @@ func (d *Datastore) UpdateAgentJobPrompt(ctx context.Context, userID, id uuid.UU
 	}()
 
 	update := tx.AgentJob.Update().
-		Where(agentjob.ID(id), agentjob.HasOwnerWith(user.ID(userID))).
-		SetPrompt(prompt)
+		Where(agentjob.ID(id), agentjob.HasOwnerWith(user.ID(userID)))
+	set(update)
 
 	affected, err := update.Save(ctx)
 	if err != nil {
-		d.logger.Error("failed to update agent job prompt", zap.Error(err))
+		d.logger.Error(i18n.T1("update.failed", "Entity", entity), zap.Error(err))
 		tx.Rollback()
 		return nil, normalizeAgentJobDatastoreUnexpectedError(err)
 	}
@@ -567,13 +686,90 @@ func (d *Datastore) UpdateAgentJobPrompt(ctx context.Context, userID, id uuid.UU
 		WithChat().
 		Only(ctx)
 	if err != nil {
-		d.logger.Error("failed to load agent job relationships", zap.Error(err))
+		d.logger.Error(i18n.T("agentjob.relationships_load_failed"), zap.Error(err))
 		tx.Rollback()
 		return nil, normalizeAgentJobDatastoreUnexpectedError(err)
 	}
 
 	if err := tx.Commit(); err != nil {
-		d.logger.Error("failed to commit transaction", zap.Error(err))
+		d.logger.Error(i18n.T("tx.commit_failed"), zap.Error(err))
+		return nil, normalizeAgentJobDatastoreUnexpectedError(err)
+	}
+
+	return toAgentJobModel(entJob), nil
+}
+
+// UpdateAgentJobParameters updates a job's prompt, parameter definitions and parameter values
+// together (ADR 0x044), since each is only valid against the others. Nil fields keep their stored
+// value. The result is checked with params.Prepare (a *params.ValidationError is returned as is)
+// and the job's status follows params.StatusAfterSave.
+func (d *Datastore) UpdateAgentJobParameters(ctx context.Context, userID, id uuid.UUID, patch models.AgentJobParametersPatch) (*models.AgentJob, error) {
+	tx, err := d.dbClient.Tx(ctx)
+	if err != nil {
+		d.logger.Error(i18n.T("tx.start_failed"), zap.Error(err))
+		return nil, normalizeAgentJobDatastoreUnexpectedError(err)
+	}
+	defer func() {
+		if v := recover(); v != nil {
+			tx.Rollback()
+			panic(v)
+		}
+	}()
+
+	existing, err := tx.AgentJob.Query().
+		Where(agentjob.ID(id), agentjob.HasOwnerWith(user.ID(userID))).
+		Only(ctx)
+	if err != nil {
+		tx.Rollback()
+		if ent.IsNotFound(err) {
+			return nil, ErrAgentJobNotFound
+		}
+		d.logger.Error(i18n.T1("query.failed", "Entity", "agent job"), zap.Error(err))
+		return nil, normalizeAgentJobDatastoreUnexpectedError(err)
+	}
+
+	prompt, defs, values := existing.Prompt, existing.Parameters, existing.ParameterValues
+	if patch.Prompt != nil {
+		prompt = *patch.Prompt
+	}
+	if patch.Parameters != nil {
+		defs = *patch.Parameters
+	}
+	if patch.ParameterValues != nil {
+		values = *patch.ParameterValues
+	}
+	defs, values, err = params.Prepare(prompt, defs, values)
+	if err != nil {
+		tx.Rollback()
+		return nil, err
+	}
+	status := params.StatusAfterSave(models.AgentJobStatus(existing.Status), len(params.Missing(defs, values)) > 0)
+
+	update := tx.AgentJob.UpdateOneID(id).
+		SetPrompt(prompt).
+		SetParameters(defs).
+		SetParameterValues(values).
+		SetStatus(agentjob.Status(status))
+	if _, err := update.Save(ctx); err != nil {
+		d.logger.Error(i18n.T1("update.failed", "Entity", "agent job parameters"), zap.Error(err))
+		tx.Rollback()
+		return nil, normalizeAgentJobDatastoreUnexpectedError(err)
+	}
+
+	entJob, err := tx.AgentJob.Query().
+		Where(agentjob.ID(id)).
+		WithOwner().
+		WithChat().
+		WithRituals().
+		Only(ctx)
+	if err != nil {
+		d.logger.Error(i18n.T("agentjob.relationships_load_failed"), zap.Error(err))
+		tx.Rollback()
+		return nil, normalizeAgentJobDatastoreUnexpectedError(err)
+	}
+
+	if err := tx.Commit(); err != nil {
+		d.logger.Error(i18n.T("tx.commit_failed"), zap.Error(err))
 		return nil, normalizeAgentJobDatastoreUnexpectedError(err)
 	}
 
@@ -680,7 +876,10 @@ func validateAgentJobOverrideIDs(ctx context.Context, tx *ent.Tx, userID uuid.UU
 }
 
 func (d *Datastore) SetAgentJobOverrides(ctx context.Context, userID, id uuid.UUID, patch models.SetAgentJobOverridesPatch) (*models.AgentJob, error) {
-	if !patch.UpdatePersonality && !patch.UpdateModel {
+	if !patch.UpdatePersonality && !patch.UpdateModel && !patch.UpdateReasoningEffort && !patch.UpdateAgentLoop {
+		return nil, ErrInvalidRequestBody
+	}
+	if err := patch.TurnSettings.Validate(); err != nil {
 		return nil, ErrInvalidRequestBody
 	}
 
@@ -721,6 +920,12 @@ func (d *Datastore) SetAgentJobOverrides(ctx context.Context, userID, id uuid.UU
 		} else {
 			update.ClearModelID()
 		}
+	}
+	if patch.UpdateReasoningEffort {
+		setReasoningEffort[agentjob.ReasoningEffort, agentjob.AgentLoop](update, patch.TurnSettings.ReasoningEffort)
+	}
+	if patch.UpdateAgentLoop {
+		setAgentLoop[agentjob.ReasoningEffort, agentjob.AgentLoop](update, patch.TurnSettings.AgentLoop)
 	}
 
 	affected, err := update.Save(ctx)
@@ -822,8 +1027,30 @@ func (d *Datastore) ListAgentJobsForScheduler(ctx context.Context) ([]*models.Ag
 	return out, nil
 }
 
-// RecordAgentJobRun updates AgentJob run metadata after an execution attempt.
-func (d *Datastore) RecordAgentJobRun(ctx context.Context, userID, id uuid.UUID, lastRunAt time.Time, nextRunAt *time.Time, runError string, newStatus *models.AgentJobStatus) (*models.AgentJob, error) {
+// RecordAgentJobSkip stores why a scheduled run was skipped and when the job runs next, without
+// counting a run: the job's run count, last run and repeat series stay as they were. reason is kept
+// in last_error, which the jobs page shows; the next run that works clears it.
+func (d *Datastore) RecordAgentJobSkip(ctx context.Context, userID, id uuid.UUID, nextRunAt *time.Time, reason string) error {
+	update := d.dbClient.AgentJob.Update().
+		Where(agentjob.ID(id), agentjob.HasOwnerWith(user.ID(userID))).
+		SetLastError(reason)
+	if nextRunAt != nil {
+		update.SetNextRunAt(*nextRunAt)
+	}
+	affected, err := update.Save(ctx)
+	if err != nil {
+		d.logger.Error(i18n.T("agentjob.record_run_failed"), zap.Error(err))
+		return normalizeAgentJobDatastoreUnexpectedError(err)
+	}
+	if affected == 0 {
+		return ErrAgentJobNotFound
+	}
+	return nil
+}
+
+// RecordAgentJobRun updates AgentJob run metadata after an execution attempt. lastRunTimezone is
+// the timezone the schedule ran in ("" leaves the stored one alone).
+func (d *Datastore) RecordAgentJobRun(ctx context.Context, userID, id uuid.UUID, lastRunAt time.Time, lastRunTimezone string, nextRunAt *time.Time, runError string, newStatus *models.AgentJobStatus) (*models.AgentJob, error) {
 	tx, err := d.dbClient.Tx(ctx)
 	if err != nil {
 		d.logger.Error(i18n.T("tx.start_failed"), zap.Error(err))
@@ -840,6 +1067,9 @@ func (d *Datastore) RecordAgentJobRun(ctx context.Context, userID, id uuid.UUID,
 		Where(agentjob.ID(id), agentjob.HasOwnerWith(user.ID(userID))).
 		SetLastRunAt(lastRunAt).
 		AddRunCount(1)
+	if tz := strings.TrimSpace(lastRunTimezone); tz != "" {
+		update.SetLastRunTimezone(tz)
+	}
 
 	// Never "clear then set" next_run_at in one UPDATE.
 	if nextRunAt == nil {
@@ -867,6 +1097,15 @@ func (d *Datastore) RecordAgentJobRun(ctx context.Context, userID, id uuid.UUID,
 	if affected == 0 {
 		tx.Rollback()
 		return nil, ErrAgentJobNotFound
+	}
+	// A run of a repeat job also counts towards its series (ADR 0x060).
+	if _, err := tx.AgentJob.Update().
+		Where(agentjob.ID(id), agentjob.ScheduleTypeEQ(agentjob.ScheduleTypeRepeat)).
+		AddRepeatRunCount(1).
+		Save(ctx); err != nil {
+		d.logger.Error(i18n.T("agentjob.record_run_failed"), zap.Error(err))
+		tx.Rollback()
+		return nil, normalizeAgentJobDatastoreUnexpectedError(err)
 	}
 
 	entJob, err := tx.AgentJob.Query().

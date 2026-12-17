@@ -13,11 +13,13 @@
   min-height: 0;
   background: var(--sidebar-gradient, var(--bg-elevated));
   border-right: 1px solid var(--border);
-  transition: width 220ms ease, min-width 220ms ease;
+  transition:
+    width 220ms ease,
+    min-width 220ms ease;
   --accent-mode: var(--accent-app, var(--accent));
   position: relative;
 
-  &[data-mode='config'] {
+  &[data-mode="config"] {
     --accent-mode: var(--accent-config, var(--accent));
   }
 }
@@ -37,8 +39,12 @@
   grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 
-.app-sidebar[data-mode='config'] .app-sidebar__tabs-scroll {
-  grid-template-columns: repeat(6, minmax(0, 1fr));
+// Config mode: the back button and every config section on one row, however many a build has
+// (a fixed count wrapped the row and pushed the panel down when a section was added).
+.app-sidebar[data-mode="config"] .app-sidebar__tabs-scroll {
+  grid-template-columns: none;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
 }
 
 .app-sidebar__tab {
@@ -95,6 +101,28 @@
 .app-sidebar__icon-link--active {
   background: var(--accent-bg);
   color: var(--accent-mode);
+}
+
+.app-sidebar__new-thread-fab {
+  &:hover .app-sidebar__new-thread-dot {
+    filter: brightness(1.08);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 2px;
+  }
+}
+
+.app-sidebar__new-thread-dot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--cta, var(--accent));
+  color: var(--cta-text, #fff);
 }
 
 .app-sidebar__chat-controls {
@@ -245,11 +273,24 @@
   transform: translateY(-50%);
   color: var(--text-muted);
   pointer-events: none;
+  display: inline-flex;
+}
+
+.app-sidebar__personality-chevron {
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: default;
 }
 
 .app-sidebar__personality-search {
   width: 100%;
-  padding: 5px 8px 5px 26px;
+  padding: 5px 26px 5px 26px;
   border-radius: 5px;
   box-sizing: border-box;
   border: 1px solid var(--border);
@@ -263,8 +304,8 @@
   border-color: var(--accent-mode);
 }
 
-.app-sidebar[data-mode='config'] .app-sidebar__personality-search:focus,
-.app-sidebar[data-mode='config'] .app-sidebar__personality-search:focus-visible {
+.app-sidebar[data-mode="config"] .app-sidebar__personality-search:focus,
+.app-sidebar[data-mode="config"] .app-sidebar__personality-search:focus-visible {
   border-color: var(--accent-app, var(--accent));
 }
 
@@ -467,6 +508,93 @@
   cursor: pointer;
 }
 
+/* Touch only: long-press selects threads, so suppress the text-selection/callout menu there.
+   Desktop keeps normal text selection. */
+@media (hover: none), (pointer: coarse) {
+  .app-sidebar__pinned-thread {
+    -webkit-touch-callout: none;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+}
+
+.app-sidebar__pinned-thread--ref-selected {
+  border-color: var(--accent);
+  background: var(--accent-bg);
+}
+
+.app-sidebar__ref-check {
+  margin-left: auto;
+  flex: 0 0 auto;
+  width: 16px;
+  height: 16px;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+  color: #fff;
+}
+
+.app-sidebar__ref-check--on {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.app-sidebar__select-label--mobile {
+  display: none;
+}
+
+/* Matches the app's mobile-nav breakpoint (AppLayoutComponent: desktop starts at 1024px). */
+@media (max-width: 1023px) {
+  .app-sidebar__select-label--desktop {
+    display: none;
+  }
+
+  .app-sidebar__select-label--mobile {
+    display: inline;
+  }
+}
+
+.app-sidebar__ref-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-top: 1px solid var(--border);
+  background: var(--bg-secondary, var(--bg-base));
+  font-size: 12px;
+}
+
+.app-sidebar__ref-bar-label {
+  margin-right: auto;
+  color: var(--text-secondary);
+  font-weight: 600;
+}
+
+.app-sidebar__ref-bar-cancel,
+.app-sidebar__ref-bar-confirm {
+  min-height: 36px;
+  padding: 0 14px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.app-sidebar__ref-bar-cancel {
+  background: transparent;
+  color: var(--text-secondary);
+}
+
+.app-sidebar__ref-bar-confirm {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+  font-weight: 700;
+}
+
 .app-sidebar__pinned-thread--active {
   color: var(--accent-light, var(--accent-mode));
   background: var(--thread-active-bg, var(--accent-bg));
@@ -527,6 +655,13 @@
   white-space: nowrap;
 }
 
+.app-sidebar__thread-sandbox {
+  align-items: center;
+  color: var(--color-warning);
+  display: inline-flex;
+  flex-shrink: 0;
+}
+
 .app-sidebar__thread-badge {
   background: var(--color-accent, var(--accent-mode));
   border-radius: 999px;
@@ -540,10 +675,17 @@
   text-align: center;
 }
 
-.app-sidebar__footer-search {
+.app-sidebar__footer {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
   padding: 6px 8px;
   border-top: 1px solid var(--border);
   margin-top: auto;
+}
+
+.app-sidebar__footer-search-icon {
+  align-self: center;
 }
 
 .app-sidebar__palette-launcher {
@@ -572,14 +714,6 @@
   opacity: 0.6;
 }
 
-.app-sidebar__collapse-handle {
-  position: absolute;
-  right: -11px;
-  top: 50%;
-  transform: translateY(-50%);
-  z-index: 2;
-}
-
 .app-sidebar__icon-btn {
   display: inline-flex;
   align-items: center;
@@ -604,13 +738,6 @@
   }
 }
 
-.app-sidebar__edge-toggle {
-  width: 22px;
-  height: 44px;
-  background: var(--bg-secondary, var(--bg-elevated));
-  border: 1px solid var(--border);
-}
-
 @media (max-width: 1023px) {
   .app-sidebar {
     box-shadow: 0 12px 30px rgb(0 0 0 / 0.3);
@@ -619,18 +746,10 @@
     overflow: hidden;
   }
 
-  .app-sidebar__collapse-handle {
-    display: none;
-  }
-
   .app-sidebar__personality-search,
   .app-sidebar__personality-option,
   .app-sidebar__palette-launcher-label {
     font-size: 1rem;
-  }
-
-  .app-sidebar:not(.app-sidebar--collapsed) .app-sidebar__collapse-handle {
-    right: -14px;
   }
 
   .app-sidebar--collapsed {
@@ -643,4 +762,40 @@
   .app-sidebar {
     max-width: min(90vw, 300px);
   }
+}
+
+.app-sidebar__thread-row {
+  position: relative;
+}
+
+/* Keep the row's own content (name, shield, unread badge) clear of the ⋮ button that appears on hover. */
+.app-sidebar__thread-row .app-sidebar__pinned-thread {
+  padding-right: 32px;
+}
+
+.app-sidebar__thread-menu {
+  position: absolute;
+  right: 4px;
+  /* Centred on the row without a transform: a transformed ancestor would make the menu's
+     position: fixed relative to this box instead of the viewport. The button is 24px tall. */
+  top: calc(50% - 12px);
+  opacity: 0;
+}
+
+.app-sidebar__thread-row:hover .app-sidebar__thread-menu,
+.app-sidebar__thread-row:focus-within .app-sidebar__thread-menu,
+.app-sidebar__thread-row--menu-open .app-sidebar__thread-menu {
+  opacity: 1;
+}
+
+/* Touch has no hover: keep the button reachable. */
+@media (hover: none) {
+  .app-sidebar__thread-menu {
+    opacity: 1;
+  }
+}
+
+/* Lift the row whose menu is open above the rows below it. */
+.app-sidebar__thread-row--menu-open {
+  z-index: 5;
 }

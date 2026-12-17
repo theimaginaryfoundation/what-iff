@@ -1,8 +1,8 @@
 import type { Locator, Page } from '@playwright/test';
 import { AppShell } from './app-shell.page';
 
-/** Sidebar association filters for memories (All / Global). */
-export type MemoryFilter = 'All' | 'Global';
+/** Sidebar association filters for memories (All / User). */
+export type MemoryFilter = 'All' | 'User';
 
 /**
  * Memories list (`/memories`) — features/memory/memories-list-tab under the
@@ -62,7 +62,6 @@ export class MemoriesPage {
   /** `query` is an optional leading-`?` query string, for deep-linking (e.g. `?status=inactive`). */
   async navigateTo(query = ''): Promise<void> {
     await this.page.goto(`/memories${query}`);
-    await this.shell.dismissAnnouncementIfPresent();
   }
 
   readonly heading: Locator;
@@ -97,7 +96,7 @@ export class MemoriesPage {
 
   readonly filtersRow: Locator;
 
-  /** @deprecated Level chip row removed — use filtersRow / sidebar All·Global. */
+  /** @deprecated Level chip row removed — use filtersRow / sidebar All·User. */
   get toolbar(): Locator {
     return this.filtersRow;
   }
@@ -156,7 +155,7 @@ export class MemoriesPage {
   }
 
   async filterBy(filter: MemoryFilter): Promise<void> {
-    const name = filter === 'All' ? 'Show all memories' : 'Show global memories only';
+    const name = filter === 'All' ? 'Show all memories' : 'Show user memories only';
     await this.page.getByRole('button', { name, exact: true }).click();
   }
 
@@ -301,19 +300,23 @@ export class MemoriesPage {
     await this.bulkBar.getByRole('button', { name: 'Delete', exact: true }).click();
   }
 
+  /**
+   * Moves the selection to a personality (or User) from the bulk Move menu. Each memory is its own
+   * POST /memory/{id}/scope; the menu closes once every one has finished, so that is what to wait on.
+   */
   async bulkMove(destination: string): Promise<void> {
-    const patched = this.page.waitForResponse(
-      r => r.request().method() === 'POST' && r.url().includes('/api/memory/batch/patch') && r.ok(),
+    const moved = this.page.waitForResponse(
+      r => r.request().method() === 'POST' && r.url().includes('/api/memory/') && r.url().endsWith('/scope'),
+      { timeout: 15_000 },
     );
     await this.bulkBar.getByRole('button', { name: 'Move', exact: true }).click();
-    await this.page
-      .getByRole('dialog', { name: 'Move memories' })
-      .getByRole('button', {
-        name: destination,
-        exact: true,
-      })
-      .click();
-    await patched;
+    const menu = this.page.getByRole('dialog', { name: 'Move memories' });
+    await menu.getByRole('button', { name: destination, exact: true }).click();
+    const response = await moved;
+    if (!response.ok()) {
+      throw new Error(`bulk move: POST ${response.url()} answered ${response.status()}: ${await response.text()}`);
+    }
+    await menu.waitFor({ state: 'hidden', timeout: 15_000 });
   }
 
   // --- pagination ----------------------------------------------------------

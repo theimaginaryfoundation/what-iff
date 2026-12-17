@@ -11,6 +11,7 @@ import (
 	"github.com/gorilla/mux"
 	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/handlerutils"
+	"github.com/theimaginaryfoundation/what-iff/internal/metering"
 	"github.com/theimaginaryfoundation/what-iff/internal/middleware"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 )
@@ -59,6 +60,7 @@ func (h *Handler) SendChatMessage(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) handleWebhookUserMode(w http.ResponseWriter, ctx context.Context, req models.WebhookChatMessageRequest, chatID uuid.UUID) {
+	ctx = metering.WithTurnSource(ctx, metering.TurnSourceWebhook)
 	response, err := h.agent.HandleUserMessage(ctx, models.ChatMessage{
 		ChatID:      chatID,
 		Message:     req.Message,
@@ -70,6 +72,12 @@ func (h *Handler) handleWebhookUserMode(w http.ResponseWriter, ctx context.Conte
 	if err != nil {
 		if errors.Is(err, datastore.ErrChatNotFound) {
 			handlerutils.RespondWithError(w, h.logger, http.StatusNotFound, handlerutils.CodeNotSet, "Chat not found", nil)
+			return
+		}
+		if handlerutils.RespondIfPlanLimited(w, h.logger, err) {
+			return
+		}
+		if handlerutils.RespondIfModerationRefused(w, h.logger, err) {
 			return
 		}
 		handlerutils.RespondWithError(w, h.logger, http.StatusInternalServerError, handlerutils.CodeNotSet, "Failed to process webhook user message", err)
@@ -112,7 +120,7 @@ func (h *Handler) handleWebhookAssistantMode(w http.ResponseWriter, ctx context.
 }
 
 func (h *Handler) handleWebhookBackgroundMode(w http.ResponseWriter, ctx context.Context, req models.WebhookChatMessageRequest, chatID uuid.UUID) {
-	response, err := h.agent.HandleAgentJobPromptAsync(ctx, chatID, req.Message, nil, nil)
+	response, err := h.agent.HandleAgentJobPromptAsync(ctx, chatID, req.Message, req.ModelID, nil)
 	if err != nil {
 		if errors.Is(err, datastore.ErrChatNotFound) {
 			handlerutils.RespondWithError(w, h.logger, http.StatusNotFound, handlerutils.CodeNotSet, "Chat not found", nil)

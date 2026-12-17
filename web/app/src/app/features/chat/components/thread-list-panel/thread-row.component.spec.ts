@@ -1,9 +1,11 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideZonelessChangeDetection } from '@angular/core';
 import { provideHttpClient, withXhr } from '@angular/common/http';
+import { provideRouter } from '@angular/router';
 
 import { Chat } from '../../../../core/models/chat.model';
 import { Personality } from '../../../../core/models/personality.model';
+import { ContextPanelService } from '../../services/context-panel.service';
 import { ThreadRowComponent } from './thread-row.component';
 
 function makeChat(overrides: Partial<Chat> = {}): Chat {
@@ -35,7 +37,7 @@ describe('ThreadRowComponent', () => {
 
     it('emits select when row main button clicked', () => {
         const values: string[] = [];
-        component.select.subscribe(id => values.push(id));
+        component.selectThread.subscribe(id => values.push(id));
 
         const button = fixture.nativeElement.querySelector('.thread-row__main') as HTMLButtonElement;
         button.click();
@@ -45,7 +47,7 @@ describe('ThreadRowComponent', () => {
 
     it('emits select when non-interactive row area clicked', () => {
         const values: string[] = [];
-        component.select.subscribe(id => values.push(id));
+        component.selectThread.subscribe(id => values.push(id));
 
         const row = fixture.nativeElement.querySelector('.thread-row') as HTMLTableRowElement;
         row.dispatchEvent(new MouseEvent('click', { bubbles: true }));
@@ -85,6 +87,15 @@ describe('ThreadRowComponent', () => {
         expect(deleteButton.getAttribute('aria-label')).toBe('Delete thread Alpha');
         deleteButton.click();
         expect(ids).toEqual(['a']);
+    });
+
+    it('does not emit deleteThread on Shift+F10 (the context-menu key)', () => {
+        const ids: string[] = [];
+        component.deleteThread.subscribe(t => ids.push(t.id));
+
+        const main = fixture.nativeElement.querySelector('.thread-row__main') as HTMLButtonElement;
+        main.dispatchEvent(new KeyboardEvent('keydown', { key: 'F10', shiftKey: true, bubbles: true }));
+        expect(ids).toEqual([]);
     });
 
     it('renders delete in archived view', () => {
@@ -127,11 +138,32 @@ describe('ThreadRowComponent', () => {
         expect(badge?.textContent?.trim()).toBe('4');
     });
 
+    it('renders the unread badge as its own button outside the open-thread button', () => {
+        fixture.componentRef.setInput('thread', makeChat({ id: 'a', name: 'Alpha', unread_count: 4 }));
+        fixture.detectChanges();
+
+        const badge = fixture.nativeElement.querySelector('.thread-row__badge') as HTMLButtonElement;
+        expect(badge.tagName).toBe('BUTTON');
+        expect(badge.closest('.thread-row__main')).toBeNull();
+        expect(badge.getAttribute('aria-label')).toBe('4 unread replies, open thread');
+    });
+
+    it('opens the thread when the unread badge is clicked', () => {
+        const selected: string[] = [];
+        component.selectThread.subscribe(id => selected.push(id));
+        fixture.componentRef.setInput('thread', makeChat({ id: 'a', name: 'Alpha', unread_count: 4 }));
+        fixture.detectChanges();
+
+        (fixture.nativeElement.querySelector('.thread-row__badge') as HTMLButtonElement).click();
+
+        expect(selected).toEqual(['a']);
+    });
+
     it('renders an unchecked select checkbox and emits toggleSelect without navigating', () => {
         const toggled: string[] = [];
         const selected: string[] = [];
         component.toggleSelect.subscribe(id => toggled.push(id));
-        component.select.subscribe(id => selected.push(id));
+        component.selectThread.subscribe(id => selected.push(id));
 
         const checkbox = fixture.nativeElement.querySelector('.thread-row__select') as HTMLInputElement;
         expect(checkbox.checked).toBe(false);
@@ -174,5 +206,54 @@ describe('ThreadRowComponent', () => {
         expect(name.textContent?.trim()).toBe('Aurex');
         expect(avatarFallback.textContent?.trim()).toBe('A');
         expect(personalityContent.style.getPropertyValue('--thread-persona-accent').trim()).toBe('#123456');
+    });
+
+    it('toggles the thread as a composer context chip without opening it', () => {
+        const selected: string[] = [];
+        component.selectThread.subscribe(id => selected.push(id));
+        const contextPanel = TestBed.inject(ContextPanelService);
+        const button = fixture.nativeElement.querySelector('.thread-row__context') as HTMLButtonElement;
+
+        expect(button.getAttribute('aria-label')).toBe('Attach thread Alpha to your next message');
+        expect(button.getAttribute('aria-pressed')).toBe('false');
+
+        button.click();
+        fixture.detectChanges();
+
+        expect(contextPanel.composerThreadReferences().map(t => t.id)).toEqual(['a']);
+        expect(button.getAttribute('aria-pressed')).toBe('true');
+        expect(button.classList).toContain('thread-row__context--on');
+        expect(selected).toEqual([]);
+
+        button.click();
+        fixture.detectChanges();
+
+        expect(contextPanel.composerThreadReferences()).toEqual([]);
+        expect(button.getAttribute('aria-pressed')).toBe('false');
+    });
+});
+
+describe('ThreadRowComponent automations', () => {
+    it('renders each automation in the job cell with its status, link and when-line', async () => {
+        await TestBed.configureTestingModule({
+            imports: [ThreadRowComponent],
+            providers: [provideZonelessChangeDetection(), provideHttpClient(withXhr()), provideRouter([])],
+        }).compileComponents();
+        const fixture = TestBed.createComponent(ThreadRowComponent);
+        fixture.componentRef.setInput('thread', makeChat({ id: 'a', name: 'Alpha' }));
+        fixture.componentRef.setInput('showJobColumn', true);
+        fixture.componentRef.setInput('automations', [
+            { chatId: 'a', name: 'Relay · #general', statusText: 'Live', tone: 'success', link: ['/integrations'], when: 'Last post 5m ago' },
+            { chatId: 'a', name: 'Relay · #ops', statusText: 'Broken', tone: 'danger', link: ['/integrations'] },
+        ]);
+        fixture.detectChanges();
+
+        const cell = fixture.nativeElement.querySelector('.thread-row__job') as HTMLElement;
+        const names = Array.from(cell.querySelectorAll('.thread-row__job-name')).map(a => a.textContent?.trim());
+        expect(names).toEqual(['Relay · #general', 'Relay · #ops']);
+        const tones = Array.from(cell.querySelectorAll('.thread-row__job-status')).map(s => s.getAttribute('data-tone'));
+        expect(tones).toEqual(['success', 'danger']);
+        expect(cell.querySelector('.thread-row__job-name')!.getAttribute('href')).toBe('/integrations');
+        expect(cell.querySelectorAll('.thread-row__job-when').length).toBe(1);
     });
 });

@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, ViewChild, computed, effect, inject, signal } from '@angular/core';
-import { Router } from '@angular/router';
+import { Router, RouterLink } from '@angular/router';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { firstValueFrom, switchMap, takeWhile, timer } from 'rxjs';
 
@@ -9,17 +9,22 @@ import {
   AccountImportProgress,
   AccountImportResult,
   AccountImportSelection,
+  TERMINAL_JOB_STATES,
 } from '../../core/services/account-export.service';
 import { ConfirmationService } from '../../core/services/confirmation.service';
+import { PersonalityService } from '../../core/services/personality.service';
 import { AccountArchiveService, ArchiveContents } from './account-archive.service';
 import { ChatImportModalComponent } from '../chat/components/chat-import-modal/chat-import-modal.component';
 import { XIconComponent } from '../../shared/ui/icons/icons';
 import { ExportDeliveryService } from '../../extensions/export-delivery.service';
+import { TooltipDirective } from '../../shared/ui/tooltip/tooltip.directive';
+import { CheckboxComponent } from '../../shared/ui/checkbox/checkbox.component';
+import { FilesExportCardComponent } from './files-export-card.component';
+import { MemoryBulkImportDialogComponent } from '../memory/components/memory-bulk-import-dialog.component';
+import { MemoryPersonalityOption } from '../memory/components/memory-form.component';
 
 type ExportPhase = 'idle' | 'queued' | 'building' | 'uploading' | 'complete' | 'failed';
 type ImportPhase = 'idle' | 'inspecting' | 'review' | 'queued' | 'uploading' | 'validating' | 'importing' | 'complete' | 'failed';
-
-const TERMINAL_JOB_STATES = ['complete', 'failed', 'cancelled'];
 
 /**
  * The unified Import & Export ("your data") screen. Account export + restore-from-export, promoted
@@ -30,7 +35,15 @@ const TERMINAL_JOB_STATES = ['complete', 'failed', 'cancelled'];
 @Component({
   selector: 'app-data-portability-page',
   standalone: true,
-  imports: [ChatImportModalComponent, XIconComponent],
+  imports: [
+    CheckboxComponent,
+    ChatImportModalComponent,
+    FilesExportCardComponent,
+    MemoryBulkImportDialogComponent,
+    RouterLink,
+    XIconComponent,
+    TooltipDirective,
+  ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './data-portability-page.component.html',
 })
@@ -38,6 +51,7 @@ export class DataPortabilityPageComponent {
   private readonly accountExportService = inject(AccountExportService);
   private readonly archiveService = inject(AccountArchiveService);
   private readonly confirmationService = inject(ConfirmationService);
+  private readonly personalityService = inject(PersonalityService);
   /** Build swap-point: hosted overlays replace the public/local delivery copy. */
   readonly exportDelivery = inject(ExportDeliveryService);
   private readonly destroyRef = inject(DestroyRef);
@@ -69,6 +83,11 @@ export class DataPortabilityPageComponent {
     () => this.selectedPersonalityIds().size === 0 && this.selectedConversationIds().size === 0 && !this.includeMemories(),
   );
 
+  // --- Memories from a spreadsheet (the Memory Manager's CSV import) ---
+  readonly memoryImportOpen = signal(false);
+  /** The import's personality column is checked against these; loaded when the dialog opens. */
+  readonly memoryPersonalities = signal<MemoryPersonalityOption[]>([]);
+
   // --- Activity log ---
   readonly activity = signal<AccountActivityEntry[]>([]);
   private polledImportJobID: string | null = null;
@@ -85,6 +104,24 @@ export class DataPortabilityPageComponent {
       this.importMessage.set('Checking your account import…');
       this.pollAccountImport(jobID);
     });
+  }
+
+  /** Opens the CSV memory import, with the personalities its rows may name. */
+  openMemoryImport(): void {
+    this.personalityService
+      .listPersonalities(1, 200)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: result => {
+          this.memoryPersonalities.set((result.results ?? []).map(item => ({ id: item.id, label: item.name })));
+          this.memoryImportOpen.set(true);
+        },
+        // Without the list, rows naming a personality are flagged in review; the rest still import.
+        error: () => {
+          this.memoryPersonalities.set([]);
+          this.memoryImportOpen.set(true);
+        },
+      });
   }
 
   /** (Re)loads the recent import/export activity log. Called on load and after each run completes. */
@@ -277,6 +314,8 @@ export class DataPortabilityPageComponent {
           const progress = this.parseImportProgress(job.progress);
           if (job.status === 'complete') {
             this.accountExportService.clearActiveImport();
+            // The restore may have added personalities: refresh the pickers and sidebar filter (#318).
+            this.personalityService.invalidate();
             this.importing.set(false);
             this.importPhase.set('complete');
             this.importResult.set(progress?.result ?? progress ?? {});
@@ -369,6 +408,12 @@ export class DataPortabilityPageComponent {
         return 'Account restore';
       case 'import_failed':
         return 'Account restore failed';
+      case 'files_requested':
+        return 'Files export requested';
+      case 'files_completed':
+        return 'Files export';
+      case 'files_failed':
+        return 'Files export failed';
       default:
         return entry.action;
     }

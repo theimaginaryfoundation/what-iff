@@ -23,6 +23,12 @@ import (
 //     high (trust), or a value refined away from the default.
 //   - reconfirmed=Nx  — the dedupe tally, when the same fact has been observed more than once.
 //   - relevance=0.NN  — the retrieval-time cosine similarity, set only on freshly-queried memories.
+//   - source=external(…) — the memory was learned from someone outside the account in a public
+//     Discord relay thread (models.MemoryProvenanceExternal): unverified, and attributed to its
+//     speaker when known.
+//   - archived(…) — the memory is inactive: archived by the user, retired by a merge, or archived
+//     by an agent with archive_memory (then with the time, ADR 0x036). Only a fetch by id reaches
+//     an archived memory; it is not recalled until the user restores it.
 func FormatMemoryForContext(mem *models.Memory) string {
 	if mem == nil {
 		return ""
@@ -39,5 +45,28 @@ func FormatMemoryForContext(mem *models.Memory) string {
 	if mem.Relevance != nil {
 		meta += fmt.Sprintf(" relevance=%.2f", *mem.Relevance)
 	}
+	if mem.Provenance.IsExternal() {
+		meta += " " + ExternalProvenanceNote(mem.SourceSpeaker)
+	}
+	if mem.Status == models.MemoryStatusInactive && mem.ArchivedAt != nil {
+		meta += fmt.Sprintf(" archived=%s(by an agent; not in active memory until the user restores it)", mem.ArchivedAt.UTC().Format(time.RFC3339))
+	} else if mem.Status == models.MemoryStatusInactive {
+		meta += " archived(not in active memory until the user restores it)"
+	}
 	return fmt.Sprintf("%s [%s]", mem.Content, meta)
+}
+
+// ExternalProvenanceNote is the metadata note an external memory carries in model context: it
+// came from someone outside the account, in a Discord thread, and is unverified. The
+// speaker is the stored display name (already cleaned of the characters that delimit the
+// metadata block), or nil when unknown.
+func ExternalProvenanceNote(speaker *string) string {
+	name := ""
+	if speaker != nil {
+		name = models.CleanSpeakerName(*speaker)
+	}
+	if name == "" {
+		return "source=external(unverified; said by someone in a Discord thread, not by the user)"
+	}
+	return fmt.Sprintf("source=external(unverified; said by %s on Discord, not by the user)", name)
 }

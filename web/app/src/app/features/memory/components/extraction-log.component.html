@@ -1,0 +1,49 @@
+<section class="extraction-log" data-testid="extraction-log">
+  <div class="extraction-log__head">
+    <h3 class="extraction-log__title">
+      <span [uiTooltip]="titleHint">Extraction log</span>
+    </h3>
+    <span class="extraction-log__run" [class.extraction-log__run--warn]="unfinished()">{{ summary() }}</span>
+    @if (log().model) {
+      <span class="extraction-log__model">{{ log().model }}</span>
+    }
+  </div>
+
+  @if (log().outcome) {
+    <p class="extraction-log__outcome">{{ log().outcome }}</p>
+  }
+  @if (log().error) {
+    <p class="extraction-log__error">{{ log().error }}</p>
+  }
+
+  @if (entries().length === 0) {
+    <p class="extraction-log__empty">No tool calls or notes.</p>
+  } @else {
+    <ol class="extraction-log__entries" role="list">
+      @for (entry of entries(); track $index) {
+        <li class="extraction-entry" [attr.data-kind]="entry.kind" [class.extraction-entry--failed]="!!entry.error">
+          <span class="extraction-entry__round" uiTooltip="Round">{{ entry.round }}</span>
+          <span class="extraction-entry__label">{{ label(entry) }}</span>
+          <div class="extraction-entry__body">
+            @if (entry.summary) {
+              <p class="extraction-entry__summary">{{ entry.summary }}</p>
+            }
+            @if (entry.before) {
+              <p class="extraction-entry__before"><span>Was:</span> {{ entry.before }}</p>
+            }
+            @if (entry.error) {
+              <p class="extraction-entry__error">{{ entry.error }}</p>
+            }
+            @if (entry.memory_ids?.length) {
+              <div class="extraction-entry__links">
+                @for (id of entry.memory_ids; track id) {
+                  <button type="button" class="extraction-entry__link" (click)="openMemory.emit(id)">View memory</button>
+                }
+              </div>
+            }
+          </div>
+        </li>
+      }
+    </ol>
+  }
+</section>

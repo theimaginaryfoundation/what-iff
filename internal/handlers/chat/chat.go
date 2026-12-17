@@ -3,6 +3,7 @@ package chat
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -16,6 +17,7 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/middleware"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"github.com/theimaginaryfoundation/what-iff/internal/modeltypes"
+	"github.com/theimaginaryfoundation/what-iff/internal/storage"
 
 	"github.com/google/uuid"
 	"github.com/gorilla/mux"
@@ -35,6 +37,16 @@ type chatUpdateRequest struct {
 	DisabledTools *[]string `json:"disabled_tools,omitempty"`
 	Tags          *[]string `json:"tags,omitempty"`
 	IsFavorite    *bool     `json:"is_favorite,omitempty"`
+	// ContextScope, when set, changes the chat's context scope. Omit to keep it. Only "account" is
+	// accepted on an existing chat: a chat is sandboxed when it is created, never later.
+	ContextScope *string `json:"context_scope,omitempty"`
+	// ReasoningEffort / AgentLoop change the thread's turn settings (ADR 0x026). Omit to keep;
+	// "" clears back to "not set".
+	ReasoningEffort *string `json:"reasoning_effort,omitempty"`
+	AgentLoop       *string `json:"agent_loop,omitempty"`
+	// ContextDepth changes the thread's context depth (ADR 0x056). Omit to keep; "" clears it so
+	// the thread follows its personality.
+	ContextDepth *string `json:"context_depth,omitempty"`
 }
 
 type chatPatchRequest struct {
@@ -54,6 +66,17 @@ type chatPatchRequest struct {
 	ClearActiveMood bool `json:"clear_active_mood,omitempty"`
 	// Archived hides the thread from default lists or restores it when set to false.
 	Archived *bool `json:"archived,omitempty"`
+	// ContextScope changes the chat's context scope. Only "account" is accepted on an existing
+	// chat (leaving the sandbox takes effect on the next turn): a chat is sandboxed when it is
+	// created, never later.
+	ContextScope *string `json:"context_scope,omitempty"`
+	// ReasoningEffort / AgentLoop change the thread's turn settings (ADR 0x026). Omit to keep;
+	// "" clears back to "not set".
+	ReasoningEffort *string `json:"reasoning_effort,omitempty"`
+	AgentLoop       *string `json:"agent_loop,omitempty"`
+	// ContextDepth changes the thread's context depth (ADR 0x056). Omit to keep; "" clears it so
+	// the thread follows its personality.
+	ContextDepth *string `json:"context_depth,omitempty"`
 }
 
 type markChatReadResponse struct {
@@ -90,6 +113,26 @@ func (h *Handler) CreateChat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.Tags = normalizedTags
+	if req.ContextScope != "" {
+		scope, ok := models.ParseContextScope(string(req.ContextScope))
+		if !ok {
+			handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "context_scope must be account or sandbox", nil)
+			return
+		}
+		req.ContextScope = scope
+	}
+	if err := req.TurnSettingValues.Validate(); err != nil {
+		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, err.Error(), nil)
+		return
+	}
+	req.TurnSettingValues = req.TurnSettingValues.Normalized()
+	if err := models.ValidateContextDepth(req.ContextDepth); err != nil {
+		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, err.Error(), nil)
+		return
+	}
+	// disabled_tools is not part of the create API (set it with PATCH); the datastore honours it
+	// only for threads the server creates itself, and gives a new sandbox its own defaults.
+	req.DisabledTools = nil
 
 	// Create chat
 	chat, err := h.ds.CreateChat(r.Context(), userID, req)
@@ -109,7 +152,9 @@ func (h *Handler) CreateChat(w http.ResponseWriter, r *http.Request) {
 		handlerutils.RespondWithError(w, h.logger, http.StatusInternalServerError, handlerutils.CodeNotSet, "Failed to create chat", err)
 		return
 	}
-	if featuregate.IsEntitled(r.Context(), userID) {
+	// A sandbox starts with no connectors: the owner's default-enabled MCP servers would run with
+	// the owner's credentials for whoever can talk in the sandbox. The owner attaches one on purpose.
+	if featuregate.IsEntitled(r.Context(), userID) && !chat.IsSandboxed() {
 		defaultServers, err := h.ds.ListDefaultEnabledMCPServers(r.Context(), userID)
 		if err != nil {
 			h.logger.Warn("failed to list default-enabled mcp servers",
@@ -313,6 +358,12 @@ func (h *Handler) GetChat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Lazy rehydration: opening an imported thread that was restored from the archive is the signal
+	// that the user means to talk in it, so summarize it now (and seed memories) rather than when it
+	// was unarchived, which would run for every thread of a bulk restore. The first turn waits for
+	// the summary (see WaitForThreadRehydration). Archived threads open read-only and never start it.
+	h.startRehydrationIfNeeded(r.Context(), userID, chat)
+
 	handlerutils.RespondWithJSON(w, h.logger, http.StatusOK, chat)
 }
 
@@ -403,10 +454,22 @@ func (h *Handler) PatchChatContext(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	_, err = h.ds.UpdatePersonalityScratchpad(r.Context(), userID, models.Personality{
-		ID:         chat.PersonalityID,
-		Scratchpad: *req.ActiveScratchpad,
-	})
+	if chat.IsSandboxed() {
+		// The personality's scratchpad is shared by every thread of the personality, so a sandbox
+		// saves to its own scratchpad for this personality instead.
+		err = h.ds.UpdateSandboxScratchpad(r.Context(), userID, chat.ID, chat.PersonalityID, *req.ActiveScratchpad)
+	} else {
+		_, err = h.ds.UpdatePersonalityScratchpad(r.Context(), userID, models.Personality{
+			ID:         chat.PersonalityID,
+			Scratchpad: *req.ActiveScratchpad,
+		})
+	}
+	if errors.Is(err, datastore.ErrChatNotSandboxed) {
+		// The thread left the sandbox between the load and the save; saving the sandbox's text to
+		// the personality's scratchpad is not what was asked, so refuse.
+		handlerutils.RespondWithError(w, h.logger, http.StatusConflict, handlerutils.CodeNotSet, "The thread has left the sandbox; reload its context", err)
+		return
+	}
 	if ent.IsNotFound(err) || err == datastore.ErrPersonalityNotFound {
 		handlerutils.RespondWithError(w, h.logger, http.StatusNotFound, handlerutils.CodeNotSet, "Personality not found", err)
 		return
@@ -513,6 +576,17 @@ func (h *Handler) UpdateChat(w http.ResponseWriter, r *http.Request) {
 		// Shallow copy of *existing aliases IsFavorite; nil means "omit" for datastore.
 		updated.IsFavorite = nil
 	}
+	if req.ContextScope != nil {
+		if !h.applyContextScopeChange(w, existing, &updated, *req.ContextScope) {
+			return
+		}
+	}
+	if !h.applyTurnSettingChanges(w, &updated, req.ReasoningEffort, req.AgentLoop) {
+		return
+	}
+	if !h.applyContextDepthChange(w, &updated, req.ContextDepth) {
+		return
+	}
 
 	// Update chat
 	chat, err := h.ds.UpdateChat(r.Context(), userID, updated)
@@ -571,7 +645,7 @@ func (h *Handler) PatchChat(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Must include at least one field to patch.
-	if req.Name == nil && req.LastMessageTime == nil && req.ModelID == nil && req.PersonalityID == nil && req.DisabledTools == nil && req.Tags == nil && req.IsFavorite == nil && req.ActiveMoodID == nil && req.IsAutoMood == nil && !req.ClearActiveMood && req.Archived == nil {
+	if req.Name == nil && req.LastMessageTime == nil && req.ModelID == nil && req.PersonalityID == nil && req.DisabledTools == nil && req.Tags == nil && req.IsFavorite == nil && req.ActiveMoodID == nil && req.IsAutoMood == nil && !req.ClearActiveMood && req.Archived == nil && req.ContextScope == nil && req.ReasoningEffort == nil && req.AgentLoop == nil && req.ContextDepth == nil {
 		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "No fields to update", nil)
 		return
 	}
@@ -652,6 +726,17 @@ func (h *Handler) PatchChat(w http.ResponseWriter, r *http.Request) {
 	if req.Archived != nil {
 		updated.Archived = req.Archived
 	}
+	if req.ContextScope != nil {
+		if !h.applyContextScopeChange(w, existing, &updated, *req.ContextScope) {
+			return
+		}
+	}
+	if !h.applyTurnSettingChanges(w, &updated, req.ReasoningEffort, req.AgentLoop) {
+		return
+	}
+	if !h.applyContextDepthChange(w, &updated, req.ContextDepth) {
+		return
+	}
 
 	chat, err := h.ds.UpdateChat(r.Context(), userID, updated)
 	if ent.IsNotFound(err) || err == datastore.ErrChatNotFound {
@@ -675,35 +760,64 @@ func (h *Handler) PatchChat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Lazy rehydration: when an imported thread is restored (unarchived) for the first time, kick off
-	// background summarization so it has a checkpoint summary + recent-turn window before the user
-	// resumes it. Guarded so it only fires once (empty checkpoint summary) and only for imports.
-	if h.agent != nil && isUnarchiveTransition(existing, req.Archived) && needsRehydration(existing) {
-		h.agent.EnqueueThreadRehydration(r.Context(), userID, chatID)
-	}
-
 	handlerutils.RespondWithJSON(w, h.logger, http.StatusOK, chat)
 }
 
-// isUnarchiveTransition reports whether this PATCH flips the chat from archived to active.
-func isUnarchiveTransition(existing *models.Chat, requested *bool) bool {
-	if requested == nil || *requested {
-		return false // not setting archived=false
+// startRehydrationIfNeeded starts the one-time summary for an unarchived imported thread that has
+// none, and reflects that on chat so the response shows it as pending.
+func (h *Handler) startRehydrationIfNeeded(ctx context.Context, userID uuid.UUID, chat *models.Chat) {
+	if h.agent != nil && needsRehydration(chat) && h.agent.EnqueueThreadRehydration(ctx, userID, chat.ID, false) {
+		chat.RehydrationState = models.RehydrationStatePending
 	}
-	return existing.Archived != nil && *existing.Archived
 }
 
-// needsRehydration reports whether an imported thread still needs its one-time lazy summary.
-func needsRehydration(existing *models.Chat) bool {
-	if existing.Source == nil || *existing.Source == "" {
+// RehydrateChat starts the one-time summary (and memory seeding) for an imported thread right away,
+// for callers that already know the user wants it ready, like the post-import "prepare" picker.
+// It is a no-op for a thread that is archived, not imported, or already summarized or in flight.
+func (h *Handler) RehydrateChat(w http.ResponseWriter, r *http.Request) {
+	userID, ok := middleware.GetUserIDFromContext(r.Context())
+	if !ok {
+		handlerutils.RespondWithError(w, h.logger, http.StatusUnauthorized, handlerutils.CodeNotSet, "Unauthorized", nil)
+		return
+	}
+	chatID, err := uuid.Parse(mux.Vars(r)["id"])
+	if err != nil {
+		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Invalid chat ID", err)
+		return
+	}
+
+	chat, err := h.ds.GetChat(r.Context(), userID, chatID)
+	if ent.IsNotFound(err) || err == datastore.ErrChatNotFound {
+		handlerutils.RespondWithError(w, h.logger, http.StatusNotFound, handlerutils.CodeNotSet, "Chat not found", err)
+		return
+	} else if err != nil {
+		h.logger.Error("failed to get chat for rehydration",
+			zap.String("user_id", userID.String()),
+			zap.String("chat_id", chatID.String()),
+			zap.Error(err))
+		handlerutils.RespondWithError(w, h.logger, http.StatusInternalServerError, handlerutils.CodeNotSet, "Failed to get chat", err)
+		return
+	}
+
+	h.startRehydrationIfNeeded(r.Context(), userID, chat)
+	handlerutils.RespondWithJSON(w, h.logger, http.StatusOK, chat)
+}
+
+// needsRehydration reports whether an imported thread still needs its one-time lazy summary: it is
+// unarchived, was imported, has no checkpoint yet and is not already being summarized or done.
+// The atomic claim in the datastore is authoritative; this just spares plain threads the write.
+func needsRehydration(chat *models.Chat) bool {
+	if chat.Source == nil || *chat.Source == "" {
 		return false
 	}
-	// Already summarized (checkpoint present) or already in-flight/terminal — skip.
-	switch existing.RehydrationState {
-	case models.RehydrationStateProcessing, models.RehydrationStateReady:
+	if chat.Archived != nil && *chat.Archived {
 		return false
 	}
-	return existing.CheckpointSummary == ""
+	switch chat.RehydrationState {
+	case models.RehydrationStatePending, models.RehydrationStateProcessing, models.RehydrationStateReady:
+		return false
+	}
+	return chat.CheckpointSummary == ""
 }
 
 // MarkChatRead marks all unread assistant messages in a chat as read.
@@ -746,6 +860,29 @@ func (h *Handler) MarkChatRead(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// MarkAllChatsRead marks every unread assistant message across all of the
+// caller's chats (archived included) as read in one all-or-nothing update.
+func (h *Handler) MarkAllChatsRead(w http.ResponseWriter, r *http.Request) {
+	userID, ok := middleware.GetUserIDFromContext(r.Context())
+	if !ok {
+		handlerutils.RespondWithError(w, h.logger, http.StatusUnauthorized, handlerutils.CodeNotSet, "Unauthorized", nil)
+		return
+	}
+
+	updatedCount, err := h.ds.MarkAllChatMessagesRead(r.Context(), userID)
+	if err != nil {
+		h.logger.Error("failed to mark all chats read",
+			zap.String("user_id", userID.String()),
+			zap.Error(err))
+		handlerutils.RespondWithError(w, h.logger, http.StatusInternalServerError, handlerutils.CodeNotSet, "Failed to mark all chats as read", err)
+		return
+	}
+
+	handlerutils.RespondWithJSON(w, h.logger, http.StatusOK, markChatReadResponse{
+		UpdatedCount: updatedCount,
+	})
+}
+
 // DeleteChat deletes a chat and all its messages
 func (h *Handler) DeleteChat(w http.ResponseWriter, r *http.Request) {
 	userID, ok := middleware.GetUserIDFromContext(r.Context())
@@ -768,6 +905,17 @@ func (h *Handler) DeleteChat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// The cascade below deletes the chat's attachment rows without touching the object store, so
+	// read them first and release their objects afterwards. A failed read only leaves the
+	// objects orphaned; it must not block the delete.
+	attachments, err := h.ds.ListChatFileAttachmentObjectRefs(r.Context(), userID, chatID)
+	if err != nil {
+		h.logger.Warn("failed to list chat attachments for object cleanup",
+			zap.String("user_id", userID.String()),
+			zap.String("chat_id", chatID.String()),
+			zap.Error(err))
+	}
+
 	// Delete chat
 	err = h.ds.DeleteChat(r.Context(), userID, chatID)
 	if ent.IsNotFound(err) || err == datastore.ErrChatNotFound {
@@ -781,6 +929,8 @@ func (h *Handler) DeleteChat(w http.ResponseWriter, r *http.Request) {
 		handlerutils.RespondWithError(w, h.logger, http.StatusInternalServerError, handlerutils.CodeNotSet, "Failed to delete chat", err)
 		return
 	}
+
+	storage.ReleaseAttachmentObjects(context.WithoutCancel(r.Context()), h.logger, h.objectStore(), h.ds, userID, attachments)
 
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -863,30 +1013,65 @@ func (h *Handler) GetAvailableRituals(w http.ResponseWriter, r *http.Request) {
 		handlerutils.RespondWithError(w, h.logger, http.StatusInternalServerError, handlerutils.CodeNotSet, "Failed to get available rituals", err)
 		return
 	}
-	// If caller requested only hotkey rituals, include system rituals that have user bindings
-	if filters.HasHotkeys != nil && *filters.HasHotkeys {
-		systemR := agent.ListSystemRituals(time.Now().UTC())
-
-		bindings, bErr := h.ds.GetSystemBindingsForUser(r.Context(), userID)
-		if bErr == nil && len(bindings) > 0 {
-			bmap := make(map[uuid.UUID]string, len(bindings))
-			for _, b := range bindings {
-				if b.Hotkeys != "" {
-					bmap[b.RitualID] = b.Hotkeys
-				}
-			}
-			for _, sr := range systemR {
-				if hk, ok := bmap[sr.ID]; ok {
-					rit := sr
-					rit.Hotkeys = hk
-					ritualsPage.Results = append(ritualsPage.Results, rit)
-					ritualsPage.TotalCount++
-				}
-			}
-		} else if bErr != nil {
-			h.logger.Warn("failed to load system ritual bindings", zap.Error(bErr))
-		}
-	}
-
 	handlerutils.RespondWithJSON(w, h.logger, http.StatusOK, ritualsPage)
+}
+
+// applyContextScopeChange validates a context_scope sent on PUT or PATCH and marks it as an
+// explicit change. A chat can leave the sandbox (account) at any time; it can only be sandboxed
+// when it is created, because a thread that has already read the account would carry what it
+// read into the sandbox. When it returns false the response has been written.
+func (h *Handler) applyContextScopeChange(w http.ResponseWriter, existing *models.Chat, updated *models.Chat, raw string) bool {
+	scope, ok := models.ParseContextScope(raw)
+	if !ok {
+		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "context_scope must be account or sandbox", nil)
+		return false
+	}
+	if scope == models.ContextScopeSandbox && !existing.IsSandboxed() {
+		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "A thread can only be sandboxed when it is created; start a new sandboxed thread instead", nil)
+		return false
+	}
+	updated.ContextScope = scope
+	updated.SetContextScope = true
+	return true
+}
+
+// applyTurnSettingChanges applies reasoning_effort / agent_loop sent on PUT or PATCH (ADR 0x026)
+// and marks each as an explicit change. Nil leaves a setting alone; "" clears it. When it returns
+// false the response has been written.
+func (h *Handler) applyTurnSettingChanges(w http.ResponseWriter, updated *models.Chat, effort, loop *string) bool {
+	if effort != nil {
+		value, _, ok := models.ParseReasoningEffortUpdate(effort)
+		if !ok {
+			handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "reasoning_effort must be one of off, low, medium, high (or empty to clear)", nil)
+			return false
+		}
+		updated.ReasoningEffort = value
+		updated.SetReasoningEffort = true
+	}
+	if loop != nil {
+		value, _, ok := models.ParseAgentLoopUpdate(loop)
+		if !ok {
+			handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "agent_loop must be standard or advanced (or empty to clear)", nil)
+			return false
+		}
+		updated.AgentLoop = value
+		updated.SetAgentLoop = true
+	}
+	return true
+}
+
+// applyContextDepthChange applies context_depth sent on PUT or PATCH (ADR 0x056) and marks it as an
+// explicit change. Nil leaves it alone; "" clears it. When it returns false the response has been
+// written.
+func (h *Handler) applyContextDepthChange(w http.ResponseWriter, updated *models.Chat, depth *string) bool {
+	value, set, ok := models.ParseContextDepthUpdate(depth)
+	if !ok {
+		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "context_depth must be standard or extended (or empty to clear)", nil)
+		return false
+	}
+	if set {
+		updated.ContextDepth = value
+		updated.SetContextDepth = true
+	}
+	return true
 }

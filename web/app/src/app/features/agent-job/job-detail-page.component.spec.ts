@@ -5,13 +5,16 @@ import { ActivatedRoute, Router } from '@angular/router';
 import { NEVER, of, throwError } from 'rxjs';
 
 import { AgentJob } from '../../core/models/agent-job.model';
-import { Ritual } from '../../core/models/ritual.model';
+import { Ritual, RITUAL_SKILL_FIELD_DEFAULTS } from '../../core/models/ritual.model';
 import { AgentJobService } from '../../core/services/agent-job.service';
+import { AuthService } from '../../core/services/auth.service';
 import { ChatService } from '../../core/services/chat.service';
 import { ConfirmationService } from '../../core/services/confirmation.service';
 import { ModelService } from '../../core/services/model.service';
 import { PersonalityService } from '../../core/services/personality.service';
 import { RitualService } from '../../core/services/ritual.service';
+import { By } from '@angular/platform-browser';
+import { JobFormComponent } from './components/job-form.component';
 import { JobDetailPageComponent } from './job-detail-page.component';
 
 describe('JobDetailPageComponent', () => {
@@ -21,7 +24,9 @@ describe('JobDetailPageComponent', () => {
     let modelService: Pick<MockedObject<ModelService>, 'getModels'>;
     let personalityService: Pick<MockedObject<PersonalityService>, 'listPersonalities'>;
     let ritualService: Pick<MockedObject<RitualService>, 'listRituals'>;
+    let authService: { getUserProfile: ReturnType<typeof vi.fn> };
     let router: { navigate: ReturnType<typeof vi.fn> };
+    let confirmation: { confirm: Mock };
     let route: {
         snapshot: {
             paramMap: {
@@ -48,6 +53,7 @@ describe('JobDetailPageComponent', () => {
     };
 
     const ritual: Ritual = {
+        ...RITUAL_SKILL_FIELD_DEFAULTS,
         id: 'ritual-1',
         name: 'Daily brief',
         description: 'Prepare a brief',
@@ -83,8 +89,11 @@ describe('JobDetailPageComponent', () => {
         ritualService = {
             listRituals: vi.fn().mockName("RitualService.listRituals")
         } as unknown as Pick<MockedObject<RitualService>, 'listRituals' | never>;
-        const confirmation = {
+        confirmation = {
             confirm: vi.fn().mockName("ConfirmationService.confirm")
+        };
+        authService = {
+            getUserProfile: vi.fn().mockName("AuthService.getUserProfile").mockReturnValue(of({ id: 'user-1', username: 'u', email: 'u@example.com', created_at: '', updated_at: '' }))
         };
         router = {
             navigate: vi.fn().mockName("Router.navigate")
@@ -107,6 +116,7 @@ describe('JobDetailPageComponent', () => {
                 { provide: PersonalityService, useValue: personalityService },
                 { provide: RitualService, useValue: ritualService },
                 { provide: ConfirmationService, useValue: confirmation },
+                { provide: AuthService, useValue: authService },
                 { provide: Router, useValue: router },
                 { provide: ActivatedRoute, useValue: route },
             ],
@@ -138,13 +148,33 @@ describe('JobDetailPageComponent', () => {
         const host = fixture.nativeElement as HTMLElement;
 
         expect(host.textContent).toContain('Morning summary');
-        expect(host.textContent).toContain('Status: active');
-        expect(host.textContent).toContain('Open chat');
+        expect(host.textContent).toContain('Status: Active');
+        expect(host.textContent).toContain('Open thread');
         expect(host.textContent).toContain('Run now');
         expect(host.textContent).toContain('Pause');
         expect(host.textContent).toContain('No attached skills.');
         expect(host.querySelector('app-job-form')).not.toBeNull();
         expect(host.querySelector('app-job-run-history')).not.toBeNull();
+    });
+
+    it('explains a recurring job the scheduler paused, and not a plain pause', () => {
+        agentJobService.getAgentJob.mockReturnValue(of({
+            ...job,
+            status: 'paused',
+            last_error: 'failed to compute next_run_at: invalid cron schedule',
+        }));
+        fixture.detectChanges();
+        const host = fixture.nativeElement as HTMLElement;
+        expect(host.textContent).toContain('Status: Paused: schedule error');
+        expect(host.textContent).toContain("Paused: couldn't schedule the next run. invalid cron schedule");
+
+        fixture.destroy();
+        fixture = TestBed.createComponent(JobDetailPageComponent);
+        agentJobService.getAgentJob.mockReturnValue(of({ ...job, status: 'paused', last_error: null }));
+        fixture.detectChanges();
+        const plain = fixture.nativeElement as HTMLElement;
+        expect(plain.textContent).toContain('Status: Paused');
+        expect(plain.textContent).not.toContain("couldn't schedule");
     });
 
     it('opens the associated chat after a successful run-now trigger', () => {
@@ -170,7 +200,7 @@ describe('JobDetailPageComponent', () => {
         expect(host.textContent).toContain('Daily brief');
         expect(host.textContent).toContain('+ Weekly review');
         expect(host.textContent).not.toContain('No attached skills.');
-        expect(host.textContent).not.toContain('Open chat');
+        expect(host.textContent).not.toContain('Open thread');
         expect(host.textContent).not.toContain('Run now');
         expect(host.textContent).not.toContain('Pause');
         expect(host.textContent).not.toContain('Resume');
@@ -187,5 +217,167 @@ describe('JobDetailPageComponent', () => {
         expect(host.textContent).not.toContain('Run now');
         expect(host.querySelector('app-job-form')).not.toBeNull();
         expect(host.querySelector('app-job-run-history')).toBeNull();
+    });
+
+    it('sends turn settings on create only when the form sets them', () => {
+        route.snapshot.paramMap.get.mockReturnValue('new');
+        agentJobService.createAgentJob.mockReturnValue(of(job));
+        fixture.detectChanges();
+        const base = { prompt: 'Summarize', schedule_input: 'every day at 9am', timezone: 'UTC' };
+
+        fixture.componentInstance.save({ ...base, reasoning_effort: 'high', agent_loop: 'advanced' });
+        expect(agentJobService.createAgentJob).toHaveBeenLastCalledWith(
+            expect.objectContaining({ reasoning_effort: 'high', agent_loop: 'advanced' }),
+        );
+
+        fixture.componentInstance.save({ ...base, reasoning_effort: '', agent_loop: '' });
+        const request = agentJobService.createAgentJob.mock.lastCall![0];
+        expect(request).not.toHaveProperty('reasoning_effort');
+        expect(request).not.toHaveProperty('agent_loop');
+    });
+
+    describe('create-mode timezone default', () => {
+        const formTimezone = (): string =>
+            (fixture.nativeElement.querySelector('input[name="timezone"]') as HTMLInputElement).value;
+
+        const mockBrowserTimezone = (timeZone: string | undefined): void => {
+            vi.spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions').mockReturnValue({ timeZone } as unknown as Intl.ResolvedDateTimeFormatOptions);
+        };
+
+        beforeEach(() => {
+            route.snapshot.paramMap.get.mockReturnValue('new');
+        });
+
+        afterEach(() => {
+            vi.restoreAllMocks();
+        });
+
+        it("defaults to the user's saved timezone", async () => {
+            authService.getUserProfile.mockReturnValue(of({ id: 'user-1', timezone: 'Asia/Tokyo' }));
+            fixture.detectChanges();
+            await fixture.whenStable();
+            fixture.detectChanges();
+
+            expect(fixture.componentInstance.job()?.timezone).toBe('Asia/Tokyo');
+            expect(formTimezone()).toBe('Asia/Tokyo');
+        });
+
+        it('falls back to the browser timezone when none is saved', async () => {
+            mockBrowserTimezone('Europe/Berlin');
+            fixture.detectChanges();
+            await fixture.whenStable();
+            fixture.detectChanges();
+
+            expect(fixture.componentInstance.job()?.timezone).toBe('Europe/Berlin');
+            expect(formTimezone()).toBe('Europe/Berlin');
+        });
+
+        it('falls back to the browser timezone when the profile cannot be loaded', async () => {
+            mockBrowserTimezone('Europe/Berlin');
+            authService.getUserProfile.mockReturnValue(throwError(() => new Error('offline')));
+            fixture.detectChanges();
+            await fixture.whenStable();
+            fixture.detectChanges();
+
+            expect(fixture.componentInstance.job()?.timezone).toBe('Europe/Berlin');
+        });
+
+        it('falls back to UTC when neither is available', async () => {
+            mockBrowserTimezone(undefined);
+            fixture.detectChanges();
+            await fixture.whenStable();
+            fixture.detectChanges();
+
+            expect(fixture.componentInstance.job()?.timezone).toBe('UTC');
+            expect(formTimezone()).toBe('UTC');
+        });
+    });
+
+    describe('job parameters (ADR 0x044)', () => {
+        const paramJob: AgentJob = {
+            ...job,
+            prompt: 'News on {{topics}}',
+            status: 'needs_values',
+            parameters: [{ name: 'topics', label: 'Topics', type: 'list', format: 'bullets' }],
+            parameter_values: {},
+            missing_parameters: ['topics'],
+        };
+
+        beforeEach(() => {
+            agentJobService.getAgentJob.mockReturnValue(of(paramJob));
+        });
+
+        it('shows the needs-setup notice and hides Run now and Resume', () => {
+            fixture.detectChanges();
+            const host = fixture.nativeElement as HTMLElement;
+            expect(host.textContent).toContain('Needs setup: Topics has no value');
+            expect(host.textContent).not.toContain('Run now');
+            expect(host.textContent).not.toContain('Resume');
+            expect(host.querySelector('app-job-parameters')).not.toBeNull();
+        });
+
+        it('warns before saving with missing values and saves only when confirmed', async () => {
+            agentJobService.updateAgentJob.mockReturnValue(of(paramJob));
+            fixture.detectChanges();
+            const payload = {
+                prompt: paramJob.prompt,
+                schedule_input: paramJob.schedule_input,
+                parameters: paramJob.parameters,
+                parameter_values: {},
+            };
+
+            confirmation.confirm.mockResolvedValue(false);
+            await fixture.componentInstance.save(payload);
+            expect(confirmation.confirm).toHaveBeenLastCalledWith(expect.objectContaining({
+                title: 'Some parameters have no value',
+                confirmText: 'Save anyway',
+                cancelText: 'Back to editing',
+            }));
+            expect(agentJobService.updateAgentJob).not.toHaveBeenCalled();
+
+            confirmation.confirm.mockResolvedValue(true);
+            await fixture.componentInstance.save(payload);
+            expect(agentJobService.updateAgentJob).toHaveBeenCalledWith('job-1', expect.objectContaining({ parameters: paramJob.parameters }));
+        });
+
+        it('saves without asking when every parameter has a value', async () => {
+            agentJobService.updateAgentJob.mockReturnValue(of(paramJob));
+            fixture.detectChanges();
+            await fixture.componentInstance.save({
+                prompt: paramJob.prompt,
+                parameters: paramJob.parameters,
+                parameter_values: { topics: ['AI'] },
+            });
+            expect(confirmation.confirm).not.toHaveBeenCalled();
+            expect(agentJobService.updateAgentJob).toHaveBeenCalled();
+        });
+
+        it('asks before leaving a job that needs values', async () => {
+            fixture.detectChanges();
+            confirmation.confirm.mockResolvedValue(false);
+            await expect(fixture.componentInstance.confirmLeave()).resolves.toBe(false);
+            expect(confirmation.confirm).toHaveBeenCalledWith(expect.objectContaining({
+                title: 'This job needs setup',
+                cancelText: 'Stay and fill them in',
+            }));
+        });
+
+        it('lets the user leave a complete job with no edits without asking', async () => {
+            agentJobService.getAgentJob.mockReturnValue(of(job));
+            fixture.detectChanges();
+            await expect(fixture.componentInstance.confirmLeave()).resolves.toBe(true);
+            expect(confirmation.confirm).not.toHaveBeenCalled();
+        });
+
+        it('asks before discarding unsaved edits', async () => {
+            agentJobService.getAgentJob.mockReturnValue(of(job));
+            fixture.detectChanges();
+            const form = fixture.debugElement.query(By.directive(JobFormComponent)).componentInstance as JobFormComponent;
+            form.prompt.set('Something else');
+            fixture.detectChanges();
+            confirmation.confirm.mockResolvedValue(true);
+            await expect(fixture.componentInstance.confirmLeave()).resolves.toBe(true);
+            expect(confirmation.confirm).toHaveBeenCalledWith(expect.objectContaining({ title: 'Discard unsaved changes?' }));
+        });
     });
 });

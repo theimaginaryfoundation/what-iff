@@ -47,27 +47,16 @@ func TestMarshalSubagentToolResult_MarshalErrorIsReturned(t *testing.T) {
 func TestFindModelByID_NilDatastoreReturnsError(t *testing.T) {
 	t.Parallel()
 	a := &Agent{}
-	_, err := a.findModelByID(context.Background(), uuid.New())
+	_, err := a.findModelByID(context.Background(), uuid.Nil, uuid.New())
 	require.Error(t, err)
 }
 
 // --- callSubagentModel ---
 
-func TestCallSubagentModel_OpenAIChatCompletionsAPIUnsupported(t *testing.T) {
-	t.Parallel()
-	a := &Agent{}
-	// Gemini models route through the OpenAI-compatible chat-completions API,
-	// which subagent calls do not support.
-	out, err := a.callSubagentModel(context.Background(), uuid.New(), "gemini-3.5-flash", buildSubagentModelContext("", "", "hi"), nil)
-	require.Error(t, err)
-	require.Nil(t, out)
-	require.Contains(t, err.Error(), "not yet supported")
-}
-
 func TestCallSubagentModel_ZAIProviderMissing(t *testing.T) {
 	t.Parallel()
 	a := &Agent{}
-	out, err := a.callSubagentModel(context.Background(), uuid.New(), "glm-5.2", buildSubagentModelContext("", "", "hi"), nil)
+	out, err := a.callSubagentModel(context.Background(), uuid.New(), "glm-5.2", buildSubagentModelContext("", "", "", "hi"), nil, false)
 	require.Error(t, err)
 	require.Nil(t, out)
 	require.Contains(t, err.Error(), "ZAI_API_KEY")

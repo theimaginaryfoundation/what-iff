@@ -20,14 +20,17 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/ent/embedding"
 	"github.com/theimaginaryfoundation/what-iff/ent/memory"
 	entpersonality "github.com/theimaginaryfoundation/what-iff/ent/personality"
+	"github.com/theimaginaryfoundation/what-iff/ent/predicate"
 	entschema "github.com/theimaginaryfoundation/what-iff/ent/schema"
 	"github.com/theimaginaryfoundation/what-iff/ent/user"
 	"github.com/theimaginaryfoundation/what-iff/internal/i18n"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
+	"github.com/theimaginaryfoundation/what-iff/internal/telemetry"
 
 	"entgo.io/ent/dialect/sql"
 	"github.com/google/uuid"
 	"github.com/pgvector/pgvector-go"
+	"go.opentelemetry.io/otel/attribute"
 	"go.uber.org/zap"
 )
 
@@ -91,6 +94,7 @@ func toMemoryModel(e *ent.Memory) *models.Memory {
 		Status:     status,
 		Confidence: models.ClampConfidence(e.Confidence),
 		Starred:    e.Starred,
+		Provenance: models.MemoryProvenance(e.Provenance).OrDefault(),
 		Scope:      string(e.Scope),
 		CreatedAt:  e.CreatedAt,
 		UpdatedAt:  e.UpdatedAt,
@@ -98,10 +102,20 @@ func toMemoryModel(e *ent.Memory) *models.Memory {
 	if e.ChainMetadata != nil {
 		memoryModel.ChainMetadata = chainMetadataToModel(e.ChainMetadata)
 	}
+	if memoryModel.Provenance.IsExternal() && e.SourceSpeaker != nil {
+		speaker := *e.SourceSpeaker
+		memoryModel.SourceSpeaker = &speaker
+	}
 
 	// Add pinned personality ID if set
 	if e.PinnedPersonalityID != nil {
 		memoryModel.PinnedPersonalityID = e.PinnedPersonalityID
+	}
+	if e.ArchivedAt != nil {
+		archivedAt := e.ArchivedAt.UTC()
+		memoryModel.ArchivedAt = &archivedAt
+		memoryModel.ArchivedByPersonalityID = e.ArchivedByPersonalityID
+		memoryModel.ArchivedByChatID = e.ArchivedByChatID
 	}
 
 	// Add source chat details if available.
@@ -148,14 +162,22 @@ func (d *Datastore) CreateMemory(ctx context.Context, userID uuid.UUID, mem mode
 
 	// If provided, validate chat ownership before linking.
 	if mem.ChatID != uuid.Nil {
-		chatExists, err := tx.Chat.Query().
+		chatRow, err := tx.Chat.Query().
 			Where(
 				entchat.ID(mem.ChatID),
 				entchat.HasOwnerWith(
 					user.ID(userID),
 				),
 			).
-			Exist(ctx)
+			Select(entchat.FieldContextScope).
+			Only(ctx)
+		if ent.IsNotFound(err) {
+			d.logger.Error(i18n.T2("memory.chat_not_found_or_unauthorized", "ChatID", mem.ChatID.String(), "UserID", userID.String()))
+			if rerr := tx.Rollback(); rerr != nil {
+				d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+			}
+			return nil, ErrChatNotFound
+		}
 		if err != nil {
 			d.logger.Error(i18n.T1("query.failed", "Entity", "chat"), zap.Error(err))
 			if rerr := tx.Rollback(); rerr != nil {
@@ -163,30 +185,19 @@ func (d *Datastore) CreateMemory(ctx context.Context, userID uuid.UUID, mem mode
 			}
 			return nil, err
 		}
-		if !chatExists {
-			d.logger.Error(i18n.T2("memory.chat_not_found_or_unauthorized", "ChatID", mem.ChatID.String(), "UserID", userID.String()))
-			if rerr := tx.Rollback(); rerr != nil {
-				d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
-			}
-			return nil, ErrChatNotFound
+		// Whatever the caller asked for, a memory written from a sandboxed chat is Chat-scoped:
+		// nothing a sandbox learns reaches the owner's account, however the write got here.
+		if models.ContextScope(chatRow.ContextScope) == models.ContextScopeSandbox {
+			mem.Scope = string(memory.ScopeChat)
 		}
 	}
 
-	// Determine pinned personality ID for User-scoped memories. Decision order:
+	// Determine pinned personality ID. Decision order:
 	//  1. Manual: mem.PinnedPersonalityID set — use it directly.
-	//  2. Auto:   scope=User + active personality — pin if personality.AutoPinMemories.
-	//  3. None:   scope=Chat, or no active personality, or auto-pin disabled — leave unpinned.
-	var pinnedPersonalityID *uuid.UUID
-
-	if mem.PinnedPersonalityID != nil {
-		pinnedPersonalityID = mem.PinnedPersonalityID
-	} else if mem.Scope == "User" && activePersonalityID != uuid.Nil {
-		personality, err := tx.Personality.Get(ctx, activePersonalityID)
-		if err != nil {
-			d.logger.Warn(i18n.T1("memory.personality_auto_pin_failed", "PersonalityID", activePersonalityID.String()), zap.Error(err))
-		} else if personality != nil && personality.AutoPinMemories {
-			pinnedPersonalityID = &activePersonalityID
-		}
+	//  2. Auto:   see autoPinPersonalityIDTx.
+	pinnedPersonalityID := mem.PinnedPersonalityID
+	if pinnedPersonalityID == nil {
+		pinnedPersonalityID = d.autoPinPersonalityIDTx(ctx, tx, memory.Scope(mem.Scope), activePersonalityID)
 	}
 
 	// Create memory
@@ -198,6 +209,8 @@ func (d *Datastore) CreateMemory(ctx context.Context, userID uuid.UUID, mem mode
 		SetStatus(normalizeMemoryStatus(mem.Status)).
 		SetConfidence(models.ClampConfidence(mem.Confidence)).
 		SetStarred(mem.Starred).
+		SetProvenance(memory.Provenance(mem.Provenance.OrDefault())).
+		SetNillableSourceSpeaker(models.OriginFrom(mem.Provenance, mem.SourceSpeaker).SpeakerPtr()).
 		SetCreatedAt(time.Now()).
 		SetUpdatedAt(time.Now())
 
@@ -233,6 +246,9 @@ func (d *Datastore) CreateMemory(ctx context.Context, userID uuid.UUID, mem mode
 	newMem, err := memCreate.Save(ctx)
 	if err != nil {
 		d.logger.Error(i18n.T1("create.failed", "Entity", "memory"), zap.Error(err))
+		if rerr := tx.Rollback(); rerr != nil {
+			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+		}
 		return nil, err
 	}
 
@@ -243,6 +259,9 @@ func (d *Datastore) CreateMemory(ctx context.Context, userID uuid.UUID, mem mode
 			Save(ctx)
 		if err != nil {
 			d.logger.Error(i18n.T1("create.failed", "Entity", "embedding"), zap.Error(err))
+			if rerr := tx.Rollback(); rerr != nil {
+				d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+			}
 			return nil, err
 		}
 	}
@@ -254,6 +273,27 @@ func (d *Datastore) CreateMemory(ctx context.Context, userID uuid.UUID, mem mode
 	}
 
 	return newMem, nil
+}
+
+// autoPinPersonalityIDTx is the auto-pin rule shared by every path that creates a memory while a
+// personality is active (create_memory, checkpoint folds and checkpoint link members): a new
+// User-scoped memory is pinned to the active personality when that personality has
+// auto_pin_memories on. Chat-scoped memories, no active personality, auto-pin off, or a failed
+// personality lookup all return nil (unpinned); a lookup failure is logged, never fatal.
+func (d *Datastore) autoPinPersonalityIDTx(ctx context.Context, tx *ent.Tx, scope memory.Scope, activePersonalityID uuid.UUID) *uuid.UUID {
+	if scope != memory.ScopeUser || activePersonalityID == uuid.Nil {
+		return nil
+	}
+	personality, err := tx.Personality.Get(ctx, activePersonalityID)
+	if err != nil {
+		d.logger.Warn(i18n.T1("memory.personality_auto_pin_failed", "PersonalityID", activePersonalityID.String()), zap.Error(err))
+		return nil
+	}
+	if !personality.AutoPinMemories {
+		return nil
+	}
+	id := activePersonalityID
+	return &id
 }
 
 func scopeFromLevel(level models.MemoryLevel) (memory.Scope, error) {
@@ -434,16 +474,30 @@ func (d *Datastore) CreateMemoryFromInput(ctx context.Context, userID uuid.UUID,
 	return mem, nil
 }
 
-func (d *Datastore) CreateMemoriesBatch(ctx context.Context, userID uuid.UUID, input models.BatchCreateMemoryInput) ([]*models.Memory, error) {
+// BatchCreateFailure is an item a partial CreateMemoriesBatch skipped: its position in the request
+// and why.
+type BatchCreateFailure struct {
+	Index int
+	Err   error
+}
+
+// CreateMemoriesBatch creates up to models.MaxMemoryBatchIDs memories. With AllOrNone, one bad item
+// rolls the batch back and its error is returned. Otherwise each item stands alone: the ones that
+// fail are skipped and reported in failed, by position, and the rest are created (returned in
+// request order).
+func (d *Datastore) CreateMemoriesBatch(ctx context.Context, userID uuid.UUID, input models.BatchCreateMemoryInput) (created []*models.Memory, failed []BatchCreateFailure, err error) {
 	if len(input.Items) == 0 {
-		return []*models.Memory{}, nil
+		return []*models.Memory{}, nil, nil
+	}
+	if len(input.Items) > models.MaxMemoryBatchIDs {
+		return nil, nil, fmt.Errorf("%w: at most %d memories per batch", ErrInvalidRequestBody, models.MaxMemoryBatchIDs)
 	}
 
 	if input.AllOrNone {
 		tx, err := d.dbClient.Tx(ctx)
 		if err != nil {
 			d.logger.Error(i18n.T("tx.start_failed"), zap.Error(err))
-			return nil, err
+			return nil, nil, err
 		}
 		defer func() {
 			if v := recover(); v != nil {
@@ -457,27 +511,28 @@ func (d *Datastore) CreateMemoriesBatch(ctx context.Context, userID uuid.UUID, i
 			mem, err := d.createMemoryFromLevelInput(ctx, tx, userID, item)
 			if err != nil {
 				tx.Rollback()
-				return nil, err
+				return nil, nil, err
 			}
 			out = append(out, mem)
 		}
 		if err := tx.Commit(); err != nil {
 			d.logger.Error(i18n.T("tx.commit_failed"), zap.Error(err))
-			return nil, err
+			return nil, nil, err
 		}
-		return out, nil
+		return out, nil, nil
 	}
 
 	out := make([]*models.Memory, 0, len(input.Items))
-	for _, item := range input.Items {
+	for i, item := range input.Items {
 		mem, err := d.CreateMemoryFromInput(ctx, userID, item)
 		if err != nil {
-			d.logger.Warn("skipping invalid memory create item in partial batch", zap.Error(err))
+			d.logger.Warn("skipping invalid memory create item in partial batch", zap.Int("index", i), zap.Error(err))
+			failed = append(failed, BatchCreateFailure{Index: i, Err: err})
 			continue
 		}
 		out = append(out, mem)
 	}
-	return out, nil
+	return out, failed, nil
 }
 
 func (d *Datastore) UpdateMemory(ctx context.Context, userID, memoryID uuid.UUID, patch models.MemoryPatch) (*models.Memory, error) {
@@ -536,6 +591,15 @@ func (d *Datastore) UpdateMemory(ctx context.Context, userID, memoryID uuid.UUID
 	nextConfidence := models.MemoryConfidenceFromFloat(existing.Confidence)
 	if patch.Confidence != nil {
 		nextConfidence = *patch.Confidence
+	}
+
+	nextProvenance := models.MemoryProvenance(existing.Provenance).OrDefault()
+	if patch.Provenance != nil {
+		if !patch.Provenance.Valid() {
+			tx.Rollback()
+			return nil, fmt.Errorf("%w: invalid provenance: %s", ErrInvalidRequestBody, *patch.Provenance)
+		}
+		nextProvenance = *patch.Provenance
 	}
 
 	currentLevel := memoryLevelForEntity(existing)
@@ -605,6 +669,16 @@ func (d *Datastore) UpdateMemory(ctx context.Context, userID, memoryID uuid.UUID
 		}
 	}
 
+	// Setting a memory an agent archived active again is the user restoring it: the archive marks go,
+	// and its archive event is closed so it cannot be undone later (ADR 0x036).
+	restoresArchival := existing.ArchivedAt != nil && normalizeMemoryStatus(nextStatus) == memory.StatusActive
+	if restoresArchival {
+		if err := closeArchiveEventsTx(ctx, tx, userID, memoryID, time.Now().UTC()); err != nil {
+			tx.Rollback()
+			return nil, err
+		}
+	}
+
 	update := tx.Memory.UpdateOneID(memoryID).
 		SetContent(nextContent).
 		SetScope(scope).
@@ -612,7 +686,15 @@ func (d *Datastore) UpdateMemory(ctx context.Context, userID, memoryID uuid.UUID
 		SetStatus(normalizeMemoryStatus(nextStatus)).
 		SetConfidence(nextConfidence.Float()).
 		SetStarred(nextStarred).
+		SetProvenance(memory.Provenance(nextProvenance)).
 		SetUpdatedAt(time.Now())
+	if nextProvenance == models.MemoryProvenanceUser {
+		// A memory confirmed as the owner's has no outside speaker.
+		update.ClearSourceSpeaker()
+	}
+	if restoresArchival {
+		update.ClearArchivedAt().ClearArchivedByPersonalityID().ClearArchivedByChatID()
+	}
 
 	if nextChatID != nil && *nextChatID != uuid.Nil {
 		update.SetChatID(*nextChatID)
@@ -628,6 +710,23 @@ func (d *Datastore) UpdateMemory(ctx context.Context, userID, memoryID uuid.UUID
 	if _, err := update.Save(ctx); err != nil {
 		tx.Rollback()
 		return nil, err
+	}
+
+	// A content edit invalidates the embedding. Drop it in the same transaction
+	// so recall can never match the edited memory on its old text; the caller
+	// re-embeds the new text (SetMemoryEmbedding), and if that fails the memory
+	// is left for BackfillMemoryEmbeddings. Only a patch that carries content
+	// can do this, since a non-content patch (star, move, archive) never
+	// re-embeds; and both sides are compared trimmed, so a legacy row stored
+	// with surrounding whitespace keeps its embedding when re-saved with the
+	// same text. Summary memories keep theirs: UpsertChatSummaryMemory owns
+	// that row and expects exactly one.
+	if patch.Content != nil && scope != memory.ScopeSummary && memoryContentChanged(existing.Content, nextContent) {
+		if _, err := tx.Embedding.Delete().Where(embedding.HasMemoryWith(memory.ID(memoryID))).Exec(ctx); err != nil {
+			d.logger.Error(i18n.T1("delete.failed", "Entity", "embedding"), zap.Error(err))
+			tx.Rollback()
+			return nil, err
+		}
 	}
 
 	reloaded, err := tx.Memory.Query().
@@ -680,6 +779,18 @@ func (d *Datastore) UpsertChatSummaryMemory(ctx context.Context, userID, chatID 
 		tx.Rollback()
 		return ErrChatNotFound
 	}
+	// A Discord relay thread's summary retells what people outside the account said, so it
+	// is external like the memories written there. Once external it stays so (it is cumulative).
+	external, err := externalRelayChat(ctx, tx.Client(), userID, chatID)
+	if err != nil {
+		tx.Rollback()
+		d.logger.Error(i18n.T1("query.failed", "Entity", "discord binding"), zap.Error(err))
+		return err
+	}
+	provenance := models.MemoryProvenanceUser
+	if external {
+		provenance = models.MemoryProvenanceExternal
+	}
 
 	summaryMemory, err := tx.Memory.Query().
 		Where(
@@ -701,6 +812,7 @@ func (d *Datastore) UpsertChatSummaryMemory(ctx context.Context, userID, chatID 
 			SetScope(memory.ScopeSummary).
 			SetStatus(memory.StatusActive).
 			SetConfidence(0.9).
+			SetProvenance(memory.Provenance(provenance)).
 			SetOwnerID(userID).
 			SetChatID(chatID).
 			SetCreatedAt(time.Now()).
@@ -715,6 +827,10 @@ func (d *Datastore) UpsertChatSummaryMemory(ctx context.Context, userID, chatID 
 			SetContent(summary).
 			SetStatus(memory.StatusActive).
 			SetConfidence(0.9).
+			SetProvenance(memory.Provenance(models.MergeOrigins(
+				models.MemoryOrigin{Provenance: models.MemoryProvenance(summaryMemory.Provenance)},
+				models.MemoryOrigin{Provenance: provenance},
+			).Provenance)).
 			Save(ctx)
 		if err != nil {
 			d.logger.Error(i18n.T1("update.failed", "Entity", "summary memory"), zap.Error(err))
@@ -775,44 +891,6 @@ func (d *Datastore) GetChatSummaryMemory(ctx context.Context, userID, chatID uui
 	return toMemoryModel(entMemory), nil
 }
 
-// ListChatsMissingSummaryMemory returns chats whose legacy checkpoint summary
-// still needs an internal Summary memory.
-func (d *Datastore) ListChatsMissingSummaryMemory(ctx context.Context, limit int) ([]models.ChatSummaryBackfillCandidate, error) {
-	if limit <= 0 {
-		limit = 100
-	}
-
-	chats, err := d.dbClient.Chat.Query().
-		Where(
-			entchat.CheckpointSummaryNotNil(),
-			entchat.CheckpointSummaryNEQ(""),
-			entchat.Not(entchat.HasMemoriesWith(memory.ScopeEQ(memory.ScopeSummary))),
-		).
-		WithOwner().
-		Order(ent.Asc(entchat.FieldUpdatedAt), ent.Asc(entchat.FieldID)).
-		Limit(limit).
-		All(ctx)
-	if err != nil {
-		d.logger.Error(i18n.T1("list.failed", "Entity", "summary backfill candidates"), zap.Error(err))
-		return nil, err
-	}
-
-	candidates := make([]models.ChatSummaryBackfillCandidate, 0, len(chats))
-	for _, chat := range chats {
-		if chat.Edges.Owner == nil {
-			d.logger.Warn(i18n.T1("chat.owner_missing", "ChatID", chat.ID.String()))
-			continue
-		}
-		candidates = append(candidates, models.ChatSummaryBackfillCandidate{
-			UserID:  chat.Edges.Owner.ID,
-			ChatID:  chat.ID,
-			Summary: chat.CheckpointSummary,
-		})
-	}
-
-	return candidates, nil
-}
-
 // truncateString truncates a string to the specified length and adds "..." if truncated
 func truncateString(s string, maxLen int) string {
 	if len(s) <= maxLen {
@@ -839,13 +917,10 @@ func (d *Datastore) ListMemories(ctx context.Context, userID uuid.UUID, pageNum,
 	}()
 
 	// Build query with user authorization (no eager-load edges here: WithChat() before
-	// Count() can skew totals for User-scoped rows that have no chat edge).
+	// Count() can skew totals for User-scoped rows that have no chat edge). The owner is
+	// matched on the column itself so the (owner, status, created_at|updated_at) indexes apply.
 	query := tx.Memory.Query().
-		Where(
-			memory.HasOwnerWith(
-				user.ID(userID),
-			),
-		)
+		Where(memory.OwnerID(userID))
 
 	if filters.Status != nil {
 		query = query.Where(memory.StatusEQ(memory.Status(*filters.Status)))
@@ -856,6 +931,9 @@ func (d *Datastore) ListMemories(ctx context.Context, userID uuid.UUID, pageNum,
 	// Apply filters if provided
 	if filters.ChatID != nil {
 		query = query.Where(memory.HasChatWith(entchat.ID(*filters.ChatID)))
+	}
+	if filters.Provenance != nil && filters.Provenance.Valid() {
+		query = query.Where(memory.ProvenanceEQ(memory.Provenance(*filters.Provenance)))
 	}
 
 	if filters.Level != nil && *filters.Level != "" {
@@ -875,6 +953,9 @@ func (d *Datastore) ListMemories(ctx context.Context, userID uuid.UUID, pageNum,
 		case models.MemoryLevelSummary:
 			query = query.Where(memory.ScopeEQ(memory.ScopeSummary))
 		default:
+			if rerr := tx.Rollback(); rerr != nil {
+				d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+			}
 			return nil, fmt.Errorf("%w: invalid memory level filter: %s", ErrInvalidRequestBody, *filters.Level)
 		}
 	} else {
@@ -1264,7 +1345,7 @@ func (d *Datastore) GetMemoryByIDPrefix(ctx context.Context, userID uuid.UUID, p
 		if rerr := tx.Rollback(); rerr != nil {
 			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
 		}
-		return nil, fmt.Errorf("memory ID prefix %q is ambiguous; pass the full UUID", prefix)
+		return nil, fmt.Errorf("%w (%q); pass the full UUID", ErrMemoryIDPrefixAmbiguous, prefix)
 	}
 	if err := tx.Commit(); err != nil {
 		d.logger.Error(i18n.T("tx.commit_failed"), zap.Error(err))
@@ -1473,6 +1554,10 @@ func (d *Datastore) ImportMemoriesWithBatchEmbeddings(
 // importMemories implements ImportMemories. When writePackAudit is false, no audit_log
 // rows are written for this ZIP (used by account backup import, which records memory
 // totals in the account_backup audit entry).
+//
+// Metrics (operation memory_import, for both /memory/import and account import): parse, embed
+// and store phase times, with embed and store summed across batches so each import records one
+// value per phase, plus per-import memory counts by outcome.
 func (d *Datastore) importMemories(
 	ctx context.Context,
 	userID uuid.UUID,
@@ -1480,13 +1565,14 @@ func (d *Datastore) importMemories(
 	createEmbedding func(context.Context, string) ([]float32, error),
 	createEmbeddings MemoryImportBatchEmbeddingFunc,
 	writePackAudit bool,
-) (models.MemoryImportResult, error) {
-	result := models.MemoryImportResult{}
+) (result models.MemoryImportResult, err error) {
 	candidates := make([]memoryImportCandidate, 0)
 
+	doneParse := d.metrics.TimeFileStage(ctx, telemetry.FileOpMemoryImport, telemetry.FileStageParse)
 	for _, zf := range zr.File {
 		fileCandidates, invalidCount, invalidReasons, err := parseMemoryImportFile(zf, d.logger)
 		if err != nil {
+			doneParse(err)
 			if writePackAudit {
 				d.auditMemoryPackImport(ctx, userID, result, err)
 			}
@@ -1500,6 +1586,19 @@ func (d *Datastore) importMemories(
 		result.InvalidReasons.MissingChatID += invalidReasons.MissingChatID
 		candidates = append(candidates, fileCandidates...)
 	}
+	doneParse(nil)
+	// From here on every return (including partial failures) reports the counts so far.
+	defer func() { d.recordMemoryImportItems(ctx, result) }()
+	var embedTime, storeTime time.Duration
+	var embedErr, storeErr error
+	defer func() {
+		if embedTime > 0 || embedErr != nil {
+			d.recordMemoryImportStage(ctx, telemetry.FileStageEmbed, embedTime, embedErr)
+		}
+		if storeTime > 0 || storeErr != nil {
+			d.recordMemoryImportStage(ctx, telemetry.FileStageStore, storeTime, storeErr)
+		}
+	}()
 	d.logger.Info("memory import parsed archive",
 		zap.String("user_id", userID.String()),
 		zap.Int("candidate_count", len(candidates)),
@@ -1599,12 +1698,15 @@ func (d *Datastore) importMemories(
 		chunk := toPrepare[start:end]
 
 		var prepared []memoryImportPrepared
+		embedStart := time.Now()
 		if createEmbeddings != nil {
 			prepared, err = buildImportEmbeddingsBatch(ctx, chunk, createEmbeddings)
 		} else {
 			prepared, err = buildImportEmbeddingsChunk(ctx, chunk, createEmbedding)
 		}
+		embedTime += time.Since(embedStart)
 		if err != nil {
+			embedErr = err
 			if writePackAudit {
 				d.auditMemoryPackImport(ctx, userID, result, err)
 			}
@@ -1616,8 +1718,11 @@ func (d *Datastore) importMemories(
 			zap.Int("embedded", processed),
 			zap.Int("total", total))
 
+		storeStart := time.Now()
 		imported, duplicates, err := d.importPreparedMemories(ctx, userID, prepared)
+		storeTime += time.Since(storeStart)
 		if err != nil {
+			storeErr = err
 			if writePackAudit {
 				d.auditMemoryPackImport(ctx, userID, result, err)
 			}
@@ -1639,6 +1744,31 @@ func (d *Datastore) importMemories(
 		d.auditMemoryPackImport(ctx, userID, result, nil)
 	}
 	return result, nil
+}
+
+// recordMemoryImportStage records one summed memory import phase on FileOperationDuration.
+func (d *Datastore) recordMemoryImportStage(ctx context.Context, stage string, elapsed time.Duration, err error) {
+	if d.metrics == nil {
+		return
+	}
+	attrs := append([]attribute.KeyValue{
+		telemetry.AttrOperation.String(telemetry.FileOpMemoryImport),
+		telemetry.AttrStage.String(stage),
+	}, telemetry.ErrorAttrs(err)...)
+	d.metrics.RecordDuration(ctx, telemetry.FileOperationDuration, elapsed, attrs...)
+}
+
+// recordMemoryImportItems records one import's memory counts: imported, skipped (duplicates and
+// memories whose chat or personality is missing) and failed (invalid records).
+func (d *Datastore) recordMemoryImportItems(ctx context.Context, result models.MemoryImportResult) {
+	if d.metrics == nil {
+		return
+	}
+	op, kind := telemetry.FileOpMemoryImport, telemetry.FileItemMemory
+	skipped := result.DuplicateCount + result.SkippedMissingChat + result.SkippedMissingPersonality
+	d.metrics.RecordFileItems(ctx, op, kind, telemetry.FileItemImported, result.ImportedCount)
+	d.metrics.RecordFileItems(ctx, op, kind, telemetry.FileItemSkipped, skipped)
+	d.metrics.RecordFileItems(ctx, op, kind, telemetry.FileItemFailed, result.InvalidRecordCount)
 }
 
 func (d *Datastore) importPreparedMemories(ctx context.Context, userID uuid.UUID, prepared []memoryImportPrepared) (imported int, duplicates int, err error) {
@@ -1695,6 +1825,8 @@ func (d *Datastore) importPreparedMemories(ctx context.Context, userID uuid.UUID
 			SetScope(p.candidate.scope).
 			SetStatus(memory.StatusActive).
 			SetConfidence(models.DefaultMemoryConfidence).
+			SetProvenance(memory.Provenance(p.candidate.record.Provenance.OrDefault())).
+			SetNillableSourceSpeaker(models.OriginFrom(p.candidate.record.Provenance, p.candidate.record.SourceSpeaker).SpeakerPtr()).
 			SetOwnerID(userID).
 			SetCreatedAt(p.candidate.record.CreatedAt)
 		if p.candidate.chatID != nil {
@@ -2238,6 +2370,11 @@ func toMemoryRecord(m *ent.Memory) models.MemoryRecord {
 		Content:   m.Content,
 		CreatedAt: m.CreatedAt,
 	}
+	// The user default is omitted, so exports of ordinary memories look as they did before.
+	if origin := models.OriginFrom(models.MemoryProvenance(m.Provenance), m.SourceSpeaker); origin.External() {
+		rec.Provenance = models.MemoryProvenanceExternal
+		rec.SourceSpeaker = origin.SpeakerPtr()
+	}
 
 	if m.Scope == memory.ScopeChat && m.Edges.Chat != nil {
 		chatID := m.Edges.Chat.ID
@@ -2249,7 +2386,11 @@ func toMemoryRecord(m *ent.Memory) models.MemoryRecord {
 	return rec
 }
 
-func (d *Datastore) GetRelatedMemories(ctx context.Context, userId, chatId uuid.UUID, queryEmbedding []float32, activePersonalityID uuid.UUID) ([]*models.Memory, error) {
+// GetRelatedMemories returns the active memories nearest queryEmbedding that the asking chat may
+// use: its own Chat-scoped memories plus User-scoped ones visible to the active personality. A
+// sandboxed chat gets only its own Chat-scoped memories. The scope is applied in the WHERE clause,
+// so a sandbox still gets a full set of its own matches (never a post-filtered top-5).
+func (d *Datastore) GetRelatedMemories(ctx context.Context, userId, chatId uuid.UUID, queryEmbedding []float32, activePersonalityID uuid.UUID, sandboxed bool) ([]*models.Memory, error) {
 
 	// Start transaction
 	tx, err := d.dbClient.Tx(ctx)
@@ -2270,40 +2411,13 @@ func (d *Datastore) GetRelatedMemories(ctx context.Context, userId, chatId uuid.
 	// Format vector as PostgreSQL array literal to avoid parameter binding issues
 	vectorStr := embVec.String()
 
-	// Chat-scoped memories
-	chatScopedPredicate := memory.And(
-		memory.ScopeEQ(memory.ScopeChat),
-		memory.HasChatWith(entchat.ID(chatId)),
-	)
-
-	// User-scoped memories with pinning logic
-	var userScopedPredicate func(*sql.Selector)
-	if activePersonalityID != uuid.Nil {
-		// Include unpinned OR pinned to active personality
-		userScopedPredicate = memory.And(
-			memory.ScopeEQ(memory.ScopeUser),
-			memory.Or(
-				memory.PinnedPersonalityIDIsNil(),
-				memory.PinnedPersonalityIDEQ(activePersonalityID),
-			),
-		)
-	} else {
-		// include unpinned User-scoped memories
-		userScopedPredicate = memory.And(
-			memory.ScopeEQ(memory.ScopeUser),
-			memory.PinnedPersonalityIDIsNil(),
-		)
-	}
-
+	readable := relatedMemoryReadable(chatId, activePersonalityID, sandboxed)
 	dbEmbeddings, err := tx.Embedding.Query().
 		Where(
 			embedding.HasMemoryWith(
 				memory.HasOwnerWith(user.ID(userId)),
 				memory.StatusEQ(memory.StatusActive),
-				memory.Or(
-					chatScopedPredicate,
-					userScopedPredicate,
-				),
+				readable,
 			),
 		).
 		Where(func(s *sql.Selector) {
@@ -2350,11 +2464,38 @@ func (d *Datastore) GetRelatedMemories(ctx context.Context, userId, chatId uuid.
 	return memories, nil
 }
 
+// relatedMemoryReadable is the scope filter GetRelatedMemories retrieves through: the chat's own
+// Chat-scoped memories and, outside a sandbox, the account's User-scoped ones that are unpinned or
+// pinned to the active personality. Scope, pin and chat edge are all it reads, so a memory moved to
+// another scope (MoveMemoryScope) is retrieved under its new scope with its existing embedding.
+// A change to what counts as readable here must keep TestMoveMemoryScope_RetrievalFollowsTheNewScope
+// passing, and may need matching rules in MoveMemoryScope.
+func relatedMemoryReadable(chatID, activePersonalityID uuid.UUID, sandboxed bool) predicate.Memory {
+	chatScoped := memory.And(
+		memory.ScopeEQ(memory.ScopeChat),
+		memory.HasChatWith(entchat.ID(chatID)),
+	)
+	if sandboxed {
+		return chatScoped
+	}
+	pinned := memory.PinnedPersonalityIDIsNil()
+	if activePersonalityID != uuid.Nil {
+		pinned = memory.Or(
+			memory.PinnedPersonalityIDIsNil(),
+			memory.PinnedPersonalityIDEQ(activePersonalityID),
+		)
+	}
+	return memory.Or(chatScoped, memory.And(memory.ScopeEQ(memory.ScopeUser), pinned))
+}
+
 // GetRelatedSummaryMemories returns Summary-scope memories (per-chat checkpoint summaries) ranked
 // by vector distance to queryEmbedding. GetRelatedMemories intentionally excludes Summary-scope
 // rows (they are internal checkpoint state, not facts); this is the counterpart recall's
 // source_type=summaries search uses instead. limit is clamped to [1, 20], defaulting to 5.
-func (d *Datastore) GetRelatedSummaryMemories(ctx context.Context, userID uuid.UUID, queryEmbedding []float32, limit int) ([]*models.Memory, error) {
+//
+// onlyChatID, when not uuid.Nil, restricts the search to that chat's own summary: a sandboxed chat
+// reads no other conversation's summary.
+func (d *Datastore) GetRelatedSummaryMemories(ctx context.Context, userID uuid.UUID, queryEmbedding []float32, limit int, onlyChatID uuid.UUID) ([]*models.Memory, error) {
 	if limit <= 0 {
 		limit = 5
 	}
@@ -2366,14 +2507,16 @@ func (d *Datastore) GetRelatedSummaryMemories(ctx context.Context, userID uuid.U
 	// Format vector as PostgreSQL array literal to avoid parameter binding issues
 	vectorStr := embVec.String()
 
+	summaryPreds := []predicate.Memory{
+		memory.HasOwnerWith(user.ID(userID)),
+		memory.StatusEQ(memory.StatusActive),
+		memory.ScopeEQ(memory.ScopeSummary),
+	}
+	if onlyChatID != uuid.Nil {
+		summaryPreds = append(summaryPreds, memory.HasChatWith(entchat.ID(onlyChatID)))
+	}
 	dbEmbeddings, err := d.dbClient.Embedding.Query().
-		Where(
-			embedding.HasMemoryWith(
-				memory.HasOwnerWith(user.ID(userID)),
-				memory.StatusEQ(memory.StatusActive),
-				memory.ScopeEQ(memory.ScopeSummary),
-			),
-		).
+		Where(embedding.HasMemoryWith(summaryPreds...)).
 		Where(func(s *sql.Selector) {
 			// Use string formatting to embed vector and threshold directly in SQL
 			s.Where(sql.ExprP(fmt.Sprintf("embedding <-> '%s' <= %f", vectorStr, MemoryRelevanceThreshold)))

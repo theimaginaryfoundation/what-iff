@@ -4,14 +4,19 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"runtime/debug"
 	"strings"
 	"time"
 
 	"github.com/reugn/go-quartz/quartz"
+	"github.com/theimaginaryfoundation/what-iff/internal/agent"
+	"github.com/theimaginaryfoundation/what-iff/internal/agentjobs/params"
+	"github.com/theimaginaryfoundation/what-iff/internal/agentjobs/schedule"
 	"github.com/theimaginaryfoundation/what-iff/internal/apicontext"
 	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
 	"github.com/theimaginaryfoundation/what-iff/internal/middleware"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
+	"github.com/theimaginaryfoundation/what-iff/internal/providerkeys"
 
 	"github.com/google/uuid"
 	"go.uber.org/zap"
@@ -35,9 +40,17 @@ const (
 )
 
 type executionOptions struct {
-	allowPaused        bool
+	allowPaused bool
+	// manual marks a RunAgentJobNow run: it is never deferred when over the limit (see
+	// handleSchedulerCongestion) and has no planned time for lateness.
+	manual             bool
 	deferredRetryCount int
 	recurrenceHint     recurrenceBucket
+	// catchUp marks a run in place of a slot a timezone change skipped (no planned time).
+	catchUp bool
+	// claimRelease is set when the caller (RunAgentJobNow) already holds the job's run claim: the
+	// run uses it instead of claiming again, and calls it when done (or when it does not run).
+	claimRelease func()
 }
 
 func (m *Manager) cleanupScheduledAgentJob(agentJobID uuid.UUID) {
@@ -52,8 +65,8 @@ func (m *Manager) cleanupScheduledAgentJob(agentJobID uuid.UUID) {
 	m.mu.Unlock()
 }
 
-func (m *Manager) recordAgentJobRunAttempt(ctx context.Context, userID, agentJobID uuid.UUID, runAt time.Time, nextRunAt *time.Time, errText string, statusUpdate *models.AgentJobStatus) {
-	if _, err := m.ds.RecordAgentJobRun(ctx, userID, agentJobID, runAt, nextRunAt, errText, statusUpdate); err != nil {
+func (m *Manager) recordAgentJobRunAttempt(ctx context.Context, userID, agentJobID uuid.UUID, runAt time.Time, runTZ string, nextRunAt *time.Time, errText string, statusUpdate *models.AgentJobStatus) {
+	if _, err := m.ds.RecordAgentJobRun(ctx, userID, agentJobID, runAt, runTZ, nextRunAt, errText, statusUpdate); err != nil {
 		m.logger.Error("failed to record agent job run",
 			zap.String("agent_job_id", agentJobID.String()),
 			zap.Error(err),
@@ -69,7 +82,7 @@ func (m *Manager) resolveAgentJobChat(ctx context.Context, userID, agentJobID uu
 		return job.ChatID, job, nil
 	}
 
-	chatName := "[JOB]: New Chat"
+	chatName := "[JOB]: New thread"
 	if job.Title != nil && strings.TrimSpace(*job.Title) != "" {
 		chatName = "[JOB]: " + strings.TrimSpace(*job.Title)
 	}
@@ -87,18 +100,39 @@ func (m *Manager) resolveAgentJobChat(ctx context.Context, userID, agentJobID uu
 	return &newChat.ID, updated, nil
 }
 
+// ScheduleErrorMarker prefixes the last_error of a recurring job the scheduler paused because it
+// could not compute the next run. The web app matches it (scheduleFailureReason in
+// job-status.helpers.ts) to tell that pause apart from a user pause, which always clears last_error;
+// keep the two in sync.
+const ScheduleErrorMarker = "failed to compute next_run_at:"
+
+// StoppedRunText is the last error a run stopped from its thread records.
+const StoppedRunText = "Stopped from its thread before it finished."
+
+// runStopped reports whether a run ended because it was stopped from its thread (ADR 0x039) rather
+// than because it failed. Only the thread's Stop yields agent.ErrTurnStopped; a run cancelled for
+// another reason (a worker shutting down) carries plain context.Canceled and counts as a failure.
+func runStopped(runErr error) bool {
+	return errors.Is(runErr, agent.ErrTurnStopped)
+}
+
 func deriveStatusAndErrorText(job *models.AgentJob, runErr error, scheduleErrText string) (*models.AgentJobStatus, string) {
 	errText := ""
-	if runErr != nil {
-		errText = runErr.Error()
+	switch {
+	case runStopped(runErr):
+		errText = StoppedRunText
+	case runErr != nil:
+		errText = providerkeys.FailureText(runErr)
 	}
 
+	// A one-off job is done once it has run. A run the user stopped ends it complete too (there is
+	// no cancelled job status): they chose to stop it, and the jobs page must not call it a failure.
 	var statusUpdate *models.AgentJobStatus
-	if runErr != nil && job != nil && job.ScheduleType == models.AgentJobScheduleTypeAt {
+	if runErr != nil && !runStopped(runErr) && job != nil && job.ScheduleType == models.AgentJobScheduleTypeAt {
 		failed := models.AgentJobStatusFailed
 		statusUpdate = &failed
 	}
-	if runErr == nil && job != nil && job.ScheduleType == models.AgentJobScheduleTypeAt {
+	if (runErr == nil || runStopped(runErr)) && job != nil && job.ScheduleType == models.AgentJobScheduleTypeAt {
 		complete := models.AgentJobStatusComplete
 		statusUpdate = &complete
 	}
@@ -110,20 +144,79 @@ func deriveStatusAndErrorText(job *models.AgentJob, runErr error, scheduleErrTex
 		} else {
 			errText = errText + "\n\n" + scheduleErrText
 		}
-		if job != nil && job.ScheduleType == models.AgentJobScheduleTypeCron {
+		if job != nil && job.ScheduleType != models.AgentJobScheduleTypeAt {
 			paused := models.AgentJobStatusPaused
 			statusUpdate = &paused
 		}
 	}
 
+	// A repeat series is done after its last run, whatever that run's outcome (ADR 0x060): failed
+	// and stopped runs count, and the error stays in last_error. Run now on a paused job counts
+	// too, so its last run completes it.
+	if repeatSeriesEnds(job) {
+		complete := models.AgentJobStatusComplete
+		statusUpdate = &complete
+	}
+
 	return statusUpdate, errText
 }
 
+// repeatSeriesEnds reports whether the run being recorded is a repeat job's last.
+func repeatSeriesEnds(job *models.AgentJob) bool {
+	return job != nil && job.ScheduleType == models.AgentJobScheduleTypeRepeat && job.RepeatRunsLeft() <= 1
+}
+
+// nextRunAfter is the job's next run after the given time, with the schedule error to record when
+// it cannot be computed (the job is then paused).
+func (m *Manager) nextRunAfter(job models.AgentJob, after time.Time) (*time.Time, string) {
+	next, err := computeNextRunAt(job, after)
+	if err == nil {
+		return next, ""
+	}
+	m.logger.Warn("failed to compute next run time",
+		zap.String("agent_job_id", job.ID.String()),
+		zap.String("schedule_type", string(job.ScheduleType)),
+		zap.String("timezone", job.ScheduleTimezone()),
+		zap.String("schedule", func() string {
+			if job.Schedule == nil {
+				return ""
+			}
+			return strings.TrimSpace(*job.Schedule)
+		}()),
+		zap.Error(err),
+	)
+	return nil, fmt.Sprintf("%s %s", ScheduleErrorMarker, err.Error())
+}
+
+// recordedNextRun is the next run a finished run records. A repeat job's is worked out when the
+// run ends, from its stored next run: a run made by hand leaves it as it was, and a scheduled time
+// that came up while the run was going on (and was skipped as an overlap) is passed over. Its last
+// run records none. Other jobs keep the one worked out when the run started (a one-off job has
+// none).
+func (m *Manager) recordedNextRun(job models.AgentJob, startNext *time.Time, startErr string, endedAt time.Time) (*time.Time, string) {
+	switch job.ScheduleType {
+	case models.AgentJobScheduleTypeAt:
+		return nil, startErr
+	case models.AgentJobScheduleTypeRepeat:
+		if repeatSeriesEnds(&job) {
+			return nil, ""
+		}
+		return m.nextRunAfter(job, endedAt)
+	default:
+		return startNext, startErr
+	}
+}
+
+// Execute hands the run off to its own goroutine and returns at once. A run can queue behind a
+// busy turn in its chat (the agent's per-chat turn gate) for minutes, and holding one of the
+// scheduler's schedulerWorkerLimit workers for that would stall every user's scheduled jobs.
+// Overlap is still prevented per agent job (inFlight) and volume per user (the execution-window
+// limit), as for RunAgentJobNow, which runs detached the same way.
 func (j *agentJobQuartzJob) Execute(ctx context.Context) error {
 	if j.manager == nil {
 		return nil
 	}
-	j.manager.executeAgentJobWithOptions(ctx, j.userID, j.agentJobID, executionOptions{
+	go j.manager.executeAgentJobDetached(context.WithoutCancel(ctx), j.userID, j.agentJobID, executionOptions{
 		allowPaused:        false,
 		deferredRetryCount: j.deferredRetryCount,
 		recurrenceHint:     j.recurrenceBucket,
@@ -143,29 +236,32 @@ func (m *Manager) executeAgentJob(ctx context.Context, userID, agentJobID uuid.U
 	})
 }
 
-// RunAgentJobNow triggers an agent job execution asynchronously outside normal schedule recurrence.
-func (m *Manager) RunAgentJobNow(ctx context.Context, userID, id uuid.UUID) error {
-	m.mu.RLock()
-	schedulerActive := m.sched != nil
-	m.mu.RUnlock()
-	if !schedulerActive {
-		return ErrSchedulerNotActive
-	}
-
-	execCtx := context.WithoutCancel(ctx)
-	go m.executeAgentJobWithOptions(execCtx, userID, id, executionOptions{
-		allowPaused:        true,
-		deferredRetryCount: 0,
-		recurrenceHint:     recurrenceBucketUnknown,
-	})
-	return nil
+// executeAgentJobDetached is executeAgentJobWithOptions for a run on its own goroutine (Execute,
+// RunAgentJobNow). Quartz recovers a panic in a job it runs itself, but nothing would recover one
+// here, and it would take the process down with it; a panicking run is logged instead. (inFlight is
+// cleared by executeAgentJobWithOptions' own defer, so the agent job can run again.)
+func (m *Manager) executeAgentJobDetached(ctx context.Context, userID, agentJobID uuid.UUID, opts executionOptions) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			m.logger.Error("panic recovered in scheduled agent job run",
+				zap.String("agent_job_id", agentJobID.String()),
+				zap.String("user_id", userID.String()),
+				zap.Any("panic", recovered),
+				zap.ByteString("stack_trace", debug.Stack()))
+		}
+	}()
+	m.executeAgentJobWithOptions(ctx, userID, agentJobID, opts)
 }
 
 func (m *Manager) executeAgentJobWithOptions(ctx context.Context, userID, agentJobID uuid.UUID, opts executionOptions) {
 	m.mu.Lock()
 	if m.inFlight[agentJobID] {
 		m.mu.Unlock()
+		if opts.claimRelease != nil {
+			opts.claimRelease()
+		}
 		m.logger.Info("skipping overlapping agent job execution", zap.String("agent_job_id", agentJobID.String()))
+		recordRun(ctx, runOutcomeSkippedOverlap)
 		return
 	}
 	m.inFlight[agentJobID] = true
@@ -176,39 +272,61 @@ func (m *Manager) executeAgentJobWithOptions(ctx context.Context, userID, agentJ
 		m.mu.Unlock()
 	}()
 
+	// inFlight only sees this instance's runs. Manual runs execute on whichever instance took the
+	// request (ADR 0x053), so the job is also claimed in the datastore, which every instance sees.
+	// The job is loaded after the claim, so a thread made by the previous run is seen here and
+	// resolveAgentJobChat never makes a second one.
+	release := opts.claimRelease
+	if release == nil {
+		var claimed bool
+		if release, claimed = m.claimAgentJobRun(ctx, userID, agentJobID); !claimed {
+			return
+		}
+	}
+	defer release()
+
 	job, err := m.ds.GetAgentJob(ctx, userID, agentJobID)
 	if err != nil {
 		if err == datastore.ErrAgentJobNotFound {
+			recordRun(ctx, runOutcomeSkippedInactive)
 			return
 		}
 		m.logger.Error("failed to load agent job for execution",
 			zap.String("agent_job_id", agentJobID.String()),
 			zap.Error(err),
 		)
+		recordRun(ctx, runOutcomeLoadFailed)
 		return
 	}
 	if job == nil || !isExecutableAgentJobStatus(job.Status, opts.allowPaused) {
+		recordRun(ctx, runOutcomeSkippedInactive)
+		return
+	}
+	// An account scheduled for deletion is locked (internal/accountdeletion): its jobs pause,
+	// without recording a failed run, and pick up again if the owner restores the account.
+	if owner, err := m.ds.GetUserByID(ctx, userID); err == nil && owner != nil && owner.DeletionScheduledFor != nil {
+		m.logger.Info("skipping agent job run: account scheduled for deletion",
+			zap.String("agent_job_id", agentJobID.String()))
+		recordRun(ctx, runOutcomeSkippedInactive)
+		return
+	}
+	// The run sends the prompt with its parameter values filled in (ADR 0x044). Saves keep an
+	// active job's values complete, so this only guards a paused job run by hand, which the API
+	// already refuses, and a race with an edit.
+	prompt, err := params.Render(job.Prompt, job.Parameters, job.ParameterValues)
+	if err != nil {
+		m.logger.Info("skipping agent job run with missing parameter values",
+			zap.String("agent_job_id", agentJobID.String()), zap.Error(err))
+		recordRun(ctx, runOutcomeSkippedNeedsValue)
 		return
 	}
 
 	runAt := time.Now().UTC()
-	nextRunAt, nextErr := computeNextRunAt(*job, runAt)
+	recordLateness(ctx, job.NextRunAt, runAt, opts)
+	var nextRunAt *time.Time
 	scheduleErrText := ""
-	if nextErr != nil {
-		scheduleErrText = fmt.Sprintf("failed to compute next_run_at: %s", nextErr.Error())
-		m.logger.Warn("failed to compute next run time",
-			zap.String("agent_job_id", agentJobID.String()),
-			zap.String("schedule_type", string(job.ScheduleType)),
-			zap.String("timezone", job.Timezone),
-			zap.String("schedule", func() string {
-				if job.Schedule == nil {
-					return ""
-				}
-				return strings.TrimSpace(*job.Schedule)
-			}()),
-			zap.Error(nextErr),
-		)
-		nextRunAt = nil
+	if job.ScheduleType == models.AgentJobScheduleTypeCron {
+		nextRunAt, scheduleErrText = m.nextRunAfter(*job, runAt)
 	}
 
 	chatID, updatedJob, chatErr := m.resolveAgentJobChat(ctx, userID, agentJobID, job)
@@ -222,22 +340,23 @@ func (m *Manager) executeAgentJobWithOptions(ctx context.Context, userID, agentJ
 			zap.String("agent_job_id", agentJobID.String()),
 			zap.Error(chatErr),
 		)
+		recordRun(ctx, runOutcomeChatResolveFailed)
+		nextRunAt, scheduleErrText = m.recordedNextRun(*job, nextRunAt, scheduleErrText, time.Now())
 		statusUpdate, errText := deriveStatusAndErrorText(job, chatErr, scheduleErrText)
-
-		// One-off jobs do not have a next run.
-		if job.ScheduleType == models.AgentJobScheduleTypeAt {
-			nextRunAt = nil
-		}
-		m.recordAgentJobRunAttempt(ctx, userID, agentJobID, runAt, nextRunAt, errText, statusUpdate)
+		m.recordAgentJobRunAttempt(ctx, userID, agentJobID, runAt, job.ScheduleTimezone(), nextRunAt, errText, statusUpdate)
 
 		// If we paused the job due to schedule misconfiguration, stop the in-memory schedule immediately.
-		if scheduleErrText != "" && job.ScheduleType == models.AgentJobScheduleTypeCron {
+		if scheduleErrText != "" && job.ScheduleType != models.AgentJobScheduleTypeAt {
 			m.cleanupScheduledAgentJob(agentJobID)
 		}
 		// For terminal one-off outcomes, clear from scheduler quickly (reconcile will also handle).
 		if statusUpdate != nil && (*statusUpdate == models.AgentJobStatusComplete || *statusUpdate == models.AgentJobStatusFailed) {
 			m.cleanupScheduledAgentJob(agentJobID)
 		}
+		return
+	}
+
+	if !opts.manual && m.skipForPlanInterval(ctx, userID, *chatID, job, runAt) {
 		return
 	}
 
@@ -249,10 +368,13 @@ func (m *Manager) executeAgentJobWithOptions(ctx context.Context, userID, agentJ
 	execCtx := apicontext.WithUserID(ctx, userID)
 	execCtx = context.WithValue(execCtx, middleware.UserIDKey, userID)
 
-	// Use the user's saved timezone for execution context (LLM "now", timestamps, etc.).
-	// Fall back to the job's stored timezone, then UTC.
+	// Use the user's saved timezone for execution context (LLM "now", timestamps, etc.); a job
+	// that follows the user uses the timezone it is running in. Fall back to the job's stored
+	// timezone, then UTC.
 	userTZ := ""
-	if u, err := m.ds.GetUserByID(ctx, userID); err == nil && u != nil {
+	if job.FollowUserTimezone {
+		userTZ = job.ScheduleTimezone()
+	} else if u, err := m.ds.GetUserByID(ctx, userID); err == nil && u != nil {
 		userTZ = strings.TrimSpace(u.Timezone)
 	}
 	if userTZ == "" {
@@ -269,27 +391,52 @@ func (m *Manager) executeAgentJobWithOptions(ctx context.Context, userID, agentJ
 			ritualIDs = append(ritualIDs, r.ID)
 		}
 	}
-	_, runErr := m.agent.HandleAgentJobPrompt(execCtx, *chatID, job.Prompt, job.ModelID, job.PersonalityID, ritualIDs, nil)
+	// The job's reasoning effort and agent loop override the thread and mode for this run (ADR 0x026).
+	execCtx = models.WithJobTurnSettings(execCtx, job.TurnSettingValues)
+	// The reply records which job it came from, and the job's prompt (ADR 0x040).
+	title := ""
+	if job.Title != nil {
+		title = strings.TrimSpace(*job.Title)
+	}
+	execCtx = models.WithJobRun(execCtx, models.JobRun{AgentJobID: agentJobID, Title: title, Prompt: prompt})
+	runStart := time.Now()
+	_, runErr := m.agent.HandleAgentJobPrompt(execCtx, *chatID, prompt, job.ModelID, job.PersonalityID, ritualIDs, nil)
+	if m.skipForPlan(ctx, userID, *chatID, job, runAt, runErr) {
+		return
+	}
+	runOutcome := runOutcomeRan
+	switch {
+	case runStopped(runErr):
+		runOutcome = runOutcomeStopped
+	case runErr != nil:
+		runOutcome = runOutcomeFailed
+	}
+	recordRun(ctx, runOutcome)
+	recordRunDuration(ctx, runOutcome, time.Since(runStart))
+	nextRunAt, scheduleErrText = m.recordedNextRun(*job, nextRunAt, scheduleErrText, time.Now())
 	statusUpdate, errText := deriveStatusAndErrorText(job, runErr, scheduleErrText)
 
-	if runErr != nil {
+	// A run stopped from its thread (ADR 0x039) was the user's choice; the thread already shows
+	// what it got to, and "failed: context canceled" would only mislead.
+	if runErr != nil && !runStopped(runErr) {
 		// Ensure at least one assistant message exists in the job chat.
 		_, _ = m.ds.CreateChatMessage(execCtx, userID, models.ChatMessage{
 			ChatID:  *chatID,
 			Origin:  models.MessageOriginAssistant,
-			Message: fmt.Sprintf("I tried to run your scheduled job, but it failed:\n\n%s", runErr.Error()),
+			Message: fmt.Sprintf("I tried to run your scheduled job, but it failed:\n\n%s", providerkeys.FailureText(runErr)),
 		})
 	}
 
-	// One-off jobs do not have a next run.
-	if job.ScheduleType == models.AgentJobScheduleTypeAt {
-		nextRunAt = nil
+	if errText == "" && statusUpdate == nil {
+		// A job its plan slows down keeps saying so on the jobs page, between runs too.
+		if errText = m.planIntervalNote(ctx, userID, job, runAt); errText != "" {
+			m.notifyOnce(ctx, userID, *chatID, job, errText)
+		}
 	}
-
-	m.recordAgentJobRunAttempt(ctx, userID, agentJobID, runAt, nextRunAt, errText, statusUpdate)
+	m.recordAgentJobRunAttempt(ctx, userID, agentJobID, runAt, job.ScheduleTimezone(), nextRunAt, errText, statusUpdate)
 
 	// If we paused the job due to schedule misconfiguration, stop the in-memory schedule immediately.
-	if scheduleErrText != "" && job.ScheduleType == models.AgentJobScheduleTypeCron {
+	if scheduleErrText != "" && job.ScheduleType != models.AgentJobScheduleTypeAt {
 		m.cleanupScheduledAgentJob(agentJobID)
 	}
 
@@ -305,6 +452,7 @@ func (m *Manager) executeAgentJobWithOptions(ctx context.Context, userID, agentJ
 //   - short recurrence (<=10m): skip immediately and post a system skip message.
 //   - medium recurrence (>10m && <=20m): allow one deferred retry (+5m), then skip.
 //   - long recurrence (>20m): allow two deferred retries (+5m each), then skip.
+//   - manual run (RunAgentJobNow): skip immediately, whatever the recurrence.
 //
 // It returns true when the current execution should stop (either deferred or skipped).
 func (m *Manager) handleSchedulerCongestion(
@@ -317,6 +465,7 @@ func (m *Manager) handleSchedulerCongestion(
 	since := runAt.Add(-schedulerExecutionWindow)
 	executions, err := m.ds.CountRecentSuccessfulAgentJobExecutions(ctx, userID, since)
 	if err != nil {
+		recordRun(ctx, runOutcomeSkippedCongestion)
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			m.logger.Debug("scheduler congestion check cancelled", zap.String("user_id", userID.String()))
 			return true
@@ -330,6 +479,16 @@ func (m *Manager) handleSchedulerCongestion(
 	}
 	if executions < schedulerMaxExecutionsPerWindow {
 		return false
+	}
+
+	// A manual run is never deferred: RunAgentJobNow already refused it if the user was over the
+	// limit, so it only gets here when another run took the last slot in between. Deferring would
+	// need the quartz scheduler, which only the leader has, and would replay a run the user asked
+	// for now minutes later (as a scheduled run, which skips a paused job).
+	if opts.manual {
+		recordRun(ctx, runOutcomeSkippedCongestion)
+		m.postSchedulerMessage(ctx, userID, chatID, schedulerManualSkipMessage)
+		return true
 	}
 
 	bucket := opts.recurrenceHint
@@ -355,6 +514,7 @@ func (m *Manager) handleSchedulerCongestion(
 				zap.Int("retry_count", nextRetryCount),
 				zap.Error(err),
 			)
+			recordRun(ctx, runOutcomeSkippedCongestion)
 			m.postSchedulerMessage(ctx, userID, chatID, schedulerSkipInfraMessage)
 			return true
 		} else {
@@ -363,12 +523,35 @@ func (m *Manager) handleSchedulerCongestion(
 				zap.Int("retry_count", nextRetryCount),
 				zap.Int("executions_in_window", executions),
 			)
+			recordRun(ctx, runOutcomeDeferred)
 			return true
 		}
 	}
 
+	recordRun(ctx, runOutcomeSkippedCongestion)
 	m.postSchedulerMessage(ctx, userID, chatID, schedulerSkipMessage)
+	m.passOverSkippedRepeatRun(ctx, job, runAt)
 	return true
+}
+
+// passOverSkippedRepeatRun moves a repeat job's stored next run past a scheduled run the run limit
+// skipped. The skipped run does not count (ADR 0x060): the series keeps its rhythm and ends one
+// interval later. (Its trigger fires on the same rhythm anyway; this keeps the next run the jobs
+// page shows, and the one the trigger is rebuilt from, current.)
+func (m *Manager) passOverSkippedRepeatRun(ctx context.Context, job *models.AgentJob, skippedAt time.Time) {
+	if job == nil || job.ScheduleType != models.AgentJobScheduleTypeRepeat {
+		return
+	}
+	next, err := computeNextRunAt(*job, skippedAt)
+	if err != nil || next == nil {
+		return
+	}
+	if _, err := m.ds.SetAgentJobNextRunAt(ctx, job.UserID, job.ID, next); err != nil {
+		m.logger.Warn("failed to store next run after a skipped repeat run",
+			zap.String("agent_job_id", job.ID.String()),
+			zap.Error(err),
+		)
+	}
 }
 
 func (m *Manager) scheduleDeferredRetry(agentJobID, userID uuid.UUID, deferredRetryCount int, bucket recurrenceBucket) error {
@@ -412,17 +595,20 @@ func classifyRecurrenceBucket(job *models.AgentJob, after time.Time) (recurrence
 	if job == nil {
 		return recurrenceBucketShort, nil
 	}
-	if job.ScheduleType != models.AgentJobScheduleTypeCron {
+	var interval time.Duration
+	switch job.ScheduleType {
+	case models.AgentJobScheduleTypeRepeat:
+		interval = job.RepeatInterval()
+	case models.AgentJobScheduleTypeCron:
+		trigger, err := buildTrigger(*job, after)
+		if err != nil {
+			return recurrenceBucketShort, err
+		}
+		if interval, err = minimumTriggerInterval(trigger, after, schedulerRecurrenceSampleRuns); err != nil {
+			return recurrenceBucketShort, err
+		}
+	default:
 		return recurrenceBucketShort, nil
-	}
-
-	trigger, err := buildTrigger(*job, after)
-	if err != nil {
-		return recurrenceBucketShort, err
-	}
-	interval, err := minimumTriggerInterval(trigger, after, schedulerRecurrenceSampleRuns)
-	if err != nil {
-		return recurrenceBucketShort, err
 	}
 
 	switch {
@@ -503,52 +689,17 @@ func buildTrigger(j models.AgentJob, now time.Time) (quartz.Trigger, error) {
 		return quartz.NewRunOnceTrigger(delay), nil
 
 	case models.AgentJobScheduleTypeCron:
-		if j.Schedule == nil || strings.TrimSpace(*j.Schedule) == "" {
-			return nil, fmt.Errorf("schedule is required for schedule_type=cron")
-		}
+		return schedule.CronTrigger(j)
 
-		loc := time.UTC
-		if tz := strings.TrimSpace(j.Timezone); tz != "" {
-			if loaded, err := time.LoadLocation(tz); err == nil && loaded != nil {
-				loc = loaded
-			}
-		}
-		return quartz.NewCronTriggerWithLoc(strings.TrimSpace(*j.Schedule), loc)
+	case models.AgentJobScheduleTypeRepeat:
+		return schedule.RepeatTrigger(j, now)
 
 	default:
 		return nil, fmt.Errorf("unsupported schedule_type %q", j.ScheduleType)
 	}
 }
 
+// computeNextRunAt is the job's next run after the given time (schedule.NextRunAt).
 func computeNextRunAt(j models.AgentJob, after time.Time) (*time.Time, error) {
-	if j.Status != models.AgentJobStatusActive {
-		return nil, nil
-	}
-
-	switch j.ScheduleType {
-	case models.AgentJobScheduleTypeAt:
-		return nil, nil
-	case models.AgentJobScheduleTypeCron:
-		if j.Schedule == nil || strings.TrimSpace(*j.Schedule) == "" {
-			return nil, fmt.Errorf("schedule is required for schedule_type=cron")
-		}
-		loc := time.UTC
-		if tz := strings.TrimSpace(j.Timezone); tz != "" {
-			if loaded, err := time.LoadLocation(tz); err == nil && loaded != nil {
-				loc = loaded
-			}
-		}
-		trigger, err := quartz.NewCronTriggerWithLoc(strings.TrimSpace(*j.Schedule), loc)
-		if err != nil {
-			return nil, err
-		}
-		nextNs, err := trigger.NextFireTime(after.UTC().UnixNano())
-		if err != nil {
-			return nil, err
-		}
-		next := time.Unix(0, nextNs).UTC()
-		return &next, nil
-	default:
-		return nil, fmt.Errorf("unsupported schedule_type %q", j.ScheduleType)
-	}
+	return schedule.NextRunAt(j, after)
 }

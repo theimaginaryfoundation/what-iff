@@ -1,5 +1,9 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideZonelessChangeDetection } from '@angular/core';
+import { provideRouter } from '@angular/router';
+import { of } from 'rxjs';
+
+import { AgentEntityService } from '../../../core/services/agent-entity.service';
 
 import { MemoryCardVm } from '../helpers/memory-vm.helpers';
 import { MemoryCardComponent } from './memory-card.component';
@@ -12,6 +16,8 @@ function makeVm(partial: Partial<MemoryCardVm> = {}): MemoryCardVm {
     level: 'thread',
     levelLabel: 'Thread',
     status: 'active',
+    provenance: 'user',
+    sourceSpeaker: null,
     starred: false,
     chatName: 'Thread A',
     chatId: 'c-1',
@@ -194,19 +200,18 @@ describe('MemoryCardComponent', () => {
     expect(starSpy).toHaveBeenCalledWith({ id: 'm-1', starred: false });
   });
 
-  it('hides Move for thread memories and refuses a direct move request', () => {
+  it('offers Move for thread memories, to promote them beyond the thread', () => {
     const moveSpy = vi.spyOn(component.move, 'emit');
     const menuButton = fixture.nativeElement.querySelector('.memory-card__menu-btn') as HTMLButtonElement;
     menuButton.click();
     fixture.detectChanges();
 
-    const menuItems = Array.from(
+    const moveItem = Array.from(
       fixture.nativeElement.querySelectorAll('.memory-card__menu button[role="menuitem"]') as NodeListOf<HTMLButtonElement>,
-    );
-    expect(menuItems.some(button => button.textContent?.trim() === 'Move')).toBe(false);
-    component.onMove();
+    ).find(button => button.textContent?.trim() === 'Move');
+    moveItem!.click();
 
-    expect(moveSpy).not.toHaveBeenCalled();
+    expect(moveSpy).toHaveBeenCalledWith('m-1');
     expect(component.menuOpen()).toBe(false);
   });
 
@@ -360,7 +365,7 @@ describe('MemoryCardComponent', () => {
     expect(fixture.nativeElement.querySelector('.memory-card__pin-select')).toBeNull();
   });
 
-  it('renders one pin option per personality plus "All personalities", pre-set to the current pin', async () => {
+  it('renders one pin option per personality plus "User (every personality)", pre-set to the current pin', async () => {
     fixture.componentRef.setInput('memory', makeVm({ level: 'global', pinnedPersonalityId: 'p-2' }));
     fixture.componentRef.setInput('personalities', [
       { id: 'p-1', label: 'Nova' },
@@ -376,7 +381,7 @@ describe('MemoryCardComponent', () => {
     const select = fixture.nativeElement.querySelector('.memory-card__pin-select') as HTMLSelectElement;
     expect(select).toBeTruthy();
     const optionLabels = Array.from(select.options).map(o => o.textContent?.trim());
-    expect(optionLabels).toEqual(['All personalities', 'Nova', 'Echo']);
+    expect(optionLabels).toEqual(['User (every personality)', 'Nova', 'Echo']);
     expect(select.options[select.selectedIndex].textContent?.trim()).toBe('Echo');
   });
 
@@ -415,7 +420,7 @@ describe('MemoryCardComponent', () => {
   });
 
   it.each([
-    { level: 'global' as const, label: 'Global' },
+    { level: 'global' as const, label: 'User' },
     { level: 'personality' as const, label: 'Personality' },
     { level: 'thread' as const, label: 'Thread' },
     { level: 'summary' as const, label: 'Summary' },
@@ -443,7 +448,7 @@ describe('MemoryCardComponent', () => {
     expect(fixture.nativeElement.querySelector('.memory-card__footer')?.textContent).toContain('60% · Medium confidence');
   });
 
-  it('shows the verified-count badge with its title when set, and hides it when null', () => {
+  it('shows the verified-count badge with an accessible label when set, and hides it when null', () => {
     expect(fixture.nativeElement.querySelector('.memory-card__verified')).toBeNull();
 
     fixture.componentRef.setInput('memory', makeVm({ verifiedCount: 3 }));
@@ -451,7 +456,8 @@ describe('MemoryCardComponent', () => {
 
     const badge = fixture.nativeElement.querySelector('.memory-card__verified') as HTMLElement;
     expect(badge.textContent?.trim()).toBe('3×');
-    expect(badge.getAttribute('title')).toBe('Verified duplicate count');
+    expect(badge.getAttribute('title')).toBeNull();
+    expect(badge.getAttribute('aria-label')).toBe('Verified 3 times');
   });
 
   it('shows the star badge in the top row when starred', () => {
@@ -461,5 +467,65 @@ describe('MemoryCardComponent', () => {
     fixture.detectChanges();
 
     expect(fixture.nativeElement.querySelector('.memory-card__star')).toBeTruthy();
+  });
+});
+
+describe('MemoryCardComponent provenance badge', () => {
+  async function render(partial: Partial<MemoryCardVm>): Promise<HTMLElement> {
+    TestBed.resetTestingModule();
+    await TestBed.configureTestingModule({
+      imports: [MemoryCardComponent],
+      providers: [provideZonelessChangeDetection()],
+    }).compileComponents();
+    const fixture = TestBed.createComponent(MemoryCardComponent);
+    fixture.componentRef.setInput('memory', makeVm(partial));
+    fixture.detectChanges();
+    return fixture.nativeElement as HTMLElement;
+  }
+
+  it('marks a memory learned in a relay thread as External, with its speaker', async () => {
+    const host = await render({ provenance: 'external', sourceSpeaker: 'alice' });
+    expect(host.querySelector('.provenance-badge')?.textContent?.trim()).toBe('External · alice');
+  });
+
+  it('shows nothing for your own memories', async () => {
+    const host = await render({});
+    expect(host.querySelector('.provenance-badge')).toBeNull();
+  });
+});
+
+describe('MemoryCardComponent entity links', () => {
+  it('shows [[Name]] references as links to the entity, without focusing the card when one is clicked', async () => {
+    TestBed.resetTestingModule();
+    await TestBed.configureTestingModule({
+      imports: [MemoryCardComponent],
+      providers: [
+        provideZonelessChangeDetection(),
+        provideRouter([{ path: '**', children: [] }]),
+        {
+          provide: AgentEntityService,
+          useValue: {
+            resolve: vi.fn(() =>
+              of([{ id: 'e-1', user_id: 'u-1', key: 'rex', title: 'Rex', body: 'A dog.', created_at: '', updated_at: '' }]),
+            ),
+          },
+        },
+      ],
+    }).compileComponents();
+    const fixture = TestBed.createComponent(MemoryCardComponent);
+    fixture.componentRef.setInput('memory', makeVm({ content: 'Walks [[Rex]] every morning.' }));
+    fixture.detectChanges();
+    await fixture.whenStable();
+    await Promise.resolve();
+    fixture.detectChanges();
+
+    const content = fixture.nativeElement.querySelector('.memory-card__content') as HTMLElement;
+    expect(content.textContent).toBe('Walks Rex every morning.');
+    const link = content.querySelector('a.entity-link') as HTMLAnchorElement;
+    expect(link.getAttribute('href')).toBe('/memories?status=entities&entity=Rex');
+
+    const focusSpy = vi.spyOn(fixture.componentInstance.focus, 'emit');
+    link.click();
+    expect(focusSpy).not.toHaveBeenCalled();
   });
 });

@@ -31,6 +31,7 @@ type LocalProvider struct {
 type LocalAdapter struct {
 	provider         *LocalProvider
 	params           openai.ChatCompletionNewParams
+	tools            scopedToolList[openai.ChatCompletionToolUnionParam]
 	textDeltaHandler func(delta string)
 }
 
@@ -54,22 +55,12 @@ func NewLocalProvider(baseURL string, tel *telemetry.Telemetry, httpClient *http
 }
 
 func (p *LocalProvider) Call(ctx context.Context, params openai.ChatCompletionNewParams) (*openai.ChatCompletion, error) {
-	resp, err := p.client.Chat.Completions.New(ctx, params)
-	if err != nil {
-		return nil, err
-	}
-	recordChatCompletionUsage(ctx, p.tel, resp)
-	return resp, nil
+	return chatCompletionsNew(ctx, p.tel, telemetry.DependencyLocalLLM, p.client, params)
 }
 
 func NewLocalAdapter(provider *LocalProvider, params openai.ChatCompletionNewParams, functionTools []openai.ChatCompletionToolUnionParam, disabledTools map[string]bool) *LocalAdapter {
-	for _, t := range functionTools {
-		if t.OfFunction != nil && disabledTools[t.OfFunction.Function.Name] {
-			continue
-		}
-		params.Tools = append(params.Tools, t)
-	}
-	return &LocalAdapter{provider: provider, params: params}
+	tools := chatCompletionScopedTools(&params, functionTools, disabledTools)
+	return &LocalAdapter{provider: provider, params: params, tools: tools}
 }
 
 func (a *LocalAdapter) Call(ctx context.Context) (*GenerateResponse, []ToolUse, error) {
@@ -84,7 +75,7 @@ func (a *LocalAdapter) Call(ctx context.Context) (*GenerateResponse, []ToolUse, 
 	if len(toolUses) == 0 {
 		return a.toGenerateResponse(resp), nil, nil
 	}
-	a.params.Messages = append(a.params.Messages, resp.Choices[0].Message.ToParam())
+	a.params.Messages = append(a.params.Messages, chatCompletionAssistantReplay(resp.Choices[0].Message, ""))
 	return nil, toolUses, nil
 }
 
@@ -118,5 +109,17 @@ func (a *LocalAdapter) toGenerateResponse(resp *openai.ChatCompletion) *Generate
 		Text:         ExtractChatCompletionText(resp),
 		InputTokens:  inputTokens,
 		OutputTokens: outputTokens,
+		CreatedAt:    resp.Created,
 	}
+}
+
+// ScopeTools implements ToolScoper.
+// AddChatCompletionTools implements ChatCompletionToolAdder.
+func (a *LocalAdapter) AddChatCompletionTools(tools []openai.ChatCompletionToolUnionParam) bool {
+	a.tools.add(tools)
+	return true
+}
+
+func (a *LocalAdapter) ScopeTools(hidden func(name string) bool) {
+	a.params.Tools = a.tools.scope(hidden)
 }

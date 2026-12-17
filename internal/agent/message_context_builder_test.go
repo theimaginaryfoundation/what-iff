@@ -36,7 +36,7 @@ func TestMergeAdditionalContextItems_DedupesByTypeAndContent(t *testing.T) {
 			{Type: models.AdditionalContextTypeMemory, Content: "dup"},
 		},
 	}
-	got := mergeAdditionalContextItems(nil, history, current, []string{"from-fetch", "from-db"}, nil)
+	got := mergeAdditionalContextItems(nil, history, current, []string{"from-fetch", "from-db"}, "", nil, nil)
 	require.Len(t, got, 3)
 	keys := make(map[string]int)
 	for _, it := range got {
@@ -71,7 +71,7 @@ func TestMergeAdditionalContextItems_DedupesMemoriesAcrossRerenders(t *testing.T
 		},
 	}
 
-	got := mergeAdditionalContextItems(nil, history, nil, []string{fresh}, nil)
+	got := mergeAdditionalContextItems(nil, history, nil, []string{fresh}, "", nil, nil)
 
 	require.Len(t, got, 1, "the same memory rendered twice must collapse to one entry")
 	require.Equal(t, fresh, got[0].Content,
@@ -155,23 +155,24 @@ func TestMessageContextBuilder_Build_MemoriesAttachmentsAndUserOrder(t *testing.
 	require.Equal(t, provider.SegmentKindUserMessage, last.Kind)
 	require.Equal(t, "final user text", last.Content)
 
-	imgID := "file-img-1"
+	imgAttID := uuid.New()
 	attsWithImage := []*models.FileAttachment{
 		{Name: "a.pdf", FileID: &fid},
-		{Name: "shot.png", FileID: &imgID, FileType: "image/png"},
+		{ID: imgAttID, Name: "shot.png", FileType: "image/png"},
 	}
 	mc2, err := b.build(ctx, messageContextBuildRequest{
 		UserID:                   userID,
 		Chat:                     chat,
 		UserPrompt:               "final user text",
 		Attachments:              attsWithImage,
+		ImageBytes:               map[uuid.UUID][]byte{imgAttID: []byte("png-bytes")},
 		ExpressionsEnabled:       true,
 		IncludeAttachmentContext: true,
 	})
 	require.NoError(t, err)
 	last2 := mc2.Segments[len(mc2.Segments)-1]
 	require.Len(t, last2.UserImages, 1)
-	require.Equal(t, imgID, last2.UserImages[0].FileID)
+	require.Equal(t, []byte("png-bytes"), last2.UserImages[0].RawBytes)
 	require.Equal(t, "image/png", last2.UserImages[0].MediaType)
 
 	var memSeg *provider.ModelContextSegment
@@ -296,9 +297,9 @@ func TestMessageContextBuilder_SelectCarryOverTurns_InvalidMax(t *testing.T) {
 	require.NoError(t, err)
 
 	uid, cid := uuid.New(), uuid.New()
-	_, err = b.selectCarryOverTurns(ctx, uid, cid, nil, 0, 100, nil, "test")
+	_, err = b.selectCarryOverTurns(ctx, uid, cid, nil, 0, 100, 0, nil, "test")
 	require.Error(t, err)
-	_, err = b.selectCarryOverTurns(ctx, uid, cid, nil, 1, 0, nil, "test")
+	_, err = b.selectCarryOverTurns(ctx, uid, cid, nil, 1, 0, 0, nil, "test")
 	require.Error(t, err)
 }
 

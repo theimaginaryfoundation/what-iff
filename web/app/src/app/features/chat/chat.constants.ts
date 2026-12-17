@@ -1,4 +1,3 @@
-
 // Scroll behavior constants
 export const SCROLL_BUTTON_THRESHOLD_PX = 20;
 /** When within this many px of the top of the thread, fetch the next older page of messages. */
@@ -6,11 +5,30 @@ export const SCROLL_LOAD_OLDER_THRESHOLD_PX = 120;
 /** Must match the limit used for initial chat load and message list refreshes. */
 export const MESSAGE_LIST_PAGE_SIZE = 50;
 
+/**
+ * Larger batch used when walking older messages to reach a jump target (e.g. a bookmark far back
+ * in a long thread). Keyset pagination lets us request a big batch without offset math, so a
+ * far-back target resolves in a few roundtrips instead of dozens of 50-message pages.
+ */
+export const MESSAGE_JUMP_PAGE_SIZE = 200;
+
 // Textarea configuration
 export const TEXTAREA_MAX_ROWS = 10;
 export const TEXTAREA_LINE_HEIGHT_PX = 24;
 
 // Streaming animation constants
+/**
+ * How often an in-flight chat turn's job is polled. Tighter than the JobService default so the
+ * live tool timeline can show a call as running before it finishes, and draft text arrives in
+ * smaller steps. One small GET per second, for the active thread's turn only.
+ */
+export const CHAT_JOB_POLL_INTERVAL_MS = 1000;
+/**
+ * How often an open, idle thread asks the server whether a turn started there without this tab:
+ * a scheduled job's run, a webhook, another tab (ADR 0x039). One small GET, while the tab is
+ * visible and no reply is landing; nothing else pushes a new turn to the client.
+ */
+export const CHAT_ACTIVE_TURN_WATCH_INTERVAL_MS = 5000;
 export const STREAMING_INTERVAL_MS = 25;
 export const STREAMING_SCROLL_CHECK_INTERVAL = 10;
 export const CODE_BLOCK_CHUNK_SIZE = 30;
@@ -36,16 +54,18 @@ export const ALLOWED_FILE_TYPES = [
   'text/plain',
   'text/csv',
   'text/markdown',
+  'text/vnd.mermaid',
   'application/msword',
   'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
   'application/vnd.ms-excel',
-  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
 ] as const;
 
-export type AllowedFileType = typeof ALLOWED_FILE_TYPES[number];
+export type AllowedFileType = (typeof ALLOWED_FILE_TYPES)[number];
 
 /**
- * Extensions accepted by the API (`internal/utils/fileutils.go` fileTypes map).
+ * Extensions accepted by the API (`internal/utils/fileutils.go` fileTypes map), plus `.vsdx`: a
+ * Visio drawing is converted to a .drawio diagram before it is uploaded (DiagramUploads, ADR 0x049 §7).
  * Browsers often omit or misreport `File.type`; we fall back to the filename suffix.
  */
 export const ALLOWED_UPLOAD_EXTENSIONS = [
@@ -56,6 +76,7 @@ export const ALLOWED_UPLOAD_EXTENSIONS = [
   '.csv',
   '.doc',
   '.docx',
+  '.drawio',
   '.gif',
   '.go',
   '.html',
@@ -65,11 +86,14 @@ export const ALLOWED_UPLOAD_EXTENSIONS = [
   '.js',
   '.json',
   '.md',
+  '.mermaid',
+  '.mmd',
   '.pdf',
   '.php',
   '.png',
   '.pptx',
   '.py',
+  '.ipynb',
   '.rb',
   '.sh',
   '.tar',
@@ -77,9 +101,11 @@ export const ALLOWED_UPLOAD_EXTENSIONS = [
   '.tgz',
   '.ts',
   '.txt',
+  '.vsdx',
+  '.webp',
   '.xlsx',
   '.xml',
-  '.zip'
+  '.zip',
 ] as const;
 
 const ALLOWED_UPLOAD_EXT_SET = new Set<string>(ALLOWED_UPLOAD_EXTENSIONS);
@@ -107,4 +133,3 @@ export function isMimeOrExtensionAllowedForChatUpload(file: File): boolean {
   }
   return isExtensionAllowedForChatUpload(file.name);
 }
-

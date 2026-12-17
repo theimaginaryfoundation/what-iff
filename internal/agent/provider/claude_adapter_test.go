@@ -4,18 +4,9 @@ import (
 	"encoding/json"
 	"testing"
 
-	anthropic "github.com/anthropics/anthropic-sdk-go"
+	"github.com/anthropics/anthropic-sdk-go"
 	"github.com/stretchr/testify/require"
 )
-
-func requireJSONEqual(t *testing.T, want, got interface{}) {
-	t.Helper()
-	wb, err := json.Marshal(want)
-	require.NoError(t, err)
-	gb, err := json.Marshal(got)
-	require.NoError(t, err)
-	require.Equal(t, string(wb), string(gb), "JSON-normalized value mismatch")
-}
 
 func TestClaudeFunctionToolStripsUnsupportedArrayMaxItems(t *testing.T) {
 	props := map[string]interface{}{
@@ -85,82 +76,99 @@ func TestClaudeFunctionToolStripsUnsupportedNumericBounds(t *testing.T) {
 	require.False(t, hasMaximum, "maximum must be stripped for Claude")
 }
 
-// TestBuildClaudeBetaMCPParams_RestoresInputSchemaAdditionalProperties documents that
-// encoding/json copy of tools drops ExtraFields-based additionalProperties; buildClaudeBetaMCPParams
-// must patch beta tools so v1/messages?beta=true validation succeeds.
-func TestBuildClaudeBetaMCPParams_RestoresInputSchemaAdditionalProperties(t *testing.T) {
-	base := anthropic.MessageNewParams{
-		Model:     anthropic.Model("claude-sonnet-4-6"),
-		MaxTokens: 256,
-		Tools: []anthropic.ToolUnionParam{
-			ClaudeFunctionTool("update_scratchpad", "Update scratchpad", map[string]interface{}{}, []string{}, false),
-		},
-	}
-	mcp := &ClaudeMCPConfig{
-		Servers: []anthropic.BetaRequestMCPServerURLDefinitionParam{
-			{Name: "mcp-a", URL: "https://mcp.example.com"},
-		},
-		Toolsets: []anthropic.BetaToolUnionParam{
-			anthropic.BetaToolUnionParamOfMCPToolset("mcp-a"),
-		},
-	}
-	out, err := buildClaudeBetaMCPParams(base, mcp)
-	require.NoError(t, err)
-	require.NotNil(t, out.Tools[0].OfTool)
-	raw, err := json.Marshal(out.Tools[0].OfTool.InputSchema)
-	require.NoError(t, err)
-	require.Contains(t, string(raw), `"additionalProperties":false`, "first custom tool input_schema: %s", string(raw))
+func TestClaudeFunctionToolNormalizesNilRequired(t *testing.T) {
+	tp := ClaudeFunctionTool("get_me", "Get current user", map[string]interface{}{
+		"type": map[string]interface{}{"type": "string"},
+	}, nil, false).OfTool
+	require.NotNil(t, tp)
+	require.NotNil(t, tp.InputSchema.Required)
+	require.Len(t, tp.InputSchema.Required, 0)
 }
 
-func TestBuildClaudeBetaMCPParams_AppendsMCPConfig(t *testing.T) {
-	base := anthropic.MessageNewParams{
-		Model:     anthropic.Model("claude-sonnet-4-6"),
-		MaxTokens: 256,
-		System: []anthropic.TextBlockParam{
-			{Text: "system prompt"},
-		},
-		Messages: []anthropic.MessageParam{
-			anthropic.NewUserMessage(anthropic.NewTextBlock("hello")),
-		},
-		Tools: []anthropic.ToolUnionParam{
-			ClaudeFunctionTool("update_scratchpad", "Update scratchpad", map[string]interface{}{}, []string{}, false),
-		},
-		Metadata: anthropic.MetadataParam{
-			UserID: anthropic.String("user-1"),
-		},
-		StopSequences: []string{"END"},
-		ServiceTier:   anthropic.MessageNewParamsServiceTierAuto,
-	}
+// Strict tools get every nested object schema closed, as Anthropic requires. Non-strict
+// tools (MCP tools among them) keep free-form maps as declared, so the model still sees
+// that the parameter takes arbitrary keys.
+func TestClaudeFunctionToolClosesNestedSchemasOnlyWhenStrict(t *testing.T) {
+	t.Parallel()
 
-	mcp := &ClaudeMCPConfig{
-		Servers: []anthropic.BetaRequestMCPServerURLDefinitionParam{
-			{Name: "mcp-a", URL: "https://mcp.example.com"},
-		},
-		Toolsets: []anthropic.BetaToolUnionParam{
-			anthropic.BetaToolUnionParamOfMCPToolset("mcp-a"),
-		},
-	}
-
-	out, err := buildClaudeBetaMCPParams(base, mcp)
-	require.NoError(t, err)
-	require.Contains(t, out.Betas, anthropic.AnthropicBetaMCPClient2025_11_20)
-	require.Equal(t, base.Model, out.Model)
-	require.Equal(t, base.MaxTokens, out.MaxTokens)
-	require.Equal(t, base.StopSequences, out.StopSequences)
-	requireJSONEqual(t, base.Messages, out.Messages)
-	requireJSONEqual(t, base.System, out.System)
-	requireJSONEqual(t, base.Metadata, out.Metadata)
-	require.Equal(t, anthropic.BetaMessageNewParamsServiceTierAuto, out.ServiceTier)
-	require.Len(t, out.MCPServers, 1)
-	require.Equal(t, "mcp-a", out.MCPServers[0].Name)
-	require.NotEmpty(t, out.Tools)
-
-	hasToolset := false
-	for _, tool := range out.Tools {
-		if name := tool.GetMCPServerName(); name != nil && *name == "mcp-a" {
-			hasToolset = true
-			break
+	props := func() map[string]interface{} {
+		return map[string]interface{}{
+			"meta": map[string]interface{}{"type": "object"},
+			"tags": map[string]interface{}{
+				"type":                 "object",
+				"additionalProperties": map[string]interface{}{"type": "string"},
+			},
 		}
 	}
-	require.True(t, hasToolset)
+	inputSchema := func(t *testing.T, strict bool) map[string]any {
+		t.Helper()
+		raw, err := json.Marshal(ClaudeFunctionTool("t", "d", props(), nil, strict))
+		require.NoError(t, err)
+		var decoded struct {
+			InputSchema map[string]any `json:"input_schema"`
+		}
+		require.NoError(t, json.Unmarshal(raw, &decoded))
+		return decoded.InputSchema["properties"].(map[string]any)
+	}
+
+	open := inputSchema(t, false)
+	require.NotContains(t, open["meta"].(map[string]any), "additionalProperties")
+	require.Equal(t, map[string]any{"type": "string"}, open["tags"].(map[string]any)["additionalProperties"])
+
+	closed := inputSchema(t, true)
+	require.Equal(t, false, closed["meta"].(map[string]any)["additionalProperties"])
+	require.Equal(t, false, closed["tags"].(map[string]any)["additionalProperties"])
+}
+
+// A tool with no parameters still encodes "properties": {}, strict or not.
+func TestClaudeFunctionToolNilPropertiesEncodeEmpty(t *testing.T) {
+	t.Parallel()
+
+	for _, strict := range []bool{false, true} {
+		raw, err := json.Marshal(ClaudeFunctionTool("t", "d", nil, nil, strict))
+		require.NoError(t, err)
+		require.Contains(t, string(raw), `"properties":{}`, "strict=%v", strict)
+	}
+}
+
+// The beta (MCP connector) path converts the same tools and patches their schemas again.
+// It must follow the same rule: nested schemas closed only for strict tools, and the
+// top-level additionalProperties: false, lost in conversion, set again for every tool.
+func TestClaudeBetaParamsCloseNestedSchemasOnlyWhenStrict(t *testing.T) {
+	t.Parallel()
+
+	freeForm := func() map[string]interface{} {
+		return map[string]interface{}{
+			"meta": map[string]interface{}{"type": "object"},
+		}
+	}
+	in := anthropic.MessageNewParams{
+		Model:     "claude-sonnet-5",
+		MaxTokens: 1024,
+		Tools: []anthropic.ToolUnionParam{
+			ClaudeFunctionTool("loose", "d", freeForm(), nil, false),
+			ClaudeFunctionTool("tight", "d", freeForm(), nil, true),
+		},
+	}
+	out, err := buildClaudeBetaMCPParams(in, &ClaudeMCPConfig{})
+	require.NoError(t, err)
+
+	schemas := map[string]map[string]any{}
+	for _, tool := range out.Tools {
+		raw, err := json.Marshal(tool)
+		require.NoError(t, err)
+		var decoded struct {
+			Name        string         `json:"name"`
+			InputSchema map[string]any `json:"input_schema"`
+		}
+		require.NoError(t, json.Unmarshal(raw, &decoded))
+		schemas[decoded.Name] = decoded.InputSchema
+	}
+	for _, name := range []string{"loose", "tight"} {
+		require.Equal(t, false, schemas[name]["additionalProperties"], "%s top level", name)
+	}
+	loose := schemas["loose"]["properties"].(map[string]any)["meta"].(map[string]any)
+	require.NotContains(t, loose, "additionalProperties")
+	tight := schemas["tight"]["properties"].(map[string]any)["meta"].(map[string]any)
+	require.Equal(t, false, tight["additionalProperties"])
 }

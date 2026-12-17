@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -16,6 +17,7 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/agent/provider"
 	"github.com/theimaginaryfoundation/what-iff/internal/middleware"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
+	"github.com/theimaginaryfoundation/what-iff/internal/telemetry"
 	"go.uber.org/zap"
 )
 
@@ -98,7 +100,7 @@ func TestWaitForThreadRehydration_NotInFlightReturnsImmediately(t *testing.T) {
 	defer cleanup()
 
 	mock.ExpectQuery("SELECT .*").
-		WillReturnRows(sqlmock.NewRows([]string{"rehydration_state"}).AddRow(models.RehydrationStateReady))
+		WillReturnRows(sqlmock.NewRows([]string{"rehydration_state", "source", "checkpoint_summary"}).AddRow(models.RehydrationStateReady, "openai", "summary"))
 
 	a := newTestAgent(ds)
 	a.WaitForThreadRehydration(context.Background(), uuid.New(), uuid.New())
@@ -111,7 +113,7 @@ func TestWaitForThreadRehydration_ContextCancelledReturnsPromptly(t *testing.T) 
 	defer cleanup()
 
 	mock.ExpectQuery("SELECT .*").
-		WillReturnRows(sqlmock.NewRows([]string{"rehydration_state"}).AddRow(models.RehydrationStatePending))
+		WillReturnRows(sqlmock.NewRows([]string{"rehydration_state", "source", "checkpoint_summary"}).AddRow(models.RehydrationStatePending, "openai", "summary"))
 
 	ctx, cancel := context.WithCancel(context.Background())
 
@@ -141,7 +143,7 @@ func TestWaitForThreadRehydration_PollSettlesToReady(t *testing.T) {
 	defer cleanup()
 
 	mock.ExpectQuery("SELECT .*").
-		WillReturnRows(sqlmock.NewRows([]string{"rehydration_state"}).AddRow(models.RehydrationStatePending))
+		WillReturnRows(sqlmock.NewRows([]string{"rehydration_state", "source", "checkpoint_summary"}).AddRow(models.RehydrationStatePending, "openai", "summary"))
 	mock.ExpectQuery("SELECT .*").
 		WillReturnRows(sqlmock.NewRows([]string{"rehydration_state"}).AddRow(models.RehydrationStateReady))
 
@@ -157,7 +159,7 @@ func TestWaitForThreadRehydration_PollChatNotFoundReturnsPromptly(t *testing.T) 
 	defer cleanup()
 
 	mock.ExpectQuery("SELECT .*").
-		WillReturnRows(sqlmock.NewRows([]string{"rehydration_state"}).AddRow(models.RehydrationStatePending))
+		WillReturnRows(sqlmock.NewRows([]string{"rehydration_state", "source", "checkpoint_summary"}).AddRow(models.RehydrationStatePending, "openai", "summary"))
 	// Second poll: zero rows -> ent.IsNotFound -> ErrChatNotFound -> gate returns immediately
 	// instead of continuing to poll.
 	mock.ExpectQuery("SELECT .*").
@@ -170,21 +172,34 @@ func TestWaitForThreadRehydration_PollChatNotFoundReturnsPromptly(t *testing.T) 
 	require.NoError(t, mock.ExpectationsWereMet())
 }
 
+// A turn that arrives for an imported thread that was never opened still gets its summary started
+// first. Here another caller wins the claim, so the turn waits on the state that caller set.
+func TestWaitForThreadRehydration_StartsSummaryForUnsummarizedImportThenWaitsOnTheWinner(t *testing.T) {
+	ds, mock, cleanup := newTestDatastore(t)
+	defer cleanup()
+
+	mock.ExpectQuery("SELECT .*").
+		WillReturnRows(sqlmock.NewRows([]string{"rehydration_state", "source", "checkpoint_summary"}).AddRow("", "openai", ""))
+	mock.ExpectExec("UPDATE .*chats.*").WillReturnResult(sqlmock.NewResult(0, 0)) // lost the claim
+	mock.ExpectQuery("SELECT .*").
+		WillReturnRows(sqlmock.NewRows([]string{"rehydration_state"}).AddRow(models.RehydrationStateProcessing))
+	mock.ExpectQuery("SELECT .*").
+		WillReturnRows(sqlmock.NewRows([]string{"rehydration_state"}).AddRow(models.RehydrationStateReady))
+
+	a := newTestAgent(ds)
+	start := time.Now()
+	a.WaitForThreadRehydration(context.Background(), uuid.New(), uuid.New())
+	require.Less(t, time.Since(start), 10*time.Second, "should settle on the first poll tick, not time out")
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
 // --- EnqueueThreadRehydration ---
 
 func ctxWithUser(userID uuid.UUID) context.Context {
 	return context.WithValue(context.Background(), middleware.UserIDKey, userID)
 }
 
-func TestEnqueueThreadRehydration_MissingUserInContextIsNoOp(t *testing.T) {
-	t.Parallel()
-	a := &Agent{logger: zap.NewNop()}
-	require.NotPanics(t, func() {
-		a.EnqueueThreadRehydration(context.Background(), uuid.New(), uuid.New())
-	})
-}
-
-func TestEnqueueThreadRehydration_SetStateFailsReturnsWithoutCreatingJob(t *testing.T) {
+func TestEnqueueThreadRehydration_ClaimFailsReturnsWithoutCreatingJob(t *testing.T) {
 	t.Parallel()
 	ds, mock, cleanup := newTestDatastore(t)
 	defer cleanup()
@@ -193,9 +208,39 @@ func TestEnqueueThreadRehydration_SetStateFailsReturnsWithoutCreatingJob(t *test
 
 	a := newTestAgent(ds)
 	userID := uuid.New()
-	require.NotPanics(t, func() {
-		a.EnqueueThreadRehydration(ctxWithUser(userID), userID, uuid.New())
-	})
+	require.False(t, a.EnqueueThreadRehydration(ctxWithUser(userID), userID, uuid.New(), false))
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+// A thread that is archived, not imported, already summarized or already in flight is not claimed:
+// no job runs, which is what keeps repeated opens and bulk unarchives from costing anything.
+func TestEnqueueThreadRehydration_NotClaimedStartsNoJob(t *testing.T) {
+	t.Parallel()
+	ds, mock, cleanup := newTestDatastore(t)
+	defer cleanup()
+
+	mock.ExpectExec("UPDATE .*chats.*").WillReturnResult(sqlmock.NewResult(0, 0))
+
+	a := newTestAgent(ds)
+	userID := uuid.New()
+	require.False(t, a.EnqueueThreadRehydration(ctxWithUser(userID), userID, uuid.New(), false))
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+// A claimed thread whose job cannot be created is released as failed, so the next attempt retries
+// instead of leaving it pending with nothing running.
+func TestEnqueueThreadRehydration_JobCreationFailureReleasesTheClaim(t *testing.T) {
+	t.Parallel()
+	ds, mock, cleanup := newTestDatastore(t)
+	defer cleanup()
+
+	mock.ExpectExec("UPDATE .*chats.*").WillReturnResult(sqlmock.NewResult(0, 1)) // claim
+	mock.ExpectBegin().WillReturnError(errCoverageTestSentinel)                   // CreateJob
+	mock.ExpectExec("UPDATE .*chats.*").WillReturnResult(sqlmock.NewResult(0, 1)) // release as failed
+
+	a := newTestAgent(ds)
+	userID := uuid.New()
+	require.False(t, a.EnqueueThreadRehydration(ctxWithUser(userID), userID, uuid.New(), false))
 	require.NoError(t, mock.ExpectationsWereMet())
 }
 
@@ -226,6 +271,18 @@ func expectGetChatMessagesForSummarySuccess(mock sqlmock.Sqlmock, msgs []models.
 		rows.AddRow(m.Message, string(m.Origin), m.SentAt)
 	}
 	mock.ExpectQuery("SELECT .*").WillReturnRows(rows)
+}
+
+// expectChatSummary mocks GetChatSummary: the thread's existing summary and window start (an
+// empty summary and nil start for a thread that has never been summarized).
+func expectChatSummary(mock sqlmock.Sqlmock, summary string, windowStart *time.Time) {
+	row := sqlmock.NewRows([]string{"id", "checkpoint_summary", "last_checkpoint_at"})
+	if windowStart != nil {
+		row.AddRow(uuid.New(), summary, *windowStart)
+	} else {
+		row.AddRow(uuid.New(), summary, nil)
+	}
+	mock.ExpectQuery("SELECT .*").WillReturnRows(row)
 }
 
 func TestRunThreadRehydration_LoadMessagesFailureCallsFailRehydration(t *testing.T) {
@@ -260,6 +317,7 @@ func TestRunThreadRehydration_ShortThreadMarksReadyWithoutSummarizing(t *testing
 	expectJobStatusUpdateNotFound(mock)                                           // mark processing
 	mock.ExpectExec("UPDATE .*chats.*").WillReturnResult(sqlmock.NewResult(0, 1)) // mark processing state
 	expectGetChatMessagesForSummarySuccess(mock, msgs)
+	expectChatSummary(mock, "", nil)
 	mock.ExpectExec("UPDATE .*chats.*").WillReturnResult(sqlmock.NewResult(0, 1)) // mark ready (short thread)
 	expectJobStatusUpdateNotFound(mock)                                           // complete job
 
@@ -280,6 +338,7 @@ func TestRunThreadRehydration_LongThreadMockLLMUsesDeterministicSummary(t *testi
 	expectJobStatusUpdateNotFound(mock)                                           // mark processing
 	mock.ExpectExec("UPDATE .*chats.*").WillReturnResult(sqlmock.NewResult(0, 1)) // mark processing state
 	expectGetChatMessagesForSummarySuccess(mock, msgs)
+	expectChatSummary(mock, "", nil)
 	mock.ExpectExec("UPDATE .*chats.*").WillReturnResult(sqlmock.NewResult(0, 1)) // SetImportedThreadRehydrated
 	expectJobStatusUpdateNotFound(mock)                                           // complete job
 
@@ -291,13 +350,104 @@ func TestRunThreadRehydration_LongThreadMockLLMUsesDeterministicSummary(t *testi
 	require.NoError(t, mock.ExpectationsWereMet())
 }
 
+// A stale thread (remote sync appended past its summary) is caught up: only the messages from its
+// window start on are split, so a backlog of a few turns needs no summary call at all.
+func TestRunThreadRehydration_CaughtUpThreadWithAShortBacklogKeepsItsSummary(t *testing.T) {
+	t.Parallel()
+	ds, mock, cleanup := newTestDatastore(t)
+	defer cleanup()
+
+	msgs := turnMsgs(10)
+	windowStart := msgs[12].SentAt // 4 user turns after the summary: within the live window
+
+	expectJobStatusUpdateNotFound(mock)
+	mock.ExpectExec("UPDATE .*chats.*").WillReturnResult(sqlmock.NewResult(0, 1)) // mark processing state
+	expectGetChatMessagesForSummarySuccess(mock, msgs)
+	expectChatSummary(mock, "earlier", &windowStart)
+	mock.ExpectExec("UPDATE .*chats.*").WillReturnResult(sqlmock.NewResult(0, 1)) // mark ready, summary kept
+	expectJobStatusUpdateNotFound(mock)                                           // complete job
+
+	a := newTestAgent(ds)
+	a.mockLLM = true
+	a.runThreadRehydration(context.Background(), uuid.New(), uuid.New(), uuid.New(), rehydrationOptions{seedMemories: true})
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+func TestRunThreadRehydration_CaughtUpThreadWithNothingPastItsSummaryIsReadyAgain(t *testing.T) {
+	t.Parallel()
+	ds, mock, cleanup := newTestDatastore(t)
+	defer cleanup()
+
+	msgs := turnMsgs(10)
+	windowStart := msgs[19].SentAt.Add(time.Minute) // after every message
+
+	expectJobStatusUpdateNotFound(mock)
+	mock.ExpectExec("UPDATE .*chats.*").WillReturnResult(sqlmock.NewResult(0, 1)) // mark processing state
+	expectGetChatMessagesForSummarySuccess(mock, msgs)
+	expectChatSummary(mock, "earlier", &windowStart)
+	mock.ExpectExec("UPDATE .*chats.*").WillReturnResult(sqlmock.NewResult(0, 1)) // mark ready, summary kept
+	expectJobStatusUpdateNotFound(mock)
+
+	a := newTestAgent(ds)
+	a.mockLLM = true
+	a.runThreadRehydration(context.Background(), uuid.New(), uuid.New(), uuid.New(), rehydrationOptions{seedMemories: true})
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+func TestRunThreadRehydration_AChatDeletedMidRunIsNotAFailure(t *testing.T) {
+	t.Parallel()
+	ds, mock, cleanup := newTestDatastore(t)
+	defer cleanup()
+
+	expectJobStatusUpdateNotFound(mock)
+	mock.ExpectExec("UPDATE .*chats.*").WillReturnResult(sqlmock.NewResult(0, 1)) // mark processing state
+	expectGetChatMessagesForSummarySuccess(mock, turnMsgs(10))
+	mock.ExpectQuery("SELECT .*").WillReturnRows(sqlmock.NewRows([]string{"id"})) // GetChatSummary: gone
+	expectJobStatusUpdateNotFound(mock)                                           // complete job, no "failed" state
+
+	a := newTestAgent(ds)
+	a.mockLLM = true
+	require.Equal(t, telemetry.JobOutcomeSuccess, a.runThreadRehydration(context.Background(), uuid.New(), uuid.New(), uuid.New(), rehydrationOptions{seedMemories: true}))
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+func TestRunThreadRehydration_CaughtUpThreadFoldsTheBacklogIntoItsSummary(t *testing.T) {
+	t.Parallel()
+	ds, mock, cleanup := newTestDatastore(t)
+	defer cleanup()
+
+	msgs := turnMsgs(20)
+	windowStart := msgs[10].SentAt // 15 user turns after the summary: 10 to fold in, 5 to keep
+
+	expectJobStatusUpdateNotFound(mock)
+	mock.ExpectExec("UPDATE .*chats.*").WillReturnResult(sqlmock.NewResult(0, 1)) // mark processing state
+	expectGetChatMessagesForSummarySuccess(mock, msgs)
+	expectChatSummary(mock, "earlier", &windowStart)
+	mock.ExpectExec("UPDATE .*chats.*").
+		WithArgs(
+			sqlmock.AnyArg(), // updated_at
+			"earlier\nMock rehydration summary of 20 imported messages.",
+			15,              // every reply before the new window: 5 summarized before, 10 now
+			msgs[30].SentAt, // the new window: the last 5 user turns
+			"ready",
+			sqlmock.AnyArg(), sqlmock.AnyArg(), // chat and owner
+		).
+		WillReturnResult(sqlmock.NewResult(0, 1)) // SetImportedThreadRehydrated
+	expectJobStatusUpdateNotFound(mock)
+
+	a := newTestAgent(ds)
+	a.mockLLM = true
+	a.runThreadRehydration(context.Background(), uuid.New(), uuid.New(), uuid.New(), rehydrationOptions{seedMemories: true})
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
 // --- summarizeText ---
 
 func TestSummarizeText_NoProviderConfiguredReturnsError(t *testing.T) {
 	t.Parallel()
 	a := &Agent{logger: zap.NewNop()}
-	_, err := a.summarizeText(context.Background(), uuid.New(), "instructions", "input", 100)
-	require.ErrorContains(t, err, "no summarization provider configured")
+	_, err := a.summarizeText(withTestUtilityModels(context.Background()), uuid.New(), "instructions", "input", 100)
+	require.ErrorIs(t, err, errUtilityProviderMissing, "no client for the role's provider on this deployment")
 }
 
 func TestSummarizeText_SuccessReturnsTrimmedOutput(t *testing.T) {
@@ -306,7 +456,7 @@ func TestSummarizeText_SuccessReturnsTrimmedOutput(t *testing.T) {
 	defer srv.Close()
 
 	a := &Agent{logger: zap.NewNop(), OpenAIProvider: newHTTPTestOpenAIProvider(srv.URL)}
-	got, err := a.summarizeText(context.Background(), uuid.New(), "instructions", "input", 100)
+	got, err := a.summarizeText(withTestUtilityModels(context.Background()), uuid.New(), "instructions", "input", 100)
 	require.NoError(t, err)
 	require.Equal(t, "a tidy summary", got)
 }
@@ -317,7 +467,7 @@ func TestSummarizeText_EmptyOutputReturnsError(t *testing.T) {
 	defer srv.Close()
 
 	a := &Agent{logger: zap.NewNop(), OpenAIProvider: newHTTPTestOpenAIProvider(srv.URL)}
-	_, err := a.summarizeText(context.Background(), uuid.New(), "instructions", "input", 100)
+	_, err := a.summarizeText(withTestUtilityModels(context.Background()), uuid.New(), "instructions", "input", 100)
 	require.ErrorContains(t, err, "empty summary")
 }
 
@@ -330,7 +480,7 @@ func TestSummarizeText_ProviderErrorIsWrapped(t *testing.T) {
 
 	a := &Agent{logger: zap.NewNop(), OpenAIProvider: newHTTPTestOpenAIProvider(srv.URL)}
 	_, err := a.summarizeText(context.Background(), uuid.New(), "instructions", "input", 100)
-	require.ErrorContains(t, err, "openai summarize")
+	require.ErrorContains(t, err, "summarize:")
 }
 
 // --- summarizeImportedThread ---
@@ -338,7 +488,7 @@ func TestSummarizeText_ProviderErrorIsWrapped(t *testing.T) {
 func TestSummarizeImportedThread_EmptyTranscriptReturnsError(t *testing.T) {
 	t.Parallel()
 	a := &Agent{logger: zap.NewNop()}
-	_, err := a.summarizeImportedThread(context.Background(), uuid.New(), []models.ChatMessage{{Message: "   "}})
+	_, err := a.summarizeImportedThread(context.Background(), uuid.New(), "", "", []models.ChatMessage{{Message: "   "}})
 	require.ErrorContains(t, err, "empty transcript")
 }
 
@@ -349,7 +499,7 @@ func TestSummarizeImportedThread_SinglePassUnderCharBudget(t *testing.T) {
 
 	a := &Agent{logger: zap.NewNop(), OpenAIProvider: newHTTPTestOpenAIProvider(srv.URL)}
 	msgs := turnMsgs(2)
-	got, err := a.summarizeImportedThread(context.Background(), uuid.New(), msgs)
+	got, err := a.summarizeImportedThread(withTestUtilityModels(context.Background()), uuid.New(), "", "", msgs)
 	require.NoError(t, err)
 	require.Equal(t, "short thread summary", got)
 }
@@ -365,9 +515,41 @@ func TestSummarizeImportedThread_MapReduceForLongTranscript(t *testing.T) {
 	msgs := []models.ChatMessage{
 		{Message: strings.Repeat("x", rehydrationSinglePassChars+1), Origin: models.MessageOriginUser},
 	}
-	got, err := a.summarizeImportedThread(context.Background(), uuid.New(), msgs)
+	got, err := a.summarizeImportedThread(withTestUtilityModels(context.Background()), uuid.New(), "", "", msgs)
 	require.NoError(t, err)
 	require.Equal(t, "rolled-up summary", got)
+}
+
+func TestSummarizeImportedThread_ACatchUpCarriesTheEarlierSummary(t *testing.T) {
+	t.Parallel()
+	var body string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		body = string(b)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(responseTextJSONBody("resp_5", "caught up")))
+	}))
+	defer srv.Close()
+
+	a := &Agent{logger: zap.NewNop(), OpenAIProvider: newHTTPTestOpenAIProvider(srv.URL)}
+	got, err := a.summarizeImportedThread(withTestUtilityModels(context.Background()), uuid.New(), "", "They planned a trip to Lisbon.", turnMsgs(2))
+	require.NoError(t, err)
+	require.Equal(t, "caught up", got)
+	require.Contains(t, body, "They planned a trip to Lisbon.", "one summary covers the earlier one and what followed")
+}
+
+func TestMessagesFromReturnsTheSuffixFromAMoment(t *testing.T) {
+	t.Parallel()
+	msgs := turnMsgs(3) // six messages, a minute apart
+	require.Equal(t, msgs[2:], messagesFrom(msgs, msgs[2].SentAt), "inclusive of the moment")
+	require.Equal(t, msgs[2:], messagesFrom(msgs, msgs[2].SentAt.Add(-time.Second)))
+	require.Empty(t, messagesFrom(msgs, msgs[5].SentAt.Add(time.Second)), "nothing that late")
+}
+
+func TestWithPriorSummaryLeavesAFirstSummaryAlone(t *testing.T) {
+	t.Parallel()
+	require.Equal(t, "plain", withPriorSummary("  ", "plain"))
+	require.Contains(t, withPriorSummary("before", "after"), "before")
 }
 
 // --- extractMemoriesFromTranscript ---
@@ -387,7 +569,7 @@ func TestExtractMemoriesFromTranscript_SuccessParsesMemories(t *testing.T) {
 	defer srv.Close()
 
 	a := &Agent{logger: zap.NewNop(), OpenAIProvider: newHTTPTestOpenAIProvider(srv.URL)}
-	mems, err := a.extractMemoriesFromTranscript(context.Background(), uuid.New(), "User: I like Go.")
+	mems, err := a.extractMemoriesFromTranscript(withTestUtilityModels(context.Background()), uuid.New(), "User: I like Go.")
 	require.NoError(t, err)
 	require.Len(t, mems, 1)
 	require.Equal(t, "likes Go", mems[0].Content)
@@ -402,7 +584,7 @@ func TestExtractMemoriesFromTranscript_ProviderErrorIsWrapped(t *testing.T) {
 
 	a := &Agent{logger: zap.NewNop(), OpenAIProvider: newHTTPTestOpenAIProvider(srv.URL)}
 	_, err := a.extractMemoriesFromTranscript(context.Background(), uuid.New(), "User: hi")
-	require.ErrorContains(t, err, "openai memory extraction")
+	require.ErrorContains(t, err, "memory extraction:")
 }
 
 // --- extractAndStoreImportedMemories ---

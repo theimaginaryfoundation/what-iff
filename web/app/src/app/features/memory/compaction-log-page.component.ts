@@ -1,22 +1,47 @@
 import { CommonModule, DatePipe, UpperCasePipe } from '@angular/common';
 import { ChangeDetectionStrategy, Component, inject, input, OnInit, signal } from '@angular/core';
-import { Router, RouterLink } from '@angular/router';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { forkJoin, map, of } from 'rxjs';
 
-import { CheckpointSnapshot, CompactionEvent, CompactionLoadedMemory, MemoryMergeEvent } from '../../core/models/memory.model';
+import {
+  CheckpointSnapshot,
+  CompactionContextType,
+  CompactionEvent,
+  CompactionLoadedContext,
+  CompactionLoadedMemory,
+  MemoryMergeEvent,
+} from '../../core/models/memory.model';
 import { Chat } from '../../core/models/chat.model';
 import { Personality, PersonalityPromptChange } from '../../core/models/personality.model';
 import { ChatService } from '../../core/services/chat.service';
 import { ConfirmationService } from '../../core/services/confirmation.service';
 import { MemoryService } from '../../core/services/memory.service';
 import { PersonalityService } from '../../core/services/personality.service';
+import { HelpHintComponent } from '../../shared/ui/help-hint/help-hint.component';
+import { TooltipDirective } from '../../shared/ui/tooltip/tooltip.directive';
+import { ExtractionLogComponent } from './components/extraction-log.component';
+import { memoryScopeLabel, mergeTypeDescription, mergeTypeLabel } from './helpers/memory-vm.helpers';
 
 type PromptAuditEntry = PersonalityPromptChange & { personality_name: string };
+
+/** One kind of non-memory loaded context, with the items of that kind. */
+export interface LoadedContextGroup {
+  type: CompactionContextType;
+  label: string;
+  items: CompactionLoadedContext[];
+}
+
+const LOADED_CONTEXT_GROUPS: readonly { type: CompactionContextType; label: string }[] = [
+  { type: 'entity', label: 'Entities' },
+  { type: 'summary', label: 'Conversation summaries' },
+  { type: 'file', label: 'Files' },
+  { type: 'thread', label: 'Conversation excerpts' },
+];
 
 @Component({
   selector: 'app-compaction-log-page',
   standalone: true,
-  imports: [CommonModule, DatePipe, RouterLink, UpperCasePipe],
+  imports: [CommonModule, DatePipe, RouterLink, UpperCasePipe, HelpHintComponent, TooltipDirective, ExtractionLogComponent],
   templateUrl: './compaction-log-page.component.html',
   styleUrl: './compaction-log-page.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -25,6 +50,7 @@ export class CompactionLogPageComponent implements OnInit {
   private readonly memoryService = inject(MemoryService);
   private readonly confirmation = inject(ConfirmationService);
   private readonly router = inject(Router);
+  private readonly route = inject(ActivatedRoute);
   private readonly chatService = inject(ChatService);
   private readonly personalityService = inject(PersonalityService);
 
@@ -46,6 +72,7 @@ export class CompactionLogPageComponent implements OnInit {
   readonly collapsedSummaryIds = signal<Set<string>>(new Set());
   readonly collapsedMemoryIds = signal<Set<string>>(new Set());
   readonly collapsedLoadedMemoryIds = signal<Set<string>>(new Set());
+  readonly collapsedLoadedContextIds = signal<Set<string>>(new Set());
   readonly revertingId = signal<string | null>(null);
   readonly revertingPromptChangeId = signal<string | null>(null);
   readonly revertedIds = signal<Set<string>>(new Set());
@@ -55,8 +82,15 @@ export class CompactionLogPageComponent implements OnInit {
   readonly totalPages = signal(1);
 
   private static readonly PAGE_SIZE = 20;
+  /** Set when opened from a thread (`?chat=`): expand that thread's newest checkpoint once it loads. */
+  private expandNewestOnLoad = false;
 
   ngOnInit(): void {
+    const chatID = this.route.snapshot.queryParamMap.get('chat')?.trim();
+    if (chatID) {
+      this.selectedChatID.set(chatID);
+      this.expandNewestOnLoad = true;
+    }
     this.chatService.listChats(1, 100).subscribe({ next: response => this.chats.set(response.results ?? []) });
     this.personalityService.listPersonalities(1, 100).subscribe({
       next: response => {
@@ -78,6 +112,11 @@ export class CompactionLogPageComponent implements OnInit {
       .subscribe({
         next: response => {
           this.events.set(response.results ?? []);
+          const newest = response.results?.[0];
+          if (this.expandNewestOnLoad && newest) {
+            this.expandedIds.set(new Set([newest.id]));
+          }
+          this.expandNewestOnLoad = false;
           this.page.set(response.page ?? page);
           this.totalCount.set(response.total_count ?? 0);
           this.totalPages.set(Math.max(1, Math.ceil((response.total_count ?? 0) / CompactionLogPageComponent.PAGE_SIZE)));
@@ -200,6 +239,32 @@ export class CompactionLogPageComponent implements OnInit {
     this.collapsedLoadedMemoryIds.set(next);
   }
 
+  isLoadedContextCollapsed(event: CompactionEvent): boolean {
+    return this.collapsedLoadedContextIds().has(event.id);
+  }
+
+  toggleLoadedContext(event: CompactionEvent): void {
+    const next = new Set(this.collapsedLoadedContextIds());
+    next.has(event.id) ? next.delete(event.id) : next.add(event.id);
+    this.collapsedLoadedContextIds.set(next);
+  }
+
+  /** The non-memory context the segment loaded, grouped by kind; empty for checkpoints from before it was recorded. */
+  loadedContextGroups(event: CompactionEvent): LoadedContextGroup[] {
+    const items = event.loaded_context ?? [];
+    return LOADED_CONTEXT_GROUPS.map(g => ({ ...g, items: items.filter(it => it.type === g.type) })).filter(g => g.items.length > 0);
+  }
+
+  loadedContextCount(event: CompactionEvent): number {
+    return event.loaded_context?.length ?? 0;
+  }
+
+  /** How an item reached the conversation, in words. */
+  loadedContextVia(item: CompactionLoadedContext): string {
+    if (!item.via) return '';
+    return item.via === 'retrieved' ? 'Fetched before the turn' : `Read with ${item.via}`;
+  }
+
   summaryChanged(event: CompactionEvent): boolean {
     return (event.old_summary?.content ?? '') !== (event.new_summary?.content ?? '');
   }
@@ -221,16 +286,9 @@ export class CompactionLogPageComponent implements OnInit {
     return parts.join(' · ');
   }
 
-  mergeTypeLabel(event: MemoryMergeEvent): string {
-    switch (event.merge_type) {
-      case 'link':
-        return 'Linked';
-      case 'fold_live':
-        return 'Memories Merged';
-      default:
-        return 'Updated';
-    }
-  }
+  readonly mergeTypeLabel = mergeTypeLabel;
+  readonly mergeTypeDescription = mergeTypeDescription;
+  readonly scopeLabel = memoryScopeLabel;
 
   mergedSourceCount(event: MemoryMergeEvent): number {
     const fromMembers = event.source_members?.length ?? 0;
@@ -255,10 +313,10 @@ export class CompactionLogPageComponent implements OnInit {
 
     const isScratchpad = snapshot.kind === 'scratchpad';
     const confirmed = await this.confirmation.confirm({
-      title: isScratchpad ? 'Restore personality scratchpad?' : 'Restore conversation summary?',
+      title: isScratchpad ? 'Restore personality scratchpad?' : 'Restore thread summary?',
       message: isScratchpad
-        ? 'This restores the scratchpad for every chat using this personality. Continue?'
-        : 'This restores this conversation to the selected checkpoint summary. Continue?',
+        ? 'This restores the scratchpad for every thread using this personality. Continue?'
+        : 'This restores this thread to the selected checkpoint summary. Continue?',
       type: 'warning',
       confirmText: 'Restore',
       cancelText: 'Cancel',
@@ -276,8 +334,8 @@ export class CompactionLogPageComponent implements OnInit {
         this.revertedIds.set(next);
         this.notice.set(
           snapshot.kind === 'scratchpad'
-            ? 'Scratchpad restored for this personality (shared across its chats).'
-            : 'Conversation summary restored for this thread.',
+            ? 'Scratchpad restored for this personality (shared across its threads).'
+            : 'Thread summary restored.',
         );
       },
       error: err => {

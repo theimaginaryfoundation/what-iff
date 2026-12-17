@@ -1,0 +1,56 @@
+name: MCP Apps Conformance
+
+# Holds cmd/mcp-demo-server, the fixture our MCP Apps client work is tried
+# against (ADR 0x042), to MCPJam's reading of the spec. The check exercises
+# only that server, so it runs only when the server, the script, the Makefile
+# (which pins the MCPJam CLI version) or this workflow changes. Actions does
+# not support YAML anchors, so the push filter is a literal copy of the
+# pull_request one — keep them in sync.
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'cmd/mcp-demo-server/**'
+      - 'scripts/mcp-apps-conformance.sh'
+      - 'Makefile'
+      - '.github/workflows/mcp-apps-conformance.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'cmd/mcp-demo-server/**'
+      - 'scripts/mcp-apps-conformance.sh'
+      - 'Makefile'
+      - '.github/workflows/mcp-apps-conformance.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  conformance:
+    name: MCPJam apps conformance
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      # The demo server imports only the standard library: nothing to download,
+      # and too small a build to be worth a cache.
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      # @mcpjam/cli 7.0.0's engines range. A bare '22' would accept whatever
+      # older 22.x the runner image has cached; a range makes setup-node
+      # download a newer one when the cached one falls short.
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '^22.23.4'
+
+      - name: Run MCP Apps conformance against the demo server
+        run: make mcp-apps-conformance

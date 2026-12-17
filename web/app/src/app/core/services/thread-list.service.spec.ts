@@ -4,6 +4,7 @@ import { provideZonelessChangeDetection } from '@angular/core';
 import { signal } from '@angular/core';
 import { of, Subject, throwError } from 'rxjs';
 
+import { AgentJobService } from './agent-job.service';
 import { ChatService } from './chat.service';
 import { ThreadListService } from './thread-list.service';
 import { Chat, PatchChatRequest } from '../models/chat.model';
@@ -22,21 +23,26 @@ function makeChat(overrides: Partial<Chat> = {}): Chat {
 
 describe('ThreadListService', () => {
     let service: ThreadListService;
-    let chatService: Pick<MockedObject<ChatService>, 'listChats' | 'listAllChats' | 'patchChat' | 'deleteChat'>;
+    let chatService: Pick<MockedObject<ChatService>, 'listChats' | 'listAllChats' | 'patchChat' | 'deleteChat' | 'markAllChatsRead' | 'getChat'>;
+
+    let agentJobService: { listAgentJobs: ReturnType<typeof vi.fn> };
 
     beforeEach(() => {
         clearRecentOpenedThreadIds();
+        agentJobService = { listAgentJobs: vi.fn().mockReturnValue(of({ results: [], total_count: 0, page: 1 })) };
         chatService = {
             listChats: vi.fn().mockName("ChatService.listChats"),
             listAllChats: vi.fn().mockName("ChatService.listAllChats"),
             patchChat: vi.fn().mockName("ChatService.patchChat"),
-            deleteChat: vi.fn().mockName("ChatService.deleteChat")
-        } as unknown as Pick<MockedObject<ChatService>, 'listChats' | 'listAllChats' | 'patchChat' | 'deleteChat'>;
+            deleteChat: vi.fn().mockName("ChatService.deleteChat"),
+            markAllChatsRead: vi.fn().mockName("ChatService.markAllChatsRead"),
+            getChat: vi.fn().mockName("ChatService.getChat")
+        } as unknown as Pick<MockedObject<ChatService>, 'listChats' | 'listAllChats' | 'patchChat' | 'deleteChat' | 'markAllChatsRead' | 'getChat'>;
         chatService.listAllChats.mockReturnValue(of({
             chats: [makeChat({ id: 'a', name: 'Alpha' }), makeChat({ id: 'b', name: 'Bravo' })],
             truncated: false,
         }));
-        chatService.patchChat.mockImplementation((id: string, patch: PatchChatRequest) => of(makeChat({ id, ...patch })));
+        chatService.patchChat.mockImplementation((id: string, patch: PatchChatRequest) => of(makeChat({ id, ...(patch as Partial<Chat>) })));
         chatService.deleteChat.mockReturnValue(of(void 0));
 
         TestBed.configureTestingModule({
@@ -44,6 +50,7 @@ describe('ThreadListService', () => {
                 provideZonelessChangeDetection(),
                 ThreadListService,
                 { provide: ChatService, useValue: chatService },
+                { provide: AgentJobService, useValue: agentJobService },
             ],
         });
         service = TestBed.inject(ThreadListService);
@@ -83,6 +90,16 @@ describe('ThreadListService', () => {
 
         expect(chatService.patchChat).toHaveBeenCalledWith(thread.id, { is_favorite: true });
         expect(service.filteredThreads()[0].is_favorite).toBe(true);
+    });
+
+    it('adopts a thread saved elsewhere, and never adds one it does not hold', async () => {
+        await service.refresh();
+
+        service.applyChatUpdate(makeChat({ id: 'a', name: 'Alpha', context_scope: 'account' }));
+        service.applyChatUpdate(makeChat({ id: 'z', name: 'Not listed' }));
+
+        expect(service.loadedThreads().find(t => t.id === 'a')?.context_scope).toBe('account');
+        expect(service.loadedThreads().map(t => t.id)).toEqual(['a', 'b']);
     });
 
     it('rolls back optimistic delete on failure', async () => {
@@ -125,7 +142,7 @@ describe('ThreadListService', () => {
         chatService.patchChat.mockImplementation((id: string, patch: PatchChatRequest) => {
             if (id === 'a')
                 return throwError(() => new Error('archive a failed'));
-            return of(makeChat({ id, ...patch }));
+            return of(makeChat({ id, ...(patch as Partial<Chat>) }));
         });
         vi.spyOn(console, 'error').mockReturnValue(undefined);
 
@@ -145,7 +162,7 @@ describe('ThreadListService', () => {
         chatService.patchChat.mockImplementation((id: string, patch: PatchChatRequest) => {
             if (id === 'a')
                 return throwError(() => new Error('personality a failed'));
-            return of(makeChat({ id, ...patch }));
+            return of(makeChat({ id, ...(patch as Partial<Chat>) }));
         });
         vi.spyOn(console, 'error').mockReturnValue(undefined);
 
@@ -171,7 +188,7 @@ describe('ThreadListService', () => {
         expect(service.error()).toContain('tag save failed');
         expect(console.error).toHaveBeenCalled();
 
-        chatService.patchChat.mockImplementation((id: string, patch: PatchChatRequest) => of(makeChat({ id, ...patch })));
+        chatService.patchChat.mockImplementation((id: string, patch: PatchChatRequest) => of(makeChat({ id, ...(patch as Partial<Chat>) })));
     });
 
     it('records opened thread ids when active thread changes', () => {
@@ -179,6 +196,63 @@ describe('ThreadListService', () => {
         expect(service.recentOpenedIds()).toEqual(['a']);
         service.setActiveThreadId('b');
         expect(service.recentOpenedIds()).toEqual(['b', 'a']);
+    });
+
+    describe('opened threads outside the loaded list', () => {
+        it('keeps an opened archived thread, and ignores an active one the list already holds', async () => {
+            await service.refresh();
+            service.rememberOpenedThread(makeChat({ id: 'z', name: 'Zed', archived: true }));
+            service.rememberOpenedThread(makeChat({ id: 'a', name: 'Alpha' }));
+
+            expect(service.openedThreadsOutsideList().map(thread => thread.id)).toEqual(['z']);
+        });
+
+        it('keeps the thread listed after it is restored from the archive', async () => {
+            service.rememberOpenedThread(makeChat({ id: 'z', name: 'Zed', archived: true }));
+            service.rememberOpenedThread(makeChat({ id: 'z', name: 'Zed', archived: false }));
+
+            expect(service.openedThreadsOutsideList()).toEqual([expect.objectContaining({ id: 'z', archived: false })]);
+        });
+
+        it('keeps a recently opened thread when it is archived from the manager', async () => {
+            await service.refresh();
+            service.setActiveThreadId('a');
+
+            await service.setThreadArchived(service.filteredThreads()[0], true);
+
+            expect(service.filteredThreads().map(thread => thread.id)).toEqual(['b']);
+            expect(service.openedThreadsOutsideList().map(thread => thread.id)).toEqual(['a']);
+        });
+
+        it('does not keep an archived thread that was never opened', async () => {
+            await service.refresh();
+
+            await service.setThreadArchived(service.filteredThreads()[0], true);
+
+            expect(service.openedThreadsOutsideList()).toEqual([]);
+        });
+
+        it('drops a deleted thread', async () => {
+            service.rememberOpenedThread(makeChat({ id: 'z', name: 'Zed', archived: true }));
+
+            await service.deleteThread(makeChat({ id: 'z' }));
+
+            expect(service.openedThreadsOutsideList()).toEqual([]);
+        });
+
+        it('restores recently opened archived threads after a reload, once, and forgets ones that no longer load', async () => {
+            service.setActiveThreadId('gone');
+            service.setActiveThreadId('z');
+            chatService.getChat.mockImplementation((id: string) =>
+                id === 'z' ? of(makeChat({ id: 'z', name: 'Zed', archived: true })) : throwError(() => new Error('not found')));
+
+            await service.refresh();
+            await vi.waitFor(() => expect(service.openedThreadsOutsideList().map(thread => thread.id)).toEqual(['z']));
+            expect(service.recentOpenedIds()).toEqual(['z']);
+
+            await service.refresh();
+            expect(chatService.getChat).toHaveBeenCalledTimes(2);
+        });
     });
 
     it('clearUnreadForThread zeroes unread_count locally', async () => {
@@ -193,5 +267,77 @@ describe('ThreadListService', () => {
         service.clearUnreadForThread('a');
         const alpha = service.filteredThreads().find(t => t.id === 'a');
         expect(alpha?.unread_count).toBe(0);
+    });
+
+    describe('markAllRead', () => {
+        it('clears every unread badge in a large list with a single request', async () => {
+            const many = Array.from({ length: 500 }, (_, i) =>
+                makeChat({ id: `t${i}`, name: `Thread ${i}`, unread_count: i % 3 }),
+            );
+            chatService.listAllChats.mockReturnValue(of({ chats: many, truncated: false }));
+            chatService.markAllChatsRead.mockReturnValue(of({ updated_count: 499 }));
+            await service.refresh();
+            expect(service.unreadThreadCount()).toBe(333);
+
+            await expect(service.markAllRead()).resolves.toBe(499);
+
+            expect(chatService.markAllChatsRead).toHaveBeenCalledTimes(1);
+            expect(service.unreadThreadCount()).toBe(0);
+            expect(service.loadedThreads().every(t => (t.unread_count ?? 0) === 0)).toBe(true);
+        });
+
+        it('leaves badges untouched and rejects when the server fails', async () => {
+            chatService.listAllChats.mockReturnValue(of({
+                chats: [makeChat({ id: 'a', unread_count: 2 }), makeChat({ id: 'b', unread_count: 1 })],
+                truncated: false,
+            }));
+            chatService.markAllChatsRead.mockReturnValue(throwError(() => new Error('offline')));
+            await service.refresh();
+
+            await expect(service.markAllRead()).rejects.toThrow('offline');
+
+            expect(service.unreadThreadCount()).toBe(2);
+        });
+    });
+
+    describe('jobs scope', () => {
+        beforeEach(() => {
+            agentJobService.listAgentJobs.mockReturnValue(of({
+                results: [{ id: 'j1', chat_id: 'a', status: 'active' }],
+                total_count: 1,
+                page: 1,
+            }));
+            chatService.listAllChats.mockReturnValue(of({
+                chats: [makeChat({ id: 'a', name: 'Alpha', archived: true })],
+                truncated: false,
+            }));
+        });
+
+        it('loads job threads by id and exposes their jobs', async () => {
+            service.setScope('jobs');
+            await vi.waitFor(() => expect(service.loadedThreads().length).toBe(1));
+
+            expect(chatService.listAllChats).toHaveBeenLastCalledWith(200, expect.objectContaining({ ids: 'a' }));
+            expect(service.jobsByChatId().get('a')?.primary.id).toBe('j1');
+            expect(service.showArchivedOnly()).toBe(false);
+        });
+
+        it('keeps a thread in the list when it is restored or archived from the Jobs tab', async () => {
+            service.setScope('jobs');
+            await vi.waitFor(() => expect(service.loadedThreads().length).toBe(1));
+
+            await service.setThreadArchived(service.loadedThreads()[0], false);
+
+            expect(service.loadedThreads().map(t => t.id)).toEqual(['a']);
+        });
+
+        it('clears job summaries when switching back to active', async () => {
+            service.setScope('jobs');
+            await vi.waitFor(() => expect(service.jobsByChatId().size).toBe(1));
+            chatService.listAllChats.mockReturnValue(of({ chats: [], truncated: false }));
+
+            service.setScope('active');
+            await vi.waitFor(() => expect(service.jobsByChatId().size).toBe(0));
+        });
     });
 });

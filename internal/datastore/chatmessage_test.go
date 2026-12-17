@@ -9,6 +9,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
+	entchat "github.com/theimaginaryfoundation/what-iff/ent/chat"
+	"github.com/theimaginaryfoundation/what-iff/ent/chatmessage"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"github.com/theimaginaryfoundation/what-iff/internal/modeltypes"
 )
@@ -161,6 +163,103 @@ func TestCreateChatMessage_HappyPathNoContextItems(t *testing.T) {
 	// Assistant-origin messages start unread.
 	require.Equal(t, models.MessageReadStatusUnread, created.ReadStatus)
 	require.Empty(t, created.AdditionalContext)
+}
+
+func TestCreateChatMessage_ModelReasoningRoundTrips(t *testing.T) {
+	ds, cleanup := newChatMessageTestDatastore(t)
+	defer cleanup()
+	ctx := context.Background()
+
+	userID := createCMTestUser(t, ds)
+	modelID := createCMTestModel(t, ds)
+	chatID := createCMTestChat(t, ds, userID, modelID)
+
+	reasoning := "  first I considered X\n\nthen Y  "
+	created, err := ds.CreateChatMessage(ctx, userID, models.ChatMessage{
+		ChatID:         chatID,
+		Message:        "assistant reply",
+		Origin:         models.MessageOriginAssistant,
+		ModelReasoning: &reasoning,
+	})
+	require.NoError(t, err)
+
+	got, err := ds.GetChatMessage(ctx, userID, created.ID)
+	require.NoError(t, err)
+	require.NotNil(t, got.ModelReasoning)
+	require.Equal(t, "first I considered X\n\nthen Y", *got.ModelReasoning)
+
+	// Blank reasoning is not stored.
+	blank := "   "
+	created, err = ds.CreateChatMessage(ctx, userID, models.ChatMessage{
+		ChatID:         chatID,
+		Message:        "no thoughts",
+		Origin:         models.MessageOriginAssistant,
+		ModelReasoning: &blank,
+	})
+	require.NoError(t, err)
+	got, err = ds.GetChatMessage(ctx, userID, created.ID)
+	require.NoError(t, err)
+	require.Nil(t, got.ModelReasoning)
+}
+
+// A reply whose pre-final text was vendor commentary keeps the flag with its final-round
+// offset; without an offset there is nothing before the final round, so no flag either.
+func TestCreateChatMessage_PreambleCommentaryRoundTrips(t *testing.T) {
+	ds, cleanup := newChatMessageTestDatastore(t)
+	defer cleanup()
+	ctx := context.Background()
+
+	userID := createCMTestUser(t, ds)
+	chatID := createCMTestChat(t, ds, userID, createCMTestModel(t, ds))
+	narration := "Let me check your notes.\n\n"
+	reply := narration + "Your tomatoes go in next week."
+
+	save := func(offset int, commentary bool) *models.ChatMessage {
+		created, err := ds.CreateChatMessage(ctx, userID, models.ChatMessage{
+			ChatID: chatID, Message: reply, Origin: models.MessageOriginAssistant,
+			FinalRoundOffset: offset, PreambleCommentary: commentary,
+		})
+		require.NoError(t, err)
+		got, err := ds.GetChatMessage(ctx, userID, created.ID)
+		require.NoError(t, err)
+		return got
+	}
+
+	got := save(len(narration), true)
+	require.Equal(t, len(narration), got.FinalRoundOffset)
+	require.True(t, got.PreambleCommentary)
+
+	got = save(len(narration), false)
+	require.Equal(t, len(narration), got.FinalRoundOffset)
+	require.False(t, got.PreambleCommentary)
+
+	got = save(0, true)
+	require.Zero(t, got.FinalRoundOffset)
+	require.False(t, got.PreambleCommentary)
+}
+
+// A scheduled run's reply keeps the job it ran for (ADR 0x040); other replies have none.
+func TestCreateChatMessage_JobRunRoundTrips(t *testing.T) {
+	ds, cleanup := newChatMessageTestDatastore(t)
+	defer cleanup()
+	ctx := context.Background()
+
+	userID := createCMTestUser(t, ds)
+	chatID := createCMTestChat(t, ds, userID, createCMTestModel(t, ds))
+	run := models.JobRun{AgentJobID: uuid.New(), Title: "Weekly meal planning", Prompt: "Plan."}
+
+	created, err := ds.CreateChatMessage(ctx, userID, models.ChatMessage{ChatID: chatID, Message: "reply", Origin: models.MessageOriginAssistant, JobRun: &run})
+	require.NoError(t, err)
+	got, err := ds.GetChatMessage(ctx, userID, created.ID)
+	require.NoError(t, err)
+	require.NotNil(t, got.JobRun)
+	require.Equal(t, run, *got.JobRun)
+
+	plain, err := ds.CreateChatMessage(ctx, userID, models.ChatMessage{ChatID: chatID, Message: "reply", Origin: models.MessageOriginAssistant})
+	require.NoError(t, err)
+	got, err = ds.GetChatMessage(ctx, userID, plain.ID)
+	require.NoError(t, err)
+	require.Nil(t, got.JobRun)
 }
 
 func TestCreateChatMessage_ChatNotFound(t *testing.T) {
@@ -341,7 +440,7 @@ func TestSetChatMessageLastError_SetAndClear(t *testing.T) {
 	require.NoError(t, err)
 
 	msg := "  provider timed out  "
-	err = ds.SetChatMessageLastError(ctx, userID, created.ID, &msg)
+	err = ds.SetChatMessageLastError(ctx, userID, created.ID, &msg, "")
 	require.NoError(t, err)
 
 	got, err := ds.GetChatMessage(ctx, userID, created.ID)
@@ -350,7 +449,7 @@ func TestSetChatMessageLastError_SetAndClear(t *testing.T) {
 	require.Equal(t, "provider timed out", *got.LastErrorMessage)
 
 	// Passing nil clears it.
-	err = ds.SetChatMessageLastError(ctx, userID, created.ID, nil)
+	err = ds.SetChatMessageLastError(ctx, userID, created.ID, nil, "")
 	require.NoError(t, err)
 
 	got, err = ds.GetChatMessage(ctx, userID, created.ID)
@@ -375,7 +474,7 @@ func TestSetChatMessageLastError_BlankMessageClears(t *testing.T) {
 	require.NoError(t, err)
 
 	blank := "   "
-	err = ds.SetChatMessageLastError(ctx, userID, created.ID, &blank)
+	err = ds.SetChatMessageLastError(ctx, userID, created.ID, &blank, "")
 	require.NoError(t, err)
 
 	got, err := ds.GetChatMessage(ctx, userID, created.ID)
@@ -391,7 +490,7 @@ func TestSetChatMessageLastError_NotFound(t *testing.T) {
 	userID := createCMTestUser(t, ds)
 	msg := "boom"
 
-	err := ds.SetChatMessageLastError(ctx, userID, uuid.New(), &msg)
+	err := ds.SetChatMessageLastError(ctx, userID, uuid.New(), &msg, "")
 	require.ErrorIs(t, err, ErrChatMessageNotFound)
 }
 
@@ -413,7 +512,7 @@ func TestSetChatMessageLastError_WrongOwner(t *testing.T) {
 	require.NoError(t, err)
 
 	msg := "nope"
-	err = ds.SetChatMessageLastError(ctx, otherID, created.ID, &msg)
+	err = ds.SetChatMessageLastError(ctx, otherID, created.ID, &msg, "")
 	require.ErrorIs(t, err, ErrChatMessageNotFound)
 }
 
@@ -462,6 +561,53 @@ func TestMarkChatMessagesRead_WrongOwner(t *testing.T) {
 	require.ErrorIs(t, err, ErrChatNotFound)
 }
 
+func TestMarkAllChatMessagesRead_ScopedToOwner(t *testing.T) {
+	ds, cleanup := newChatMessageTestDatastore(t)
+	defer cleanup()
+	ctx := context.Background()
+
+	ownerID := createCMTestUser(t, ds)
+	otherID := createCMTestUser(t, ds)
+	modelID := createCMTestModel(t, ds)
+	activeChat := createCMTestChat(t, ds, ownerID, modelID)
+	archivedChat := createCMTestChat(t, ds, ownerID, modelID)
+	require.NoError(t, ds.dbClient.Chat.UpdateOneID(archivedChat).SetArchived(true).Exec(ctx))
+	otherChat := createCMTestChat(t, ds, otherID, modelID)
+
+	addAssistant := func(uid, chatID uuid.UUID, n int) {
+		for i := 0; i < n; i++ {
+			_, err := ds.CreateChatMessage(ctx, uid, models.ChatMessage{
+				ChatID: chatID, Message: "assistant reply", Origin: models.MessageOriginAssistant,
+			})
+			require.NoError(t, err)
+		}
+	}
+	addAssistant(ownerID, activeChat, 2)
+	addAssistant(ownerID, archivedChat, 1)
+	addAssistant(otherID, otherChat, 3)
+
+	count, err := ds.MarkAllChatMessagesRead(ctx, ownerID)
+	require.NoError(t, err)
+	require.Equal(t, 3, count, "owner's active and archived chats are cleared")
+
+	otherUnread, err := ds.dbClient.ChatMessage.Query().
+		Where(
+			chatmessage.HasChatWith(entchat.ID(otherChat)),
+			chatmessage.ReadStatusEQ(chatmessage.ReadStatusUnread),
+		).
+		Count(ctx)
+	require.NoError(t, err)
+	require.Equal(t, 3, otherUnread, "another user's unread state is preserved")
+
+	// Second call is a no-op, as is a user with no chats at all.
+	count, err = ds.MarkAllChatMessagesRead(ctx, ownerID)
+	require.NoError(t, err)
+	require.Equal(t, 0, count)
+	count, err = ds.MarkAllChatMessagesRead(ctx, createCMTestUser(t, ds))
+	require.NoError(t, err)
+	require.Equal(t, 0, count)
+}
+
 func TestGetChatMessageCount_OriginFilters(t *testing.T) {
 	ds, cleanup := newChatMessageTestDatastore(t)
 	defer cleanup()
@@ -501,6 +647,35 @@ func TestGetChatMessageCount_OriginFilters(t *testing.T) {
 			require.Equal(t, tt.want, count)
 		})
 	}
+}
+
+func TestChatHasMessages(t *testing.T) {
+	ds, cleanup := newChatMessageTestDatastore(t)
+	defer cleanup()
+	ctx := context.Background()
+
+	userID := createCMTestUser(t, ds)
+	modelID := createCMTestModel(t, ds)
+	chatID := createCMTestChat(t, ds, userID, modelID)
+
+	has, err := ds.ChatHasMessages(ctx, userID, chatID, models.MessageOriginFilterUser)
+	require.NoError(t, err)
+	require.False(t, has, "an empty chat has no messages")
+
+	_, err = ds.CreateChatMessage(ctx, userID, models.ChatMessage{
+		ChatID: chatID, Message: "a1", Origin: models.MessageOriginAssistant,
+	})
+	require.NoError(t, err)
+
+	has, err = ds.ChatHasMessages(ctx, userID, chatID, models.MessageOriginFilterUser)
+	require.NoError(t, err)
+	require.False(t, has, "the origin filter applies")
+	has, err = ds.ChatHasMessages(ctx, userID, chatID, models.MessageOriginFilterAssistant)
+	require.NoError(t, err)
+	require.True(t, has)
+
+	_, err = ds.ChatHasMessages(ctx, userID, uuid.New(), models.MessageOriginFilterAll)
+	require.ErrorIs(t, err, ErrChatNotFound)
 }
 
 func TestGetChatMessageCount_InvalidFilter(t *testing.T) {
@@ -726,6 +901,113 @@ func TestListChatMessages_NewestFirstAndPagination(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, page2.Results, 1)
 	require.Equal(t, ids[0], page2.Results[0].(*models.ChatMessage).ID)
+}
+
+func TestListChatMessagesBefore_KeysetWalk(t *testing.T) {
+	ds, cleanup := newChatMessageTestDatastore(t)
+	defer cleanup()
+	ctx := context.Background()
+
+	userID := createCMTestUser(t, ds)
+	modelID := createCMTestModel(t, ds)
+	chatID := createCMTestChat(t, ds, userID, modelID)
+	ids := createCMTestMessages(t, ds, userID, chatID, 5) // ids[0] oldest .. ids[4] newest
+
+	// Zero cursor: newest page, descending, with a continuation cursor.
+	page, err := ds.ListChatMessagesBefore(ctx, userID, chatID, time.Time{}, uuid.Nil, 2, models.ChatMessageFilters{})
+	require.NoError(t, err)
+	require.Equal(t, 5, page.TotalCount, "total_count reflects the whole thread, not the batch")
+	require.Len(t, page.Results, 2)
+	require.Equal(t, ids[4], page.Results[0].(*models.ChatMessage).ID)
+	require.Equal(t, ids[3], page.Results[1].(*models.ChatMessage).ID)
+	require.NotEmpty(t, page.NextCursor)
+
+	// Walk older via the cursor: batch size can differ from the first request without gaps.
+	beforeSentAt, beforeID, err := models.DecodeMessageCursor(page.NextCursor)
+	require.NoError(t, err)
+	page2, err := ds.ListChatMessagesBefore(ctx, userID, chatID, beforeSentAt, beforeID, 10, models.ChatMessageFilters{})
+	require.NoError(t, err)
+	require.Len(t, page2.Results, 3)
+	require.Equal(t, ids[2], page2.Results[0].(*models.ChatMessage).ID)
+	require.Equal(t, ids[1], page2.Results[1].(*models.ChatMessage).ID)
+	require.Equal(t, ids[0], page2.Results[2].(*models.ChatMessage).ID)
+
+	// The batch reached the oldest message: no continuation cursor, nothing more.
+	require.Empty(t, page2.NextCursor)
+
+	// A batch that ends exactly on the oldest message reports the same (the extra-row probe
+	// finds nothing past it).
+	exact, err := ds.ListChatMessagesBefore(ctx, userID, chatID, beforeSentAt, beforeID, 3, models.ChatMessageFilters{})
+	require.NoError(t, err)
+	require.Len(t, exact.Results, 3)
+	require.Empty(t, exact.NextCursor)
+}
+
+func TestListChatMessages_SkipTotal(t *testing.T) {
+	ds, cleanup := newChatMessageTestDatastore(t)
+	defer cleanup()
+	ctx := context.Background()
+
+	userID := createCMTestUser(t, ds)
+	modelID := createCMTestModel(t, ds)
+	chatID := createCMTestChat(t, ds, userID, modelID)
+	ids := createCMTestMessages(t, ds, userID, chatID, 3)
+
+	page, err := ds.ListChatMessages(ctx, userID, chatID, 1, 2, models.ChatMessageFilters{SkipTotal: true})
+	require.NoError(t, err)
+	require.Zero(t, page.TotalCount, "SkipTotal leaves the total uncounted")
+	require.Len(t, page.Results, 2)
+	require.Equal(t, ids[2], page.Results[0].(*models.ChatMessage).ID)
+	require.NotEmpty(t, page.NextCursor, "older rows remain")
+
+	last, err := ds.ListChatMessages(ctx, userID, chatID, 2, 2, models.ChatMessageFilters{SkipTotal: true})
+	require.NoError(t, err)
+	require.Len(t, last.Results, 1)
+	require.Empty(t, last.NextCursor, "nothing older remains")
+
+	// Chronological pages honour SkipTotal and still return exactly pageSize rows.
+	chrono, err := ds.ListChatMessagesAfter(ctx, userID, chatID, time.Time{}, uuid.Nil, 2, models.ChatMessageFilters{SkipTotal: true})
+	require.NoError(t, err)
+	require.Zero(t, chrono.TotalCount)
+	require.Len(t, chrono.Results, 2)
+	require.Equal(t, ids[0], chrono.Results[0].(*models.ChatMessage).ID)
+}
+
+func TestClampMessagePageSize(t *testing.T) {
+	cases := []struct {
+		name string
+		in   int
+		want int
+	}{
+		{"zero uses default", 0, defaultMessagePageSize},
+		{"negative uses default", -5, defaultMessagePageSize},
+		{"one is kept", 1, 1},
+		{"typical is kept", 200, 200},
+		{"at max is kept", maxMessagePageSize, maxMessagePageSize},
+		{"above max is clamped", maxMessagePageSize + 1, maxMessagePageSize},
+		{"huge is clamped", 1_000_000, maxMessagePageSize},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Equal(t, tc.want, clampMessagePageSize(tc.in))
+		})
+	}
+}
+
+func TestListChatMessagesBefore_CursorRequiresBothSentAtAndID(t *testing.T) {
+	ds, cleanup := newChatMessageTestDatastore(t)
+	defer cleanup()
+	ctx := context.Background()
+
+	userID := createCMTestUser(t, ds)
+	modelID := createCMTestModel(t, ds)
+	chatID := createCMTestChat(t, ds, userID, modelID)
+
+	_, err := ds.ListChatMessagesBefore(ctx, userID, chatID, time.Now(), uuid.Nil, 10, models.ChatMessageFilters{})
+	require.Error(t, err)
+
+	_, err = ds.ListChatMessagesBefore(ctx, userID, chatID, time.Time{}, uuid.New(), 10, models.ChatMessageFilters{})
+	require.Error(t, err)
 }
 
 func TestListChatMessages_Filters(t *testing.T) {
@@ -979,4 +1261,40 @@ func TestTrimChatMessageLastError(t *testing.T) {
 			require.LessOrEqual(t, len([]rune(got)), 4096)
 		})
 	}
+}
+
+// The code is set with the message and cleared with it, so a stale code never
+// outlives the text it describes.
+func TestSetChatMessageLastError_CodeTravelsWithTheMessage(t *testing.T) {
+	ds, cleanup := newChatMessageTestDatastore(t)
+	defer cleanup()
+	ctx := context.Background()
+
+	userID := createCMTestUser(t, ds)
+	chatID := createCMTestChat(t, ds, userID, createCMTestModel(t, ds))
+	created, err := ds.CreateChatMessage(ctx, userID, models.ChatMessage{ChatID: chatID, Message: "hi", Origin: models.MessageOriginUser})
+	require.NoError(t, err)
+
+	msg := "No OpenAI API key is set."
+	require.NoError(t, ds.SetChatMessageLastError(ctx, userID, created.ID, &msg, models.ErrCodeProviderNotConfigured))
+	got, err := ds.GetChatMessage(ctx, userID, created.ID)
+	require.NoError(t, err)
+	require.Equal(t, msg, *got.LastErrorMessage)
+	require.Equal(t, models.ErrCodeProviderNotConfigured, *got.LastErrorCode)
+
+	// A later failure without a code replaces the code too.
+	other := "provider timed out"
+	require.NoError(t, ds.SetChatMessageLastError(ctx, userID, created.ID, &other, ""))
+	got, err = ds.GetChatMessage(ctx, userID, created.ID)
+	require.NoError(t, err)
+	require.Equal(t, other, *got.LastErrorMessage)
+	require.Nil(t, got.LastErrorCode)
+
+	// Clearing the message clears the code.
+	require.NoError(t, ds.SetChatMessageLastError(ctx, userID, created.ID, &msg, models.ErrCodeProviderNotConfigured))
+	require.NoError(t, ds.SetChatMessageLastError(ctx, userID, created.ID, nil, ""))
+	got, err = ds.GetChatMessage(ctx, userID, created.ID)
+	require.NoError(t, err)
+	require.Nil(t, got.LastErrorMessage)
+	require.Nil(t, got.LastErrorCode)
 }

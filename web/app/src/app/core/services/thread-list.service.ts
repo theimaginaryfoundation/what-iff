@@ -3,19 +3,30 @@ import { firstValueFrom } from 'rxjs';
 
 import { Chat, PatchChatRequest } from '../models/chat.model';
 import { apiErrorMessage } from '../utils/api-error.helpers';
+import { AgentJobService } from './agent-job.service';
 import { ChatService } from './chat.service';
+import { ThreadAutomation, ThreadAutomationSource } from './thread-automation-source';
 import {
   PersonalityOption,
   ThreadFilterState,
   ThreadGroup,
   ThreadSort,
+  ThreadSortDirection,
   applyThreadFilters,
+  defaultThreadSortDirection,
   buildThreadGroups,
+  SIDEBAR_RECENT_THREAD_LIMIT,
+  forgetRecentOpenedThreadId,
   loadRecentOpenedThreadIds,
   recordRecentOpenedThreadId,
   uniquePersonalityOptions,
   uniqueTags,
 } from '../../features/chat/helpers/thread-list.helpers';
+import { ThreadJobSummary, loadThreadsWithJobs } from '../../features/chat/helpers/thread-jobs.helpers';
+import { SelectionModel, SelectionState } from '../../shared/ui/helpers/selection-model';
+
+/** Which threads {@link ThreadListService.refresh} loads (Thread Manager tabs). */
+export type ThreadListScope = 'active' | 'archived' | 'jobs';
 
 const QUERY_DEBOUNCE_MS = 220;
 const LIST_PAGE_SIZE = 200;
@@ -23,8 +34,12 @@ const LIST_PAGE_SIZE = 200;
 @Injectable({ providedIn: 'root' })
 export class ThreadListService implements OnDestroy {
   private readonly chatService = inject(ChatService);
+  private readonly agentJobService = inject(AgentJobService);
+  private readonly automationSource = inject(ThreadAutomationSource);
 
   private readonly allThreads = signal<Chat[]>([]);
+  /** Every loaded thread, ignoring the Thread Manager's search/tag filters (used by pickers). */
+  readonly loadedThreads = this.allThreads.asReadonly();
   /** True when {@link ChatService.listAllChats} hit client-side total/page caps. */
   readonly listTruncated = signal(false);
   readonly loading = signal(false);
@@ -42,13 +57,32 @@ export class ThreadListService implements OnDestroy {
   /** Mirrors app-sidebar personality filter chips (thread manager + list API). */
   readonly sidebarPersonalityFilterIds = signal<readonly string[]>([]);
   readonly sort = signal<ThreadSort>('recent');
+  readonly sortDirection = signal<ThreadSortDirection>('desc');
   readonly activeThreadId = signal<string | null>(null);
   readonly recentOpenedIds = signal<string[]>(loadRecentOpenedThreadIds());
-  /** When true, {@link refresh} loads archived threads only (Thread Manager archived tab). */
-  readonly showArchivedOnly = signal(false);
+  /**
+   * Opened threads the loaded list may not hold: the list covers one tab, so an archived thread the
+   * user opened is not in it. The sidebar's recent list shows these too.
+   */
+  private readonly openedOutsideList = signal<ReadonlyMap<string, Chat>>(new Map());
+  /** {@link openedOutsideList} entries that the loaded list does not already hold. */
+  readonly openedThreadsOutsideList = computed(() => {
+    const loaded = new Set(this.allThreads().map(thread => thread.id));
+    return [...this.openedOutsideList().values()].filter(thread => !loaded.has(thread.id));
+  });
+  private restoredOpenedThreads = false;
+  /** Which threads {@link refresh} loads: active, archived, or those with a scheduled job (either state). */
+  readonly scope = signal<ThreadListScope>('active');
+  /** True on the Thread Manager archived tab. */
+  readonly showArchivedOnly = computed(() => this.scope() === 'archived');
+  /** Scheduled jobs per thread id; populated only while {@link scope} is `jobs`. */
+  readonly jobsByChatId = signal<ReadonlyMap<string, ThreadJobSummary>>(new Map());
+  /** Non-job automations per thread id (see ThreadAutomationSource); populated only while {@link scope} is `jobs`. */
+  readonly automationsByChatId = signal<ReadonlyMap<string, readonly ThreadAutomation[]>>(new Map());
   /** Thread Manager bulk-selection: ids checked in the table. */
-  readonly selectedIds = signal<ReadonlySet<string>>(new Set());
-  readonly selectedCount = computed(() => this.selectedIds().size);
+  private readonly selection = new SelectionModel<string>();
+  readonly selectedIds = this.selection.selectedIds;
+  readonly selectedCount = this.selection.count;
 
   private queryTimer: ReturnType<typeof setTimeout> | null = null;
   /** Monotonically increases so a slow prior list request cannot overwrite a newer filter result. */
@@ -59,6 +93,11 @@ export class ThreadListService implements OnDestroy {
 
   readonly filteredThreads = computed(() =>
     applyThreadFilters(this.allThreads(), this.filterState()),
+  );
+
+  /** Loaded threads (current tab, ignoring filters) that still show an unread badge. */
+  readonly unreadThreadCount = computed(
+    () => this.allThreads().filter(thread => (thread.unread_count ?? 0) > 0).length,
   );
 
   readonly groups = computed<ThreadGroup[]>(() => buildThreadGroups(this.filteredThreads()));
@@ -73,51 +112,98 @@ export class ThreadListService implements OnDestroy {
     }
   }
 
+  /**
+   * Adopts a copy of a thread saved elsewhere (for example a sandbox change from the context panel),
+   * so the sidebar and the Thread Manager show it without a reload. Only replaces a thread that is
+   * already here; it never adds one, so it cannot put a thread on a tab it does not belong to.
+   */
+  applyChatUpdate(chat: Chat): void {
+    if (!chat.id) return;
+    if (this.allThreads().some(item => item.id === chat.id)) {
+      this.allThreads.set(this.allThreads().map(item => (item.id === chat.id ? { ...item, ...chat } : item)));
+    }
+    const outside = this.openedOutsideList();
+    if (outside.has(chat.id)) this.openedOutsideList.set(new Map(outside).set(chat.id, chat));
+  }
+
+  /**
+   * Keeps an opened archived thread (or one restored from the archive after being opened) for the
+   * sidebar's recent list. Other threads come from the loaded list.
+   */
+  rememberOpenedThread(chat: Chat): void {
+    if (!chat.id) return;
+    const known = this.openedOutsideList();
+    if (!chat.archived && !known.has(chat.id)) return;
+    this.openedOutsideList.set(new Map(known).set(chat.id, chat));
+  }
+
+  /**
+   * After a reload the opened archived threads are not in memory, but their ids are still in the
+   * recent-opened list. Fetches the ones the recent list would show (once per session) that the
+   * loaded list lacks; a thread that no longer loads is dropped from the recent-opened ids.
+   */
+  private async restoreOpenedThreads(): Promise<void> {
+    if (this.restoredOpenedThreads) return;
+    this.restoredOpenedThreads = true;
+    const loaded = new Set(this.allThreads().map(thread => thread.id));
+    const missing = this.recentOpenedIds()
+      .slice(0, SIDEBAR_RECENT_THREAD_LIMIT)
+      .filter(id => !loaded.has(id) && !this.openedOutsideList().has(id));
+    await Promise.all(
+      missing.map(async id => {
+        try {
+          this.rememberOpenedThread(await firstValueFrom(this.chatService.getChat(id)));
+        } catch {
+          this.recentOpenedIds.set(forgetRecentOpenedThreadId(id));
+        }
+      }),
+    );
+  }
+
   /** Switches list API scope between active and archived threads and reloads. */
   setArchivedPanelOnly(archived: boolean): void {
+    this.setScope(archived ? 'archived' : 'active');
+  }
+
+  /** Switches which threads the list loads (Thread Manager tab) and reloads. */
+  setScope(scope: ThreadListScope): void {
     this.clearSelection();
-    if (this.showArchivedOnly() === archived) {
+    if (this.scope() === scope) {
       return;
     }
-    this.showArchivedOnly.set(archived);
+    this.scope.set(scope);
     void this.refresh();
   }
 
   toggleSelected(id: string): void {
-    const next = new Set(this.selectedIds());
-    if (next.has(id)) {
-      next.delete(id);
-    } else {
-      next.add(id);
-    }
-    this.selectedIds.set(next);
+    this.selection.toggle(id);
   }
 
   setAllSelected(ids: readonly string[], selected: boolean): void {
-    const next = new Set(this.selectedIds());
-    for (const id of ids) {
-      if (selected) {
-        next.add(id);
-      } else {
-        next.delete(id);
-      }
-    }
-    this.selectedIds.set(next);
+    this.selection.setAll(ids, selected);
   }
 
   clearSelection(): void {
-    if (this.selectedIds().size > 0) {
-      this.selectedIds.set(new Set());
-    }
+    this.selection.clear();
   }
 
   /** Selection state of the given (visible) ids, for the header select-all checkbox. */
-  selectionState(ids: readonly string[]): 'none' | 'some' | 'all' {
-    if (ids.length === 0) return 'none';
-    const selected = this.selectedIds();
-    const selectedCount = ids.reduce((count, id) => count + (selected.has(id) ? 1 : 0), 0);
-    if (selectedCount === 0) return 'none';
-    return selectedCount === ids.length ? 'all' : 'some';
+  selectionState(ids: readonly string[]): SelectionState {
+    return this.selection.stateOf(ids);
+  }
+
+  /**
+   * Marks every thread the user owns as read (archived included) in one server call.
+   * The server update is all-or-nothing, so badges are cleared only after it succeeds;
+   * on failure the error propagates and every badge is left as it was.
+   * @returns how many messages the server flipped from unread to read
+   */
+  async markAllRead(): Promise<number> {
+    const response = await firstValueFrom(this.chatService.markAllChatsRead());
+    this.allThreads.update(threads =>
+      threads.map(t => ((t.unread_count ?? 0) > 0 ? { ...t, unread_count: 0 } : t)),
+    );
+    return response.updated_count;
   }
 
   /** Clears local unread badge for a thread (e.g. after mark-read); does not hit the API. */
@@ -125,6 +211,20 @@ export class ThreadListService implements OnDestroy {
     this.allThreads.update(threads =>
       threads.map(t => (t.id === threadId ? { ...t, unread_count: 0 } : t)),
     );
+  }
+
+  /**
+   * Thread Manager column header click: picking the active column flips its direction, picking
+   * another column sorts by it in that column's default direction. Sorting is client-side over the
+   * loaded list, so it needs no reload.
+   */
+  toggleSort(sort: ThreadSort): void {
+    if (this.sort() === sort) {
+      this.sortDirection.update(direction => (direction === 'asc' ? 'desc' : 'asc'));
+      return;
+    }
+    this.sort.set(sort);
+    this.sortDirection.set(defaultThreadSortDirection(sort));
   }
 
   setQuery(query: string): void {
@@ -143,6 +243,7 @@ export class ThreadListService implements OnDestroy {
     this.selectedPersonalityId.set(null);
     this.sidebarPersonalityFilterIds.set([]);
     this.sort.set('recent');
+    this.sortDirection.set(defaultThreadSortDirection('recent'));
     this.clearSelection();
     void this.refresh();
   }
@@ -177,13 +278,34 @@ export class ThreadListService implements OnDestroy {
       if (this.selectedTag()) filters.tag = this.selectedTag()!;
       if (this.selectedPersonalityId()) filters.personality_id = this.selectedPersonalityId()!;
       if (this.pinnedOnly()) filters.is_favorite = true;
+      if (this.scope() === 'jobs') {
+        const result = await loadThreadsWithJobs(
+          {
+            listAgentJobs: (page, limit) => this.agentJobService.listAgentJobs(page, limit),
+            listAllChats: (limit, chatFilters) => this.chatService.listAllChats(limit, chatFilters),
+            listAutomations: () => this.automationSource.list(),
+          },
+          filters,
+        );
+        if (generation !== this.refreshGeneration) return;
+        this.jobsByChatId.set(result.jobsByChatId);
+        this.automationsByChatId.set(result.automationsByChatId);
+        this.allThreads.set(result.chats);
+        this.listTruncated.set(result.truncated);
+        return;
+      }
       if (this.showArchivedOnly()) filters.archived = true;
       const response = await firstValueFrom(
         this.chatService.listAllChats(LIST_PAGE_SIZE, Object.keys(filters).length ? filters : undefined),
       );
       if (generation !== this.refreshGeneration) return;
+      this.jobsByChatId.set(new Map());
+      this.automationsByChatId.set(new Map());
       this.allThreads.set(response.chats);
       this.listTruncated.set(response.truncated);
+      if (this.scope() === 'active' && Object.keys(filters).length === 0) {
+        void this.restoreOpenedThreads();
+      }
     } catch (error) {
       if (generation !== this.refreshGeneration) return;
       this.error.set(apiErrorMessage(error, 'Failed to load threads'));
@@ -210,9 +332,10 @@ export class ThreadListService implements OnDestroy {
   /** @returns whether the server accepted the archive change */
   async setThreadArchived(thread: Chat, archived: boolean): Promise<boolean> {
     const snapshot = this.allThreads();
-    const archivedPanel = this.showArchivedOnly();
+    const scope = this.scope();
+    // The Jobs tab lists threads in either state, so archiving there only flips the flag.
     const removeFromList =
-      (!archivedPanel && archived) || (archivedPanel && !archived);
+      (scope === 'active' && archived) || (scope === 'archived' && !archived);
     if (removeFromList) {
       this.allThreads.set(snapshot.filter(item => item.id !== thread.id));
     } else {
@@ -227,6 +350,8 @@ export class ThreadListService implements OnDestroy {
       if (!removeFromList) {
         this.allThreads.set(this.allThreads().map(item => (item.id === updated.id ? updated : item)));
       }
+      // A recently opened thread stays in the sidebar's recent list when it moves in or out of the archive.
+      if (this.recentOpenedIds().includes(updated.id)) this.rememberOpenedThread(updated);
       return true;
     } catch (error) {
       this.allThreads.set(snapshot);
@@ -242,6 +367,11 @@ export class ThreadListService implements OnDestroy {
     this.allThreads.set(snapshot.filter(item => item.id !== thread.id));
     try {
       await firstValueFrom(this.chatService.deleteChat(thread.id));
+      if (this.openedOutsideList().has(thread.id)) {
+        const next = new Map(this.openedOutsideList());
+        next.delete(thread.id);
+        this.openedOutsideList.set(next);
+      }
       return true;
     } catch (error) {
       this.allThreads.set(snapshot);
@@ -328,6 +458,7 @@ export class ThreadListService implements OnDestroy {
       selectedPersonalityId: this.selectedPersonalityId(),
       sidebarPersonalityIds: this.sidebarPersonalityFilterIds(),
       sort: this.sort(),
+      sortDirection: this.sortDirection(),
       activeThreadId: this.activeThreadId(),
     };
   }

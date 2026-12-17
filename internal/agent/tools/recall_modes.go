@@ -7,9 +7,11 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
+	"github.com/theimaginaryfoundation/what-iff/internal/memoryutil"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"github.com/theimaginaryfoundation/what-iff/internal/storage"
 	"go.uber.org/zap"
@@ -55,7 +57,7 @@ func (t *RecallTool) gather(ctx context.Context, chat *models.Chat, query, src s
 	}
 
 	if wantsMemories(src) {
-		mems, err := t.store.GetRelatedMemories(ctx, chat.UserID, chat.ID, emb, chat.PersonalityID)
+		mems, err := t.store.GetRelatedMemories(ctx, chat.UserID, chat.ID, emb, chat.PersonalityID, chat.IsSandboxed())
 		if err != nil {
 			t.logger.Error("recall: memory search failed", zap.Error(err))
 			return r, fmt.Errorf("failed to search memories: %w", err)
@@ -75,9 +77,10 @@ func (t *RecallTool) gather(ctx context.Context, chat *models.Chat, query, src s
 	}
 
 	if wantsFiles(src) {
-		// current_conversation narrows to chat-attached files (drop personality-scoped docs).
+		// current_conversation narrows to chat-attached files (drop personality-scoped docs), and a
+		// sandboxed chat sees only the files uploaded to it.
 		pid := personalityPtr(chat)
-		if currentConversation {
+		if currentConversation || chat.IsSandboxed() {
 			pid = nil
 		}
 		// When time-scoping, over-fetch so the post-filter still has candidates to cap from.
@@ -119,7 +122,8 @@ func (t *RecallTool) gather(ctx context.Context, chat *models.Chat, query, src s
 	}
 
 	if wantsSummaries(src) {
-		sums, err := t.store.GetRelatedSummaryMemories(ctx, chat.UserID, emb, maxChunks)
+		// A sandboxed chat finds only its own summary (filtered in SQL).
+		sums, err := t.store.GetRelatedSummaryMemories(ctx, chat.UserID, emb, maxChunks, sandboxChatID(chat))
 		if err != nil {
 			t.logger.Error("recall: summary search failed", zap.Error(err))
 			return r, fmt.Errorf("failed to search summaries: %w", err)
@@ -131,14 +135,14 @@ func (t *RecallTool) gather(ctx context.Context, chat *models.Chat, query, src s
 			if !withinWindow(m.CreatedAt, window) {
 				continue
 			}
-			r.chunks = append(r.chunks, recallChunk{SourceType: "summary", Name: m.ChatName, ConversationID: m.ChatID.String(), Text: m.Content})
+			r.chunks = append(r.chunks, summaryChunk(m, m.ChatID))
 		}
 	}
 
 	if wantsConversations(src) {
 		if currentConversation {
 			// Keyword + time scan of the current conversation (no per-message embeddings yet).
-			filters := models.ChatMessageFilters{Query: strPtr(query), MinDate: window.Min, MaxDate: window.Max}
+			filters := models.ChatMessageFilters{Query: strPtr(query), MinDate: window.Min, MaxDate: window.Max, SkipTotal: true}
 			page, err := t.store.ListChatMessages(ctx, chat.UserID, chat.ID, 1, maxChunks, filters)
 			if err != nil {
 				t.logger.Warn("recall: current-conversation scan failed", zap.Error(err))
@@ -252,7 +256,8 @@ func (t *RecallTool) investigate(ctx context.Context, chat *models.Chat, a recal
 
 // fetch retrieves a specific item by memory/file ID or by filename. UUID targets are tried as a
 // memory first, then as a file attachment; "memory:…" targets resolve only as memories; other
-// non-UUID targets are matched by exact filename.
+// non-UUID targets are matched by exact filename, first among the files tools made earlier in this
+// turn (not stored yet, see WithPendingTurnFiles), then among the stored files.
 func (t *RecallTool) fetch(ctx context.Context, chat *models.Chat, a recallArgs) (string, []*models.Memory, []*models.FileAttachment, error) {
 	target, ok := validateNonEmptyString(a.Target)
 	if !ok {
@@ -262,7 +267,7 @@ func (t *RecallTool) fetch(ctx context.Context, chat *models.Chat, a recallArgs)
 
 	// Explicit memory:… tokens (full UUID or short prefix) always resolve as memories.
 	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(target)), "memory:") {
-		mem, err := t.resolveMemory(ctx, chat.UserID, target)
+		mem, err := t.resolveMemory(ctx, chat, target)
 		if err != nil {
 			return t.fail(recallModeFetch, err.Error())
 		}
@@ -279,6 +284,9 @@ func (t *RecallTool) fetch(ctx context.Context, chat *models.Chat, a recallArgs)
 		if err != nil {
 			return t.fail(recallModeFetch, err.Error())
 		}
+		if !conversationReadable(chat, chatID) {
+			return t.fail(recallModeFetch, sandboxedNote("Reading that conversation's bookmarks"))
+		}
 		return t.fetchBookmark(ctx, chat.UserID, chatID, messageID)
 	}
 
@@ -289,7 +297,7 @@ func (t *RecallTool) fetch(ctx context.Context, chat *models.Chat, a recallArgs)
 		if err != nil {
 			return t.fail(recallModeFetch, fmt.Sprintf("target %q must be summary:<conversation-uuid>", target))
 		}
-		return t.fetchSummary(ctx, chat.UserID, id)
+		return t.fetchSummary(ctx, chat, id)
 	}
 
 	if id, err := uuid.Parse(target); err == nil {
@@ -298,29 +306,39 @@ func (t *RecallTool) fetch(ctx context.Context, chat *models.Chat, a recallArgs)
 		// user resolves to not-found here — there is no UserID on the returned model to re-check,
 		// and none is needed.
 		// Try memory first.
-		if mem, err := t.store.GetMemory(ctx, chat.UserID, id); err == nil && mem != nil {
+		// A sandboxed chat treats anything outside the sandbox exactly like a missing id.
+		if mem, err := t.store.GetMemory(ctx, chat.UserID, id); err == nil && mem != nil && memoryReadableBy(chat, mem) {
 			return t.ok(recallResult{
 				Mode:     recallModeFetch,
 				Memories: formatMemories([]*models.Memory{mem}),
 			}, []*models.Memory{mem}, nil)
 		}
 		// Then a file attachment by ID.
-		if fa, err := t.store.GetFileAttachment(ctx, chat.UserID, id); err == nil && fa != nil {
+		if fa, err := t.store.GetFileAttachment(ctx, chat.UserID, id); err == nil && fa != nil && fileInChatScope(chat, fa) {
 			return t.fetchFile(ctx, chat.UserID, fa, a.NextPageToken, maxChunks)
 		}
-		// Then a conversation's checkpoint summary, treating the ID as a chat ID.
-		if sum, err := t.store.GetChatSummaryMemory(ctx, chat.UserID, id); err == nil && sum != nil {
+		// Then a conversation's checkpoint summary, treating the ID as a chat ID. A summary is a
+		// memory tied to its conversation, so the same read check gates it.
+		if sum, err := t.store.GetChatSummaryMemory(ctx, chat.UserID, id); err == nil && sum != nil && memoryReadableBy(chat, sum) {
 			return t.ok(summaryChunkResult(sum, id), []*models.Memory{sum}, nil)
 		}
 		return t.fail(recallModeFetch, fmt.Sprintf("no memory, file, or conversation summary found for id %q", target))
 	}
 
+	// A file a tool made earlier in this turn is not stored yet (what-iff#547): it has no ID and no
+	// row, so look for it by name among the turn's pending files first. Generated names are unique,
+	// and when a stored file shares the name the one the model just made is the one it means.
+	if pending := pendingTurnFile(ctx, target); pending != nil {
+		return t.fetchPendingTurnFile(pending)
+	}
+
 	// Filename match — exact only, to avoid the fuzzy filter resolving to the wrong file.
-	fa, suggestions, err := t.resolveFileByName(ctx, chat.UserID, target)
+	fa, suggestions, err := t.resolveFileByName(ctx, chat, target)
 	if err != nil {
 		return t.fail(recallModeFetch, err.Error())
 	}
 	if fa == nil {
+		suggestions = append(pendingTurnFileSuggestions(ctx, target), suggestions...)
 		note := fmt.Sprintf("No file exactly named %q.", target)
 		if len(suggestions) > 0 {
 			note += " Nearby files: " + strings.Join(suggestions, ", ") + ". Retry fetch with an exact name or the file's ID."
@@ -336,8 +354,19 @@ func (t *RecallTool) fetch(ctx context.Context, chat *models.Chat, a recallArgs)
 func summaryChunkResult(sum *models.Memory, chatID uuid.UUID) recallResult {
 	return recallResult{
 		Mode:   recallModeFetch,
-		Chunks: []recallChunk{{SourceType: "summary", Name: sum.ChatName, ConversationID: chatID.String(), Text: sum.Content}},
+		Chunks: []recallChunk{summaryChunk(sum, chatID)},
 	}
+}
+
+// summaryChunk renders a checkpoint summary as a recall chunk. A Discord relay thread's
+// summary retells what people outside the account said, so it carries the same unverified note an
+// external memory does.
+func summaryChunk(sum *models.Memory, chatID uuid.UUID) recallChunk {
+	c := recallChunk{SourceType: "summary", Name: sum.ChatName, ConversationID: chatID.String(), Text: sum.Content}
+	if sum.Provenance.IsExternal() {
+		c.Provenance = memoryutil.ExternalProvenanceNote(nil)
+	}
+	return c
 }
 
 func (t *RecallTool) fetchBookmark(ctx context.Context, userID, chatID, messageID uuid.UUID) (string, []*models.Memory, []*models.FileAttachment, error) {
@@ -346,7 +375,8 @@ func (t *RecallTool) fetchBookmark(ctx context.Context, userID, chatID, messageI
 		t.logger.Warn("recall: fetch bookmark failed", zap.Error(err))
 		return t.fail(recallModeFetch, "failed to load bookmark")
 	}
-	if message == nil || !message.Bookmarked || message.ChatID != chatID {
+	// A superseded (taken back) message is out of the conversation, bookmarked or not.
+	if message == nil || !message.Bookmarked || message.ChatID != chatID || message.SupersededAt != nil {
 		return t.fail(recallModeFetch, "no bookmarked message found for that conversation")
 	}
 	return t.ok(recallResult{
@@ -377,25 +407,62 @@ func parseBookmarkFetchTarget(target string) (uuid.UUID, uuid.UUID, error) {
 }
 
 // fetchSummary resolves fetch mode for an explicit summary:<conversation-id> target.
-func (t *RecallTool) fetchSummary(ctx context.Context, userID, chatID uuid.UUID) (string, []*models.Memory, []*models.FileAttachment, error) {
-	sum, err := t.store.GetChatSummaryMemory(ctx, userID, chatID)
+// A sandboxed chat reads only its own conversation's summary; another reads as absent.
+func (t *RecallTool) fetchSummary(ctx context.Context, chat *models.Chat, chatID uuid.UUID) (string, []*models.Memory, []*models.FileAttachment, error) {
+	sum, err := t.store.GetChatSummaryMemory(ctx, chat.UserID, chatID)
 	if err != nil {
 		return t.fail(recallModeFetch, err.Error())
 	}
-	if sum == nil {
+	if sum == nil || !memoryReadableBy(chat, sum) {
 		return t.ok(recallResult{Mode: recallModeFetch, Note: fmt.Sprintf("No checkpoint summary found for conversation %s.", chatID)}, nil, nil)
 	}
 	return t.ok(summaryChunkResult(sum, chatID), []*models.Memory{sum}, nil)
 }
 
 // fetchFile resolves fetch mode for a resolved file attachment. Images are attached directly to
-// the model's context (see fetchImage) instead of being chunked; every other file type returns
-// paginated text chunks as before.
+// the model's context (see fetchImage) instead of being chunked; a text file with no chunks (an
+// agent file, or one whose chunking has not finished) is read straight from the object store; every
+// other file returns paginated text chunks as before.
 func (t *RecallTool) fetchFile(ctx context.Context, userID uuid.UUID, fa *models.FileAttachment, token string, maxChunks int) (string, []*models.Memory, []*models.FileAttachment, error) {
 	if strings.HasPrefix(fa.FileType, models.ImageMIMEPrefix) {
 		return t.fetchImage(ctx, userID, fa)
 	}
+	if !fa.Chunked() && ReadableAsText(fa) {
+		return t.fetchUnchunkedText(ctx, fa)
+	}
 	return t.fetchFileChunks(ctx, fa.ID, fa.Name, token, maxChunks)
+}
+
+// recallUnchunkedMaxChars caps an unchunked file's text in one fetch; agent_file_read pages further.
+const recallUnchunkedMaxChars = 24000
+
+// fetchUnchunkedText returns a text file's text from the object store, for files that have no
+// chunks to page through (agent files are never chunked, ADR 0x034).
+func (t *RecallTool) fetchUnchunkedText(ctx context.Context, fa *models.FileAttachment) (string, []*models.Memory, []*models.FileAttachment, error) {
+	var text string
+	if t.fileStore != nil {
+		var err error
+		if text, err = ReadFileText(ctx, t.logger, t.fileStore, fa); err != nil {
+			t.logger.Warn("find_context: unchunked file read failed", zap.String("file_attachment_id", fa.ID.String()), zap.Error(err))
+		}
+	}
+	if text == "" {
+		return t.ok(recallResult{Mode: recallModeFetch, Note: fmt.Sprintf("Found %q but it is empty or could not be loaded.", fa.Name)}, nil, nil)
+	}
+	note := ""
+	if len(text) > recallUnchunkedMaxChars {
+		cut := recallUnchunkedMaxChars
+		for cut > 0 && !utf8.RuneStart(text[cut]) {
+			cut--
+		}
+		text = text[:cut]
+		note = fmt.Sprintf("Showing the start of %q; read the rest with agent_file_read (action \"read\").", fa.Name)
+	}
+	return t.ok(recallResult{
+		Mode:   recallModeFetch,
+		Chunks: []recallChunk{{SourceType: "file", Name: fa.Name, AttachmentID: fa.ID.String(), Text: text}},
+		Note:   note,
+	}, nil, nil)
 }
 
 // fetchImage loads an image attachment's bytes and returns it as a tool-result attachment,
@@ -420,6 +487,7 @@ func (t *RecallTool) fetchImage(ctx context.Context, userID uuid.UUID, fa *model
 	att := *fa
 	att.FileType = contentType
 	att.FileContent = base64.StdEncoding.EncodeToString(data)
+	att.ContextOnly = true // for the model to look at; not part of the reply
 
 	return t.ok(recallResult{
 		Mode: recallModeFetch,
@@ -469,10 +537,27 @@ func (t *RecallTool) fetchFileChunks(ctx context.Context, faID uuid.UUID, name, 
 // resolveFileByName returns the exact (case-insensitive) filename match. ListFileAttachments' Name
 // filter is fuzzy (also matches description / chat / personality names), so we never fall back to a
 // non-exact hit; instead we hand back the candidate names as suggestions for the model to retry.
-func (t *RecallTool) resolveFileByName(ctx context.Context, userID uuid.UUID, name string) (match *models.FileAttachment, suggestions []string, err error) {
-	page, err := t.store.ListFileAttachments(ctx, userID, 1, 10, models.FileAttachmentFilters{Name: strPtr(name)})
-	if err != nil {
-		return nil, nil, fmt.Errorf("failed to look up file %q: %v", name, err)
+func (t *RecallTool) resolveFileByName(ctx context.Context, chat *models.Chat, name string) (match *models.FileAttachment, suggestions []string, err error) {
+	var page *models.PaginatedResponse
+	if chat.IsSandboxed() {
+		// A sandboxed chat only sees the files uploaded to this conversation, so look the name up
+		// in that scope instead of the account-wide library.
+		scoped, serr := t.store.ListFileAttachmentsInChatScope(ctx, chat.UserID, chat.ID, nil, 0)
+		if serr != nil {
+			return nil, nil, fmt.Errorf("failed to look up file %q: %v", name, serr)
+		}
+		results := make([]any, 0, len(scoped))
+		for _, fa := range scoped {
+			if fa != nil && strings.Contains(strings.ToLower(fa.Name), strings.ToLower(name)) {
+				results = append(results, fa)
+			}
+		}
+		page = &models.PaginatedResponse{Results: results, TotalCount: len(results)}
+	} else {
+		page, err = t.store.ListFileAttachments(ctx, chat.UserID, 1, 10, models.FileAttachmentFilters{Name: strPtr(name)})
+		if err != nil {
+			return nil, nil, fmt.Errorf("failed to look up file %q: %v", name, err)
+		}
 	}
 	if page == nil || len(page.Results) == 0 {
 		return nil, nil, nil
@@ -496,7 +581,7 @@ func (t *RecallTool) resolveFileByName(ctx context.Context, userID uuid.UUID, na
 
 // related turns one memory into its cluster: use the memory's content as a semantic query.
 func (t *RecallTool) related(ctx context.Context, chat *models.Chat, a recallArgs) (string, []*models.Memory, []*models.FileAttachment, error) {
-	mem, err := t.resolveMemory(ctx, chat.UserID, a.Target)
+	mem, err := t.resolveMemory(ctx, chat, a.Target)
 	if err != nil {
 		return t.fail(recallModeRelated, err.Error())
 	}
@@ -505,7 +590,7 @@ func (t *RecallTool) related(ctx context.Context, chat *models.Chat, a recallArg
 	if err != nil {
 		return t.fail(recallModeRelated, fmt.Sprintf("failed to embed memory content: %v", err))
 	}
-	related, err := t.store.GetRelatedMemories(ctx, chat.UserID, chat.ID, emb, chat.PersonalityID)
+	related, err := t.store.GetRelatedMemories(ctx, chat.UserID, chat.ID, emb, chat.PersonalityID, chat.IsSandboxed())
 	if err != nil {
 		return t.fail(recallModeRelated, fmt.Sprintf("failed to find related memories: %v", err))
 	}
@@ -534,9 +619,16 @@ func (t *RecallTool) related(ctx context.Context, chat *models.Chat, a recallArg
 // then return the last N turns of its source conversation ending at memory.CreatedAt (default 5).
 // No per-message FK exists on Memory; ChatID + CreatedAt is the provenance we have.
 func (t *RecallTool) origin(ctx context.Context, chat *models.Chat, a recallArgs) (string, []*models.Memory, []*models.FileAttachment, error) {
-	mem, err := t.resolveMemory(ctx, chat.UserID, a.Target)
+	mem, err := t.resolveMemory(ctx, chat, a.Target)
 	if err != nil {
 		return t.fail(recallModeOrigin, err.Error())
+	}
+	if mem.ChatID != uuid.Nil && !conversationReadable(chat, mem.ChatID) {
+		return t.ok(recallResult{
+			Mode:     recallModeOrigin,
+			Memories: formatMemories([]*models.Memory{mem}),
+			Note:     sandboxedNote("The source conversation of this memory"),
+		}, []*models.Memory{mem}, nil)
 	}
 	if mem.ChatID == uuid.Nil {
 		return t.ok(recallResult{
@@ -616,6 +708,9 @@ func (t *RecallTool) conversation(ctx context.Context, chat *models.Chat, a reca
 	if err != nil {
 		return t.fail(recallModeConversation, err.Error())
 	}
+	if !conversationReadable(chat, chatID) {
+		return t.fail(recallModeConversation, sandboxedNote("Reading that conversation"))
+	}
 
 	if cur.ConversationID != "" && cur.ConversationID != chatID.String() {
 		return t.fail(recallModeConversation, "next_page_token belongs to a different conversation")
@@ -638,7 +733,7 @@ func (t *RecallTool) conversation(ctx context.Context, chat *models.Chat, a reca
 	}
 	if sum, err := t.store.GetChatSummaryMemory(ctx, chat.UserID, chatID); err != nil {
 		t.logger.Warn("recall: conversation summary lookup failed", zap.Error(err))
-	} else if sum != nil {
+	} else if sum != nil && memoryReadableBy(chat, sum) {
 		conv.Summary = sum.Content
 	}
 
@@ -674,6 +769,9 @@ func (t *RecallTool) bookmarks(ctx context.Context, chat *models.Chat, a recallA
 	chatID, err := recallConversationTarget(chat.ID, a.Target)
 	if err != nil {
 		return t.fail(recallModeBookmarks, err.Error())
+	}
+	if !conversationReadable(chat, chatID) {
+		return t.fail(recallModeBookmarks, sandboxedNote("Reading that conversation's bookmarks"))
 	}
 	rows, err := t.store.ListChatMessageBookmarksPage(ctx, chat.UserID, chatID, page, pageSize)
 	if err != nil {
@@ -795,11 +893,15 @@ func (t *RecallTool) lifecycleEvents(ctx context.Context, chat *models.Chat, a r
 	}
 
 	filters := models.MemoryMergeEventFilters{ExcludeReverted: true, MinDate: window.Min, MaxDate: window.Max}
+	if chat.IsSandboxed() {
+		id := chat.ID
+		filters.OnlyChatID = &id
+	}
 	if q, ok := validateNonEmptyString(a.Query); ok {
 		filters.Query = &q
 	}
 	if tgt := strings.TrimSpace(a.Target); tgt != "" {
-		mem, err := t.resolveMemory(ctx, chat.UserID, tgt)
+		mem, err := t.resolveMemory(ctx, chat, tgt)
 		if err != nil {
 			return t.fail(recallModeLifecycleEvents, err.Error())
 		}
@@ -817,7 +919,8 @@ func (t *RecallTool) lifecycleEvents(ctx context.Context, chat *models.Chat, a r
 		if !ok || ev == nil {
 			continue
 		}
-		out = append(out, toRecallLifecycleEvent(ev))
+		item := toRecallLifecycleEvent(ev)
+		out = append(out, item)
 	}
 
 	res := recallResult{
@@ -828,6 +931,9 @@ func (t *RecallTool) lifecycleEvents(ctx context.Context, chat *models.Chat, a r
 	res.setPageCursor(page, pageSize, events.TotalCount)
 	if len(out) == 0 {
 		res.Note = "No lifecycle events matched."
+		if chat.IsSandboxed() {
+			res.Note = joinRecallNotes(res.Note, "A sandboxed conversation sees fold events for memories created in it only.")
+		}
 	} else if res.HasMore {
 		res.Note = "More lifecycle events available — pass next_page_token for the next page."
 	}
@@ -851,8 +957,11 @@ func toRecallLifecycleEvent(ev *models.MemoryMergeEvent) recallLifecycleEvent {
 	if ev.RevertedAt != nil {
 		out.RevertedAt = ev.RevertedAt.UTC().Format(time.RFC3339)
 	}
+	if ev.Archival != nil {
+		out.Reason = ev.Archival.Reason
+	}
 	for _, m := range ev.SourceMembers {
-		out.SourceMembers = append(out.SourceMembers, truncateRunes(m.Content, recallLifecyclePreviewLen))
+		out.SourceMembers = append(out.SourceMembers, TruncateRunes(m.Content, recallLifecyclePreviewLen))
 	}
 	return out
 }
@@ -897,7 +1006,7 @@ func buildDistillMaterial(r retrieval) (material string, sources []string) {
 		if text == "" {
 			return
 		}
-		text = truncateRunes(text, recallDistillMaxSourceLen)
+		text = TruncateRunes(text, recallDistillMaxSourceLen)
 		n++
 		fmt.Fprintf(&b, "[%d] (%s) %s\n\n", n, label, text)
 		sources = append(sources, label)
@@ -907,19 +1016,27 @@ func buildDistillMaterial(r retrieval) (material string, sources []string) {
 		if m == nil {
 			continue
 		}
-		add(memorySourceLabel(m.ID), m.Content)
+		text := m.Content
+		if m.Provenance.IsExternal() {
+			text += " [" + memoryutil.ExternalProvenanceNote(m.SourceSpeaker) + "]"
+		}
+		add(memorySourceLabel(m.ID), text)
 	}
 	for _, c := range r.chunks {
 		label := fmt.Sprintf("%s:%s#%d", c.SourceType, c.Name, c.Index)
-		add(label, c.Text)
+		text := c.Text
+		if c.Provenance != "" {
+			text += " [" + c.Provenance + "]"
+		}
+		add(label, text)
 	}
 	return strings.TrimSpace(b.String()), sources
 }
 
-// truncateRunes caps s to at most maxRunes runes, appending an ellipsis when it trims. It counts by
+// TruncateRunes caps s to at most maxRunes runes, appending an ellipsis when it trims. It counts by
 // rune (not byte) so a multibyte character is never split into invalid UTF-8 — which would otherwise
 // be handed to the distillation model.
-func truncateRunes(s string, maxRunes int) string {
+func TruncateRunes(s string, maxRunes int) string {
 	if maxRunes <= 0 {
 		return ""
 	}

@@ -5,11 +5,38 @@ const (
 	ToolNameWebSearch = "web_search"
 )
 
-// Short descriptions for the /api/tools listing. Full FunctionToolSpec descriptions
-// are often long; the chat UI shows this for the web_search logical tool.
+// Short descriptions of the web_search toggle for the /api/tools listing and the first-chat
+// greeting. Full FunctionToolSpec descriptions are written for the model, not the user. The
+// copy depends on which web search is running (ADR 0x021): first-party search can also read
+// pages, while vendor-native search depends on the chat's model.
 const (
-	AvailableToolDescriptionWebSearch = "Search the web for current information."
+	WebSearchDescriptionFirstParty = "Look up current information (news, scores, prices, releases) and read web pages you share or it finds."
+	WebSearchDescriptionNative     = "Look up current information on the web. Works with models whose provider has built-in search."
 )
+
+// User guides for the web_search tooltip, by web search mode (see FunctionToolDefinition.UserGuide).
+// Only first-party search takes recency and site options and can read pages.
+const (
+	WebSearchGuideFirstParty = "Ask for recent results only (past day, week, month or year), or limit it to certain sites. It can also read a page you paste in, or one it finds."
+	WebSearchGuideNative     = "Uses the model provider's own web search, so it's only available on models whose provider has one. Ask to look something up or check the latest news."
+)
+
+// WebSearchToggleGuide returns the user guide for the active web search.
+func WebSearchToggleGuide(firstParty bool) string {
+	if firstParty {
+		return WebSearchGuideFirstParty
+	}
+	return WebSearchGuideNative
+}
+
+// WebSearchToggleDescription returns the user-facing web_search description for the active
+// web search: first-party (PARALLEL_API_KEY set) or vendor-native.
+func WebSearchToggleDescription(firstParty bool) string {
+	if firstParty {
+		return WebSearchDescriptionFirstParty
+	}
+	return WebSearchDescriptionNative
+}
 
 // FunctionToolSpec captures provider-agnostic function tool metadata.
 // Both OpenAI and Claude tool registration should use these shared specs
@@ -33,39 +60,49 @@ Notes:
 - Default count is 1 unless the user asks for variations/options.
 - Quality controls cost and detail. Choose the level appropriate to the request; higher quality yields more detail.
 - Use aspect_ratio to match the subject: square for icons/avatars/logos, landscape for scenes/banners, portrait for characters/posters. Defaults to square.
-- To create multiple variations, either set count > 1 or call this tool multiple times with different prompts.`
+- To create multiple variations, either set count > 1 or call this tool multiple times with different prompts.
+- Use folder to file the images in a gallery folder (e.g. "charts/oura") instead of leaving them at the top level of the gallery. Folders are created as you use them. Use it for recurring output you do not want cluttering the gallery.
+
+Editing and reference images:
+- To change an existing image, build on one, or follow a sketch, pass reference_images: images you can see in this conversation, by file name (including ones you generated earlier in this turn). Give each a role:
+  - base: the image to edit. The result keeps it except where asked to change. At most one.
+  - markup: a copy of the image the user drew on (circles, arrows, scribbles, notes) to show where and what to change. The marks are instructions; the tool tells the image model never to draw them.
+  - sketch: the user's rough drawing. The result follows its composition, rendered properly.
+  - reference: a subject, character or style to carry over.
+- mask_image: a mask for the base image, white where it may change and black where it must stay. Use it when the user painted an area to change (files described as a mask). A reference with role "mask" works the same. Always pass the image the mask belongs to as the base: the mask's description names it, and if that image is not in the conversation, ask the user to attach it.
+- The result's inputs list every image as it was sent, mask included; check it matches what you meant.
+- Files the user made in the markup tool say what they are in their description (for example "Mask for photo.png" or "photo.png with the user's markup drawn on it").
+- For an edit, write the prompt as the change to make ("replace the sky with a starry night"), not a description of the whole image. Without aspect_ratio an edit keeps the base image's shape.
+- Not every image provider can edit. If the result says the user's provider cannot, tell the user how to switch (Settings → Image generation) instead of retrying.`
 
 const CreateAgentJobToolDescription = `Schedule a future reminder / follow-up / check-in / task for the current user.
 
-This tool schedules exactly ONE job per tool call.
+This tool schedules exactly ONE job per tool call. When it fires, the job runs as a turn in a conversation the user sees, so write its prompt so that turn makes sense to them.
 
 When to use
-Call this tool when BOTH are true:
-
-1) The user refers to a future time (e.g., "in an hour", "tomorrow", "next week", a clock time, or "every day at 7am"), AND
-2) They are asking you to act at that time (remind / ping / message / follow up / check in / ask them something).
-
-Examples that SHOULD trigger this tool (even if "agent job" or "schedule" isn't mentioned):
+Schedule a job whenever one would be useful to the user: when they ask for one, and when it follows naturally from what you're doing together. For example:
 - "Remind me in an hour to stretch."
 - "Send me a message tomorrow about the report."
-- "In two hours, check in whether I've done X."
 - "Every day at 7am, remind me to do Y."
-- "Once a week on Monday, ask me if I finished Z."
+- They say the results come in on Friday: a Friday check-in to go over them.
+- You've started something that needs a look later (a deploy, a long-running task, a reply they're waiting on): a follow-up when it's due.
 
-If the request is vague but clearly about a future reminder (e.g., "remind me about this later", "follow up at some point"), ask the user to pick a time before calling the tool.
+When the user asked for it, schedule it. When it's your idea, or the time, the wording or how often it should run is unclear, ask first: with ask_user when you have it (an approval saying what you'd schedule and when, or a question with the likely times as options), otherwise in your reply. Don't pester: offer a job when it would really help, not after every message.
 
-If the what of the reminder is unclear (e.g., "remind me later about this" with no context), briefly clarify or infer a short summary from recent conversation, and include that in the prompt.
+If the request is clearly about later but has no time (e.g., "remind me about this later"), ask for one, or offer a sensible default.
 
-If the user is only describing plans and not asking you to act later (e.g., "I should do this in an hour", "Tomorrow I'll work on Y"), do NOT schedule unless they confirm they want a reminder.
+If the what is unclear (e.g., "remind me later about this" with no context), infer a short summary from the conversation and put it in the prompt.
 
-Do NOT use this tool for general planning/scheduling advice (e.g., "Help me plan my week", "What's a good schedule for X?") unless the user then asks for a specific reminder.
-
-Do NOT use this tool for reminders that are only for you or other agents; it is only for reminders sent to the user.
+Be careful with jobs that make jobs:
+- When you are running as a scheduled job yourself, don't create another job unless that job's instructions ask for it (a snooze, a follow-up it was set up to arrange).
+- Never write a job prompt that tells the future run to schedule further jobs; to repeat something, create one recurring or repeated job instead of a chain of one-off jobs.
+- Before creating a job, check list (kind="jobs") for one that already covers it, and change that one (update_agent_job) instead of adding a duplicate.
 
 When a reminder you created fires and the user replies with "remind me again in X" or "snooze this to Y", use this tool again to schedule the new reminder.
 
 Multiple or recurring times
 If the user clearly requests a recurring pattern (e.g., "every weekday at 8am", "once a month on the 1st"), you may pass that natural language pattern in schedule_input.
+When the user wants a set number of runs (e.g., "every 30 minutes, 5 times", "3 times, an hour apart, starting now"), pass the count in schedule_input too: the job runs that many times, then completes on its own. Don't create an open-ended recurring job and plan to stop it, or a pile of one-off jobs. The first run comes one interval from now unless the user says when it starts. Failed runs count towards the number.
 Minimum recurring interval is 5 minutes:
 - Do NOT create recurring schedules that run more often than every 5 minutes.
 - If the user asks for something more frequent (e.g., every 1-4 minutes, every 2 minutes in a time window), ask them to choose 5 minutes or longer before calling this tool.
@@ -104,7 +141,10 @@ User: "Remind me in an hour to take a break from coding." →
 }
 
 Schedule times are interpreted using the user's saved timezone (no timezone argument needed).
-`
+
+
+Parameters
+Only when the user asks for a configurable job (one with inputs they want to change without rewriting the prompt, or one meant to be shared): write {{name}} placeholders in the prompt, define each in parameters, and fill them with parameter_values. A job with a parameter that has no value is saved with status "needs_values" and won't run until the user fills it in.`
 
 var UpdateScratchpadToolSpec = FunctionToolSpec{
 	Name:        "update_scratchpad",
@@ -112,7 +152,7 @@ var UpdateScratchpadToolSpec = FunctionToolSpec{
 	Properties: map[string]interface{}{
 		"content": map[string]interface{}{
 			"type":        "string",
-			"description": "The new content for the scratchpad. This will completely replace the existing scratchpad content, so include everything you want to remember.",
+			"description": "The note to add to the end of the scratchpad. Only the new note: existing content is kept as it is.",
 		},
 	},
 	Required: []string{"content"},
@@ -124,12 +164,22 @@ var CreateMemoryToolSpec = FunctionToolSpec{
 	Properties: map[string]interface{}{
 		"content": map[string]interface{}{
 			"type":        "string",
-			"description": "The content of the memory to store. Be specific and concise. Focus on facts, preferences, or important context.",
+			"description": "The memory: one specific, durable fact, preference or piece of context, written so it makes sense on its own later. Not a log of the session. Refer to a person, place or project that has (or deserves) an entity in the entity wiki as [[Name]] (its entity name); the user sees it as a link to that entity's page.",
 		},
 		"scope": map[string]interface{}{
 			"type":        "string",
 			"description": "The scope of the memory. Use 'User' for information that applies globally across all conversations (e.g., preferences, personal facts). Use 'Chat' for information specific to this conversation (e.g., project-specific context, conversation goals).",
 			"enum":        []string{MemoryScopeUser, MemoryScopeChat},
+		},
+		"about": map[string]interface{}{
+			"type":        "array",
+			"description": "Optional: the people, places, projects or things this fact is about, by their fullest common name (e.g. ['Dana Lee']). Not the user (facts about them need no subject) or yourself. The fact is added to each one's entity page, which is created if needed. At most 3.",
+			"items":       map[string]interface{}{"type": "string"},
+			"maxItems":    3,
+		},
+		"speaker": map[string]interface{}{
+			"type":        "string",
+			"description": "Optional, and only in a conversation relayed from Discord: the display name of the Discord user this memory came from, as labelled before \"(Discord\" in their message. Defaults to the author of the message you are answering. Omit it everywhere else.",
 		},
 	},
 	Required: []string{"content", "scope"},
@@ -156,15 +206,77 @@ var GenerateImageToolSpec = FunctionToolSpec{
 		},
 		"aspect_ratio": map[string]interface{}{
 			"type":        "string",
-			"description": "Image aspect ratio. square is 1024x1024, landscape is 1536x1024, portrait is 1024x1536. Defaults to square.",
+			"description": "Image aspect ratio: square (1:1), landscape (about 3:2) or portrait (about 2:3). Exact pixel sizes depend on the image provider. Defaults to square.",
 			"enum":        []string{"square", "landscape", "portrait"},
 		},
 		"filename_prefix": map[string]interface{}{
 			"type":        "string",
 			"description": "Optional prefix to use for image filenames (e.g., 'logo_concept').",
 		},
+		"folder": map[string]interface{}{
+			"type":        "string",
+			"description": "Optional gallery folder to file the images in, e.g. 'charts' or 'charts/oura' ('/' nests; case-insensitive). Omit to leave them at the top level.",
+		},
+		"reference_images": map[string]interface{}{
+			"type":        "array",
+			"description": "Optional input images (up to 3) that turn the request into an edit or a generation from references. See the tool description for roles.",
+			"maxItems":    3,
+			"items": map[string]interface{}{
+				"type": "object",
+				"properties": map[string]interface{}{
+					"image": map[string]interface{}{"type": "string", "description": "The image's file name as shown in this conversation (or its id)."},
+					"role":  map[string]interface{}{"type": "string", "enum": []string{"base", "markup", "sketch", "reference", "mask"}, "description": "What the image is for. Defaults to reference. mask is the same as passing the image as mask_image."},
+				},
+				"required": []string{"image"},
+			},
+		},
+		"mask_image": map[string]interface{}{
+			"type":        "string",
+			"description": "Optional file name of a mask for the base image: white marks the area that may change, black the area to keep.",
+		},
 	},
 	Required: []string{"prompt"},
+}
+
+// jobParametersSchema / jobParameterValuesSchema describe job parameters (ADR 0x044) for the
+// create and update job tools.
+var jobParametersSchema = map[string]interface{}{
+	"type":        "array",
+	"description": "Definitions for the prompt's {{name}} placeholders. Every placeholder in the prompt needs one; a definition the prompt doesn't use is allowed.",
+	"items": map[string]interface{}{
+		"type": "object",
+		"properties": map[string]interface{}{
+			"name":        map[string]interface{}{"type": "string", "description": "The placeholder name: a letter or underscore, then letters, digits or underscores."},
+			"label":       map[string]interface{}{"type": "string", "description": "What the job's form shows; defaults to the name."},
+			"description": map[string]interface{}{"type": "string", "description": "Optional help text for the field."},
+			"type": map[string]interface{}{
+				"type":        "string",
+				"enum":        []string{"single_select", "multi_select", "text", "list"},
+				"description": "single_select: one of options. multi_select: one or more of options. text: one free value. list: any number of free values.",
+			},
+			"options": map[string]interface{}{"type": "array", "items": map[string]interface{}{"type": "string"}, "description": "The choices, for single_select and multi_select."},
+			"format": map[string]interface{}{
+				"type":        "string",
+				"enum":        []string{"comma", "bullets"},
+				"description": "multi_select and list only: comma joins the values on one line (default for multi_select); bullets makes a Markdown bullet list (default for list).",
+			},
+		},
+		"required": []string{"name", "type"},
+	},
+}
+
+var jobParameterValuesSchema = map[string]interface{}{
+	"type":        "array",
+	"description": "Values for the job's parameters, by name: value for text and single_select, items for multi_select and list. A job can't run until every parameter has a value.",
+	"items": map[string]interface{}{
+		"type": "object",
+		"properties": map[string]interface{}{
+			"name":  map[string]interface{}{"type": "string"},
+			"value": map[string]interface{}{"type": "string", "description": "For text and single_select (one of the options)."},
+			"items": map[string]interface{}{"type": "array", "items": map[string]interface{}{"type": "string"}, "description": "For multi_select (options) and list."},
+		},
+		"required": []string{"name"},
+	},
 }
 
 var CreateAgentJobToolSpec = FunctionToolSpec{
@@ -177,7 +289,7 @@ var CreateAgentJobToolSpec = FunctionToolSpec{
 		},
 		"schedule_input": map[string]interface{}{
 			"type":        "string",
-			"description": "The schedule in natural language exactly as the user requested (e.g., 'in an hour', 'every weekday at 8 AM'). For recurring schedules, do not provide patterns more frequent than every 5 minutes.",
+			"description": "The schedule in natural language exactly as the user requested (e.g., 'in an hour', 'every weekday at 8 AM', 'every 30 minutes, 5 times'). For recurring and repeated schedules, do not provide patterns more frequent than every 5 minutes.",
 		},
 		"prompt": map[string]interface{}{
 			"type":        "string",
@@ -196,10 +308,86 @@ var CreateAgentJobToolSpec = FunctionToolSpec{
 		},
 		"use_current_thread": map[string]interface{}{
 			"type":        "boolean",
-			"description": "When true, run the job in the current conversation thread. When false or omitted, create a dedicated thread on first run (default).",
+			"description": "Same as thread_id=\"current\". Prefer thread_id.",
 		},
+		"thread_id": map[string]interface{}{
+			"type":        "string",
+			"description": "Where the job runs: \"current\" for this conversation, the id of another conversation (from list kind=\"conversations\"; not a sandboxed one), or \"new\" (the default when omitted) for a dedicated thread made on its first run.",
+		},
+		"follow_user_timezone": map[string]interface{}{
+			"type":        "boolean",
+			"description": "Only when the user asks for it: true makes a recurring job follow them when they travel, running at the same local time in whatever timezone they are in now (an 8am check-in stays at 8am on a trip). Leave it out otherwise; never set it on your own.",
+		},
+		"parameters":       jobParametersSchema,
+		"parameter_values": jobParameterValuesSchema,
 	},
 	Required: []string{"schedule_input", "prompt"},
+}
+
+const UpdateAgentJobToolDescription = `Change a scheduled job that already exists, instead of deleting it and creating a new one.
+
+Use it when the user wants an existing reminder or recurring task changed: a new time ("move my 8am check-in to 9"), different wording, a different thread to post in, a different model or skills, or to pause or resume it. To snooze a reminder that just fired, prefer a new create_agent_job.
+
+Notes:
+- job_id is the id list (kind="jobs") shows. Pass include_completed=true to also see paused, finished and failed jobs.
+- list shows only the start of each prompt. Before rewriting one, read the job in full with list (kind="jobs", filter=<the job's id>).
+- Only the fields you pass change; leave the rest out.
+- thread_id: "current" for this conversation, the id of another conversation (from list kind="conversations"; not a sandboxed one), or "new" for a dedicated thread made on the next run.
+- schedule_input is re-read in natural language, like when creating. A new schedule reactivates a finished one-off job.
+- model_override: a model name or id; "" goes back to the default model.
+- skill_ids replaces the job's skills with exactly this list; [] removes them all.
+- status: "paused" stops the job from running until it is set back to "active".
+- follow_user_timezone: set only when the user asks for a job to follow them (or stop following them) when they travel.
+- parameters replaces the job's parameter definitions. parameter_values sets the named values and keeps the others; an empty value clears one.
+- A job with a parameter that has no value has status "needs_values" and can't run or be set to "active" until it gets one.
+- The result shows the job as it now stands.`
+
+var UpdateAgentJobToolSpec = FunctionToolSpec{
+	Name:        "update_agent_job",
+	Description: UpdateAgentJobToolDescription,
+	Properties: map[string]interface{}{
+		"job_id": map[string]interface{}{
+			"type":        "string",
+			"description": "Id of the job to change, from list (kind=\"jobs\").",
+		},
+		"title": map[string]interface{}{
+			"type":        "string",
+			"description": "New short title; \"\" clears it.",
+		},
+		"prompt": map[string]interface{}{
+			"type":        "string",
+			"description": "New prompt to run when the job fires.",
+		},
+		"schedule_input": map[string]interface{}{
+			"type":        "string",
+			"description": "New schedule in natural language (e.g. 'every weekday at 9 AM', 'tomorrow at noon', 'every hour, 4 times'). Not more often than every 5 minutes. A repeated job keeps the runs it has already made, so a new count must be higher than repeat_runs_done.",
+		},
+		"model_override": map[string]interface{}{
+			"type":        "string",
+			"description": "Model name or id to run the job with; \"\" for the default model.",
+		},
+		"thread_id": map[string]interface{}{
+			"type":        "string",
+			"description": "Where the job runs: \"current\", a conversation id from list (kind=\"conversations\"), or \"new\" for a dedicated thread.",
+		},
+		"skill_ids": map[string]interface{}{
+			"type":        "array",
+			"description": "The job's skills, replacing the current ones (from list kind=\"skills\"); [] removes them all.",
+			"items":       map[string]interface{}{"type": "string"},
+		},
+		"status": map[string]interface{}{
+			"type":        "string",
+			"enum":        []string{"active", "paused"},
+			"description": "\"paused\" to stop the job running, \"active\" to resume it.",
+		},
+		"follow_user_timezone": map[string]interface{}{
+			"type":        "boolean",
+			"description": "Only when the user asks: true makes the job follow them when they travel (same local time in their current timezone), false pins it to its own timezone again.",
+		},
+		"parameters":       jobParametersSchema,
+		"parameter_values": jobParameterValuesSchema,
+	},
+	Required: []string{"job_id"},
 }
 
 const RunSubagentToolDescription = `Synchronously run a focused subagent call and return only its output.
@@ -241,4 +429,77 @@ var RunSubagentToolSpec = FunctionToolSpec{
 		},
 	},
 	Required: []string{"message"},
+}
+
+// ToolNameFetchPage is the first-party page-reading tool that pairs with web_search (ADR 0x021).
+const ToolNameFetchPage = "fetch_page"
+
+// WebSearchFunctionToolSpec is the first-party web search tool (ADR 0x021). It reuses the
+// web_search name so the user's web search toggle and saved tool-call history stay the same
+// whichever backend runs; the agent never offers it alongside a vendor-native web_search.
+var WebSearchFunctionToolSpec = FunctionToolSpec{
+	Name: ToolNameWebSearch,
+	Description: "Search the web for current or factual information you don't already know. " +
+		"Returns a short list of results with title, URL, snippet and published date (often missing). " +
+		"Prefer the snippets; use fetch_page only on the one or two URLs your answer depends on. " +
+		"Cite the URLs you rely on.",
+	Properties: map[string]interface{}{
+		"query": map[string]interface{}{
+			"type":        "string",
+			"description": "A concise search query, as you would type it into a search engine.",
+		},
+		"objective": map[string]interface{}{
+			"type":        "string",
+			"description": "Optional: one sentence on what you are trying to find out, used to rank and excerpt results.",
+		},
+		"max_results": map[string]interface{}{
+			"type":        "integer",
+			"description": "Number of results to return (1-10). Defaults to 5.",
+			"minimum":     1,
+			"maximum":     10,
+		},
+		"recency": map[string]interface{}{
+			"type": "string",
+			"enum": []string{"day", "week", "month", "year"},
+			"description": "Optional: drop pages published before the last day, week, month or year. " +
+				"Use it for news, scores, prices, releases and anything else asked about as recent. " +
+				"Pages with no published date are not filtered out, so check the published field before treating a result as recent.",
+		},
+		"published_after": map[string]interface{}{
+			"type": "string",
+			"description": "Optional: like recency but with an exact cutoff date, YYYY-MM-DD. " +
+				"If both are given, the later cutoff applies. Undated pages can still appear.",
+		},
+		"include_domains": map[string]interface{}{
+			"type":        "array",
+			"items":       map[string]interface{}{"type": "string"},
+			"description": "Optional: only return results from these domains, e.g. [\"espn.com\"] (at most 10). This is a strict filter.",
+		},
+		"exclude_domains": map[string]interface{}{
+			"type":        "array",
+			"items":       map[string]interface{}{"type": "string"},
+			"description": "Optional: never return results from these domains (at most 10).",
+		},
+	},
+	Required: []string{"query"},
+}
+
+// FetchPageToolSpec reads one web page through the search provider's extract API.
+var FetchPageToolSpec = FunctionToolSpec{
+	Name: ToolNameFetchPage,
+	Description: "Read the text of one web page, usually a URL returned by web_search. " +
+		"Give an objective to get only the relevant excerpts instead of the whole page. " +
+		"It can fail on JavaScript-heavy sites, some PDFs, or blocked and rate-limited hosts; the error says why. " +
+		"On failure, tell the user what went wrong rather than retrying the same URL.",
+	Properties: map[string]interface{}{
+		"url": map[string]interface{}{
+			"type":        "string",
+			"description": "The full http(s) URL to read.",
+		},
+		"objective": map[string]interface{}{
+			"type":        "string",
+			"description": "Optional: what you want from the page; returns focused excerpts instead of the full text.",
+		},
+	},
+	Required: []string{"url"},
 }

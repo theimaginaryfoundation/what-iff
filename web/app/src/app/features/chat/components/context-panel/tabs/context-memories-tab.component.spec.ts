@@ -5,6 +5,7 @@ import { Router } from '@angular/router';
 import { of } from 'rxjs';
 
 import { Memory, MemoryFilters } from '../../../../../core/models/memory.model';
+import { ConfirmationService } from '../../../../../core/services/confirmation.service';
 import { MemoryService } from '../../../../../core/services/memory.service';
 import { ContextMemoriesTabComponent } from './context-memories-tab.component';
 
@@ -13,8 +14,10 @@ describe('ContextMemoriesTabComponent', () => {
 
     let fixture: ComponentFixture<ContextMemoriesTabComponent>;
     let memoryService: MemoryServiceMock;
+    let confirmationService: Pick<MockedObject<ConfirmationService>, 'confirm'>;
 
     beforeEach(async () => {
+        confirmationService = { confirm: vi.fn().mockName("ConfirmationService.confirm") } as unknown as Pick<MockedObject<ConfirmationService>, 'confirm'>;
         memoryService = {
             getMemories: vi.fn().mockName("MemoryService.getMemories"),
             createMemory: vi.fn().mockName("MemoryService.createMemory"),
@@ -62,6 +65,7 @@ describe('ContextMemoriesTabComponent', () => {
             providers: [
                 provideZonelessChangeDetection(),
                 { provide: MemoryService, useValue: memoryService },
+                { provide: ConfirmationService, useValue: confirmationService },
                 { provide: Router, useValue: {
                         navigate: vi.fn().mockName("Router.navigate")
                     } },
@@ -79,8 +83,8 @@ describe('ContextMemoriesTabComponent', () => {
 
     it('renders memory scope tabs and defaults to thread memories', () => {
         expect(memoryService.getMemories).toHaveBeenCalled();
-        expect(fixture.nativeElement.textContent).toContain('This Thread');
-        expect(fixture.nativeElement.textContent).toContain('Global');
+        expect(fixture.nativeElement.textContent).toContain('This thread');
+        expect(fixture.nativeElement.textContent).toContain('User');
         expect(fixture.nativeElement.textContent).toContain('thread memory');
         expect(fixture.nativeElement.textContent).not.toContain('global memory');
     });
@@ -99,20 +103,89 @@ describe('ContextMemoriesTabComponent', () => {
         const actions = fixture.nativeElement.querySelector('.memory-actions') as HTMLElement;
 
         expect(actions).toBeTruthy();
-        expect(actions.textContent).toContain('Add Memory');
+        expect(actions.textContent).toContain('Add memory');
         expect(actions.textContent).toContain('Manage all memories');
     });
 
-    it('deletes memories through the memory service', async () => {
-        vi.spyOn(window, 'confirm').mockReturnValue(true);
+    it('creates a thread memory with the thread level and Context type', async () => {
+        fixture.componentInstance.openCreateModal();
+        fixture.componentInstance.draft.set('new fact');
+        await fixture.componentInstance.saveEditor();
 
+        expect(memoryService.createMemory).toHaveBeenCalledWith({
+            chat_id: 'chat-1',
+            content: 'new fact',
+            level: 'thread',
+            type: 'Context',
+        });
+    });
+
+    it('saves edited content for an existing memory', async () => {
+        fixture.componentInstance.openEditModal(memory({ id: 'thread-1', content: 'thread memory' }));
+        fixture.componentInstance.draft.set('edited');
+        await fixture.componentInstance.saveEditor();
+
+        expect(memoryService.patchMemory).toHaveBeenCalledWith('thread-1', { content: 'edited' });
+    });
+
+    describe('when the thread is sandboxed', () => {
+        beforeEach(async () => {
+            memoryService.getMemories.mockClear();
+            fixture.componentRef.setInput('sandboxed', true);
+            fixture.detectChanges();
+            await fixture.whenStable();
+            await new Promise(resolve => setTimeout(resolve));
+            fixture.detectChanges();
+        });
+
+        it('says it only shows memories created in this thread', () => {
+            expect(fixture.nativeElement.querySelector('.sandbox-note')?.textContent).toContain(
+                'only memories created in this thread',
+            );
+        });
+
+        it('hides the scope tabs and lists only thread memories', () => {
+            expect(fixture.nativeElement.querySelector('.context-tabs')).toBeNull();
+            expect(fixture.nativeElement.textContent).toContain('thread memory');
+            expect(fixture.nativeElement.textContent).not.toContain('global memory');
+            expect(fixture.nativeElement.textContent).not.toContain('persona memory');
+        });
+
+        it('does not load global or personality memories', () => {
+            const filters = memoryService.getMemories.mock.calls.map(call => call[2]);
+            expect(filters).toEqual([{ chat_id: 'chat-1', level: 'thread' }]);
+        });
+    });
+
+    it('does not show the sandbox note when the thread is not sandboxed', () => {
+        expect(fixture.nativeElement.querySelector('.sandbox-note')).toBeNull();
+    });
+
+    const clickDelete = async () => {
         const buttons = fixture.nativeElement.querySelectorAll('.memory-meta button') as NodeListOf<HTMLButtonElement>;
         const deleteButton = Array.from(buttons)
             .find((button): button is HTMLButtonElement => button.textContent?.trim() === 'delete');
         deleteButton?.click();
         await fixture.whenStable();
+    };
 
+    it('deletes memories through the memory service after ConfirmationService agrees', async () => {
+        const nativeConfirm = vi.spyOn(window, 'confirm');
+        confirmationService.confirm.mockResolvedValue(true);
+
+        await clickDelete();
+
+        expect(confirmationService.confirm).toHaveBeenCalledWith(expect.objectContaining({ type: 'danger' }));
+        expect(nativeConfirm).not.toHaveBeenCalled();
         expect(memoryService.deleteMemory).toHaveBeenCalledWith('thread-1');
+    });
+
+    it('does not delete when the confirmation is declined', async () => {
+        confirmationService.confirm.mockResolvedValue(false);
+
+        await clickDelete();
+
+        expect(memoryService.deleteMemory).not.toHaveBeenCalled();
     });
 });
 

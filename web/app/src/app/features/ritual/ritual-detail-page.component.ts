@@ -5,19 +5,22 @@ import { ActivatedRoute, Router } from '@angular/router';
 import { forkJoin, of } from 'rxjs';
 import { catchError, map } from 'rxjs/operators';
 
-import { Ritual } from '../../core/models/ritual.model';
+import { copySkillSlug, Ritual } from '../../core/models/ritual.model';
+import { apiErrorMessage } from '../../core/utils/api-error.helpers';
 import { ChatService } from '../../core/services/chat.service';
 import { PersonalityService } from '../../core/services/personality.service';
+import { MCPServerService } from '../../core/services/mcp-server.service';
 import { RitualService } from '../../core/services/ritual.service';
 import { ConfirmationService } from '../../core/services/confirmation.service';
 import { RitualFormComponent, RitualFormSave } from './components/ritual-form.component';
 import { RitualSelectOption } from './components/ritual-filter-bar.component';
 import { RitualAvailablePreviewComponent } from './components/ritual-available-preview.component';
+import { EntityMarketplaceOutletComponent } from '../../extensions/entity-marketplace-outlet.component';
 
 @Component({
   selector: 'app-ritual-detail-page',
   standalone: true,
-  imports: [CommonModule, DatePipe, FormsModule, RitualFormComponent, RitualAvailablePreviewComponent],
+  imports: [CommonModule, DatePipe, FormsModule, RitualFormComponent, RitualAvailablePreviewComponent, EntityMarketplaceOutletComponent],
   templateUrl: './ritual-detail-page.component.html',
   styleUrl: './ritual-detail-page.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -25,6 +28,7 @@ import { RitualAvailablePreviewComponent } from './components/ritual-available-p
 export class RitualDetailPageComponent implements OnInit {
   private readonly ritualService = inject(RitualService);
   private readonly personalityService = inject(PersonalityService);
+  private readonly mcpServerService = inject(MCPServerService);
   private readonly chatService = inject(ChatService);
   private readonly confirmation = inject(ConfirmationService);
   private readonly route = inject(ActivatedRoute);
@@ -35,8 +39,8 @@ export class RitualDetailPageComponent implements OnInit {
   readonly saving = signal(false);
   readonly deleting = signal(false);
   readonly error = signal<string | null>(null);
-  readonly isSystem = signal(false);
   readonly personalities = signal<RitualSelectOption[]>([]);
+  readonly mcpServers = signal<RitualSelectOption[]>([]);
   readonly chats = signal<RitualSelectOption[]>([]);
   readonly selectedChatId = signal('');
 
@@ -60,6 +64,7 @@ export class RitualDetailPageComponent implements OnInit {
   private loadSelectOptions(): void {
     forkJoin({
       personalities: this.personalityService.listPersonalities(1, 200).pipe(catchError(() => of({ results: [] } as any))),
+      mcpServers: this.mcpServerService.listMCPServers(1, 200).pipe(catchError(() => of({ results: [] } as any))),
       chats: this.chatService.listAllChats(200).pipe(
         catchError(() => of({ chats: [], truncated: false })),
         map(result => ({ results: result.chats })),
@@ -67,6 +72,9 @@ export class RitualDetailPageComponent implements OnInit {
     }).subscribe(result => {
       this.personalities.set(
         (result.personalities.results ?? []).map((personality: any) => ({ id: personality.id, label: personality.name })),
+      );
+      this.mcpServers.set(
+        (result.mcpServers.results ?? []).map((server: any) => ({ id: server.id, label: server.name })),
       );
       this.chats.set((result.chats.results ?? []).map((chat: any) => ({ id: chat.id, label: chat.name || 'Untitled chat' })));
       if (!this.selectedChatId() && this.chats().length > 0) {
@@ -78,20 +86,15 @@ export class RitualDetailPageComponent implements OnInit {
   private loadRitual(id: string, fromCopy: boolean): void {
     this.loading.set(true);
     this.error.set(null);
-    forkJoin({
-      ritual: this.ritualService.getRitual(id).pipe(catchError(() => of(null))),
-      system: this.ritualService.listSystemRituals().pipe(catchError(() => of([]))),
-    }).subscribe({
-      next: result => {
-        const fallback = (result.system ?? []).find(item => item.id === id) ?? null;
-        const found = result.ritual ?? fallback;
+    this.ritualService.getRitual(id).pipe(catchError(() => of(null))).subscribe({
+      next: found => {
         if (!found) {
           this.error.set('Skill not found.');
           this.loading.set(false);
           return;
         }
-        this.isSystem.set((result.system ?? []).some(item => item.id === found.id) && !fromCopy);
-        this.ritual.set(fromCopy ? { ...found, id: '' } : found);
+        // A copy needs its own slug: the source's is taken, so saving it unchanged always conflicts.
+        this.ritual.set(fromCopy ? { ...found, id: '', slug: copySkillSlug(found.slug ?? '') } : found);
         this.loading.set(false);
       },
       error: error => {
@@ -116,7 +119,7 @@ export class RitualDetailPageComponent implements OnInit {
         },
         error: error => {
           this.saving.set(false);
-          this.error.set(error instanceof Error ? error.message : 'Failed to create skill');
+          this.error.set(apiErrorMessage(error, 'Failed to create skill'));
         },
       });
       return;
@@ -134,7 +137,7 @@ export class RitualDetailPageComponent implements OnInit {
       },
       error: error => {
         this.saving.set(false);
-        this.error.set(error instanceof Error ? error.message : 'Failed to save skill');
+        this.error.set(apiErrorMessage(error, 'Failed to save skill'));
       },
     });
   }
@@ -162,45 +165,5 @@ export class RitualDetailPageComponent implements OnInit {
         this.error.set(error instanceof Error ? error.message : 'Failed to delete skill');
       },
     });
-  }
-
-  assignSystemHotkey(hotkeys: string): void {
-    const ritual = this.ritual();
-    if (!ritual) return;
-    this.saving.set(true);
-    this.ritualService.assignSystemRitualHotkey(ritual.id, hotkeys).subscribe({
-      next: () => {
-        this.saving.set(false);
-        this.loadRitual(ritual.id, false);
-      },
-      error: error => {
-        this.saving.set(false);
-        this.error.set(error instanceof Error ? error.message : 'Failed to assign hotkey');
-      },
-    });
-  }
-
-  copyToPersonal(): void {
-    const ritual = this.ritual();
-    if (!ritual) return;
-    this.saving.set(true);
-    this.ritualService
-      .createRitual({
-        name: ritual.name,
-        description: ritual.description,
-        content: ritual.content,
-        hotkeys: ritual.hotkeys || undefined,
-        personality_id: ritual.personality_id,
-      })
-      .subscribe({
-        next: created => {
-          this.saving.set(false);
-          void this.router.navigate(['/skills', created.id]);
-        },
-        error: error => {
-          this.saving.set(false);
-          this.error.set(error instanceof Error ? error.message : 'Failed to copy skill');
-        },
-      });
   }
 }

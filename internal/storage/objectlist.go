@@ -2,7 +2,9 @@ package storage
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -128,4 +130,77 @@ func (l *localFileStore) PresignGetObject(_ context.Context, key string, _ time.
 		return "", err
 	}
 	return "file://" + filepath.ToSlash(abs), nil
+}
+
+// ObjectPageLister lists one page of the objects under prefix whose keys sort after startAfter, at
+// most max of them, in key order. Account purges walk a prefix page by page with it, so deleting
+// an account with any number of files holds one page of keys in memory, never the whole listing
+// (ListObjects caps out at maxAccountExportFileObjects instead). Implemented by the S3 and local
+// stores; ErrPagingUnsupported from a wrapper means the store underneath has no paging.
+type ObjectPageLister interface {
+	ListObjectPage(ctx context.Context, prefix, startAfter string, max int) ([]ObjectInfo, error)
+}
+
+// ErrPagingUnsupported is returned by ListObjectPage on a store that cannot page.
+var ErrPagingUnsupported = errors.New("object store does not support paged listing")
+
+// ListObjectPage returns up to max keys under prefix after startAfter, one ListObjectsV2 call.
+func (s *s3FileStore) ListObjectPage(ctx context.Context, prefix, startAfter string, max int) ([]ObjectInfo, error) {
+	in := &s3.ListObjectsV2Input{
+		Bucket:  aws.String(s.bucketName),
+		Prefix:  aws.String(prefix),
+		MaxKeys: aws.Int32(int32(max)),
+	}
+	if startAfter != "" {
+		in.StartAfter = aws.String(startAfter)
+	}
+	page, err := s.client.ListObjectsV2(ctx, in)
+	if err != nil {
+		return nil, fmt.Errorf("s3 ListObjectsV2 s3://%s/%s: %w", s.bucketName, prefix, err)
+	}
+	out := make([]ObjectInfo, 0, len(page.Contents))
+	for _, obj := range page.Contents {
+		info := ObjectInfo{Key: aws.ToString(obj.Key)}
+		if obj.Size != nil {
+			info.Size = *obj.Size
+		}
+		out = append(out, info)
+	}
+	return out, nil
+}
+
+// ListObjectPage walks the local data dir under prefix and keeps only the first max keys after
+// startAfter. The walk visits files in lexical order, so pages come back in key order.
+func (l *localFileStore) ListObjectPage(_ context.Context, prefix, startAfter string, max int) ([]ObjectInfo, error) {
+	root := filepath.Join(l.dataDir, filepath.FromSlash(prefix))
+	var out []ObjectInfo
+	errPageFull := errors.New("page full")
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			if os.IsNotExist(err) {
+				return nil
+			}
+			return err
+		}
+		if d.IsDir() {
+			return nil
+		}
+		rel, relErr := filepath.Rel(l.dataDir, path)
+		if relErr != nil {
+			return relErr
+		}
+		key := filepath.ToSlash(rel)
+		if key <= startAfter {
+			return nil
+		}
+		out = append(out, ObjectInfo{Key: key})
+		if len(out) >= max {
+			return errPageFull
+		}
+		return nil
+	})
+	if err != nil && !errors.Is(err, errPageFull) {
+		return nil, err
+	}
+	return out, nil
 }

@@ -20,12 +20,33 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/telemetry"
 
 	"github.com/google/uuid"
-	"go.opentelemetry.io/otel/attribute"
-	"go.opentelemetry.io/otel/metric"
 	"go.uber.org/zap"
 )
 
 const maxChronologicalMessagePageSize = 32
+
+const (
+	// defaultMessagePageSize is used when a non-positive batch size is requested.
+	defaultMessagePageSize = 10
+	// maxMessagePageSize bounds the descending (UI) keyset batch so a large or malicious `limit`
+	// can't request an unbounded page. Matches the OpenAPI documented maximum for
+	// GET /chat/{id}/chat-message.
+	maxMessagePageSize = 500
+)
+
+// clampMessagePageSize bounds a requested descending-view batch size to [1, maxMessagePageSize],
+// substituting the default for a non-positive request. Unlike the chronological agent path (which
+// errors on an oversized page), the cursor path is user-facing via the `limit` query param, so it
+// clamps rather than failing the request.
+func clampMessagePageSize(pageSize int) int {
+	if pageSize < 1 {
+		return defaultMessagePageSize
+	}
+	if pageSize > maxMessagePageSize {
+		return maxMessagePageSize
+	}
+	return pageSize
+}
 
 // Convert from Ent ChatMessage to model
 func toChatMessageModel(e *ent.ChatMessage) *models.ChatMessage {
@@ -43,6 +64,11 @@ func toChatMessageModel(e *ent.ChatMessage) *models.ChatMessage {
 		SentAt:                e.SentAt,
 		Tokens:                e.Tokens,
 		Bookmarked:            e.Bookmarked,
+		ExcludeFromMemory:     e.ExcludeFromMemory != nil && *e.ExcludeFromMemory,
+		SupersededAt:          e.SupersededAt,
+		SupersededBy:          e.SupersededBy,
+		FinalRoundOffset:      e.FinalRoundOffset,
+		PreambleCommentary:    e.PreambleCommentary,
 	}
 
 	if e.Edges.GenerationMood != nil {
@@ -85,6 +111,7 @@ func toChatMessageModel(e *ent.ChatMessage) *models.ChatMessage {
 			Content:  item.Content,
 			MemoryID: item.MemoryID,
 			Scope:    item.Scope,
+			Ref:      item.Ref,
 		})
 	}
 
@@ -111,10 +138,20 @@ func toChatMessageModel(e *ent.ChatMessage) *models.ChatMessage {
 		}
 	}
 
+	if e.ModelReasoning != nil {
+		if r := strings.TrimSpace(*e.ModelReasoning); r != "" {
+			chatMessage.ModelReasoning = &r
+		}
+	}
+
 	if e.LastErrorMessage != nil {
 		msg := strings.TrimSpace(*e.LastErrorMessage)
 		if msg != "" {
 			chatMessage.LastErrorMessage = &msg
+			if e.LastErrorCode != nil && *e.LastErrorCode != "" {
+				code := *e.LastErrorCode
+				chatMessage.LastErrorCode = &code
+			}
 		}
 	}
 
@@ -125,6 +162,15 @@ func toChatMessageModel(e *ent.ChatMessage) *models.ChatMessage {
 
 	// context_breakdown is a typed jsonb column; ent unmarshals it for us. Only surface
 	// snapshots that actually carry segments (defends against an empty/legacy row).
+	if e.AgentRun != nil {
+		chatMessage.AgentRun = e.AgentRun
+	}
+	if e.JobRun != nil {
+		chatMessage.JobRun = e.JobRun
+	}
+	if len(e.CommentRefs) > 0 {
+		chatMessage.CommentRefs = e.CommentRefs
+	}
 	if e.ContextBreakdown != nil && len(e.ContextBreakdown.Segments) > 0 {
 		chatMessage.ContextBreakdown = e.ContextBreakdown
 	}
@@ -159,8 +205,10 @@ func trimChatMessageLastError(s string) string {
 	return string(r[:maxRunes])
 }
 
-// SetChatMessageLastError sets or clears the user-visible generation error on a chat message (user-owned).
-func (d *Datastore) SetChatMessageLastError(ctx context.Context, userID, messageID uuid.UUID, msg *string) error {
+// SetChatMessageLastError sets or clears the user-visible generation error on a chat message
+// (user-owned), with code, a stable code for it when it has one. Clearing the message clears
+// the code.
+func (d *Datastore) SetChatMessageLastError(ctx context.Context, userID, messageID uuid.UUID, msg *string, code string) error {
 	upd := d.dbClient.ChatMessage.Update().
 		Where(
 			chatmessage.ID(messageID),
@@ -170,15 +218,20 @@ func (d *Datastore) SetChatMessageLastError(ctx context.Context, userID, message
 				),
 			),
 		)
-	if msg == nil {
+	t := ""
+	if msg != nil {
+		t = trimChatMessageLastError(*msg)
+	}
+	switch {
+	case t == "":
 		upd.ClearLastErrorMessage()
-	} else {
-		t := trimChatMessageLastError(*msg)
-		if t == "" {
-			upd.ClearLastErrorMessage()
-		} else {
-			upd.SetLastErrorMessage(t)
-		}
+		upd.ClearLastErrorCode()
+	case code == "":
+		upd.SetLastErrorMessage(t)
+		upd.ClearLastErrorCode()
+	default:
+		upd.SetLastErrorMessage(t)
+		upd.SetLastErrorCode(code)
 	}
 	affected, err := upd.Save(ctx)
 	if err != nil {
@@ -204,13 +257,11 @@ func (d *Datastore) createContextItemsBulk(ctx context.Context, tx *ent.Tx, msgI
 			SetContent(item.Content).
 			SetNillableMemoryID(item.MemoryID).
 			SetScope(item.Scope).
+			SetRef(item.Ref).
 			SetChatMessageID(msgID))
 	}
 	if _, err := tx.ChatMessageContextItem.CreateBulk(builders...).Save(ctx); err != nil {
-		if d.metrics != nil {
-			d.metrics.RecordCounter(ctx, telemetry.ChatMessageContextItemsPersistFailures, 1,
-				metric.WithAttributes(attribute.String("operation", operation)))
-		}
+		d.metrics.Add(ctx, telemetry.ChatContextItemsPersistFailures, 1, telemetry.AttrOperation.String(operation))
 		d.logger.Error("failed to persist chat message context items",
 			zap.String("chat_message_id", msgID.String()),
 			zap.String("operation", operation),
@@ -289,6 +340,30 @@ func (d *Datastore) CreateChatMessage(ctx context.Context, userID uuid.UUID, cha
 	}
 	if chatMessage.GenerationMoodID != nil && *chatMessage.GenerationMoodID != uuid.Nil {
 		create.SetGenerationMoodID(*chatMessage.GenerationMoodID)
+	}
+	if chatMessage.AgentRun != nil {
+		create.SetAgentRun(chatMessage.AgentRun)
+	}
+	if chatMessage.JobRun != nil {
+		create.SetJobRun(chatMessage.JobRun)
+	}
+	if chatMessage.ExcludeFromMemory {
+		// Only ever set, never stored false: NULL is every ordinary message.
+		create.SetExcludeFromMemory(true)
+	}
+	if len(chatMessage.CommentRefs) > 0 {
+		create.SetCommentRefs(chatMessage.CommentRefs)
+	}
+	if off := chatMessage.FinalRoundOffset; off > 0 && off <= len(chatMessage.Message) {
+		create.SetFinalRoundOffset(off)
+		if chatMessage.PreambleCommentary {
+			create.SetPreambleCommentary(true)
+		}
+	}
+	if chatMessage.ModelReasoning != nil {
+		if r := strings.TrimSpace(*chatMessage.ModelReasoning); r != "" {
+			create.SetModelReasoning(r)
+		}
 	}
 
 	if !chatMessage.SentAt.IsZero() {
@@ -423,6 +498,9 @@ func (d *Datastore) UpdateChatMessage(ctx context.Context, userID uuid.UUID, cha
 
 	if !exists {
 		d.logger.Error(i18n.T2("chat.message.not_found_or_unauthorized", "ChatMessageID", chatMessage.ID.String(), "UserID", userID.String()))
+		if rerr := tx.Rollback(); rerr != nil {
+			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+		}
 		return nil, ErrChatMessageNotFound
 	}
 
@@ -554,6 +632,27 @@ func (d *Datastore) MarkChatMessagesRead(ctx context.Context, userID, chatID uui
 	return updated, nil
 }
 
+// MarkAllChatMessagesRead marks every unread assistant message in every chat
+// the user owns (archived included) as read, in a single UPDATE so the result
+// is all-or-nothing. Chats owned by other users are never touched.
+func (d *Datastore) MarkAllChatMessagesRead(ctx context.Context, userID uuid.UUID) (int, error) {
+	updated, err := d.dbClient.ChatMessage.Update().
+		Where(
+			chatmessage.HasChatWith(entchat.HasOwnerWith(user.ID(userID))),
+			chatmessage.OriginEQ(chatmessage.Origin(models.MessageOriginAssistant)),
+			chatmessage.ReadStatusEQ(chatmessage.ReadStatusUnread),
+		).
+		SetReadStatus(chatmessage.ReadStatusRead).
+		Save(ctx)
+	if err != nil {
+		d.logger.Error("failed to mark all chat messages read",
+			zap.Error(err),
+			zap.String("user_id", userID.String()))
+		return 0, err
+	}
+	return updated, nil
+}
+
 // GetChatMessage retrieves a chat message from the datastore by ID
 func (d *Datastore) GetChatMessage(ctx context.Context, userID, id uuid.UUID) (*models.ChatMessage, error) {
 	// Start transaction
@@ -620,7 +719,19 @@ func (d *Datastore) GetChatMessage(ctx context.Context, userID, id uuid.UUID) (*
 // ListChatMessages returns a newest-first, offset-paginated list of chat messages for a specific
 // chat. It backs the chat UI, which displays the newest messages first while loading history.
 func (d *Datastore) ListChatMessages(ctx context.Context, userID, chatID uuid.UUID, pageNum, pageSize int, filters models.ChatMessageFilters) (*models.PaginatedResponse, error) {
-	return d.listChatMessages(ctx, userID, chatID, pageNum, pageSize, time.Time{}, uuid.Nil, false, filters)
+	return d.listChatMessages(ctx, userID, chatID, pageNum, pageSize, time.Time{}, uuid.Nil, false, time.Time{}, uuid.Nil, filters)
+}
+
+// ListChatMessagesBefore returns the descending (newest-first) page of messages strictly older
+// than the (sent_at, id) cursor. It powers scroll-back and jump-to-bookmark: keyset pagination
+// lets the caller vary the batch size freely (e.g. a large jump fetch) without the offset math
+// that page-number pagination couples to a fixed page size. The response's NextCursor continues
+// the walk. Passing zero cursor values fetches the newest page (same as page 1).
+func (d *Datastore) ListChatMessagesBefore(ctx context.Context, userID, chatID uuid.UUID, beforeSentAt time.Time, beforeID uuid.UUID, pageSize int, filters models.ChatMessageFilters) (*models.PaginatedResponse, error) {
+	if beforeSentAt.IsZero() != (beforeID == uuid.Nil) {
+		return nil, fmt.Errorf("message cursor requires both sent time and message ID")
+	}
+	return d.listChatMessages(ctx, userID, chatID, 1, clampMessagePageSize(pageSize), time.Time{}, uuid.Nil, false, beforeSentAt, beforeID, filters)
 }
 
 // ListChatMessagesAfter returns the next chronological page after (afterSentAt, afterID).
@@ -633,13 +744,15 @@ func (d *Datastore) ListChatMessagesAfter(ctx context.Context, userID, chatID uu
 	if pageSize > maxChronologicalMessagePageSize {
 		return nil, fmt.Errorf("chronological message page size must not exceed %d", maxChronologicalMessagePageSize)
 	}
-	return d.listChatMessages(ctx, userID, chatID, 1, pageSize, afterSentAt, afterID, true, filters)
+	return d.listChatMessages(ctx, userID, chatID, 1, pageSize, afterSentAt, afterID, true, time.Time{}, uuid.Nil, filters)
 }
 
 // listChatMessages shares authorization, filters, and exact totals for the two message views.
 // chronological pages are strictly ascending by (sent_at, id) after their keyset position; the UI
-// view is descending and offset-paginated.
-func (d *Datastore) listChatMessages(ctx context.Context, userID, chatID uuid.UUID, pageNum, pageSize int, afterSentAt time.Time, afterID uuid.UUID, chronological bool, filters models.ChatMessageFilters) (*models.PaginatedResponse, error) {
+// view is descending and offset-paginated. Descending pages fetch one row past pageSize so
+// NextCursor is set only when older rows remain, which lets a caller that sets
+// filters.SkipTotal page without counting the whole chat.
+func (d *Datastore) listChatMessages(ctx context.Context, userID, chatID uuid.UUID, pageNum, pageSize int, afterSentAt time.Time, afterID uuid.UUID, chronological bool, beforeSentAt time.Time, beforeID uuid.UUID, filters models.ChatMessageFilters) (*models.PaginatedResponse, error) {
 	// Start transaction
 	tx, err := d.dbClient.Tx(ctx)
 	if err != nil {
@@ -698,6 +811,13 @@ func (d *Datastore) listChatMessages(ctx context.Context, userID, chatID uuid.UU
 			q.WithImage()
 		})
 
+	// A superseded message is a past version: hidden unless the caller asks for it. This is the
+	// one listing the model's history (and carry-over), the message routes and find_context's
+	// thread reads all go through.
+	if !filters.IncludeSuperseded {
+		query = query.Where(chatmessage.SupersededAtIsNil())
+	}
+
 	// Apply filters if provided
 	if filters.Origin != nil {
 		query = query.Where(chatmessage.OriginEQ(chatmessage.Origin(*filters.Origin)))
@@ -716,13 +836,16 @@ func (d *Datastore) listChatMessages(ctx context.Context, userID, chatID uuid.UU
 	}
 
 	// Get total count
-	totalCount, err := query.Count(ctx)
-	if err != nil {
-		d.logger.Error(i18n.T1("count.failed", "Entity", "chat messages"), zap.Error(err))
-		if rerr := tx.Rollback(); rerr != nil {
-			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+	totalCount := 0
+	if !filters.SkipTotal {
+		totalCount, err = query.Count(ctx)
+		if err != nil {
+			d.logger.Error(i18n.T1("count.failed", "Entity", "chat messages"), zap.Error(err))
+			if rerr := tx.Rollback(); rerr != nil {
+				d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+			}
+			return nil, err
 		}
-		return nil, err
 	}
 
 	// Apply pagination. Chronological retrieval uses keyset pagination so an insertion before a
@@ -742,14 +865,22 @@ func (d *Datastore) listChatMessages(ctx context.Context, userID, chatID uuid.UU
 			Limit(pageSize).
 			Order(ent.Asc(chatmessage.FieldSentAt), ent.Asc(chatmessage.FieldID))
 	} else {
-		if pageNum < 1 {
-			pageNum = 1
+		query = query.Order(ent.Desc(chatmessage.FieldSentAt), ent.Desc(chatmessage.FieldID))
+		if !beforeSentAt.IsZero() {
+			// Keyset ("before") pagination: strictly older than the cursor, newest-first. Decoupled
+			// from a fixed page size, so callers can vary the batch size (e.g. a large
+			// jump-to-bookmark fetch) without the offset math page-number pagination requires.
+			query = query.Where(chatmessage.Or(
+				chatmessage.SentAtLT(beforeSentAt),
+				chatmessage.And(chatmessage.SentAtEQ(beforeSentAt), chatmessage.IDLT(beforeID)),
+			)).Limit(pageSize + 1)
+		} else {
+			if pageNum < 1 {
+				pageNum = 1
+			}
+			offset := (pageNum - 1) * pageSize
+			query = query.Offset(offset).Limit(pageSize + 1)
 		}
-		offset := (pageNum - 1) * pageSize
-		query = query.
-			Offset(offset).
-			Limit(pageSize).
-			Order(ent.Desc(chatmessage.FieldSentAt), ent.Desc(chatmessage.FieldID))
 	}
 
 	// Execute query
@@ -761,11 +892,24 @@ func (d *Datastore) listChatMessages(ctx context.Context, userID, chatID uuid.UU
 		}
 		return nil, err
 	}
+	// Descending pages fetched one extra row to learn whether older rows remain.
+	hasOlder := !chronological && len(entChatMessages) > pageSize
+	if hasOlder {
+		entChatMessages = entChatMessages[:pageSize]
+	}
 
 	// Convert to model types
 	chatMessageModels := make([]any, len(entChatMessages))
 	for i, entChatMessage := range entChatMessages {
 		chatMessageModels[i] = toChatMessageModel(entChatMessage)
+	}
+
+	// The descending UI view exposes a keyset cursor for continuing older: the (sent_at, id) of
+	// the oldest row in this batch. Empty when nothing older is left to fetch.
+	var nextCursor string
+	if hasOlder {
+		oldest := entChatMessages[len(entChatMessages)-1]
+		nextCursor = models.EncodeMessageCursor(oldest.SentAt, oldest.ID)
 	}
 
 	// Commit transaction
@@ -778,11 +922,51 @@ func (d *Datastore) listChatMessages(ctx context.Context, userID, chatID uuid.UU
 		Results:    chatMessageModels,
 		TotalCount: totalCount,
 		Page:       pageNum,
+		NextCursor: nextCursor,
 	}, nil
+}
+
+// FirstChatMessageSentAtSince returns the sent_at of the earliest message in chatID (owned by
+// userID) sent at or after since, leaving out excludeIDs, or nil when there is none. A checkpoint
+// uses it to find a message its summary did not see (agent.checkpointWindowStart).
+func (d *Datastore) FirstChatMessageSentAtSince(ctx context.Context, userID, chatID uuid.UUID, since time.Time, excludeIDs ...uuid.UUID) (*time.Time, error) {
+	query := d.dbClient.ChatMessage.Query().
+		Where(
+			chatmessage.HasChatWith(entchat.ID(chatID), entchat.HasOwnerWith(user.ID(userID))),
+			chatmessage.SentAtGTE(since),
+			chatmessage.SupersededAtIsNil(),
+		)
+	if len(excludeIDs) > 0 {
+		query = query.Where(chatmessage.IDNotIn(excludeIDs...))
+	}
+	row, err := query.
+		Order(chatmessage.BySentAt()).
+		Select(chatmessage.FieldSentAt).
+		First(ctx)
+	if ent.IsNotFound(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &row.SentAt, nil
 }
 
 // GetChatMessageCount returns the count of messages in a chat, optionally filtered by origin
 func (d *Datastore) GetChatMessageCount(ctx context.Context, userID, chatID uuid.UUID, originFilter models.MessageOriginFilter) (int, error) {
+	return d.countChatMessages(ctx, userID, chatID, originFilter, false)
+}
+
+// ChatHasMessages reports whether a chat has any message matching originFilter. It stops at the
+// first match, where GetChatMessageCount reads every message in the chat.
+func (d *Datastore) ChatHasMessages(ctx context.Context, userID, chatID uuid.UUID, originFilter models.MessageOriginFilter) (bool, error) {
+	n, err := d.countChatMessages(ctx, userID, chatID, originFilter, true)
+	return n > 0, err
+}
+
+// countChatMessages backs GetChatMessageCount and ChatHasMessages. With existOnly it returns 1
+// or 0 from an EXISTS query instead of counting.
+func (d *Datastore) countChatMessages(ctx context.Context, userID, chatID uuid.UUID, originFilter models.MessageOriginFilter, existOnly bool) (int, error) {
 	// Default to ALL if empty
 	if originFilter == "" {
 		originFilter = models.MessageOriginFilterAll
@@ -837,12 +1021,16 @@ func (d *Datastore) GetChatMessageCount(ctx context.Context, userID, chatID uuid
 		return 0, ErrChatNotFound
 	}
 
-	// Build query for counting messages
+	// Build query for counting messages. A superseded message is not counted: it is out of the
+	// conversation. So when a chat's only turn was taken back, ChatHasMessages reports no user
+	// message and the next turn gets the first message's user-name line again, which is right:
+	// the superseded message that carried it is no longer replayed into the model's context.
 	query := tx.ChatMessage.Query().
 		Where(
 			chatmessage.HasChatWith(
 				entchat.ID(chatID),
 			),
+			chatmessage.SupersededAtIsNil(),
 		)
 
 	// Apply origin filter if not ALL
@@ -853,7 +1041,16 @@ func (d *Datastore) GetChatMessageCount(ctx context.Context, userID, chatID uuid
 	}
 
 	// Get count
-	count, err := query.Count(ctx)
+	var count int
+	if existOnly {
+		var exists bool
+		exists, err = query.Exist(ctx)
+		if exists {
+			count = 1
+		}
+	} else {
+		count, err = query.Count(ctx)
+	}
 	if err != nil {
 		d.logger.Error(i18n.T1("count.failed", "Entity", "chat messages"), zap.Error(err))
 		if rerr := tx.Rollback(); rerr != nil {
@@ -1030,6 +1227,8 @@ func (d *Datastore) ListChatMessageBookmarks(ctx context.Context, userID, chatID
 	rows, err := d.dbClient.ChatMessage.Query().
 		Where(
 			chatmessage.Bookmarked(true),
+			// A superseded (taken back) message is out of the conversation: no bookmark leads to it.
+			chatmessage.SupersededAtIsNil(),
 			chatmessage.HasChatWith(
 				entchat.ID(chatID),
 				entchat.HasOwnerWith(user.ID(userID)),
@@ -1055,6 +1254,8 @@ func (d *Datastore) ListChatMessageBookmarksPage(ctx context.Context, userID, ch
 	query := d.dbClient.ChatMessage.Query().
 		Where(
 			chatmessage.Bookmarked(true),
+			// A superseded (taken back) message is out of the conversation: no bookmark leads to it.
+			chatmessage.SupersededAtIsNil(),
 			chatmessage.HasChatWith(
 				entchat.ID(chatID),
 				entchat.HasOwnerWith(user.ID(userID)),

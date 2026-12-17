@@ -5,7 +5,7 @@ import { provideHttpClient, withXhr } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { provideZonelessChangeDetection } from '@angular/core';
 import { provideRouter, Router } from '@angular/router';
-import { BehaviorSubject } from 'rxjs';
+import { BehaviorSubject, Subject, of, throwError } from 'rxjs';
 
 import { AuthService } from '../../core/services/auth.service';
 import { ConfirmationService } from '../../core/services/confirmation.service';
@@ -14,9 +14,11 @@ import { GalleryViewService } from '../../core/services/gallery-view.service';
 import { MemoryViewService } from '../../core/services/memory-view.service';
 import { ModeViewService } from '../../core/services/mode-view.service';
 import { NavService } from '../../core/services/nav.service';
-import { PersonalityService } from '../../core/services/personality.service';
+import { PersonalityChange, PersonalityService } from '../../core/services/personality.service';
 import { RitualViewService } from '../../core/services/ritual-view.service';
 import { ThreadListService } from '../../core/services/thread-list.service';
+import { ContextPanelService } from '../../features/chat/services/context-panel.service';
+import { ProfileSettingsModalService } from '../../features/profile-settings/profile-settings-modal.service';
 import { AppSidebarComponent } from './app-sidebar.component';
 
 describe('AppSidebarComponent', () => {
@@ -30,17 +32,20 @@ describe('AppSidebarComponent', () => {
     let router: Router;
     let routerUrlSpy: Mock;
     let navMode: 'app' | 'config';
+    let navCollapsed: boolean;
     let confirmationSpy: Pick<MockedObject<ConfirmationService>, 'confirm'>;
+    let personalityService: { listPersonalities: Mock; changes$: Subject<PersonalityChange> };
 
     beforeEach(async () => {
         navMode = 'app';
+        navCollapsed = false;
 
         navSpy = {
             setMode: vi.fn().mockName("NavService.setMode"),
             toggleCollapsed: vi.fn().mockName("NavService.toggleCollapsed"),
             setCollapsed: vi.fn().mockName("NavService.setCollapsed"),
             mode: (() => navMode) as any,
-            collapsed: (() => false) as any
+            collapsed: (() => navCollapsed) as any
         } as unknown as Pick<MockedObject<NavService>, 'setMode' | 'toggleCollapsed' | 'setCollapsed' | 'mode' | 'collapsed'>;
 
         paletteSpy = {
@@ -61,8 +66,9 @@ describe('AppSidebarComponent', () => {
         const authSpy = {
             currentUser: (() => ({ id: '1', username: 'jane', email: 'j@x.io' })) as any
         };
-        const personalityService = {
-            listPersonalities: vi.fn().mockName("PersonalityService.listPersonalities")
+        personalityService = {
+            listPersonalities: vi.fn().mockName("PersonalityService.listPersonalities"),
+            changes$: new Subject<PersonalityChange>(),
         };
         personalityService.listPersonalities.mockReturnValue(new BehaviorSubject({
             results: [
@@ -95,6 +101,7 @@ describe('AppSidebarComponent', () => {
             ]),
             filteredThreads: signal([{ id: 'thread-1', name: 'Thread 1', is_favorite: true }]),
             recentOpenedIds: signal<string[]>([]),
+            openedThreadsOutsideList: signal<Array<Record<string, unknown>>>([]),
             pinnedThreads: signal([
                 { id: 'thread-1', name: 'Thread 1', is_favorite: true, personality_id: 'persona-1' },
             ]),
@@ -184,6 +191,24 @@ describe('AppSidebarComponent', () => {
         return fixture;
     }
 
+    // A private build swaps nav-actions-outlet for its own action (a release-notes
+    // bell); the slot must sit between help and the collapse toggle, and take no
+    // space while it is empty (the open-source stub). This spec also runs in the
+    // composed private build, where the slot is filled, so "hidden" is only
+    // asserted empty.
+    it('mounts the nav actions outlet between help and the collapse toggle, hidden while empty', () => {
+        const fixture = create();
+        const actions = fixture.nativeElement.querySelector('.app-sidebar-header__actions') as HTMLElement;
+        const order = Array.from(actions.children).map(el =>
+            el.tagName.toLowerCase() === 'app-nav-actions-outlet' ? 'outlet' : el.className.includes('help') ? 'help'
+                : el.className.includes('collapse-toggle') ? 'collapse' : el.className);
+        expect(order).toEqual(['help', 'outlet', 'collapse']);
+        const outlet = actions.querySelector('app-nav-actions-outlet') as HTMLElement;
+        if (outlet.childElementCount === 0) {
+            expect(getComputedStyle(outlet).display).toBe('none');
+        }
+    });
+
     it('renders top nav tabs by default', () => {
         const fixture = create();
         const tabs = fixture.nativeElement.querySelectorAll('.app-sidebar__tab');
@@ -215,12 +240,103 @@ describe('AppSidebarComponent', () => {
         expect(navSpy.setMode).toHaveBeenCalledWith('config');
     });
 
-    it('the collapse button still toggles collapsed state', () => {
+    it('the header panel toggle collapses the sidebar, replacing the mid-edge handle', () => {
         const fixture = create();
-        const collapse = fixture.nativeElement.querySelector('.app-sidebar__collapse-handle button') as HTMLButtonElement;
+        expect(fixture.nativeElement.querySelector('.app-sidebar__collapse-handle')).toBeNull();
+        const collapse = fixture.nativeElement.querySelector('.app-sidebar-header__collapse-toggle') as HTMLButtonElement;
+        expect(collapse.getAttribute('aria-label')).toBe('Collapse sidebar');
         expect(collapse.getAttribute('aria-expanded')).toBe('true');
         collapse.click();
         expect(navSpy.toggleCollapsed).toHaveBeenCalled();
+    });
+
+    it('keeps the IF logo topmost on the collapsed rail with Expand just below it', () => {
+        navCollapsed = true;
+        const fixture = create();
+        const header = fixture.nativeElement.querySelector('.app-sidebar-header') as HTMLElement;
+        expect(header.classList).toContain('app-sidebar-header--collapsed');
+
+        const logo = header.querySelector('.app-sidebar-header__logo') as HTMLImageElement;
+        expect(logo).toBeTruthy();
+        expect(header.querySelector('.app-sidebar-header__brand')).toBeNull();
+
+        const collapse = header.querySelector('.app-sidebar-header__collapse-toggle') as HTMLButtonElement;
+        expect(collapse.getAttribute('aria-label')).toBe('Expand sidebar');
+        expect(collapse.getAttribute('aria-expanded')).toBe('false');
+
+        // Logo is a direct header child above the actions stack; toggle is first in that stack.
+        expect(logo.nextElementSibling?.classList.contains('app-sidebar-header__actions')).toBe(true);
+        const actions = header.querySelector('.app-sidebar-header__actions') as HTMLElement;
+        expect(actions.querySelector('.app-sidebar-header__collapse-toggle')).toBe(collapse);
+        expect(fixture.nativeElement.querySelector('app-nav-actions-outlet')).not.toBeNull();
+    });
+
+    it('moves the profile trigger out of the header into the footer, below Search', () => {
+        const fixture = create();
+        const header = fixture.nativeElement.querySelector('app-sidebar-header') as HTMLElement;
+        expect(header.querySelector('[aria-label^="Open profile for"]')).toBeNull();
+
+        const footer = fixture.nativeElement.querySelector('.app-sidebar__footer') as HTMLElement;
+        const children = Array.from(footer.children).map(el => el.className || el.tagName.toLowerCase());
+        expect(children).toEqual(['app-sidebar__footer-search', 'app-sidebar-profile']);
+
+        const profile = footer.querySelector('button[aria-label="Open profile for jane"]') as HTMLButtonElement;
+        expect(profile.textContent?.trim()).toBe('jane');
+    });
+
+    it('opens the profile modal from the footer without touching the collapsed state', () => {
+        const modal = TestBed.inject(ProfileSettingsModalService);
+        const open = vi.spyOn(modal, 'open').mockImplementation(() => undefined);
+        const fixture = create();
+        (fixture.nativeElement.querySelector('.app-sidebar-profile') as HTMLButtonElement).click();
+        expect(open).toHaveBeenCalledWith('profile');
+        expect(navSpy.setCollapsed).not.toHaveBeenCalled();
+        expect(navSpy.toggleCollapsed).not.toHaveBeenCalled();
+    });
+
+    it('keeps an icon-only profile trigger on the collapsed rail', () => {
+        navCollapsed = true;
+        const fixture = create();
+        expect(fixture.nativeElement.querySelector('.app-sidebar__footer-search')).toBeNull();
+        const profile = fixture.nativeElement.querySelector('.app-sidebar-profile') as HTMLButtonElement;
+        expect(profile.classList).toContain('app-sidebar-profile--collapsed');
+        expect(profile.getAttribute('aria-label')).toBe('Open profile for jane');
+        expect(profile.querySelector('.app-sidebar-profile__name')).toBeNull();
+    });
+
+    it('offers a round New thread button on the collapsed rail in chat view', () => {
+        navCollapsed = true;
+        const fixture = create();
+        const emitted = vi.fn();
+        fixture.componentInstance.newThread.subscribe(emitted);
+        const fab = fixture.nativeElement.querySelector('.app-sidebar__new-thread-fab') as HTMLButtonElement;
+        expect(fab.getAttribute('aria-label')).toBe('New thread');
+        fab.click();
+        expect(emitted).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps the rail New thread button to chat view, like the expanded one', () => {
+        navCollapsed = true;
+        routerUrlSpy.mockReturnValue('/gallery');
+        const fixture = create();
+        expect(fixture.nativeElement.querySelector('.app-sidebar__new-thread-fab')).toBeNull();
+    });
+
+    it('shows a search icon above the profile icon on the collapsed rail that opens the palette', () => {
+        navCollapsed = true;
+        const fixture = create();
+        const footer = fixture.nativeElement.querySelector('.app-sidebar__footer') as HTMLElement;
+        const search = footer.querySelector('.app-sidebar__footer-search-icon') as HTMLButtonElement;
+        expect(search.getAttribute('aria-label')).toBe('Open command palette');
+        expect(search.nextElementSibling?.tagName.toLowerCase()).toBe('app-sidebar-profile');
+        search.click();
+        expect(paletteSpy.open).toHaveBeenCalled();
+    });
+
+    it('uses the full launcher, not the rail icons, when expanded', () => {
+        const fixture = create();
+        expect(fixture.nativeElement.querySelector('.app-sidebar__footer-search-icon')).toBeNull();
+        expect(fixture.nativeElement.querySelector('.app-sidebar__new-thread-fab')).toBeNull();
     });
 
     it('renders starred threads and allows unstar-all after confirmation', async () => {
@@ -260,14 +376,86 @@ describe('AppSidebarComponent', () => {
         expect(fixture.nativeElement.textContent).toContain('Recent One');
     });
 
-    it('shows personality search input and opens dropdown on focus', () => {
+    it('lists an opened archived thread that is not in the loaded list under recent threads', () => {
+        threadsStub.filteredThreads.set([
+            { id: 'thread-2', name: 'Recent One', is_favorite: false, personality_id: 'persona-1' },
+        ]);
+        threadsStub.openedThreadsOutsideList.set([
+            { id: 'thread-9', name: 'Archived Chat', archived: true, personality_id: 'persona-1' },
+        ]);
+        threadsStub.recentOpenedIds.set(['thread-9', 'thread-2']);
         const fixture = create();
+        const text = fixture.nativeElement.textContent as string;
+        expect(text).toContain('Archived Chat');
+        expect(text.indexOf('Archived Chat')).toBeLessThan(text.indexOf('Recent One'));
+    });
+
+    it('shows the personality picker with people icon and opens the searchable dropdown on focus', () => {
+        const fixture = create();
+        const picker = fixture.nativeElement.querySelector('.app-sidebar__personality-picker') as HTMLElement;
+        expect(picker.querySelector('ui-users-icon')).toBeTruthy();
+        expect(picker.querySelector('ui-search-icon')).toBeNull();
         const input = fixture.nativeElement.querySelector('.app-sidebar__personality-search') as HTMLInputElement;
-        expect(input?.getAttribute('placeholder')).toBe('Add more…');
+        expect(input?.getAttribute('placeholder')).toBe('Pick Personalities');
+        expect(input?.getAttribute('aria-label')).toBe('Pick personalities');
+        expect(input?.getAttribute('role')).toBeNull();
+        expect(picker.querySelector('button.app-sidebar__personality-chevron')).toBeNull();
+        expect(picker.querySelector('span.app-sidebar__personality-chevron')).toBeTruthy();
         input.dispatchEvent(new Event('focus'));
         fixture.detectChanges();
         const dropdown = fixture.nativeElement.querySelector('.app-sidebar__personality-dropdown');
         expect(dropdown).toBeTruthy();
+    });
+
+    it('names the Chat control by Thread Manager state and the All pill by its open action', () => {
+        vi.spyOn(router, 'navigate').mockResolvedValue(true);
+        const fixture = create();
+        const chat = fixture.nativeElement.querySelector('.app-sidebar__tab[aria-label="Open Thread Manager"]') as HTMLButtonElement;
+        expect(chat).toBeTruthy();
+        expect(chat.hasAttribute('aria-pressed')).toBe(false);
+
+        const all = fixture.nativeElement.querySelector('.app-sidebar__pill.app-sidebar__pill--active') as HTMLButtonElement;
+        expect(all.getAttribute('aria-label')).toBe('Open Thread Manager');
+
+        chat.click();
+        fixture.detectChanges();
+        threadsStub.activeThreadId.set(null);
+        fixture.detectChanges();
+        expect(
+            (fixture.nativeElement.querySelector('.app-sidebar__tab[aria-label="Back to thread"]') as HTMLButtonElement),
+        ).toBeTruthy();
+    });
+
+    it('filters personality options by typed name while keeping the picker open', () => {
+        personalityService.listPersonalities.mockReturnValue(of({
+            results: [
+                { id: 'persona-1', name: 'Ada', system_prompt: '', auto_pin_memories: false, expressions_enabled: true, image_style: 'auto', cover_image_id: null, cover_image_url: null, created_at: '', updated_at: '' },
+                { id: 'persona-2', name: 'Vera', system_prompt: '', auto_pin_memories: false, expressions_enabled: true, image_style: 'auto', cover_image_id: null, cover_image_url: null, created_at: '', updated_at: '' },
+            ],
+            total_count: 2,
+            page: 1,
+        }));
+        const fixture = create();
+        const input = fixture.nativeElement.querySelector('.app-sidebar__personality-search') as HTMLInputElement;
+        input.value = 'ver';
+        input.dispatchEvent(new Event('input'));
+        fixture.detectChanges();
+        expect(optionLabels(fixture)).toEqual(['Vera']);
+    });
+
+    it('clears Pick Personalities and closes the dropdown on Escape', () => {
+        const fixture = create();
+        const input = fixture.nativeElement.querySelector('.app-sidebar__personality-search') as HTMLInputElement;
+        input.value = 'Ada';
+        input.dispatchEvent(new Event('input'));
+        fixture.detectChanges();
+        expect(fixture.nativeElement.querySelector('.app-sidebar__personality-dropdown')).toBeTruthy();
+
+        input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        fixture.detectChanges();
+        expect(input.value).toBe('');
+        expect(fixture.componentInstance.personalityQuery()).toBe('');
+        expect(fixture.nativeElement.querySelector('.app-sidebar__personality-dropdown')).toBeNull();
     });
 
     it('toggles personality selection from dropdown options', () => {
@@ -281,6 +469,42 @@ describe('AppSidebarComponent', () => {
         const carousel = fixture.nativeElement.querySelector('.app-sidebar__personality-carousel');
         expect(carousel).toBeTruthy();
     });
+
+    it('refetches the personality filter list when a personality is created elsewhere (#318)', () => {
+        const fixture = create();
+        const input = fixture.nativeElement.querySelector('.app-sidebar__personality-search') as HTMLInputElement;
+        input.dispatchEvent(new Event('focus'));
+        fixture.detectChanges();
+        expect(optionLabels(fixture)).toEqual(['Ada']);
+
+        const imported = { id: 'persona-3', name: 'Imported Card', system_prompt: '', auto_pin_memories: false, expressions_enabled: true, image_style: 'auto', cover_image_id: null, cover_image_url: null, created_at: '', updated_at: '' };
+        personalityService.listPersonalities.mockReturnValue(of({ results: [...currentCatalog(fixture), imported], total_count: 3, page: 1 }));
+        personalityService.changes$.next({ kind: 'created', personality: imported as any });
+        fixture.detectChanges();
+
+        expect(personalityService.listPersonalities).toHaveBeenCalledTimes(2);
+        expect(optionLabels(fixture)).toEqual(['Ada', 'Imported Card']);
+    });
+
+    it('keeps the last personality list when a refresh fails', () => {
+        const fixture = create();
+        const before = currentCatalog(fixture);
+        expect(before.map(p => p.name)).toEqual(['Ada']);
+        personalityService.listPersonalities.mockReturnValue(throwError(() => new Error('offline')));
+        personalityService.changes$.next({ kind: 'invalidated' });
+        fixture.detectChanges();
+
+        expect(currentCatalog(fixture)).toEqual(before);
+    });
+
+    function currentCatalog(fixture: ReturnType<typeof create>) {
+        return [...fixture.componentInstance.personalityCatalog()];
+    }
+
+    function optionLabels(fixture: ReturnType<typeof create>): string[] {
+        return Array.from(fixture.nativeElement.querySelectorAll('.app-sidebar__personality-option-label') as NodeListOf<HTMLElement>)
+            .map(el => el.textContent?.trim() ?? '');
+    }
 
     it('the footer search launcher opens the palette', () => {
         const fixture = create();
@@ -385,5 +609,268 @@ describe('AppSidebarComponent', () => {
         expect(ritualViewStub.setFilters).toHaveBeenCalledWith({ globalOnly: false, personalityIds: [], personalityId: '' });
         expect(ritualViewStub.setFilters).toHaveBeenCalledWith({ globalOnly: true, personalityIds: [], personalityId: '' });
         expect(router.navigate).toHaveBeenCalledWith(['/skills'], { queryParams: { create: '1' }, queryParamsHandling: 'merge' });
+    });
+    describe('thread drag source', () => {
+        it('makes every thread draggable except the open one', () => {
+            threadsStub.filteredThreads.set([
+                { id: 'thread-1', name: 'Active', is_favorite: true, personality_id: 'persona-1' },
+                { id: 'thread-2', name: 'Cooking', is_favorite: false, personality_id: 'persona-1' },
+            ]);
+            threadsStub.recentOpenedIds.set(['thread-2']);
+            const fixture = create();
+            const rows = [...fixture.nativeElement.querySelectorAll('.app-sidebar__pinned-thread')] as HTMLButtonElement[];
+            const byName = (name: string) => rows.find(r => r.textContent?.includes(name))!;
+
+            expect(byName('Active').getAttribute('draggable')).toBe('false');
+            expect(byName('Cooking').getAttribute('draggable')).toBe('true');
+        });
+
+        it('cancels a drag that starts on the open thread', () => {
+            const fixture = create();
+            const setData = vi.fn().mockName('setData');
+            const event = new Event('dragstart', { cancelable: true }) as DragEvent;
+            Object.defineProperty(event, 'dataTransfer', { value: { setData, effectAllowed: 'none' } });
+
+            fixture.componentInstance.onThreadDragStart(event, 'thread-1');
+
+            expect(event.defaultPrevented).toBe(true);
+            expect(setData).not.toHaveBeenCalled();
+        });
+    });
+
+    describe('mobile long-press thread selection', () => {
+        const pointer = (type: string, init: PointerEventInit = {}) =>
+            new PointerEvent(type, { bubbles: true, pointerType: 'touch', clientX: 10, clientY: 10, ...init });
+
+        function setup() {
+            threadsStub.filteredThreads.set([
+                { id: 'thread-1', name: 'Active', is_favorite: true, personality_id: 'persona-1' },
+                { id: 'thread-2', name: 'Cooking', is_favorite: false, personality_id: 'persona-1' },
+                { id: 'thread-3', name: 'Travel', is_favorite: false, personality_id: 'persona-1' },
+            ]);
+            threadsStub.recentOpenedIds.set(['thread-2', 'thread-3']);
+            vi.useFakeTimers();
+            const fixture = create();
+            const rows = () => [...fixture.nativeElement.querySelectorAll('.app-sidebar__pinned-thread')] as HTMLButtonElement[];
+            const row = (name: string) => rows().find(r => r.textContent?.includes(name))!;
+            const refs = () => TestBed.inject(ContextPanelService).composerThreadReferences().map(t => t.id);
+            return { fixture, row, refs };
+        }
+
+        afterEach(() => vi.useRealTimers());
+
+        it('enters selection mode after a 500 ms touch hold and suppresses the opening click', () => {
+            const { fixture, row, refs } = setup();
+            const openSpy = vi.spyOn(router, 'navigate').mockResolvedValue(true);
+
+            row('Cooking').dispatchEvent(pointer('pointerdown'));
+            vi.advanceTimersByTime(499);
+            expect(refs()).toEqual([]);
+            vi.advanceTimersByTime(1);
+            fixture.detectChanges();
+
+            expect(refs()).toEqual(['thread-2']);
+            expect(fixture.nativeElement.querySelector('.app-sidebar__ref-bar')).toBeTruthy();
+
+            row('Cooking').dispatchEvent(pointer('pointerup'));
+            row('Cooking').click();
+            expect(openSpy).not.toHaveBeenCalled();
+            expect(refs()).toEqual(['thread-2']);
+        });
+
+        it('does not start selection for mouse pointers, the active thread, or a moving finger', () => {
+            const { fixture, row, refs } = setup();
+
+            row('Cooking').dispatchEvent(pointer('pointerdown', { pointerType: 'mouse' }));
+            row('Active').dispatchEvent(pointer('pointerdown'));
+            vi.advanceTimersByTime(600);
+            expect(refs()).toEqual([]);
+
+            row('Travel').dispatchEvent(pointer('pointerdown'));
+            row('Travel').dispatchEvent(pointer('pointermove', { clientX: 40, clientY: 10 }));
+            vi.advanceTimersByTime(600);
+            fixture.detectChanges();
+
+            expect(refs()).toEqual([]);
+            expect(fixture.nativeElement.querySelector('.app-sidebar__ref-bar')).toBeNull();
+        });
+
+        it('toggles other threads by tap while selecting, then Cancel restores the snapshot', () => {
+            const { fixture, row, refs } = setup();
+            const openSpy = vi.spyOn(router, 'navigate').mockResolvedValue(true);
+            row('Cooking').dispatchEvent(pointer('pointerdown'));
+            vi.advanceTimersByTime(500);
+            fixture.detectChanges();
+            row('Cooking').click(); // swallowed release click
+
+            row('Travel').click();
+            fixture.detectChanges();
+            expect(refs()).toEqual(['thread-2', 'thread-3']);
+            expect(openSpy).not.toHaveBeenCalled();
+
+            (fixture.nativeElement.querySelector('.app-sidebar__ref-bar-cancel') as HTMLButtonElement).click();
+            fixture.detectChanges();
+
+            expect(refs()).toEqual([]);
+            expect(fixture.nativeElement.querySelector('.app-sidebar__ref-bar')).toBeNull();
+        });
+
+        it('Select button enters selection mode without a long-press, and Cancel exits it', () => {
+            const { fixture, row, refs } = setup();
+            const select = fixture.nativeElement.querySelector('.app-sidebar__select-btn') as HTMLButtonElement;
+            expect(select).toBeTruthy();
+            expect(select.querySelector('.app-sidebar__select-label--desktop')?.textContent).toBe('Select');
+            expect(select.querySelector('.app-sidebar__select-label--mobile')?.textContent).toBe('Pick threads');
+
+            select.click();
+            fixture.detectChanges();
+            expect(fixture.nativeElement.querySelector('.app-sidebar__ref-bar')).toBeTruthy();
+            expect(fixture.nativeElement.querySelector('.app-sidebar__select-btn')).toBeNull();
+            expect(refs()).toEqual([]);
+
+            row('Cooking').click();
+            fixture.detectChanges();
+            expect(refs()).toEqual(['thread-2']);
+
+            (fixture.nativeElement.querySelector('.app-sidebar__ref-bar-cancel') as HTMLButtonElement).click();
+            fixture.detectChanges();
+            expect(refs()).toEqual([]);
+            expect(fixture.nativeElement.querySelector('.app-sidebar__select-btn')).toBeTruthy();
+        });
+
+        it('hides the Select button when no thread is open', () => {
+            threadsStub.activeThreadId.set(null);
+            const { fixture } = setup();
+
+            expect(fixture.nativeElement.querySelector('.app-sidebar__select-btn')).toBeNull();
+        });
+
+        function stubViewport(mobile: boolean): () => void {
+            const original = window.matchMedia;
+            Object.defineProperty(window, 'matchMedia', {
+                configurable: true,
+                writable: true,
+                value: (query: string) => ({ matches: mobile && query.includes('max-width'), media: query }),
+            });
+            return () => Object.defineProperty(window, 'matchMedia', { configurable: true, writable: true, value: original });
+        }
+
+        it('Confirm keeps the selection and closes the drawer on mobile', () => {
+            const restore = stubViewport(true);
+            try {
+                const { fixture, row, refs } = setup();
+                row('Cooking').dispatchEvent(pointer('pointerdown'));
+                vi.advanceTimersByTime(500);
+                fixture.detectChanges();
+
+                (fixture.nativeElement.querySelector('.app-sidebar__ref-bar-confirm') as HTMLButtonElement).click();
+                fixture.detectChanges();
+
+                expect(refs()).toEqual(['thread-2']);
+                expect(navSpy.setCollapsed).toHaveBeenCalledWith(true);
+                expect(fixture.nativeElement.querySelector('.app-sidebar__ref-bar')).toBeNull();
+            } finally {
+                restore();
+            }
+        });
+
+        it('closes the mobile drawer and focuses main content after opening a thread', () => {
+            const restore = stubViewport(true);
+            const main = document.createElement('main');
+            main.id = 'main-content';
+            main.tabIndex = -1;
+            document.body.appendChild(main);
+            const focusSpy = vi.spyOn(main, 'focus');
+            try {
+                const { row } = setup();
+                vi.spyOn(router, 'navigate').mockResolvedValue(true);
+                vi.mocked(navSpy.setCollapsed).mockClear();
+
+                row('Cooking').click();
+                expect(navSpy.setCollapsed).toHaveBeenCalledWith(true);
+                // Pending timers only: the private build's header outlet runs a refresh setInterval,
+                // which runAllTimers would keep firing until Vitest aborts.
+                vi.runOnlyPendingTimers();
+                expect(focusSpy).toHaveBeenCalled();
+                expect(threadsStub.setActiveThreadId).toHaveBeenCalledWith('thread-2');
+            } finally {
+                focusSpy.mockRestore();
+                main.remove();
+                restore();
+            }
+        });
+
+        it('Confirm leaves the sidebar open on desktop', () => {
+            const restore = stubViewport(false);
+            try {
+                const { fixture, refs } = setup();
+                (fixture.nativeElement.querySelector('.app-sidebar__select-btn') as HTMLButtonElement).click();
+                fixture.detectChanges();
+
+                (fixture.nativeElement.querySelector('.app-sidebar__ref-bar-confirm') as HTMLButtonElement).click();
+                fixture.detectChanges();
+
+                expect(refs()).toEqual([]);
+                expect(navSpy.setCollapsed).not.toHaveBeenCalled();
+                expect(fixture.nativeElement.querySelector('.app-sidebar__ref-bar')).toBeNull();
+            } finally {
+                restore();
+            }
+        });
+
+        it('marks rows with aria-pressed only while selecting (never the open thread)', () => {
+            const { fixture, row } = setup();
+            expect(row('Cooking').hasAttribute('aria-pressed')).toBe(false);
+
+            (fixture.nativeElement.querySelector('.app-sidebar__select-btn') as HTMLButtonElement).click();
+            fixture.detectChanges();
+            expect(row('Cooking').getAttribute('aria-pressed')).toBe('false');
+            expect(row('Active').hasAttribute('aria-pressed')).toBe(false);
+
+            row('Cooking').click();
+            fixture.detectChanges();
+            expect(row('Cooking').getAttribute('aria-pressed')).toBe('true');
+        });
+
+        it('does not let a long-press with no trailing click swallow a later tap', () => {
+            const { fixture, row, refs } = setup();
+            row('Cooking').dispatchEvent(pointer('pointerdown'));
+            vi.advanceTimersByTime(500);
+            fixture.detectChanges();
+            // The browser sent no click after the hold; the suppression window expires.
+            vi.advanceTimersByTime(1000);
+
+            row('Travel').click();
+            expect(refs()).toEqual(['thread-2', 'thread-3']);
+        });
+
+        it('resets click suppression on the next pointerdown and on pointercancel', () => {
+            const { fixture, row, refs } = setup();
+            row('Cooking').dispatchEvent(pointer('pointerdown'));
+            vi.advanceTimersByTime(500);
+            fixture.detectChanges();
+
+            row('Travel').dispatchEvent(pointer('pointerdown'));
+            row('Travel').dispatchEvent(pointer('pointerup'));
+            row('Travel').click();
+            expect(refs()).toEqual(['thread-2', 'thread-3']);
+
+            // Long-press again, then the gesture is cancelled (became a scroll): no click follows.
+            row('Travel').dispatchEvent(pointer('pointerdown'));
+            vi.advanceTimersByTime(500);
+            row('Travel').dispatchEvent(pointer('pointercancel'));
+            row('Travel').click();
+            expect(refs()).toEqual(['thread-2']);
+        });
+
+        it('clears a pending long-press timer on destroy', () => {
+            const { fixture, row, refs } = setup();
+            row('Cooking').dispatchEvent(pointer('pointerdown'));
+
+            fixture.destroy();
+            vi.advanceTimersByTime(600);
+
+            expect(refs()).toEqual([]);
+        });
     });
 });

@@ -29,6 +29,10 @@ func (Memory) Fields() []ent.Field {
 		field.UUID("id", uuid.UUID{}).
 			Default(uuid.New).
 			Immutable(),
+		// Backs the owner edge so indexes can lead with it (ent puts plain fields before edge
+		// columns). StorageKey keeps the column ent created for the edge.
+		field.UUID("owner_id", uuid.UUID{}).
+			StorageKey("user_memories"),
 		field.Text("content").
 			NotEmpty().
 			Comment("The actual memory content"),
@@ -48,6 +52,14 @@ func (Memory) Fields() []ent.Field {
 			Min(0).
 			Max(1).
 			Comment("Stored confidence in [0,1]. The extraction/merge LLM emits coarse buckets mapped to anchors (low=0.3, medium=0.6, high=0.9); other signals (e.g. the reconfirmation tally) can refine it to finer values."),
+		field.Enum("provenance").
+			Values("user", "external").
+			Default("user").
+			Comment("Where the memory came from. 'user' (the default) is the account owner's own conversation or the memory manager; 'external' was learned from people outside the account, in a Discord relay thread, and is unverified."),
+		field.String("source_speaker").
+			Optional().
+			Nillable().
+			Comment("For an external memory, the display name of the Discord user it came from, as labelled in the relay thread; null when unknown or when merged members disagreed."),
 		field.JSON("chain_metadata", &MemoryChainMetadata{}).
 			Optional().
 			Comment("Chain-of-trust metadata for merged memory lineages"),
@@ -62,6 +74,18 @@ func (Memory) Fields() []ent.Field {
 			Optional().
 			Nillable().
 			Comment("Optional personality ID to pin this User-scoped memory to. When set, only this personality can access the memory. When null, all personalities can access it."),
+		field.Time("archived_at").
+			Optional().
+			Nillable().
+			Comment("When an agent archived this memory with archive_memory (ADR 0x036). The memory is then inactive, like one the user archived or a merge retired, so it is out of recall and the default listing; this says an agent did it. Cleared when the memory is restored."),
+		field.UUID("archived_by_personality_id", uuid.UUID{}).
+			Optional().
+			Nillable().
+			Comment("The personality of the conversation that archived the memory, if it had one. A plain id (no edge), so the record survives the personality's deletion."),
+		field.UUID("archived_by_chat_id", uuid.UUID{}).
+			Optional().
+			Nillable().
+			Comment("The conversation that archived the memory. A plain id (no edge), so the record survives the conversation's deletion."),
 		field.Time("created_at").
 			Immutable().
 			Default(time.Now),
@@ -77,6 +101,7 @@ func (Memory) Edges() []ent.Edge {
 	return []ent.Edge{
 		edge.From("owner", User.Type).
 			Ref("memories").
+			Field("owner_id").
 			Unique().
 			Required(),
 		edge.From("chat", Chat.Type).
@@ -91,7 +116,16 @@ func (Memory) Edges() []ent.Edge {
 // Indexes of the Memory.
 func (Memory) Indexes() []ent.Index {
 	return []ent.Index{
+		// The owner FK alone: ent puts fields before edge columns, so (scope, owner) below
+		// can't seek by owner.
+		index.Edges("owner"),
 		index.Edges("owner").Fields("scope"),
+		// Memory list pages: one owner's rows by status, newest first (or recently updated).
+		// The count and the other filters ride on the same range.
+		index.Fields("owner_id", "status", "created_at"),
+		index.Fields("owner_id", "status", "updated_at"),
+		// The chat FK: per-chat listings and chat deletes would otherwise scan the table.
+		index.Edges("chat"),
 		index.Fields("pinned_personality_id"),
 		index.Fields("link_group_id"),
 	}

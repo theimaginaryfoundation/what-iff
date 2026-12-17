@@ -1,12 +1,11 @@
 package personality
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"math"
+	"io"
 	"net/http"
-	"regexp"
 	"strings"
 	"time"
 
@@ -15,13 +14,12 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/handlerutils"
 	"github.com/theimaginaryfoundation/what-iff/internal/middleware"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
+	"github.com/theimaginaryfoundation/what-iff/internal/storage"
 
 	"github.com/google/uuid"
 	"github.com/gorilla/mux"
 	"go.uber.org/zap"
 )
-
-var accentColorPattern = regexp.MustCompile(`^#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$`)
 
 // CreatePersonality creates a new personality
 func (h *Handler) CreatePersonality(w http.ResponseWriter, r *http.Request) {
@@ -31,15 +29,7 @@ func (h *Handler) CreatePersonality(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// We keep this non-fatal so personality creation never fails due to a preferences/listing hiccup.
-	isFirstPersonality := false
-	if page, err := h.ds.ListPersonalities(r.Context(), userID, 1, 1, models.PersonalityFilters{}); err == nil {
-		isFirstPersonality = page.TotalCount == 0
-	} else {
-		h.logger.Warn("failed to check personality count before create; skipping auto-default behavior",
-			zap.String("user_id", userID.String()),
-			zap.Error(err))
-	}
+	isFirstPersonality := h.hasNoPersonalities(r.Context(), userID)
 
 	// Parse request body
 	var req models.Personality
@@ -48,23 +38,7 @@ func (h *Handler) CreatePersonality(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Validate required fields
-	if req.Name == "" {
-		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Personality name is required", nil)
-		return
-	}
-
-	if req.SystemPrompt == "" {
-		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "System prompt is required", nil)
-		return
-	}
-	if handlerutils.UTF16CodeUnitCount(req.SystemPrompt) > handlerutils.TextLimitHardMax {
-		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, models.ErrCodeSystemPromptTooLong,
-			fmt.Sprintf("System prompt exceeds maximum length of %d characters", handlerutils.TextLimitHardMax), nil)
-		return
-	}
-	if err := normalizeAndValidateStyling(&req); err != nil {
-		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, err.Error(), nil)
+	if !h.validatePersonalityRequest(w, &req) {
 		return
 	}
 
@@ -81,27 +55,41 @@ func (h *Handler) CreatePersonality(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// If this is the first personality, automatically set it as the user's default.
-	if isFirstPersonality && personality != nil {
-		prefs, err := h.ds.GetUserPreferences(r.Context(), userID)
-		if err != nil {
-			h.logger.Warn("failed to fetch user preferences for auto-default personality",
-				zap.String("user_id", userID.String()),
-				zap.String("personality_id", personality.ID.String()),
-				zap.Error(err))
-		} else {
-			prefs.DefaultPersonalityID = personality.ID
-			if _, err := h.ds.UpdateUserPreferences(r.Context(), userID, *prefs); err != nil {
-				h.logger.Warn("failed to update user preferences for auto-default personality",
-					zap.String("user_id", userID.String()),
-					zap.String("personality_id", personality.ID.String()),
-					zap.Error(err))
-			}
-		}
+	if isFirstPersonality {
+		h.makeDefault(r.Context(), userID, personality)
 	}
 
 	handlerutils.RefreshResponseWriteDeadline(w, 60*time.Second)
 	handlerutils.RespondWithJSON(w, h.logger, http.StatusCreated, personality)
+}
+
+// hasNoPersonalities reports whether the user has no personalities yet. It is deliberately
+// non-fatal: a listing hiccup reads as "not first", so creation never fails on it.
+func (h *Handler) hasNoPersonalities(ctx context.Context, userID uuid.UUID) bool {
+	page, err := h.ds.ListPersonalities(ctx, userID, 1, 1, models.PersonalityFilters{})
+	if err != nil {
+		h.logger.Warn("failed to check personality count before create; skipping auto-default behavior",
+			zap.String("user_id", userID.String()),
+			zap.Error(err))
+		return false
+	}
+	return page.TotalCount == 0
+}
+
+// makeDefault sets p as the user's default personality, logging (not failing) on error. Used when
+// the personality just created is the user's first. It writes only that field: reading the
+// preferences and writing them all back stored the default image vendor for users who never
+// chose one and could undo a change made in between (#347).
+func (h *Handler) makeDefault(ctx context.Context, userID uuid.UUID, p *models.Personality) {
+	if p == nil {
+		return
+	}
+	if err := h.ds.SetDefaultPersonality(ctx, userID, p.ID); err != nil {
+		h.logger.Warn("failed to update user preferences for auto-default personality",
+			zap.String("user_id", userID.String()),
+			zap.String("personality_id", p.ID.String()),
+			zap.Error(err))
+	}
 }
 
 // ListPersonalities returns a paginated list of personalities for the authenticated user
@@ -224,7 +212,66 @@ func (h *Handler) GetPersonality(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	h.attachUsageStats(r.Context(), userID, personality)
 	handlerutils.RespondWithJSON(w, h.logger, http.StatusOK, personality)
+}
+
+// attachUsageStats fills p.Stats (thread count / last used) so single-personality
+// responses match the entries returned by ListPersonalities. The datastore's
+// GetPersonality/UpdatePersonality leave Stats zeroed, which made the
+// stand-alone personality page show "0 threads" (#129). A stats failure is
+// logged but does not fail the request: the personality itself is still valid.
+func (h *Handler) attachUsageStats(ctx context.Context, userID uuid.UUID, p *models.Personality) {
+	if p == nil {
+		return
+	}
+	stats, err := h.ds.GetPersonalityUsageStats(ctx, userID, p.ID)
+	if err != nil {
+		h.logger.Warn("failed to load personality usage stats",
+			zap.String("user_id", userID.String()),
+			zap.String("personality_id", p.ID.String()),
+			zap.Error(err))
+		return
+	}
+	p.Stats = stats
+}
+
+// keepOmittedSettings keeps the stored turn settings and context depth a PUT body did not name.
+// A personality PUT replaces everything else, but these were added after clients that send whole
+// personalities without them (and the app's own saves send them only when they change), so an
+// omitted key means "leave it" and only an explicit null clears it. Both PUT handlers call this.
+// A missing personality returns nil (the update reports it); any other read error is returned, so
+// the save fails rather than clear the stored settings it could not read.
+func (h *Handler) keepOmittedSettings(ctx context.Context, userID uuid.UUID, body []byte, req *models.Personality) error {
+	effortSent, loopSent := models.TurnSettingKeys(body)
+	depthSent := models.ContextDepthSent(body)
+	if effortSent && loopSent && depthSent {
+		return nil
+	}
+	stored, err := h.ds.GetPersonality(ctx, userID, req.ID)
+	if ent.IsNotFound(err) || errors.Is(err, datastore.ErrPersonalityNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if stored == nil {
+		return nil
+	}
+	req.TurnSettingValues = models.KeepOmittedTurnSettings(req.TurnSettingValues, stored.TurnSettingValues, effortSent, loopSent)
+	if !depthSent {
+		req.ContextDepth = stored.ContextDepth
+	}
+	return nil
+}
+
+// respondKeepSettingsFailed answers a save whose stored settings could not be read.
+func (h *Handler) respondKeepSettingsFailed(w http.ResponseWriter, userID, personalityID uuid.UUID, err error) {
+	h.logger.Error("failed to read the stored personality; not saving, so omitted settings aren't cleared",
+		zap.String("user_id", userID.String()),
+		zap.String("personality_id", personalityID.String()),
+		zap.Error(err))
+	handlerutils.RespondWithError(w, h.logger, http.StatusInternalServerError, handlerutils.CodeNotSet, "Failed to update personality", err)
 }
 
 // UpdatePersonality updates an existing personality
@@ -249,35 +296,27 @@ func (h *Handler) UpdatePersonality(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Parse request body
+	// Parse request body (kept to tell an omitted turn setting from a cleared one)
 	var req models.Personality
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	body, err := io.ReadAll(r.Body)
+	if err == nil {
+		err = json.Unmarshal(body, &req)
+	}
+	if err != nil {
 		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Invalid request body", err)
 		return
 	}
 
-	// Validate required fields
-	if req.Name == "" {
-		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Personality name is required", nil)
-		return
-	}
-
-	if req.SystemPrompt == "" {
-		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "System prompt is required", nil)
-		return
-	}
-	if handlerutils.UTF16CodeUnitCount(req.SystemPrompt) > handlerutils.TextLimitHardMax {
-		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, models.ErrCodeSystemPromptTooLong,
-			fmt.Sprintf("System prompt exceeds maximum length of %d characters", handlerutils.TextLimitHardMax), nil)
-		return
-	}
-	if err := normalizeAndValidateStyling(&req); err != nil {
-		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, err.Error(), nil)
+	if !h.validatePersonalityRequest(w, &req) {
 		return
 	}
 
 	// Set the ID from URL parameter
 	req.ID = personalityID
+	if err := h.keepOmittedSettings(r.Context(), userID, body, &req); err != nil {
+		h.respondKeepSettingsFailed(w, userID, personalityID, err)
+		return
+	}
 
 	// Update personality
 	personality, err := h.ds.UpdatePersonality(r.Context(), userID, req)
@@ -296,6 +335,7 @@ func (h *Handler) UpdatePersonality(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	h.attachUsageStats(r.Context(), userID, personality)
 	handlerutils.RespondWithJSON(w, h.logger, http.StatusOK, personality)
 }
 
@@ -321,6 +361,17 @@ func (h *Handler) DeletePersonality(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// The cascade below deletes the personality's attachment rows without touching the object
+	// store, so read them first and release their objects afterwards. A failed read only leaves
+	// the objects orphaned; it must not block the delete.
+	attachments, err := h.ds.ListPersonalityFileAttachmentObjectRefs(r.Context(), userID, personalityID)
+	if err != nil {
+		h.logger.Warn("failed to list personality attachments for object cleanup",
+			zap.String("user_id", userID.String()),
+			zap.String("personality_id", personalityID.String()),
+			zap.Error(err))
+	}
+
 	// Delete personality
 	err = h.ds.DeletePersonality(r.Context(), userID, personalityID)
 	if ent.IsNotFound(err) || err == datastore.ErrPersonalityNotFound {
@@ -335,40 +386,23 @@ func (h *Handler) DeletePersonality(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	storage.ReleaseAttachmentObjects(context.WithoutCancel(r.Context()), h.logger, h.fileStore, h.ds, userID, attachments)
+
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func normalizeAndValidateStyling(req *models.Personality) error {
-	if req == nil {
-		return nil
+// validatePersonalityRequest runs the checks every personality writer shares
+// (models.NormalizeAndValidatePersonality) and responds 400 when they fail.
+func (h *Handler) validatePersonalityRequest(w http.ResponseWriter, req *models.Personality) bool {
+	err := models.NormalizeAndValidatePersonality(req)
+	if err == nil {
+		return true
 	}
-	if req.AccentColor != nil {
-		trimmed := strings.TrimSpace(*req.AccentColor)
-		if trimmed == "" {
-			req.AccentColor = nil
-		} else {
-			if !accentColorPattern.MatchString(trimmed) {
-				return errors.New("accent_color must be a hex color like #A1B2C3 or #A1B2C3FF")
-			}
-			req.AccentColor = &trimmed
-		}
+	code := handlerutils.CodeNotSet
+	var ve *models.PersonalityValidationError
+	if errors.As(err, &ve) && ve.Code != "" {
+		code = ve.Code
 	}
-
-	if req.ThumbnailCircle != nil {
-		circle := req.ThumbnailCircle
-		values := []float64{circle.CX, circle.CY, circle.R}
-		for _, value := range values {
-			if math.IsNaN(value) || math.IsInf(value, 0) {
-				return errors.New("thumbnail_circle must contain finite numeric values")
-			}
-		}
-		if circle.CX < 0 || circle.CX > 1 || circle.CY < 0 || circle.CY > 1 {
-			return errors.New("thumbnail_circle center values must be between 0 and 1")
-		}
-		if circle.R <= 0 || circle.R > 1 {
-			return errors.New("thumbnail_circle radius must be greater than 0 and at most 1")
-		}
-	}
-
-	return nil
+	handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, code, err.Error(), nil)
+	return false
 }

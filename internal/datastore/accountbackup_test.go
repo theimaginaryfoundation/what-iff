@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	entchat "github.com/theimaginaryfoundation/what-iff/ent/chat"
 	"strings"
 	"testing"
 	"time"
@@ -39,7 +40,9 @@ func createAccountBackupTestSchema(t *testing.T, db *sql.DB) {
 			prompt_snippet text NOT NULL DEFAULT '',
 			thumbnail_data blob,
 			recommended_model text DEFAULT '',
-			user_moods uuid NOT NULL
+			user_moods uuid NOT NULL,
+			reasoning_effort text,
+			agent_loop text
 		)`,
 		`CREATE TABLE models (
 			id uuid PRIMARY KEY,
@@ -48,20 +51,48 @@ func createAccountBackupTestSchema(t *testing.T, db *sql.DB) {
 			description text NOT NULL,
 			provider text NOT NULL DEFAULT 'openai',
 			tool_support bool NOT NULL DEFAULT false,
-			base_credits_per_slab integer NOT NULL DEFAULT 1,
+			vision_support bool NULL,
+			reasoning_support_override text NULL,
+			base_credits_per_slab integer NOT NULL DEFAULT 1, credits_per_1k_chars real NOT NULL DEFAULT 0, credits_per_minute real NOT NULL DEFAULT 0,
 			subscription_tier text NOT NULL DEFAULT 'high',
 			deleted bool NOT NULL DEFAULT false,
-			is_default bool NOT NULL DEFAULT false
+			is_default bool NOT NULL DEFAULT false,
+			kind text NOT NULL DEFAULT 'chat', speech_voices json NULL,
+			-- The provider connection serving the model (ADR 0x027); these tests
+			-- use only catalog models, so it stays NULL and needs no foreign key.
+			connection_id uuid NULL
+		)`,
+		`CREATE TABLE provider_connections (
+			id uuid PRIMARY KEY,
+			created_at datetime NOT NULL,
+			updated_at datetime NOT NULL,
+			user_id uuid NULL,
+			preset text NOT NULL,
+			flavor text NOT NULL DEFAULT '',
+			name text NOT NULL,
+			base_url text NOT NULL DEFAULT '',
+			key text NOT NULL DEFAULT '',
+			hint text NOT NULL DEFAULT '',
+			source text NOT NULL DEFAULT '',
+			builtin text NULL
 		)`,
 		`CREATE TABLE user_preferences (
 			id uuid PRIMARY KEY,
 			theme text NOT NULL DEFAULT 'dark',
 			last_seen_announcement text DEFAULT '',
 			experimental_memory_dedupe_chain bool NOT NULL DEFAULT false,
+			experimental_memory_extraction_loop bool NOT NULL DEFAULT false,
 			favorite_model_ids json NOT NULL DEFAULT '[]',
+			image_generation_provider text,
 			user_preferences uuid NOT NULL UNIQUE,
-			default_model uuid NOT NULL,
-			default_personality uuid
+			default_model uuid NULL,
+			default_personality uuid,
+			reasoning_effort text,
+			agent_loop text,
+			onboarding_status text,
+			onboarding_updated_at datetime,
+			starter_option_id text,
+			starter_personality_id uuid
 		)`,
 		`CREATE TABLE rituals (
 			id uuid PRIMARY KEY,
@@ -71,10 +102,26 @@ func createAccountBackupTestSchema(t *testing.T, db *sql.DB) {
 			description text NOT NULL,
 			content text NOT NULL,
 			hotkeys text NOT NULL,
-			agent_job_rituals uuid,
-			mood_rituals uuid,
+			slug text NOT NULL DEFAULT '',
+			license text NOT NULL DEFAULT '',
+			compatibility text NOT NULL DEFAULT '',
+			metadata json,
+			allowed_tools json,
+			disable_model_invocation bool NOT NULL DEFAULT false,
+			user_invocable bool NOT NULL DEFAULT true,
 			ritual_personality uuid,
 			user_rituals uuid NOT NULL
+		)`,
+		`CREATE UNIQUE INDEX ritual_slug_user_rituals ON rituals (slug, user_rituals) WHERE slug <> ''`,
+		`CREATE TABLE mood_rituals (
+			mood_id uuid NOT NULL,
+			ritual_id uuid NOT NULL,
+			PRIMARY KEY (mood_id, ritual_id)
+		)`,
+		`CREATE TABLE agent_job_rituals (
+			agent_job_id uuid NOT NULL,
+			ritual_id uuid NOT NULL,
+			PRIMARY KEY (agent_job_id, ritual_id)
 		)`,
 		`CREATE TABLE chat_messages (
 			id uuid PRIMARY KEY,
@@ -87,12 +134,19 @@ func createAccountBackupTestSchema(t *testing.T, db *sql.DB) {
 			generation_model text,
 			generation_personality text,
 			generation_expression_reasoning text,
+			model_reasoning text,
+			agent_run json,
+			job_run json,
 			last_error_message text,
+			last_error_code text,
 			checkpoint_completed_at datetime,
 			context_breakdown json,
+			comment_refs json,
 			chat_messages uuid NOT NULL,
 			chat_message_generation_mood uuid,
-			chat_message_generation_expression uuid
+			chat_message_generation_expression uuid,
+			final_round_offset integer NOT NULL DEFAULT 0,
+			preamble_commentary bool NOT NULL DEFAULT false
 		)`,
 		`CREATE TABLE chat_message_context_items (
 			id uuid PRIMARY KEY,
@@ -100,6 +154,7 @@ func createAccountBackupTestSchema(t *testing.T, db *sql.DB) {
 			content text NOT NULL,
 			memory_id uuid,
 			scope text,
+			ref text,
 			chat_message_context_items uuid NOT NULL
 		)`,
 		`CREATE TABLE tool_calls (
@@ -110,7 +165,10 @@ func createAccountBackupTestSchema(t *testing.T, db *sql.DB) {
 			tool_input text,
 			tool_output text,
 			tool_error text,
-			chat_message_tool_calls uuid NOT NULL
+			chat_message_tool_calls uuid,
+			job_draft_tool_calls uuid,
+			app json,
+			step integer DEFAULT 0
 		)`,
 		`CREATE TABLE agent_jobs (
 			id uuid PRIMARY KEY,
@@ -123,15 +181,26 @@ func createAccountBackupTestSchema(t *testing.T, db *sql.DB) {
 			schedule text,
 			run_at datetime,
 			timezone text NOT NULL DEFAULT 'UTC',
+			follow_user_timezone bool NOT NULL DEFAULT false,
 			status text NOT NULL DEFAULT 'active',
 			next_run_at datetime,
 			last_run_at datetime,
+			last_run_timezone text,
 			last_error text,
 			run_count integer NOT NULL DEFAULT 0,
+			repeat_interval_minutes integer,
+			repeat_max_runs integer,
+			repeat_run_count integer NOT NULL DEFAULT 0,
 			personality_id uuid,
 			model_id uuid,
+			parameters json,
+			parameter_values json,
+			run_claim_id uuid,
+			run_claimed_until datetime,
 			chat_agent_jobs uuid,
-			user_agent_jobs uuid NOT NULL
+			user_agent_jobs uuid NOT NULL,
+			reasoning_effort text,
+			agent_loop text
 		)`,
 		`CREATE TABLE personality_moods (
 			personality_id uuid NOT NULL,
@@ -245,6 +314,7 @@ func accountBackupJSONL[T any](t *testing.T, records ...T) string {
 }
 
 func TestAdminImportAccountBackup_HappyPath(t *testing.T) {
+	backupJobRunID := uuid.New()
 	ds, cleanup := newAccountBackupTestDatastore(t)
 	defer cleanup()
 	ctx := context.Background()
@@ -263,6 +333,7 @@ func TestAdminImportAccountBackup_HappyPath(t *testing.T) {
 	toolCallID := uuid.New()
 	agentJobID := uuid.New()
 
+	backupHigh, backupAdvanced := models.ReasoningEffortHigh, models.AgentLoopAdvanced
 	entries := map[string]string{
 		"manifest.json": `{"format_version":1}`,
 		"moods.jsonl": accountBackupJSONL(t, models.AccountBackupMood{
@@ -271,7 +342,8 @@ func TestAdminImportAccountBackup_HappyPath(t *testing.T) {
 		}),
 		"personalities.jsonl": accountBackupJSONL(t, models.AccountBackupPersonality{
 			ID: personalityID, Name: "Vix", SystemPrompt: "system prompt",
-			CreatedAt: now, UpdatedAt: now,
+			TurnSettingValues: models.TurnSettingValues{ReasoningEffort: &backupHigh},
+			CreatedAt:         now, UpdatedAt: now,
 		}),
 		"personality_moods.jsonl": accountBackupJSONL(t, models.AccountBackupPersonalityMood{
 			PersonalityID: personalityID, MoodID: moodID,
@@ -282,17 +354,20 @@ func TestAdminImportAccountBackup_HappyPath(t *testing.T) {
 		}),
 		"chats.jsonl": accountBackupJSONL(t, models.AccountBackupChat{
 			ID: chatID, Name: "Chat 1", PersonalityID: &personalityID, ActiveMoodID: &moodID,
-			CreatedAt: now, UpdatedAt: now,
+			TurnSettingValues: models.TurnSettingValues{AgentLoop: &backupAdvanced},
+			CreatedAt:         now, UpdatedAt: now,
 		}),
 		"chat_messages.jsonl": accountBackupJSONL(t, models.AccountBackupChatMessage{
 			ID: chatMessageID, ChatID: chatID, Message: "hello", Origin: models.MessageOriginUser,
 			ReadStatus: "read", SentAt: now,
+			AgentRun: &models.AgentRun{Version: models.AgentRunVersion, EndReason: models.AgentRunEndDone},
+			JobRun:   &models.JobRun{AgentJobID: backupJobRunID, Title: "Weekly meal planning", Prompt: "Plan."},
 		}),
 		"chat_message_context_items.jsonl": accountBackupJSONL(t, models.AccountBackupChatMessageContextItem{
 			ID: contextItemID, ChatMessageID: chatMessageID, Type: "note", Content: "ctx",
 		}),
 		"tool_calls.jsonl": accountBackupJSONL(t, models.AccountBackupToolCall{
-			ID: toolCallID, ChatMessageID: chatMessageID, ToolName: "search",
+			ID: toolCallID, ChatMessageID: chatMessageID, ToolName: "search", Step: 2,
 			CreatedAt: now, UpdatedAt: now,
 		}),
 		"agent_jobs.jsonl": accountBackupJSONL(t, models.AccountBackupAgentJob{
@@ -343,6 +418,20 @@ func TestAdminImportAccountBackup_HappyPath(t *testing.T) {
 	agentJobOK, err := ds.agentJobBelongsToUser(ctx, userID, agentJobID)
 	require.NoError(t, err)
 	require.True(t, agentJobOK)
+
+	// ADR 0x026 fields round-trip.
+	p := ds.dbClient.Personality.GetX(ctx, personalityID)
+	require.NotNil(t, p.ReasoningEffort)
+	require.Equal(t, "high", string(*p.ReasoningEffort))
+	c := ds.dbClient.Chat.Query().Where(entchat.ID(chatID)).Select(entchat.FieldAgentLoop).OnlyX(ctx)
+	require.NotNil(t, c.AgentLoop)
+	require.Equal(t, "advanced", string(*c.AgentLoop))
+	m := ds.dbClient.ChatMessage.GetX(ctx, chatMessageID)
+	require.NotNil(t, m.AgentRun)
+	require.Equal(t, models.AgentRunVersion, m.AgentRun.Version)
+	require.NotNil(t, m.JobRun, "a scheduled reply keeps its job (ADR 0x040)")
+	require.Equal(t, models.JobRun{AgentJobID: backupJobRunID, Title: "Weekly meal planning", Prompt: "Plan."}, *m.JobRun)
+	require.Equal(t, 2, ds.dbClient.ToolCall.GetX(ctx, toolCallID).Step)
 
 	linked, err := ds.dbClient.Personality.Query().
 		Where(personality.ID(personalityID), personality.HasMoodsWith(mood.ID(moodID))).
@@ -475,6 +564,47 @@ func TestAdminImportAccountBackup_ChatMessageMissingRefChat(t *testing.T) {
 	require.False(t, exists)
 }
 
+// A restored message keeps the memory-save flag, so the restored chat's next checkpoint skips
+// extraction as the original's would; a line without the field (every older backup) restores
+// unflagged, with the column left NULL.
+func TestAdminImportAccountBackup_KeepsExcludeFromMemory(t *testing.T) {
+	ds, cleanup := newAccountBackupTestDatastore(t)
+	defer cleanup()
+	ctx := context.Background()
+
+	userID := uuid.New()
+	createAccountBackupTestUser(t, ds, userID)
+	createAccountBackupTestModelAndPreference(t, ds, userID)
+
+	now := time.Now().UTC().Truncate(time.Second)
+	chatID, flaggedID, plainID := uuid.New(), uuid.New(), uuid.New()
+	plainLine := accountBackupJSONL(t, models.AccountBackupChatMessage{
+		ID: plainID, ChatID: chatID, Message: "plain", Origin: models.MessageOriginAssistant,
+		ReadStatus: "read", SentAt: now.Add(time.Second),
+	})
+	require.NotContains(t, plainLine, "exclude_from_memory", "an unflagged message writes no field")
+
+	zr := buildZipReaderForTest(t, map[string]string{
+		"manifest.json": `{"format_version":1}`,
+		"chats.jsonl": accountBackupJSONL(t, models.AccountBackupChat{
+			ID: chatID, Name: "Chat", CreatedAt: now, UpdatedAt: now,
+		}),
+		"chat_messages.jsonl": accountBackupJSONL(t, models.AccountBackupChatMessage{
+			ID: flaggedID, ChatID: chatID, Message: "secret", Origin: models.MessageOriginUser,
+			ReadStatus: "read", SentAt: now, ExcludeFromMemory: true,
+		}) + "\n" + plainLine,
+	})
+
+	result, err := ds.AdminImportAccountBackup(ctx, userID, zr, nil)
+	require.NoError(t, err)
+	require.Equal(t, 2, result.Sections["chat_messages"].Created)
+
+	flagged := ds.dbClient.ChatMessage.GetX(ctx, flaggedID)
+	require.NotNil(t, flagged.ExcludeFromMemory)
+	require.True(t, *flagged.ExcludeFromMemory)
+	require.Nil(t, ds.dbClient.ChatMessage.GetX(ctx, plainID).ExcludeFromMemory)
+}
+
 func TestAdminImportAccountBackup_PersonalityMoodMissingRef(t *testing.T) {
 	ds, cleanup := newAccountBackupTestDatastore(t)
 	defer cleanup()
@@ -588,6 +718,23 @@ func TestReadBackupJSONL_MissingFileReturnsNoError(t *testing.T) {
 	require.NoError(t, err)
 	require.Zero(t, invalid)
 	require.Nil(t, records)
+}
+
+// No default model is an ordinary state since accounts choose their own models:
+// the import goes on, and a chat whose model the account lacks is restored
+// without one.
+func TestDefaultModelIDForUser_NoDefaultIsNotAnError(t *testing.T) {
+	ds, cleanup := newAccountBackupTestDatastore(t)
+	defer cleanup()
+	ctx := context.Background()
+	userID := uuid.New()
+	createAccountBackupTestUser(t, ds, userID)
+	_, err := ds.dbClient.UserPreference.Create().SetUserID(userID).Save(ctx)
+	require.NoError(t, err)
+
+	got, err := ds.defaultModelIDForUser(ctx, userID)
+	require.NoError(t, err)
+	require.Equal(t, uuid.Nil, got)
 }
 
 func TestDefaultModelIDForUser(t *testing.T) {
@@ -761,7 +908,8 @@ func TestAdminImportAccountBackup_AgentJobFullFieldsAndDuplicate(t *testing.T) {
 				ID: agentJobID, ChatID: &chatID, PersonalityID: &personalityID, ModelName: m.Name,
 				Title: &title, Prompt: "summarize", ScheduleInput: "weekly",
 				ScheduleType: models.AgentJobScheduleTypeCron, Schedule: &schedule, Timezone: "UTC",
-				Status: models.AgentJobStatusActive, RunCount: 3, LastError: "previous failure",
+				FollowUserTimezone: true,
+				Status:             models.AgentJobStatusActive, RunCount: 3, LastError: "previous failure",
 				CreatedAt: now, UpdatedAt: now,
 			},
 			models.AccountBackupAgentJob{
@@ -786,6 +934,9 @@ func TestAdminImportAccountBackup_AgentJobFullFieldsAndDuplicate(t *testing.T) {
 	ok, err := ds.agentJobBelongsToUser(ctx, userID, agentJobID)
 	require.NoError(t, err)
 	require.True(t, ok)
+	imported, err := ds.dbClient.AgentJob.Get(ctx, agentJobID)
+	require.NoError(t, err)
+	require.True(t, imported.FollowUserTimezone)
 }
 
 func TestAdminImportAccountBackup_RitualWithPersonalityRef(t *testing.T) {
@@ -968,4 +1119,35 @@ func TestReadBackupJSONLRituals(t *testing.T) {
 	require.Equal(t, rec.ID, got[0].ID)
 	require.Equal(t, rec.Name, got[0].Name)
 	require.Equal(t, rec.PersonalityID, got[0].PersonalityID)
+}
+
+// A backup restores a chat's sandbox flag; a backup from before the flag existed restores it false.
+func TestAdminImportAccountBackup_RestoresChatSandboxFlag(t *testing.T) {
+	ds, cleanup := newAccountBackupTestDatastore(t)
+	defer cleanup()
+	ctx := context.Background()
+
+	userID := uuid.New()
+	createAccountBackupTestUser(t, ds, userID)
+	createAccountBackupTestModelAndPreference(t, ds, userID)
+	now := time.Now().UTC().Truncate(time.Second)
+
+	sandboxedID, ordinaryID := uuid.New(), uuid.New()
+	zr := buildZipReaderForTest(t, map[string]string{
+		"manifest.json": `{"format_version":1}`,
+		"chats.jsonl": accountBackupJSONL(t,
+			models.AccountBackupChat{ID: sandboxedID, Name: "sandboxed", CreatedAt: now, UpdatedAt: now, ContextScope: models.ContextScopeSandbox},
+			models.AccountBackupChat{ID: ordinaryID, Name: "ordinary", CreatedAt: now, UpdatedAt: now},
+		),
+	})
+	result, err := ds.AdminImportAccountBackup(ctx, userID, zr, nil)
+	require.NoError(t, err)
+	require.Equal(t, 2, result.Sections["chats"].Created)
+
+	// Select just the column: the shared test schema predates some chat columns.
+	for id, want := range map[uuid.UUID]string{sandboxedID: "sandbox", ordinaryID: "account"} {
+		got, err := ds.dbClient.Chat.Query().Where(entchat.ID(id)).Select(entchat.FieldContextScope).Strings(ctx)
+		require.NoError(t, err)
+		require.Equal(t, []string{want}, got)
+	}
 }

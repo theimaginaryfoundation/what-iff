@@ -5,10 +5,18 @@
 //
 // All sizes are in `rem` so the ramp scales with the browser's root font
 // size and stays readable at 200% zoom (Phase 1 mobile / a11y guard).
+//
+// Use these tokens for every font size: `var(--text-sm)` in SCSS, `text-sm` in
+// templates. Avoid raw px/rem font sizes and Tailwind `text-[…]` arbitrary sizes.
+// `--text-2xs` is the floor for readable text (counters, badges); body and
+// control text should be `--text-xs` or larger. The only exceptions are
+// glyphs inside fixed-size badges and display/hero sizes above the ramp, and
+// those still use rem so they follow the Text size preference.
 
 :root {
   --text-2xs: 0.625rem; //  10px
   --text-xs:  0.75rem;  //  12px
+  --text-compact: 0.8125rem; // 13px: dense rows (thread list, panel cards, chips)
   --text-sm:  0.875rem; //  14px
   --text-base: 1rem;    //  16px
   --text-md:  1.125rem; //  18px
@@ -21,6 +29,31 @@
   --leading-snug:   1.35;
   --leading-normal: 1.5;
   --leading-relaxed: 1.7;
+}
+
+// Text size preference (Settings → Profile → Text size, TextSizeService).
+// Scales the root font size so every rem-based size grows with it. Percentages
+// keep the user's browser default as the base. Breakpoints are in px, so the
+// layout does not change: a tablet stays on the desktop layout, unlike browser
+// zoom, which shrinks the CSS viewport and drops it into the phone layout.
+html[data-text-size='large'] {
+  font-size: 125%;
+}
+
+html[data-text-size='larger'] {
+  font-size: 150%;
+}
+
+// Phones get smaller steps: at 150% a 390px-wide screen fits too little. Portrait phones are
+// under 600px wide (the smallest iPad is 744px); landscape phones are under 500px tall.
+@media (max-width: 599px), (max-height: 499px) and (pointer: coarse) {
+  html[data-text-size='large'] {
+    font-size: 112.5%;
+  }
+
+  html[data-text-size='larger'] {
+    font-size: 125%;
+  }
 }
 
 body {

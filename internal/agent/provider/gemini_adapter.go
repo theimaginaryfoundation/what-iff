@@ -27,6 +27,7 @@ import (
 type GeminiAdapter struct {
 	provider         *GeminiProvider
 	params           openai.ChatCompletionNewParams
+	tools            scopedToolList[openai.ChatCompletionToolUnionParam]
 	logger           *zap.Logger
 	callSeq          int
 	lastRequested    []ToolUse
@@ -38,24 +39,32 @@ type GeminiAdapter struct {
 	// No locking: the adapter is owned by one agent-loop goroutine for the turn
 	// (see the type doc), so this field is written and read by that goroutine only.
 	lastThoughtSignatures map[int64]string
+	// finalText is the last final reply, which ContinueWith records before the next user turn.
+	finalText *string
+	usageLog
+}
+
+// ContinueWith implements Continuer.
+func (a *GeminiAdapter) ContinueWith(text string) {
+	if a.finalText != nil {
+		a.params.Messages = append(a.params.Messages, openai.AssistantMessage(*a.finalText))
+		a.finalText = nil
+	}
+	a.params.Messages = append(a.params.Messages, openai.UserMessage(text))
 }
 
 // NewGeminiAdapter constructs a GeminiAdapter from pre-built params. functionTools
 // are appended (minus any whose name appears in disabledTools). The caller is
 // responsible for messages and model in params. logger may be nil (logging is skipped).
 func NewGeminiAdapter(provider *GeminiProvider, params openai.ChatCompletionNewParams, functionTools []openai.ChatCompletionToolUnionParam, disabledTools map[string]bool, logger *zap.Logger) *GeminiAdapter {
-	for _, t := range functionTools {
-		if t.OfFunction != nil && disabledTools[t.OfFunction.Function.Name] {
-			continue
-		}
-		params.Tools = append(params.Tools, t)
-	}
+	tools := chatCompletionScopedTools(&params, functionTools, disabledTools)
 	if logger == nil {
 		logger = zap.NewNop()
 	}
 	return &GeminiAdapter{
 		provider: provider,
 		params:   params,
+		tools:    tools,
 		logger:   logger,
 	}
 }
@@ -85,6 +94,7 @@ func (a *GeminiAdapter) Call(ctx context.Context) (*GenerateResponse, []ToolUse,
 		)
 		return nil, nil, WrapProviderCallError(models.SafetyViolationProviderGoogle, "Gemini API call failed", err)
 	}
+	a.addUsage(chatCompletionUsage(resp))
 	if len(resp.Choices) == 0 {
 		return nil, nil, fmt.Errorf("Gemini API returned no choices")
 	}
@@ -92,7 +102,9 @@ func (a *GeminiAdapter) Call(ctx context.Context) (*GenerateResponse, []ToolUse,
 	toolUses := normalizeGeminiToolUses(extractChatCompletionToolUses(resp))
 	if len(toolUses) == 0 {
 		a.lastRequested = nil
-		return a.provider.ToGenerateResponse(resp), nil, nil
+		out := a.toGenerateResponse(resp)
+		a.finalText = &out.Text
+		return out, nil, nil
 	}
 
 	a.lastRequested = toolUses
@@ -160,7 +172,23 @@ func (a *GeminiAdapter) ForceFinalResponse(ctx context.Context) (*GenerateRespon
 		)
 		return nil, WrapProviderCallError(models.SafetyViolationProviderGoogle, "Gemini final-response call failed", err)
 	}
-	return a.provider.ToGenerateResponse(resp), nil
+	a.addUsage(chatCompletionUsage(resp))
+	out := a.toGenerateResponse(resp)
+	a.finalText = &out.Text
+	return out, nil
+}
+
+// toGenerateResponse converts a final response, stripping a leading echo of the
+// internal tool-call placeholder when the outbound messages showed it to the model
+// as assistant output (see geminiToolCallContentPlaceholder). The streamed path is
+// filtered in call; this covers non-streamed turns and a streamed turn whose
+// deltas were entirely echo (runGeneration then falls back to this Text).
+func (a *GeminiAdapter) toGenerateResponse(resp *openai.ChatCompletion) *GenerateResponse {
+	out := a.provider.ToGenerateResponse(resp)
+	if geminiMessagesCarryToolCallPlaceholder(a.params.Messages) {
+		out.Text = stripGeminiToolCallEcho(out.Text)
+	}
+	return out
 }
 
 // call streams when a text-delta handler is set, else issues a non-streaming request.
@@ -169,7 +197,18 @@ func (a *GeminiAdapter) ForceFinalResponse(ctx context.Context) (*GenerateRespon
 // in its own raw JSON, so lastThoughtSignatures is cleared there.
 func (a *GeminiAdapter) call(ctx context.Context) (*openai.ChatCompletion, error) {
 	if a.textDeltaHandler != nil {
-		resp, thoughtSignatures, err := a.provider.CallStreaming(ctx, a.params, a.textDeltaHandler)
+		onDelta := a.textDeltaHandler
+		var echo *geminiToolCallEchoFilter
+		if geminiMessagesCarryToolCallPlaceholder(a.params.Messages) {
+			// The model has seen the internal placeholder as its own prior output
+			// and may imitate it; keep any echo out of the user-visible stream.
+			echo = newGeminiToolCallEchoFilter(onDelta)
+			onDelta = echo.HandleDelta
+		}
+		resp, thoughtSignatures, err := a.provider.CallStreaming(ctx, a.params, onDelta)
+		if echo != nil {
+			echo.Flush()
+		}
 		if err != nil {
 			// Do not retain signatures from a failed call.
 			a.lastThoughtSignatures = nil
@@ -201,10 +240,17 @@ func extractChatCompletionToolUses(resp *openai.ChatCompletion) []ToolUse {
 		if tc.Type != "" && tc.Type != "function" {
 			continue
 		}
+		// Some Chat Completions providers send "" (not "{}") for a call with no
+		// arguments; every tool decodes Input as a JSON object, and "" fails that
+		// with "unexpected end of JSON input".
+		args := tc.Function.Arguments
+		if strings.TrimSpace(args) == "" {
+			args = "{}"
+		}
 		uses = append(uses, ToolUse{
 			ID:    tc.ID,
 			Name:  tc.Function.Name,
-			Input: []byte(tc.Function.Arguments),
+			Input: []byte(args),
 		})
 	}
 	return uses
@@ -285,4 +331,15 @@ func summarizeGeminiMessages(messages []openai.ChatCompletionMessageParamUnion) 
 		return ""
 	}
 	return string(b)
+}
+
+// ScopeTools implements ToolScoper.
+// AddChatCompletionTools implements ChatCompletionToolAdder.
+func (a *GeminiAdapter) AddChatCompletionTools(tools []openai.ChatCompletionToolUnionParam) bool {
+	a.tools.add(tools)
+	return true
+}
+
+func (a *GeminiAdapter) ScopeTools(hidden func(name string) bool) {
+	a.params.Tools = a.tools.scope(hidden)
 }

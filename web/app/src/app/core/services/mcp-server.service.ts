@@ -9,7 +9,13 @@ import {
   MCPServer,
   MCPServerFilters,
   CreateMCPServerRequest,
-  UpdateMCPServerRequest
+  UpdateMCPServerRequest,
+  TestMCPServerConnectionRequest,
+  TestMCPServerConnectionResponse,
+  StartMCPServerOAuthRequest,
+  StartMCPServerOAuthResponse,
+  MCPServerOAuthConfigResponse,
+  MCPServerOAuthDiscovery
 } from '../models/mcp-server.model';
 
 @Injectable({
@@ -40,6 +46,29 @@ export class MCPServerService {
 
   updateMCPServer(id: string, request: UpdateMCPServerRequest): Observable<MCPServer> {
     return this.http.put<MCPServer>(`${this.apiUrl}/${id}`, request)
+      .pipe(catchError(this.handleError));
+  }
+
+  testMCPServerConnection(request: TestMCPServerConnectionRequest): Observable<TestMCPServerConnectionResponse> {
+    return this.http.post<TestMCPServerConnectionResponse>(`${this.apiUrl}/test-connection`, request)
+      .pipe(catchError(this.handleError));
+  }
+
+  startOAuth(id: string, request?: StartMCPServerOAuthRequest): Observable<StartMCPServerOAuthResponse> {
+    return this.http.post<StartMCPServerOAuthResponse>(`${this.apiUrl}/${id}/oauth/start`, request || {})
+      .pipe(catchError(this.handleError));
+  }
+
+  /**
+   * Reads how to sign in to an MCP server from the server itself. Errors are passed through as
+   * they came, so the caller can branch on their code (mcp_oauth_not_required and so on).
+   */
+  discoverOAuth(serverUrl: string): Observable<MCPServerOAuthDiscovery> {
+    return this.http.post<MCPServerOAuthDiscovery>(`${this.apiUrl}/oauth/discover`, { server_url: serverUrl });
+  }
+
+  getOAuthConfig(): Observable<MCPServerOAuthConfigResponse> {
+    return this.http.get<MCPServerOAuthConfigResponse>(`${this.apiUrl}/oauth/config`)
       .pipe(catchError(this.handleError));
   }
 

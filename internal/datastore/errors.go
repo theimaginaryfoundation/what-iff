@@ -1,6 +1,9 @@
 package datastore
 
-import "errors"
+import (
+	"errors"
+	"fmt"
+)
 
 // Common errors returned by datastore operations
 var (
@@ -36,6 +39,11 @@ var (
 	ErrAgentJobNotFound     = errors.New("agent job not found")
 	ErrInvalidAgentJob      = errors.New("invalid agent job")
 	ErrInvalidAgentSchedule = errors.New("invalid agent job schedule")
+	// ErrAgentJobNeedsValues wraps a *params.MissingError: the job can't be active or run until
+	// every parameter has a value (ADR 0x044).
+	ErrAgentJobNeedsValues = errors.New("agent job needs parameter values")
+	// ErrAgentJobRepeatRunsDone is what a *RepeatRunsDoneError matches with errors.Is.
+	ErrAgentJobRepeatRunsDone = errors.New("repeat series has already made that many runs")
 
 	// Chat-related errors
 	ErrChatNotFound                            = errors.New("chat not found")
@@ -46,6 +54,20 @@ var (
 
 	// Memory-related errors
 	ErrMemoryNotFound = errors.New("memory not found")
+	// ErrMemoryOutsideChat is returned by a merge or link that was confined to the asking chat's
+	// own memories (WithChatMemoriesOnly) when it names a memory the chat did not create.
+	ErrMemoryOutsideChat = errors.New("memory was not created in this chat")
+	// ErrMemoryIDPrefixAmbiguous is returned when a short memory ID prefix matches more than one
+	// memory. A sandboxed chat treats it like ErrMemoryNotFound so it cannot probe for memories it
+	// may not read.
+	ErrMemoryIDPrefixAmbiguous = errors.New("memory ID prefix is ambiguous")
+	// ErrMemoryScopeMove wraps the reason MoveMemoryScope refused a move (a summary, a thread of
+	// another personality, a sandboxed thread, a missing destination). The wrapped text is meant
+	// for the user.
+	ErrMemoryScopeMove = errors.New("memory cannot be moved there")
+	// ErrMemoryNotArchivable wraps why ArchiveMemory refused an archive (already inactive,
+	// a checkpoint summary, starred by the user). The wrapped text is meant for the model.
+	ErrMemoryNotArchivable = errors.New("memory cannot be archived")
 
 	// Personality-related errors
 	ErrPersonalityNotFound = errors.New("personality not found")
@@ -59,9 +81,15 @@ var (
 
 	// Ritual-related errors
 	ErrRitualNotFound = errors.New("ritual not found")
+	// ErrRitualSlugTaken means another of the owner's skills already has the requested slug.
+	ErrRitualSlugTaken = errors.New("ritual slug already in use")
 
 	// MCP server-related errors
-	ErrMCPServerNotFound = errors.New("mcp server not found")
+	ErrMCPServerNotFound         = errors.New("mcp server not found")
+	ErrMCPOAuthSessionNotFound   = errors.New("mcp oauth session not found")
+	ErrMCPOAuthSessionExpired    = errors.New("mcp oauth session expired")
+	ErrMCPOAuthSessionConsumed   = errors.New("mcp oauth session already consumed")
+	ErrMCPOAuthConnectorNotReady = errors.New("mcp oauth connector is not configured")
 
 	// Webhook token-related errors
 	ErrWebhookTokenNotFound = errors.New("webhook token not found")
@@ -84,3 +112,16 @@ var (
 	ErrUnsupportedAccountBackupVersion  = errors.New("unsupported account backup format version")
 	ErrAccountBackupDefaultModelMissing = errors.New("target user has no default model for account backup import")
 )
+
+// RepeatRunsDoneError is returned when a repeat schedule saved over a series under way asks for no
+// more runs than the series has already made (ADR 0x060).
+type RepeatRunsDoneError struct {
+	Done int
+}
+
+func (e *RepeatRunsDoneError) Error() string {
+	return fmt.Sprintf("this job has already run %d times in its current series; ask for more than %d runs, or pause or delete the job to stop it", e.Done, e.Done)
+}
+
+// Is makes errors.Is(err, ErrAgentJobRepeatRunsDone) hold for any *RepeatRunsDoneError.
+func (e *RepeatRunsDoneError) Is(target error) bool { return target == ErrAgentJobRepeatRunsDone }

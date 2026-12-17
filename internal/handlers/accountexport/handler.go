@@ -8,6 +8,7 @@ package accountexport
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"sync"
 	"time"
@@ -22,6 +23,7 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/agent/embedding"
 	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
 	"github.com/theimaginaryfoundation/what-iff/internal/email"
+	"github.com/theimaginaryfoundation/what-iff/internal/exportlink"
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/handlerutils"
 	"github.com/theimaginaryfoundation/what-iff/internal/middleware"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
@@ -37,9 +39,15 @@ const (
 	// so back-to-back imports (or many concurrent slow uploads) are refused.
 	importCooldown = 10 * time.Minute
 	// bundlePrefix is the S3 key prefix for generated export archives (never served by other flows).
-	bundlePrefix = "exports"
-	// presignTTL is how long the emailed download link stays valid.
-	presignTTL = 24 * time.Hour
+	// Bundles land at exports/{userID}/…; account deletion purges that prefix
+	// (storage.PurgeUserObjects), so the layout is owned by the storage package.
+	bundlePrefix = storage.ExportBundleRoot
+	// presignTTL is how long the emailed download link stays valid, for the account export and
+	// the files export alike. Three days, so a link is still good after a weekend or when a big
+	// export finishes overnight. With download links on (PUBLIC_API_URL) it is the token's expiry;
+	// without, the presigned URL's (S3 allows up to 7 days, though the signing credentials may end
+	// it sooner). Keep the bucket's expiry rule for exports/ comfortably longer than this.
+	presignTTL = 72 * time.Hour
 	// exportJobTimeout bounds a single in-process export build.
 	exportJobTimeout = 30 * time.Minute
 	// importJobTimeout bounds a single in-process account import.
@@ -71,12 +79,34 @@ type Handler struct {
 	limiter       *cooldownLimiter
 	importLimiter *cooldownLimiter
 	imports       chan struct{}
+	// importTimeout bounds one account import, including its wait for a slot (importJobTimeout;
+	// tests shorten it).
+	importTimeout time.Duration
+	// lifecycleCtx is cancelled when the server shuts down; background imports derive from it so
+	// a shutdown interrupts them instead of leaving them running. Nil means Background.
+	lifecycleCtx context.Context
+	// links mints the emailed download links (UseDownloadLinks); nil emails presigned URLs.
+	links *exportlink.Signer
+	// auditor records export activity read by the activity log; ds in production, nil-safe.
+	auditor exportAuditor
+	// files is the files export (POST /account/files-export); nil without a datastore.
+	files *filesExports
 }
 
-// NewHandler builds the handler. openAIKey enables memory-embedding regeneration on import; when
-// empty, memory import is skipped (export is unaffected).
-func NewHandler(ds *datastore.Datastore, logger *zap.Logger, fileStore storage.FileStore, sender email.Sender, openAIKey string) *Handler {
+// exportAuditor is the audit write the download route makes (*datastore.Datastore).
+type exportAuditor interface {
+	AuditAccountExport(ctx context.Context, userID uuid.UUID, action, message string, metadata map[string]any)
+}
+
+// NewHandler builds the handler. openAIConfigured enables memory-embedding regeneration on import;
+// when false, memory import is skipped (export is unaffected). httpClient is the server's shared
+// provider HTTP client (instrumented, and the deny-network transport under a non-vendor
+// LLM_BACKEND), which supplies the key per request, so the client is built without one; nil keeps
+// the SDK default. lifecycleCtx is the server's shutdown context (nil for none): background
+// imports run under it, not under the request that started them, which ends with the response.
+func NewHandler(ds *datastore.Datastore, logger *zap.Logger, fileStore storage.FileStore, sender email.Sender, openAIConfigured bool, httpClient *http.Client, lifecycleCtx context.Context) *Handler {
 	h := &Handler{
+		lifecycleCtx:  lifecycleCtx,
 		ds:            ds,
 		logger:        logger,
 		fileStore:     fileStore,
@@ -84,9 +114,18 @@ func NewHandler(ds *datastore.Datastore, logger *zap.Logger, fileStore storage.F
 		limiter:       newCooldownLimiter(exportCooldown),
 		importLimiter: newCooldownLimiter(importCooldown),
 		imports:       make(chan struct{}, maxConcurrentAccountImports),
+		importTimeout: importJobTimeout,
 	}
-	if openAIKey != "" {
-		client := openai.NewClient(option.WithAPIKey(openAIKey))
+	if ds != nil {
+		h.auditor = ds
+		h.files = newFilesExports(ds)
+	}
+	if openAIConfigured {
+		var opts []option.RequestOption
+		if httpClient != nil {
+			opts = append(opts, option.WithHTTPClient(httpClient))
+		}
+		client := openai.NewClient(opts...)
 		h.oaiClient = &client
 	} else {
 		logger.Warn("account export: OpenAI key not configured — memory import will be skipped")
@@ -99,6 +138,8 @@ func (h *Handler) RegisterRoutes(router *mux.Router) {
 	r := router.PathPrefix("/account").Subrouter()
 	r.HandleFunc("/export", h.EnqueueExport).Methods("POST")
 	r.HandleFunc("/export/{id}", h.GetExport).Methods("GET")
+	r.HandleFunc("/files-export", h.EnqueueFilesExport).Methods("POST")
+	r.HandleFunc("/files-export/{id}", h.GetFilesExport).Methods("GET")
 	r.HandleFunc("/import", h.ImportAccount).Methods("POST")
 	r.HandleFunc("/import/{id}", h.GetImport).Methods("GET")
 	r.HandleFunc("/activity", h.GetActivity).Methods("GET")
@@ -135,7 +176,7 @@ func (h *Handler) GetImport(w http.ResponseWriter, r *http.Request) {
 	}
 	job, err := h.ds.GetJob(r.Context(), userID, id)
 	if err != nil {
-		if ent.IsNotFound(err) {
+		if isJobNotFound(err) {
 			handlerutils.RespondWithError(w, h.logger, http.StatusNotFound, handlerutils.CodeNotSet, "Import not found", err)
 			return
 		}
@@ -213,7 +254,7 @@ func (h *Handler) GetExport(w http.ResponseWriter, r *http.Request) {
 	}
 	job, err := h.ds.GetJob(r.Context(), userID, id)
 	if err != nil {
-		if ent.IsNotFound(err) {
+		if isJobNotFound(err) {
 			handlerutils.RespondWithError(w, h.logger, http.StatusNotFound, handlerutils.CodeNotSet, "Export not found", err)
 			return
 		}
@@ -245,6 +286,12 @@ func (h *Handler) createEmbeddings(ctx context.Context, inputs []string) ([][]fl
 	return embedding.CreateEmbeddings(ctx, h.oaiClient, inputs)
 }
 
+// isJobNotFound reports whether GetJob found no job of the user's with that id. The datastore
+// returns ErrJobNotFound; an ent not-found is accepted too.
+func isJobNotFound(err error) bool {
+	return errors.Is(err, datastore.ErrJobNotFound) || ent.IsNotFound(err)
+}
+
 // cooldownLimiter enforces a per-user minimum interval between export requests.
 type cooldownLimiter struct {
 	mu     sync.Mutex
@@ -271,4 +318,20 @@ func (l *cooldownLimiter) allow(userID uuid.UUID) bool {
 	}
 	l.last[userID] = now
 	return true
+}
+
+// forget drops the user's entry, so their next request is allowed (a failed export is retryable).
+func (l *cooldownLimiter) forget(userID uuid.UUID) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	delete(l.last, userID)
+}
+
+// backgroundContext is the parent for work that outlives the request: the server's lifecycle
+// context, so shutdown reaches it.
+func (h *Handler) backgroundContext() context.Context {
+	if h.lifecycleCtx != nil {
+		return h.lifecycleCtx
+	}
+	return context.Background()
 }

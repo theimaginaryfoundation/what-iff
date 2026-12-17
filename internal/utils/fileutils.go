@@ -93,6 +93,24 @@ var fileTypes = map[string]FileTypeInfo{
 		Extension:     ".md",
 		VectorSupport: true,
 	},
+	// draw.io diagrams (ADR 0x049): plain XML, opened in the embedded draw.io editor. Not indexed:
+	// the XML is mostly geometry and style, not words.
+	".drawio": {
+		ContentType:   "application/vnd.jgraph.mxfile",
+		Extension:     ".drawio",
+		VectorSupport: false,
+	},
+	// Mermaid diagram source: shown drawn in the file workspace, indexed as text.
+	".mermaid": {
+		ContentType:   "text/vnd.mermaid",
+		Extension:     ".mermaid",
+		VectorSupport: true,
+	},
+	".mmd": {
+		ContentType:   "text/vnd.mermaid",
+		Extension:     ".mmd",
+		VectorSupport: true,
+	},
 	".pdf": {
 		ContentType:   "application/pdf",
 		Extension:     ".pdf",
@@ -153,6 +171,36 @@ var fileTypes = map[string]FileTypeInfo{
 		Extension:     ".txt",
 		VectorSupport: true,
 	},
+	".webp": {
+		ContentType:   "image/webp",
+		Extension:     ".webp",
+		VectorSupport: false,
+	},
+	".ipynb": {
+		ContentType:   "application/x-ipynb+json",
+		Extension:     ".ipynb",
+		VectorSupport: false,
+	},
+	".jsonl": {
+		ContentType:   "application/x-ndjson",
+		Extension:     ".jsonl",
+		VectorSupport: true,
+	},
+	".tsv": {
+		ContentType:   "text/tab-separated-values",
+		Extension:     ".tsv",
+		VectorSupport: true,
+	},
+	".yaml": {
+		ContentType:   "application/yaml",
+		Extension:     ".yaml",
+		VectorSupport: true,
+	},
+	".yml": {
+		ContentType:   "application/yaml",
+		Extension:     ".yml",
+		VectorSupport: true,
+	},
 	".xlsx": {
 		ContentType:   "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
 		Extension:     ".xlsx",
@@ -167,6 +215,37 @@ var fileTypes = map[string]FileTypeInfo{
 		ContentType:   "application/zip",
 		Extension:     ".zip",
 		VectorSupport: false,
+	},
+	// Web projects' sources, which the preview compiles in the browser (ADR 0x050 §4).
+	".jsx": {
+		ContentType:   "text/javascript",
+		Extension:     ".jsx",
+		VectorSupport: true,
+	},
+	".mjs": {
+		ContentType:   "text/javascript",
+		Extension:     ".mjs",
+		VectorSupport: true,
+	},
+	".mts": {
+		ContentType:   "application/typescript",
+		Extension:     ".mts",
+		VectorSupport: true,
+	},
+	".tsx": {
+		ContentType:   "application/typescript",
+		Extension:     ".tsx",
+		VectorSupport: true,
+	},
+	".scss": {
+		ContentType:   "text/x-scss",
+		Extension:     ".scss",
+		VectorSupport: true,
+	},
+	".sass": {
+		ContentType:   "text/x-sass",
+		Extension:     ".sass",
+		VectorSupport: true,
 	},
 }
 

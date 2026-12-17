@@ -4,14 +4,19 @@ import { ActivatedRoute, Router } from '@angular/router';
 import { forkJoin } from 'rxjs';
 import { firstValueFrom } from 'rxjs';
 
+import { DEFAULT_THREAD_NAME } from '../../core/models/chat.model';
 import { Ritual, RitualSort } from '../../core/models/ritual.model';
 import { Personality } from '../../core/models/personality.model';
 import { PersonalityService } from '../../core/services/personality.service';
+import { MCPServerService } from '../../core/services/mcp-server.service';
 import { RitualViewService } from '../../core/services/ritual-view.service';
 import { RitualService } from '../../core/services/ritual.service';
 import { ChatService } from '../../core/services/chat.service';
 import { DraftMessageService } from '../../core/services/draft-message.service';
 import { ConfirmationService } from '../../core/services/confirmation.service';
+import { ToolService } from '../../core/services/tool.service';
+import { apiErrorMessage } from '../../core/utils/api-error.helpers';
+import { filenameFromContentDisposition, saveBlobAsFile } from '../../core/utils/download.helpers';
 import {
   parseQueryParams,
   RitualViewFilters,
@@ -22,24 +27,45 @@ import { RitualSelectOption } from './components/ritual-filter-bar.component';
 import { RitualFormComponent, RitualFormSave } from './components/ritual-form.component';
 import { PersonaPickerDialogComponent } from '../personality/picker/persona-picker-dialog.component';
 import { PersonaCoverComponent } from '../personality/picker/persona-cover.component';
-import { BoltIconComponent, ChevDownIconComponent, EditIconComponent, SearchIconComponent, TrashIconComponent } from '../../shared/ui/icons/icons';
+import {
+  BoltIconComponent,
+  ChevDownIconComponent,
+  DownloadIconComponent,
+  EditIconComponent,
+  SearchIconComponent,
+  TrashIconComponent,
+  UploadIconComponent,
+  XIconComponent,
+} from '../../shared/ui/icons/icons';
 import { personalityAccent, personalityAccentSurface } from '../personality/helpers/personality-vm.helpers';
+import { HelpHintComponent } from '../../shared/ui/help-hint/help-hint.component';
+import { TooltipDirective } from '../../shared/ui/tooltip/tooltip.directive';
 
 const NIL_UUID = '00000000-0000-0000-0000-000000000000';
+
+import { EntityMarketplaceOutletComponent } from '../../extensions/entity-marketplace-outlet.component';
+import { MarketplaceBrowseLinkComponent } from '../../extensions/marketplace-browse-link.component';
 
 @Component({
   selector: 'app-rituals-page',
   standalone: true,
   imports: [
     CommonModule,
+    EntityMarketplaceOutletComponent,
+    MarketplaceBrowseLinkComponent,
     RitualFormComponent,
     PersonaPickerDialogComponent,
     PersonaCoverComponent,
     BoltIconComponent,
     ChevDownIconComponent,
+    DownloadIconComponent,
     SearchIconComponent,
     EditIconComponent,
     TrashIconComponent,
+    UploadIconComponent,
+    HelpHintComponent,
+    TooltipDirective,
+    XIconComponent,
   ],
   templateUrl: './rituals-page.component.html',
   styleUrl: './rituals-page.component.scss',
@@ -49,14 +75,22 @@ export class RitualsPageComponent implements OnInit {
   private readonly view = inject(RitualViewService);
   private readonly ritualService = inject(RitualService);
   private readonly personalityService = inject(PersonalityService);
+  private readonly mcpServerService = inject(MCPServerService);
   private readonly chatService = inject(ChatService);
   private readonly draftMessageService = inject(DraftMessageService);
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
   private readonly confirmation = inject(ConfirmationService);
+  private readonly toolService = inject(ToolService);
 
   readonly personalities = signal<RitualSelectOption[]>([]);
+  /** This deployment's tools, offered in the editor for `allowed_tools`. */
+  readonly tools = signal<RitualSelectOption[]>([]);
+  readonly importing = signal(false);
+  /** What the last bundle import did, shown under the header until dismissed. */
+  readonly importNotice = signal<{ title: string; lines: string[]; kind: 'info' | 'danger' } | null>(null);
   readonly personalityRecords = signal<Personality[]>([]);
+  readonly mcpServers = signal<RitualSelectOption[]>([]);
   readonly filters = this.view.filters;
   readonly loading = this.view.loading;
   readonly error = this.view.error;
@@ -67,7 +101,6 @@ export class RitualsPageComponent implements OnInit {
   readonly editorSaving = signal(false);
   readonly editorError = signal<string | null>(null);
   readonly editingRitual = signal<Ritual | null>(null);
-  readonly editingSystem = signal(false);
   readonly creating = signal(false);
   readonly personaPickerOpen = signal(false);
   readonly pendingCallRitual = signal<{ id: string; name: string } | null>(null);
@@ -79,39 +112,9 @@ export class RitualsPageComponent implements OnInit {
   private readonly personalityById = computed(
     () => new Map(this.personalityRecords().map(personality => [personality.id, personality])),
   );
-  readonly allRows = computed(() => {
-    const personalRows = this.view.rituals().map(ritual => toRitualRowVm(ritual, this.personalityNameById(), false));
-    const systemRows = this.view.systemRituals().map(ritual => toRitualRowVm(ritual, this.personalityNameById(), true));
-    return [...systemRows, ...personalRows];
-  });
-  private readonly associationMode = computed<'all' | 'global' | 'personality'>(() => {
-    const filters = this.filters();
-    if (filters.globalOnly) return 'global';
-    const selected = filters.personalityIds.length
-      ? filters.personalityIds
-      : (filters.personalityId.trim() ? [filters.personalityId.trim()] : []);
-    return selected.length > 0 ? 'personality' : 'all';
-  });
-  readonly visibleRows = computed(() => {
-    const rows = this.allRows();
-    const mode = this.associationMode();
-    const query = this.filters().query.trim().toLowerCase();
-    if (mode !== 'all') {
-      return rows.filter(row => !row.isSystem);
-    }
-
-    const systemRows = rows.filter(row => row.isSystem);
-    const personalRows = rows.filter(row => !row.isSystem);
-    const visibleSystemRows = query
-      ? systemRows.filter(row =>
-          row.name.toLowerCase().includes(query) ||
-          row.description.toLowerCase().includes(query) ||
-          row.content.toLowerCase().includes(query),
-        )
-      : systemRows;
-
-    return [...visibleSystemRows, ...personalRows];
-  });
+  readonly visibleRows = computed(() =>
+    this.view.rituals().map(ritual => toRitualRowVm(ritual, this.personalityNameById())),
+  );
 
   ngOnInit(): void {
     forkJoin({
@@ -128,6 +131,16 @@ export class RitualsPageComponent implements OnInit {
       },
     });
 
+    this.mcpServerService.listMCPServers(1, 200).subscribe({
+      next: result => this.mcpServers.set((result.results ?? []).map(server => ({ id: server.id, label: server.name }))),
+      error: () => this.mcpServers.set([]),
+    });
+
+    this.toolService.listTools().subscribe({
+      next: list => this.tools.set((list ?? []).map(tool => ({ id: tool.name, label: tool.name }))),
+      error: () => this.tools.set([]),
+    });
+
     this.route.queryParams.subscribe(params => {
       this.view.applyFilters(parseQueryParams(params));
       if (String(params['create'] ?? '') === '1' && !this.editorOpen()) {
@@ -135,7 +148,6 @@ export class RitualsPageComponent implements OnInit {
         void this.router.navigate([], { queryParams: { create: null }, queryParamsHandling: 'merge', replaceUrl: true });
       }
     });
-    this.view.loadSystemRituals();
   }
 
   onFilterChanged(partial: Partial<RitualViewFilters>): void {
@@ -154,7 +166,6 @@ export class RitualsPageComponent implements OnInit {
     if (ritualId === 'new') {
       this.creating.set(true);
       this.editingRitual.set(null);
-      this.editingSystem.set(false);
       this.editorError.set(null);
       this.editorOpen.set(true);
       return;
@@ -163,18 +174,7 @@ export class RitualsPageComponent implements OnInit {
     const personal = this.view.rituals().find(ritual => ritual.id === ritualId);
     if (personal) {
       this.creating.set(false);
-      this.editingSystem.set(false);
       this.editingRitual.set(personal);
-      this.editorError.set(null);
-      this.editorOpen.set(true);
-      return;
-    }
-
-    const system = this.view.systemRituals().find(ritual => ritual.id === ritualId);
-    if (system) {
-      this.creating.set(false);
-      this.editingSystem.set(true);
-      this.editingRitual.set(system);
       this.editorError.set(null);
       this.editorOpen.set(true);
       return;
@@ -183,7 +183,6 @@ export class RitualsPageComponent implements OnInit {
     this.ritualService.getRitual(ritualId).subscribe({
       next: ritual => {
         this.creating.set(false);
-        this.editingSystem.set(false);
         this.editingRitual.set(ritual);
         this.editorError.set(null);
         this.editorOpen.set(true);
@@ -200,7 +199,6 @@ export class RitualsPageComponent implements OnInit {
     this.editorError.set(null);
     this.editingRitual.set(null);
     this.creating.set(false);
-    this.editingSystem.set(false);
   }
 
   /**
@@ -242,7 +240,7 @@ export class RitualsPageComponent implements OnInit {
     }
 
     const ritual = this.editingRitual();
-    if (!ritual || this.editingSystem()) {
+    if (!ritual) {
       this.editorSaving.set(false);
       return;
     }
@@ -257,6 +255,65 @@ export class RitualsPageComponent implements OnInit {
       error: error => {
         this.editorSaving.set(false);
         this.editorError.set(error instanceof Error ? error.message : 'Failed to save skill');
+      },
+    });
+  }
+
+  /** Imports an Agent Skills bundle (a zip, or a lone SKILL.md) and opens the editor on the result. */
+  onBundleFileChosen(event: Event): void {
+    const input = event.target;
+    if (!(input instanceof HTMLInputElement)) return;
+    const file = input.files?.[0];
+    input.value = ''; // let the same file be chosen again
+    if (!file) return;
+
+    this.importing.set(true);
+    this.importNotice.set(null);
+    this.ritualService.importBundle(file).subscribe({
+      next: result => {
+        this.importing.set(false);
+        this.view.refresh();
+        this.importNotice.set({
+          title: `Imported ${result.ritual.name}`,
+          lines: result.warnings,
+          kind: 'info',
+        });
+        this.creating.set(false);
+        this.editingRitual.set(result.ritual);
+        this.editorError.set(null);
+        this.editorOpen.set(true);
+      },
+      error: err => {
+        this.importing.set(false);
+        this.importNotice.set({
+          title: 'Import failed',
+          lines: [apiErrorMessage(err, 'Could not import that skill. It needs a SKILL.md with a description and instructions.')],
+          kind: 'danger',
+        });
+      },
+    });
+  }
+
+  /** A bundle was imported into the skill open in the editor: show the new text and refresh the list. */
+  onImportedIntoEditor(ritual: Ritual): void {
+    this.editingRitual.set(ritual);
+    this.view.refresh();
+  }
+
+  dismissImportNotice(): void {
+    this.importNotice.set(null);
+  }
+
+  /** Downloads the skill as an Agent Skills zip (`<slug>/SKILL.md`). */
+  exportRitual(row: { id: string; name: string }): void {
+    this.ritualService.exportRitual(row.id).subscribe({
+      next: response => {
+        if (!response.body) return;
+        const fallback = `${row.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'skill'}.zip`;
+        saveBlobAsFile(response.body, filenameFromContentDisposition(response.headers.get('Content-Disposition'), fallback));
+      },
+      error: err => {
+        this.importNotice.set({ title: 'Export failed', lines: [apiErrorMessage(err, 'Could not export that skill.')], kind: 'danger' });
       },
     });
   }
@@ -309,10 +366,21 @@ export class RitualsPageComponent implements OnInit {
     return personalityAccentSurface(this.rowAccent(row));
   }
 
-  rowPersonaLabel(row: { personalityId: string | null; affinityLabel: string; isSystem: boolean }): string {
-    if (row.isSystem) return 'SYSTEM';
+  rowPersonaLabel(row: { personalityId: string | null; affinityLabel: string }): string {
     if (!this.normalizePersonalityId(row.personalityId)) return 'GLOBAL';
     return row.affinityLabel.trim().toUpperCase();
+  }
+
+  /** Tooltip for the scope avatar/label on a skill card. */
+  rowScopeHint(row: { personalityId: string | null }): string {
+    if (!this.normalizePersonalityId(row.personalityId)) return 'Global: works in threads with every personality';
+    return "Works only in this personality's threads";
+  }
+
+  callHint(row: { personalityId: string | null }): string {
+    return this.normalizePersonalityId(row.personalityId)
+      ? 'Start a new thread with this skill ready to send'
+      : 'Pick a personality, then start a new thread with this skill';
   }
 
   async callRitual(row: { id: string; name: string; personalityId: string | null }): Promise<void> {
@@ -341,7 +409,7 @@ export class RitualsPageComponent implements OnInit {
   private async createChatWithSkill(skillName: string, personalityId: string): Promise<void> {
     const ritualInvocation = `/ritual ${skillName}`;
     try {
-      const chat = await firstValueFrom(this.chatService.createChat({ name: 'New Chat', personality_id: personalityId }));
+      const chat = await firstValueFrom(this.chatService.createChat({ name: DEFAULT_THREAD_NAME, personality_id: personalityId }));
       this.draftMessageService.saveDraft(chat.id, ritualInvocation);
       this.chatService.setLastChatId(chat.id);
       await this.router.navigate(['/chat', chat.id]);

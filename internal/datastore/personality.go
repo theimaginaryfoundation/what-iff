@@ -6,6 +6,7 @@ import (
 
 	"github.com/theimaginaryfoundation/what-iff/ent"
 	entchat "github.com/theimaginaryfoundation/what-iff/ent/chat"
+	entfileattachment "github.com/theimaginaryfoundation/what-iff/ent/fileattachment"
 	"github.com/theimaginaryfoundation/what-iff/ent/mood"
 	"github.com/theimaginaryfoundation/what-iff/ent/personality"
 	"github.com/theimaginaryfoundation/what-iff/ent/schema"
@@ -96,8 +97,13 @@ func toPersonalityModel(e *ent.Personality) *models.Personality {
 		AccentColor:            e.AccentColor,
 		ExpressionsEnabled:     e.ExpressionsEnabled,
 		ImageStyle:             e.ImageStyle,
+		TurnSettingValues:      turnSettingsFromEnt(e.ReasoningEffort, e.AgentLoop),
+		ContextDepth:           contextDepthFromEnt(e.ContextDepth),
 		CreatedAt:              e.CreatedAt,
 		UpdatedAt:              e.UpdatedAt,
+	}
+	if e.VoiceModelID != nil && e.Voice != "" {
+		m.Voice = &models.PersonalityVoice{ModelID: *e.VoiceModelID, Voice: e.Voice, Style: e.VoiceStyle, Autoplay: e.VoiceAutoplay}
 	}
 	if e.ThumbnailCircle != nil {
 		m.ThumbnailCircle = &models.PersonalityThumbnailCircle{
@@ -177,7 +183,10 @@ func (d *Datastore) CreatePersonality(ctx context.Context, userID uuid.UUID, per
 		SetScratchpad(personalityModel.Scratchpad).
 		SetUserID(userID).
 		SetExpressionsEnabled(personalityModel.ExpressionsEnabled).
-		SetImageStyle(personalityModel.ImageStyle)
+		SetImageStyle(personalityModel.ImageStyle).
+		SetNillableReasoningEffort(entEffort[personality.ReasoningEffort](personalityModel.ReasoningEffort)).
+		SetNillableAgentLoop(entLoop[personality.AgentLoop](personalityModel.AgentLoop)).
+		SetNillableContextDepth(entContextDepth[personality.ContextDepth](personalityModel.ContextDepth))
 	if personalityModel.CoverImageID != nil {
 		create = create.SetCoverImageID(*personalityModel.CoverImageID)
 	}
@@ -200,6 +209,20 @@ func (d *Datastore) CreatePersonality(ctx context.Context, userID uuid.UUID, per
 			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
 		}
 		return nil, err
+	}
+
+	if card := personalityModel.CharacterCard; card != nil {
+		if _, err := tx.PersonalityCard.Create().
+			SetData(card.Data).
+			SetOmittedFields(card.OmittedFields).
+			SetPersonalityID(entPersonality.ID).
+			Save(ctx); err != nil {
+			d.logger.Error(i18n.T1("create.failed", "Entity", "personality card"), zap.Error(err))
+			if rerr := tx.Rollback(); rerr != nil {
+				d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+			}
+			return nil, err
+		}
 	}
 
 	if personalityModel.CoverImageID != nil {
@@ -377,7 +400,7 @@ func (d *Datastore) ListPersonalities(ctx context.Context, userID uuid.UUID, pag
 	for i, entPersonality := range entPersonalities {
 		personalityIDs[i] = entPersonality.ID
 	}
-	statsByPersonalityID, err := d.personalityUsageStats(ctx, tx, userID, personalityIDs)
+	statsByPersonalityID, err := d.personalityUsageStats(ctx, tx.Chat, userID, personalityIDs)
 	if err != nil {
 		d.logger.Error("failed to query personality usage stats", zap.Error(err))
 		if rerr := tx.Rollback(); rerr != nil {
@@ -409,12 +432,31 @@ func (d *Datastore) ListPersonalities(ctx context.Context, userID uuid.UUID, pag
 	}, nil
 }
 
-func (d *Datastore) personalityUsageStats(ctx context.Context, tx *ent.Tx, userID uuid.UUID, personalityIDs []uuid.UUID) (map[uuid.UUID]models.PersonalityUsageStats, error) {
+// GetPersonalityUsageStats returns the usage stats (non-archived thread count
+// and last-used time) for a single personality owned by userID, computed the
+// same way ListPersonalities computes them for each page entry.
+//
+// GetPersonality deliberately does not include stats: it sits on hot agent
+// paths (every message send) that never read them. HTTP handlers that return a
+// single personality to the client call this to fill models.Personality.Stats.
+func (d *Datastore) GetPersonalityUsageStats(ctx context.Context, userID, personalityID uuid.UUID) (models.PersonalityUsageStats, error) {
+	statsByPersonalityID, err := d.personalityUsageStats(ctx, d.dbClient.Chat, userID, []uuid.UUID{personalityID})
+	if err != nil {
+		return models.PersonalityUsageStats{}, err
+	}
+	// A personality with no (unarchived) chats has no usage: zero stats, not an error.
+	if stats, ok := statsByPersonalityID[personalityID]; ok {
+		return stats, nil
+	}
+	return models.PersonalityUsageStats{}, nil
+}
+
+func (d *Datastore) personalityUsageStats(ctx context.Context, chats *ent.ChatClient, userID uuid.UUID, personalityIDs []uuid.UUID) (map[uuid.UUID]models.PersonalityUsageStats, error) {
 	if len(personalityIDs) == 0 {
 		return personalityUsageStatsFromChats(personalityIDs, nil), nil
 	}
 
-	entChats, err := tx.Chat.Query().
+	entChats, err := chats.Query().
 		Where(
 			entchat.HasOwnerWith(user.ID(userID)),
 			entchat.Archived(false),
@@ -516,41 +558,7 @@ func (d *Datastore) UpdatePersonality(ctx context.Context, userID uuid.UUID, per
 		}
 	}
 
-	// Update personality
-	history := buildScratchpadHistory(currentPersonality.Scratchpad, currentPersonality.ScratchpadHistory)
-
-	update := tx.Personality.UpdateOneID(personalityModel.ID).
-		SetName(personalityModel.Name).
-		SetSystemPrompt(personalityModel.SystemPrompt).
-		SetScratchpad(personalityModel.Scratchpad).
-		SetArchivalModel(personalityModel.ArchivalModel).
-		SetScratchpadUpdatePrompt(personalityModel.ScratchpadUpdatePrompt).
-		SetMemorySearchPrompt(personalityModel.MemorySearchPrompt).
-		SetMemoryWritePrompt(personalityModel.MemoryWritePrompt).
-		SetAutoPinMemories(personalityModel.AutoPinMemories).
-		SetScratchpadHistory(history).
-		SetExpressionsEnabled(personalityModel.ExpressionsEnabled).
-		SetImageStyle(personalityModel.ImageStyle)
-	if personalityModel.AccentColor != nil {
-		update = update.SetAccentColor(*personalityModel.AccentColor)
-	} else {
-		update = update.ClearAccentColor()
-	}
-	if personalityModel.ThumbnailCircle != nil {
-		update = update.SetThumbnailCircle(&schema.PersonalityThumbnailCircle{
-			CX: personalityModel.ThumbnailCircle.CX,
-			CY: personalityModel.ThumbnailCircle.CY,
-			R:  personalityModel.ThumbnailCircle.R,
-		})
-	} else {
-		update = update.ClearThumbnailCircle()
-	}
-	// PUT semantics: an explicit cover_image_id sets it; nil/omitted clears it.
-	if personalityModel.CoverImageID != nil {
-		update = update.SetCoverImageID(*personalityModel.CoverImageID)
-	} else {
-		update = update.ClearCoverImage()
-	}
+	update := applyPersonalityPut(tx.Personality.UpdateOneID(personalityModel.ID), currentPersonality, personalityModel)
 
 	entPersonality, err := update.Save(ctx)
 
@@ -583,6 +591,53 @@ func (d *Datastore) UpdatePersonality(ctx context.Context, userID uuid.UUID, per
 	}
 
 	return toPersonalityModel(entPersonality), nil
+}
+
+// applyPersonalityPut sets everything a personality PUT replaces, for both update paths
+// (UpdatePersonality and UpdatePersonalityWithPromptHistory), so the two cannot drift: the
+// editable fields, the scratchpad history, the turn settings and context depth (nil clears;
+// the handler keeps a stored value the client omitted), the accent colour, the thumbnail and
+// the cover image.
+func applyPersonalityPut(update *ent.PersonalityUpdateOne, current *ent.Personality, personalityModel models.Personality) *ent.PersonalityUpdateOne {
+	history := buildScratchpadHistory(current.Scratchpad, current.ScratchpadHistory)
+	update = update.
+		SetName(personalityModel.Name).
+		SetSystemPrompt(personalityModel.SystemPrompt).
+		SetScratchpad(personalityModel.Scratchpad).
+		SetArchivalModel(personalityModel.ArchivalModel).
+		SetScratchpadUpdatePrompt(personalityModel.ScratchpadUpdatePrompt).
+		SetMemorySearchPrompt(personalityModel.MemorySearchPrompt).
+		SetMemoryWritePrompt(personalityModel.MemoryWritePrompt).
+		SetAutoPinMemories(personalityModel.AutoPinMemories).
+		SetScratchpadHistory(history).
+		SetExpressionsEnabled(personalityModel.ExpressionsEnabled).
+		SetImageStyle(personalityModel.ImageStyle)
+	applyTurnSettings[personality.ReasoningEffort, personality.AgentLoop](update, personalityModel.TurnSettingValues)
+	if d := models.NormalizedContextDepth(personalityModel.ContextDepth); d != nil {
+		update = update.SetContextDepth(personality.ContextDepth(*d))
+	} else {
+		update = update.ClearContextDepth()
+	}
+	if personalityModel.AccentColor != nil {
+		update = update.SetAccentColor(*personalityModel.AccentColor)
+	} else {
+		update = update.ClearAccentColor()
+	}
+	if personalityModel.ThumbnailCircle != nil {
+		update = update.SetThumbnailCircle(&schema.PersonalityThumbnailCircle{
+			CX: personalityModel.ThumbnailCircle.CX,
+			CY: personalityModel.ThumbnailCircle.CY,
+			R:  personalityModel.ThumbnailCircle.R,
+		})
+	} else {
+		update = update.ClearThumbnailCircle()
+	}
+	if personalityModel.CoverImageID != nil {
+		update = update.SetCoverImageID(*personalityModel.CoverImageID)
+	} else {
+		update = update.ClearCoverImage()
+	}
+	return update
 }
 
 // UpdatePersonalityScratchpad updates the scratchpad of a personality
@@ -692,6 +747,15 @@ func (d *Datastore) DeletePersonality(ctx context.Context, userID, id uuid.UUID)
 			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
 		}
 		return ErrPersonalityNotFound
+	}
+
+	// The cascade removes the personality's files and their comment sets: hand those to copies elsewhere.
+	if err := handOverCopiesOf(ctx, tx, userID, entfileattachment.HasPersonalityWith(personality.ID(id))); err != nil {
+		d.logger.Error("failed to hand a personality's files' comments to their copies", zap.Error(err))
+		if rerr := tx.Rollback(); rerr != nil {
+			d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+		}
+		return err
 	}
 
 	// Delete personality

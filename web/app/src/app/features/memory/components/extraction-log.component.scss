@@ -1,0 +1,151 @@
+:host {
+  display: block;
+}
+
+.extraction-log {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+
+  &__head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.5rem;
+  }
+
+  &__title {
+    margin: 0;
+    font-size: 0.8125rem;
+    font-weight: 700;
+    color: var(--color-text-primary);
+  }
+
+  &__run {
+    font-size: 0.75rem;
+    color: var(--color-text-secondary);
+
+    &--warn {
+      color: var(--color-warning);
+    }
+  }
+
+  &__model {
+    font-size: 0.6875rem;
+    color: var(--color-text-secondary);
+    font-family: var(--font-mono, ui-monospace, monospace);
+  }
+
+  &__outcome,
+  &__error,
+  &__empty {
+    margin: 0;
+    font-size: 0.8125rem;
+  }
+
+  &__outcome {
+    color: var(--color-text-primary);
+  }
+
+  &__error {
+    color: var(--color-warning);
+  }
+
+  &__empty {
+    color: var(--color-text-secondary);
+  }
+
+  &__entries {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.375rem;
+  }
+}
+
+.extraction-entry {
+  display: grid;
+  grid-template-columns: 1.5rem 5.5rem 1fr;
+  align-items: start;
+  gap: 0.5rem;
+  border-radius: 0.75rem;
+  border: 1px solid var(--color-border-base);
+  padding: 0.5rem 0.625rem;
+  font-size: 0.8125rem;
+
+  &--failed {
+    border-style: dashed;
+  }
+
+  &[data-kind="intent"],
+  &[data-kind="note"],
+  &[data-kind="skip"] {
+    background: color-mix(in srgb, var(--color-text-secondary) 6%, transparent);
+  }
+
+  &__round {
+    font-size: 0.6875rem;
+    font-weight: 600;
+    color: var(--color-text-secondary);
+    text-align: center;
+    line-height: 1.6;
+  }
+
+  &__label {
+    font-size: 0.6875rem;
+    font-weight: 700;
+    border-radius: 999px;
+    padding: 0.0625rem 0.5rem;
+    background: color-mix(in srgb, var(--color-text-secondary) 15%, transparent);
+    color: var(--color-text-primary);
+    justify-self: start;
+  }
+
+  &__body {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    min-width: 0;
+  }
+
+  &__summary,
+  &__before,
+  &__error {
+    margin: 0;
+    overflow-wrap: anywhere;
+  }
+
+  &__summary {
+    color: var(--color-text-primary);
+  }
+
+  &__before {
+    color: var(--color-text-secondary);
+
+    span {
+      font-weight: 600;
+    }
+  }
+
+  &__error {
+    color: var(--color-warning);
+  }
+
+  &__links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
+
+  &__link {
+    font-size: 0.75rem;
+    color: var(--color-accent, var(--color-text-primary));
+    background: none;
+    border: none;
+    padding: 0;
+    cursor: pointer;
+    text-decoration: underline;
+  }
+}

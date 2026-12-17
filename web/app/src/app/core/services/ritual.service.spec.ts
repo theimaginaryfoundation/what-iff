@@ -32,72 +32,57 @@ describe('RitualService', () => {
         expect(service).toBeTruthy();
     });
 
-    describe('listSystemRituals', () => {
-        const mockRituals: Ritual[] = [
-            {
-                id: 'ritual-1',
-                name: 'Generate image',
-                description: 'Generate an image from the conversation.',
-                content: '',
-                hotkeys: '',
-                personality_id: null,
-                created_at: '2024-01-01T00:00:00Z',
-                updated_at: '2024-01-01T00:00:00Z'
-            }
-        ];
+    describe('import and export', () => {
+        it('posts the bundle as multipart with the personality when given', () => {
+            const file = new File(['---\nname: x\n---'], 'x.zip', { type: 'application/zip' });
+            service.importBundle(file, 'personality-1').subscribe();
 
-        it('should return rituals when API returns a plain array', () => {
-            service.listSystemRituals().subscribe((rituals) => {
-                expect(rituals).toEqual(mockRituals);
+            const req = httpMock.expectOne(`${environment.apiUrl}/ritual/import`);
+            expect(req.request.method).toBe('POST');
+            const body = req.request.body as FormData;
+            expect(body.get('file')).toBeInstanceOf(File);
+            expect(body.get('personality_id')).toBe('personality-1');
+            req.flush({ ritual: {}, warnings: [], files_imported: 0, files_kept: false, connectors_linked: [], connectors_missing: [] });
+        });
+
+        it('omits personality_id when none is given', () => {
+            service.importBundle(new File(['x'], 'SKILL.md')).subscribe();
+            const req = httpMock.expectOne(`${environment.apiUrl}/ritual/import`);
+            expect((req.request.body as FormData).has('personality_id')).toBe(false);
+            req.flush({ ritual: {}, warnings: [], files_imported: 0, files_kept: false, connectors_linked: [], connectors_missing: [] });
+        });
+
+        it('imports into an existing skill when asked', () => {
+            service.importBundle(new File(['x'], 'SKILL.md'), null, 'ritual-9').subscribe();
+            const req = httpMock.expectOne(`${environment.apiUrl}/ritual/import`);
+            expect((req.request.body as FormData).get('ritual_id')).toBe('ritual-9');
+            req.flush({ ritual: {}, warnings: [], files_imported: 2, files_kept: false, connectors_linked: [], connectors_missing: [] });
+        });
+
+        it('lists, uploads and deletes bundle files', () => {
+            service.listSkillFiles('ritual-1').subscribe();
+            httpMock.expectOne(`${environment.apiUrl}/ritual/ritual-1/files`).flush([]);
+
+            service.uploadSkillFile('ritual-1', new File(['ref'], 'FORMS.md'), 'references/FORMS.md').subscribe();
+            const upload = httpMock.expectOne(`${environment.apiUrl}/ritual/ritual-1/files`);
+            expect(upload.request.method).toBe('POST');
+            expect((upload.request.body as FormData).get('path')).toBe('references/FORMS.md');
+            upload.flush({ id: 'f1', path: 'references/FORMS.md', file_type: 'text/markdown', folder: 'skills/x/references', name: 'FORMS.md', created_at: '' });
+
+            service.deleteSkillFile('ritual-1', 'f1').subscribe();
+            const del = httpMock.expectOne(`${environment.apiUrl}/ritual/ritual-1/files/f1`);
+            expect(del.request.method).toBe('DELETE');
+            del.flush(null);
+        });
+
+        it('fetches the export as a blob response', () => {
+            service.exportRitual('ritual-1').subscribe(res => {
+                expect(res.headers.get('Content-Disposition')).toContain('pdf-forms.zip');
             });
-
-            const req = httpMock.expectOne(`${environment.apiUrl}/ritual/system`);
+            const req = httpMock.expectOne(`${environment.apiUrl}/ritual/ritual-1/export`);
             expect(req.request.method).toBe('GET');
-            req.flush(mockRituals);
-        });
-
-        it('should unwrap results when API returns a paginated envelope', () => {
-            service.listSystemRituals().subscribe((rituals) => {
-                expect(rituals).toEqual(mockRituals);
-            });
-
-            const req = httpMock.expectOne(`${environment.apiUrl}/ritual/system`);
-            expect(req.request.method).toBe('GET');
-            req.flush({ results: mockRituals, total_count: 1, page: 1 });
-        });
-    });
-
-    describe('assignSystemRitualHotkey', () => {
-        it('should PUT binding with hotkeys', () => {
-            service.assignSystemRitualHotkey('ritual-1', 'ctrl+shift+r').subscribe();
-
-            const req = httpMock.expectOne(`${environment.apiUrl}/ritual/ritual-1/binding`);
-            expect(req.request.method).toBe('PUT');
-            expect(req.request.body).toEqual({ hotkeys: 'ctrl+shift+r' });
-            req.flush({});
-        });
-    });
-
-    describe('deleteSystemRitualHotkey', () => {
-        it('should DELETE binding', () => {
-            service.deleteSystemRitualHotkey('ritual-1').subscribe();
-
-            const req = httpMock.expectOne(`${environment.apiUrl}/ritual/ritual-1/binding`);
-            expect(req.request.method).toBe('DELETE');
-            req.flush(null);
-        });
-    });
-
-    describe('getSystemRitualBinding', () => {
-        it('should GET binding', () => {
-            const mockBinding = { hotkeys: 'ctrl+shift+r' };
-            service.getSystemRitualBinding('ritual-1').subscribe((res) => {
-                expect(res).toEqual(mockBinding);
-            });
-
-            const req = httpMock.expectOne(`${environment.apiUrl}/ritual/ritual-1/binding`);
-            expect(req.request.method).toBe('GET');
-            req.flush(mockBinding);
+            expect(req.request.responseType).toBe('blob');
+            req.flush(new Blob(['zip']), { headers: { 'Content-Disposition': 'attachment; filename="pdf-forms.zip"' } });
         });
     });
 

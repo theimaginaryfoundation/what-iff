@@ -20,15 +20,23 @@
   } @else if (memory(); as currentMemory) {
     @if (currentMemory.status === "inactive") {
       <p class="rounded-2xl border border-warning/40 bg-warning/10 p-4 text-sm text-text-primary" role="status">
-        This memory is archived or was merged away. It is excluded from retrieval until restored.
+        @if (currentMemory.archived_at) {
+          An agent archived this memory on {{ currentMemory.archived_at | date: "medium" }}; Merge history has its reason.
+          It is excluded from retrieval until restored.
+        } @else {
+          This memory is archived or was merged away. It is excluded from retrieval until restored.
+        }
       </p>
       <article class="rounded-2xl border border-border-base bg-surface-card p-4">
         <h1 class="text-base font-semibold text-text-primary">Archived memory</h1>
-        <p class="mt-3 whitespace-pre-wrap text-sm text-text-primary">{{ currentMemory.content }}</p>
+        <p class="mt-3 whitespace-pre-wrap text-sm text-text-primary"><app-entity-link-text [text]="currentMemory.content" /></p>
         <p class="mt-3 text-sm text-text-secondary">
-          {{ currentMemory.level }} · Created {{ currentMemory.created_at | date: "medium" }} · Updated
+          {{ levelLabel(currentMemory.level) }} · Created {{ currentMemory.created_at | date: "medium" }} · Updated
           {{ currentMemory.updated_at | date: "medium" }}
         </p>
+        <div class="mt-2 flex flex-wrap gap-2">
+          <app-memory-provenance-badge [provenance]="currentMemory.provenance" [speaker]="currentMemory.source_speaker" />
+        </div>
       </article>
       <div class="flex gap-2">
         <button
@@ -68,20 +76,26 @@
           <dl class="mt-2 space-y-2 text-text-secondary">
             <div>
               <dt class="font-medium text-text-primary">Level</dt>
-              <dd>{{ currentMemory.level }}</dd>
+              <dd><span [uiTooltip]="levelHint(currentMemory.level)">{{ levelLabel(currentMemory.level) }}</span></dd>
             </div>
             <div>
-              <dt class="font-medium text-text-primary">Type</dt>
-              <dd>{{ currentMemory.type }}</dd>
+              <dt class="font-medium text-text-primary">Source</dt>
+              <dd>
+                @if (currentMemory.provenance === 'external') {
+                  <app-memory-provenance-badge [provenance]="currentMemory.provenance" [speaker]="currentMemory.source_speaker" />
+                } @else {
+                  Yours
+                }
+              </dd>
             </div>
             <div>
               <dt class="font-medium text-text-primary">Confidence</dt>
-              <dd>{{ currentMemory.confidence | number: "1.2-2" }}</dd>
+              <dd><span [uiTooltip]="confidenceHint">{{ currentMemory.confidence | percent }}</span></dd>
             </div>
             @if (currentMemory.chain_metadata; as chain) {
               <div>
                 <dt class="font-medium text-text-primary">Verified count</dt>
-                <dd>{{ chain.duplicate_count }}</dd>
+                <dd><span [uiTooltip]="verifiedHint">{{ chain.duplicate_count }}</span></dd>
               </div>
               @if (chain.verified_timestamps_first?.length) {
                 <div>
@@ -97,8 +111,16 @@
               }
             }
             <div>
-              <dt class="font-medium text-text-primary">Merge log</dt>
-              <dd><a routerLink="/memories/merge-history" class="text-accent hover:underline">View history</a></dd>
+              <dt class="font-medium text-text-primary">Merge history</dt>
+              <dd>
+                <a
+                  routerLink="/memories"
+                  [queryParams]="{ tab: 'merge-history' }"
+                  class="text-accent hover:underline"
+                  uiTooltip="Automatic merges and links between memories"
+                  >View history</a
+                >
+              </dd>
             </div>
             <div>
               <dt class="font-medium text-text-primary">Created</dt>

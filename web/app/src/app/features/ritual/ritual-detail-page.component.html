@@ -1,5 +1,5 @@
 <section class="mx-auto flex w-full max-w-6xl flex-col gap-4 p-4 md:p-6">
-  <header>
+  <header class="max-lg:pl-10">
     <button
       type="button"
       class="rounded-lg border border-border-base px-3 py-2 text-sm text-text-secondary hover:text-text-primary"
@@ -19,17 +19,22 @@
   } @else {
     <div class="grid gap-4 lg:grid-cols-[1fr_300px]">
       <div class="rounded-2xl border border-border-base bg-surface-card p-4">
-        <h1 class="mb-4 text-xl font-semibold text-text-primary">
-          {{ creating() ? 'Create skill' : (isSystem() ? 'System skill' : 'Edit skill') }}
-        </h1>
+        <div class="mb-4 flex flex-wrap items-center gap-2">
+          <h1 class="text-xl font-semibold text-text-primary">
+            {{ creating() ? 'Create skill' : 'Edit skill' }}
+          </h1>
+          @if (ritual() && !creating()) {
+            <app-entity-marketplace-outlet kind="skill" [entityId]="ritual()!.id" />
+          }
+        </div>
 
         <app-ritual-form
           [ritual]="ritual()"
           [personalities]="personalities()"
+          [mcpServers]="mcpServers()"
           [saving]="saving()"
           [deleting]="deleting()"
           [creating]="creating()"
-          [isSystem]="isSystem()"
           [error]="error()"
           (cancel)="goBack()"
           (save)="save($event)" />
@@ -37,9 +42,10 @@
 
       <aside class="space-y-4">
         <section class="rounded-2xl border border-border-base bg-surface-card p-4 text-sm">
-          <h2 class="font-semibold text-text-primary">Chat preview context</h2>
+          <h2 class="font-semibold text-text-primary">Thread preview</h2>
+          <p class="mt-1 text-xs text-text-muted">Check whether this skill can be called in one of your threads.</p>
           <label class="mt-2 block text-xs text-text-secondary">
-            Chat
+            Thread
             <select
               class="mt-1 w-full rounded-xl border border-border-base bg-surface-base px-3 py-2 text-sm text-text-primary"
               [ngModel]="selectedChatId()"

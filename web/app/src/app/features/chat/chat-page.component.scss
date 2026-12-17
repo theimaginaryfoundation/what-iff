@@ -351,6 +351,20 @@ h1 {
   width: 100%;
 }
 
+.chat-page__summary-row {
+  align-items: center;
+  background: var(--color-surface-muted);
+  border-bottom: 1px solid var(--color-border-base);
+  display: flex;
+  padding-inline-end: 0.625rem;
+}
+
+.chat-page__summary-row .chat-page__summary-bar {
+  border-bottom: 0;
+  flex: 1;
+  min-width: 0;
+}
+
 .chat-page__summary-label {
   color: var(--color-accent);
   font-size: 0.625rem;
@@ -435,6 +449,36 @@ h1 {
   margin: 0.1875rem 0 0;
 }
 
+.chat-page__summary-log {
+  align-items: center;
+  background: transparent;
+  border: 0;
+  border-radius: 0.375rem;
+  color: var(--color-text-muted);
+  cursor: pointer;
+  display: inline-flex;
+  justify-content: center;
+  margin-inline-end: 0.25rem;
+  padding: 0.25rem;
+
+  &:hover,
+  &:focus-visible {
+    color: var(--color-text-primary);
+  }
+}
+
+.chat-page__summary-modal-log {
+  background: transparent;
+  border: 1px solid var(--color-border-base);
+  border-radius: 0.375rem;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  font-size: 0.75rem;
+  margin-inline-start: auto;
+  padding: 0.25rem 0.5rem;
+  white-space: nowrap;
+}
+
 .chat-page__summary-modal-close {
   align-items: center;
   background: transparent;
@@ -466,10 +510,52 @@ h1 {
 .chat-page__conversation-column {
   display: grid;
   flex: 1;
+  // One column, never wider than the screen. Without it the implicit column took the composer's
+  // min-content width, so at a larger text size on a phone the send button went off-screen.
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr) auto auto auto;
   height: 100%;
   min-width: 0;
   position: relative;
+}
+
+// Floating status while jumping to a bookmark — sits over the top of the message list so it's
+// visible wherever the reader currently is, then clears on arrival or reports a failure.
+.chat-page__jump-toast {
+  align-items: center;
+  background: var(--color-surface-raised, var(--color-surface-base));
+  border: 1px solid var(--color-border-base);
+  border-radius: 999px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.24);
+  color: var(--color-text-primary);
+  display: inline-flex;
+  font-size: 0.8rem;
+  font-weight: 600;
+  gap: 0.5rem;
+  left: 50%;
+  padding: 0.4rem 0.85rem;
+  position: absolute;
+  top: 0.75rem;
+  transform: translateX(-50%);
+  z-index: 25;
+}
+
+.chat-page__jump-spinner {
+  animation: chat-page-jump-spin 0.7s linear infinite;
+  border: 2px solid color-mix(in srgb, var(--color-accent) 30%, transparent);
+  border-radius: 50%;
+  border-top-color: var(--color-accent);
+  display: inline-block;
+  height: 0.85rem;
+  width: 0.85rem;
+}
+
+@keyframes chat-page-jump-spin {
+  to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chat-page__jump-spinner { animation-duration: 1.6s; }
 }
 
 .chat-page__context-rail {
@@ -577,5 +663,14 @@ h1 {
   .chat-page__personality-avatar-main {
     height: 2.25rem;
     width: 2.25rem;
+  }
+}
+
+// The context rail floats over the conversation column's right edge, centred vertically. A tall
+// command panel reaches its band, so keep the panel clear of it while the rail shows (it is hidden
+// below 1024px).
+@media (min-width: 1024px) {
+  .chat-page__conversation-column app-chat-command-panel-host {
+    padding-right: 2.5rem;
   }
 }

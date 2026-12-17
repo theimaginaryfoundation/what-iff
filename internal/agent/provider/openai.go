@@ -6,9 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/openai/openai-go/v3"
+	"github.com/openai/openai-go/v3/option"
 	"github.com/openai/openai-go/v3/responses"
 	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
@@ -43,22 +43,38 @@ func (a *OpenAIProvider) zapLog() *zap.Logger {
 	return zap.NewNop()
 }
 
-// responsesNew is the single entry point for Responses API HTTP calls; records token usage metrics.
-func (c *OpenAIProvider) responsesNew(ctx context.Context, params responses.ResponseNewParams) (*responses.Response, error) {
-	resp, err := c.oaiClient.Responses.New(ctx, params)
+// responsesNew is the single entry point for Responses API HTTP calls; records token usage
+// (and content-filter blocks) on call, which callWithRetry owns and ends.
+func (c *OpenAIProvider) responsesNew(ctx context.Context, params responses.ResponseNewParams, call *genAICall) (*responses.Response, error) {
+	resp, err := c.oaiClient.Responses.New(ctx, params, option.WithMaxRetries(sdkNoRetries))
 	if err != nil {
 		return nil, err
 	}
-	recordProviderTokenUsage(ctx, c.tel, resp.Usage.InputTokens, resp.Usage.OutputTokens)
+	recordResponsesOutcome(call, resp)
 	return resp, nil
 }
 
+// recordResponsesOutcome records a successful Responses API response's token usage, and a
+// safety block when the response was cut off by the content filter.
+func recordResponsesOutcome(call *genAICall, resp *responses.Response) {
+	call.recordUsage(responsesUsage(resp.Usage))
+	if resp.IncompleteDetails.Reason == "content_filter" {
+		call.blocked()
+	}
+}
+
+// responsesNewStreaming streams one Responses API attempt. call (may be nil) gets the
+// attempt's time to first token and, on success, its token usage.
 func (c *OpenAIProvider) responsesNewStreaming(
 	ctx context.Context,
 	params responses.ResponseNewParams,
 	onTextDelta func(delta string),
+	onReasoningDelta func(delta string),
+	call *genAICall,
 ) (*responses.Response, bool, error) {
-	stream := c.oaiClient.Responses.NewStreaming(ctx, params)
+	call.beginAttempt()
+	summaryParts := 0
+	stream := c.oaiClient.Responses.NewStreaming(ctx, params, option.WithMaxRetries(sdkNoRetries))
 	defer stream.Close()
 
 	var finalResp *responses.Response
@@ -73,6 +89,21 @@ func (c *OpenAIProvider) responsesNewStreaming(
 			}
 			if ev.Delta != "" {
 				deltaEmitted = true
+				call.firstToken()
+			}
+		case "response.reasoning_summary_part.added":
+			// Summary parts read as paragraphs, matching ExtractOpenAIReasoningSummary.
+			if summaryParts > 0 && onReasoningDelta != nil {
+				onReasoningDelta("\n\n")
+			}
+			summaryParts++
+		case "response.reasoning_summary_text.delta", "response.reasoning_text.delta":
+			if ev.Delta != "" {
+				call.firstToken()
+			}
+			// Only summaries are shown: raw reasoning text is not requested or displayed.
+			if ev.Type == "response.reasoning_summary_text.delta" && onReasoningDelta != nil && ev.Delta != "" {
+				onReasoningDelta(ev.Delta)
 			}
 		case "response.completed":
 			resp := ev.AsResponseCompleted().Response
@@ -94,14 +125,16 @@ func (c *OpenAIProvider) responsesNewStreaming(
 				zap.Bool("delta_emitted", deltaEmitted))
 		case "response.failed":
 			resp := ev.AsResponseFailed().Response
-			return nil, deltaEmitted, fmt.Errorf(
+			return nil, deltaEmitted, withStreamStatus(fmt.Errorf(
 				"openai responses stream failed: %s (code %q, response_id %q)",
-				strings.TrimSpace(resp.Error.Message), string(resp.Error.Code), resp.ID)
+				strings.TrimSpace(resp.Error.Message), string(resp.Error.Code), resp.ID),
+				openAIStreamErrorStatus(string(resp.Error.Code)))
 		case "error":
 			errEv := ev.AsError()
-			return nil, deltaEmitted, fmt.Errorf(
+			return nil, deltaEmitted, withStreamStatus(fmt.Errorf(
 				"openai responses stream error: %s (code %q, param %q)",
-				strings.TrimSpace(errEv.Message), errEv.Code, errEv.Param)
+				strings.TrimSpace(errEv.Message), errEv.Code, errEv.Param),
+				openAIStreamErrorStatus(errEv.Code))
 		}
 	}
 
@@ -123,14 +156,14 @@ func (c *OpenAIProvider) responsesNewStreaming(
 			"openai responses stream ended without a terminal event (no response.completed/incomplete/failed/error); likely a truncated or dropped stream (delta_emitted=%t)",
 			deltaEmitted)
 	}
-	recordProviderTokenUsage(ctx, c.tel, finalResp.Usage.InputTokens, finalResp.Usage.OutputTokens)
+	recordResponsesOutcome(call, finalResp)
 	return finalResp, deltaEmitted, nil
 }
 
 // CallWithRetry implements retry logic for API calls using the Responses API
 func (c *OpenAIProvider) CallWithRetry(ctx context.Context, params responses.ResponseNewParams) (*responses.Response, error) {
-	return c.callWithRetry(ctx, func(ctx context.Context, params responses.ResponseNewParams) (*responses.Response, bool, error) {
-		resp, err := c.responsesNew(ctx, params)
+	return c.callWithRetry(ctx, func(ctx context.Context, params responses.ResponseNewParams, call *genAICall) (*responses.Response, bool, error) {
+		resp, err := c.responsesNew(ctx, params, call)
 		return resp, false, err
 	}, params)
 }
@@ -143,73 +176,58 @@ func (c *OpenAIProvider) CallWithRetryStreaming(
 	params responses.ResponseNewParams,
 	onTextDelta func(delta string),
 ) (*responses.Response, error) {
-	return c.callWithRetry(ctx, func(ctx context.Context, params responses.ResponseNewParams) (*responses.Response, bool, error) {
-		return c.responsesNewStreaming(ctx, params, onTextDelta)
+	return c.callWithRetry(ctx, func(ctx context.Context, params responses.ResponseNewParams, call *genAICall) (*responses.Response, bool, error) {
+		return c.responsesNewStreaming(ctx, params, onTextDelta, nil, call)
 	}, params)
 }
 
-func (c *OpenAIProvider) callWithRetry(
+// CallWithRetryStreamingReasoning is CallWithRetryStreaming that also streams reasoning
+// summaries to reasoning (when a reasoning effort asked for them; ADR 0x026). A retried
+// attempt that had streamed reasoning first fires OnReset, as on the Claude path.
+func (c *OpenAIProvider) CallWithRetryStreamingReasoning(
 	ctx context.Context,
-	caller func(context.Context, responses.ResponseNewParams) (*responses.Response, bool, error),
 	params responses.ResponseNewParams,
+	onTextDelta func(delta string),
+	reasoning ReasoningStream,
 ) (*responses.Response, error) {
-	const maxRetries = 3
-	rateLimitWaitTimes := []time.Duration{65 * time.Second, 100 * time.Second, 135 * time.Second}
-	serverErrorWaitTimes := []time.Duration{5 * time.Second, 30 * time.Second, 60 * time.Second}
-
-	for attempt := 0; attempt < maxRetries; attempt++ {
-		resp, streamedAnyDelta, err := caller(ctx, params)
-		if err != nil {
-			if isRateLimitError(err) {
-				waitTime := rateLimitWaitTimes[attempt]
-				if attempt < maxRetries-1 {
-					if streamedAnyDelta {
-						return nil, err
-					}
-					c.zapLog().Warn("openai rate limited; retrying",
-						zap.Int("attempt", attempt+1),
-						zap.Int("max_retries", maxRetries),
-						zap.Duration("wait", waitTime),
-						zap.Error(err))
-					if waitErr := waitForRetry(ctx, waitTime); waitErr != nil {
-						return nil, waitErr
-					}
-					continue
-				}
-			} else if isServerError(err) {
-				waitTime := serverErrorWaitTimes[attempt]
-				if attempt < maxRetries-1 {
-					if streamedAnyDelta {
-						return nil, err
-					}
-					c.zapLog().Warn("openai server error; retrying",
-						zap.Int("attempt", attempt+1),
-						zap.Int("max_retries", maxRetries),
-						zap.Duration("wait", waitTime),
-						zap.Error(err))
-					if waitErr := waitForRetry(ctx, waitTime); waitErr != nil {
-						return nil, waitErr
-					}
-					continue
-				}
-			}
-			return nil, err
-		}
-		return resp, nil
-	}
-
-	return nil, fmt.Errorf("failed after %d attempts due to OpenAI API issues", maxRetries)
+	onReasoning, beforeAttempt := retryAwareThinking(reasoning)
+	return c.callWithRetry(ctx, func(ctx context.Context, params responses.ResponseNewParams, call *genAICall) (*responses.Response, bool, error) {
+		beforeAttempt()
+		return c.responsesNewStreaming(ctx, params, onTextDelta, onReasoning, call)
+	}, params)
 }
 
-func waitForRetry(ctx context.Context, d time.Duration) error {
-	timer := time.NewTimer(d)
-	defer timer.Stop()
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-timer.C:
-		return nil
+// ExtractOpenAIReasoningSummary returns the reasoning summaries in a Responses API response,
+// one paragraph per summary part. Empty when none were requested or returned.
+func ExtractOpenAIReasoningSummary(resp *responses.Response) string {
+	if resp == nil {
+		return ""
 	}
+	var parts []string
+	for _, item := range resp.Output {
+		if item.Type != "reasoning" {
+			continue
+		}
+		for _, s := range item.AsReasoning().Summary {
+			if t := strings.TrimSpace(s.Text); t != "" {
+				parts = append(parts, t)
+			}
+		}
+	}
+	return strings.Join(parts, "\n\n")
+}
+
+// callWithRetry runs caller under retryLLMCall. It is also where the logical call's
+// GenAIOperationDuration is recorded (all attempts and waits included) and retries counted.
+func (c *OpenAIProvider) callWithRetry(
+	ctx context.Context,
+	caller func(context.Context, responses.ResponseNewParams, *genAICall) (*responses.Response, bool, error),
+	params responses.ResponseNewParams,
+) (*responses.Response, error) {
+	call := startGenAICall(ctx, c.tel, telemetry.DependencyOpenAI, string(params.Model), genAIOpChat)
+	return retryLLMCall(ctx, call, c.zapLog(), func(ctx context.Context) (*responses.Response, bool, error) {
+		return caller(ctx, params, call)
+	})
 }
 
 func (c *OpenAIProvider) CountTokens(text string) (int, error) {
@@ -267,26 +285,4 @@ func dedupeParagraphs(paragraphs []string) []string {
 		}
 	}
 	return uniqueParagraphs
-}
-
-// isRateLimitError checks if an error is a rate limit error
-func isRateLimitError(err error) bool {
-	if err == nil {
-		return false
-	}
-	errStr := strings.ToLower(err.Error())
-	return strings.Contains(errStr, "429") ||
-		strings.Contains(errStr, "rate limit") ||
-		strings.Contains(errStr, "too many requests")
-}
-
-// isServerError checks if an error is a server error
-func isServerError(err error) bool {
-	if err == nil {
-		return false
-	}
-	errStr := strings.ToLower(err.Error())
-	return strings.Contains(errStr, "500") ||
-		strings.Contains(errStr, "internal server error") ||
-		strings.Contains(errStr, "server_error")
 }

@@ -4,11 +4,12 @@ import { FormsModule } from '@angular/forms';
 
 import { AgentJobScheduleType, AgentJobStatus } from '../../../core/models/agent-job.model';
 import { JobViewFilters } from '../../../core/services/job-view.service';
+import { TooltipDirective } from '../../../shared/ui/tooltip/tooltip.directive';
 
 @Component({
   selector: 'app-job-filter-bar',
   standalone: true,
-  imports: [FormsModule],
+  imports: [FormsModule, TooltipDirective],
   templateUrl: './job-filter-bar.component.html',
   styleUrl: './job-filter-bar.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -26,6 +27,7 @@ export class JobFilterBarComponent {
     { value: 'active', label: 'Active' },
     { value: 'paused', label: 'Paused' },
     { value: 'complete', label: 'Complete' },
+    { value: 'needs_values', label: 'Needs setup' },
     { value: 'failed', label: 'Failed' },
   ];
 
@@ -33,5 +35,6 @@ export class JobFilterBarComponent {
     { value: '', label: 'All schedule types' },
     { value: 'at', label: 'One-off' },
     { value: 'cron', label: 'Recurring' },
+    { value: 'repeat', label: 'Repeats' },
   ];
 }

@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"github.com/theimaginaryfoundation/what-iff/ent"
+	entchatmessage "github.com/theimaginaryfoundation/what-iff/ent/chatmessage"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 )
 
@@ -34,11 +35,61 @@ func createFileAttachmentTestSchema(t *testing.T, db *sql.DB) {
 			file_content text,
 			chunk_status text,
 			s3_key text,
+			folder text NOT NULL DEFAULT '',
+			context_only bool NOT NULL DEFAULT false,
 			created_at datetime NOT NULL,
+			origin text NOT NULL DEFAULT 'user',
+			skill_id uuid,
+			created_by_personality_id uuid,
+			created_by_chat_id uuid,
+			updated_at datetime,
+			size_bytes integer,
+			content_version integer NOT NULL DEFAULT 1,
+			content_sha256 text,
+			original_id uuid,
 			chat_message_file_attachments uuid,
 			mood_images uuid,
 			personality_file_attachments uuid,
 			user_file_attachments uuid NOT NULL
+		)`,
+		`CREATE TABLE file_comment_sets (
+			id uuid PRIMARY KEY,
+			file_attachment_id uuid NOT NULL UNIQUE,
+			threads text NOT NULL DEFAULT '[]',
+			baseline_text text NOT NULL DEFAULT '',
+			baseline_key text NOT NULL DEFAULT '',
+			revision integer NOT NULL DEFAULT 1,
+			updated_at datetime NOT NULL
+		)`,
+		`CREATE TABLE share_links (
+			id uuid PRIMARY KEY,
+			key text NOT NULL UNIQUE,
+			file_attachment_id uuid NOT NULL UNIQUE REFERENCES file_attachments(id) ON DELETE CASCADE,
+			passcode_ciphertext text NOT NULL DEFAULT '',
+			passcode_generation integer NOT NULL DEFAULT 1,
+			root_folder text NOT NULL DEFAULT '',
+			created_at datetime NOT NULL,
+			updated_at datetime NOT NULL
+		)`,
+		`CREATE TABLE share_unlock_attempts (
+			id uuid PRIMARY KEY,
+			address_key text NOT NULL,
+			failed bool NOT NULL,
+			at datetime NOT NULL
+		)`,
+		`CREATE TABLE share_bans (
+			id uuid PRIMARY KEY,
+			address_key text NOT NULL UNIQUE,
+			until datetime NOT NULL,
+			strikes integer NOT NULL DEFAULT 1
+		)`,
+		`CREATE TABLE file_edit_grants (
+			id uuid PRIMARY KEY,
+			file_attachment_id uuid NOT NULL,
+			chat_id uuid NOT NULL,
+			personality_id uuid NULL,
+			created_at datetime NOT NULL,
+			UNIQUE (file_attachment_id, chat_id)
 		)`,
 		`CREATE TABLE personality_expressions (
 			id uuid PRIMARY KEY,
@@ -580,84 +631,129 @@ func TestListFileAttachments_DateRangeFilter(t *testing.T) {
 	require.Equal(t, old.Name, got.Name)
 }
 
-func TestUpdateFileAttachment_HappyPath(t *testing.T) {
+func createFATestChatMessageWithOrigin(t *testing.T, ds *Datastore, chatID uuid.UUID, origin string) uuid.UUID {
+	t.Helper()
+	cm, err := ds.dbClient.ChatMessage.Create().
+		SetChatID(chatID).
+		SetMessage("hello").
+		SetOrigin(entchatmessage.Origin(origin)).
+		SetSentAt(time.Now().UTC()).
+		Save(context.Background())
+	require.NoError(t, err)
+	return cm.ID
+}
+
+// Regression for #141: the gallery Generated/Imported class is derived from the
+// linked chat message's origin, not from mere chat_message_id presence, and
+// unlinked uploads (gallery imports) classify as imported rather than unknown.
+func TestListFileAttachments_ClassifiesSource(t *testing.T) {
 	ds, cleanup := newFileAttachmentTestDatastore(t)
 	defer cleanup()
 	ctx := context.Background()
 
 	userID := createFATestUser(t, ds)
-	modelID := createFATestModel(t, ds)
-	chatID := createFATestChat(t, ds, userID, modelID)
-	chatMessageID := createFATestChatMessage(t, ds, chatID)
+	personalityID := createFATestPersonality(t, ds, userID, "Vix")
+	chatID := createFATestChat(t, ds, userID, createFATestModel(t, ds))
+	assistantMsg := createFATestChatMessageWithOrigin(t, ds, chatID, "Assistant")
+	userMsg := createFATestChatMessageWithOrigin(t, ds, chatID, "User")
 
-	created, err := ds.CreateFileAttachment(ctx, userID, models.FileAttachment{
-		Name:     "file.txt",
-		FileType: "text/plain",
-	})
-	require.NoError(t, err)
+	fixtures := []struct {
+		att  models.FileAttachment
+		want models.FileAttachmentSource
+	}{
+		{models.FileAttachment{Name: "tool-output.png", FileType: "image/png", ChatMessageID: &assistantMsg}, models.FileAttachmentSourceGenerated},
+		{models.FileAttachment{Name: "holiday.jpg", FileType: "image/jpeg", ChatMessageID: &userMsg}, models.FileAttachmentSourceImported},
+		{models.FileAttachment{Name: "gallery-import.png", FileType: "image/png"}, models.FileAttachmentSourceImported},
+		{models.FileAttachment{Name: "persona-upload.png", FileType: "image/png", PersonalityID: &personalityID}, models.FileAttachmentSourceImported},
+		{models.FileAttachment{Name: "expression-happy.png", FileType: "image/png", PersonalityID: &personalityID}, models.FileAttachmentSourceGenerated},
+		{models.FileAttachment{Name: "personality-portrait.png", FileType: "image/png"}, models.FileAttachmentSourceGenerated},
+	}
+	want := map[string]models.FileAttachmentSource{}
+	for _, f := range fixtures {
+		_, err := ds.CreateFileAttachment(ctx, userID, f.att)
+		require.NoError(t, err)
+		want[f.att.Name] = f.want
+	}
 
-	updated, err := ds.UpdateFileAttachment(ctx, userID, created.ID, models.FileAttachment{
-		ChatMessageID: &chatMessageID,
-	})
+	res, err := ds.ListFileAttachments(ctx, userID, 1, 20, models.FileAttachmentFilters{})
 	require.NoError(t, err)
-	require.NotNil(t, updated.ChatMessageID)
-	require.Equal(t, chatMessageID, *updated.ChatMessageID)
+	require.Len(t, res.Results, len(fixtures))
+	for _, row := range res.Results {
+		att := row.(*models.FileAttachment)
+		require.Equal(t, want[att.Name], att.Source, att.Name)
+	}
 }
 
-func TestUpdateFileAttachment_NotFound(t *testing.T) {
+// Regression for #141: reusing a gallery image in a chat clones its s3_key onto a
+// reference row linked to the user's message. Listing that clone instead of the
+// original flipped the image's class; listing both (across pages) duplicated it.
+func TestListFileAttachments_ExcludeReferenceCopies(t *testing.T) {
 	ds, cleanup := newFileAttachmentTestDatastore(t)
 	defer cleanup()
 	ctx := context.Background()
 
 	userID := createFATestUser(t, ds)
-	modelID := createFATestModel(t, ds)
-	chatID := createFATestChat(t, ds, userID, modelID)
-	chatMessageID := createFATestChatMessage(t, ds, chatID)
-
-	_, err := ds.UpdateFileAttachment(ctx, userID, uuid.New(), models.FileAttachment{
-		ChatMessageID: &chatMessageID,
-	})
-	require.ErrorIs(t, err, ErrFileAttachmentNotFound)
-}
-
-func TestUpdateFileAttachment_WrongOwner(t *testing.T) {
-	ds, cleanup := newFileAttachmentTestDatastore(t)
-	defer cleanup()
-	ctx := context.Background()
-
-	ownerID := createFATestUser(t, ds)
 	otherUserID := createFATestUser(t, ds)
-	modelID := createFATestModel(t, ds)
-	chatID := createFATestChat(t, ds, ownerID, modelID)
-	chatMessageID := createFATestChatMessage(t, ds, chatID)
+	personalityID := createFATestPersonality(t, ds, userID, "Vix")
+	chatID := createFATestChat(t, ds, userID, createFATestModel(t, ds))
+	userMsg := createFATestChatMessageWithOrigin(t, ds, chatID, "User")
 
-	created, err := ds.CreateFileAttachment(ctx, ownerID, models.FileAttachment{
-		Name:     "file.txt",
-		FileType: "text/plain",
+	original, err := ds.CreateFileAttachment(ctx, userID, models.FileAttachment{
+		Name: "persona-upload.png", FileType: "image/png", PersonalityID: &personalityID,
 	})
 	require.NoError(t, err)
-
-	_, err = ds.UpdateFileAttachment(ctx, otherUserID, created.ID, models.FileAttachment{
-		ChatMessageID: &chatMessageID,
-	})
-	require.ErrorIs(t, err, ErrFileAttachmentNotFound)
-}
-
-func TestUpdateFileAttachment_InvalidRequestBody(t *testing.T) {
-	ds, cleanup := newFileAttachmentTestDatastore(t)
-	defer cleanup()
-	ctx := context.Background()
-
-	userID := createFATestUser(t, ds)
-	created, err := ds.CreateFileAttachment(ctx, userID, models.FileAttachment{
-		Name:     "file.txt",
-		FileType: "text/plain",
-	})
+	require.NoError(t, ds.SetFileAttachmentS3Key(ctx, userID, original.ID, "users/u/images/persona-upload.png"))
+	_, err = ds.sqlDB.Exec(`UPDATE file_attachments SET created_at = ? WHERE id = ?`,
+		time.Now().Add(-time.Hour), original.ID.String()) // local, like ent defaults, so sqlite text timestamps compare correctly
 	require.NoError(t, err)
 
-	// Neither FileID nor ChatMessageID set is rejected as an invalid update.
-	_, err = ds.UpdateFileAttachment(ctx, userID, created.ID, models.FileAttachment{})
-	require.ErrorIs(t, err, ErrInvalidRequestBody)
+	// Sent reference (linked to a user message) and an unsent one.
+	sentRef, err := ds.CreateFileAttachmentReference(ctx, userID, original.ID)
+	require.NoError(t, err)
+	_, err = ds.dbClient.FileAttachment.UpdateOneID(sentRef.ID).SetChatMessageID(userMsg).Save(ctx)
+	require.NoError(t, err)
+	_, err = ds.CreateFileAttachmentReference(ctx, userID, original.ID)
+	require.NoError(t, err)
+
+	// Another user's row with the same key must not hide anything of ours.
+	_, err = ds.CreateFileAttachment(ctx, otherUserID, models.FileAttachment{
+		Name: "persona-upload.png", FileType: "image/png", S3Key: "users/u/images/persona-upload.png",
+	})
+	require.NoError(t, err)
+	// Rows without an s3_key never collapse into each other.
+	for _, name := range []string{"legacy-a.png", "legacy-b.png"} {
+		_, err = ds.CreateFileAttachment(ctx, userID, models.FileAttachment{Name: name, FileType: "image/png"})
+		require.NoError(t, err)
+	}
+
+	unfiltered, err := ds.ListFileAttachments(ctx, userID, 1, 20, models.FileAttachmentFilters{})
+	require.NoError(t, err)
+	require.Equal(t, 5, unfiltered.TotalCount, "filter is opt-in")
+
+	filters := models.FileAttachmentFilters{ExcludeReferenceCopies: true}
+	res, err := ds.ListFileAttachments(ctx, userID, 1, 20, filters)
+	require.NoError(t, err)
+	require.Equal(t, 3, res.TotalCount)
+	byName := map[string]*models.FileAttachment{}
+	for _, row := range res.Results {
+		att := row.(*models.FileAttachment)
+		byName[att.Name] = att
+	}
+	require.Len(t, byName, 3)
+	require.Equal(t, original.ID, byName["persona-upload.png"].ID)
+	require.Equal(t, models.FileAttachmentSourceImported, byName["persona-upload.png"].Source)
+
+	// Paging one row at a time must visit each canonical row exactly once.
+	seen := map[uuid.UUID]bool{}
+	for page := 1; page <= 3; page++ {
+		pageRes, err := ds.ListFileAttachments(ctx, userID, page, 1, filters)
+		require.NoError(t, err)
+		require.Equal(t, 3, pageRes.TotalCount)
+		require.Len(t, pageRes.Results, 1)
+		id := pageRes.Results[0].(*models.FileAttachment).ID
+		require.False(t, seen[id], "row repeated across pages")
+		seen[id] = true
+	}
 }
 
 func TestDeleteFileAttachment_HappyPath(t *testing.T) {
@@ -812,12 +908,9 @@ func TestUpdateFileAttachmentName_EmptyName(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	// UpdateFileAttachmentName itself does not validate the name, but the ent schema's
-	// "name" field has a minimum-length validator, so an empty name still surfaces as a
-	// generic ent validation error rather than the datastore's own ErrInvalidRequestBody.
+	// The name goes through models.NormalizeFileName, which refuses an empty one.
 	_, err = ds.UpdateFileAttachmentName(ctx, userID, created.ID, "")
-	require.Error(t, err)
-	require.Contains(t, err.Error(), "less than the required length")
+	require.ErrorIs(t, err, models.ErrInvalidFileName)
 }
 
 func TestCreateFileAttachmentReference_HappyPath(t *testing.T) {

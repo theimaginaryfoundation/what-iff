@@ -12,14 +12,12 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/telemetry"
 
 	"github.com/google/uuid"
-	"github.com/openai/openai-go/v3"
-	"github.com/openai/openai-go/v3/responses"
 	"go.uber.org/zap"
 )
 
 // memoryMergeGroupingPrompt is the TASK instruction for the merge/link pass. It is sent
 // as a developer message on top of the agent's own persona system prompt (see
-// inferMemoryMergeGroupsOpenAI) so the same point of view that formed these memories decides
+// inferMemoryMergeGroupsOnModel) so the same point of view that formed these memories decides
 // how they fold — memory judgments made from a foreign POV misfire.
 //
 // Design priors baked in here (from the dedup design work):
@@ -73,6 +71,12 @@ type memoryMergeCandidate struct {
 	Confidence models.MemoryConfidence
 	MemoryID   *uuid.UUID
 	IsNew      bool
+	// Starred is known only for stored memories loaded this turn (liveMemories); it lets the
+	// planner skip embedding a canonical rewrite the datastore would decline anyway.
+	Starred bool
+	// Origin is set for new candidates only: the provenance the checkpoint writes with and the
+	// speaker extraction named. Stored memories keep their own origin in the database.
+	Origin models.MemoryOrigin
 }
 
 func dedupeContextMemoryRefs(refs []provider.ContextMemoryRef) []models.ContextMemoryRef {
@@ -201,6 +205,8 @@ func buildMemoryMergeCandidates(modelContext *provider.ModelContext, liveMemorie
 		markSeen(idPtr, content, scope)
 	}
 
+	markStarredCandidates(candidates, liveMemories)
+
 	for _, item := range extracted {
 		scope := normalizeMemoryScope(item.Scope)
 		if scope == "" {
@@ -211,6 +217,7 @@ func buildMemoryMergeCandidates(modelContext *provider.ModelContext, liveMemorie
 			Scope:      scope,
 			Confidence: item.Confidence,
 			IsNew:      true,
+			Origin:     item.Origin(),
 		})
 		for dup := 1; dup < item.BatchDuplicateCount; dup++ {
 			candidates = append(candidates, memoryMergeCandidate{
@@ -218,6 +225,7 @@ func buildMemoryMergeCandidates(modelContext *provider.ModelContext, liveMemorie
 				Scope:      scope,
 				Confidence: item.Confidence,
 				IsNew:      true,
+				Origin:     item.Origin(),
 			})
 		}
 	}
@@ -243,47 +251,34 @@ func formatMemoryMergeCandidateList(candidates []memoryMergeCandidate) string {
 	return strings.TrimSpace(b.String())
 }
 
-func (a *Agent) inferMemoryMergeGroupsOpenAI(ctx context.Context, userID uuid.UUID, personaInstructions string, candidates []memoryMergeCandidate) ([]models.MemoryMergeGroupProposal, error) {
-	if a.OpenAIProvider == nil {
-		return nil, fmt.Errorf("OpenAIProvider is nil")
-	}
+func (a *Agent) inferMemoryMergeGroupsOnModel(ctx context.Context, userID uuid.UUID, personaInstructions string, candidates []memoryMergeCandidate) ([]models.MemoryMergeGroupProposal, error) {
 	// POV consistency: the agent's own persona system prompt is the top-level instruction, so
 	// the same self that formed these memories judges how they fold. The merge task rides as a
 	// developer message. When no persona is available we fall back to the task prompt alone.
 	instructions := strings.TrimSpace(personaInstructions)
-	inputItems := make([]responses.ResponseInputItemUnionParam, 0, 2)
+	var history []provider.UtilityMessage
 	if instructions == "" {
 		instructions = memoryMergeGroupingPrompt
 	} else {
-		inputItems = append(inputItems, responses.ResponseInputItemParamOfMessage(memoryMergeGroupingPrompt, provider.RoleDeveloper))
+		history = []provider.UtilityMessage{{Role: provider.UtilityMessageDeveloper, Text: memoryMergeGroupingPrompt}}
 	}
-	inputItems = append(inputItems, responses.ResponseInputItemParamOfMessage(formatMemoryMergeCandidateList(candidates), provider.RoleUser))
-	params := responses.ResponseNewParams{
-		Model:            archivalOpenAIModel,
-		SafetyIdentifier: openai.String(userID.String()),
-		MaxOutputTokens:  openai.Int(memoryMergeMaxOutputTokens),
-		ServiceTier:      responses.ResponseNewParamsServiceTierFlex,
-		Instructions:     openai.String(instructions),
-		Input: responses.ResponseNewParamsInputUnion{
-			OfInputItemList: inputItems,
+	text, err := a.CallUtility(ctx, provider.UtilityRequest{
+		Role:            provider.UtilityRoleMemoryMerge,
+		CallPath:        telemetry.CallPathMemory,
+		Instructions:    instructions,
+		History:         history,
+		Input:           formatMemoryMergeCandidateList(candidates),
+		MaxOutputTokens: memoryMergeMaxOutputTokens,
+		SafetyUserID:    userID.String(),
+		Schema: &provider.UtilitySchema{
+			Name:        "MemoryMergeGrouping",
+			Description: "Memory merge grouping JSON",
+			Schema:      memoryMergeGroupingSchema,
 		},
-		Text: responses.ResponseTextConfigParam{
-			Format: responses.ResponseFormatTextConfigUnionParam{
-				OfJSONSchema: &responses.ResponseFormatTextJSONSchemaConfigParam{
-					Name:        "MemoryMergeGrouping",
-					Schema:      memoryMergeGroupingSchema,
-					Strict:      openai.Bool(true),
-					Description: openai.String("Memory merge grouping JSON"),
-					Type:        "json_schema",
-				},
-			},
-		},
-	}
-	resp, err := a.OpenAIProvider.CallWithRetry(telemetry.WithCallPath(ctx, telemetry.CallPathMemory), params)
+	})
 	if err != nil {
 		return nil, err
 	}
-	text := resp.OutputText()
 	var parsed models.MemoryMergeGroupingResponse
 	if err := json.Unmarshal([]byte(text), &parsed); err != nil {
 		// Strict JSON output does not survive truncation at MaxOutputTokens (a cut-off response is
@@ -330,7 +325,7 @@ func (a *Agent) inferMemoryMergeGroups(ctx context.Context, userID uuid.UUID, pe
 	if len(candidates) <= 1 {
 		return fallbackExactMergeGroups(candidates)
 	}
-	groups, err := a.inferMemoryMergeGroupsOpenAI(ctx, userID, personaInstructions, candidates)
+	groups, err := a.inferMemoryMergeGroupsOnModel(ctx, userID, personaInstructions, candidates)
 	if err != nil {
 		a.logger.Warn("memory merge grouping inference failed; falling back to exact match", zap.Error(err))
 		return fallbackExactMergeGroups(candidates)
@@ -493,6 +488,28 @@ func groupHasNewMember(group models.MemoryMergeGroupProposal, candidates []memor
 	return false
 }
 
+// markStarredCandidates flags id-bearing candidates whose loaded memory is starred. Done as a pass
+// after building because a memory first reached through the MemoryRefs snapshot (which carries no
+// starred flag) is deduped against its liveMemories copy.
+func markStarredCandidates(candidates []memoryMergeCandidate, liveMemories []*models.Memory) {
+	starred := make(map[uuid.UUID]struct{})
+	for _, mem := range liveMemories {
+		if mem != nil && mem.Starred && mem.ID != uuid.Nil {
+			starred[mem.ID] = struct{}{}
+		}
+	}
+	if len(starred) == 0 {
+		return
+	}
+	for i := range candidates {
+		if id := candidates[i].MemoryID; id != nil {
+			if _, ok := starred[*id]; ok {
+				candidates[i].Starred = true
+			}
+		}
+	}
+}
+
 func survivorMemoryIDForGroup(group models.MemoryMergeGroupProposal, candidates []memoryMergeCandidate) (*uuid.UUID, []uuid.UUID) {
 	var survivor *uuid.UUID
 	absorb := make([]uuid.UUID, 0)
@@ -558,6 +575,12 @@ type memoryCompactionPlan struct {
 }
 
 // memoryFoldPlan is one consolidate/create action ready for PersistMemoryMergeGroup.
+//
+// NeedsEmbedding means Group.CanonicalContent must be embedded before persisting: either there is
+// no survivor (a new row is created), or the canonical phrasing differs from the content of a
+// survivor not known to be starred, so the fold may rewrite and re-embed it. The datastore makes the
+// final rewrite call (decideSurvivorRewrite), so a starred flag the planner could not see is still
+// honoured there.
 type memoryFoldPlan struct {
 	Group            models.MemoryMergeGroupProposal
 	SurvivorID       *uuid.UUID
@@ -565,12 +588,16 @@ type memoryFoldPlan struct {
 	DuplicatesFolded int
 	NeedsEmbedding   bool
 	SourceMembers    []models.MemoryMergeSourceMember
+	// NewOrigin is the new members' combined origin (models.MergeOrigins); nil when the group has
+	// none.
+	NewOrigin *models.MemoryOrigin
 }
 
 // memoryLinkNewMemberPlan is a freshly-extracted surface in a link cluster (embedding deferred).
 type memoryLinkNewMemberPlan struct {
 	Content    string
 	Confidence models.MemoryConfidence
+	Origin     models.MemoryOrigin
 }
 
 // memoryLinkPlan is one cross-reference action ready for PersistMemoryLinkGroup.
@@ -620,9 +647,47 @@ func planFoldGroup(group models.MemoryMergeGroupProposal, candidates []memoryMer
 		SurvivorID:       survivorID,
 		AbsorbIDs:        absorbIDs,
 		DuplicatesFolded: duplicatesFolded,
-		NeedsEmbedding:   survivorID == nil,
+		NeedsEmbedding:   survivorID == nil || survivorMayBeRewritten(group, candidates, *survivorID),
 		SourceMembers:    sourceMembersForGroup(group, candidates),
+		NewOrigin:        newMemberOrigin(group, candidates),
 	}, true
+}
+
+// newMemberOrigin is the combined origin of a group's new members (external if any is, a speaker
+// only when all agree), or nil when the group has none.
+func newMemberOrigin(group models.MemoryMergeGroupProposal, candidates []memoryMergeCandidate) *models.MemoryOrigin {
+	var origins []models.MemoryOrigin
+	for _, idx := range group.MemberIndices {
+		if idx < 0 || idx >= len(candidates) || !candidates[idx].IsNew {
+			continue
+		}
+		origins = append(origins, candidates[idx].Origin)
+	}
+	if len(origins) == 0 {
+		return nil
+	}
+	merged := models.MergeOrigins(origins...)
+	return &merged
+}
+
+// survivorMayBeRewritten reports whether the fold may reword the survivor and so needs an
+// embedding of the canonical content: the canonical content differs (after
+// NormalizeContentForDedupe) from the survivor candidate's, and the survivor is not starred.
+func survivorMayBeRewritten(group models.MemoryMergeGroupProposal, candidates []memoryMergeCandidate, survivorID uuid.UUID) bool {
+	canonical := memoryutil.NormalizeContentForDedupe(group.CanonicalContent)
+	if canonical == "" {
+		return false
+	}
+	for _, idx := range group.MemberIndices {
+		if idx < 0 || idx >= len(candidates) {
+			continue
+		}
+		c := candidates[idx]
+		if c.MemoryID != nil && *c.MemoryID == survivorID {
+			return !c.Starred && memoryutil.NormalizeContentForDedupe(c.Content) != canonical
+		}
+	}
+	return false
 }
 
 // planLinkGroup returns ok=false (drop / no-op) when the group has fewer than two valid,
@@ -649,6 +714,7 @@ func planLinkGroup(group models.MemoryMergeGroupProposal, candidates []memoryMer
 		newMembers = append(newMembers, memoryLinkNewMemberPlan{
 			Content:    c.Content,
 			Confidence: c.Confidence,
+			Origin:     c.Origin,
 		})
 	}
 	if len(existingIDs)+len(newMembers) < 2 {

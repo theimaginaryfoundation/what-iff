@@ -12,8 +12,8 @@
           <button
             type="button"
             class="app-sidebar__tab app-sidebar__tab--active app-sidebar__tab--config app-sidebar__tab--config-exit"
-            aria-label="Switch to app mode"
-            [uiTooltip]="'Exit config'"
+            aria-label="Exit config"
+            [uiTooltip]="navTooltip('Exit config', appModeHint, false)"
             placement="bottom"
             (click)="toggleMode()"
           >
@@ -27,8 +27,9 @@
               type="button"
               class="app-sidebar__tab"
               [class.app-sidebar__tab--active]="isChatView()"
-              [attr.aria-label]="item.label"
-              [attr.aria-pressed]="isThreadManagerView()"
+              [attr.aria-label]="chatNavAriaLabel()"
+              [uiTooltip]="navTooltip(item.label, item.hint, mode() === 'app')"
+              placement="bottom"
               (click)="toggleThreadManager()"
             >
               <ng-container *ngComponentOutlet="item.icon; inputs: { size: 14 }"></ng-container>
@@ -42,7 +43,7 @@
               routerLinkActive="app-sidebar__tab--active"
               class="app-sidebar__tab"
               [attr.aria-label]="item.label"
-              [uiTooltip]="mode() === 'config' ? item.label : ''"
+              [uiTooltip]="navTooltip(item.label, item.hint, mode() === 'app')"
               placement="bottom"
               (click)="onItemSelected(item)"
             >
@@ -58,7 +59,7 @@
             type="button"
             class="app-sidebar__tab app-sidebar__tab--config"
             aria-label="Switch to configuration mode"
-            [uiTooltip]="'Config'"
+            [uiTooltip]="configModeHint"
             placement="bottom"
             (click)="toggleMode()"
           >
@@ -75,7 +76,7 @@
           type="button"
           class="app-sidebar__icon-btn"
           aria-label="Exit config"
-          [uiTooltip]="'Exit config'"
+          [uiTooltip]="navTooltip('Exit config', appModeHint, false)"
           placement="right"
           (click)="toggleMode()"
         >
@@ -88,9 +89,8 @@
             type="button"
             class="app-sidebar__icon-link"
             [class.app-sidebar__icon-link--active]="isChatView()"
-            [attr.aria-label]="item.label"
-            [attr.aria-pressed]="isThreadManagerView()"
-            [uiTooltip]="item.label"
+            [attr.aria-label]="chatNavAriaLabel()"
+            [uiTooltip]="navTooltip(item.label, item.hint, false)"
             placement="right"
             (click)="toggleThreadManager()"
           >
@@ -102,7 +102,7 @@
             routerLinkActive="app-sidebar__icon-link--active"
             class="app-sidebar__icon-link"
             [attr.aria-label]="item.label"
-            [uiTooltip]="item.label"
+            [uiTooltip]="navTooltip(item.label, item.hint, false)"
             placement="right"
             (click)="onItemSelected(item)"
           >
@@ -114,12 +114,26 @@
         <button
           type="button"
           class="app-sidebar__icon-btn"
-          aria-label="Configuration"
-          [uiTooltip]="'Configuration'"
+          aria-label="Switch to configuration mode"
+          [uiTooltip]="navTooltip('Config', configModeHint, false)"
           placement="right"
           (click)="toggleMode()"
         >
           <ui-gear-icon [size]="14" />
+        </button>
+      }
+      @if (isChatView()) {
+        <button
+          type="button"
+          class="app-sidebar__icon-link app-sidebar__new-thread-fab"
+          aria-label="New thread"
+          uiTooltip="New thread"
+          placement="right"
+          (click)="startNewThread()"
+        >
+          <span class="app-sidebar__new-thread-dot">
+            <ui-plus-icon [size]="12" />
+          </span>
         </button>
       }
     </div>
@@ -131,18 +145,31 @@
         <button
           type="button"
           class="app-sidebar__pill app-sidebar__pill--active"
-          aria-label="All threads"
+          aria-label="Open Thread Manager"
           uiTooltip="Open Thread Manager"
           placement="right"
           (click)="clearPersonalityFilters(); navigateToThreadManager()"
         >
           All ({{ sidebarFilteredThreads().length }})
         </button>
+        @if (!refSelectionMode() && threads.activeThreadId()) {
+          <button
+            type="button"
+            class="app-sidebar__pill app-sidebar__select-btn"
+            aria-label="Select threads to attach to your next message"
+            uiTooltip="Attach threads so your personality can read them, e.g. to recap a decision"
+            placement="right"
+            (click)="startRefSelection()"
+          >
+            <span class="app-sidebar__select-label--desktop">Select</span>
+            <span class="app-sidebar__select-label--mobile">Pick threads</span>
+          </button>
+        }
         <button
           type="button"
           class="app-sidebar__import-btn"
-          aria-label="Import Conversations"
-          uiTooltip="Import Conversations"
+          aria-label="Import threads"
+          uiTooltip="Import threads from ChatGPT, Claude or a WhatIff export"
           placement="right"
           (click)="navigateToImport()"
         >
@@ -157,17 +184,30 @@
       <div class="app-sidebar__personality-filter-block">
         <div class="app-sidebar__personality-picker">
           <span class="app-sidebar__personality-search-icon" aria-hidden="true">
-            <ui-search-icon [size]="11" />
+            <ui-users-icon [size]="12" />
           </span>
           <input
+            #personalitySearch
             type="text"
             class="app-sidebar__personality-search"
-            placeholder="Add more…"
+            placeholder="Pick Personalities"
+            aria-label="Pick personalities"
+            [attr.aria-expanded]="personalityDropdownOpen()"
             [value]="personalityQuery()"
             (input)="onPersonalityQueryChange($any($event.target).value)"
             (focus)="openPersonalityDropdown()"
             (blur)="closePersonalityDropdown()"
+            (keydown.escape)="onPersonalitySearchEscape($event)"
           />
+          <span
+            class="app-sidebar__personality-chevron"
+            aria-hidden="true"
+            (mousedown)="$event.preventDefault(); personalitySearch.focus(); openPersonalityDropdown()"
+          >
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="6 9 12 15 18 9" />
+            </svg>
+          </span>
           @if (personalityDropdownOpen()) {
             <div class="app-sidebar__personality-dropdown">
               @for (personality of filteredPersonalityOptions(); track personality.id) {
@@ -268,11 +308,11 @@
     <section class="app-sidebar__personality-actions">
       <h2>ADD PERSONALITY</h2>
       <div class="app-sidebar__personality-actions-buttons">
-        <button type="button" class="app-sidebar__personality-action app-sidebar__personality-action--generate" (click)="openGeneratePersonality()">
+        <button type="button" class="app-sidebar__personality-action app-sidebar__personality-action--generate" uiTooltip="Answer a few questions and get a drafted personality to review" placement="right" (click)="openGeneratePersonality()">
           <ui-sparkle-icon [size]="12" />
           Generate
         </button>
-        <button type="button" class="app-sidebar__personality-action app-sidebar__personality-action--manual" (click)="openCreatePersonalityManually()">
+        <button type="button" class="app-sidebar__personality-action app-sidebar__personality-action--manual" uiTooltip="Write the name and system prompt yourself" placement="right" (click)="openCreatePersonalityManually()">
           <ui-plus-icon [size]="12" />
           Create Manually
         </button>
@@ -288,6 +328,8 @@
           class="app-sidebar__pill"
           [class.app-sidebar__pill--active]="galleryFilterMode() === 'all'"
           aria-label="Show all personalities"
+          uiTooltip="Images for every personality, plus global ones"
+          placement="bottom"
           (click)="clearGalleryPersonalityFilters()"
         >
           All
@@ -298,6 +340,8 @@
           [class.app-sidebar__pill--active]="galleryFilterMode() === 'global'"
           [disabled]="galleryGlobalDisabled()"
           [attr.aria-label]="galleryGlobalDisabled() ? 'Global filter unavailable in Expression Manager' : 'Show global images only'"
+          [uiTooltip]="galleryGlobalDisabled() ? 'Not available in the Expression Manager' : 'Only images not pinned to a personality'"
+          placement="bottom"
           (click)="selectGlobalGalleryFilter()"
         >
           Global
@@ -313,6 +357,7 @@
             type="text"
             class="app-sidebar__personality-search"
             placeholder="Filter by personality…"
+            aria-label="Filter by personality"
             [value]="galleryPersonalityQuery()"
             (input)="onGalleryPersonalityQueryChange($any($event.target).value)"
             (focus)="openGalleryPersonalityDropdown()"
@@ -393,11 +438,11 @@
       <button
         type="button"
         class="app-sidebar__new-thread"
-        aria-label="Import image"
+        aria-label="Import file"
         (click)="openGalleryImportModal()"
       >
         <ui-plus-icon [size]="12" />
-        Import Image
+        Import file
       </button>
     </section>
   }
@@ -410,6 +455,8 @@
           class="app-sidebar__pill"
           [class.app-sidebar__pill--active]="modeFilterMode() === 'all'"
           aria-label="Show all modes"
+          uiTooltip="Modes for every personality"
+          placement="bottom"
           (click)="clearModePersonalityFilters()"
         >
           All
@@ -425,6 +472,7 @@
             type="text"
             class="app-sidebar__personality-search"
             placeholder="Filter by personality…"
+            aria-label="Filter by personality"
             [value]="modePersonalityQuery()"
             (input)="onModePersonalityQueryChange($any($event.target).value)"
             (focus)="openModePersonalityDropdown()"
@@ -522,6 +570,8 @@
           class="app-sidebar__pill"
           [class.app-sidebar__pill--active]="!memoryAssociationInactive() && memoryFilterMode() === 'all'"
           aria-label="Show all memories"
+          [uiTooltip]="memoryAssociationInactive() ? 'Not used on this memory tab' : 'Memories for every personality, plus user ones'"
+          placement="bottom"
           (click)="clearMemoryPersonalityFilters()"
         >
           All
@@ -530,10 +580,12 @@
           type="button"
           class="app-sidebar__pill"
           [class.app-sidebar__pill--active]="!memoryAssociationInactive() && memoryFilterMode() === 'global'"
-          aria-label="Show global memories only"
+          aria-label="Show user memories only"
+          [uiTooltip]="memoryAssociationInactive() ? 'Not used on this memory tab' : 'Only user memories, used with every personality'"
+          placement="bottom"
           (click)="selectGlobalMemoryFilter()"
         >
-          Global
+          User
         </button>
       </div>
 
@@ -546,6 +598,7 @@
             type="text"
             class="app-sidebar__personality-search"
             placeholder="Filter by personality…"
+            aria-label="Filter by personality"
             [value]="memoryPersonalityQuery()"
             (input)="onMemoryPersonalityQueryChange($any($event.target).value)"
             (focus)="openMemoryPersonalityDropdown()"
@@ -643,6 +696,8 @@
           class="app-sidebar__pill"
           [class.app-sidebar__pill--active]="skillFilterMode() === 'all'"
           aria-label="Show all skills"
+          uiTooltip="Built-in, global and personality skills"
+          placement="bottom"
           (click)="clearSkillPersonalityFilters()"
         >
           All
@@ -652,6 +707,8 @@
           class="app-sidebar__pill"
           [class.app-sidebar__pill--active]="skillFilterMode() === 'global'"
           aria-label="Show global skills only"
+          uiTooltip="Only skills available with every personality"
+          placement="bottom"
           (click)="selectGlobalSkillFilter()"
         >
           Global
@@ -667,6 +724,7 @@
             type="text"
             class="app-sidebar__personality-search"
             placeholder="Filter by personality…"
+            aria-label="Filter by personality"
             [value]="skillPersonalityQuery()"
             (input)="onSkillPersonalityQueryChange($any($event.target).value)"
             (focus)="openSkillPersonalityDropdown()"
@@ -773,11 +831,26 @@
             <p>Star a thread from the manager to keep it handy.</p>
           } @else {
             @for (thread of sidebarPinnedThreads(); track thread.id) {
+              <div class="app-sidebar__thread-row" [class.app-sidebar__thread-row--menu-open]="menuThreadId() === thread.id">
               <button
                 type="button"
                 class="app-sidebar__pinned-thread"
                 [class.app-sidebar__pinned-thread--active]="threads.activeThreadId() === thread.id"
-                (click)="openThread(thread.id)"
+                [class.app-sidebar__pinned-thread--ref-selected]="refSelectionMode() && isRefSelected(thread.id)"
+                [attr.aria-pressed]="refSelectionMode() && thread.id !== threads.activeThreadId() ? isRefSelected(thread.id) : null"
+                [attr.draggable]="thread.id === threads.activeThreadId() ? 'false' : 'true'"
+                (dragstart)="onThreadDragStart($event, thread.id)"
+                (pointerdown)="onThreadPointerDown($event, thread)"
+                (pointermove)="onThreadPointerMove($event)"
+                (pointerup)="cancelLongPress()"
+                (pointercancel)="onThreadPointerCancel()"
+                (pointerleave)="cancelLongPress()"
+                (contextmenu)="onThreadContextMenu($event)"
+                [uiTooltip]="thread.name"
+                truncatedOnly
+                [truncationTarget]="threadName"
+                placement="right"
+                (click)="onThreadClick(thread)"
               >
                 <span
                   class="app-sidebar__thread-avatar"
@@ -806,17 +879,40 @@
                   }
                 </span>
                 @if (thread.forked_from_chat_id) {
-                  <span class="app-sidebar__thread-branch" title="Branched from another thread" aria-label="Branch">
+                  <span class="app-sidebar__thread-branch" role="img" aria-label="Branched thread" uiTooltip="Branched from another thread">
                     <ui-branch-icon [size]="11" />
                   </span>
                 }
-                <span class="app-sidebar__thread-name">{{ thread.name }}</span>
+                <span #threadName class="app-sidebar__thread-name">{{ thread.name }}</span>
+                @if (isSandboxed(thread)) {
+                  <span class="app-sidebar__thread-sandbox" role="img" aria-label="Sandboxed thread" uiTooltip="Sandboxed thread">
+                    <ui-shield-icon [size]="12" />
+                  </span>
+                }
+                @if (refSelectionMode() && thread.id !== threads.activeThreadId()) {
+                  <span
+                    class="app-sidebar__ref-check"
+                    [class.app-sidebar__ref-check--on]="isRefSelected(thread.id)"
+                    aria-hidden="true"
+                  >{{ isRefSelected(thread.id) ? '✓' : '' }}</span>
+                }
                 @if (thread.unread_count && thread.unread_count > 0) {
                   <span class="app-sidebar__thread-badge" [attr.aria-label]="thread.unread_count + ' unread messages'">
                     {{ thread.unread_count }}
                   </span>
                 }
               </button>
+              @if (!refSelectionMode()) {
+                <app-thread-row-menu
+                  class="app-sidebar__thread-menu"
+                  [thread]="thread"
+                  (openChange)="menuThreadId.set($event ? thread.id : null)"
+                  (toggleStar)="toggleThreadStar($event)"
+                  (archive)="archiveThread($event)"
+                  (openPanel)="openThreadPanel($event)"
+                />
+              }
+              </div>
             }
           }
         </div>
@@ -835,11 +931,26 @@
             <p>Open a thread to see it here.</p>
           } @else {
             @for (thread of sidebarRecentThreads(); track thread.id) {
+              <div class="app-sidebar__thread-row" [class.app-sidebar__thread-row--menu-open]="menuThreadId() === thread.id">
               <button
                 type="button"
                 class="app-sidebar__pinned-thread"
                 [class.app-sidebar__pinned-thread--active]="threads.activeThreadId() === thread.id"
-                (click)="openThread(thread.id)"
+                [class.app-sidebar__pinned-thread--ref-selected]="refSelectionMode() && isRefSelected(thread.id)"
+                [attr.aria-pressed]="refSelectionMode() && thread.id !== threads.activeThreadId() ? isRefSelected(thread.id) : null"
+                [attr.draggable]="thread.id === threads.activeThreadId() ? 'false' : 'true'"
+                (dragstart)="onThreadDragStart($event, thread.id)"
+                (pointerdown)="onThreadPointerDown($event, thread)"
+                (pointermove)="onThreadPointerMove($event)"
+                (pointerup)="cancelLongPress()"
+                (pointercancel)="onThreadPointerCancel()"
+                (pointerleave)="cancelLongPress()"
+                (contextmenu)="onThreadContextMenu($event)"
+                [uiTooltip]="thread.name"
+                truncatedOnly
+                [truncationTarget]="threadName"
+                placement="right"
+                (click)="onThreadClick(thread)"
               >
                 <span
                   class="app-sidebar__thread-avatar"
@@ -868,17 +979,40 @@
                   }
                 </span>
                 @if (thread.forked_from_chat_id) {
-                  <span class="app-sidebar__thread-branch" title="Branched from another thread" aria-label="Branch">
+                  <span class="app-sidebar__thread-branch" role="img" aria-label="Branched thread" uiTooltip="Branched from another thread">
                     <ui-branch-icon [size]="11" />
                   </span>
                 }
-                <span class="app-sidebar__thread-name">{{ thread.name }}</span>
+                <span #threadName class="app-sidebar__thread-name">{{ thread.name }}</span>
+                @if (isSandboxed(thread)) {
+                  <span class="app-sidebar__thread-sandbox" role="img" aria-label="Sandboxed thread" uiTooltip="Sandboxed thread">
+                    <ui-shield-icon [size]="12" />
+                  </span>
+                }
+                @if (refSelectionMode() && thread.id !== threads.activeThreadId()) {
+                  <span
+                    class="app-sidebar__ref-check"
+                    [class.app-sidebar__ref-check--on]="isRefSelected(thread.id)"
+                    aria-hidden="true"
+                  >{{ isRefSelected(thread.id) ? '✓' : '' }}</span>
+                }
                 @if (thread.unread_count && thread.unread_count > 0) {
                   <span class="app-sidebar__thread-badge" [attr.aria-label]="thread.unread_count + ' unread messages'">
                     {{ thread.unread_count }}
                   </span>
                 }
               </button>
+              @if (!refSelectionMode()) {
+                <app-thread-row-menu
+                  class="app-sidebar__thread-menu"
+                  [thread]="thread"
+                  (openChange)="menuThreadId.set($event ? thread.id : null)"
+                  (toggleStar)="toggleThreadStar($event)"
+                  (archive)="archiveThread($event)"
+                  (openPanel)="openThreadPanel($event)"
+                />
+              }
+              </div>
             }
           }
         </div>
@@ -886,37 +1020,48 @@
     </section>
   }
 
-  @if (!collapsed()) {
-    <div class="app-sidebar__footer-search">
-      <button
-        type="button"
-        class="app-sidebar__palette-launcher"
-        aria-label="Open command palette"
-        aria-keyshortcuts="Meta+K Control+K"
-        (click)="openPalette()"
-      >
-        <ui-search-icon [size]="12" />
-        <span class="app-sidebar__palette-launcher-label">Search…</span>
-        <span class="app-sidebar__palette-launcher-shortcut" aria-hidden="true">⌘K</span>
-      </button>
+  @if (!collapsed() && isJobsView()) {
+    <app-sidebar-recent-jobs />
+  }
+
+  @if (refSelectionMode()) {
+    <div class="app-sidebar__ref-bar" role="group" aria-label="Attach threads to your next message">
+      <span class="app-sidebar__ref-bar-label">{{ refSelectionLabel() }}</span>
+      <button type="button" class="app-sidebar__ref-bar-cancel" (click)="cancelRefSelection()">Cancel</button>
+      <button type="button" class="app-sidebar__ref-bar-confirm" (click)="confirmRefSelection()">Confirm</button>
     </div>
   }
 
-  <div class="app-sidebar__collapse-handle">
-    <button
-      type="button"
-      class="app-sidebar__icon-btn app-sidebar__edge-toggle"
-      [attr.aria-label]="collapsed() ? 'Expand sidebar' : 'Collapse sidebar'"
-      [attr.aria-expanded]="!collapsed()"
-      [uiTooltip]="collapsed() ? 'Expand sidebar' : ''"
-      placement="right"
-      (click)="toggleCollapsed()"
-    >
-      @if (collapsed()) {
-        <ui-arrow-right-icon [size]="14" />
-      } @else {
-        <ui-arrow-left-icon [size]="14" />
-      }
-    </button>
+  <div class="app-sidebar__footer">
+    @if (!collapsed()) {
+      <div class="app-sidebar__footer-search">
+        <button
+          type="button"
+          class="app-sidebar__palette-launcher"
+          aria-label="Open command palette"
+          aria-keyshortcuts="Meta+K Control+K"
+          uiTooltip="Search threads, personalities, skills, memories and images"
+          placement="top"
+          (click)="openPalette()"
+        >
+          <ui-search-icon [size]="12" />
+          <span class="app-sidebar__palette-launcher-label">Search…</span>
+          <span class="app-sidebar__palette-launcher-shortcut" aria-hidden="true">⌘K</span>
+        </button>
+      </div>
+    } @else {
+      <button
+        type="button"
+        class="app-sidebar__icon-btn app-sidebar__footer-search-icon"
+        aria-label="Open command palette"
+        aria-keyshortcuts="Meta+K Control+K"
+        uiTooltip="Search (⌘K)"
+        placement="right"
+        (click)="openPalette()"
+      >
+        <ui-search-icon [size]="15" />
+      </button>
+    }
+    <app-sidebar-profile [collapsed]="collapsed()" />
   </div>
 </aside>

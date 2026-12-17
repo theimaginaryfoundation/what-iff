@@ -3,6 +3,7 @@ package user
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 	"time"
@@ -11,6 +12,8 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/handlerutils"
 	"github.com/theimaginaryfoundation/what-iff/internal/middleware"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
+	"github.com/theimaginaryfoundation/what-iff/internal/signuprequest"
+	"github.com/theimaginaryfoundation/what-iff/internal/storage"
 	"github.com/theimaginaryfoundation/what-iff/internal/userhooks"
 
 	"github.com/google/uuid"
@@ -23,12 +26,18 @@ type userStore interface {
 	GetUserByCredentials(ctx context.Context, loginReq models.UserLoginRequest) (*models.UserResponse, *models.TokenPair, error)
 	GetUserByID(ctx context.Context, userID uuid.UUID) (*models.UserResponse, error)
 	UpdateUserProfile(ctx context.Context, userID uuid.UUID, updateReq models.UpdateUserRequest) (*models.UserResponse, error)
+	SetUserCurrentTimezoneAt(ctx context.Context, userID uuid.UUID, tz string, reportedAt time.Time) (models.CurrentTimezoneReport, error)
+	ResumeTimezoneFollowing(ctx context.Context, userID uuid.UUID) error
 	UpdateUserPassword(ctx context.Context, userID uuid.UUID, passwordReq models.UpdatePasswordRequest) error
 	DeleteUser(ctx context.Context, userID uuid.UUID) error
 	RefreshUserToken(ctx context.Context, refreshToken string) (*models.TokenPair, error)
 	GetUserPreferences(ctx context.Context, userID uuid.UUID) (*models.UserPreferences, error)
 	UpdateUserPreferences(ctx context.Context, userID uuid.UUID, prefs models.UserPreferences) (*models.UserPreferences, error)
 	GetUsageStats(ctx context.Context, startDate, endDate time.Time, userID uuid.UUID) (*models.UsageStats, error)
+	// ListUserFileAttachmentObjectRefs and ReferencedFileAttachmentKeys back the stored-object
+	// cleanup after account deletion when the file store cannot list a prefix.
+	ListUserFileAttachmentObjectRefs(ctx context.Context, userID uuid.UUID) ([]models.FileAttachment, error)
+	storage.AttachmentKeyRefs
 }
 
 // Handler handles user-related API requests
@@ -37,6 +46,18 @@ type Handler struct {
 	logger        *zap.Logger
 	allowedEmails []string
 	environment   string
+	// fileStore holds the user's uploads; account deletion removes users/{id}/ and exports/{id}/. Nil
+	// (no store configured) skips that cleanup.
+	fileStore storage.FileStore
+	// imageGenerationProviders lists the image vendors the caller holds a key for,
+	// reported with the user's preferences. Nil reports none.
+	imageGenerationProviders func(ctx context.Context) []string
+	// purgeAccount, when set, is how DeleteUser deletes the account: the same full purge the
+	// scheduled deletion runs (internal/accountdeletion), covering tables no cascade reaches.
+	purgeAccount func(ctx context.Context, userID uuid.UUID) error
+	// immediateDeletionOff refuses DeleteUser: outside test and regression deployments an
+	// account is deleted only through the verified flow under /account/deletion.
+	immediateDeletionOff bool
 }
 
 // NewHandler creates a new Handler instance.
@@ -49,10 +70,33 @@ func NewHandler(store userStore, logger *zap.Logger, allowedEmails []string, env
 	}
 }
 
+// WithImageGenerationProviders sets how the image vendors reported as
+// image_generation_providers on the preferences responses are found for a request.
+func (h *Handler) WithImageGenerationProviders(providers func(ctx context.Context) []string) *Handler {
+	h.imageGenerationProviders = providers
+	return h
+}
+
+// WithImmediateDeletion makes DeleteUser delete the account through purge (the account-deletion
+// purge) when allowed, and refuse it with 403 when not.
+func (h *Handler) WithImmediateDeletion(purge func(ctx context.Context, userID uuid.UUID) error, allowed bool) *Handler {
+	h.purgeAccount = purge
+	h.immediateDeletionOff = !allowed
+	return h
+}
+
+// WithFileStore sets the store DeleteUser purges the account's uploaded files from.
+func (h *Handler) WithFileStore(fs storage.FileStore) *Handler {
+	h.fileStore = fs
+	return h
+}
+
 // RegisterRoutes registers all profile-related routes
 func (h *Handler) RegisterRoutes(router *mux.Router) {
 	router.HandleFunc("/user/profile", h.GetProfile).Methods("GET")
 	router.HandleFunc("/user/profile", h.UpdateProfile).Methods("PUT")
+	router.HandleFunc("/user/current-timezone", h.SetCurrentTimezone).Methods("PUT")
+	router.HandleFunc("/user/current-timezone/resume", h.ResumeTimezoneFollowing).Methods("POST")
 	router.HandleFunc("/user/password", h.UpdatePassword).Methods("PUT")
 	router.HandleFunc("/user/delete", h.DeleteUser).Methods("DELETE")
 	router.HandleFunc("/user/refresh", h.RefreshToken).Methods("POST")
@@ -108,8 +152,14 @@ func (h *Handler) Register(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Create user using datastore
-	user, tokenPair, err := h.store.CreateUser(r.Context(), req)
+	// The address is typed, not confirmed.
+	user, tokenPair, err := h.store.CreateUser(signuprequest.With(r.Context(), r, false), req)
 	if err != nil {
+		var refused *datastore.SignupRefusedError
+		if errors.As(err, &refused) {
+			handlerutils.RespondWithError(w, h.logger, http.StatusForbidden, refused.Code, refused.Message, nil)
+			return
+		}
 		switch err {
 		case datastore.ErrUsernameExists:
 			handlerutils.RespondWithError(w, h.logger, http.StatusConflict, handlerutils.CodeNotSet, "Username already taken", nil)
@@ -269,6 +319,39 @@ func (h *Handler) DeleteUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Immediate deletion: no code, no grace period. Served only in test and regression
+	// deployments (e2e clean-up); everywhere else an account is deleted through the verified,
+	// restorable flow under /account/deletion.
+	if h.immediateDeletionOff {
+		handlerutils.RespondWithError(w, h.logger, http.StatusForbidden, handlerutils.CodeNotSet,
+			"Deleting an account needs a code sent to its email: use Profile & Settings > Delete account", nil)
+		return
+	}
+	if h.purgeAccount != nil {
+		if err := h.purgeAccount(r.Context(), userID); err != nil {
+			if errors.Is(err, datastore.ErrUserNotFound) {
+				handlerutils.RespondWithError(w, h.logger, http.StatusNotFound, handlerutils.CodeNotSet, "User not found", nil)
+				return
+			}
+			handlerutils.RespondWithError(w, h.logger, http.StatusInternalServerError, handlerutils.CodeNotSet, "Error deleting user account", err)
+			return
+		}
+		handlerutils.RespondWithJSON(w, h.logger, http.StatusOK, map[string]string{"message": "User account deleted successfully"})
+		return
+	}
+
+	// The cascade deletes every attachment row but none of the stored objects. PurgeUserObjects
+	// removes users/{id}/ and exports/{id}/ and only falls back to these rows when the store cannot
+	// list it. A failed read must not block the account deletion.
+	var attachments []models.FileAttachment
+	if h.fileStore != nil {
+		var err error
+		if attachments, err = h.store.ListUserFileAttachmentObjectRefs(r.Context(), userID); err != nil {
+			h.logger.Warn("failed to list attachments for account object cleanup",
+				zap.String("user_id", userID.String()), zap.Error(err))
+		}
+	}
+
 	// Delete user using datastore
 	err := h.store.DeleteUser(r.Context(), userID)
 	if err != nil {
@@ -279,6 +362,9 @@ func (h *Handler) DeleteUser(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+
+	// Best effort: the account is gone either way; anything not removed is left orphaned.
+	storage.PurgeUserObjects(context.WithoutCancel(r.Context()), h.logger, h.fileStore, h.store, userID, attachments)
 
 	handlerutils.RespondWithJSON(w, h.logger, http.StatusOK, map[string]string{"message": "User account deleted successfully"})
 }

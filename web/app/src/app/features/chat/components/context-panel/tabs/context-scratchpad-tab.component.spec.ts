@@ -53,6 +53,22 @@ describe('ContextScratchpadTabComponent', () => {
         expect(textarea).not.toBeNull();
     });
 
+    it("shows a sandboxed thread's own scratchpad, saying it stays in the thread", async () => {
+        fixture.componentRef.setInput('sandboxed', true);
+        fixture.detectChanges();
+        await fixture.whenStable();
+        fixture.detectChanges();
+
+        expect(fixture.nativeElement.querySelector('textarea')).not.toBeNull();
+        expect(fixture.nativeElement.querySelector('[data-testid=scratchpad-sandboxed]')?.textContent).toContain('keeps its own scratchpad');
+        expect(fixture.nativeElement.querySelector('#scratchpad-help')?.textContent).toContain('Kept for this thread only');
+    });
+
+    it('does not mention the sandbox for an ordinary thread', () => {
+        expect(fixture.nativeElement.querySelector('[data-testid=scratchpad-sandboxed]')).toBeNull();
+        expect(fixture.nativeElement.querySelector('#scratchpad-help')?.textContent).toContain('Shared by every thread');
+    });
+
     it('shows the active personality name in the scratchpad heading', () => {
         fixture.componentRef.setInput('personalityName', 'Aurex');
         fixture.detectChanges();

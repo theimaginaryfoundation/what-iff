@@ -3,11 +3,10 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
-	"github.com/anthropics/anthropic-sdk-go"
-	"github.com/anthropics/anthropic-sdk-go/shared/constant"
 	"github.com/theimaginaryfoundation/what-iff/internal/agent/provider"
 	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
 	"github.com/theimaginaryfoundation/what-iff/internal/memoryutil"
@@ -15,8 +14,6 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/telemetry"
 
 	"github.com/google/uuid"
-	"github.com/openai/openai-go/v3"
-	"github.com/openai/openai-go/v3/responses"
 	"go.uber.org/zap"
 )
 
@@ -25,7 +22,13 @@ var memoryExtractionSchema = provider.GenerateSchema[models.ExtractedMemoryRespo
 // memoryExtractionSchemaMapForClaude returns the memory extraction JSON Schema as
 // map[string]any for anthropic.JSONOutputFormatParam.Schema (same shape as OpenAI).
 func memoryExtractionSchemaMapForClaude() map[string]any {
-	b, err := json.Marshal(memoryExtractionSchema)
+	return extractionSchemaCopy(memoryExtractionSchema)
+}
+
+// extractionSchemaCopy deep-copies an extraction schema, so a provider request can never mutate the
+// shared value.
+func extractionSchemaCopy(schema map[string]interface{}) map[string]any {
+	b, err := json.Marshal(schema)
 	if err != nil {
 		panic("memory extraction schema: " + err.Error())
 	}
@@ -42,138 +45,161 @@ type ChatMessage struct {
 }
 
 var memoryQuerySchema = provider.GenerateSchema[models.MemoryQuery]()
+
+// memoryExtractionDeveloperMessageNoScratchpad replaces memoryExtractionDeveloperMessage in
+// sandboxed chats, whose extraction also runs when their own scratchpad step failed, so it may
+// have no scratchpad delta to read.
+var memoryExtractionDeveloperMessageNoScratchpad = `Use the recent conversation to decide what should be written to long-term memory.
+Prefer information that will remain useful later. `
+
+// memoryExtractionDeveloperMessageFor picks the extraction developer message for a chat.
+func memoryExtractionDeveloperMessageFor(chatCtx *chatContext) string {
+	if chatCtx != nil && chatCtx.chat.IsSandboxed() {
+		return memoryExtractionDeveloperMessageNoScratchpad
+	}
+	return memoryExtractionDeveloperMessage
+}
+
 var memoryExtractionDeveloperMessage = `You can see the previous scratchpad in the earlier developer message and the updated scratchpad in the latest assistant message.
 Use both, along with the recent conversation, to decide what should be written to long-term memory.
 Prefer information that will remain useful after it falls out of the scratchpad.
 Use the conversation and scratchpad context to decide what to store or how to phrase it. `
 
-func (a *Agent) extractMemoriesWithScratchpadDelta(ctx context.Context, userID uuid.UUID, chatID uuid.UUID, responseID *string, inferenceModelContext *provider.ModelContext, chatCtx *chatContext, compactionEventID *uuid.UUID) {
-	if responseID == nil {
-		a.logger.Error("response ID is nil. cannot extract memories from conversation.")
-		return
+// memoryDedupNote is the developer note for memory extraction: what to weigh,
+// and the memories already stored, which must not be extracted again.
+// With none stored, the note says only what to weigh.
+func memoryDedupNote(chatCtx *chatContext) string {
+	note := memoryExtractionDeveloperNote(chatCtx)
+	if chatCtx == nil || len(chatCtx.memories) == 0 {
+		return note
 	}
-	prompt := memoryWritePromptText()
-
-	instructions := chatCtx.chat.SystemPrompt
-	params := responses.ResponseNewParams{
-		Model:              archivalOpenAIModel,
-		SafetyIdentifier:   openai.String(userID.String()),
-		PreviousResponseID: openai.String(*responseID),
-		MaxOutputTokens:    openai.Int(provider.DefaultMaxContentLength),
-		ServiceTier:        responses.ResponseNewParamsServiceTierFlex,
-		Instructions:       openai.String(instructions),
-		Input: responses.ResponseNewParamsInputUnion{
-			OfInputItemList: []responses.ResponseInputItemUnionParam{
-				responses.ResponseInputItemParamOfMessage(
-					fmt.Sprintf("%s\n\nDO NOT extract memories that would be duplicative of the following memories:\n\n %s", memoryExtractionDeveloperMessage, strings.Join(chatCtx.memories, "\n\n")), provider.RoleDeveloper),
-				responses.ResponseInputItemParamOfMessage(prompt, provider.RoleUser),
-			},
-		},
-		Text: responses.ResponseTextConfigParam{
-			Format: responses.ResponseFormatTextConfigUnionParam{
-				OfJSONSchema: &responses.ResponseFormatTextJSONSchemaConfigParam{
-					Name:        "MemoryExtraction",
-					Schema:      memoryExtractionSchema,
-					Strict:      openai.Bool(true),
-					Description: openai.String("Memory Extraction JSON"),
-					Type:        "json_schema",
-				},
-			},
-		},
-	}
-
-	resp, err := a.OpenAIProvider.CallWithRetry(telemetry.WithCallPath(ctx, telemetry.CallPathMemory), params)
-	if err != nil {
-		a.logger.Error("failed to extract memories with scratchpad delta", zap.Error(err))
-		return
-	}
-
-	extractedMemories := models.ExtractedMemoryResponse{}
-	err = json.Unmarshal([]byte(resp.OutputText()), &extractedMemories)
-	if err != nil {
-		a.logger.Error("failed to unmarshal extracted memories", zap.Error(err))
-		return
-	}
-
-	a.logger.Info("extracted memories (scratchpad delta)", zap.Any("count", len(extractedMemories.Memories)))
-	a.compactMemoriesFromCheckpoint(ctx, userID, chatID, chatCtx.chat.PersonalityID, inferenceModelContext, chatCtx, extractedMemories.Memories, compactionEventID)
+	return fmt.Sprintf("%s\n\nDO NOT extract memories that would be duplicative of the following memories:\n\n %s",
+		note, strings.Join(chatCtx.memories, "\n\n"))
 }
 
-// extractMemoriesWithScratchpadDeltaClaude extracts long-term memories for Claude-model
-// chats. It builds context from DB history instead of PreviousResponseID chaining, and
-// makes the scratchpad delta (old → new) explicit via context blocks.
-func (a *Agent) extractMemoriesWithScratchpadDeltaClaude(ctx context.Context, userID, chatID uuid.UUID, modelContext *provider.ModelContext, inferenceModelContext *provider.ModelContext, chatCtx *chatContext, compactionEventID *uuid.UUID) error {
+func (a *Agent) extractMemoriesWithScratchpadDelta(ctx context.Context, userID uuid.UUID, chatID uuid.UUID, responseID *string, inferenceModelContext *provider.ModelContext, chatCtx *chatContext, compactionEventID *uuid.UUID) error {
+	if responseID == nil {
+		a.logger.Error("response ID is nil. cannot extract memories from conversation.")
+		return errors.New("no stored response to extract memories from")
+	}
+	prompt := a.memoryWritePromptFor(ctx, chatCtx.chat)
 
-	if a.ClaudeProvider == nil {
-		return fmt.Errorf("ClaudeProvider is nil")
+	// The extraction loop (ADR 0x058), when on, continues the same stored response with tools.
+	if handled, err := a.extractMemoriesAgentic(ctx, userID, chatID, provider.UtilityRequest{
+		Role:               provider.UtilityRoleMemory,
+		Instructions:       chatCtx.chat.SystemPrompt,
+		PreviousResponseID: *responseID,
+	}, inferenceModelContext, chatCtx, compactionEventID); handled {
+		return err
 	}
 
-	prompt := memoryWritePromptText()
-
-	dedupNote := fmt.Sprintf("%s\n\nDO NOT extract memories that would be duplicative of the following memories:\n\n %s",
-		memoryExtractionDeveloperMessage, strings.Join(chatCtx.memories, "\n\n"))
-
-	modelContext.Append(provider.SegmentKindUserMessage, provider.RoleUser, prompt, false)
-	modelContext.Append(provider.SegmentKindDeveloperContext, provider.RoleDeveloper, dedupNote, false)
-	params := modelContext.BuildClaudeParams(archivalClaudeModel)
-	// Mirror the OpenAI path: keep MaxTokens consistent with DefaultMaxContentLength.
-	params.MaxTokens = int64(provider.DefaultMaxContentLength)
-	// Structured JSON output (same schema as OpenAI memory extraction).
-	params.OutputConfig = anthropic.OutputConfigParam{
-		Format: anthropic.JSONOutputFormatParam{
-			Type:   constant.JSONSchema("").Default(),
-			Schema: memoryExtractionSchemaMapForClaude(),
+	out, err := a.CallUtility(ctx, provider.UtilityRequest{
+		Role:               provider.UtilityRoleMemory,
+		CallPath:           telemetry.CallPathMemory,
+		Instructions:       chatCtx.chat.SystemPrompt,
+		PreviousResponseID: *responseID,
+		History:            []provider.UtilityMessage{{Role: provider.UtilityMessageDeveloper, Text: memoryDedupNote(chatCtx)}},
+		Input:              prompt,
+		MaxOutputTokens:    provider.DefaultMaxContentLength,
+		SafetyUserID:       userID.String(),
+		Schema: &provider.UtilitySchema{
+			Name:        "MemoryExtraction",
+			Description: "Memory Extraction JSON",
+			Schema:      memoryExtractionSchemaFor(chatCtx),
 		},
-	}
-	msg, err := a.ClaudeProvider.Call(telemetry.WithCallPath(ctx, telemetry.CallPathMemory), params)
+	})
 	if err != nil {
-		a.logger.Error("Claude memory extraction failed", zap.Error(err))
-		return fmt.Errorf("Claude memory extraction failed: %w", err)
-	}
-	extractedMemories := models.ExtractedMemoryResponse{}
-	if err := provider.UnmarshalClaudeTextJSON(msg, &extractedMemories); err != nil {
-		a.logger.Error("failed to unmarshal Claude memory extraction", zap.Error(err))
-		return fmt.Errorf("failed to unmarshal Claude memory extraction: %w", err)
+		a.logger.Error("failed to extract memories with scratchpad delta", zap.Error(err))
+		return err
 	}
 
-	a.logger.Info("extracted memories (Claude scratchpad delta)", zap.Int("count", len(extractedMemories.Memories)))
-	a.compactMemoriesFromCheckpoint(ctx, userID, chatID, chatCtx.chat.PersonalityID, inferenceModelContext, chatCtx, extractedMemories.Memories, compactionEventID)
+	extracted, err := decodeExtractedMemories(chatCtx, []byte(out))
+	if err != nil {
+		a.logger.Error("failed to unmarshal extracted memories", zap.Error(err))
+		return err
+	}
+
+	a.logger.Info("extracted memories (scratchpad delta)", zap.Any("count", len(extracted)))
+	a.compactMemoriesFromCheckpoint(ctx, userID, chatID, chatCtx.chat.PersonalityID, inferenceModelContext, chatCtx, extracted, compactionEventID)
+	return nil
+}
+
+// extractMemoriesWithScratchpadDeltaClaude extracts long-term memories for chats whose
+// checkpoint rebuilds context from the DB (every chat not on OpenAI's own Responses API;
+// "Claude" is historical). It builds context from DB history instead of PreviousResponseID
+// chaining, makes the scratchpad delta (old → new) explicit via context blocks, and runs on
+// the memory role's model, like the chained path.
+func (a *Agent) extractMemoriesWithScratchpadDeltaClaude(ctx context.Context, userID, chatID uuid.UUID, modelContext *provider.ModelContext, inferenceModelContext *provider.ModelContext, chatCtx *chatContext, compactionEventID *uuid.UUID) error {
+	prompt := a.memoryWritePromptFor(ctx, chatCtx.chat)
+
+	// The extraction loop (ADR 0x058), when on, runs over the same rebuilt context with tools.
+	if handled, err := a.extractMemoriesAgentic(ctx, userID, chatID, provider.UtilityRequest{
+		Role:    provider.UtilityRoleMemory,
+		Context: modelContext,
+	}, inferenceModelContext, chatCtx, compactionEventID); handled {
+		if err != nil {
+			return fmt.Errorf("memory extraction loop failed: %w", err)
+		}
+		return nil
+	}
+
+	reply, err := a.callUtility(ctx, provider.UtilityRequest{
+		Role:            provider.UtilityRoleMemory,
+		CallPath:        telemetry.CallPathMemory,
+		Context:         modelContext,
+		History:         []provider.UtilityMessage{{Role: provider.UtilityMessageDeveloper, Text: memoryDedupNote(chatCtx)}},
+		Input:           prompt,
+		MaxOutputTokens: provider.DefaultMaxContentLength,
+		SafetyUserID:    userID.String(),
+		Schema: &provider.UtilitySchema{
+			Name:        "MemoryExtraction",
+			Description: "Memory Extraction JSON",
+			Schema:      extractionSchemaCopy(memoryExtractionSchemaFor(chatCtx)),
+		},
+	})
+	if err != nil {
+		a.logger.Error("rebuilt-context memory extraction failed", zap.Error(err))
+		return fmt.Errorf("memory extraction failed: %w", err)
+	}
+	extracted, err := decodeExtractedMemories(chatCtx, []byte(reply.Text))
+	if err != nil {
+		a.logger.Error("failed to unmarshal rebuilt-context memory extraction", zap.Error(err))
+		return fmt.Errorf("failed to unmarshal memory extraction: %w", err)
+	}
+
+	a.logger.Info("extracted memories (rebuilt-context scratchpad delta)", zap.Int("count", len(extracted)))
+	a.compactMemoriesFromCheckpoint(ctx, userID, chatID, chatCtx.chat.PersonalityID, inferenceModelContext, chatCtx, extracted, compactionEventID)
 
 	return nil
 }
 
+// getMemoryQuery asks whether the user's message calls for memories, and what to search for.
+// A message with no text, such as an image alone, has nothing to search with, so it doesn't.
 func (a *Agent) getMemoryQuery(ctx context.Context, userID uuid.UUID, prompt string, userMessage string) (models.MemoryQuery, error) {
-
-	params := responses.ResponseNewParams{
-		Model:            "gpt-4.1-nano-2025-04-14",
-		SafetyIdentifier: openai.String(userID.String()),
-		Temperature:      openai.Float(provider.DefaultTemperature),
-		MaxOutputTokens:  openai.Int(provider.DefaultMaxContentLength),
-		Instructions:     openai.String(prompt),
-		Input: responses.ResponseNewParamsInputUnion{
-			OfString: openai.String(userMessage),
-		},
-		Text: responses.ResponseTextConfigParam{
-			Format: responses.ResponseFormatTextConfigUnionParam{
-				OfJSONSchema: &responses.ResponseFormatTextJSONSchemaConfigParam{
-					Name:        "MemoryQuery",
-					Schema:      memoryQuerySchema,
-					Strict:      openai.Bool(true),
-					Description: openai.String("Memory Query JSON"),
-					Type:        "json_schema",
-				},
-			},
-		},
+	if strings.TrimSpace(userMessage) == "" {
+		return models.MemoryQuery{}, nil
 	}
 
-	resp, err := a.OpenAIProvider.CallWithRetry(telemetry.WithCallPath(ctx, telemetry.CallPathMemory), params)
+	out, err := a.CallUtility(ctx, provider.UtilityRequest{
+		Role:            provider.UtilityRoleSimple,
+		CallPath:        telemetry.CallPathMemory,
+		Instructions:    prompt,
+		Input:           userMessage,
+		MaxOutputTokens: provider.DefaultMaxContentLength,
+		SafetyUserID:    userID.String(),
+		Schema: &provider.UtilitySchema{
+			Name:        "MemoryQuery",
+			Description: "Memory Query JSON",
+			Schema:      memoryQuerySchema,
+		},
+	})
 	if err != nil {
 		a.logger.Error("failed to get memory query", zap.Error(err))
 		return models.MemoryQuery{}, err
 	}
 
 	memoryQuery := models.MemoryQuery{}
-	err = json.Unmarshal([]byte(resp.OutputText()), &memoryQuery)
+	err = json.Unmarshal([]byte(out), &memoryQuery)
 	if err != nil {
 		a.logger.Error("failed to unmarshal memory query", zap.Error(err))
 		return models.MemoryQuery{}, err
@@ -182,42 +208,91 @@ func (a *Agent) getMemoryQuery(ctx context.Context, userID uuid.UUID, prompt str
 	return memoryQuery, nil
 }
 
-func (a *Agent) getMemories(ctx context.Context, userID uuid.UUID, chatID uuid.UUID, personalityID uuid.UUID, userMessage string) ([]string, []*models.Memory, error) {
+// userNameContextPrefix starts the first-message line naming the user.
+const userNameContextPrefix = "The user's name is "
+
+// userNameContextLine is the first-message line naming the user.
+func userNameContextLine(username string) string {
+	return userNameContextPrefix + username
+}
+
+// initialTurnContextLines are the lines a turn's memory context starts with: the user-name line on
+// a chat's first request only (so it does not spam the context), and never in a sandboxed chat
+// (strangers may be talking in it; see userNameLineAllowed).
+func initialTurnContextLines(username string, hasUserMessages bool, sandboxed bool) []string {
+	if !hasUserMessages && userNameLineAllowed(sandboxed) {
+		return []string{userNameContextLine(username)}
+	}
+	return []string{}
+}
+
+// turnUserNameLines are the lines a turn's memory context starts with (initialTurnContextLines):
+// the user-name line on a chat's first message (with the name contextUserName gives), else none.
+func (a *Agent) turnUserNameLines(ctx context.Context, userID, chatID uuid.UUID, sandboxed bool) ([]string, error) {
 	chatUser, err := a.ds.GetUserByID(ctx, userID)
 	if err != nil {
 		a.logger.Error("failed to get chat user", zap.Error(err))
-		return nil, nil, err
+		return nil, err
 	}
-	userMessageCount, err := a.ds.GetChatMessageCount(ctx, userID, chatID, models.MessageOriginFilterUser)
+	hasUserMessages, err := a.ds.ChatHasMessages(ctx, userID, chatID, models.MessageOriginFilterUser)
 	if err != nil {
-		a.logger.Error("failed to get user message count", zap.Error(err))
-		return nil, nil, err
+		a.logger.Error("failed to check for user messages", zap.Error(err))
+		return nil, err
 	}
-	memories := []string{}
-	liveMemories := []*models.Memory{}
-	// Only append the username to the first request, to not spam our context.
-	if userMessageCount == 0 {
-		memories = append(memories, fmt.Sprintf("The user's name is %s", chatUser.Username))
+	return initialTurnContextLines(a.contextUserName(ctx, chatUser), hasUserMessages, sandboxed), nil
+}
 
+// firstUserNameLine is the user-name line lines (from turnUserNameLines) start with, or "".
+func firstUserNameLine(lines []string) string {
+	if len(lines) > 0 {
+		return lines[0]
 	}
+	return ""
+}
+
+// getMemories prefetches the memories relevant to userMessage for one turn. A sandboxed chat gets
+// only the memories created in it (scoped in the retrieval SQL) and no user-name line. Once the
+// turn's own lines are built, a failed search returns them, and userNameLine, with the error, so a
+// best-effort caller can keep them.
+//
+// userNameLine is the user-name line it put first in memories ("" when it added none). The caller
+// records exactly this line as chatContext.userNameLine instead of rebuilding it from the profile,
+// so the line the model saw is the one persisted as the user-name context item even if the name
+// changes meanwhile. It is never recognised by its text: a memory line always ends in a metadata
+// block, but a memory could still start with the same words.
+func (a *Agent) getMemories(ctx context.Context, userID uuid.UUID, chatID uuid.UUID, personalityID uuid.UUID, userMessage string, sandboxed bool) (memories []string, liveMemories []*models.Memory, userNameLine string, err error) {
+	memories, err = a.turnUserNameLines(ctx, userID, chatID, sandboxed)
+	if err != nil {
+		return nil, nil, "", err
+	}
+	userNameLine = firstUserNameLine(memories)
+	liveMemories = []*models.Memory{}
 	prompt := MemoryQueryPrompt
 	memoryQuery, err := a.getMemoryQuery(ctx, userID, prompt, userMessage)
+	a.recordTurnUtility(ctx, userID, chatID, models.BackgroundStepMemoryQuery, err)
+	if errors.Is(err, ErrUtilityRoleOff) || errors.Is(err, ErrUtilityRoleNotSet) {
+		// No model to search with, by choice or not yet: the turn goes on with what it has, not
+		// as a failed memory load.
+		return memories, liveMemories, userNameLine, nil
+	}
+	// From here on a failure costs the turn its memories, not its own lines: they go back with
+	// the error, and the best-effort caller keeps them.
 	if err != nil {
 		a.logger.Error("failed to get memory query", zap.Error(err))
-		return nil, nil, err
+		return memories, nil, userNameLine, err
 	}
 
 	if memoryQuery.ShouldEnrich {
 		memoryQueryEmbedding, err := a.memoryTool.CreateEmbedding(ctx, memoryQuery.Query)
 		if err != nil {
 			a.logger.Error("failed to create memory query embedding", zap.Error(err))
-			return nil, nil, err
+			return memories, nil, userNameLine, err
 		}
 
-		dbMemories, err := a.ds.GetRelatedMemories(ctx, userID, chatID, memoryQueryEmbedding, personalityID)
+		dbMemories, err := a.ds.GetRelatedMemories(ctx, userID, chatID, memoryQueryEmbedding, personalityID, sandboxed)
 		if err != nil {
 			a.logger.Error("failed to get related memories", zap.Error(err))
-			return nil, nil, err
+			return memories, nil, userNameLine, err
 		}
 
 		liveMemories = dbMemories
@@ -229,11 +304,23 @@ func (a *Agent) getMemories(ctx context.Context, userID uuid.UUID, chatID uuid.U
 		}
 	}
 
-	return memories, liveMemories, nil
+	return memories, liveMemories, userNameLine, nil
 }
 
+// memoryWritePromptText is What Iff's own memory extraction prompt: its guidance, then the postamble.
 func memoryWritePromptText() string {
-	return fmt.Sprintf("%s\n\n%s", memoryExtractionPrompt, memoryExtractionPostamble)
+	return composeMemoryWritePrompt("")
+}
+
+// composeMemoryWritePrompt is the memory extraction prompt with guidance in place of What Iff's
+// (memoryExtractionPrompt), always followed by memoryExtractionPostamble. Blank guidance gives
+// What Iff's prompt byte for byte.
+func composeMemoryWritePrompt(guidance string) string {
+	guidance = strings.TrimSpace(guidance)
+	if guidance == "" {
+		guidance = memoryExtractionPrompt
+	}
+	return fmt.Sprintf("%s\n\n%s", guidance, memoryExtractionPostamble)
 }
 
 func (a *Agent) compactMemoriesFromCheckpoint(
@@ -246,7 +333,20 @@ func (a *Agent) compactMemoriesFromCheckpoint(
 	memories []models.ExtractedMemory,
 	compactionEventID *uuid.UUID,
 ) {
-	collapsed := memoryutil.CollapseExtractedMemories(memories)
+	sandboxed := chatCtx != nil && chatCtx.chat.IsSandboxed()
+	var liveMemories []*models.Memory
+	if chatCtx != nil {
+		liveMemories = chatCtx.liveMemories
+	}
+	if sandboxed {
+		// A sandboxed chat is one a stranger may be talking in: its merge may only touch memories
+		// this chat created (see sandboxedCompactionLiveMemories), never fold, rewrite or retire the
+		// owner's other memories. The datastore enforces the same rule on write, and anything it
+		// creates is Chat-scoped.
+		liveMemories = sandboxedCompactionLiveMemories(chatID, liveMemories)
+		inferenceModelContext = nil // its memory refs are the owner's wider memories; none are ours to fold
+	}
+	collapsed := stampExtractedProvenance(memoryutil.CollapseExtractedMemories(memories), chatCtx.externalMemoryChat())
 
 	// DO NOT bail when nothing was freshly extracted. A checkpoint that only
 	// loaded already-stored duplicates (e.g. a cluster surfaced via prefetch/find_context)
@@ -258,10 +358,6 @@ func (a *Agent) compactMemoriesFromCheckpoint(
 	// chatCtx.liveMemories is the complete set of memories actually loaded this turn — prefetched
 	// AND anything the agent pulled in via find_context() — so it catches memories the frozen
 	// MemoryRefs snapshot misses.
-	var liveMemories []*models.Memory
-	if chatCtx != nil {
-		liveMemories = chatCtx.liveMemories
-	}
 	candidates := buildMemoryMergeCandidates(inferenceModelContext, liveMemories, collapsed)
 	if len(candidates) == 0 {
 		return
@@ -279,7 +375,39 @@ func (a *Agent) compactMemoriesFromCheckpoint(
 	// are not retrieved again, so a settled cluster reduces to a singleton next checkpoint.
 	groups := a.inferMemoryMergeGroups(ctx, userID, personaInstructions, candidates)
 	plan := planMemoryCompaction(groups, candidates)
-	a.applyMemoryCompactionPlan(ctx, userID, chatID, activePersonalityID, plan, compactionEventID)
+	a.applyMemoryCompactionPlan(ctx, userID, chatID, activePersonalityID, plan, compactionEventID, sandboxed)
+}
+
+// sandboxedCompactionLiveMemories narrows a sandboxed chat's loaded memories to the ones this chat
+// created: the owner's and other chats' memories cannot be folded, rewritten or retired from here.
+// The input is not mutated.
+func sandboxedCompactionLiveMemories(chatID uuid.UUID, live []*models.Memory) []*models.Memory {
+	own := make([]*models.Memory, 0, len(live))
+	for _, mem := range live {
+		if mem != nil && chatID != uuid.Nil && mem.ChatID == chatID {
+			own = append(own, mem)
+		}
+	}
+	return own
+}
+
+// mergeOptions are the datastore options for a link group: a sandboxed chat's is confined to
+// memories that chat created (datastore.WithChatMemoriesOnly).
+func mergeOptions(sandboxed bool) []datastore.MergeGroupOption {
+	if sandboxed {
+		return []datastore.MergeGroupOption{datastore.WithChatMemoriesOnly()}
+	}
+	return nil
+}
+
+// foldMemberOptions is mergeOptions plus the new members' combined origin. A group with no new
+// member passes no origin, leaving the stored members' origins to decide the survivor's.
+func foldMemberOptions(fold memoryFoldPlan, sandboxed bool) []datastore.MergeGroupOption {
+	opts := mergeOptions(sandboxed)
+	if fold.NewOrigin != nil {
+		opts = append(opts, datastore.WithNewMemberOrigin(*fold.NewOrigin))
+	}
+	return opts
 }
 
 // applyMemoryCompactionPlan embeds where needed and writes fold/link plans to the datastore.
@@ -290,18 +418,26 @@ func (a *Agent) applyMemoryCompactionPlan(
 	userID, chatID, activePersonalityID uuid.UUID,
 	plan memoryCompactionPlan,
 	compactionEventID *uuid.UUID,
+	sandboxed bool,
 ) {
 	for _, fold := range plan.Folds {
 		var embedding []float32
 		if fold.NeedsEmbedding {
 			vec, err := a.memoryTool.CreateEmbedding(ctx, fold.Group.CanonicalContent)
-			if err != nil {
+			switch {
+			case err != nil && fold.SurvivorID == nil:
 				a.logger.Error("failed to create embedding for merged memory group", zap.Error(err))
 				continue
+			case err != nil:
+				// A survivor fold still consolidates without the embedding; it just keeps the
+				// survivor's wording, since content and embedding must change together.
+				a.logger.Warn("failed to embed canonical content; folding without rewriting the survivor", zap.Error(err))
+			default:
+				embedding = vec
 			}
-			embedding = vec
 		}
-		// PersistMemoryMergeGroup: folds into an existing survivor emit fold_live merge events;
+		// PersistMemoryMergeGroup: folds into an existing survivor emit fold_live merge events (and
+		// adopt the canonical phrasing when embedding is set and the survivor is not starred);
 		// new-only groups (no survivor) create the row and attach it to compaction.created_memories
 		// with no merge event — collapsing brand-new extractions does not change existing agent state.
 		if _, err := a.ds.PersistMemoryMergeGroup(
@@ -316,6 +452,7 @@ func (a *Agent) applyMemoryCompactionPlan(
 			activePersonalityID,
 			fold.SourceMembers,
 			compactionEventID,
+			foldMemberOptions(fold, sandboxed)...,
 		); err != nil {
 			a.logger.Error("failed to persist memory merge group", zap.Error(err))
 		}
@@ -333,6 +470,7 @@ func (a *Agent) applyMemoryCompactionPlan(
 				Content:    member.Content,
 				Confidence: member.Confidence,
 				Embedding:  vec,
+				Origin:     member.Origin,
 			})
 		}
 		if len(link.ExistingIDs)+len(newMembers) < 2 {
@@ -348,6 +486,8 @@ func (a *Agent) applyMemoryCompactionPlan(
 			newMembers,
 			link.SourceMembers,
 			compactionEventID,
+			activePersonalityID,
+			mergeOptions(sandboxed)...,
 		); err != nil {
 			a.logger.Error("failed to persist memory link group", zap.Error(err))
 		}

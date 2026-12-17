@@ -18,7 +18,7 @@ type Chat struct {
 
 // Fields of the Chat.
 func (Chat) Fields() []ent.Field {
-	return []ent.Field{
+	return append([]ent.Field{
 		field.UUID("id", uuid.UUID{}).
 			Default(uuid.New).
 			Immutable(),
@@ -32,6 +32,10 @@ func (Chat) Fields() []ent.Field {
 		field.Text("checkpoint_summary").
 			Optional().
 			Comment("Compact conversation summary used to seed a new Responses thread after checkpointing"),
+		field.Time("checkpoint_started_at").
+			Optional().
+			Nillable().
+			Comment("Set while a checkpoint (scratchpad, memory and summary pass) runs for this chat, so only one runs at a time; cleared when it ends and ignored once stale"),
 		field.Int("checkpoint_user_message_count").
 			Default(0).
 			Comment("Total number of user messages processed at the last checkpoint; used to compute messages-since-checkpoint"),
@@ -50,6 +54,11 @@ func (Chat) Fields() []ent.Field {
 			Optional().
 			Validate(modeltypes.ValidateChatTags).
 			Comment("User-defined labels for this chat thread; max 10 tags with max 10 characters per tag"),
+		// Whether this chat's replies are read aloud as they arrive (ADR 0x052 §9): NULL follows
+		// the personality's voice_autoplay.
+		field.Bool("voice_autoplay").
+			Optional().
+			Nillable(),
 		field.Bool("is_favorite").
 			Default(false).
 			Comment("Whether this thread is marked as a user favorite"),
@@ -65,10 +74,19 @@ func (Chat) Fields() []ent.Field {
 		field.String("import_hash").
 			Optional().
 			Comment("Per-conversation dedup hash (sha256 of conversationID from the export); set on imported chats"),
+		field.Enum("context_scope").
+			Values("account", "sandbox").
+			Default("account").
+			Comment("How much of the account the chat may read (models.ContextScope). 'account' (the default) reads everything, as any chat. 'sandbox' reads nothing outside itself: only memories created in it, no other conversations, scratchpad or account-wide files, jobs, skills or personalities, and it writes only Chat-scoped memories. Set at creation; a chat can leave the sandbox but never enter one later."),
 		field.String("rehydration_state").
 			Optional().
-			Comment("Lazy-summarization lifecycle for imported threads: ''/'pending'/'processing'/'ready'/'failed'. Empty means no rehydration needed (e.g. native threads)"),
-		// Branch lineage ("What if…" forks). Plain columns, not edges, so a branch outlives its
+			Comment("Lazy-summarization lifecycle for imported threads: ''/'pending'/'processing'/'ready'/'failed', or 'stale' when remote sync appended more past the summary than a reply reads (the next use catches it up). Empty means no rehydration needed (e.g. native threads)"),
+		field.Enum("context_depth").
+			Values("standard", "extended").
+			Optional().
+			Nillable().
+			Comment("Context depth (ADR 0x056): how much a turn retrieves before it runs. NULL means not set (follow the personality)."),
+		// Branch lineage (thread forks, ADR 0x063). Plain columns, not edges, so a branch outlives its
 		// parent: deleting the original thread must not cascade into (or orphan-null) its branches.
 		field.UUID("forked_from_chat_id", uuid.UUID{}).
 			Optional().
@@ -78,7 +96,7 @@ func (Chat) Fields() []ent.Field {
 			Optional().
 			Nillable().
 			Comment("Message in the parent thread at which this branch diverged"),
-	}
+	}, turnSettingFields("thread")...)
 }
 
 // Edges of the Chat.
@@ -97,6 +115,9 @@ func (Chat) Edges() []ent.Edge {
 		edge.To("safety_violation_events", SafetyViolationEvent.Type).
 			Annotations(entsql.OnDelete(entsql.SetNull)),
 		edge.To("mcp_servers", MCPServer.Type),
+		// Files of the user's this chat's agent may change (ADR 0x046).
+		edge.To("file_edit_grants", FileEditGrant.Type).
+			Annotations(entsql.OnDelete(entsql.Cascade)),
 		edge.To("model", Model.Type).
 			Unique(),
 		edge.To("personality", Personality.Type).
@@ -111,6 +132,9 @@ func (Chat) Edges() []ent.Edge {
 func (Chat) Indexes() []ent.Index {
 	return []ent.Index{
 		index.Fields("name"),
+		// The owner FK alone: ent puts fields before edge columns, so the composites below
+		// lead with last_message_time / import_hash and can't seek by owner.
+		index.Edges("owner"),
 		index.Edges("owner").Fields("last_message_time"),
 		index.Edges("owner").Fields("import_hash").Unique(),
 		index.Edges("owner").Fields("forked_from_chat_id"),

@@ -7,14 +7,11 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
-	"github.com/openai/openai-go/v3"
-	"github.com/openai/openai-go/v3/responses"
 	"github.com/theimaginaryfoundation/what-iff/internal/agent/provider"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
+	"github.com/theimaginaryfoundation/what-iff/internal/telemetry"
 	"go.uber.org/zap"
 )
-
-const moodAutoSelectModel = "gpt-4.1-mini"
 
 type moodAutoSelectResult struct {
 	MoodID string `json:"mood_id"`
@@ -80,6 +77,9 @@ func (a *Agent) resolveActiveMood(ctx context.Context, userID uuid.UUID, chatCtx
 	if !autoPolicy {
 		return nil
 	}
+	if autoMoodSelectionSkipped(chat) {
+		return nil
+	}
 
 	// ── 2. Auto policy mood selection ────────────────────────────────────────
 	if chat.PersonalityID == uuid.Nil {
@@ -96,16 +96,25 @@ func (a *Agent) resolveActiveMood(ctx context.Context, userID uuid.UUID, chatCtx
 		return moods[0]
 	}
 
-	selected := a.autoSelectMood(ctx, moods, userMessage)
+	selected, err := a.autoSelectMood(ctx, moods, userMessage)
+	a.recordTurnUtility(ctx, userID, chat.ID, models.BackgroundStepMoodSelect, err)
 	if selected != nil {
 		a.persistActiveMood(ctx, userID, chat.ID, selected)
 	}
 	return selected
 }
 
+// autoMoodSelectionSkipped reports whether auto mood selection must not run for chat: a sandboxed
+// chat (for example a thread strangers talk in) never has a mood picked for it automatically, by
+// the selection model or the single-mood shortcut. A mood already in effect (pinned by the user,
+// or selected before the chat was sandboxed) still applies, subject to the sandbox mood rules.
+func autoMoodSelectionSkipped(chat *models.Chat) bool {
+	return chat.IsSandboxed()
+}
+
 func (a *Agent) isFirstUserMessageInChat(ctx context.Context, userID, chatID, currentMessageID uuid.UUID) bool {
 	origin := models.MessageOriginUser
-	resp, err := a.ds.ListChatMessages(ctx, userID, chatID, 1, 2, models.ChatMessageFilters{Origin: &origin})
+	resp, err := a.ds.ListChatMessages(ctx, userID, chatID, 1, 2, models.ChatMessageFilters{Origin: &origin, SkipTotal: true})
 	if err != nil {
 		a.logger.Warn("mood_context: failed to determine first user message", zap.Error(err))
 		return false
@@ -129,16 +138,14 @@ func isFirstUserMessageResult(results []any, currentMessageID uuid.UUID) bool {
 	return userCount <= 1
 }
 
-// autoSelectMood asks GPT-4.1-mini to pick the best mood from the provided list for the user message.
-func (a *Agent) autoSelectMood(ctx context.Context, moods []*models.Mood, userMessage string) *models.Mood {
-	if a.OpenAIProvider == nil {
-		return nil
-	}
+// autoSelectMood asks the simple role's model to pick the best mood from the provided list for
+// the user message. It returns nil for no pick, and the call's error when the model call failed.
+func (a *Agent) autoSelectMood(ctx context.Context, moods []*models.Mood, userMessage string) (*models.Mood, error) {
 	// Mock/local mode: mood selection is a provider call — deliberately keep
 	// the current mood instead of hitting the deny transport every auto-mood turn.
 	if a.nonVendorLLM() {
 		a.logger.Debug("mock/local mode: skipping auto mood selection")
-		return nil
+		return nil, nil
 	}
 
 	// Build a compact mood summary for the prompt.
@@ -156,53 +163,40 @@ func (a *Agent) autoSelectMood(ctx context.Context, moods []*models.Mood, userMe
 	sysPrompt := "You are a routing assistant. Given a user message and a list of agent moods (moods), return ONLY the JSON object {\"mood_id\": \"<uuid>\"} for the best matching mood. Return exactly one mood. No explanation."
 	userPrompt := fmt.Sprintf("User message:\n%s\n\nAvailable moods:\n%s", userMessage, string(summaryJSON))
 
-	params := responses.ResponseNewParams{
-		Model:        moodAutoSelectModel,
-		Instructions: openai.String(sysPrompt),
-		Input: responses.ResponseNewParamsInputUnion{
-			OfInputItemList: []responses.ResponseInputItemUnionParam{
-				responses.ResponseInputItemParamOfMessage(userPrompt, "user"),
-			},
+	out, err := a.CallUtility(ctx, provider.UtilityRequest{
+		Role:         provider.UtilityRoleSimple,
+		CallPath:     telemetry.CallPathModeSelect,
+		Instructions: sysPrompt,
+		Input:        userPrompt,
+		Schema: &provider.UtilitySchema{
+			Name:        "MoodAutoSelect",
+			Description: "Mood auto-selection JSON",
+			Schema:      moodAutoSelectSchema,
 		},
-		Text: responses.ResponseTextConfigParam{
-			Format: responses.ResponseFormatTextConfigUnionParam{
-				OfJSONSchema: &responses.ResponseFormatTextJSONSchemaConfigParam{
-					Name:        "MoodAutoSelect",
-					Schema:      moodAutoSelectSchema,
-					Strict:      openai.Bool(true),
-					Description: openai.String("Mood auto-selection JSON"),
-					Type:        "json_schema",
-				},
-			},
-		},
-	}
-
-	resp, err := a.OpenAIProvider.CallWithRetry(ctx, params)
+	})
 	if err != nil {
 		a.logger.Warn("mood auto-select: inference failed", zap.Error(err))
-		return nil
+		return nil, err
 	}
 
-	raw := strings.TrimSpace(provider.ProcessResponseOutput(resp))
+	raw := strings.TrimSpace(out)
 	// We rely on OpenAI structured output enforcement here; parser intentionally
 	// expects JSON-only text (no prose wrappers or concatenated objects).
 	a.logger.Debug("mood auto-select: raw structured output",
-		zap.String("model", moodAutoSelectModel),
 		zap.String("raw", raw))
 	selectedID, err := parseMoodAutoSelectResult(raw)
 	if err != nil {
 		a.logger.Warn("mood auto-select: failed to parse structured response",
-			zap.String("model", moodAutoSelectModel),
 			zap.String("raw", raw),
 			zap.Error(err))
-		return nil
+		return nil, nil
 	}
 	for _, k := range moods {
 		if k.ID == selectedID {
-			return k
+			return k, nil
 		}
 	}
-	return nil
+	return nil, nil
 }
 
 func parseMoodAutoSelectResult(raw string) (uuid.UUID, error) {
@@ -232,7 +226,15 @@ func (a *Agent) persistActiveMood(ctx context.Context, userID, chatID uuid.UUID,
 type moodContextOptions struct {
 	IsAutoMood         bool
 	MoodToolsAvailable bool
+	// AuthoringAvailable: update_mode is offered, so the block asks the model to keep the mode
+	// current, and is sent even for a mode with no context yet.
+	AuthoringAvailable bool
 }
+
+// modeUpkeepNote asks the model to keep the active mode current as it works. Adding is free, so
+// the bar is "will this matter every time"; the reply mention keeps the person aware of it.
+// Keep these tool names and approval semantics aligned with the configuration catalog.
+const modeUpkeepNote = "Keep this mode current as you work. When you learn something that will matter every time you work in this mode (a fact, preference or constraint), add it to the mode's context with update_mode (context_append; no approval needed) and say so in a few words in your reply. When the user shows you how they want a recurring task in this mode done, offer to save it as a skill with create_skill and attach_to_mode \"current\". If a line of this mode's context is wrong or out of date, propose a fix with update_mode (context_edits)."
 
 // formatMoodContextBlock builds the developer-facing mode context segment, including
 // the mode name, policy, prompt snippet, attached skills, and optional tool guidance.
@@ -242,7 +244,7 @@ func formatMoodContextBlock(mood *models.Mood, rituals []*models.Ritual, opts mo
 	}
 	snippet := strings.TrimSpace(mood.PromptSnippet)
 	ritualText := formatMoodRitualsForContext(rituals)
-	if snippet == "" && ritualText == "" {
+	if snippet == "" && ritualText == "" && !opts.AuthoringAvailable {
 		return ""
 	}
 
@@ -266,32 +268,34 @@ func formatMoodContextBlock(mood *models.Mood, rituals []*models.Ritual, opts mo
 		b.WriteString(snippet)
 	}
 	if ritualText != "" {
-		b.WriteString("\n\nAttached skills for this mode:\n")
+		b.WriteString("\n\nSkills preloaded by this mode (their instructions are in the active skills block): ")
 		b.WriteString(ritualText)
+	}
+	if opts.AuthoringAvailable {
+		if snippet == "" {
+			b.WriteString("\n\nThis mode has no context yet.")
+		}
+		b.WriteString("\n\n")
+		b.WriteString(modeUpkeepNote)
 	}
 	return b.String()
 }
 
-// formatMoodRitualsForContext renders mode-attached skills as a bullet list for the mode
-// context segment. User-message ritual enrichment uses FormatRituals instead.
+// formatMoodRitualsForContext names the mode's skills for the mode context segment. Their
+// instructions are injected once, in the skills segment (ADR 0x035), not here.
 func formatMoodRitualsForContext(rituals []*models.Ritual) string {
-	if len(rituals) == 0 {
-		return ""
-	}
-	var b strings.Builder
+	var names []string
 	for _, ritual := range rituals {
-		content := strings.TrimSpace(ritual.Content)
-		if content == "" {
+		if ritual == nil || strings.TrimSpace(ritual.Content) == "" {
 			continue
 		}
 		name := strings.TrimSpace(ritual.Name)
 		if name == "" {
-			b.WriteString(fmt.Sprintf("- %s\n", content))
-			continue
+			name = skillSlug(ritual)
 		}
-		b.WriteString(fmt.Sprintf("- %s: %s\n", name, content))
+		names = append(names, name)
 	}
-	return strings.TrimRight(b.String(), "\n")
+	return strings.Join(names, ", ")
 }
 
 // appendMoodContextForChatTurn appends the formatted mode block after merged additional
@@ -410,9 +414,21 @@ func (a *Agent) changeMoodTool(ctx context.Context, chatCtx *chatContext, args [
 		return string(result), nil
 	}
 
+	// A sandboxed chat is one that strangers can talk in: it cannot override the model (that
+	// would persistently change the owner's thread and spend the owner's credits), and it may only
+	// pick a mode attached to this conversation's own personality (what list_moods shows).
+	if chat.IsSandboxed() && strings.TrimSpace(req.ModelOverride) != "" {
+		result, _ := json.Marshal(changeMoodResult{Success: false, Error: "model_override is not available in this sandboxed conversation"})
+		return string(result), nil
+	}
+
 	mood, err := a.ds.GetMood(ctx, chat.UserID, moodID)
 	if err != nil {
 		result, _ := json.Marshal(changeMoodResult{Success: false, Error: fmt.Sprintf("mode not found: %v", err)})
+		return string(result), nil
+	}
+	if chat.IsSandboxed() && !a.moodAttachedToPersonality(ctx, chat, moodID) {
+		result, _ := json.Marshal(changeMoodResult{Success: false, Error: "mode not found"})
 		return string(result), nil
 	}
 
@@ -427,7 +443,13 @@ func (a *Agent) changeMoodTool(ctx context.Context, chatCtx *chatContext, args [
 		m, err := a.resolveModelByReference(ctx, chosenModel, modelResolverOptions{
 			AllowDisplayName: true,
 			AllowPrefixMatch: true,
+			UserID:           chatCtx.chat.UserID,
 		})
+		if err == nil {
+			// A model the account can't use (an experimental one it hasn't opted into) is as good as
+			// not found: the mode still changes, on the chat's current model.
+			err = a.ds.CheckUserCanUseModel(ctx, chat.UserID, m.ID)
+		}
 		if err == nil {
 			id := m.ID
 			modelID = &id
@@ -460,4 +482,23 @@ func (a *Agent) changeMoodTool(ctx context.Context, chatCtx *chatContext, args [
 		Model:   resultModel,
 	})
 	return string(result), nil
+}
+
+// moodAttachedToPersonality reports whether a mood is attached to the chat's personality, the same
+// set list_moods offers. It fails closed: a lookup error or a chat with no personality is "no".
+func (a *Agent) moodAttachedToPersonality(ctx context.Context, chat *models.Chat, moodID uuid.UUID) bool {
+	if chat == nil || chat.PersonalityID == uuid.Nil {
+		return false
+	}
+	moods, err := a.ds.GetMoodsForPersonality(ctx, chat.UserID, chat.PersonalityID)
+	if err != nil {
+		a.logger.Warn("mood_context: failed to verify mood membership", zap.Error(err))
+		return false
+	}
+	for _, m := range moods {
+		if m.ID == moodID {
+			return true
+		}
+	}
+	return false
 }

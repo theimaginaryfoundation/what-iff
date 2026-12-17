@@ -4,11 +4,13 @@ import { ActivatedRoute, Params, Router } from '@angular/router';
 import { Observable, of, Subject, throwError } from 'rxjs';
 
 import { Memory, MemoryMergeEvent } from '../../core/models/memory.model';
+import { Chat } from '../../core/models/chat.model';
+import { ChatService } from '../../core/services/chat.service';
 import { MemoryService } from '../../core/services/memory.service';
 import { MemoryViewService } from '../../core/services/memory-view.service';
 import { PersonalityService } from '../../core/services/personality.service';
 import { Personality } from '../../core/models/personality.model';
-import { DEFAULT_MEMORY_VIEW_FILTERS, MemoryViewFilters, normalizeDateRange } from './helpers/memory-filter.helpers';
+import { DEFAULT_MEMORY_VIEW_FILTERS, GLOBAL_PERSONALITY_FILTER, MemoryViewFilters, normalizeDateRange } from './helpers/memory-filter.helpers';
 import { MemoriesListTabComponent } from './memories-list-tab.component';
 
 const SAMPLE_MEMORY: Memory = {
@@ -95,6 +97,7 @@ function makeViewService(
     deleteSelected: vi.fn(),
     patchOne: vi.fn(),
     patchSelected: vi.fn(),
+    moveScope: vi.fn().mockReturnValue(of([])),
   };
 }
 
@@ -147,6 +150,8 @@ interface HarnessOptions {
   memoryService?: ReturnType<typeof makeMemoryService>;
   queryParams?: Observable<Params>;
   initialTab?: string | null;
+  /** Threads ChatService.listChatsPage returns (the promote menu looks up personalities). */
+  threads?: Chat[];
 }
 
 /**
@@ -187,6 +192,15 @@ async function createComponent(options: HarnessOptions = {}): Promise<{
       { provide: MemoryViewService, useValue: view },
       { provide: PersonalityService, useValue: personalityService },
       { provide: MemoryService, useValue: memoryService },
+      // The scope dialog loads threads to pick from.
+      {
+        provide: ChatService,
+        useValue: {
+          listChatsPage: vi
+            .fn()
+            .mockReturnValue(of({ results: options.threads ?? [], total_count: options.threads?.length ?? 0, page: 1 })),
+        },
+      },
       {
         provide: ActivatedRoute,
         useValue: {
@@ -310,7 +324,7 @@ afterEach(() => {
 });
 
 describe('MemoriesListTabComponent bootstrap / ngOnInit', () => {
-  it('populates personalities and the Persona select on load success', async () => {
+  it('populates personalities and the Personality select on load success', async () => {
     const { fixture, component } = await createComponent({ personalities: [PERSONALITY_A, PERSONALITY_B] });
 
     expect(component.personalityNames()).toEqual({
@@ -320,7 +334,12 @@ describe('MemoriesListTabComponent bootstrap / ngOnInit', () => {
     const host = fixture.nativeElement as HTMLElement;
     const select = host.querySelectorAll('.memories-list__filters select')[0] as HTMLSelectElement;
     const options = Array.from(select.querySelectorAll('option'));
-    expect(options.map(o => o.textContent?.trim())).toEqual(['All personas', 'Global / shared', PERSONALITY_A.name, PERSONALITY_B.name]);
+    expect(options.map(o => o.textContent?.trim())).toEqual([
+      'Any personality',
+      'User (every personality)',
+      PERSONALITY_A.name,
+      PERSONALITY_B.name,
+    ]);
   });
 
   it('falls back to an empty personality list on load error', async () => {
@@ -330,7 +349,7 @@ describe('MemoriesListTabComponent bootstrap / ngOnInit', () => {
     const host = fixture.nativeElement as HTMLElement;
     const select = host.querySelectorAll('.memories-list__filters select')[0] as HTMLSelectElement;
     const options = Array.from(select.querySelectorAll('option'));
-    expect(options.map(o => o.textContent?.trim())).toEqual(['All personas', 'Global / shared']);
+    expect(options.map(o => o.textContent?.trim())).toEqual(['Any personality', 'User (every personality)']);
   });
 
   it('applies a second route queryParams emission, overwriting the search box and clearing a stale date error', async () => {
@@ -384,7 +403,7 @@ describe('MemoriesListTabComponent filters wiring', () => {
     expect(view.setFilters).toHaveBeenCalledWith({ personalityId: PERSONALITY_A.id });
   });
 
-  it('selects all associations when "All personas" is chosen', async () => {
+  it('selects all associations when "Any personality" is chosen', async () => {
     const { fixture, view } = await createComponent({ personalities: [PERSONALITY_A] });
     const host = fixture.nativeElement as HTMLElement;
     const select = host.querySelectorAll('.memories-list__filters select')[0] as HTMLSelectElement;
@@ -397,7 +416,7 @@ describe('MemoriesListTabComponent filters wiring', () => {
     expect(view.setSelectedPersonalityIds).not.toHaveBeenCalled();
   });
 
-  it('selects global associations when "Global / shared" is chosen', async () => {
+  it('selects global associations when "User (every personality)" is chosen', async () => {
     const { fixture, view } = await createComponent({ personalities: [PERSONALITY_A] });
     const host = fixture.nativeElement as HTMLElement;
     const select = host.querySelectorAll('.memories-list__filters select')[0] as HTMLSelectElement;
@@ -526,7 +545,7 @@ describe('MemoriesListTabComponent filters wiring', () => {
     const { fixture } = await createComponent({ view });
     const host = fixture.nativeElement as HTMLElement;
 
-    (host.querySelector('[aria-label="Refresh"]') as HTMLButtonElement).click();
+    (host.querySelector('[aria-label="Refresh memories"]') as HTMLButtonElement).click();
 
     expect(view.load).toHaveBeenCalledWith(3);
   });
@@ -545,7 +564,7 @@ describe('MemoriesListTabComponent filters wiring', () => {
 });
 
 describe('MemoriesListTabComponent status tabs and Summaries read-only enforcement', () => {
-  it('drives the User, Thread, Summaries, and Archived views from their tabs', async () => {
+  it('drives the User, Thread, Entities, Summaries, and Archived views from their tabs', async () => {
     const { fixture, view } = await createComponent();
     const host = fixture.nativeElement as HTMLElement;
     const tabs = host.querySelectorAll('[role="tab"]');
@@ -557,9 +576,12 @@ describe('MemoriesListTabComponent status tabs and Summaries read-only enforceme
     expect(view.setFilters).toHaveBeenLastCalledWith({ status: 'active', scope: 'chat', level: 'all' });
 
     (tabs[2] as HTMLButtonElement).click();
-    expect(view.setFilters).toHaveBeenLastCalledWith({ status: 'summaries', scope: 'all', level: 'all' });
+    expect(view.setFilters).toHaveBeenLastCalledWith({ status: 'entities', scope: 'all', level: 'all' });
 
     (tabs[3] as HTMLButtonElement).click();
+    expect(view.setFilters).toHaveBeenLastCalledWith({ status: 'summaries', scope: 'all', level: 'all' });
+
+    (tabs[4] as HTMLButtonElement).click();
     expect(view.setFilters).toHaveBeenLastCalledWith({ status: 'inactive', scope: 'all', level: 'all' });
   });
 
@@ -575,11 +597,28 @@ describe('MemoriesListTabComponent status tabs and Summaries read-only enforceme
     view.selectAllAssociations.mockImplementation(() => callOrder.push('selectAllAssociations'));
 
     const host = fixture.nativeElement as HTMLElement;
-    (host.querySelectorAll('[role="tab"]')[2] as HTMLButtonElement).click();
+    (host.querySelectorAll('[role="tab"]')[3] as HTMLButtonElement).click();
 
     expect(callOrder).toEqual(['clearSelection', 'setFilters', 'selectAllAssociations']);
     expect(view.setSelectedPersonalityIds).not.toHaveBeenCalled();
     expect(component.focusedId()).toBeNull();
+  });
+
+  it('on Entities: shows the entity list in place of the memory search and grid', async () => {
+    const view = makeViewService({ filters: { status: 'entities' } });
+    const { fixture } = await createComponent({ view });
+    const host = fixture.nativeElement as HTMLElement;
+
+    expect(host.querySelector('app-entity-list')).not.toBeNull();
+    expect(host.querySelector('app-memory-card-grid')).toBeNull();
+    expect(host.querySelector('[aria-label="Search memories"]')).toBeNull();
+    expect(host.querySelector('[data-testid="memory-entities-tab"]')?.getAttribute('aria-selected')).toBe('true');
+  });
+
+  it('on Entities: hands a followed [[link]]’s entity name to the entity list', async () => {
+    const view = makeViewService({ filters: { status: 'entities' } });
+    const { component } = await createComponent({ view, queryParams: of({ status: 'entities', entity: ' Project Orchard ' }) });
+    expect(component.entityLinkQuery()).toBe('Project Orchard');
   });
 
   it('reflects the active status tab via aria-selected and the active class', async () => {
@@ -588,8 +627,8 @@ describe('MemoriesListTabComponent status tabs and Summaries read-only enforceme
     const host = fixture.nativeElement as HTMLElement;
     const tabs = Array.from(host.querySelectorAll('[role="tab"]')) as HTMLButtonElement[];
 
-    expect(tabs[3].getAttribute('aria-selected')).toBe('true');
-    expect(tabs[3].classList.contains('memories-list__status--active')).toBe(true);
+    expect(tabs[4].getAttribute('aria-selected')).toBe('true');
+    expect(tabs[4].classList.contains('memories-list__status--active')).toBe(true);
     expect(tabs[0].getAttribute('aria-selected')).toBe('false');
     expect(tabs[0].classList.contains('memories-list__status--active')).toBe(false);
   });
@@ -620,7 +659,7 @@ describe('MemoriesListTabComponent status tabs and Summaries read-only enforceme
     fixture.detectChanges();
 
     const host = fixture.nativeElement as HTMLElement;
-    expect(host.querySelector('.focus-panel__footnote')?.textContent).toContain('Summaries are managed with the conversation checkpoint');
+    expect(host.querySelector('.focus-panel__footnote')?.textContent).toContain('Summaries are managed with the thread checkpoint');
     expect(host.querySelector('.focus-panel__actions')).toBeNull();
   });
 
@@ -641,7 +680,7 @@ describe('MemoriesListTabComponent status tabs and Summaries read-only enforceme
     const view = makeViewService({ filters: { status: 'summaries' } });
     const { fixture } = await createComponent({ view });
     expect((fixture.nativeElement as HTMLElement).querySelector('.memories-list__hint')?.textContent).toContain(
-      'conversation checkpoint summaries (read-only here)',
+      'thread checkpoint summaries (read-only here)',
     );
   });
 
@@ -686,6 +725,17 @@ describe('MemoriesListTabComponent selection and bulk toolbar', () => {
     expect(view.setAllSelected).toHaveBeenCalledWith(false);
   });
 
+  it('shows the select-all checkbox as mixed while only some memories are selected', async () => {
+    const view = makeViewService({
+      selectedIds: ['m-1'],
+      memories: [SAMPLE_MEMORY, { ...SAMPLE_MEMORY, id: 'm-2' }],
+    });
+    const { fixture } = await createComponent({ view });
+    const checkbox = (fixture.nativeElement as HTMLElement).querySelector('.memories-list__checkbox') as HTMLInputElement;
+    expect(checkbox.indeterminate).toBe(true);
+    expect(checkbox.checked).toBe(false);
+  });
+
   it('hides the bulk toolbar when nothing is selected', async () => {
     const { fixture } = await createComponent();
     expect((fixture.nativeElement as HTMLElement).querySelector('.memories-list__bulk')).toBeNull();
@@ -701,16 +751,114 @@ describe('MemoriesListTabComponent selection and bulk toolbar', () => {
     expect(host.querySelector('.memories-list__bulk-count')?.textContent).toContain('1 selected');
   });
 
-  it('keeps Archive and Delete but hides Move in the Thread view', async () => {
+  it('offers Move, Archive and Delete in the Thread view', async () => {
     const view = makeViewService({ filters: { scope: 'chat' }, selectedIds: ['m-1'] });
     const { fixture } = await createComponent({ view });
     const buttons = Array.from(
       (fixture.nativeElement as HTMLElement).querySelectorAll('.memories-list__bulk button'),
     ) as HTMLButtonElement[];
 
-    expect(buttons.some(button => button.textContent?.trim() === 'Move')).toBe(false);
+    expect(buttons.some(button => button.textContent?.trim() === 'Move')).toBe(true);
     expect(buttons.some(button => button.textContent?.trim() === 'Archive')).toBe(true);
     expect(buttons.some(button => button.textContent?.trim() === 'Delete')).toBe(true);
+  });
+
+  describe('one Move menu for every level', () => {
+    const threadMemory = (id: string, chatID = 'chat-a'): Memory => ({ ...SAMPLE_MEMORY, id, level: 'thread', chat_id: chatID });
+    const personalityMemory = (id: string): Memory => ({ ...SAMPLE_MEMORY, id, level: 'personality', pinned_personality_id: 'persona-1' });
+
+    function menuButtons(fixture: ComponentFixture<MemoriesListTabComponent>): string[] {
+      fixture.detectChanges();
+      return Array.from((fixture.nativeElement as HTMLElement).querySelectorAll('.memories-list__move-menu button')).map(
+        button => button.textContent?.trim() ?? '',
+      );
+    }
+
+    it('offers global, every personality and a thread for thread, global and personality memories alike', async () => {
+      for (const mem of [threadMemory('m-1'), SAMPLE_MEMORY, personalityMemory('m-1')]) {
+        const view = makeViewService({ memories: [mem] });
+        const { fixture, component } = await createComponent({
+          view,
+          personalities: [{ id: 'persona-1', name: 'Wren' } as Personality, { id: 'persona-2', name: 'Basil' } as Personality],
+        });
+
+        component.onMoveOne('m-1');
+
+        expect(menuButtons(fixture)).toEqual(['User (every personality)', 'Wren', 'Basil', 'A thread…', 'Cancel']);
+      }
+    });
+
+    it('keeps a mixed selection whole but drops summaries', async () => {
+      const summary: Memory = { ...SAMPLE_MEMORY, id: 's-1', level: 'summary' };
+      const view = makeViewService({
+        selectedIds: ['t-1', 'm-1', 'p-1', 's-1'],
+        memories: [threadMemory('t-1'), SAMPLE_MEMORY, personalityMemory('p-1'), summary],
+      });
+      const { component } = await createComponent({ view });
+
+      component.onMoveSelected();
+
+      expect(component.moveTargetIds()).toEqual(['t-1', 'm-1', 'p-1']);
+      expect(view.setSelectedIds).toHaveBeenCalledWith(['t-1', 'm-1', 'p-1']);
+    });
+
+    it('moves to a personality or global through the scope endpoint, then reloads and closes', async () => {
+      const view = makeViewService({ selectedIds: ['t-1', 'm-1'], memories: [threadMemory('t-1'), SAMPLE_MEMORY] });
+      const { component } = await createComponent({ view });
+
+      component.onMoveSelected();
+      component.moveToPersonality('persona-2');
+      expect(view.moveScope).toHaveBeenCalledWith(['t-1', 'm-1'], { level: 'personality', personality_id: 'persona-2' });
+      expect(view.load).toHaveBeenCalledWith(1);
+      expect(component.moveMenuOpen()).toBe(false);
+
+      component.onMoveSelected();
+      component.moveToPersonality(null);
+      expect(view.moveScope).toHaveBeenLastCalledWith(['t-1', 'm-1'], { level: 'global' });
+      expect(view.patchSelected).not.toHaveBeenCalled();
+    });
+
+    it('keeps the menu open with the reason when some moves are refused', async () => {
+      const view = makeViewService({ selectedIds: ['t-1', 't-2'], memories: [threadMemory('t-1'), threadMemory('t-2')] });
+      view.moveScope.mockReturnValue(of(['a thread summary stays with its thread']));
+      const { fixture, component } = await createComponent({ view });
+
+      component.onMoveSelected();
+      component.moveToPersonality(null);
+      fixture.detectChanges();
+
+      expect(component.moveMenuOpen()).toBe(true);
+      expect(view.load).toHaveBeenCalledWith(1);
+      const alert = (fixture.nativeElement as HTMLElement).querySelector('.memories-list__move-menu [role="alert"]');
+      expect(alert?.textContent).toContain('Some memories could not be moved');
+      expect(alert?.textContent).toContain('a thread summary stays with its thread');
+      expect(menuButtons(fixture)).toEqual(['Close']);
+    });
+
+    it('opens the thread picker for every memory in the menu', async () => {
+      const view = makeViewService({ selectedIds: ['t-1', 'm-1'], memories: [threadMemory('t-1'), SAMPLE_MEMORY] });
+      const { fixture, component } = await createComponent({ view });
+
+      component.onMoveSelected();
+      component.moveToThread();
+      fixture.detectChanges();
+
+      expect(component.moveMenuOpen()).toBe(false);
+      expect(component.threadDialogMemories()?.map(m => m.id)).toEqual(['t-1', 'm-1']);
+      expect(fixture.nativeElement.querySelector('app-memory-scope-dialog')).toBeTruthy();
+    });
+
+    it('closes the thread picker and reloads the page after a move', async () => {
+      const view = makeViewService();
+      const { component } = await createComponent({ view });
+      component.threadDialogMemories.set([SAMPLE_MEMORY]);
+      view.load.mockClear();
+
+      component.onThreadMoved();
+
+      expect(component.threadDialogMemories()).toBeNull();
+      expect(view.load).toHaveBeenCalledWith(1);
+    });
   });
 
   it('disables Move, Archive, and Delete while their operations are in-flight', async () => {
@@ -875,7 +1023,7 @@ describe('MemoriesListTabComponent bulk actions', () => {
   });
 
   it('opens the move menu with a snapshot copy of the selection, not a live reference', async () => {
-    const view = makeViewService({ selectedIds: ['m-1', 'm-2'] });
+    const view = makeViewService({ selectedIds: ['m-1', 'm-2'], memories: [SAMPLE_MEMORY, { ...SAMPLE_MEMORY, id: 'm-2' }] });
     const { component } = await createComponent({ view });
 
     component.onMoveSelected();
@@ -883,65 +1031,6 @@ describe('MemoriesListTabComponent bulk actions', () => {
 
     view.selectedIds.set(['m-3']);
     expect(component.moveTargetIds()).toEqual(['m-1', 'm-2']);
-  });
-
-  it('removes thread memories from the selection before opening the move menu', async () => {
-    const threadMemory: Memory = { ...SAMPLE_MEMORY, id: 'thread-1', level: 'thread' };
-    const view = makeViewService({ selectedIds: ['m-1', 'thread-1'], memories: [SAMPLE_MEMORY, threadMemory] });
-    const { component } = await createComponent({ view });
-
-    component.onMoveSelected();
-
-    expect(component.moveTargetIds()).toEqual(['m-1']);
-    expect(view.setSelectedIds).toHaveBeenCalledWith(['m-1']);
-  });
-
-  it('moves multiple selected memories by calling setSelectedIds before patchSelected', async () => {
-    const view = makeViewService({ selectedIds: ['m-1', 'm-2'] });
-    const { component } = await createComponent({ view });
-
-    const order: string[] = [];
-    view.setSelectedIds.mockImplementation(() => order.push('setSelectedIds'));
-    view.patchSelected.mockImplementation(() => {
-      order.push('patchSelected');
-      return of(void 0);
-    });
-
-    component.onMoveSelected();
-    component.moveToPersonality('persona-1');
-
-    expect(order).toEqual(['setSelectedIds', 'patchSelected']);
-    expect(view.setSelectedIds).toHaveBeenCalledWith(['m-1', 'm-2']);
-    expect(view.patchSelected).toHaveBeenCalledWith({ level: 'personality', pinned_personality_id: 'persona-1' });
-  });
-
-  it('moves to Global/shared with a null personality pin', async () => {
-    const view = makeViewService({ selectedIds: ['m-1', 'm-2'] });
-    view.patchSelected.mockReturnValue(of(void 0));
-    const { component } = await createComponent({ view });
-
-    component.onMoveSelected();
-    component.moveToPersonality(null);
-
-    expect(view.patchSelected).toHaveBeenCalledWith({ level: 'global', pinned_personality_id: null });
-  });
-
-  it('closes the move menu and reloads on success; closes only (no reload) on error', async () => {
-    const view = makeViewService({ selectedIds: ['m-1'] });
-    const { component } = await createComponent({ view });
-
-    view.patchOne.mockReturnValue(of(void 0));
-    component.onMoveOne('m-1');
-    component.moveToPersonality('persona-1');
-    expect(component.moveMenuOpen()).toBe(false);
-    expect(view.load).toHaveBeenCalledWith(1);
-
-    view.load.mockClear();
-    view.patchOne.mockReturnValue(throwError(() => new Error('nope')));
-    component.onMoveOne('m-1');
-    component.moveToPersonality('persona-1');
-    expect(component.moveMenuOpen()).toBe(false);
-    expect(view.load).not.toHaveBeenCalled();
   });
 
   it('closes the move menu when clicking the backdrop overlay', async () => {
@@ -1062,19 +1151,6 @@ describe('MemoriesListTabComponent per-card single actions', () => {
     view.load.mockClear();
     component.onArchiveOne('m-1');
     expect(view.load).toHaveBeenCalledWith(1);
-  });
-
-  it('opens the move menu for a single id and moves it via patchOne, without touching setSelectedIds', async () => {
-    const view = makeViewService();
-    view.patchOne.mockReturnValue(of(void 0));
-    const { component } = await createComponent({ view });
-
-    component.onMoveOne('m-1');
-    expect(component.moveTargetIds()).toEqual(['m-1']);
-
-    component.moveToPersonality('persona-1');
-    expect(view.patchOne).toHaveBeenCalledWith('m-1', { level: 'personality', pinned_personality_id: 'persona-1' });
-    expect(view.setSelectedIds).not.toHaveBeenCalled();
   });
 });
 
@@ -1244,5 +1320,76 @@ describe('MemoriesListTabComponent computed signal edge cases', () => {
       [PERSONALITY_A.id]: PERSONALITY_A.name,
       [PERSONALITY_B.id]: PERSONALITY_B.name,
     });
+  });
+});
+
+describe('MemoriesListTabComponent add memory and bulk import', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it('opens the create form from ?create=1 and drops the flag from the URL', async () => {
+    const { fixture, component, router } = await createComponent({ queryParams: of({ create: '1' }) });
+    fixture.detectChanges();
+
+    expect(component.createOpen()).toBe(true);
+    expect((fixture.nativeElement as HTMLElement).querySelector('app-memory-create-dialog')).not.toBeNull();
+    expect(router.navigate).toHaveBeenCalledWith(
+      [],
+      expect.objectContaining({ queryParams: { create: null, tab: null }, queryParamsHandling: 'merge', replaceUrl: true }),
+    );
+  });
+
+  it('does not open the create form without ?create=1', async () => {
+    const { component } = await createComponent();
+    expect(component.createOpen()).toBe(false);
+  });
+
+  it('opens the create form and the bulk import from the toolbar buttons', async () => {
+    const { fixture, component } = await createComponent();
+    const host = fixture.nativeElement as HTMLElement;
+
+    (host.querySelector('[data-testid="memory-add"] button') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    expect(component.createOpen()).toBe(true);
+    expect(host.querySelector('app-memory-create-dialog')).not.toBeNull();
+
+    (host.querySelector('[data-testid="memory-bulk-import"] button') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    expect(component.createOpen()).toBe(false);
+    expect(component.bulkImportOpen()).toBe(true);
+    expect(host.querySelector('app-memory-bulk-import-dialog')).not.toBeNull();
+  });
+
+  it('closes the form and reloads the current page after a memory is created', async () => {
+    const { component, view } = await createComponent();
+    component.openCreate();
+    view.load.mockClear();
+
+    component.onMemoryCreated();
+
+    expect(component.createOpen()).toBe(false);
+    expect(view.load).toHaveBeenCalledWith(component.currentPage());
+  });
+
+  it('reloads after a bulk import only when something was created', async () => {
+    const { component, view } = await createComponent();
+    view.load.mockClear();
+
+    component.onBulkImported(0);
+    expect(view.load).not.toHaveBeenCalled();
+    component.onBulkImported(3);
+    expect(view.load).toHaveBeenCalledTimes(1);
+  });
+
+  it('starts the create form on the personality the list is filtered to, or on threads in the Thread tab', async () => {
+    const filtered = await createComponent({ view: makeViewService({ filters: { personalityId: PERSONALITY_A.id } }) });
+    expect(filtered.component.createInitialLevel()).toBe('personality');
+    expect(filtered.component.createInitialPersonalityId()).toBe(PERSONALITY_A.id);
+
+    const userOnly = await createComponent({ view: makeViewService({ filters: { personalityId: GLOBAL_PERSONALITY_FILTER } }) });
+    expect(userOnly.component.createInitialLevel()).toBe('global');
+    expect(userOnly.component.createInitialPersonalityId()).toBeNull();
+
+    const threads = await createComponent({ view: makeViewService({ filters: { scope: 'chat' } }) });
+    expect(threads.component.createInitialLevel()).toBe('thread');
   });
 });

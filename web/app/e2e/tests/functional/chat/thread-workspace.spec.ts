@@ -120,7 +120,7 @@ test('shows a reply’s token breakdown from its Context action', async ({ chatP
   await expect(chatPage.contextPanel).toBeVisible();
   await expect(chatPage.contextBreakdown).toBeVisible();
   await expect(chatPage.contextBreakdown.getByText('Turn context', { exact: true })).toBeVisible();
-  await expect(chatPage.contextBreakdown.getByRole('img', { name: /^Context is \d+% of budget:/ })).toBeVisible();
+  await expect(chatPage.contextBreakdown.getByRole('img', { name: /^Context is \d+% of (checkpoint budget|run limit)[:,]/ })).toBeVisible();
 
   // The cost outlet is mounted for every assistant turn, whether or not the
   // turn's model resolves to a priced estimate — the X-ray passes it the
@@ -138,23 +138,18 @@ test('opens the Import & Export screen from Thread Manager', async ({ chatImport
   await expect(chatImportModal.importButton).toBeDisabled();
 });
 
-test('creates, edits and deletes a thread memory from the context panel', async ({ chatPage, page, seed, userWithPersonality }) => {
-  // The delete action goes through window.confirm(), not the app's own
-  // ConfirmationModal (context-memories-tab.component.ts) — accept it so the
-  // dialog doesn't block on the (headless, unattended) default of dismissing.
-  page.on('dialog', dialog => dialog.accept());
-
+test('creates, edits and deletes a thread memory from the context panel', async ({ chatPage, confirmationModal, page, seed, userWithPersonality }) => {
   const thread = await seed.thread();
   await chatPage.navigateTo(thread.id as string);
 
   await chatPage.openContextPanel();
   await chatPage.selectContextTab('Memories');
 
-  const memoryTab = chatPage.contextPanel.getByRole('tab', { name: 'This Thread' });
+  const memoryTab = chatPage.contextPanel.getByRole('tab', { name: 'This thread' });
   await expect(memoryTab).toHaveAttribute('aria-selected', 'true');
   await expect(chatPage.contextPanel).toContainText('No memories yet.');
 
-  await chatPage.contextPanel.getByRole('button', { name: 'Add Memory' }).click();
+  await chatPage.contextPanel.getByRole('button', { name: 'Add memory' }).click();
   const editorDialog = page.getByRole('dialog', { name: 'Create memory' });
   await expect(editorDialog).toBeVisible();
 
@@ -173,11 +168,13 @@ test('creates, edits and deletes a thread memory from the context panel', async 
 
   await expect(chatPage.contextPanel).toContainText(updated);
 
+  // Delete goes through the app's ConfirmationService (context-memories-tab.component.ts).
   await chatPage.contextPanel.getByRole('button', { name: 'delete' }).click();
+  await confirmationModal.confirm();
   await expect(chatPage.contextPanel).toContainText('No memories yet.');
 });
 
-test('switches the in-chat memories panel to the Global tab and opens the full list', async ({ chatPage, seed, userWithPersonality }) => {
+test('switches the in-chat memories panel to the User tab and opens the full list', async ({ chatPage, seed, userWithPersonality }) => {
   const memory = (await seed.memories(1))[0];
   const thread = await seed.thread();
   await chatPage.navigateTo(thread.id as string);
@@ -185,7 +182,7 @@ test('switches the in-chat memories panel to the Global tab and opens the full l
   await chatPage.openContextPanel();
   await chatPage.selectContextTab('Memories');
 
-  await chatPage.contextPanel.getByRole('tab', { name: 'Global' }).click();
+  await chatPage.contextPanel.getByRole('tab', { name: 'User' }).click();
   await expect(chatPage.contextPanel).toContainText(memory.content as string);
 
   await chatPage.contextPanel.getByRole('button', { name: 'Manage all memories' }).click();
@@ -199,7 +196,12 @@ test('enables and disables a tool for the conversation', async ({ chatPage, seed
   await chatPage.openContextPanel();
   await chatPage.selectContextTab('Tools');
 
-  const webSearchToggle = chatPage.contextPanel.getByRole('checkbox', { name: /^web_search/ });
+  // Tools are grouped into sections that start closed; web search is under Activities.
+  const activities = chatPage.contextPanel.getByRole('button', { name: /^Activities/ });
+  await activities.click();
+  await expect(activities).toHaveAttribute('aria-expanded', 'true');
+
+  const webSearchToggle = chatPage.contextPanel.getByRole('checkbox', { name: /^Web Search/ });
   await expect(webSearchToggle).toBeChecked();
 
   await webSearchToggle.uncheck();
@@ -284,6 +286,10 @@ test('a picked model does not leak into a different thread', async ({ chatPage, 
 // whole job typically completes within a single ~2s poll cycle, so "immediately" is
 // asserted against a 1s bound: comfortably tight enough to catch a regression back to
 // "wait for the job to fully finish" while leaving headroom for CI scheduling jitter.
+//
+// Since #203 the textarea itself stays editable during a reply (the next message can be
+// composed ahead), so the lock is observed on the composer's other controls (the "+" menu)
+// and the typed-ahead draft must survive the unlock.
 test('composer unlocks immediately after clicking stop, not after post-inference phases finish', async ({
   chatPage,
   seed,
@@ -294,12 +300,15 @@ test('composer unlocks immediately after clicking stop, not after post-inference
 
   await chatPage.sendMessage('stop response regression probe');
   await expect(chatPage.stopButton).toBeVisible({ timeout: UI_REACTION_TIMEOUT });
-  await expect(chatPage.composerInput).toBeDisabled();
+  await expect(chatPage.plusMenuButton).toBeDisabled();
+  await expect(chatPage.composerInput).toBeEditable();
+  await chatPage.composerInput.fill('typed while the reply was running');
 
   await chatPage.stopResponse();
 
   await expect(chatPage.stopButton).toBeHidden({ timeout: IMMEDIATE_UI_UPDATE_TIMEOUT });
-  await expect(chatPage.composerInput).toBeEnabled({ timeout: IMMEDIATE_UI_UPDATE_TIMEOUT });
+  await expect(chatPage.plusMenuButton).toBeEnabled({ timeout: IMMEDIATE_UI_UPDATE_TIMEOUT });
+  await expect(chatPage.composerInput).toHaveValue('typed while the reply was running');
 });
 
 // Regression test for PR #322: switching away from a chat tab and back showed no

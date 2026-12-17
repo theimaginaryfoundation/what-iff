@@ -4,6 +4,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/theimaginaryfoundation/what-iff/internal/modeltypes"
 )
 
 const AccountBackupFormatVersion = 1
@@ -23,8 +25,11 @@ type AccountBackupPersonality struct {
 	MemorySearchPrompt     string    `json:"memory_search_prompt"`
 	MemoryWritePrompt      string    `json:"memory_write_prompt"`
 	AutoPinMemories        bool      `json:"auto_pin_memories"`
-	CreatedAt              time.Time `json:"created_at"`
-	UpdatedAt              time.Time `json:"updated_at"`
+	// TurnSettingValues are the personality's reasoning effort and agent loop (ADR 0x026);
+	// absent in older backups (= not set).
+	TurnSettingValues
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 type AccountBackupMood struct {
@@ -33,8 +38,9 @@ type AccountBackupMood struct {
 	Description      string    `json:"description"`
 	PromptSnippet    string    `json:"prompt_snippet"`
 	RecommendedModel string    `json:"recommended_model,omitempty"`
-	CreatedAt        time.Time `json:"created_at"`
-	UpdatedAt        time.Time `json:"updated_at"`
+	TurnSettingValues
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 type AccountBackupPersonalityMood struct {
@@ -54,8 +60,12 @@ type AccountBackupChat struct {
 	LastCheckpointAt           *time.Time `json:"last_checkpoint_at,omitempty"`
 	DisabledTools              []string   `json:"disabled_tools,omitempty"`
 	IsAutoMood                 bool       `json:"is_auto_mood"`
-	CreatedAt                  time.Time  `json:"created_at"`
-	UpdatedAt                  time.Time  `json:"updated_at"`
+	// ContextScope round-trips the chat's context scope; absent in older backups (= account).
+	ContextScope ContextScope `json:"context_scope,omitempty"`
+	// TurnSettingValues are the thread's own reasoning effort and agent loop (ADR 0x026).
+	TurnSettingValues
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 type AccountBackupChatMessage struct {
@@ -69,6 +79,19 @@ type AccountBackupChatMessage struct {
 	GenerationMoodID      *uuid.UUID    `json:"generation_mood_id,omitempty"`
 	SentAt                time.Time     `json:"sent_at"`
 	Tokens                int64         `json:"tokens,omitempty"`
+	// AgentRun is an Advanced reply's run record (ADR 0x026).
+	AgentRun *AgentRun `json:"agent_run,omitempty"`
+	// JobRun is the agent job a scheduled run's reply was written for (ADR 0x040).
+	JobRun *JobRun `json:"job_run,omitempty"`
+	// ExcludeFromMemory marks a message of a turn sent with memory saving off
+	// (ChatMessage.ExcludeFromMemory); absent in older backups (= not flagged).
+	ExcludeFromMemory bool `json:"exclude_from_memory,omitempty"`
+	// FinalRoundOffset is where a reply's final round starts, the part read aloud
+	// (ChatMessage.FinalRoundOffset); absent in older backups (= all of it).
+	FinalRoundOffset int `json:"final_round_offset,omitempty"`
+	// PreambleCommentary marks a reply whose text before FinalRoundOffset was vendor
+	// commentary (ChatMessage.PreambleCommentary); absent in older backups (= not).
+	PreambleCommentary bool `json:"preamble_commentary,omitempty"`
 }
 
 type AccountBackupChatMessageContextItem struct {
@@ -85,8 +108,10 @@ type AccountBackupToolCall struct {
 	ToolInput     string    `json:"tool_input,omitempty"`
 	ToolOutput    string    `json:"tool_output,omitempty"`
 	ToolError     string    `json:"tool_error,omitempty"`
-	CreatedAt     time.Time `json:"created_at"`
-	UpdatedAt     time.Time `json:"updated_at"`
+	// Step is the Advanced step the call ran in (ADR 0x026); 0 for Standard turns.
+	Step      int       `json:"step,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 type AccountBackupAgentJob struct {
@@ -101,13 +126,26 @@ type AccountBackupAgentJob struct {
 	Schedule      *string              `json:"schedule,omitempty"`
 	RunAt         *time.Time           `json:"run_at,omitempty"`
 	Timezone      string               `json:"timezone"`
-	Status        AgentJobStatus       `json:"status"`
-	NextRunAt     *time.Time           `json:"next_run_at,omitempty"`
-	LastRunAt     *time.Time           `json:"last_run_at,omitempty"`
-	LastError     string               `json:"last_error,omitempty"`
-	RunCount      int                  `json:"run_count"`
-	CreatedAt     time.Time            `json:"created_at"`
-	UpdatedAt     time.Time            `json:"updated_at"`
+	// FollowUserTimezone is omitted by packets written before the field existed (false).
+	FollowUserTimezone bool           `json:"follow_user_timezone,omitempty"`
+	Status             AgentJobStatus `json:"status"`
+	NextRunAt          *time.Time     `json:"next_run_at,omitempty"`
+	LastRunAt          *time.Time     `json:"last_run_at,omitempty"`
+	LastError          string         `json:"last_error,omitempty"`
+	RunCount           int            `json:"run_count"`
+	// RepeatIntervalMinutes, RepeatMaxRuns and RepeatRunCount describe a repeat series (ADR
+	// 0x060); absent in packets written before repeat schedules.
+	RepeatIntervalMinutes *int `json:"repeat_interval_minutes,omitempty"`
+	RepeatMaxRuns         *int `json:"repeat_max_runs,omitempty"`
+	RepeatRunCount        int  `json:"repeat_run_count,omitempty"`
+	// Parameters and ParameterValues are the job's parameters (ADR 0x044); a backup is the
+	// owner's own data, so it keeps the values too.
+	Parameters      []modeltypes.JobParameter     `json:"parameters,omitempty"`
+	ParameterValues modeltypes.JobParameterValues `json:"parameter_values,omitempty"`
+	// TurnSettingValues are the job's reasoning effort and agent loop (ADR 0x026).
+	TurnSettingValues
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 // AccountBackupRitual is a user-owned ritual (skill). Chat-message and MCP
@@ -119,8 +157,17 @@ type AccountBackupRitual struct {
 	Content       string     `json:"content"`
 	Hotkeys       string     `json:"hotkeys"`
 	PersonalityID *uuid.UUID `json:"personality_id,omitempty"`
-	CreatedAt     time.Time  `json:"created_at"`
-	UpdatedAt     time.Time  `json:"updated_at"`
+	// Agent Skills fields (ADR 0x035). Absent in backups made before them: Slug is then derived
+	// from Name and UserInvocable defaults to true.
+	Slug                   string            `json:"slug,omitempty"`
+	License                string            `json:"license,omitempty"`
+	Compatibility          string            `json:"compatibility,omitempty"`
+	Metadata               map[string]string `json:"metadata,omitempty"`
+	AllowedTools           []string          `json:"allowed_tools,omitempty"`
+	DisableModelInvocation bool              `json:"disable_model_invocation,omitempty"`
+	UserInvocable          *bool             `json:"user_invocable,omitempty"`
+	CreatedAt              time.Time         `json:"created_at"`
+	UpdatedAt              time.Time         `json:"updated_at"`
 }
 
 type AccountBackupImportResult struct {

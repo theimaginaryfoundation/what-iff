@@ -48,6 +48,26 @@ func (s fakeGalleryStore) SetFileAttachmentS3Key(context.Context, uuid.UUID, uui
 	return nil
 }
 
+func (s fakeGalleryStore) ListGalleryFolders(context.Context, uuid.UUID, models.GalleryKind) ([]models.FolderCount, error) {
+	return nil, nil
+}
+
+func (s fakeGalleryStore) MoveFileAttachmentsToFolder(context.Context, uuid.UUID, []uuid.UUID, string) (int, error) {
+	return 0, nil
+}
+
+func (s fakeGalleryStore) MoveGalleryFolder(context.Context, uuid.UUID, string, string) (int, error) {
+	return 0, nil
+}
+
+func (s fakeGalleryStore) ReferencedFileAttachmentKeys(context.Context, []string) (map[string]bool, error) {
+	return map[string]bool{}, nil
+}
+
+func (s fakeGalleryStore) ExistingFileAttachmentIDs(context.Context, []uuid.UUID) (map[uuid.UUID]bool, error) {
+	return map[uuid.UUID]bool{}, nil
+}
+
 // fakeGalleryFileStore returns fixed bytes for any key.
 type fakeGalleryFileStore struct {
 	content []byte
@@ -133,4 +153,37 @@ func TestGetImageContent_SetsNosniffHeader(t *testing.T) {
 
 	require.Equal(t, http.StatusOK, rec.Code)
 	require.Equal(t, "nosniff", rec.Header().Get("X-Content-Type-Options"))
+}
+
+func TestGetImageContent_RevalidatesByContentVersion(t *testing.T) {
+	t.Parallel()
+
+	userID := uuid.New()
+	attachment := &models.FileAttachment{
+		ID:             uuid.New(),
+		UserID:         userID,
+		Name:           "a.png",
+		FileType:       "image/png",
+		S3Key:          "images/user/a.png",
+		ContentVersion: 3,
+	}
+	handler := NewHandler(fakeGalleryStore{attachment: attachment}, zap.NewNop(), fakeGalleryFileStore{content: []byte("fake-png-bytes")})
+	get := func(ifNoneMatch string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodGet, "/image-gallery/"+attachment.ID.String()+"?size=full", nil)
+		if ifNoneMatch != "" {
+			req.Header.Set("If-None-Match", ifNoneMatch)
+		}
+		req = mux.SetURLVars(req, map[string]string{"id": attachment.ID.String()})
+		req = req.WithContext(context.WithValue(req.Context(), middleware.UserIDKey, userID))
+		rec := httptest.NewRecorder()
+		handler.GetImageContent(rec, req)
+		return rec
+	}
+
+	first := get("")
+	require.Equal(t, http.StatusOK, first.Code)
+	require.Equal(t, `"3"`, first.Header().Get("ETag"))
+	require.Equal(t, "private, no-cache", first.Header().Get("Cache-Control"))
+	require.Equal(t, http.StatusNotModified, get(`"3"`).Code)
+	require.Equal(t, http.StatusOK, get(`"2"`).Code)
 }

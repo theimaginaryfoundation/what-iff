@@ -1,10 +1,15 @@
 package agent
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
+	"image"
+	"image/png"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -14,6 +19,7 @@ import (
 	"github.com/openai/openai-go/v3/option"
 	"github.com/stretchr/testify/require"
 	"github.com/theimaginaryfoundation/what-iff/internal/agent/provider"
+	"github.com/theimaginaryfoundation/what-iff/internal/metering"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"go.uber.org/zap"
 )
@@ -286,4 +292,177 @@ func TestGenerateImageTool_PartialFailureReportsCountsInResult(t *testing.T) {
 	require.True(t, result.Success)
 	require.Equal(t, 2, result.Count)
 	require.Contains(t, result.Error, "some requests failed")
+}
+
+func TestParseGenerateImageFolder(t *testing.T) {
+	t.Parallel()
+	mixed := "  Charts / Oura "
+	empty := ""
+	bad := "../up"
+
+	got, err := parseGenerateImageFolder(nil)
+	require.NoError(t, err)
+	require.Equal(t, "", got, "nil leaves the image at the top level")
+
+	got, err = parseGenerateImageFolder(&empty)
+	require.NoError(t, err)
+	require.Equal(t, "", got)
+
+	got, err = parseGenerateImageFolder(&mixed)
+	require.NoError(t, err)
+	require.Equal(t, "charts/oura", got)
+
+	_, err = parseGenerateImageFolder(&bad)
+	require.ErrorIs(t, err, models.ErrInvalidFolder)
+
+	reserved := "skills/pdf-forms/assets"
+	_, err = parseGenerateImageFolder(&reserved)
+	require.ErrorIs(t, err, models.ErrReservedFolder, "refused before an image is generated")
+}
+
+func TestGenerateImageTool_InvalidFolderReturnsErrorResult(t *testing.T) {
+	t.Parallel()
+	a := &Agent{logger: zap.NewNop()}
+	badFolder := "a/../b"
+	args, err := json.Marshal(generateImageToolArgs{Prompt: "a cat", Folder: &badFolder})
+	require.NoError(t, err)
+	out, atts, err := a.generateImageTool(context.Background(), &models.Chat{}, args)
+	require.NoError(t, err)
+	require.Nil(t, atts, "no image is generated (or paid for) with a folder the gallery would refuse")
+	var result generateImageToolResult
+	require.NoError(t, json.Unmarshal([]byte(out), &result))
+	require.False(t, result.Success)
+	require.Contains(t, result.Error, "invalid folder")
+}
+
+func TestGenerateImageTool_FilesTheImagesInTheRequestedFolder(t *testing.T) {
+	t.Parallel()
+	srv := imagesGenerateJSONServer(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(imagesSuccessBody("aGVsbG8=")))
+	})
+	defer srv.Close()
+
+	a := &Agent{logger: zap.NewNop(), OpenAIProvider: newHTTPTestOpenAIProvider(srv.URL)}
+	folder := "Daily Graphs/Oura"
+	args, err := json.Marshal(generateImageToolArgs{Prompt: "a chart", Folder: &folder})
+	require.NoError(t, err)
+
+	out, atts, err := a.generateImageTool(context.Background(), &models.Chat{UserID: uuid.New(), ID: uuid.New()}, args)
+	require.NoError(t, err)
+	require.Len(t, atts, 1)
+	require.Equal(t, "daily graphs/oura", atts[0].Folder, "the attachment carries the folder to be saved with")
+
+	var result generateImageToolResult
+	require.NoError(t, json.Unmarshal([]byte(out), &result))
+	require.Equal(t, "daily graphs/oura", result.Folder, "the model is told where the images went")
+}
+
+// --- metering ---
+
+// recordingMeter captures what the tool asks of the meter.
+type recordingMeter struct {
+	allow bool
+
+	mu      sync.Mutex
+	checks  []string
+	records []metering.Usage
+}
+
+func (m *recordingMeter) Check(_ context.Context, _ uuid.UUID, _, actionType string) metering.Decision {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.checks = append(m.checks, actionType)
+	return metering.Decision{Allowed: m.allow}
+}
+
+func (m *recordingMeter) Record(_ context.Context, _ metering.Decision, u metering.Usage) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.records = append(m.records, u)
+}
+
+func TestGenerateImageTool_BillsEachImageThroughTheMeter(t *testing.T) {
+	t.Parallel()
+	srv := imagesGenerateJSONServer(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(imagesSuccessBody("aGVsbG8=")))
+	})
+	defer srv.Close()
+
+	meter := &recordingMeter{allow: true}
+	a := &Agent{logger: zap.NewNop(), OpenAIProvider: newHTTPTestOpenAIProvider(srv.URL), meter: meter}
+	count, quality := 2, "medium"
+	args, err := json.Marshal(generateImageToolArgs{Prompt: "a cat", Count: &count, Quality: &quality})
+	require.NoError(t, err)
+
+	userID, chatID := uuid.New(), uuid.New()
+	_, atts, err := a.generateImageTool(context.Background(), &models.Chat{UserID: userID, ID: chatID}, args)
+	require.NoError(t, err)
+	require.Len(t, atts, 2)
+
+	require.Equal(t, []string{models.ActionTypeImageGeneration}, meter.checks, "gated once, before generating")
+	require.Len(t, meter.records, 2, "one billable event per image")
+	for i, u := range meter.records {
+		require.Equal(t, userID, u.UserID)
+		require.Equal(t, models.ActionTypeImageGeneration, u.ActionType)
+		require.Equal(t, "medium", u.ImageQuality)
+		require.Equal(t, "openai", u.ImageProvider)
+		require.Equal(t, chatID.String(), u.ChatID)
+		require.Equal(t, "tool", u.Metadata["path"])
+		require.Equal(t, i+1, u.Metadata["image_index"])
+	}
+}
+
+func TestGenerateImageTool_RejectedByMeterGeneratesNothing(t *testing.T) {
+	t.Parallel()
+	var hits atomic.Int32
+	srv := imagesGenerateJSONServer(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(imagesSuccessBody("aGVsbG8=")))
+	})
+	defer srv.Close()
+
+	meter := &recordingMeter{allow: false}
+	a := &Agent{logger: zap.NewNop(), OpenAIProvider: newHTTPTestOpenAIProvider(srv.URL), meter: meter}
+	args, err := json.Marshal(generateImageToolArgs{Prompt: "a cat"})
+	require.NoError(t, err)
+
+	out, atts, err := a.generateImageTool(context.Background(), &models.Chat{UserID: uuid.New(), ID: uuid.New()}, args)
+	require.NoError(t, err)
+	require.Empty(t, atts)
+	require.EqualValues(t, 0, hits.Load(), "no provider call without credits")
+	require.Empty(t, meter.records)
+
+	var result generateImageToolResult
+	require.NoError(t, json.Unmarshal([]byte(out), &result))
+	require.False(t, result.Success)
+	require.Contains(t, result.Error, "credits")
+}
+
+// Each generated image carries its thumbnail, so the tool loop shows the model that instead of
+// the full image and the save stores it (what-iff#419). An undecodable payload has none.
+func TestGenerateImageTool_AttachesAThumbnailOfEachImage(t *testing.T) {
+	t.Parallel()
+	var pic bytes.Buffer
+	require.NoError(t, png.Encode(&pic, image.NewNRGBA(image.Rect(0, 0, 1024, 1536))))
+	srv := imagesGenerateJSONServer(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(imagesSuccessBody(base64.StdEncoding.EncodeToString(pic.Bytes()))))
+	})
+	defer srv.Close()
+
+	a := &Agent{logger: zap.NewNop(), OpenAIProvider: newHTTPTestOpenAIProvider(srv.URL)}
+	args, err := json.Marshal(generateImageToolArgs{Prompt: "a cat"})
+	require.NoError(t, err)
+	_, atts, err := a.generateImageTool(context.Background(), &models.Chat{UserID: uuid.New(), ID: uuid.New()}, args)
+	require.NoError(t, err)
+	require.Len(t, atts, 1)
+	thumb, format, err := image.Decode(bytes.NewReader(atts[0].Thumbnail))
+	require.NoError(t, err)
+	require.Equal(t, "jpeg", format)
+	require.Equal(t, image.Pt(170, 256), thumb.Bounds().Size())
+
+	require.Nil(t, a.generatedImageThumbnail("aGVsbG8="), "not an image")
 }

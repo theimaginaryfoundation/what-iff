@@ -21,6 +21,33 @@ type mockUserStore struct {
 	updatePasswordErr error
 	createUserCalled  bool
 	createUserReq     models.UserRegisterRequest
+	deleteUserErr     error
+	deletedUserID     uuid.UUID
+	attachmentRefs    []models.FileAttachment
+	prefs             *models.UserPreferences
+	updatePrefsErr    error
+	currentTimezone   string
+	pauseOnReport     bool
+	resumed           bool
+	lastReportedAt    time.Time
+}
+
+func (m *mockUserStore) SetUserCurrentTimezoneAt(_ context.Context, _ uuid.UUID, tz string, reportedAt time.Time) (models.CurrentTimezoneReport, error) {
+	m.lastReportedAt = reportedAt
+	if _, err := time.LoadLocation(tz); err != nil || tz == "" {
+		return models.CurrentTimezoneReport{}, datastore.ErrInvalidTimezone
+	}
+	if m.pauseOnReport {
+		now := time.Now()
+		return models.CurrentTimezoneReport{FollowingPausedAt: &now, PausedNow: true}, nil
+	}
+	m.currentTimezone = tz
+	return models.CurrentTimezoneReport{CurrentTimezone: tz}, nil
+}
+
+func (m *mockUserStore) ResumeTimezoneFollowing(context.Context, uuid.UUID) error {
+	m.resumed = true
+	return nil
 }
 
 func (m *mockUserStore) CreateUser(_ context.Context, req models.UserRegisterRequest) (*models.UserResponse, *models.TokenPair, error) {
@@ -54,8 +81,23 @@ func (m *mockUserStore) UpdateUserPassword(context.Context, uuid.UUID, models.Up
 	return m.updatePasswordErr
 }
 
-func (m *mockUserStore) DeleteUser(context.Context, uuid.UUID) error {
-	panic("not implemented")
+func (m *mockUserStore) DeleteUser(_ context.Context, id uuid.UUID) error {
+	m.deletedUserID = id
+	return m.deleteUserErr
+}
+
+func (m *mockUserStore) ListUserFileAttachmentObjectRefs(context.Context, uuid.UUID) ([]models.FileAttachment, error) {
+	return m.attachmentRefs, nil
+}
+
+// ExistingFileAttachmentIDs: after the account is deleted none of its rows exist.
+func (m *mockUserStore) ExistingFileAttachmentIDs(context.Context, []uuid.UUID) (map[uuid.UUID]bool, error) {
+	return map[uuid.UUID]bool{}, nil
+}
+
+// ReferencedFileAttachmentKeys: after the account is deleted no row references anything.
+func (m *mockUserStore) ReferencedFileAttachmentKeys(context.Context, []string) (map[string]bool, error) {
+	return map[string]bool{}, nil
 }
 
 func (m *mockUserStore) RefreshUserToken(context.Context, string) (*models.TokenPair, error) {
@@ -63,11 +105,11 @@ func (m *mockUserStore) RefreshUserToken(context.Context, string) (*models.Token
 }
 
 func (m *mockUserStore) GetUserPreferences(context.Context, uuid.UUID) (*models.UserPreferences, error) {
-	return nil, nil
+	return m.prefs, nil
 }
 
 func (m *mockUserStore) UpdateUserPreferences(context.Context, uuid.UUID, models.UserPreferences) (*models.UserPreferences, error) {
-	return nil, nil
+	return m.prefs, m.updatePrefsErr
 }
 
 func (m *mockUserStore) GetUsageStats(context.Context, time.Time, time.Time, uuid.UUID) (*models.UsageStats, error) {

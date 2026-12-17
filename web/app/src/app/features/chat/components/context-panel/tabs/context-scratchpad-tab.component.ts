@@ -3,11 +3,12 @@ import { ChangeDetectionStrategy, Component, computed, effect, inject, input } f
 import { ContextPanelService } from '../../../services/context-panel.service';
 import { ScratchpadService } from '../../../services/scratchpad.service';
 import { ButtonComponent } from '../../../../../shared/ui/button/button.component';
+import { HelpHintComponent } from '../../../../../shared/ui/help-hint/help-hint.component';
 
 @Component({
   selector: 'app-context-scratchpad-tab',
   standalone: true,
-  imports: [ButtonComponent],
+  imports: [ButtonComponent, HelpHintComponent],
   template: `
     <section class="tab-body" aria-label="Thread scratchpad">
       @if (!chatId()) {
@@ -15,17 +16,42 @@ import { ButtonComponent } from '../../../../../shared/ui/button/button.componen
       } @else if (scratchpad.loading()) {
         <p class="state">Loading scratchpad…</p>
       } @else {
-        <label for="scratchpad-input" class="label">{{ scratchpadHeading() }}</label>
+        <div class="label-row">
+          <label for="scratchpad-input" class="label">{{ scratchpadHeading() }}</label>
+          <ui-help-hint label="What is the scratchpad?" heading="Scratchpad" guide="continuity" align="end">
+            Working notes this personality keeps about you: goals, projects and what matters to you. It updates them at checkpoints as you
+            chat, you can edit them here, and they carry into every thread with this personality. A sandboxed thread keeps its own notes
+            instead, which stay in that thread.
+          </ui-help-hint>
+        </div>
+        @if (sandboxed()) {
+          <p class="hint" data-testid="scratchpad-sandboxed">
+            This thread is sandboxed, so it keeps its own scratchpad. The personality's scratchpad from its other threads is not shown or
+            changed here.
+          </p>
+        }
+        <!-- Scratchpads are per-personality, shared by all of its chats: saving here goes through
+             PATCH /chat/{id}/context -> UpdatePersonalityScratchpad(chat.personality_id)
+             (internal/handlers/chat/chat.go). A sandboxed thread's save goes to its own
+             scratchpad for that personality instead (UpdateSandboxScratchpad). -->
         <textarea
           id="scratchpad-input"
           [value]="scratchpad.value()"
           [disabled]="!canSave()"
           (input)="scratchpad.updateDraft($any($event.target).value)"
           aria-describedby="scratchpad-help"
-          placeholder="Capture thread-specific notes"
+          [placeholder]="
+            sandboxed() ? 'Notes this personality keeps in this thread only' : 'Notes this personality keeps across all of its threads'
+          "
         ></textarea>
         <p id="scratchpad-help" class="hint">
-          @if (canSave()) { Autosaves changes for this conversation. } @else { Attach a personality to enable scratchpad saving. }
+          @if (canSave() && sandboxed()) {
+            Autosaves. Kept for this thread only.
+          } @else if (canSave()) {
+            Autosaves. Shared by every thread with this personality.
+          } @else {
+            Attach a personality to enable scratchpad saving.
+          }
         </p>
         <div class="actions">
           <ui-button size="sm" variant="secondary" (activate)="copyToComposer()">Copy to composer</ui-button>
@@ -47,53 +73,64 @@ import { ButtonComponent } from '../../../../../shared/ui/button/button.componen
       }
     </section>
   `,
-  styles: [`
-    .tab-body {
-      display: grid;
-      gap: 0.6rem;
-    }
+  styles: [
+    `
+      .tab-body {
+        display: grid;
+        gap: 0.6rem;
+      }
 
-    .label {
-      color: var(--color-text-muted);
-      font-size: 0.75rem;
-      font-weight: 700;
-      text-transform: uppercase;
-    }
+      .label-row {
+        align-items: center;
+        display: flex;
+        justify-content: space-between;
+        gap: 0.5rem;
+      }
 
-    textarea {
-      background: var(--color-surface-base);
-      border: 1px solid var(--color-border-base);
-      border-radius: 0.75rem;
-      color: var(--color-text-primary);
-      min-height: 12rem;
-      padding: 0.75rem;
-      resize: vertical;
-      width: 100%;
-    }
+      .label {
+        color: var(--color-text-muted);
+        font-size: 0.75rem;
+        font-weight: 700;
+        text-transform: uppercase;
+      }
 
-    .actions {
-      display: flex;
-      gap: 0.5rem;
-    }
+      textarea {
+        background: var(--color-surface-base);
+        border: 1px solid var(--color-border-base);
+        border-radius: 0.75rem;
+        color: var(--color-text-primary);
+        min-height: 12rem;
+        padding: 0.75rem;
+        resize: vertical;
+        width: 100%;
+      }
 
-    .hint,
-    .saved,
-    .state,
-    .summary {
-      color: var(--color-text-muted);
-      font-size: 0.8rem;
-      margin: 0;
-    }
+      .actions {
+        display: flex;
+        gap: 0.5rem;
+      }
 
-    .error {
-      color: var(--color-danger);
-      margin: 0;
-    }
-  `],
+      .hint,
+      .saved,
+      .state,
+      .summary {
+        color: var(--color-text-muted);
+        font-size: 0.8rem;
+        margin: 0;
+      }
+
+      .error {
+        color: var(--color-danger);
+        margin: 0;
+      }
+    `,
+  ],
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class ContextScratchpadTabComponent {
   readonly chatId = input<string | null>(null);
+  /** A sandboxed thread shows and saves its own scratchpad, never the personality's (the API decides which). */
+  readonly sandboxed = input(false);
   readonly canSave = input(false);
   readonly personalityName = input<string | null>(null);
 
@@ -104,6 +141,7 @@ export class ContextScratchpadTabComponent {
   constructor() {
     effect(() => {
       const state = this.loadTrigger();
+      // GET /chat/{id}/context answers with the thread's own scratchpad when it is sandboxed.
       void this.scratchpad.load(state.chatId, state.canSave);
     });
   }
@@ -119,7 +157,7 @@ export class ContextScratchpadTabComponent {
   scratchpadHeading(): string {
     const trimmedName = this.personalityName()?.trim();
     if (!trimmedName) return 'Scratchpad';
-    const suffix = trimmedName.endsWith('s') ? '\'' : '\'s';
+    const suffix = trimmedName.endsWith('s') ? "'" : "'s";
     return `${trimmedName}${suffix} Scratchpad`;
   }
 }

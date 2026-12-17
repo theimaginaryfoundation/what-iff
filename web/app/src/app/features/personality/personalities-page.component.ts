@@ -1,14 +1,7 @@
-import {
-  ChangeDetectionStrategy,
-  Component,
-  computed,
-  DestroyRef,
-  inject,
-  OnInit,
-  signal,
-} from '@angular/core';
-import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
+import { ChangeDetectionStrategy, Component, computed, DestroyRef, inject, OnInit, signal } from '@angular/core';
+import { takeUntilDestroyed, toObservable, toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router } from '@angular/router';
+import { catchError, firstValueFrom, of, switchMap } from 'rxjs';
 import { filter, map } from 'rxjs/operators';
 import { FormsModule } from '@angular/forms';
 
@@ -19,45 +12,60 @@ import {
   PaginatedPersonalityResponse,
 } from '../../core/models/personality.model';
 import { PersonalityService } from '../../core/services/personality.service';
+import { StarterOnboardingService } from '../../core/services/starter-onboarding.service';
+import { PersonalityCardImportOutcome, PersonalityCardService } from '../../core/services/personality-card.service';
+import { apiErrorMessage, hasErrorCode } from '../../core/utils/api-error.helpers';
 import { ConfirmationService } from '../../core/services/confirmation.service';
 import { UserPreferencesService } from '../../core/services/user-preferences.service';
 import { GeneratePersonalityModalService } from '../../core/services/generate-personality-modal.service';
 import { UserPreferences } from '../../core/models/user.model';
 import { NULL_PERSONALITY_ID } from '../../core/constants/app.constants';
-import {
-  PersonalityCardActionEvent,
-  PersonalityCardGridComponent,
-} from './components/personality-card-grid.component';
-import {
-  PersonalityFilterValue,
-  PersonalitySortMode,
-} from './components/personality-filter-bar.component';
+import { PersonalityCardActionEvent, PersonalityCardGridComponent } from './components/personality-card-grid.component';
+import { PersonalityFilterValue, PersonalitySortMode } from './components/personality-filter-bar.component';
 import { ModalComponent } from '../../shared/ui/modal/modal.component';
 import { SparkleIconComponent } from '../../shared/ui/icons/icons';
+import { HelpHintComponent } from '../../shared/ui/help-hint/help-hint.component';
+import { RemoteSyncWaiting, PersonalityWelcomeComponent } from './personality-welcome/personality-welcome.component';
+import { RemoteSyncService } from '../remote-sync/remote-sync.service';
 import { PersonalityEditModalComponent } from './detail/personality-edit-modal.component';
 import { PersonalityEditorSessionService } from './services/personality-editor-session.service';
-import {
-  TEXT_LIMIT_HARD_MAX,
-  TEXT_LIMIT_WARNING_THRESHOLD,
-} from '../../core/constants/text-limits.constants';
+import { TEXT_LIMIT_HARD_MAX, TEXT_LIMIT_WARNING_THRESHOLD } from '../../core/constants/text-limits.constants';
 
 const DEFAULT_PAGE_SIZE = 24;
+
+/** The server's warnings plus anything that failed to attach, or null when there is nothing to tell the user. */
+function cardImportNotes(outcome: PersonalityCardImportOutcome): string | null {
+  const notes = [...outcome.warnings];
+  if (outcome.coverFailed) {
+    notes.push("The card's picture could not be set as the cover image. You can add it from the personality's edit screen.");
+  }
+  if (outcome.failedLoreFiles.length > 0) {
+    notes.push(`These character-book entries could not be attached as files: ${outcome.failedLoreFiles.join(', ')}.`);
+  }
+  return notes.length > 0 ? notes.join('\n\n') : null;
+}
+
+import { MarketplaceBrowseLinkComponent } from '../../extensions/marketplace-browse-link.component';
 
 @Component({
   selector: 'app-personalities-page',
   standalone: true,
   imports: [
     FormsModule,
+    MarketplaceBrowseLinkComponent,
     PersonalityCardGridComponent,
     ModalComponent,
     SparkleIconComponent,
     PersonalityEditModalComponent,
+    HelpHintComponent,
+    PersonalityWelcomeComponent,
   ],
   templateUrl: './personalities-page.component.html',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class PersonalitiesPageComponent implements OnInit {
   private readonly personalityService = inject(PersonalityService);
+  private readonly cardService = inject(PersonalityCardService);
   private readonly userPreferencesService = inject(UserPreferencesService);
   private readonly confirmationService = inject(ConfirmationService);
   private readonly router = inject(Router);
@@ -65,6 +73,20 @@ export class PersonalitiesPageComponent implements OnInit {
   private readonly generatePersonalityModal = inject(GeneratePersonalityModalService);
   private readonly destroyRef = inject(DestroyRef);
   private readonly editorSession = inject(PersonalityEditorSessionService);
+  /** Whether this server runs remote sync, so the first-run welcome can offer it. */
+  private readonly onboarding = inject(StarterOnboardingService);
+  private readonly remoteSync = inject(RemoteSyncService);
+  readonly remoteSyncAvailable = toSignal(this.remoteSync.available(), { initialValue: false });
+  /** Threads remote sync already copied here, for the first-run welcome (null when none). */
+  readonly remoteSyncWaiting = toSignal(
+    this.remoteSync.available().pipe(
+      switchMap(on => (on ? this.remoteSync.get().pipe(catchError(() => of(null))) : of(null))),
+      map((s): RemoteSyncWaiting | null =>
+        s?.configured && (s.totals?.threads ?? 0) > 0 ? { threads: s.totals!.threads, personas: s.unmatched_personas ?? [] } : null,
+      ),
+    ),
+    { initialValue: null },
+  );
 
   readonly personalities = signal<Personality[]>([]);
   readonly totalCount = signal(0);
@@ -86,19 +108,15 @@ export class PersonalitiesPageComponent implements OnInit {
   private readonly pendingEditId = signal<string | null>(null);
   readonly createForm = signal({ name: '', system_prompt: '' });
   readonly isCreating = signal(false);
+  readonly isImportingCard = signal(false);
+  private readonly promptLimitLabel = TEXT_LIMIT_HARD_MAX.toLocaleString();
   readonly createErrorMessage = signal<string | null>(null);
   readonly createPromptCharacterCount = computed(() => this.createForm().system_prompt.length);
-  readonly createPromptCharacterCountLabel = computed(() =>
-    this.createPromptCharacterCount().toLocaleString(),
-  );
+  readonly createPromptCharacterCountLabel = computed(() => this.createPromptCharacterCount().toLocaleString());
   readonly createPromptIsNearLimit = computed(
-    () =>
-      this.createPromptCharacterCount() >= TEXT_LIMIT_WARNING_THRESHOLD &&
-      !this.createPromptIsOverLimit(),
+    () => this.createPromptCharacterCount() >= TEXT_LIMIT_WARNING_THRESHOLD && !this.createPromptIsOverLimit(),
   );
-  readonly createPromptIsOverLimit = computed(
-    () => this.createPromptCharacterCount() > TEXT_LIMIT_HARD_MAX,
-  );
+  readonly createPromptIsOverLimit = computed(() => this.createPromptCharacterCount() > TEXT_LIMIT_HARD_MAX);
   readonly createLimitWarningOpen = signal(false);
   readonly createPromptHardLimitLabel = TEXT_LIMIT_HARD_MAX.toLocaleString();
   readonly createPromptWarningLimitLabel = TEXT_LIMIT_WARNING_THRESHOLD.toLocaleString();
@@ -123,9 +141,28 @@ export class PersonalitiesPageComponent implements OnInit {
   });
 
   readonly hasResults = computed(() => this.visiblePersonalities().length > 0);
-  readonly needsSetup = toSignal(
-    this.route.queryParamMap.pipe(map(params => params.get('setup') === '1')),
-    { initialValue: this.route.snapshot.queryParamMap.get('setup') === '1' },
+  /** First run: no personalities at all (not merely none matching the filters). */
+  readonly showWelcome = computed(() => !this.isLoading() && this.personalities().length === 0);
+  /**
+   * The "add a personality" card was chosen: show the first-run card's start options (starter,
+   * generate, create, import, Nexus) over the grid, with a way back.
+   */
+  readonly addMode = signal(false);
+  /** The first-run card shows: no personalities yet, or the add card was chosen. */
+  readonly showStartCard = computed(() => this.showWelcome() || this.addMode());
+
+  /**
+   * Whether the welcome card offers the starter chooser again (ADR 0x057): onboarding is over and
+   * the deployment has a catalogue. Read only once the card shows, so accounts with personalities
+   * never pay for it.
+   */
+  readonly canRestartOnboarding = toSignal(
+    toObservable(this.showStartCard).pipe(
+      filter(show => show),
+      switchMap(() => this.onboarding.load()),
+      map(state => !!state.can_restart),
+    ),
+    { initialValue: false },
   );
 
   ngOnInit(): void {
@@ -185,20 +222,18 @@ export class PersonalitiesPageComponent implements OnInit {
     const query = this.filters().query.trim();
     if (query) filters.name = query;
 
-    this.personalityService
-      .listPersonalities(this.currentPage(), this.pageSize(), filters)
-      .subscribe({
-        next: (response: PaginatedPersonalityResponse) => {
-          this.personalities.set(response.results ?? []);
-          this.totalCount.set(response.total_count ?? 0);
-          this.isLoading.set(false);
-          this.openPendingEditor();
-        },
-        error: err => {
-          console.error('Failed to load personalities', err);
-          this.isLoading.set(false);
-        },
-      });
+    this.personalityService.listPersonalities(this.currentPage(), this.pageSize(), filters).subscribe({
+      next: (response: PaginatedPersonalityResponse) => {
+        this.personalities.set(response.results ?? []);
+        this.totalCount.set(response.total_count ?? 0);
+        this.isLoading.set(false);
+        this.openPendingEditor();
+      },
+      error: err => {
+        console.error('Failed to load personalities', err);
+        this.isLoading.set(false);
+      },
+    });
   }
 
   onFiltersChanged(value: PersonalityFilterValue): void {
@@ -257,6 +292,12 @@ export class PersonalitiesPageComponent implements OnInit {
     this.closeEditModal();
   }
 
+  /** The voice saved on its own route while editing: the list's copy follows, nothing else changes. */
+  onEditVoiceChanged(updated: Personality): void {
+    const voice = updated.voice ?? null;
+    this.personalities.update(list => list.map(item => (item.id === updated.id ? { ...item, voice } : item)));
+  }
+
   private openPendingEditor(): void {
     const personalityId = this.pendingEditId();
     if (!personalityId) return;
@@ -279,6 +320,24 @@ export class PersonalitiesPageComponent implements OnInit {
   /** Fresh users with an existing export/history can jump straight to Import & Export. */
   goToImport(): void {
     this.router.navigate(['/data']);
+  }
+
+  /** Reopens the starter chooser for an account that deleted its only personality. */
+  async chooseStarter(): Promise<void> {
+    try {
+      await firstValueFrom(this.onboarding.restart());
+    } catch (err) {
+      // 409: a personality appeared in another tab, or a choice is still installing. Stay here;
+      // the page's own list reload shows what is true.
+      console.warn('Could not restart onboarding', err);
+      this.loadPersonalities();
+      return;
+    }
+    await this.router.navigate(['/welcome']);
+  }
+
+  goToRemoteSync(): void {
+    this.router.navigate(['/integrations'], { queryParams: { tab: 'remote-sync' } });
   }
 
   openCreate(): void {
@@ -316,9 +375,7 @@ export class PersonalitiesPageComponent implements OnInit {
       return;
     }
     if (this.createPromptIsOverLimit()) {
-      this.createErrorMessage.set(
-        `System prompt cannot exceed ${this.createPromptHardLimitLabel} characters.`,
-      );
+      this.createErrorMessage.set(`System prompt cannot exceed ${this.createPromptHardLimitLabel} characters.`);
       return;
     }
     if (this.createPromptIsNearLimit() && !this.createLimitWarningAcknowledged()) {
@@ -345,6 +402,44 @@ export class PersonalitiesPageComponent implements OnInit {
         this.isCreating.set(false);
         this.createErrorMessage.set(err?.message ?? 'Failed to create personality. Please try again.');
         console.error('Failed to create personality', err);
+      },
+    });
+  }
+
+  /** Imports the SillyTavern character card the user picked, then opens the new personality. */
+  onCardFileChosen(event: Event): void {
+    const input = event.target;
+    if (!(input instanceof HTMLInputElement)) return;
+    const file = input.files?.[0];
+    input.value = ''; // let the same file be chosen again
+    if (!file) return;
+
+    this.isImportingCard.set(true);
+    this.cardService.importCardFile(file).subscribe({
+      next: async outcome => {
+        this.isImportingCard.set(false);
+        this.loadPersonalities();
+        this.loadPreferences();
+        const notes = cardImportNotes(outcome);
+        if (notes) {
+          await this.confirmationService.alert({ title: `Imported ${outcome.personality.name}`, message: notes, type: 'warning' });
+        }
+        this.router.navigate(['/personality', outcome.personality.id]);
+      },
+      error: async err => {
+        this.isImportingCard.set(false);
+        console.error('Failed to import character card', err);
+        const tooLong = hasErrorCode(err, 'system_prompt_too_long');
+        await this.confirmationService.alert({
+          title: tooLong ? 'Card is too long to import' : 'Import failed',
+          message: tooLong
+            ? [
+                apiErrorMessage(err, 'The card is too long.'),
+                `Personality prompts are limited to ${this.promptLimitLabel} characters. Shorten the card's description or system prompt, then import it again.`,
+              ].join('\n\n')
+            : apiErrorMessage(err, 'Could not import that character card. Please try again.'),
+          type: 'danger',
+        });
       },
     });
   }
@@ -383,22 +478,21 @@ export class PersonalitiesPageComponent implements OnInit {
     if (this.defaultPersonalityId() === personality.id) return;
 
     this.isUpdatingDefaultId.set(personality.id);
-    const updated: UserPreferences = { ...prefs, default_personality_id: personality.id };
-
-    this.userPreferencesService.updateUserPreferences(updated).subscribe({
-      next: next => {
-        this.preferences.set(next);
-        this.isUpdatingDefaultId.set(null);
-      },
-      error: async err => {
-        console.error('Failed to update default personality', err);
-        this.isUpdatingDefaultId.set(null);
-        await this.confirmationService.alert({
-          message: 'Failed to set default personality. Please try again.',
-          type: 'danger',
-        });
-      },
-    });
+    try {
+      // PUT replaces the whole record, and this page's copy dates from when it loaded: the profile
+      // modal (opened over this page) may have changed the default model since. Merge onto a fresh read.
+      const current = await firstValueFrom(this.userPreferencesService.getUserPreferences());
+      const updated: UserPreferences = { ...current, default_personality_id: personality.id };
+      this.preferences.set(await firstValueFrom(this.userPreferencesService.updateUserPreferences(updated)));
+    } catch (err) {
+      console.error('Failed to update default personality', err);
+      await this.confirmationService.alert({
+        message: 'Failed to set default personality. Please try again.',
+        type: 'danger',
+      });
+    } finally {
+      this.isUpdatingDefaultId.set(null);
+    }
   }
 }
 

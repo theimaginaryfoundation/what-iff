@@ -1,18 +1,20 @@
 import type { MockedObject } from "vitest";
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideZonelessChangeDetection } from '@angular/core';
-import { provideHttpClient, withXhr } from '@angular/common/http';
+import { HttpErrorResponse, provideHttpClient, withXhr } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { ActivatedRoute, convertToParamMap, Router } from '@angular/router';
-import { BehaviorSubject, of } from 'rxjs';
+import { BehaviorSubject, of, throwError } from 'rxjs';
 
 import { PersonalitiesPageComponent } from './personalities-page.component';
 import { PersonalityService } from '../../core/services/personality.service';
+import { PersonalityCardImportOutcome, PersonalityCardService } from '../../core/services/personality-card.service';
 import { ConfirmationService } from '../../core/services/confirmation.service';
 import { UserPreferencesService } from '../../core/services/user-preferences.service';
+import { StarterOnboardingService } from '../../core/services/starter-onboarding.service';
 import { GeneratePersonalityModalService } from '../../core/services/generate-personality-modal.service';
 import { Personality, PaginatedPersonalityResponse } from '../../core/models/personality.model';
-import { UserPreferences } from '../../core/models/user.model';
+import { UserPreferences, UserPreferencesUpdateRequest } from '../../core/models/user.model';
 import { TEXT_LIMIT_HARD_MAX, TEXT_LIMIT_WARNING_THRESHOLD, } from '../../core/constants/text-limits.constants';
 
 function makePersonality(overrides: Partial<Personality>): Personality {
@@ -180,6 +182,18 @@ describe('PersonalitiesPageComponent', () => {
         expect(component.defaultPersonalityId()).toBe('p-2');
     });
 
+    it('set-default merges onto freshly read preferences, not the copy loaded with the page', async () => {
+        // The profile modal changed the default model after this page loaded its copy.
+        userPrefsService.getUserPreferences.mockReturnValue(of({ ...preferences, default_model_id: 'model-new' } as UserPreferences));
+        userPrefsService.updateUserPreferences.mockImplementation((prefs: UserPreferencesUpdateRequest) => of(prefs as UserPreferences));
+
+        await component.makeDefault(personalities[1]);
+
+        expect(userPrefsService.updateUserPreferences).toHaveBeenLastCalledWith(
+            expect.objectContaining({ default_model_id: 'model-new', default_personality_id: 'p-2' }),
+        );
+    });
+
     it('delete confirms before deleting', async () => {
         confirmation.confirm.mockResolvedValue(false);
         await component.deletePersonality(personalities[0]);
@@ -228,6 +242,94 @@ describe('PersonalitiesPageComponent', () => {
         expect(component.createErrorMessage()).toContain('cannot exceed');
     });
 
+    describe('importing a character card', () => {
+        const card = new File(['{}'], 'ada.json', { type: 'application/json' });
+
+        function choose(file: File | null) {
+            const input = document.createElement('input');
+            input.type = 'file';
+            Object.defineProperty(input, 'files', { value: file ? [file] : [] });
+            component.onCardFileChosen({ target: input } as unknown as Event);
+        }
+
+        function outcome(overrides: Partial<PersonalityCardImportOutcome> = {}): PersonalityCardImportOutcome {
+            return { personality: makePersonality({ id: 'new-id', name: 'Ada' }), warnings: [], coverFailed: false, attachedLoreFiles: 0, failedLoreFiles: [], ...overrides };
+        }
+
+        it('imports the chosen file and opens the new personality', async () => {
+            const importCard = vi.spyOn(TestBed.inject(PersonalityCardService), 'importCardFile').mockReturnValue(of(outcome()));
+
+            choose(card);
+
+            expect(importCard).toHaveBeenCalledWith(card);
+            await vi.waitFor(() => expect(router.navigate).toHaveBeenCalledWith(['/personality', 'new-id']));
+            expect(confirmation.alert).not.toHaveBeenCalled();
+            expect(component.isImportingCard()).toBe(false);
+        });
+
+        it('shows server warnings and failed lore files before opening the personality', async () => {
+            vi.spyOn(TestBed.inject(PersonalityCardService), 'importCardFile').mockReturnValue(
+                of(outcome({ warnings: ['Skipped 1 disabled character-book entry.'], failedLoreFiles: ['Dragons'] })),
+            );
+
+            choose(card);
+
+            await vi.waitFor(() => expect(router.navigate).toHaveBeenCalledWith(['/personality', 'new-id']));
+            const message = confirmation.alert.mock.calls[0][0].message;
+            expect(message).toContain('Skipped 1 disabled');
+            expect(message).toContain('Dragons');
+        });
+
+        it('reports a rejected card and stays on the list', async () => {
+            vi.spyOn(console, 'error').mockImplementation(() => undefined);
+            vi.spyOn(TestBed.inject(PersonalityCardService), 'importCardFile').mockReturnValue(
+                throwError(() => ({ status: 400, error: { message: 'unsupported character card spec' } })),
+            );
+
+            choose(card);
+
+            await vi.waitFor(() => expect(confirmation.alert).toHaveBeenCalledWith(expect.objectContaining({ title: 'Import failed', type: 'danger' })));
+            expect(router.navigate).not.toHaveBeenCalled();
+            expect(component.isImportingCard()).toBe(false);
+        });
+
+        it('explains a too-long card with the limit and what to do about it', async () => {
+            vi.spyOn(console, 'error').mockImplementation(() => undefined);
+            vi.spyOn(TestBed.inject(PersonalityCardService), 'importCardFile').mockReturnValue(
+                throwError(() => new HttpErrorResponse({
+                    status: 400,
+                    error: { code: 'system_prompt_too_long', message: 'character card prompt is too long: 31,204 characters against a limit of 25,000' },
+                })),
+            );
+
+            choose(card);
+
+            await vi.waitFor(() => expect(confirmation.alert).toHaveBeenCalled());
+            const { title, message } = confirmation.alert.mock.calls[0][0];
+            expect(title).toBe('Card is too long to import');
+            expect(message).toContain('31,204 characters');
+            expect(message).toContain('limited to 25,000 characters');
+        });
+
+        it('mentions a cover image that could not be attached', async () => {
+            vi.spyOn(TestBed.inject(PersonalityCardService), 'importCardFile').mockReturnValue(of(outcome({ coverFailed: true })));
+
+            choose(card);
+
+            await vi.waitFor(() => expect(router.navigate).toHaveBeenCalled());
+            expect(confirmation.alert.mock.calls[0][0].message).toContain('cover image');
+        });
+
+        it('does nothing when the file dialog is cancelled', () => {
+            const importCard = vi.spyOn(TestBed.inject(PersonalityCardService), 'importCardFile');
+
+            choose(null);
+
+            expect(importCard).not.toHaveBeenCalled();
+            expect(component.isImportingCard()).toBe(false);
+        });
+    });
+
     it('shows near-limit warning and creates after confirmation', () => {
         personalityService.createPersonality.mockReturnValue(of(makePersonality({ id: 'new-id', name: 'Near', system_prompt: 'ok' })));
         component.openCreate();
@@ -241,5 +343,82 @@ describe('PersonalitiesPageComponent', () => {
         component.confirmCreateDespiteWarning();
 
         expect(personalityService.createPersonality).toHaveBeenCalled();
+    });
+    describe('starting over from the empty card (ADR 0x057)', () => {
+        const emptyList: PaginatedPersonalityResponse = { results: [], total_count: 0, page: 1 };
+        let onboarding: StarterOnboardingService;
+
+        function showEmptyCard(canRestart: boolean) {
+            vi.spyOn(onboarding, 'load').mockReturnValue(of({ status: 'chosen', starter_personality_id: null, can_restart: canRestart }));
+            personalityService.listPersonalities.mockReturnValue(of(emptyList));
+            component.loadPersonalities();
+            fixture.detectChanges();
+        }
+
+        beforeEach(() => {
+            onboarding = TestBed.inject(StarterOnboardingService);
+        });
+
+        it('never reads onboarding while the account has personalities', () => {
+            const load = vi.spyOn(onboarding, 'load');
+            fixture.detectChanges();
+            expect(load).not.toHaveBeenCalled();
+        });
+
+        it('offers a starter when onboarding can restart, and reopens the chooser', async () => {
+            const restart = vi.spyOn(onboarding, 'restart').mockReturnValue(of(undefined));
+            showEmptyCard(true);
+            await vi.waitFor(() => {
+                fixture.detectChanges();
+                expect(fixture.nativeElement.querySelector('[data-testid="welcome-choose-starter"]')).not.toBeNull();
+            });
+
+            (fixture.nativeElement.querySelector('[data-testid="welcome-choose-starter"]') as HTMLButtonElement).click();
+
+            await vi.waitFor(() => expect(router.navigate).toHaveBeenCalledWith(['/welcome']));
+            expect(restart).toHaveBeenCalledTimes(1);
+        });
+
+        it('offers nothing when the deployment or account cannot restart', async () => {
+            showEmptyCard(false);
+            await fixture.whenStable();
+            fixture.detectChanges();
+            expect(fixture.nativeElement.querySelector('[data-testid="welcome-choose-starter"]')).toBeNull();
+        });
+
+        it('ends the grid with a dashed add card that opens the start options, with a way back', async () => {
+            vi.spyOn(onboarding, 'load').mockReturnValue(of({ status: 'chosen', starter_personality_id: null, can_restart: true }));
+            fixture.detectChanges();
+            const addCard = () => fixture.nativeElement.querySelector('[data-testid="personality-add-card"]') as HTMLButtonElement | null;
+            expect(addCard()).not.toBeNull();
+            expect(fixture.nativeElement.querySelector('[data-testid="welcome-choose-starter"]')).toBeNull();
+
+            addCard()!.click();
+            fixture.detectChanges();
+            expect(fixture.nativeElement.querySelector('app-personality-card-grid')).toBeNull();
+            expect(fixture.nativeElement.querySelector('app-personality-welcome')?.textContent).toContain('Add a personality');
+            await vi.waitFor(() => {
+                fixture.detectChanges();
+                // The account still has personalities, and can still pick a starter from here.
+                expect(fixture.nativeElement.querySelector('[data-testid="welcome-choose-starter"]')).not.toBeNull();
+            });
+
+            (fixture.nativeElement.querySelector('[data-testid="welcome-back-to-personalities"]') as HTMLButtonElement).click();
+            fixture.detectChanges();
+            expect(fixture.nativeElement.querySelector('app-personality-card-grid')).not.toBeNull();
+            expect(addCard()).not.toBeNull();
+        });
+
+        it('stays on the page and reloads when the restart is refused', async () => {
+            vi.spyOn(onboarding, 'restart').mockReturnValue(throwError(() => new HttpErrorResponse({ status: 409 })));
+            vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+            showEmptyCard(true);
+            personalityService.listPersonalities.mockClear();
+
+            await component.chooseStarter();
+
+            expect(router.navigate).not.toHaveBeenCalled();
+            expect(personalityService.listPersonalities).toHaveBeenCalled();
+        });
     });
 });

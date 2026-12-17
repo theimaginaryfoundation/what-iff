@@ -31,12 +31,33 @@ func createJobTestSchema(t *testing.T, db *sql.DB) {
 		reference text NOT NULL,
 		status text NOT NULL DEFAULT 'pending',
 		error text,
+		error_code text,
 		result_id uuid,
 		draft_deltas json,
+		draft_reasoning json,
+		draft_agent_run json,
+		job_run json,
 		progress text,
+		steer bool NOT NULL DEFAULT false,
 		user_jobs uuid NOT NULL,
+		speech_track_id uuid NULL,
 		FOREIGN KEY (user_jobs) REFERENCES users(id)
-	)`)
+		)`)
+	require.NoError(t, err)
+	// Advanced runs' draft tool calls hang off jobs (ADR 0x026), and the draft paths touch them.
+	_, err = db.Exec(`CREATE TABLE IF NOT EXISTS tool_calls (
+			id uuid PRIMARY KEY,
+			created_at datetime NOT NULL,
+			updated_at datetime NOT NULL,
+			tool_name text NOT NULL,
+			tool_input text,
+			tool_output text,
+			tool_error text,
+			chat_message_tool_calls uuid,
+			job_draft_tool_calls uuid,
+			app json,
+			step integer DEFAULT 0
+		)`)
 	require.NoError(t, err)
 }
 
@@ -723,6 +744,7 @@ func TestFinalizeCancelledChatJobWithPartial_WithDraftDeltasCreatesMessage(t *te
 	jobModel.DraftDeltas = []string{"Hello ", "world"}
 	created, err := ds.CreateJob(ctx, userID, jobModel)
 	require.NoError(t, err)
+	require.NoError(t, ds.AppendJobDraftReasoning(ctx, userID, created.ID, []string{"thinking ", "it over"}))
 
 	moodID := uuid.New()
 	gotJob, resultID, err := ds.FinalizeCancelledChatJobWithPartial(ctx, userID, created.ID, chatID, "gpt-test", "Vix", &moodID)
@@ -730,6 +752,7 @@ func TestFinalizeCancelledChatJobWithPartial_WithDraftDeltasCreatesMessage(t *te
 	require.Equal(t, models.JobStatusCancelled, gotJob.Status)
 	require.Empty(t, gotJob.Error)
 	require.Empty(t, gotJob.DraftDeltas)
+	require.Empty(t, gotJob.DraftReasoning)
 	require.NotNil(t, resultID)
 	require.NotNil(t, gotJob.ResultID)
 	require.Equal(t, *resultID, *gotJob.ResultID)
@@ -738,6 +761,41 @@ func TestFinalizeCancelledChatJobWithPartial_WithDraftDeltasCreatesMessage(t *te
 	require.NoError(t, err)
 	require.Equal(t, "Hello world", msg.Message)
 	require.Equal(t, "gpt-test", msg.GenerationModel)
+	require.NotNil(t, msg.ModelReasoning, "a stopped reply keeps the reasoning that led to it")
+	require.Equal(t, "thinking it over", *msg.ModelReasoning)
+}
+
+func TestJobDraftReasoning_AppendResetAndClear(t *testing.T) {
+	ds, cleanup := newFinalizeChatJobTestDatastore(t)
+	defer cleanup()
+	ctx := context.Background()
+
+	userID := createJobTestUser(t, ds)
+	jobModel := baseJobModel()
+	jobModel.JobType = "chat_message"
+	jobModel.DraftDeltas = []string{"reply"}
+	created, err := ds.CreateJob(ctx, userID, jobModel)
+	require.NoError(t, err)
+
+	require.NoError(t, ds.AppendJobDraftReasoning(ctx, userID, created.ID, []string{"a", "b"}))
+	got, err := ds.GetJob(ctx, userID, created.ID)
+	require.NoError(t, err)
+	require.Equal(t, []string{"a", "b"}, got.DraftReasoning)
+
+	// Reset empties reasoning only; the text draft is untouched.
+	require.NoError(t, ds.ResetJobDraftReasoning(ctx, userID, created.ID))
+	got, err = ds.GetJob(ctx, userID, created.ID)
+	require.NoError(t, err)
+	require.Empty(t, got.DraftReasoning)
+	require.Equal(t, []string{"reply"}, got.DraftDeltas)
+
+	// ClearJobDraftDeltas clears both.
+	require.NoError(t, ds.AppendJobDraftReasoning(ctx, userID, created.ID, []string{"c"}))
+	require.NoError(t, ds.ClearJobDraftDeltas(ctx, userID, created.ID))
+	got, err = ds.GetJob(ctx, userID, created.ID)
+	require.NoError(t, err)
+	require.Empty(t, got.DraftReasoning)
+	require.Empty(t, got.DraftDeltas)
 }
 
 func TestFinalizeFailedChatJobWithPartial_NoDraftDeltasNoMessage(t *testing.T) {
@@ -755,7 +813,7 @@ func TestFinalizeFailedChatJobWithPartial_NoDraftDeltasNoMessage(t *testing.T) {
 	created, err := ds.CreateJob(ctx, userID, jobModel)
 	require.NoError(t, err)
 
-	gotJob, resultID, err := ds.FinalizeFailedChatJobWithPartial(ctx, userID, created.ID, chatID, "gpt-test", "Vix", "provider timeout", nil)
+	gotJob, resultID, err := ds.FinalizeFailedChatJobWithPartial(ctx, userID, created.ID, chatID, "gpt-test", "Vix", "provider timeout", "", nil)
 	require.NoError(t, err)
 	require.Equal(t, models.JobStatusFailed, gotJob.Status)
 	require.Equal(t, "provider timeout", gotJob.Error)
@@ -783,7 +841,7 @@ func TestFinalizeFailedChatJobWithPartial_WhitespaceOnlyDraftTreatedAsEmpty(t *t
 	created, err := ds.CreateJob(ctx, userID, jobModel)
 	require.NoError(t, err)
 
-	gotJob, resultID, err := ds.FinalizeFailedChatJobWithPartial(ctx, userID, created.ID, chatID, "", "", "boom", nil)
+	gotJob, resultID, err := ds.FinalizeFailedChatJobWithPartial(ctx, userID, created.ID, chatID, "", "", "boom", "", nil)
 	require.NoError(t, err)
 	require.Equal(t, models.JobStatusFailed, gotJob.Status)
 	require.Nil(t, resultID)
@@ -833,7 +891,7 @@ func TestFinalizeChatJobWithPartial_IdempotentOnAlreadyTerminalJobWithoutResult(
 	created, err := ds.CreateJob(ctx, userID, jobModel)
 	require.NoError(t, err)
 
-	gotJob, gotResultID, err := ds.FinalizeFailedChatJobWithPartial(ctx, userID, created.ID, chatID, "", "", "still broken", nil)
+	gotJob, gotResultID, err := ds.FinalizeFailedChatJobWithPartial(ctx, userID, created.ID, chatID, "", "", "still broken", "", nil)
 	require.NoError(t, err)
 	require.Equal(t, models.JobStatusFailed, gotJob.Status)
 	require.Nil(t, gotResultID)
@@ -923,7 +981,7 @@ func TestFinalizeChatJobWithPartial_UnsupportedTerminalStatus(t *testing.T) {
 	created, err := ds.CreateJob(ctx, userID, jobModel)
 	require.NoError(t, err)
 
-	_, _, err = ds.finalizeChatJobWithPartial(ctx, userID, created.ID, chatID, "", "", nil, job.StatusPending, "")
+	_, _, err = ds.finalizeChatJobWithPartial(ctx, userID, created.ID, chatID, "", "", nil, job.StatusPending, "", "")
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "unsupported partial-response terminal status")
 }
@@ -1049,7 +1107,7 @@ func TestFinalizeFailedChatJobWithPartial_PersistsDraftAndFailure(t *testing.T) 
 	require.NoError(t, ds.AppendJobDraftDeltas(ctx, user.ID, created.ID, []string{"A partial ", "answer."}))
 
 	updated, resultID, err := ds.FinalizeFailedChatJobWithPartial(
-		ctx, user.ID, created.ID, chat.ID, "claude-sonnet", "Scribe", "provider rejected a later tool step", nil,
+		ctx, user.ID, created.ID, chat.ID, "claude-sonnet", "Scribe", "provider rejected a later tool step", "", nil,
 	)
 	require.NoError(t, err)
 	require.Equal(t, models.JobStatusFailed, updated.Status)
@@ -1081,6 +1139,19 @@ func TestFinalizeFailedChatJobWithPartial_PersistsDraftAndFailure(t *testing.T) 
 func createPartialJobTestTables(t *testing.T, ds *Datastore) {
 	t.Helper()
 	for _, statement := range []string{
+		`CREATE TABLE IF NOT EXISTS tool_calls (
+				id uuid PRIMARY KEY,
+				created_at datetime NOT NULL,
+				updated_at datetime NOT NULL,
+				tool_name text NOT NULL,
+				tool_input text,
+				tool_output text,
+				tool_error text,
+				chat_message_tool_calls uuid,
+				job_draft_tool_calls uuid,
+				app json,
+				step integer DEFAULT 0
+			)`,
 		`ALTER TABLE chats ADD COLUMN source text`,
 		`ALTER TABLE chats ADD COLUMN import_hash text`,
 		`ALTER TABLE chats ADD COLUMN rehydration_state text`,
@@ -1090,12 +1161,18 @@ func createPartialJobTestTables(t *testing.T, ds *Datastore) {
 			reference text NOT NULL,
 			status text NOT NULL,
 			error text,
+			error_code text,
 			result_id uuid,
 			draft_deltas json,
+			draft_reasoning json,
+			draft_agent_run json,
+			job_run json,
 			progress text,
+			steer bool NOT NULL DEFAULT false,
 			created_at datetime NOT NULL,
 			updated_at datetime NOT NULL,
-			user_jobs uuid NOT NULL
+			user_jobs uuid NOT NULL,
+			speech_track_id uuid NULL
 		)`,
 		`CREATE TABLE chat_messages (
 			id uuid PRIMARY KEY,
@@ -1108,16 +1185,317 @@ func createPartialJobTestTables(t *testing.T, ds *Datastore) {
 			generation_model text,
 			generation_personality text,
 			generation_expression_reasoning text,
+			model_reasoning text,
+			agent_run json,
+			job_run json,
 			last_error_message text,
+			last_error_code text,
 			checkpoint_completed_at datetime,
 			context_breakdown json,
+			comment_refs json,
 			bookmarked boolean NOT NULL DEFAULT false,
+			exclude_from_memory boolean,
+			superseded_at datetime,
+			superseded_by uuid,
 			chat_messages uuid NOT NULL,
 			chat_message_generation_mood uuid,
-			chat_message_generation_expression uuid
+			chat_message_generation_expression uuid,
+			final_round_offset integer NOT NULL DEFAULT 0,
+			preamble_commentary bool NOT NULL DEFAULT false
 		)`,
 	} {
 		_, err := ds.sqlDB.Exec(statement)
 		require.NoError(t, err)
 	}
+}
+
+func TestFindLatestActiveChatMessageJob_StaleDuplicateReturnsNewest(t *testing.T) {
+	ds, cleanup := newJobTestDatastore(t)
+	defer cleanup()
+	ctx := context.Background()
+
+	userID := createJobTestUser(t, ds)
+	userMessageID := uuid.New()
+	var newest *models.Job
+	for i := 0; i < 2; i++ {
+		jobModel := baseJobModel()
+		jobModel.JobType = "chat_message"
+		jobModel.Reference = userMessageID.String()
+		jobModel.Status = models.JobStatusProcessing
+		created, err := ds.CreateJob(ctx, userID, jobModel)
+		require.NoError(t, err)
+		newest = created
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	// Two non-terminal jobs for one turn (e.g. one stranded by a restart) must not error.
+	got, err := ds.FindLatestActiveChatMessageJob(ctx, userID, userMessageID)
+	require.NoError(t, err)
+	require.NotNil(t, got)
+	require.Equal(t, newest.ID, got.ID)
+}
+
+// createJobTestUserMessage inserts a user turn in chatID and returns its id.
+func createJobTestUserMessage(t *testing.T, ds *Datastore, chatID uuid.UUID) uuid.UUID {
+	t.Helper()
+	m, err := ds.dbClient.ChatMessage.Create().
+		SetChatID(chatID).
+		SetMessage("hi").
+		SetOrigin("User").
+		Save(context.Background())
+	require.NoError(t, err)
+	return m.ID
+}
+
+func createActiveChatMessageJob(t *testing.T, ds *Datastore, userID uuid.UUID, reference string, status models.JobStatus) *models.Job {
+	t.Helper()
+	return createActiveTurnJob(t, ds, userID, "chat_message", reference, status)
+}
+
+func createActiveTurnJob(t *testing.T, ds *Datastore, userID uuid.UUID, jobType, reference string, status models.JobStatus) *models.Job {
+	t.Helper()
+	jobModel := baseJobModel()
+	jobModel.JobType = jobType
+	jobModel.Reference = reference
+	jobModel.Status = status
+	created, err := ds.CreateJob(context.Background(), userID, jobModel)
+	require.NoError(t, err)
+	time.Sleep(5 * time.Millisecond)
+	return created
+}
+
+func TestFindActiveTurnJobForChat(t *testing.T) {
+	ds, cleanup := newFinalizeChatJobTestDatastore(t)
+	defer cleanup()
+	ctx := context.Background()
+
+	userID := createJobTestUser(t, ds)
+	chatA, chatB := uuid.New(), uuid.New()
+	createTestChat(t, ds, chatA, userID)
+	createTestChat(t, ds, chatB, userID)
+	turnA1 := createJobTestUserMessage(t, ds, chatA)
+	turnA2 := createJobTestUserMessage(t, ds, chatA)
+	turnB := createJobTestUserMessage(t, ds, chatB)
+
+	got, err := ds.FindActiveTurnJobForChat(ctx, userID, chatA)
+	require.NoError(t, err)
+	require.Nil(t, got, "no jobs yet")
+
+	createActiveChatMessageJob(t, ds, userID, turnA1.String(), models.JobStatusComplete)
+	replied := createActiveChatMessageJob(t, ds, userID, turnA1.String(), models.JobStatusExpressionComplete)
+	// A running turn in another thread, and a job whose reference is not a message id, must not
+	// be returned for chatA.
+	otherThread := createActiveChatMessageJob(t, ds, userID, turnB.String(), models.JobStatusProcessing)
+	createActiveChatMessageJob(t, ds, userID, "not-a-uuid", models.JobStatusProcessing)
+
+	// Only a turn in its post-inference phases: that one.
+	got, err = ds.FindActiveTurnJobForChat(ctx, userID, chatA)
+	require.NoError(t, err)
+	require.NotNil(t, got)
+	require.Equal(t, replied.ID, got.ID)
+
+	// Of several turns in post-inference phases, whatever their phase, the newest.
+	newerReplied := createActiveChatMessageJob(t, ds, userID, turnA1.String(), models.JobStatusInferenceComplete)
+	got, err = ds.FindActiveTurnJobForChat(ctx, userID, chatA)
+	require.NoError(t, err)
+	require.Equal(t, newerReplied.ID, got.ID)
+
+	// A scheduled run (keyed by the chat) starts, and a user turn queues behind it: the run is the
+	// one generating, so it is returned ahead of both the newer queued turn and the replied one.
+	scheduled := createActiveTurnJob(t, ds, userID, "agent_job_run", chatA.String(), models.JobStatusProcessing)
+	queued := createActiveChatMessageJob(t, ds, userID, turnA2.String(), models.JobStatusPending)
+	got, err = ds.FindActiveTurnJobForChat(ctx, userID, chatA)
+	require.NoError(t, err)
+	require.Equal(t, scheduled.ID, got.ID)
+	require.Equal(t, "agent_job_run", got.JobType)
+
+	// Once the run has replied, the queued user turn is next.
+	_, err = ds.UpdateJobStatus(ctx, userID, scheduled.ID, models.JobStatusComplete, "")
+	require.NoError(t, err)
+	got, err = ds.FindActiveTurnJobForChat(ctx, userID, chatA)
+	require.NoError(t, err)
+	require.Equal(t, queued.ID, got.ID)
+	require.Equal(t, turnA2.String(), got.Reference)
+
+	got, err = ds.FindActiveTurnJobForChat(ctx, userID, chatB)
+	require.NoError(t, err)
+	require.Equal(t, otherThread.ID, got.ID)
+
+	// Another user never sees these jobs, even for the same chat id.
+	stranger := createJobTestUser(t, ds)
+	got, err = ds.FindActiveTurnJobForChat(ctx, stranger, chatA)
+	require.NoError(t, err)
+	require.Nil(t, got)
+}
+
+// Post-inference turns a dead worker left behind in other threads must not crowd the thread's
+// own replied turn out of the scan.
+func TestFindActiveTurnJobForChat_StaleRepliedTurnsAgeOut(t *testing.T) {
+	ds, cleanup := newFinalizeChatJobTestDatastore(t)
+	defer cleanup()
+	ctx := context.Background()
+
+	userID := createJobTestUser(t, ds)
+	chatA, chatB := uuid.New(), uuid.New()
+	createTestChat(t, ds, chatA, userID)
+	createTestChat(t, ds, chatB, userID)
+	turnA := createJobTestUserMessage(t, ds, chatA)
+	turnB := createJobTestUserMessage(t, ds, chatB)
+
+	for i := 0; i < turnJobScanLimit; i++ {
+		jobModel := baseJobModel()
+		jobModel.JobType = "chat_message"
+		jobModel.Reference = turnB.String()
+		jobModel.Status = models.JobStatusInferenceComplete
+		_, err := ds.CreateJob(ctx, userID, jobModel)
+		require.NoError(t, err)
+	}
+	time.Sleep(5 * time.Millisecond)
+	replied := createActiveChatMessageJob(t, ds, userID, turnA.String(), models.JobStatusExpressionComplete)
+
+	got, err := ds.FindActiveTurnJobForChat(ctx, userID, chatA)
+	require.NoError(t, err)
+	require.NotNil(t, got)
+	require.Equal(t, replied.ID, got.ID)
+}
+
+// A turn a dead worker left in processing (no write for TurnJobStaleAfter) must not pin the
+// thread: the lookup skips it, as the turn gate does, and returns the live turn behind it.
+func TestFindActiveTurnJobForChat_SkipsStaleGeneratingTurn(t *testing.T) {
+	ds, cleanup := newFinalizeChatJobTestDatastore(t)
+	defer cleanup()
+	ctx := context.Background()
+
+	userID := createJobTestUser(t, ds)
+	chatID := uuid.New()
+	createTestChat(t, ds, chatID, userID)
+	turn := createJobTestUserMessage(t, ds, chatID)
+
+	orphan := createActiveTurnJob(t, ds, userID, "agent_job_run", chatID.String(), models.JobStatusProcessing)
+	live := createActiveChatMessageJob(t, ds, userID, turn.String(), models.JobStatusProcessing)
+
+	got, err := ds.FindActiveTurnJobForChat(ctx, userID, chatID)
+	require.NoError(t, err)
+	require.Equal(t, orphan.ID, got.ID, "while it heartbeats, the older turn is the one generating")
+
+	_, err = ds.dbClient.Job.UpdateOneID(orphan.ID).
+		SetUpdatedAt(time.Now().Add(-TurnJobStaleAfter - time.Minute)).
+		Save(ctx)
+	require.NoError(t, err)
+
+	got, err = ds.FindActiveTurnJobForChat(ctx, userID, chatID)
+	require.NoError(t, err)
+	require.NotNil(t, got)
+	require.Equal(t, live.ID, got.ID)
+
+	// With the live turn stale too, nothing is generating.
+	_, err = ds.dbClient.Job.UpdateOneID(live.ID).
+		SetUpdatedAt(time.Now().Add(-TurnJobStaleAfter - time.Minute)).
+		Save(ctx)
+	require.NoError(t, err)
+	got, err = ds.FindActiveTurnJobForChat(ctx, userID, chatID)
+	require.NoError(t, err)
+	require.Nil(t, got)
+}
+
+func TestStopHelpers_ClearEveryActiveChatJobInThread(t *testing.T) {
+	ds, cleanup := newFinalizeChatJobTestDatastore(t)
+	defer cleanup()
+	ctx := context.Background()
+
+	userID := createJobTestUser(t, ds)
+	chatA, chatB := uuid.New(), uuid.New()
+	createTestChat(t, ds, chatA, userID)
+	createTestChat(t, ds, chatB, userID)
+	turnA1 := createJobTestUserMessage(t, ds, chatA)
+	turnA2 := createJobTestUserMessage(t, ds, chatA)
+	turnB := createJobTestUserMessage(t, ds, chatB)
+
+	done := createActiveChatMessageJob(t, ds, userID, turnA1.String(), models.JobStatusComplete)
+	orphan := createActiveChatMessageJob(t, ds, userID, turnA1.String(), models.JobStatusProcessing)
+	newest := createActiveChatMessageJob(t, ds, userID, turnA2.String(), models.JobStatusPending)
+	otherThread := createActiveChatMessageJob(t, ds, userID, turnB.String(), models.JobStatusProcessing)
+
+	chatID, err := ds.ChatIDForChatJob(ctx, userID, orphan.ID)
+	require.NoError(t, err)
+	require.Equal(t, chatA, chatID)
+	stranger := createJobTestUser(t, ds)
+	_, err = ds.ChatIDForChatJob(ctx, stranger, orphan.ID)
+	require.ErrorIs(t, err, ErrJobNotFound)
+
+	ids, err := ds.ListActiveChatJobIDsForChat(ctx, userID, chatA)
+	require.NoError(t, err)
+	require.Equal(t, []uuid.UUID{newest.ID, orphan.ID}, ids, "active jobs in the thread, newest first; finished and other-thread jobs excluded")
+
+	for _, id := range ids {
+		changed, err := ds.MarkChatJobCancelled(ctx, userID, id)
+		require.NoError(t, err)
+		require.True(t, changed)
+	}
+	for _, id := range ids {
+		st, err := ds.JobStatus(ctx, userID, id)
+		require.NoError(t, err)
+		require.Equal(t, models.JobStatusCancelled, st)
+	}
+
+	// Terminal jobs are left alone, and the thread no longer reports a running turn.
+	changed, err := ds.MarkChatJobCancelled(ctx, userID, done.ID)
+	require.NoError(t, err)
+	require.False(t, changed)
+	st, err := ds.JobStatus(ctx, userID, done.ID)
+	require.NoError(t, err)
+	require.Equal(t, models.JobStatusComplete, st)
+	got, err := ds.FindActiveTurnJobForChat(ctx, userID, chatA)
+	require.NoError(t, err)
+	require.Nil(t, got)
+
+	// Another user cannot cancel the jobs, and the other thread is untouched.
+	changed, err = ds.MarkChatJobCancelled(ctx, stranger, otherThread.ID)
+	require.NoError(t, err)
+	require.False(t, changed)
+	st, err = ds.JobStatus(ctx, userID, otherThread.ID)
+	require.NoError(t, err)
+	require.Equal(t, models.JobStatusProcessing, st)
+}
+
+func TestFinalizeFailedChatJobWithPartial_RecordsTheCode(t *testing.T) {
+	ds, cleanup := newFinalizeChatJobTestDatastore(t)
+	defer cleanup()
+	ctx := context.Background()
+
+	userID := createJobTestUser(t, ds)
+	chatID := createJobTestChat(t, ds, userID, createJobTestModel(t, ds))
+	jobModel := baseJobModel()
+	jobModel.JobType = "chat_message"
+	jobModel.Status = models.JobStatusProcessing
+	created, err := ds.CreateJob(ctx, userID, jobModel)
+	require.NoError(t, err)
+
+	got, _, err := ds.FinalizeFailedChatJobWithPartial(ctx, userID, created.ID, chatID, "", "", "No OpenAI API key is set.", models.ErrCodeProviderNotConfigured, nil)
+	require.NoError(t, err)
+	require.Equal(t, models.ErrCodeProviderNotConfigured, got.ErrorCode)
+
+	read, err := ds.GetJob(ctx, userID, created.ID)
+	require.NoError(t, err)
+	require.Equal(t, models.ErrCodeProviderNotConfigured, read.ErrorCode)
+}
+
+func TestSetJobErrorCode(t *testing.T) {
+	ds, cleanup := newFinalizeChatJobTestDatastore(t)
+	defer cleanup()
+	ctx := context.Background()
+
+	userID := createJobTestUser(t, ds)
+	created, err := ds.CreateJob(ctx, userID, baseJobModel())
+	require.NoError(t, err)
+	_, err = ds.UpdateJobStatus(ctx, userID, created.ID, models.JobStatusFailed, "No OpenAI API key is set.")
+	require.NoError(t, err)
+
+	require.NoError(t, ds.SetJobErrorCode(ctx, userID, created.ID, models.ErrCodeProviderNotConfigured))
+	read, err := ds.GetJob(ctx, userID, created.ID)
+	require.NoError(t, err)
+	require.Equal(t, "No OpenAI API key is set.", read.Error)
+	require.Equal(t, models.ErrCodeProviderNotConfigured, read.ErrorCode)
+
+	require.ErrorIs(t, ds.SetJobErrorCode(ctx, createJobTestUser(t, ds), created.ID, "x"), ErrJobNotFound, "another account's job")
 }

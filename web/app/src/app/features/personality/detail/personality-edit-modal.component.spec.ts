@@ -170,6 +170,33 @@ describe('PersonalityEditModalComponent', () => {
         expect(component.dismissed.emit).toHaveBeenCalled();
     });
 
+    it('manage expressions navigates without confirming when the form is clean', async () => {
+        vi.spyOn(component.dismissed, 'emit').mockReturnValue(undefined);
+
+        await component.manageExpressions();
+
+        expect(confirmDiscardCalls).toBe(0);
+        expect(component.dismissed.emit).toHaveBeenCalled();
+        expect(router.navigate).toHaveBeenCalled();
+    });
+
+    it('manage expressions confirms before discarding a dirty form and stays put when declined', async () => {
+        vi.spyOn(component.dismissed, 'emit').mockReturnValue(undefined);
+        component.setDraftField('name', 'Vera 2');
+
+        confirmDiscardResult = false;
+        await component.manageExpressions();
+        expect(confirmDiscardCalls).toBe(1);
+        expect(component.dismissed.emit).not.toHaveBeenCalled();
+        expect(router.navigate).not.toHaveBeenCalled();
+
+        confirmDiscardResult = true;
+        await component.manageExpressions();
+        expect(confirmDiscardCalls).toBe(2);
+        expect(component.dismissed.emit).toHaveBeenCalled();
+        expect(router.navigate).toHaveBeenCalled();
+    });
+
     it('saves updates and emits saved + dismissed', () => {
         vi.spyOn(component.saved, 'emit').mockReturnValue(undefined);
         vi.spyOn(component.dismissed, 'emit').mockReturnValue(undefined);
@@ -184,6 +211,35 @@ describe('PersonalityEditModalComponent', () => {
         expect(request.expressions_enabled).toBe(true);
         expect(component.saved.emit).toHaveBeenCalled();
         expect(component.dismissed.emit).toHaveBeenCalled();
+    });
+
+    it('sends only the turn settings that changed, so an unrecognised stored value is kept', () => {
+        fixture.componentRef.setInput('personality', { ...personality, id: 'p-unknown', reasoning_effort: 'xhigh' as never, agent_loop: null });
+        fixture.detectChanges();
+        component.setDraftField('name', 'Vera II');
+        component.save();
+        const renamed = vi.mocked(personalityService.updatePersonality).mock.lastCall![1];
+        expect('reasoning_effort' in renamed).toBe(false);
+        expect('agent_loop' in renamed).toBe(false);
+
+        component.setDraftField('agent_loop', 'advanced');
+        component.save();
+        const changed = vi.mocked(personalityService.updatePersonality).mock.lastCall![1];
+        expect(changed.agent_loop).toBe('advanced');
+        expect('reasoning_effort' in changed).toBe(false);
+    });
+
+    it('has the voice section, and keeps the draft when the voice is saved on its own', () => {
+        expect(fixture.nativeElement.querySelector('[data-testid="personality-voice"]')).toBeTruthy();
+        vi.spyOn(component.voiceChanged, 'emit').mockReturnValue(undefined);
+        component.setDraftField('name', 'Unsaved Vera');
+        const voice = { model_id: 'tts', voice: 'Kore' } as unknown as Personality['voice'];
+
+        component.onVoiceChanged({ ...personality, voice });
+
+        expect(component.voiced()?.voice).toEqual(voice);
+        expect(component.voiceChanged.emit).toHaveBeenCalledWith({ ...personality, voice });
+        expect(component.draft()?.name).toBe('Unsaved Vera');
     });
 
     it('routes view memories action to memories list', () => {

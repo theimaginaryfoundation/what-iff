@@ -1,29 +1,35 @@
-import { AsyncPipe, NgComponentOutlet } from '@angular/common';
-import { ChangeDetectionStrategy, Component, OnDestroy, OnInit, computed, inject, output, signal } from '@angular/core';
+import { AsyncPipe, DOCUMENT, NgComponentOutlet } from '@angular/common';
+import { ChangeDetectionStrategy, Component, OnDestroy, OnInit, computed, effect, inject, output, signal } from '@angular/core';
 import { Router, RouterLink, RouterLinkActive } from '@angular/router';
-import { Subscription } from 'rxjs';
+import { Subscription, catchError, map, of, startWith, switchMap } from 'rxjs';
 
+import { AnnouncerService } from '../../core/services/announcer.service';
 import { ConfirmationService } from '../../core/services/confirmation.service';
 import { CommandPaletteService } from '../../core/services/command-palette.service';
 import { NavService } from '../../core/services/nav.service';
+import { Chat, isSandboxed } from '../../core/models/chat.model';
 import { Personality } from '../../core/models/personality.model';
 import { ImageGalleryService } from '../../core/services/image-gallery.service';
 import { PersonalityService } from '../../core/services/personality.service';
 import { ThreadListService } from '../../core/services/thread-list.service';
 import { pickSidebarRecentThreads } from '../../features/chat/helpers/thread-list.helpers';
+import { startThreadDrag } from '../../features/chat/helpers/thread-drag.helpers';
+import { threadReferenceCountLabel } from '../../features/chat/helpers/thread-reference.helpers';
+import { ContextPanelService, type ContextPanelTab } from '../../features/chat/services/context-panel.service';
 import { GalleryViewService } from '../../core/services/gallery-view.service';
 import { MemoryViewService } from '../../core/services/memory-view.service';
 import { ModeViewService } from '../../core/services/mode-view.service';
 import { RitualViewService } from '../../core/services/ritual-view.service';
 import {
   ArrowLeftIconComponent,
-  ArrowRightIconComponent,
   BranchIconComponent,
   GearIconComponent,
   PlusIconComponent,
   SearchIconComponent,
+  ShieldIconComponent,
   SparkleIconComponent,
   UserIconComponent,
+  UsersIconComponent,
 } from '../../shared/ui/icons/icons';
 import { TooltipDirective } from '../../shared/ui/tooltip/tooltip.directive';
 import { AuthImagePipe } from '../../core/pipes/auth-image.pipe';
@@ -33,15 +39,31 @@ import { personalityAccent, personalityAccentSurface } from '../../features/pers
 import { AvatarComponent } from '../../shared/ui/avatar/avatar.component';
 import { PersonaAccentScopeComponent } from '../../features/personality/picker/persona-accent-scope.component';
 import { AppSidebarHeaderComponent } from './app-sidebar-header.component';
-import { appNavItems, configNavItems, NavItem } from './nav.helpers';
+import { ThreadRowMenuComponent } from './thread-row-menu.component';
+import { AppSidebarProfileComponent } from './app-sidebar-profile.component';
+import { SidebarRecentJobsComponent } from './sidebar-recent-jobs.component';
+import { APP_MODE_HINT, CONFIG_MODE_HINT, appNavItems, configNavItems, NavItem, navTooltip } from './nav.helpers';
 
 const PORTRAIT_SOURCE_WIDTH = 200;
 const PORTRAIT_SOURCE_HEIGHT = 267;
 const SIDEBAR_THREAD_AVATAR_SIZE = 30;
+/** Hold time before a touch on a thread row starts multi-select. */
+const SIDEBAR_LONG_PRESS_MS = 500;
+/** Finger travel that turns a press into a scroll and cancels the long-press. */
+const SIDEBAR_LONG_PRESS_SLOP_PX = 10;
+/**
+ * After a long-press fires, the browser may or may not deliver a trailing click (it usually
+ * doesn't once the finger moved or a context menu was suppressed). Only swallow a click that
+ * arrives within this window so a stale flag can't eat the user's next real tap.
+ */
+const SIDEBAR_LONG_PRESS_CLICK_WINDOW_MS = 700;
+/** Matches AppLayoutComponent's mobile-nav breakpoint (desktop starts at 1024px). */
+const SIDEBAR_MOBILE_QUERY = '(max-width: 1023px)';
 
 /**
- * Concept-D dual-sidebar shell. Composes the header, the active nav list, the
- * mode-switch gear, the collapse toggle, and the palette launcher row. Mode
+ * Concept-D dual-sidebar shell. Composes the header (with the collapse toggle),
+ * the active nav list, the mode-switch gear, and the footer (palette launcher
+ * and profile). Mode
  * is route-derived (see {@link NavService}); this component is presentation
  * only.
  */
@@ -50,6 +72,7 @@ const SIDEBAR_THREAD_AVATAR_SIZE = 30;
   standalone: true,
   imports: [
     RouterLink,
+    SidebarRecentJobsComponent,
     RouterLinkActive,
     AsyncPipe,
     AuthImagePipe,
@@ -57,21 +80,25 @@ const SIDEBAR_THREAD_AVATAR_SIZE = 30;
     PersonaAccentScopeComponent,
     NgComponentOutlet,
     AppSidebarHeaderComponent,
+    AppSidebarProfileComponent,
     ArrowLeftIconComponent,
-    ArrowRightIconComponent,
     BranchIconComponent,
     GearIconComponent,
     PlusIconComponent,
     SearchIconComponent,
+    ShieldIconComponent,
     SparkleIconComponent,
     UserIconComponent,
+    UsersIconComponent,
     TooltipDirective,
+    ThreadRowMenuComponent,
   ],
   templateUrl: './app-sidebar.component.html',
   styleUrl: './app-sidebar.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class AppSidebarComponent implements OnInit, OnDestroy {
+  protected readonly isSandboxed = isSandboxed;
   readonly nav = inject(NavService);
   readonly palette = inject(CommandPaletteService);
   readonly threads = inject(ThreadListService);
@@ -83,10 +110,34 @@ export class AppSidebarComponent implements OnInit, OnDestroy {
   private readonly personalityService = inject(PersonalityService);
   private readonly router = inject(Router);
   private readonly confirmationService = inject(ConfirmationService);
+  private readonly announcer = inject(AnnouncerService);
+  private readonly contextPanel = inject(ContextPanelService);
+  private readonly document = inject(DOCUMENT);
   private readonly subscriptions = new Subscription();
   /** Thread to return to when the Chat button closes the Thread Manager (set when it opens it). */
   private threadManagerReturnId: string | null = null;
 
+  /** Mobile multi-select: long-press a thread, tap others to attach them to the next message. */
+  readonly refSelectionMode = signal(false);
+  readonly composerRefs = this.contextPanel.composerThreadReferences;
+  readonly refSelectionLabel = computed(() => threadReferenceCountLabel(this.composerRefs().length));
+  private refSelectionSnapshot: readonly Chat[] = [];
+  private longPressTimer: ReturnType<typeof setTimeout> | null = null;
+  private longPressOrigin: { x: number; y: number } | null = null;
+  private suppressNextClick = false;
+  private suppressClickTimer: ReturnType<typeof setTimeout> | null = null;
+  private lastPointerType = 'mouse';
+
+  /** Closing the drawer while selecting keeps what was picked (same as Confirm). */
+  private readonly exitSelectionOnCollapse = effect(() => {
+    if (this.nav.collapsed() && this.refSelectionMode()) {
+      this.refSelectionMode.set(false);
+    }
+  });
+
+  readonly navTooltip = navTooltip;
+  readonly configModeHint = CONFIG_MODE_HINT;
+  readonly appModeHint = APP_MODE_HINT;
   readonly mode = this.nav.mode;
   readonly collapsed = this.nav.collapsed;
   readonly personalityQuery = signal('');
@@ -114,8 +165,18 @@ export class AppSidebarComponent implements OnInit, OnDestroy {
   readonly sidebarPinnedThreads = computed(() =>
     this.sidebarFilteredThreads().filter(thread => !!thread.is_favorite && !!thread.id),
   );
+  /** Opened archived threads the loaded list lacks, narrowed by the same personality filter. */
+  private readonly sidebarOpenedOutsideList = computed(() => {
+    const selected = new Set(this.selectedPersonalityIds());
+    const threads = this.threads.openedThreadsOutsideList();
+    if (selected.size === 0) return threads;
+    return threads.filter(thread => !!thread.personality_id && selected.has(thread.personality_id));
+  });
   readonly sidebarRecentThreads = computed(() =>
-    pickSidebarRecentThreads(this.sidebarFilteredThreads(), this.threads.recentOpenedIds()),
+    pickSidebarRecentThreads(
+      [...this.sidebarFilteredThreads(), ...this.sidebarOpenedOutsideList()],
+      this.threads.recentOpenedIds(),
+    ),
   );
   readonly sidebarThreadAvatarMeta = computed(() => {
     const byId = new Map(this.personalityCatalog().map(personality => [personality.id, personality]));
@@ -124,7 +185,7 @@ export class AppSidebarComponent implements OnInit, OnDestroy {
       ...this.sidebarRecentThreads().map(thread => thread.id),
     ]);
     return new Map(
-      this.sidebarFilteredThreads()
+      [...this.sidebarFilteredThreads(), ...this.sidebarOpenedOutsideList()]
         .filter(thread => threadIds.has(thread.id))
         .map(thread => {
         const personality = thread.personality_id ? byId.get(thread.personality_id) ?? null : null;
@@ -371,24 +432,34 @@ export class AppSidebarComponent implements OnInit, OnDestroy {
   ngOnInit(): void {
     this.syncThreadListPersonalityFilter();
     void this.threads.refresh();
+    // Load once, then again whenever a personality is created, imported, edited or deleted anywhere
+    // in the app, so the filter never offers a stale list (#318). switchMap lets the newest fetch win.
     this.subscriptions.add(
-      this.personalityService.listPersonalities(1, 100).subscribe({
-        next: response => this.personalityCatalog.set(response.results ?? []),
-        error: () => this.personalityCatalog.set([]),
-      }),
+      this.personalityService.changes$
+        .pipe(
+          startWith(null),
+          switchMap(() =>
+            this.personalityService.listPersonalities(1, 100).pipe(
+              map(response => response.results ?? []),
+              catchError(() => of(null)),
+            ),
+          ),
+        )
+        .subscribe(results => {
+          // A failed refresh keeps the last good list; only a failed first load leaves it empty.
+          if (results) this.personalityCatalog.set(results);
+        }),
     );
   }
 
   ngOnDestroy(): void {
     this.subscriptions.unsubscribe();
+    this.cancelLongPress();
+    this.clearSuppressedClick();
   }
 
   toggleMode(): void {
     this.nav.setMode(this.mode() === 'config' ? 'app' : 'config');
-  }
-
-  toggleCollapsed(): void {
-    this.nav.toggleCollapsed();
   }
 
   openPalette(): void {
@@ -407,6 +478,14 @@ export class AppSidebarComponent implements OnInit, OnDestroy {
   /** True when the chat section is showing the Thread Manager (no specific thread open). */
   isThreadManagerView(): boolean {
     return this.isChatView() && !this.threads.activeThreadId();
+  }
+
+  /** Accessible name for the Chat control: reflects Thread Manager open/return, not a silent pressed state. */
+  chatNavAriaLabel(): string {
+    if (this.isThreadManagerView()) {
+      return this.threadManagerReturnId ? 'Back to thread' : 'Chat';
+    }
+    return 'Open Thread Manager';
   }
 
   /**
@@ -444,8 +523,134 @@ export class AppSidebarComponent implements OnInit, OnDestroy {
     return this.router.url.startsWith('/skills') || this.router.url.startsWith('/rituals') || this.router.url.startsWith('/ritual');
   }
 
+  isJobsView(): boolean {
+    return this.router.url.startsWith('/agent-jobs');
+  }
+
   isModeView(): boolean {
     return this.router.url.startsWith('/mode');
+  }
+
+  onThreadDragStart(event: DragEvent, threadId: string): void {
+    // The open thread can't be attached to its own composer; touch long-press must select,
+    // not start a native drag (drag-to-composer is desktop only).
+    if (threadId === this.threads.activeThreadId() || this.lastPointerType !== 'mouse') {
+      event.preventDefault();
+      return;
+    }
+    startThreadDrag(event, threadId);
+  }
+
+  onThreadPointerDown(event: PointerEvent, thread: Chat): void {
+    this.lastPointerType = event.pointerType || 'mouse';
+    this.cancelLongPress();
+    // A new press starts fresh: whatever the previous long-press left behind no longer applies.
+    this.clearSuppressedClick();
+    if (this.lastPointerType === 'mouse' || thread.id === this.threads.activeThreadId()) {
+      return;
+    }
+    this.longPressOrigin = { x: event.clientX, y: event.clientY };
+    this.longPressTimer = setTimeout(() => {
+      this.longPressTimer = null;
+      this.suppressTrailingClick();
+      this.activateRefSelection(thread);
+    }, SIDEBAR_LONG_PRESS_MS);
+  }
+
+  onThreadPointerMove(event: PointerEvent): void {
+    const origin = this.longPressOrigin;
+    if (!this.longPressTimer || !origin) return;
+    if (Math.hypot(event.clientX - origin.x, event.clientY - origin.y) > SIDEBAR_LONG_PRESS_SLOP_PX) {
+      this.cancelLongPress();
+    }
+  }
+
+  cancelLongPress(): void {
+    if (this.longPressTimer) {
+      clearTimeout(this.longPressTimer);
+      this.longPressTimer = null;
+    }
+    this.longPressOrigin = null;
+  }
+
+  /** pointercancel: the gesture became a scroll/system gesture, so no click will follow. */
+  onThreadPointerCancel(): void {
+    this.cancelLongPress();
+    this.clearSuppressedClick();
+  }
+
+  private suppressTrailingClick(): void {
+    this.clearSuppressedClick();
+    this.suppressNextClick = true;
+    this.suppressClickTimer = setTimeout(() => {
+      this.suppressNextClick = false;
+      this.suppressClickTimer = null;
+    }, SIDEBAR_LONG_PRESS_CLICK_WINDOW_MS);
+  }
+
+  private clearSuppressedClick(): void {
+    if (this.suppressClickTimer) {
+      clearTimeout(this.suppressClickTimer);
+      this.suppressClickTimer = null;
+    }
+    this.suppressNextClick = false;
+  }
+
+  onThreadContextMenu(event: Event): void {
+    if (this.lastPointerType !== 'mouse') {
+      event.preventDefault();
+    }
+  }
+
+  onThreadClick(thread: Chat): void {
+    if (this.suppressNextClick) {
+      this.clearSuppressedClick();
+      return;
+    }
+    if (this.refSelectionMode()) {
+      this.contextPanel.toggleComposerThreadReference(thread);
+      return;
+    }
+    this.openThread(thread.id);
+  }
+
+  isRefSelected(threadId: string): boolean {
+    return this.composerRefs().some(thread => thread.id === threadId);
+  }
+
+  private activateRefSelection(thread: Chat): void {
+    if (!this.refSelectionMode()) {
+      this.refSelectionSnapshot = [...this.composerRefs()];
+      this.refSelectionMode.set(true);
+    }
+    if (!this.isRefSelected(thread.id)) {
+      this.contextPanel.toggleComposerThreadReference(thread);
+    }
+  }
+
+  /** Enters selection mode without a long-press (keyboard / mouse / screen-reader route). */
+  startRefSelection(): void {
+    if (this.refSelectionMode()) return;
+    this.refSelectionSnapshot = [...this.composerRefs()];
+    this.refSelectionMode.set(true);
+  }
+
+  cancelRefSelection(): void {
+    this.contextPanel.setComposerThreadReferences(this.refSelectionSnapshot);
+    this.refSelectionMode.set(false);
+  }
+
+  confirmRefSelection(): void {
+    this.refSelectionMode.set(false);
+    // On mobile the drawer covers the composer; close it so the chips are visible. Desktop keeps
+    // the sidebar where the user left it.
+    if (this.isMobileViewport()) {
+      this.nav.setCollapsed(true);
+    }
+  }
+
+  private isMobileViewport(): boolean {
+    return this.document.defaultView?.matchMedia?.(SIDEBAR_MOBILE_QUERY).matches ?? false;
   }
 
   openThread(threadId: string): void {
@@ -457,6 +662,12 @@ export class AppSidebarComponent implements OnInit, OnDestroy {
     }
     this.threads.setActiveThreadId(threadId);
     void this.router.navigate(['/chat', threadId]);
+    if (this.isMobileViewport()) {
+      this.nav.setCollapsed(true);
+      setTimeout(() => {
+        (this.document.getElementById('main-content') as HTMLElement | null)?.focus();
+      }, 0);
+    }
   }
 
   threadAvatarMeta(threadId: string): { coverUrl: string | null; transform: string | null; accentColor: string | null; accentSurface: string | null } {
@@ -486,6 +697,31 @@ export class AppSidebarComponent implements OnInit, OnDestroy {
     await this.threads.unpinAll();
   }
 
+  /** The thread whose row menu is open, so its row keeps the "⋮" button visible. */
+  readonly menuThreadId = signal<string | null>(null);
+
+  /** Stars or unstars a thread from the row menu, and says so for screen readers. */
+  async toggleThreadStar(thread: Chat): Promise<void> {
+    const starring = !thread.is_favorite;
+    await this.threads.togglePinned(thread);
+    this.announcer.announce(starring ? `Starred ${thread.name}` : `Removed ${thread.name} from Starred Threads`);
+  }
+
+  /** Archives a thread from the row menu: the same call as Archive in the Thread Manager. */
+  async archiveThread(thread: Chat): Promise<void> {
+    if (await this.threads.setThreadArchived(thread, true)) {
+      this.announcer.announce(`Archived ${thread.name}`);
+    }
+  }
+
+  /** Opens the thread with one right-panel section showing (docked on desktop, a sheet on mobile). */
+  openThreadPanel({ thread, tab }: { thread: Chat; tab: ContextPanelTab }): void {
+    this.contextPanel.revealTabForChat(thread.id, tab);
+    this.threads.setActiveThreadId(thread.id);
+    void this.router.navigate(['/chat', thread.id]);
+    if (this.isMobileViewport()) this.nav.setCollapsed(true);
+  }
+
   startNewThread(): void {
     this.newThread.emit();
   }
@@ -509,6 +745,18 @@ export class AppSidebarComponent implements OnInit, OnDestroy {
 
   closePersonalityDropdown(): void {
     setTimeout(() => this.personalityDropdownOpen.set(false), 100);
+  }
+
+  /** Escape clears the query and closes the combobox (matches thread search / persona picker). */
+  onPersonalitySearchEscape(event: Event): void {
+    event.preventDefault();
+    event.stopPropagation();
+    this.personalityQuery.set('');
+    this.personalityDropdownOpen.set(false);
+    const target = event.target;
+    if (target instanceof HTMLElement) {
+      target.blur();
+    }
   }
 
   togglePersonalityFilter(personalityId: string, event?: Event): void {

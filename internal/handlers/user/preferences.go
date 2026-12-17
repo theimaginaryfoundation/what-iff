@@ -1,7 +1,9 @@
 package user
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 
 	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
@@ -24,7 +26,7 @@ func (h *Handler) GetUserPreferences(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	handlerutils.RespondWithJSON(w, h.logger, http.StatusOK, prefs)
+	handlerutils.RespondWithJSON(w, h.logger, http.StatusOK, h.withImageGenerationProviders(r.Context(), prefs))
 }
 
 func (h *Handler) UpdateUserPreferences(w http.ResponseWriter, r *http.Request) {
@@ -48,10 +50,27 @@ func (h *Handler) UpdateUserPreferences(w http.ResponseWriter, r *http.Request) 
 		handlerutils.RespondWithError(w, h.logger, http.StatusForbidden, handlerutils.CodeNotSet, "Experimental models are not enabled for this account", nil)
 		return
 	}
+	if errors.Is(err, datastore.ErrModelNotFound) {
+		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "That model is not available", err)
+		return
+	}
+	if errors.Is(err, datastore.ErrInvalidRequestBody) {
+		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, err.Error(), err)
+		return
+	}
 	if err != nil {
 		handlerutils.RespondWithError(w, h.logger, http.StatusInternalServerError, handlerutils.CodeNotSet, "Error updating user preferences", err)
 		return
 	}
 
-	handlerutils.RespondWithJSON(w, h.logger, http.StatusOK, prefs)
+	handlerutils.RespondWithJSON(w, h.logger, http.StatusOK, h.withImageGenerationProviders(r.Context(), prefs))
+}
+
+// withImageGenerationProviders adds the image vendors the caller holds a key
+// for, which the settings UI offers as the choices for image_generation_provider.
+func (h *Handler) withImageGenerationProviders(ctx context.Context, prefs *models.UserPreferences) *models.UserPreferences {
+	if prefs != nil && h.imageGenerationProviders != nil {
+		prefs.ImageGenerationProviders = h.imageGenerationProviders(ctx)
+	}
+	return prefs
 }
