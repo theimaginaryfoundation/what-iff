@@ -420,20 +420,22 @@ func (d *Datastore) FindDiscordBindingTarget(ctx context.Context, botID uuid.UUI
 	return d.bindingTarget(row)
 }
 
-// DiscordBotPersonaName is the name of the persona a bot speaks as, for the relay's name trigger.
-func (d *Datastore) DiscordBotPersonaName(ctx context.Context, botID uuid.UUID) (string, error) {
+// DiscordBotNames are the stored names a bot answers to for the relay's name trigger: its
+// persona's name and its Discord username as last synced (the gateway's state cache does not see
+// a username change until the bot reconnects).
+func (d *Datastore) DiscordBotNames(ctx context.Context, botID uuid.UUID) ([]string, error) {
 	row, err := d.dbClient.DiscordBot.Get(ctx, botID)
 	if err != nil {
 		if ent.IsNotFound(err) {
-			return "", ErrDiscordBotNotFound
+			return nil, ErrDiscordBotNotFound
 		}
-		return "", fmt.Errorf("get discord bot: %w", err)
+		return nil, fmt.Errorf("get discord bot: %w", err)
 	}
 	persona, err := d.dbClient.Personality.Get(ctx, row.PersonalityID)
 	if err != nil {
-		return "", fmt.Errorf("get the discord bot's persona: %w", err)
+		return nil, fmt.Errorf("get the discord bot's persona: %w", err)
 	}
-	return persona.Name, nil
+	return []string{persona.Name, row.BotUsername}, nil
 }
 
 // GetDiscordBindingTarget resolves a binding by id for the relay.

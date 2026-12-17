@@ -104,6 +104,8 @@ func TestNamedBy(t *testing.T) {
 		"no text (no Message Content)": {msg(""), false},
 		"the bot itself":               {with(msg("vix here"), func(m *InboundMessage) { m.AuthorID = botID }), false},
 		"a webhook":                    {with(msg("vix here"), func(m *InboundMessage) { m.WebhookID = "w" }), false},
+		"a custom emoji with the name": {msg("<:vix:1180000000000000001> nice"), false},
+		"a decomposed accent":          {msg("is zo\u0065\u0308 bot around"), true},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -111,6 +113,8 @@ func TestNamedBy(t *testing.T) {
 		})
 	}
 	assert.False(t, NamedBy(msg("a b c"), botID, []string{"a", " ", ""}), "one-letter and empty names never match")
+	assert.True(t, NamedBy(msg("ΟΔΥΣΣΕΥΣ, are you there?"), botID, []string{"Οδυσσευς"}), "case folding, not just lowering: the final sigma")
+	assert.True(t, NamedBy(msg("GROSS"), botID, []string{"Groß"}), "ß folds to ss")
 	assert.False(t, NamedBy(msg("vix"), "", names), "an unknown bot id never matches")
 }
 

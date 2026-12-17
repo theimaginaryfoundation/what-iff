@@ -355,6 +355,8 @@ func TestToInboundCarriesTheBotsNamesForTheNameTrigger(t *testing.T) {
 	dm := ToInbound(s, &discordgo.Message{ID: "m", ChannelID: "dm", Content: "hi", Author: &discordgo.User{ID: "222", Username: "alice"}})
 	assert.Equal(t, []string{"vixbot"}, dm.BotNames, "no server, no nickname")
 	assert.Empty(t, ToInbound(nil, &discordgo.Message{ID: "m"}).BotNames, "no session, no names")
+	elsewhere := ToInbound(s, &discordgo.Message{ID: "m", GuildID: "other", ChannelID: "c", Content: "hi", Author: &discordgo.User{ID: "222", Username: "alice"}})
+	assert.Equal(t, []string{"vixbot"}, elsewhere.BotNames, "no member in the state cache, no nickname")
 }
 
 func TestToInboundCarriesAttachments(t *testing.T) {

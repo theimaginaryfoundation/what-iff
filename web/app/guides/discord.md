@@ -94,7 +94,7 @@ Each connected channel appears on the bot's card with its status and a few handy
 
 - **Who can tag &lt;bot> here** holds the **Allow** and **Deny** lists. An empty allow list means anyone in the channel; deny always wins.
 - **Answer when tagged**, when unticked, turns the channel into "post only": your personality can still post there from the app, but it won't answer tags.
-- **Answer to its name** is off by default, and shows up only for bots with Message Content switched on. Tick it and a message that says your personality's name, the bot's Discord username or its nickname in that server is answered like a tag. It has to be the whole word: "hey Vix" counts, "Vixen" doesn't. Every answer is a reply on your account, so think twice in a busy channel or with a common name.
+- **Answer to its name** is off by default, and shows up only for bots with Message Content switched on. Tick it and a message that says your personality's name, the bot's Discord username or its nickname in that server is answered like a tag. It has to be the whole word: "hey Vix" counts, "Vixen" doesn't. (In languages written without spaces, like Japanese or Chinese, the name needs a space or punctuation next to it.) Every answer is a reply on your account, so think twice in a busy channel or with a common name.
 - **Answer other bots** is off by default. Tick it if you want another bot (another personality, say) to be able to tag yours. Bots can only tag it a few times in a row before a person has to speak again.
 - **Open relay thread** jumps to the conversation. **Move to another thread** continues the channel's conversation in a different thread (a new sandboxed one is the default); the old thread stays in your list.
 
@@ -157,7 +157,7 @@ Once the bot has joined, the server appears in the **Server** list under **+ Con
 
 ## What It Costs
 
-Each time your personality answers a tag in Discord, it's a reply on your account, started by someone other than you. <!-- slot: cost -->Your model provider bills it to your key like any other reply.<!-- /slot -->
+Each time your personality answers a tag in Discord (or its name, where you've turned that on), it's a reply on your account, started by someone other than you. <!-- slot: cost -->Your model provider bills it to your key like any other reply.<!-- /slot -->
 
 If your channel is busy, an allow list is the easiest way to keep usage in check. Your personality also answers one tag at a time per channel, with a few waiting in line. If too many arrive at once, it skips some and says so in the channel: "I'm getting a lot of messages at once, so I skipped some. Tag me again if I missed yours."
 

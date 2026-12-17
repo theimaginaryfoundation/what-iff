@@ -36,7 +36,7 @@ func (s *Service) runInbound(ctx context.Context, batch []inboundWork) {
 
 	msgs := make([]InboundMessage, 0, len(batch))
 	for _, w := range batch {
-		if (w.msg.AuthorIsBot && !b.AnswerAgents) || !Allowed(w.msg.AuthorID, b.AllowUserIDs, b.DenyUserIDs) {
+		if (w.msg.AuthorIsBot && !b.AnswerAgents) || (w.reason == TriggerName && !b.AnswerName) || !Allowed(w.msg.AuthorID, b.AllowUserIDs, b.DenyUserIDs) {
 			continue
 		}
 		msgs = append(msgs, w.msg)

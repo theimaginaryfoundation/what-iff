@@ -122,11 +122,21 @@ func ToInbound(s *discordgo.Session, m *discordgo.Message) discordrelay.InboundM
 	}
 	// The names the bot goes by here, for the name trigger: its username, and its nickname in
 	// this server when it has one, both from the state cache (no call to Discord).
-	if s != nil && s.State != nil && s.State.User != nil {
-		in.BotNames = append(in.BotNames, s.State.User.Username)
-		if m.GuildID != "" {
-			if me, err := s.State.Member(m.GuildID, s.State.User.ID); err == nil && me != nil && me.Nick != "" {
-				in.BotNames = append(in.BotNames, me.Nick)
+	// The state is read under its lock: a reconnect replaces it. Its username does not follow a
+	// rename until the bot reconnects, so the relay adds the username stored at the last sync.
+	if s != nil && s.State != nil {
+		s.State.RLock()
+		var botID, username string
+		if s.State.User != nil {
+			botID, username = s.State.User.ID, s.State.User.Username
+		}
+		s.State.RUnlock()
+		if botID != "" {
+			in.BotNames = append(in.BotNames, username)
+			if m.GuildID != "" {
+				if me, err := s.State.Member(m.GuildID, botID); err == nil && me != nil && me.Nick != "" {
+					in.BotNames = append(in.BotNames, me.Nick)
+				}
 			}
 		}
 	}

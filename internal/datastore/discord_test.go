@@ -200,10 +200,10 @@ func TestAnsweringToItsNameIsOffUntilSwitchedOn(t *testing.T) {
 	created, err := f.ds.CreateDiscordBinding(ctx, f.owner, bot.ID, models.DiscordBindingCreate{ChatID: f.chat, GuildID: "g", ChannelID: "c2", AnswerName: true})
 	require.NoError(t, err)
 	assert.True(t, created.AnswerName)
-	name, err := f.ds.DiscordBotPersonaName(ctx, bot.ID)
+	names, err := f.ds.DiscordBotNames(ctx, bot.ID)
 	require.NoError(t, err)
-	assert.Equal(t, "personality-"+f.persona.String(), name, "the persona's name, for the name trigger")
-	_, err = f.ds.DiscordBotPersonaName(ctx, uuid.New())
+	assert.Equal(t, []string{"personality-" + f.persona.String(), "vix"}, names, "the persona's name and the stored username, for the name trigger")
+	_, err = f.ds.DiscordBotNames(ctx, uuid.New())
 	assert.ErrorIs(t, err, ErrDiscordBotNotFound)
 }
 

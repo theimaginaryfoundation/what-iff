@@ -35,9 +35,11 @@ type fakeStore struct {
 	withdrawn  []uuid.UUID // bindings whose "not sandboxed" acknowledgement was withdrawn
 	recorded   int         // links recorded, for their created_at order
 	renames    []string    // "botID/channelID=name"
-	// The persona's name the name trigger reads, and how often it was read.
-	personaName      string
-	personaNameReads int
+	// The persona's name the name trigger reads, how often the bot's names were read, and how
+	// often a binding was looked up.
+	personaName string
+	namesReads  int
+	finds       int
 }
 
 func newFakeStore(owner uuid.UUID) *fakeStore {
@@ -58,6 +60,7 @@ func newFakeStore(owner uuid.UUID) *fakeStore {
 func (f *fakeStore) FindDiscordBindingTarget(_ context.Context, botID uuid.UUID, channelID string) (*models.DiscordBindingTarget, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.finds++
 	for _, t := range f.targets {
 		if t.Bot.ID == botID && t.Binding.ChannelID == channelID {
 			c := *t
@@ -251,11 +254,11 @@ func (f *fakeStore) SetDiscordBotStatus(_ context.Context, id uuid.UUID, st mode
 
 func (f *fakeStore) TouchDiscordBinding(context.Context, uuid.UUID) error { return nil }
 
-func (f *fakeStore) DiscordBotPersonaName(context.Context, uuid.UUID) (string, error) {
+func (f *fakeStore) DiscordBotNames(context.Context, uuid.UUID) ([]string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.personaNameReads++
-	return f.personaName, nil
+	f.namesReads++
+	return []string{f.personaName}, nil
 }
 
 func (f *fakeStore) GetChatMessage(_ context.Context, _ uuid.UUID, id uuid.UUID) (*models.ChatMessage, error) {
@@ -498,7 +501,50 @@ func TestOrdinaryChatterNeverLooksTheBindingUp(t *testing.T) {
 		h.svc.HandleInbound(h.ctx, h.target.Bot.ID, testBotUser, h.named(fmt.Sprint("m", i), "hello everyone"))
 	}
 	h.noTurnStarted(t)
-	assert.Equal(t, 1, h.store.personaNameReads, "the persona's name is cached, not read for every message")
+	h.store.mu.Lock()
+	defer h.store.mu.Unlock()
+	assert.Equal(t, 0, h.store.finds, "a message that names nobody never looks the binding up")
+	assert.Equal(t, 1, h.store.namesReads, "the bot's names are cached, not read for every message")
+}
+
+func TestAMessageWithNoTextIsNeverMatchedAgainstNames(t *testing.T) {
+	h := newHarness(t)
+	h.setAnswerName(true)
+	h.svc.HandleInbound(h.ctx, h.target.Bot.ID, testBotUser, h.named("m1", ""))
+	h.store.mu.Lock()
+	defer h.store.mu.Unlock()
+	assert.Equal(t, 0, h.store.namesReads, "without Message Content an untagged message has no text: nothing to read")
+}
+
+func TestANameTriggerGetsEveryUsualCheck(t *testing.T) {
+	h := newHarness(t)
+	h.store.personaName = "Vix"
+	h.setAnswerName(true)
+	h.store.mu.Lock()
+	h.target.Binding.DenyUserIDs = []string{"666"}
+	h.store.mu.Unlock()
+
+	denied := h.named("m1", "vix, hi")
+	denied.AuthorID = "666"
+	h.svc.HandleInbound(h.ctx, h.target.Bot.ID, testBotUser, denied)
+	otherBot := h.named("m2", "vix, hi")
+	otherBot.AuthorIsBot = true
+	h.svc.HandleInbound(h.ctx, h.target.Bot.ID, testBotUser, otherBot)
+	h.noTurnStarted(t)
+
+	h.store.mu.Lock()
+	h.target.Binding.InboundEnabled = false
+	h.store.mu.Unlock()
+	h.svc.HandleInbound(h.ctx, h.target.Bot.ID, testBotUser, h.named("m3", "vix, hi"))
+	h.noTurnStarted(t)
+}
+
+func TestAQueuedNameTriggerIsDroppedOnceTheChannelStopsAnsweringToItsName(t *testing.T) {
+	h := newHarness(t)
+	h.store.personaName = "Vix"
+	// answer_name was on when the message was queued, and switched off before its turn.
+	h.svc.runInbound(h.ctx, []inboundWork{{target: *h.target, msg: h.named("m1", "vix, hi"), reason: TriggerName}})
+	h.noTurnStarted(t)
 }
 
 func TestATagStartsATurnAndTheReplyGoesBackAsADiscordReply(t *testing.T) {

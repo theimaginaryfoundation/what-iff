@@ -8,6 +8,9 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"golang.org/x/text/cases"
+	"golang.org/x/text/unicode/norm"
+
 	"github.com/theimaginaryfoundation/what-iff/internal/relaykit"
 )
 
@@ -55,7 +58,8 @@ const (
 	TriggerMention TriggerReason = "mention"
 	// TriggerReply: the message is a Discord reply to one of the bot's messages.
 	TriggerReply TriggerReason = "reply"
-	// TriggerName: the message names the bot, and its binding answers to its name.
+	// TriggerName: the message names the bot (NamedBy). It is answered only where the binding
+	// answers to its name (answer_name), which the relay checks once it has the binding.
 	TriggerName TriggerReason = "name"
 )
 
@@ -81,16 +85,18 @@ func Triggered(m InboundMessage, botUserID string) (TriggerReason, bool) {
 const minNameRunes = 2
 
 // NamedBy reports whether m names the bot: one of names, as a whole word in any capitals ("hey
-// vix," names Vix; "vixen" does not). Like Triggered, the bot's own messages and webhooks never
-// count. Whether a name starts a turn is the binding's choice (answer_name), checked by the
-// caller; without the Message Content intent an untagged message has no text, so nothing matches.
+// vix," names Vix; "vixen" does not). Text and names are compared case-folded and in Unicode
+// NFC, so "ΟΔΥΣΣΕΥΣ" names "Οδυσσευς" and a decomposed "zoë" names "Zoë". A custom emoji
+// (<:vix:123>) is not a name. Like Triggered, the bot's own messages and webhooks never count.
+// Whether a name starts a turn is the binding's choice (answer_name), checked by the caller;
+// without the Message Content intent an untagged message has no text, so nothing matches.
 func NamedBy(m InboundMessage, botUserID string, names []string) bool {
 	if botUserID == "" || m.WebhookID != "" || m.AuthorID == botUserID || strings.TrimSpace(m.Content) == "" {
 		return false
 	}
-	content := strings.ToLower(m.Content)
+	content := foldForNames(customEmoji.ReplaceAllString(m.Content, " "))
 	for _, name := range names {
-		name = strings.ToLower(strings.TrimSpace(name))
+		name = foldForNames(strings.TrimSpace(name))
 		if utf8.RuneCountInString(name) < minNameRunes {
 			continue
 		}
@@ -107,6 +113,16 @@ func NamedBy(m InboundMessage, botUserID string, names []string) bool {
 		}
 	}
 	return false
+}
+
+// customEmoji is a Discord custom emoji in message text (<:name:id>, animated <a:name:id>),
+// whose name is not someone saying the bot's name.
+var customEmoji = regexp.MustCompile(`<a?:[^:>\s]+:\d+>`)
+
+// foldForNames puts s in the form NamedBy compares: Unicode NFC, case-folded. A Caser is not
+// safe to share between goroutines, so each call makes its own.
+func foldForNames(s string) string {
+	return cases.Fold().String(norm.NFC.String(s))
 }
 
 // wordRuneBefore and wordRuneAfter report whether a letter, digit or underscore touches the
