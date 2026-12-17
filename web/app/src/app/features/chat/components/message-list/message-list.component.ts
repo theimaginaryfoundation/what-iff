@@ -57,6 +57,9 @@ interface AssistantVisual {
                 (toggleBookmark)="toggleBookmark.emit($event)"
                 (retryUserMessage)="retryUserMessage.emit($event)"
                 (openToolCall)="openToolCallDetail.emit($event)"
+                [threadActions]="threadActions()"
+                (fork)="fork.emit($event)"
+                (rerun)="rerun.emit($event)"
               />
             }
             @case ('tool-call-group') {
@@ -211,6 +214,9 @@ export class MessageListComponent {
   readonly toggleBookmark = output<ChatMessage>();
   readonly openToolCallDetail = output<ToolCall>();
   readonly retryUserMessage = output<ChatMessage>();
+  readonly threadActions = input(false);
+  readonly fork = output<ChatMessage>();
+  readonly rerun = output<ChatMessage>();
   readonly scrollToBottomRequested = output<void>();
   readonly scrollContainer = viewChild<ElementRef<HTMLElement>>('scrollContainer');
 

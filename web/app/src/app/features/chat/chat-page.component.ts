@@ -40,6 +40,7 @@ import { ToolCall } from '../../core/models/toolcall.model';
 import { ChatComposerComponent } from './components/chat-composer/chat-composer.component';
 import { MessageListComponent } from './components/message-list/message-list.component';
 import { AgentPromptCardComponent } from './components/agent-prompt-card/agent-prompt-card.component';
+import { THREAD_ACTIONS } from './thread-actions';
 import { ThreadBookmarksComponent } from './components/thread-bookmarks/thread-bookmarks.component';
 import { MessageService } from '../../core/services/message.service';
 import { McpAppService } from '../../core/services/mcp-app.service';
@@ -246,6 +247,8 @@ export class ChatPageComponent implements OnInit, OnDestroy {
   readonly loadedToolCalls = computed(() => this.session.messages().flatMap(message => message.tool_calls ?? []));
   /** Complete bookmark list for the active thread (for the navigator), loaded from the API. */
   readonly bookmarks = signal<MessageBookmark[]>([]);
+  /** Fork and Re-run, where something can carry them out; see `THREAD_ACTIONS`. */
+  readonly threadActions = inject(THREAD_ACTIONS, { optional: true });
   private readonly messageList = viewChild(MessageListComponent);
   /** Most recent assistant message that captured a Context X-ray, or null. */
   readonly latestContextMessage = computed(() => {

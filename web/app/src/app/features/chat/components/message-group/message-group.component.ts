@@ -99,6 +99,9 @@ interface AssistantVisual {
             (showContext)="showContext.emit($event)"
             (toggleBookmark)="toggleBookmark.emit($event)"
             (openToolCall)="openToolCall.emit($event)"
+            [threadActions]="threadActions()"
+            (fork)="fork.emit($event)"
+            (rerun)="rerun.emit($event)"
           />
         }
         @if (userGenerationError(); as errInfo) {
@@ -436,6 +439,9 @@ export class MessageGroupComponent {
   readonly toggleBookmark = output<ChatMessage>();
   readonly retryUserMessage = output<ChatMessage>();
   readonly openToolCall = output<ToolCall>();
+  readonly threadActions = input(false);
+  readonly fork = output<ChatMessage>();
+  readonly rerun = output<ChatMessage>();
 
   /** When false, hide the entire assistant image column (expression, portrait, thinking). */
   readonly showAssistantAvatar = computed(() => this.assistantVisual()?.expressionsEnabled !== false);

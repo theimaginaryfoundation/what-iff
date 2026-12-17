@@ -231,6 +231,9 @@
             (toggleBookmark)="toggleBookmarkFromList($event)"
             (openToolCallDetail)="openToolCall($event)"
             (retryUserMessage)="retryUserMessageFromList($event)"
+            [threadActions]="!!threadActions"
+            (fork)="threadActions?.fork($event)"
+            (rerun)="threadActions?.rerun($event)"
             (loadOlder)="session.loadOlderMessages()"
           />
           @if (showIntroStarters()) {
