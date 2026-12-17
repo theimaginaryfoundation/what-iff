@@ -11,11 +11,12 @@ It talks to Discord through a small `Discord` interface (REST via discordgo), an
   The first tag of an idle relay thread starts a turn at once; tags that arrive while it runs wait as one batch per Discord channel or thread (`relaykit.TurnQueue`, `Policy.BatchMax`) and are answered in one turn (ADR 0x031).
   Each tag is recorded once (`RecordInboundDiscordMessage`, the dedupe key) with its agent depth, and the turn starts through `plugins.TurnStarter` with the text `name (Discord, #channel): text` (`PromptText`: the bot's mention removed, line breaks kept, further lines marked by `relaykit.MessageBody`), a batch under a relay note (`relaykit.BatchPrompt`).
 - **Listening (`listen.go`):** where a binding has `listen`, an untagged message from someone the binding answers is heard (`hear`): the bot's listening channels are cached for a minute (`botCache`, shared with the names), so messages elsewhere cost no read.
-  Heard messages are kept in memory per place (at most 20, none older than `ListenTiming.Keep`), never saved unless the persona joins.
+  Heard messages are kept in memory per place (at most 20, none older than `ListenTiming.Keep`), saved to the relay thread only when answered (a JOIN, or a tag or name that takes them along).
   After a lull (`ListenTiming`: shorter when the bot posted there recently), `checkListen` re-checks the binding and thread, takes one of the day's checks (`UseDiscordListenCheck`) and asks the owner's simple background model (`plugins.BackgroundCaller`) JOIN or WAIT.
   On JOIN the conversation runs as one batch (`TurnQueue.EnqueueTogether`, `TriggerListen`); on WAIT it stays as the next check's context.
   A tag or name in the place takes its conversation along into the tag's turn (`heardIn`, `listenTagNote`).
-  A queued tag, or the bot posting in the place (`spokeIn`), clears its conversation and drops a check running there (a per-place generation), and a place with nothing kept is removed once its messages expire.
+  A queued turn removes what it answers (`answeredIn`) and drops a check running there (a per-place generation), no check runs while the place's turn is queued or running (`TurnQueue.Busy`, re-armed by `placeDone` when it ends), and a place with nothing kept is removed once its messages expire.
+  Overheard messages take no room under the queue's cap (`TurnQueue.Counts`).
   A listening turn opens with `listenNote`, its reply is posted as an ordinary message rather than a Discord reply (`markListenTurn`), and it never gets a notice.
 - **Batched turns (`inbound.go`):** `runInbound` re-checks the binding, records each tag, builds the prompt and waits for the reply.
 - **Loop guard (`guardBatch`):** gives each tag its agent depth from the binding's newest inbound link (`LastInboundDiscordLink`), drops bot tags past the cap, adds the wrap-up note near it, and rate-limits bot-started turns (`relaykit.LoopGuard`).

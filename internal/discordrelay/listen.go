@@ -78,8 +78,8 @@ const listenNote = "(Relay note: nobody tagged you. These are the channel's late
 
 // listenTagNote opens a turn where someone addressed the persona after a conversation it
 // overheard; %d is the number of messages.
-const listenTagNote = "(Relay note: %d messages. The last one addressed you; the ones before it are the channel's conversation since you last spoke, " +
-	"which nobody addressed to you. Write one reply, mainly to the last message, using the conversation for context. " +
+const listenTagNote = "(Relay note: %d messages. The last one addressed you, and so may others that tag or name you; the rest are the channel's " +
+	"conversation since you last spoke, which nobody addressed to you. Write one reply, mainly to the last message, using the conversation for context. " +
 	"It is posted as a reply to the last message, so address anyone else by name.)"
 
 // listenPlace is one place's conversation: a bound channel, or a Discord thread inside it.
@@ -91,7 +91,8 @@ type listenPlace struct {
 	checking  bool
 	timer     *time.Timer
 	// seq numbers the timers, so one that fired just as it was replaced does nothing; gen
-	// changes when the place is answered (forgetHeard), so a check running meanwhile is dropped.
+	// changes when a turn for the place is queued or the bot posts there (answeredIn, spokeIn), so
+	// a check running meanwhile is dropped.
 	seq, gen int
 }
 
@@ -153,6 +154,40 @@ func (s *Service) hearIn(ctx context.Context, target models.DiscordBindingTarget
 	s.armListen(ctx, key, p, now)
 }
 
+// answeredIn records that a turn for the place was queued (a tag's, which took the conversation
+// along, or a JOIN's): what it answers leaves the conversation, and a check running there is
+// dropped. No check runs while the turn is queued or running (TurnQueue.Busy); placeDone re-arms
+// the place when it ends. Call it under listenMu.
+func (s *Service) answeredIn(key string, answered []inboundWork) {
+	p, ok := s.listening[key]
+	if !ok {
+		return
+	}
+	p.gen++
+	p.heard = slices.DeleteFunc(p.heard, func(h heardMessage) bool {
+		return slices.ContainsFunc(answered, func(w inboundWork) bool { return w.msg.ID == h.work.msg.ID })
+	})
+	if len(p.heard) == 0 {
+		p.first = time.Time{}
+	}
+}
+
+// placeDone runs when a place's turn ends, however it ended: a conversation heard during it gets
+// its check, after the lull.
+func (s *Service) placeDone(ctx context.Context, key string) {
+	s.listenMu.Lock()
+	defer s.listenMu.Unlock()
+	p, ok := s.listening[key]
+	if !ok || p.checking {
+		return
+	}
+	if !p.first.IsZero() {
+		s.armListen(ctx, key, p, time.Now())
+		return
+	}
+	s.settleListen(ctx, key, p, time.Now())
+}
+
 // unexpired is heard without the messages older than ListenTiming.Keep.
 func (s *Service) unexpired(heard []heardMessage, now time.Time) []heardMessage {
 	return slices.DeleteFunc(heard, func(h heardMessage) bool { return now.Sub(h.at) > s.Listening.Keep })
@@ -198,17 +233,16 @@ func (s *Service) setListenTimer(ctx context.Context, key string, p *listenPlace
 	}
 	p.seq++
 	seq := p.seq
-	p.timer = time.AfterFunc(after, func() { s.checkListen(ctx, key, seq) })
+	p.timer = time.AfterFunc(after, func() { s.checkListen(ctx, key, p, seq) })
 }
 
 // checkListen runs when a place's timer fires: a check of whether the persona joins its
 // conversation when messages wait, otherwise a sweep of the expired ones. Messages heard during
 // the check stay for the next one.
-func (s *Service) checkListen(ctx context.Context, key string, seq int) {
+func (s *Service) checkListen(ctx context.Context, key string, p *listenPlace, seq int) {
 	s.listenMu.Lock()
-	p := s.listening[key]
-	if p == nil || seq != p.seq || p.checking {
-		// A replaced timer, or a check is running (it re-arms when done).
+	if s.listening[key] != p || seq != p.seq || p.checking {
+		// A removed place, a replaced timer, or a check is running (it re-arms when done).
 		s.listenMu.Unlock()
 		return
 	}
@@ -217,6 +251,12 @@ func (s *Service) checkListen(ctx context.Context, key string, seq int) {
 	if p.first.IsZero() || len(p.heard) == 0 {
 		p.first = time.Time{}
 		s.settleListen(ctx, key, p, now)
+		s.listenMu.Unlock()
+		return
+	}
+	if s.turns.Busy(p.heard[len(p.heard)-1].work.target.Binding.ChatID, key) {
+		// A turn for this place is queued or running: its reply may answer the conversation, and a
+		// JOIN now would land behind it. placeDone re-arms the place when it ends.
 		s.listenMu.Unlock()
 		return
 	}
@@ -238,12 +278,14 @@ func (s *Service) checkListen(ctx context.Context, key string, seq int) {
 	// cannot slip in between this test and the enqueue.
 	if join != nil && p.gen == gen {
 		if s.turns.EnqueueTogether(ctx, join[0].target.Binding.ChatID, join) {
-			p.heard = slices.DeleteFunc(p.heard, func(h heardMessage) bool {
-				return slices.ContainsFunc(heard, func(w inboundWork) bool { return w.msg.ID == h.work.msg.ID })
-			})
-		} else {
-			s.Logger.Warn("discord relay: queue full; dropping a listening turn", zap.String("binding_id", join[0].target.Binding.ID.String()))
+			s.answeredIn(key, heard)
+			// The JOIN's turn is queued: placeDone takes over when it ends.
+			if p.timer != nil {
+				p.timer.Stop()
+			}
+			return
 		}
+		s.Logger.Warn("discord relay: could not queue a listening turn", zap.String("binding_id", join[0].target.Binding.ID.String()))
 	}
 	if !p.first.IsZero() {
 		s.armListen(ctx, key, p, time.Now())
@@ -335,8 +377,10 @@ func (s *Service) heardIn(key string, chatID uuid.UUID) []inboundWork {
 	return works
 }
 
-// spokeIn records that the bot posted in a place: the conversation heard there is answered, and
-// for a while the bot counts as part of it (ListenTiming.Recent). Older records are dropped.
+// spokeIn records that the bot posted in a place: for a while it counts as part of the
+// conversation there (ListenTiming.Recent), and a check running there is dropped. What was heard
+// stays: the turn that posted removed what it answered (answeredIn), and anything said while it
+// was typing still gets its check. Older records are dropped.
 func (s *Service) spokeIn(bindingID uuid.UUID, channelID string) {
 	key := placeKey(bindingID, channelID)
 	now := time.Now()
@@ -351,23 +395,8 @@ func (s *Service) spokeIn(bindingID uuid.UUID, channelID string) {
 		}
 	}
 	s.spoke[key] = now
-	s.forgetHeard(key)
-}
-
-// forgetHeard drops a place's conversation and its pending check, and any check running there
-// (gen). Call it under listenMu.
-func (s *Service) forgetHeard(key string) {
-	p, ok := s.listening[key]
-	if !ok {
-		return
-	}
-	p.gen++
-	if p.timer != nil {
-		p.timer.Stop()
-	}
-	p.heard, p.first = nil, time.Time{}
-	if !p.checking {
-		delete(s.listening, key)
+	if p, ok := s.listening[key]; ok {
+		p.gen++
 	}
 }
 

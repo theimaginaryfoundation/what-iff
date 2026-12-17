@@ -20,6 +20,9 @@ import (
 func (s *Service) runInbound(ctx context.Context, batch []inboundWork) {
 	s.defaults()
 	newest := batch[len(batch)-1]
+	// Whatever happens to this turn, a conversation heard in its place meanwhile gets its check
+	// once it ends.
+	defer s.placeDone(ctx, placeKey(newest.target.Binding.ID, newest.msg.ChannelID))
 	log := s.Logger.With(zap.String("binding_id", newest.target.Binding.ID.String()), zap.String("discord_message_id", newest.msg.ID),
 		zap.Int("batch", len(batch)))
 

@@ -186,6 +186,8 @@ func (s *Service) setDefaults() {
 	s.setListenDefaults()
 	s.turns.Max = s.Policy.BatchMax
 	s.turns.Place = func(w inboundWork) string { return placeKey(w.target.Binding.ID, w.msg.ChannelID) }
+	// Overheard messages ride along with what they belong to and never take a real tag's place.
+	s.turns.Counts = func(w inboundWork) bool { return w.reason != TriggerListen }
 	s.turns.Run = s.runInbound
 	s.guard = s.Policy.Guard()
 	s.replies.TTL = s.TurnTimeout
@@ -249,7 +251,7 @@ func (s *Service) HandleInbound(ctx context.Context, botID uuid.UUID, botUserID 
 	works := append(s.heardIn(key, b.ChatID), inboundWork{target: *target, msg: msg, reason: reason})
 	queued := s.turns.EnqueueTogether(ctx, b.ChatID, works)
 	if queued {
-		s.forgetHeard(key)
+		s.answeredIn(key, works)
 	}
 	s.listenMu.Unlock()
 	if queued {
@@ -466,7 +468,8 @@ func (s *Service) postInboundReply(ctx context.Context, inbound *models.DiscordM
 		replyTo := ""
 		// A conversation the persona joined is answered with an ordinary message: a reply would
 		// ping someone who never addressed the bot.
-		if inbound.DiscordMessageID != nil && !s.takeListenTurn(*ev.TriggerMessageID) {
+		joined := s.takeListenTurn(*ev.TriggerMessageID)
+		if inbound.DiscordMessageID != nil && !joined {
 			replyTo = *inbound.DiscordMessageID
 		}
 		channel := inbound.DiscordChannelID

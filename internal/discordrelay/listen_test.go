@@ -198,6 +198,22 @@ func TestATagTakesTheOverheardConversationAlong(t *testing.T) {
 	assert.Equal(t, "m2", h.discord.allPosts()[0].replyTo, "the reply still goes to the tag")
 }
 
+func TestChatterDuringAReplyWaitsForItThenGetsItsCheck(t *testing.T) {
+	h := newHarness(t)
+	bg := h.listening(t, "WAIT")
+
+	h.svc.HandleInbound(h.ctx, h.target.Bot.ID, testBotUser, h.tag("m1"))
+	require.Eventually(t, func() bool { return len(h.turns.started()) == 1 }, time.Second, 5*time.Millisecond)
+	h.svc.HandleInbound(h.ctx, h.target.Bot.ID, testBotUser, h.chatter("m2", "333", "and what about Y?"))
+	assert.Never(t, func() bool { return len(bg.asked()) > 0 }, 150*time.Millisecond, 5*time.Millisecond,
+		"no check while the tag's reply is on its way: it may answer this, and a JOIN would land behind it")
+
+	h.reply(t, 0, "X is fine.")
+	require.Eventually(t, func() bool { return len(bg.asked()) == 1 }, time.Second, 5*time.Millisecond,
+		"once the reply is out, what was said while it was typing still gets its check")
+	assert.Contains(t, bg.asked()[0].Input, "and what about Y?")
+}
+
 func TestAFailedListeningTurnPostsNoNotice(t *testing.T) {
 	h := newHarness(t)
 	bg := h.listening(t, "JOIN")
