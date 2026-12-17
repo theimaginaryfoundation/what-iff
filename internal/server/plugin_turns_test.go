@@ -37,6 +37,14 @@ func TestAgentTurnStarterRejectsARevisionWithoutAUserOrMessage(t *testing.T) {
 	assert.ErrorIs(t, err, errTurnMissingTarget)
 }
 
+func TestAgentBranchRehydratorWithoutAnAgentDoesNothing(t *testing.T) {
+	// A nil agent would panic if the guard let the call through.
+	var s plugins.BranchRehydrator = agentTurnStarter{}
+	assert.NotPanics(t, func() {
+		s.EnqueueBranchRehydration(context.Background(), uuid.New(), uuid.New())
+	})
+}
+
 func TestAgentCompleterRejectsACompletionWithoutAUser(t *testing.T) {
 	// A nil agent proves the guard runs before any agent call.
 	var s plugins.Completer = agentTurnStarter{}

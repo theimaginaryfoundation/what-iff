@@ -49,6 +49,9 @@ type ForkChatResult struct {
 	// branch is created with rehydration_state=pending and the caller must enqueue summarization of
 	// the copied prefix.
 	NeedsRehydration bool
+	// MessageIDMap maps the id of each parent message the branch copied to the id of its copy, so a
+	// caller that keeps its own records against message ids can carry them over to the branch.
+	MessageIDMap map[uuid.UUID]uuid.UUID
 }
 
 // ChatBranchSummary is a lightweight view of a branch for lineage UI.

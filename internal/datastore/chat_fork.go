@@ -48,8 +48,28 @@ const maxForkNameLength = 200
 // memory-save flag) with each message's tool calls, so the branch renders like the original and
 // history tool-call replay works. Superseded messages are never copied. Not copied: file
 // attachments, context items and snapshots, bookmarks, provider response IDs and thread-scoped
-// memories — the branch starts clean on those.
+// memories — the branch starts clean on those. The result maps each copied message to its copy
+// (models.ForkChatResult.MessageIDMap).
 func (d *Datastore) ForkChat(ctx context.Context, userID uuid.UUID, params models.ForkChatParams) (*models.ForkChatResult, error) {
+	return d.forkChat(ctx, userID, params, nil)
+}
+
+// forkChatCopy is what a forkChatHook is told about the fork it runs in.
+type forkChatCopy struct {
+	ParentID uuid.UUID
+	BranchID uuid.UUID
+	// MessageIDs maps each copied parent message id to its copy's id.
+	MessageIDs map[uuid.UUID]uuid.UUID
+}
+
+// forkChatHook runs inside ForkChat's transaction once the branch and its messages are written, so
+// the rows it adds for the branch commit or roll back with it. An error rolls the whole fork back.
+// For a caller in this package that keeps records of its own against a thread's messages and needs
+// them in the branch from the moment it exists.
+type forkChatHook func(ctx context.Context, tx *ent.Tx, fork forkChatCopy) error
+
+// forkChat is ForkChat with an optional hook (nil for none) run before the transaction commits.
+func (d *Datastore) forkChat(ctx context.Context, userID uuid.UUID, params models.ForkChatParams, hook forkChatHook) (*models.ForkChatResult, error) {
 	tx, err := d.dbClient.Tx(ctx)
 	if err != nil {
 		d.logger.Error(i18n.T("tx.start_failed"), zap.Error(err))
@@ -194,13 +214,25 @@ func (d *Datastore) ForkChat(ctx context.Context, userID uuid.UUID, params model
 		return nil, err
 	}
 
-	if err := copyForkMessages(ctx, tx, msgs, branch.ID); err != nil {
+	idMap, err := copyForkMessages(ctx, tx, msgs, branch.ID)
+	if err != nil {
 		d.logger.Error("chat fork: failed to copy messages", zap.String("parent_chat_id", parent.ID.String()), zap.Error(err))
 		return nil, err
 	}
 	if parent.ContextScope == entchat.ContextScopeSandbox {
 		if err := copyForkSandboxScratchpads(ctx, tx, userID, parent.ID, branch.ID); err != nil {
 			d.logger.Error("chat fork: failed to copy sandbox scratchpads", zap.String("parent_chat_id", parent.ID.String()), zap.Error(err))
+			return nil, err
+		}
+	}
+	if hook != nil {
+		// The hook gets its own copy of the map, so what it does with it cannot change the result.
+		hookMap := make(map[uuid.UUID]uuid.UUID, len(idMap))
+		for k, v := range idMap {
+			hookMap[k] = v
+		}
+		if err := hook(ctx, tx, forkChatCopy{ParentID: parent.ID, BranchID: branch.ID, MessageIDs: hookMap}); err != nil {
+			d.logger.Error("chat fork: hook failed", zap.String("parent_chat_id", parent.ID.String()), zap.Error(err))
 			return nil, err
 		}
 	}
@@ -220,6 +252,7 @@ func (d *Datastore) ForkChat(ctx context.Context, userID uuid.UUID, params model
 		CopiedMessages:   len(msgs),
 		ContextFrom:      plan.source,
 		NeedsRehydration: needsRehydration,
+		MessageIDMap:     idMap,
 	}
 	if len(msgs) > 0 {
 		first := msgs[0].ID
@@ -229,8 +262,10 @@ func (d *Datastore) ForkChat(ctx context.Context, userID uuid.UUID, params model
 }
 
 // copyForkMessages copies msgs into the branch in batches, each with its tool calls re-pointed at
-// the copy, so history tool-call replay (and the tool timeline) works in the branch.
-func copyForkMessages(ctx context.Context, tx *ent.Tx, msgs []*ent.ChatMessage, branchID uuid.UUID) error {
+// the copy, so history tool-call replay (and the tool timeline) works in the branch. It returns
+// each copied message's id mapped to its copy's.
+func copyForkMessages(ctx context.Context, tx *ent.Tx, msgs []*ent.ChatMessage, branchID uuid.UUID) (map[uuid.UUID]uuid.UUID, error) {
+	idMap := make(map[uuid.UUID]uuid.UUID, len(msgs))
 	for start := 0; start < len(msgs); start += forkMessageBatchSize {
 		batch := msgs[start:min(start+forkMessageBatchSize, len(msgs))]
 		ids := make([]uuid.UUID, len(batch))
@@ -238,7 +273,10 @@ func copyForkMessages(ctx context.Context, tx *ent.Tx, msgs []*ent.ChatMessage, 
 			ids[i] = uuid.New()
 			copyForkMessage(c.SetID(ids[i]), batch[i], branchID)
 		}).Exec(ctx); err != nil {
-			return err
+			return nil, err
+		}
+		for i, m := range batch {
+			idMap[m.ID] = ids[i]
 		}
 		var calls []*ent.ToolCallCreate
 		for i, m := range batch {
@@ -261,12 +299,12 @@ func copyForkMessages(ctx context.Context, tx *ent.Tx, msgs []*ent.ChatMessage, 
 		for len(calls) > 0 {
 			n := min(forkMessageBatchSize, len(calls))
 			if err := tx.ToolCall.CreateBulk(calls[:n]...).Exec(ctx); err != nil {
-				return fmt.Errorf("copy tool calls: %w", err)
+				return nil, fmt.Errorf("copy tool calls: %w", err)
 			}
 			calls = calls[n:]
 		}
 	}
-	return nil
+	return idMap, nil
 }
 
 // copyForkSandboxScratchpads gives a sandboxed branch its parent's own scratchpads: a sandboxed

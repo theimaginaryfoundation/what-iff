@@ -61,6 +61,15 @@ func (s agentTurnStarter) RegenerateTurn(ctx context.Context, turn plugins.TurnR
 	return s.agent.RegenerateTurn(ctx, turn.UserMessageID, turn.Options)
 }
 
+// EnqueueBranchRehydration implements plugins.BranchRehydrator through the agent method of the
+// same name. Without an agent, or without a user or chat, there is nothing to start.
+func (s agentTurnStarter) EnqueueBranchRehydration(ctx context.Context, userID, chatID uuid.UUID) {
+	if s.agent == nil || userID == uuid.Nil || chatID == uuid.Nil {
+		return
+	}
+	s.agent.EnqueueBranchRehydration(ctx, userID, chatID)
+}
+
 // Complete implements plugins.Completer through agent.Complete, with the user's context on
 // the call as a plugin turn has it.
 func (s agentTurnStarter) Complete(ctx context.Context, req models.CompletionRequest) (*models.Completion, error) {
