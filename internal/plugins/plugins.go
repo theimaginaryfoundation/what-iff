@@ -95,10 +95,10 @@ type Deps struct {
 }
 
 // BackgroundCaller makes one call as a user on the model the account chose for its simple
-// background role (models.UtilityRoleSimple) and returns the reply's text. It is a plugin
-// completion on that model: refused for an account scheduled for deletion, checked against the
-// quota and metered with the plugin's source. The caller does not choose the model: the
-// account's choice for the role does.
+// background role (models.UtilityRoleSimple), or else the deployment's, and returns the reply's
+// text. It refuses an account scheduled for deletion and is metered as a plugin completion:
+// checked against the quota and recorded with the plugin's source. The caller does not choose
+// the model: the role's choice does.
 type BackgroundCaller interface {
 	CallSimple(ctx context.Context, req models.BackgroundCall) (string, error)
 }

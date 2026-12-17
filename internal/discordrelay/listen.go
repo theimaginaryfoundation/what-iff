@@ -375,7 +375,9 @@ func (s *Service) heardIn(key string, chatID uuid.UUID) []inboundWork {
 	}
 	var works []inboundWork
 	for _, h := range s.unexpired(p.heard, time.Now()) {
-		if h.work.target.Binding.ChatID == chatID {
+		// Other bots' messages stay out: as context they would count toward the loop guard's cap
+		// and could push the tag that carries them past it.
+		if h.work.target.Binding.ChatID == chatID && !h.work.msg.AuthorIsBot {
 			w := h.work
 			w.reason = TriggerContext
 			works = append(works, w)

@@ -89,7 +89,12 @@ func (s *Service) runInbound(ctx context.Context, batch []inboundWork) {
 		}
 		tags = append(tags, recorded{msg: msg, reason: reasons[i], link: link})
 	}
-	if len(tags) == 0 {
+	// Context a tag took along goes only with a message still answered: when the loop guard or
+	// the dedupe dropped every one, the context is let go too rather than answered on its own.
+	if !slices.ContainsFunc(tags, func(r recorded) bool { return r.reason != TriggerContext }) {
+		for _, tag := range tags {
+			_ = s.Store.DeleteDiscordLink(ctx, tag.link.ID)
+		}
 		return
 	}
 	last := tags[len(tags)-1].msg

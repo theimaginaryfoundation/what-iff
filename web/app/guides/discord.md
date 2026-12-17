@@ -161,7 +161,7 @@ Once the bot has joined, the server appears in the **Server** list under **+ Con
 
 Each time your personality answers a tag in Discord (or its name, where you've turned that on), it's a reply on your account, started by someone other than you. <!-- slot: cost -->Your model provider bills it to your key like any other reply.<!-- /slot -->
 
-Where it listens, each decision to join in or not is a small call <!-- slot: listen-cost -->on your **Simple tasks** [background model](providers-and-models.md#background-models)<!-- /slot -->, and each time it joins in is a reply, like answering a tag. **Decisions a day** caps the decisions.
+Where it listens, each decision to join in or not is a small call <!-- slot: listen-cost -->on your **Simple tasks** [background model](providers-and-models.md#background-models)<!-- /slot -->, and each time it joins in is a reply, like answering a tag. Both count toward your usage. **Decisions a day** caps the decisions.
 
 If your channel is busy, an allow list is the easiest way to keep usage in check. Your personality also answers one tag at a time per channel, with a few waiting in line. If too many arrive at once, it skips some and says so in the channel: "I'm getting a lot of messages at once, so I skipped some. Tag me again if I missed yours."
 

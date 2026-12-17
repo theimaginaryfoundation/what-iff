@@ -6,34 +6,37 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/theimaginaryfoundation/what-iff/internal/metering"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 )
 
-// CallSimple makes one call as a user on the model the account chose for its simple background
-// role, for a plugin (plugins.BackgroundCaller), and returns the reply's text. It goes through
-// Complete, so it is refused for an account scheduled for deletion, checked against the quota
-// and metered with the plugin's source, like any plugin completion.
+// CallSimple makes one call as a user on the model chosen for the account's simple background
+// role, for a plugin (plugins.BackgroundCaller), and returns the reply's text.
 //
-// The role's choice is read as the background calls read it (the account's, then the
-// deployment's), but only the first one set is used: an unusable choice fails the call rather
-// than falling back, since a plugin's decision can simply wait for the next one.
+// The model is the role's, read as the background calls read it: the account's choice, then the
+// deployment's, past one that can't be used, with the setting's reasoning effort. The call is
+// metered as a plugin completion (meteredCompleteOn): refused for an account scheduled for
+// deletion, checked against the quota and recorded with the plugin's source.
 func (a *Agent) CallSimple(ctx context.Context, req models.BackgroundCall) (string, error) {
 	if err := a.refuseLockedAccount(ctx, req.UserID); err != nil {
 		return "", err
 	}
-	modelID, err := a.simpleModelID(ctx, req.UserID)
+	t, tier, err := a.simpleTarget(ctx, req.UserID)
 	if err != nil {
 		return "", err
 	}
-	out, err := a.Complete(ctx, models.CompletionRequest{
-		UserID:  req.UserID,
-		ModelID: modelID,
+	source := req.Source
+	if source == "" {
+		source = metering.TurnSourcePlugin
+	}
+	ctx = metering.WithTurnSource(ctx, source)
+	out, err := a.meteredCompleteOn(ctx, t, tier, source, models.CompletionRequest{
+		UserID: req.UserID,
 		Messages: []models.CompletionMessage{
 			{Role: models.CompletionRoleSystem, Text: req.Instructions},
 			{Role: models.CompletionRoleUser, Text: req.Input},
 		},
 		MaxOutputTokens: req.MaxOutputTokens,
-		Source:          req.Source,
 	})
 	if err != nil {
 		return "", err
@@ -41,25 +44,39 @@ func (a *Agent) CallSimple(ctx context.Context, req models.BackgroundCall) (stri
 	return out.Text, nil
 }
 
-// simpleModelID is the model chosen for userID's simple background role: the account's choice,
-// then the deployment's (where accounts choose). A role switched off, or set nowhere, is a
-// models.UtilityRoleUnavailableError.
-func (a *Agent) simpleModelID(ctx context.Context, userID uuid.UUID) (uuid.UUID, error) {
+// simpleTarget is the model chosen for userID's simple background role, with its subscription
+// tier for the meter: the account's choice, then the deployment's (where accounts choose),
+// passing over one that can't be used as resolveUtilityTarget does. A role switched off at the
+// first scope that chose for it, or chosen nowhere usable, is a models.UtilityRoleUnavailableError.
+func (a *Agent) simpleTarget(ctx context.Context, userID uuid.UUID) (utilityTarget, string, error) {
 	role := models.UtilityRoleSimple
 	settings, err := a.ds.ListUtilityModelSettings(ctx, userID)
 	if err != nil {
-		return uuid.Nil, fmt.Errorf("read utility model settings: %w", err)
+		return utilityTarget{}, "", fmt.Errorf("read utility model settings: %w", err)
 	}
+	var unusable error
 	for _, scope := range a.utilityScopes() {
 		for _, s := range settings {
 			if s.Role != role || s.Scope != scope {
 				continue
 			}
 			if s.Off() {
-				return uuid.Nil, &models.UtilityRoleUnavailableError{Role: role, Err: ErrUtilityRoleOff}
+				return utilityTarget{}, "", &models.UtilityRoleUnavailableError{Role: role, Err: ErrUtilityRoleOff}
 			}
-			return *s.ModelID, nil
+			t, err := a.settingTarget(ctx, userID, s)
+			if err != nil {
+				unusable = err
+				continue
+			}
+			m, err := a.ds.GetModel(ctx, *s.ModelID)
+			if err != nil {
+				return utilityTarget{}, "", fmt.Errorf("read the simple role's model: %w", err)
+			}
+			return t, m.SubscriptionTier, nil
 		}
 	}
-	return uuid.Nil, &models.UtilityRoleUnavailableError{Role: role, Err: ErrUtilityRoleNotSet}
+	if unusable != nil {
+		return utilityTarget{}, "", &models.UtilityRoleUnavailableError{Role: role, Err: fmt.Errorf("%w: %w", models.ErrUtilityModelUnavailable, unusable)}
+	}
+	return utilityTarget{}, "", &models.UtilityRoleUnavailableError{Role: role, Err: ErrUtilityRoleNotSet}
 }

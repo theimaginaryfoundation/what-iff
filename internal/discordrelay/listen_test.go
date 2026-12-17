@@ -252,6 +252,24 @@ func TestContextIsDroppedWithTheNameThatCarriedIt(t *testing.T) {
 	assert.Empty(t, bg.asked())
 }
 
+func TestContextIsDroppedWhenItsTagWasAlreadyAnswered(t *testing.T) {
+	h := newHarness(t)
+	bg := h.listening(t, "JOIN")
+	h.svc.Listening.LullQuiet, h.svc.Listening.MaxQuiet = time.Hour, time.Hour
+
+	h.svc.HandleInbound(h.ctx, h.target.Bot.ID, testBotUser, h.tag("m1"))
+	require.Eventually(t, func() bool { return len(h.turns.started()) == 1 }, time.Second, 5*time.Millisecond)
+	h.svc.HandleInbound(h.ctx, h.target.Bot.ID, testBotUser, h.chatter("m2", "333", "pizza tonight?"))
+	// Discord redelivers the tag (a gateway resume): it takes the chatter along, then turns out to
+	// be answered already.
+	h.svc.HandleInbound(h.ctx, h.target.Bot.ID, testBotUser, h.tag("m1"))
+	h.reply(t, 0, "hi")
+
+	assert.Never(t, func() bool { return len(h.turns.started()) > 1 }, 200*time.Millisecond, 5*time.Millisecond,
+		"the overheard message is not answered on its own")
+	assert.Empty(t, bg.asked())
+}
+
 func TestABotThisInstanceNoLongerHoldsSpendsNoCheck(t *testing.T) {
 	h := newHarness(t)
 	bg := h.listening(t, "JOIN")

@@ -57,3 +57,30 @@ func TestCallSimple_RefusesWithoutARoleOrQuota(t *testing.T) {
 	require.ErrorIs(t, err, ErrQuotaExceeded)
 	require.Empty(t, rec.paths, "nothing was sent")
 }
+
+// The deployment's choice serves an account that chose nothing, and an account choice that can't
+// be used falls back to it, as the background calls do.
+func TestCallSimple_FallsBackToTheDeploymentsChoice(t *testing.T) {
+	f := newConnectionFixture(t)
+	ctx := context.Background()
+	rec := newChatCompletionsRecorder(t, http.StatusOK, chatCompletionTextBody("WAIT"))
+	f.serve(f.aliceModel, ConnectionEndpoint{Preset: "custom", Flavor: ConnectionFlavorOpenAI, BaseURL: rec.srv.URL + "/v1", Key: "connection-key"})
+	// Written straight to the table: the settings API takes only catalog models for the deployment,
+	// and a catalog model would need a provider key here.
+	_, err := f.ent.UtilityModelSetting.Create().SetScope("deployment").SetRole("simple").SetModelID(f.aliceModel.ID).Save(ctx)
+	require.NoError(t, err)
+	req := backgroundCallTest
+	req.UserID = f.alice
+
+	out, err := f.a.CallSimple(ctx, req)
+	require.NoError(t, err)
+	require.Equal(t, "WAIT", out)
+
+	// Bob's connection model is no model Alice can use.
+	_, err = f.ent.UtilityModelSetting.Create().SetScope("account").SetUserID(f.alice).SetRole("simple").SetModelID(f.bobModel.ID).Save(ctx)
+	require.NoError(t, err)
+	_, err = f.a.CallSimple(ctx, req)
+	require.NoError(t, err)
+	require.Len(t, rec.paths, 2)
+	require.Equal(t, f.aliceModel.Name, rec.bodies[1]["model"], "past the unusable choice, the deployment's")
+}

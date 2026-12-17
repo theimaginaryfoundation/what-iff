@@ -471,8 +471,9 @@ func (s *Service) postInboundReply(ctx context.Context, inbound *models.DiscordM
 		// A conversation the persona joined is answered with an ordinary message: a reply would
 		// ping someone who never addressed the bot. The saved turn says so (it opens with
 		// listenNote), so a regenerated or retried reply, on any instance, is posted the same way.
+		// A failed read posts it plainly too: better a reply without a ping than a wrong ping.
 		trigger, err := s.Store.GetChatMessage(ctx, target.Bot.OwnerID, *ev.TriggerMessageID)
-		joined := err == nil && strings.HasPrefix(trigger.Message, listenNote)
+		joined := err != nil || strings.HasPrefix(trigger.Message, listenNote)
 		if inbound.DiscordMessageID != nil && !joined {
 			replyTo = *inbound.DiscordMessageID
 		}

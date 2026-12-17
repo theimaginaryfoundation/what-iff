@@ -89,7 +89,6 @@ func apply(d plugins.Deps) {
 		svc.Ingest = d.Attachments
 		svc.Fetch = discordrelay.NewCDNFetcher()
 	}
-	active.Store(svc)
 
 	sup := &gateway.Supervisor{
 		Locker: locker(d, logger),
@@ -100,6 +99,7 @@ func apply(d plugins.Deps) {
 		Status: d.DataStore,
 	}
 	svc.Connected = func(botID uuid.UUID) bool { return slices.Contains(sup.Connected(), botID) }
+	active.Store(svc)
 	go sup.Run(d.Lifecycle)
 	logger.Info("discord relay: routes registered, gateway supervisor started")
 }
