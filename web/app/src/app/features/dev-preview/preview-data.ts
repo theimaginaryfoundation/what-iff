@@ -7,8 +7,8 @@ import { Model } from '../../core/models/model.model';
 export const PREVIEW_MODELS: Model[] = [
   {
     id: 'preview-model',
-    name: 'gpt-4o-mini-search-preview-2025-03-11',
-    display_name: 'GPT-4o mini Search Preview',
+    name: 'gpt-4.0-mini',
+    display_name: 'GPT-4.0 mini',
     description: 'Sample model for the preview',
     provider: 'openai',
     tool_support: true,
@@ -40,8 +40,9 @@ function buildThread(
         origin: side === 0 ? 'User' : 'Assistant',
         sent_at: at(turn * 3 + side),
         bookmarked: bookmarked.includes(turn * 2 + side + 1),
-        generation_model: side === 0 ? undefined : 'gpt-4o-mini-search-preview-2025-03-11',
+        generation_model: side === 0 ? undefined : 'gpt-4.0-mini',
         generation_mood_name: side === 0 ? undefined : 'Standard',
+        generation_expression_key: side === 0 ? undefined : EXPRESSIONS[turn % EXPRESSIONS.length],
         context_breakdown:
           side === 0
             ? undefined
@@ -69,6 +70,9 @@ function buildThread(
 
 /** UUIDs, because the layout only offers the side panel on a UUID thread path. */
 const threadId = (n: number) => `00000000-0000-4000-8000-00000000000${n}`;
+/** Expression names an assistant reply can carry, as the app shows them with the avatar. */
+const EXPRESSIONS = ['curious', 'thoughtful', 'warm', 'focused', 'playful'];
+
 export const FIRST_THREAD_ID = threadId(1);
 
 export function createPreviewThreads(): PreviewThread[] {

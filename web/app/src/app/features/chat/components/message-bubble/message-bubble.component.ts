@@ -31,6 +31,7 @@ import { MessageContentComponent } from '../message-content/message-content.comp
 import { MessageActionsComponent } from '../message-actions/message-actions.component';
 import { AgentRunNotesComponent } from '../agent-run-notes/agent-run-notes.component';
 import { BubbleResizeDirective } from './bubble-resize.directive';
+import { TapRevealDirective } from './tap-reveal.directive';
 import { AgentRunView, agentRunView } from '../../helpers/agent-run.helpers';
 
 /** How near the bottom (px) the live reasoning box counts as "at the bottom" (sub-pixel rounding). */
@@ -64,6 +65,7 @@ function jobChip(run: JobRun, liveLabel: string | null): JobChip {
     MessageActionsComponent,
     SpeechStatusComponent,
     BubbleResizeDirective,
+    TapRevealDirective,
     AgentRunNotesComponent,
     McpAppFrameComponent,
     MessageContentComponent,
@@ -76,6 +78,7 @@ function jobChip(run: JobRun, liveLabel: string | null): JobChip {
   template: `
     <article
       class="bubble"
+      [appTapReveal]="!isPendingPlaceholder()"
       [class.bubble--user]="message().origin === 'User'"
       [class.bubble--pending]="showPendingDots()"
       [class.bubble--bookmarked]="message().bookmarked && !isPendingPlaceholder()"
@@ -199,7 +202,8 @@ function jobChip(run: JobRun, liveLabel: string | null): JobChip {
           class="bubble__actions"
           [message]="message()"
           [spokenText]="bodyContent()"
-          [modelHint]="modelMoodHint()"
+          [model]="generationModel()"
+          [mode]="generationMode()"
           [showContextAction]="hasContextBreakdown()"
           [threadActions]="threadActions()"
           (copy)="copy.emit($event)"
@@ -480,7 +484,7 @@ function jobChip(run: JobRun, liveLabel: string | null): JobChip {
       }
 
       .bubble__actions {
-        margin-top: 0.25rem;
+        margin-top: var(--message-actions-gap, 0.25rem);
         opacity: 0;
         transition: opacity 150ms ease;
       }
@@ -490,18 +494,33 @@ function jobChip(run: JobRun, liveLabel: string | null): JobChip {
         justify-content: flex-end;
       }
 
-      .bubble:hover .bubble__actions,
       .bubble:focus-within .bubble__actions {
         opacity: 1;
       }
 
-      /* No hover on touch screens, so keep the row visible there. */
+      /* Touch screens keep the last hover until another tap, so only a real hover counts. */
+      @media (hover: hover) {
+        .bubble:hover .bubble__actions {
+          opacity: 1;
+        }
+      }
+
+      /* No hover on touch screens: a tap on the message reveals the row (TapRevealDirective). */
       @media (hover: none) {
-        .bubble__actions { opacity: 1; }
+        .bubble__actions { pointer-events: none; }
+        .bubble.is-revealed .bubble__actions { opacity: 1; pointer-events: auto; }
       }
 
       @media (prefers-reduced-motion: reduce) {
         .bubble__actions { transition: none; }
+      }
+
+      /* Always-visible gold bar so bookmarks are spottable while scrolling (layout-safe inset). */
+      .bubble--bookmarked .bubble__body {
+        box-shadow: inset 3px 0 0 0 var(--bookmark-gold);
+      }
+      .bubble--bookmarked.bubble--user .bubble__body {
+        box-shadow: inset -3px 0 0 0 var(--bookmark-gold);
       }
 
       .bubble__job {
@@ -792,18 +811,13 @@ export class MessageBubbleComponent {
     return jobChip(run, this.isPendingPlaceholder() ? (message.pending_label ?? null) : null);
   });
   readonly showPendingDots = computed(() => this.isPendingPlaceholder() && !this.displayContent().trim());
-  readonly modelMoodHint = computed((): string | null => {
-    const m = this.message();
-    if (m.origin !== 'Assistant') {
-      return null;
-    }
-    const model = m.generation_model?.trim();
-    const mood = m.generation_mood_name?.trim();
-    if (!model && !mood) {
-      return null;
-    }
-    return `[${model || '—'}:${mood || '—'}]`;
-  });
+  /** Model and mode (personality mood) an assistant reply was generated with, for the "…" menu. */
+  readonly generationModel = computed((): string | null =>
+    this.message().origin === 'Assistant' ? this.message().generation_model?.trim() || null : null,
+  );
+  readonly generationMode = computed((): string | null =>
+    this.message().origin === 'Assistant' ? this.message().generation_mood_name?.trim() || null : null,
+  );
 
   readonly userSkillNames = computed((): string[] => {
     if (this.message().origin !== 'User') {

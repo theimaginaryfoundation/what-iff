@@ -23,6 +23,20 @@ import { TooltipDirective } from '../../../../shared/ui/tooltip/tooltip.directiv
  */
 let nextPanelId = 0;
 
+const MONTHS = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
+
+/**
+ * "DEC 15  2:48 PM" in the browser's time zone, with the year ("DEC 15, 2025  2:48 PM") when it is not
+ * this year. Empty if the date can't be read. `now` is only for tests.
+ */
+export function formatStamp(iso: string, now: Date = new Date()): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const hour = d.getHours() % 12 || 12;
+  const year = d.getFullYear() === now.getFullYear() ? '' : `, ${d.getFullYear()}`;
+  return `${MONTHS[d.getMonth()]} ${d.getDate()}${year}  ${hour}:${String(d.getMinutes()).padStart(2, '0')} ${d.getHours() < 12 ? 'AM' : 'PM'}`;
+}
+
 @Component({
   selector: 'app-message-actions',
   standalone: true,
@@ -46,6 +60,9 @@ let nextPanelId = 0;
       (keydown)="onToolbarKeydown($event)"
       (focusin)="onToolbarFocus($event)"
     >
+      @if (isAssistant()) {
+        <time class="bubble__stamp" [attr.datetime]="message().sent_at">{{ stamp() }}</time>
+      }
       <ui-icon-button class="action bubble__copy" size="xs" ariaLabel="Copy" uiTooltip="Copy" [tabIndex]="tab('bubble__copy')" (activate)="copy.emit(message())">
         <ui-copy-icon />
       </ui-icon-button>
@@ -86,11 +103,6 @@ let nextPanelId = 0;
           <ui-layers-icon />
         </ui-icon-button>
       }
-      @if (threadActions()) {
-        <ui-icon-button class="action bubble__fork" size="xs" ariaLabel="Fork" uiTooltip="Fork a new thread from here" [tabIndex]="tab('bubble__fork')" (activate)="fork.emit(message())">
-          <ui-fork-icon />
-        </ui-icon-button>
-      }
       <span
         class="more"
         (pointerenter)="onPointerEnter($event)"
@@ -110,13 +122,30 @@ let nextPanelId = 0;
           <ui-more-horizontal-icon />
         </ui-icon-button>
         @if (menuOpen()) {
-          <div class="more__anchor" [class.more__anchor--end]="alignEnd()" [class.more__anchor--below]="openBelow()">
-            <div #panel class="more__panel" role="group" aria-label="Message details" [id]="panelId">
-              <time class="bubble__timestamp" [attr.datetime]="message().sent_at">{{ sentAt() }}</time>
-              @if (modelHint(); as hint) {
-                <span class="bubble__hint" uiTooltip="Model and mode used for this reply">{{ hint }}</span>
+          <div class="more__anchor" [class.more__anchor--end]="alignEnd()" [class.more__anchor--below]="openBelow()" [style.transform]="shiftX() ? 'translateX(' + shiftX() + 'px)' : null">
+            <div #panel class="more__panel" role="group" aria-label="Message details" [id]="panelId" [style.max-height.px]="maxHeight()">
+              @if (!isAssistant()) {
+                <time class="bubble__timestamp" [attr.datetime]="message().sent_at">{{ stamp() }}</time>
               }
-              @if (threadActions() && message().origin === 'Assistant') {
+              @if (model() || mode()) {
+                <dl class="more__details">
+                  @if (model(); as value) {
+                    <dt>Model</dt>
+                    <dd class="bubble__model">{{ value }}</dd>
+                  }
+                  @if (mode(); as value) {
+                    <dt>Mode</dt>
+                    <dd class="bubble__mode">{{ value }}</dd>
+                  }
+                </dl>
+              }
+              @if (threadActions()) {
+                <button type="button" class="more__item bubble__fork" (click)="onFork()">
+                  <ui-fork-icon [size]="14" />
+                  <span>Fork thread from here</span>
+                </button>
+              }
+              @if (threadActions() && isAssistant()) {
                 <button type="button" class="more__item bubble__rerun" (click)="onRerun()">
                   <ui-refresh-icon [size]="14" />
                   <span>Re-run</span>
@@ -135,7 +164,24 @@ let nextPanelId = 0;
       align-items: center;
       display: flex;
       gap: 0.25rem;
+      flex-wrap: wrap;
+      min-height: calc(var(--message-actions-row, 2rem) - var(--message-actions-gap, 0.25rem));
       width: 100%;
+    }
+
+    /* Touch buttons are 36px wide already, so no gap between them; a very narrow phone wraps the row
+       instead of letting it run past the bubble. */
+    @media (pointer: coarse) {
+      .bubble__meta { gap: 0; }
+    }
+
+    /* Date of an agent reply: first in the row, secondary text, never a Tab stop. */
+    .bubble__stamp {
+      color: var(--color-text-secondary);
+      font-size: 0.6875rem;
+      font-variant-numeric: tabular-nums;
+      margin-right: 0.25rem;
+      white-space: pre;
     }
 
     .action--on ui-volume-icon { color: var(--color-accent); }
@@ -149,7 +195,7 @@ let nextPanelId = 0;
     .more__anchor {
       bottom: 100%;
       left: 0;
-      padding-bottom: 0.25rem;
+      padding-bottom: 2px;
       position: absolute;
       z-index: 20;
     }
@@ -158,23 +204,41 @@ let nextPanelId = 0;
     .more__anchor--end { left: auto; right: 0; }
 
     /* Used only when opening upward would run off the top of the list. */
-    .more__anchor--below { bottom: auto; padding-bottom: 0; padding-top: 0.25rem; top: 100%; }
+    .more__anchor--below { bottom: auto; padding-bottom: 0; padding-top: 2px; top: 100%; }
 
     .more__panel {
       background: var(--color-surface-elevated);
       border: 1px solid var(--color-border-base);
       border-radius: 0.6rem;
-      box-shadow: 0 12px 32px color-mix(in srgb, black 28%, transparent);
+      box-shadow:
+        0 1px 3px color-mix(in srgb, black 35%, transparent),
+        0 8px 24px color-mix(in srgb, black 40%, transparent);
       color: var(--color-text-secondary);
       display: grid;
       font-size: 0.75rem;
       gap: 0.3rem;
-      max-width: min(24rem, calc(100vw - 5rem));
+      max-width: min(24rem, calc(100vw - 1rem));
+      overflow-y: auto;
       width: max-content;
       padding: 0.5rem 0.65rem;
     }
 
-    .bubble__hint { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.6875rem; overflow-wrap: anywhere; }
+    .bubble__timestamp { white-space: pre; }
+
+    .more__details {
+      column-gap: 0.75rem;
+      display: grid;
+      grid-template-columns: auto minmax(0, 1fr);
+      margin: 0;
+      row-gap: 0.25rem;
+    }
+    .more__details dt { color: var(--color-text-muted); font-size: 0.6875rem; }
+    .more__details dd {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 0.6875rem;
+      margin: 0;
+      overflow-wrap: anywhere;
+    }
 
     .more__item {
       align-items: center;
@@ -202,8 +266,9 @@ export class MessageActionsComponent {
   readonly message = input.required<ChatMessage>();
   /** The text as shown, which is what gets read aloud. */
   readonly spokenText = input('');
-  /** `[model:mode]` of an assistant reply. */
-  readonly modelHint = input<string | null>(null);
+  /** The model and the mode (personality mood) an assistant reply was generated with. */
+  readonly model = input<string | null>(null);
+  readonly mode = input<string | null>(null);
   readonly showContextAction = input(false);
   /** Fork and re-run. Off unless the host can carry them out. */
   readonly threadActions = input(false);
@@ -226,6 +291,10 @@ export class MessageActionsComponent {
   readonly alignEnd = signal(false);
   /** It opens upward, and flips to open downward where that would leave the top of the list. */
   readonly openBelow = signal(false);
+  /** Nudge, in px, that keeps the panel inside the screen after it has opened to the better side. */
+  readonly shiftX = signal(0);
+  /** Set only when the panel is taller than the room on the side it opens to; it then scrolls. */
+  readonly maxHeight = signal<number | null>(null);
   private readonly panel = viewChild<ElementRef<HTMLElement>>('panel');
 
   /** The one button that is a Tab stop; arrow keys move between the rest (a roving tabindex). */
@@ -233,29 +302,60 @@ export class MessageActionsComponent {
 
   private readonly browserSpeaking = signal(false);
   private speechRun = 0;
+  private appliedShift = 0;
   /** A voiced personality reads from the server; otherwise the browser's own voice reads it. */
   private readonly serverVoice = computed(() => this.player.chatHasVoice(this.message().chat_id));
-  readonly canSpeak = computed(() => this.serverVoice() || !!this.view?.speechSynthesis);
+  /** Reading aloud is for replies; the person's own messages have no Voice button. */
+  readonly canSpeak = computed(() => this.message().origin === 'Assistant' && (this.serverVoice() || !!this.view?.speechSynthesis));
   readonly speaking = computed(() =>
     this.serverVoice()
       ? this.player.loading() === this.message().id || this.player.playing() === this.message().id
       : this.browserSpeaking(),
   );
-  readonly sentAt = computed(() =>
-    new Date(this.message().sent_at).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }),
-  );
+  readonly isAssistant = computed(() => this.message().origin === 'Assistant');
+  readonly stamp = computed(() => formatStamp(this.message().sent_at));
+
 
   constructor() {
+    // Keep the whole panel on screen. It opens upward and rightward from the button; where that would
+    // leave the list or the screen it opens to the side with more room, is nudged back inside the
+    // edges, and scrolls if neither side is tall enough.
     afterRenderEffect(() => {
       const panel = this.panel()?.nativeElement;
       if (!panel) {
         this.alignEnd.set(false);
         this.openBelow.set(false);
+        this.shiftX.set(0);
+        this.maxHeight.set(null);
         return;
       }
+      const vw = this.view?.innerWidth ?? Infinity;
+      const vh = this.view?.innerHeight ?? Infinity;
+      const margin = 8;
       const box = panel.getBoundingClientRect();
-      if (!this.alignEnd() && box.right > (this.view?.innerWidth ?? Infinity) - 8) this.alignEnd.set(true);
-      if (!this.openBelow() && box.top < this.scrollTop() + 4) this.openBelow.set(true);
+
+      if (!this.alignEnd() && box.right > vw - margin) {
+        this.alignEnd.set(true);
+        return;
+      }
+      const shifted = box.left - this.appliedShift;
+      const right = box.right - this.appliedShift;
+      const dx = shifted < margin ? margin - shifted : right > vw - margin ? vw - margin - right : 0;
+      if (dx !== this.appliedShift) {
+        this.appliedShift = dx;
+        this.shiftX.set(dx);
+      }
+
+      const button = this.host.querySelector<HTMLElement>('.bubble__more')?.getBoundingClientRect();
+      if (!button) return;
+      const height = panel.scrollHeight + 2;
+      const above = button.top - Math.max(this.scrollTop(), 0) - margin;
+      const below = vh - button.bottom - margin;
+      const opensBelow = this.openBelow() || (height > above && below > above);
+      if (opensBelow !== this.openBelow()) this.openBelow.set(opensBelow);
+      const room = Math.floor((opensBelow ? below : above) - 2);
+      const cap = height > room ? Math.max(room, 96) : null;
+      if (cap !== this.maxHeight()) this.maxHeight.set(cap);
     });
 
     // While the menu is open, a press anywhere else closes it. A touch screen has no hover to end,
@@ -343,6 +443,12 @@ export class MessageActionsComponent {
     if (area.contains(event.relatedTarget as Node | null)) return;
     this.pinned.set(false);
     this.dismissed.set(false);
+  }
+
+  onFork(): void {
+    this.pinned.set(false);
+    this.hovering.set(false);
+    this.fork.emit(this.message());
   }
 
   onRerun(): void {

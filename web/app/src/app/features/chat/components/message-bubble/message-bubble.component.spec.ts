@@ -114,8 +114,8 @@ describe('MessageBubbleComponent', () => {
 
     (fixture.nativeElement.querySelector('.bubble__more button') as HTMLButtonElement).click();
     fixture.detectChanges();
-    const hint = fixture.nativeElement.querySelector('.bubble__hint');
-    expect(hint?.textContent?.trim()).toBe('[claude-sonnet:Focus]');
+    expect(fixture.nativeElement.querySelector('.bubble__model')?.textContent?.trim()).toBe('claude-sonnet');
+    expect(fixture.nativeElement.querySelector('.bubble__mode')?.textContent?.trim()).toBe('Focus');
     expect(fixture.nativeElement.querySelector('.bubble__meta')?.classList).toContain('bubble__meta--assistant');
   });
 
@@ -345,17 +345,18 @@ describe('MessageBubbleComponent', () => {
     expect(spy).toHaveBeenCalled();
   });
 
-  it('keeps the date, model and re-run behind the More options menu', () => {
+  it('shows an agent reply date in the row and keeps model, fork and re-run in the More options menu', () => {
     fixture.componentRef.setInput('message', { ...message('Assistant'), generation_model: 'claude-sonnet' });
     fixture.componentRef.setInput('threadActions', true);
     fixture.detectChanges();
-    expect(fixture.nativeElement.querySelector('.bubble__timestamp')).toBeNull();
+    expect(fixture.nativeElement.querySelector('.bubble__meta .bubble__stamp')).toBeTruthy();
 
     const spy = vi.fn().mockName('rerun');
     fixture.componentInstance.rerun.subscribe(spy);
     (fixture.nativeElement.querySelector('.bubble__more button') as HTMLButtonElement).click();
     fixture.detectChanges();
-    expect(fixture.nativeElement.querySelector('.bubble__timestamp')).toBeTruthy();
+    expect(fixture.nativeElement.querySelector('.bubble__timestamp')).toBeNull();
+    expect(fixture.nativeElement.querySelector('.bubble__fork')).toBeTruthy();
     (fixture.nativeElement.querySelector('.bubble__rerun') as HTMLButtonElement).click();
     expect(spy).toHaveBeenCalled();
   });
@@ -366,6 +367,9 @@ describe('MessageBubbleComponent', () => {
     expect(fixture.nativeElement.querySelector('.bubble__fork')).toBeNull();
 
     fixture.componentRef.setInput('threadActions', true);
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('.bubble__fork')).toBeNull(); // in the menu, which is closed
+    (fixture.nativeElement.querySelector('.bubble__more button') as HTMLButtonElement).click();
     fixture.detectChanges();
     expect(fixture.nativeElement.querySelector('.bubble__fork')).toBeTruthy();
   });

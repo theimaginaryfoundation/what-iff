@@ -47,3 +47,19 @@
   // briefly missing during early bootstrap or in legacy embeds.
   --persona-accent: var(--accent, #4F46E5);
 }
+
+// Space the message action row takes under a bubble: its buttons (28px, 36px on touch screens, see
+// ui-icon-button `xs`) plus the gap above them (0.25rem; none on touch screens, where the avatar's
+// bottom lines up with the bottom of the row). The bubble sets the gap, the row sets its height from
+// these, and MessageGroup lifts the avatar by the row, so the three stay in step.
+:root {
+  --message-actions-gap: 0.25rem;
+  --message-actions-row: 2rem;
+}
+
+@media (pointer: coarse) {
+  :root {
+    --message-actions-gap: 0;
+    --message-actions-row: 2.25rem;
+  }
+}

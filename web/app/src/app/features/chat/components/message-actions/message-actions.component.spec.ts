@@ -3,7 +3,7 @@ import { provideZonelessChangeDetection } from '@angular/core';
 import { provideHttpClient, withXhr } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
 
-import { MessageActionsComponent } from './message-actions.component';
+import { MessageActionsComponent, formatStamp } from './message-actions.component';
 import { ChatMessage } from '../../../../core/models/message.model';
 import { SpeechPlayerService } from '../../../../core/services/speech-player.service';
 
@@ -35,13 +35,21 @@ describe('MessageActionsComponent', () => {
       render({ showContextAction: true, threadActions: true });
       expect(root().querySelector('[role="toolbar"]')?.getAttribute('aria-label')).toBe('Message actions');
       const names = Array.from(root().querySelectorAll('.bubble__meta button'), b => b.getAttribute('aria-label'));
-      expect(names).toEqual(expect.arrayContaining(['Copy', 'Bookmark this message', 'Context', 'Fork', 'More options']));
+      expect(names).toEqual(expect.arrayContaining(['Copy', 'Bookmark this message', 'Context', 'More options']));
     });
 
-    it('offers Context and Fork only when asked', () => {
-      render();
+    it('offers Context only when asked, and never puts Fork in the row', () => {
+      render({ threadActions: true });
       expect(root().querySelector('.bubble__context')).toBeNull();
-      expect(root().querySelector('.bubble__fork')).toBeNull();
+      expect(root().querySelector('.bubble__meta .bubble__fork')).toBeNull();
+    });
+
+    it('shows the date first on a reply, and not on a message you wrote', () => {
+      render();
+      expect(root().querySelector('.bubble__meta')?.firstElementChild?.matches('time.bubble__stamp')).toBe(true);
+      expect(root().querySelector('.bubble__stamp')?.getAttribute('datetime')).toBe('2026-01-01T12:00:00Z');
+      render({ message: message({ origin: 'User' }) });
+      expect(root().querySelector('.bubble__stamp')).toBeNull();
     });
 
     it('names the bookmark button by what it will do, without a second pressed state', () => {
@@ -50,16 +58,15 @@ describe('MessageActionsComponent', () => {
       expect(button('bubble__bookmark').hasAttribute('aria-pressed')).toBe(false);
     });
 
-    it('emits copy, bookmark, context and fork with the message', () => {
-      render({ showContextAction: true, threadActions: true });
+    it('emits copy, bookmark and context with the message', () => {
+      render({ showContextAction: true });
       const seen: string[] = [];
       const c = fixture.componentInstance;
       c.copy.subscribe(() => seen.push('copy'));
       c.toggleBookmark.subscribe(() => seen.push('bookmark'));
       c.showContext.subscribe(() => seen.push('context'));
-      c.fork.subscribe(() => seen.push('fork'));
-      for (const cls of ['bubble__copy', 'bubble__bookmark', 'bubble__context', 'bubble__fork']) button(cls).click();
-      expect(seen).toEqual(['copy', 'bookmark', 'context', 'fork']);
+      for (const cls of ['bubble__copy', 'bubble__bookmark', 'bubble__context']) button(cls).click();
+      expect(seen).toEqual(['copy', 'bookmark', 'context']);
     });
   });
 
@@ -70,9 +77,9 @@ describe('MessageActionsComponent', () => {
       render({ threadActions: true });
       const stops = () => Array.from(root().querySelectorAll<HTMLButtonElement>('.bubble__meta button')).filter(b => b.tabIndex === 0);
       expect(stops().map(b => b.getAttribute('aria-label'))).toEqual(['Copy']);
-      button('bubble__fork').focus();
+      button('bubble__bookmark').focus();
       fixture.detectChanges();
-      expect(stops().map(b => b.getAttribute('aria-label'))).toEqual(['Fork']);
+      expect(stops().map(b => b.getAttribute('aria-label'))).toEqual(['Bookmark this message']);
     });
 
     it('moves between the buttons with the arrow keys, wrapping at the ends', () => {
@@ -99,7 +106,7 @@ describe('MessageActionsComponent', () => {
     };
 
     it('is closed until opened, and says what it controls', () => {
-      render({ modelHint: '[gpt:Standard]' });
+      render({ model: 'gpt-4o', mode: 'Standard' });
       expect(panel()).toBeNull();
       expect(button('bubble__more').getAttribute('aria-expanded')).toBe('false');
       button('bubble__more').click();
@@ -107,8 +114,11 @@ describe('MessageActionsComponent', () => {
       expect(panel()).not.toBeNull();
       expect(button('bubble__more').getAttribute('aria-expanded')).toBe('true');
       expect(button('bubble__more').getAttribute('aria-controls')).toBe(panel()!.id);
-      expect(root().querySelector('.bubble__hint')?.textContent).toContain('[gpt:Standard]');
-      expect(root().querySelector('.bubble__timestamp')).not.toBeNull();
+      expect(root().querySelector('.bubble__model')?.textContent).toBe('gpt-4o');
+      expect(root().querySelector('.bubble__mode')?.textContent).toBe('Standard');
+      const labels = Array.from(root().querySelectorAll('.more__panel > *'), el => el.className || el.tagName.toLowerCase());
+      expect(labels).toEqual(['more__details']);
+      expect(root().querySelector('.bubble__timestamp')).toBeNull();
     });
 
     it('closes on a second click, and on Escape', () => {
@@ -179,6 +189,27 @@ describe('MessageActionsComponent', () => {
       expect(panel()).toBeNull();
     });
 
+    it('offers Fork in the menu on any message, and closes after using it', () => {
+      for (const origin of ['Assistant', 'User'] as const) {
+        render({ message: message({ origin }), threadActions: true });
+        const fork = vi.fn();
+        fixture.componentInstance.fork.subscribe(fork);
+        button('bubble__more').click();
+        fixture.detectChanges();
+        (root().querySelector('.bubble__fork') as HTMLButtonElement).click();
+        fixture.detectChanges();
+        expect(fork).toHaveBeenCalledOnce();
+        expect(panel()).toBeNull();
+      }
+    });
+
+    it('keeps the date in the menu for a message you wrote', () => {
+      render({ message: message({ origin: 'User' }) });
+      button('bubble__more').click();
+      fixture.detectChanges();
+      expect(root().querySelector('.bubble__timestamp')).not.toBeNull();
+    });
+
     it('has no Re-run on a message you wrote', () => {
       render({ message: message({ origin: 'User' }), threadActions: true });
       button('bubble__more').click();
@@ -232,6 +263,11 @@ describe('MessageActionsComponent', () => {
       document.documentElement.lang = '';
     });
 
+    it('has no Voice button on a message you wrote', () => {
+      render({ message: message({ origin: 'User' }) });
+      expect(root().querySelector('.bubble__voice')).toBeNull();
+    });
+
     it('lets a voiced personality read from the server instead', () => {
       const player = TestBed.inject(SpeechPlayerService);
       player.setChatVoice('c1', true);
@@ -242,4 +278,18 @@ describe('MessageActionsComponent', () => {
       expect(spoken).toHaveLength(0);
     });
   });
+});
+
+describe('formatStamp', () => {
+  const now = new Date(2026, 11, 20);
+  it('writes MON D  h:mm AM/PM', () => {
+    expect(formatStamp(new Date(2026, 11, 15, 14, 48).toISOString(), now)).toBe('DEC 15  2:48 PM');
+    expect(formatStamp(new Date(2026, 0, 5, 0, 5).toISOString(), now)).toBe('JAN 5  12:05 AM');
+    expect(formatStamp(new Date(2026, 5, 30, 12, 0).toISOString(), now)).toBe('JUN 30  12:00 PM');
+    expect(formatStamp(new Date(2026, 5, 30, 23, 59).toISOString(), now)).toBe('JUN 30  11:59 PM');
+  });
+  it('adds the year for another year', () => {
+    expect(formatStamp(new Date(2025, 11, 15, 9, 7).toISOString(), now)).toBe('DEC 15, 2025  9:07 AM');
+  });
+  it('is empty for a date it cannot read', () => expect(formatStamp('not a date')).toBe(''));
 });
