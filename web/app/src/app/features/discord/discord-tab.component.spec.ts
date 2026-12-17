@@ -33,6 +33,7 @@ const binding: DiscordBinding = {
   allow_user_ids: [],
   deny_user_ids: [],
   answer_agents: false,
+  answer_name: false,
   allow_unrestricted: false,
   status: 'active',
   created_at: '',
@@ -268,6 +269,20 @@ describe('DiscordTabComponent', () => {
       expect(q(fixture, 'discord-binding-sandboxed')).toBeTruthy();
       expect(q(fixture, 'discord-binding-ack')).toBeNull();
     });
+  });
+
+  it('offers answering to its name only for a bot with Message Content, off until turned on', async () => {
+    const without = await create();
+    expect((without.nativeElement as HTMLElement).querySelector('[data-testid=discord-binding-name]')).toBeNull();
+    TestBed.resetTestingModule();
+
+    const fixture = await create([binding], [{ ...bot, message_content: true }]);
+    const box = (fixture.nativeElement as HTMLElement).querySelector('[data-testid=discord-binding-name]') as HTMLInputElement;
+    expect(box.checked).toBe(false);
+    box.checked = true;
+    box.dispatchEvent(new Event('change'));
+    await settle();
+    expect(discord['updateBinding']).toHaveBeenCalledWith('b1', { answer_name: true });
   });
 
   it('answers other bots only once the owner turns it on', async () => {

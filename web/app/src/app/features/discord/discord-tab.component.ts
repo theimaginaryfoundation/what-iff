@@ -293,6 +293,19 @@ interface AccessDraft {
                       />
                       Answer other bots
                     </label>
+                    @if (bot.message_content) {
+                      <label
+                        class="inline-flex items-center gap-2 text-xs text-gray-700 dark:text-gray-300"
+                        title="Off by default. A message that says the bot's name, its server nickname or its persona's name is answered like a tag. Each answer is a turn on your account."
+                      >
+                        <ui-checkbox
+                          [checked]="b.answer_name"
+                          (change)="setAnswerName(b, $any($event.target))"
+                          testId="discord-binding-name"
+                        />
+                        Answer to its name
+                      </label>
+                    }
                     @if (b.status === 'broken') {
                       <button
                         class="rounded-lg border border-gray-300 px-3 py-1.5 text-xs font-medium dark:border-gray-600 dark:text-gray-200"
@@ -683,6 +696,15 @@ export class DiscordTabComponent implements OnInit {
     await saveCheckbox(box, on =>
       this.run(
         async () => this.replaceBinding(await firstValueFrom(this.discord.updateBinding(b.id, { inbound_enabled: on }))),
+        'Could not update the channel.',
+      ),
+    );
+  }
+
+  async setAnswerName(b: DiscordBinding, box: HTMLInputElement): Promise<void> {
+    await saveCheckbox(box, on =>
+      this.run(
+        async () => this.replaceBinding(await firstValueFrom(this.discord.updateBinding(b.id, { answer_name: on }))),
         'Could not update the channel.',
       ),
     );
