@@ -6,12 +6,10 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/theimaginaryfoundation/what-iff/internal/agent"
-	"github.com/theimaginaryfoundation/what-iff/internal/agent/provider"
 	"github.com/theimaginaryfoundation/what-iff/internal/metering"
 	"github.com/theimaginaryfoundation/what-iff/internal/middleware"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"github.com/theimaginaryfoundation/what-iff/internal/plugins"
-	"github.com/theimaginaryfoundation/what-iff/internal/telemetry"
 )
 
 // agentTurnStarter is the plugins.TurnStarter the server hands to plugins. It
@@ -63,26 +61,14 @@ func (s agentTurnStarter) RegenerateTurn(ctx context.Context, turn plugins.TurnR
 	return s.agent.RegenerateTurn(ctx, turn.UserMessageID, turn.Options)
 }
 
-// CallSimple implements plugins.BackgroundCaller through agent.CallUtility on the simple role,
-// with the user's context and the plugin's turn source on the call, as a plugin turn has them.
+// CallSimple implements plugins.BackgroundCaller through agent.CallSimple, with the user's
+// context on the call as a plugin turn has it: refused for an account scheduled for deletion,
+// checked against the quota and metered like a plugin completion.
 func (s agentTurnStarter) CallSimple(ctx context.Context, req models.BackgroundCall) (string, error) {
 	if req.UserID == uuid.Nil {
 		return "", errTurnMissingTarget
 	}
-	ctx = middleware.ContextWithUser(ctx, req.UserID, "")
-	source := req.Source
-	if source == "" {
-		source = metering.TurnSourcePlugin
-	}
-	ctx = metering.WithTurnSource(ctx, source)
-	return s.agent.CallUtility(ctx, provider.UtilityRequest{
-		Role:            provider.UtilityRoleSimple,
-		CallPath:        telemetry.CallPathPluginDecision,
-		Instructions:    req.Instructions,
-		Input:           req.Input,
-		MaxOutputTokens: req.MaxOutputTokens,
-		SafetyUserID:    req.UserID.String(),
-	})
+	return s.agent.CallSimple(middleware.ContextWithUser(ctx, req.UserID, ""), req)
 }
 
 // Complete implements plugins.Completer through agent.Complete, with the user's context on

@@ -9,10 +9,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
+	"github.com/theimaginaryfoundation/what-iff/internal/replyhook"
 )
 
 // fakeBackground answers every listening check with answer, and keeps what it was asked.
@@ -212,6 +214,72 @@ func TestChatterDuringAReplyWaitsForItThenGetsItsCheck(t *testing.T) {
 	require.Eventually(t, func() bool { return len(bg.asked()) == 1 }, time.Second, 5*time.Millisecond,
 		"once the reply is out, what was said while it was typing still gets its check")
 	assert.Contains(t, bg.asked()[0].Input, "and what about Y?")
+}
+
+func TestAFollowUpIsCheckedEvenWhenItsTimerFiresDuringTheReply(t *testing.T) {
+	h := newHarness(t)
+	bg := h.listening(t, "WAIT")
+	// The follow-up's latest check time passes while the reply is still on its way, so its timer
+	// fires while the place is busy: it must try again rather than wait for another message.
+	h.svc.Listening.MaxQuiet, h.svc.Listening.MaxRecent = time.Millisecond, time.Millisecond
+
+	h.svc.HandleInbound(h.ctx, h.target.Bot.ID, testBotUser, h.tag("m1"))
+	require.Eventually(t, func() bool { return len(h.turns.started()) == 1 }, time.Second, 5*time.Millisecond)
+	h.svc.HandleInbound(h.ctx, h.target.Bot.ID, testBotUser, h.chatter("m2", "333", "and what about Y?"))
+	time.Sleep(50 * time.Millisecond)
+	assert.Empty(t, bg.asked(), "no check while the reply is on its way")
+	h.reply(t, 0, "X is fine.")
+	require.Eventually(t, func() bool { return len(bg.asked()) == 1 }, time.Second, 5*time.Millisecond)
+}
+
+func TestContextIsDroppedWithTheNameThatCarriedIt(t *testing.T) {
+	h := newHarness(t)
+	h.store.personaName = "Vix"
+	h.setAnswerName(true)
+	bg := h.listening(t, "JOIN")
+	h.svc.Listening.LullQuiet, h.svc.Listening.MaxQuiet = time.Hour, time.Hour
+
+	// A tag's turn keeps the thread busy, so what follows waits in the queue.
+	h.svc.HandleInbound(h.ctx, h.target.Bot.ID, testBotUser, h.tag("m1"))
+	require.Eventually(t, func() bool { return len(h.turns.started()) == 1 }, time.Second, 5*time.Millisecond)
+	h.svc.HandleInbound(h.ctx, h.target.Bot.ID, testBotUser, h.chatter("m2", "333", "pizza tonight?"))
+	h.svc.HandleInbound(h.ctx, h.target.Bot.ID, testBotUser, h.named("m3", "what do you think, vix?"))
+	h.setAnswerName(false)
+	h.reply(t, 0, "hi")
+
+	assert.Never(t, func() bool { return len(h.turns.started()) > 1 }, 200*time.Millisecond, 5*time.Millisecond,
+		"without the name that carried it, the overheard message is not a turn of its own")
+	assert.Empty(t, bg.asked())
+}
+
+func TestABotThisInstanceNoLongerHoldsSpendsNoCheck(t *testing.T) {
+	h := newHarness(t)
+	bg := h.listening(t, "JOIN")
+	h.svc.Connected = func(uuid.UUID) bool { return false }
+
+	h.svc.HandleInbound(h.ctx, h.target.Bot.ID, testBotUser, h.chatter("m1", "222", "anyone?"))
+	assert.Never(t, func() bool { return len(bg.asked()) > 0 }, 150*time.Millisecond, 5*time.Millisecond)
+	h.store.mu.Lock()
+	defer h.store.mu.Unlock()
+	assert.Zero(t, h.store.listenChecks[h.target.Binding.ID], "no check spent")
+}
+
+func TestARegeneratedListeningReplyIsStillAnOrdinaryMessage(t *testing.T) {
+	h := newHarness(t)
+	h.listening(t, "JOIN")
+	h.svc.HandleInbound(h.ctx, h.target.Bot.ID, testBotUser, h.chatter("m1", "222", "anyone know a good pasta recipe?"))
+	h.reply(t, 0, "Cacio e pepe.")
+	require.Eventually(t, func() bool { return len(h.discord.allPosts()) == 1 }, time.Second, 5*time.Millisecond)
+
+	// A regenerated reply: a new message for the same saved trigger.
+	trigger := h.triggerFor(0)
+	replyID := uuid.New()
+	h.store.mu.Lock()
+	h.store.messages[replyID] = &models.ChatMessage{ID: replyID, ChatID: h.target.Binding.ChatID, Message: "Carbonara."}
+	h.store.mu.Unlock()
+	h.svc.OnReply(h.ctx, replyhook.Event{UserID: h.target.Bot.OwnerID, ChatID: h.target.Binding.ChatID, MessageID: replyID, TriggerMessageID: &trigger})
+	require.Eventually(t, func() bool { return len(h.discord.allPosts()) == 2 }, time.Second, 5*time.Millisecond)
+	assert.Empty(t, h.discord.allPosts()[1].replyTo, "still an ordinary message: nobody is pinged")
 }
 
 func TestAFailedListeningTurnPostsNoNotice(t *testing.T) {

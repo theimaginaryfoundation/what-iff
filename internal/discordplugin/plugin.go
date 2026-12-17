@@ -17,6 +17,7 @@ package discordplugin
 import (
 	"context"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -98,6 +99,7 @@ func apply(d plugins.Deps) {
 		Logger: logger,
 		Status: d.DataStore,
 	}
+	svc.Connected = func(botID uuid.UUID) bool { return slices.Contains(sup.Connected(), botID) }
 	go sup.Run(d.Lifecycle)
 	logger.Info("discord relay: routes registered, gateway supervisor started")
 }

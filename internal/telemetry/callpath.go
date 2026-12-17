@@ -26,9 +26,6 @@ const (
 	// CallPathCompletion is a stateless completion a plugin makes for an account
 	// (plugins.Completer).
 	CallPathCompletion CallPath = "completion"
-	// CallPathPluginDecision is a small decision a plugin asks the account's simple background
-	// model for (plugins.BackgroundCaller), such as whether a relay persona joins a conversation.
-	CallPathPluginDecision CallPath = "plugin_decision"
 )
 
 type ctxKeyCallPath struct{}

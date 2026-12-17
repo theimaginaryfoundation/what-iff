@@ -410,6 +410,8 @@ func (t *fakeTurns) StartUserTurn(_ context.Context, turn plugins.UserTurn) (*mo
 	t.ids = append(t.ids, msgID)
 	t.store.mu.Lock()
 	t.store.jobs[jobID] = &models.Job{ID: jobID, Status: models.JobStatusProcessing}
+	// The saved user message, as the agent keeps it (a listening turn's reply reads it).
+	t.store.messages[msgID] = &models.ChatMessage{ID: msgID, ChatID: turn.Message.ChatID, Message: turn.Message.Message}
 	t.store.mu.Unlock()
 	return &models.ChatMessageResponse{ID: msgID, JobID: jobID.String()}, nil
 }

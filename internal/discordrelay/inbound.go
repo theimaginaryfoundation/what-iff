@@ -41,12 +41,21 @@ func (s *Service) runInbound(ctx context.Context, batch []inboundWork) {
 	msgs := make([]InboundMessage, 0, len(batch))
 	reasons := make([]TriggerReason, 0, len(batch))
 	for _, w := range batch {
-		if (w.msg.AuthorIsBot && !b.AnswerAgents) || (w.reason == TriggerName && !b.AnswerName) || (w.reason == TriggerListen && !b.Listen) ||
+		if (w.msg.AuthorIsBot && !b.AnswerAgents) || (w.reason == TriggerName && !b.AnswerName) || (!addressed(w.reason) && !b.Listen) ||
 			!Allowed(w.msg.AuthorID, b.AllowUserIDs, b.DenyUserIDs) {
 			continue
 		}
 		msgs = append(msgs, w.msg)
 		reasons = append(reasons, w.reason)
+	}
+	// Context a tag took along is answered only beside a message that still addresses the
+	// persona: without one it would become a turn no JOIN decided.
+	if !slices.ContainsFunc(reasons, addressed) {
+		for i := len(reasons) - 1; i >= 0; i-- {
+			if reasons[i] == TriggerContext {
+				msgs, reasons = slices.Delete(msgs, i, i+1), slices.Delete(reasons, i, i+1)
+			}
+		}
 	}
 	depths, turnDepth, ok := s.guardBatch(ctx, b.ID, msgs, log)
 	if !ok {
@@ -89,7 +98,7 @@ func (s *Service) runInbound(ctx context.Context, batch []inboundWork) {
 	// listening; when there is no such person, nobody is told.
 	var asker *InboundMessage
 	for i := len(tags) - 1; i >= 0; i-- {
-		if !tags[i].msg.AuthorIsBot && tags[i].reason != TriggerListen {
+		if !tags[i].msg.AuthorIsBot && addressed(tags[i].reason) {
 			asker = &tags[i].msg
 			break
 		}
@@ -109,7 +118,7 @@ func (s *Service) runInbound(ctx context.Context, batch []inboundWork) {
 		lines = append(lines, line)
 	}
 	listenOnly := !slices.ContainsFunc(tags, func(r recorded) bool { return r.reason != TriggerListen })
-	overheard := slices.ContainsFunc(tags, func(r recorded) bool { return r.reason == TriggerListen })
+	overheard := slices.ContainsFunc(tags, func(r recorded) bool { return !addressed(r.reason) })
 	prompt := relaykit.BatchPrompt(lines)
 	switch {
 	case listenOnly:
@@ -143,10 +152,6 @@ func (s *Service) runInbound(ctx context.Context, batch []inboundWork) {
 			s.notice(ctx, bot.Token, asker.ChannelID, asker.ID, NoticeFailed)
 		}
 		return
-	}
-	if listenOnly {
-		// Before the links are attached: until then no reply can find this turn's trigger.
-		s.markListenTurn(resp.ID)
 	}
 	s.setWaiter(resp.ID, done)
 	defer s.clearWaiter(resp.ID)

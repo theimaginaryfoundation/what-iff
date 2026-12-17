@@ -110,6 +110,10 @@ type Service struct {
 	// Background makes the listening decisions on the owner's simple background model. Nil turns
 	// listening off.
 	Background plugins.BackgroundCaller
+	// Connected reports whether this instance holds a bot's gateway connection. Listening checks
+	// it before spending a check and before joining, so a paused bot, or one another instance
+	// now leads, stays quiet. Nil treats every bot as connected.
+	Connected func(botID uuid.UUID) bool
 	// Listening paces listening (zero fields take the defaults).
 	Listening ListenTiming
 
@@ -145,8 +149,6 @@ type Service struct {
 	listenMu       sync.Mutex
 	listening      map[string]*listenPlace
 	spoke          map[string]time.Time
-	// listenTurns marks the turns that answer only a joined conversation (markListenTurn).
-	listenTurns map[uuid.UUID]time.Time
 }
 
 type inboundWork struct {
@@ -187,7 +189,7 @@ func (s *Service) setDefaults() {
 	s.turns.Max = s.Policy.BatchMax
 	s.turns.Place = func(w inboundWork) string { return placeKey(w.target.Binding.ID, w.msg.ChannelID) }
 	// Overheard messages ride along with what they belong to and never take a real tag's place.
-	s.turns.Counts = func(w inboundWork) bool { return w.reason != TriggerListen }
+	s.turns.Counts = func(w inboundWork) bool { return addressed(w.reason) }
 	s.turns.Run = s.runInbound
 	s.guard = s.Policy.Guard()
 	s.replies.TTL = s.TurnTimeout
@@ -467,8 +469,10 @@ func (s *Service) postInboundReply(ctx context.Context, inbound *models.DiscordM
 	if target, err := s.Store.GetDiscordBindingTarget(ctx, inbound.BindingID); err == nil {
 		replyTo := ""
 		// A conversation the persona joined is answered with an ordinary message: a reply would
-		// ping someone who never addressed the bot.
-		joined := s.takeListenTurn(*ev.TriggerMessageID)
+		// ping someone who never addressed the bot. The saved turn says so (it opens with
+		// listenNote), so a regenerated or retried reply, on any instance, is posted the same way.
+		trigger, err := s.Store.GetChatMessage(ctx, target.Bot.OwnerID, *ev.TriggerMessageID)
+		joined := err == nil && strings.HasPrefix(trigger.Message, listenNote)
 		if inbound.DiscordMessageID != nil && !joined {
 			replyTo = *inbound.DiscordMessageID
 		}

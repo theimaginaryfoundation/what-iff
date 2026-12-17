@@ -256,7 +256,10 @@ func (s *Service) checkListen(ctx context.Context, key string, p *listenPlace, s
 	}
 	if s.turns.Busy(p.heard[len(p.heard)-1].work.target.Binding.ChatID, key) {
 		// A turn for this place is queued or running: its reply may answer the conversation, and a
-		// JOIN now would land behind it. placeDone re-arms the place when it ends.
+		// JOIN now would land behind it. placeDone re-arms the place when it ends; this retry
+		// covers a timer that fires in the moment between placeDone and the queue marking the
+		// turn done.
+		s.setListenTimer(ctx, key, p, s.Listening.LullRecent)
 		s.listenMu.Unlock()
 		return
 	}
@@ -276,7 +279,7 @@ func (s *Service) checkListen(ctx context.Context, key string, p *listenPlace, s
 	// A tag queued, or the bot posting, while the check ran answered the place (gen changed):
 	// joining now would reply twice. The queue is taken under listenMu, as a tag's is, so a tag
 	// cannot slip in between this test and the enqueue.
-	if join != nil && p.gen == gen {
+	if join != nil && p.gen == gen && s.connected(join[0].target.Bot.ID) {
 		if s.turns.EnqueueTogether(ctx, join[0].target.Binding.ChatID, join) {
 			s.answeredIn(key, heard)
 			// The JOIN's turn is queued: placeDone takes over when it ends.
@@ -322,8 +325,9 @@ func (s *Service) decideListen(ctx context.Context, heard []inboundWork) []inbou
 	if join[len(join)-1].msg.AuthorIsBot && s.guard.Closed(b.ID, s.lastInbound(ctx, b.ID)) {
 		return nil
 	}
-	// The bot's connection closed (a reconnect): the check would be spent on a call that fails.
-	if ctx.Err() != nil {
+	// The bot's connection closed, or another instance leads it now: the check would be spent on
+	// a decision this instance must not act on.
+	if ctx.Err() != nil || !s.connected(bot.ID) {
 		return nil
 	}
 	ok, err := s.Store.UseDiscordListenCheck(ctx, b.ID, time.Now().UTC().Format(time.DateOnly))
@@ -361,8 +365,9 @@ func (s *Service) decideListen(ctx context.Context, heard []inboundWork) []inbou
 	return join
 }
 
-// heardIn is the place's unexpired conversation, for a tag's turn to take along: only messages
-// heard for the binding's current thread (chatID). Call it under listenMu.
+// heardIn is the place's unexpired conversation, for a tag's turn to take along as context
+// (TriggerContext): only messages heard for the binding's current thread (chatID). Call it under
+// listenMu.
 func (s *Service) heardIn(key string, chatID uuid.UUID) []inboundWork {
 	p, ok := s.listening[key]
 	if !ok {
@@ -371,7 +376,9 @@ func (s *Service) heardIn(key string, chatID uuid.UUID) []inboundWork {
 	var works []inboundWork
 	for _, h := range s.unexpired(p.heard, time.Now()) {
 		if h.work.target.Binding.ChatID == chatID {
-			works = append(works, h.work)
+			w := h.work
+			w.reason = TriggerContext
+			works = append(works, w)
 		}
 	}
 	return works
@@ -400,29 +407,7 @@ func (s *Service) spokeIn(bindingID uuid.UUID, channelID string) {
 	}
 }
 
-// markListenTurn records that the turn of user message id answers only a conversation the
-// persona joined, so its reply is posted as an ordinary message (takeListenTurn). Marks a reply
-// never took are dropped after a while.
-func (s *Service) markListenTurn(id uuid.UUID) {
-	now := time.Now()
-	s.listenMu.Lock()
-	defer s.listenMu.Unlock()
-	if s.listenTurns == nil {
-		s.listenTurns = map[uuid.UUID]time.Time{}
-	}
-	for k, at := range s.listenTurns {
-		if now.Sub(at) > 2*s.TurnTimeout {
-			delete(s.listenTurns, k)
-		}
-	}
-	s.listenTurns[id] = now
-}
-
-// takeListenTurn reports whether the turn of user message id was a listening turn, forgetting it.
-func (s *Service) takeListenTurn(id uuid.UUID) bool {
-	s.listenMu.Lock()
-	defer s.listenMu.Unlock()
-	_, ok := s.listenTurns[id]
-	delete(s.listenTurns, id)
-	return ok
+// connected reports whether this instance holds botID's gateway connection (Service.Connected).
+func (s *Service) connected(botID uuid.UUID) bool {
+	return s.Connected == nil || s.Connected(botID)
 }

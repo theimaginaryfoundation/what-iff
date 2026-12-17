@@ -94,10 +94,11 @@ type Deps struct {
 	Background BackgroundCaller
 }
 
-// BackgroundCaller makes one call as a user on the account's simple background model
-// (models.UtilityRoleSimple), through the same resolution, fallbacks and metering as the
-// agent's own background calls, and returns the reply's text. The caller does not choose the
-// model: the account's choice for the role does.
+// BackgroundCaller makes one call as a user on the model the account chose for its simple
+// background role (models.UtilityRoleSimple) and returns the reply's text. It is a plugin
+// completion on that model: refused for an account scheduled for deletion, checked against the
+// quota and metered with the plugin's source. The caller does not choose the model: the
+// account's choice for the role does.
 type BackgroundCaller interface {
 	CallSimple(ctx context.Context, req models.BackgroundCall) (string, error)
 }
