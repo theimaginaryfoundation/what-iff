@@ -206,6 +206,7 @@ func (d *Datastore) CreateDiscordBinding(ctx context.Context, userID, botID uuid
 		SetAllowUserIds(nonNilStrings(in.AllowUserIDs)).
 		SetDenyUserIds(nonNilStrings(in.DenyUserIDs)).
 		SetAnswerAgents(in.AnswerAgents).
+		SetAnswerName(in.AnswerName).
 		SetAllowUnrestricted(in.AllowUnrestricted).
 		Save(ctx)
 	if err != nil {
@@ -357,6 +358,9 @@ func (d *Datastore) patchDiscordBinding(ctx context.Context, id uuid.UUID, p mod
 	}
 	if p.AnswerAgents != nil {
 		upd.SetAnswerAgents(*p.AnswerAgents)
+	}
+	if p.AnswerName != nil {
+		upd.SetAnswerName(*p.AnswerName)
 	}
 	if p.AllowUnrestricted != nil {
 		upd.SetAllowUnrestricted(*p.AllowUnrestricted)
@@ -898,6 +902,7 @@ func discordBindingModel(r *ent.DiscordBinding, botID uuid.UUID) *models.Discord
 		AllowUserIDs:      nonNilStrings(r.AllowUserIds),
 		DenyUserIDs:       nonNilStrings(r.DenyUserIds),
 		AnswerAgents:      r.AnswerAgents,
+		AnswerName:        r.AnswerName,
 		AllowUnrestricted: r.AllowUnrestricted,
 		Status:            models.DiscordBindingStatus(r.Status),
 		LastError:         r.LastError,
