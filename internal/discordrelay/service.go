@@ -145,6 +145,8 @@ type Service struct {
 	listenMu       sync.Mutex
 	listening      map[string]*listenPlace
 	spoke          map[string]time.Time
+	// listenTurns marks the turns that answer only a joined conversation (markListenTurn).
+	listenTurns map[uuid.UUID]time.Time
 }
 
 type inboundWork struct {
@@ -238,11 +240,16 @@ func (s *Service) HandleInbound(ctx context.Context, botID uuid.UUID, botUserID 
 		return
 	}
 
-	if s.enqueue(ctx, b.ChatID, inboundWork{target: *target, msg: msg, reason: reason}) {
-		// The tag's turn answers the place: the conversation heard there is not checked again.
-		s.listenMu.Lock()
+	// The tag's turn answers the place: the conversation heard there is not checked again. The
+	// queue is taken under listenMu, as a listening check's is, so a check that finishes now
+	// cannot add its own turn for the same conversation.
+	s.listenMu.Lock()
+	queued := s.enqueue(ctx, b.ChatID, inboundWork{target: *target, msg: msg, reason: reason})
+	if queued {
 		s.forgetHeard(placeKey(b.ID, msg.ChannelID))
-		s.listenMu.Unlock()
+	}
+	s.listenMu.Unlock()
+	if queued {
 		return
 	}
 	s.Logger.Warn("discord relay: queue full; dropping tag",
@@ -459,7 +466,9 @@ func (s *Service) post(ctx context.Context, target models.DiscordBindingTarget, 
 func (s *Service) postInboundReply(ctx context.Context, inbound *models.DiscordMessageLink, ev replyhook.Event, postedTo map[uuid.UUID]bool) {
 	if target, err := s.Store.GetDiscordBindingTarget(ctx, inbound.BindingID); err == nil {
 		replyTo := ""
-		if inbound.DiscordMessageID != nil {
+		// A conversation the persona joined is answered with an ordinary message: a reply would
+		// ping someone who never addressed the bot.
+		if inbound.DiscordMessageID != nil && !s.takeListenTurn(*ev.TriggerMessageID) {
 			replyTo = *inbound.DiscordMessageID
 		}
 		channel := inbound.DiscordChannelID

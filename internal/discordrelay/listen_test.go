@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -20,12 +21,20 @@ type fakeBackground struct {
 	answer string
 	err    error
 	calls  []models.BackgroundCall
+	// hold, when set, keeps each call waiting until it is closed.
+	hold chan struct{}
 }
 
 func (b *fakeBackground) CallSimple(_ context.Context, req models.BackgroundCall) (string, error) {
 	b.mu.Lock()
-	defer b.mu.Unlock()
 	b.calls = append(b.calls, req)
+	hold := b.hold
+	b.mu.Unlock()
+	if hold != nil {
+		<-hold
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
 	return b.answer, b.err
 }
 
@@ -73,7 +82,38 @@ func TestListeningJoinsTheConversationAfterALull(t *testing.T) {
 	assert.Contains(t, asked[0].Instructions, "Vix")
 	assert.Equal(t, h.target.Bot.OwnerID, asked[0].UserID)
 	assert.Equal(t, TurnSource, asked[0].Source)
+	assert.True(t, strings.HasPrefix(turns[0].Message.Message, listenNote), "the persona is told nobody tagged it")
 	require.Eventually(t, func() bool { return len(h.discord.allPosts()) == 1 }, time.Second, 5*time.Millisecond)
+	assert.Empty(t, h.discord.allPosts()[0].replyTo, "an ordinary message, not a reply that pings the last speaker")
+}
+
+func TestATagDuringACheckStopsItsJoin(t *testing.T) {
+	h := newHarness(t)
+	bg := h.listening(t, "JOIN")
+	hold := make(chan struct{})
+	bg.hold = hold
+
+	h.svc.HandleInbound(h.ctx, h.target.Bot.ID, testBotUser, h.chatter("m1", "222", "anyone around?"))
+	require.Eventually(t, func() bool { return len(bg.asked()) == 1 }, time.Second, 5*time.Millisecond, "the check is running")
+	h.svc.HandleInbound(h.ctx, h.target.Bot.ID, testBotUser, h.tag("m2"))
+	h.reply(t, 0, "hi!")
+	close(hold)
+	assert.Never(t, func() bool { return len(h.turns.started()) > 1 }, 200*time.Millisecond, 5*time.Millisecond,
+		"the tag answered the place, so the check's JOIN is dropped")
+}
+
+func TestAWaitedConversationIsForgottenOnceItExpires(t *testing.T) {
+	h := newHarness(t)
+	bg := h.listening(t, "WAIT")
+	h.svc.Listening.Keep = 100 * time.Millisecond
+
+	h.svc.HandleInbound(h.ctx, h.target.Bot.ID, testBotUser, h.chatter("m1", "222", "quiet day"))
+	require.Eventually(t, func() bool { return len(bg.asked()) == 1 }, time.Second, 5*time.Millisecond)
+	require.Eventually(t, func() bool {
+		h.svc.listenMu.Lock()
+		defer h.svc.listenMu.Unlock()
+		return len(h.svc.listening) == 0
+	}, time.Second, 5*time.Millisecond, "nothing is kept past Keep, even when the channel goes quiet")
 }
 
 func TestListeningWaitsAndOffersTheWholeConversationNextTime(t *testing.T) {

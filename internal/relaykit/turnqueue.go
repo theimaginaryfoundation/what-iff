@@ -122,11 +122,12 @@ func (q *TurnQueue[W]) Enqueue(ctx context.Context, chatID uuid.UUID, w W) bool 
 	return q.EnqueueTogether(ctx, chatID, []W{w})
 }
 
-// EnqueueTogether adds ws, all of one place (the first one's), to the thread's turns as one
-// group, so they are answered in one turn: on an idle thread they run at once, together; on a
-// busy one they join their place's waiting batch. It reports false, adding none, when they would
-// take the thread past Max waiting messages (a busy thread) or when ws is empty. Enqueue is
-// EnqueueTogether with one message.
+// EnqueueTogether adds ws, oldest first and all of one place (the first one's), to the thread's
+// turns as one group, so they are answered in one turn: on an idle thread they run at once,
+// together; on a busy one they join their place's waiting batch. On a busy thread only the
+// newest that fit under Max waiting messages are added (a conversation is answered from its
+// end). It reports false, adding none, when none fit or ws is empty. Enqueue is EnqueueTogether
+// with one message.
 func (q *TurnQueue[W]) EnqueueTogether(ctx context.Context, chatID uuid.UUID, ws []W) bool {
 	if len(ws) == 0 {
 		return false
@@ -143,8 +144,14 @@ func (q *TurnQueue[W]) EnqueueTogether(ctx context.Context, chatID uuid.UUID, ws
 		go q.work(ctx, chatID, t)
 	}
 	idle := !t.running && t.waiting == 0
-	if !idle && t.waiting+len(ws) > q.max() {
-		return false
+	if !idle {
+		room := q.max() - t.waiting
+		if room <= 0 {
+			return false
+		}
+		if len(ws) > room {
+			ws = ws[len(ws)-room:]
+		}
 	}
 	place := ""
 	if q.Place != nil {

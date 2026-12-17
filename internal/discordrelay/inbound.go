@@ -104,7 +104,11 @@ func (s *Service) runInbound(ctx context.Context, batch []inboundWork) {
 		}
 		lines = append(lines, line)
 	}
+	listenOnly := !slices.ContainsFunc(tags, func(r recorded) bool { return r.reason != TriggerListen })
 	prompt := relaykit.BatchPrompt(lines)
+	if listenOnly {
+		prompt = listenNote + "\n" + strings.Join(lines, "\n")
+	}
 	if hint := s.guard.Hint(turnDepth); hint != "" {
 		prompt += "\n" + hint
 	}
@@ -130,6 +134,10 @@ func (s *Service) runInbound(ctx context.Context, batch []inboundWork) {
 			s.notice(ctx, bot.Token, asker.ChannelID, asker.ID, NoticeFailed)
 		}
 		return
+	}
+	if listenOnly {
+		// Before the links are attached: until then no reply can find this turn's trigger.
+		s.markListenTurn(resp.ID)
 	}
 	s.setWaiter(resp.ID, done)
 	defer s.clearWaiter(resp.ID)

@@ -183,7 +183,7 @@ func TestTurnQueueBatches(t *testing.T) {
 	}
 }
 
-func TestTurnQueueEnqueueTogetherAddsAGroupAllOrNone(t *testing.T) {
+func TestTurnQueueEnqueueTogetherAddsAGroupThatFits(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	clock := newFakeClock()
@@ -194,15 +194,15 @@ func TestTurnQueueEnqueueTogetherAddsAGroupAllOrNone(t *testing.T) {
 	assert.False(t, q.EnqueueTogether(ctx, chat, nil), "an empty group adds nothing")
 	require.True(t, q.EnqueueTogether(ctx, chat, []string{"a", "b"}))
 	require.Eventually(t, func() bool { return len(rec.ran()) == 1 }, time.Second, time.Millisecond, "an idle thread runs the group at once")
-	assert.False(t, q.EnqueueTogether(ctx, chat, []string{"c", "d", "e"}), "a group past the cap is refused whole")
-	require.True(t, q.Enqueue(ctx, chat, "f"))
-	require.True(t, q.EnqueueTogether(ctx, chat, []string{"g"}), "a group joins the waiting batch of its place")
+	require.True(t, q.Enqueue(ctx, chat, "c"))
+	require.True(t, q.EnqueueTogether(ctx, chat, []string{"d", "e", "f"}), "past the cap, the newest that fit are added")
+	assert.False(t, q.EnqueueTogether(ctx, chat, []string{"g"}), "with no room left, nothing is added")
 	close(rec.release)
 	require.Eventually(t, func() bool {
 		clock.Advance(100 * time.Millisecond)
 		return len(rec.ran()) == 2
 	}, time.Second, time.Millisecond)
-	assert.Equal(t, [][]string{{"a", "b"}, {"f", "g"}}, rec.ran())
+	assert.Equal(t, [][]string{{"a", "b"}, {"c", "f"}}, rec.ran())
 }
 
 func TestTurnQueueGathersABurstAfterAShortTurn(t *testing.T) {

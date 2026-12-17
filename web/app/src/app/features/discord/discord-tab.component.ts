@@ -757,7 +757,7 @@ export class DiscordTabComponent implements OnInit {
     );
   }
 
-  /** Saves the daily cap on listening decisions; a number out of range puts the saved one back. */
+  /** Saves the daily cap on listening decisions; a number out of range, or a failed save, puts the saved one back. */
   async setListenDailyChecks(b: DiscordBinding, input: HTMLInputElement): Promise<void> {
     const checks = Number(input.value);
     if (!Number.isInteger(checks) || checks < 1 || checks > MAX_LISTEN_DAILY_CHECKS) {
@@ -765,10 +765,11 @@ export class DiscordTabComponent implements OnInit {
       this.error.set(`Decisions a day must be a whole number from 1 to ${MAX_LISTEN_DAILY_CHECKS}.`);
       return;
     }
-    await this.run(
+    const saved = await this.run(
       async () => this.replaceBinding(await firstValueFrom(this.discord.updateBinding(b.id, { listen_daily_checks: checks }))),
       'Could not update the channel.',
     );
+    if (!saved) input.value = String(b.listen_daily_checks);
   }
 
   async setAnswerAgents(b: DiscordBinding, box: HTMLInputElement): Promise<void> {
