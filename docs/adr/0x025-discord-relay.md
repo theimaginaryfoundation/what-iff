@@ -25,7 +25,7 @@ So the relay must not, by default, hand strangers the owner's memories, other th
 - The token is stored encrypted with the same AES-GCM helper as MCP tokens (`TOKEN_ENCRYPTION_SECRET`); without that secret no bot can be added. The token is never returned by the API.
 - The invite link is built from the application id with View Channel, Send Messages (and in threads), Embed Links, Attach Files, Read Message History and Add Reactions.
 - "Use persona's name and portrait" sets the bot's username and avatar from the persona (`PATCH /users/@me`). Discord allows about two username changes an hour, so it is an explicit action.
-- Real @mentions need no privileged intent: Discord sends a bot the content of any message that mentions it. Message Content is optional and only needed for future triggers.
+- Real @mentions need no privileged intent: Discord sends a bot the content of any message that mentions it. Message Content is optional and only needed for answering to the bot's name (§5).
 
 ### 2. Gateway connections run in the API server, behind a leader lock
 
@@ -69,6 +69,7 @@ Nothing writes a separate "Discord version" of a reply.
 - The message is saved as a user message in the relay thread as `alice (Discord, #general): text`. A reply to someone other than the bot quotes the replied-to message first. Files posted with it are fetched from Discord's CDN only (HTTPS, public addresses only, at most 4 files of 20 MB) and attached through the app's own upload path.
 - The turn runs through the plugin turn starter (`plugins.Deps.Turns`, the same path as the app and the webhook user mode), metered against the bot's owner with source `discord` (`metering.TurnSource`), so a metering implementation can keep relay turns out of the owner's own chat allowance.
 - One turn at a time per relay thread; up to 5 tags queue behind it (since [ADR 0x031](0x031-relay-turn-batching-and-loop-guard.md): tags that wait are answered together in one turn, up to 8), and an overflow is told so in the channel (at most once a minute per binding). While a turn runs the bot shows "typing…". A failed turn posts a neutral notice that reveals nothing about the owner's account.
+- **Answering to its name** (`answer_name` on the binding, off by default, offered only for bots with Message Content): a message that names the bot as a whole word (`NamedBy`: case-folded and NFC-normalised, custom emoji ignored) starts a turn like a tag. The names are the bot's username and its nickname in that server, from the gateway's state cache, and its persona's name and last-synced username from the store, cached by the relay for five minutes, so they cost at most one database read per bot every five minutes. A message that is neither a tag nor names the bot is dropped before any binding lookup; one that names it looks up its binding, is answered only where `answer_name` is on (re-checked when a queued message's turn comes), and goes through every usual check. A name trigger never gets the busy notice: its author may have been talking about the bot, not to it.
 - Relay turns run without the owner's time zone, so their timestamps do not reveal it. Display names are cleaned of the characters that make up the `name (Discord, #channel):` label, so a nickname cannot pose as another speaker.
 
 ### 6. Who may tag, and what a relay thread can reach
@@ -111,5 +112,5 @@ A memory written from a relay thread (any thread bound to a channel, sandboxed o
 ## Not done yet
 
 - A way to move data into or out of a sandbox on purpose: reference documents or chosen memories in, vetted learnings out. The sandbox is deliberately all-or-nothing today, so a persona has no scratchpad or cross-thread memory in a relay thread; how compartmentalization should work beyond that is an open design question.
-- Slash commands, channel-history context, name triggers, DMs, honouring edits and deletes from Discord, an hourly trigger cap per binding, a shared "quick start" bot, and running the gateway as its own service.
+- Slash commands, channel-history context, DMs, honouring edits and deletes from Discord, an hourly trigger cap per binding, a shared "quick start" bot, and running the gateway as its own service.
 - A message-footer outlet showing "via Discord · alice" and "Posted to #general" (the data is in `discord_message_link` and `GET /api/discord/chats/{chatId}`).

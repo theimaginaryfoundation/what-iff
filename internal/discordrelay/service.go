@@ -3,6 +3,7 @@ package discordrelay
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -13,6 +14,7 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/relaykit"
 	"github.com/theimaginaryfoundation/what-iff/internal/replyhook"
 	"go.uber.org/zap"
+	"golang.org/x/sync/singleflight"
 )
 
 // Store is the storage the relay needs (the datastore satisfies it).
@@ -42,6 +44,9 @@ type Store interface {
 	GetJob(ctx context.Context, userID, id uuid.UUID) (*models.Job, error)
 	// GetChat reads the bound thread, for the sandbox check on every tag.
 	GetChat(ctx context.Context, userID, id uuid.UUID) (*models.Chat, error)
+	// DiscordBotNames are the stored names a bot answers to for the name trigger: its persona's
+	// name and its Discord username as last synced.
+	DiscordBotNames(ctx context.Context, botID uuid.UUID) ([]string, error)
 }
 
 // Notices posted to Discord when a tag cannot be answered. They are neutral on
@@ -68,6 +73,14 @@ const UnrestrictedWarning = "Paused: this thread is no longer sandboxed, so Disc
 // busyNoticeEvery bounds how often one binding posts NoticeBusy, so a flood of
 // tags cannot make the bot flood the channel back.
 const busyNoticeEvery = time.Minute
+
+// botNamesTTL is how long the name trigger trusts a bot's cached stored names before reading
+// them again, so a renamed persona is answered to under its new name within a few minutes.
+// botNamesRetry is how soon a failed read is tried again.
+const (
+	botNamesTTL   = 5 * time.Minute
+	botNamesRetry = time.Minute
+)
 
 // RelayThreadOpenWithoutAcknowledgement reports whether a thread may be driven from
 // Discord without the owner's acknowledgement: only a sandboxed one
@@ -115,11 +128,27 @@ type Service struct {
 	replies relaykit.Replies
 	// busy throttles NoticeBusy per binding.
 	busy relaykit.Throttle
+	// botNames caches each bot's stored names for the name trigger (storedNames), so reading
+	// them costs at most one database read per bot every botNamesTTL.
+	botNamesMu sync.Mutex
+	botNames   map[uuid.UUID]cachedNames
+	// botNamesRead makes the messages that find a bot's names cold or expired at the same moment
+	// share one read: the gateway hands messages over concurrently.
+	botNamesRead singleflight.Group
+}
+
+type cachedNames struct {
+	names []string
+	// expires is when the names are read again.
+	expires time.Time
 }
 
 type inboundWork struct {
 	target models.DiscordBindingTarget
 	msg    InboundMessage
+	// reason is why the message is answered; a name trigger is re-checked against the
+	// binding's answer_name when its turn comes.
+	reason TriggerReason
 }
 
 func (s *Service) defaults() {
@@ -159,8 +188,16 @@ func (s *Service) setDefaults() {
 // with the other tags of its place to be answered together (relaykit.TurnQueue).
 func (s *Service) HandleInbound(ctx context.Context, botID uuid.UUID, botUserID string, msg InboundMessage) {
 	s.defaults()
-	if _, ok := Triggered(msg, botUserID); !ok {
-		return
+	reason, ok := Triggered(msg, botUserID)
+	if !ok {
+		// Not a tag. A message that names the bot may still be one, where its binding answers to
+		// its name (checked below). One with no text (the bot has no Message Content) or that names
+		// nobody is dropped here without a binding lookup; the bot's stored names cost at most one
+		// read per bot every botNamesTTL.
+		if strings.TrimSpace(msg.Content) == "" || !NamedBy(msg, botUserID, append(slices.Clone(msg.BotNames), s.storedNames(ctx, botID)...)) {
+			return
+		}
+		reason = TriggerName
 	}
 	target, err := s.Store.FindDiscordBindingTarget(ctx, botID, msg.BindingChannelID())
 	if err != nil {
@@ -170,6 +207,9 @@ func (s *Service) HandleInbound(ctx context.Context, botID uuid.UUID, botUserID 
 	b := target.Binding
 	s.refreshChannelName(ctx, *target, msg)
 	if !b.InboundEnabled || b.Status != models.DiscordBindingActive {
+		return
+	}
+	if reason == TriggerName && !b.AnswerName {
 		return
 	}
 	if msg.AuthorIsBot && !b.AnswerAgents {
@@ -188,15 +228,63 @@ func (s *Service) HandleInbound(ctx context.Context, botID uuid.UUID, botUserID 
 		return
 	}
 
-	if s.enqueue(ctx, b.ChatID, inboundWork{target: *target, msg: msg}) {
+	if s.enqueue(ctx, b.ChatID, inboundWork{target: *target, msg: msg, reason: reason}) {
 		return
 	}
 	s.Logger.Warn("discord relay: queue full; dropping tag",
 		zap.String("binding_id", b.ID.String()), zap.String("discord_message_id", msg.ID))
-	// Never to a bot: a notice it answers would feed the flood.
-	if !msg.AuthorIsBot && s.busyNoticeDue(b.ID) {
+	// Never to a bot: a notice it answers would feed the flood. Nor to someone who only said the
+	// bot's name: they may have been talking about it, not to it.
+	if !msg.AuthorIsBot && reason != TriggerName && s.busyNoticeDue(b.ID) {
 		go s.notice(ctx, target.Bot.Token, msg.ChannelID, msg.ID, NoticeBusy)
 	}
+}
+
+// storedNames are the names botID answers to from the store (its persona's name and its last
+// synced username), cached for botNamesTTL. A failed read is logged, keeps the names read before
+// (or none) so the trigger carries on with the bot's other names, and is tried again after
+// botNamesRetry.
+func (s *Service) storedNames(ctx context.Context, botID uuid.UUID) []string {
+	if names, ok := s.freshNames(botID); ok {
+		return names
+	}
+	names, _, _ := s.botNamesRead.Do(botID.String(), func() (any, error) {
+		// Another message may have refreshed the names while this one waited for its turn.
+		if names, ok := s.freshNames(botID); ok {
+			return names, nil
+		}
+		s.botNamesMu.Lock()
+		before := s.botNames[botID].names
+		s.botNamesMu.Unlock()
+		names, err := s.Store.DiscordBotNames(ctx, botID)
+		expires := time.Now().Add(botNamesTTL)
+		if err != nil {
+			s.Logger.Warn("discord relay: read the bot's names for the name trigger", zap.String("bot_id", botID.String()), zap.Error(err))
+			names, expires = before, time.Now().Add(botNamesRetry)
+		}
+		s.botNamesMu.Lock()
+		if s.botNames == nil {
+			s.botNames = map[uuid.UUID]cachedNames{}
+		}
+		s.botNames[botID] = cachedNames{names: names, expires: expires}
+		s.botNamesMu.Unlock()
+		return names, nil
+	})
+	// The shared call never fails (a failed read is handled inside it), and a nil result is a
+	// bot with no stored names: the comma-ok form keeps either from ever panicking here.
+	stored, _ := names.([]string)
+	return stored
+}
+
+// freshNames is botID's cached names while they have not expired.
+func (s *Service) freshNames(botID uuid.UUID) ([]string, bool) {
+	s.botNamesMu.Lock()
+	defer s.botNamesMu.Unlock()
+	cached, ok := s.botNames[botID]
+	if !ok || !time.Now().Before(cached.expires) {
+		return nil, false
+	}
+	return cached.names, true
 }
 
 // refreshChannelName records the bound channel's current name when a message carries one that

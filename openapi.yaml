@@ -16972,6 +16972,9 @@ components:
         answer_agents:
           type: boolean
           description: Let other bots (other personas' among them) start turns. Off by default; the relay's loop guard caps consecutive bot-started turns and asks the persona to wrap up near the cap (ADR 0x031).
+        answer_name:
+          type: boolean
+          description: Answer a message that names the bot (its username, its server nickname or its persona's name, as a whole word) as if it were tagged. Off by default; needs the bot's Message Content intent.
         allow_unrestricted:
           type: boolean
           description: The owner's acknowledgement that the bound thread is not sandboxed, so it can read the account. Without it the relay answers only sandboxed threads.
@@ -16992,7 +16995,7 @@ components:
         updated_at:
           type: string
           format: date-time
-      required: [id, bot_id, chat_id, guild_id, channel_id, guild_name, channel_name, inbound_enabled, allow_user_ids, deny_user_ids, answer_agents, allow_unrestricted, status, created_at, updated_at]
+      required: [id, bot_id, chat_id, guild_id, channel_id, guild_name, channel_name, inbound_enabled, allow_user_ids, deny_user_ids, answer_agents, answer_name, allow_unrestricted, status, created_at, updated_at]
 
     DiscordBindingCreateRequest:
       type: object
@@ -17026,6 +17029,9 @@ components:
         answer_agents:
           type: boolean
           default: false
+        answer_name:
+          type: boolean
+          default: false
         allow_unrestricted:
           type: boolean
           description: Acknowledge binding an existing thread that is not sandboxed
@@ -17052,6 +17058,8 @@ components:
         guild_name:
           type: string
         answer_agents:
+          type: boolean
+        answer_name:
           type: boolean
         allow_unrestricted:
           type: boolean

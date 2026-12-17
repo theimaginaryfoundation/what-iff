@@ -90,6 +90,9 @@ type DiscordBinding struct {
 	// AnswerAgents lets other bots (other personas' among them) start turns, within the
 	// relay's loop guard (docs/adr/0x031).
 	AnswerAgents bool `json:"answer_agents"`
+	// AnswerName lets a message that names the bot (its username, server nickname or
+	// persona's name) start a turn, like a tag. Needs the bot's Message Content intent.
+	AnswerName bool `json:"answer_name"`
 	// AllowUnrestricted is the owner's stored acknowledgement that the bound thread
 	// is not sandboxed. Without it the relay answers only sandboxed threads.
 	AllowUnrestricted bool `json:"allow_unrestricted"`
@@ -114,6 +117,7 @@ type DiscordBindingCreate struct {
 	AllowUserIDs   []string
 	DenyUserIDs    []string
 	AnswerAgents   bool
+	AnswerName     bool
 	// AllowUnrestricted records the acknowledgement for a thread that is not sandboxed.
 	AllowUnrestricted bool
 }
@@ -127,6 +131,7 @@ type DiscordBindingPatch struct {
 	AllowUserIDs      *[]string
 	DenyUserIDs       *[]string
 	AnswerAgents      *bool
+	AnswerName        *bool
 	AllowUnrestricted *bool
 	Status            *DiscordBindingStatus
 	// LastError: a pointer to "" clears it.

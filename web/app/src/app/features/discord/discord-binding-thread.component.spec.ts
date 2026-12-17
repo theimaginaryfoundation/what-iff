@@ -18,6 +18,7 @@ const binding: DiscordBinding = {
   allow_user_ids: [],
   deny_user_ids: [],
   answer_agents: false,
+  answer_name: false,
   allow_unrestricted: false,
   chat_sandboxed: false,
   status: 'active',
