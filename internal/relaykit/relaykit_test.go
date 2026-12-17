@@ -183,6 +183,28 @@ func TestTurnQueueBatches(t *testing.T) {
 	}
 }
 
+func TestTurnQueueEnqueueTogetherAddsAGroupAllOrNone(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	clock := newFakeClock()
+	rec := &batchRecorder{release: make(chan struct{})}
+	q := &TurnQueue[string]{Max: 2, Gather: time.Second, Clock: clock, Run: rec.run}
+	chat := uuid.New()
+
+	assert.False(t, q.EnqueueTogether(ctx, chat, nil), "an empty group adds nothing")
+	require.True(t, q.EnqueueTogether(ctx, chat, []string{"a", "b"}))
+	require.Eventually(t, func() bool { return len(rec.ran()) == 1 }, time.Second, time.Millisecond, "an idle thread runs the group at once")
+	assert.False(t, q.EnqueueTogether(ctx, chat, []string{"c", "d", "e"}), "a group past the cap is refused whole")
+	require.True(t, q.Enqueue(ctx, chat, "f"))
+	require.True(t, q.EnqueueTogether(ctx, chat, []string{"g"}), "a group joins the waiting batch of its place")
+	close(rec.release)
+	require.Eventually(t, func() bool {
+		clock.Advance(100 * time.Millisecond)
+		return len(rec.ran()) == 2
+	}, time.Second, time.Millisecond)
+	assert.Equal(t, [][]string{{"a", "b"}, {"f", "g"}}, rec.ran())
+}
+
 func TestTurnQueueGathersABurstAfterAShortTurn(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

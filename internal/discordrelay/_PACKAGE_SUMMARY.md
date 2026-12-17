@@ -10,6 +10,11 @@ It talks to Discord through a small `Discord` interface (REST via discordgo), an
 - **Inbound (`Service.HandleInbound`):** decides whether a message tags the bot (`Triggered`: an @mention, or a reply to one of its messages; webhooks and the bot itself never), or names it where the binding has `answer_name` (`NamedBy`: the bot's username, server nickname, or persona's name or synced username as a whole word, case-folded; a message that is neither is dropped before the binding is looked up, and the stored names are cached for five minutes by `storedNames`, so at most one read per bot every five minutes), answers other bots only when the binding has `answer_agents`, applies the binding's allow and deny lists (`Allowed`), and re-checks the bound thread before every tag (`threadOpen`).
   The first tag of an idle relay thread starts a turn at once; tags that arrive while it runs wait as one batch per Discord channel or thread (`relaykit.TurnQueue`, `Policy.BatchMax`) and are answered in one turn (ADR 0x031).
   Each tag is recorded once (`RecordInboundDiscordMessage`, the dedupe key) with its agent depth, and the turn starts through `plugins.TurnStarter` with the text `name (Discord, #channel): text` (`PromptText`: the bot's mention removed, line breaks kept, further lines marked by `relaykit.MessageBody`), a batch under a relay note (`relaykit.BatchPrompt`).
+- **Listening (`listen.go`):** where a binding has `listen`, an untagged message from someone the binding answers is heard (`hear`): the bot's listening channels are cached for a minute (`botCache`, shared with the names), so messages elsewhere cost no read.
+  Heard messages are kept in memory per place (at most 20, none older than `ListenTiming.Keep`), never saved unless the persona joins.
+  After a lull (`ListenTiming`: shorter when the bot posted there recently), `checkListen` re-checks the binding and thread, takes one of the day's checks (`UseDiscordListenCheck`) and asks the owner's simple background model (`plugins.BackgroundCaller`) JOIN or WAIT.
+  On JOIN the conversation runs as one batch (`TurnQueue.EnqueueTogether`, `TriggerListen`); on WAIT it stays as the next check's context.
+  A queued tag, or the bot posting in the place (`spokeIn`), clears its conversation; a listening turn never gets a notice.
 - **Batched turns (`inbound.go`):** `runInbound` re-checks the binding, records each tag, builds the prompt and waits for the reply.
 - **Loop guard (`guardBatch`):** gives each tag its agent depth from the binding's newest inbound link (`LastInboundDiscordLink`), drops bot tags past the cap, adds the wrap-up note near it, and rate-limits bot-started turns (`relaykit.LoopGuard`).
   A bot tag past the cap is dropped before it is queued (`LoopGuard.Closed`), and a failed read of the previous link counts as the chain at its cap (`lastInbound`).
@@ -26,7 +31,7 @@ It talks to Discord through a small `Discord` interface (REST via discordgo), an
 
 ## Key types and entry points
 
-- `Service`, `InboundMessage` (with `BotNames`), `Triggered`, `NamedBy`, `Allowed`, `PromptText`, `SplitForDiscord`.
+- `Service` (with `Background` and `Listening`), `ListenTiming`, `InboundMessage` (with `BotNames`), `Triggered`, `NamedBy`, `TriggerListen`, `Allowed`, `PromptText`, `SplitForDiscord`.
 - `Discord` and `REST` (`NewREST`), `InviteURL`, `ErrInvalidToken`, `ErrNoAccess`.
 - `RegisterRelayThreadDisabledTool` (forwarding), `TurnSource`, `ThreadDeletedError`.
 - Subpackage `gateway`: the Gateway connections (see its summary).
@@ -34,7 +39,7 @@ It talks to Discord through a small `Discord` interface (REST via discordgo), an
 ## Dependencies
 
 - **Inbound:** `internal/discordplugin` builds the `Service` and wires it to the gateway and the reply hook.
-- **Outbound:** `internal/models`, `internal/plugins` (turn starter, attachment ingester), `internal/replyhook` (`Event`), `internal/relaykit` (turn queue, reply bookkeeping, busy throttle, speaker labels, allow lists, public-address guard), `internal/agent/tools` (tool names for the defaults), `github.com/bwmarrin/discordgo`, `zap`.
+- **Outbound:** `internal/models`, `internal/plugins` (turn starter, attachment ingester, background caller), `internal/replyhook` (`Event`), `internal/relaykit` (turn queue, reply bookkeeping, busy throttle, speaker labels, allow lists, public-address guard), `internal/agent/tools` (tool names for the defaults), `github.com/bwmarrin/discordgo`, `zap`.
 
 ## Non-obvious decisions
 
