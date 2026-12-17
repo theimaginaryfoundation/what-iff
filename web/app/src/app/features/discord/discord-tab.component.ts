@@ -199,6 +199,18 @@ interface AccessDraft {
                 >
                   Check again
                 </button>
+              } @else if (!bot.message_content) {
+                <!-- Message Content switched on in the Developer Portal after the bot was added: re-read it,
+                     so the channels can offer Answer to its name. -->
+                <button
+                  class="rounded-lg border border-gray-300 px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50 dark:border-gray-600 dark:text-gray-200 dark:hover:bg-gray-700"
+                  [disabled]="busy()"
+                  (click)="checkAgain(bot)"
+                  title="Turned on Message Content Intent in the Discord developer portal? Check it here to let channels answer to the bot's name."
+                  data-testid="discord-bot-check-message-content"
+                >
+                  Check Message Content
+                </button>
               }
               <button
                 class="rounded-lg border border-gray-300 px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50 dark:border-gray-600 dark:text-gray-200 dark:hover:bg-gray-700"

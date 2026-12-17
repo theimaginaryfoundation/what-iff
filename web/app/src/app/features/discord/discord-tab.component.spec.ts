@@ -285,6 +285,16 @@ describe('DiscordTabComponent', () => {
     expect(discord['updateBinding']).toHaveBeenCalledWith('b1', { answer_name: true });
   });
 
+  it('re-reads Message Content for a bot that does not have it yet', async () => {
+    const fixture = await create([binding], [{ ...bot, message_content: false }]);
+    const button = (fixture.nativeElement as HTMLElement).querySelector(
+      '[data-testid=discord-bot-check-message-content]',
+    ) as HTMLButtonElement;
+    button.click();
+    await settle();
+    expect(discord['updateBot']).toHaveBeenCalledWith('bot1', { refresh: true });
+  });
+
   it('answers other bots only once the owner turns it on', async () => {
     const fixture = await create();
     const box = (fixture.nativeElement as HTMLElement).querySelector('[data-testid=discord-binding-agents]') as HTMLInputElement;
