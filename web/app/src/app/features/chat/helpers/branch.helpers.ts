@@ -43,10 +43,15 @@ export function branchPlanFor(message: Pick<ChatMessage, 'id' | 'origin' | 'mess
   return { request: { message_id: message.id, include_message: true }, draft: null };
 }
 
-/** Banner copy for a branch thread, or null for an original thread. */
+/**
+ * Banner copy for a branch thread, or null for an original thread. A branch that starts from a
+ * checkpoint summary did not copy the parent's earlier messages, so the banner says they are
+ * summarized rather than leaving the thread looking like it starts mid-conversation.
+ */
 export function branchBannerText(lineage: ChatLineage | null | undefined): string | null {
   const parent = lineage?.parent;
   if (!parent) return null;
   if (parent.deleted || !parent.name?.trim()) return 'Branched from a thread that has since been deleted';
-  return `Branched from “${parent.name.trim()}”`;
+  const text = `Branched from “${parent.name.trim()}”`;
+  return parent.earlier_messages_summarized ? `${text} · earlier messages are summarized` : text;
 }

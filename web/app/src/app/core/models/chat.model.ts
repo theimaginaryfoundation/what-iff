@@ -76,9 +76,19 @@ export interface ForkChatRequest {
   name?: string;
 }
 
+/**
+ * Where a branch's context comes from (ADR 0x063). `checkpoint`: older turns are in its summary and
+ * were not copied. `thread_start`: everything from the start of the thread was copied, no summary.
+ * `full_prefix`: the parent had no usable checkpoint log, so the whole prefix was copied.
+ */
+export type ForkContextSource = 'checkpoint' | 'thread_start' | 'full_prefix';
+
 export interface ForkChatResponse {
   chat: Chat;
   copied_messages: number;
+  context_from: ForkContextSource;
+  /** The parent message the copy starts at; absent when nothing was copied. */
+  copied_from_message_id?: string;
 }
 
 /** A thread branched directly off another thread. */
@@ -98,6 +108,8 @@ export interface ChatLineage {
     /** Empty when the parent was deleted. */
     name?: string;
     deleted: boolean;
+    /** The branch left out the parent's earliest messages: they reach it only through its summary. */
+    earlier_messages_summarized?: boolean;
   } | null;
   branches: ChatBranchSummary[];
 }

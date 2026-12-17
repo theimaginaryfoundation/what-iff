@@ -48,6 +48,11 @@ describe('branchBannerText', () => {
             .toBe('Branched from “Trip”');
     });
 
+    it('says when earlier messages are summarized rather than copied', () => {
+        expect(branchBannerText({ parent: { id: 'p', name: 'Trip', deleted: false, earlier_messages_summarized: true }, branches: [] }))
+            .toBe('Branched from “Trip” · earlier messages are summarized');
+    });
+
     it('explains a deleted parent', () => {
         expect(branchBannerText({ parent: { id: 'p', deleted: true }, branches: [] }))
             .toContain('deleted');

@@ -472,6 +472,18 @@ describe('ChatPageComponent', () => {
         expect(router.navigate).toHaveBeenCalledWith(['/chat', 'parent-1'], { queryParams: { focus: 'msg-9' } });
     });
 
+    it('says when the branch summarizes the earlier messages instead of copying them', () => {
+        chatService.getChatLineage.mockReturnValue(of({
+            parent: { id: 'parent-1', message_id: 'msg-9', name: 'Trip plans', deleted: false, earlier_messages_summarized: true },
+            branches: [],
+        }));
+        fixture.detectChanges();
+
+        const bar = fixture.nativeElement.querySelector('.chat-page__branch-bar') as HTMLElement;
+        expect(bar.textContent).toContain('Branched from “Trip plans” · earlier messages are summarized');
+        expect(bar.querySelector('.chat-page__branch-link')).not.toBeNull();
+    });
+
     it('renders a deleted-parent banner without a link', () => {
         chatService.getChatLineage.mockReturnValue(of({
             parent: { id: 'parent-1', deleted: true },
