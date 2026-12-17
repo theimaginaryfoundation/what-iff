@@ -76,6 +76,7 @@ Provider-neutral function tool catalog plus concrete tool implementations, JSON 
 | `FunctionToolDefinition` | Catalog metadata, including optional human-facing description and user-toggleable/default flags. |
 | `FunctionToolCatalog` / `AgentFunctionToolSpecs` / `UserToggleableFunctionToolSpecs` | Ordered static catalog projections used by agent/tool metadata assembly. |
 | `LoadableFunctionToolNames` | The catalog tools marked `Loadable` (sent to the model only after `load_tools`), each with a one-line summary for the developer context. |
+| `ToolGroup` (`Group` on a catalog entry) | Which section of the thread Tools panel a user-toggleable tool is listed under (memory, files, activities, automation, setup, system); a tool without one lands under "Other". |
 | `ToolRequiresApproval` / `ApprovalRequiredToolNames` | The catalog tools marked `RequiresApproval`, which run only through the agent's approval gate (ADR 0x042 enforced approvals). |
 | `RecallTool`, `NewVectorStoreMemoryTool`, `NewScratchpadTool` | Wired from `internal/agent` when building tool lists. |
 | `OpenAIToolUnionParam` | Builds `responses.ToolUnionParam` from a spec. |
