@@ -14,7 +14,6 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/relaykit"
 	"github.com/theimaginaryfoundation/what-iff/internal/replyhook"
 	"go.uber.org/zap"
-	"golang.org/x/sync/singleflight"
 )
 
 // Store is the storage the relay needs (the datastore satisfies it).
@@ -130,17 +129,7 @@ type Service struct {
 	busy relaykit.Throttle
 	// botNames caches each bot's stored names for the name trigger (storedNames), so reading
 	// them costs at most one database read per bot every botNamesTTL.
-	botNamesMu sync.Mutex
-	botNames   map[uuid.UUID]cachedNames
-	// botNamesRead makes the messages that find a bot's names cold or expired at the same moment
-	// share one read: the gateway hands messages over concurrently.
-	botNamesRead singleflight.Group
-}
-
-type cachedNames struct {
-	names []string
-	// expires is when the names are read again.
-	expires time.Time
+	botNames *botCache[[]string]
 }
 
 type inboundWork struct {
@@ -175,6 +164,7 @@ func (s *Service) setDefaults() {
 	if s.RetryBackoff <= 0 {
 		s.RetryBackoff = 2 * time.Second
 	}
+	s.botNames = &botCache[[]string]{ttl: botNamesTTL, retry: botNamesRetry, read: s.Store.DiscordBotNames, what: "the bot's names for the name trigger"}
 	s.turns.Max = s.Policy.BatchMax
 	s.turns.Place = func(w inboundWork) string { return w.target.Binding.ID.String() + "/" + w.msg.ChannelID }
 	s.turns.Run = s.runInbound
@@ -245,46 +235,7 @@ func (s *Service) HandleInbound(ctx context.Context, botID uuid.UUID, botUserID 
 // (or none) so the trigger carries on with the bot's other names, and is tried again after
 // botNamesRetry.
 func (s *Service) storedNames(ctx context.Context, botID uuid.UUID) []string {
-	if names, ok := s.freshNames(botID); ok {
-		return names
-	}
-	names, _, _ := s.botNamesRead.Do(botID.String(), func() (any, error) {
-		// Another message may have refreshed the names while this one waited for its turn.
-		if names, ok := s.freshNames(botID); ok {
-			return names, nil
-		}
-		s.botNamesMu.Lock()
-		before := s.botNames[botID].names
-		s.botNamesMu.Unlock()
-		names, err := s.Store.DiscordBotNames(ctx, botID)
-		expires := time.Now().Add(botNamesTTL)
-		if err != nil {
-			s.Logger.Warn("discord relay: read the bot's names for the name trigger", zap.String("bot_id", botID.String()), zap.Error(err))
-			names, expires = before, time.Now().Add(botNamesRetry)
-		}
-		s.botNamesMu.Lock()
-		if s.botNames == nil {
-			s.botNames = map[uuid.UUID]cachedNames{}
-		}
-		s.botNames[botID] = cachedNames{names: names, expires: expires}
-		s.botNamesMu.Unlock()
-		return names, nil
-	})
-	// The shared call never fails (a failed read is handled inside it), and a nil result is a
-	// bot with no stored names: the comma-ok form keeps either from ever panicking here.
-	stored, _ := names.([]string)
-	return stored
-}
-
-// freshNames is botID's cached names while they have not expired.
-func (s *Service) freshNames(botID uuid.UUID) ([]string, bool) {
-	s.botNamesMu.Lock()
-	defer s.botNamesMu.Unlock()
-	cached, ok := s.botNames[botID]
-	if !ok || !time.Now().Before(cached.expires) {
-		return nil, false
-	}
-	return cached.names, true
+	return s.botNames.get(ctx, botID, s.Logger)
 }
 
 // refreshChannelName records the bound channel's current name when a message carries one that
