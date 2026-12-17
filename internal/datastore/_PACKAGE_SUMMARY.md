@@ -325,6 +325,7 @@ Application **repository layer** over Ent: CRUD, ownership checks, pagination, v
   `UpsertChatSummaryMemory` marks a relay thread's summary (Discord, Buzz or Slack) external, and it stays so.
   `ListMemories` filters by `MemoryFilters.Provenance`, `UpdateMemory` accepts a provenance patch (the owner confirming a memory), and memory export/import carry both fields (the `user` default is not written).
 - **Discord relay (`discord.go`):** bots (token encrypted with the MCP token helper), bindings, message links and pending posts.
+  A binding's `answer_name` lets naming the bot start a turn; `DiscordBotPersonaName` gives the relay the persona's name for it.
   Methods taking a userID are owner-scoped; the relay's own (`FindDiscordBindingTarget`, `GetDiscordBindingTarget`, `ListActiveDiscordBotCredentials`, link and pending-post bookkeeping) act for the owner recorded on the bot.
   `IsExternalRelayChat` (any chat bound by one of the user's Discord bots, Buzz identities or Slack apps) and `ExternalSpeakerForMessage` (the Discord, Buzz or Slack authors of a saved message, "alice, bob" for a batched turn) back memory provenance in the agent; `RelayPlatformForChat` names the platform for the extraction note.
   For every relay (ADR 0x031): inbound links record an `agent_depth`, `LastInbound…Link` returns a binding's newest one within the loop guard's window, `FindInbound…Link` returns the newest link of a batched turn's message, and `RenameDiscordChannel` / `RenameBuzzChannel` / `RenameSlackChannel` record a channel's new name when it changed.

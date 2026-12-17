@@ -103,8 +103,7 @@ interface AccessDraft {
           </li>
           <li>On its <strong>Bot</strong> page, choose <strong>Reset Token</strong> and copy the token.</li>
           <li>
-            Optional: on the same page, switch on <strong>Message Content Intent</strong>. It is not needed for tags and replies, only for
-            future triggers.
+            Optional: on the same page, switch on <strong>Message Content Intent</strong>. It is not needed for tags and replies, only for answering to its name.
           </li>
           <li>Choose the persona and paste the token below. We check it with Discord and store it encrypted.</li>
         </ol>
