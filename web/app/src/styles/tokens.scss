@@ -36,6 +36,8 @@
 //     dark #fff/#4338CA ~ 7.9:1 (AAA)
 //   - --cta-text on --cta (#fff/#4F46E5)          ~ 8.6:1 (AAA)
 //   - --focus-ring on --bg-base / --bg-card       >= 3:1   (AA UI)
+//   - --bookmark-edge on --bg-base / --bg-card     >= 4.0:1 light (outline of the saved-bookmark icon; the
+//     --bookmark-gold fill alone is 2:1 on light), --bookmark-gold 8.1:1 on dark
 //
 // Phase 17 will enforce these in CI via @axe-core/playwright.
 

@@ -1526,7 +1526,7 @@ export class VolumeIconComponent {
   standalone: true,
   changeDetection: ChangeDetectionStrategy.Eager,
   template: `
-    <svg [attr.width]="size()" [attr.height]="size()" viewBox="0 0 24 24" [attr.fill]="filled() ? 'currentColor' : 'none'" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+    <svg [attr.width]="size()" [attr.height]="size()" viewBox="0 0 24 24" [attr.fill]="filled() ? 'currentColor' : 'none'" stroke="currentColor" [attr.stroke-width]="edge() ? 1.6 : 2" [style.stroke]="edge()" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
       <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/>
     </svg>
   `,
@@ -1534,6 +1534,8 @@ export class VolumeIconComponent {
 export class BookmarkIconComponent {
   readonly size = input(16);
   readonly filled = input(false);
+  /** A CSS colour for the outline, when it should differ from the fill (the saved-bookmark yellow). */
+  readonly edge = input<string | null>(null);
 }
 
 @Component({

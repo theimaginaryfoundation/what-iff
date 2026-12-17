@@ -20,6 +20,10 @@
   --border: #D1D5DB;
   --border-hover: rgba(140, 135, 255, 0.25);
   --focus-ring: #8C87FF;
+  // Saved-bookmark yellow (icon fill, bar beside the message) and the outline that keeps it visible
+  // on light surfaces: the yellow alone is 2:1 on white, the outline 4.4:1 on white, 4.0:1 on --bg-base.
+  --bookmark-gold: #E0A53A;
+  --bookmark-edge: #A86A00;
 
   // Text
   --text-primary: #111827;
@@ -102,6 +106,9 @@
   --border: #374151;
   --border-hover: rgba(140, 135, 255, 0.25);
   --focus-ring: #8C87FF;
+  // Saved-bookmark yellow, 8.1:1 on --bg-base. No separate outline needed on dark surfaces.
+  --bookmark-gold: #E0A53A;
+  --bookmark-edge: #E0A53A;
 
   // Text
   --text-primary: #F9FAFB;

@@ -31,7 +31,7 @@ import { TooltipDirective } from '../../../../shared/ui/tooltip/tooltip.directiv
           placement="bottom"
           #trigger
         >
-          <ui-bookmark-icon [size]="14" [filled]="true" />
+          <ui-bookmark-icon [size]="14" [filled]="true" edge="var(--bookmark-edge)" />
           <span>{{ bookmarks().length }}</span>
         </button>
 
@@ -75,7 +75,7 @@ import { TooltipDirective } from '../../../../shared/ui/tooltip/tooltip.directiv
                     placement="left"
                     (click)="toggleRemoval(b, $event)"
                   >
-                    <ui-bookmark-icon [size]="13" [filled]="!isPending(b.id)" />
+                    <ui-bookmark-icon [size]="13" [filled]="!isPending(b.id)" [edge]="isPending(b.id) ? null : 'var(--bookmark-edge)'" />
                   </button>
                 </li>
               }
@@ -89,15 +89,14 @@ import { TooltipDirective } from '../../../../shared/ui/tooltip/tooltip.directiv
     }
   `,
   styles: [`
-    :host { --bookmark-gold: #e0a53a; }
     .tb { position: relative; display: inline-flex; }
 
     .tb__btn {
       align-items: center;
       background: transparent;
-      border: 1px solid color-mix(in srgb, var(--bookmark-gold) 45%, var(--color-border-base));
+      border: 1px solid color-mix(in srgb, var(--bookmark-edge) 55%, var(--color-border-base));
       border-radius: 0.5rem;
-      color: var(--bookmark-gold);
+      color: var(--color-text-secondary);
       cursor: pointer;
       display: inline-flex;
       font-size: 0.7rem;
@@ -105,13 +104,14 @@ import { TooltipDirective } from '../../../../shared/ui/tooltip/tooltip.directiv
       gap: 0.25rem;
       padding: 0.25rem 0.45rem;
     }
+    .tb__btn ui-bookmark-icon { color: var(--bookmark-gold); }
     .tb__btn--open,
     .tb__btn:hover { background: color-mix(in srgb, var(--bookmark-gold) 14%, transparent); }
 
     .tb__backdrop { inset: 0; position: fixed; z-index: 40; }
 
     .tb__panel {
-      background: var(--color-surface-raised, var(--color-surface-base));
+      background: var(--color-surface-elevated);
       border: 1px solid var(--color-border-base);
       border-radius: 0.6rem;
       box-shadow: 0 12px 32px rgba(0, 0, 0, 0.28);

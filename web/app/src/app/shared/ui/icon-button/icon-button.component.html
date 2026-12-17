@@ -1,3 +1,14 @@
-<button type="button" [attr.aria-label]="ariaLabel()" [disabled]="disabled()" [class]="buttonClass()" (click)="onClick($event)" (keydown)="onKeydown($event)">
+<button
+  type="button"
+  [attr.aria-label]="ariaLabel()"
+  [attr.aria-pressed]="pressed()"
+  [attr.aria-expanded]="expanded()"
+  [attr.aria-controls]="controls()"
+  [attr.tabindex]="tabIndex()"
+  [disabled]="disabled()"
+  [class]="buttonClass()"
+  (click)="onClick($event)"
+  (keydown)="onKeydown($event)"
+>
   <ng-content />
 </button>

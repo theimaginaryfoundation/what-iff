@@ -217,8 +217,6 @@ function jobChip(run: JobRun, liveLabel: string | null): JobChip {
         display: block;
         max-width: 100%;
         min-width: 0;
-        /* Bookmark accent; a warm gold that reads on both light and dark surfaces. */
-        --bookmark-gold: #e0a53a;
       }
 
       .bubble {
@@ -500,6 +498,10 @@ function jobChip(run: JobRun, liveLabel: string | null): JobChip {
       /* No hover on touch screens, so keep the row visible there. */
       @media (hover: none) {
         .bubble__actions { opacity: 1; }
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        .bubble__actions { transition: none; }
       }
 
       .bubble__job {

@@ -112,7 +112,7 @@ describe('MessageBubbleComponent', () => {
     fixture.componentRef.setInput('displayContent', 'Hi');
     fixture.detectChanges();
 
-    (fixture.nativeElement.querySelector('.bubble__more') as HTMLButtonElement).click();
+    (fixture.nativeElement.querySelector('.bubble__more button') as HTMLButtonElement).click();
     fixture.detectChanges();
     const hint = fixture.nativeElement.querySelector('.bubble__hint');
     expect(hint?.textContent?.trim()).toBe('[claude-sonnet:Focus]');
@@ -312,7 +312,7 @@ describe('MessageBubbleComponent', () => {
     const spy = vi.fn().mockName('copy');
     fixture.componentInstance.copy.subscribe(spy);
 
-    const copyBtn = fixture.nativeElement.querySelector('.bubble__copy') as HTMLButtonElement;
+    const copyBtn = fixture.nativeElement.querySelector('.bubble__copy button') as HTMLButtonElement;
     copyBtn.click();
 
     expect(fixture.nativeElement.querySelector('article').getAttribute('aria-label')).toBe('User message');
@@ -339,7 +339,7 @@ describe('MessageBubbleComponent', () => {
 
     const spy = vi.fn().mockName('showContext');
     fixture.componentInstance.showContext.subscribe(spy);
-    const btn = fixture.nativeElement.querySelector('.bubble__context') as HTMLButtonElement;
+    const btn = fixture.nativeElement.querySelector('.bubble__context button') as HTMLButtonElement;
     expect(btn).toBeTruthy();
     btn.click();
     expect(spy).toHaveBeenCalled();
@@ -353,7 +353,7 @@ describe('MessageBubbleComponent', () => {
 
     const spy = vi.fn().mockName('rerun');
     fixture.componentInstance.rerun.subscribe(spy);
-    (fixture.nativeElement.querySelector('.bubble__more') as HTMLButtonElement).click();
+    (fixture.nativeElement.querySelector('.bubble__more button') as HTMLButtonElement).click();
     fixture.detectChanges();
     expect(fixture.nativeElement.querySelector('.bubble__timestamp')).toBeTruthy();
     (fixture.nativeElement.querySelector('.bubble__rerun') as HTMLButtonElement).click();
@@ -534,7 +534,7 @@ describe('MessageBubbleComponent', () => {
       const copied = vi.fn();
       fixture.componentInstance.copy.subscribe(copied);
 
-      (fixture.nativeElement.querySelector('.bubble__copy') as HTMLButtonElement).click();
+      (fixture.nativeElement.querySelector('.bubble__copy button') as HTMLButtonElement).click();
 
       expect(copied).toHaveBeenCalledWith(saved);
       expect(copied.mock.calls[0][0].message).toBe(narration + answer);

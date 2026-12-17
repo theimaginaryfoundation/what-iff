@@ -73,6 +73,9 @@ function respond(req: HttpRequest<unknown>): unknown {
     return { user_id: 'preview-user', default_model_id: PREVIEW_MODELS[0].id, default_personality_id: personality.id, favorite_model_ids: [] };
   }
   if (root === 'model') return PREVIEW_MODELS;
+  if (root === 'utility-models') return { accounts_choose: false, roles: [] };
+  // Lists the app reads as arrays, not pages. Anything else unknown below answers with a page or {}.
+  if (root === 'speech' || root === 'background-notices') return [];
   if (root === 'provider-access') return { keys_from: 'deployment', providers: ['openai'], custom_addresses: false };
   if (root === 'personality') {
     if (!id) return page([personality]);
@@ -112,7 +115,7 @@ function respond(req: HttpRequest<unknown>): unknown {
         .map(m => ({ id: m.id, origin: m.origin, snippet: m.message.replace(/[*`_#]/g, '').slice(0, 80), sent_at: m.sent_at }));
     }
     if (child === 'context') return { chat_id: id, active_scratchpad: '', summary: 'Sample summary for the UI preview.' };
-    if (child === 'mcp-servers' || child === 'available-mcp-servers' || child === 'loaded-skills') return [];
+    if (child === 'mcp-servers' || child === 'available-mcp-servers' || child === 'loaded-skills' || child === 'expression-runs') return [];
   }
 
   return read ? page([]) : {};
