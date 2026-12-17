@@ -404,6 +404,9 @@ func (h *Handler) fail(w http.ResponseWriter, err error, msg string) {
 	case errors.Is(err, datastore.ErrSlackAppExists):
 		handlerutils.RespondWithError(w, h.Logger, http.StatusConflict, handlerutils.CodeNotSet,
 			"That Slack app is already connected, or the persona already has an app in that workspace.", nil)
+	case errors.Is(err, datastore.ErrDiscordDMThreadExclusive):
+		handlerutils.RespondWithError(w, h.Logger, http.StatusConflict, handlerutils.CodeNotSet,
+			"That thread holds a Discord bot's private DMs, so no channel can be connected to it. Pick another thread.", nil)
 	case errors.Is(err, datastore.ErrSlackBindingExists):
 		handlerutils.RespondWithError(w, h.Logger, http.StatusConflict, handlerutils.CodeNotSet,
 			"That channel is already connected for this app.", nil)

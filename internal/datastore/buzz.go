@@ -435,6 +435,10 @@ func (d *Datastore) CreateBuzzBinding(ctx context.Context, userID, communityID u
 	if err := d.requireOwnedChat(ctx, userID, in.ChatID); err != nil {
 		return nil, err
 	}
+	// A Discord DM thread is never shared with another relay (requireThreadFreeFor).
+	if err := requireThreadFreeFor(ctx, d.dbClient, in.ChatID, false, uuid.Nil); err != nil {
+		return nil, err
+	}
 	row, err := d.dbClient.BuzzBinding.Create().
 		SetCommunityID(communityID).
 		SetChatID(in.ChatID).
@@ -519,6 +523,9 @@ func (d *Datastore) UpdateBuzzBinding(ctx context.Context, userID, id uuid.UUID,
 	}
 	if p.ChatID != nil {
 		if err := d.requireOwnedChat(ctx, userID, *p.ChatID); err != nil {
+			return nil, err
+		}
+		if err := requireThreadFreeFor(ctx, d.dbClient, *p.ChatID, false, uuid.Nil); err != nil {
 			return nil, err
 		}
 	}
@@ -1011,7 +1018,8 @@ func (d *Datastore) buzzSpeakerForTurn(ctx context.Context, userID, chatID, chat
 }
 
 // RelayPlatformForChat names the platform a relay thread is relayed from ("Discord", "Buzz",
-// "Slack"), or "" for an ordinary chat. It picks the wording of the memory extraction note.
+// "Slack", or "Discord DM" for the owner's own DMs with a bot), or "" for an ordinary chat. It
+// picks the wording of the memory extraction note.
 func (d *Datastore) RelayPlatformForChat(ctx context.Context, userID, chatID uuid.UUID) (string, error) {
 	if chatID == uuid.Nil {
 		return "", nil
@@ -1019,7 +1027,7 @@ func (d *Datastore) RelayPlatformForChat(ctx context.Context, userID, chatID uui
 	for _, p := range []struct {
 		name  string
 		bound func(context.Context, *ent.Client, uuid.UUID, uuid.UUID) (bool, error)
-	}{{"Buzz", externalBuzzChat}, {"Slack", externalSlackChat}, {"Discord", externalDiscordChat}} {
+	}{{"Buzz", externalBuzzChat}, {"Slack", externalSlackChat}, {models.RelayPlatformDiscordDM, externalDiscordDMChat}, {"Discord", externalDiscordChat}} {
 		ok, err := p.bound(ctx, d.dbClient, userID, chatID)
 		if err != nil {
 			return "", err

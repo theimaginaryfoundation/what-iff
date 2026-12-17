@@ -1463,6 +1463,53 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/discord/bots/{id}/dm-link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["DiscordBotID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start linking the owner's DMs with the bot
+         * @description Returns a one-time code that works for ten minutes. The owner sends it to the bot in a Discord DM, and that DM is then bound (a binding of kind dm) to a new sandboxed relay thread that answers only the Discord user who sent the code. The code is returned only here; the server keeps its hash. Starting again replaces an earlier code. 409 while the bot's DMs are linked: remove the dm binding to unlink first.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: components["parameters"]["DiscordBotID"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Link started */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["DiscordDMLink"];
+                    };
+                };
+                401: components["responses"]["DiscordUnauthorized"];
+                404: components["responses"]["DiscordNotFound"];
+                409: components["responses"]["DiscordConflict"];
+                500: components["responses"]["DiscordServerError"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/discord/bots/{id}/guilds": {
         parameters: {
             query?: never;
@@ -20755,10 +20802,21 @@ export interface components {
             last_error?: string;
             /** @description Link that adds the bot to a server with the permissions the relay needs */
             invite_url: string;
+            /**
+             * Format: date-time
+             * @description When the pending DM link code stops working; absent when no link is pending
+             */
+            dm_link_expires_at?: string;
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */
             updated_at: string;
+        };
+        /** @description A started DM link. The owner sends the code to the bot in a Discord DM before it expires. */
+        DiscordDMLink: {
+            code: string;
+            /** Format: date-time */
+            expires_at: string;
         };
         DiscordBotCreateRequest: {
             /** Format: uuid */
@@ -20774,7 +20832,7 @@ export interface components {
             /** @description Pause (false) or resume (true) the bot */
             enabled?: boolean;
         };
-        /** @description One Discord channel, seen by one bot, bound to a relay thread. */
+        /** @description One Discord channel, seen by one bot, bound to a relay thread. A binding of kind dm is the bot's DMs with its owner. */
         DiscordBinding: {
             /** Format: uuid */
             id: string;
@@ -20782,6 +20840,12 @@ export interface components {
             bot_id: string;
             /** Format: uuid */
             chat_id: string;
+            /**
+             * @description A server channel, or the bot's DMs with its owner (linked with a code from POST /discord/bots/{id}/dm-link)
+             * @enum {string}
+             */
+            kind: "channel" | "dm";
+            /** @description The server; empty for a dm binding */
             guild_id: string;
             channel_id: string;
             guild_name: string;
@@ -21785,7 +21849,7 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
-        /** @description The personality already has a bot, the bot is already connected, or the channel is already bound for this bot */
+        /** @description The personality already has a bot, the bot is already connected, the channel is already bound for this bot, or the bot's DMs are already linked */
         DiscordConflict: {
             headers: {
                 [name: string]: unknown;

@@ -89,8 +89,8 @@ You can also just ask: in any of that personality's threads, say something like 
 
 Each connected channel appears on the bot's card with its status and a few handy controls.
 
-![A bot card for Vix showing Active status and buttons for Invite to a server, Use persona's name and portrait, Replace token, Pause and Remove, with the connected channel #book-club · Night Owls marked Connected and Sandboxed thread, an Answer when tagged checkbox, a Disconnect button, and the expanded Who can tag Vix here section with two allowed user ids](images/discord/bot-and-channel@2x.png)
-*A bot with one connected channel, and its allow list open.*
+![A bot card for Vix showing Active status and buttons for Invite to a server, Use persona's name and portrait, Replace token, Pause and Remove, a Direct messages section saying the DMs are linked and to which Discord user ID, with Open DM thread and Unlink DMs, and the connected channel #book-club · Night Owls marked Connected and Sandboxed thread, an Answer when tagged checkbox, a Disconnect button, and the expanded Who can tag Vix here section with two allowed user ids](images/discord/bot-and-channel@2x.png)
+*A bot with its DMs linked and one connected channel, its allow list open.*
 
 - **Who can tag &lt;bot> here** holds the **Allow** and **Deny** lists. An empty allow list means anyone in the channel; deny always wins.
 - **Answer when tagged**, when unticked, turns the channel into "post only": your personality can still post there from the app, but it won't answer tags.
@@ -116,6 +116,25 @@ WhatIff makes this a deliberate choice: you'll see a warning, and you have to ti
 *Choosing an ordinary thread asks you to acknowledge what that opens up.*
 
 The same goes if you turn off the sandbox on a relay thread later. Tags in that channel pause until you either acknowledge it on the Discord tab, or use **Move to another thread** to give the channel a fresh sandboxed thread. Moving is almost always the better choice.
+
+## <a id="dms"></a>Talking to It in Your DMs
+
+You can also talk with your personality one-on-one, in Discord DMs. Only you can: anyone else who DMs the bot gets no answer at all.
+
+1. On the bot's card, under **Direct messages**, select **Link my DMs**. WhatIff shows a one-time code that works for ten minutes. **Copy** puts it on your clipboard. (The bot has to be connected: if it's paused, or its card asks you to fix something, do that first.)
+2. In Discord, open a DM with the bot (select its name in a server you both share, then **Message**) and send it the code. Discord only lets you DM a bot you share a server with.
+3. Wait for the bot to answer "Linked. Messages here now reach me." before you send anything else: a message sent while it's linking isn't answered. Back in WhatIff, select **I sent it**, and the card shows your DMs as linked, with the Discord user ID they're linked to. If that ID isn't yours, select **Unlink DMs** straight away.
+
+![The Direct messages section of a bot card, asking you to send the code to Vix in a Discord DM before a set time, with the code, a Copy button, and I sent it and New code buttons](images/discord/dm-link@2x.png)
+*The code to send. It works once, for ten minutes.*
+
+From then on, everything you send the bot in DMs gets an answer there, with no need to tag it. The conversation is kept in its own relay thread, **Discord · DMs**, which is sandboxed like a channel's: it can't reach your memories, other conversations, scratchpad or files. Your messages in it are labelled like *sam (Discord DM): …*.
+
+Your personality remembers things from your DMs the way it does from a channel: they stay in the DM thread, and they're saved as **External** memories with your Discord name, not as something you told it in the app.
+
+The code is how WhatIff knows the Discord account is yours. It's shown only once, it works only once, and WhatIff keeps only a scrambled copy of it. Lost it, or did it run out? Select **New code**. If you leave the page while a code is waiting, the card says so when you come back, and offers a new one.
+
+To stop, select **Unlink DMs**. The DM thread stays in your thread list, and you can link again whenever you like.
 
 ## <a id="ask-owner"></a>Asking a Server Owner to Add Your Bot
 
@@ -164,7 +183,8 @@ If your channel is busy, an allow list is the easiest way to keep usage in check
 
 - **Pause** (on the bot's card) quiets the bot everywhere without removing anything. **Resume** brings it back.
 - **Disconnect** (on a channel) stops relaying that channel. The relay thread stays in your thread list.
-- **Remove** (on the bot's card) disconnects all of its channels and removes the bot from WhatIff. Relay threads stay in your list, and the Discord application itself isn't deleted.
+- **Unlink DMs** (under **Direct messages**) stops answering your DMs. The DM thread stays in your thread list.
+- **Remove** (on the bot's card) disconnects all of its channels, unlinks its DMs, and removes the bot from WhatIff. Relay threads stay in your list, and the Discord application itself isn't deleted.
 - To fully cut ties, you can also reset the token or delete the application in the Discord developer portal, and kick the bot from your server.
 
 ## Troubleshooting
@@ -178,6 +198,10 @@ If your channel is busy, an allow list is the easiest way to keep usage in check
 | "The bot cannot see that server or channel" | Check the bot is still in the server, and that the channel's permissions let it view and send messages. |
 | A channel shows **Broken** | Its relay thread was deleted, or the bot can no longer post there. Use **Move to another thread**, or fix the bot's access in Discord and select **Try again**. |
 | It doesn't answer a tag | Check **Answer when tagged** is ticked, the person isn't blocked by the allow or deny list, and the bot isn't paused. If the thread was taken out of its sandbox, tags are paused until you move or acknowledge it. |
+| The bot doesn't answer your link code | Send the code exactly as shown (capitals matter) within ten minutes, to the right bot. If it still says nothing, select **New code** and send that. |
+| "Your DMs are linked, but not answered right now" | The reason is shown under it: the DM thread was deleted, or the bot can no longer DM you (you no longer share a server, or you blocked it). Fix that and select **Try again**, or **Unlink DMs** and link again for a fresh thread. |
+| "Your DMs are linked, but paused" | The DM thread was taken out of its sandbox. Tick **I understand** to answer from it anyway, or **Unlink DMs** and link again for a fresh sandboxed thread. |
+| "Sorry, I couldn't link this conversation just now" | The code was right but the link couldn't be saved. Select **Link my DMs** again and send the new code. |
 | "That persona already has a bot" | Each personality has one bot. Use the existing one, or remove it first. |
 
 ## <a id="self-hosting"></a>Self-Hosting Notes
@@ -198,4 +222,4 @@ The same relay threads, allow lists and external memories work in [Slack](slack.
 
 ## Coming Later
 
-A few things aren't here yet: direct messages, slash commands, answering when someone mentions the personality by name, reading earlier channel history for context, following Discord edits and deletes, and bringing chosen memories or reference material into a sandboxed thread.
+A few things aren't here yet: direct messages from anyone but you, slash commands, answering when someone mentions the personality by name, reading earlier channel history for context, following Discord edits and deletes, and bringing chosen memories or reference material into a sandboxed thread.
