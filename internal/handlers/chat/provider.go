@@ -30,6 +30,7 @@ type Store interface {
 	ForkChat(ctx context.Context, userID uuid.UUID, params models.ForkChatParams) (*models.ForkChatResult, error)
 	ListChatBranches(ctx context.Context, userID, chatID uuid.UUID) ([]models.ChatBranchSummary, error)
 	GetChatName(ctx context.Context, userID, chatID uuid.UUID) (string, error)
+	BranchOmitsParentHistory(ctx context.Context, userID, branchID, parentID uuid.UUID) (bool, error)
 
 	// Related resources used by chat endpoints.
 	ListChatMessages(ctx context.Context, userID, chatID uuid.UUID, pageNum, pageSize int, filters models.ChatMessageFilters) (*models.PaginatedResponse, error)

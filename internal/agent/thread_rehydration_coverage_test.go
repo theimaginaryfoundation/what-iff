@@ -244,6 +244,23 @@ func TestEnqueueThreadRehydration_JobCreationFailureReleasesTheClaim(t *testing.
 	require.NoError(t, mock.ExpectationsWereMet())
 }
 
+// A branch is already pending when ForkChat returns, and is not imported, so the import claim would
+// never match it: EnqueueBranchRehydration goes straight to the job, and a job that cannot be created
+// leaves the branch failed rather than pending with nothing running.
+func TestEnqueueBranchRehydration_SkipsTheImportClaim(t *testing.T) {
+	t.Parallel()
+	ds, mock, cleanup := newTestDatastore(t)
+	defer cleanup()
+
+	mock.ExpectBegin().WillReturnError(errCoverageTestSentinel)                   // CreateJob, no claim first
+	mock.ExpectExec("UPDATE .*chats.*").WillReturnResult(sqlmock.NewResult(0, 1)) // mark failed
+
+	a := newTestAgent(ds)
+	userID := uuid.New()
+	a.EnqueueBranchRehydration(ctxWithUser(userID), userID, uuid.New())
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
 // --- failRehydration ---
 
 func TestFailRehydration_LogsBothFailuresWithoutPanicking(t *testing.T) {

@@ -42,13 +42,18 @@ func serveChatRoute(h *Handler, method, path, body string) *httptest.ResponseRec
 
 func TestForkChat_CreatesBranchWithDefaults(t *testing.T) {
 	t.Parallel()
-	parentID, messageID, branchID := uuid.New(), uuid.New(), uuid.New()
+	parentID, messageID, branchID, firstCopiedID := uuid.New(), uuid.New(), uuid.New(), uuid.New()
 
 	var got models.ForkChatParams
 	store := &fakeStore{
 		forkChatFn: func(_ context.Context, _ uuid.UUID, params models.ForkChatParams) (*models.ForkChatResult, error) {
 			got = params
-			return &models.ForkChatResult{Chat: &models.Chat{ID: branchID, Name: "What if: Plans"}, CopiedMessages: 4}, nil
+			return &models.ForkChatResult{
+				Chat:                &models.Chat{ID: branchID, Name: "What if: Plans"},
+				CopiedMessages:      4,
+				ContextFrom:         models.ForkContextFromCheckpoint,
+				CopiedFromMessageID: &firstCopiedID,
+			}, nil
 		},
 	}
 	agent := &fakeBranchAgent{}
@@ -67,7 +72,10 @@ func TestForkChat_CreatesBranchWithDefaults(t *testing.T) {
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
 	require.Equal(t, branchID, resp.Chat.ID)
 	require.Equal(t, 4, resp.CopiedMessages)
-	require.Empty(t, agent.chatIDs, "no rehydration when the parent checkpoint is reusable")
+	require.Equal(t, models.ForkContextFromCheckpoint, resp.ContextFrom)
+	require.Equal(t, firstCopiedID, *resp.CopiedFromMessageID)
+	require.Contains(t, rec.Body.String(), `"context_from":"checkpoint"`)
+	require.Empty(t, agent.chatIDs, "no rehydration when the branch starts from a checkpoint")
 }
 
 func TestForkChat_ExcludeMessageAndNameAndRehydration(t *testing.T) {
@@ -77,7 +85,7 @@ func TestForkChat_ExcludeMessageAndNameAndRehydration(t *testing.T) {
 	store := &fakeStore{
 		forkChatFn: func(_ context.Context, _ uuid.UUID, params models.ForkChatParams) (*models.ForkChatResult, error) {
 			got = params
-			return &models.ForkChatResult{Chat: &models.Chat{ID: branchID}, NeedsRehydration: true}, nil
+			return &models.ForkChatResult{Chat: &models.Chat{ID: branchID}, ContextFrom: models.ForkContextFullPrefix, NeedsRehydration: true}, nil
 		},
 	}
 	agent := &fakeBranchAgent{}
@@ -91,6 +99,8 @@ func TestForkChat_ExcludeMessageAndNameAndRehydration(t *testing.T) {
 	require.False(t, got.IncludeMessage)
 	require.Equal(t, "Plan B", got.Name)
 	require.Equal(t, []uuid.UUID{branchID}, agent.chatIDs)
+	require.Contains(t, rec.Body.String(), `"context_from":"full_prefix"`)
+	require.NotContains(t, rec.Body.String(), `copied_from_message_id`, "absent when nothing was copied")
 }
 
 func TestForkChat_Errors(t *testing.T) {
@@ -143,6 +153,11 @@ func TestGetChatLineage_BranchWithParentAndChildren(t *testing.T) {
 			require.Equal(t, chatID, id)
 			return []models.ChatBranchSummary{{ID: childID, Name: "What if: deeper"}}, nil
 		},
+		branchOmitsFn: func(_ context.Context, _, branch, parent uuid.UUID) (bool, error) {
+			require.Equal(t, chatID, branch)
+			require.Equal(t, parentID, parent)
+			return true, nil
+		},
 	}
 	h := NewHandler(store, zap.NewNop(), nil, HandlerConfig{})
 	rec := serveChatRoute(h, http.MethodGet, "/chat/"+chatID.String()+"/lineage", "")
@@ -155,6 +170,7 @@ func TestGetChatLineage_BranchWithParentAndChildren(t *testing.T) {
 	require.Equal(t, pivotID, *got.Parent.MessageID)
 	require.Equal(t, "Original plans", got.Parent.Name)
 	require.False(t, got.Parent.Deleted)
+	require.True(t, got.Parent.EarlierMessagesSummarized)
 	require.Len(t, got.Branches, 1)
 	require.Equal(t, childID, got.Branches[0].ID)
 }
@@ -182,6 +198,24 @@ func TestGetChatLineage_DeletedParentAndNoBranches(t *testing.T) {
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
 	require.True(t, got.Parent.Deleted)
 	require.Empty(t, got.Parent.Name)
+	require.False(t, got.Parent.EarlierMessagesSummarized, "a deleted parent can't be compared")
+}
+
+func TestGetChatLineage_CompareFailureIs500(t *testing.T) {
+	t.Parallel()
+	parentID := uuid.New()
+	store := &fakeStore{
+		getChatFn: func(context.Context, uuid.UUID, uuid.UUID) (*models.Chat, error) {
+			return &models.Chat{ID: uuid.New(), ForkedFromChatID: &parentID}, nil
+		},
+		getChatNameFn: func(context.Context, uuid.UUID, uuid.UUID) (string, error) { return "Original", nil },
+		branchOmitsFn: func(context.Context, uuid.UUID, uuid.UUID, uuid.UUID) (bool, error) {
+			return false, errors.New("boom")
+		},
+	}
+	h := NewHandler(store, zap.NewNop(), nil, HandlerConfig{})
+	rec := serveChatRoute(h, http.MethodGet, "/chat/"+uuid.NewString()+"/lineage", "")
+	require.Equal(t, http.StatusInternalServerError, rec.Code)
 }
 
 func TestGetChatLineage_RootThreadHasNullParent(t *testing.T) {

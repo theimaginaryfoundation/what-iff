@@ -6,7 +6,7 @@ import (
 	"github.com/google/uuid"
 )
 
-// ForkChatParams describes a "What if…" branch of an existing thread.
+// ForkChatParams describes a branch ("What if…") of an existing thread.
 type ForkChatParams struct {
 	ParentChatID uuid.UUID
 	// MessageID is the branch point in the parent thread.
@@ -18,14 +18,36 @@ type ForkChatParams struct {
 	Name string
 }
 
+// ForkContextSource says where a branch's context comes from (ADR 0x063).
+type ForkContextSource string
+
+const (
+	// ForkContextFromCheckpoint: the branch starts from one of the parent's checkpoint summaries
+	// and copies only the messages after that checkpoint, so older turns are summarized, not copied.
+	ForkContextFromCheckpoint ForkContextSource = "checkpoint"
+	// ForkContextFromThreadStart: the parent had too few checkpoints before the branch point, so the
+	// branch copies every message from the start of the thread and has no summary.
+	ForkContextFromThreadStart ForkContextSource = "thread_start"
+	// ForkContextFullPrefix: the parent has no usable checkpoint log (an imported, rehydrated or
+	// older thread), so the branch copies the whole prefix and either reuses the parent's summary or
+	// is summarized afresh (NeedsRehydration).
+	ForkContextFullPrefix ForkContextSource = "full_prefix"
+)
+
 // ForkChatResult is the new branch plus what the caller must do to make its context correct.
 type ForkChatResult struct {
 	Chat *Chat
 	// CopiedMessages is how many parent messages the branch starts with.
 	CopiedMessages int
-	// NeedsRehydration is true when the parent's checkpoint summary covers turns after the branch
-	// point (so it cannot be reused) or the parent is an unsummarized import. The branch is created
-	// with rehydration_state=pending and the caller must enqueue summarization of the copied prefix.
+	// ContextFrom says where the branch's context comes from; with ForkContextFromCheckpoint the
+	// turns before CopiedFromMessageID are in the branch's summary only.
+	ContextFrom ForkContextSource
+	// CopiedFromMessageID is the parent message the copy starts at; nil when nothing was copied.
+	CopiedFromMessageID *uuid.UUID
+	// NeedsRehydration is true on the full-prefix path when the parent's summary covers turns
+	// after the branch point (so it cannot be reused) or the parent is an unsummarized import. The
+	// branch is created with rehydration_state=pending and the caller must enqueue summarization of
+	// the copied prefix.
 	NeedsRehydration bool
 }
 
@@ -45,6 +67,10 @@ type ChatLineageParent struct {
 	// Name is empty and Deleted true when the parent thread no longer exists.
 	Name    string `json:"name,omitempty"`
 	Deleted bool   `json:"deleted"`
+	// EarlierMessagesSummarized is true when the branch did not copy the parent's earliest
+	// messages: they reach the branch's model only through its summary. False when the parent is
+	// gone (it can no longer be checked).
+	EarlierMessagesSummarized bool `json:"earlier_messages_summarized"`
 }
 
 // ChatLineage is a thread's place in its branch tree: where it came from and what branched off it.

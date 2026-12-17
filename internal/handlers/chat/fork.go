@@ -33,14 +33,21 @@ type forkChatRequest struct {
 }
 
 type forkChatResponse struct {
-	Chat           *models.Chat `json:"chat"`
-	CopiedMessages int          `json:"copied_messages"`
+	Chat *models.Chat `json:"chat"`
+	// CopiedMessages is how many parent messages the branch starts with.
+	CopiedMessages int `json:"copied_messages"`
+	// ContextFrom says where the branch's context comes from: "checkpoint" (older turns are in its
+	// summary, not copied), "thread_start" or "full_prefix" (everything up to the branch point).
+	ContextFrom models.ForkContextSource `json:"context_from"`
+	// CopiedFromMessageID is the parent message the copy starts at; absent when nothing was copied.
+	CopiedFromMessageID *uuid.UUID `json:"copied_from_message_id,omitempty"`
 }
 
 const maxForkNameInput = 200
 
 // ForkChat POST /chat/{id}/fork creates a "What if…" branch: a new thread sharing the parent's
-// history up to message_id, then free to diverge. Returns 201 with the branch.
+// history up to message_id, then free to diverge. Returns 201 with the branch and where its context
+// comes from (ADR 0x063: older turns may reach it only through its summary).
 func (h *Handler) ForkChat(w http.ResponseWriter, r *http.Request) {
 	userID, ok := middleware.GetUserIDFromContext(r.Context())
 	if !ok {
@@ -100,8 +107,10 @@ func (h *Handler) ForkChat(w http.ResponseWriter, r *http.Request) {
 	}
 
 	handlerutils.RespondWithJSON(w, h.logger, http.StatusCreated, forkChatResponse{
-		Chat:           result.Chat,
-		CopiedMessages: result.CopiedMessages,
+		Chat:                result.Chat,
+		CopiedMessages:      result.CopiedMessages,
+		ContextFrom:         result.ContextFrom,
+		CopiedFromMessageID: result.CopiedFromMessageID,
 	})
 }
 
@@ -147,6 +156,13 @@ func (h *Handler) GetChatLineage(w http.ResponseWriter, r *http.Request) {
 			return
 		default:
 			parent.Name = name
+			omits, err := h.ds.BranchOmitsParentHistory(r.Context(), userID, chatID, *chat.ForkedFromChatID)
+			if err != nil {
+				h.logger.Error("chat lineage: failed to compare with parent", zap.String("chat_id", chatID.String()), zap.Error(err))
+				handlerutils.RespondWithError(w, h.logger, http.StatusInternalServerError, handlerutils.CodeNotSet, "Failed to load chat lineage", err)
+				return
+			}
+			parent.EarlierMessagesSummarized = omits
 		}
 		lineage.Parent = parent
 	}

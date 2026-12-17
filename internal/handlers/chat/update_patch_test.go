@@ -45,6 +45,14 @@ type fakeStore struct {
 	forkChatFn                func(ctx context.Context, userID uuid.UUID, params models.ForkChatParams) (*models.ForkChatResult, error)
 	listChatBranchesFn        func(ctx context.Context, userID, chatID uuid.UUID) ([]models.ChatBranchSummary, error)
 	getChatNameFn             func(ctx context.Context, userID, chatID uuid.UUID) (string, error)
+	branchOmitsFn             func(ctx context.Context, userID, branchID, parentID uuid.UUID) (bool, error)
+}
+
+func (f *fakeStore) BranchOmitsParentHistory(ctx context.Context, userID, branchID, parentID uuid.UUID) (bool, error) {
+	if f.branchOmitsFn != nil {
+		return f.branchOmitsFn(ctx, userID, branchID, parentID)
+	}
+	return false, nil
 }
 
 func (f *fakeStore) ForkChat(ctx context.Context, userID uuid.UUID, params models.ForkChatParams) (*models.ForkChatResult, error) {

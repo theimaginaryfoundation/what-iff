@@ -48,6 +48,9 @@ HTTP API for **chats** and **chat messages** — the primary surface for sending
   `POST /chat/{id}/rehydrate` (`RehydrateChat`) starts it explicitly for the post-import picker.
   The claim is atomic, so repeated opens start one job.
   The frontend's post-import picker reuses this path: selecting threads simply PATCHes `archived=false` on each, so no dedicated "prepare" endpoint exists.
+- **Thread branches (`fork.go`, ADR 0x063):** `POST /chat/{id}/fork` (`ForkChat`) creates a branch via `Store.ForkChat` and returns it with `copied_messages`, `context_from` (`checkpoint` / `thread_start` / `full_prefix`) and `copied_from_message_id`.
+  When the full-prefix fallback needs it, it calls `BranchAgent.EnqueueBranchRehydration`.
+  `GET /chat/{id}/lineage` (`GetChatLineage`) returns the parent (flagged `deleted` when gone, and `earlier_messages_summarized` from `Store.BranchOmitsParentHistory`) and the direct branches.
 - **Resuming a running turn:** `GET /chat/{chatId}/active-job` (`GetActiveChatJob`) returns the turn job to follow in the chat (`datastore.FindActiveTurnJobForChat`), with its `job_type`, the `message_id` it answers, and for a scheduled run its `job_run` (ADR 0x040; a webhook background run or the welcome has none) (204 when idle).
   That is a user's turn (`chat_message`) or a scheduled job's or webhook's run (`agent_job_run`); a run keyed by the chat id answers no saved message, so it has no `message_id` (ADR 0x039).
   The web client calls it whenever it (re)enters a thread and every few seconds while an idle thread is open, since job polls are scoped to the active thread and nothing pushes a new turn to the client.

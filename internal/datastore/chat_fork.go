@@ -12,9 +12,9 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/ent"
 	entchat "github.com/theimaginaryfoundation/what-iff/ent/chat"
 	"github.com/theimaginaryfoundation/what-iff/ent/chatmessage"
-	entmemory "github.com/theimaginaryfoundation/what-iff/ent/memory"
 	entmood "github.com/theimaginaryfoundation/what-iff/ent/mood"
 	entexpression "github.com/theimaginaryfoundation/what-iff/ent/personalityexpression"
+	"github.com/theimaginaryfoundation/what-iff/ent/sandboxscratchpad"
 	"github.com/theimaginaryfoundation/what-iff/ent/user"
 	"github.com/theimaginaryfoundation/what-iff/ent/userpreference"
 	"github.com/theimaginaryfoundation/what-iff/internal/i18n"
@@ -32,16 +32,23 @@ const forkMessageBatchSize = 500
 const maxForkNameLength = 200
 
 // ForkChat creates a new thread that shares the parent's history up to a message and then diverges.
+// It is the one fork implementation: the thread API's POST /chat/{id}/fork calls it, and so can any
+// other surface that branches a user's thread.
 //
-// Copied: settings (model, personality, mood, tools, tags, MCP servers) and message text/metadata
-// (origin, sent_at, generation model/personality/mood/expression) so the branch renders like the
-// original. Not copied: file attachments, tool calls, context snapshots, bookmarks, provider
-// response IDs, and thread-scoped memories — the branch starts clean on those.
+// Context (ADR 0x063): a branch does not copy the whole thread. It starts from one of the parent's
+// checkpoint summaries and copies only the messages after it (see planForkContext), so the model
+// sees one segment of shared history verbatim and everything older as summary. A parent without a
+// usable checkpoint log falls back to copying the full prefix, reusing the parent's summary when it
+// ends at or before the branch point and otherwise asking the caller to summarize the branch
+// (models.ForkChatResult.NeedsRehydration).
 //
-// Context continuity: if the parent's last checkpoint happened at or before the branch point, its
-// summary and window pointer are reused verbatim (the summarized turns are shared history). If the
-// checkpoint is later than the branch point, reusing it would leak the "future" into the branch, so
-// the branch is marked for rehydration instead (see models.ForkChatResult.NeedsRehydration).
+// Copied: settings (model, personality, mood, tools, tags, MCP servers, context scope and depth,
+// turn settings, voice autoplay; a sandboxed parent's own scratchpads) and live message text and
+// metadata (origin, sent_at, generation model/personality/mood/expression, reasoning, run records,
+// memory-save flag) with each message's tool calls, so the branch renders like the original and
+// history tool-call replay works. Superseded messages are never copied. Not copied: file
+// attachments, context items and snapshots, bookmarks, provider response IDs and thread-scoped
+// memories — the branch starts clean on those.
 func (d *Datastore) ForkChat(ctx context.Context, userID uuid.UUID, params models.ForkChatParams) (*models.ForkChatResult, error) {
 	tx, err := d.dbClient.Tx(ctx)
 	if err != nil {
@@ -66,7 +73,6 @@ func (d *Datastore) ForkChat(ctx context.Context, userID uuid.UUID, params model
 		WithPersonality().
 		WithActiveMood().
 		WithMcpServers().
-		WithMemories(func(q *ent.MemoryQuery) { q.Where(entmemory.ScopeEQ(entmemory.ScopeSummary)) }).
 		Only(ctx)
 	if err != nil {
 		if ent.IsNotFound(err) {
@@ -76,8 +82,14 @@ func (d *Datastore) ForkChat(ctx context.Context, userID uuid.UUID, params model
 		return nil, err
 	}
 
+	// A superseded message is out of the conversation (and out of the UI's history), so it is
+	// not a branch point either.
 	pivot, err := tx.ChatMessage.Query().
-		Where(chatmessage.ID(params.MessageID), chatmessage.HasChatWith(entchat.ID(parent.ID))).
+		Where(
+			chatmessage.ID(params.MessageID),
+			chatmessage.HasChatWith(entchat.ID(parent.ID)),
+			chatmessage.SupersededAtIsNil(),
+		).
 		Only(ctx)
 	if err != nil {
 		if ent.IsNotFound(err) {
@@ -87,14 +99,25 @@ func (d *Datastore) ForkChat(ctx context.Context, userID uuid.UUID, params model
 		return nil, err
 	}
 
-	prefixPredicate := chatmessage.SentAtLT(pivot.SentAt)
-	if params.IncludeMessage {
-		prefixPredicate = chatmessage.Or(chatmessage.SentAtLT(pivot.SentAt), chatmessage.ID(pivot.ID))
+	plan, err := d.planForkContext(ctx, tx, userID, parent, pivot, params.IncludeMessage)
+	if err != nil {
+		d.logger.Error("chat fork: failed to plan branch context", zap.String("parent_chat_id", parent.ID.String()), zap.Error(err))
+		return nil, err
 	}
-	prefix, err := tx.ChatMessage.Query().
-		Where(chatmessage.HasChatWith(entchat.ID(parent.ID)), prefixPredicate).
+
+	rangePredicate := chatmessage.SentAtLT(pivot.SentAt)
+	if params.IncludeMessage {
+		rangePredicate = chatmessage.Or(chatmessage.SentAtLT(pivot.SentAt), chatmessage.ID(pivot.ID))
+	}
+	copyQuery := tx.ChatMessage.Query().
+		Where(chatmessage.HasChatWith(entchat.ID(parent.ID)), chatmessage.SupersededAtIsNil(), rangePredicate)
+	if plan.copyAfter != nil {
+		copyQuery = copyQuery.Where(chatmessage.SentAtGT(*plan.copyAfter))
+	}
+	msgs, err := copyQuery.
 		WithGenerationMood(func(q *ent.MoodQuery) { q.Select(entmood.FieldID) }).
 		WithGenerationExpression(func(q *ent.PersonalityExpressionQuery) { q.Select(entexpression.FieldID) }).
+		WithToolCalls().
 		Order(chatmessage.BySentAt(), chatmessage.ByID(sql.OrderAsc())).
 		All(ctx)
 	if err != nil {
@@ -103,10 +126,9 @@ func (d *Datastore) ForkChat(ctx context.Context, userID uuid.UUID, params model
 	}
 
 	parentModel := toChatModel(parent)
-	now := time.Now()
-	lastMessageTime := now
-	if n := len(prefix); n > 0 {
-		lastMessageTime = prefix[n-1].SentAt
+	lastMessageTime := time.Now()
+	if n := len(msgs); n > 0 {
+		lastMessageTime = msgs[n-1].SentAt
 	}
 
 	create := tx.Chat.Create().
@@ -114,6 +136,11 @@ func (d *Datastore) ForkChat(ctx context.Context, userID uuid.UUID, params model
 		SetName(forkChatName(params.Name, parent.Name)).
 		SetLastMessageTime(lastMessageTime).
 		SetIsAutoMood(parent.IsAutoMood).
+		SetContextScope(parent.ContextScope).
+		SetNillableContextDepth(parent.ContextDepth).
+		SetNillableReasoningEffort(parent.ReasoningEffort).
+		SetNillableAgentLoop(parent.AgentLoop).
+		SetNillableVoiceAutoplay(parent.VoiceAutoplay).
 		SetForkedFromChatID(parent.ID).
 		SetForkedFromMessageID(pivot.ID)
 	if modelID, err := d.forkModelID(ctx, tx, userID, parent); err != nil {
@@ -137,17 +164,27 @@ func (d *Datastore) ForkChat(ctx context.Context, userID uuid.UUID, params model
 		create.AddMcpServerIDs(server.ID)
 	}
 
-	needsRehydration := forkNeedsRehydration(parentModel, pivot.SentAt, len(prefix))
-	switch {
-	case needsRehydration:
-		create.SetRehydrationState(models.RehydrationStatePending)
-	case parentModel.LastCheckpointAt != nil:
-		// The checkpoint only covers shared history: reuse it so the branch keeps the same context.
-		create.SetCheckpointSummary(parentModel.CheckpointSummary).
-			SetCheckpointUserMessageCount(parentModel.CheckpointUserMessageCount).
-			SetLastCheckpointAt(*parentModel.LastCheckpointAt)
-		if parentModel.RehydrationState != "" {
-			create.SetRehydrationState(models.RehydrationStateReady)
+	needsRehydration := false
+	switch plan.source {
+	case models.ForkContextFromCheckpoint:
+		create.SetCheckpointSummary(plan.summary).
+			SetLastCheckpointAt(*plan.lastCheckpointAt).
+			SetCheckpointUserMessageCount(forkCheckpointCount(msgs, plan.countThrough))
+	case models.ForkContextFromThreadStart:
+		create.SetCheckpointUserMessageCount(forkCheckpointCount(msgs, plan.countThrough))
+	case models.ForkContextFullPrefix:
+		needsRehydration = forkNeedsRehydration(parentModel, pivot.SentAt, len(msgs))
+		switch {
+		case needsRehydration:
+			create.SetRehydrationState(models.RehydrationStatePending)
+		case parentModel.LastCheckpointAt != nil:
+			// The checkpoint only covers shared history: reuse it so the branch keeps the same context.
+			create.SetCheckpointSummary(parentModel.CheckpointSummary).
+				SetCheckpointUserMessageCount(parentModel.CheckpointUserMessageCount).
+				SetLastCheckpointAt(*parentModel.LastCheckpointAt)
+			if parentModel.RehydrationState != "" {
+				create.SetRehydrationState(models.RehydrationStateReady)
+			}
 		}
 	}
 
@@ -157,13 +194,13 @@ func (d *Datastore) ForkChat(ctx context.Context, userID uuid.UUID, params model
 		return nil, err
 	}
 
-	for start := 0; start < len(prefix); start += forkMessageBatchSize {
-		end := min(start+forkMessageBatchSize, len(prefix))
-		batch := prefix[start:end]
-		if _, err := tx.ChatMessage.MapCreateBulk(batch, func(c *ent.ChatMessageCreate, i int) {
-			copyForkMessage(c, batch[i], branch.ID)
-		}).Save(ctx); err != nil {
-			d.logger.Error("chat fork: failed to copy messages", zap.String("parent_chat_id", parent.ID.String()), zap.Error(err))
+	if err := copyForkMessages(ctx, tx, msgs, branch.ID); err != nil {
+		d.logger.Error("chat fork: failed to copy messages", zap.String("parent_chat_id", parent.ID.String()), zap.Error(err))
+		return nil, err
+	}
+	if parent.ContextScope == entchat.ContextScopeSandbox {
+		if err := copyForkSandboxScratchpads(ctx, tx, userID, parent.ID, branch.ID); err != nil {
+			d.logger.Error("chat fork: failed to copy sandbox scratchpads", zap.String("parent_chat_id", parent.ID.String()), zap.Error(err))
 			return nil, err
 		}
 	}
@@ -178,7 +215,83 @@ func (d *Datastore) ForkChat(ctx context.Context, userID uuid.UUID, params model
 	if err != nil {
 		return nil, fmt.Errorf("load branch: %w", err)
 	}
-	return &models.ForkChatResult{Chat: out, CopiedMessages: len(prefix), NeedsRehydration: needsRehydration}, nil
+	result := &models.ForkChatResult{
+		Chat:             out,
+		CopiedMessages:   len(msgs),
+		ContextFrom:      plan.source,
+		NeedsRehydration: needsRehydration,
+	}
+	if len(msgs) > 0 {
+		first := msgs[0].ID
+		result.CopiedFromMessageID = &first
+	}
+	return result, nil
+}
+
+// copyForkMessages copies msgs into the branch in batches, each with its tool calls re-pointed at
+// the copy, so history tool-call replay (and the tool timeline) works in the branch.
+func copyForkMessages(ctx context.Context, tx *ent.Tx, msgs []*ent.ChatMessage, branchID uuid.UUID) error {
+	for start := 0; start < len(msgs); start += forkMessageBatchSize {
+		batch := msgs[start:min(start+forkMessageBatchSize, len(msgs))]
+		ids := make([]uuid.UUID, len(batch))
+		if err := tx.ChatMessage.MapCreateBulk(batch, func(c *ent.ChatMessageCreate, i int) {
+			ids[i] = uuid.New()
+			copyForkMessage(c.SetID(ids[i]), batch[i], branchID)
+		}).Exec(ctx); err != nil {
+			return err
+		}
+		var calls []*ent.ToolCallCreate
+		for i, m := range batch {
+			for _, tc := range m.Edges.ToolCalls {
+				c := tx.ToolCall.Create().
+					SetChatMessageID(ids[i]).
+					SetCreatedAt(tc.CreatedAt).
+					SetUpdatedAt(tc.UpdatedAt).
+					SetToolName(tc.ToolName).
+					SetToolInput(tc.ToolInput).
+					SetToolOutput(tc.ToolOutput).
+					SetToolError(tc.ToolError).
+					SetStep(tc.Step)
+				if tc.App != nil {
+					c.SetApp(tc.App)
+				}
+				calls = append(calls, c)
+			}
+		}
+		for len(calls) > 0 {
+			n := min(forkMessageBatchSize, len(calls))
+			if err := tx.ToolCall.CreateBulk(calls[:n]...).Exec(ctx); err != nil {
+				return fmt.Errorf("copy tool calls: %w", err)
+			}
+			calls = calls[n:]
+		}
+	}
+	return nil
+}
+
+// copyForkSandboxScratchpads gives a sandboxed branch its parent's own scratchpads: a sandboxed
+// thread keeps one per personality instead of the personality's, and the branch stays sandboxed.
+func copyForkSandboxScratchpads(ctx context.Context, tx *ent.Tx, userID, parentID, branchID uuid.UUID) error {
+	pads, err := tx.SandboxScratchpad.Query().
+		Where(sandboxscratchpad.UserID(userID), sandboxscratchpad.ChatID(parentID)).
+		All(ctx)
+	if err != nil {
+		return err
+	}
+	for _, p := range pads {
+		if p.Content == "" {
+			continue
+		}
+		if err := tx.SandboxScratchpad.Create().
+			SetUserID(userID).
+			SetChatID(branchID).
+			SetPersonalityID(p.PersonalityID).
+			SetContent(p.Content).
+			Exec(ctx); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // forkModelID keeps the parent's model when it is still active and usable by the user (the same
@@ -234,7 +347,22 @@ func copyForkMessage(c *ent.ChatMessageCreate, m *ent.ChatMessage, chatID uuid.U
 		SetSentAt(m.SentAt).
 		SetGenerationModel(m.GenerationModel).
 		SetGenerationPersonality(m.GenerationPersonality).
-		SetNillableGenerationExpressionReasoning(m.GenerationExpressionReasoning)
+		SetNillableGenerationExpressionReasoning(m.GenerationExpressionReasoning).
+		SetNillableModelReasoning(m.ModelReasoning).
+		SetFinalRoundOffset(m.FinalRoundOffset).
+		SetPreambleCommentary(m.PreambleCommentary).
+		// The memory-save flag travels with the turn, so the branch's checkpoints skip extraction
+		// from it as the parent's do.
+		SetNillableExcludeFromMemory(m.ExcludeFromMemory)
+	if m.AgentRun != nil {
+		c.SetAgentRun(m.AgentRun)
+	}
+	if m.JobRun != nil {
+		c.SetJobRun(m.JobRun)
+	}
+	if len(m.CommentRefs) > 0 {
+		c.SetCommentRefs(m.CommentRefs)
+	}
 	if m.Tokens != 0 {
 		c.SetTokens(m.Tokens)
 	}
@@ -300,4 +428,32 @@ func (d *Datastore) GetChatName(ctx context.Context, userID, chatID uuid.UUID) (
 		return "", err
 	}
 	return row.Name, nil
+}
+
+// BranchOmitsParentHistory reports whether a branch left out the start of its parent's history:
+// the parent still has a live message sent before the branch's earliest message (copies keep their
+// sent_at). That is the checkpoint path of ForkChat, where those turns are in the branch's summary
+// only. False when the branch has no messages or either thread is not the user's.
+func (d *Datastore) BranchOmitsParentHistory(ctx context.Context, userID, branchID, parentID uuid.UUID) (bool, error) {
+	first, err := d.dbClient.ChatMessage.Query().
+		Where(
+			chatmessage.HasChatWith(entchat.ID(branchID), entchat.HasOwnerWith(user.ID(userID))),
+			chatmessage.SupersededAtIsNil(),
+		).
+		Order(ent.Asc(chatmessage.FieldSentAt)).
+		Select(chatmessage.FieldSentAt).
+		First(ctx)
+	if ent.IsNotFound(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return d.dbClient.ChatMessage.Query().
+		Where(
+			chatmessage.HasChatWith(entchat.ID(parentID), entchat.HasOwnerWith(user.ID(userID))),
+			chatmessage.SupersededAtIsNil(),
+			chatmessage.SentAtLT(first.SentAt),
+		).
+		Exist(ctx)
 }
