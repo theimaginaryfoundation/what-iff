@@ -76,6 +76,12 @@ func (s *Service) setListenDefaults() {
 const listenNote = "(Relay note: nobody tagged you. These are the channel's latest messages, and you chose to join the conversation. " +
 	"Write one message to the channel. It is posted as an ordinary message, not a reply, so address anyone by name.)"
 
+// listenTagNote opens a turn where someone addressed the persona after a conversation it
+// overheard; %d is the number of messages.
+const listenTagNote = "(Relay note: %d messages. The last one addressed you; the ones before it are the channel's conversation since you last spoke, " +
+	"which nobody addressed to you. Write one reply, mainly to the last message, using the conversation for context. " +
+	"It is posted as a reply to the last message, so address anyone else by name.)"
+
 // listenPlace is one place's conversation: a bound channel, or a Discord thread inside it.
 type listenPlace struct {
 	heard []heardMessage
@@ -311,6 +317,22 @@ func (s *Service) decideListen(ctx context.Context, heard []inboundWork) []inbou
 	}
 	log.Info("discord relay: joining the conversation", zap.Int("messages", len(join)))
 	return join
+}
+
+// heardIn is the place's unexpired conversation, for a tag's turn to take along: only messages
+// heard for the binding's current thread (chatID). Call it under listenMu.
+func (s *Service) heardIn(key string, chatID uuid.UUID) []inboundWork {
+	p, ok := s.listening[key]
+	if !ok {
+		return nil
+	}
+	var works []inboundWork
+	for _, h := range s.unexpired(p.heard, time.Now()) {
+		if h.work.target.Binding.ChatID == chatID {
+			works = append(works, h.work)
+		}
+	}
+	return works
 }
 
 // spokeIn records that the bot posted in a place: the conversation heard there is answered, and

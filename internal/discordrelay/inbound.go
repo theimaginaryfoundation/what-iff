@@ -2,6 +2,7 @@ package discordrelay
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -105,9 +106,14 @@ func (s *Service) runInbound(ctx context.Context, batch []inboundWork) {
 		lines = append(lines, line)
 	}
 	listenOnly := !slices.ContainsFunc(tags, func(r recorded) bool { return r.reason != TriggerListen })
+	overheard := slices.ContainsFunc(tags, func(r recorded) bool { return r.reason == TriggerListen })
 	prompt := relaykit.BatchPrompt(lines)
-	if listenOnly {
+	switch {
+	case listenOnly:
 		prompt = listenNote + "\n" + strings.Join(lines, "\n")
+	case overheard:
+		// Someone addressed the persona after a conversation it overheard (a tag that took it along).
+		prompt = fmt.Sprintf(listenTagNote, len(lines)) + "\n" + strings.Join(lines, "\n")
 	}
 	if hint := s.guard.Hint(turnDepth); hint != "" {
 		prompt += "\n" + hint

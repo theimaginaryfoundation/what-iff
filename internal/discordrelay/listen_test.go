@@ -177,6 +177,27 @@ func TestATagAnswersThePlaceSoItsConversationIsNotCheckedAgain(t *testing.T) {
 	require.Len(t, h.turns.started(), 1)
 }
 
+func TestATagTakesTheOverheardConversationAlong(t *testing.T) {
+	h := newHarness(t)
+	bg := h.listening(t, "JOIN")
+	h.svc.Listening.LullQuiet = time.Hour
+	h.svc.Listening.MaxQuiet = time.Hour
+
+	h.svc.HandleInbound(h.ctx, h.target.Bot.ID, testBotUser, h.chatter("m1", "333", "random thought: are hot dogs sandwiches?"))
+	h.svc.HandleInbound(h.ctx, h.target.Bot.ID, testBotUser, h.tag("m2"))
+	h.reply(t, 0, "Not a sandwich.")
+
+	turns := h.turns.started()
+	require.Len(t, turns, 1)
+	prompt := turns[0].Message.Message
+	assert.True(t, strings.HasPrefix(prompt, fmt.Sprintf(listenTagNote, 2)), "the persona is told which message addressed it")
+	assert.Contains(t, prompt, "are hot dogs sandwiches?")
+	assert.Contains(t, prompt, "hello")
+	assert.Empty(t, bg.asked(), "no check: the tag answered the place")
+	require.Eventually(t, func() bool { return len(h.discord.allPosts()) == 1 }, time.Second, 5*time.Millisecond)
+	assert.Equal(t, "m2", h.discord.allPosts()[0].replyTo, "the reply still goes to the tag")
+}
+
 func TestAFailedListeningTurnPostsNoNotice(t *testing.T) {
 	h := newHarness(t)
 	bg := h.listening(t, "JOIN")

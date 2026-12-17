@@ -240,13 +240,16 @@ func (s *Service) HandleInbound(ctx context.Context, botID uuid.UUID, botUserID 
 		return
 	}
 
-	// The tag's turn answers the place: the conversation heard there is not checked again. The
-	// queue is taken under listenMu, as a listening check's is, so a check that finishes now
-	// cannot add its own turn for the same conversation.
+	// The tag's turn answers the place: where the bot listens, the conversation heard there since
+	// it last spoke comes along, so the persona sees what the tag is about, and it is not checked
+	// again. The queue is taken under listenMu, as a listening check's is, so a check that
+	// finishes now cannot add its own turn for the same conversation.
+	key := placeKey(b.ID, msg.ChannelID)
 	s.listenMu.Lock()
-	queued := s.enqueue(ctx, b.ChatID, inboundWork{target: *target, msg: msg, reason: reason})
+	works := append(s.heardIn(key, b.ChatID), inboundWork{target: *target, msg: msg, reason: reason})
+	queued := s.turns.EnqueueTogether(ctx, b.ChatID, works)
 	if queued {
-		s.forgetHeard(placeKey(b.ID, msg.ChannelID))
+		s.forgetHeard(key)
 	}
 	s.listenMu.Unlock()
 	if queued {
@@ -321,11 +324,6 @@ func (s *Service) threadOpen(ctx context.Context, t models.DiscordBindingTarget)
 			zap.String("binding_id", b.ID.String()), zap.String("chat_id", b.ChatID.String()), zap.Error(err))
 	}
 	return open
-}
-
-// enqueue adds w to the thread's queue (relaykit.TurnQueue) and reports false when it is full.
-func (s *Service) enqueue(ctx context.Context, chatID uuid.UUID, w inboundWork) bool {
-	return s.turns.Enqueue(ctx, chatID, w)
 }
 
 // setWaiter registers ch to be closed when the reply to user message id is posted
