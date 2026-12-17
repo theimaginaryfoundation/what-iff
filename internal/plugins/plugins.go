@@ -87,6 +87,19 @@ type Deps struct {
 	// outside a conversation. It is nil when the server was built without an
 	// agent; callers must check before use.
 	Completions Completer
+	// Background makes one call on a user's simple background model, the cheap model the account
+	// chose for small decisions, for plugins that need one (whether a relay persona joins a
+	// conversation, say). It is nil when the server was built without an agent; callers must
+	// check before use.
+	Background BackgroundCaller
+}
+
+// BackgroundCaller makes one call as a user on the account's simple background model
+// (models.UtilityRoleSimple), through the same resolution, fallbacks and metering as the
+// agent's own background calls, and returns the reply's text. The caller does not choose the
+// model: the account's choice for the role does.
+type BackgroundCaller interface {
+	CallSimple(ctx context.Context, req models.BackgroundCall) (string, error)
 }
 
 // AccountDeleter schedules an account's deletion after the grace period, locking it at once, and
