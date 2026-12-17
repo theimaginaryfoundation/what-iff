@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 
@@ -446,6 +447,10 @@ type createBindingRequest struct {
 	AnswerAgents bool `json:"answer_agents"`
 	// AnswerName lets naming the bot start a turn, like a tag (needs Message Content).
 	AnswerName bool `json:"answer_name"`
+	// Listen lets the bot join conversations without being addressed (needs Message Content);
+	// ListenDailyChecks caps its decisions a day (the default when absent).
+	Listen            bool `json:"listen"`
+	ListenDailyChecks *int `json:"listen_daily_checks"`
 	// AllowUnrestricted acknowledges binding an existing thread that is not sandboxed.
 	// Without it such a thread is refused with a 400.
 	AllowUnrestricted bool `json:"allow_unrestricted"`
@@ -462,6 +467,10 @@ func (h *Handler) createBinding(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.BotID == uuid.Nil || strings.TrimSpace(req.GuildID) == "" || strings.TrimSpace(req.ChannelID) == "" {
 		h.bad(w, "bot_id, guild_id and channel_id are required")
+		return
+	}
+	if !validListenDailyChecks(req.ListenDailyChecks) {
+		h.bad(w, fmt.Sprintf("listen_daily_checks must be between 1 and %d", models.MaxDiscordListenDailyChecks))
 		return
 	}
 	creds, err := h.Store.GetDiscordBotCredentials(r.Context(), userID, req.BotID)
@@ -500,17 +509,23 @@ func (h *Handler) createBinding(w http.ResponseWriter, r *http.Request) {
 	if req.InboundEnabled != nil {
 		inbound = *req.InboundEnabled
 	}
+	dailyChecks := 0 // the store's default
+	if req.ListenDailyChecks != nil {
+		dailyChecks = *req.ListenDailyChecks
+	}
 	binding, err := h.Store.CreateDiscordBinding(r.Context(), userID, req.BotID, models.DiscordBindingCreate{
-		ChatID:         chatID,
-		GuildID:        strings.TrimSpace(req.GuildID),
-		ChannelID:      strings.TrimSpace(req.ChannelID),
-		GuildName:      strings.TrimSpace(req.GuildName),
-		ChannelName:    strings.TrimPrefix(strings.TrimSpace(req.ChannelName), "#"),
-		InboundEnabled: inbound,
-		AllowUserIDs:   cleanIDs(req.AllowUserIDs),
-		DenyUserIDs:    cleanIDs(req.DenyUserIDs),
-		AnswerAgents:   req.AnswerAgents,
-		AnswerName:     req.AnswerName,
+		ChatID:            chatID,
+		GuildID:           strings.TrimSpace(req.GuildID),
+		ChannelID:         strings.TrimSpace(req.ChannelID),
+		GuildName:         strings.TrimSpace(req.GuildName),
+		ChannelName:       strings.TrimPrefix(strings.TrimSpace(req.ChannelName), "#"),
+		InboundEnabled:    inbound,
+		AllowUserIDs:      cleanIDs(req.AllowUserIDs),
+		DenyUserIDs:       cleanIDs(req.DenyUserIDs),
+		AnswerAgents:      req.AnswerAgents,
+		AnswerName:        req.AnswerName,
+		Listen:            req.Listen,
+		ListenDailyChecks: dailyChecks,
 
 		AllowUnrestricted: allowUnrestricted,
 	})
@@ -534,6 +549,11 @@ func (h *Handler) markOne(ctx context.Context, userID uuid.UUID, b *models.Disco
 	b.ChatSandboxed = bs[0].ChatSandboxed
 }
 
+// validListenDailyChecks accepts an absent cap, or one within 1 and MaxDiscordListenDailyChecks.
+func validListenDailyChecks(n *int) bool {
+	return n == nil || (*n >= 1 && *n <= models.MaxDiscordListenDailyChecks)
+}
+
 func relayThreadName(channel string) string {
 	channel = strings.TrimPrefix(strings.TrimSpace(channel), "#")
 	if channel == "" {
@@ -543,14 +563,16 @@ func relayThreadName(channel string) string {
 }
 
 type updateBindingRequest struct {
-	ChatID         *uuid.UUID `json:"chat_id"`
-	InboundEnabled *bool      `json:"inbound_enabled"`
-	AllowUserIDs   *[]string  `json:"allow_user_ids"`
-	DenyUserIDs    *[]string  `json:"deny_user_ids"`
-	ChannelName    *string    `json:"channel_name"`
-	GuildName      *string    `json:"guild_name"`
-	AnswerAgents   *bool      `json:"answer_agents"`
-	AnswerName     *bool      `json:"answer_name"`
+	ChatID            *uuid.UUID `json:"chat_id"`
+	InboundEnabled    *bool      `json:"inbound_enabled"`
+	AllowUserIDs      *[]string  `json:"allow_user_ids"`
+	DenyUserIDs       *[]string  `json:"deny_user_ids"`
+	ChannelName       *string    `json:"channel_name"`
+	GuildName         *string    `json:"guild_name"`
+	AnswerAgents      *bool      `json:"answer_agents"`
+	AnswerName        *bool      `json:"answer_name"`
+	Listen            *bool      `json:"listen"`
+	ListenDailyChecks *int       `json:"listen_daily_checks"`
 	// AllowUnrestricted acknowledges (true) or withdraws (false) the owner's
 	// acknowledgement that the thread is not sandboxed. Repointing to
 	// such a thread requires it; sending it alone acknowledges the current thread.
@@ -572,9 +594,14 @@ func (h *Handler) updateBinding(w http.ResponseWriter, r *http.Request) {
 	if !h.decode(w, r, &req) {
 		return
 	}
+	if !validListenDailyChecks(req.ListenDailyChecks) {
+		h.bad(w, fmt.Sprintf("listen_daily_checks must be between 1 and %d", models.MaxDiscordListenDailyChecks))
+		return
+	}
 	p := models.DiscordBindingPatch{
 		ChatID: req.ChatID, InboundEnabled: req.InboundEnabled,
 		ChannelName: req.ChannelName, GuildName: req.GuildName, AnswerAgents: req.AnswerAgents, AnswerName: req.AnswerName,
+		Listen: req.Listen, ListenDailyChecks: req.ListenDailyChecks,
 	}
 	if req.AllowUserIDs != nil {
 		ids := cleanIDs(*req.AllowUserIDs)

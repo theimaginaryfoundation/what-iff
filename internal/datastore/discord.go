@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"entgo.io/ent/dialect/sql"
 	"github.com/google/uuid"
 	"github.com/theimaginaryfoundation/what-iff/ent"
 	"github.com/theimaginaryfoundation/what-iff/ent/chat"
@@ -16,6 +17,7 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/ent/discordmessagelink"
 	"github.com/theimaginaryfoundation/what-iff/ent/discordpendingpost"
 	"github.com/theimaginaryfoundation/what-iff/ent/personality"
+	"github.com/theimaginaryfoundation/what-iff/ent/predicate"
 	"github.com/theimaginaryfoundation/what-iff/ent/user"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 )
@@ -207,6 +209,8 @@ func (d *Datastore) CreateDiscordBinding(ctx context.Context, userID, botID uuid
 		SetDenyUserIds(nonNilStrings(in.DenyUserIDs)).
 		SetAnswerAgents(in.AnswerAgents).
 		SetAnswerName(in.AnswerName).
+		SetListen(in.Listen).
+		SetListenDailyChecks(listenDailyChecks(in.ListenDailyChecks)).
 		SetAllowUnrestricted(in.AllowUnrestricted).
 		Save(ctx)
 	if err != nil {
@@ -362,6 +366,12 @@ func (d *Datastore) patchDiscordBinding(ctx context.Context, id uuid.UUID, p mod
 	if p.AnswerName != nil {
 		upd.SetAnswerName(*p.AnswerName)
 	}
+	if p.Listen != nil {
+		upd.SetListen(*p.Listen)
+	}
+	if p.ListenDailyChecks != nil {
+		upd.SetListenDailyChecks(*p.ListenDailyChecks)
+	}
 	if p.AllowUnrestricted != nil {
 		upd.SetAllowUnrestricted(*p.AllowUnrestricted)
 	}
@@ -436,6 +446,46 @@ func (d *Datastore) DiscordBotNames(ctx context.Context, botID uuid.UUID) ([]str
 		return nil, fmt.Errorf("get the discord bot's persona: %w", err)
 	}
 	return []string{persona.Name, row.BotUsername}, nil
+}
+
+// listenDailyChecks is a new binding's daily cap on listening decisions: the default when
+// none is given.
+func listenDailyChecks(n int) int {
+	if n == 0 {
+		return models.DefaultDiscordListenDailyChecks
+	}
+	return n
+}
+
+// UseDiscordListenCheck takes one of a binding's listening decisions for day (UTC,
+// YYYY-MM-DD): false when the day's checks are used up. The count starts again on a new day.
+// Each case is a single conditional update, so concurrent checks cannot exceed the cap.
+func (d *Datastore) UseDiscordListenCheck(ctx context.Context, bindingID uuid.UUID, day string) (bool, error) {
+	// The first check of a new day.
+	n, err := d.dbClient.DiscordBinding.Update().
+		Where(discordbinding.ID(bindingID), discordbinding.ListenChecksDayNEQ(day)).
+		SetListenChecksDay(day).
+		SetListenChecks(1).
+		Save(ctx)
+	if err != nil {
+		return false, fmt.Errorf("start the day's discord listening checks: %w", err)
+	}
+	if n == 1 {
+		return true, nil
+	}
+	// A later check the same day, while under the cap.
+	n, err = d.dbClient.DiscordBinding.Update().
+		Where(
+			discordbinding.ID(bindingID),
+			discordbinding.ListenChecksDay(day),
+			predicate.DiscordBinding(sql.FieldsLT(discordbinding.FieldListenChecks, discordbinding.FieldListenDailyChecks)),
+		).
+		AddListenChecks(1).
+		Save(ctx)
+	if err != nil {
+		return false, fmt.Errorf("use a discord listening check: %w", err)
+	}
+	return n == 1, nil
 }
 
 // GetDiscordBindingTarget resolves a binding by id for the relay.
@@ -921,6 +971,8 @@ func discordBindingModel(r *ent.DiscordBinding, botID uuid.UUID) *models.Discord
 		DenyUserIDs:       nonNilStrings(r.DenyUserIds),
 		AnswerAgents:      r.AnswerAgents,
 		AnswerName:        r.AnswerName,
+		Listen:            r.Listen,
+		ListenDailyChecks: r.ListenDailyChecks,
 		AllowUnrestricted: r.AllowUnrestricted,
 		Status:            models.DiscordBindingStatus(r.Status),
 		LastError:         r.LastError,
