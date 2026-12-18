@@ -370,8 +370,9 @@ func countAssistantMessages(msgs []models.ChatMessage) int {
 	return n
 }
 
-// userTimezone is the zone the user's live messages are stamped in: the one their browser last
-// reported, else their profile's, else UTC (and UTC when the user can't be read).
+// userTimezone is the zone the user's live messages are stamped in: their profile's, as
+// middleware.applyUserToContext puts it on every request, else UTC (and UTC when the user can't be
+// read).
 func (a *Agent) userTimezone(ctx context.Context, userID uuid.UUID) string {
 	if a.ds == nil {
 		return "UTC"
@@ -381,11 +382,8 @@ func (a *Agent) userTimezone(ctx context.Context, userID uuid.UUID) string {
 		a.logger.Warn("could not read the user's timezone; stamping the transcript in UTC", zap.String("user_id", userID.String()), zap.Error(err))
 		return "UTC"
 	}
-	if u.CurrentTimezone != "" {
-		return u.CurrentTimezone
-	}
-	if u.Timezone != "" {
-		return u.Timezone
+	if tz := strings.TrimSpace(u.Timezone); tz != "" {
+		return tz
 	}
 	return "UTC"
 }
