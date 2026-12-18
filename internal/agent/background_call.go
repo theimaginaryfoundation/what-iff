@@ -8,6 +8,7 @@ import (
 
 	"github.com/theimaginaryfoundation/what-iff/internal/metering"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
+	"github.com/theimaginaryfoundation/what-iff/internal/telemetry"
 )
 
 // CallSimple makes one call as a user on the model chosen for the account's simple background
@@ -30,6 +31,8 @@ func (a *Agent) CallSimple(ctx context.Context, req models.BackgroundCall) (stri
 		source = metering.TurnSourcePlugin
 	}
 	ctx = metering.WithTurnSource(ctx, source)
+	// Tagged as a plugin completion, as Complete's calls are, so the decision stays attributable.
+	ctx = telemetry.WithCallPath(ctx, telemetry.CallPathCompletion)
 	out, err := a.meteredCompleteOn(ctx, t, tier, source, models.CompletionRequest{
 		UserID: req.UserID,
 		Messages: []models.CompletionMessage{
