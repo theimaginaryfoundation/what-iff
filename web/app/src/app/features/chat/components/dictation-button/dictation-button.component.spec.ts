@@ -53,6 +53,7 @@ describe('DictationButtonComponent', () => {
     loadDictation: ReturnType<typeof vi.fn>;
     transcribe: ReturnType<typeof vi.fn>;
   };
+  let gateBlocked: ReturnType<typeof signal<boolean>>;
   let gate: { blocked: ReturnType<typeof vi.fn>; handleSendError: ReturnType<typeof vi.fn> };
 
   async function render(model: DictationModel | null, browser = fakeBrowser(), blocked = false) {
@@ -61,7 +62,8 @@ describe('DictationButtonComponent', () => {
       loadDictation: vi.fn(() => Promise.resolve(model)),
       transcribe: vi.fn(() => of('Pick up milk')),
     };
-    gate = { blocked: vi.fn(() => blocked), handleSendError: vi.fn() };
+    gateBlocked = signal(blocked);
+    gate = { blocked: vi.fn(() => gateBlocked()), handleSendError: vi.fn() };
     await TestBed.configureTestingModule({
       imports: [DictationButtonComponent],
       providers: [
@@ -363,8 +365,12 @@ describe('DictationButtonComponent', () => {
     const browser = await render(MODEL, fakeBrowser(), true);
     expect(component.blocked()).toBe(true);
     expect(button()!.disabled).toBe(true);
+    await component.begin();
+    expect(browser.deps.getUserMedia).not.toHaveBeenCalled();
 
+    gateBlocked.set(false);
     await record(browser);
+    gateBlocked.set(true);
     fixture.detectChanges();
     expect(button()!.disabled).toBe(false);
     component.discard();

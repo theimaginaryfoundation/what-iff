@@ -358,13 +358,14 @@ export class DictationButtonComponent implements OnInit {
       return;
     }
     if (command === 'disarm' || command === 'cancel') {
+      this.voiceCue(260);
       this.disarmVoice();
     } else if (this.voiceState() === 'armed' && command === 'start' && this.state() === 'idle' &&
         !this.startDisabled()) {
       void this.begin(stream);
     } else if (command === 'stop' && this.voiceRecording && this.state() === 'recording') {
-      this.voiceCue(330);
       void this.finish(false, true);
+      this.voiceCue(330);
     }
   }
 
