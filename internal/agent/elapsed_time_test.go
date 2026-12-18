@@ -101,3 +101,24 @@ func TestPreviousSentAt_IgnoresWhatCameAfter(t *testing.T) {
 	require.Equal(t, morning, previousSentAt(sent, nil, history))
 	require.True(t, previousSentAt(time.Time{}, nil, history).IsZero(), "no time, no previous")
 }
+
+// A chat that turns the note off gets none, on the turn's message or in history.
+func TestElapsedNote_CanBeTurnedOffForAChat(t *testing.T) {
+	t.Parallel()
+	start := time.Date(2026, 12, 15, 21, 4, 0, 0, time.UTC)
+	reply := &models.ChatMessage{ID: uuid.New(), Origin: models.MessageOriginAssistant, Message: "The dragon sleeps.", SentAt: start}
+	later := &models.ChatMessage{ID: uuid.New(), Origin: models.MessageOriginUser, Message: "I draw my sword.", SentAt: start.Add(2 * 24 * time.Hour)}
+	next := &models.ChatMessage{ID: uuid.New(), Origin: models.MessageOriginUser, Message: "And strike!", SentAt: later.SentAt.Add(3 * time.Hour)}
+	b, err := newMessageContextBuilder(nil, &telemetry.Telemetry{Logger: zap.NewNop()}, nil, func(context.Context, uuid.UUID, uuid.UUID, uuid.UUID, int, *time.Time, string) []*models.ChatMessage {
+		return []*models.ChatMessage{reply, later}
+	}, nil)
+	require.NoError(t, err)
+	mc, err := b.build(context.Background(), messageContextBuildRequest{UserID: uuid.New(), Chat: &models.Chat{ID: uuid.New()}, CurrentMessage: next, WithoutElapsedNotes: true,
+		UserPrompt: formatUserMessageWithTime(next.SentAt, "UTC", next.Message)})
+	require.NoError(t, err)
+	for _, s := range mc.Segments {
+		if s.Kind == provider.SegmentKindHistoryTurn || s.Kind == provider.SegmentKindUserMessage {
+			require.NotContains(t, s.Content, "since the last message", s.Kind)
+		}
+	}
+}

@@ -718,6 +718,7 @@ func (a *Agent) buildModelContextForChatMessage(ctx context.Context, userID uuid
 		MoodToolsAvailable:         moodToolsAvailable,
 		ModeAuthoringAvailable:     policy.offersTool(tools.UpdateModeToolSpec.Name),
 		Attachments:                chatMessage.Attachments,
+		WithoutElapsedNotes:        !a.elapsedNotesFor(ctx, chatCtx.chat),
 		ImageBytes:                 imageBytes,
 		ExpressionsEnabled:         chatCtx.expressionsEnabled,
 		IncludeAttachmentContext:   chatCtx.chat.ToolsEnabled,

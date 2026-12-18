@@ -45,6 +45,22 @@ var scratchpadUpdatePromptForChat func(ctx context.Context, a *Agent, chat *mode
 // Memory extraction from an imported thread (importMemoryExtractionInstructions) is unchanged.
 var memoryExtractionPromptForChat func(ctx context.Context, a *Agent, chat *models.Chat) string
 
+// elapsedNoteForChat, when non-nil, decides per chat whether user messages' [sys:…] stamps carry
+// the elapsed-time note (withElapsedNote: "2 days since the last message"). Nil, or true, keeps it;
+// false leaves the stamps without it, for a chat whose time is not wall-clock time (a story
+// roleplay, where the note could push the model to skip time in the story). The answer covers the
+// whole turn, history included, so a chat renders consistently either way. Unlike the overrides
+// above it decides whether, not what text.
+var elapsedNoteForChat func(ctx context.Context, a *Agent, chat *models.Chat) bool
+
+// elapsedNotesFor reports whether a chat's turns carry the elapsed-time note (elapsedNoteForChat).
+func (a *Agent) elapsedNotesFor(ctx context.Context, chat *models.Chat) bool {
+	if elapsedNoteForChat == nil || chat == nil {
+		return true
+	}
+	return elapsedNoteForChat(ctx, a, chat)
+}
+
 // composeBaseSystemPrompt is the base prompt with norms in place of What Iff's: the norms, the
 // separator, then the mechanics. Empty norms give baseSystemPrompt itself.
 func composeBaseSystemPrompt(norms string) string {
