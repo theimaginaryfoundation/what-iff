@@ -75,8 +75,10 @@ export class ModeEditModalComponent {
   readonly agentLoopOptions = AGENT_LOOP_OPTIONS;
   readonly agentLoopDescriptions = AGENT_LOOP_DESCRIPTIONS;
 
-  @HostListener('document:keydown.escape')
-  onEscape(): void {
+  /** Escape closes the editor, unless a dialog opened above it already took that press. */
+  @HostListener('document:keydown.escape', ['$event'])
+  onEscape(event?: Event): void {
+    if (event?.defaultPrevented) return;
     if (this.state().open) {
       this.dismissRequested.emit();
     }
