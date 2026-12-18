@@ -2,6 +2,7 @@ package discordrelay
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -19,6 +20,9 @@ import (
 func (s *Service) runInbound(ctx context.Context, batch []inboundWork) {
 	s.defaults()
 	newest := batch[len(batch)-1]
+	// Whatever happens to this turn, a conversation heard in its place meanwhile gets its check
+	// once it ends.
+	defer s.placeDone(ctx, placeKey(newest.target.Binding.ID, newest.msg.ChannelID))
 	log := s.Logger.With(zap.String("binding_id", newest.target.Binding.ID.String()), zap.String("discord_message_id", newest.msg.ID),
 		zap.Int("batch", len(batch)))
 
@@ -35,11 +39,23 @@ func (s *Service) runInbound(ctx context.Context, batch []inboundWork) {
 	b, bot := fresh.Binding, fresh.Bot
 
 	msgs := make([]InboundMessage, 0, len(batch))
+	reasons := make([]TriggerReason, 0, len(batch))
 	for _, w := range batch {
-		if (w.msg.AuthorIsBot && !b.AnswerAgents) || !Allowed(w.msg.AuthorID, b.AllowUserIDs, b.DenyUserIDs) {
+		if (w.msg.AuthorIsBot && !b.AnswerAgents) || (w.reason == TriggerName && !b.AnswerName) || (!addressed(w.reason) && !b.Listen) ||
+			!Allowed(w.msg.AuthorID, b.AllowUserIDs, b.DenyUserIDs) {
 			continue
 		}
 		msgs = append(msgs, w.msg)
+		reasons = append(reasons, w.reason)
+	}
+	// Context a tag took along is answered only beside a message that still addresses the
+	// persona: without one it would become a turn no JOIN decided.
+	if !slices.ContainsFunc(reasons, addressed) {
+		for i := len(reasons) - 1; i >= 0; i-- {
+			if reasons[i] == TriggerContext {
+				msgs, reasons = slices.Delete(msgs, i, i+1), slices.Delete(reasons, i, i+1)
+			}
+		}
 	}
 	depths, turnDepth, ok := s.guardBatch(ctx, b.ID, msgs, log)
 	if !ok {
@@ -47,8 +63,9 @@ func (s *Service) runInbound(ctx context.Context, batch []inboundWork) {
 	}
 
 	type recorded struct {
-		msg  InboundMessage
-		link *models.DiscordMessageLink
+		msg    InboundMessage
+		reason TriggerReason
+		link   *models.DiscordMessageLink
 	}
 	var tags []recorded
 	for i, msg := range msgs {
@@ -70,17 +87,23 @@ func (s *Service) runInbound(ctx context.Context, batch []inboundWork) {
 		if !created {
 			continue // already answered (a redelivered event)
 		}
-		tags = append(tags, recorded{msg: msg, link: link})
+		tags = append(tags, recorded{msg: msg, reason: reasons[i], link: link})
 	}
-	if len(tags) == 0 {
+	// Context a tag took along goes only with a message still answered: when the loop guard or
+	// the dedupe dropped every one, the context is let go too rather than answered on its own.
+	if !slices.ContainsFunc(tags, func(r recorded) bool { return r.reason != TriggerContext }) {
+		for _, tag := range tags {
+			_ = s.Store.DeleteDiscordLink(ctx, tag.link.ID)
+		}
 		return
 	}
 	last := tags[len(tags)-1].msg
-	// Who is told when the turn fails: the newest person in the batch. Never a bot, which would
-	// answer the notice; and only when there is no person in the batch is nobody told.
+	// Who is told when the turn fails: the newest person in the batch who addressed the bot.
+	// Never a bot, which would answer the notice, nor someone the bot only overheard while
+	// listening; when there is no such person, nobody is told.
 	var asker *InboundMessage
 	for i := len(tags) - 1; i >= 0; i-- {
-		if !tags[i].msg.AuthorIsBot {
+		if !tags[i].msg.AuthorIsBot && addressed(tags[i].reason) {
 			asker = &tags[i].msg
 			break
 		}
@@ -99,7 +122,16 @@ func (s *Service) runInbound(ctx context.Context, batch []inboundWork) {
 		}
 		lines = append(lines, line)
 	}
+	listenOnly := !slices.ContainsFunc(tags, func(r recorded) bool { return r.reason != TriggerListen })
+	overheard := slices.ContainsFunc(tags, func(r recorded) bool { return !addressed(r.reason) })
 	prompt := relaykit.BatchPrompt(lines)
+	switch {
+	case listenOnly:
+		prompt = listenNote + "\n" + strings.Join(lines, "\n")
+	case overheard:
+		// Someone addressed the persona after a conversation it overheard (a tag that took it along).
+		prompt = fmt.Sprintf(listenTagNote, len(lines)) + "\n" + strings.Join(lines, "\n")
+	}
 	if hint := s.guard.Hint(turnDepth); hint != "" {
 		prompt += "\n" + hint
 	}

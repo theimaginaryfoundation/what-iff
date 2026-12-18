@@ -90,6 +90,14 @@ type DiscordBinding struct {
 	// AnswerAgents lets other bots (other personas' among them) start turns, within the
 	// relay's loop guard (docs/adr/0x031).
 	AnswerAgents bool `json:"answer_agents"`
+	// AnswerName lets a message that names the bot (its username, server nickname or
+	// persona's name) start a turn, like a tag. Needs the bot's Message Content intent.
+	AnswerName bool `json:"answer_name"`
+	// Listen lets the bot join a conversation in the channel without being addressed, when the
+	// account's simple background model decides it has something to add after a lull. Needs
+	// Message Content. ListenDailyChecks caps those decisions a day.
+	Listen            bool `json:"listen"`
+	ListenDailyChecks int  `json:"listen_daily_checks"`
 	// AllowUnrestricted is the owner's stored acknowledgement that the bound thread
 	// is not sandboxed. Without it the relay answers only sandboxed threads.
 	AllowUnrestricted bool `json:"allow_unrestricted"`
@@ -103,6 +111,13 @@ type DiscordBinding struct {
 	UpdatedAt      time.Time            `json:"updated_at"`
 }
 
+// DefaultDiscordListenDailyChecks and MaxDiscordListenDailyChecks bound a binding's daily
+// listening decisions (DiscordBinding.ListenDailyChecks).
+const (
+	DefaultDiscordListenDailyChecks = 20
+	MaxDiscordListenDailyChecks     = 500
+)
+
 // DiscordBindingCreate is a new binding.
 type DiscordBindingCreate struct {
 	ChatID         uuid.UUID
@@ -114,6 +129,10 @@ type DiscordBindingCreate struct {
 	AllowUserIDs   []string
 	DenyUserIDs    []string
 	AnswerAgents   bool
+	AnswerName     bool
+	Listen         bool
+	// ListenDailyChecks of zero takes the default (DefaultDiscordListenDailyChecks).
+	ListenDailyChecks int
 	// AllowUnrestricted records the acknowledgement for a thread that is not sandboxed.
 	AllowUnrestricted bool
 }
@@ -127,6 +146,9 @@ type DiscordBindingPatch struct {
 	AllowUserIDs      *[]string
 	DenyUserIDs       *[]string
 	AnswerAgents      *bool
+	AnswerName        *bool
+	Listen            *bool
+	ListenDailyChecks *int
 	AllowUnrestricted *bool
 	Status            *DiscordBindingStatus
 	// LastError: a pointer to "" clears it.

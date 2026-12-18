@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"entgo.io/ent/dialect/sql"
 	"github.com/google/uuid"
 	"github.com/theimaginaryfoundation/what-iff/ent"
 	"github.com/theimaginaryfoundation/what-iff/ent/chat"
@@ -16,6 +17,7 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/ent/discordmessagelink"
 	"github.com/theimaginaryfoundation/what-iff/ent/discordpendingpost"
 	"github.com/theimaginaryfoundation/what-iff/ent/personality"
+	"github.com/theimaginaryfoundation/what-iff/ent/predicate"
 	"github.com/theimaginaryfoundation/what-iff/ent/user"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 )
@@ -206,6 +208,9 @@ func (d *Datastore) CreateDiscordBinding(ctx context.Context, userID, botID uuid
 		SetAllowUserIds(nonNilStrings(in.AllowUserIDs)).
 		SetDenyUserIds(nonNilStrings(in.DenyUserIDs)).
 		SetAnswerAgents(in.AnswerAgents).
+		SetAnswerName(in.AnswerName).
+		SetListen(in.Listen).
+		SetListenDailyChecks(listenDailyChecks(in.ListenDailyChecks)).
 		SetAllowUnrestricted(in.AllowUnrestricted).
 		Save(ctx)
 	if err != nil {
@@ -358,6 +363,15 @@ func (d *Datastore) patchDiscordBinding(ctx context.Context, id uuid.UUID, p mod
 	if p.AnswerAgents != nil {
 		upd.SetAnswerAgents(*p.AnswerAgents)
 	}
+	if p.AnswerName != nil {
+		upd.SetAnswerName(*p.AnswerName)
+	}
+	if p.Listen != nil {
+		upd.SetListen(*p.Listen)
+	}
+	if p.ListenDailyChecks != nil {
+		upd.SetListenDailyChecks(*p.ListenDailyChecks)
+	}
 	if p.AllowUnrestricted != nil {
 		upd.SetAllowUnrestricted(*p.AllowUnrestricted)
 	}
@@ -414,6 +428,83 @@ func (d *Datastore) FindDiscordBindingTarget(ctx context.Context, botID uuid.UUI
 		return nil, fmt.Errorf("find discord binding: %w", err)
 	}
 	return d.bindingTarget(row)
+}
+
+// DiscordBotNames are the stored names a bot answers to for the relay's name trigger: its
+// persona's name and its Discord username as last synced (the gateway's state cache does not see
+// a username change until the bot reconnects).
+func (d *Datastore) DiscordBotNames(ctx context.Context, botID uuid.UUID) ([]string, error) {
+	row, err := d.dbClient.DiscordBot.Get(ctx, botID)
+	if err != nil {
+		if ent.IsNotFound(err) {
+			return nil, ErrDiscordBotNotFound
+		}
+		return nil, fmt.Errorf("get discord bot: %w", err)
+	}
+	persona, err := d.dbClient.Personality.Get(ctx, row.PersonalityID)
+	if err != nil {
+		return nil, fmt.Errorf("get the discord bot's persona: %w", err)
+	}
+	return []string{persona.Name, row.BotUsername}, nil
+}
+
+// DiscordListeningChannels are the channels where a bot listens: its active bindings with
+// listening and inbound messages on. The relay caches them, so untagged messages elsewhere cost
+// no read.
+func (d *Datastore) DiscordListeningChannels(ctx context.Context, botID uuid.UUID) ([]string, error) {
+	channels, err := d.dbClient.DiscordBinding.Query().
+		Where(
+			discordbinding.HasBotWith(discordbot.ID(botID)),
+			discordbinding.Listen(true),
+			discordbinding.InboundEnabled(true),
+			discordbinding.StatusEQ(discordbinding.StatusActive),
+		).
+		Select(discordbinding.FieldChannelID).
+		Strings(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list the discord bot's listening channels: %w", err)
+	}
+	return channels, nil
+}
+
+// listenDailyChecks is a new binding's daily cap on listening decisions: the default when
+// none is given.
+func listenDailyChecks(n int) int {
+	if n == 0 {
+		return models.DefaultDiscordListenDailyChecks
+	}
+	return n
+}
+
+// UseDiscordListenCheck takes one of a binding's listening decisions for day (UTC,
+// YYYY-MM-DD): false when the day's checks are used up. The count starts again on a new day.
+// Each case is a single conditional update, so concurrent checks cannot exceed the cap.
+func (d *Datastore) UseDiscordListenCheck(ctx context.Context, bindingID uuid.UUID, day string) (bool, error) {
+	// The first check of a new day.
+	n, err := d.dbClient.DiscordBinding.Update().
+		Where(discordbinding.ID(bindingID), discordbinding.ListenChecksDayNEQ(day)).
+		SetListenChecksDay(day).
+		SetListenChecks(1).
+		Save(ctx)
+	if err != nil {
+		return false, fmt.Errorf("start the day's discord listening checks: %w", err)
+	}
+	if n == 1 {
+		return true, nil
+	}
+	// A later check the same day, while under the cap.
+	n, err = d.dbClient.DiscordBinding.Update().
+		Where(
+			discordbinding.ID(bindingID),
+			discordbinding.ListenChecksDay(day),
+			predicate.DiscordBinding(sql.FieldsLT(discordbinding.FieldListenChecks, discordbinding.FieldListenDailyChecks)),
+		).
+		AddListenChecks(1).
+		Save(ctx)
+	if err != nil {
+		return false, fmt.Errorf("use a discord listening check: %w", err)
+	}
+	return n == 1, nil
 }
 
 // GetDiscordBindingTarget resolves a binding by id for the relay.
@@ -898,6 +989,9 @@ func discordBindingModel(r *ent.DiscordBinding, botID uuid.UUID) *models.Discord
 		AllowUserIDs:      nonNilStrings(r.AllowUserIds),
 		DenyUserIDs:       nonNilStrings(r.DenyUserIds),
 		AnswerAgents:      r.AnswerAgents,
+		AnswerName:        r.AnswerName,
+		Listen:            r.Listen,
+		ListenDailyChecks: r.ListenDailyChecks,
 		AllowUnrestricted: r.AllowUnrestricted,
 		Status:            models.DiscordBindingStatus(r.Status),
 		LastError:         r.LastError,

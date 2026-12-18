@@ -39,6 +39,12 @@ export interface DiscordBinding {
   deny_user_ids: string[];
   /** Whether other bots (other personas' among them) may start turns, within the relay's loop guard. */
   answer_agents: boolean;
+  /** Whether naming the bot (username, server nickname or persona's name) starts a turn, like a tag. Needs Message Content. */
+  answer_name: boolean;
+  /** Whether the bot joins conversations without being tagged, when the simple background model decides it has something to add. Needs Message Content. */
+  listen: boolean;
+  /** How many of those decisions the channel may use a day (UTC), 1 to MAX_LISTEN_DAILY_CHECKS. */
+  listen_daily_checks: number;
   /**
    * The owner's acknowledgement that the bound thread is not sandboxed: anyone allowed to tag the
    * bot can use what it reads. Without it the relay answers only sandboxed threads.
@@ -103,10 +109,16 @@ export interface UpdateDiscordBindingRequest {
   allow_user_ids?: string[];
   deny_user_ids?: string[];
   answer_agents?: boolean;
+  answer_name?: boolean;
+  listen?: boolean;
+  listen_daily_checks?: number;
   /** Acknowledge (true) or withdraw (false) that the bound thread is not sandboxed. */
   allow_unrestricted?: boolean;
   reactivate?: boolean;
 }
+
+/** The most listening decisions a channel may use a day (the API's limit). */
+export const MAX_LISTEN_DAILY_CHECKS = 500;
 
 /** What anyone allowed to tag the bot gets from a thread that is not sandboxed; shown wherever it is acknowledged. */
 export const UNRESTRICTED_WARNING =

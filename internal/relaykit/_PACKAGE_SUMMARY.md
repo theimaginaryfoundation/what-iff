@@ -12,6 +12,8 @@ Each relay keeps its own storage, wire format and trigger rules; what is the sam
   An idle thread's first message runs at once, alone.
   Messages that arrive while a turn runs wait in one batch per place (`Place`: where the reply goes), held for a short gather window, and each batch runs as one turn.
   At most `Max` messages wait per thread (`DefaultBatchMax`, 8); `Enqueue` refuses the rest.
+  `EnqueueTogether` adds several messages of one place as one group (run together on an idle thread), for a relay that answers a whole conversation in one turn (Discord's listening).
+  `Counts` marks the items that take room under `Max` (overheard context never crowds out a real tag), and `Busy` tells whether a turn for a place is waiting or running.
   A thread's worker starts on first use and retires once idle; `Active` tells whether a relay turn is running in a thread.
 - **`LoopGuard`, `Policy`, `BatchPrompt`:** the agent-to-agent loop guard and the batch prompt.
   `Depth` gives a message its agent depth from the binding's previous one (0 for a person), `Allows` caps it (`DefaultAgentMaxDepth`, 3), `Hint` is the wrap-up note near the cap, and `TakeAgentTurn` rate-limits agent-started turns per binding (`DefaultAgentTurnsPerHour`, 20).

@@ -11,6 +11,7 @@ package relaykit
 
 import (
 	"context"
+	"slices"
 	"sync"
 	"time"
 
@@ -58,6 +59,10 @@ type TurnQueue[W any] struct {
 	// its one reply is posted to one place. Nil puts every message of a thread in one place.
 	// It runs under the queue's lock, so it must be cheap and pure (no I/O).
 	Place func(W) string
+	// Counts reports whether an item takes room under Max. Items it says no to always join their
+	// batch (a relay's overheard context, which must never crowd out a real tag). Nil counts every
+	// item.
+	Counts func(W) bool
 	// Gather holds a waiting batch back until its first message is this old (DefaultGather
 	// when zero, none when negative). The first message of an idle thread never waits.
 	Gather time.Duration
@@ -76,7 +81,10 @@ type TurnQueue[W any] struct {
 // threadTurns is one thread's state: whether a turn is running and the batches waiting.
 type threadTurns[W any] struct {
 	running bool
-	batches []*waitingBatch[W]
+	// runningPlace is the place of the batch running (Busy).
+	runningPlace string
+	batches      []*waitingBatch[W]
+	// waiting counts the waiting items that take room under Max (Counts).
 	waiting int
 	// wake tells the worker that a batch was added.
 	wake chan struct{}
@@ -119,6 +127,18 @@ func (q *TurnQueue[W]) gather() time.Duration {
 // Everything happens under the lock the worker takes before it retires, so a message can
 // never land in a thread whose worker has just exited.
 func (q *TurnQueue[W]) Enqueue(ctx context.Context, chatID uuid.UUID, w W) bool {
+	return q.EnqueueTogether(ctx, chatID, []W{w})
+}
+
+// EnqueueTogether adds ws, oldest first and all of one place (the first one's), to the thread's
+// turns as one group, so they are answered in one turn: on an idle thread they run at once,
+// together; on a busy one they join their place's waiting batch. It reports false, adding none,
+// when ws is empty or the items that take room (Counts) would take the thread past Max. Enqueue is
+// EnqueueTogether with one message.
+func (q *TurnQueue[W]) EnqueueTogether(ctx context.Context, chatID uuid.UUID, ws []W) bool {
+	if len(ws) == 0 {
+		return false
+	}
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	if q.threads == nil {
@@ -130,17 +150,18 @@ func (q *TurnQueue[W]) Enqueue(ctx context.Context, chatID uuid.UUID, w W) bool 
 		q.threads[chatID] = t
 		go q.work(ctx, chatID, t)
 	}
-	idle := !t.running && t.waiting == 0
-	if !idle && t.waiting >= q.max() {
+	idle := !t.running && len(t.batches) == 0
+	counted := q.counted(ws)
+	if !idle && counted > 0 && t.waiting+counted > q.max() {
 		return false
 	}
 	place := ""
 	if q.Place != nil {
-		place = q.Place(w)
+		place = q.Place(ws[0])
 	}
 	var b *waitingBatch[W]
 	for _, cur := range t.batches {
-		// The batch that runs at once is the idle thread's first message alone.
+		// The batch that runs at once is the idle thread's first message (or group) alone.
 		if cur.place == place && !cur.now {
 			b = cur
 			break
@@ -150,13 +171,41 @@ func (q *TurnQueue[W]) Enqueue(ctx context.Context, chatID uuid.UUID, w W) bool 
 		b = &waitingBatch[W]{place: place, since: q.clock().Now(), now: idle}
 		t.batches = append(t.batches, b)
 	}
-	b.items = append(b.items, w)
-	t.waiting++
+	b.items = append(b.items, ws...)
+	t.waiting += counted
 	select {
 	case t.wake <- struct{}{}:
 	default:
 	}
 	return true
+}
+
+// counted is how many of ws take room under Max (Counts).
+func (q *TurnQueue[W]) counted(ws []W) int {
+	if q.Counts == nil {
+		return len(ws)
+	}
+	n := 0
+	for _, w := range ws {
+		if q.Counts(w) {
+			n++
+		}
+	}
+	return n
+}
+
+// Busy reports whether a turn for place is waiting or running in the thread.
+func (q *TurnQueue[W]) Busy(chatID uuid.UUID, place string) bool {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	t, ok := q.threads[chatID]
+	if !ok {
+		return false
+	}
+	if t.running && t.runningPlace == place {
+		return true
+	}
+	return slices.ContainsFunc(t.batches, func(b *waitingBatch[W]) bool { return b.place == place })
 }
 
 // Active reports whether the thread has a worker (a turn running or recently run).
@@ -195,8 +244,8 @@ func (q *TurnQueue[W]) next(t *threadTurns[W]) ([]W, time.Duration) {
 		}
 	}
 	t.batches = t.batches[1:]
-	t.waiting -= len(b.items)
-	t.running = true
+	t.waiting -= q.counted(b.items)
+	t.running, t.runningPlace = true, b.place
 	return b.items, 0
 }
 
@@ -230,7 +279,8 @@ func (q *TurnQueue[W]) work(ctx context.Context, chatID uuid.UUID, t *threadTurn
 				continue
 			}
 			q.mu.Lock()
-			if t.waiting == 0 {
+			// Batches, not the count: items Counts leaves out wait too.
+			if len(t.batches) == 0 {
 				delete(q.threads, chatID)
 				q.mu.Unlock()
 				return

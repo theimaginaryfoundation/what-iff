@@ -578,6 +578,7 @@ func (s *Server) setupRoutes() {
 		ProviderConnections: providerconnections.NewProvisioner(
 			connectionStore, connectionLister, connectionPresets, keyResolver.AccountsSupplyKeys()),
 		Completions: agentTurnStarter{agent: agent},
+		Background:  agentTurnStarter{agent: agent},
 	})
 
 	// Register role routes (protected with admin role middleware)

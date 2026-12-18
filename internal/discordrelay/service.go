@@ -3,6 +3,7 @@ package discordrelay
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -42,6 +43,13 @@ type Store interface {
 	GetJob(ctx context.Context, userID, id uuid.UUID) (*models.Job, error)
 	// GetChat reads the bound thread, for the sandbox check on every tag.
 	GetChat(ctx context.Context, userID, id uuid.UUID) (*models.Chat, error)
+	// DiscordBotNames are the stored names a bot answers to for the name trigger: its persona's
+	// name and its Discord username as last synced.
+	DiscordBotNames(ctx context.Context, botID uuid.UUID) ([]string, error)
+	// DiscordListeningChannels are the channels where a bot listens; UseDiscordListenCheck takes
+	// one of a binding's listening checks for a UTC day (false: the day's are used up).
+	DiscordListeningChannels(ctx context.Context, botID uuid.UUID) ([]string, error)
+	UseDiscordListenCheck(ctx context.Context, bindingID uuid.UUID, day string) (bool, error)
 }
 
 // Notices posted to Discord when a tag cannot be answered. They are neutral on
@@ -69,6 +77,14 @@ const UnrestrictedWarning = "Paused: this thread is no longer sandboxed, so Disc
 // tags cannot make the bot flood the channel back.
 const busyNoticeEvery = time.Minute
 
+// botNamesTTL is how long the name trigger trusts a bot's cached stored names before reading
+// them again, so a renamed persona is answered to under its new name within a few minutes.
+// botNamesRetry is how soon a failed read is tried again.
+const (
+	botNamesTTL   = 5 * time.Minute
+	botNamesRetry = time.Minute
+)
+
 // RelayThreadOpenWithoutAcknowledgement reports whether a thread may be driven from
 // Discord without the owner's acknowledgement: only a sandboxed one
 // (relaykit.RelayThreadOpenWithoutAcknowledgement).
@@ -91,6 +107,15 @@ type Service struct {
 	// persona.
 	Ingest plugins.AttachmentIngester
 	Fetch  Fetcher
+	// Background makes the listening decisions on the owner's simple background model. Nil turns
+	// listening off.
+	Background plugins.BackgroundCaller
+	// Connected reports whether this instance holds a bot's gateway connection. Listening checks
+	// it before spending a check and before joining, so a paused bot, or one another instance
+	// now leads, stays quiet. Nil treats every bot as connected.
+	Connected func(botID uuid.UUID) bool
+	// Listening paces listening (zero fields take the defaults).
+	Listening ListenTiming
 
 	// TypingEvery refreshes the typing indicator (Discord shows it for ~10 s).
 	TypingEvery time.Duration
@@ -115,11 +140,23 @@ type Service struct {
 	replies relaykit.Replies
 	// busy throttles NoticeBusy per binding.
 	busy relaykit.Throttle
+	// botNames caches each bot's stored names for the name trigger (storedNames), so reading
+	// them costs at most one database read per bot every botNamesTTL.
+	botNames *botCache[[]string]
+	// listenChannels caches each bot's listening channels (hear); listening holds each place's
+	// conversation and spoke when the bot last posted there (listen.go), under listenMu.
+	listenChannels *botCache[[]string]
+	listenMu       sync.Mutex
+	listening      map[string]*listenPlace
+	spoke          map[string]time.Time
 }
 
 type inboundWork struct {
 	target models.DiscordBindingTarget
 	msg    InboundMessage
+	// reason is why the message is answered; a name trigger is re-checked against the
+	// binding's answer_name when its turn comes.
+	reason TriggerReason
 }
 
 func (s *Service) defaults() {
@@ -146,8 +183,13 @@ func (s *Service) setDefaults() {
 	if s.RetryBackoff <= 0 {
 		s.RetryBackoff = 2 * time.Second
 	}
+	s.botNames = &botCache[[]string]{ttl: botNamesTTL, retry: botNamesRetry, read: s.Store.DiscordBotNames, what: "the bot's names for the name trigger"}
+	s.listenChannels = &botCache[[]string]{ttl: listenChannelsTTL, retry: listenChannelsTTL, read: s.Store.DiscordListeningChannels, what: "the bot's listening channels"}
+	s.setListenDefaults()
 	s.turns.Max = s.Policy.BatchMax
-	s.turns.Place = func(w inboundWork) string { return w.target.Binding.ID.String() + "/" + w.msg.ChannelID }
+	s.turns.Place = func(w inboundWork) string { return placeKey(w.target.Binding.ID, w.msg.ChannelID) }
+	// Overheard messages ride along with what they belong to and never take a real tag's place.
+	s.turns.Counts = func(w inboundWork) bool { return addressed(w.reason) }
 	s.turns.Run = s.runInbound
 	s.guard = s.Policy.Guard()
 	s.replies.TTL = s.TurnTimeout
@@ -159,8 +201,18 @@ func (s *Service) setDefaults() {
 // with the other tags of its place to be answered together (relaykit.TurnQueue).
 func (s *Service) HandleInbound(ctx context.Context, botID uuid.UUID, botUserID string, msg InboundMessage) {
 	s.defaults()
-	if _, ok := Triggered(msg, botUserID); !ok {
-		return
+	reason, ok := Triggered(msg, botUserID)
+	if !ok {
+		// Not a tag. A message that names the bot may still be one, where its binding answers to
+		// its name (checked below). One with no text (the bot has no Message Content) or that names
+		// nobody is dropped here without a binding lookup; the bot's stored names cost at most one
+		// read per bot every botNamesTTL.
+		if strings.TrimSpace(msg.Content) == "" || !NamedBy(msg, botUserID, append(slices.Clone(msg.BotNames), s.storedNames(ctx, botID)...)) {
+			// Nobody addressed the bot: where it listens, the message is part of the conversation.
+			s.hear(ctx, botID, botUserID, msg)
+			return
+		}
+		reason = TriggerName
 	}
 	target, err := s.Store.FindDiscordBindingTarget(ctx, botID, msg.BindingChannelID())
 	if err != nil {
@@ -170,6 +222,10 @@ func (s *Service) HandleInbound(ctx context.Context, botID uuid.UUID, botUserID 
 	b := target.Binding
 	s.refreshChannelName(ctx, *target, msg)
 	if !b.InboundEnabled || b.Status != models.DiscordBindingActive {
+		return
+	}
+	if reason == TriggerName && !b.AnswerName {
+		s.hearIn(ctx, *target, msg)
 		return
 	}
 	if msg.AuthorIsBot && !b.AnswerAgents {
@@ -188,15 +244,36 @@ func (s *Service) HandleInbound(ctx context.Context, botID uuid.UUID, botUserID 
 		return
 	}
 
-	if s.enqueue(ctx, b.ChatID, inboundWork{target: *target, msg: msg}) {
+	// The tag's turn answers the place: where the bot listens, the conversation heard there since
+	// it last spoke comes along, so the persona sees what the tag is about, and it is not checked
+	// again. The queue is taken under listenMu, as a listening check's is, so a check that
+	// finishes now cannot add its own turn for the same conversation.
+	key := placeKey(b.ID, msg.ChannelID)
+	s.listenMu.Lock()
+	works := append(s.heardIn(key, b.ChatID), inboundWork{target: *target, msg: msg, reason: reason})
+	queued := s.turns.EnqueueTogether(ctx, b.ChatID, works)
+	if queued {
+		s.answeredIn(key, works)
+	}
+	s.listenMu.Unlock()
+	if queued {
 		return
 	}
 	s.Logger.Warn("discord relay: queue full; dropping tag",
 		zap.String("binding_id", b.ID.String()), zap.String("discord_message_id", msg.ID))
-	// Never to a bot: a notice it answers would feed the flood.
-	if !msg.AuthorIsBot && s.busyNoticeDue(b.ID) {
+	// Never to a bot: a notice it answers would feed the flood. Nor to someone who only said the
+	// bot's name: they may have been talking about it, not to it.
+	if !msg.AuthorIsBot && reason != TriggerName && s.busyNoticeDue(b.ID) {
 		go s.notice(ctx, target.Bot.Token, msg.ChannelID, msg.ID, NoticeBusy)
 	}
+}
+
+// storedNames are the names botID answers to from the store (its persona's name and its last
+// synced username), cached for botNamesTTL. A failed read is logged, keeps the names read before
+// (or none) so the trigger carries on with the bot's other names, and is tried again after
+// botNamesRetry.
+func (s *Service) storedNames(ctx context.Context, botID uuid.UUID) []string {
+	return s.botNames.get(ctx, botID, s.Logger)
 }
 
 // refreshChannelName records the bound channel's current name when a message carries one that
@@ -251,11 +328,6 @@ func (s *Service) threadOpen(ctx context.Context, t models.DiscordBindingTarget)
 			zap.String("binding_id", b.ID.String()), zap.String("chat_id", b.ChatID.String()), zap.Error(err))
 	}
 	return open
-}
-
-// enqueue adds w to the thread's queue (relaykit.TurnQueue) and reports false when it is full.
-func (s *Service) enqueue(ctx context.Context, chatID uuid.UUID, w inboundWork) bool {
-	return s.turns.Enqueue(ctx, chatID, w)
 }
 
 // setWaiter registers ch to be closed when the reply to user message id is posted
@@ -387,6 +459,7 @@ func (s *Service) post(ctx context.Context, target models.DiscordBindingTarget, 
 		log.Warn("discord relay: post failed", zap.Error(err))
 	default:
 		_ = s.Store.TouchDiscordBinding(ctx, b.ID)
+		s.spokeIn(b.ID, channelID)
 	}
 }
 
@@ -395,7 +468,13 @@ func (s *Service) post(ctx context.Context, target models.DiscordBindingTarget, 
 func (s *Service) postInboundReply(ctx context.Context, inbound *models.DiscordMessageLink, ev replyhook.Event, postedTo map[uuid.UUID]bool) {
 	if target, err := s.Store.GetDiscordBindingTarget(ctx, inbound.BindingID); err == nil {
 		replyTo := ""
-		if inbound.DiscordMessageID != nil {
+		// A conversation the persona joined is answered with an ordinary message: a reply would
+		// ping someone who never addressed the bot. The saved turn says so (it opens with
+		// listenNote), so a regenerated or retried reply, on any instance, is posted the same way.
+		// A failed read posts it plainly too: better a reply without a ping than a wrong ping.
+		trigger, err := s.Store.GetChatMessage(ctx, target.Bot.OwnerID, *ev.TriggerMessageID)
+		joined := err != nil || strings.HasPrefix(trigger.Message, listenNote)
+		if inbound.DiscordMessageID != nil && !joined {
 			replyTo = *inbound.DiscordMessageID
 		}
 		channel := inbound.DiscordChannelID

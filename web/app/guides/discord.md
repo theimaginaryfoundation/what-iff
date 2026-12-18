@@ -41,7 +41,7 @@ Each personality gets its own bot, so it shows up in Discord with its own name a
 
 1. Open the [Discord developer portal](https://discord.com/developers/applications) and create a **New Application**. Name it after your personality.
 2. On the application's **Bot** page, choose **Reset Token** and copy the token. (Make sure it's the *bot token*, not the client secret from the OAuth2 page.)
-3. Optional: on the same page, switch on **Message Content Intent**. Tags and replies work without it; it's only for features still to come.
+3. Optional: on the same page, switch on **Message Content Intent**. Tags and replies work without it; it's needed only if you want your personality to [answer to its name or join in without being tagged](#who-can-tag). (Switched it on after adding the bot? Select **Check Message Content** on the bot's card.)
 4. Back in WhatIff, under **Add a bot**, choose the personality, paste the token, and select **Add bot**. WhatIff checks the token with Discord and stores it encrypted.
 
 ![The Add a bot card on the Discord tab, with four numbered steps and a persona picker, a bot token field and an Add bot button](images/discord/add-bot@2x.png)
@@ -69,7 +69,7 @@ WhatIff creates a thread named after the channel (like **Discord · #book-club**
 
 In the connected channel, **@mention the bot**, or **reply to one of its messages**, and your personality answers. You'll see it typing while it works, and its answer arrives as a reply to your message.
 
-- It only answers when it's tagged or replied to. It doesn't jump into every message in the channel.
+- It only answers when it's tagged or replied to, or, if you turn on **Answer to its name** for the channel, when someone says its name. With **Join in without being tagged**, it also joins a conversation when it has something to add. It never jumps into every message in the channel.
 - Discord threads inside a connected channel work too, and it answers in the same Discord thread.
 - It never pings anyone except the person it's replying to, and it ignores other bots unless you tick **Answer other bots** on the channel. Even then, bots can only tag it a few times in a row before a person has to speak again, so two personalities can't talk in circles.
 - Long answers are split into several messages, and files it creates come along as attachments.
@@ -94,6 +94,9 @@ Each connected channel appears on the bot's card with its status and a few handy
 
 - **Who can tag &lt;bot> here** holds the **Allow** and **Deny** lists. An empty allow list means anyone in the channel; deny always wins.
 - **Answer when tagged**, when unticked, turns the channel into "post only": your personality can still post there from the app, but it won't answer tags.
+- **Answer to its name** is off by default, and shows up only for bots with Message Content switched on. Tick it and a message that says your personality's name, the bot's Discord username or its nickname in that server is answered like a tag. It has to be the whole word: "hey Vix" counts, "Vixen" doesn't. (In languages written without spaces, like Japanese or Chinese, the name needs a space or punctuation next to it.) Every answer is a reply on your account, so think twice in a busy channel or with a common name.
+- **Join in without being tagged** is off by default, and also shows up only for bots with Message Content switched on. Tick it and your personality follows the channel's conversation. After a lull (about 10 seconds if it spoke there in the last 10 minutes, otherwise about 30), it decides whether it has something useful or welcome to add, and joins in only then, answering the messages since it last spoke. It joins with an ordinary message, not a reply, so nobody gets pinged. And when someone tags it there, it reads the conversation it overheard along with the tag, so "settle this" makes sense. The conversation it overhears is kept only for a while, in memory, and saved to the relay thread only when it's answered: when your personality joins in, or when someone tags it there. It listens only to people the allow and deny lists let through. Since people in the channel aren't talking to it, it's a good idea to let your server know it's listening.
+- **Decisions a day** appears once listening is on, and caps how many times a day (UTC) your personality decides whether to join in that channel. It starts at 20. Once they're used, it waits to be tagged until the next day.
 - **Answer other bots** is off by default. Tick it if you want another bot (another personality, say) to be able to tag yours. Bots can only tag it a few times in a row before a person has to speak again.
 - **Open relay thread** jumps to the conversation. **Move to another thread** continues the channel's conversation in a different thread (a new sandboxed one is the default); the old thread stays in your list.
 
@@ -156,7 +159,9 @@ Once the bot has joined, the server appears in the **Server** list under **+ Con
 
 ## What It Costs
 
-Each time your personality answers a tag in Discord, it's a reply on your account, started by someone other than you. <!-- slot: cost -->Your model provider bills it to your key like any other reply.<!-- /slot -->
+Each time your personality answers a tag in Discord (or its name, where you've turned that on), it's a reply on your account, started by someone other than you. <!-- slot: cost -->Your model provider bills it to your key like any other reply.<!-- /slot -->
+
+Where it listens, each decision to join in or not is a small call <!-- slot: listen-cost -->on your **Simple tasks** [background model](providers-and-models.md#background-models)<!-- /slot -->, and each time it joins in is a reply, like answering a tag. Both count toward your usage. **Decisions a day** caps the decisions.
 
 If your channel is busy, an allow list is the easiest way to keep usage in check. Your personality also answers one tag at a time per channel, with a few waiting in line. If too many arrive at once, it skips some and says so in the channel: "I'm getting a lot of messages at once, so I skipped some. Tag me again if I missed yours."
 
@@ -177,6 +182,8 @@ If your channel is busy, an allow list is the easiest way to keep usage in check
 | "The bot is not in any server yet" | Use **Invite to a server** on the bot's card, then try connecting again. |
 | "The bot cannot see that server or channel" | Check the bot is still in the server, and that the channel's permissions let it view and send messages. |
 | A channel shows **Broken** | Its relay thread was deleted, or the bot can no longer post there. Use **Move to another thread**, or fix the bot's access in Discord and select **Try again**. |
+| It doesn't answer to its name | Check **Answer to its name** is ticked on that channel, and that the bot has **Message Content Intent** on in the developer portal (then select **Check Message Content** on its card). The name has to be a whole word. |
+| It never joins in on its own | Check **Join in without being tagged** is ticked on that channel, the bot has **Message Content Intent** on (then **Check Message Content**), and the day's **Decisions a day** aren't used up. It can take a minute to notice a channel you've just switched on. Joining is its call: in a conversation that doesn't need it, it stays quiet. |
 | It doesn't answer a tag | Check **Answer when tagged** is ticked, the person isn't blocked by the allow or deny list, and the bot isn't paused. If the thread was taken out of its sandbox, tags are paused until you move or acknowledge it. |
 | "That persona already has a bot" | Each personality has one bot. Use the existing one, or remove it first. |
 
@@ -198,4 +205,4 @@ The same relay threads, allow lists and external memories work in [Slack](slack.
 
 ## Coming Later
 
-A few things aren't here yet: direct messages, slash commands, answering when someone mentions the personality by name, reading earlier channel history for context, following Discord edits and deletes, and bringing chosen memories or reference material into a sandboxed thread.
+A few things aren't here yet: direct messages, slash commands, reading earlier channel history for context, following Discord edits and deletes, and bringing chosen memories or reference material into a sandboxed thread.

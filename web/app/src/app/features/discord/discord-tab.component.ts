@@ -19,6 +19,7 @@ import {
   DISCORD_USER_IDS,
   DiscordService,
   EMPTY_ALLOW_NOTE,
+  MAX_LISTEN_DAILY_CHECKS,
   UNRESTRICTED_WARNING,
   bindingLabel,
   needsRelayAcknowledgement,
@@ -104,7 +105,7 @@ interface AccessDraft {
           <li>On its <strong>Bot</strong> page, choose <strong>Reset Token</strong> and copy the token.</li>
           <li>
             Optional: on the same page, switch on <strong>Message Content Intent</strong>. It is not needed for tags and replies, only for
-            future triggers.
+            answering to its name.
           </li>
           <li>Choose the persona and paste the token below. We check it with Discord and store it encrypted.</li>
         </ol>
@@ -198,6 +199,18 @@ interface AccessDraft {
                   data-testid="discord-bot-check-again"
                 >
                   Check again
+                </button>
+              } @else if (!bot.message_content) {
+                <!-- Message Content switched on in the Developer Portal after the bot was added: re-read it,
+                     so the channels can offer Answer to its name. -->
+                <button
+                  class="rounded-lg border border-gray-300 px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50 dark:border-gray-600 dark:text-gray-200 dark:hover:bg-gray-700"
+                  [disabled]="busy()"
+                  (click)="checkAgain(bot)"
+                  title="Turned on Message Content Intent in the Discord developer portal? Check it here to let channels answer to the bot's name."
+                  data-testid="discord-bot-check-message-content"
+                >
+                  Check Message Content
                 </button>
               }
               <button
@@ -293,6 +306,43 @@ interface AccessDraft {
                       />
                       Answer other bots
                     </label>
+                    @if (bot.message_content) {
+                      <label
+                        class="inline-flex items-center gap-2 text-xs text-gray-700 dark:text-gray-300"
+                        title="Off by default. A message that says the bot's name, its server nickname or its persona's name is answered like a tag. Each answer is a turn on your account."
+                      >
+                        <ui-checkbox
+                          [checked]="b.answer_name"
+                          (change)="setAnswerName(b, $any($event.target))"
+                          testId="discord-binding-name"
+                        />
+                        Answer to its name
+                      </label>
+                      <label
+                        class="inline-flex items-center gap-2 text-xs text-gray-700 dark:text-gray-300"
+                        title="Off by default. After a lull in the conversation, your simple background model decides whether the persona has something to add, and it joins in only then. Each decision is a small call on your account, and joining is a turn."
+                      >
+                        <ui-checkbox [checked]="b.listen" (change)="setListen(b, $any($event.target))" testId="discord-binding-listen" />
+                        Join in without being tagged
+                      </label>
+                      @if (b.listen) {
+                        <label
+                          class="inline-flex items-center gap-2 text-xs text-gray-700 dark:text-gray-300"
+                          title="How many times a day the background model may decide whether to join here. Once they are used, the persona waits for a tag until tomorrow (UTC)."
+                        >
+                          Decisions a day
+                          <input
+                            type="number"
+                            min="1"
+                            [max]="maxListenDailyChecks"
+                            class="w-20 rounded-lg border border-gray-300 bg-white px-2 py-1 text-xs dark:border-gray-600 dark:bg-gray-900 dark:text-white"
+                            [value]="b.listen_daily_checks"
+                            (change)="setListenDailyChecks(b, $any($event.target))"
+                            data-testid="discord-binding-listen-checks"
+                          />
+                        </label>
+                      }
+                    }
                     @if (b.status === 'broken') {
                       <button
                         class="rounded-lg border border-gray-300 px-3 py-1.5 text-xs font-medium dark:border-gray-600 dark:text-gray-200"
@@ -469,6 +519,7 @@ export class DiscordTabComponent implements OnInit {
   private readonly chats = inject(ChatService);
 
   readonly unrestrictedWarning = UNRESTRICTED_WARNING;
+  readonly maxListenDailyChecks = MAX_LISTEN_DAILY_CHECKS;
   readonly userIds = DISCORD_USER_IDS;
   readonly emptyAllowNote = EMPTY_ALLOW_NOTE;
 
@@ -686,6 +737,39 @@ export class DiscordTabComponent implements OnInit {
         'Could not update the channel.',
       ),
     );
+  }
+
+  async setAnswerName(b: DiscordBinding, box: HTMLInputElement): Promise<void> {
+    await saveCheckbox(box, on =>
+      this.run(
+        async () => this.replaceBinding(await firstValueFrom(this.discord.updateBinding(b.id, { answer_name: on }))),
+        'Could not update the channel.',
+      ),
+    );
+  }
+
+  async setListen(b: DiscordBinding, box: HTMLInputElement): Promise<void> {
+    await saveCheckbox(box, on =>
+      this.run(
+        async () => this.replaceBinding(await firstValueFrom(this.discord.updateBinding(b.id, { listen: on }))),
+        'Could not update the channel.',
+      ),
+    );
+  }
+
+  /** Saves the daily cap on listening decisions; a number out of range, or a failed save, puts the saved one back. */
+  async setListenDailyChecks(b: DiscordBinding, input: HTMLInputElement): Promise<void> {
+    const checks = Number(input.value);
+    if (!Number.isInteger(checks) || checks < 1 || checks > MAX_LISTEN_DAILY_CHECKS) {
+      input.value = String(b.listen_daily_checks);
+      this.error.set(`Decisions a day must be a whole number from 1 to ${MAX_LISTEN_DAILY_CHECKS}.`);
+      return;
+    }
+    const saved = await this.run(
+      async () => this.replaceBinding(await firstValueFrom(this.discord.updateBinding(b.id, { listen_daily_checks: checks }))),
+      'Could not update the channel.',
+    );
+    if (!saved) input.value = String(b.listen_daily_checks);
   }
 
   async setAnswerAgents(b: DiscordBinding, box: HTMLInputElement): Promise<void> {
