@@ -11665,6 +11665,157 @@ export interface paths {
         };
         trace?: never;
     };
+    "/chat/{id}/fork": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Branch a chat ("What if…")
+         * @description Creates a new thread that shares this thread's history up to `message_id` and then diverges (ADR 0x063). The branch does not copy the whole thread: it starts from one of the parent's checkpoint summaries (the second-to-last checkpoint before the branch point) and copies only the live messages after it, so older turns reach the branch's model as summary only (`context_from: checkpoint`). With fewer than two such checkpoints it copies from the start of the thread with no summary (`thread_start`). A parent without a usable checkpoint log (imported, rehydrated or older threads) gets the whole prefix (`full_prefix`): the parent's summary is reused when it ends at or before the branch point, otherwise the branch is created with `rehydration_state: pending` and re-summarized in the background (without re-seeding memories); inference on the branch waits for that summary like a restored imported thread. Copies thread settings (model, personality, mood, tools, tags, MCP servers, context scope and depth, reasoning effort, agent loop, voice autoplay; a sandboxed thread's own scratchpads) and each copied message's text, generation metadata and tool calls. Superseded messages are never copied, and neither are attachments, context snapshots, bookmarks or thread-scoped memories. The parent is not modified.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description Parent chat ID */
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["ForkChatRequest"];
+                };
+            };
+            responses: {
+                /** @description Branch created */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ForkChatResponse"];
+                    };
+                };
+                /** @description Invalid chat ID, message ID, or name */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Chat not found, or the message is not in this chat */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Failed to create the branch */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/chat/{id}/lineage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get a chat's branch lineage
+         * @description Returns where this thread was branched from (`parent`, null for original threads; `deleted` when the parent no longer exists; `earlier_messages_summarized` when the branch left out the parent's earliest messages) and the branches taken directly off it (newest first), so the UI can show a "branched from" banner and per-message branch markers.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description Chat ID */
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Lineage for the chat */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ChatLineage"];
+                    };
+                };
+                /** @description Invalid chat ID */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Chat not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/chat/{id}/export": {
         parameters: {
             query?: never;
@@ -18749,10 +18900,76 @@ export interface components {
              * @enum {string}
              */
             context_scope?: "account" | "sandbox";
+            /**
+             * Format: uuid
+             * @description Set on "What if…" branches: the thread this chat was branched from. The parent may since have been deleted (see `GET /chat/{id}/lineage`).
+             */
+            forked_from_chat_id?: string;
+            /**
+             * Format: uuid
+             * @description Set on branches — the message in the parent thread where this branch diverged.
+             */
+            forked_from_message_id?: string;
             /** Format: date-time */
             created_at?: string;
             /** Format: date-time */
             updated_at?: string;
+        };
+        ForkChatRequest: {
+            /**
+             * Format: uuid
+             * @description Branch point — a message in the parent thread.
+             */
+            message_id: string;
+            /**
+             * @description Keep the branch-point message in the branch (continue after it). False ends the branch just before it, for re-asking a user turn differently.
+             * @default true
+             */
+            include_message: boolean;
+            /** @description Optional branch name; defaults to "What if: <parent name>". */
+            name?: string;
+        };
+        ForkChatResponse: {
+            chat: components["schemas"]["Chat"];
+            /** @description How many parent messages the branch starts with. */
+            copied_messages: number;
+            /** @description How many of the parent's thread memories the branch got its own copies of (the live ones from before the branch point). */
+            copied_memories: number;
+            /**
+             * @description Where the branch's context comes from. `checkpoint`: older turns are in the branch's summary and were not copied, so a client can say so. `thread_start`: every message from the start of the thread was copied and there is no summary. `full_prefix`: the parent had no usable checkpoint log, so the whole prefix was copied.
+             * @enum {string}
+             */
+            context_from: "checkpoint" | "thread_start" | "full_prefix";
+            /**
+             * Format: uuid
+             * @description The parent message the copy starts at. Absent when nothing was copied.
+             */
+            copied_from_message_id?: string;
+        };
+        ChatBranchSummary: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** Format: uuid */
+            forked_from_message_id?: string;
+            /** Format: date-time */
+            last_message_time?: string;
+            /** Format: date-time */
+            created_at: string;
+        };
+        ChatLineage: {
+            parent: {
+                /** Format: uuid */
+                id: string;
+                /** Format: uuid */
+                message_id?: string;
+                /** @description Empty when the parent was deleted. */
+                name?: string;
+                deleted: boolean;
+                /** @description True when this branch did not copy the parent's earliest messages: they reach it only through its summary. False when the parent was deleted. */
+                earlier_messages_summarized: boolean;
+            } | null;
+            branches: components["schemas"]["ChatBranchSummary"][];
         };
         ChatContext: {
             /** Format: uuid */

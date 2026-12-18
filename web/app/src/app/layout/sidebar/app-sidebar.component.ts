@@ -22,6 +22,7 @@ import { ModeViewService } from '../../core/services/mode-view.service';
 import { RitualViewService } from '../../core/services/ritual-view.service';
 import {
   ArrowLeftIconComponent,
+  BranchIconComponent,
   GearIconComponent,
   PlusIconComponent,
   SearchIconComponent,
@@ -81,6 +82,7 @@ const SIDEBAR_MOBILE_QUERY = '(max-width: 1023px)';
     AppSidebarHeaderComponent,
     AppSidebarProfileComponent,
     ArrowLeftIconComponent,
+    BranchIconComponent,
     GearIconComponent,
     PlusIconComponent,
     SearchIconComponent,

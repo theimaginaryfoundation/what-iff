@@ -60,6 +60,7 @@ import {
   pendingAssistantPlaceholderMessage,
 } from './helpers/message-grouping.helpers';
 import { ChatSessionService } from './chat-session.service';
+import { ChatBranchingService, FOCUS_MESSAGE_QUERY_PARAM } from './services/chat-branching.service';
 import { isChatSendFailed, isChatSendSucceeded } from './chat-send-result';
 import { ChatSendGate } from './services/chat-send-gate';
 import { SpeechPlayerService } from '../../core/services/speech-player.service';
@@ -88,6 +89,7 @@ import { HelpHintComponent } from '../../shared/ui/help-hint/help-hint.component
 import { TooltipDirective } from '../../shared/ui/tooltip/tooltip.directive';
 import {
   BrainIconComponent,
+  BranchIconComponent,
   ChevDownIconComponent,
   EditIconComponent,
   FileIconComponent,
@@ -138,6 +140,7 @@ const DEFAULT_ASSISTANT_ACCENT = 'hsl(220 70% 50%)';
     AuthImagePipe,
     ThreadListPanelComponent,
     ContextPanelToggleComponent,
+    BranchIconComponent,
     ThreadSandboxedChipComponent,
     IntroStartersComponent,
     HelpHintComponent,
@@ -153,13 +156,14 @@ const DEFAULT_ASSISTANT_ACCENT = 'hsl(220 70% 50%)';
     WrenchIconComponent,
     XIconComponent,
   ],
-  providers: [ChatSessionService],
+  providers: [ChatSessionService, ChatBranchingService],
   templateUrl: './chat-page.component.html',
   styleUrl: './chat-page.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class ChatPageComponent implements OnInit, OnDestroy {
   readonly session = inject(ChatSessionService);
+  readonly branching = inject(ChatBranchingService);
   readonly isSandboxed = isSandboxed;
   readonly sendGate = inject(ChatSendGate);
   private readonly speechPlayer = inject(SpeechPlayerService);
@@ -247,6 +251,17 @@ export class ChatPageComponent implements OnInit, OnDestroy {
   /** Complete bookmark list for the active thread (for the navigator), loaded from the API. */
   readonly bookmarks = signal<MessageBookmark[]>([]);
   private readonly messageList = viewChild(MessageListComponent);
+
+  /** A message to scroll to once its thread has loaded (e.g. "view the original" from a branch). */
+  private readonly pendingFocus = signal<{ chatId: string; messageId: string } | null>(null);
+  private readonly focusMessageWhenLoaded = effect(() => {
+    const focus = this.pendingFocus();
+    if (!focus) return;
+    const thread = this.session.thread();
+    if (!thread || thread.id !== focus.chatId || this.session.loading()) return;
+    this.pendingFocus.set(null);
+    void this.focusMessage(focus.messageId);
+  });
   /** Most recent assistant message that captured a Context X-ray, or null. */
   readonly latestContextMessage = computed(() => {
     const messages = this.session.messages();
@@ -732,6 +747,10 @@ ${text}`
     this.subscriptions.add(
       this.route.queryParamMap.subscribe(params => {
         this.checkpointMessageId.set(params.get('checkpoint')?.trim() || null);
+        const focusMessageId = params.get(FOCUS_MESSAGE_QUERY_PARAM)?.trim();
+        if (focusMessageId) {
+          this.pendingFocus.set({ chatId: this.route.snapshot.paramMap.get('id')?.trim() ?? '', messageId: focusMessageId });
+        }
         this.syncWorkspaceWithRoute(params.get('file')?.trim() || null);
         this.workspace.followCommentLink(params.get('file')?.trim() || null, params.get('comment')?.trim() || null);
         const galleryImageId = params.get('galleryImageId')?.trim();
@@ -1067,6 +1086,31 @@ ${text}`
         error: () => this.refreshBookmarks(chatId),
       }),
     );
+  }
+
+  /**
+   * Scroll to a message once its thread has loaded ("view the original" from a branch), then drop
+   * the focus param. Held like a bookmark jump so the tail-follow does not snap the view back down
+   * while older pages prepend.
+   */
+  private async focusMessage(messageId: string): Promise<void> {
+    const list = this.messageList();
+    list?.beginJump();
+    try {
+      if (await this.session.loadOlderMessagesUntil(messageId)) {
+        await list?.scrollToMessage(messageId);
+      }
+    } catch {
+      // Best-effort: the thread is still open, just not scrolled to the branch point.
+    } finally {
+      list?.endJump();
+    }
+    void this.router.navigate([], {
+      relativeTo: this.route,
+      queryParams: { [FOCUS_MESSAGE_QUERY_PARAM]: null },
+      queryParamsHandling: 'merge',
+      replaceUrl: true,
+    });
   }
 
   // Jump to a bookmark from the navigator: load older batches until it's present, then scroll to

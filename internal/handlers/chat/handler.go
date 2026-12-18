@@ -43,7 +43,9 @@ type Handler struct {
 	promptAgent PromptAgent
 	// appAgent serves MCP Apps' views and tool calls (ADR 0x042); defaults to agent.
 	appAgent MCPAppAgent
-	cfg      HandlerConfig
+	// branchAgent summarizes branches whose parent checkpoint can't be reused; nil when agent is nil.
+	branchAgent BranchAgent
+	cfg         HandlerConfig
 	// importTimeout bounds one background chat import (chatImportJobTimeout; tests shorten it).
 	importTimeout time.Duration
 	// files overrides agent.FileStore() for object cleanup; tests set it, nil uses the agent's.
@@ -76,6 +78,7 @@ func NewHandler(ds Store, logger *zap.Logger, agent *agent.Agent, cfg HandlerCon
 	if agent != nil {
 		h.promptAgent = agent
 		h.appAgent = agent
+		h.branchAgent = agent
 	}
 	return h
 }
@@ -136,4 +139,6 @@ func (h *Handler) RegisterRoutes(router *mux.Router) {
 	chatRouter.HandleFunc("/{id}/rehydrate", h.RehydrateChat).Methods("POST")
 	chatRouter.HandleFunc("/{id}", h.DeleteChat).Methods("DELETE")
 	chatRouter.HandleFunc("/{id}/export", h.ExportChat).Methods("GET")
+	chatRouter.HandleFunc("/{id}/fork", h.ForkChat).Methods("POST")
+	chatRouter.HandleFunc("/{id}/lineage", h.GetChatLineage).Methods("GET")
 }

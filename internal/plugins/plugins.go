@@ -87,6 +87,17 @@ type Deps struct {
 	// outside a conversation. It is nil when the server was built without an
 	// agent; callers must check before use.
 	Completions Completer
+	// Branches summarizes a thread branch whose context its parent could not supply, for plugins
+	// that fork a user's thread (datastore ForkChat: models.ForkChatResult.NeedsRehydration). It is
+	// nil when the server was built without an agent; callers must check before use.
+	Branches BranchRehydrator
+}
+
+// BranchRehydrator starts the background summary of a branch ForkChat left pending
+// (agent.EnqueueBranchRehydration). It returns at once; the branch's rehydration state reports
+// progress, as for a branch made in the app.
+type BranchRehydrator interface {
+	EnqueueBranchRehydration(ctx context.Context, userID, chatID uuid.UUID)
 }
 
 // AccountDeleter schedules an account's deletion after the grace period, locking it at once, and

@@ -143,7 +143,29 @@ func (a *Agent) EnqueueThreadRehydration(ctx context.Context, userID, chatID uui
 	if !claimed {
 		return false
 	}
+	return a.startRehydrationJob(detachedCtx, userID, chatID, rehydrationOptions{seedMemories: true})
+}
 
+// EnqueueBranchRehydration summarizes the copied prefix of a thread branch whose parent's checkpoint
+// summary could not be reused (the full-prefix fallback of ADR 0x063: the parent has no usable
+// checkpoint events and its summary covers turns after the branch point). ForkChat already left the
+// branch pending, so there is no claim to win: a branch is not imported, and the import claim would
+// never match it. Unlike imports it does not seed long-term memories: the parent thread already
+// extracted memories from those turns.
+func (a *Agent) EnqueueBranchRehydration(ctx context.Context, userID, chatID uuid.UUID) {
+	detachedCtx, _ := middleware.CopyUserToIDContext(context.WithValue(ctx, middleware.UserIDKey, userID), context.Background())
+	a.startRehydrationJob(detachedCtx, userID, chatID, rehydrationOptions{seedMemories: false})
+}
+
+// rehydrationOptions varies the shared rehydration pipeline between imports and branches.
+type rehydrationOptions struct {
+	// seedMemories extracts long-term memories from the transcript after the summary lands.
+	seedMemories bool
+}
+
+// startRehydrationJob records the rehydration job for a chat already in the pending state and runs
+// it in the background, reporting whether it started.
+func (a *Agent) startRehydrationJob(detachedCtx context.Context, userID, chatID uuid.UUID, opts rehydrationOptions) bool {
 	job, err := a.ds.CreateJob(detachedCtx, userID, models.Job{
 		JobType:   JobTypeThreadRehydration,
 		Reference: chatID.String(),
@@ -162,7 +184,7 @@ func (a *Agent) EnqueueThreadRehydration(ctx context.Context, userID, chatID uui
 		finish := a.startJobRun(detachedCtx, job)
 		outcome := telemetry.JobOutcomePanic
 		defer func() { finish(outcome) }()
-		outcome = a.runThreadRehydration(detachedCtx, userID, chatID, job.ID)
+		outcome = a.runThreadRehydration(detachedCtx, userID, chatID, job.ID, opts)
 	}()
 	return true
 }
@@ -170,7 +192,7 @@ func (a *Agent) EnqueueThreadRehydration(ctx context.Context, userID, chatID uui
 // runThreadRehydration executes the summarization and persists the checkpoint + window pointer.
 // On any failure it marks the chat rehydration_state=failed so the inference gate stops waiting.
 // It returns the job outcome for telemetry (success, failed or panic).
-func (a *Agent) runThreadRehydration(ctx context.Context, userID, chatID, jobID uuid.UUID) (outcome string) {
+func (a *Agent) runThreadRehydration(ctx context.Context, userID, chatID, jobID uuid.UUID, opts rehydrationOptions) (outcome string) {
 	defer func() {
 		if v := recover(); v != nil {
 			outcome = telemetry.JobOutcomePanic
@@ -223,8 +245,9 @@ func (a *Agent) runThreadRehydration(ctx context.Context, userID, chatID, jobID 
 		}
 		// Seed long-term memories from the (short) thread too — even a few turns can carry durable
 		// facts. Runs after the gate is released; best-effort so it never fails the job. A caught-up
-		// thread has nothing new outside the live window, which its own checkpoints will cover.
-		if priorSummary == "" {
+		// thread has nothing new outside the live window, which its own checkpoints will cover, and a
+		// branch's turns were already mined in its parent.
+		if opts.seedMemories && priorSummary == "" {
 			a.extractAndStoreImportedMemories(ctx, userID, chatID, msgs)
 		}
 		if _, err := a.ds.UpdateJobStatus(ctx, userID, jobID, models.JobStatusComplete, ""); err != nil {
@@ -283,13 +306,16 @@ func (a *Agent) runThreadRehydration(ctx context.Context, userID, chatID, jobID 
 	}
 
 	// Seed long-term memories from the full transcript, or for a caught-up thread from the part
-	// just folded in. The state is already ready (gate released), so this extra LLM work delays
-	// only job completion, not the user's next turn. Best-effort.
-	memorySource := msgs
-	if priorSummary != "" {
-		memorySource = summarizeMsgs
+	// just folded in. Branches skip it: the parent already extracted memories from those turns. The
+	// state is already ready (gate released), so this extra LLM work delays only job completion, not
+	// the user's next turn. Best-effort.
+	if opts.seedMemories {
+		memorySource := msgs
+		if priorSummary != "" {
+			memorySource = summarizeMsgs
+		}
+		a.extractAndStoreImportedMemories(ctx, userID, chatID, memorySource)
 	}
-	a.extractAndStoreImportedMemories(ctx, userID, chatID, memorySource)
 
 	if _, err := a.ds.UpdateJobStatus(ctx, userID, jobID, models.JobStatusComplete, ""); err != nil {
 		a.logger.Warn("thread rehydration: failed to complete job", zap.String("job_id", jobID.String()), zap.Error(err))
