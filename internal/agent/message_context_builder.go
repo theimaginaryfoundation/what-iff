@@ -155,6 +155,11 @@ func (b *messageContextBuilder) buildTurn(ctx context.Context, req messageContex
 		return nil, builtTurn{}, err
 	}
 	built := builtTurn{replaysExcludedTurn: replaysExcludedTurn(carryOver, history)}
+	// How long after the conversation's last message this one came, rendered as the history will
+	// render it on the next turn (withElapsedNote).
+	if req.CurrentMessage != nil {
+		req.UserPrompt = withElapsedNote(req.UserPrompt, req.CurrentMessage.SentAt, lastSentAt(carryOver, history))
+	}
 	keepPersisted := b.persistedMemoryFilter(ctx, req.UserID, req.Chat, persistedAdditionalContext(carryOver, history, req.CurrentMessage)...)
 	if req.WithoutMemoryRecall {
 		keepPersisted = withoutRecalledMemories(keepPersisted)
@@ -396,14 +401,23 @@ func (b *messageContextBuilder) buildHistoryContext(ctx context.Context, userID 
 	if loadHistoryImageBytes {
 		inlineImages = selectHistoryImages(carryOver, history, maxHistoryImages)
 	}
+	// previous is when the message rendered just before was sent, for each user message's elapsed
+	// note (withElapsedNote).
+	var previous time.Time
+	appendNext := func(msg *models.ChatMessage) {
+		b.appendHistoryMessage(ctx, modelCtx, userID, chat.ID, msg, previous, normalizedTZ, inlineImages)
+		if msg != nil {
+			previous = msg.SentAt
+		}
+	}
 	if chat.LastCheckpointAt != nil {
 		for _, t := range carryOver {
-			b.appendHistoryMessage(ctx, modelCtx, userID, chat.ID, t[0], normalizedTZ, inlineImages)
-			b.appendHistoryMessage(ctx, modelCtx, userID, chat.ID, t[1], normalizedTZ, inlineImages)
+			appendNext(t[0])
+			appendNext(t[1])
 		}
 	}
 	for _, msg := range history {
-		b.appendHistoryMessage(ctx, modelCtx, userID, chat.ID, msg, normalizedTZ, inlineImages)
+		appendNext(msg)
 	}
 
 	// Carry prior-turn tool results back into context so they don't vanish the moment
@@ -428,6 +442,7 @@ func (b *messageContextBuilder) appendHistoryMessage(
 	modelCtx *provider.ModelContext,
 	userID, chatID uuid.UUID,
 	msg *models.ChatMessage,
+	previous time.Time,
 	normalizedTZ string,
 	inlineImages historyImageSet,
 ) {
@@ -438,7 +453,7 @@ func (b *messageContextBuilder) appendHistoryMessage(
 	body := msg.Message
 	if msg.Origin == models.MessageOriginUser {
 		role = provider.RoleUser
-		body = withFileCommentContext(formatUserMessageWithTime(msg.SentAt, normalizedTZ, msg.Message), msg)
+		body = withElapsedNote(withFileCommentContext(formatUserMessageWithTime(msg.SentAt, normalizedTZ, msg.Message), msg), msg.SentAt, previous)
 	}
 	images := historyImagesForMessage(ctx, b.telemetry.Logger, b.fileStore, userID, chatID, msg, inlineImages)
 	modelCtx.AppendHistoryTurn(role, body, images, true)

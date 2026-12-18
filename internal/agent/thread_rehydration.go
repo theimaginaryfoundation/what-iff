@@ -370,7 +370,8 @@ func countAssistantMessages(msgs []models.ChatMessage) int {
 	return n
 }
 
-// buildTranscript renders messages as a role-tagged plain-text transcript for summarization.
+// buildTranscript renders messages as a role-tagged plain-text transcript for summarization, each
+// with its [sys:…] stamp (in UTC, when the message has a time) so a summary can date what it keeps.
 func buildTranscript(msgs []models.ChatMessage) string {
 	var b strings.Builder
 	for _, m := range msgs {
@@ -384,7 +385,7 @@ func buildTranscript(msgs []models.ChatMessage) string {
 		}
 		b.WriteString(role)
 		b.WriteString(": ")
-		b.WriteString(text)
+		b.WriteString(formatUserMessageWithTime(m.SentAt, "UTC", text))
 		b.WriteString("\n\n")
 	}
 	return b.String()

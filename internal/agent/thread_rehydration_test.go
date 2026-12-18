@@ -112,3 +112,10 @@ func TestBuildTranscript_RoleTaggedAndSkipsEmpty(t *testing.T) {
 	require.Contains(t, out, "Assistant: world")
 	require.NotContains(t, out, "Assistant:  ")
 }
+
+func TestBuildTranscript_StampsMessagesWithTheirTime(t *testing.T) {
+	t.Parallel()
+	sent := time.Date(2026, 12, 15, 21, 4, 0, 0, time.UTC)
+	out := buildTranscript([]models.ChatMessage{{Message: "see you tomorrow", Origin: models.MessageOriginUser, SentAt: sent}})
+	require.Contains(t, out, "User: [sys:Tue 2026-12-15 21:04:00 +00:00] see you tomorrow", "the summary can date \"tomorrow\"")
+}
