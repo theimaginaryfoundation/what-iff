@@ -2,13 +2,14 @@ import { appNavItems, configNavItems, extraConfigItems, isConfigPath, NavItem, n
 
 describe('nav.helpers', () => {
   describe('appNavItems', () => {
+    // Without the build's own entries (extensions/nav-items.ts), which follow these.
     it('returns chat / personalities / gallery in canonical order', () => {
-      const ids = appNavItems().map(i => i.id);
+      const ids = appNavItems([]).map(i => i.id);
       expect(ids).toEqual(['chat', 'personalities', 'gallery']);
     });
 
     it('uses app routes that match the registered Angular paths', () => {
-      const routes = appNavItems().map(i => i.route);
+      const routes = appNavItems([]).map(i => i.route);
       expect(routes).toEqual(['/chat', '/personality', '/gallery']);
     });
 
