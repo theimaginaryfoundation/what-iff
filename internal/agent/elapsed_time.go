@@ -55,29 +55,32 @@ func elapsedGap(gap time.Duration) string {
 		return "a day"
 	case days < 59.5:
 		return fmt.Sprintf("%d weeks", int(math.Round(days/7)))
-	case days < 547.5:
+	case days < 330:
 		return fmt.Sprintf("about %d months", int(math.Round(days/30.44)))
+	case days < 547.5:
+		return "about a year"
 	}
-	if n := int(math.Round(days / 365.25)); n > 1 {
-		return fmt.Sprintf("about %d years", n)
-	}
-	return "about a year"
+	return fmt.Sprintf("about %d years", max(2, int(math.Round(days/365.25))))
 }
 
-// lastSentAt is when the message rendered last before the turn's own was sent: the newest
-// history message, else the newest carried-over one. Zero when there is none.
-func lastSentAt(carryOver [][2]*models.ChatMessage, history []*models.ChatMessage) time.Time {
-	for i := len(history) - 1; i >= 0; i-- {
-		if history[i] != nil {
-			return history[i].SentAt
+// previousSentAt is when the newest message sent before the turn's own (sent at sentAt) was sent,
+// among the history and the carried-over turns: where the turn's message will sit in later history,
+// so its note then is the note now. A reply saved after the message was sent (a job finishing
+// while the message waited for its turn) is not the message before it. Zero when there is none, or
+// when sentAt is zero.
+func previousSentAt(sentAt time.Time, carryOver [][2]*models.ChatMessage, history []*models.ChatMessage) time.Time {
+	var previous time.Time
+	consider := func(msg *models.ChatMessage) {
+		if msg != nil && msg.SentAt.Before(sentAt) && msg.SentAt.After(previous) {
+			previous = msg.SentAt
 		}
 	}
-	for i := len(carryOver) - 1; i >= 0; i-- {
-		for j := 1; j >= 0; j-- {
-			if carryOver[i][j] != nil {
-				return carryOver[i][j].SentAt
-			}
-		}
+	for _, msg := range history {
+		consider(msg)
 	}
-	return time.Time{}
+	for _, turn := range carryOver {
+		consider(turn[0])
+		consider(turn[1])
+	}
+	return previous
 }

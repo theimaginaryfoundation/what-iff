@@ -30,8 +30,11 @@ func TestElapsedGap_ReadsLikeAPerson(t *testing.T) {
 		{14 * 24 * time.Hour, "2 weeks"},
 		{58 * 24 * time.Hour, "8 weeks"},
 		{60 * 24 * time.Hour, "about 2 months"},
-		{400 * 24 * time.Hour, "about 13 months"},
-		{600 * 24 * time.Hour, "about 2 years"},
+		{329 * 24 * time.Hour, "about 11 months"},
+		{365 * 24 * time.Hour, "about a year"},
+		{547 * 24 * time.Hour, "about a year"},
+		{548 * 24 * time.Hour, "about 2 years"},
+		{1100 * 24 * time.Hour, "about 3 years"},
 	} {
 		require.Equal(t, tt.want, elapsedGap(tt.gap), tt.gap)
 	}
@@ -86,4 +89,15 @@ func TestElapsedNote_RendersTheSameWhenNewAndInHistory(t *testing.T) {
 	require.Equal(t, asNew, asHistory)
 	require.NotContains(t, content(build([]*models.ChatMessage{reply, later}, next), provider.SegmentKindUserMessage, next.Message), "since the last message",
 		"a minute later: no note")
+}
+
+// A reply saved after the turn's message was sent (a job finishing while it waited) is not the
+// message before it: the note measures from where the message will sit in later history.
+func TestPreviousSentAt_IgnoresWhatCameAfter(t *testing.T) {
+	t.Parallel()
+	morning := time.Date(2026, 12, 17, 9, 0, 0, 0, time.UTC)
+	sent := morning.Add(5 * time.Hour)
+	history := []*models.ChatMessage{{SentAt: morning}, {SentAt: sent.Add(2 * time.Minute)}}
+	require.Equal(t, morning, previousSentAt(sent, nil, history))
+	require.True(t, previousSentAt(time.Time{}, nil, history).IsZero(), "no time, no previous")
 }

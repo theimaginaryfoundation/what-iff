@@ -225,7 +225,7 @@ Recency rule:
 
 Time rule:
 - The summary is read later, maybe days later. Write times as dates, taken from the [sys:…] stamps on the messages: "planned for Tue 2026-12-15", never "tomorrow", "yesterday" or "tonight" on their own.
-- End with one line saying when the conversation it covers last spoke, as "Last message: Tue 2026-12-15 21:04".
+- End with one line saying how far the summary reaches, as "Covers up to: Tue 2026-12-15 21:04" (the time of the last message it covers).
 
 Voice rule:
 - Preserve the user's and assistant's established working style and any standing interaction conventions (rituals, catchphrases, containment cues) in a single compact line if they exist.

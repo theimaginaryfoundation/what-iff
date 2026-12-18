@@ -158,7 +158,7 @@ func (b *messageContextBuilder) buildTurn(ctx context.Context, req messageContex
 	// How long after the conversation's last message this one came, rendered as the history will
 	// render it on the next turn (withElapsedNote).
 	if req.CurrentMessage != nil {
-		req.UserPrompt = withElapsedNote(req.UserPrompt, req.CurrentMessage.SentAt, lastSentAt(carryOver, history))
+		req.UserPrompt = withElapsedNote(req.UserPrompt, req.CurrentMessage.SentAt, previousSentAt(req.CurrentMessage.SentAt, carryOver, history))
 	}
 	keepPersisted := b.persistedMemoryFilter(ctx, req.UserID, req.Chat, persistedAdditionalContext(carryOver, history, req.CurrentMessage)...)
 	if req.WithoutMemoryRecall {
