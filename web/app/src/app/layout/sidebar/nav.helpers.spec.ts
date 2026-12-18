@@ -12,6 +12,12 @@ describe('nav.helpers', () => {
       expect(routes).toEqual(['/chat', '/personality', '/gallery']);
     });
 
+    it('appends build entries after gallery, external links included', () => {
+      const nexus: NavItem = { id: 'market', label: 'Market', hint: 'Browse', route: '', href: 'https://market.example', icon: class {} };
+      expect(appNavItems([nexus]).map(i => i.id)).toEqual(['chat', 'personalities', 'gallery', 'market']);
+      expect(appNavItems([]).map(i => i.id)).toEqual(['chat', 'personalities', 'gallery']);
+    });
+
     it('every item carries a label and an icon component', () => {
       for (const item of appNavItems()) {
         expect(item.label.length).toBeGreaterThan(0);

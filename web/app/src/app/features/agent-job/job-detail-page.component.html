@@ -67,7 +67,7 @@
               {{ isCreateMode() ? 'Create job' : (currentJob.title || 'Untitled job') }}
             </h1>
             @if (!isCreateMode()) {
-              <app-entity-marketplace-outlet kind="job" [entityId]="currentJob.id" />
+              <app-entity-marketplace-outlet kind="job" [entityId]="currentJob.id" placement="header" />
             }
           </div>
           @if (!isCreateMode()) {
