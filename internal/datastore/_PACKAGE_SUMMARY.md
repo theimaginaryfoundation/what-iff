@@ -24,7 +24,8 @@ Application **repository layer** over Ent: CRUD, ownership checks, pagination, v
     The base is the second-to-last of them (`forkExtraCheckpointSegments`); the branch gets its summary, copies only the live messages after its boundary, and its window starts one microsecond after it.
     With fewer than two it copies from the thread start with no summary, unless the parent had a summary its log does not explain (an import, a rehydrated or a pre-log thread): then it copies the full prefix and reuses the parent's summary or marks the branch `rehydration_state=pending` (`forkNeedsRehydration`).
     `forkCheckpointCount` sets the counter so the branch's next checkpoint comes on the parent's cadence, counted from the newest eligible checkpoint.
-    Copies settings (context scope and depth, turn settings, voice autoplay; a sandbox's own scratchpads), live messages and their tool calls; never superseded messages, attachments, context items or thread memories.
+    Copies settings (context scope and depth, turn settings, voice autoplay; a sandbox's own scratchpads), live messages and their tool calls; never superseded messages, attachments or context items.
+    `copyForkThreadMemories` (`chat_fork_memories.go`) gives the branch its own copies of the parent's live thread memories from before the branch point, cut by time (a checkpoint's memories by its boundary), with their embeddings and fresh link groups; `CopiedMemories` counts them.
     The result maps each copied message to its copy (`MessageIDMap`).
     The unexported `forkChat` takes an optional `forkChatHook`, run in the fork's transaction after the copy, for a caller in this package that must add rows of its own for the branch atomically (an error rolls the fork back).
     **`ListChatBranches`**, **`GetChatName`** and **`BranchOmitsParentHistory`** back the lineage UI.

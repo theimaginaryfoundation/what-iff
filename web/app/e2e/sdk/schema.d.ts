@@ -18933,6 +18933,8 @@ export interface components {
             chat: components["schemas"]["Chat"];
             /** @description How many parent messages the branch starts with. */
             copied_messages: number;
+            /** @description How many of the parent's thread memories the branch got its own copies of (the live ones from before the branch point). */
+            copied_memories: number;
             /**
              * @description Where the branch's context comes from. `checkpoint`: older turns are in the branch's summary and were not copied, so a client can say so. `thread_start`: every message from the start of the thread was copied and there is no summary. `full_prefix`: the parent had no usable checkpoint log, so the whole prefix was copied.
              * @enum {string}

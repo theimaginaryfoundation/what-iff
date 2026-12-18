@@ -39,6 +39,9 @@ type ForkChatResult struct {
 	Chat *Chat
 	// CopiedMessages is how many parent messages the branch starts with.
 	CopiedMessages int
+	// CopiedMemories is how many of the parent's thread memories the branch got copies of: the live
+	// ones from before the branch point.
+	CopiedMemories int
 	// ContextFrom says where the branch's context comes from; with ForkContextFromCheckpoint the
 	// turns before CopiedFromMessageID are in the branch's summary only.
 	ContextFrom ForkContextSource

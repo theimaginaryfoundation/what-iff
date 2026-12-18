@@ -54,7 +54,7 @@ We chose it rather than a larger number because each extra segment is up to twen
 With fewer than two eligible checkpoints there is no base, and the branch copies from the start of the thread with no summary.
 That is short by construction: at most the first checkpoint's five turns plus one segment.
 
-The response says what happened: `copied_messages`, `context_from` (`checkpoint`, `thread_start` or `full_prefix`) and `copied_from_message_id`.
+The response says what happened: `copied_messages`, `copied_memories`, `context_from` (`checkpoint`, `thread_start` or `full_prefix`) and `copied_from_message_id`.
 Lineage carries `earlier_messages_summarized`, true when the branch left out the parent's earliest messages, and the thread shows "Branched from <parent> · earlier messages are summarized" with a link to the parent at the branch point.
 
 ### 3. Checkpoint cadence in the branch
@@ -77,11 +77,29 @@ Thread settings: model (if still usable), personality, mood, disabled tools, tag
 Messages: text, origin, `sent_at`, generation metadata, reasoning and run records, the memory-save flag, and each message's tool calls, re-pointed at the copies, so history tool-call replay works.
 Superseded messages are never copied, and a superseded message is not a branch point.
 
-Not copied: file attachments (their stored objects would be shared between threads), context items and snapshots, bookmarks, provider response ids and thread-scoped memories.
+Not copied: file attachments (their stored objects would be shared between threads), context items and snapshots, bookmarks and provider response ids.
+
+### 6. Thread memories
+
+The branch gets its own copies of the parent's thread memories from before the branch point, not shared rows.
+A memory keeps changing after it is written (merges, edits, archiving, re-confirmation, deletes), and a branch is a "what if": sharing a row would let one thread change the other's memory, and a branch could not drop a memory without dropping it from the parent.
+Sharing would also mean a memory-to-thread join that every thread-memory read (recall, listings, deletes, export, merging) would have to learn; a copy needs no schema change, and deleting the branch deletes its copies.
+
+Only live thread-scoped memories are copied.
+User-scoped and personality-pinned memories already reach the branch, the thread's summary memory belongs to the parent's checkpoint log (the branch's context comes from section 2), and inactive memories (merged away or archived) stay with the parent.
+
+Memories do not record the message they came from, so the cut is by time against the last message the branch shares:
+
+- a memory a checkpoint created (listed in its compaction event's `created_memories`) is copied when that checkpoint's boundary message is at or before it, because checkpoints run after their boundary and stamp their memories later;
+- any other memory (saved by an agent in a turn, or by the user) is copied when it was created at or before it.
+
+So a branch does not remember turns it does not have.
+Copies keep `created_at` and `updated_at`, get the parent rows' stored embeddings (nothing is re-embedded), and get a fresh link group per parent group, so they stay linked to each other but not to the parent's memories.
+Known limits: a memory created before the branch point but merged or edited later carries its later wording, and a memory an agent saved in the branch-point turn itself can fall either side of the cut.
 
 ## Consequences
 
 - A branch of a long thread is small and is ready at once: no background summary, no wait on its first turn.
-- The branch's first checkpoint re-reads the extra segment, which the parent already mined for memories at its own checkpoint; memory extraction may meet those facts again.
+- The branch's first checkpoint re-reads the extra segment, which the parent already mined for memories at its own checkpoint; with the parent's thread memories copied, extraction finds those facts already saved and merges rather than duplicating them.
 - The rule depends on the compaction log; pruning old events only moves more threads onto the fallback, never leaks history.
-- Follow-ups: copy attachments without sharing objects, copy context items and thread memories, keep lineage through export and import, a branch tree view, and comparing branches.
+- Follow-ups: copy attachments without sharing objects, copy context items, keep lineage through export and import, a branch tree view, and comparing branches.

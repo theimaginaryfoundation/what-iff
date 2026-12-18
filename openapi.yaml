@@ -13632,6 +13632,11 @@ components:
         copied_messages:
           type: integer
           description: How many parent messages the branch starts with.
+        copied_memories:
+          type: integer
+          description: >-
+            How many of the parent's thread memories the branch got its own copies of (the live ones
+            from before the branch point).
         context_from:
           type: string
           enum: [checkpoint, thread_start, full_prefix]
@@ -13647,6 +13652,7 @@ components:
       required:
         - chat
         - copied_messages
+        - copied_memories
         - context_from
 
     ChatBranchSummary:

@@ -36,6 +36,8 @@ type forkChatResponse struct {
 	Chat *models.Chat `json:"chat"`
 	// CopiedMessages is how many parent messages the branch starts with.
 	CopiedMessages int `json:"copied_messages"`
+	// CopiedMemories is how many of the parent's thread memories the branch got its own copies of.
+	CopiedMemories int `json:"copied_memories"`
 	// ContextFrom says where the branch's context comes from: "checkpoint" (older turns are in its
 	// summary, not copied), "thread_start" or "full_prefix" (everything up to the branch point).
 	ContextFrom models.ForkContextSource `json:"context_from"`
@@ -109,6 +111,7 @@ func (h *Handler) ForkChat(w http.ResponseWriter, r *http.Request) {
 	handlerutils.RespondWithJSON(w, h.logger, http.StatusCreated, forkChatResponse{
 		Chat:                result.Chat,
 		CopiedMessages:      result.CopiedMessages,
+		CopiedMemories:      result.CopiedMemories,
 		ContextFrom:         result.ContextFrom,
 		CopiedFromMessageID: result.CopiedFromMessageID,
 	})

@@ -86,6 +86,8 @@ export type ForkContextSource = 'checkpoint' | 'thread_start' | 'full_prefix';
 export interface ForkChatResponse {
   chat: Chat;
   copied_messages: number;
+  /** How many of the parent's thread memories the branch got its own copies of. */
+  copied_memories: number;
   context_from: ForkContextSource;
   /** The parent message the copy starts at; absent when nothing was copied. */
   copied_from_message_id?: string;

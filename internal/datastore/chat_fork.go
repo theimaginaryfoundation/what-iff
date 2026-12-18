@@ -46,9 +46,10 @@ const maxForkNameLength = 200
 // turn settings, voice autoplay; a sandboxed parent's own scratchpads) and live message text and
 // metadata (origin, sent_at, generation model/personality/mood/expression, reasoning, run records,
 // memory-save flag) with each message's tool calls, so the branch renders like the original and
-// history tool-call replay works. Superseded messages are never copied. Not copied: file
-// attachments, context items and snapshots, bookmarks, provider response IDs and thread-scoped
-// memories — the branch starts clean on those. The result maps each copied message to its copy
+// history tool-call replay works. Superseded messages are never copied. The branch also gets its
+// own copies of the parent's thread memories from before the branch point (copyForkThreadMemories).
+// Not copied: file attachments, context items and snapshots, bookmarks and provider response IDs —
+// the branch starts clean on those. The result maps each copied message to its copy
 // (models.ForkChatResult.MessageIDMap).
 func (d *Datastore) ForkChat(ctx context.Context, userID uuid.UUID, params models.ForkChatParams) (*models.ForkChatResult, error) {
 	return d.forkChat(ctx, userID, params, nil)
@@ -225,6 +226,17 @@ func (d *Datastore) forkChat(ctx context.Context, userID uuid.UUID, params model
 			return nil, err
 		}
 	}
+	copiedMemories := 0
+	if lastShared, ok, err := forkLastCopiedAt(ctx, tx, parent.ID, pivot, params.IncludeMessage); err != nil {
+		d.logger.Error("chat fork: failed to find the branch point", zap.String("parent_chat_id", parent.ID.String()), zap.Error(err))
+		return nil, err
+	} else if ok {
+		copiedMemories, err = copyForkThreadMemories(ctx, tx, userID, parent.ID, branch.ID, lastShared)
+		if err != nil {
+			d.logger.Error("chat fork: failed to copy thread memories", zap.String("parent_chat_id", parent.ID.String()), zap.Error(err))
+			return nil, err
+		}
+	}
 	if hook != nil {
 		// The hook gets its own copy of the map, so what it does with it cannot change the result.
 		hookMap := make(map[uuid.UUID]uuid.UUID, len(idMap))
@@ -250,6 +262,7 @@ func (d *Datastore) forkChat(ctx context.Context, userID uuid.UUID, params model
 	result := &models.ForkChatResult{
 		Chat:             out,
 		CopiedMessages:   len(msgs),
+		CopiedMemories:   copiedMemories,
 		ContextFrom:      plan.source,
 		NeedsRehydration: needsRehydration,
 		MessageIDMap:     idMap,
