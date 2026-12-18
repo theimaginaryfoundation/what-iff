@@ -9,6 +9,7 @@ import { ChatSendGate } from '../../services/chat-send-gate';
 import { RecorderDeps } from './clip-recorder';
 import { DictationButtonComponent } from './dictation-button.component';
 import { TalkKeyService, defaultTalkKey } from './talk-key';
+import { VoiceCommandCallbacks, withoutVoiceStop } from './voice-command-control';
 
 /** A browser whose microphone and Web Audio are stand-ins. */
 function fakeBrowser(opts: { deny?: boolean } = {}) {
@@ -118,6 +119,78 @@ describe('DictationButtonComponent', () => {
     expect(clip.seconds).toBeCloseTo(4.2);
     expect(chatId).toBe('chat-1');
     expect(browser.track.stop).toHaveBeenCalled();
+  });
+
+  describe('voice commands', () => {
+    const visible = () => vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+
+    function arm() {
+      let callbacks!: VoiceCommandCallbacks;
+      component.voiceControl = {
+        arm: vi.fn(c => { callbacks = c; }),
+        disarm: vi.fn(),
+      };
+      component.toggleVoice();
+      callbacks.ready();
+      return callbacks;
+    }
+
+    it('keeps the default build off and removes only a trailing spoken stop command', async () => {
+      await render(MODEL);
+      expect(component.voiceControl).toBeNull();
+      expect(withoutVoiceStop('Pick up milk. Hey WhatIff, stop dictation.')).toBe('Pick up milk.');
+      expect(withoutVoiceStop('Hey WhatIff, stop dictation, is a phrase.')).toBe('Hey WhatIff, stop dictation, is a phrase.');
+    });
+
+    it('routes the wake to the same recorder and the stop to the existing draft, without another microphone request', async () => {
+      const browser = await render(MODEL);
+      const visibility = visible();
+      try {
+        const texts: string[] = [];
+        component.transcribed.subscribe(t => texts.push(t));
+        const callbacks = arm();
+        const stream = { clone: () => ({ getTracks: () => [browser.track] }) } as unknown as MediaStream;
+        callbacks.command('start', stream);
+        await Promise.resolve();
+        expect(component.state()).toBe('recording');
+        expect(browser.deps.getUserMedia).not.toHaveBeenCalled();
+        browser.advance(2000);
+        speech.transcribe.mockReturnValue(of('Pick up milk. Hey WhatIff, stop dictation.'));
+        callbacks.command('stop', stream);
+        await new Promise(resolve => setTimeout(resolve));
+        expect(texts).toEqual(['Pick up milk.']);
+        expect(speech.transcribe).toHaveBeenCalledOnce();
+        expect(component.voiceState()).toBe('armed');
+        component.disarmVoice();
+      } finally { visibility.mockRestore(); }
+    });
+
+    it('disarms and discards a voice clip on hiding the tab, ignoring stale events', async () => {
+      const browser = await render(MODEL);
+      const visibility = visible();
+      try {
+        const callbacks = arm();
+        const stream = { clone: () => ({ getTracks: () => [browser.track] }) } as unknown as MediaStream;
+        callbacks.command('start', stream);
+        await Promise.resolve();
+        visibility.mockReturnValue('hidden');
+        component.onVisibilityChange();
+        expect(component.state()).toBe('idle');
+        expect(component.voiceState()).toBe('off');
+        expect(browser.track.stop).toHaveBeenCalled();
+        expect(speech.transcribe).not.toHaveBeenCalled();
+        callbacks.command('start', stream);
+        expect(component.state()).toBe('idle');
+      } finally { visibility.mockRestore(); }
+    });
+
+    it('does not arm for a blocked account', async () => {
+      await render(MODEL, fakeBrowser(), true);
+      const fake = { arm: vi.fn(), disarm: vi.fn() };
+      component.voiceControl = fake;
+      component.toggleVoice();
+      expect(fake.arm).not.toHaveBeenCalled();
+    });
   });
 
   describe('the talk key', () => {

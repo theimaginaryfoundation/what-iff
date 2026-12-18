@@ -1,5 +1,5 @@
 import { HttpErrorResponse } from '@angular/common/http';
-import { ChangeDetectionStrategy, Component, DestroyRef, OnInit, computed, inject, input, output, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, OnInit, computed, effect, inject, input, output, signal } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 
 import { SpeechPlayerService } from '../../../../core/services/speech-player.service';
@@ -9,6 +9,8 @@ import { TooltipDirective } from '../../../../shared/ui/tooltip/tooltip.directiv
 import { ChatSendGate } from '../../services/chat-send-gate';
 import { ClipRecorder, RecorderDeps, RecordingCancelled, browserRecorderDeps, canDictate } from './clip-recorder';
 import { TalkKeyService, talkKeyDown, talkKeyUp } from './talk-key';
+import { createVoiceCommandControl } from '../../../../extensions/dictation-voice-control';
+import { VoiceCommandControl, VoiceDictationCommand, withoutVoiceStop } from './voice-command-control';
 
 /** A press of the talk key shorter than this is a tap: it starts a recording that keeps going. */
 export const TALK_TAP_MS = 300;
@@ -33,6 +35,7 @@ export type DictationState = 'idle' | 'starting' | 'recording' | 'transcribing';
     '(document:keyup)': 'onKeyUp($event)',
     '(window:blur)': 'onFocusLost()',
     '(document:visibilitychange)': 'onVisibilityChange()',
+    '(window:pagehide)': 'disarmVoice()',
   },
   template: `
     @if (available()) {
@@ -71,6 +74,27 @@ export type DictationState = 'idle' | 'starting' | 'recording' | 'transcribing';
             </svg>
           }
         </button>
+        @if (voiceControl) {
+          <button
+            type="button"
+            class="dictation__button"
+            data-testid="dictation-voice-toggle"
+            [class.dictation__voice--armed]="voiceState() !== 'off'"
+            [disabled]="voiceState() === 'off' && (startDisabled() || state() !== 'idle')"
+            [attr.aria-pressed]="voiceState() !== 'off'"
+            [attr.aria-label]="voiceLabel()"
+            [uiTooltip]="voiceLabel()"
+            (click)="toggleVoice()"
+          >
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor"
+              stroke-width="1.5" stroke-linecap="round" aria-hidden="true">
+              <path d="M2 7v2m3-4v6m3-8v10m3-8v6m3-4v2"/>
+            </svg>
+          </button>
+          @if (voiceState() !== 'off') {
+            <span class="dictation__voice-state" role="status">{{ voiceLabel() }}</span>
+          }
+        }
         @if (error()) {
           <span class="dictation__error" role="alert" data-testid="dictation-error">{{ error() }}</span>
         }
@@ -111,6 +135,26 @@ export type DictationState = 'idle' | 'starting' | 'recording' | 'transcribing';
       background: var(--color-danger);
       border-color: var(--color-danger);
       color: white;
+    }
+    .dictation__voice--armed {
+      color: var(--text-primary);
+      border-color: currentColor;
+      background: var(--bg-elevated);
+    }
+    .dictation__voice-state {
+      background: var(--bg-elevated);
+      color: var(--text-primary);
+      border: 1px solid var(--border);
+      border-radius: 0.4rem;
+      position: absolute;
+      bottom: calc(100% + 0.4rem);
+      right: 0;
+      width: max-content;
+      max-width: min(15rem, 65vw);
+      padding: 0.35rem 0.5rem;
+      font-size: 0.75rem;
+      z-index: 4;
+      pointer-events: none;
     }
     .dictation__stop {
       background: currentColor;
@@ -187,6 +231,22 @@ export class DictationButtonComponent implements OnInit {
   deps: RecorderDeps = browserRecorderDeps;
   browserCanDictate: () => boolean = canDictate;
 
+  /** Optional hosted voice command source; replaceable in unit tests. */
+  voiceControl: VoiceCommandControl | null = createVoiceCommandControl();
+  readonly voiceState = signal<'off' | 'arming' | 'armed'>('off');
+  readonly voiceLabel = computed(() => {
+    if (this.voiceState() === 'off') return 'Enable hands-free dictation (listens locally)';
+    if (this.voiceState() === 'arming') return 'Enabling voice commands; press to disable';
+    if (this.state() === 'recording') return 'Recording — say Hey WhatIff, stop dictation';
+    if (this.state() === 'starting') return 'Starting microphone — wait for the tone';
+    if (this.state() === 'transcribing') return 'Transcribing — voice commands are waiting';
+    return 'Listening locally — say Hey WhatIff, start dictation';
+  });
+  private voiceSession = 0;
+  private voiceChatId: string | null = null;
+  private voiceRecording = false;
+  private voiceCueContext: AudioContext | null = null;
+
   readonly state = signal<DictationState>('idle');
   readonly error = signal('');
   readonly elapsed = signal(0);
@@ -228,8 +288,16 @@ export class DictationButtonComponent implements OnInit {
   private destroyed = false;
 
   constructor() {
+    effect(() => {
+      if (this.voiceState() !== 'off' &&
+          (!this.available() || this.disabled() || this.blocked() || this.chatId() !== this.voiceChatId ||
+            this.player.playing() || this.player.loading())) {
+        this.disarmVoice();
+      }
+    });
     this.destroyRef.onDestroy(() => {
       this.destroyed = true;
+      this.disarmVoice();
       this.discard();
     });
   }
@@ -238,7 +306,93 @@ export class DictationButtonComponent implements OnInit {
     void this.speech.loadDictation();
   }
 
+  toggleVoice(): void {
+    if (this.voiceState() !== 'off') {
+      this.disarmVoice();
+      return;
+    }
+    if (!this.voiceControl || !this.available() || this.state() !== 'idle' || this.startDisabled() ||
+        document.visibilityState !== 'visible') return;
+    this.error.set('');
+    this.player.stop();
+    // Unlock audio from the actual click, never from a recognition callback.
+    try {
+      this.voiceCueContext = this.player.unlock();
+    } catch {
+      this.voiceCueContext = null;
+    }
+    this.voiceChatId = this.chatId();
+    const session = ++this.voiceSession;
+    this.voiceState.set('arming');
+    this.voiceControl.arm({
+      ready: () => {
+        if (session !== this.voiceSession) return;
+        this.voiceState.set('armed');
+        this.voiceCue(520);
+      },
+      command: (command, stream) => {
+        if (session === this.voiceSession) this.onVoiceCommand(command, stream);
+      },
+      failure: message => {
+        if (session !== this.voiceSession) return;
+        this.disarmVoice();
+        this.error.set(message);
+      },
+    });
+  }
+
+  disarmVoice(): void {
+    if (this.voiceState() === 'off') return;
+    ++this.voiceSession;
+    this.voiceState.set('off');
+    this.voiceControl?.disarm();
+    this.voiceCueContext = null;
+    if (this.voiceRecording) this.discard();
+  }
+
+  private onVoiceCommand(command: VoiceDictationCommand, stream: MediaStream): void {
+    // Check synchronously as well as in the effect: a recognition event can race a chat switch.
+    if (document.visibilityState !== 'visible' || this.chatId() !== this.voiceChatId ||
+        !this.available() || this.disabled() || this.blocked() || this.player.playing() || this.player.loading()) {
+      this.disarmVoice();
+      return;
+    }
+    if (command === 'disarm' || command === 'cancel') {
+      this.disarmVoice();
+    } else if (this.voiceState() === 'armed' && command === 'start' && this.state() === 'idle' &&
+        !this.startDisabled()) {
+      void this.begin(stream);
+    } else if (command === 'stop' && this.voiceRecording && this.state() === 'recording') {
+      this.voiceCue(330);
+      void this.finish(false, true);
+    }
+  }
+
+  /** A short optional cue; failure to play sound must not block dictation. */
+  private voiceCue(frequency: number): void {
+    const context = this.voiceCueContext;
+    if (!context || context.state !== 'running') return;
+    try {
+      const oscillator = context.createOscillator();
+      const gain = context.createGain();
+      oscillator.frequency.value = frequency;
+      gain.gain.value = 0.045;
+      oscillator.connect(gain).connect(context.destination);
+      oscillator.onended = () => { oscillator.disconnect(); gain.disconnect(); };
+      oscillator.start();
+      oscillator.stop(context.currentTime + 0.12);
+    } catch {
+      // Some browsers or interrupted audio sessions cannot play a cue.
+    }
+  }
+
   toggle(): void {
+    // A manual stop ends the armed voice session but keeps the requested clip.
+    if (this.state() === 'recording' && this.voiceRecording) {
+      void this.finish().finally(() => this.disarmVoice());
+      return;
+    }
+    this.disarmVoice();
     if (this.state() === 'recording') {
       void this.finish();
     } else if (this.state() === 'idle') {
@@ -249,6 +403,11 @@ export class DictationButtonComponent implements OnInit {
   onEscape(event: Event): void {
     // Something nearer the focus (a dialog, a menu) already took this Escape.
     if (event.defaultPrevented) return;
+    if (this.voiceState() !== 'off') {
+      this.disarmVoice();
+      event.preventDefault();
+      event.stopPropagation();
+    }
     if (this.state() === 'recording' || this.state() === 'starting') {
       event.preventDefault();
       event.stopPropagation();
@@ -266,7 +425,7 @@ export class DictationButtonComponent implements OnInit {
     event.stopPropagation();
     if (event.repeat || this.heldSince !== null) return;
     if (this.state() === 'recording') {
-      void this.finish();
+      void this.finish().finally(() => this.disarmVoice());
       return;
     }
     if (this.state() !== 'idle' || this.startDisabled()) return;
@@ -291,7 +450,10 @@ export class DictationButtonComponent implements OnInit {
   }
 
   onVisibilityChange(): void {
-    if (document.visibilityState === 'hidden') this.onFocusLost();
+    if (document.visibilityState === 'hidden') {
+      this.disarmVoice();
+      this.onFocusLost();
+    }
   }
 
   /** A hold ended: what was said is transcribed; let go before the microphone came, nothing was. */
@@ -300,7 +462,10 @@ export class DictationButtonComponent implements OnInit {
     else if (this.state() === 'starting') this.discard();
   }
 
-  async begin(): Promise<void> {
+  async begin(voiceStream?: MediaStream): Promise<void> {
+    if (!this.available() || this.state() !== 'idle' || this.startDisabled()) return;
+    if (!voiceStream) this.disarmVoice();
+    this.voiceRecording = !!voiceStream;
     const model = this.speech.dictation();
     if (!model?.available) return;
     this.error.set('');
@@ -309,7 +474,7 @@ export class DictationButtonComponent implements OnInit {
     this.recorder = recorder;
     this.recordingChatId = this.chatId();
     try {
-      await recorder.start();
+      await recorder.start(voiceStream?.clone());
     } catch (err) {
       recorder.cancel();
       if (err instanceof RecordingCancelled || this.recorder !== recorder) {
@@ -317,6 +482,8 @@ export class DictationButtonComponent implements OnInit {
       }
       this.recorder = null;
       this.state.set('idle');
+      if (this.voiceRecording) this.disarmVoice();
+      this.voiceRecording = false;
       this.error.set(
         err instanceof DOMException && (err.name === 'NotAllowedError' || err.name === 'SecurityError')
           ? 'Allow the microphone to dictate.'
@@ -333,6 +500,7 @@ export class DictationButtonComponent implements OnInit {
     this.recordingStarted.emit();
     this.player.stop(); // nothing plays aloud while the person talks
     this.player.recording.set(true);
+    if (this.voiceRecording) this.voiceCue(780);
     this.ticker = setInterval(() => this.tick(), 100);
   }
 
@@ -346,28 +514,36 @@ export class DictationButtonComponent implements OnInit {
     }
   }
 
-  async finish(atLimit = false): Promise<void> {
+  async finish(atLimit = false, voiceStop = false): Promise<void> {
     const recorder = this.recorder;
     if (!recorder || this.state() !== 'recording') return;
     const chatId = this.recordingChatId;
+    const voiceSession = this.voiceRecording ? this.voiceSession : null;
+    this.voiceRecording = false;
     this.player.recording.set(false);
     this.stopTicker();
     this.recorder = null;
     this.state.set('transcribing');
     try {
       const clip = await recorder.stop();
+      if (voiceSession !== null && (this.voiceSession !== voiceSession || this.chatId() !== chatId ||
+          document.visibilityState !== 'visible' || this.disabled() || this.blocked())) return;
       if (clip.seconds < 0.3 || clip.audio.size === 0) {
         this.state.set('idle');
         return;
       }
-      const text = await firstValueFrom(this.speech.transcribe(clip, chatId, navigator.language));
-      if (text && !this.destroyed && this.chatId() === chatId) {
+      const transcript = await firstValueFrom(this.speech.transcribe(clip, chatId, navigator.language));
+      const text = voiceStop ? withoutVoiceStop(transcript) : transcript;
+      if (text && !this.destroyed && this.chatId() === chatId &&
+          (voiceSession === null || (this.voiceSession === voiceSession && document.visibilityState === 'visible'))) {
         this.transcribed.emit(text);
       }
       if (atLimit) {
+        if (voiceSession !== null) this.disarmVoice();
         this.error.set(`Stopped at ${Math.round(this.maxSeconds() / 60)} minutes, the longest a clip can be.`);
       }
     } catch (err) {
+      if (voiceSession !== null) this.disarmVoice();
       this.error.set(this.failure(err));
     } finally {
       this.state.set('idle');
@@ -392,6 +568,7 @@ export class DictationButtonComponent implements OnInit {
 
   /** Stops recording without transcribing. */
   discard(): void {
+    this.voiceRecording = false;
     this.player.recording.set(false);
     this.stopTicker();
     this.recorder?.cancel();

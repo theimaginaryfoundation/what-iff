@@ -106,8 +106,10 @@ export class ClipRecorder {
    * Asks for the microphone and starts recording; rejects when permission is refused, or with
    * RecordingCancelled when cancel() came while the browser was still asking.
    */
-  async start(): Promise<void> {
-    const stream = await this.deps.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } });
+  async start(ownedStream?: MediaStream): Promise<void> {
+    // A voice command source can hand over a clone of its already-permitted audio stream.
+    // The recorder owns that clone and releases it exactly as it releases a fresh stream.
+    const stream = ownedStream ?? await this.deps.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } });
     if (this.cancelled) {
       // The microphone came after the recording was abandoned: let it go at once.
       stream.getTracks().forEach(t => t.stop());
