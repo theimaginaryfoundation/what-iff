@@ -85,8 +85,10 @@
       @if (visibleRows().length === 0) {
         <p class="rounded-2xl border border-border-base bg-surface-card p-6 text-sm text-text-secondary">
           No personal skills match your filters.
+          <app-marketplace-browse-link kind="skill" variant="empty" />
         </p>
       } @else {
+        <app-marketplace-browse-link kind="skill" variant="strip" />
         @for (row of visibleRows(); track row.id) {
           <article
             class="skills-page__card"
@@ -188,7 +190,7 @@
           {{ creating() ? 'Create Skill' : 'Edit Skill' }}
         </h2>
         @if (editingRitual(); as editing) {
-          <app-entity-marketplace-outlet kind="skill" [entityId]="editing.id" />
+          <app-entity-marketplace-outlet kind="skill" [entityId]="editing.id" placement="header" />
         }
       </div>
       <div class="skills-editor-modal__body">
