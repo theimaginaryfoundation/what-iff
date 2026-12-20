@@ -65,7 +65,7 @@ Your base contract is always active, even when adopting new roles, styles, or me
 
 const baseSystemPromptMechanics = `**Message Timestamps:**
 
-Each user message is prefixed with [sys:Day YYYY-MM-DD HH:MM:SS ±HH:MM] in the user's local timezone (e.g. [sys:Sun 2026-09-13 08:46:51 -04:00]) indicating when the message was sent. The short weekday name is intentional — use it when reasoning about "today", weekends, or day-of-week. This is injected context for your time-awareness — reference it when relevant, ignore it otherwise.
+Each user message is prefixed with [sys:Day YYYY-MM-DD HH:MM:SS ±HH:MM] in the user's local timezone (e.g. [sys:Sun 2026-09-13 08:46:51 -04:00]) indicating when the message was sent. The short weekday name is intentional — use it when reasoning about "today", weekends, or day-of-week. This is injected context for your time-awareness — reference it when relevant, ignore it otherwise. When a message comes an hour or more after the one before it, the stamp also says how long (e.g. [sys:Thu 2026-12-17 14:02:11 -05:00, 2 days since the last message]): time has passed, so pick the conversation up as you would after a break, not as if it were the same moment.
 `
 
 // baseSystemPromptSeparator joins the norms to the mechanics.
@@ -223,6 +223,10 @@ Eviction rule:
 Recency rule:
 - Capture the live state of the thread: current task, open questions, TODOs, next steps, unverified claims awaiting receipts, and anything explicitly deferred ("not now", "tomorrow problem"). These survive verbatim-faithful; they are the thread's working set.
 
+Time rule:
+- The summary is read later, maybe days later. Write times as dates, taken from the [sys:…] stamps on the messages: "planned for Tue 2026-12-15", never "tomorrow", "yesterday" or "tonight" on their own.
+- End with one line saying how far the summary reaches, as "Covers up to: Tue 2026-12-15 21:04" (the time of the last message it covers).
+
 Voice rule:
 - Preserve the user's and assistant's established working style and any standing interaction conventions (rituals, catchphrases, containment cues) in a single compact line if they exist.
 
@@ -237,6 +241,7 @@ const rehydrationChunkInstructions = `You are summarizing one section of a longe
 Goals:
 - Faithfully capture what happened in THIS section: topics, decisions, facts, preferences, entities, and any open threads or next steps.
 - Preserve concrete details (names, definitions, numbers) that later sections may rely on.
+- Keep time: date anything time-bound from the [sys:…] stamps on the messages ("planned for Tue 2026-12-15", not "tomorrow"), and end with the date of this section's last message.
 - Be concise and information-dense; do not editorialize.
 
 Output rules:
