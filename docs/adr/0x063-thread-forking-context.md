@@ -39,9 +39,11 @@ Lineage is two plain nullable columns on `Chat`, `forked_from_chat_id` and `fork
 
 A branch owns everything it was given: its copied messages, its summary text and its copied memories.
 Deleting the parent removes none of that, so the branch keeps working and can scroll back through every turn it copied.
-What a deleted parent takes with it is the turns the branch only has as summary (those before the copied segment): they only ever existed in the parent.
-So a client that deletes a thread with branches (lineage lists them) should warn that branches will lose the way back to the original's older turns, and offer archiving instead, which keeps them.
-That warning belongs to the UI follow-up; the API already gives a client what it needs.
+The turns before the copied segment are not in the branch; it has them as summary only.
+While the parent exists, a client can still show them: scrolling back past the start of a branch can continue into the parent's messages before the branch point (lineage gives the parent and `forked_from_message_id`), seamlessly or as a link back to the original.
+Deleting the parent takes those turns with it, since they only ever existed in the parent.
+So a client that deletes a thread with branches (lineage lists them) should warn that branches will lose those older turns, and offer archiving instead, which keeps them.
+The delete API itself does not change (no confirmation flag): the warning and the scroll-back belong to the UI follow-up, and the API already gives a client what it needs.
 
 ### 3. The context rule: from the start of the previous segment
 
@@ -97,7 +99,7 @@ A branch without a summary is held to the first-checkpoint threshold, as any thr
 
 - **History summarized before the checkpoint log.** Imported and rehydrated threads, and threads from before the compaction log, can have a summary the log does not explain.
   Copying them "from the start" would replay history that was only ever summarized, and making it right would need a background re-summary before the branch could be used.
-  Backwards compatibility is not worth that, so `ForkChat` refuses these (`ErrForkHistoryNotLogged`, HTTP 409) when there is no base.
+  Branching imported or legacy threads is not worth that much new work, so `ForkChat` refuses these (`ErrForkHistoryNotLogged`, HTTP 409) when there is no base.
   Once such a thread has two logged checkpoints before the branch point it branches by the normal rule, since those summaries already include the older history.
 - **Sandboxed threads.** A sandbox holds one thread today, and a branch of a sandboxed thread should end up in the same sandbox, not in a copy of it.
   So branching a sandboxed thread is refused (`ErrForkSandboxed`, HTTP 409) until sandboxes can hold more than one thread; then the branch joins its parent's sandbox.
@@ -133,4 +135,4 @@ Known limits: a memory created before the branch point but merged or edited late
 - A branch of a long thread is small and is ready at once: no background summary, no wait on its first turn.
 - The branch's first checkpoint re-reads the extra segment, which the parent already mined for memories at its own checkpoint; with the parent's thread memories copied, extraction finds those facts already saved and merges rather than duplicating them.
 - The rule depends on the compaction log; pruning old events can only make more threads unbranchable (section 6), never leak history.
-- Follow-ups: the app UI (branch actions, lineage banner, branch markers, and the delete warning in section 2), branching sandboxed threads into the same sandbox once sandboxes hold several threads, copy attachments without sharing objects, copy context items, keep lineage through export and import, a branch tree view, and comparing branches.
+- Follow-ups: the app UI (branch actions, lineage banner, branch markers, scrolling back from a branch into its parent, and the delete warning in section 2), branching sandboxed threads into the same sandbox once sandboxes hold several threads, copy attachments without sharing objects, copy context items, keep lineage through export and import, a branch tree view, and comparing branches.
