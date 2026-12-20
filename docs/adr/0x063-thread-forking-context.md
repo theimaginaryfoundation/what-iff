@@ -31,10 +31,31 @@ Remote sync's own fork of a diverged mirror (`forkRemoteMirror`) records the sam
 Lineage is two plain nullable columns on `Chat`, `forked_from_chat_id` and `forked_from_message_id`, not edges, so a branch outlives its parent.
 `GET /chat/{id}/lineage` returns the parent (flagged `deleted` when gone) and the branches taken off a thread.
 
-### 2. The context rule: one extra segment
+### 2. The context rule: from the start of the previous segment
+
+Checkpoints split a thread into **segments**: the messages up to and including a checkpoint's boundary reply,
+then the next stretch, and so on. A branch copies, word for word, everything from the start of the segment
+**before** the one it branches in, and starts from the summary of everything older.
+
+For example, a thread of messages 0-41 with checkpoints after 5 and 25 has the segments 0-5, 6-25 and 26-41.
+Branching at 30 copies 6-30 and starts from the summary written at 5 (covering 0-5). Branching at 26, the
+first message of segment three, still copies 6-26. Branching anywhere in segment two (say at 25) copies 0-25
+with no summary, since there is no older segment to summarize.
+
+Why the whole previous segment:
+
+- **Context.** The summary at the end of a segment is what the agent leans on, and on Extended context depth the
+  carried-forward turns and retrieved context read raw messages from the segment before the current one. A
+  branch that started at the newest checkpoint would have nothing of that segment to read.
+- **Editing.** A surface that lets people edit past turns (the tenant turn API does) can edit what the branch
+  copied and nothing older. Branching at 26 and finding no earlier turn to edit would be odd; with this rule
+  the previous segment is always there. Edits to copied turns do not rewrite the base summary: that is the
+  usual trade-off of editing history.
+
+The mechanics:
 
 Let T be the branch point, the pivot message's `sent_at`.
-The branch copies through the pivot when `include_message` is set (an assistant reply's "Branch"), otherwise strictly before it (a user message's "What if…", which offers the message's text back as a draft).
+The branch copies through the pivot when `include_message` is set (carry on from a reply), otherwise strictly before it (re-ask a user message differently).
 
 A checkpoint is **eligible** when its summary was written and its boundary is a live message strictly before the last copied message, so its summary covers only history the branch shares.
 Events without a summary (failed or still running) are skipped, and so are events whose boundary is gone or superseded.
@@ -55,7 +76,11 @@ With fewer than two eligible checkpoints there is no base, and the branch copies
 That is short by construction: at most the first checkpoint's five turns plus one segment.
 
 The response says what happened: `copied_messages`, `copied_memories`, `context_from` (`checkpoint`, `thread_start` or `full_prefix`) and `copied_from_message_id`.
-Lineage carries `earlier_messages_summarized`, true when the branch left out the parent's earliest messages, and the thread shows "Branched from <parent> · earlier messages are summarized" with a link to the parent at the branch point.
+Lineage carries `earlier_messages_summarized`, true when the branch left out the parent's earliest messages, so a client can say that earlier messages are summarized.
+
+This change is backend only: the API, the datastore and lineage. The first users are tenant services (a
+tenant fork route builds on `ForkChat`). The app's branch UI comes later, wired into ongoing UX work, so the
+behaviour can be tested through the API before it reaches people in the app.
 
 ### 3. Checkpoint cadence in the branch
 
@@ -102,4 +127,4 @@ Known limits: a memory created before the branch point but merged or edited late
 - A branch of a long thread is small and is ready at once: no background summary, no wait on its first turn.
 - The branch's first checkpoint re-reads the extra segment, which the parent already mined for memories at its own checkpoint; with the parent's thread memories copied, extraction finds those facts already saved and merges rather than duplicating them.
 - The rule depends on the compaction log; pruning old events only moves more threads onto the fallback, never leaks history.
-- Follow-ups: copy attachments without sharing objects, copy context items, keep lineage through export and import, a branch tree view, and comparing branches.
+- Follow-ups: the app UI (branch actions, lineage banner, branch markers), copy attachments without sharing objects, copy context items, keep lineage through export and import, a branch tree view, and comparing branches.

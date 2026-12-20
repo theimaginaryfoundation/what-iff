@@ -9,7 +9,7 @@ import { AuthImagePipe } from '../../../../core/pipes/auth-image.pipe';
 import { personalityCoverUrl } from '../../../personality/helpers/cover-image.helpers';
 import { personalityAccent } from '../../../personality/helpers/personality-vm.helpers';
 import { thumbnailCircleToImageStyle } from '../../../../shared/ui/avatar/avatar-thumbnail.helpers';
-import { BranchIconComponent, StarIconComponent, TrashIconComponent } from '../../../../shared/ui/icons/icons';
+import { StarIconComponent, TrashIconComponent } from '../../../../shared/ui/icons/icons';
 import { TooltipDirective } from '../../../../shared/ui/tooltip/tooltip.directive';
 import { ContextPanelService } from '../../services/context-panel.service';
 import { RouterLink } from '@angular/router';
@@ -21,7 +21,7 @@ import { CheckboxComponent } from '../../../../shared/ui/checkbox/checkbox.compo
 @Component({
   selector: 'app-thread-row',
   standalone: true,
-  imports: [BranchIconComponent, CheckboxComponent, CommonModule, AsyncPipe, AuthImagePipe, RouterLink, StarIconComponent, TrashIconComponent, TooltipDirective],
+  imports: [CheckboxComponent, CommonModule, AsyncPipe, AuthImagePipe, RouterLink, StarIconComponent, TrashIconComponent, TooltipDirective],
   template: `
     <tr
       class="thread-row"
@@ -90,13 +90,8 @@ import { CheckboxComponent } from '../../../../shared/ui/checkbox/checkbox.compo
               class="thread-row__main"
               (click)="selectThread.emit(thread().id)"
               (dblclick)="editing.set(true)"
-              [attr.aria-label]="'Open thread ' + thread().name + (thread().forked_from_chat_id ? ' (branch)' : '') + unreadAriaSuffix()"
+              [attr.aria-label]="'Open thread ' + thread().name + unreadAriaSuffix()"
             >
-              @if (thread().forked_from_chat_id) {
-                <span class="thread-row__branch" aria-hidden="true" uiTooltip="Branched from another thread">
-                  <ui-branch-icon [size]="12" />
-                </span>
-              }
               <!-- Full name on hover only when cut off. -->
               <span class="thread-row__name" [uiTooltip]="thread().name" truncatedOnly>{{ thread().name }}</span>
             </button>
@@ -297,13 +292,6 @@ import { CheckboxComponent } from '../../../../shared/ui/checkbox/checkbox.compo
     .thread-row__title {
       min-width: 14rem;
       width: 32%;
-    }
-
-    .thread-row__branch {
-      color: var(--color-accent);
-      display: inline-flex;
-      flex-shrink: 0;
-      opacity: 0.85;
     }
 
     .thread-row__name {

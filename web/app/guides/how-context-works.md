@@ -7,7 +7,7 @@ intro: What fills the context window, what carries between threads, and how to i
 section: memory-and-context
 order: 20
 editions: [oss, hosted]
-covers: [web/app/src/app/features/chat/components/context-panel, web/app/src/app/features/chat/services/chat-branching.service.ts]
+covers: [web/app/src/app/features/chat/components/context-panel]
 ---
 
 Context is the active working set your model sees on each turn. WhatIff treats context as an engineered system, not a black box, so you can inspect and reason about it as conversations grow.
@@ -67,21 +67,6 @@ Checkpoint markers appear in the chat timeline so you can see exactly when compa
 *A checkpoint marker in the chat timeline marks where compaction occurred.*
 
 > **Note:** after summarization, the last few turns from the prior period are carried forward, word for word, to preserve conversational continuity: up to three turns on Standard, and with [Extended context depth](#context-depth) up to sixteen, within a size limit, so a long reply is trimmed in the middle rather than crowding the others out. Each checkpoint carries the tail of the stretch it just summarized, so the carried turns always move forward with the conversation.
-
-## Branching a thread
-
-To try a conversation another way without losing the original, start a branch. Hover a message:
-
-- **What if…** on one of your messages starts a branch just before it and puts your words back in the message box, so you can say it differently.
-- **Branch** on a reply starts a branch that carries on from that reply.
-
-The branch opens as a new thread, marked with a branch icon in the thread lists, and the original stays as it was. A message you branched from shows how many branches came off it; open one from there.
-
-A branch does not copy the whole thread. It starts from the summary of an earlier checkpoint and copies only the messages since then: the stretch before the last checkpoint and everything after it. Older turns reach the model through that summary, and the banner at the top of the branch says "earlier messages are summarized". **View the original at this point** opens the original thread at the message you branched from.
-
-A short thread, with fewer than two checkpoints before the branch point, is copied in full. So is a thread imported from elsewhere; if its summary covers turns after the branch point, the branch writes its own summary first and the banner says it is catching up.
-
-A branch keeps the thread's model, personality, tools and settings, and a sandboxed thread's branch stays sandboxed. It does not copy file attachments or memories saved in the thread.
 
 ## Why this architecture matters
 

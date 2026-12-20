@@ -878,11 +878,6 @@
                     <ui-user-icon [size]="14" />
                   }
                 </span>
-                @if (thread.forked_from_chat_id) {
-                  <span class="app-sidebar__thread-branch" role="img" aria-label="Branched thread" uiTooltip="Branched from another thread">
-                    <ui-branch-icon [size]="11" />
-                  </span>
-                }
                 <span #threadName class="app-sidebar__thread-name">{{ thread.name }}</span>
                 @if (isSandboxed(thread)) {
                   <span class="app-sidebar__thread-sandbox" role="img" aria-label="Sandboxed thread" uiTooltip="Sandboxed thread">
@@ -978,11 +973,6 @@
                     <ui-user-icon [size]="14" />
                   }
                 </span>
-                @if (thread.forked_from_chat_id) {
-                  <span class="app-sidebar__thread-branch" role="img" aria-label="Branched thread" uiTooltip="Branched from another thread">
-                    <ui-branch-icon [size]="11" />
-                  </span>
-                }
                 <span #threadName class="app-sidebar__thread-name">{{ thread.name }}</span>
                 @if (isSandboxed(thread)) {
                   <span class="app-sidebar__thread-sandbox" role="img" aria-label="Sandboxed thread" uiTooltip="Sandboxed thread">

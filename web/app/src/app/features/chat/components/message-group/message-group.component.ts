@@ -2,7 +2,6 @@ import { CommonModule } from '@angular/common';
 import { ChangeDetectionStrategy, Component, computed, inject, input, output } from '@angular/core';
 
 import { ChatMessage } from '../../../../core/models/message.model';
-import { ChatBranchSummary } from '../../../../core/models/chat.model';
 import { ProviderKeysService } from '../../../../core/services/provider-keys.service';
 import { ProfileSettingsModalService } from '../../../profile-settings/profile-settings-modal.service';
 import { ToolCall } from '../../../../core/models/toolcall.model';
@@ -99,10 +98,6 @@ interface AssistantVisual {
             (copy)="copy.emit($event)"
             (showContext)="showContext.emit($event)"
             (toggleBookmark)="toggleBookmark.emit($event)"
-            [branches]="branchesByMessage().get(message.id) ?? noBranches"
-            [branchingEnabled]="branchingEnabled()"
-            (branch)="branch.emit($event)"
-            (openBranch)="openBranch.emit($event)"
             (openToolCall)="openToolCall.emit($event)"
           />
         }
@@ -440,12 +435,6 @@ export class MessageGroupComponent {
   readonly showContext = output<ChatMessage>();
   readonly toggleBookmark = output<ChatMessage>();
   readonly retryUserMessage = output<ChatMessage>();
-  /** Branches keyed by the message they were taken from. */
-  readonly branchesByMessage = input<ReadonlyMap<string, readonly ChatBranchSummary[]>>(new Map());
-  readonly branchingEnabled = input(true);
-  readonly branch = output<ChatMessage>();
-  readonly openBranch = output<ChatBranchSummary>();
-  protected readonly noBranches: readonly ChatBranchSummary[] = [];
   readonly openToolCall = output<ToolCall>();
 
   /** When false, hide the entire assistant image column (expression, portrait, thinking). */
