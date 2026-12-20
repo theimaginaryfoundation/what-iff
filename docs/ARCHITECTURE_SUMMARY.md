@@ -95,6 +95,11 @@ Run `make reflow-package-summaries` to fix a file mechanically; CI enforces it w
 - **Reasoning effort and agent loop (ADR 0x026):** `UserPreference`, `Personality`, `Mood`, `Chat` and `AgentJob` carry nullable `reasoning_effort` (`off`/`low`/`medium`/`high`) and `agent_loop` (`standard`/`advanced`); not set means today's behaviour.
   A chat is seeded from its personality, then the account default, when it is created and is thread-local after (like its model); for a turn, an agent job's value wins, then the active mode's, then the chat's.
   A model's `reasoning_support` is derived from its provider and name, not stored.
+- **Thread branches (ADR 0x063):** a branch of a thread records **`forked_from_chat_id`**/**`forked_from_message_id`** as plain columns, not edges, so it outlives its parent.
+  `datastore.ForkChat` is the one fork implementation; it does not copy the whole thread.
+  It copies from the start of the checkpoint segment before the one it branches in (by position in the thread, using the compaction log) and starts from the summary of everything older, so older turns reach the branch as summary only.
+  Sandboxed threads, and threads whose history was summarized before their checkpoint log (imports, rehydrated or older threads) without two logged checkpoints before the branch point, can't be branched.
+  Backend only for now: the app's branch UI comes later.
 - **Memory scope versus provenance:** `Memory.scope` controls whether a record is retrieved as User, Chat/Thread, or Summary memory. Its optional `chat` edge records the source conversation and remains valid for User-scoped Global and Personality memories; it must not be used to infer a record's retrieval scope.
 - **Sandboxed threads:** `Chat.context_scope` (`account`, the default, or `sandbox`; `models.ContextScope`, a string so later scopes can be added without a schema or API change) makes a thread a sandbox that cannot read anything outside itself and has a locked-down tool set.
   A thread is sandboxed when it is created (`POST /chat` with `context_scope: sandbox`, or a plugin creating one); it can leave the sandbox later but never enter one, since a thread that has read the account would carry what it read into the sandbox.

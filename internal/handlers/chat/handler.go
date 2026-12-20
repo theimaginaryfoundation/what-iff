@@ -136,4 +136,6 @@ func (h *Handler) RegisterRoutes(router *mux.Router) {
 	chatRouter.HandleFunc("/{id}/rehydrate", h.RehydrateChat).Methods("POST")
 	chatRouter.HandleFunc("/{id}", h.DeleteChat).Methods("DELETE")
 	chatRouter.HandleFunc("/{id}/export", h.ExportChat).Methods("GET")
+	chatRouter.HandleFunc("/{id}/fork", h.ForkChat).Methods("POST")
+	chatRouter.HandleFunc("/{id}/lineage", h.GetChatLineage).Methods("GET")
 }

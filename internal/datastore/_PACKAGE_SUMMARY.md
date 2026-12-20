@@ -18,6 +18,19 @@ Application **repository layer** over Ent: CRUD, ownership checks, pagination, v
   - `toolcall_app.go` (ADR 0x042): `GetChatToolCall` loads a saved tool call of the account's chat (an MCP App's view is served through it); `setToolCallFields` saves `ToolCall.App`; `SetToolCallAppModelContext` replaces the App's `model_context`.
   - Chat & messages: `chat.go`, `chatmessage.go`, `chat_checkpoint.go` (checkpoint semantics), `chatexport.go`, `mark_read` / quota helpers.
     **`ListChats`** defaults to `archived=false`; set `ChatFilters.Archived` to `true` for the archive view or `IncludeArchived` for agent discovery spanning both states; **`ChatFilters.HasMessages`** excludes empty shells (`last_message_time IS NOT NULL`); **`UpdateChat`** persists `archived` from the loaded model (including PATCH).
+  - Thread branches (ADR 0x063): `chat_fork.go` and `chat_fork_context.go`.
+    **`ForkChat`** creates a branch in one transaction with `forked_from_chat_id` / `forked_from_message_id` lineage; it is the one fork implementation, for the thread API and any other caller.
+    It works on positions in the parent's live messages in thread order (`forkThreadOrder`), not timestamp comparisons.
+    `planForkContext` picks the context: eligible checkpoints are compaction events with a written summary whose boundary reply is live and before the last copied message.
+    The base is the second-to-last of them (`forkExtraCheckpointSegments`), so the branch copies from the start of the segment before the one it branches in; it gets the base's summary, and its window starts one microsecond after the base boundary.
+    With fewer than two it copies from the thread start with no summary, unless the parent had a summary its log does not explain (an import, a rehydrated or a pre-log thread): that is refused with `ErrForkHistoryNotLogged`.
+    A sandboxed thread is refused with `ErrForkSandboxed`.
+    `forkCheckpointCount` sets the counter so the branch's next checkpoint comes on the parent's cadence, counted from the newest eligible checkpoint.
+    Copies settings (context depth, turn settings, voice autoplay), live messages and their tool calls; never superseded messages, attachments or context items.
+    `copyForkThreadMemories` (`chat_fork_memories.go`) gives the branch its own copies of the parent's live thread memories from before the branch point, cut by time (a checkpoint's memories by its boundary), with their embeddings and fresh link groups; `CopiedMemories` counts them.
+    The result maps each copied message to its copy (`MessageIDMap`).
+    The unexported `forkChat` takes an optional `forkChatHook`, run in the fork's transaction after the copy, for a caller in this package that must add rows of its own for the branch atomically (an error rolls the fork back).
+    **`ListChatBranches`**, **`GetChatName`** and **`BranchOmitsParentHistory`** back the lineage API (`GET /chat/{id}/lineage`).
   - Conversation import & rehydration: `chat_import.go` (**`ImportChats`** — one tx per conversation, dedups on `(owner_id, import_hash)`, sets `source`, optional progress callback) and `chat_rehydration.go` (**`GetChatMessagesForSummary`** lean chronological transcript; **`GetChatRehydrationState`**; **`GetChatPersonalityID`** (cheap lookup of the thread's personality for memory seeding); **`SetChatRehydrationState`**; **`SetImportedThreadRehydrated`** — writes checkpoint summary + count + window pointer `last_checkpoint_at` and flips `rehydration_state=ready` in one update; **`GetChatSummary`** — the summary and window start, for the webhook summary route and the catch-up; `ClaimChatRehydration` also claims a thread remote sync flagged `stale`).
 - Account backup: `accountbackup.go` imports versioned admin ZIP archives into an existing target user with UUID-based idempotency.
 - **Audit trail:** `auditlog.go` appends rows to Ent `AuditLog` for admin model CRUD, quota bucket **consume** / lazy **refill**, account backup import, user account export/import, profile **memory ZIP** export/import, memory scope moves (`memory` / `scope_move`, ids and levels only, never content), and personality changes an agent made with the person's approval (`personality` / `agent_create`, `agent_update`: ids, field names and the approval's prompt id, never the prompt text; `personality_agent_audit.go`) (best-effort writes; failures only log).
@@ -336,6 +349,7 @@ Application **repository layer** over Ent: CRUD, ownership checks, pagination, v
 - **Remote sync (`remotesync.go`, `remotesync_apply.go`, ADR 0x033):** each user's sync settings (token encrypted with the MCP token helper) and lease, and the links from remote threads and messages to local ones.
   `ApplyRemoteSyncThread` brings one remote thread in under one transaction: it creates a mirror (an imported thread with `source` `remote_sync` and the remote id's import hash), adopts a thread an account import already holds (aligning the shared prefix), appends, or forks when the tracking thread has a message with no remote link (decided by link, not by `sent_at`, which comes from two clocks).
   A fork copies the tracking thread's linked messages and takes the remote id's import hash with the link, so a sync set up again re-adopts the fork rather than forking the old thread twice.
+  It records the old thread and the last shared message as its `forked_from_*` lineage (ADR 0x063), so lineage reports it.
   A deleted mirror detaches its link instead of being recreated.
   `ReleaseRemoteSync` drops the lease without recording a run.
   Each claim writes a new `lease_id`; extending, finishing and releasing are conditional on it, so a run overtaken after its lease expired cannot extend or clear the lease of the run that took over (`ExtendRemoteSyncLease` reports false instead).
@@ -364,6 +378,10 @@ Application **repository layer** over Ent: CRUD, ownership checks, pagination, v
 - `memory_scope_move_test.go` — scope moves: record moved not copied, source thread and embedding kept, audit row, moves across personalities and threads, the sandbox rule, ownership, and that `relatedMemoryReadable` follows each move.
 - `accountbackup_test.go` — backup JSONL parsing edge cases such as large records and optional sections.
 - `accountexport_test.go` — conversation export’s timestamp/ID cursor covers a batch boundary where all messages share a timestamp.
+- `chat_fork_hook_test.go` — `MessageIDMap` and the `forkChatHook` (runs in the transaction, its error rolls the fork back).
+- `chat_fork_test.go` — the n-1 base rule with 0/1/2/4 checkpoints and the include/exclude pivot, skipped events (no summary, superseded boundary, re-run, missing snapshot), superseded messages, tool-call copies, refusing sandboxed and pre-log threads, cross-user/cross-thread isolation, branch listing and `BranchOmitsParentHistory`.
+  The fork suite adds the compaction tables (`createCompactionEventTestSchema`).
+  Hand-written `chats` fixtures get the lineage columns from `ensureChatForkTestColumns` (`chat_fork_testschema_test.go`), applied by `newTestDatastore` for every suite.
 - `token_crypto_test.go` — round-trip encryption.
 - `user_test.go`, `quotabucket_test.go`, `scheduler_lock_test.go`, `free_tier_quota_test.go`, `trial_quota_test.go` — quotas, locking, and trial-credit grant/backfill (sqlite harness must include the unique `(owner_type, owner_id, resource_type)` index).
 - `job_telemetry_test.go` — job enqueue and age-at-status labels (no double count on a repeated status), cancel-without-worker, and the backlog query feeding its gauges.

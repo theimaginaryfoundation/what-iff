@@ -86,6 +86,16 @@ func (Chat) Fields() []ent.Field {
 			Optional().
 			Nillable().
 			Comment("Context depth (ADR 0x056): how much a turn retrieves before it runs. NULL means not set (follow the personality)."),
+		// Branch lineage (thread forks, ADR 0x063). Plain columns, not edges, so a branch outlives its
+		// parent: deleting the original thread must not cascade into (or orphan-null) its branches.
+		field.UUID("forked_from_chat_id", uuid.UUID{}).
+			Optional().
+			Nillable().
+			Comment("Thread this chat was branched from; nil for non-branch threads. The parent may since have been deleted"),
+		field.UUID("forked_from_message_id", uuid.UUID{}).
+			Optional().
+			Nillable().
+			Comment("Message in the parent thread at which this branch diverged"),
 	}, turnSettingFields("thread")...)
 }
 
@@ -127,6 +137,7 @@ func (Chat) Indexes() []ent.Index {
 		index.Edges("owner"),
 		index.Edges("owner").Fields("last_message_time"),
 		index.Edges("owner").Fields("import_hash").Unique(),
+		index.Edges("owner").Fields("forked_from_chat_id"),
 	}
 }
 

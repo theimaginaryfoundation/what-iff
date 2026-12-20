@@ -66,6 +66,7 @@ func newTestDatastore(t *testing.T, schemas ...func(*testing.T, *sql.DB)) (*Data
 	}
 	ensureChatMessageTestColumns(t, db)
 	ensureSandboxScratchpadTestTable(t, db)
+	ensureChatForkTestColumns(t, db)
 
 	drv := entsql.OpenDB(dialect.SQLite, db)
 	client := ent.NewClient(ent.Driver(drv))

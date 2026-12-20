@@ -359,8 +359,10 @@ func (d *Datastore) adoptRemoteHistory(ctx context.Context, tx *ent.Tx, link *en
 
 // forkRemoteMirror copies the remote messages of a diverged tracking thread into a new thread,
 // links the copies, and points the link at the new thread. The old thread keeps its local
-// continuation and is no longer tracked. This is "What if…" branching (PR #148) done by the
-// syncer; when that lands, set its forked_from_* columns here so the branch UI shows it.
+// continuation and is no longer tracked. This is thread branching (ADR 0x063) done by the syncer,
+// so the new thread records the old one and the last shared message as its forked_from_* lineage
+// and the branch UI shows it. Unlike ForkChat it copies every remote message: the mirror is the
+// remote thread's own copy and is summarized by remote sync's own rehydration.
 //
 // The remote thread's import hash moves to the fork too, so the thread that tracks the remote is
 // always the one adoption finds: after Stop syncing and a new save it is re-adopted as it is,
@@ -394,10 +396,6 @@ func (d *Datastore) forkRemoteMirror(ctx context.Context, tx *ent.Tx, userID uui
 	} else if !ent.IsNotFound(err) {
 		return nil, fmt.Errorf("read thread persona: %w", err)
 	}
-	fork, err := create.Save(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("create fork thread: %w", err)
-	}
 
 	prefix, err := tx.ChatMessage.Query().
 		Where(chatmessage.HasChatWith(entchat.ID(from.ID)), fromRemote(from.ID)).
@@ -405,6 +403,15 @@ func (d *Datastore) forkRemoteMirror(ctx context.Context, tx *ent.Tx, userID uui
 		All(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("load fork prefix: %w", err)
+	}
+	create.SetForkedFromChatID(from.ID)
+	if n := len(prefix); n > 0 {
+		// The threads diverge after the last message they share.
+		create.SetForkedFromMessageID(prefix[n-1].ID)
+	}
+	fork, err := create.Save(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("create fork thread: %w", err)
 	}
 	links, err := tx.RemoteSyncMessage.Query().Where(remotesyncmessage.ChatID(from.ID)).All(ctx)
 	if err != nil {
