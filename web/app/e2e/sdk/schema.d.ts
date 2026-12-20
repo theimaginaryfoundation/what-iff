@@ -11676,7 +11676,7 @@ export interface paths {
         put?: never;
         /**
          * Branch a chat ("What if…")
-         * @description Creates a new thread that shares this thread's history up to `message_id` and then diverges (ADR 0x063). The branch does not copy the whole thread: it starts from one of the parent's checkpoint summaries (the second-to-last checkpoint before the branch point) and copies only the live messages after it, so older turns reach the branch's model as summary only (`context_from: checkpoint`). With fewer than two such checkpoints it copies from the start of the thread with no summary (`thread_start`). A parent without a usable checkpoint log (imported, rehydrated or older threads) gets the whole prefix (`full_prefix`): the parent's summary is reused when it ends at or before the branch point, otherwise the branch is created with `rehydration_state: pending` and re-summarized in the background (without re-seeding memories); inference on the branch waits for that summary like a restored imported thread. Copies thread settings (model, personality, mood, tools, tags, MCP servers, context scope and depth, reasoning effort, agent loop, voice autoplay; a sandboxed thread's own scratchpads) and each copied message's text, generation metadata and tool calls. Superseded messages are never copied, and neither are attachments, context snapshots, bookmarks or thread-scoped memories. The parent is not modified.
+         * @description Creates a new thread that shares this thread's history up to `message_id` and then diverges (ADR 0x063). Checkpoints split a thread into segments; the branch copies, word for word, the live messages from the start of the segment before the one it branches in, and starts from the summary of everything older (`context_from: checkpoint`). For example, with checkpoints after messages 5 and 25, branching at 30 copies 6-30 on the summary of 0-5. With fewer than two checkpoints before the branch point it copies from the start of the thread with no summary (`thread_start`). Copies thread settings (model, personality, mood, tools, tags, MCP servers, context depth, reasoning effort, agent loop, voice autoplay), each copied message's text, generation metadata and tool calls, and the thread memories from before the branch point. Superseded messages are never copied, and neither are attachments, context snapshots or bookmarks. The parent is not modified. Sandboxed threads, and threads whose earlier history was imported or summarized before checkpoints were recorded (until they have two recorded checkpoints before the branch point), can't be branched (409).
          */
         post: {
             parameters: {
@@ -11723,6 +11723,15 @@ export interface paths {
                 };
                 /** @description Chat not found, or the message is not in this chat */
                 404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description The thread can't be branched: it is sandboxed, or its history before the branch point was imported or summarized before checkpoints were recorded */
+                409: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -18936,10 +18945,10 @@ export interface components {
             /** @description How many of the parent's thread memories the branch got its own copies of (the live ones from before the branch point). */
             copied_memories: number;
             /**
-             * @description Where the branch's context comes from. `checkpoint`: older turns are in the branch's summary and were not copied, so a client can say so. `thread_start`: every message from the start of the thread was copied and there is no summary. `full_prefix`: the parent had no usable checkpoint log, so the whole prefix was copied.
+             * @description Where the branch's context comes from. `checkpoint`: older turns are in the branch's summary and were not copied, so a client can say so. `thread_start`: every message from the start of the thread was copied and there is no summary.
              * @enum {string}
              */
-            context_from: "checkpoint" | "thread_start" | "full_prefix";
+            context_from: "checkpoint" | "thread_start";
             /**
              * Format: uuid
              * @description The parent message the copy starts at. Absent when nothing was copied.

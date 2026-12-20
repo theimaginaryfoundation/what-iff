@@ -2,9 +2,11 @@ package datastore
 
 import (
 	"context"
+	"errors"
 	"sort"
 	"time"
 
+	"entgo.io/ent/dialect/sql"
 	"github.com/google/uuid"
 	"github.com/theimaginaryfoundation/what-iff/ent"
 	entchat "github.com/theimaginaryfoundation/what-iff/ent/chat"
@@ -14,77 +16,105 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 )
 
+// ErrForkHistoryNotLogged is returned when a thread cannot be branched because its earlier history
+// was summarized outside the checkpoint log (an imported, rehydrated or older thread) and it has
+// too few logged checkpoints before the branch point to start a branch from (ADR 0x063).
+var ErrForkHistoryNotLogged = errors.New("thread history before its checkpoint log cannot be branched")
+
 // forkExtraCheckpointSegments is how many of the parent's checkpoint segments a branch carries as
-// raw messages on top of the summary it starts from (ADR 0x063). With one, the branch starts from
-// the second-to-last checkpoint before its branch point: the turns since that checkpoint are copied
-// verbatim (one segment, plus whatever came after the last checkpoint), so the model sees recent
-// shared history word for word and everything older as summary. Raising it copies more turns and
-// summarizes fewer; zero would start the branch at the newest usable checkpoint.
+// raw messages on top of the summary it starts from (ADR 0x063). With one, a branch copies from the
+// start of the segment before the one it branches in, and starts from the summary of everything
+// older: that segment is what carried-over turns and extended context read, and it is the history a
+// person may edit in the branch. Zero would start the branch at the newest usable checkpoint.
 const forkExtraCheckpointSegments = 1
+
+// forkThreadMessage is one live message of the parent, in thread order.
+type forkThreadMessage struct {
+	id     uuid.UUID
+	sentAt time.Time
+	origin chatmessage.Origin
+}
+
+// forkThreadOrder lists the parent's live (not superseded) messages in thread order: sent_at, then
+// id, the order the thread is shown and sent to the model in. ForkChat works on positions in this
+// list, not on timestamp comparisons, so messages that share a sent_at are still cut in one place.
+func forkThreadOrder(ctx context.Context, tx *ent.Tx, parentID uuid.UUID) ([]forkThreadMessage, error) {
+	rows, err := tx.ChatMessage.Query().
+		Where(chatmessage.HasChatWith(entchat.ID(parentID)), chatmessage.SupersededAtIsNil()).
+		Order(chatmessage.BySentAt(), chatmessage.ByID(sql.OrderAsc())).
+		Select(chatmessage.FieldID, chatmessage.FieldSentAt, chatmessage.FieldOrigin).
+		All(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]forkThreadMessage, len(rows))
+	for i, r := range rows {
+		out[i] = forkThreadMessage{id: r.ID, sentAt: r.SentAt, origin: r.Origin}
+	}
+	return out, nil
+}
 
 // forkCheckpoint is one of the parent's checkpoints that a branch can start from: a compaction
 // event whose summary was written and whose boundary (the reply whose turn tripped it) is still a
 // live message of the parent.
 type forkCheckpoint struct {
-	createdAt     time.Time
-	boundaryAt    time.Time
+	createdAt time.Time
+	// boundary is the position of the boundary reply in the parent's thread order.
+	boundary      int
 	newSummaryID  uuid.UUID
 	oldSummaryID  *uuid.UUID
 	summary       string
 	summaryLoaded bool
 }
 
-// forkContextPlan is how a branch gets its context: which parent messages it copies and what
-// summary, window pointer and checkpoint cadence it starts with.
+// forkContextPlan is how a branch gets its context: which parent messages it copies (positions
+// first..last in thread order, inclusive; empty when last < first) and what summary, window pointer
+// and checkpoint cadence it starts with.
 type forkContextPlan struct {
-	source models.ForkContextSource
-	// copyAfter, when set, limits the copy to messages sent strictly after it (the base boundary).
-	copyAfter *time.Time
-	// summary, lastCheckpointAt and countThrough describe the checkpoint path's starting state.
+	source      models.ForkContextSource
+	first, last int
+	// summary and lastCheckpointAt describe the checkpoint path's starting state.
 	summary          string
 	lastCheckpointAt *time.Time
-	// countThrough, when set, is the boundary of the latest eligible checkpoint: the branch's
-	// checkpoint counter is the number of copied replies sent at or before it (forkCheckpointCount).
-	countThrough *time.Time
+	// countThrough is the position of the newest eligible checkpoint's boundary, or -1: the branch's
+	// checkpoint counter is the number of copied replies at or before it (forkCheckpointCount).
+	countThrough int
 }
 
-// planForkContext decides how a branch of parent at pivot gets its context (ADR 0x063).
+// planForkContext decides how a branch of parent gets its context (ADR 0x063). order is the
+// parent's live messages in thread order and last is the position of the last message the branch
+// copies (the pivot, or the message before it); -1 when the branch copies nothing.
 //
-// Let the last copied message be the pivot (includeMessage) or the newest live message before it.
-// A checkpoint is eligible when its boundary is strictly before that message, so its summary covers
-// only history the branch shares. With them sorted by boundary, the base is the one
-// forkExtraCheckpointSegments places before the newest: the branch starts from the base's summary,
-// copies only the messages after the base boundary, and its window starts just after that boundary.
+// Checkpoints split the thread into segments. A checkpoint is eligible when its boundary comes
+// before the last copied message, so its summary covers only history the branch shares. With them
+// in order, the base is the one forkExtraCheckpointSegments places before the newest: the branch
+// starts from the base's summary and copies from the message after the base boundary, which is the
+// start of the segment before the one it branches in.
 //
 // With too few eligible checkpoints there is no base and the branch copies from the thread start
-// with no summary, which is short by construction (the first checkpoint fires after a few turns),
-// unless the parent had a summary before its checkpoint log began (an import, a rehydrated or a
-// pre-log thread): then the old full-prefix behaviour applies (ForkContextFullPrefix).
-func (d *Datastore) planForkContext(ctx context.Context, tx *ent.Tx, userID uuid.UUID, parent *ent.Chat, pivot *ent.ChatMessage, includeMessage bool) (forkContextPlan, error) {
-	lastCopiedAt, ok, err := forkLastCopiedAt(ctx, tx, parent.ID, pivot, includeMessage)
-	if err != nil {
-		return forkContextPlan{}, err
-	}
-	if !ok {
+// with no summary, which is short by construction (the first checkpoint fires after a few turns).
+// A parent whose summary predates its checkpoint log (an import, a rehydrated or a pre-log thread)
+// cannot be copied from its start without replaying history that was only ever summarized, so it
+// is refused with ErrForkHistoryNotLogged.
+func (d *Datastore) planForkContext(ctx context.Context, tx *ent.Tx, userID uuid.UUID, parent *ent.Chat, order []forkThreadMessage, last int) (forkContextPlan, error) {
+	if last < 0 {
 		// Nothing to copy: the branch starts empty, like a new thread.
-		return forkContextPlan{source: models.ForkContextFromThreadStart}, nil
+		return forkContextPlan{source: models.ForkContextFromThreadStart, first: 0, last: -1, countThrough: -1}, nil
 	}
 
-	usable, err := forkUsableCheckpoints(ctx, tx, userID, parent.ID)
+	usable, err := forkUsableCheckpoints(ctx, tx, userID, parent.ID, order)
 	if err != nil {
 		return forkContextPlan{}, err
 	}
 	var eligible []*forkCheckpoint
 	for _, cp := range usable {
-		if cp.boundaryAt.Before(lastCopiedAt) {
+		if cp.boundary < last {
 			eligible = append(eligible, cp)
 		}
 	}
-
-	var countThrough *time.Time
+	countThrough := -1
 	if n := len(eligible); n > 0 {
-		t := eligible[n-1].boundaryAt
-		countThrough = &t
+		countThrough = eligible[n-1].boundary
 	}
 
 	// Walk back from the n-1 base past any checkpoint whose summary snapshot is gone or empty: an
@@ -97,11 +127,13 @@ func (d *Datastore) planForkContext(ctx context.Context, tx *ent.Tx, userID uuid
 		if base.summary == "" {
 			continue
 		}
-		after := base.boundaryAt
-		windowStart := after.Add(time.Microsecond) // checkpointWindowStartAfter's precision step
+		// The agent's history window is a timestamp pointer: start it just after the base boundary
+		// (checkpointWindowStartAfter's precision step), so it holds exactly the copies.
+		windowStart := order[base.boundary].sentAt.Add(time.Microsecond)
 		return forkContextPlan{
 			source:           models.ForkContextFromCheckpoint,
-			copyAfter:        &after,
+			first:            base.boundary + 1,
+			last:             last,
 			summary:          base.summary,
 			lastCheckpointAt: &windowStart,
 			countThrough:     countThrough,
@@ -113,41 +145,18 @@ func (d *Datastore) planForkContext(ctx context.Context, tx *ent.Tx, userID uuid
 		return forkContextPlan{}, err
 	}
 	if preLog {
-		return forkContextPlan{source: models.ForkContextFullPrefix}, nil
+		return forkContextPlan{}, ErrForkHistoryNotLogged
 	}
-	return forkContextPlan{source: models.ForkContextFromThreadStart, countThrough: countThrough}, nil
+	return forkContextPlan{source: models.ForkContextFromThreadStart, first: 0, last: last, countThrough: countThrough}, nil
 }
 
-// forkLastCopiedAt returns the sent_at of the last message the branch copies: the pivot itself
-// when it is included, else the newest live message before it. ok is false when there is none.
-func forkLastCopiedAt(ctx context.Context, tx *ent.Tx, parentID uuid.UUID, pivot *ent.ChatMessage, includeMessage bool) (time.Time, bool, error) {
-	if includeMessage {
-		return pivot.SentAt, true, nil
-	}
-	prev, err := tx.ChatMessage.Query().
-		Where(
-			chatmessage.HasChatWith(entchat.ID(parentID)),
-			chatmessage.SupersededAtIsNil(),
-			chatmessage.SentAtLT(pivot.SentAt),
-		).
-		Order(ent.Desc(chatmessage.FieldSentAt)).
-		Select(chatmessage.FieldSentAt).
-		First(ctx)
-	if ent.IsNotFound(err) {
-		return time.Time{}, false, nil
-	}
-	if err != nil {
-		return time.Time{}, false, err
-	}
-	return prev.SentAt, true, nil
-}
-
-// forkUsableCheckpoints returns the parent's checkpoints a branch can start from, sorted by
-// boundary. Events are written when a checkpoint starts and get their new summary when it is
-// written, so an event without one (failed or still running) is skipped, as is one whose boundary
-// message is gone or superseded (its turn was taken back or regenerated). When several events share
-// a boundary (a re-run checkpoint) only the newest counts, so it is not mistaken for a segment.
-func forkUsableCheckpoints(ctx context.Context, tx *ent.Tx, userID, parentID uuid.UUID) ([]*forkCheckpoint, error) {
+// forkUsableCheckpoints returns the parent's checkpoints a branch can start from, in thread order.
+// Events are written when a checkpoint starts and get their new summary when it is written, so an
+// event without one (failed or still running) is skipped, as is one whose boundary message is gone
+// or superseded (its turn was taken back or regenerated), which is one not in order. If a checkpoint
+// was re-run on the same reply, only the latest run is used, so a re-run never counts as an extra
+// segment.
+func forkUsableCheckpoints(ctx context.Context, tx *ent.Tx, userID, parentID uuid.UUID, order []forkThreadMessage) ([]*forkCheckpoint, error) {
 	events, err := tx.CompactionEvent.Query().
 		Where(
 			entcompaction.UserID(userID),
@@ -169,38 +178,22 @@ func forkUsableCheckpoints(ctx context.Context, tx *ent.Tx, userID, parentID uui
 		return nil, nil
 	}
 
-	ids := make([]uuid.UUID, 0, len(events))
+	position := make(map[uuid.UUID]int, len(order))
+	for i, m := range order {
+		position[m.id] = i
+	}
+	byBoundary := make(map[int]*forkCheckpoint, len(events))
 	for _, e := range events {
-		ids = append(ids, *e.AssistantMessageID)
-	}
-	boundaries, err := tx.ChatMessage.Query().
-		Where(
-			chatmessage.IDIn(ids...),
-			chatmessage.HasChatWith(entchat.ID(parentID)),
-			chatmessage.SupersededAtIsNil(),
-		).
-		Select(chatmessage.FieldSentAt).
-		All(ctx)
-	if err != nil {
-		return nil, err
-	}
-	sentAt := make(map[uuid.UUID]time.Time, len(boundaries))
-	for _, m := range boundaries {
-		sentAt[m.ID] = m.SentAt
-	}
-
-	byBoundary := make(map[uuid.UUID]*forkCheckpoint, len(events))
-	for _, e := range events {
-		at, live := sentAt[*e.AssistantMessageID]
+		at, live := position[*e.AssistantMessageID]
 		if !live {
 			continue
 		}
-		if prev, seen := byBoundary[*e.AssistantMessageID]; seen && !e.CreatedAt.After(prev.createdAt) {
+		if prev, seen := byBoundary[at]; seen && !e.CreatedAt.After(prev.createdAt) {
 			continue
 		}
-		byBoundary[*e.AssistantMessageID] = &forkCheckpoint{
+		byBoundary[at] = &forkCheckpoint{
 			createdAt:    e.CreatedAt,
-			boundaryAt:   at,
+			boundary:     at,
 			newSummaryID: *e.NewSummaryID,
 			oldSummaryID: e.OldSummaryID,
 		}
@@ -209,12 +202,7 @@ func forkUsableCheckpoints(ctx context.Context, tx *ent.Tx, userID, parentID uui
 	for _, cp := range byBoundary {
 		out = append(out, cp)
 	}
-	sort.Slice(out, func(i, j int) bool {
-		if !out[i].boundaryAt.Equal(out[j].boundaryAt) {
-			return out[i].boundaryAt.Before(out[j].boundaryAt)
-		}
-		return out[i].createdAt.Before(out[j].createdAt)
-	})
+	sort.Slice(out, func(i, j int) bool { return out[i].boundary < out[j].boundary })
 	return out, nil
 }
 
@@ -278,21 +266,15 @@ func forkParentHasPreLogSummary(ctx context.Context, tx *ent.Tx, userID uuid.UUI
 // forkCheckpointCount is the branch's checkpoint_user_message_count. The agent decides a checkpoint
 // from "replies since the last checkpoint" = (the chat's live reply count) - (this counter)
 // (decideCheckpoint in internal/agent/postprocessing_policy.go). Setting it to the number of copied
-// replies sent at or before the newest eligible checkpoint makes the branch's count equal to the
+// replies at or before the newest eligible checkpoint makes the branch's count equal to the
 // parent's at the branch point: the replies after that checkpoint. So the branch's next checkpoint
 // comes on the parent's cadence, counted from that checkpoint, rather than on the first turn after
 // forking (a zero counter would count every copied reply, the extra segment included, as new).
 // A branch with no summary is held to the agent's first-checkpoint threshold, as any such thread is.
-func forkCheckpointCount(msgs []*ent.ChatMessage, through *time.Time) int {
-	if through == nil {
-		return 0
-	}
+func forkCheckpointCount(order []forkThreadMessage, plan forkContextPlan) int {
 	n := 0
-	for _, m := range msgs {
-		if m.SentAt.After(*through) {
-			break
-		}
-		if m.Origin == chatmessage.OriginAssistant {
+	for i := plan.first; i <= plan.countThrough && i <= plan.last; i++ {
+		if order[i].origin == chatmessage.OriginAssistant {
 			n++
 		}
 	}

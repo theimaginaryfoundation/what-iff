@@ -1,7 +1,6 @@
 package chat
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -15,12 +14,6 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"go.uber.org/zap"
 )
-
-// BranchAgent is the agent surface used after a fork: summarizing a branch whose parent checkpoint
-// could not be reused.
-type BranchAgent interface {
-	EnqueueBranchRehydration(ctx context.Context, userID, chatID uuid.UUID)
-}
 
 type forkChatRequest struct {
 	// MessageID is the branch point in the parent thread.
@@ -39,7 +32,7 @@ type forkChatResponse struct {
 	// CopiedMemories is how many of the parent's thread memories the branch got its own copies of.
 	CopiedMemories int `json:"copied_memories"`
 	// ContextFrom says where the branch's context comes from: "checkpoint" (older turns are in its
-	// summary, not copied), "thread_start" or "full_prefix" (everything up to the branch point).
+	// summary, not copied) or "thread_start" (everything up to the branch point).
 	ContextFrom models.ForkContextSource `json:"context_from"`
 	// CopiedFromMessageID is the parent message the copy starts at; absent when nothing was copied.
 	CopiedFromMessageID *uuid.UUID `json:"copied_from_message_id,omitempty"`
@@ -95,6 +88,13 @@ func (h *Handler) ForkChat(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, datastore.ErrForkMessageNotFound):
 		handlerutils.RespondWithError(w, h.logger, http.StatusNotFound, handlerutils.CodeNotSet, "Message not found in this chat", nil)
 		return
+	case errors.Is(err, datastore.ErrForkSandboxed):
+		handlerutils.RespondWithError(w, h.logger, http.StatusConflict, handlerutils.CodeNotSet, "Sandboxed threads can't be branched yet", nil)
+		return
+	case errors.Is(err, datastore.ErrForkHistoryNotLogged):
+		handlerutils.RespondWithError(w, h.logger, http.StatusConflict, handlerutils.CodeNotSet,
+			"This thread can't be branched at this message: its earlier history was imported or summarized before checkpoints were recorded", nil)
+		return
 	case err != nil:
 		h.logger.Error("failed to fork chat",
 			zap.String("user_id", userID.String()),
@@ -102,10 +102,6 @@ func (h *Handler) ForkChat(w http.ResponseWriter, r *http.Request) {
 			zap.Error(err))
 		handlerutils.RespondWithError(w, h.logger, http.StatusInternalServerError, handlerutils.CodeNotSet, "Failed to branch chat", err)
 		return
-	}
-
-	if result.NeedsRehydration && h.branchAgent != nil {
-		h.branchAgent.EnqueueBranchRehydration(r.Context(), userID, result.Chat.ID)
 	}
 
 	handlerutils.RespondWithJSON(w, h.logger, http.StatusCreated, forkChatResponse{

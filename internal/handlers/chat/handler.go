@@ -43,9 +43,7 @@ type Handler struct {
 	promptAgent PromptAgent
 	// appAgent serves MCP Apps' views and tool calls (ADR 0x042); defaults to agent.
 	appAgent MCPAppAgent
-	// branchAgent summarizes branches whose parent checkpoint can't be reused; nil when agent is nil.
-	branchAgent BranchAgent
-	cfg         HandlerConfig
+	cfg      HandlerConfig
 	// importTimeout bounds one background chat import (chatImportJobTimeout; tests shorten it).
 	importTimeout time.Duration
 	// files overrides agent.FileStore() for object cleanup; tests set it, nil uses the agent's.
@@ -78,7 +76,6 @@ func NewHandler(ds Store, logger *zap.Logger, agent *agent.Agent, cfg HandlerCon
 	if agent != nil {
 		h.promptAgent = agent
 		h.appAgent = agent
-		h.branchAgent = agent
 	}
 	return h
 }

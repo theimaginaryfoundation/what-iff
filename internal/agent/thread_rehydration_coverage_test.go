@@ -244,23 +244,6 @@ func TestEnqueueThreadRehydration_JobCreationFailureReleasesTheClaim(t *testing.
 	require.NoError(t, mock.ExpectationsWereMet())
 }
 
-// A branch is already pending when ForkChat returns, and is not imported, so the import claim would
-// never match it: EnqueueBranchRehydration goes straight to the job, and a job that cannot be created
-// leaves the branch failed rather than pending with nothing running.
-func TestEnqueueBranchRehydration_SkipsTheImportClaim(t *testing.T) {
-	t.Parallel()
-	ds, mock, cleanup := newTestDatastore(t)
-	defer cleanup()
-
-	mock.ExpectBegin().WillReturnError(errCoverageTestSentinel)                   // CreateJob, no claim first
-	mock.ExpectExec("UPDATE .*chats.*").WillReturnResult(sqlmock.NewResult(0, 1)) // mark failed
-
-	a := newTestAgent(ds)
-	userID := uuid.New()
-	a.EnqueueBranchRehydration(ctxWithUser(userID), userID, uuid.New())
-	require.NoError(t, mock.ExpectationsWereMet())
-}
-
 // --- failRehydration ---
 
 func TestFailRehydration_LogsBothFailuresWithoutPanicking(t *testing.T) {
@@ -315,7 +298,7 @@ func TestRunThreadRehydration_LoadMessagesFailureCallsFailRehydration(t *testing
 
 	a := newTestAgent(ds)
 	require.NotPanics(t, func() {
-		a.runThreadRehydration(context.Background(), uuid.New(), uuid.New(), uuid.New(), rehydrationOptions{seedMemories: true})
+		a.runThreadRehydration(context.Background(), uuid.New(), uuid.New(), uuid.New())
 	})
 	require.NoError(t, mock.ExpectationsWereMet())
 }
@@ -340,7 +323,7 @@ func TestRunThreadRehydration_ShortThreadMarksReadyWithoutSummarizing(t *testing
 
 	a := newTestAgent(ds) // OpenAIProvider/memoryTool nil -> extractAndStoreImportedMemories is a no-op
 	require.NotPanics(t, func() {
-		a.runThreadRehydration(context.Background(), uuid.New(), uuid.New(), uuid.New(), rehydrationOptions{seedMemories: true})
+		a.runThreadRehydration(context.Background(), uuid.New(), uuid.New(), uuid.New())
 	})
 	require.NoError(t, mock.ExpectationsWereMet())
 }
@@ -362,7 +345,7 @@ func TestRunThreadRehydration_LongThreadMockLLMUsesDeterministicSummary(t *testi
 	a := newTestAgent(ds)
 	a.mockLLM = true // nonVendorLLM() -> deterministic fake summary, no OpenAIProvider needed
 	require.NotPanics(t, func() {
-		a.runThreadRehydration(context.Background(), uuid.New(), uuid.New(), uuid.New(), rehydrationOptions{seedMemories: true})
+		a.runThreadRehydration(context.Background(), uuid.New(), uuid.New(), uuid.New())
 	})
 	require.NoError(t, mock.ExpectationsWereMet())
 }
@@ -386,7 +369,7 @@ func TestRunThreadRehydration_CaughtUpThreadWithAShortBacklogKeepsItsSummary(t *
 
 	a := newTestAgent(ds)
 	a.mockLLM = true
-	a.runThreadRehydration(context.Background(), uuid.New(), uuid.New(), uuid.New(), rehydrationOptions{seedMemories: true})
+	a.runThreadRehydration(context.Background(), uuid.New(), uuid.New(), uuid.New())
 	require.NoError(t, mock.ExpectationsWereMet())
 }
 
@@ -407,7 +390,7 @@ func TestRunThreadRehydration_CaughtUpThreadWithNothingPastItsSummaryIsReadyAgai
 
 	a := newTestAgent(ds)
 	a.mockLLM = true
-	a.runThreadRehydration(context.Background(), uuid.New(), uuid.New(), uuid.New(), rehydrationOptions{seedMemories: true})
+	a.runThreadRehydration(context.Background(), uuid.New(), uuid.New(), uuid.New())
 	require.NoError(t, mock.ExpectationsWereMet())
 }
 
@@ -424,7 +407,7 @@ func TestRunThreadRehydration_AChatDeletedMidRunIsNotAFailure(t *testing.T) {
 
 	a := newTestAgent(ds)
 	a.mockLLM = true
-	require.Equal(t, telemetry.JobOutcomeSuccess, a.runThreadRehydration(context.Background(), uuid.New(), uuid.New(), uuid.New(), rehydrationOptions{seedMemories: true}))
+	require.Equal(t, telemetry.JobOutcomeSuccess, a.runThreadRehydration(context.Background(), uuid.New(), uuid.New(), uuid.New()))
 	require.NoError(t, mock.ExpectationsWereMet())
 }
 
@@ -454,7 +437,7 @@ func TestRunThreadRehydration_CaughtUpThreadFoldsTheBacklogIntoItsSummary(t *tes
 
 	a := newTestAgent(ds)
 	a.mockLLM = true
-	a.runThreadRehydration(context.Background(), uuid.New(), uuid.New(), uuid.New(), rehydrationOptions{seedMemories: true})
+	a.runThreadRehydration(context.Background(), uuid.New(), uuid.New(), uuid.New())
 	require.NoError(t, mock.ExpectationsWereMet())
 }
 

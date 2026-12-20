@@ -428,7 +428,7 @@ func TestRunThreadRehydration_CatchUpUsesTheSummaryInstructionsSeam(t *testing.T
 	a.OpenAIProvider = newHTTPTestOpenAIProvider(rec.srv.URL)
 	asked := recordChat(t, &checkpointSummaryInstructionsForChat, "Summarize as Lumi's diary.")
 
-	require.Equal(t, telemetry.JobOutcomeSuccess, a.runThreadRehydration(ctx, userID, chat.ID, uuid.New(), rehydrationOptions{seedMemories: true}))
+	require.Equal(t, telemetry.JobOutcomeSuccess, a.runThreadRehydration(ctx, userID, chat.ID, uuid.New()))
 
 	reqs := rec.requests(t)
 	require.Len(t, reqs, 1, "one single-pass summary call")

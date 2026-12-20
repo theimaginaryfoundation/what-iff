@@ -97,8 +97,9 @@ Run `make reflow-package-summaries` to fix a file mechanically; CI enforces it w
   A model's `reasoning_support` is derived from its provider and name, not stored.
 - **Thread branches (ADR 0x063):** a branch of a thread records **`forked_from_chat_id`**/**`forked_from_message_id`** as plain columns, not edges, so it outlives its parent.
   `datastore.ForkChat` is the one fork implementation; it does not copy the whole thread.
-  It starts the branch from the parent's second-to-last checkpoint before the branch point (from the compaction log) and copies only the messages after it, so older turns reach the branch as summary only.
-  Threads without a usable checkpoint log (imports, rehydrated or older threads) copy the whole prefix and reuse or re-summarize the parent's summary.
+  It copies from the start of the checkpoint segment before the one it branches in (by position in the thread, using the compaction log) and starts from the summary of everything older, so older turns reach the branch as summary only.
+  Sandboxed threads, and threads whose history was summarized before their checkpoint log (imports, rehydrated or older threads) without two logged checkpoints before the branch point, can't be branched.
+  Backend only for now: the app's branch UI comes later.
 - **Memory scope versus provenance:** `Memory.scope` controls whether a record is retrieved as User, Chat/Thread, or Summary memory. Its optional `chat` edge records the source conversation and remains valid for User-scoped Global and Personality memories; it must not be used to infer a record's retrieval scope.
 - **Sandboxed threads:** `Chat.context_scope` (`account`, the default, or `sandbox`; `models.ContextScope`, a string so later scopes can be added without a schema or API change) makes a thread a sandbox that cannot read anything outside itself and has a locked-down tool set.
   A thread is sandboxed when it is created (`POST /chat` with `context_scope: sandbox`, or a plugin creating one); it can leave the sandbox later but never enter one, since a thread that has read the account would carry what it read into the sandbox.

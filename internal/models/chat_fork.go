@@ -28,13 +28,9 @@ const (
 	// ForkContextFromThreadStart: the parent had too few checkpoints before the branch point, so the
 	// branch copies every message from the start of the thread and has no summary.
 	ForkContextFromThreadStart ForkContextSource = "thread_start"
-	// ForkContextFullPrefix: the parent has no usable checkpoint log (an imported, rehydrated or
-	// older thread), so the branch copies the whole prefix and either reuses the parent's summary or
-	// is summarized afresh (NeedsRehydration).
-	ForkContextFullPrefix ForkContextSource = "full_prefix"
 )
 
-// ForkChatResult is the new branch plus what the caller must do to make its context correct.
+// ForkChatResult is the new branch and what it was given.
 type ForkChatResult struct {
 	Chat *Chat
 	// CopiedMessages is how many parent messages the branch starts with.
@@ -47,11 +43,6 @@ type ForkChatResult struct {
 	ContextFrom ForkContextSource
 	// CopiedFromMessageID is the parent message the copy starts at; nil when nothing was copied.
 	CopiedFromMessageID *uuid.UUID
-	// NeedsRehydration is true on the full-prefix path when the parent's summary covers turns
-	// after the branch point (so it cannot be reused) or the parent is an unsummarized import. The
-	// branch is created with rehydration_state=pending and the caller must enqueue summarization of
-	// the copied prefix.
-	NeedsRehydration bool
 	// MessageIDMap maps the id of each parent message the branch copied to the id of its copy, so a
 	// caller that keeps its own records against message ids can carry them over to the branch.
 	MessageIDMap map[uuid.UUID]uuid.UUID

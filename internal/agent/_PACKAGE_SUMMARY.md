@@ -224,8 +224,6 @@ Orchestrates assistant behavior: user turns, OpenAI/Anthropic calls, tool execut
   The thread's personality is read **at rehydration time** (`GetChatPersonalityID`) and passed to `CreateMemory`, so the shared auto-pin rule applies: a User-scoped (global) memory is pinned to that personality only if it has `auto_pin_memories` on; otherwise (or with no personality / a failed lookup) it stays unpinned.
   Provenance is on the row (`chat_id` = source thread, whose `source` is the import origin; `pinned_personality_id` = the scope decision) and the per-run log reports the personality and pinned count.
   This runs for both the summarized and short-thread paths so an import leaves the user with ~10-20 memories per rehydrated thread.
-  **Branches (ADR 0x063):** `EnqueueBranchRehydration` runs the same job for a thread branch on the full-prefix fallback, whose copied prefix the parent's summary cannot cover.
-  `ForkChat` already left it pending, so it skips the import claim, and it seeds no memories (`rehydrationOptions.seedMemories` is false): the parent already mined those turns.
   **`WaitForThreadRehydration`** is the inference gate: `handleUserMessage`/`handleEphemeralPrompt` call it to stall a turn (bounded by `rehydrationWaitTimeout`, graceful degrade on timeout) until an in-flight summary settles.
 - **Per-chat turn serialization (`chat_turn_gate.go`, #254):** turns in one chat run one at a time, in job order, across API instances.
   `handleUserMessage` and `handleEphemeralPrompt` call the gate (`awaitUserChatTurn` / `beginEphemeralChatTurn`) after the job is marked processing and before the rehydration gate and `prepareChatContext`, so a queued turn builds its context on the earlier turn's reply.

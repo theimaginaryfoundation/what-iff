@@ -176,7 +176,6 @@ func TestForkChat_CopiesPrefixThroughAssistantMessage(t *testing.T) {
 	require.Equal(t, models.ForkContextFromThreadStart, res.ContextFrom)
 	require.NotNil(t, res.CopiedFromMessageID)
 	require.Equal(t, f.messageIDs[0], *res.CopiedFromMessageID)
-	require.False(t, res.NeedsRehydration)
 
 	branch := res.Chat
 	require.NotEqual(t, f.chatID, branch.ID)
@@ -249,13 +248,12 @@ func TestForkChat_ExcludingFirstMessageCreatesEmptyBranch(t *testing.T) {
 	require.Zero(t, res.CopiedMessages)
 	require.Nil(t, res.CopiedFromMessageID)
 	require.Equal(t, models.ForkContextFromThreadStart, res.ContextFrom)
-	require.False(t, res.NeedsRehydration)
 	require.Empty(t, branchMessages(t, ds, res.Chat.ID))
 }
 
-// TestForkChat_BaseCheckpointSelection pins the n-1 rule (ADR 0x063): the branch starts from the
-// second-to-last checkpoint whose boundary is strictly before the last copied message, copies only
-// the messages after that boundary, and counts its checkpoint cadence from the newest one.
+// TestForkChat_BaseCheckpointSelection pins the rule (ADR 0x063): the branch starts from the
+// second-to-last checkpoint whose boundary is before the last copied message, copies from the start
+// of the segment after it, and counts its checkpoint cadence from the newest one.
 func TestForkChat_BaseCheckpointSelection(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -301,7 +299,6 @@ func TestForkChat_BaseCheckpointSelection(t *testing.T) {
 			})
 			require.NoError(t, err)
 			require.Equal(t, tc.wantSource, res.ContextFrom)
-			require.False(t, res.NeedsRehydration)
 			require.Equal(t, tc.wantLast-tc.wantFirst+1, res.CopiedMessages)
 			require.Equal(t, f.messageIDs[tc.wantFirst], *res.CopiedFromMessageID)
 
@@ -453,7 +450,7 @@ func TestForkChat_CopiesToolCalls(t *testing.T) {
 	require.Equal(t, 1, n)
 }
 
-func TestForkChat_SandboxStaysSandboxed(t *testing.T) {
+func TestForkChat_RefusesSandboxedThreads(t *testing.T) {
 	t.Parallel()
 	ds, cleanup := newChatForkTestDatastore(t)
 	defer cleanup()
@@ -461,111 +458,72 @@ func TestForkChat_SandboxStaysSandboxed(t *testing.T) {
 	ctx := context.Background()
 	_, err := ds.dbClient.Chat.UpdateOneID(f.chatID).SetContextScope(entchat.ContextScopeSandbox).Save(ctx)
 	require.NoError(t, err)
-	require.NoError(t, ds.UpdateSandboxScratchpad(ctx, f.userID, f.chatID, f.personalityID, "sandbox notes"))
 
-	res, err := ds.ForkChat(ctx, f.userID, models.ForkChatParams{ParentChatID: f.chatID, MessageID: f.messageIDs[3], IncludeMessage: true})
+	_, err = ds.ForkChat(ctx, f.userID, models.ForkChatParams{ParentChatID: f.chatID, MessageID: f.messageIDs[3], IncludeMessage: true})
+	require.ErrorIs(t, err, ErrForkSandboxed)
+	n, err := ds.dbClient.Chat.Query().Count(ctx)
 	require.NoError(t, err)
-	require.Equal(t, entchat.ContextScopeSandbox, forkRow(t, ds, res.Chat.ID).ContextScope)
-	pad, err := ds.GetSandboxScratchpad(ctx, f.userID, res.Chat.ID, f.personalityID)
-	require.NoError(t, err)
-	require.Equal(t, "sandbox notes", pad)
+	require.Equal(t, 1, n, "no branch is created")
 }
 
-// Threads with no usable checkpoint events keep the full-prefix behaviour: reuse the parent's
-// summary when it ends at or before the branch point, otherwise summarize the branch afresh.
-func TestForkChat_FullPrefixReusesCheckpointWhenBranchIsAfterIt(t *testing.T) {
+// A thread whose summary its checkpoint log does not explain (an import, a rehydrated or an older
+// thread) cannot be copied "from the start" without replaying summarized history, so it is refused
+// until it has two logged checkpoints before the branch point.
+func TestForkChat_RefusesHistoryBeforeTheCheckpointLog(t *testing.T) {
 	t.Parallel()
-	ds, cleanup := newChatForkTestDatastore(t)
-	defer cleanup()
-	f := seedForkThread(t, ds, 4)
-	checkpointAt := f.sentAt(2) // window starts at u1
-	_, err := ds.dbClient.Chat.UpdateOneID(f.chatID).
-		SetCheckpointSummary("They chose Lisbon.").
-		SetCheckpointUserMessageCount(1).
-		SetLastCheckpointAt(checkpointAt).
-		Save(context.Background())
-	require.NoError(t, err)
+	ctx := context.Background()
 
-	res, err := ds.ForkChat(context.Background(), f.userID, models.ForkChatParams{
-		ParentChatID:   f.chatID,
-		MessageID:      f.messageIDs[5], // a2, after the checkpoint
-		IncludeMessage: true,
+	t.Run("summary with no checkpoint events", func(t *testing.T) {
+		t.Parallel()
+		ds, cleanup := newChatForkTestDatastore(t)
+		defer cleanup()
+		f := seedForkThread(t, ds, 4)
+		_, err := ds.dbClient.Chat.UpdateOneID(f.chatID).
+			SetCheckpointSummary("They chose Lisbon.").
+			SetCheckpointUserMessageCount(1).
+			SetLastCheckpointAt(f.sentAt(2)).
+			Save(ctx)
+		require.NoError(t, err)
+		_, err = ds.ForkChat(ctx, f.userID, models.ForkChatParams{ParentChatID: f.chatID, MessageID: f.messageIDs[5], IncludeMessage: true})
+		require.ErrorIs(t, err, ErrForkHistoryNotLogged)
 	})
-	require.NoError(t, err)
-	require.Equal(t, models.ForkContextFullPrefix, res.ContextFrom)
-	require.False(t, res.NeedsRehydration)
-	require.Equal(t, 6, res.CopiedMessages)
 
-	row := forkRow(t, ds, res.Chat.ID)
-	require.Equal(t, "They chose Lisbon.", row.CheckpointSummary)
-	require.Equal(t, 1, row.CheckpointUserMessageCount)
-	require.NotNil(t, row.LastCheckpointAt)
-	require.True(t, row.LastCheckpointAt.Equal(checkpointAt))
-	require.Empty(t, row.RehydrationState)
-}
-
-func TestForkChat_FullPrefixRehydratesWhenCheckpointIsAfterBranchPoint(t *testing.T) {
-	t.Parallel()
-	ds, cleanup := newChatForkTestDatastore(t)
-	defer cleanup()
-	f := seedForkThread(t, ds, 4)
-	_, err := ds.dbClient.Chat.UpdateOneID(f.chatID).
-		SetCheckpointSummary("Summary that mentions the future.").
-		SetCheckpointUserMessageCount(3).
-		SetLastCheckpointAt(f.sentAt(6)).
-		Save(context.Background())
-	require.NoError(t, err)
-
-	res, err := ds.ForkChat(context.Background(), f.userID, models.ForkChatParams{
-		ParentChatID:   f.chatID,
-		MessageID:      f.messageIDs[1], // a0, before the checkpoint
-		IncludeMessage: true,
+	t.Run("unsummarized import", func(t *testing.T) {
+		t.Parallel()
+		ds, cleanup := newChatForkTestDatastore(t)
+		defer cleanup()
+		f := seedForkThread(t, ds, 4)
+		_, err := ds.dbClient.Chat.UpdateOneID(f.chatID).SetSource("openai").Save(ctx)
+		require.NoError(t, err)
+		_, err = ds.ForkChat(ctx, f.userID, models.ForkChatParams{ParentChatID: f.chatID, MessageID: f.messageIDs[5], IncludeMessage: true})
+		require.ErrorIs(t, err, ErrForkHistoryNotLogged)
 	})
-	require.NoError(t, err)
-	require.Equal(t, models.ForkContextFullPrefix, res.ContextFrom)
-	require.True(t, res.NeedsRehydration)
 
-	row := forkRow(t, ds, res.Chat.ID)
-	require.Empty(t, row.CheckpointSummary, "the parent's summary covers turns the branch never had")
-	require.Nil(t, row.LastCheckpointAt)
-	require.Equal(t, models.RehydrationStatePending, row.RehydrationState)
-}
+	t.Run("log starts from a summary, then two checkpoints make it branchable", func(t *testing.T) {
+		t.Parallel()
+		ds, cleanup := newChatForkTestDatastore(t)
+		defer cleanup()
+		f := seedForkThread(t, ds, 6)
+		_, err := ds.dbClient.Chat.UpdateOneID(f.chatID).
+			SetCheckpointSummary(summaryFor(7)).
+			SetCheckpointUserMessageCount(4).
+			SetLastCheckpointAt(f.sentAt(7).Add(time.Microsecond)).
+			SetSource("openai").
+			Save(ctx)
+		require.NoError(t, err)
+		addForkCheckpoint(t, ds, f, 7, "summary from before the log", summaryFor(7), f.base.Add(time.Hour))
 
-// A parent whose checkpoint log starts from an existing summary (an import or an older thread)
-// cannot copy "from the start" without a base: that would replay already-summarized history.
-func TestForkChat_PreLogSummaryWithoutBaseUsesFullPrefix(t *testing.T) {
-	t.Parallel()
-	ds, cleanup := newChatForkTestDatastore(t)
-	defer cleanup()
-	f := seedForkThread(t, ds, 6)
-	_, err := ds.dbClient.Chat.UpdateOneID(f.chatID).
-		SetCheckpointSummary(summaryFor(7)).
-		SetCheckpointUserMessageCount(4).
-		SetLastCheckpointAt(f.sentAt(7).Add(time.Microsecond)).
-		Save(context.Background())
-	require.NoError(t, err)
-	addForkCheckpoint(t, ds, f, 7, "summary from before the log", summaryFor(7), f.base.Add(time.Hour))
+		_, err = ds.ForkChat(ctx, f.userID, models.ForkChatParams{ParentChatID: f.chatID, MessageID: f.messageIDs[9], IncludeMessage: true})
+		require.ErrorIs(t, err, ErrForkHistoryNotLogged)
 
-	res, err := ds.ForkChat(context.Background(), f.userID, models.ForkChatParams{
-		ParentChatID: f.chatID, MessageID: f.messageIDs[9], IncludeMessage: true,
+		// With two eligible checkpoints the log is enough, even for an imported thread.
+		addForkCheckpoint(t, ds, f, 9, summaryFor(7), summaryFor(9), f.base.Add(time.Hour+time.Minute))
+		res, err := ds.ForkChat(ctx, f.userID, models.ForkChatParams{ParentChatID: f.chatID, MessageID: f.messageIDs[11], IncludeMessage: true})
+		require.NoError(t, err)
+		require.Equal(t, models.ForkContextFromCheckpoint, res.ContextFrom)
+		require.Equal(t, f.messageIDs[8], *res.CopiedFromMessageID)
+		require.Equal(t, summaryFor(7), forkRow(t, ds, res.Chat.ID).CheckpointSummary)
 	})
-	require.NoError(t, err)
-	require.Equal(t, models.ForkContextFullPrefix, res.ContextFrom)
-	require.Equal(t, 10, res.CopiedMessages)
-	require.False(t, res.NeedsRehydration, "the parent's summary ends before the branch point")
-	require.Equal(t, summaryFor(7), forkRow(t, ds, res.Chat.ID).CheckpointSummary)
-
-	// With two eligible checkpoints the log is enough, even for an imported thread.
-	_, err = ds.dbClient.Chat.UpdateOneID(f.chatID).SetSource("openai").Save(context.Background())
-	require.NoError(t, err)
-	addForkCheckpoint(t, ds, f, 9, summaryFor(7), summaryFor(9), f.base.Add(time.Hour+time.Minute))
-	res, err = ds.ForkChat(context.Background(), f.userID, models.ForkChatParams{
-		ParentChatID: f.chatID, MessageID: f.messageIDs[11], IncludeMessage: true,
-	})
-	require.NoError(t, err)
-	require.Equal(t, models.ForkContextFromCheckpoint, res.ContextFrom)
-	require.Equal(t, f.messageIDs[8], *res.CopiedFromMessageID)
-	require.Equal(t, summaryFor(7), forkRow(t, ds, res.Chat.ID).CheckpointSummary)
 }
 
 func TestForkChat_NotFoundCases(t *testing.T) {
@@ -682,36 +640,6 @@ func firstMessageID(t *testing.T, ds *Datastore, chatID uuid.UUID) uuid.UUID {
 		FirstID(context.Background())
 	require.NoError(t, err)
 	return id
-}
-
-func TestForkNeedsRehydration(t *testing.T) {
-	t.Parallel()
-	branchPoint := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
-	before, after := branchPoint.Add(-time.Hour), branchPoint.Add(time.Hour)
-	imported := "openai"
-
-	cases := []struct {
-		name   string
-		parent models.Chat
-		copied int
-		want   bool
-	}{
-		{"empty branch never rehydrates", models.Chat{LastCheckpointAt: &after}, 0, false},
-		{"native thread without checkpoint", models.Chat{}, 10, false},
-		{"unsummarized import", models.Chat{Source: &imported}, 10, true},
-		{"checkpoint before branch point is reusable", models.Chat{LastCheckpointAt: &before}, 10, false},
-		{"checkpoint at branch point is reusable", models.Chat{LastCheckpointAt: &branchPoint}, 10, false},
-		{"checkpoint after branch point leaks the future", models.Chat{LastCheckpointAt: &after}, 10, true},
-		{"parent still rehydrating", models.Chat{LastCheckpointAt: &before, RehydrationState: models.RehydrationStateProcessing}, 10, true},
-		{"parent rehydration failed", models.Chat{Source: &imported, RehydrationState: models.RehydrationStateFailed}, 10, true},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			parent := tc.parent
-			require.Equal(t, tc.want, forkNeedsRehydration(&parent, branchPoint, tc.copied))
-		})
-	}
 }
 
 func TestForkChatName(t *testing.T) {

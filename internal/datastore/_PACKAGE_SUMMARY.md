@@ -20,11 +20,13 @@ Application **repository layer** over Ent: CRUD, ownership checks, pagination, v
     **`ListChats`** defaults to `archived=false`; set `ChatFilters.Archived` to `true` for the archive view or `IncludeArchived` for agent discovery spanning both states; **`ChatFilters.HasMessages`** excludes empty shells (`last_message_time IS NOT NULL`); **`UpdateChat`** persists `archived` from the loaded model (including PATCH).
   - Thread branches (ADR 0x063): `chat_fork.go` and `chat_fork_context.go`.
     **`ForkChat`** creates a branch in one transaction with `forked_from_chat_id` / `forked_from_message_id` lineage; it is the one fork implementation, for the thread API and any other caller.
-    `planForkContext` picks the context: eligible checkpoints are compaction events with a written summary whose boundary reply is live and strictly before the last copied message.
-    The base is the second-to-last of them (`forkExtraCheckpointSegments`); the branch gets its summary, copies only the live messages after its boundary, and its window starts one microsecond after it.
-    With fewer than two it copies from the thread start with no summary, unless the parent had a summary its log does not explain (an import, a rehydrated or a pre-log thread): then it copies the full prefix and reuses the parent's summary or marks the branch `rehydration_state=pending` (`forkNeedsRehydration`).
+    It works on positions in the parent's live messages in thread order (`forkThreadOrder`), not timestamp comparisons.
+    `planForkContext` picks the context: eligible checkpoints are compaction events with a written summary whose boundary reply is live and before the last copied message.
+    The base is the second-to-last of them (`forkExtraCheckpointSegments`), so the branch copies from the start of the segment before the one it branches in; it gets the base's summary, and its window starts one microsecond after the base boundary.
+    With fewer than two it copies from the thread start with no summary, unless the parent had a summary its log does not explain (an import, a rehydrated or a pre-log thread): that is refused with `ErrForkHistoryNotLogged`.
+    A sandboxed thread is refused with `ErrForkSandboxed`.
     `forkCheckpointCount` sets the counter so the branch's next checkpoint comes on the parent's cadence, counted from the newest eligible checkpoint.
-    Copies settings (context scope and depth, turn settings, voice autoplay; a sandbox's own scratchpads), live messages and their tool calls; never superseded messages, attachments or context items.
+    Copies settings (context depth, turn settings, voice autoplay), live messages and their tool calls; never superseded messages, attachments or context items.
     `copyForkThreadMemories` (`chat_fork_memories.go`) gives the branch its own copies of the parent's live thread memories from before the branch point, cut by time (a checkpoint's memories by its boundary), with their embeddings and fresh link groups; `CopiedMemories` counts them.
     The result maps each copied message to its copy (`MessageIDMap`).
     The unexported `forkChat` takes an optional `forkChatHook`, run in the fork's transaction after the copy, for a caller in this package that must add rows of its own for the branch atomically (an error rolls the fork back).
@@ -377,7 +379,7 @@ Application **repository layer** over Ent: CRUD, ownership checks, pagination, v
 - `accountbackup_test.go` — backup JSONL parsing edge cases such as large records and optional sections.
 - `accountexport_test.go` — conversation export’s timestamp/ID cursor covers a batch boundary where all messages share a timestamp.
 - `chat_fork_hook_test.go` — `MessageIDMap` and the `forkChatHook` (runs in the transaction, its error rolls the fork back).
-- `chat_fork_test.go` — the n-1 base rule with 0/1/2/4 checkpoints and the include/exclude pivot, skipped events (no summary, superseded boundary, re-run, missing snapshot), superseded messages, tool-call and sandbox copies, the full-prefix fallback (reuse, rehydration, pre-log summary), cross-user/cross-thread isolation, branch listing and `BranchOmitsParentHistory`.
+- `chat_fork_test.go` — the n-1 base rule with 0/1/2/4 checkpoints and the include/exclude pivot, skipped events (no summary, superseded boundary, re-run, missing snapshot), superseded messages, tool-call copies, refusing sandboxed and pre-log threads, cross-user/cross-thread isolation, branch listing and `BranchOmitsParentHistory`.
   The fork suite adds the compaction tables (`createCompactionEventTestSchema`).
   Hand-written `chats` fixtures get the lineage columns from `ensureChatForkTestColumns` (`chat_fork_testschema_test.go`), applied by `newTestDatastore` for every suite.
 - `token_crypto_test.go` — round-trip encryption.

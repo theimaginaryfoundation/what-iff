@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/google/uuid"
@@ -18,17 +17,6 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"go.uber.org/zap"
 )
-
-type fakeBranchAgent struct {
-	mu      sync.Mutex
-	chatIDs []uuid.UUID
-}
-
-func (f *fakeBranchAgent) EnqueueBranchRehydration(_ context.Context, _, chatID uuid.UUID) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.chatIDs = append(f.chatIDs, chatID)
-}
 
 func serveChatRoute(h *Handler, method, path, body string) *httptest.ResponseRecorder {
 	router := mux.NewRouter()
@@ -56,9 +44,7 @@ func TestForkChat_CreatesBranchWithDefaults(t *testing.T) {
 			}, nil
 		},
 	}
-	agent := &fakeBranchAgent{}
 	h := NewHandler(store, zap.NewNop(), nil, HandlerConfig{})
-	h.branchAgent = agent
 
 	rec := serveChatRoute(h, http.MethodPost, "/chat/"+parentID.String()+"/fork", `{"message_id":"`+messageID.String()+`"}`)
 
@@ -75,22 +61,19 @@ func TestForkChat_CreatesBranchWithDefaults(t *testing.T) {
 	require.Equal(t, models.ForkContextFromCheckpoint, resp.ContextFrom)
 	require.Equal(t, firstCopiedID, *resp.CopiedFromMessageID)
 	require.Contains(t, rec.Body.String(), `"context_from":"checkpoint"`)
-	require.Empty(t, agent.chatIDs, "no rehydration when the branch starts from a checkpoint")
 }
 
-func TestForkChat_ExcludeMessageAndNameAndRehydration(t *testing.T) {
+func TestForkChat_ExcludeMessageAndName(t *testing.T) {
 	t.Parallel()
 	branchID := uuid.New()
 	var got models.ForkChatParams
 	store := &fakeStore{
 		forkChatFn: func(_ context.Context, _ uuid.UUID, params models.ForkChatParams) (*models.ForkChatResult, error) {
 			got = params
-			return &models.ForkChatResult{Chat: &models.Chat{ID: branchID}, ContextFrom: models.ForkContextFullPrefix, NeedsRehydration: true}, nil
+			return &models.ForkChatResult{Chat: &models.Chat{ID: branchID}, ContextFrom: models.ForkContextFromThreadStart}, nil
 		},
 	}
-	agent := &fakeBranchAgent{}
 	h := NewHandler(store, zap.NewNop(), nil, HandlerConfig{})
-	h.branchAgent = agent
 
 	body := `{"message_id":"` + uuid.NewString() + `","include_message":false,"name":"  Plan B  "}`
 	rec := serveChatRoute(h, http.MethodPost, "/chat/"+uuid.NewString()+"/fork", body)
@@ -98,8 +81,7 @@ func TestForkChat_ExcludeMessageAndNameAndRehydration(t *testing.T) {
 	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
 	require.False(t, got.IncludeMessage)
 	require.Equal(t, "Plan B", got.Name)
-	require.Equal(t, []uuid.UUID{branchID}, agent.chatIDs)
-	require.Contains(t, rec.Body.String(), `"context_from":"full_prefix"`)
+	require.Contains(t, rec.Body.String(), `"context_from":"thread_start"`)
 	require.NotContains(t, rec.Body.String(), `copied_from_message_id`, "absent when nothing was copied")
 }
 
@@ -118,6 +100,8 @@ func TestForkChat_Errors(t *testing.T) {
 		{"name too long", "/chat/" + uuid.NewString() + "/fork", `{"message_id":"` + uuid.NewString() + `","name":"` + strings.Repeat("a", 201) + `"}`, nil, http.StatusBadRequest},
 		{"chat missing", "/chat/" + uuid.NewString() + "/fork", `{"message_id":"` + uuid.NewString() + `"}`, datastore.ErrChatNotFound, http.StatusNotFound},
 		{"message missing", "/chat/" + uuid.NewString() + "/fork", `{"message_id":"` + uuid.NewString() + `"}`, datastore.ErrForkMessageNotFound, http.StatusNotFound},
+		{"sandboxed", "/chat/" + uuid.NewString() + "/fork", `{"message_id":"` + uuid.NewString() + `"}`, datastore.ErrForkSandboxed, http.StatusConflict},
+		{"history before the log", "/chat/" + uuid.NewString() + "/fork", `{"message_id":"` + uuid.NewString() + `"}`, datastore.ErrForkHistoryNotLogged, http.StatusConflict},
 		{"db error", "/chat/" + uuid.NewString() + "/fork", `{"message_id":"` + uuid.NewString() + `"}`, errors.New("boom"), http.StatusInternalServerError},
 	}
 	for _, tc := range cases {
