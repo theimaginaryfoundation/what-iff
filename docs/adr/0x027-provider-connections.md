@@ -48,6 +48,8 @@ Two facts are reported separately on `GET /provider-access`, rather than one "se
 - **Whether accounts may add connections.** This is today's `keys_from: account`.
 - **Whether Custom addresses are allowed.** On by default, since reaching a server on the same computer is the point of Custom. A deployment that serves the public turns it off.
 
+Alongside them it reports which built-in providers the account has a key for (`providers`), and how many connections of its own it has (`connections`: Custom, Ollama, LM Studio and the like). The first-run prompt counts either as the account's provider, so an account whose only provider is a connection is not taken for one with nothing set up (#657).
+
 Allowing Custom addresses on a public deployment needs a real guard against server-side request forgery. That means checking the resolved address against private and reserved ranges, following no redirects, and capping response size and time, all on every request. That guard is separate work and not part of this ADR.
 
 ### 3. Stored keys become connections

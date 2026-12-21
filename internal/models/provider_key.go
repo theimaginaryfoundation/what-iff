@@ -60,10 +60,15 @@ const (
 )
 
 // ProviderAccess is what the requesting account can reach: where its provider
-// keys come from, and which providers it has a key for right now.
+// keys come from, which providers it has a key for right now, and how many
+// connections of its own it has.
 type ProviderAccess struct {
 	KeysFrom  string          `json:"keys_from"`
 	Providers []ModelProvider `json:"providers"`
+	// Connections counts the account's own connections (Custom, Ollama, LM
+	// Studio and the like), which Providers does not list: a key for a built-in
+	// provider is in Providers instead.
+	Connections int `json:"connections"`
 	// CustomAddresses reports whether an account may choose a provider's
 	// address (Custom, or a server on this computer) when adding a connection.
 	CustomAddresses bool `json:"custom_addresses"`
