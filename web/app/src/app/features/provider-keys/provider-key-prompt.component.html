@@ -23,8 +23,8 @@
       </p>
     } @else if (step() === 1) {
       <p class="key-prompt__lead">
-        Your key is connected. Now pick which of its models show up in your model picker; the first one you choose
-        becomes your default.
+        {{ connectionOnly() ? 'Your connection works.' : 'Your key is connected.' }} Now pick which of its models show
+        up in your model picker; the first one you choose becomes your default.
       </p>
     } @else if (pastOnboarding()) {
       <p class="key-prompt__lead">
@@ -33,6 +33,13 @@
       </p>
     } @else {
       <p class="key-prompt__lead">Each kind of background work runs on one of your models, starting with your default.</p>
+    }
+
+    @if (showOpenAINote()) {
+      <p class="key-prompt__hint" data-testid="provider-key-prompt-openai-note">
+        WhatIff uses OpenAI to store and find memories, whichever model you chat with. Add an OpenAI key in Providers
+        whenever you want it to remember.
+      </p>
     }
 
     @if (step() === 2 && utility(); as roles) {

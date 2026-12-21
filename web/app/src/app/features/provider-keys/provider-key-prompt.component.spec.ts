@@ -18,6 +18,7 @@ describe('ProviderKeyPromptComponent', () => {
   let access: WritableSignal<ProviderAccess | null>;
   let keys: {
     access: WritableSignal<ProviderAccess | null>;
+    hasProvider: ReturnType<typeof computed<boolean>>;
     needsFirstKey: ReturnType<typeof computed<boolean>>;
     refreshAccess: ReturnType<typeof vi.fn>;
   };
@@ -44,7 +45,8 @@ describe('ProviderKeyPromptComponent', () => {
     access = signal<ProviderAccess | null>(null);
     keys = {
       access,
-      needsFirstKey: computed(() => access()?.keys_from === 'account' && access()!.providers.length === 0),
+      hasProvider: computed(() => !!access() && (access()!.providers.length > 0 || access()!.connections > 0)),
+      needsFirstKey: computed(() => access()?.keys_from === 'account' && access()!.providers.length === 0 && access()!.connections === 0),
       refreshAccess: vi.fn().mockReturnValue(of(null)),
     };
     prefs = new BehaviorSubject<Pick<UserPreferences, 'default_model_id'> | null>(null);
@@ -71,7 +73,7 @@ describe('ProviderKeyPromptComponent', () => {
   }
 
   it('lists "Create a personality" only for an account that has none yet (a starter counts)', () => {
-    access.set({ keys_from: 'account', providers: [], custom_addresses: true });
+    access.set({ keys_from: 'account', providers: [], connections: 0, custom_addresses: true });
     const titles = (fixture: ReturnType<typeof render>) =>
       [...(fixture.nativeElement as HTMLElement).querySelectorAll('.key-prompt__step-title')].map(t => t.textContent?.trim());
 
@@ -96,23 +98,23 @@ describe('ProviderKeyPromptComponent', () => {
   });
 
   it('asks for a key when the account needs its first one', () => {
-    access.set({ keys_from: 'account', providers: [], custom_addresses: true });
+    access.set({ keys_from: 'account', providers: [], connections: 0, custom_addresses: true });
     expect(render().componentInstance.open()).toBe(true);
   });
 
   it('stays away once the account has a key, or where the deployment supplies them', () => {
     const fixture = render();
     prefs.next({ default_model_id: 'm-1' });
-    access.set({ keys_from: 'account', providers: ['openai'], custom_addresses: true });
+    access.set({ keys_from: 'account', providers: ['openai'], connections: 0, custom_addresses: true });
     expect(fixture.componentInstance.open()).toBe(false);
-    access.set({ keys_from: 'deployment', providers: [], custom_addresses: true });
+    access.set({ keys_from: 'deployment', providers: [], connections: 0, custom_addresses: true });
     expect(fixture.componentInstance.open()).toBe(false);
   });
 
   // ADR 0x027: on an install without a model catalog, a key alone is not enough to chat.
   it('asks for models once there is a key but no model yet', () => {
     const fixture = render();
-    access.set({ keys_from: 'account', providers: ['openai'], custom_addresses: true });
+    access.set({ keys_from: 'account', providers: ['openai'], connections: 0, custom_addresses: true });
     prefs.next({ default_model_id: NIL_UUID });
     expect(fixture.componentInstance.open()).toBe(true);
     expect(fixture.componentInstance.step()).toBe(1);
@@ -121,19 +123,75 @@ describe('ProviderKeyPromptComponent', () => {
     expect(fixture.componentInstance.open()).toBe(false);
   });
 
+  // #657: a Custom, Ollama or LM Studio connection is the account's provider, with no key.
+  it('takes a connection of its own for a provider, and notes what still needs OpenAI', () => {
+    access.set({ keys_from: 'account', providers: [], connections: 1, custom_addresses: true });
+    prefs.next({ default_model_id: NIL_UUID });
+    const fixture = render();
+    TestBed.tick();
+    fixture.detectChanges();
+    const page = fixture.nativeElement as HTMLElement;
+    expect(fixture.componentInstance.step()).toBe(1);
+    expect(page.querySelector('.key-prompt__lead')?.textContent).toContain('Your connection works.');
+    expect(page.querySelector('[data-testid="provider-key-prompt-openai-note"]')?.textContent).toContain('store and find memories');
+    const titles = [...page.querySelectorAll('.key-prompt__step-title')].map(t => t.textContent?.trim());
+    expect(titles[0]).toContain('Connect a provider');
+
+    prefs.next({ default_model_id: 'm-1' });
+    expect(fixture.componentInstance.open()).toBe(false);
+  });
+
+  // An account with another provider's key but no OpenAI key: its key did step one, not an OpenAI key.
+  it('says another provider\'s key connected a provider, and notes memories need OpenAI', () => {
+    access.set({ keys_from: 'account', providers: ['anthropic'], connections: 0, custom_addresses: true });
+    prefs.next({ default_model_id: NIL_UUID });
+    const fixture = render();
+    TestBed.tick();
+    fixture.detectChanges();
+    const page = fixture.nativeElement as HTMLElement;
+    expect(page.querySelector('.key-prompt__lead')?.textContent).toContain('Your key is connected.');
+    expect(page.querySelector('[data-testid="provider-key-prompt-openai-note"]')).not.toBeNull();
+    const titles = [...page.querySelectorAll('.key-prompt__step-title')].map(t => t.textContent?.trim());
+    expect(titles[0]).toContain('Connect a provider');
+  });
+
+  it('leaves the note out of the background-models step an existing account sees', () => {
+    utility.get.mockReturnValue(of(utilityModels(['memory'])));
+    presence.hasPersonality.mockReturnValue(of(true));
+    access.set({ keys_from: 'account', providers: ['anthropic'], connections: 0, custom_addresses: true });
+    prefs.next({ default_model_id: 'm-1' });
+    const fixture = render();
+    TestBed.tick();
+    fixture.detectChanges();
+    expect(fixture.componentInstance.step()).toBe(2);
+    expect(fixture.componentInstance.pastOnboarding()).toBe(true);
+    expect((fixture.nativeElement as HTMLElement).querySelector('[data-testid="provider-key-prompt-openai-note"]')).toBeNull();
+  });
+
+  it('has no OpenAI note for an account with an OpenAI key', () => {
+    access.set({ keys_from: 'account', providers: ['openai'], connections: 1, custom_addresses: true });
+    prefs.next({ default_model_id: NIL_UUID });
+    const fixture = render();
+    TestBed.tick();
+    fixture.detectChanges();
+    const page = fixture.nativeElement as HTMLElement;
+    expect(page.querySelector('[data-testid="provider-key-prompt-openai-note"]')).toBeNull();
+    expect(page.querySelector('.key-prompt__lead')?.textContent).toContain('Your key is connected.');
+  });
+
   it('never asks for models where the deployment supplies keys, or before preferences load', () => {
     const fixture = render();
-    access.set({ keys_from: 'deployment', providers: ['openai'], custom_addresses: true });
+    access.set({ keys_from: 'deployment', providers: ['openai'], connections: 0, custom_addresses: true });
     prefs.next({ default_model_id: NIL_UUID });
     expect(fixture.componentInstance.open()).toBe(false);
 
-    access.set({ keys_from: 'account', providers: ['openai'], custom_addresses: true });
+    access.set({ keys_from: 'account', providers: ['openai'], connections: 0, custom_addresses: true });
     prefs.next(null);
     expect(fixture.componentInstance.open()).toBe(false);
   });
 
   it("opens the chooser on the account's OpenAI connection, and looks again when settings close", () => {
-    access.set({ keys_from: 'account', providers: ['openai'], custom_addresses: true });
+    access.set({ keys_from: 'account', providers: ['openai'], connections: 0, custom_addresses: true });
     prefs.next({ default_model_id: NIL_UUID });
     const fixture = render();
     TestBed.tick();
@@ -151,7 +209,7 @@ describe('ProviderKeyPromptComponent', () => {
 
   // It steps aside while settings are open, and returns if they close without a key.
   it('opens settings on the API keys tab and steps aside while they are open', () => {
-    access.set({ keys_from: 'account', providers: [], custom_addresses: true });
+    access.set({ keys_from: 'account', providers: [], connections: 0, custom_addresses: true });
     const fixture = render();
 
     fixture.componentInstance.addKey();
@@ -166,7 +224,7 @@ describe('ProviderKeyPromptComponent', () => {
   // ADR 0x027 section 6: no model is chosen for background work in code, so the account chooses.
   it('asks for background models once the account has a key and a default model, while a role has none', () => {
     utility.get.mockReturnValue(of(utilityModels(['memory'])));
-    access.set({ keys_from: 'account', providers: ['openai'], custom_addresses: true });
+    access.set({ keys_from: 'account', providers: ['openai'], connections: 0, custom_addresses: true });
     prefs.next({ default_model_id: 'm-1' });
     const fixture = render();
     TestBed.tick();
@@ -184,7 +242,7 @@ describe('ProviderKeyPromptComponent', () => {
   it('words the background step for an account past onboarding, without the step list', () => {
     utility.get.mockReturnValue(of(utilityModels()));
     presence.hasPersonality.mockReturnValue(of(true));
-    access.set({ keys_from: 'account', providers: ['openai'], custom_addresses: true });
+    access.set({ keys_from: 'account', providers: ['openai'], connections: 0, custom_addresses: true });
     prefs.next({ default_model_id: 'm-1' });
     const fixture = render();
     TestBed.tick();
@@ -196,7 +254,7 @@ describe('ProviderKeyPromptComponent', () => {
   });
 
   it('never asks for background models where the deployment chooses them, or where they can\'t be read', () => {
-    access.set({ keys_from: 'account', providers: ['openai'], custom_addresses: true });
+    access.set({ keys_from: 'account', providers: ['openai'], connections: 0, custom_addresses: true });
     prefs.next({ default_model_id: 'm-1' });
     utility.get.mockReturnValue(of({ ...utilityModels(), accounts_choose: false }));
     const fixture = render();
