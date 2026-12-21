@@ -74,7 +74,7 @@ In the connected channel, **@mention the bot**, or **reply to one of its message
 - It never pings anyone except the person it's replying to, and it ignores other bots unless you tick **Answer other bots** on the channel. Even then, bots can only tag it a few times in a row before a person has to speak again, so two personalities can't talk in circles.
 - Long answers are split into several messages, and files it creates come along as attachments.
 - If someone edits or deletes a message it already answered, it doesn't answer again. The next time it's tagged in that channel (or in another channel connected to the same relay thread), it's told what changed: the new wording, or that the message was deleted. It's told the same when one of its own replies is removed from the channel.
-- A tag still waiting for its turn is answered as edited, or skipped if it was deleted. Forgot to tag it? Edit your message within 10 minutes to add the tag, and it answers.
+- A tag still waiting for its turn is answered as edited, or skipped if it was deleted or the tag was edited out. Forgot to tag it? Edit your message within 10 minutes to add the tag, and it answers.
 
 ### 4. Your side: the relay thread
 

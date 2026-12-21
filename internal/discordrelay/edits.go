@@ -65,6 +65,9 @@ type change struct {
 	// its place among the changes and seals (editState.seq).
 	edited, at time.Time
 	seq        uint64
+	// untagged is an edit that took the tag of the bot handling it out of the message: for
+	// that bot only, so it is read from the change passed to remember, never from changes.
+	untagged bool
 }
 
 // tagKey is one bot's tag: two bots bound in one channel each queue the same message apart.
@@ -74,11 +77,12 @@ type tagKey struct {
 }
 
 // tag is an enqueued tag: taken once its turn has fixed what it reads (seal), at seq; failed
-// when that turn did not start (unseal).
+// when that turn did not start (unseal); untagged while an edit has taken the bot's tag out of
+// it, so its turn drops it (the mirror of an edit that adds a tag).
 type tag struct {
-	at            time.Time
-	taken, failed bool
-	seq           uint64
+	at                      time.Time
+	taken, failed, untagged bool
+	seq                     uint64
 }
 
 // note is a relay note waiting for a chat's next relay turn. Its key is what it is about, so a
@@ -160,11 +164,20 @@ func (e *editState) remember(botID uuid.UUID, id string, c change) (_ change, wa
 	if e.changes == nil {
 		e.changes = map[string]change{}
 	}
-	if cur := e.changes[id]; !cur.deleted && (c.deleted || !cur.edited.After(c.edited)) {
+	cur := e.changes[id]
+	newest := !cur.deleted && (c.deleted || !cur.edited.After(c.edited))
+	if newest {
 		e.changes[id] = c
 	}
-	t, ok := e.tagged[tagKey{botID, id}]
-	return c, ok && !t.taken && !t.failed, e.changes[id].deleted
+	k := tagKey{botID, id}
+	t, ok := e.tagged[k]
+	waiting = ok && !t.taken && !t.failed
+	if waiting && newest && !c.deleted {
+		// The newest edit took the tag out, or put it back: the turn drops or answers it (seal).
+		t.untagged = c.untagged
+		e.tagged[k] = t
+	}
+	return c, waiting, e.changes[id].deleted
 }
 
 // markTagged records an enqueued tag. It reports false when the bot's tag of it is already
@@ -218,15 +231,15 @@ func (e *editState) seal(botID, chatID uuid.UUID, msgs []InboundMessage) (curren
 		e.tagged = map[tagKey]tag{}
 	}
 	for i, m := range msgs {
-		if c, ok := e.changes[m.ID]; ok {
-			gone[i] = c.deleted
-			if !c.deleted {
-				m.Content = c.content
-			}
+		k := tagKey{botID, m.ID}
+		c, ok := e.changes[m.ID]
+		if ok && !c.deleted {
+			m.Content = c.content
 		}
 		current[i] = m
+		gone[i] = ok && c.deleted || e.tagged[k].untagged
 		// A tag waiting past changeKeep was pruned; it is taken all the same.
-		e.tagged[tagKey{botID, m.ID}] = tag{at: time.Now(), taken: true, seq: e.seq}
+		e.tagged[k] = tag{at: time.Now(), taken: true, seq: e.seq}
 	}
 	notes = e.notes[chatID]
 	delete(e.notes, chatID)
@@ -321,9 +334,10 @@ func (s *Service) HandleEdit(ctx context.Context, botID uuid.UUID, botUserID str
 	if !b.InboundEnabled || b.Status != models.DiscordBindingActive {
 		return
 	}
-	c, waiting, deleted := s.edits.remember(botID, msg.ID, change{content: msg.Content, edited: msg.EditedAt})
+	_, stillTagged := Triggered(msg, botUserID)
+	c, waiting, deleted := s.edits.remember(botID, msg.ID, change{content: msg.Content, edited: msg.EditedAt, untagged: !stillTagged})
 	if waiting || deleted {
-		return // waiting in the queue: it is answered as it now reads; or deleted, and told so
+		return // waiting in the queue: answered as it now reads, or dropped if untagged; or deleted, and told so
 	}
 	// The binding's filters, as for a tag (HandleInbound): someone denied since, or a bot no
 	// longer answered, cannot put new text before the persona through an edit.
@@ -360,9 +374,15 @@ func (s *Service) HandleDelete(ctx context.Context, botID uuid.UUID, d DeletedMe
 		return
 	}
 	log := s.Logger.With(zap.String("binding_id", b.ID.String()))
-	for _, id := range d.IDs {
-		c, waiting, _ := s.edits.remember(botID, id, change{deleted: true})
-		if waiting {
+	// Every id first, before any lookup: a tag later in a purge must not start its turn while
+	// the ones before it are looked up.
+	changes, waiting := make([]change, len(d.IDs)), make([]bool, len(d.IDs))
+	for i, id := range d.IDs {
+		changes[i], waiting[i], _ = s.edits.remember(botID, id, change{deleted: true})
+	}
+	for i, id := range d.IDs {
+		c := changes[i]
+		if waiting[i] {
 			continue // waiting in the queue: it is dropped
 		}
 		in, err := s.Store.FindInboundDiscordLinkByMessage(ctx, b.ID, id)
@@ -446,9 +466,10 @@ func editNote(author, channelName string, msg InboundMessage, botUserID string) 
 		speakerLabel(author), inChannel(channelName), sentAt(msg.ID), now)}
 }
 
-// deleteNote tells the persona a message it has seen was deleted.
+// deleteNote tells the persona a message it has seen was deleted. Discord does not say by whom:
+// the author, or a moderator.
 func deleteNote(author, channelName, id string) note {
-	return note{key: messageKey(id), text: fmt.Sprintf("(Relay note: %s deleted their Discord message%s%s. It is no longer in the channel.)",
+	return note{key: messageKey(id), text: fmt.Sprintf("(Relay note: %s's Discord message%s%s was deleted. It is no longer in the channel.)",
 		speakerLabel(author), inChannel(channelName), sentAt(id))}
 }
 
