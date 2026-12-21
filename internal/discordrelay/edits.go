@@ -333,7 +333,13 @@ func (s *Service) HandleEdit(ctx context.Context, botID uuid.UUID, botUserID str
 	if !b.InboundEnabled || b.Status != models.DiscordBindingActive {
 		return
 	}
+	// Whether the edit still tags the bot. Discord can't change what a message replies to, so a
+	// reply whose author the update leaves out (a reference with no referenced message) is taken
+	// as still tagged: a reply-to-the-bot tag is never dropped for a missing author.
 	_, stillTagged := Triggered(msg, botUserID)
+	if msg.ReferencedMessageID != "" && msg.ReferencedAuthorID == "" {
+		stillTagged = true
+	}
 	c, waiting, deleted := s.edits.remember(botID, msg.ID, change{content: msg.Content, edited: msg.EditedAt, untagged: !stillTagged})
 	if waiting || deleted {
 		return // waiting in the queue: answered as it now reads, or dropped if untagged; or deleted, and told so

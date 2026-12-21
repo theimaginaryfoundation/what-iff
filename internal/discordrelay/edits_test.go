@@ -126,6 +126,26 @@ func TestAWaitingTagEditedToTakeTheTagOutIsNotAnswered(t *testing.T) {
 	assert.Equal(t, "alice (Discord, #general): back again", h.turns.started()[1].Message.Message, "the tag taken out is not answered")
 }
 
+// Discord can't change what a message replies to, so an update that leaves out the replied-to
+// message's author doesn't drop a waiting reply-to-the-bot tag.
+func TestAWaitingReplyTagStaysTaggedWhenAnEditLeavesOutWhoItRepliesTo(t *testing.T) {
+	h := newHarness(t)
+	h.svc.HandleInbound(h.ctx, h.target.Bot.ID, testBotUser, h.tag("m1"))
+	require.Eventually(t, func() bool { return len(h.turns.started()) == 1 }, time.Second, 5*time.Millisecond)
+	reply := h.tag(snowflake(time.Now().Add(-time.Minute)))
+	reply.Content, reply.MentionUserIDs = "what about tomorrow?", nil
+	reply.ReferencedMessageID, reply.ReferencedAuthorID = "bot-post", testBotUser
+	h.svc.HandleInbound(h.ctx, h.target.Bot.ID, testBotUser, reply)
+
+	edited := reply
+	edited.Content, edited.EditedAt, edited.ReferencedAuthorID = "what about Friday?", time.Now(), ""
+	h.svc.HandleEdit(h.ctx, h.target.Bot.ID, testBotUser, edited)
+
+	h.replyToTurn(t, 0, "first")
+	require.Eventually(t, func() bool { return len(h.turns.started()) == 2 }, time.Second, 5*time.Millisecond)
+	assert.Contains(t, h.turns.started()[1].Message.Message, "what about Friday?", "answered as edited, not dropped as untagged")
+}
+
 func TestAnEditThatAddsTheTagIsAnsweredOnlyWhenRecent(t *testing.T) {
 	h := newHarness(t)
 	untagged := func(id string) InboundMessage {
