@@ -445,6 +445,64 @@ func TestAnEditMovingTheTagToAnotherBotIsAnsweredByIt(t *testing.T) {
 	assert.Equal(t, other.Binding.ChatID, h.turns.started()[1].Message.ChatID)
 }
 
+func TestAnotherBotsEmptyViewOfAnEditDoesNotReplaceTheText(t *testing.T) {
+	h := newHarness(t)
+	// A second bot in the channel without the Message Content intent: Discord sends it the edit
+	// with no text.
+	other := &models.DiscordBindingTarget{
+		Binding: models.DiscordBinding{ID: uuid.New(), ChatID: uuid.New(), GuildID: "g", ChannelID: "c", ChannelName: "general",
+			InboundEnabled: true, Status: models.DiscordBindingActive},
+		Bot: models.DiscordBotCredentials{ID: uuid.New(), OwnerID: h.target.Bot.OwnerID, BotUserID: "333", Token: "tok2"},
+	}
+	h.store.mu.Lock()
+	h.store.targets[other.Binding.ID] = other
+	h.store.mu.Unlock()
+
+	h.svc.HandleInbound(h.ctx, h.target.Bot.ID, testBotUser, h.tag("m1"))
+	require.Eventually(t, func() bool { return len(h.turns.started()) == 1 }, time.Second, 5*time.Millisecond)
+	waiting := h.tag(snowflake(time.Now().Add(-time.Minute)))
+	h.svc.HandleInbound(h.ctx, h.target.Bot.ID, testBotUser, waiting)
+
+	waiting.Content, waiting.EditedAt = "<@111> the real edit", time.Now()
+	h.svc.HandleEdit(h.ctx, h.target.Bot.ID, testBotUser, waiting)
+	blind := waiting
+	blind.Content = ""
+	h.svc.HandleEdit(h.ctx, other.Bot.ID, "333", blind)
+
+	h.replyToTurn(t, 0, "first")
+	require.Eventually(t, func() bool { return len(h.turns.started()) == 2 }, time.Second, 5*time.Millisecond)
+	assert.Equal(t, "alice (Discord, #general): the real edit", h.turns.started()[1].Message.Message)
+}
+
+func TestCleanupKeepsATagStillWaiting(t *testing.T) {
+	var e editState
+	bot := uuid.New()
+	require.True(t, e.markTagged(bot, "waiting"))
+	require.True(t, e.markTagged(bot, "answered"))
+	e.remember(bot, "waiting", change{content: "edited"})
+	e.seal(bot, uuid.New(), []InboundMessage{{ID: "answered"}})
+
+	// Everything older than changeKeep: only what is still queued is kept.
+	e.mu.Lock()
+	long := time.Now().Add(-2 * changeKeep)
+	for k, held := range e.tagged {
+		held.at = long
+		e.tagged[k] = held
+	}
+	for k, c := range e.changes {
+		c.at = long
+		e.changes[k] = c
+	}
+	e.prune(time.Now())
+	_, tagKept := e.tagged[tagKey{bot, "waiting"}]
+	_, changeKept := e.changes[tagKey{bot, "waiting"}]
+	_, answeredKept := e.tagged[tagKey{bot, "answered"}]
+	e.mu.Unlock()
+	assert.True(t, tagKept, "a tag still waiting stays marked as waiting")
+	assert.True(t, changeKept, "and its edit is still read by its turn")
+	assert.False(t, answeredKept)
+}
+
 func TestNotesStayWithTheChatABindingLeft(t *testing.T) {
 	h := newHarness(t)
 	first, second := h.tag(snowflake(time.Now().Add(-2*time.Minute))), h.tag(snowflake(time.Now().Add(-time.Minute)))

@@ -57,7 +57,7 @@ const (
 	noteTimeLayout = "Mon 2006-01-02 15:04:05 -07:00"
 )
 
-// change is an edit or delete of a message.
+// change is an edit or delete of a message, as one bot saw it.
 type change struct {
 	content string
 	deleted bool
@@ -65,24 +65,25 @@ type change struct {
 	// its place among the changes and seals (editState.seq).
 	edited, at time.Time
 	seq        uint64
-	// untagged is an edit that took the tag of the bot handling it out of the message: for
-	// that bot only, so it is read from the change passed to remember, never from changes.
+	// untagged is an edit that took the bot's tag out of the message: a waiting tag is then
+	// dropped (seal), the mirror of an edit that adds a tag.
 	untagged bool
 }
 
-// tagKey is one bot's tag: two bots bound in one channel each queue the same message apart.
+// tagKey is one bot's view of a message: two bots bound in one channel each queue it, and see
+// its changes, apart. A bot without the Message Content intent sees an edit that does not
+// mention it as empty, which must not become the other bot's text.
 type tagKey struct {
 	botID uuid.UUID
 	id    string
 }
 
 // tag is an enqueued tag: taken once its turn has fixed what it reads (seal), at seq; failed
-// when that turn did not start (unseal); untagged while an edit has taken the bot's tag out of
-// it, so its turn drops it (the mirror of an edit that adds a tag).
+// when that turn did not start (unseal).
 type tag struct {
-	at                      time.Time
-	taken, failed, untagged bool
-	seq                     uint64
+	at            time.Time
+	taken, failed bool
+	seq           uint64
 }
 
 // note is a relay note waiting for a chat's next relay turn. Its key is what it is about, so a
@@ -101,8 +102,8 @@ type editState struct {
 	mu sync.Mutex
 	// seq orders changes against seals, which two clock readings cannot when they are equal.
 	seq uint64
-	// changes are by Discord message id.
-	changes map[string]change
+	// changes are each bot's latest change of a message.
+	changes map[tagKey]change
 	// tagged are the enqueued tags, so an edit of one is not taken as a tag newly added.
 	tagged map[tagKey]tag
 	// edited is each message's latest edit time, per bot (each bot gets the event).
@@ -112,15 +113,20 @@ type editState struct {
 	notes map[uuid.UUID][]note
 }
 
-// prune drops changes and tags past changeKeep. Callers hold mu.
+// prune drops changes and tags past changeKeep, except a tag still waiting in the queue and
+// its change: its turn must still see it waiting, and read the change. Callers hold mu.
 func (e *editState) prune(now time.Time) {
-	for id, c := range e.changes {
-		if now.Sub(c.at) > changeKeep {
-			delete(e.changes, id)
+	waiting := func(k tagKey) bool {
+		t, ok := e.tagged[k]
+		return ok && !t.taken && !t.failed
+	}
+	for k, c := range e.changes {
+		if now.Sub(c.at) > changeKeep && !waiting(k) {
+			delete(e.changes, k)
 		}
 	}
 	for k, t := range e.tagged {
-		if now.Sub(t.at) > changeKeep {
+		if now.Sub(t.at) > changeKeep && !waiting(k) {
 			delete(e.tagged, k)
 		}
 	}
@@ -162,22 +168,14 @@ func (e *editState) remember(botID uuid.UUID, id string, c change) (_ change, wa
 	c.seq = e.seq
 	e.prune(c.at)
 	if e.changes == nil {
-		e.changes = map[string]change{}
-	}
-	cur := e.changes[id]
-	newest := !cur.deleted && (c.deleted || !cur.edited.After(c.edited))
-	if newest {
-		e.changes[id] = c
+		e.changes = map[tagKey]change{}
 	}
 	k := tagKey{botID, id}
-	t, ok := e.tagged[k]
-	waiting = ok && !t.taken && !t.failed
-	if waiting && newest && !c.deleted {
-		// The newest edit took the tag out, or put it back: the turn drops or answers it (seal).
-		t.untagged = c.untagged
-		e.tagged[k] = t
+	if cur := e.changes[k]; !cur.deleted && (c.deleted || !cur.edited.After(c.edited)) {
+		e.changes[k] = c
 	}
-	return c, waiting, e.changes[id].deleted
+	t, ok := e.tagged[k]
+	return c, ok && !t.taken && !t.failed, e.changes[k].deleted
 }
 
 // markTagged records an enqueued tag. It reports false when the bot's tag of it is already
@@ -212,15 +210,17 @@ func (e *editState) forgetTagged(botID uuid.UUID, ids ...string) {
 	}
 }
 
-// deleted reports whether a message was deleted before the relay took it.
-func (e *editState) deleted(id string) bool {
+// dropped reports whether a waiting tag will not be answered: deleted, or its tag edited out.
+func (e *editState) dropped(botID uuid.UUID, id string) bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	return e.changes[id].deleted
+	c := e.changes[tagKey{botID, id}]
+	return c.deleted || c.untagged
 }
 
 // seal fixes a turn's tags as they now read, in one step with taking the chat's waiting notes:
-// each tag with an edit made while it waited, or gone when it was deleted. Its tags are taken
+// each tag with an edit made while it waited, or gone when it was deleted or its tag edited
+// out. Its tags are taken
 // from here on, so a later change becomes a note (remember); one before this is in the turn.
 func (e *editState) seal(botID, chatID uuid.UUID, msgs []InboundMessage) (current []InboundMessage, gone []bool, notes []note) {
 	e.mu.Lock()
@@ -232,13 +232,12 @@ func (e *editState) seal(botID, chatID uuid.UUID, msgs []InboundMessage) (curren
 	}
 	for i, m := range msgs {
 		k := tagKey{botID, m.ID}
-		c, ok := e.changes[m.ID]
+		c, ok := e.changes[k]
 		if ok && !c.deleted {
 			m.Content = c.content
 		}
 		current[i] = m
-		gone[i] = ok && c.deleted || e.tagged[k].untagged
-		// A tag waiting past changeKeep was pruned; it is taken all the same.
+		gone[i] = c.deleted || c.untagged
 		e.tagged[k] = tag{at: time.Now(), taken: true, seq: e.seq}
 	}
 	notes = e.notes[chatID]
@@ -270,7 +269,7 @@ func (e *editState) unseal(botID, chatID uuid.UUID, ids []string) {
 func (e *editState) addNote(botID, chatID uuid.UUID, id string, c change, n note) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if cur := e.changes[id]; !c.deleted && (cur.deleted || cur.edited.After(c.edited)) {
+	if cur := e.changes[tagKey{botID, id}]; !c.deleted && (cur.deleted || cur.edited.After(c.edited)) {
 		return
 	}
 	if t, ok := e.tagged[tagKey{botID, id}]; ok && (t.failed || t.taken && t.seq > c.seq) {

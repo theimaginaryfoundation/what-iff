@@ -65,9 +65,9 @@ It talks to Discord through a small `Discord` interface (REST via discordgo), an
   A note is checked again under the lock when added, after the lookups that found it (`addNote`): an edit is dropped when the message was deleted or edited again since, and any note when a turn read the change itself or did not start.
   A turn that fails to start marks its tags failed and drops notes about them (`unseal`), and tags dropped before a turn fixes its prompt are forgotten, so an edit or redelivery can queue them again.
   A tag deleted before its files are downloaded has them skipped; one deleted during the download leaves the files saved in the owner's account, unused.
-  Queued tags are remembered per bot, so two bots bound in one channel each answer a tag moved from one to the other.
+  Queued tags and changes are remembered per bot, so two bots bound in one channel each answer a tag moved from one to the other, and a bot without the Message Content intent (which sees an edit that does not mention it as empty) cannot blank the other bot's text.
   A tag is marked as queued in the same step that checks it was not, so a create and an edit handled at once do not queue it twice.
-  Notes and pending changes are in memory on the gateway's instance (at most 20 notes per relay chat, changes for 30 minutes): a restart loses only notes not yet delivered.
+  Notes and pending changes are in memory on the gateway's instance (at most 20 notes per relay chat, changes for 30 minutes, or for as long as their tag waits in the queue): a restart loses only notes not yet delivered.
 - **A reply can finish before its waiter registers** (the turn starter returns after the job starts), so `release` remembers early replies for the turn timeout.
 
 ## Testing

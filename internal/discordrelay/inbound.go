@@ -52,8 +52,8 @@ func (s *Service) runInbound(ctx context.Context, batch []inboundWork) {
 		if (w.msg.AuthorIsBot && !b.AnswerAgents) || !Allowed(w.msg.AuthorID, b.AllowUserIDs, b.DenyUserIDs) {
 			continue
 		}
-		if s.edits.deleted(w.msg.ID) {
-			continue // deleted in Discord while it waited
+		if s.edits.dropped(newest.target.Bot.ID, w.msg.ID) {
+			continue // deleted in Discord while it waited, or its tag edited out
 		}
 		msgs = append(msgs, w.msg)
 	}
@@ -98,8 +98,8 @@ func (s *Service) runInbound(ctx context.Context, batch []inboundWork) {
 	files := make([]ingested, len(tags))
 	attached := 0
 	for i, tag := range tags {
-		if s.edits.deleted(tag.msg.ID) {
-			continue // deleted meanwhile: its files are not saved (seal drops it)
+		if s.edits.dropped(bot.ID, tag.msg.ID) {
+			continue // deleted or untagged meanwhile: its files are not saved (seal drops it)
 		}
 		atts, notes := s.ingestInbound(ctx, bot.OwnerID, b.ChatID, tag.msg, MaxInboundAttachments-attached)
 		files[i] = ingested{attachments: atts, notes: notes}
