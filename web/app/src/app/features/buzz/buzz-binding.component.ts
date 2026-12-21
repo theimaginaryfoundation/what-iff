@@ -198,10 +198,11 @@ export class BuzzBindingComponent {
   readonly personalityId = computed(
     () => this.state.agents().find(a => a.communities.some(c => c.id === this.binding().community_id))?.personality_id ?? '',
   );
-  /** The name the server gives a new binding's thread ("Buzz · #general", or the community's name without a channel). */
+  /** The name the server gives a new binding's thread ("Buzz · #general", or the community's name without a channel); "Buzz" with neither. */
   readonly newThreadName = computed(() => {
     const channel = this.binding().channel_name.trim().replace(/^#/, '');
-    return channel ? `Buzz · #${channel}` : `Buzz · ${this.communityName() ?? this.binding().community_name ?? ''}`.trim();
+    const place = channel ? `#${channel}` : (this.communityName() ?? this.binding().community_name ?? '').trim();
+    return place ? `Buzz · ${place}` : 'Buzz';
   });
   /** Moves the binding to another relay thread, for app-relay-binding-thread. */
   readonly saveThreadMove = (id: string, body: RelayThreadMove) => this.buzz.updateBinding(id, body);
