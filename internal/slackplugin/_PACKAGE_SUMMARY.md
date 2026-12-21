@@ -12,6 +12,7 @@ Linked by a blank import in `cmd/api-server/plugins.go`.
 - **Gateway (`gateway.go`):** one `slackrelay.Socket` per active app; events go to the service off the read loop, and connection states are recorded on the app (`SetSlackAppState`: retrying errors keep it active with the error shown, a refused token marks it `invalid_token`).
 - **`Handler` (`handlers.go`, `bindings.go`):** the manifest and its "create the app" link for a persona; apps (connect after checking both tokens are one app's: `auth.test`, `bots.info`, and the app id in a Socket Mode `hello`; replace tokens, refresh, pause, remove); channels (list, join a public one); bindings (create with a sandboxed relay thread or an acknowledged existing one, update, reactivate, remove); a thread's Slack state and the composer toggle.
   After an app changes it kicks the supervisor so the gateway reconciles at once.
+  Moving a binding whose thread was deleted (`slackrelay.ThreadDeletedError`) to another thread (`chat_id` on update) also reactivates it (#492); one broken for another reason stays broken.
 
 ## Key types and entry points
 
@@ -33,4 +34,4 @@ Linked by a blank import in `cmd/api-server/plugins.go`.
 
 ## Testing
 
-- `handlers_test.go` uses a fake store and Slack: the manifest, token checks (wrong kinds, revoked, two apps), replacing tokens, sandboxed relay threads and the unrestricted acknowledgement, id cleaning, joining channels, ownership, resuming only undoing a pause, member-id cleaning, and the gateway's fingerprint.
+- `handlers_test.go` uses a fake store and Slack: the manifest, token checks (wrong kinds, revoked, two apps), replacing tokens, sandboxed relay threads and the unrestricted acknowledgement, a binding whose thread was deleted reconnected by moving it, and one broken for another reason left broken, id cleaning, joining channels, ownership, resuming only undoing a pause, member-id cleaning, and the gateway's fingerprint.

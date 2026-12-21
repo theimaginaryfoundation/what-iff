@@ -166,9 +166,7 @@ Each connected channel appears on the app's card with its status and a few handy
 - **Who can mention the persona here** holds the **Allow** and **Deny** lists of Slack member IDs. An empty allow list means anyone in the channel; deny always wins. Select **Save** after changing them.
 - **Answer when mentioned**, when unticked, turns the channel into "post only": your personality can still post there from the app, but it won't answer mentions.
 - **Answer other apps' bots** is off by default. Turn it on to let other bots, including another personality's app, talk to it. After a few in a row it wraps up, and a person has to speak before it answers bots again.
-- **Open relay thread** jumps to the conversation.
-
-Unlike Discord, there's no **Move to another thread** for Slack yet. To give a channel a fresh thread, **Disconnect** it and connect it again with a new relay thread; the old thread stays in your list.
+- **Open relay thread** jumps to the conversation. **Move to another thread** continues the channel's conversation in a different thread (a new sandboxed one is the default); the old thread stays in your list.
 
 ### 6. What your personality learns from Slack
 
@@ -182,7 +180,7 @@ You *can* connect a channel to one of your existing, ordinary threads, but we re
 
 WhatIff makes this a deliberate choice: you'll see the warning **This thread is not sandboxed.**, and you have to tick **I understand** before you can connect.
 
-The same goes if you turn off the sandbox on a relay thread later. Mentions in that channel pause (the channel shows **Not sandboxed: paused**) until you either sandbox the thread again, or tick the acknowledgment on the channel in the Slack tab. Sandboxing it again is almost always the better choice.
+The same goes if you turn off the sandbox on a relay thread later. Mentions in that channel pause (the channel shows **Not sandboxed: paused**) until you either tick the acknowledgment on the channel in the Slack tab, or use **Move to another thread** to give the channel a fresh sandboxed thread. Moving is almost always the better choice.
 
 ## <a id="workspace-admin"></a>Adding It to a Workspace You Don't Run
 
@@ -233,9 +231,9 @@ If your channel is busy, an allow list is the easiest way to keep usage in check
 | The app shows **Invalid token** | The app was uninstalled, or its token was revoked or reset in Slack. Reinstall the app if needed, then use **Replace tokens** on the card and paste the new ones. |
 | "That channel is private: invite the persona in Slack (/invite) instead." | The app can't join private channels by itself. Type `/invite @name` in the channel in Slack, then select **Refresh**. |
 | "The app cannot see that channel." | Check the channel still exists and the app is in it; invite it again if needed. |
-| A channel shows **Broken** | The message under it says why. If the app was removed from the channel, invite it back in Slack and select **Reactivate**. If the relay thread was deleted, **Disconnect** the channel and connect it again with a new relay thread. |
+| A channel shows **Broken** | The message under it says why. If the app was removed from the channel, invite it back in Slack and select **Reactivate**. If the relay thread was deleted, use **Move to another thread**. |
 | "That channel is paused or needs attention, so nothing is posted there. Turn it back on first." | The app is paused, its tokens are refused, or the channel is broken. Fix that on the Slack tab, then try posting again. |
-| It doesn't answer a mention | Check **Answer when mentioned** is ticked, the person isn't blocked by the allow or deny list, and the app isn't paused. If the thread was taken out of its sandbox, mentions are paused until you sandbox it again or acknowledge it. Messages from other bots are only answered with **Answer other apps' bots** on, and edits to old messages are never answered. |
+| It doesn't answer a mention | Check **Answer when mentioned** is ticked, the person isn't blocked by the allow or deny list, and the app isn't paused. If the thread was taken out of its sandbox, mentions are paused until you acknowledge it or use **Move to another thread**. Messages from other bots are only answered with **Answer other apps' bots** on, and edits to old messages are never answered. |
 | "Sorry, I couldn't reply to that just now." | The reply failed on WhatIff's side. The notice deliberately says nothing about your account. Check the relay thread to see what happened, then mention it again. |
 
 ## <a id="self-hosting"></a>Self-Hosting Notes
