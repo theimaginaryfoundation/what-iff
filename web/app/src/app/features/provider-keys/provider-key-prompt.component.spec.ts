@@ -132,7 +132,7 @@ describe('ProviderKeyPromptComponent', () => {
     fixture.detectChanges();
     const page = fixture.nativeElement as HTMLElement;
     expect(fixture.componentInstance.step()).toBe(1);
-    expect(page.querySelector('.key-prompt__lead')?.textContent).toContain('Your connection works.');
+    expect(page.querySelector('.key-prompt__lead')?.textContent).toContain('Your connection is set up.');
     expect(page.querySelector('[data-testid="provider-key-prompt-openai-note"]')?.textContent).toContain('store and find memories');
     const titles = [...page.querySelectorAll('.key-prompt__step-title')].map(t => t.textContent?.trim());
     expect(titles[0]).toContain('Connect a provider');
