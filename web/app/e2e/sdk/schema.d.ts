@@ -20873,8 +20873,13 @@ export interface components {
              */
             archived_by_chat_id?: string | null;
             provenance: components["schemas"]["MemoryProvenance"];
-            /** @description For an external memory, the Discord display name it came from, when known (unverified) */
+            /** @description For an external memory, the display name it came from, when known (unverified) */
             source_speaker?: string;
+            /**
+             * @description For an external memory, the relay platform it came from, when known. Absent for memories saved before it was recorded, and when merged memories came from different platforms.
+             * @enum {string}
+             */
+            source_platform?: "Discord" | "Buzz" | "Slack";
             /**
              * Format: float
              * @description Stored confidence in [0,1]. Create/patch accept coarse buckets (low/medium/high) that map to anchors 0.3/0.6/0.9; other signals may refine the float over time.
@@ -20892,7 +20897,7 @@ export interface components {
             updated_at: string;
         };
         /**
-         * @description Where a memory came from. `user` (the default) is the account owner's own conversations or the memory manager. `external` was learned from people outside the account in a Discord relay thread (any thread bound to a Discord channel, sandboxed or not); it is unverified, and is shown to the model as unverified and attributed to its `source_speaker`. A merge of memories is external when any member is. A sandboxed thread writes only Chat-scoped memories, so what it learns stays in that thread. The owner can set `user` to confirm one.
+         * @description Where a memory came from. `user` (the default) is the account owner's own conversations or the memory manager. `external` was learned from people outside the account in a relay thread (any thread bound to a Discord, Buzz or Slack channel, sandboxed or not); it is unverified, and is shown to the model as unverified and attributed to its `source_speaker` and `source_platform`. A merge of memories is external when any member is. A sandboxed thread writes only Chat-scoped memories, so what it learns stays in that thread. The owner can set `user` to confirm one.
          * @enum {string}
          */
         MemoryProvenance: "user" | "external";

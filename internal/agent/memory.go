@@ -346,7 +346,12 @@ func (a *Agent) compactMemoriesFromCheckpoint(
 		liveMemories = sandboxedCompactionLiveMemories(chatID, liveMemories)
 		inferenceModelContext = nil // its memory refs are the owner's wider memories; none are ours to fold
 	}
-	collapsed := stampExtractedProvenance(memoryutil.CollapseExtractedMemories(memories), chatCtx.externalMemoryChat())
+	// The platform an external checkpoint's memories came from; a turn without a chat context has none.
+	memoryPlatform := ""
+	if chatCtx != nil {
+		memoryPlatform = chatCtx.memoryPlatform
+	}
+	collapsed := stampExtractedProvenance(memoryutil.CollapseExtractedMemories(memories), chatCtx.externalMemoryChat(), memoryPlatform)
 
 	// DO NOT bail when nothing was freshly extracted. A checkpoint that only
 	// loaded already-stored duplicates (e.g. a cluster surfaced via prefetch/find_context)
