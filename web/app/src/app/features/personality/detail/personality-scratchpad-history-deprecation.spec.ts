@@ -2,6 +2,7 @@ import type { MockedObject } from 'vitest';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideZonelessChangeDetection } from '@angular/core';
 import { provideHttpClient, withXhr } from '@angular/common/http';
+import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { Router } from '@angular/router';
 import { of } from 'rxjs';
 
@@ -50,6 +51,8 @@ describe('personality scratchpad history deprecation', () => {
       providers: [
         provideZonelessChangeDetection(),
         provideHttpClient(withXhr()),
+        // The background model section asks the API on open; no request leaves the test.
+        provideHttpClientTesting(),
         { provide: PersonalityService, useValue: personalityService },
         {
           provide: ImageGalleryService,

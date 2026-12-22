@@ -130,15 +130,15 @@ func (a *Agent) accountsSupplyKeys() bool {
 // account's Off, whatever it stored before, doesn't. A personality says which model does the work,
 // not whether it is done, so a role that is switched off stays off.
 func (a *Agent) utilityChoices(ctx context.Context, role provider.UtilityRole, settings []models.UtilityModelSetting) []models.UtilityModelSetting {
-	ownKeys := a.accountsSupplyKeys()
-	accountsChoose := ownKeys || (backgroundpolicy.AccountsChoose(ownKeys) && role.ModelKind() == models.ModelKindChat)
+	accountPays := a.accountsSupplyKeys()
+	accountsChoose := accountPays || (backgroundpolicy.AccountsChoose(accountPays) && role.ModelKind() == models.ModelKindChat)
 	var choices []models.UtilityModelSetting
 	for _, scope := range []models.UtilityScope{models.UtilityScopeAccount, models.UtilityScopeDeployment} {
 		for _, s := range settings {
 			if s.Role != role || s.Scope != scope {
 				continue
 			}
-			if scope == models.UtilityScopeAccount && (!accountsChoose || (!ownKeys && s.Off())) {
+			if scope == models.UtilityScopeAccount && (!accountsChoose || (!accountPays && s.Off())) {
 				continue
 			}
 			choices = append(choices, s)

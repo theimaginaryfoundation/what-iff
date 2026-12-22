@@ -58,7 +58,8 @@ func TestUtilityTargetFor_PersonalityModel(t *testing.T) {
 
 // Where the deployment pays, an account's and a personality's choices count only for the models a
 // linked policy allows, asked at every call, and never with an Off, an effort or a tier.
-// Serial: the policy is a global.
+// Serial, because the policy is a global: this package's parallel tests wait until it has finished
+// and put the policy back, and every other package's tests run in a process of their own.
 func TestUtilityTargetFor_DeploymentPaysForAllowedModels(t *testing.T) {
 	f := newConnectionFixture(t)
 	f.a.keyResolver = providerkeys.NewDeploymentResolver(map[models.ModelProvider]string{models.ModelProviderOpenAI: "k"})
