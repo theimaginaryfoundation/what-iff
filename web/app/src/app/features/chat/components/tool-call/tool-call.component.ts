@@ -21,7 +21,7 @@ import { formatToolPayload, summarizeToolCall, toolCallDisplayName, toolCallFail
         <span class="tool-call__head">
           <span
             class="tool-call__status-dot"
-            [class.tool-call__status-dot--error]="hasError()"
+            [class.tool-call__status-dot--error]="hasError() && !seeView()"
             [class.tool-call__status-dot--running]="isRunning()"
             aria-hidden="true"
           ></span>
@@ -43,7 +43,7 @@ import { formatToolPayload, summarizeToolCall, toolCallDisplayName, toolCallFail
             </section>
           }
           <section class="tool-call__section">
-            <h4 class="tool-call__section-label">{{ hasError() ? 'Error' : 'Output' }}</h4>
+            <h4 class="tool-call__section-label">{{ hasError() && !seeView() ? 'Error' : 'Output' }}</h4>
             <pre>{{ formattedResult() }}</pre>
           </section>
           @if (!isRunning()) {
@@ -226,7 +226,9 @@ export class ToolCallComponent {
   );
   readonly isRunning = computed(() => this.resolvedStatus() === 'running');
   readonly hasError = computed(() => this.resolvedStatus() === 'error');
-  readonly statusLabel = computed(() => STATUS_LABELS[this.resolvedStatus()]);
+  /** An errored call with an app view: often a form waiting for the person, so "Failed" would mislead. */
+  readonly seeView = computed(() => this.hasError() && !!this.toolCall().app?.resource_uri);
+  readonly statusLabel = computed(() => (this.seeView() ? 'See below' : STATUS_LABELS[this.resolvedStatus()]));
   readonly panelId = computed(() => `tool-call-${this.toolCall().id}`);
   readonly displayName = computed(() => toolCallDisplayName(this.toolCall().tool_name));
   readonly summary = computed(() => summarizeToolCall(this.toolCall(), this.resolvedStatus()));

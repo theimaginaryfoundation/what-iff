@@ -348,6 +348,11 @@ func (c *Client) CallToolByFullNameWithSessionStateDetailed(ctx context.Context,
 		res.Output = appendText(res.Output, "\n\n", ViewNotShownNote)
 		return res, nil
 	}
+	if res.IsError && found.ReadOnly {
+		// A failed read has nothing to show. A failed write keeps its view: servers mark "a form is
+		// waiting for the person" as an error, so that the model stops (GitHub's write tools do).
+		return res, nil
+	}
 	res.UIResourceURI = uiResource
 	return res, nil
 }

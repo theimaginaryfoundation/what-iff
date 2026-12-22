@@ -69,6 +69,26 @@ describe('MessageBubbleComponent', () => {
     });
   });
 
+  it("shows a connector's form even though its call is marked as an error", () => {
+    const call = {
+      id: 'call-1',
+      chat_message_id: 'm',
+      tool_name: 'mcp__e6e3ca45__issue_write',
+      tool_input: '{}',
+      tool_output: '',
+      tool_error: 'An interactive form has been shown to the user. STOP.',
+      created_at: '2026-12-22T12:23:00Z',
+      updated_at: '2026-12-22T12:23:00Z',
+    };
+    const app = { server_id: 's', resource_uri: 'ui://github/issue-write', tool_name: 'issue_write' };
+    fixture.componentRef.setInput('message', { ...message('Assistant'), tool_calls: [{ ...call, app }, { ...call, id: 'call-2' }] });
+    expect(fixture.componentInstance.appCalls().map(c => c.id)).toEqual(['call-1']);
+    expect(fixture.componentInstance.viewOnly()).toBe(false);
+
+    fixture.componentRef.setInput('displayContent', '');
+    expect(fixture.componentInstance.viewOnly()).toBe(true);
+  });
+
   describe('image attachment fidelity', () => {
     const attachments = [
       {

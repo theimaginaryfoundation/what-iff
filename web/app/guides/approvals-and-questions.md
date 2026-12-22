@@ -138,6 +138,7 @@ Some connector tools come with a small interactive view, like a chart, card or c
 - Apps are walled off from the rest of WhatIff: they can't see your other conversations, your account or your browser storage, and they can only reach the sites they declare.
 - If an app wants to open a web page, WhatIff asks first: **Open this link?**, naming the site. Choose **Open link** or **Cancel**.
 - If an app suggests a message, it goes into your message box for you to read and send yourself. It never talks to your personality behind your back.
+- Some connectors, like GitHub, show a form for you to check and submit before they change anything. The tool call says **See below**, and nothing happens until you submit the form.
 - Apps match your thread's theme and appear once the reply is saved, not while it's still being written. If one fails to load, choose **Try again**.
 
 ## <a id="cost"></a>What It Costs

@@ -80,6 +80,7 @@ function jobChip(run: JobRun, liveLabel: string | null): JobChip {
       class="bubble"
       [class.bubble--user]="message().origin === 'User'"
       [class.bubble--pending]="showPendingDots()"
+      [class.bubble--view-only]="viewOnly()"
       [class.bubble--bookmarked]="message().bookmarked && !isPendingPlaceholder()"
       [attr.aria-label]="ariaLabel()"
     >
@@ -152,6 +153,7 @@ function jobChip(run: JobRun, liveLabel: string | null): JobChip {
           <app-message-content class="bubble__reasoning-text bubble__narration-text" [content]="notes" />
         </details>
       }
+      @if (!viewOnly()) {
       <div class="bubble__body" [appBubbleResize]="message().id" [resizeEdge]="message().origin === 'User' ? 'left' : 'right'">
         @if (showPendingDots()) {
           @if (message().pending_status; as status) {
@@ -168,6 +170,7 @@ function jobChip(run: JobRun, liveLabel: string | null): JobChip {
           />
         }
       </div>
+      }
       <app-speech-status [message]="message()" />
       @for (call of appCalls(); track call.id) {
         <app-mcp-app-frame [chatId]="message().chat_id" [toolCall]="call" />
@@ -261,6 +264,11 @@ function jobChip(run: JobRun, liveLabel: string | null): JobChip {
         display: inline-block;
         width: fit-content;
         max-width: fit-content;
+      }
+
+      /* No text to set the width, so the view gets a readable one of its own. */
+      .bubble--view-only {
+        width: 44rem;
       }
 
       .bubble__body {
@@ -825,12 +833,24 @@ export class MessageBubbleComponent {
   /** A tool call opened from the working notes. */
   readonly openToolCall = output<ToolCall>();
 
-  /** The reply's tool calls whose MCP tool has an MCP App, rendered under it (ADR 0x042). */
+  /**
+   * The reply's tool calls whose MCP tool has an MCP App, rendered under it (ADR 0x042). Errored calls
+   * count: a server marks "a form is waiting for you" as an error so that the model stops.
+   */
   readonly appCalls = computed(() => {
     const m = this.message();
     if (m.origin !== 'Assistant') return [];
-    return (m.tool_calls ?? []).filter(call => !!call.app?.resource_uri && !call.tool_error);
+    return (m.tool_calls ?? []).filter(call => !!call.app?.resource_uri);
   });
+
+  /** A reply with an app view and nothing else (a form to submit): no text box to draw above it. */
+  readonly viewOnly = computed(
+    () =>
+      this.appCalls().length > 0 &&
+      !this.showPendingDots() &&
+      !this.bodyContent().trim() &&
+      !this.message().attachments?.length,
+  );
 
   /** True for assistant replies that captured a Context X-ray snapshot. */
   readonly hasContextBreakdown = computed(() => {

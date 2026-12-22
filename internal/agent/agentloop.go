@@ -186,12 +186,13 @@ func (a *Agent) executeToolUses(ctx context.Context, chatCtx *chatContext, round
 		tc := &models.ToolCall{
 			ToolName:  uses[i].Name,
 			ToolInput: string(uses[i].Input),
+			// Kept on an errored call too: it may be a form waiting for the person (dispatchMCPToolUse).
+			App: chatCtx.takeMCPApp(uses[i].ID),
 		}
 		if r.IsErr {
 			tc.ToolError = r.Output
 		} else {
 			tc.ToolOutput = r.Output
-			tc.App = chatCtx.takeMCPApp(uses[i].ID)
 		}
 		modelToolCalls[i] = tc
 	}

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/google/uuid"
 	"github.com/theimaginaryfoundation/what-iff/internal/agent/mcpclient"
@@ -37,6 +38,11 @@ func (c *chatContext) takeMCPApp(toolUseID string) *models.ToolCallApp {
 	app := c.mcpApps[toolUseID]
 	delete(c.mcpApps, toolUseID)
 	return app
+}
+
+// openedMCPApp reports whether any of the calls has an MCP App to show under the reply.
+func openedMCPApp(calls []*models.ToolCall) bool {
+	return slices.ContainsFunc(calls, func(tc *models.ToolCall) bool { return tc != nil && tc.App != nil })
 }
 
 // mcpAppForResult is the saved App of a tool result with a view. A raw result over
