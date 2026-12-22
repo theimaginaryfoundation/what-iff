@@ -133,7 +133,7 @@ The claimed job's worker sees the cancel (`watchChatJobCancel`) and exits withou
 - **A view that will not be shown is said so.**
   If a tool with a `ui://` view still runs on a turn without views (a server that lists the view whatever the client claims), the view is not recorded and the output ends with a fixed note that anything waiting in a view or form has not happened.
   The exception is a tool the server marks read-only (`readOnlyHint: true`): its view displays a result rather than waiting on a form, and an unattended thread (a job's run, a relay thread) is read later in the web app, so the view is recorded and no note is added.
-  Such a view loads by itself when the thread is opened, so it may call only read-only tools; a write would get past the connector's `unattended_writes` setting (ADR 0x061).
+  Such a view loads by itself when the thread is opened, so it may call only tools the server's current listing (not the discovery cache) marks read-only; a write would get past the connector's `unattended_writes` setting (ADR 0x061).
   A connector whose owner turned views off records none, read-only or not, and views saved before that no longer load.
 - **What a view shows, the model can read.**
   A view draws from the result's `structuredContent`, and a server writing for one often sends only a title as text, so a tool with a view also gets its `structuredContent` in the model's text.

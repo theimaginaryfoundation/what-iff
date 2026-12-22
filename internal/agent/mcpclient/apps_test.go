@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/google/uuid"
@@ -138,6 +139,50 @@ func TestApps_UnattendedViewMayOnlyRead(t *testing.T) {
 	_, err = c.CallReadOnlyAppTool(context.Background(), server, "nope", nil, nil)
 	assert.Error(t, err)
 	assert.Equal(t, []string{"show_weather"}, calls)
+}
+
+// The discovery cache may still call a tool read-only after the server changed it. An unattended
+// view's call goes by what the server says now.
+func TestApps_UnattendedViewChecksTheServersCurrentListing(t *testing.T) {
+	var readOnly, listFails atomic.Bool
+	var calls atomic.Int32
+	readOnly.Store(true)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer r.Body.Close()
+		var req map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		var result any = map[string]any{}
+		switch req["method"] {
+		case "tools/list":
+			if listFails.Load() {
+				w.WriteHeader(http.StatusInternalServerError)
+				return
+			}
+			result = map[string]any{"tools": []map[string]any{{"name": "refresh", "inputSchema": map[string]any{"type": "object"}, "annotations": map[string]any{"readOnlyHint": readOnly.Load()}}}}
+		case "tools/call":
+			calls.Add(1)
+			result = map[string]any{"content": []map[string]any{{"type": "text", "text": "ok"}}}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": req["id"], "result": result})
+	}))
+	t.Cleanup(srv.Close)
+	c := New(loopbackHTTPClient(), nil)
+	server := &models.MCPServer{ID: uuid.New(), Name: "w", ServerURL: srv.URL}
+	ctx := context.Background()
+
+	_, err := c.CallAppTool(ctx, server, "refresh", nil, nil)
+	require.NoError(t, err, "fills the discovery cache while the tool is read-only")
+	_, err = c.CallReadOnlyAppTool(ctx, server, "refresh", nil, nil)
+	require.NoError(t, err)
+	require.EqualValues(t, 2, calls.Load())
+
+	readOnly.Store(false)
+	_, err = c.CallReadOnlyAppTool(ctx, server, "refresh", nil, nil)
+	assert.ErrorIs(t, err, ErrAppReadOnly)
+	listFails.Store(true)
+	_, err = c.CallReadOnlyAppTool(ctx, server, "refresh", nil, nil)
+	assert.Error(t, err, "a listing that cannot be read confirms nothing")
+	assert.EqualValues(t, 2, calls.Load(), "neither call reached the tool")
 }
 
 func TestApps_ReadAppResource(t *testing.T) {

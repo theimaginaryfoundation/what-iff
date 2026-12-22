@@ -16063,6 +16063,11 @@ components:
         tool_name:
           type: string
           description: The tool's own name on its connector.
+        unattended:
+          type: boolean
+          description: >-
+            True when the call ran on a turn nobody was watching (a job or a relay); its view may call
+            only read-only tools. Absent otherwise.
         result:
           type: object
           additionalProperties: true

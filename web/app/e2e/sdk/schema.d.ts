@@ -20337,6 +20337,8 @@ export interface components {
             resource_uri?: string;
             /** @description The tool's own name on its connector. */
             tool_name?: string;
+            /** @description True when the call ran on a turn nobody was watching (a job or a relay); its view may call only read-only tools. Absent otherwise. */
+            unattended?: boolean;
             /** @description The tool's raw CallToolResult (absent when it was too large to keep). */
             result?: {
                 [key: string]: unknown;

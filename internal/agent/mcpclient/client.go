@@ -230,7 +230,6 @@ func (c *Client) discoverConnectorTools(ctx context.Context, userID uuid.UUID, s
 			continue
 		}
 		ui := parseToolUIMeta(t.Meta)
-		ui.ReadOnly = t.Annotations.readOnly()
 		meta[name] = ui
 		defs[name] = appToolDefinition(t)
 		if !ui.visibleTo("model") {
