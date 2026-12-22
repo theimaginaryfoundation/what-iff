@@ -31,7 +31,9 @@ type CallToolResult struct {
 	ToolName      string
 	UIResourceURI string
 	ServerID      uuid.UUID
-	// structuredInOutput is whether Output already carries StructuredContent.
+	// structuredInOutput is whether Output already carries StructuredContent, so it is added at most
+	// once: by parseToolCallResult when the server sent no text, else by withViewData for a tool
+	// with a view.
 	structuredInOutput bool
 }
 

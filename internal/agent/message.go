@@ -1573,7 +1573,8 @@ func (a *Agent) finishGeneration(ctx context.Context, userID uuid.UUID, chatMess
 	// Checked after tool-call metrics and the web-search count: the work in this turn
 	// really happened and the provider will bill for it, so it stays counted even though
 	// the turn is about to fail. Only the blank assistant row is prevented.
-	// A turn that opened an MCP App view may say nothing: a server that shows the person a form tells
+	//
+	// A turn that opened an MCP App view (ADR 0x042) may say nothing: a server that shows the person a form tells
 	// the model to wait silently, and failing the turn would throw the form away.
 	if result == nil || !openedMCPApp(toolCalls) {
 		if err := a.assertGenerationProducedOutput(opts.provider, chatCtx, result, generatedAttachments); err != nil {
