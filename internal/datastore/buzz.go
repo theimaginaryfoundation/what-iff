@@ -1011,24 +1011,42 @@ func (d *Datastore) buzzSpeakerForTurn(ctx context.Context, userID, chatID, chat
 }
 
 // RelayPlatformForChat names the platform a relay thread is relayed from ("Discord", "Buzz",
-// "Slack"), or "" for an ordinary chat. It picks the wording of the memory extraction note.
+// "Slack"), or "" for an ordinary chat: the first of RelayPlatformsForChat.
 func (d *Datastore) RelayPlatformForChat(ctx context.Context, userID, chatID uuid.UUID) (string, error) {
-	if chatID == uuid.Nil {
-		return "", nil
+	platforms, err := d.RelayPlatformsForChat(ctx, userID, chatID)
+	if err != nil || len(platforms) == 0 {
+		return "", err
 	}
+	return platforms[0], nil
+}
+
+// RelayPlatformsForChat names every platform a relay thread is relayed from, in the order Buzz,
+// Slack, Discord; none for an ordinary chat. Nothing stops a chat being bound on more than one.
+// The first picks the wording of the memory extraction note; the memories and summary written
+// there record a platform only when there is just one (models.SoleRelayPlatform).
+func (d *Datastore) RelayPlatformsForChat(ctx context.Context, userID, chatID uuid.UUID) ([]string, error) {
+	return relayPlatformsForChat(ctx, d.dbClient, userID, chatID)
+}
+
+// relayPlatformsForChat is RelayPlatformsForChat on any client (a transaction's included).
+func relayPlatformsForChat(ctx context.Context, client *ent.Client, userID, chatID uuid.UUID) ([]string, error) {
+	if chatID == uuid.Nil {
+		return nil, nil
+	}
+	var platforms []string
 	for _, p := range []struct {
 		name  string
 		bound func(context.Context, *ent.Client, uuid.UUID, uuid.UUID) (bool, error)
 	}{{"Buzz", externalBuzzChat}, {"Slack", externalSlackChat}, {"Discord", externalDiscordChat}} {
-		ok, err := p.bound(ctx, d.dbClient, userID, chatID)
+		ok, err := p.bound(ctx, client, userID, chatID)
 		if err != nil {
-			return "", err
+			return nil, err
 		}
 		if ok {
-			return p.name, nil
+			platforms = append(platforms, p.name)
 		}
 	}
-	return "", nil
+	return platforms, nil
 }
 
 // --- helpers ---

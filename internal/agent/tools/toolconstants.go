@@ -179,7 +179,7 @@ var CreateMemoryToolSpec = FunctionToolSpec{
 		},
 		"speaker": map[string]interface{}{
 			"type":        "string",
-			"description": "Optional, and only in a conversation relayed from Discord: the display name of the Discord user this memory came from, as labelled before \"(Discord\" in their message. Defaults to the author of the message you are answering. Omit it everywhere else.",
+			"description": "Optional, and only in a conversation relayed from Discord, Buzz or Slack: the display name of the person this memory came from, as labelled before the parenthesis in their message (alice in \"alice (Slack, #general): ...\"). Defaults to the author of the message you are answering. Omit it everywhere else.",
 		},
 	},
 	Required: []string{"content", "scope"},

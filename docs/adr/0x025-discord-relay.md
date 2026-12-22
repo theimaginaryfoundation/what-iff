@@ -87,13 +87,13 @@ Nothing writes a separate "Discord version" of a reply.
 
 ### 7. What is learned in a relay thread is external
 
-A memory written from a relay thread (any thread bound to a channel, sandboxed or not: the sandbox decides what the thread reads, not who talks in it) records **provenance** `external` and, where known, the Discord **speaker** it came from (`Memory.provenance`, `Memory.source_speaker`).
+A memory written from a relay thread (any thread bound to a channel, sandboxed or not: the sandbox decides what the thread reads, not who talks in it) records **provenance** `external` and, where known, the **speaker** and the relay **platform** (Discord, Buzz or Slack) it came from (`Memory.provenance`, `Memory.source_speaker`, `Memory.source_platform`).
 
-- Every write path does it: `create_memory` (an optional `speaker` argument, defaulting to the author of the message being answered), checkpoint extraction (in such threads extraction uses a schema variant with a `speaker` per memory and is told that the speakers are Discord users labelled by name, not the account owner), merges and links, and the thread's checkpoint summary.
+- Every write path does it: `create_memory` (an optional `speaker` argument, defaulting to the author of the message being answered), checkpoint extraction (in such threads extraction uses a schema variant with a `speaker` per memory and is told that the speakers are people on that platform labelled by name, not the account owner), merges and links, and the thread's checkpoint summary.
 - Scope is chosen as in any chat; in a sandboxed relay thread it is always Chat, so what the persona learns stays in that thread. Provenance does not gate reads (the sandbox does); it records trust, and matters wherever an external memory can still be read: the memory manager, and the owner's chats when an unsandboxed thread was bound.
-- Wherever an external memory is shown to the model (prefetch, `find_context`, summaries), it carries `source=external(unverified; said by <name> on Discord, not by the user)`. Display names are cleaned so they cannot break out of that note.
-- A fold is external when any member is, and keeps a speaker only when every member names the same one. Undo restores the survivor's provenance unless the owner relabelled it since.
-- The memory manager shows an **External** badge with the speaker and filters by source; the owner can set a memory back to `user` to confirm it. Export and import carry both fields.
+- Wherever an external memory is shown to the model (prefetch, `find_context`, summaries), it carries `source=external(unverified; said by <name> on <platform>, not by the user)`. A memory saved before the platform was recorded (#491) says "in a connected channel" instead, and so does one from a thread bound on more than one platform, where a memory can't be pinned to the right one. A summary records the platform when it first becomes external, and loses it once the thread is bound on another. Display names are cleaned, and the platform kept to the known names, so neither can break out of that note.
+- A fold is external when any member is, and keeps a speaker, or a platform, only when every member names the same one. Undo restores the survivor's provenance unless the owner relabelled it since.
+- The memory manager shows an **External** badge with the speaker and filters by source; the owner can set a memory back to `user` to confirm it. Export and import carry these fields.
 
 ### 8. Configuration and surfaces
 

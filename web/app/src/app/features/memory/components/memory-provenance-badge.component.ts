@@ -5,7 +5,8 @@ import { TooltipDirective } from '../../../shared/ui/tooltip/tooltip.directive';
 
 /**
  * "External" pill for a memory learned from other people in a relay thread (Discord, Buzz or Slack)
- * (unverified), naming who it came from when known. Renders nothing for your own memories.
+ * (unverified), naming who it came from when known; its tooltip names the platform when known.
+ * Renders nothing for your own memories.
  */
 @Component({
   selector: 'app-memory-provenance-badge',
@@ -44,11 +45,13 @@ import { TooltipDirective } from '../../../shared/ui/tooltip/tooltip.directive';
 export class MemoryProvenanceBadgeComponent {
   readonly provenance = input<MemoryProvenance | null | undefined>(null);
   readonly speaker = input<string | null | undefined>(null);
+  readonly platform = input<string | null | undefined>(null);
 
   readonly external = computed(() => this.provenance() === 'external');
   readonly label = computed(() => (this.speaker() ? `External · ${this.speaker()}` : 'External'));
   readonly hint = computed(() => {
     const who = this.speaker() ? `${this.speaker()}, ` : 'someone ';
-    return `Learned from ${who}in a Discord, Buzz or Slack thread, not from you. Unverified: the persona treats it that way too.`;
+    const where = this.platform() ? `a ${this.platform()} thread` : 'a Discord, Buzz or Slack thread';
+    return `Learned from ${who}in ${where}, not from you. Unverified: the persona treats it that way too.`;
   });
 }

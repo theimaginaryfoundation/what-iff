@@ -16985,7 +16985,14 @@ components:
           $ref: '#/components/schemas/MemoryProvenance'
         source_speaker:
           type: string
-          description: For an external memory, the Discord display name it came from, when known (unverified)
+          description: For an external memory, the display name it came from, when known (unverified)
+        source_platform:
+          type: string
+          enum: [Discord, Buzz, Slack]
+          description: >-
+            For an external memory, the relay platform it came from, when known. Absent for
+            memories saved before it was recorded, and when merged memories came from different
+            platforms.
         confidence:
           type: number
           format: float
@@ -17049,9 +17056,9 @@ components:
       description: >
         Where a memory came from. `user` (the default) is the account owner's own
         conversations or the memory manager. `external` was learned from people outside
-        the account in a Discord relay thread (any thread bound to a Discord channel, sandboxed
-        or not); it is unverified, and is shown to the model as unverified and attributed to its
-        `source_speaker`. A merge of memories is external when any member is. A sandboxed
+        the account in a relay thread (any thread bound to a Discord, Buzz or Slack channel,
+        sandboxed or not); it is unverified, and is shown to the model as unverified and
+        attributed to its `source_speaker` and `source_platform`. A merge of memories is external when any member is. A sandboxed
         thread writes only Chat-scoped memories, so what it learns stays in that thread. The
         owner can set `user` to confirm one.
 

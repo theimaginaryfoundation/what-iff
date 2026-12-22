@@ -158,14 +158,16 @@ describe('memory-vm.helpers', () => {
 
 describe('memory-vm.helpers provenance', () => {
     it('carries an external memory and its speaker onto the card vm', () => {
-        const vm = toMemoryCardVm(makeMemory({ provenance: 'external', source_speaker: 'alice' }));
+        const vm = toMemoryCardVm(makeMemory({ provenance: 'external', source_speaker: 'alice', source_platform: 'Slack' }));
         expect(vm.provenance).toBe('external');
         expect(vm.sourceSpeaker).toBe('alice');
+        expect(vm.sourcePlatform).toBe('Slack');
     });
 
-    it('treats a missing provenance as yours, with no speaker', () => {
-        const vm = toMemoryCardVm(makeMemory({ source_speaker: 'alice' }));
+    it('treats a missing provenance as yours, with no speaker or platform', () => {
+        const vm = toMemoryCardVm(makeMemory({ source_speaker: 'alice', source_platform: 'Slack' }));
         expect(vm.provenance).toBe('user');
         expect(vm.sourceSpeaker).toBeNull();
+        expect(vm.sourcePlatform).toBeNull();
     });
 });

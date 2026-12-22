@@ -106,6 +106,10 @@ func toMemoryModel(e *ent.Memory) *models.Memory {
 		speaker := *e.SourceSpeaker
 		memoryModel.SourceSpeaker = &speaker
 	}
+	if memoryModel.Provenance.IsExternal() && e.SourcePlatform != nil {
+		platform := *e.SourcePlatform
+		memoryModel.SourcePlatform = &platform
+	}
 
 	// Add pinned personality ID if set
 	if e.PinnedPersonalityID != nil {
@@ -210,7 +214,8 @@ func (d *Datastore) CreateMemory(ctx context.Context, userID uuid.UUID, mem mode
 		SetConfidence(models.ClampConfidence(mem.Confidence)).
 		SetStarred(mem.Starred).
 		SetProvenance(memory.Provenance(mem.Provenance.OrDefault())).
-		SetNillableSourceSpeaker(models.OriginFrom(mem.Provenance, mem.SourceSpeaker).SpeakerPtr()).
+		SetNillableSourceSpeaker(models.OriginFrom(mem.Provenance, mem.SourceSpeaker, mem.SourcePlatform).SpeakerPtr()).
+		SetNillableSourcePlatform(models.OriginFrom(mem.Provenance, mem.SourceSpeaker, mem.SourcePlatform).PlatformPtr()).
 		SetCreatedAt(time.Now()).
 		SetUpdatedAt(time.Now())
 
@@ -689,8 +694,8 @@ func (d *Datastore) UpdateMemory(ctx context.Context, userID, memoryID uuid.UUID
 		SetProvenance(memory.Provenance(nextProvenance)).
 		SetUpdatedAt(time.Now())
 	if nextProvenance == models.MemoryProvenanceUser {
-		// A memory confirmed as the owner's has no outside speaker.
-		update.ClearSourceSpeaker()
+		// A memory confirmed as the owner's has no outside speaker or platform.
+		update.ClearSourceSpeaker().ClearSourcePlatform()
 	}
 	if restoresArchival {
 		update.ClearArchivedAt().ClearArchivedByPersonalityID().ClearArchivedByChatID()
@@ -779,18 +784,20 @@ func (d *Datastore) UpsertChatSummaryMemory(ctx context.Context, userID, chatID 
 		tx.Rollback()
 		return ErrChatNotFound
 	}
-	// A Discord relay thread's summary retells what people outside the account said, so it
-	// is external like the memories written there. Once external it stays so (it is cumulative).
-	external, err := externalRelayChat(ctx, tx.Client(), userID, chatID)
+	// A relay thread's summary retells what people outside the account said, so it is external
+	// like the memories written there, and records the platform it is relayed from when there is
+	// just one. Once external it stays so (it is cumulative).
+	platforms, err := relayPlatformsForChat(ctx, tx.Client(), userID, chatID)
 	if err != nil {
 		tx.Rollback()
-		d.logger.Error(i18n.T1("query.failed", "Entity", "discord binding"), zap.Error(err))
+		d.logger.Error(i18n.T1("query.failed", "Entity", "relay binding"), zap.Error(err))
 		return err
 	}
 	provenance := models.MemoryProvenanceUser
-	if external {
+	if len(platforms) > 0 {
 		provenance = models.MemoryProvenanceExternal
 	}
+	origin := models.MemoryOrigin{Provenance: provenance, Platform: models.SoleRelayPlatform(platforms)}
 
 	summaryMemory, err := tx.Memory.Query().
 		Where(
@@ -813,6 +820,7 @@ func (d *Datastore) UpsertChatSummaryMemory(ctx context.Context, userID, chatID 
 			SetStatus(memory.StatusActive).
 			SetConfidence(0.9).
 			SetProvenance(memory.Provenance(provenance)).
+			SetNillableSourcePlatform(origin.PlatformPtr()).
 			SetOwnerID(userID).
 			SetChatID(chatID).
 			SetCreatedAt(time.Now()).
@@ -823,15 +831,27 @@ func (d *Datastore) UpsertChatSummaryMemory(ctx context.Context, userID, chatID 
 			return err
 		}
 	} else {
-		summaryMemory, err = tx.Memory.UpdateOneID(summaryMemory.ID).
+		update := tx.Memory.UpdateOneID(summaryMemory.ID).
 			SetContent(summary).
 			SetStatus(memory.StatusActive).
 			SetConfidence(0.9).
 			SetProvenance(memory.Provenance(models.MergeOrigins(
 				models.MemoryOrigin{Provenance: models.MemoryProvenance(summaryMemory.Provenance)},
 				models.MemoryOrigin{Provenance: provenance},
-			).Provenance)).
-			Save(ctx)
+			).Provenance))
+		// The summary is cumulative. When it first becomes external, all it retells from outside
+		// came from the chat's platform, so it records that one (if the chat has just one). After
+		// that it keeps it only while the chat is still bound on that one alone: bound on another,
+		// or on a second, it retells more than one platform, so the platform is cleared and not set
+		// again (an empty one can't tell "before platforms were recorded" from "more than one").
+		// Unbound, nothing new is added, so it keeps its platform.
+		switch {
+		case models.MemoryProvenance(summaryMemory.Provenance) != models.MemoryProvenanceExternal:
+			update = update.SetNillableSourcePlatform(origin.PlatformPtr())
+		case summaryMemory.SourcePlatform != nil && len(platforms) > 0 && models.SoleRelayPlatform(platforms) != *summaryMemory.SourcePlatform:
+			update = update.ClearSourcePlatform()
+		}
+		summaryMemory, err = update.Save(ctx)
 		if err != nil {
 			d.logger.Error(i18n.T1("update.failed", "Entity", "summary memory"), zap.Error(err))
 			tx.Rollback()
@@ -1826,7 +1846,8 @@ func (d *Datastore) importPreparedMemories(ctx context.Context, userID uuid.UUID
 			SetStatus(memory.StatusActive).
 			SetConfidence(models.DefaultMemoryConfidence).
 			SetProvenance(memory.Provenance(p.candidate.record.Provenance.OrDefault())).
-			SetNillableSourceSpeaker(models.OriginFrom(p.candidate.record.Provenance, p.candidate.record.SourceSpeaker).SpeakerPtr()).
+			SetNillableSourceSpeaker(models.OriginFrom(p.candidate.record.Provenance, p.candidate.record.SourceSpeaker, p.candidate.record.SourcePlatform).SpeakerPtr()).
+			SetNillableSourcePlatform(models.OriginFrom(p.candidate.record.Provenance, p.candidate.record.SourceSpeaker, p.candidate.record.SourcePlatform).PlatformPtr()).
 			SetOwnerID(userID).
 			SetCreatedAt(p.candidate.record.CreatedAt)
 		if p.candidate.chatID != nil {
@@ -2371,9 +2392,10 @@ func toMemoryRecord(m *ent.Memory) models.MemoryRecord {
 		CreatedAt: m.CreatedAt,
 	}
 	// The user default is omitted, so exports of ordinary memories look as they did before.
-	if origin := models.OriginFrom(models.MemoryProvenance(m.Provenance), m.SourceSpeaker); origin.External() {
+	if origin := models.OriginFrom(models.MemoryProvenance(m.Provenance), m.SourceSpeaker, m.SourcePlatform); origin.External() {
 		rec.Provenance = models.MemoryProvenanceExternal
 		rec.SourceSpeaker = origin.SpeakerPtr()
+		rec.SourcePlatform = origin.PlatformPtr()
 	}
 
 	if m.Scope == memory.ScopeChat && m.Edges.Chat != nil {

@@ -9,8 +9,8 @@ import (
 //
 //   - user: the account owner's own conversations, or the memory manager. The default for every
 //     existing and new memory.
-//   - external: learned from people outside the account, in a Discord relay thread (any chat
-//     bound to a Discord channel, sandboxed or not). Such memories are
+//   - external: learned from people outside the account, in a relay thread (any chat bound to a
+//     Discord, Buzz or Slack channel, sandboxed or not). Such memories are
 //     unverified: whoever could tag the bot may have said them. They are rendered to the model as
 //     unverified and attributed to their speaker (FormatMemoryForContext), and the memory manager
 //     can filter by them.
@@ -54,12 +54,15 @@ func ParseMemoryProvenance(raw string) (MemoryProvenance, bool) {
 	return p, p.Valid()
 }
 
-// MemoryOrigin is the provenance and speaker a memory is written with.
+// MemoryOrigin is the provenance, speaker and platform a memory is written with.
 type MemoryOrigin struct {
 	Provenance MemoryProvenance
 	// Speaker is the display name of the external person the memory came from; empty when
 	// unknown, and always empty for a user memory.
 	Speaker string
+	// Platform is the relay service the external memory came from (RelayPlatforms); empty when
+	// unknown, and always empty for a user memory.
+	Platform string
 }
 
 // External reports whether the origin is external.
@@ -77,42 +80,92 @@ func (o MemoryOrigin) SpeakerPtr() *string {
 	return &s
 }
 
+// PlatformPtr is the platform to store: nil for a user memory or an unknown platform.
+func (o MemoryOrigin) PlatformPtr() *string {
+	if !o.External() {
+		return nil
+	}
+	p := CleanRelayPlatform(o.Platform)
+	if p == "" {
+		return nil
+	}
+	return &p
+}
+
 // OriginFrom builds the origin stored on a memory row.
-func OriginFrom(p MemoryProvenance, speaker *string) MemoryOrigin {
+func OriginFrom(p MemoryProvenance, speaker, platform *string) MemoryOrigin {
 	o := MemoryOrigin{Provenance: p.OrDefault()}
 	if speaker != nil && o.External() {
 		o.Speaker = *speaker
 	}
+	if platform != nil && o.External() {
+		o.Platform = *platform
+	}
 	return o
+}
+
+// RelayPlatforms are the services a relay thread can be bound to, as they are named to the model
+// and stored on an external memory.
+var RelayPlatforms = []string{"Discord", "Buzz", "Slack"}
+
+// SoleRelayPlatform is the platform a memory written in a relay thread records: the only one the
+// thread is bound on, or "" when it is bound on several, since the memory cannot then be pinned to
+// the right one.
+func SoleRelayPlatform(platforms []string) string {
+	if len(platforms) != 1 {
+		return ""
+	}
+	return platforms[0]
+}
+
+// CleanRelayPlatform is a known relay platform's name (case-insensitive), or "" for anything
+// else: a stored or imported value never puts arbitrary text into a memory's metadata block.
+func CleanRelayPlatform(raw string) string {
+	raw = strings.TrimSpace(raw)
+	for _, p := range RelayPlatforms {
+		if strings.EqualFold(raw, p) {
+			return p
+		}
+	}
+	return ""
 }
 
 // MergeOrigins combines the origins of memories folded into one: the result is external when any
 // member is external, and keeps a speaker only when every member names the same one (a user
-// member, which has no speaker, disagrees with any named speaker). With no members it is the user
-// default.
+// member, which has no speaker, disagrees with any named speaker). The platform is kept the same
+// way, on its own: members from one platform keep it even when their speakers differ. With no
+// members it is the user default.
 func MergeOrigins(members ...MemoryOrigin) MemoryOrigin {
 	if len(members) == 0 {
 		return MemoryOrigin{Provenance: DefaultMemoryProvenance}
 	}
 	out := MemoryOrigin{Provenance: MemoryProvenanceUser}
-	speaker := ""
-	agree := true
+	speaker, platform := "", ""
+	speakersAgree, platformsAgree := true, true
 	for i, m := range members {
 		if m.External() {
 			out.Provenance = MemoryProvenanceExternal
 		}
-		s := ""
+		s, p := "", ""
 		if m.External() {
-			s = CleanSpeakerName(m.Speaker)
+			s, p = CleanSpeakerName(m.Speaker), CleanRelayPlatform(m.Platform)
 		}
 		if i == 0 {
-			speaker = s
-		} else if !strings.EqualFold(s, speaker) {
-			agree = false
+			speaker, platform = s, p
+			continue
+		}
+		if !strings.EqualFold(s, speaker) {
+			speakersAgree = false
+		}
+		if p != platform {
+			platformsAgree = false
 		}
 	}
-	if out.External() && agree {
+	if out.External() && speakersAgree {
 		out.Speaker = speaker
+	}
+	if out.External() && platformsAgree {
+		out.Platform = platform
 	}
 	return out
 }

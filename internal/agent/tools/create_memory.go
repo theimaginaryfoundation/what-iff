@@ -14,8 +14,8 @@ import (
 type createMemoryToolArgs struct {
 	Content string `json:"content"`
 	Scope   string `json:"scope"`
-	// Speaker is optional and used only in a Discord relay thread, where every memory is
-	// external: the Discord display name the memory came from. It defaults to the author of the
+	// Speaker is optional and used only in a relay thread (Discord, Buzz or Slack), where every
+	// memory is external: the display name the memory came from. It defaults to the author of the
 	// message being answered.
 	Speaker string `json:"speaker,omitempty"`
 	// About names the people, places, projects or things the memory is about; each gets the fact
@@ -30,7 +30,7 @@ type createMemoryToolResult struct {
 	Content  string `json:"content"`
 	Scope    string `json:"scope"`
 	Error    string `json:"error,omitempty"`
-	// Provenance and Speaker are reported only for an external memory (a Discord relay thread),
+	// Provenance and Speaker are reported only for an external memory (a relay thread),
 	// so the model sees whom it was attributed to.
 	Provenance string `json:"provenance,omitempty"`
 	Speaker    string `json:"speaker,omitempty"`
@@ -67,8 +67,8 @@ func (t *VectorStoreMemoryTool) CreateMemoryTool(ctx context.Context, chat *mode
 }
 
 // CreateMemoryToolWithOrigin is the create_memory function writing with origin: the chat's
-// provenance and, for an external memory, the default speaker (the Discord author of the message
-// being answered), which the tool's speaker argument overrides. Outside an external chat the
+// provenance and, for an external memory, the relay platform and the default speaker (the author
+// of the message being answered), which the tool's speaker argument overrides. Outside an external chat the
 // speaker argument is ignored.
 //
 // The save goes through memorysave (ADR 0x059): the memory is stored, then filed under the entity
