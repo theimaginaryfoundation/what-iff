@@ -360,7 +360,7 @@ func (m *Manager) executeAgentJobWithOptions(ctx context.Context, userID, agentJ
 		return
 	}
 
-	blocked := m.handleSchedulerCongestion(ctx, userID, agentJobID, *chatID, job, runAt, opts)
+	runID, blocked := m.handleSchedulerCongestion(ctx, userID, agentJobID, *chatID, job, runAt, opts)
 	if blocked {
 		return
 	}
@@ -401,6 +401,9 @@ func (m *Manager) executeAgentJobWithOptions(ctx context.Context, userID, agentJ
 	execCtx = models.WithJobRun(execCtx, models.JobRun{AgentJobID: agentJobID, Title: title, Prompt: prompt})
 	runStart := time.Now()
 	_, runErr := m.agent.HandleAgentJobPrompt(execCtx, *chatID, prompt, job.ModelID, job.PersonalityID, ritualIDs, nil)
+	if agent.RefusedByPlan(runErr) {
+		m.discardRun(ctx, userID, agentJobID, runID)
+	}
 	if m.skipForPlan(ctx, userID, *chatID, job, runAt, runErr) {
 		return
 	}
@@ -446,7 +449,9 @@ func (m *Manager) executeAgentJobWithOptions(ctx context.Context, userID, agentJ
 	}
 }
 
-// handleSchedulerCongestion enforces per-user sliding-window execution limits.
+// handleSchedulerCongestion enforces per-user sliding-window execution limits. A run that may go
+// ahead takes its slot here, in one step with the check, and its id in the run log is returned.
+// Nothing is logged for a run that is deferred or skipped: only its retry, if it runs, counts.
 //
 // Behavior when the window limit is hit:
 //   - short recurrence (<=10m): skip immediately and post a system skip message.
@@ -461,24 +466,30 @@ func (m *Manager) handleSchedulerCongestion(
 	job *models.AgentJob,
 	runAt time.Time,
 	opts executionOptions,
-) bool {
-	since := runAt.Add(-schedulerExecutionWindow)
-	executions, err := m.ds.CountRecentSuccessfulAgentJobExecutions(ctx, userID, since)
+) (runID uuid.UUID, blocked bool) {
+	source := opts.runSource()
+	runID, used, err := m.ds.ReserveAgentJobRun(ctx, models.AgentJobRunStart{
+		UserID:     userID,
+		AgentJobID: &agentJobID,
+		Source:     source,
+		StartedAt:  runAt,
+	}, schedulerMaxExecutionsPerWindow, schedulerExecutionWindow)
 	if err != nil {
 		recordRun(ctx, runOutcomeSkippedCongestion)
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			m.logger.Debug("scheduler congestion check cancelled", zap.String("user_id", userID.String()))
-			return true
+			return uuid.Nil, true
 		}
 		m.logger.Warn("failed to evaluate scheduler congestion window",
 			zap.String("user_id", userID.String()),
 			zap.Error(err),
 		)
 		m.postSchedulerMessage(ctx, userID, chatID, schedulerSkipInfraMessage)
-		return true
+		return uuid.Nil, true
 	}
-	if executions < schedulerMaxExecutionsPerWindow {
-		return false
+	if runID != uuid.Nil {
+		m.logRunLimit(ctx, runLimitAllowed, userID, agentJobID, source, used)
+		return runID, false
 	}
 
 	// A manual run is never deferred: RunAgentJobNow already refused it if the user was over the
@@ -486,9 +497,10 @@ func (m *Manager) handleSchedulerCongestion(
 	// need the quartz scheduler, which only the leader has, and would replay a run the user asked
 	// for now minutes later (as a scheduled run, which skips a paused job).
 	if opts.manual {
+		m.logRunLimit(ctx, runLimitSkipped, userID, agentJobID, source, used)
 		recordRun(ctx, runOutcomeSkippedCongestion)
 		m.postSchedulerMessage(ctx, userID, chatID, schedulerManualSkipMessage)
-		return true
+		return uuid.Nil, true
 	}
 
 	bucket := opts.recurrenceHint
@@ -514,24 +526,26 @@ func (m *Manager) handleSchedulerCongestion(
 				zap.Int("retry_count", nextRetryCount),
 				zap.Error(err),
 			)
+			m.logRunLimit(ctx, runLimitSkipped, userID, agentJobID, source, used)
 			recordRun(ctx, runOutcomeSkippedCongestion)
 			m.postSchedulerMessage(ctx, userID, chatID, schedulerSkipInfraMessage)
-			return true
+			return uuid.Nil, true
 		} else {
 			m.logger.Info("deferred agent job execution due to scheduler congestion",
 				zap.String("agent_job_id", agentJobID.String()),
 				zap.Int("retry_count", nextRetryCount),
-				zap.Int("executions_in_window", executions),
 			)
+			m.logRunLimit(ctx, runLimitDeferred, userID, agentJobID, source, used)
 			recordRun(ctx, runOutcomeDeferred)
-			return true
+			return uuid.Nil, true
 		}
 	}
 
+	m.logRunLimit(ctx, runLimitSkipped, userID, agentJobID, source, used)
 	recordRun(ctx, runOutcomeSkippedCongestion)
 	m.postSchedulerMessage(ctx, userID, chatID, schedulerSkipMessage)
 	m.passOverSkippedRepeatRun(ctx, job, runAt)
-	return true
+	return uuid.Nil, true
 }
 
 // passOverSkippedRepeatRun moves a repeat job's stored next run past a scheduled run the run limit

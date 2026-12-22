@@ -35,7 +35,7 @@ Self-service account deletion, Google-style: the owner confirms with a code emai
   Changing `JWT_SECRET` changes the hashes of later deletions only.
 - Restore is refused once the purge is due or claimed, so a restore can never race a purge that has started deleting.
 - The batched deletes select their batch with a subquery (`DELETE ... WHERE id IN (SELECT id ... LIMIT n)`), so the purge never reads rows into memory, and stored objects are listed a page at a time (`storage.ObjectPageLister`).
-- Embeddings reference memories with `NO ACTION`, so the embeddings step must run before memories; tables keyed by a plain `user_id` or `chat_id` column (snapshots, compaction and merge logs, prompt changes, agent prompts, chat tool and skill state) have no cascade at all and need their own step.
+- Embeddings reference memories with `NO ACTION`, so the embeddings step must run before memories; tables keyed by a plain `user_id` or `chat_id` column (snapshots, compaction and merge logs, prompt changes, agent prompts, agent-job runs, chat tool and skill state) have no cascade at all and need their own step.
 - Audit-log rows whose subject is the account are deleted; rows where it was only the actor (an admin acting on someone else) are kept, since they belong to the other account's record.
   System records with no personal data that keep logs and telemetry coherent are kept in general (the overlay keeps usage events and rollups the same way).
 - A private build adds its own tables through the swap point `inventory_ext.go`, so the same inventory test guards the composed schema.

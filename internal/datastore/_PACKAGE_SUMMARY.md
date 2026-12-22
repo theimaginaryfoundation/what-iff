@@ -212,9 +212,11 @@ Application **repository layer** over Ent: CRUD, ownership checks, pagination, v
   `toAgentJobModel` derives `missing_parameters`.
   A backup import keeps parameters that still check out and applies the same status rule.
 - **Agent jobs:** `UpdateAgentJobSchedule` (`agentjob.go`) sets status back to **active** and clears **last_error** when the job was **complete** or **failed** and the new schedule still has a **next_run_at**, so the in-process scheduler (which only schedules **active** jobs) picks it up again.
-- **Agent job run limit (`agentjob_ratelimit.go`):** `CountRecentSuccessfulAgentJobExecutions` and `ListRecentAgentJobExecutionTimes` (oldest first, for the limit's reset time) call hooks a metering implementation links in; both are empty in the open-source build.
-  An implementation counts runs, not `job_run` usage events, which are billing rows (one per Advanced step, plus `run_subagent` from any turn; issue #427, [ADR 0x053](../../docs/adr/0x053-manual-job-runs-on-any-instance.md)).
-  The times hook must list exactly the runs the count counts (grouped by `metadata.turn_id`, `job_type = 'subagent'` left out), since the reset time comes from its length.
+- **Agent job run log (`agentjob_runlog.go`, [ADR 0x064](../../docs/adr/0x064-agent-job-run-limit.md)):** `agent_job_runs` has one row per run that started, and is all the per-user run limit counts.
+  `ReserveAgentJobRun` checks the limit and logs the run in one transaction, under a per-user advisory lock on Postgres, so concurrent runs cannot share the last slot.
+  `LogAgentJobRun` logs a run the limit does not hold back (webhooks), `DiscardAgentJobRun` takes out one the plan refused, and `AgentJobRunsSince` reads a window, oldest first and split by source.
+  Rows older than a day are deleted as runs are logged, at most every 10 minutes per instance.
+  `CountActiveAgentJobs` is a different number: jobs with a live run claim right now.
 - **Agent job run claim (`agentjob_claim.go`, ADR 0x053):** `ClaimAgentJobRun` takes or renews `agent_jobs.run_claim_id` / `run_claimed_until` with one conditional update (free, lapsed, or already the caller's), so one job runs on one instance at a time; `ReleaseAgentJobRun` clears it only for the same claim id.
 - **Live reasoning draft:** `Job.draft_reasoning` mirrors `draft_deltas` for model reasoning (`AppendJobDraftReasoning`).
   Unlike the text draft it can be emptied mid-turn (`ResetJobDraftReasoning`) when a truncated attempt is retried, so clients render it wholesale per poll.
