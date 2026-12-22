@@ -1661,7 +1661,7 @@ export interface paths {
         head?: never;
         /**
          * Update a channel binding
-         * @description Repointing to a thread that is not sandboxed needs `allow_unrestricted`; the acknowledgement is only recorded while the thread is not sandboxed.
+         * @description Repointing (`chat_id`) to a thread that is not sandboxed needs `allow_unrestricted`; the acknowledgement is only recorded while the thread is not sandboxed. Repointing a binding that is broken because its thread was deleted also reactivates it.
          */
         patch: {
             parameters: {
@@ -2402,7 +2402,10 @@ export interface paths {
         };
         options?: never;
         head?: never;
-        /** Update a binding */
+        /**
+         * Update a binding
+         * @description Repointing (`chat_id`) to a thread that is not sandboxed needs `allow_unrestricted`; the acknowledgement is only recorded while the thread is not sandboxed. Repointing a binding that is broken because its thread was deleted also reactivates it.
+         */
         patch: {
             parameters: {
                 query?: never;
@@ -2962,7 +2965,7 @@ export interface paths {
         head?: never;
         /**
          * Update a Slack channel binding
-         * @description Repointing to a thread that is not sandboxed needs `allow_unrestricted`; the acknowledgement is only recorded while the thread is not sandboxed.
+         * @description Repointing (`chat_id`) to a thread that is not sandboxed needs `allow_unrestricted`; the acknowledgement is only recorded while the thread is not sandboxed. Repointing a binding that is broken because its thread was deleted also reactivates it.
          */
         patch: {
             parameters: {
@@ -5650,7 +5653,7 @@ export interface paths {
         put?: never;
         /**
          * Start onboarding over
-         * @description Puts an account that finished onboarding (chose a starter, or skipped) back to pending, so it can pick a starter again: after deleting every personality, or from the personalities page's "add" card. An account that already has personalities keeps them and its default personality; the new starter is added beside them. Refused while a choice is still installing. `can_restart` on the account's onboarding says whether this deployment and account allow it.
+         * @description Puts an account that finished onboarding (chose a starter, or skipped), or was never offered it (made before the deployment had onboarding), to pending, so it can pick a starter: after deleting every personality, or from the personalities page's "add" card. An account that already has personalities keeps them and its default personality; the new starter is added beside them. Refused while a choice is still installing. `can_restart` on the account's onboarding says whether this deployment and account allow it.
          */
         post: {
             parameters: {
@@ -11663,6 +11666,166 @@ export interface paths {
                 };
             };
         };
+        trace?: never;
+    };
+    "/chat/{id}/fork": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Branch a chat ("What if…")
+         * @description Creates a new thread that shares this thread's history up to `message_id` and then diverges (ADR 0x063). Checkpoints split a thread into segments; the branch copies, word for word, the live messages from the start of the segment before the one it branches in, and starts from the summary of everything older (`context_from: checkpoint`). For example, with checkpoints after messages 5 and 25, branching at 30 copies 6-30 on the summary of 0-5. With fewer than two checkpoints before the branch point it copies from the start of the thread with no summary (`thread_start`). Copies thread settings (model, personality, mood, tools, tags, MCP servers, context depth, reasoning effort, agent loop, voice autoplay), each copied message's text, generation metadata and tool calls, and the thread memories from before the branch point. Superseded messages are never copied, and neither are attachments, context snapshots or bookmarks. The parent is not modified. Sandboxed threads, and threads whose earlier history was imported or summarized before checkpoints were recorded (until they have two recorded checkpoints before the branch point), can't be branched (409).
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description Parent chat ID */
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["ForkChatRequest"];
+                };
+            };
+            responses: {
+                /** @description Branch created */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ForkChatResponse"];
+                    };
+                };
+                /** @description Invalid chat ID, message ID, or name */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Chat not found, or the message is not in this chat */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description The thread can't be branched: it is sandboxed, or its history before the branch point was imported or summarized before checkpoints were recorded */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Failed to create the branch */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/chat/{id}/lineage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get a chat's branch lineage
+         * @description Returns where this thread was branched from (`parent`, null for original threads; `deleted` when the parent no longer exists; `earlier_messages_summarized` when the branch left out the parent's earliest messages) and the branches taken directly off it (newest first), so the UI can show a "branched from" banner and per-message branch markers.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description Chat ID */
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Lineage for the chat */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ChatLineage"];
+                    };
+                };
+                /** @description Invalid chat ID */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Chat not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/chat/{id}/export": {
@@ -17889,7 +18052,7 @@ export interface components {
             catalogue?: components["schemas"]["OnboardingCatalogue"];
             /** @description The chosen starter's chips; absent means the app's generic set. */
             starters?: components["schemas"]["OnboardingStarter"][];
-            /** @description True when onboarding is over (chosen or skipped) and the deployment still has a catalogue, so the account may start over (POST /onboarding/restart). */
+            /** @description True when onboarding is over (chosen or skipped) or was never offered, and the deployment has a catalogue, so the account may open the starter chooser (POST /onboarding/restart). */
             can_restart?: boolean;
         };
         OnboardingChoice: {
@@ -18749,10 +18912,76 @@ export interface components {
              * @enum {string}
              */
             context_scope?: "account" | "sandbox";
+            /**
+             * Format: uuid
+             * @description Set on "What if…" branches: the thread this chat was branched from. The parent may since have been deleted (see `GET /chat/{id}/lineage`).
+             */
+            forked_from_chat_id?: string;
+            /**
+             * Format: uuid
+             * @description Set on branches — the message in the parent thread where this branch diverged.
+             */
+            forked_from_message_id?: string;
             /** Format: date-time */
             created_at?: string;
             /** Format: date-time */
             updated_at?: string;
+        };
+        ForkChatRequest: {
+            /**
+             * Format: uuid
+             * @description Branch point — a message in the parent thread.
+             */
+            message_id: string;
+            /**
+             * @description Keep the branch-point message in the branch (continue after it). False ends the branch just before it, for re-asking a user turn differently.
+             * @default true
+             */
+            include_message: boolean;
+            /** @description Optional branch name; defaults to "What if: <parent name>". */
+            name?: string;
+        };
+        ForkChatResponse: {
+            chat: components["schemas"]["Chat"];
+            /** @description How many parent messages the branch starts with. */
+            copied_messages: number;
+            /** @description How many of the parent's thread memories the branch got its own copies of (the live ones from before the branch point). */
+            copied_memories: number;
+            /**
+             * @description Where the branch's context comes from. `checkpoint`: older turns are in the branch's summary and were not copied, so a client can say so. `thread_start`: every message from the start of the thread was copied and there is no summary.
+             * @enum {string}
+             */
+            context_from: "checkpoint" | "thread_start";
+            /**
+             * Format: uuid
+             * @description The parent message the copy starts at. Absent when nothing was copied.
+             */
+            copied_from_message_id?: string;
+        };
+        ChatBranchSummary: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** Format: uuid */
+            forked_from_message_id?: string;
+            /** Format: date-time */
+            last_message_time?: string;
+            /** Format: date-time */
+            created_at: string;
+        };
+        ChatLineage: {
+            parent: {
+                /** Format: uuid */
+                id: string;
+                /** Format: uuid */
+                message_id?: string;
+                /** @description Empty when the parent was deleted. */
+                name?: string;
+                deleted: boolean;
+                /** @description True when this branch did not copy the parent's earliest messages: they reach it only through its summary. False when the parent was deleted. */
+                earlier_messages_summarized: boolean;
+            } | null;
+            branches: components["schemas"]["ChatBranchSummary"][];
         };
         ChatContext: {
             /** Format: uuid */

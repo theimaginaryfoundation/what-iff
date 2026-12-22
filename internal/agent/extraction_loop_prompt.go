@@ -1,15 +1,18 @@
 package agent
 
 import (
+	"context"
 	"fmt"
 	"strings"
 
 	"github.com/theimaginaryfoundation/what-iff/internal/memoryutil"
+	"github.com/theimaginaryfoundation/what-iff/internal/models"
 )
 
 // The extraction loop's instructions (ADR 0x058). What makes a good memory is the one-shot
-// extraction's own guidance (memoryExtractionPrompt, memoryExtractionPostamble), reused word for
-// word; what follows it here is only how to work with the tools.
+// extraction's own guidance (memoryExtractionPrompt, or the chat's memoryExtractionPromptForChat
+// override, then memoryExtractionPostamble), reused word for word; what follows it here is only how
+// to work with the tools.
 
 // extractionLoopProcedure is how the loop works: check, then write, then finish.
 const extractionLoopProcedure = `**How to work (you have tools for this):**
@@ -30,10 +33,10 @@ You are maintaining long-term memory, not chatting: nobody sees your messages, o
 
 If nothing is worth remembering, reply saying so without calling any tool.`
 
-// extractionLoopPrompt is the loop's ask: the one-shot extraction's guidance on what to remember,
-// then how to do it with the tools.
-func extractionLoopPrompt() string {
-	return memoryWritePromptText() + "\n\n" + extractionLoopProcedure
+// extractionLoopPrompt is the loop's ask: the one-shot extraction's prompt for the chat
+// (memoryWritePromptFor), then how to do it with the tools.
+func (a *Agent) extractionLoopPrompt(ctx context.Context, chat *models.Chat) string {
+	return a.memoryWritePromptFor(ctx, chat) + "\n\n" + extractionLoopProcedure
 }
 
 // maxExtractionLoadedMemoryLines bounds the loaded-memory list in the loop's developer note.

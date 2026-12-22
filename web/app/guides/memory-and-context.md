@@ -30,7 +30,7 @@ Each time your personality answers, WhatIff builds its briefing from these layer
 | Recent messages | The conversation since the last checkpoint, word for word. | You both | This thread |
 | Memories | Specific facts, pulled in when they're relevant to what you just said. | Your personality, automatically or when asked (and you) | Depends on the memory: one thread, one personality, or everywhere |
 | Files, mode and expression | Files you've attached, the thread's active [mode](advanced-features.md), and the last [expression](expressions.md), when you're using them. | You | This thread |
-| Your message | What you just said. | You | This reply |
+| Your message | What you just said, with when you said it, and after a break of an hour or more, how long it's been since the last message. | You | This reply |
 
 Because this briefing is rebuilt fresh for every single reply, nothing is locked inside one model's head. That's what makes the tricks later in this guide possible.
 
@@ -131,7 +131,7 @@ At a checkpoint, your personality:
 
 1. **Refreshes the scratchpad** with anything new it learned about you.
 2. **Files new memories** from the conversation.
-3. **Rewrites the thread summary**, folding the older messages into it.
+3. **Rewrites the thread summary**, folding the older messages into it. It writes dates rather than "tomorrow" or "tonight", and notes when the conversation last spoke, so the summary stays true however long the thread waits.
 
 From then on, it sees the summary instead of those older messages, plus the last few turns from before the checkpoint so the conversation doesn't feel like it skipped a beat. You'll see a small **Scratchpad & summary updated** divider in the thread when one happens.
 

@@ -1,10 +1,10 @@
 import { provideZonelessChangeDetection } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { of } from 'rxjs';
+import { of, throwError } from 'rxjs';
 
 import { ChatService } from '../../core/services/chat.service';
-import { DiscordBindingThreadComponent } from './discord-binding-thread.component';
-import { DiscordBinding, DiscordService } from './discord.service';
+import { DiscordBinding } from '../discord/discord.service';
+import { RelayBindingThreadComponent, RelayThreadMove } from './relay-binding-thread.component';
 
 const binding: DiscordBinding = {
   id: 'b1',
@@ -33,14 +33,14 @@ async function settle(fixture: ComponentFixture<unknown>): Promise<void> {
   fixture.detectChanges();
 }
 
-describe('DiscordBindingThreadComponent', () => {
-  let fixture: ComponentFixture<DiscordBindingThreadComponent>;
-  let discord: { updateBinding: ReturnType<typeof vi.fn> };
+describe('RelayBindingThreadComponent', () => {
+  let fixture: ComponentFixture<RelayBindingThreadComponent<DiscordBinding>>;
+  let save: ReturnType<typeof vi.fn>;
   let chatService: { listChatsPage: ReturnType<typeof vi.fn>; createChat: ReturnType<typeof vi.fn> };
   const q = (id: string) => fixture.nativeElement.querySelector(`[data-testid=${id}]`) as HTMLElement | null;
 
   beforeEach(async () => {
-    discord = { updateBinding: vi.fn((_id: string, body: Partial<DiscordBinding>) => of({ ...binding, ...body, chat_sandboxed: true })) };
+    save = vi.fn((_id: string, body: RelayThreadMove) => of({ ...binding, ...body, chat_sandboxed: true }));
     chatService = {
       listChatsPage: vi.fn(() =>
         of({
@@ -56,16 +56,17 @@ describe('DiscordBindingThreadComponent', () => {
       createChat: vi.fn(() => of({ id: 'chat-new', name: 'Discord · #general', context_scope: 'sandbox' })),
     };
     await TestBed.configureTestingModule({
-      imports: [DiscordBindingThreadComponent],
-      providers: [
-        provideZonelessChangeDetection(),
-        { provide: DiscordService, useValue: discord },
-        { provide: ChatService, useValue: chatService },
-      ],
+      imports: [RelayBindingThreadComponent],
+      providers: [provideZonelessChangeDetection(), { provide: ChatService, useValue: chatService }],
     }).compileComponents();
-    fixture = TestBed.createComponent(DiscordBindingThreadComponent);
-    fixture.componentRef.setInput('binding', binding);
+    fixture = TestBed.createComponent(RelayBindingThreadComponent<DiscordBinding>);
+    fixture.componentRef.setInput('bindingId', binding.id);
+    fixture.componentRef.setInput('currentChatId', binding.chat_id);
     fixture.componentRef.setInput('personalityId', 'p1');
+    fixture.componentRef.setInput('newThreadName', 'Discord · #general');
+    fixture.componentRef.setInput('warning', 'Anyone can use what this thread reads.');
+    fixture.componentRef.setInput('testIdPrefix', 'discord-binding');
+    fixture.componentRef.setInput('save', save);
     fixture.detectChanges();
   });
 
@@ -94,7 +95,7 @@ describe('DiscordBindingThreadComponent', () => {
     await settle(fixture);
 
     expect(chatService.createChat).toHaveBeenCalledWith({ name: 'Discord · #general', personality_id: 'p1', context_scope: 'sandbox' });
-    expect(discord.updateBinding).toHaveBeenCalledWith('b1', { chat_id: 'chat-new' });
+    expect(save).toHaveBeenCalledWith('b1', { chat_id: 'chat-new' });
     expect(emitted.map(b => b.chat_id)).toEqual(['chat-new']);
     expect(q('discord-binding-move-form')).toBeNull();
   });
@@ -114,7 +115,7 @@ describe('DiscordBindingThreadComponent', () => {
     await settle(fixture);
 
     expect(chatService.createChat).not.toHaveBeenCalled();
-    expect(discord.updateBinding).toHaveBeenCalledWith('b1', { chat_id: 'chat-open', allow_unrestricted: true });
+    expect(save).toHaveBeenCalledWith('b1', { chat_id: 'chat-open', allow_unrestricted: true });
   });
 
   it('moves to an existing sandboxed thread without an acknowledgement', async () => {
@@ -125,7 +126,23 @@ describe('DiscordBindingThreadComponent', () => {
     expect(q('discord-binding-move-warning')).toBeNull();
     q('discord-binding-move-confirm')!.click();
     await settle(fixture);
-    expect(discord.updateBinding).toHaveBeenCalledWith('b1', { chat_id: 'chat-safe' });
+    expect(save).toHaveBeenCalledWith('b1', { chat_id: 'chat-safe' });
+  });
+
+  it('names its test ids after the relay it serves', async () => {
+    fixture.componentRef.setInput('testIdPrefix', 'slack-binding');
+    fixture.detectChanges();
+    expect(q('slack-binding-move')).not.toBeNull();
+    expect(q('discord-binding-move')).toBeNull();
+  });
+
+  it('shows why the move failed and keeps the form open', async () => {
+    save.mockReturnValue(throwError(() => new Error('boom')));
+    await openForm();
+    q('discord-binding-move-confirm')!.click();
+    await settle(fixture);
+    expect(q('discord-binding-move-form')).not.toBeNull();
+    expect(fixture.componentInstance.error()).toBeTruthy();
   });
 
   it('resets the acknowledgement when another thread is picked', async () => {

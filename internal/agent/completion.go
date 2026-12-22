@@ -129,6 +129,7 @@ func (a *Agent) meteredCompleteOn(ctx context.Context, t utilityTarget, tier, so
 			Model:      t.name,
 			Tokens:     out.InputTokens,
 			Source:     source,
+			OwnKey:     a.ownKey(t.connection),
 			Calls: []metering.CallUsage{{
 				Model:             t.name,
 				InputTokens:       out.InputTokens,

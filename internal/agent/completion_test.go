@@ -68,6 +68,7 @@ func TestComplete_ConnectionModelSendsTheRequestAndMetersIt(t *testing.T) {
 	u := meter.records[0]
 	require.Equal(t, f.alice, u.UserID)
 	require.Equal(t, "gateway", u.Source)
+	require.True(t, u.OwnKey)
 	require.True(t, u.CallsReported)
 	require.Equal(t, []metering.CallUsage{{Model: f.aliceModel.Name, InputTokens: 11, OutputTokens: 3}}, u.Calls)
 }

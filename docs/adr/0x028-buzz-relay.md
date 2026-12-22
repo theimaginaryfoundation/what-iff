@@ -201,6 +201,6 @@ The relay can be tried end to end without the Buzz desktop app:
   Cleaning these up belongs with the same fix for Discord.
 - DMs, reactions, edits and deletes from Buzz, forum channels, canvases and artifacts, and NIP-AE engrams.
 - Checking, on the first hosted run, that relay turns stay out of the owner's own chat allowance: the private overlay treats every `metering.TurnSource` other than the app's as external, so `buzz` should need nothing of its own.
-- Moving a Buzz binding to another thread in the app (Discord has it), and sharing the composer toggle and key-chip components between the two relays.
+- Sharing the composer toggle and key-chip components between the two relays.
 - An author without a Buzz profile is labelled by a shortened npub, which a small model can misread in the extraction note (it once took "Buzz" for the speaker's name); a clearer fallback label is a cheap follow-up.
 - Persona presence in Buzz (online/offline), and showing "via Buzz · alice" on relayed messages in the app.

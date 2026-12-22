@@ -624,6 +624,19 @@ func (h *Handler) updateBinding(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		p.AllowUnrestricted = &record
+		// A move is also the way out of a binding broken because its thread was deleted: it
+		// starts again on its new thread, as Try again would (#492). Broken for any other
+		// reason (lost access to the channel, say), it stays broken with that reason, which a
+		// new thread does not fix.
+		current, err := h.Store.GetDiscordBinding(r.Context(), userID, id)
+		if err != nil {
+			h.fail(w, err, "Failed to load the channel")
+			return
+		}
+		if current.LastError != nil && *current.LastError == discordrelay.ThreadDeletedError {
+			active, clear := models.DiscordBindingActive, ""
+			p.Status, p.LastError = &active, &clear
+		}
 	} else if req.AllowUnrestricted != nil {
 		current, err := h.Store.GetDiscordBinding(r.Context(), userID, id)
 		if err != nil {

@@ -1,7 +1,7 @@
 import type { MockedObject } from "vitest";
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideZonelessChangeDetection } from '@angular/core';
-import { of } from 'rxjs';
+import { Subject, of, throwError } from 'rxjs';
 
 import { ChatService } from '../../../../../core/services/chat.service';
 import { MCPServerService } from '../../../../../core/services/mcp-server.service';
@@ -30,8 +30,8 @@ describe('ContextToolsTabComponent', () => {
             listTools: vi.fn().mockName("ToolService.listTools")
         };
         toolService.listTools.mockReturnValue(of([
-            { name: 'web_search', description: 'Search the web for current information.', guide: 'Ask for recent results only, or limit it to certain sites.' },
-            { name: 'update_scratchpad', description: "Update this personality's working notes, which persist across conversations using the same personality." },
+            { name: 'web_search', description: 'Search the web for current information.', guide: 'Ask for recent results only, or limit it to certain sites.', group: 'activities' },
+            { name: 'update_scratchpad', description: "Update this personality's working notes, which persist across conversations using the same personality.", group: 'memory' },
         ]));
         const mcpService = {
             listActiveForChat: vi.fn().mockName("MCPServerService.listActiveForChat"),
@@ -68,6 +68,8 @@ describe('ContextToolsTabComponent', () => {
             ],
         }).compileComponents();
 
+        // Open both sections, as a returning visitor who opened them would see them.
+        localStorage.setItem('whatiff.contextTools.expandedGroups', JSON.stringify(['memory', 'activities']));
         fixture = TestBed.createComponent(ContextToolsTabComponent);
         fixture.componentRef.setInput('chat', {
             id: 'chat-1',
@@ -103,8 +105,10 @@ describe('ContextToolsTabComponent', () => {
         expect(fixture.nativeElement.textContent).not.toContain('Austin vs Seattle cost of living 2026');
     });
 
+    afterEach(() => localStorage.removeItem('whatiff.contextTools.expandedGroups'));
+
     it('shows what each tool can do as its tooltip', () => {
-        const [webSearch, scratchpad] = Array.from(fixture.nativeElement.querySelectorAll('.tool-item')) as HTMLElement[];
+        const [scratchpad, webSearch] = Array.from(fixture.nativeElement.querySelectorAll('.tool-item')) as HTMLElement[];
         webSearch.dispatchEvent(new Event('mouseenter'));
         const tooltip = document.body.querySelector(`#${webSearch.getAttribute('aria-describedby')}`);
         expect(tooltip?.textContent).toBe('Ask for recent results only, or limit it to certain sites.');
@@ -113,6 +117,109 @@ describe('ContextToolsTabComponent', () => {
         // A tool without a guide gets no tooltip.
         scratchpad.dispatchEvent(new Event('mouseenter'));
         expect(scratchpad.hasAttribute('aria-describedby')).toBe(false);
+    });
+
+    describe('tool groups', () => {
+        function groupHeaders(): string[] {
+            return Array.from(fixture.nativeElement.querySelectorAll('.tool-group__name') as NodeListOf<HTMLElement>).map(e => e.textContent!.trim());
+        }
+
+        it('lists tools under their sections in a fixed order, unknown groups last', () => {
+            const toolService = TestBed.inject(ToolService) as MockedObject<ToolService>;
+            fixture.componentInstance.tools.set([
+                { name: 'web_search', description: 'Search.', group: 'activities' },
+                { name: 'mystery_tool', description: 'A build tool.' },
+                { name: 'update_scratchpad', description: 'Notes.', group: 'memory' },
+                { name: 'create_memory', description: 'Remember.', group: 'memory' },
+            ]);
+            fixture.detectChanges();
+            expect(toolService.listTools).toHaveBeenCalled();
+            expect(groupHeaders()).toEqual(['Memory', 'Activities', 'Other']);
+            const memory = fixture.nativeElement.querySelector('[data-testid="tool-group-memory"]') as HTMLElement;
+            expect(memory.querySelectorAll('.tool-item').length).toBe(2);
+        });
+
+        it('starts sections closed and remembers the ones opened', () => {
+            localStorage.removeItem('whatiff.contextTools.expandedGroups');
+            const fresh = TestBed.createComponent(ContextToolsTabComponent);
+            fresh.componentInstance.tools.set([{ name: 'web_search', description: 'Search.', group: 'activities' }]);
+            fresh.detectChanges();
+            const toggle = fresh.nativeElement.querySelector('.tool-group__toggle') as HTMLButtonElement;
+            expect(toggle.getAttribute('aria-expanded')).toBe('false');
+            expect(fresh.nativeElement.querySelectorAll('.tool-item').length).toBe(0);
+
+            toggle.click();
+            fresh.detectChanges();
+            expect(toggle.getAttribute('aria-expanded')).toBe('true');
+            expect(fresh.nativeElement.querySelectorAll('.tool-item').length).toBe(1);
+            expect(JSON.parse(localStorage.getItem('whatiff.contextTools.expandedGroups')!)).toEqual(['activities']);
+            fresh.destroy();
+        });
+
+        it('shows how many tools in a section are on', () => {
+            fixture.componentRef.setInput('chat', {
+                id: 'chat-1', user_id: 'user-1', name: 'Thread', disabled_tools: ['web_search'], created_at: '', updated_at: '',
+            });
+            fixture.detectChanges();
+            const counts = Array.from(fixture.nativeElement.querySelectorAll('.tool-group__count') as NodeListOf<HTMLElement>).map(e => e.textContent!.trim());
+            expect(counts).toEqual(['On', 'Off']);
+        });
+
+        it('turns a whole section off in one update', async () => {
+            const chatService = TestBed.inject(ChatService) as unknown as { patchChat: ReturnType<typeof vi.fn> };
+            fixture.componentInstance.tools.set([
+                { name: 'update_scratchpad', description: 'Notes.', group: 'memory' },
+                { name: 'create_memory', description: 'Remember.', group: 'memory' },
+                { name: 'web_search', description: 'Search.', group: 'activities' },
+            ]);
+            fixture.detectChanges();
+            const box = fixture.nativeElement.querySelector('[data-testid="tool-group-toggle-memory"]') as HTMLInputElement;
+            expect(box.checked).toBe(true);
+            box.click();
+            await fixture.whenStable();
+
+            expect(chatService.patchChat).toHaveBeenCalledTimes(1);
+            const patch = chatService.patchChat.mock.calls[0][1] as { disabled_tools: string[] };
+            expect([...patch.disabled_tools].sort()).toEqual(['create_memory', 'update_scratchpad']);
+        });
+
+        it('puts the boxes back when the save fails', async () => {
+            const chatService = TestBed.inject(ChatService) as unknown as { patchChat: ReturnType<typeof vi.fn> };
+            chatService.patchChat.mockReturnValueOnce(throwError(() => new Error('offline')));
+            const box = fixture.nativeElement.querySelector('[data-testid="tool-group-toggle-memory"]') as HTMLInputElement;
+            box.click();
+            fixture.detectChanges();
+            expect(fixture.componentInstance.isToolEnabled('update_scratchpad')).toBe(false);
+            await new Promise(resolve => setTimeout(resolve));
+            fixture.detectChanges();
+
+            expect(box.checked).toBe(true);
+            expect(fixture.componentInstance.isToolEnabled('update_scratchpad')).toBe(true);
+            expect(fixture.componentInstance.error()).toBeTruthy();
+        });
+
+        it('sends a change made while a save is under way with the earlier one', async () => {
+            const chatService = TestBed.inject(ChatService) as unknown as { patchChat: ReturnType<typeof vi.fn> };
+            const first = new Subject<unknown>();
+            chatService.patchChat.mockReturnValueOnce(first);
+            chatService.patchChat.mockReturnValueOnce(of({ id: 'chat-1', user_id: 'user-1', name: 'Thread', disabled_tools: ['update_scratchpad', 'web_search'], created_at: '', updated_at: '' }));
+
+            const memory = fixture.componentInstance.setToolsEnabled([{ name: 'update_scratchpad' }], false);
+            await new Promise(resolve => setTimeout(resolve));
+            expect(chatService.patchChat).toHaveBeenCalledTimes(1);
+            const activities = fixture.componentInstance.setToolsEnabled([{ name: 'web_search' }], false);
+            expect(fixture.componentInstance.isToolEnabled('update_scratchpad')).toBe(false);
+            expect(fixture.componentInstance.isToolEnabled('web_search')).toBe(false);
+
+            // The first save answers with only its own change; the second must still carry both.
+            first.next({ id: 'chat-1', user_id: 'user-1', name: 'Thread', disabled_tools: ['update_scratchpad'], created_at: '', updated_at: '' });
+            first.complete();
+            await memory;
+            await activities;
+            expect(chatService.patchChat).toHaveBeenCalledTimes(2);
+            const second = chatService.patchChat.mock.calls[1][1] as { disabled_tools: string[] };
+            expect([...second.disabled_tools].sort()).toEqual(['update_scratchpad', 'web_search']);
+        });
     });
 
     it('does not reload the tools list when only disabled_tools changes', async () => {
@@ -199,6 +306,42 @@ describe('ContextToolsTabComponent', () => {
 
             search('WEB');
             expect(fixture.nativeElement.querySelectorAll('.tool-item').length).toBe(1);
+        });
+
+        it('opens the sections with a match while searching', () => {
+            localStorage.removeItem('whatiff.contextTools.expandedGroups');
+            fixture.componentInstance.expandedGroups.set(new Set());
+            fixture.detectChanges();
+            expect(fixture.nativeElement.querySelectorAll('.tool-item').length).toBe(0);
+
+            search('web');
+            expect(fixture.nativeElement.querySelectorAll('.tool-item').length).toBe(1);
+            expect(fixture.nativeElement.querySelectorAll('.tool-group').length).toBe(1);
+        });
+
+        it('keeps a section header click from saving anything while searching', () => {
+            search('web');
+            const toggle = fixture.nativeElement.querySelector('.tool-group__toggle') as HTMLButtonElement;
+            expect(toggle.getAttribute('aria-disabled')).toBe('true');
+            toggle.click();
+            fixture.detectChanges();
+            expect(JSON.parse(localStorage.getItem('whatiff.contextTools.expandedGroups')!)).toEqual(['memory', 'activities']);
+
+            search('');
+            expect(fixture.nativeElement.querySelector('[data-testid="tool-group-activities"] .tool-item')).not.toBeNull();
+        });
+
+        it('counts and toggles the whole section while a search shows only some of it', () => {
+            fixture.componentInstance.tools.set([
+                { name: 'web_search', description: 'Search.', group: 'activities' },
+                { name: 'generate_image', description: 'Draw a picture.', group: 'activities' },
+            ]);
+            fixture.componentRef.setInput('chat', { id: 'chat-1', user_id: 'user-1', name: 'Thread', disabled_tools: ['web_search'], created_at: '', updated_at: '' });
+            search('picture');
+            expect(fixture.nativeElement.querySelectorAll('.tool-item').length).toBe(1);
+            expect(fixture.nativeElement.querySelector('.tool-group__count').textContent.trim()).toBe('1 of 2 on');
+            const box = fixture.nativeElement.querySelector('[data-testid="tool-group-toggle-activities"]') as HTMLInputElement;
+            expect(box.indeterminate).toBe(true);
         });
 
         it('opens the MCP section while searching and announces the result counts', () => {

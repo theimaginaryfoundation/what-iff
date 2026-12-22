@@ -392,7 +392,9 @@ func (s *Service) State(ctx context.Context, userID uuid.UUID) (State, error) {
 				out.Starters = StartersFor(category, opt)
 			}
 		}
-	case datastore.OnboardingSkipped:
+	case datastore.OnboardingSkipped, "":
+		// Skipped, or never offered (an account from before the deployment had onboarding): the
+		// starters can still be picked from the personalities page.
 		_, err := s.Catalogue(ctx)
 		out.CanRestart = err == nil
 	}
@@ -592,10 +594,11 @@ func (s *Service) Skip(ctx context.Context, userID uuid.UUID) error {
 	return nil
 }
 
-// Restart puts an account that finished onboarding (chose a starter, or skipped) back to pending,
-// so that after deleting its only personality it can pick a starter again instead of being left
-// with the wizard. It refuses an account that has any personality, one still installing its
-// choice, one never offered onboarding, and a deployment with no catalogue.
+// Restart puts an account's onboarding to pending so it can pick a starter: one that finished
+// onboarding (chose a starter, or skipped) or was never offered it (made before the deployment had
+// onboarding). The personalities page offers it from its "add" card and its empty state. It
+// refuses an account that is already choosing, one still installing its choice, and a deployment
+// with no catalogue.
 func (s *Service) Restart(ctx context.Context, userID uuid.UUID) error {
 	if _, err := s.Catalogue(ctx); err != nil {
 		return ErrUnavailable

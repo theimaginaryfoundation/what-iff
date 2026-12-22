@@ -370,8 +370,28 @@ func countAssistantMessages(msgs []models.ChatMessage) int {
 	return n
 }
 
-// buildTranscript renders messages as a role-tagged plain-text transcript for summarization.
-func buildTranscript(msgs []models.ChatMessage) string {
+// userTimezone is the zone the user's live messages are stamped in: their profile's, as
+// middleware.applyUserToContext puts it on every request, else UTC (and UTC when the user can't be
+// read).
+func (a *Agent) userTimezone(ctx context.Context, userID uuid.UUID) string {
+	if a.ds == nil {
+		return "UTC"
+	}
+	u, err := a.ds.GetUserByID(ctx, userID)
+	if err != nil {
+		a.logger.Warn("could not read the user's timezone; stamping the transcript in UTC", zap.String("user_id", userID.String()), zap.Error(err))
+		return "UTC"
+	}
+	if tz := strings.TrimSpace(u.Timezone); tz != "" {
+		return tz
+	}
+	return "UTC"
+}
+
+// buildTranscript renders messages as a role-tagged plain-text transcript for summarization, each
+// with its [sys:…] stamp in timezone tz (when the message has a time) so a summary can date what it
+// keeps, in the zone the live stamps use.
+func buildTranscript(msgs []models.ChatMessage, tz string) string {
 	var b strings.Builder
 	for _, m := range msgs {
 		role := "User"
@@ -384,7 +404,7 @@ func buildTranscript(msgs []models.ChatMessage) string {
 		}
 		b.WriteString(role)
 		b.WriteString(": ")
-		b.WriteString(text)
+		b.WriteString(formatUserMessageWithTime(m.SentAt, tz, text))
 		b.WriteString("\n\n")
 	}
 	return b.String()
@@ -397,7 +417,8 @@ func buildTranscript(msgs []models.ChatMessage) string {
 // summary's ("" is What Iff's own, checkpointConversationSummaryInstructions); the map step's
 // section summaries keep rehydrationChunkInstructions.
 func (a *Agent) summarizeImportedThread(ctx context.Context, userID uuid.UUID, instructions, prior string, msgs []models.ChatMessage) (string, error) {
-	transcript := buildTranscript(msgs)
+	tz := a.userTimezone(ctx, userID)
+	transcript := buildTranscript(msgs, tz)
 	if strings.TrimSpace(transcript) == "" {
 		return "", fmt.Errorf("empty transcript")
 	}
@@ -413,7 +434,7 @@ func (a *Agent) summarizeImportedThread(ctx context.Context, userID uuid.UUID, i
 	chunks := chunkMessagesByChars(msgs, rehydrationChunkChars)
 	partials := make([]string, 0, len(chunks))
 	for i, chunk := range chunks {
-		part, err := a.summarizeText(ctx, userID, rehydrationChunkInstructions, buildTranscript(chunk), rehydrationChunkMaxTokens)
+		part, err := a.summarizeText(ctx, userID, rehydrationChunkInstructions, buildTranscript(chunk, tz), rehydrationChunkMaxTokens)
 		if err != nil {
 			return "", fmt.Errorf("summarizing chunk %d/%d: %w", i+1, len(chunks), err)
 		}
@@ -457,7 +478,7 @@ func chunkMessagesByChars(msgs []models.ChatMessage, maxChars int) [][]models.Ch
 		size    int
 	)
 	for _, m := range msgs {
-		mlen := len(m.Message) + 16 // role label + separators
+		mlen := len(m.Message) + 56 // role label, [sys:…] stamp and separators
 		if size+mlen > maxChars && len(current) > 0 {
 			chunks = append(chunks, current)
 			current = nil
@@ -487,7 +508,8 @@ func (a *Agent) extractAndStoreImportedMemories(ctx context.Context, userID, cha
 		a.logger.Debug("mock/local mode: skipping imported-memory extraction", zap.String("chat_id", chatID.String()))
 		return
 	}
-	if strings.TrimSpace(buildTranscript(msgs)) == "" {
+	tz := a.userTimezone(ctx, userID)
+	if strings.TrimSpace(buildTranscript(msgs, tz)) == "" {
 		return
 	}
 
@@ -499,7 +521,7 @@ func (a *Agent) extractAndStoreImportedMemories(ctx context.Context, userID, cha
 		if len(extracted) >= importMemoryMaxPerThread {
 			break
 		}
-		mems, err := a.extractMemoriesFromTranscript(ctx, userID, buildTranscript(chunk))
+		mems, err := a.extractMemoriesFromTranscript(ctx, userID, buildTranscript(chunk, tz))
 		if err != nil {
 			a.logger.Warn("imported memory extraction: chunk failed",
 				zap.String("chat_id", chatID.String()), zap.Error(err))

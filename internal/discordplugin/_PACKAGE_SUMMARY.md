@@ -29,6 +29,7 @@ Linked by a blank import in `cmd/api-server/plugins.go`.
   Binding an existing thread leaves its settings alone.
 - **Threads that are not sandboxed need an acknowledgement** (`allow_unrestricted`) to be bound or repointed to, and it is stored only while the thread is not sandboxed (`bindableChat`, `discordrelay.RelayThreadOpenWithoutAcknowledgement`).
   Bindings report whether their thread is sandboxed right now (`chat_sandboxed`, computed on read).
+  Repointing a binding (`chat_id` on update) whose thread was deleted (`discordrelay.ThreadDeletedError`) also reactivates it (#492); one broken for another reason stays broken.
 - **A failed binding leaves nothing behind:** the relay thread created for it is deleted again, and a replaced or removed token's cached REST session is forgotten.
 - **Tokens never leave the server.** Responses carry the bot without its token; `cleanToken` accepts a pasted `Bot ` prefix.
 - **Ownership is the datastore's job.** Every store call is owner-scoped, and another account's bot, binding, thread or persona is a 404.

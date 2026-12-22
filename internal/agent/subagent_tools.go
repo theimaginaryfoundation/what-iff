@@ -242,6 +242,7 @@ func (a *Agent) runSubagentTool(ctx context.Context, chatCtx *chatContext, args 
 			CallsReported:   len(callResult.Calls) > 0,
 			TurnID:          chatCtx.turnID,
 			Source:          metering.TurnSourceFromContext(ctx),
+			OwnKey:          a.ownKey(caps.connection),
 		})
 	}
 	if err != nil {

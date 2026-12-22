@@ -333,7 +333,7 @@ func TestExtractionLoopDeveloperNote_ListsLoadedMemoriesWithIDs(t *testing.T) {
 }
 
 func TestExtractionLoopPrompt_KeepsTheOneShotGuidance(t *testing.T) {
-	p := extractionLoopPrompt()
+	p := (&Agent{}).extractionLoopPrompt(context.Background(), &models.Chat{})
 	assert.Contains(t, p, memoryExtractionPrompt)
 	assert.Contains(t, p, memoryExtractionPostamble)
 	assert.Contains(t, p, "find_context")

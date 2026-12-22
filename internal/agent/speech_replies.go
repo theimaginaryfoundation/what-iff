@@ -411,7 +411,7 @@ func (a *Agent) recordSpeech(ctx context.Context, d metering.Decision, userID, c
 	u := metering.Usage{
 		UserID: userID, ActionType: models.ActionTypeSpeechSynthesis, Model: v.target.model,
 		SpeechProvider: v.target.provider, SpeechCharacters: usage.Characters, SpeechTrackCharacters: trackChars,
-		Source: metering.TurnSourceApp,
+		Source: metering.TurnSourceApp, OwnKey: v.target.ownKey,
 	}
 	if chatID != uuid.Nil {
 		u.ChatID = chatID.String()
