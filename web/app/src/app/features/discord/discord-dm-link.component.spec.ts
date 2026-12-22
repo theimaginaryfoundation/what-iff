@@ -119,10 +119,10 @@ describe('DiscordDmLinkComponent', () => {
     expect(changed).toHaveBeenCalledWith(expect.objectContaining({ status: 'active' }));
   });
 
-  it('shows DMs paused when the thread left the sandbox, with the acknowledgement', async () => {
+  it('shows DMs in a thread that is not sandboxed as linked, with nothing to acknowledge', async () => {
     await create({ ...dm, chat_sandboxed: false });
-    expect(q('discord-dm-paused')).toBeTruthy();
-    expect(fixture.nativeElement.querySelector('[data-testid=discord-dm-ack]')).toBeTruthy();
+    expect(q('discord-dm-linked')).toBeTruthy();
+    expect(fixture.nativeElement.querySelector('input[type=checkbox]')).toBeNull();
   });
 
   it('offers no link while the bot cannot connect', async () => {

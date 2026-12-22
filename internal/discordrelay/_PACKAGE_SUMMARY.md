@@ -17,7 +17,8 @@ It talks to Discord through a small `Discord` interface (REST via discordgo), an
   A tag carries the bound channel's current name from the gateway's cache (`InboundMessage.BindingChannelName`), and `ChannelRenamed` (called by the gateway on `CHANNEL_UPDATE`, too) records it on the binding (`RenameDiscordChannel`).
   `ChannelsSeen` (the gateway's `GUILD_CREATE` at every connect) and `SyncChannelNames` (the app's channel listing) record the names of every bound channel from a server's full channel list, writing only those that changed, so a rename missed while disconnected does not wait for the next tag.
 - **The owner's DMs (`direct_messages.go`):** a DM in a channel with no binding goes to `linkDirectMessage`, which redeems the bot's pending link code (`RedeemDiscordDMLink`).
-  The right code binds that DM channel (a `dm` binding) to a new sandboxed relay thread (`DMThreadName`) with the sender as its only allowed user, recording the code message in the same transaction (`LinkDiscordDM`), and posts `NoticeDMLinked`; anything else is dropped without a reply, and a store error other than a wrong code is logged.
+  The right code binds that DM channel (a `dm` binding) to a new relay thread (`DMThreadName`) with the sender as its only allowed user, recording the code message in the same transaction (`LinkDiscordDM`), and posts `NoticeDMLinked`; anything else is dropped without a reply, and a store error other than a wrong code is logged.
+  The DM thread is not sandboxed (only the owner can write there), and a `dm` binding needs no acknowledgement for it (`threadOpen`).
   A bound DM is an ordinary binding from then on, its messages saved as `name (Discord DM): text`.
 - **Edits and deletes (`edits.go`):** `HandleEdit` and `HandleDelete` (the gateway's `MESSAGE_UPDATE`, `MESSAGE_DELETE` and `MESSAGE_DELETE_BULK`) never rewrite the relay thread.
   An edit or delete of a message the relay took (`FindInboundDiscordLinkByMessage`), or a deleted part of a posted reply (`FindOutboundDiscordLinkByPosted`), becomes a relay note at the top of the relay chat's next turn (`withNotes`).
@@ -31,7 +32,7 @@ It talks to Discord through a small `Discord` interface (REST via discordgo), an
 - **Outbound (`Service.OnReply`, the reply hook):** posts a reply back to where the tag came from, and to any binding a composer toggle or `post_to_discord` armed (`ConsumeDiscordPendingPosts`); at most once per message and binding, with retries for transient errors.
 - **Formatting (`SplitForDiscord`):** 2000-character parts on paragraph and line boundaries, never splitting a code block without closing and reopening it; Markdown tables become code blocks.
   The splitter is `relaykit.SplitText`, shared with the Slack relay.
-- **New relay thread defaults:** a server-created relay thread is a sandbox (`models.ContextScopeSandbox`), and the sandbox brings its own defaults (`models.SandboxDefaultDisabledTools`, applied by `datastore.CreateChat`); the relay keeps no list of its own.
+- **New relay thread defaults:** a server-created channel relay thread is a sandbox (`models.ContextScopeSandbox`), and the sandbox brings its own defaults (`models.SandboxDefaultDisabledTools`, applied by `datastore.CreateChat`); the relay keeps no list of its own.
   `RegisterRelayThreadDisabledTool` forwards to `models.RegisterSandboxDefaultDisabledTool` for builds that already call it from an `init()`.
 - **Metering:** the relay's turns carry `Source: "discord"` (`TurnSource`, `plugins.UserTurn.Source`), so a metering implementation can keep them out of the owner's own chat allowance.
 

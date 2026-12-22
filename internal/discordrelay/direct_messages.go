@@ -12,8 +12,9 @@ import (
 
 // The owner's DMs with the bot. The owner starts a link in the app, which shows a one-time
 // code (datastore.StartDiscordDMLink), and sends that code to the bot in a Discord DM. The
-// DM channel is then bound (a "dm" binding) to a new sandboxed relay thread for the bot's
-// persona, and its allow list holds only the Discord user who sent the code, so the
+// DM channel is then bound (a "dm" binding) to a new relay thread for the bot's
+// persona. Unlike a channel's, that thread is not sandboxed: only the owner can write in it, so
+// it reads the account as any chat of theirs does. Its allow list holds only the Discord user who sent the code, so the
 // ordinary binding checks turn everyone else away. From then on every message in that DM
 // is a tag (Triggered).
 
@@ -27,7 +28,7 @@ const (
 const DMThreadName = "Discord · DMs"
 
 // linkDirectMessage handles a DM in a channel that is not linked yet. When the message is the
-// bot's pending link code, the DM channel is bound to a new sandboxed relay thread, open only
+// bot's pending link code, the DM channel is bound to a new relay thread, open only
 // to the sender. Anything else is ignored without a reply, so a stranger learns nothing.
 func (s *Service) linkDirectMessage(ctx context.Context, botID uuid.UUID, msg InboundMessage) {
 	if msg.AuthorIsBot {
@@ -44,11 +45,12 @@ func (s *Service) linkDirectMessage(ctx context.Context, botID uuid.UUID, msg In
 		}
 		return
 	}
-	// Sandboxed like a channel's relay thread (discordplugin createBinding): it reads only itself.
+	// An ordinary thread, not a sandbox like a channel's (discordplugin createBinding): nobody but
+	// the owner can write here (threadOpen).
 	chat, err := s.Store.CreateChat(ctx, bot.OwnerID, models.Chat{
 		Name:          DMThreadName,
 		PersonalityID: bot.PersonalityID,
-		ContextScope:  models.ContextScopeSandbox,
+		ContextScope:  models.ContextScopeAccount,
 	})
 	if err != nil {
 		log.Warn("discord relay: create the DM relay thread", zap.Error(err))
@@ -72,6 +74,8 @@ func (s *Service) linkDirectMessage(ctx context.Context, botID uuid.UUID, msg In
 		s.notice(ctx, bot.Token, msg.ChannelID, msg.ID, NoticeDMLinkFailed)
 		return
 	}
+	// The new thread never saw the code message, so deleting or editing it later gives no note.
+	s.edits.unseal(botID, chat.ID, []string{msg.ID})
 	log.Info("discord relay: linked the owner's DMs", zap.String("discord_channel_id", msg.ChannelID))
 	s.notice(ctx, bot.Token, msg.ChannelID, msg.ID, NoticeDMLinked)
 }

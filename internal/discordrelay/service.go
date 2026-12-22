@@ -49,7 +49,7 @@ type Store interface {
 	// GetChat reads the bound thread, for the sandbox check on every tag.
 	GetChat(ctx context.Context, userID, id uuid.UUID) (*models.Chat, error)
 	// RedeemDiscordDMLink uses up the owner's pending DM link code; CreateChat, LinkDiscordDM
-	// and DeleteChat make the DM binding and its sandboxed relay thread (direct_messages.go).
+	// and DeleteChat make the DM binding and its relay thread (direct_messages.go).
 	RedeemDiscordDMLink(ctx context.Context, botID uuid.UUID, code string) (*models.DiscordBotCredentials, error)
 	CreateChat(ctx context.Context, userID uuid.UUID, chat models.Chat) (*models.Chat, error)
 	LinkDiscordDM(ctx context.Context, userID, botID, chatID uuid.UUID, in models.DiscordInbound) (*models.DiscordBinding, error)
@@ -251,19 +251,22 @@ func (s *Service) busyNoticeDue(bindingID uuid.UUID) bool {
 // threadOpen is the relay's fail-closed check that the bound thread may be driven from
 // Discord (relaykit.ThreadOpen): sandboxed, or acknowledged by the owner, read fresh on every
 // tag. When it closes, the reason is recorded on the binding so the app can show it; nothing
-// is posted to Discord.
+// is posted to Discord. The owner's DMs need no acknowledgement: only the owner can write there.
 func (s *Service) threadOpen(ctx context.Context, t models.DiscordBindingTarget) bool {
 	b := t.Binding
 	chat, err := s.Store.GetChat(ctx, t.Bot.OwnerID, b.ChatID)
 	open := relaykit.ThreadOpen(relaykit.Gate{
 		Chat: chat, ChatErr: err,
-		Acknowledged: b.AllowUnrestricted, Broken: b.Status == models.DiscordBindingBroken, LastError: b.LastError,
+		Acknowledged: b.AllowUnrestricted || b.Kind == models.DiscordBindingDM, Broken: b.Status == models.DiscordBindingBroken, LastError: b.LastError,
 		Warning: UnrestrictedWarning, DeletedError: ThreadDeletedError,
 		MarkBroken: func(reason string) {
 			_ = s.Store.SetDiscordBindingStatus(ctx, b.ID, models.DiscordBindingBroken, reason)
 		},
 		SetLastError: func(msg string) { _ = s.Store.SetDiscordBindingStatus(ctx, b.ID, b.Status, msg) },
 		Withdraw: func() {
+			if !b.AllowUnrestricted {
+				return // a DM's, which is not stored
+			}
 			if err := s.Store.WithdrawDiscordBindingAcknowledgement(ctx, b.ID); err != nil {
 				s.Logger.Warn("discord relay: could not withdraw a stale acknowledgement",
 					zap.String("binding_id", b.ID.String()), zap.Error(err))

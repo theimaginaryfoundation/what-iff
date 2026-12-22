@@ -36,6 +36,7 @@ const dm = {
   channel_id: '1180000000000000003',
   channel_name: '',
   allow_user_ids: ['1180000000000000011'],
+  chat_sandboxed: false,
 };
 
 async function standInForDiscord(page: Page, personalityId: string, bindings: object[]): Promise<void> {

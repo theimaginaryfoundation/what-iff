@@ -1089,16 +1089,62 @@ func TestTheOwnersCodeLinksTheirDMsAndLaterDMsStartTurns(t *testing.T) {
 	assert.Equal(t, "dm", b.ChannelID)
 	assert.Equal(t, []string{"333"}, b.AllowUserIDs, "only the sender of the code")
 	require.Len(t, h.store.createdChats, 1)
-	assert.Equal(t, models.ContextScopeSandbox, h.store.createdChats[0].ContextScope)
+	assert.Equal(t, models.ContextScopeAccount, h.store.createdChats[0].ContextScope, "only the owner writes there, so it is no sandbox")
 	assert.Equal(t, DMThreadName, h.store.createdChats[0].Name)
 	assert.Equal(t, []post{{channel: "dm", replyTo: "m1", parts: []string{NoticeDMLinked}}}, h.discord.allPosts())
 	assert.Empty(t, h.turns.started(), "the code itself starts no turn")
 
+	// The DM thread as it was made, not sandboxed: it needs no acknowledgement.
+	h.store.mu.Lock()
+	h.store.chats[b.ChatID] = &models.Chat{ID: b.ChatID, ContextScope: models.ContextScopeAccount}
+	h.store.mu.Unlock()
+	require.False(t, b.AllowUnrestricted)
 	h.svc.HandleInbound(h.ctx, h.target.Bot.ID, testBotUser, dm("m2", "333", "hi there"))
 	require.Eventually(t, func() bool { return len(h.turns.started()) == 1 }, time.Second, 5*time.Millisecond)
 	turn := h.turns.started()[0]
 	assert.Equal(t, b.ChatID, turn.Message.ChatID)
 	assert.Equal(t, "bob (Discord DM): hi there", turn.Message.Message)
+}
+
+// Deleting the code after use is natural, and the persona never saw it.
+func TestDeletingTheCodeMessageIsNotToldToThePersona(t *testing.T) {
+	h := newHarness(t)
+	h.startDMLink("Code123")
+	h.svc.HandleInbound(h.ctx, h.target.Bot.ID, testBotUser, dm("m1", "333", "Code123"))
+	require.NotNil(t, h.store.dmBinding())
+
+	h.svc.HandleDelete(h.ctx, h.target.Bot.ID, DeletedMessages{ChannelID: "dm", IDs: []string{"m1"}})
+	h.svc.HandleInbound(h.ctx, h.target.Bot.ID, testBotUser, dm("m2", "333", "hi there"))
+
+	require.Eventually(t, func() bool { return len(h.turns.started()) == 1 }, time.Second, 5*time.Millisecond)
+	assert.Equal(t, "bob (Discord DM): hi there", h.turns.started()[0].Message.Message)
+}
+
+// An edited DM is told to the persona, and never taken for one whose tag was edited out.
+func TestAnEditedDMIsNotedOnTheNextTurn(t *testing.T) {
+	h := newHarness(t)
+	h.startDMLink("Code123")
+	h.svc.HandleInbound(h.ctx, h.target.Bot.ID, testBotUser, dm("m1", "333", "Code123"))
+	first := dm("m2", "333", "hi there")
+	h.svc.HandleInbound(h.ctx, h.target.Bot.ID, testBotUser, first)
+	h.replyToTurn(t, 0, "hello")
+
+	first.Content, first.EditedAt = "hi again", time.Now()
+	h.svc.HandleEdit(h.ctx, h.target.Bot.ID, testBotUser, first)
+	h.svc.HandleInbound(h.ctx, h.target.Bot.ID, testBotUser, dm("m3", "333", "and?"))
+
+	require.Eventually(t, func() bool { return len(h.turns.started()) == 2 }, time.Second, 5*time.Millisecond)
+	assert.Equal(t, `(Relay note: bob edited their Discord message, which you have already seen. It now reads: "hi again")`+
+		"\nbob (Discord DM): and?", h.turns.started()[1].Message.Message)
+}
+
+// An update that left out its server still belongs to the channel it is bound through.
+func TestAnEditedChannelMessageWithoutItsServerIsNotTakenForADM(t *testing.T) {
+	h := newHarness(t)
+	msg := h.tag(snowflake(time.Now().Add(-time.Second)))
+	msg.Content, msg.MentionUserIDs, msg.DirectMessage, msg.EditedAt = "just chatting", nil, true, time.Now()
+	h.svc.HandleEdit(h.ctx, h.target.Bot.ID, testBotUser, msg)
+	assert.Never(t, func() bool { return len(h.turns.started()) > 0 }, 100*time.Millisecond, 5*time.Millisecond)
 }
 
 func TestARedeliveredCodeMessageStartsNoTurn(t *testing.T) {

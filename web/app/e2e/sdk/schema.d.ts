@@ -1476,7 +1476,7 @@ export interface paths {
         put?: never;
         /**
          * Start linking the owner's DMs with the bot
-         * @description Returns a one-time code that works for ten minutes. The owner sends it to the bot in a Discord DM, and that DM is then bound (a binding of kind dm) to a new sandboxed relay thread that answers only the Discord user who sent the code. The code is returned only here; the server keeps its hash. Starting again replaces an earlier code. 409 while the bot's DMs are linked: remove the dm binding to unlink first.
+         * @description Returns a one-time code that works for ten minutes. The owner sends it to the bot in a Discord DM, and that DM is then bound (a binding of kind dm) to a new relay thread that answers only the Discord user who sent the code. The thread is not sandboxed: only the owner can write in it, so it reads the account like any of their chats. The code is returned only here; the server keeps its hash. Starting again replaces an earlier code. 409 while the bot's DMs are linked: remove the dm binding to unlink first.
          */
         post: {
             parameters: {
@@ -21089,7 +21089,7 @@ export interface components {
             deny_user_ids: string[];
             /** @description Let other bots (other personas' among them) start turns. Off by default; the relay's loop guard caps consecutive bot-started turns and asks the persona to wrap up near the cap (ADR 0x031). */
             answer_agents: boolean;
-            /** @description The owner's acknowledgement that the bound thread is not sandboxed, so it can read the account. Without it the relay answers only sandboxed threads. */
+            /** @description The owner's acknowledgement that the bound thread is not sandboxed, so it can read the account. Without it the relay answers only sandboxed threads, except for a dm binding, which needs none. */
             allow_unrestricted: boolean;
             /** @description Whether the bound thread is sandboxed right now (computed; absent when the thread could not be read) */
             chat_sandboxed?: boolean;

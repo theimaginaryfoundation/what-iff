@@ -130,9 +130,9 @@ You can also talk with your personality one-on-one, in Discord DMs. Only you can
 ![The Direct messages section of a bot card, asking you to send the code to Vix in a Discord DM before a set time, with the code, a Copy button, and I sent it and New code buttons](images/discord/dm-link@2x.png)
 *The code to send. It works once, for ten minutes.*
 
-From then on, everything you send the bot in DMs gets an answer there, with no need to tag it. The conversation is kept in its own relay thread, **Discord · DMs**, which is sandboxed like a channel's: it can't reach your memories, other conversations, scratchpad or files. Your messages in it are labelled like *sam (Discord DM): …*.
+From then on, everything you send the bot in DMs gets an answer there, with no need to tag it. The conversation is kept in its own relay thread, **Discord · DMs**. Unlike a channel's thread, it isn't [sandboxed](sandboxed-threads.md): you're the only one who can write there, so it can use your memories, other conversations, scratchpad and files, like any of your threads. That also means anyone signed in to your Discord account could ask about them, so keep that account secure. Your messages in it are labelled like *sam (Discord DM): …*.
 
-Your personality remembers things from your DMs the way it does from a channel: they stay in the DM thread, and they're saved as **External** memories with your Discord name, not as something you told it in the app.
+Your personality remembers things from your DMs, and can use them in your other threads. They're saved as **External** memories with your Discord name, not as something you told it in the app.
 
 The code is how WhatIff knows the Discord account is yours. It's shown only once, it works only once, and WhatIff keeps only a scrambled copy of it. Lost it, or did it run out? Select **New code**. If you leave the page while a code is waiting, the card says so when you come back, and offers a new one.
 
@@ -202,7 +202,6 @@ If your channel is busy, an allow list is the easiest way to keep usage in check
 | It doesn't answer a tag | Check **Answer when tagged** is ticked, the person isn't blocked by the allow or deny list, and the bot isn't paused. If the thread was taken out of its sandbox, tags are paused until you move or acknowledge it. |
 | The bot doesn't answer your link code | Send the code exactly as shown (capitals matter) within ten minutes, to the right bot. If it still says nothing, select **New code** and send that. |
 | "Your DMs are linked, but not answered right now" | The reason is shown under it: the DM thread was deleted, or the bot can no longer DM you (you no longer share a server, or you blocked it). Fix that and select **Try again**, or **Unlink DMs** and link again for a fresh thread. |
-| "Your DMs are linked, but paused" | The DM thread was taken out of its sandbox. Tick **I understand** to answer from it anyway, or **Unlink DMs** and link again for a fresh sandboxed thread. |
 | "Sorry, I couldn't link this conversation just now" | The code was right but the link couldn't be saved. Select **Link my DMs** again and send the new code. |
 | "That persona already has a bot" | Each personality has one bot. Use the existing one, or remove it first. |
 

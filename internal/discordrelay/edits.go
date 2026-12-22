@@ -251,6 +251,9 @@ func (e *editState) seal(botID, chatID uuid.UUID, msgs []InboundMessage) (curren
 func (e *editState) unseal(botID, chatID uuid.UUID, ids []string) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	if e.tagged == nil {
+		e.tagged = map[tagKey]tag{}
+	}
 	for _, id := range ids {
 		e.tagged[tagKey{botID, id}] = tag{at: time.Now(), failed: true}
 	}
@@ -326,6 +329,9 @@ func (s *Service) HandleEdit(ctx context.Context, botID uuid.UUID, botUserID str
 		return // not a bound channel
 	}
 	b := target.Binding
+	// The binding says whether this is a DM: an update that left out its server must not make
+	// every edited channel message a tag.
+	msg.DirectMessage = b.Kind == models.DiscordBindingDM
 	// Recorded while inbound is off too, so an update repeating it later is not taken for an edit.
 	if !s.edits.newEdit(botID, msg.ID, msg.EditedAt) {
 		return // an update repeating an edit already handled
