@@ -37,6 +37,22 @@
                 <span>{{ item.label }}</span>
               }
             </button>
+          } @else if (item.href) {
+            <a
+              [href]="item.href"
+              target="_blank"
+              rel="noopener"
+              class="app-sidebar__tab"
+              [attr.aria-label]="item.label + ' (opens in a new tab)'"
+              [uiTooltip]="navTooltip(item.label, item.hint, mode() === 'app')"
+              placement="bottom"
+              (click)="onItemSelected(item)"
+            >
+              <ng-container *ngComponentOutlet="item.icon; inputs: { size: 14 }"></ng-container>
+              @if (mode() === 'app') {
+                <span>{{ item.label }}</span>
+              }
+            </a>
           } @else {
             <a
               [routerLink]="item.route"
@@ -96,6 +112,19 @@
           >
             <ng-container *ngComponentOutlet="item.icon; inputs: { size: 16 }"></ng-container>
           </button>
+        } @else if (item.href) {
+          <a
+            [href]="item.href"
+            target="_blank"
+            rel="noopener"
+            class="app-sidebar__icon-link"
+            [attr.aria-label]="item.label + ' (opens in a new tab)'"
+            [uiTooltip]="navTooltip(item.label, item.hint, false)"
+            placement="right"
+            (click)="onItemSelected(item)"
+          >
+            <ng-container *ngComponentOutlet="item.icon; inputs: { size: 16 }"></ng-container>
+          </a>
         } @else {
           <a
             [routerLink]="item.route"

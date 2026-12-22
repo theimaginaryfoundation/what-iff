@@ -932,7 +932,10 @@ paths:
           format: uuid
     patch:
       summary: Update a channel binding
-      description: Repointing to a thread that is not sandboxed needs `allow_unrestricted`; the acknowledgement is only recorded while the thread is not sandboxed.
+      description: >-
+        Repointing (`chat_id`) to a thread that is not sandboxed needs `allow_unrestricted`; the
+        acknowledgement is only recorded while the thread is not sandboxed. Repointing a binding
+        that is broken because its thread was deleted also reactivates it.
       tags: [Discord]
       requestBody:
         required: true
@@ -1306,6 +1309,10 @@ paths:
       - $ref: '#/components/parameters/BuzzID'
     patch:
       summary: Update a binding
+      description: >-
+        Repointing (`chat_id`) to a thread that is not sandboxed needs `allow_unrestricted`; the
+        acknowledgement is only recorded while the thread is not sandboxed. Repointing a binding
+        that is broken because its thread was deleted also reactivates it.
       tags: [Buzz]
       requestBody:
         required: true
@@ -1584,7 +1591,10 @@ paths:
       - $ref: '#/components/parameters/SlackID'
     patch:
       summary: Update a Slack channel binding
-      description: Repointing to a thread that is not sandboxed needs `allow_unrestricted`; the acknowledgement is only recorded while the thread is not sandboxed.
+      description: >-
+        Repointing (`chat_id`) to a thread that is not sandboxed needs `allow_unrestricted`; the
+        acknowledgement is only recorded while the thread is not sandboxed. Repointing a binding
+        that is broken because its thread was deleted also reactivates it.
       tags: [Slack]
       requestBody:
         required: true

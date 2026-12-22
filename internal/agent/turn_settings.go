@@ -141,6 +141,7 @@ func (a *Agent) recordAdvancedStep(ctx context.Context, chatCtx *chatContext, st
 		CallsReported: true,
 		Step:          step,
 		TurnID:        chatCtx.turnID,
+		OwnKey:        a.ownKey(chatCtx.connection),
 	}
 	u.ReasoningEffort = chatCtx.meteredReasoningEffort()
 	// The calls are marked metered above, so this Record must not fail because Stop or a

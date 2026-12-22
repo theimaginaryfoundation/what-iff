@@ -1661,7 +1661,7 @@ export interface paths {
         head?: never;
         /**
          * Update a channel binding
-         * @description Repointing to a thread that is not sandboxed needs `allow_unrestricted`; the acknowledgement is only recorded while the thread is not sandboxed.
+         * @description Repointing (`chat_id`) to a thread that is not sandboxed needs `allow_unrestricted`; the acknowledgement is only recorded while the thread is not sandboxed. Repointing a binding that is broken because its thread was deleted also reactivates it.
          */
         patch: {
             parameters: {
@@ -2402,7 +2402,10 @@ export interface paths {
         };
         options?: never;
         head?: never;
-        /** Update a binding */
+        /**
+         * Update a binding
+         * @description Repointing (`chat_id`) to a thread that is not sandboxed needs `allow_unrestricted`; the acknowledgement is only recorded while the thread is not sandboxed. Repointing a binding that is broken because its thread was deleted also reactivates it.
+         */
         patch: {
             parameters: {
                 query?: never;
@@ -2962,7 +2965,7 @@ export interface paths {
         head?: never;
         /**
          * Update a Slack channel binding
-         * @description Repointing to a thread that is not sandboxed needs `allow_unrestricted`; the acknowledgement is only recorded while the thread is not sandboxed.
+         * @description Repointing (`chat_id`) to a thread that is not sandboxed needs `allow_unrestricted`; the acknowledgement is only recorded while the thread is not sandboxed. Repointing a binding that is broken because its thread was deleted also reactivates it.
          */
         patch: {
             parameters: {

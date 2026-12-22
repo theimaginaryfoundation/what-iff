@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/theimaginaryfoundation/what-iff/internal/discordrelay"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 )
 
@@ -109,6 +110,31 @@ func TestRepointingToASandboxedThreadResetsAnEarlierAcknowledgement(t *testing.T
 	require.Len(t, store.patched, 1)
 	require.NotNil(t, store.patched[0].AllowUnrestricted)
 	assert.False(t, *store.patched[0].AllowUnrestricted)
+	assert.Nil(t, store.patched[0].Status, "a binding that isn't broken keeps its status")
+}
+
+// #492: a move is the way out of a binding broken because its thread was deleted; broken for
+// another reason, it stays broken with that reason.
+func TestMovingReconnectsOnlyABindingWhoseThreadWasDeleted(t *testing.T) {
+	bindingID, target := uuid.New(), uuid.New()
+	deleted, lost := discordrelay.ThreadDeletedError, "The bot can no longer post in this channel."
+	store := &stubStore{
+		existing:    &models.DiscordBinding{ID: bindingID, ChatID: uuid.New(), Status: models.DiscordBindingBroken, LastError: &deleted},
+		unsandboxed: map[uuid.UUID]bool{},
+	}
+	path := "/bindings/" + bindingID.String()
+	rec := serve(t, newHandler(store, &stubDiscord{}), http.MethodPatch, path, map[string]any{"chat_id": target})
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.NotNil(t, store.patched[0].Status)
+	assert.Equal(t, models.DiscordBindingActive, *store.patched[0].Status)
+	require.NotNil(t, store.patched[0].LastError)
+	assert.Empty(t, *store.patched[0].LastError)
+
+	store.existing.LastError = &lost
+	rec = serve(t, newHandler(store, &stubDiscord{}), http.MethodPatch, path, map[string]any{"chat_id": target})
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.Nil(t, store.patched[1].Status, "lost access is not fixed by a new thread")
+	assert.Nil(t, store.patched[1].LastError)
 }
 
 func TestAcknowledgingTheCurrentThreadAloneWorksOnlyWhileItIsNotSandboxed(t *testing.T) {

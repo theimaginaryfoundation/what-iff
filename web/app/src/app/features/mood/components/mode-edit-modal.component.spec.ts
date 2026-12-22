@@ -103,5 +103,13 @@ describe('ModeEditModalComponent', () => {
 
         fixture.componentInstance.onEscape();
         expect(dismissRequestedCount).toBe(2);
+
+        // A dialog stacked above the editor (it calls preventDefault) keeps its Escape to itself.
+        const handled = new KeyboardEvent('keydown', { key: 'Escape', cancelable: true });
+        handled.preventDefault();
+        document.dispatchEvent(handled);
+        expect(dismissRequestedCount).toBe(2);
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+        expect(dismissRequestedCount).toBe(3);
     });
 });

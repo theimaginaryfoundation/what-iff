@@ -213,8 +213,10 @@ export class RitualsPageComponent implements OnInit {
     this.closeEditor();
   }
 
-  @HostListener('document:keydown.escape')
-  onEscape(): void {
+  /** Escape closes the editor, unless a dialog opened above it already took that press. */
+  @HostListener('document:keydown.escape', ['$event'])
+  onEscape(event?: Event): void {
+    if (event?.defaultPrevented) return;
     if (this.editorOpen()) {
       void this.requestCloseEditor();
     }

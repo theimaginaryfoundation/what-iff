@@ -1,12 +1,13 @@
 import { Component, input, output, ChangeDetectionStrategy } from '@angular/core';
 
 import { ModeCardComponent } from './mode-card.component';
+import { MarketplaceBrowseLinkComponent } from '../../../extensions/marketplace-browse-link.component';
 import { ModeCardVm, ModePersonalityVm } from '../helpers/mode-vm.helpers';
 
 @Component({
   selector: 'app-mode-grid',
   standalone: true,
-  imports: [ModeCardComponent],
+  imports: [ModeCardComponent, MarketplaceBrowseLinkComponent],
   templateUrl: './mode-grid.component.html',
   changeDetection: ChangeDetectionStrategy.Eager,
   styleUrls: ['./mode-grid.component.scss'],

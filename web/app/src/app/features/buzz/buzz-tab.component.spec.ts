@@ -439,6 +439,22 @@ describe('BuzzTabComponent', () => {
   });
 
   describe('a binding', () => {
+    // #492: the error says to connect the channel to another thread, so that has to be possible here.
+    it('moves a broken binding to another thread, for the persona whose identity joined the community', async () => {
+      const deleted = 'The relay thread was deleted. Connect this channel to another thread.';
+      const { click, q, refresh, root } = await create({ bindings: [{ ...binding, status: 'broken', last_error: deleted }] });
+      buzz['updateBinding'].mockReturnValueOnce(of({ ...binding, chat_id: 'chat-safe', status: 'active', last_error: null }));
+      await click('buzz-binding-move');
+      const select = q<HTMLSelectElement>('buzz-binding-move-select')!;
+      select.value = 'chat-safe';
+      select.dispatchEvent(new Event('change'));
+      await refresh();
+      await click('buzz-binding-move-confirm');
+      expect(buzz['updateBinding']).toHaveBeenCalledWith('b1', { chat_id: 'chat-safe' });
+      expect(root.querySelector('a[href="/chat/chat-safe"]')).not.toBeNull();
+      expect(root.textContent).not.toContain(deleted);
+    });
+
     it('toggles mentions and answering other agents, which starts off', async () => {
       const { tick, q, root } = await create();
       expect(q<HTMLInputElement>('buzz-binding-agents')!.checked).toBe(false);

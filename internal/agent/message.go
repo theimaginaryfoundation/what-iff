@@ -3410,6 +3410,7 @@ func (a *Agent) postMessageProcessing(ctx context.Context, userID uuid.UUID, cha
 			Tokens:     chatMessage.Tokens,
 			MessageID:  messageID,
 			Source:     metering.TurnSourceFromContext(ctx),
+			OwnKey:     a.ownKey(chatCtx.connection),
 		}))
 
 		if usage, ok := a.webSearchUsage(userID, chatMessage.ChatID, chatCtx, actionType); ok {
@@ -4020,6 +4021,7 @@ func (a *Agent) recordCancelledChatUsage(
 		Model:      chatCtx.model,
 		ChatID:     userMessage.ChatID.String(),
 		Tokens:     inputTokens,
+		OwnKey:     a.ownKey(chatCtx.connection),
 		Metadata:   metadata,
 	})
 	if chatCtx.turnSettings.Advanced() {
