@@ -19608,6 +19608,8 @@ export interface components {
             keys_from: "deployment" | "account";
             /** @description Providers the account has a key for right now, in provider order. Empty when none. */
             providers: components["schemas"]["ModelProvider"][];
+            /** @description How many connections of its own the account has (Custom, Ollama, LM Studio and the like). A key for a built-in provider is listed in `providers` instead, and is not counted here. */
+            connections: number;
             /** @description Whether an account may choose a provider's address (Custom, or a server on the same computer) when adding a connection. */
             custom_addresses: boolean;
         };

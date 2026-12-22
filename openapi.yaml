@@ -14865,7 +14865,7 @@ components:
       enum: [openai, anthropic, zai, google, mistral, deepseek, qwen, xiaomi]
     ProviderAccess:
       type: object
-      required: [keys_from, providers, custom_addresses]
+      required: [keys_from, providers, connections, custom_addresses]
       properties:
         keys_from:
           type: string
@@ -14876,6 +14876,13 @@ components:
           description: Providers the account has a key for right now, in provider order. Empty when none.
           items:
             $ref: '#/components/schemas/ModelProvider'
+        connections:
+          type: integer
+          minimum: 0
+          description: >-
+            How many connections of its own the account has (Custom, Ollama, LM Studio
+            and the like). A key for a built-in provider is listed in `providers`
+            instead, and is not counted here.
         custom_addresses:
           type: boolean
           description: >-

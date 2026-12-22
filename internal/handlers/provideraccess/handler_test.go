@@ -7,10 +7,12 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/gorilla/mux"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
 
+	"github.com/theimaginaryfoundation/what-iff/internal/middleware"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"github.com/theimaginaryfoundation/what-iff/internal/providerconnections"
 	"github.com/theimaginaryfoundation/what-iff/internal/providerkeys"
@@ -24,12 +26,20 @@ func (a accountResolver) Key(_ context.Context, p models.ModelProvider) string {
 func (accountResolver) Configured(models.ModelProvider) bool                   { return true }
 func (accountResolver) AccountsSupplyKeys() bool                               { return true }
 
-func get(t *testing.T, resolver providerkeys.Resolver) (models.ProviderAccess, string) {
+// connectionList answers List with its connections, for any account.
+type connectionList []providerconnections.Connection
+
+func (c connectionList) List(context.Context, uuid.UUID) ([]providerconnections.Connection, error) {
+	return c, nil
+}
+
+func get(t *testing.T, resolver providerkeys.Resolver, connections ...providerconnections.Connection) (models.ProviderAccess, string) {
 	t.Helper()
 	router := mux.NewRouter()
-	NewHandler(resolver, zap.NewNop()).RegisterRoutes(router)
+	NewHandler(resolver, connectionList(connections), zap.NewNop()).RegisterRoutes(router)
 	rec := httptest.NewRecorder()
-	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/provider-access", nil))
+	req := httptest.NewRequest(http.MethodGet, "/provider-access", nil)
+	router.ServeHTTP(rec, req.WithContext(middleware.ContextWithUser(req.Context(), uuid.New(), "")))
 	require.Equal(t, http.StatusOK, rec.Code)
 	var got models.ProviderAccess
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
@@ -65,7 +75,20 @@ func TestAccountKeys(t *testing.T) {
 // can treat it as "nothing set up" without a special case.
 func TestNoKeysIsAnEmptyList(t *testing.T) {
 	_, body := get(t, accountResolver{})
-	require.JSONEq(t, `{"keys_from":"account","providers":[],"custom_addresses":true}`, body)
+	require.JSONEq(t, `{"keys_from":"account","providers":[],"connections":0,"custom_addresses":true}`, body)
+}
+
+// A connection of the account's own (Custom, Ollama, LM Studio) is counted, so an
+// account with only one is not taken for one with nothing set up. A built-in
+// provider's key is in providers instead, and is not counted twice.
+func TestTheAccountsOwnConnectionsAreCounted(t *testing.T) {
+	got, _ := get(t, accountResolver{models.ModelProviderOpenAI: "sk-account-openai"},
+		providerconnections.Connection{Preset: "openai", Builtin: true},
+		providerconnections.Connection{Preset: "custom", Name: "Home GPU box"},
+		providerconnections.Connection{Preset: "ollama", Name: "Ollama"},
+	)
+	require.Equal(t, []models.ModelProvider{models.ModelProviderOpenAI}, got.Providers)
+	require.Equal(t, 2, got.Connections)
 }
 
 // Whether accounts may choose a provider's address is the deployment's to
