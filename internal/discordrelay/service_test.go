@@ -36,6 +36,8 @@ type fakeStore struct {
 	withdrawn  []uuid.UUID // bindings whose "not sandboxed" acknowledgement was withdrawn
 	recorded   int         // links recorded, for their created_at order
 	renames    []string    // "botID/channelID=name"
+	peers      []models.DiscordMentionable
+	rosterErr  error // returned by RecentDiscordSpeakers and DiscordPeerBots
 }
 
 func newFakeStore(owner uuid.UUID) *fakeStore {
@@ -137,6 +139,28 @@ func (f *fakeStore) LastInboundDiscordLink(_ context.Context, bindingID uuid.UUI
 	}
 	c := *newest
 	return &c, nil
+}
+
+func (f *fakeStore) RecentDiscordSpeakers(_ context.Context, bindingID uuid.UUID, since time.Time) ([]models.DiscordMentionable, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.rosterErr != nil {
+		return nil, f.rosterErr
+	}
+	var out []models.DiscordMentionable
+	for _, l := range f.links {
+		m := models.DiscordMentionable{UserID: l.AuthorID, Name: l.AuthorName, Bot: l.AgentDepth > 0}
+		if l.Direction == "inbound" && l.BindingID == bindingID && l.CreatedAt.After(since) && !slices.Contains(out, m) {
+			out = append(out, m)
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeStore) DiscordPeerBots(context.Context, uuid.UUID) ([]models.DiscordMentionable, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.peers, f.rosterErr
 }
 
 func (f *fakeStore) ListDiscordBindings(_ context.Context, userID uuid.UUID) ([]models.DiscordBinding, error) {
@@ -326,6 +350,7 @@ type fakeDiscord struct {
 	errs    []error    // returned by successive Post calls, then nil
 	partial int        // on an erroring call, how many parts "went out" first
 	files   [][]string // per Post call: "name:bytes" of each file sent with it
+	pinged  [][]string // per Post call: the user ids it may notify
 }
 
 func (d *fakeDiscord) Identify(context.Context, string) (BotIdentity, error) {
@@ -337,9 +362,10 @@ func (d *fakeDiscord) Channels(context.Context, string, string) ([]Channel, erro
 }
 func (d *fakeDiscord) SetProfile(context.Context, string, string, string) error { return nil }
 
-func (d *fakeDiscord) Post(_ context.Context, _, channel, replyTo string, parts []string, files []File) ([]string, error) {
+func (d *fakeDiscord) Post(_ context.Context, _, channel, replyTo string, parts []string, files []File, mentions []string) ([]string, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	d.pinged = append(d.pinged, mentions)
 	var sent []string
 	for _, f := range files {
 		data, _ := io.ReadAll(f.Reader)
@@ -616,8 +642,8 @@ func TestAnAlreadySentReplyIsNotPostedAgain(t *testing.T) {
 	replyID := uuid.New()
 	h.store.messages[replyID] = &models.ChatMessage{ID: replyID, Message: "x"}
 
-	h.svc.post(h.ctx, *h.target, replyID, "c", "", nil)
-	h.svc.post(h.ctx, *h.target, replyID, "c", "", nil)
+	h.svc.post(h.ctx, *h.target, replyhook.Event{MessageID: replyID}, "c", "", nil)
+	h.svc.post(h.ctx, *h.target, replyhook.Event{MessageID: replyID}, "c", "", nil)
 	assert.Len(t, h.discord.allPosts(), 1)
 }
 
@@ -632,7 +658,7 @@ func TestTransientPostErrorsAreRetriedFromWhereTheyStopped(t *testing.T) {
 	h.discord.errs = []error{errors.New("502")}
 	h.discord.partial = 1
 
-	h.svc.post(h.ctx, *h.target, replyID, "c", "m1", nil)
+	h.svc.post(h.ctx, *h.target, replyhook.Event{MessageID: replyID}, "c", "m1", nil)
 
 	posts := h.discord.allPosts()
 	require.Len(t, posts, 2)
@@ -648,14 +674,14 @@ func TestAnInvalidTokenMarksTheBotAndNoAccessMarksTheBinding(t *testing.T) {
 	h.store.messages[replyID] = &models.ChatMessage{ID: replyID, Message: "x"}
 
 	h.discord.errs = []error{ErrInvalidToken}
-	h.svc.post(h.ctx, *h.target, replyID, "c", "", nil)
+	h.svc.post(h.ctx, *h.target, replyhook.Event{MessageID: replyID}, "c", "", nil)
 	assert.Equal(t, models.DiscordBotInvalidToken, h.store.botStatus[h.target.Bot.ID])
 	assert.Equal(t, models.DiscordLinkFailed, h.store.outbound()[0].Status)
 
 	other := uuid.New()
 	h.store.messages[other] = &models.ChatMessage{ID: other, Message: "y"}
 	h.discord.errs = []error{ErrNoAccess}
-	h.svc.post(h.ctx, *h.target, other, "c", "", nil)
+	h.svc.post(h.ctx, *h.target, replyhook.Event{MessageID: other}, "c", "", nil)
 	assert.Equal(t, models.DiscordBindingBroken, h.store.bindStatus[h.target.Binding.ID])
 }
 

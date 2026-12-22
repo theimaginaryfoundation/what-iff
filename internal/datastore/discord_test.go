@@ -499,3 +499,62 @@ func TestDiscordBatchLinksLoopDepthAndRenames(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, got.AnswerAgents)
 }
+
+func TestDiscordSpeakersAndPeerBots(t *testing.T) {
+	f := newDiscordFixture(t)
+	ctx := context.Background()
+	bot := f.bot(t)
+	b := f.binding(t, bot.ID, "c1")
+	elsewhere := f.binding(t, bot.ID, "c2")
+
+	for _, in := range []models.DiscordInbound{
+		{BindingID: b.ID, DiscordMessageID: "m1", AuthorID: "222", AuthorName: "alice"},
+		{BindingID: b.ID, DiscordMessageID: "m2", AuthorID: "333", AuthorName: "botty", AgentDepth: 1},
+		{BindingID: b.ID, DiscordMessageID: "m3", AuthorID: "222", AuthorName: "alice2"},
+		{BindingID: elsewhere.ID, DiscordMessageID: "m4", AuthorID: "444", AuthorName: "carol"},
+	} {
+		_, _, err := f.ds.RecordInboundDiscordMessage(ctx, in)
+		require.NoError(t, err)
+		time.Sleep(2 * time.Millisecond) // distinct created_at
+	}
+	who, err := f.ds.RecentDiscordSpeakers(ctx, b.ID, time.Now().Add(-time.Hour))
+	require.NoError(t, err)
+	assert.Equal(t, []models.DiscordMentionable{{UserID: "222", Name: "alice2"}, {UserID: "333", Name: "botty", Bot: true}}, who,
+		"each once, under the latest name, from this channel only")
+	who, err = f.ds.RecentDiscordSpeakers(ctx, b.ID, time.Now().Add(time.Hour))
+	require.NoError(t, err)
+	assert.Empty(t, who)
+
+	// Another account's bot in the same channel.
+	persona, chatID := uuid.New(), uuid.New()
+	createTestPersonality(t, f.ds, persona, f.other)
+	createTestChat(t, f.ds, chatID, f.other)
+	peer, err := f.ds.CreateDiscordBot(ctx, f.other, models.DiscordBotCreate{
+		PersonalityID: persona, ApplicationID: "app2", BotUserID: "999", BotUsername: "magpie", Token: "t"})
+	require.NoError(t, err)
+	pb, err := f.ds.CreateDiscordBinding(ctx, f.other, peer.ID, models.DiscordBindingCreate{
+		ChatID: chatID, GuildID: "g", ChannelID: "c1", InboundEnabled: true})
+	require.NoError(t, err)
+
+	peers := func(id uuid.UUID) []models.DiscordMentionable {
+		got, err := f.ds.DiscordPeerBots(ctx, id)
+		require.NoError(t, err)
+		return got
+	}
+	patch := func(p models.DiscordBindingPatch) {
+		_, err := f.ds.UpdateDiscordBinding(ctx, f.other, pb.ID, p)
+		require.NoError(t, err)
+	}
+	assert.Empty(t, peers(b.ID), "a bot that does not answer bots is left out")
+	yes := true
+	patch(models.DiscordBindingPatch{AnswerAgents: &yes})
+	assert.Equal(t, []models.DiscordMentionable{{UserID: "999", Name: "magpie", Bot: true}}, peers(b.ID))
+	assert.Empty(t, peers(elsewhere.ID), "only in the same channel")
+
+	deny := []string{"111"}
+	patch(models.DiscordBindingPatch{DenyUserIDs: &deny})
+	assert.Empty(t, peers(b.ID), "it would not answer this bot")
+
+	_, err = f.ds.DiscordPeerBots(ctx, uuid.New())
+	assert.ErrorIs(t, err, ErrDiscordBindingNotFound)
+}

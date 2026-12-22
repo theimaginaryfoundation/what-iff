@@ -1,6 +1,7 @@
 package datastore
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -569,6 +570,82 @@ func (d *Datastore) LastInboundDiscordLink(ctx context.Context, bindingID uuid.U
 		return nil, fmt.Errorf("last inbound discord link: %w", err)
 	}
 	return discordLinkModel(row, bindingID), nil
+}
+
+// maxDiscordSpeakerLinks bounds how many inbound links RecentDiscordSpeakers reads.
+const maxDiscordSpeakerLinks = 500
+
+// RecentDiscordSpeakers lists the authors of the binding's inbound messages since a time, the
+// latest first, each once under the name they last used. One whose messages count as agent turns
+// (agent_depth) is a bot.
+func (d *Datastore) RecentDiscordSpeakers(ctx context.Context, bindingID uuid.UUID, since time.Time) ([]models.DiscordMentionable, error) {
+	rows, err := d.dbClient.DiscordMessageLink.Query().
+		Where(
+			discordmessagelink.CreatedAtGT(since),
+			discordmessagelink.HasBindingWith(discordbinding.ID(bindingID)),
+			discordmessagelink.DirectionEQ(discordmessagelink.DirectionInbound),
+			discordmessagelink.AuthorIDNEQ(""),
+		).
+		Order(ent.Desc(discordmessagelink.FieldCreatedAt)).
+		Limit(maxDiscordSpeakerLinks).
+		All(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("recent discord speakers: %w", err)
+	}
+	var out []models.DiscordMentionable
+	seen := map[string]bool{}
+	for _, r := range rows {
+		if seen[r.AuthorID] {
+			continue
+		}
+		seen[r.AuthorID] = true
+		out = append(out, models.DiscordMentionable{UserID: r.AuthorID, Name: r.AuthorName, Bot: r.AgentDepth > 0})
+	}
+	return out, nil
+}
+
+// DiscordPeerBots lists the other personas' bots, of any account, that would answer the
+// binding's bot if it tagged them in the binding's channel: active, answering tags and other
+// bots there, and not excluding it by their allow and deny lists. Only what everyone in the
+// channel sees of them (user id and username) is returned, by name.
+func (d *Datastore) DiscordPeerBots(ctx context.Context, bindingID uuid.UUID) ([]models.DiscordMentionable, error) {
+	own, err := d.dbClient.DiscordBinding.Query().Where(discordbinding.ID(bindingID)).WithBot().Only(ctx)
+	if err != nil {
+		if ent.IsNotFound(err) {
+			return nil, ErrDiscordBindingNotFound
+		}
+		return nil, fmt.Errorf("discord peer bots: %w", err)
+	}
+	if own.Edges.Bot == nil {
+		return nil, ErrDiscordBindingNotFound
+	}
+	self := own.Edges.Bot.BotUserID
+	rows, err := d.dbClient.DiscordBinding.Query().
+		Where(
+			discordbinding.IDNEQ(bindingID),
+			discordbinding.ChannelID(own.ChannelID),
+			discordbinding.StatusEQ(discordbinding.StatusActive),
+			discordbinding.InboundEnabled(true),
+			discordbinding.AnswerAgents(true),
+			discordbinding.HasBotWith(discordbot.StatusEQ(discordbot.StatusActive)),
+		).
+		WithBot().
+		All(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("discord peer bots: %w", err)
+	}
+	var out []models.DiscordMentionable
+	for _, r := range rows {
+		if r.Edges.Bot == nil || r.Edges.Bot.BotUsername == "" || slices.Contains(r.DenyUserIds, self) ||
+			(len(r.AllowUserIds) > 0 && !slices.Contains(r.AllowUserIds, self)) {
+			continue
+		}
+		out = append(out, models.DiscordMentionable{UserID: r.Edges.Bot.BotUserID, Name: r.Edges.Bot.BotUsername, Bot: true})
+	}
+	slices.SortFunc(out, func(a, b models.DiscordMentionable) int {
+		return cmp.Or(strings.Compare(a.Name, b.Name), strings.Compare(a.UserID, b.UserID))
+	})
+	return out, nil
 }
 
 // StartOutboundDiscordLink records that a reply is being posted to a binding. If

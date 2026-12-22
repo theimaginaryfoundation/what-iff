@@ -293,7 +293,7 @@ interface AccessDraft {
                     </label>
                     <label
                       class="inline-flex items-center gap-2 text-xs text-gray-700 dark:text-gray-300"
-                      title="Off by default. Bots may tag the persona a few times in a row, then a person has to speak again."
+                      title="Off by default. Lets the persona and other bots tag each other. After a few turns in a row, a person has to speak again."
                     >
                       <ui-checkbox
                         [checked]="b.answer_agents"

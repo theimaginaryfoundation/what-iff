@@ -23,6 +23,10 @@ type Store interface {
 	AttachDiscordLinkMessage(ctx context.Context, linkID, chatMessageID uuid.UUID) error
 	DeleteDiscordLink(ctx context.Context, linkID uuid.UUID) error
 	FindInboundDiscordLink(ctx context.Context, chatMessageID uuid.UUID) (*models.DiscordMessageLink, error)
+	// RecentDiscordSpeakers and DiscordPeerBots are who a reply may tag (mentions.go): the authors
+	// the binding answered since a time, and the other personas' bots that would answer a tag there.
+	RecentDiscordSpeakers(ctx context.Context, bindingID uuid.UUID, since time.Time) ([]models.DiscordMentionable, error)
+	DiscordPeerBots(ctx context.Context, bindingID uuid.UUID) ([]models.DiscordMentionable, error)
 	StartOutboundDiscordLink(ctx context.Context, bindingID, chatMessageID uuid.UUID, channelID string, replyTo *uuid.UUID) (*models.DiscordMessageLink, bool, error)
 	FinishOutboundDiscordLink(ctx context.Context, linkID uuid.UUID, postedIDs []string, postErr error) error
 	ConsumeDiscordPendingPosts(ctx context.Context, userID, chatID uuid.UUID) ([]uuid.UUID, error)
@@ -320,16 +324,25 @@ func (s *Service) OnReply(ctx context.Context, ev replyhook.Event) {
 		if err != nil || target.Bot.OwnerID != ev.UserID {
 			continue
 		}
-		s.post(ctx, *target, ev.MessageID, target.Binding.ChannelID, "", nil)
+		s.post(ctx, *target, ev, target.Binding.ChannelID, "", nil)
 	}
 }
 
 // post sends one saved reply to a channel, at most once (the outbound link is the
 // record), retrying transient failures and marking the bot or binding when
-// Discord says the token or channel is no longer usable.
-func (s *Service) post(ctx context.Context, target models.DiscordBindingTarget, messageID uuid.UUID, channelID, replyTo string, replyToLink *uuid.UUID) {
+// Discord says the token or channel is no longer usable. answered is the inbound message the
+// reply answers (nil: none).
+//
+// Only a reply written in the binding's own relay thread can tag anyone. One posted from another
+// thread (post_to_discord) notifies nobody, so text injected there cannot make the persona ping
+// a channel's people.
+func (s *Service) post(ctx context.Context, target models.DiscordBindingTarget, ev replyhook.Event, channelID, replyTo string, answered *models.DiscordMessageLink) {
 	s.defaults()
-	b, bot := target.Binding, target.Bot
+	b, bot, messageID := target.Binding, target.Bot, ev.MessageID
+	var replyToLink *uuid.UUID
+	if answered != nil {
+		replyToLink = &answered.ID
+	}
 	log := s.Logger.With(zap.String("binding_id", b.ID.String()), zap.String("message_id", messageID.String()))
 
 	link, created, err := s.Store.StartOutboundDiscordLink(ctx, b.ID, messageID, channelID, replyToLink)
@@ -346,7 +359,11 @@ func (s *Service) post(ctx context.Context, target models.DiscordBindingTarget, 
 		_ = s.Store.FinishOutboundDiscordLink(ctx, link.ID, nil, err)
 		return
 	}
-	parts := SplitForDiscord(reply.Message)
+	text, mentions := reply.Message, []string(nil)
+	if ev.ChatID == b.ChatID && strings.Contains(text, "@") {
+		text, mentions = resolveMentions(text, s.roster(ctx, b, bot.BotUserID, answered), models.DiscordMaxMentions)
+	}
+	parts := SplitForDiscord(text)
 	files, skipped := s.loadReplyFiles(ctx, reply)
 	if len(skipped) > 0 {
 		parts = withNote(parts, skippedNote(skipped))
@@ -364,7 +381,7 @@ func (s *Service) post(ctx context.Context, target models.DiscordBindingTarget, 
 	backoff := s.RetryBackoff
 	for attempt := 0; ; attempt++ {
 		var posted []string
-		posted, err = s.Discord.Post(ctx, bot.Token, channelID, replyTo, parts[len(ids):], toFiles(files))
+		posted, err = s.Discord.Post(ctx, bot.Token, channelID, replyTo, parts[len(ids):], toFiles(files), mentions)
 		ids = append(ids, posted...)
 		if errors.Is(err, ErrNoAccess) && len(files) > 0 && len(ids) < len(parts) {
 			// Missing the Attach Files permission is common and does not stop
@@ -416,8 +433,7 @@ func (s *Service) postInboundReply(ctx context.Context, inbound *models.DiscordM
 		if channel == "" {
 			channel = target.Binding.ChannelID
 		}
-		linkID := inbound.ID
-		s.post(ctx, *target, ev.MessageID, channel, replyTo, &linkID)
+		s.post(ctx, *target, ev, channel, replyTo, inbound)
 		postedTo[target.Binding.ID] = true
 	}
 	s.release(*ev.TriggerMessageID)
@@ -438,7 +454,7 @@ func (s *Service) takeOrphan(messageID uuid.UUID) (replyhook.Event, bool) {
 
 // notice posts a short reply to the triggering message; failures are ignored.
 func (s *Service) notice(ctx context.Context, token, channelID, replyTo, text string) {
-	if _, err := s.Discord.Post(ctx, token, channelID, replyTo, []string{text}, nil); err != nil {
+	if _, err := s.Discord.Post(ctx, token, channelID, replyTo, []string{text}, nil, nil); err != nil {
 		s.Logger.Debug("discord relay: notice failed", zap.Error(err))
 	}
 }

@@ -21028,7 +21028,7 @@ export interface components {
             allow_user_ids: string[];
             /** @description Discord user ids that may never tag the bot; deny always wins */
             deny_user_ids: string[];
-            /** @description Let other bots (other personas' among them) start turns. Off by default; the relay's loop guard caps consecutive bot-started turns and asks the persona to wrap up near the cap (ADR 0x031). */
+            /** @description Let other bots (other personas' among them) start turns, and let the persona tag them. Off by default; the relay's loop guard caps consecutive bot-started turns and asks the persona to wrap up near the cap (ADR 0x031). */
             answer_agents: boolean;
             /** @description The owner's acknowledgement that the bound thread is not sandboxed, so it can read the account. Without it the relay answers only sandboxed threads. */
             allow_unrestricted: boolean;

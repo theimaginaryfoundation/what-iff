@@ -189,3 +189,16 @@ const (
 	DiscordPostFromComposer DiscordPendingPostSource = "composer"
 	DiscordPostFromTool     DiscordPendingPostSource = "tool"
 )
+
+// DiscordMentionable is someone a persona may tag in a bound channel: a person or bot it
+// answered there, or another persona's bot.
+type DiscordMentionable struct {
+	UserID string
+	// Name is their display name when they last spoke, or the bot's username.
+	Name string
+	Bot  bool
+}
+
+// DiscordMaxMentions is how many people and bots one reply may notify in Discord, besides the
+// author it replies to.
+const DiscordMaxMentions = 3

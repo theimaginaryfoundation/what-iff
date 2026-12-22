@@ -58,7 +58,12 @@ Nothing writes a separate "Discord version" of a reply.
 | Any thread of a persona with a bot | Only when the agent calls `post_to_discord` |
 
 - `post_to_discord(channel)` takes no text: it marks the reply being written, and the finished reply is posted as written. It is offered only when the persona's bot has an active binding, and its channels are listed in the agent's instructions, so the model cannot invent a destination. A sandboxed thread may post only to its own channel and never learns the owner's other channels.
-- Posts go out as the bot through the REST API with `allowed_mentions: {"parse": [], "replied_user": true}`: model output can never ping `@everyone`, roles or users.
+- Posts go out as the bot through the REST API with `allowed_mentions: {"parse": [], "replied_user": true, "users": [...]}`: model output can never ping `@everyone` or roles, and pings a user only as follows.
+- **Tagging by name.** The persona writes `@name`; the relay turns it into a mention when it names exactly one person who tagged the persona in that channel in the last 7 days, or, where the binding has `answer_agents`, another persona's bot that would answer it there (whoever owns that bot; only its Discord username and id are used).
+  At most 3 are notified per reply, the lists of §6 apply, and a name two users share tags nobody, so copying a name cannot take someone's tags.
+  Only a reply written in the binding's own relay thread can tag; one posted from another thread with `post_to_discord` notifies nobody.
+  The last reply the loop guard allows in an exchange tags no bot.
+  The persona is told the rule and the channel's other bots, not who is there: a changing list would break the prompt cache.
 - Replies are split at 2000 characters on paragraph, then line boundaries, never inside a code block; Markdown tables become code blocks. Files saved with the reply are uploaded within Discord's limits, and anything left out is named in a note.
 - Only files the reply produced are posted with it. A file a tool merely fetched for the model to look at (`find_context`'s fetch mode) is marked context-only: the reply shows it in the app as a reference row sharing the original's stored object (`file_attachments.context_only`), but the relay skips those rows, so the owner's existing files are never re-published to a channel.
 - Delivery is asynchronous through the reply hook, never delays or fails the turn, retries transient errors, and is idempotent on the link row. A rejected token marks the bot `invalid_token`; a channel the bot can no longer post to marks the binding `broken`.
@@ -107,7 +112,7 @@ A memory written from a relay thread (any thread bound to a channel, sandboxed o
 - The relay adds a websocket per bot to one API instance. At larger scale, per-bot lock keys would spread bots across instances without changing the supervisor's interface.
 - A sandboxed relay thread does not teach the persona anything outside itself: what it learns is Chat-scoped to that thread. That is the safe default, and it also means a persona gets no cross-thread memory of Discord. The owner can switch the sandbox off for a thread (and acknowledge the binding), after which its memories follow the ordinary rules: User-scoped external memories reach the owner's other chats with the provenance note and the External filter as the mitigation, not a wall.
 - The relay thread cannot read its persona's documents or the owner's files; only what is uploaded to it. Giving a relay thread chosen reference material needs a way to bring data into a sandbox on purpose, which does not exist yet.
-- `post_to_discord` is offered in the owner's ordinary chats of a persona with a bot. A prompt injection there (a fetched page, a tool result, an external memory) could ask the model to post a reply publicly. Posting is limited to the persona's bound channels, posts nothing but the reply and the files it produced, and never pings anyone; a confirmation step is a candidate follow-up.
+- `post_to_discord` is offered in the owner's ordinary chats of a persona with a bot. A prompt injection there (a fetched page, a tool result, an external memory) could ask the model to post a reply publicly. Posting is limited to the persona's bound channels, posts nothing but the reply and the files it produced, and pings nobody (§4); a confirmation step is a candidate follow-up.
 
 ## Not done yet
 

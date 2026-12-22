@@ -49,6 +49,7 @@ type discordToolStore interface {
 	ListDiscordBindingsForPersonality(ctx context.Context, userID, personalityID uuid.UUID) ([]models.DiscordBinding, error)
 	SetDiscordPendingPost(ctx context.Context, userID, bindingID, chatID uuid.UUID, source models.DiscordPendingPostSource) error
 	IsExternalRelayChat(ctx context.Context, userID, chatID uuid.UUID) (bool, error)
+	DiscordPeerBots(ctx context.Context, bindingID uuid.UUID) ([]models.DiscordMentionable, error)
 }
 
 // relayChecker tells whether a chat is a relay thread of either relay
@@ -176,8 +177,10 @@ func init() {
 				parts = append(parts, s)
 			}
 		}
-		if s := discordDeveloperContext(discordChannelsFor(context.Background(), discordToolStoreFor(a), chat), chat, discordToolAvailable(chat)); s != "" {
-			parts = append(parts, s)
+		store := discordToolStoreFor(a)
+		channels := discordChannelsFor(context.Background(), store, chat)
+		if s := discordDeveloperContext(channels, chat, discordToolAvailable(chat)); s != "" {
+			parts = append(parts, s+discordTaggingContext(context.Background(), store, channels, chat))
 		}
 		return strings.Join(parts, "\n\n")
 	}
@@ -268,6 +271,37 @@ func discordDeveloperContext(bindings []models.DiscordBinding, chat *models.Chat
 			break
 		}
 	}
+	return b.String()
+}
+
+// maxListedDiscordBots bounds the bots discordTaggingContext names.
+const maxListedDiscordBots = 10
+
+// discordTaggingContext tells the persona, in a relay thread, how to tag people and, where the
+// binding answers other bots, those bots (discordrelay's mentions.go does the tagging). It
+// changes only when a binding does, never with who speaks, so it does not break the prompt
+// cache. The bots' names are chosen by their owners, so they are cleaned like a speaker's.
+func discordTaggingContext(ctx context.Context, store discordToolStore, bindings []models.DiscordBinding, chat *models.Chat) string {
+	i := slices.IndexFunc(bindings, func(b models.DiscordBinding) bool { return chat != nil && b.ChatID == chat.ID })
+	if i < 0 {
+		return ""
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, " To notify someone there, write @ and their name exactly as it appears before their messages, like \"@alice\" (at most %d per reply; whoever you are replying to is notified already).", models.DiscordMaxMentions)
+	if !bindings[i].AnswerAgents {
+		b.WriteString(" You cannot notify other bots.")
+		return b.String()
+	}
+	b.WriteString(" You can tag another bot the same way, and it may answer you. Do it only when you want its answer: bots get a few turns with each other before a person has to speak again.")
+	peers, err := store.DiscordPeerBots(ctx, bindings[i].ID)
+	if err != nil || len(peers) == 0 {
+		return b.String()
+	}
+	names := make([]string, 0, maxListedDiscordBots)
+	for _, p := range peers[:min(len(peers), maxListedDiscordBots)] {
+		names = append(names, fmt.Sprintf("\"@%s\"", relaykit.SpeakerLabel(p.Name)))
+	}
+	b.WriteString(" Bots in that channel you can tag: " + strings.Join(names, ", ") + ".")
 	return b.String()
 }
 

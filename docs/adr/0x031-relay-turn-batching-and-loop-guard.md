@@ -132,6 +132,7 @@ They are deployment settings, not per binding, until a binding needs its own.
 - An agent past the cap is ignored silently, which can look like the persona stopped working to the agent's owner; the binding's logs say why.
 - Discord bindings carry a new column (`answer_agents`, default false), and both link tables carry `agent_depth` (default 0) with an index on (`created_at`, binding).
   Ent's auto-migration adds them; existing rows read as people.
+- In Discord a persona can also start an exchange, by tagging another bot by name (ADR 0x025 §4); in Slack and Buzz it cannot mention another agent yet.
 - The Discord gateway handles one more event type; nothing about its intents changes.
 
 ## Not done yet

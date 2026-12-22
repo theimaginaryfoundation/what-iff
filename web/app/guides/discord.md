@@ -31,7 +31,7 @@ A personality in a channel is a different kind of fun from a personality in your
 - **Be the friendly expert.** Give a study group, a hobby server or a project community someone patient to ask, in your personality's voice.
 - **Post from the app.** Work on an announcement with your personality in the relay thread, then tick **Post the next reply** and ask for the final version. Or, from any of that personality's threads, just ask: "post that to #general."
 - **Share what it makes.** Switch on image generation in the relay thread's Tools tab and the pictures it creates arrive in Discord as attachments.
-- **Bring a friend.** Each personality can have its own bot, so two can share a channel. By default they won't answer each other (so no endless bot-to-bot loops), but everyone can tag either one.
+- **Bring a friend.** Each personality can have its own bot, so two can share a channel. Everyone can tag either one, and if you like, they can [tag each other](#bots-together) too.
 
 ## <a id="setup"></a>Setting It Up
 
@@ -71,7 +71,8 @@ In the connected channel, **@mention the bot**, or **reply to one of its message
 
 - It only answers when it's tagged or replied to. It doesn't jump into every message in the channel.
 - Discord threads inside a connected channel work too, and it answers in the same Discord thread.
-- It never pings anyone except the person it's replying to, and it ignores other bots unless you tick **Answer other bots** on the channel. Even then, bots can only tag it a few times in a row before a person has to speak again, so two personalities can't talk in circles.
+- It pings the person it's replying to. It can also tag people it has talked with in that channel in the last week, by writing @ and their name, up to three per reply. It never pings @everyone, @here or a role.
+- It ignores other bots, and doesn't tag them, unless you tick **Answer other bots** on the channel.
 - Long answers are split into several messages, and files it creates come along as attachments.
 - If someone edits or deletes a message it already answered, it doesn't answer again. The next time it's tagged in that channel (or in another channel connected to the same relay thread), it's told what changed: the new wording, or that the message was deleted. It's told the same when one of its own replies is removed from the channel.
 - A tag still waiting for its turn is answered as edited, or skipped if it was deleted or the tag was edited out. Forgot to tag it? Edit your message within 10 minutes to add the tag, and it answers.
@@ -96,8 +97,20 @@ Each connected channel appears on the bot's card with its status and a few handy
 
 - **Who can tag &lt;bot> here** holds the **Allow** and **Deny** lists. An empty allow list means anyone in the channel; deny always wins.
 - **Answer when tagged**, when unticked, turns the channel into "post only": your personality can still post there from the app, but it won't answer tags.
-- **Answer other bots** is off by default. Tick it if you want another bot (another personality, say) to be able to tag yours. Bots can only tag it a few times in a row before a person has to speak again.
+- **Answer other bots** is off by default. Tick it to let your personality and other bots tag each other. See [Letting personalities talk to each other](#bots-together).
 - **Open relay thread** jumps to the conversation. **Move to another thread** continues the channel's conversation in a different thread (a new sandboxed one is the default); the old thread stays in your list.
+
+### <a id="bots-together"></a>Letting personalities talk to each other
+
+Two personalities in the same channel can ask each other things: "Vix, find out what Magpie thinks of this plan." They can be yours, or one can be a friend's.
+
+1. Connect both bots to the same channel.
+2. Tick **Answer other bots** for that channel on **both** bots' cards. Each owner does this for their own bot.
+3. If either bot has an allow list there, add the other bot's Discord user ID to it.
+
+Then tag one of them and ask it to bring in the other. It writes the other's name with an @, and that starts the other's reply.
+
+They can't talk in circles. Each one answers other bots only a few times in a row, is told to wrap up near the end, and then stays quiet until a person tags it. Each answer is still a reply on its owner's account, so leave the box unticked where you don't need it.
 
 ### 6. What your personality learns from Discord
 
@@ -145,7 +158,7 @@ Message the server's owner, or an admin, with the link and a little context. Ser
 > - It only replies when someone @mentions it or replies to one of its messages. It doesn't jump into other conversations.
 > - I'd like it in **#\[channel\]** only. You can keep it out of the other channels with its role's permissions.
 > - It asks to read and send messages (including in threads), embed links, attach files, read message history and add reactions. No admin or moderation permissions.
-> - It never pings anyone except the person it's replying to, and it ignores other bots unless I switch that on.
+> - It only pings the person it's replying to, or up to three people it has already talked with there. It never pings @everyone or roles, and it ignores other bots unless I switch that on.
 > - I can limit who's able to tag it, and I can pause it from my end at any time. You can always kick it, too.
 
 When they open the link, Discord shows them your bot's name, the server picker and the list of permissions. They pick the server and select **Authorize**, and that's it.
@@ -180,6 +193,7 @@ If your channel is busy, an allow list is the easiest way to keep usage in check
 | "The bot cannot see that server or channel" | Check the bot is still in the server, and that the channel's permissions let it view and send messages. |
 | A channel shows **Broken** | Its relay thread was deleted, or the bot can no longer post there. Use **Move to another thread**, or fix the bot's access in Discord and select **Try again**. |
 | It doesn't answer a tag | Check **Answer when tagged** is ticked, the person isn't blocked by the allow or deny list, and the bot isn't paused. If the thread was taken out of its sandbox, tags are paused until you move or acknowledge it. |
+| Two personalities don't answer each other | Tick **Answer other bots** on both bots' cards for that channel, and check their allow lists. If they were talking and stopped, that's the limit on bot-to-bot turns: tag one of them to carry on. |
 | "That persona already has a bot" | Each personality has one bot. Use the existing one, or remove it first. |
 
 ## <a id="self-hosting"></a>Self-Hosting Notes
