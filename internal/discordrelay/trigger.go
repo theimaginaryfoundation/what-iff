@@ -17,6 +17,9 @@ type InboundMessage struct {
 	ID        string
 	GuildID   string
 	ChannelID string
+	// DirectMessage: the message is in a DM with the bot (it has no server). Every message
+	// in a DM is addressed to the bot, so it needs no mention.
+	DirectMessage bool
 	// ParentChannelID is set when the message is in a Discord thread: the
 	// channel the thread belongs to. Bindings are made on channels, so a thread
 	// inherits its parent's binding.
@@ -52,15 +55,20 @@ const (
 	TriggerMention TriggerReason = "mention"
 	// TriggerReply: the message is a Discord reply to one of the bot's messages.
 	TriggerReply TriggerReason = "reply"
+	// TriggerDirectMessage: the message is in a DM with the bot.
+	TriggerDirectMessage TriggerReason = "direct_message"
 )
 
 // Triggered reports whether m tags the bot (by @mention, or by replying to one of
-// its messages). The bot's own messages and webhooks never trigger, so a persona cannot
+// its messages), or is in a DM with it. The bot's own messages and webhooks never trigger, so a persona cannot
 // answer itself. Other bots may: the binding decides (AnswerAgents), and the relay's loop
 // guard bounds the exchange.
 func Triggered(m InboundMessage, botUserID string) (TriggerReason, bool) {
 	if botUserID == "" || m.WebhookID != "" || m.AuthorID == botUserID {
 		return "", false
+	}
+	if m.DirectMessage {
+		return TriggerDirectMessage, true
 	}
 	if slices.Contains(m.MentionUserIDs, botUserID) {
 		return TriggerMention, true
@@ -93,6 +101,7 @@ const maxQuoteRunes = 500
 // the model reads:
 //
 //	alice (Discord, #general): what do you think?
+//	alice (Discord DM): what do you think?
 //
 // The bot's own mention is removed (the model knows it was addressed). When the
 // message replies to someone other than the bot, the replied-to message is quoted
@@ -104,7 +113,9 @@ func PromptText(m InboundMessage, botUserID, channelName string) string {
 		content = "(no text)"
 	}
 	where := "Discord"
-	if channelName != "" {
+	if m.DirectMessage {
+		where += " DM"
+	} else if channelName != "" {
 		where += ", #" + strings.TrimPrefix(channelName, "#")
 	}
 	author := speakerLabel(m.AuthorName)

@@ -110,10 +110,13 @@ var RelayPlatforms = []string{"Discord", "Buzz", "Slack"}
 
 // SoleRelayPlatform is the platform a memory written in a relay thread records: the only one the
 // thread is bound on, or "" when it is bound on several, since the memory cannot then be pinned to
-// the right one.
+// the right one. The owner's Discord DM thread (RelayPlatformDiscordDM) records "Discord".
 func SoleRelayPlatform(platforms []string) string {
 	if len(platforms) != 1 {
 		return ""
+	}
+	if platforms[0] == RelayPlatformDiscordDM {
+		return "Discord"
 	}
 	return platforms[0]
 }

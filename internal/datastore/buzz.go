@@ -435,6 +435,10 @@ func (d *Datastore) CreateBuzzBinding(ctx context.Context, userID, communityID u
 	if err := d.requireOwnedChat(ctx, userID, in.ChatID); err != nil {
 		return nil, err
 	}
+	// A Discord DM thread is never shared with another relay (requireThreadFreeFor).
+	if err := requireThreadFreeFor(ctx, d.dbClient, in.ChatID, false, uuid.Nil); err != nil {
+		return nil, err
+	}
 	row, err := d.dbClient.BuzzBinding.Create().
 		SetCommunityID(communityID).
 		SetChatID(in.ChatID).
@@ -519,6 +523,9 @@ func (d *Datastore) UpdateBuzzBinding(ctx context.Context, userID, id uuid.UUID,
 	}
 	if p.ChatID != nil {
 		if err := d.requireOwnedChat(ctx, userID, *p.ChatID); err != nil {
+			return nil, err
+		}
+		if err := requireThreadFreeFor(ctx, d.dbClient, *p.ChatID, false, uuid.Nil); err != nil {
 			return nil, err
 		}
 	}
@@ -1011,7 +1018,8 @@ func (d *Datastore) buzzSpeakerForTurn(ctx context.Context, userID, chatID, chat
 }
 
 // RelayPlatformForChat names the platform a relay thread is relayed from ("Discord", "Buzz",
-// "Slack"), or "" for an ordinary chat: the first of RelayPlatformsForChat.
+// "Slack", or "Discord DM" for the owner's own DMs with a bot), or "" for an ordinary chat: the
+// first of RelayPlatformsForChat.
 func (d *Datastore) RelayPlatformForChat(ctx context.Context, userID, chatID uuid.UUID) (string, error) {
 	platforms, err := d.RelayPlatformsForChat(ctx, userID, chatID)
 	if err != nil || len(platforms) == 0 {
@@ -1021,7 +1029,8 @@ func (d *Datastore) RelayPlatformForChat(ctx context.Context, userID, chatID uui
 }
 
 // RelayPlatformsForChat names every platform a relay thread is relayed from, in the order Buzz,
-// Slack, Discord; none for an ordinary chat. Nothing stops a chat being bound on more than one.
+// Slack, Discord; none for an ordinary chat. Nothing stops a chat being bound on more than one,
+// except the owner's Discord DM thread, which is never shared and is named "Discord DM" alone.
 // The first picks the wording of the memory extraction note; the memories and summary written
 // there record a platform only when there is just one (models.SoleRelayPlatform).
 func (d *Datastore) RelayPlatformsForChat(ctx context.Context, userID, chatID uuid.UUID) ([]string, error) {
@@ -1037,7 +1046,10 @@ func relayPlatformsForChat(ctx context.Context, client *ent.Client, userID, chat
 	for _, p := range []struct {
 		name  string
 		bound func(context.Context, *ent.Client, uuid.UUID, uuid.UUID) (bool, error)
-	}{{"Buzz", externalBuzzChat}, {"Slack", externalSlackChat}, {"Discord", externalDiscordChat}} {
+	}{{"Buzz", externalBuzzChat}, {"Slack", externalSlackChat}, {models.RelayPlatformDiscordDM, externalDiscordDMChat}, {"Discord", externalDiscordChat}} {
+		if p.name == "Discord" && slices.Contains(platforms, models.RelayPlatformDiscordDM) {
+			continue // a DM binding is a Discord binding too: one platform, not two
+		}
 		ok, err := p.bound(ctx, client, userID, chatID)
 		if err != nil {
 			return nil, err

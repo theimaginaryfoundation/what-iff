@@ -1205,6 +1205,9 @@ func (h *Handler) fail(w http.ResponseWriter, err error, msg string) {
 	case errors.Is(err, datastore.ErrBuzzCommunityExists):
 		handlerutils.RespondWithError(w, h.Logger, http.StatusConflict, handlerutils.CodeNotSet,
 			"That persona is already in that community.", nil)
+	case errors.Is(err, datastore.ErrDiscordDMThreadExclusive):
+		handlerutils.RespondWithError(w, h.Logger, http.StatusConflict, handlerutils.CodeNotSet,
+			"That thread holds a Discord bot's private DMs, so no channel can be connected to it. Pick another thread.", nil)
 	case errors.Is(err, datastore.ErrBuzzBindingExists):
 		handlerutils.RespondWithError(w, h.Logger, http.StatusConflict, handlerutils.CodeNotSet,
 			"That channel is already connected for this persona.", nil)

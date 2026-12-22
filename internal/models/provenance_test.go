@@ -88,4 +88,5 @@ func TestSoleRelayPlatformIsTheOnlyOne(t *testing.T) {
 	assert.Equal(t, "Slack", SoleRelayPlatform([]string{"Slack"}))
 	assert.Equal(t, "", SoleRelayPlatform([]string{"Slack", "Discord"}), "two platforms: a memory cannot be pinned to either")
 	assert.Equal(t, "", SoleRelayPlatform(nil))
+	assert.Equal(t, "Discord", SoleRelayPlatform([]string{RelayPlatformDiscordDM}), "a DM is on Discord")
 }
