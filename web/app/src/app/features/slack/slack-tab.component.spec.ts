@@ -392,6 +392,20 @@ describe('SlackTabComponent', () => {
       expect(q('slack-error')!.textContent).toContain('Slack is down.');
     });
 
+    // #492: the error says to connect the channel to another thread, so that has to be possible here.
+    it('moves a broken binding to another thread, which reconnects it', async () => {
+      const deleted = 'The relay thread was deleted. Connect this channel to another thread.';
+      const { click, choose, q } = await create({ bindings: [{ ...binding, status: 'broken', last_error: deleted }] });
+      slack['updateBinding'].mockReturnValueOnce(of({ ...binding, chat_id: 'chat-safe', status: 'active', last_error: null }));
+      await click('slack-binding-move');
+      await choose('slack-binding-move-select', 'chat-safe');
+      await click('slack-binding-move-confirm');
+      expect(slack['updateBinding']).toHaveBeenCalledWith('b1', { chat_id: 'chat-safe' });
+      expect(q<HTMLAnchorElement>('slack-binding-open-thread')!.getAttribute('href')).toBe('/chat/chat-safe');
+      expect(q('slack-binding-status')!.textContent?.trim()).toBe('Connected');
+      expect(q('slack-binding-error')).toBeNull();
+    });
+
     it('links to the relay thread and says when anyone may mention the persona', async () => {
       const { q } = await create();
       expect(q<HTMLAnchorElement>('slack-binding-open-thread')!.getAttribute('href')).toBe('/chat/chat-1');
