@@ -13,6 +13,7 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/backgroundpolicy"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"github.com/theimaginaryfoundation/what-iff/internal/providerkeys"
+	"github.com/theimaginaryfoundation/what-iff/internal/telemetry"
 )
 
 // catalogModel adds a catalog model at a price.
@@ -94,4 +95,62 @@ func TestUtilityTargetFor_DeploymentPaysForAllowedModels(t *testing.T) {
 
 	f.choose(t, models.UtilityScopeAccount, f.alice, models.UtilityRoleMemory, f.aliceModel.ID)
 	require.Equal(t, "gpt-5.1", f.target(t, alice, provider.UtilityRoleMemory).name, "nor run it on a connection")
+}
+
+// A personality never starts a role again that is off for the account it works for, whichever scope
+// switched it off.
+func TestUtilityTargetFor_PersonalityModelLeavesAnOffRoleOff(t *testing.T) {
+	t.Parallel()
+	f := newConnectionFixture(t)
+	own := f.catalogModel(t, "gpt-own", 1)
+	ctx := withPersonalityModel(apicontext.WithUserID(context.Background(), f.alice), &own.ID)
+
+	f.switchOff(t, models.UtilityScopeDeployment, uuid.Nil, models.UtilityRoleSimple)
+	_, err := f.a.utilityTargetFor(ctx, provider.UtilityRoleSimple)
+	require.ErrorIs(t, err, ErrUtilityRoleOff, "off by default here, and the account hasn't turned it on")
+
+	f.choose(t, models.UtilityScopeAccount, f.alice, models.UtilityRoleSimple, f.catalog.ID)
+	require.Equal(t, "gpt-own", f.target(t, ctx, provider.UtilityRoleSimple).name, "the account turned it on, so the personality picks its model")
+}
+
+// A job that runs as another personality uses that one's background model from the start, so for
+// recall too, which runs while the turn's context is prepared.
+func TestHandleEphemeralPrompt_RecallRunsOnTheJobPersonalitysModel(t *testing.T) {
+	t.Parallel()
+	f := newConnectionFixture(t)
+	ctx := apicontext.WithUserID(context.Background(), f.alice)
+	threads, jobs := f.catalogModel(t, "gpt-thread", 1), f.catalogModel(t, "gpt-job", 1)
+	personality := func(name string, model *uuid.UUID) *ent.Personality {
+		p, err := f.ent.Personality.Create().SetName(name).SetSystemPrompt("You are " + name).SetUserID(f.alice).SetNillableBackgroundModelID(model).Save(ctx)
+		require.NoError(t, err)
+		return p
+	}
+	thread, job, plain := personality("thread", &threads.ID), personality("job", &jobs.ID), personality("plain", nil)
+	chat, err := f.ent.Chat.Create().SetName("c").SetOwnerID(f.alice).SetModelID(f.catalog.ID).SetPersonalityID(thread.ID).Save(ctx)
+	require.NoError(t, err)
+
+	f.a.meter = &recordingMeter{} // out of credits: recall is all this looks at, so the run ends after it
+	for name, tc := range map[string]struct {
+		override *uuid.UUID
+		want     *uuid.UUID
+	}{
+		"the thread's own":         {nil, &threads.ID},
+		"the job's":                {&job.ID, &jobs.ID},
+		"a job's with none chosen": {&plain.ID, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			recalled := false
+			var got *uuid.UUID
+			f.a.testHooks.ChatTurnStore = newFakeChatTurnStore()
+			f.a.testHooks.GetMemoriesOverride = func(ctx context.Context, _, _, _ uuid.UUID, _ string) ([]string, error) {
+				recalled, got = true, personalityModelFrom(ctx)
+				return nil, nil
+			}
+			_, err := f.a.handleEphemeralPrompt(ctx, chat.ID, "hi", nil, tc.override, nil, nil,
+				models.ActionTypeJobRun, telemetry.CallPathAgentJob, ephemeralPromptOptions{})
+			require.ErrorIs(t, err, ErrQuotaExceeded)
+			require.True(t, recalled)
+			require.Equal(t, tc.want, got)
+		})
+	}
 }

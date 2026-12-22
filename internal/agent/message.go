@@ -2640,18 +2640,23 @@ func memoryToolCallsForChatContext(chatCtx *chatContext) []*models.ToolCall {
 // memoryProgress (nil-safe) shows memory retrieval in the chat job's live tool timeline; pass nil
 // when the turn has no job to report to.
 func (a *Agent) prepareChatContext(ctx context.Context, userID uuid.UUID, chatMessage *models.ChatMessage, memoryProgress *memoryLoadProgress) (*chatContext, error) {
-	return a.prepareChatContextOn(ctx, userID, chatMessage, memoryProgress, nil)
+	return a.prepareChatContextOn(ctx, userID, chatMessage, memoryProgress, nil, nil)
 }
 
 // prepareChatContextOn is prepareChatContext on model instead of the chat's own,
 // when it is given: a job that names a model runs on it, so the thread's model,
-// turned off or gone, is never checked for it.
-func (a *Agent) prepareChatContextOn(ctx context.Context, userID uuid.UUID, chatMessage *models.ChatMessage, memoryProgress *memoryLoadProgress, model *models.Model) (*chatContext, error) {
+// turned off or gone, is never checked for it. personality is the one the run speaks as, when it
+// is not the chat's: recall's background calls then run on that personality's model. The rest of
+// the override is the caller's to apply.
+func (a *Agent) prepareChatContextOn(ctx context.Context, userID uuid.UUID, chatMessage *models.ChatMessage, memoryProgress *memoryLoadProgress, model *models.Model, personality *models.Personality) (*chatContext, error) {
 	defer a.timeTurnStage(ctx, turnStagePrepareContext)()
 	// Get parent chat
 	parentChat, err := a.ds.GetChat(ctx, userID, chatMessage.ChatID)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get chat: %w", err)
+	}
+	if personality != nil {
+		parentChat.PersonalityBackgroundModelID = personality.BackgroundModelID
 	}
 	ctx = withPersonalityModel(ctx, parentChat.PersonalityBackgroundModelID)
 

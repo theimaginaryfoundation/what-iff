@@ -315,9 +315,17 @@ func (a *Agent) handleEphemeralPrompt(
 			return nil, err
 		}
 	}
+	// The job's personality is read before the context is prepared, whose recall already runs on its
+	// background model. One that can't be read leaves the thread's own.
+	var personality *models.Personality
+	if personalityOverrideID != nil {
+		if p, err := a.ds.GetPersonality(ctx, userID, *personalityOverrideID); err == nil {
+			personality = p
+		}
+	}
 	// The memory load shows live on the run's ticket, as on a user's turn.
 	// A job's context is what its parameters say: its turns retrieve at standard depth (ADR 0x056).
-	chatCtx, err := a.prepareChatContextOn(withStandardRetrieval(ctx), userID, ephemeralUserMessage, a.newMemoryLoadProgress(draftJob), model)
+	chatCtx, err := a.prepareChatContextOn(withStandardRetrieval(ctx), userID, ephemeralUserMessage, a.newMemoryLoadProgress(draftJob), model, personality)
 	if err != nil {
 		return nil, err
 	}
@@ -327,22 +335,18 @@ func (a *Agent) handleEphemeralPrompt(
 	if model != nil {
 		runChatOnModel(chatCtx.chat, model)
 	}
-	if personalityOverrideID != nil {
-		personality, err := a.ds.GetPersonality(ctx, userID, *personalityOverrideID)
-		if err == nil && personality != nil {
-			chatCtx.chat.PersonalityID = personality.ID
-			chatCtx.chat.SystemPrompt = personality.SystemPrompt
-			chatCtx.chat.PersonalityBackgroundModelID = personality.BackgroundModelID
-			if chatCtx.chat.IsSandboxed() {
-				// A sandboxed chat reads its own scratchpad for the personality, never the personality's.
-				chatCtx.chat.Scratchpad, err = a.ds.GetSandboxScratchpad(ctx, userID, chatCtx.chat.ID, personality.ID)
-				if err != nil {
-					a.logger.Warn("failed to load sandbox scratchpad for job personality", zap.Error(err))
-					chatCtx.chat.Scratchpad = ""
-				}
-			} else {
-				chatCtx.chat.Scratchpad = personality.Scratchpad
+	if personality != nil {
+		chatCtx.chat.PersonalityID = personality.ID
+		chatCtx.chat.SystemPrompt = personality.SystemPrompt
+		if chatCtx.chat.IsSandboxed() {
+			// A sandboxed chat reads its own scratchpad for the personality, never the personality's.
+			chatCtx.chat.Scratchpad, err = a.ds.GetSandboxScratchpad(ctx, userID, chatCtx.chat.ID, personality.ID)
+			if err != nil {
+				a.logger.Warn("failed to load sandbox scratchpad for job personality", zap.Error(err))
+				chatCtx.chat.Scratchpad = ""
 			}
+		} else {
+			chatCtx.chat.Scratchpad = personality.Scratchpad
 		}
 	}
 
