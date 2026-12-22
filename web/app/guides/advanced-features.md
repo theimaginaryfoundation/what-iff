@@ -67,7 +67,7 @@ If a selected mode becomes invalid (detached or deleted), auto policy can recove
 ![Mode edit form and active mode indicator in chat](images/advanced-features/advanced-5.png)
 *Mode configuration and the active-mode indicator in chat.*
 
-To see which model and mode wrote a past reply, hover over it (on a phone, tap it), then select **…**. The menu lists the **Model** and **Mode** used for that turn.
+To see which model and mode wrote a past reply, hover over it (on a phone, tap it), then select **…**. The menu shows when it was **Sent**, and the **Model** and **Mode** used for that turn.
 
 ### Recommended usage patterns
 

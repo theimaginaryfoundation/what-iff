@@ -59,7 +59,8 @@
 
 @media (pointer: coarse) {
   :root {
-    --message-actions-gap: 0;
+    // With its unit: calc() drops a plain 0.
+    --message-actions-gap: 0px;
     --message-actions-row: 2.25rem;
   }
 }

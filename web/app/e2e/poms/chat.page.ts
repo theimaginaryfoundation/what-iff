@@ -229,7 +229,18 @@ export class ChatPage {
    */
   readonly contextCostEstimate: Locator;
 
+  /**
+   * Shows the icons under a message. They take clicks only while the message is hovered or, on a
+   * touch screen, once it has been tapped; a second tap would hide them again.
+   */
+  async revealMessageActions(bubble: Locator): Promise<void> {
+    await bubble.hover();
+    const needsTap = await bubble.evaluate(el => matchMedia('(hover: none)').matches && !el.classList.contains('is-revealed'));
+    if (needsTap) await bubble.locator('.bubble__body').click();
+  }
+
   async openLastAssistantContext(): Promise<void> {
+    await this.revealMessageActions(this.lastAssistantBubble);
     await this.lastAssistantContextAction.click();
   }
 

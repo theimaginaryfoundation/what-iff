@@ -31,23 +31,28 @@ import { TooltipDirective } from '../../../../shared/ui/tooltip/tooltip.directiv
 
 let nextPanelId = 0;
 
-const MONTHS = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
-
 /**
- * "DEC 15  2:48 PM" in the browser's time zone, with the year ("DEC 15, 2025  2:48 PM") when it is not
- * this year. Empty if the date can't be read. `now` is only for tests.
+ * "DEC 15  2:48 PM" in the browser's time zone, written the way its language does (a 24-hour clock
+ * where that is usual), with the year ("DEC 15, 2025  2:48 PM") when it is not this year. Empty if the
+ * date can't be read. `now` and `locale` are only for tests.
  */
-export function formatStamp(iso: string, now: Date = new Date()): string {
+export function formatStamp(iso: string, now: Date = new Date(), locale?: string): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return '';
-  const hour = d.getHours() % 12 || 12;
-  const year = d.getFullYear() === now.getFullYear() ? '' : `, ${d.getFullYear()}`;
-  return `${MONTHS[d.getMonth()]} ${d.getDate()}${year}  ${hour}:${String(d.getMinutes()).padStart(2, '0')} ${d.getHours() < 12 ? 'AM' : 'PM'}`;
+  const year = d.getFullYear() === now.getFullYear() ? undefined : 'numeric';
+  const date = d.toLocaleDateString(locale, { month: 'short', day: 'numeric', year }).toUpperCase();
+  return `${date}  ${d.toLocaleTimeString(locale, { hour: 'numeric', minute: '2-digit' })}`;
+}
+
+/** The full date and time, down to the second and always with the year. Empty if it can't be read. */
+export function formatFullStamp(iso: string): string {
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? '' : d.toLocaleString();
 }
 
 /**
  * The row under a message. Every message gets its date, copy and bookmark; a reply also gets read
- * aloud, context and a "…" menu with the model, mode, fork and re-run. Read-aloud is handled here
+ * aloud, context and a "…" menu with the full date, model, mode, fork and re-run. Read-aloud is handled here
  * (the personality's voice when it has one, else the browser's speech synthesis); every other action
  * is emitted to the parent.
  */
@@ -74,7 +79,7 @@ export function formatStamp(iso: string, now: Date = new Date()): string {
       (keydown)="onToolbarKeydown($event)"
       (focusin)="onToolbarFocus($event)"
     >
-      <time class="bubble__stamp" [attr.datetime]="message().sent_at">{{ stamp() }}</time>
+      <time class="bubble__stamp" [attr.datetime]="message().sent_at" [uiTooltip]="fullStamp()">{{ stamp() }}</time>
       <ui-icon-button
         class="action bubble__copy"
         size="xs"
@@ -149,8 +154,12 @@ export function formatStamp(iso: string, now: Date = new Date()): string {
               [style.transform]="shiftX() ? 'translateX(' + shiftX() + 'px)' : null"
             >
               <div #panel class="more__panel" role="group" aria-label="Message details" [id]="panelId" [style.max-height.px]="maxHeight()">
-                @if (model() || mode()) {
+                @if (fullStamp() || model() || mode()) {
                   <dl class="more__details">
+                    @if (fullStamp(); as value) {
+                      <dt>Sent</dt>
+                      <dd class="bubble__sent">{{ value }}</dd>
+                    }
                     @if (model(); as value) {
                       <dt>Model</dt>
                       <dd class="bubble__model">{{ value }}</dd>
@@ -393,6 +402,8 @@ export class MessageActionsComponent {
       : this.browserSpeaking(),
   );
   readonly stamp = computed(() => formatStamp(this.message().sent_at));
+  /** In the menu of a reply, whose own date gives way to the icons on hover; on your message, its date's tooltip. */
+  readonly fullStamp = computed(() => formatFullStamp(this.message().sent_at));
 
   constructor() {
     // Keep the whole panel on screen. It opens upward and rightward from the button; where that would

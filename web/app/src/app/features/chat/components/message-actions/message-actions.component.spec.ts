@@ -3,7 +3,7 @@ import { provideZonelessChangeDetection } from '@angular/core';
 import { provideHttpClient, withXhr } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
 
-import { MessageActionsComponent, formatStamp } from './message-actions.component';
+import { MessageActionsComponent, formatFullStamp, formatStamp } from './message-actions.component';
 import { ChatMessage } from '../../../../core/models/message.model';
 import { SpeechPlayerService } from '../../../../core/services/speech-player.service';
 
@@ -133,6 +133,13 @@ describe('MessageActionsComponent', () => {
       const labels = Array.from(root().querySelectorAll('.more__panel > *'), el => el.className || el.tagName.toLowerCase());
       expect(labels).toEqual(['more__details']);
       expect(root().querySelector('.bubble__timestamp')).toBeNull();
+    });
+
+    it('gives the full date, so the menu is never empty', () => {
+      render();
+      button('bubble__more').click();
+      fixture.detectChanges();
+      expect(root().querySelector('.bubble__sent')?.textContent).toBe(new Date('2026-01-01T12:00:00Z').toLocaleString());
     });
 
     it('closes on a second click, and on Escape', () => {
@@ -282,14 +289,22 @@ describe('MessageActionsComponent', () => {
 
 describe('formatStamp', () => {
   const now = new Date(2026, 11, 20);
-  it('writes MON D  h:mm AM/PM', () => {
-    expect(formatStamp(new Date(2026, 11, 15, 14, 48).toISOString(), now)).toBe('DEC 15  2:48 PM');
-    expect(formatStamp(new Date(2026, 0, 5, 0, 5).toISOString(), now)).toBe('JAN 5  12:05 AM');
-    expect(formatStamp(new Date(2026, 5, 30, 12, 0).toISOString(), now)).toBe('JUN 30  12:00 PM');
-    expect(formatStamp(new Date(2026, 5, 30, 23, 59).toISOString(), now)).toBe('JUN 30  11:59 PM');
+  // Some engines put a narrow no-break space before AM/PM.
+  const stamp = (date: Date, locale = 'en-US') => formatStamp(date.toISOString(), now, locale).replace(/\u202f/g, ' ');
+  it('writes MON D  h:mm AM/PM in US English', () => {
+    expect(stamp(new Date(2026, 11, 15, 14, 48))).toBe('DEC 15  2:48 PM');
+    expect(stamp(new Date(2026, 0, 5, 0, 5))).toBe('JAN 5  12:05 AM');
+    expect(stamp(new Date(2026, 5, 30, 12, 0))).toBe('JUN 30  12:00 PM');
+    expect(stamp(new Date(2026, 5, 30, 23, 59))).toBe('JUN 30  11:59 PM');
   });
   it('adds the year for another year', () => {
-    expect(formatStamp(new Date(2025, 11, 15, 9, 7).toISOString(), now)).toBe('DEC 15, 2025  9:07 AM');
+    expect(stamp(new Date(2025, 11, 15, 9, 7))).toBe('DEC 15, 2025  9:07 AM');
   });
-  it('is empty for a date it cannot read', () => expect(formatStamp('not a date')).toBe(''));
+  it('follows the reader’s language, 24-hour clock included', () => {
+    expect(stamp(new Date(2026, 11, 15, 14, 48), 'en-GB')).toBe('15 DEC  14:48');
+  });
+  it('is empty for a date it cannot read', () => {
+    expect(formatStamp('not a date')).toBe('');
+    expect(formatFullStamp('not a date')).toBe('');
+  });
 });
