@@ -62,6 +62,8 @@ func toChatModel(e *ent.Chat) *models.Chat {
 		chatModel.ImportHash = &h
 	}
 	chatModel.RehydrationState = e.RehydrationState
+	chatModel.ForkedFromChatID = e.ForkedFromChatID
+	chatModel.ForkedFromMessageID = e.ForkedFromMessageID
 	chatModel.ContextScope = models.ContextScope(e.ContextScope).OrDefault()
 
 	if e.ResponseID != "" {

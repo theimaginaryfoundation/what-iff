@@ -66,6 +66,8 @@ Rather not answer? Select the **✕** in the card's header (**Dismiss without an
 
 ## <a id="approvals"></a>Approving an Action
 
+Mode and skill authoring uses the same approval cards for new configurations and changes to existing instructions or settings. An approved change can be refused if the mode or skill was edited elsewhere while you were deciding, so your edit is never overwritten; review a fresh proposal rather than approving a stale one. Simple additions in an attended chat may save without a card, and the agent should mention what it added. Mode and skill authoring is not available in unattended runs.
+
 An approval card is titled **Approval needed**. It shows the action in one line, like "Send the draft to the team channel", with why it wants to and exactly what will happen underneath.
 
 ![A card titled Approval needed showing the action Save this two-line hello to your scratchpad, a short explanation, an open note box reading Go ahead, but sign it from both of us, and Deny and Approve buttons](images/approvals-and-questions/approval@2x.png)

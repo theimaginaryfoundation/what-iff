@@ -113,6 +113,42 @@ func (f *fakeStore) CreateChat(_ context.Context, _ uuid.UUID, c models.Chat) (*
 	return &c, nil
 }
 
+func (f *fakeStore) GetSlackBinding(_ context.Context, user, id uuid.UUID) (*models.SlackBinding, error) {
+	b, ok := f.bindings[id]
+	if !ok || !f.mine(user) {
+		return nil, datastore.ErrSlackBindingNotFound
+	}
+	out := *b
+	return &out, nil
+}
+
+// UpdateSlackBinding applies the fields a move touches: the thread, the acknowledgement and the
+// status, the way the datastore's patch does.
+func (f *fakeStore) UpdateSlackBinding(_ context.Context, user, id uuid.UUID, p models.SlackBindingPatch) (*models.SlackBinding, error) {
+	b, ok := f.bindings[id]
+	if !ok || !f.mine(user) {
+		return nil, datastore.ErrSlackBindingNotFound
+	}
+	if p.ChatID != nil {
+		b.ChatID = *p.ChatID
+	}
+	if p.AllowUnrestricted != nil {
+		b.AllowUnrestricted = *p.AllowUnrestricted
+	}
+	if p.Status != nil {
+		b.Status = *p.Status
+	}
+	if p.LastError != nil {
+		b.LastError = nil
+		if *p.LastError != "" {
+			e := *p.LastError
+			b.LastError = &e
+		}
+	}
+	out := *b
+	return &out, nil
+}
+
 func (f *fakeStore) CreateSlackBinding(_ context.Context, _ uuid.UUID, appID uuid.UUID, in models.SlackBindingCreate) (*models.SlackBinding, error) {
 	b := &models.SlackBinding{ID: uuid.New(), AppID: appID, ChatID: in.ChatID, ChannelID: in.ChannelID, ChannelName: in.ChannelName,
 		IsPrivate: in.IsPrivate, InboundEnabled: in.InboundEnabled, AllowUserIDs: in.AllowUserIDs, DenyUserIDs: in.DenyUserIDs,
@@ -305,6 +341,39 @@ func TestBindingCreatesASandboxedThreadAndRefusesAnOpenOne(t *testing.T) {
 
 	code, _ = r.do(http.MethodPost, "/slack/bindings", map[string]any{"app_id": appID, "channel_id": "general"})
 	assert.Equal(t, http.StatusBadRequest, code, "a channel name is not a channel id")
+}
+
+// #492: the deleted-thread error tells the owner to connect the channel to another thread, so moving
+// it there brings a broken binding back.
+func TestMovingABrokenBindingToAnotherThreadReconnectsIt(t *testing.T) {
+	r := newRig(t)
+	appID := r.createApp()
+	code, out := r.do(http.MethodPost, "/slack/bindings", map[string]any{"app_id": appID, "channel_id": "C1", "channel_name": "#general"})
+	require.Equal(t, http.StatusCreated, code, out)
+	id, err := uuid.Parse(out["id"].(string))
+	require.NoError(t, err)
+	deleted := slackrelay.ThreadDeletedError
+	r.store.bindings[id].Status, r.store.bindings[id].LastError = models.SlackBindingBroken, &deleted
+
+	target := uuid.New()
+	r.store.chats[target] = &models.Chat{ID: target, ContextScope: models.ContextScopeSandbox}
+	code, out = r.do(http.MethodPatch, "/slack/bindings/"+id.String(), map[string]any{"chat_id": target})
+	require.Equal(t, http.StatusOK, code, out)
+	assert.Equal(t, target.String(), out["chat_id"])
+	assert.Equal(t, "active", out["status"])
+	assert.Nil(t, out["last_error"])
+
+	// Broken for another reason, it moves but stays broken with that reason: a new thread
+	// does not put the app back in the channel.
+	removed := slackrelay.RemovedFromChannel
+	r.store.bindings[id].Status, r.store.bindings[id].LastError = models.SlackBindingBroken, &removed
+	other := uuid.New()
+	r.store.chats[other] = &models.Chat{ID: other, ContextScope: models.ContextScopeSandbox}
+	code, out = r.do(http.MethodPatch, "/slack/bindings/"+id.String(), map[string]any{"chat_id": other})
+	require.Equal(t, http.StatusOK, code, out)
+	assert.Equal(t, other.String(), out["chat_id"])
+	assert.Equal(t, "broken", out["status"])
+	assert.Equal(t, removed, out["last_error"])
 }
 
 func TestJoinChannel(t *testing.T) {

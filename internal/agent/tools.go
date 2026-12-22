@@ -119,6 +119,9 @@ type ToolMeta struct {
 	// Guide is a short overview of what the tool can do, for its tooltip. Empty for tools
 	// without one (e.g. external tools).
 	Guide string `json:"guide,omitempty"`
+	// Group is the Tools tab section it is listed under (agenttools.ToolGroup); empty lists it
+	// under "Other".
+	Group string `json:"group,omitempty"`
 }
 
 // humanFacingToolDescription resolves the presentation copy for a tool.
@@ -143,12 +146,13 @@ func GetAvailableTools(ctx context.Context, firstPartyWebSearch bool) []ToolMeta
 		Name:        agenttools.ToolNameWebSearch,
 		Description: agenttools.WebSearchToggleDescription(firstPartyWebSearch),
 		Guide:       agenttools.WebSearchToggleGuide(firstPartyWebSearch),
+		Group:       string(agenttools.ToolGroupActivities),
 	})
 	for _, def := range definitions {
 		if !def.UserToggleable {
 			continue
 		}
-		out = append(out, ToolMeta{Name: def.Spec.Name, Description: humanFacingToolDescription(def), Guide: strings.TrimSpace(def.UserGuide)})
+		out = append(out, ToolMeta{Name: def.Spec.Name, Description: humanFacingToolDescription(def), Guide: strings.TrimSpace(def.UserGuide), Group: string(def.Group)})
 	}
 	return out
 }
@@ -253,7 +257,12 @@ func (a *Agent) applyEnableConnectorsPolicy(ctx context.Context, chatCtx *chatCo
 
 // offersEnableConnectors reports whether the turn offers enable_connectors.
 func (p turnToolPolicy) offersEnableConnectors() bool {
-	name := agenttools.EnableConnectorsToolSpec.Name
+	return p.offersTool(agenttools.EnableConnectorsToolSpec.Name)
+}
+
+// offersTool reports whether the turn offers the named catalog tool (loaded or loadable).
+// It respects the turn's tool enablement, allowlist and individual disable flags.
+func (p turnToolPolicy) offersTool(name string) bool {
 	return p.toolsEnabled && p.toolAllowed(name) && !p.disabledTools[name]
 }
 

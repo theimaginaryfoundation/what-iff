@@ -36,6 +36,8 @@ Skills are reusable instruction bundles you can attach to a message, job, mode, 
 
 ## Modes
 
+In an attended, non-sandboxed chat, you can ask your agent to create or update modes and skills. Creating a mode or skill, rewriting existing context or instructions, renaming, changing the mode model, detaching skills, or attaching connector-bearing skills requires your approval. The card shows the proposed changes, including the new mode's model, agent loop and reasoning effort. Simple additions to existing context or instructions and in-scope non-connector skill attachments can be saved without a card; the agent should tell you what it added. These tools are unavailable on unattended jobs, webhook runs and relay turns. You can review and edit saved settings on the Modes and Skills pages.
+
 Modes let one personality adapt to different task profiles without duplicating the personality. Think of them as switchable behavior layers: a prompt snippet, optional model preference, and linked skills that load when the mode is active.
 
 **Modes, moods: same thing.** Modes used to be called moods, and the old name still shows up in a few places: the API and webhook payloads (`generation_mood_name`), account exports, and the `/mode` picker, which also answers to `/mood`. If you see "mood" anywhere in WhatIff, it means a mode.

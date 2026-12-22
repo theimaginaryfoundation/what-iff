@@ -39,8 +39,9 @@ type pendingApproval struct {
 	// on since prepare (the person approved the change as shown, not a different one).
 	execute func(ctx context.Context, approval approvalRecord) (string, error)
 	// preApproved: the person has already allowed this exact change in their settings (a
-	// connector set to let agents turn it on without asking), or there is nothing to change, so
-	// execute runs without a prompt. Its approvalRecord has no prompt id.
+	// connector set to let agents turn it on without asking), the change only adds to something
+	// (update_mode / update_skill appends), or there is nothing to change, so execute runs
+	// without a prompt. Its approvalRecord has no prompt id.
 	preApproved bool
 }
 
@@ -92,6 +93,18 @@ func (a *Agent) builtinApprovalGatedTools(chatCtx *chatContext) map[string]appro
 		agenttools.EnableConnectorsToolSpec.Name: func(ctx context.Context, input []byte) (*pendingApproval, error) {
 			return a.prepareEnableConnectors(ctx, chatCtx, input)
 		},
+		agenttools.CreateModeToolSpec.Name: func(ctx context.Context, input []byte) (*pendingApproval, error) {
+			return a.prepareCreateMode(ctx, chatCtx, input)
+		},
+		agenttools.UpdateModeToolSpec.Name: func(ctx context.Context, input []byte) (*pendingApproval, error) {
+			return a.prepareUpdateMode(ctx, chatCtx, input)
+		},
+		agenttools.CreateSkillToolSpec.Name: func(ctx context.Context, input []byte) (*pendingApproval, error) {
+			return a.prepareCreateSkill(ctx, chatCtx, input)
+		},
+		agenttools.UpdateSkillToolSpec.Name: func(ctx context.Context, input []byte) (*pendingApproval, error) {
+			return a.prepareUpdateSkill(ctx, chatCtx, input)
+		},
 	}
 }
 
@@ -117,7 +130,7 @@ func (a *Agent) runApprovalGated(ctx context.Context, chatCtx *chatContext, name
 		return "", err
 	}
 	if pending.preApproved {
-		a.logger.Info("tool approval skipped: pre-approved in settings", zap.String("tool", name))
+		a.logger.Info("tool approval skipped: pre-approved", zap.String("tool", name))
 		return pending.execute(ctx, approvalRecord{})
 	}
 	if !canAsk {

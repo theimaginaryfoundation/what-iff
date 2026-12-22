@@ -328,6 +328,14 @@ func TestApplyForksWhenBothSidesWrote(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, origRow.ImportHash)
 	assert.Equal(t, models.ChatSourceRemoteSync, forkRow.Source)
+	// Branch lineage (ADR 0x063): the fork records the thread it left and the last shared message.
+	require.NotNil(t, forkRow.ForkedFromChatID)
+	assert.Equal(t, original, *forkRow.ForkedFromChatID)
+	require.NotNil(t, forkRow.ForkedFromMessageID)
+	shared, err := f.ds.dbClient.ChatMessage.Get(ctx, *forkRow.ForkedFromMessageID)
+	require.NoError(t, err)
+	assert.Equal(t, "B1", shared.Message)
+	assert.Nil(t, origRow.ForkedFromChatID)
 
 	links, err := f.ds.ListRemoteSyncChatLinks(ctx, f.owner)
 	require.NoError(t, err)

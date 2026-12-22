@@ -101,7 +101,11 @@ func (f *fakeStore) RestartOnboarding(_ context.Context, userID uuid.UUID) error
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	st := f.states[userID]
-	if st == nil || !(st.Status == datastore.OnboardingSkipped || (st.Status == datastore.OnboardingChosen && st.PersonalityID != nil)) {
+	if st == nil {
+		st = &datastore.OnboardingState{}
+		f.states[userID] = st
+	}
+	if !(st.Status == "" || st.Status == datastore.OnboardingSkipped || (st.Status == datastore.OnboardingChosen && st.PersonalityID != nil)) {
 		return datastore.ErrOnboardingNotRestartable
 	}
 	*st = datastore.OnboardingState{Status: datastore.OnboardingPending}
@@ -697,6 +701,30 @@ func TestStateShowsPortraitsAndMarksStartersWithoutPictures(t *testing.T) {
 		if got[id] != w {
 			t.Errorf("%s: got %+v, want %+v", id, got[id], w)
 		}
+	}
+}
+
+func TestRestartReachesAnAccountNeverOfferedOnboarding(t *testing.T) {
+	ctx := context.Background()
+	store := newFakeStore()
+	user := uuid.New() // made before the deployment had onboarding: no state at all
+	s := service(store, Config{}, staticSource(testCatalogue()), nil)
+
+	st, err := s.State(ctx, user)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Status != "" || st.Catalogue != nil || !st.CanRestart {
+		t.Fatalf("never offered: no chooser, but the starters can be picked from the personalities page: %+v", st)
+	}
+	if err := s.Restart(ctx, user); err != nil {
+		t.Fatal(err)
+	}
+	if st, _ = s.State(ctx, user); st.Status != "pending" || st.Catalogue == nil {
+		t.Fatalf("restart opens the chooser: %+v", st)
+	}
+	if _, err := s.Choose(ctx, user, "pip"); err != nil {
+		t.Fatalf("choose after restart: %v", err)
 	}
 }
 

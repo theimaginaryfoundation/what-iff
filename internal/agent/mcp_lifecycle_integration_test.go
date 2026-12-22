@@ -332,7 +332,9 @@ func newMCPLifecycleAgentFixture(t *testing.T, serverURL string, opts ...func(*m
 			reasoning_effort text,
 			agent_loop text,
 			voice_autoplay bool NULL,
-			context_depth text NULL
+			context_depth text NULL,
+			forked_from_chat_id uuid NULL,
+			forked_from_message_id uuid NULL
 		)`,
 		`CREATE TABLE mcp_servers (
 			id uuid PRIMARY KEY,
