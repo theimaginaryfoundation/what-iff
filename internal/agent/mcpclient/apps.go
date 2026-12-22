@@ -29,6 +29,8 @@ type toolUIMeta struct {
 	ResourceURI string
 	// Visibility lists "model" and/or "app"; empty means both.
 	Visibility []string
+	// ReadOnly is the tool's readOnlyHint (kept here so an app-only tool has it too).
+	ReadOnly bool
 }
 
 func (m toolUIMeta) visibleTo(who string) bool {
@@ -153,6 +155,27 @@ func (c *Client) ReadAppResource(ctx context.Context, server *models.MCPServer, 
 
 // ErrToolNotForApps refuses a view's call to a tool whose visibility leaves out "app".
 var ErrToolNotForApps = fmt.Errorf("this tool cannot be called from an app")
+
+// ErrAppReadOnly refuses a write from a view that was saved on a turn nobody was watching.
+var ErrAppReadOnly = fmt.Errorf("this app was saved while nobody was watching, so it can only read")
+
+// CallReadOnlyAppTool is CallAppTool for a view saved on an unattended turn: only a tool the server
+// marks read-only runs. Such a view loads by itself when someone opens the thread, so nothing it
+// calls can be taken as the person's doing, and a write would get past the connector's
+// unattended_writes setting (ADR 0x061).
+func (c *Client) CallReadOnlyAppTool(ctx context.Context, server *models.MCPServer, toolName string, args json.RawMessage, sessions SessionState) (json.RawMessage, error) {
+	if sessions == nil {
+		sessions = make(SessionState)
+	}
+	meta, ok, err := c.toolMeta(ctx, server, toolName, sessions)
+	if err != nil {
+		return nil, err
+	}
+	if ok && !meta.ReadOnly {
+		return nil, ErrAppReadOnly
+	}
+	return c.CallAppTool(ctx, server, toolName, args, sessions)
+}
 
 // CallAppTool runs a tool on behalf of an MCP App's view and returns the raw CallToolResult. Only
 // a tool the server lists as visible to apps may be called (the spec: hosts MUST reject others),

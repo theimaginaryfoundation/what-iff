@@ -140,6 +140,8 @@ Some connector tools come with a small interactive view, like a chart, card or c
 - If an app suggests a message, it goes into your message box for you to read and send yourself. It never talks to your personality behind your back.
 - Some connectors, like GitHub, show a form for you to check and submit before they change anything. The tool call says **See below**, and nothing happens until you submit the form.
 - Apps match your thread's theme and appear once the reply is saved, not while it's still being written. If one fails to load, choose **Try again**.
+- Scheduled jobs and replies started from Discord, Slack or Buzz keep apps that only show something, like a chart or a forecast, so they're there when you open the thread. Apps that would wait for you, like a form to confirm a change, don't appear in those replies, since nobody's around to fill them in.
+- Your personality can read what an app shows, so you can ask about it.
 
 ## <a id="cost"></a>What It Costs
 

@@ -51,7 +51,7 @@ Each connector gets **Unattended writes**, which applies only to unattended turn
 ### 3. Interactive views setting
 
 Each connector gets **Show interactive views** (default on), stored as `views_disabled` so that the zero value keeps views on.
-Off means the MCP Apps extension is never claimed to that connector, even on attended turns, so a server that defers to a view takes its direct path everywhere and its result views are not shown.
+Off means the MCP Apps extension is never claimed to that connector, even on attended turns, so a server that defers to a view takes its direct path everywhere and its result views are not shown, including ones saved in earlier replies.
 Servers change how they use views; this keeps the choice with the owner.
 
 ### 4. Custom request headers

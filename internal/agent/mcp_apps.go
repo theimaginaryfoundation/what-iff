@@ -78,6 +78,8 @@ var (
 	ErrNoMCPApp = errors.New("this tool call has no app")
 	// ErrMCPAppUnavailable: the app's connector is gone or not usable now.
 	ErrMCPAppUnavailable = errors.New("this app's connector is not available")
+	// ErrMCPAppViewsOff: the connector's owner turned its interactive views off (ADR 0x061 §3).
+	ErrMCPAppViewsOff = errors.New("interactive views are turned off for this connector")
 )
 
 // mcpAppCall loads a tool call with an App and its connector, owned by the account.
@@ -99,7 +101,19 @@ func (a *Agent) mcpAppCall(ctx context.Context, userID, chatID, toolCallID uuid.
 	if err != nil {
 		return nil, nil, err
 	}
+	if err := appViewsAllowed(server); err != nil {
+		return nil, nil, err
+	}
 	return tc, server, nil
+}
+
+// appViewsAllowed refuses a connector whose owner turned its views off: ones saved before that
+// neither load nor act.
+func appViewsAllowed(server *models.MCPServer) error {
+	if server.ViewsDisabled {
+		return ErrMCPAppViewsOff
+	}
+	return nil
 }
 
 // MCPAppView fetches a tool call's view from its connector, wrapped in its security policy.
@@ -139,11 +153,19 @@ func (a *Agent) MCPAppView(ctx context.Context, userID, chatID, toolCallID uuid.
 }
 
 // CallMCPAppTool runs a tool for a tool call's view, on that view's own connector, and returns the
-// raw CallToolResult. The connector decides which tools a view may call (visibility).
+// raw CallToolResult. The connector decides which tools a view may call (visibility); one saved on a
+// turn nobody was watching may only read.
 func (a *Agent) CallMCPAppTool(ctx context.Context, userID, chatID, toolCallID uuid.UUID, name string, args json.RawMessage) (json.RawMessage, error) {
-	_, server, err := a.mcpAppCall(ctx, userID, chatID, toolCallID)
+	tc, server, err := a.mcpAppCall(ctx, userID, chatID, toolCallID)
 	if err != nil {
 		return nil, err
+	}
+	return a.callToolForApp(ctx, server, tc.App, name, args)
+}
+
+func (a *Agent) callToolForApp(ctx context.Context, server *models.MCPServer, app *models.ToolCallApp, name string, args json.RawMessage) (json.RawMessage, error) {
+	if app.Unattended {
+		return a.mcpClient.CallReadOnlyAppTool(ctx, server, name, args, appViewSessions())
 	}
 	return a.mcpClient.CallAppTool(ctx, server, name, args, appViewSessions())
 }

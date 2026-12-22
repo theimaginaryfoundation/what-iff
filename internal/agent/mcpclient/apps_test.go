@@ -41,6 +41,7 @@ func appServer(t *testing.T, calls *[]string) *httptest.Server {
 				{"name": "refresh_data", "inputSchema": map[string]any{"type": "object"}, "_meta": map[string]any{"ui": map[string]any{"visibility": []any{"app"}}}},
 				{"name": "delete_all", "inputSchema": map[string]any{"type": "object"}, "_meta": map[string]any{"ui": map[string]any{"visibility": []any{"model"}}}},
 				{"name": "legacy", "_meta": map[string]any{"ui/resourceUri": "ui://charts/legacy"}},
+				{"name": "show_weather", "inputSchema": map[string]any{"type": "object"}, "annotations": map[string]any{"readOnlyHint": true}, "_meta": map[string]any{"ui": map[string]any{"resourceUri": "ui://charts/view"}}},
 			}})
 		case "tools/call":
 			var p struct {
@@ -86,12 +87,15 @@ func TestApps_DiscoveryHidesAppOnlyToolsAndCarriesTheView(t *testing.T) {
 	assert.Equal(t, server.ID, out.ServerID)
 	assert.Contains(t, string(out.Raw), `"structuredContent"`)
 	assert.NotContains(t, out.Output, ViewNotShownNote)
+	assert.Equal(t, "ok show_chart\n\nStructured content:\n{\"points\":[1,2]}", out.Output,
+		"a view's data reaches the model as well as the view")
 
-	// On a turn that shows no views the view is not recorded, and the model is told so.
+	// On a turn that shows no views the view of a tool that may write is not recorded, and the
+	// model is told so.
 	out, err = c.CallToolByFullNameDetailed(context.Background(), []*models.MCPServer{server}, byName["show_chart"].FullName, json.RawMessage(`{}`))
 	require.NoError(t, err)
 	assert.Empty(t, out.UIResourceURI)
-	assert.Equal(t, "ok show_chart\n\n"+ViewNotShownNote, out.Output)
+	assert.Equal(t, "ok show_chart\n\nStructured content:\n{\"points\":[1,2]}\n\n"+ViewNotShownNote, out.Output)
 	out, err = c.CallToolByFullNameDetailed(context.Background(), []*models.MCPServer{server}, byName["delete_all"].FullName, json.RawMessage(`{}`))
 	require.NoError(t, err)
 	assert.NotContains(t, out.Output, ViewNotShownNote, "a tool without a view gets no note")
@@ -116,6 +120,24 @@ func TestApps_ViewMayCallOnlyAppVisibleTools(t *testing.T) {
 	_, err = c.CallAppTool(context.Background(), server, "nope", nil, nil)
 	assert.Error(t, err)
 	assert.Equal(t, []string{"refresh_data", "show_chart"}, calls)
+}
+
+// A view saved on a job's or relay's turn loads by itself later, so it may read but not write.
+func TestApps_UnattendedViewMayOnlyRead(t *testing.T) {
+	var calls []string
+	srv := appServer(t, &calls)
+	c := New(loopbackHTTPClient(), nil)
+	server := &models.MCPServer{ID: uuid.New(), Name: "charts", ServerURL: srv.URL}
+
+	_, err := c.CallReadOnlyAppTool(context.Background(), server, "show_weather", nil, nil)
+	require.NoError(t, err)
+	for _, write := range []string{"refresh_data", "show_chart"} {
+		_, err = c.CallReadOnlyAppTool(context.Background(), server, write, nil, nil)
+		assert.ErrorIs(t, err, ErrAppReadOnly, "%s says nothing about being read-only", write)
+	}
+	_, err = c.CallReadOnlyAppTool(context.Background(), server, "nope", nil, nil)
+	assert.Error(t, err)
+	assert.Equal(t, []string{"show_weather"}, calls)
 }
 
 func TestApps_ReadAppResource(t *testing.T) {
@@ -250,4 +272,65 @@ func TestWithCSPMeta(t *testing.T) {
 	assert.True(t, strings.HasPrefix(out, `<!DOCTYPE html><meta http-equiv="Content-Security-Policy" content="default-src 'none'">`))
 	out = WithCSPMeta("<div>fragment</div>", `a"b`)
 	assert.True(t, strings.HasPrefix(out, `<meta http-equiv="Content-Security-Policy" content="ab"><div>`))
+}
+
+// widgetServer answers like a weather widget server: a read-only tool with a view, whose
+// text is only a title and whose data is all in structuredContent.
+func widgetServer(t *testing.T) *httptest.Server {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer r.Body.Close()
+		var req struct {
+			ID     json.RawMessage `json:"id"`
+			Method string          `json:"method"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		reply := func(result any) {
+			_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": result})
+		}
+		switch req.Method {
+		case "initialize":
+			reply(map[string]any{"protocolVersion": ProtocolVersion})
+		case "notifications/initialized":
+			w.WriteHeader(http.StatusAccepted)
+		case "tools/list":
+			reply(map[string]any{"tools": []map[string]any{
+				{"name": "show_current", "inputSchema": map[string]any{"type": "object"}, "annotations": map[string]any{"readOnlyHint": true}, "_meta": map[string]any{"ui": map[string]any{"resourceUri": "ui://widgets/viewer.html"}}},
+			}})
+		case "tools/call":
+			reply(map[string]any{
+				"content":           []map[string]any{{"type": "text", "text": "Show Weather for Denver"}},
+				"structuredContent": map[string]any{"widgetData": []map[string]any{{"name": "Denver", "temperature": 55}}},
+			})
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+// A scheduled job or relay turn claims no views, but its thread is read later in the web app: a
+// read-only tool's view is still recorded there, and the model gets the data either way.
+func TestApps_UnattendedTurnKeepsAReadOnlyToolsView(t *testing.T) {
+	srv := widgetServer(t)
+	c := New(loopbackHTTPClient(), nil)
+	server := &models.MCPServer{ID: uuid.New(), Name: "weather", ServerURL: srv.URL}
+	disc, err := c.DiscoverTools(context.Background(), uuid.New(), []*models.MCPServer{server})
+	require.NoError(t, err)
+	require.Len(t, disc.Tools, 1)
+	full := disc.Tools[0].FullName
+
+	unattended := make(SessionState)
+	unattended.SetClientFeatures(ClientFeatures{})
+	out, err := c.CallToolByFullNameWithSessionStateDetailed(context.Background(), []*models.MCPServer{server}, full, json.RawMessage(`{}`), unattended)
+	require.NoError(t, err)
+	assert.Equal(t, "ui://widgets/viewer.html", out.UIResourceURI, "kept for the thread")
+	assert.NotContains(t, out.Output, ViewNotShownNote)
+	assert.Contains(t, out.Output, `"temperature":55`, "the model can report what the view shows")
+
+	// The owner turned views off for this connector: nothing is recorded, and the model is told.
+	server.ViewsDisabled = true
+	out, err = c.CallToolByFullNameWithSessionStateDetailed(context.Background(), []*models.MCPServer{server}, full, json.RawMessage(`{}`), unattended)
+	require.NoError(t, err)
+	assert.Empty(t, out.UIResourceURI)
+	assert.Contains(t, out.Output, ViewNotShownNote)
+	assert.Contains(t, out.Output, `"temperature":55`)
 }
