@@ -77,6 +77,7 @@ Your personality can also make expressions for itself when you ask ("make yourse
 - **Voice:** give the personality a voice so its replies can be read aloud. See [Voice](voice.md).
 - **Attachments:** upload reference files the personality can search in any of its threads, such as a style guide or the notes for a world you're building.
 - **Thread settings:** the default **Reasoning effort** and **Agent loop** for this personality's threads. Leave them on **Use account default** unless this personality needs something different. [Reasoning & Advanced Mode](advanced-reasoning.md) explains both.
+- **Background model:** the model that saves this personality's memories, summarizes its long threads, names them and picks expressions. **Default** <!-- slot: background-model-default -->uses your [Background Models](providers-and-models.md#background-models)<!-- /slot -->. If the model you pick stops being available, Default takes over.
 - **Modes** are attached to personalities from the Modes page. See [Skills, Modes & Jobs](advanced-features.md#modes).
 
 ## <a id="ask"></a>Letting a Personality Change Itself

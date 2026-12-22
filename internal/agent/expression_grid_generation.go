@@ -223,7 +223,7 @@ func (a *Agent) generateExpressionGridCells(ctx context.Context, person *models.
 		return nil, fmt.Errorf("expression grid: expected 9 keys, got %d", len(keys))
 	}
 
-	likeness, err := a.inferExpressionGridLikeness(ctx, strings.TrimSpace(person.SystemPrompt), ref.bytes, ref.mime)
+	likeness, err := a.inferExpressionGridLikeness(withPersonalityModel(ctx, person.BackgroundModelID), strings.TrimSpace(person.SystemPrompt), ref.bytes, ref.mime)
 	if err != nil {
 		return nil, err
 	}

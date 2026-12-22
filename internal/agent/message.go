@@ -1235,6 +1235,9 @@ func (a *Agent) handleUserMessage(ctx context.Context, chatJob *models.Job, chat
 		a.setJobStatusFailed(ctx, chatJob, err)
 		return nil, err
 	}
+	// The rest of the turn's background work, its checkpoint included, runs on the personality's
+	// own model where it has one.
+	ctx = withPersonalityModel(ctx, chatCtx.chat.PersonalityBackgroundModelID)
 	chatCtx.promptJob = interactivePromptJob(ctx, chatJob, chatCtx)
 	// Resolve active mood and load mood-driven rituals before determining action type
 	// (a mood may inject image-generation rituals). Mode skills are injected into the
@@ -2650,6 +2653,7 @@ func (a *Agent) prepareChatContextOn(ctx context.Context, userID uuid.UUID, chat
 	if err != nil {
 		return nil, fmt.Errorf("failed to get chat: %w", err)
 	}
+	ctx = withPersonalityModel(ctx, parentChat.PersonalityBackgroundModelID)
 
 	// Get relevant memories (only the user-name line when the turn's options turn recall off).
 	// Retrieved items besides memories follow the chat's context depth (ADR 0x056).

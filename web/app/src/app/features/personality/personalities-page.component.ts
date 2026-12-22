@@ -298,6 +298,12 @@ export class PersonalitiesPageComponent implements OnInit {
     this.personalities.update(list => list.map(item => (item.id === updated.id ? { ...item, voice } : item)));
   }
 
+  /** Like the voice: saved on its own route while editing. */
+  onEditBackgroundModelChanged(updated: Personality): void {
+    const background_model_id = updated.background_model_id ?? null;
+    this.personalities.update(list => list.map(item => (item.id === updated.id ? { ...item, background_model_id } : item)));
+  }
+
   private openPendingEditor(): void {
     const personalityId = this.pendingEditId();
     if (!personalityId) return;

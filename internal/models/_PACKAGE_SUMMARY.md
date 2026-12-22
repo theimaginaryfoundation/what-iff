@@ -49,6 +49,7 @@
   A `BackgroundStep` knows its role (`Role`), so notices can be shown by role.
   A `UtilityModelSetting` chooses a model, with an optional reasoning effort and `UtilityServiceTier`, or switches its role off (`Off`, no `ModelID`); `UtilityChoice` is how the API reports one scope's.
   `UsesOpenAIResponsesAPI` (`model_defaults.go`) reports a catalog model on OpenAI's own Responses API, the only one that takes a service tier or continues a stored conversation.
+  `PersonalityUtilityRoles` are the roles a personality's `BackgroundModelID` covers (`FollowsPersonality`): memory, memory merging and simple.
   `UtilityRoles` lists them in display order and `Valid` checks one.
   They live here, not in `agent/provider`, so code that can't import the agent, such as the datastore, can name a role.
   `transcription` (dictation, ADR 0x052) is a role too, listed apart in `SpeechUtilityRoles` since it is optional and nothing asks for it; `UtilityRole.ModelKind` is the model kind each role runs on.

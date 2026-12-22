@@ -206,6 +206,14 @@ func (a *Agent) runThreadRehydration(ctx context.Context, userID, chatID, jobID 
 		a.failRehydration(ctx, userID, chatID, jobID, fmt.Sprintf("load summary: %v", err))
 		return telemetry.JobOutcomeFailed
 	}
+	// The summary and the memories run on the personality's own background model, as the thread's
+	// checkpoints will. Best effort: without it they run on the account's or deployment's choice,
+	// and a chat deleted meanwhile is dealt with below.
+	if chat, err := a.ds.GetChat(ctx, userID, chatID); err == nil {
+		ctx = withPersonalityModel(ctx, chat.PersonalityBackgroundModelID)
+	} else if !errors.Is(err, datastore.ErrChatNotFound) {
+		a.logger.Warn("thread rehydration: failed to read the personality's background model", zap.String("chat_id", chatID.String()), zap.Error(err))
+	}
 	pending, priorSummary := msgs, ""
 	if prior.Summary != "" && prior.WindowStart != nil {
 		// Empty when nothing came after the summary: the split below then finds no turns to

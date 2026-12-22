@@ -2,6 +2,7 @@ package models
 
 import (
 	"errors"
+	"slices"
 
 	"github.com/google/uuid"
 )
@@ -63,12 +64,23 @@ func (r UtilityRole) ModelKind() ModelKind {
 	return ModelKindChat
 }
 
+// PersonalityUtilityRoles are the roles a personality's own background model stands in for: the
+// work done for its chats and its own upkeep. Generating a personality isn't among them, since the
+// personality doesn't exist yet.
+var PersonalityUtilityRoles = []UtilityRole{UtilityRoleMemory, UtilityRoleMemoryMerge, UtilityRoleSimple}
+
+// FollowsPersonality reports whether r is among PersonalityUtilityRoles.
+func (r UtilityRole) FollowsPersonality() bool { return slices.Contains(PersonalityUtilityRoles, r) }
+
 // UtilityScope is whose choice a utility model setting is.
 type UtilityScope string
 
 const (
 	UtilityScopeDeployment UtilityScope = "deployment"
 	UtilityScopeAccount    UtilityScope = "account"
+	// UtilityScopePersonality is a personality's background model. It is kept on the personality
+	// (Personality.BackgroundModelID), never as a stored setting.
+	UtilityScopePersonality UtilityScope = "personality"
 )
 
 // UtilityServiceTier is how fast, and at what price, a call asks to be processed, where an
@@ -132,9 +144,13 @@ type UtilityRoleModel struct {
 // UtilityModels lists every role's models, in UtilityRoles order.
 type UtilityModels struct {
 	// AccountsChoose is whether an account may choose its own models: only where accounts bring
-	// their own keys, and so pay for their background work.
-	AccountsChoose bool               `json:"accounts_choose"`
-	Roles          []UtilityRoleModel `json:"roles"`
+	// their own keys, and so pay for their background work. See OfferedModelIDs for elsewhere.
+	AccountsChoose bool `json:"accounts_choose"`
+	// OfferedModelIDs are the models an account may choose for Roles where the deployment supplies
+	// the keys but lets accounts choose among some (internal/backgroundpolicy); nil elsewhere. A
+	// choice there is a model only: no Off, reasoning effort or service tier.
+	OfferedModelIDs []uuid.UUID        `json:"offered_model_ids"`
+	Roles           []UtilityRoleModel `json:"roles"`
 	// SpeechRoles are the roles that run on audio models (dictation), in
 	// SpeechUtilityRoles order: optional features, listed apart so nothing asks
 	// for them as it does for background work.
@@ -148,6 +164,11 @@ type SetUtilityModelRequest struct {
 	Off             bool                `json:"off"`
 	ReasoningEffort *ReasoningEffort    `json:"reasoning_effort"`
 	ServiceTier     *UtilityServiceTier `json:"service_tier"`
+}
+
+// SetPersonalityBackgroundModelRequest chooses the model a personality's background work runs on.
+type SetPersonalityBackgroundModelRequest struct {
+	ModelID uuid.UUID `json:"model_id"`
 }
 
 // ErrUtilityRoleOff is utility work whose role is switched off: it doesn't run.

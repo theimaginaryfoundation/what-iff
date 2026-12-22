@@ -41,7 +41,7 @@ function utility(account: Partial<Record<UtilityRole, UtilityChoice>> = {}, depl
 }
 
 describe('BackgroundModelsComponent', () => {
-  let service: { get: ReturnType<typeof vi.fn>; choose: ReturnType<typeof vi.fn>; switchOff: ReturnType<typeof vi.fn> };
+  let service: { get: ReturnType<typeof vi.fn>; choose: ReturnType<typeof vi.fn>; switchOff: ReturnType<typeof vi.fn>; clear: ReturnType<typeof vi.fn> };
   let models$: BehaviorSubject<Model[]>;
   let modelService: { models$: BehaviorSubject<Model[]>; getModels: ReturnType<typeof vi.fn> };
   let fixture: ComponentFixture<BackgroundModelsComponent>;
@@ -72,7 +72,7 @@ describe('BackgroundModelsComponent', () => {
   }
 
   beforeEach(async () => {
-    service = { get: vi.fn(), choose: vi.fn(), switchOff: vi.fn() };
+    service = { get: vi.fn(), choose: vi.fn(), switchOff: vi.fn(), clear: vi.fn() };
     models$ = new BehaviorSubject<Model[]>(MODELS);
     modelService = { models$, getModels: vi.fn(() => of(MODELS)) };
     await TestBed.configureTestingModule({
@@ -205,7 +205,38 @@ describe('BackgroundModelsComponent', () => {
     // ngOnInit awaits the roles, then the models, so the failure lands a tick after render.
     await fixture.whenStable();
     fixture.detectChanges();
-    expect(el.querySelector('[data-testid="background-models-unloaded"]')?.textContent).toContain('only Off is offered');
+    expect(el.querySelector('[data-testid="background-models-unloaded"]')?.textContent).toContain("Your models couldn't be loaded");
     expect(Array.from(select(el, 'model', 'memory')!.options).map(o => o.textContent?.trim())).toEqual(['Choose a model', 'Off']);
+  });
+
+  it("goes back to the server's choice, named, where it made one", async () => {
+    const el = await render(utility({ memory: model('haiku'), simple: model('haiku') }, { memory: model('luna'), personality: OFF }));
+    const memory = select(el, 'model', 'memory')!;
+    expect(memory.options[0].textContent?.trim()).toBe('Default (GPT-5.6 Luna)');
+    expect(select(el, 'model', 'personality')!.options[0].textContent?.trim()).toBe('Default (off)');
+    expect(Array.from(select(el, 'model', 'simple')!.options).map(o => o.value)).not.toContain('');
+
+    service.clear.mockReturnValue(of(utility({}, { memory: model('luna') })));
+    await change(el, 'model', 'memory', '');
+    expect(service.clear).toHaveBeenCalledWith('memory');
+    expect(select(el, 'model', 'memory')!.value).toBe('');
+  });
+
+  it('offers only a model, among those the server offers, where accounts bring no keys', async () => {
+    const offered = (account: Partial<Record<UtilityRole, UtilityChoice>>): UtilityModels => ({
+      ...utility(account, { memory: model('haiku'), simple: model('haiku') }),
+      accounts_choose: false,
+      offered_model_ids: ['luna'],
+    });
+    const el = await render(offered({ simple: model('haiku') }));
+    expect(Array.from(select(el, 'model', 'memory')!.options).map(o => o.textContent?.trim())).toEqual(['Default (Claude Haiku 4.5)', 'GPT-5.6 Luna']);
+    // A choice that is offered no longer: the default does the work, and the row says so.
+    expect(note(el, 'simple', 'unavailable')).toContain("isn't offered any more, so Default is used");
+
+    service.choose.mockReturnValue(of(offered({ memory: model('luna') })));
+    await change(el, 'model', 'memory', 'luna');
+    expect(service.choose).toHaveBeenCalledWith('memory', { model_id: 'luna', reasoning_effort: null, service_tier: null });
+    expect(select(el, 'effort', 'memory')).toBeNull();
+    expect(select(el, 'tier', 'memory')).toBeNull();
   });
 });

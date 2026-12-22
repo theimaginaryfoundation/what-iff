@@ -44,6 +44,10 @@ type Personality struct {
 	// its own route, never by a personality PUT, so an editor that doesn't know about
 	// voices can't clear one.
 	Voice *PersonalityVoice `json:"voice,omitempty"`
+	// BackgroundModelID is the model this personality's background work runs on (ADR 0x027
+	// section 6), or nil to follow the account's and the deployment's choices. Like Voice, it is
+	// set on its own route, never by a personality PUT.
+	BackgroundModelID *uuid.UUID `json:"background_model_id,omitempty"`
 	// TurnSettingValues are this personality's reasoning effort and agent loop (ADR 0x026). They
 	// seed a new thread with this personality, over the account default. Full replace on update.
 	TurnSettingValues

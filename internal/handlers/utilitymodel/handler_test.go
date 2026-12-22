@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -16,6 +17,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/theimaginaryfoundation/what-iff/internal/apicontext"
+	"github.com/theimaginaryfoundation/what-iff/internal/backgroundpolicy"
 	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 )
@@ -34,6 +36,34 @@ type fakeStore struct {
 	setErr error
 	// getErr, when set, is what GetModel fails with.
 	getErr error
+	// personalities holds the personalities there are, with their background models.
+	personalities map[uuid.UUID]*uuid.UUID
+}
+
+func (f *fakeStore) ListModelsForUser(context.Context, uuid.UUID) ([]*models.Model, error) {
+	var out []*models.Model
+	for _, m := range f.catalog {
+		out = append(out, m)
+	}
+	return out, nil
+}
+
+func (f *fakeStore) ClearUtilityModel(_ context.Context, scope models.UtilityScope, userID uuid.UUID, role models.UtilityRole) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.settings = slices.DeleteFunc(f.settings, func(s fakeSetting) bool { return s.Scope == scope && s.Role == role && s.owner == userID })
+	return nil
+}
+
+func (f *fakeStore) SetPersonalityBackgroundModel(_ context.Context, _, id uuid.UUID, modelID *uuid.UUID) (*models.Personality, error) {
+	if _, ok := f.personalities[id]; !ok {
+		return nil, datastore.ErrPersonalityNotFound
+	}
+	if modelID != nil && !f.usable[*modelID] {
+		return nil, datastore.ErrModelNotFound
+	}
+	f.personalities[id] = modelID
+	return &models.Personality{ID: id, BackgroundModelID: modelID}, nil
 }
 
 func (f *fakeStore) GetModel(_ context.Context, id uuid.UUID) (*models.Model, error) {
@@ -177,7 +207,7 @@ func TestSet_ModelThenOff(t *testing.T) {
 	require.Equal(t, &models.UtilityChoice{Off: true}, roleModel(got, models.UtilityRoleMemory).Account)
 
 	rec, _ = f.do(t, http.MethodDelete, "/utility-models/memory", "", true)
-	require.Equal(t, http.StatusMethodNotAllowed, rec.Code, "a role can't be cleared: nothing stands behind an account's choice")
+	require.Equal(t, http.StatusConflict, rec.Code, "a role can't be cleared with no deployment choice behind it")
 }
 
 func TestSet_Refusals(t *testing.T) {
@@ -349,4 +379,98 @@ func TestSpeechRoles_ListedApartAndKindChecked(t *testing.T) {
 	rec, got = f.do(t, http.MethodPut, "/utility-models/transcription", `{"model_id":"`+ears.String()+`"}`, true)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	require.Equal(t, &models.UtilityChoice{ModelID: &ears}, got.SpeechRoles[0].Account)
+}
+
+// Clearing gives the role back to the deployment's choice, so it needs one: otherwise the role
+// would quietly stop running.
+func TestClear(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	model := uuid.New()
+	f.store.usable[model] = true
+	body := `{"model_id":"` + model.String() + `"}`
+	rec, _ := f.do(t, http.MethodPut, "/utility-models/memory", body, true)
+	require.Equal(t, http.StatusOK, rec.Code)
+	rec, _ = f.do(t, http.MethodDelete, "/utility-models/memory", "", true)
+	require.Equal(t, http.StatusConflict, rec.Code)
+
+	require.NoError(t, f.store.SetUtilityModel(context.Background(), uuid.Nil, models.UtilityModelSetting{Scope: models.UtilityScopeDeployment, Role: models.UtilityRoleMemory, ModelID: &model}))
+	rec, got := f.do(t, http.MethodDelete, "/utility-models/memory", "", true)
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.Nil(t, roleModel(got, models.UtilityRoleMemory).Account)
+	require.NotNil(t, roleModel(got, models.UtilityRoleMemory).Deployment)
+	rec, _ = f.do(t, http.MethodDelete, "/utility-models/memory", "", false)
+	require.Equal(t, http.StatusUnauthorized, rec.Code)
+}
+
+func TestPersonalityBackgroundModel(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	model, noKey, id := uuid.New(), uuid.New(), uuid.New()
+	f.store.usable[model], f.store.usable[noKey] = true, true
+	f.store.catalog = map[uuid.UUID]*models.Model{noKey: {ID: noKey, Name: "claude-x", Provider: "anthropic"}}
+	f.store.personalities = map[uuid.UUID]*uuid.UUID{id: nil}
+	path := "/personality/" + id.String() + "/background-model"
+	put := func(path, body string) int {
+		rec, _ := f.do(t, http.MethodPut, path, body, true)
+		return rec.Code
+	}
+
+	require.Equal(t, http.StatusOK, put(path, `{"model_id":"`+model.String()+`"}`))
+	require.Equal(t, &model, f.store.personalities[id])
+	require.Equal(t, http.StatusBadRequest, put(path, `{}`))
+	require.Equal(t, http.StatusBadRequest, put(path, `{"model_id":"`+uuid.NewString()+`"}`), "a model the account can't use")
+	require.Equal(t, http.StatusConflict, put(path, `{"model_id":"`+noKey.String()+`"}`), "no key for its provider")
+	require.Equal(t, http.StatusBadRequest, put("/personality/nope/background-model", `{"model_id":"`+model.String()+`"}`))
+	require.Equal(t, http.StatusNotFound, put("/personality/"+uuid.NewString()+"/background-model", `{"model_id":"`+model.String()+`"}`))
+	rec, _ := f.do(t, http.MethodDelete, path, "", false)
+	require.Equal(t, http.StatusUnauthorized, rec.Code)
+	rec, _ = f.do(t, http.MethodDelete, path, "", true)
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.Nil(t, f.store.personalities[id])
+}
+
+// Where the deployment supplies the keys but offers accounts some models, an account chooses among
+// those, and chooses nothing but the model. Serial: the policy is a global.
+func TestOfferedModels(t *testing.T) {
+	backgroundpolicy.Allows = func(m *models.Model) bool { return m.BaseCreditsPerSlab <= 5 }
+	t.Cleanup(func() { backgroundpolicy.Allows = nil })
+	cheap, dear, speech, id := uuid.New(), uuid.New(), uuid.New(), uuid.New()
+	f := &fixture{account: uuid.New(), router: mux.NewRouter(), store: &fakeStore{
+		usable: map[uuid.UUID]bool{cheap: true, dear: true},
+		catalog: map[uuid.UUID]*models.Model{
+			cheap: {ID: cheap, Name: "gpt-cheap", Provider: "openai", BaseCreditsPerSlab: 5},
+			dear:  {ID: dear, Name: "gpt-dear", Provider: "openai", BaseCreditsPerSlab: 6},
+			// Priced by the character, so its slab price says nothing.
+			speech: {ID: speech, Name: "tts", Provider: "openai", Kind: models.ModelKindSpeech},
+		},
+		personalities: map[uuid.UUID]*uuid.UUID{id: nil},
+	}}
+	NewHandler(f.store, fakeKeys{keys: map[models.ModelProvider]bool{models.ModelProviderOpenAI: true}}, zap.NewNop()).RegisterRoutes(f.router)
+	put := func(path, body string) int {
+		rec, _ := f.do(t, http.MethodPut, path, body, true)
+		return rec.Code
+	}
+	choose := func(id uuid.UUID, extra string) string { return `{"model_id":"` + id.String() + `"` + extra + `}` }
+
+	require.Equal(t, http.StatusOK, put("/utility-models/memory", choose(cheap, "")))
+	require.Equal(t, http.StatusBadRequest, put("/utility-models/memory", choose(dear, "")))
+	require.Equal(t, http.StatusForbidden, put("/utility-models/memory", `{"off":true}`))
+	require.Equal(t, http.StatusForbidden, put("/utility-models/memory", choose(cheap, `,"service_tier":"priority"`)))
+	require.Equal(t, http.StatusForbidden, put("/utility-models/memory", choose(cheap, `,"reasoning_effort":"high"`)))
+	require.Equal(t, http.StatusForbidden, put("/utility-models/transcription", choose(cheap, "")), "dictation stays the deployment's")
+	path := "/personality/" + id.String() + "/background-model"
+	require.Equal(t, http.StatusOK, put(path, choose(cheap, "")))
+	require.Equal(t, http.StatusBadRequest, put(path, choose(dear, "")))
+
+	_, got := f.do(t, http.MethodGet, "/utility-models", "", true)
+	require.False(t, got.AccountsChoose, "accounts don't bring keys here")
+	require.Equal(t, []uuid.UUID{cheap}, got.OfferedModelIDs)
+	require.Equal(t, &cheap, roleModel(got, models.UtilityRoleMemory).Account.ModelID)
+
+	backgroundpolicy.Allows = nil
+	_, got = f.do(t, http.MethodGet, "/utility-models", "", true)
+	require.Nil(t, got.OfferedModelIDs)
+	require.Nil(t, roleModel(got, models.UtilityRoleMemory).Account)
+	require.Equal(t, http.StatusForbidden, put(path, choose(cheap, "")))
 }

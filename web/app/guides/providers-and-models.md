@@ -87,6 +87,8 @@ Some work happens around your conversations rather than in them. Choose the mode
 
 > **Use a smaller model here.** Background work runs often and doesn't need your best model. Most providers offer a cheaper one, often named mini, flash or lite.
 
+A personality can have a background model of its own, for everything here except personality generation and dictation. Set it on the [personality's page](personalities.md#other-settings).
+
 Some models also let you set **Thinking** (how hard it reasons) and **Speed** (**Priority** is faster and costs more; **Flex** is slower and costs less).
 
 ## Troubleshooting
