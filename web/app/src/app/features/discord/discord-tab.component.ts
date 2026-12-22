@@ -23,6 +23,7 @@ import {
   bindingLabel,
   needsRelayAcknowledgement,
 } from './discord.service';
+import { DiscordDmLinkComponent } from './discord-dm-link.component';
 import { RelayBindingThreadComponent, RelayThreadMove } from '../relay/relay-binding-thread.component';
 import { RelayIdChipsComponent } from '../relay/relay-id-chips.component';
 import { CheckboxComponent } from '../../shared/ui/checkbox/checkbox.component';
@@ -58,7 +59,15 @@ interface AccessDraft {
 @Component({
   selector: 'app-discord-tab',
   standalone: true,
-  imports: [CheckboxComponent, DatePipe, FormsModule, RouterLink, RelayBindingThreadComponent, RelayIdChipsComponent],
+  imports: [
+    CheckboxComponent,
+    DatePipe,
+    FormsModule,
+    RouterLink,
+    DiscordDmLinkComponent,
+    RelayBindingThreadComponent,
+    RelayIdChipsComponent,
+  ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="space-y-6" data-testid="discord-tab">
@@ -215,6 +224,17 @@ interface AccessDraft {
                 Remove
               </button>
             </div>
+          </div>
+
+          <!-- Direct messages -->
+          <div class="border-t border-gray-200 dark:border-gray-700">
+            <app-discord-dm-link
+              [bot]="bot"
+              [binding]="dmBindingFor(bot.id)"
+              (sent)="reload()"
+              (unlinked)="forgetBinding($event)"
+              (changed)="onBindingChanged($event)"
+            />
           </div>
 
           <!-- Channels -->
@@ -525,8 +545,24 @@ export class DiscordTabComponent implements OnInit {
     return this.personas().find(p => p.id === id)?.name ?? 'a persona';
   }
 
+  /** The bot's channel bindings; its DMs have their own section (dmBindingFor). */
   bindingsFor(botId: string): DiscordBinding[] {
-    return this.bindings().filter(b => b.bot_id === botId);
+    return this.bindings().filter(b => b.bot_id === botId && b.kind !== 'dm');
+  }
+
+  /** The bot's linked DMs with its owner, if any. */
+  dmBindingFor(botId: string): DiscordBinding | null {
+    return this.bindings().find(b => b.bot_id === botId && b.kind === 'dm') ?? null;
+  }
+
+  /** A binding was changed elsewhere (the DM section); show it as the server returned it. */
+  onBindingChanged(updated: DiscordBinding): void {
+    this.replaceBinding(updated);
+  }
+
+  /** A binding was removed elsewhere (the DM section). */
+  forgetBinding(id: string): void {
+    this.bindings.update(list => list.filter(b => b.id !== id));
   }
 
   botStatusLabel(status: DiscordBot['status']): string {
@@ -595,7 +631,7 @@ export class DiscordTabComponent implements OnInit {
     const ok = await this.confirm.confirm({
       title: 'Remove bot',
       message:
-        'This disconnects all of its channels. The relay threads stay in your thread list. The Discord application itself is not deleted.',
+        'This disconnects all of its channels and unlinks its DMs. The relay threads stay in your thread list. The Discord application itself is not deleted.',
       confirmText: 'Remove',
       type: 'danger',
     });

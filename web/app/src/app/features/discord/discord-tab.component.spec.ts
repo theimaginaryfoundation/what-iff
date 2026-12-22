@@ -25,6 +25,7 @@ const binding: DiscordBinding = {
   id: 'b1',
   bot_id: 'bot1',
   chat_id: 'chat-1',
+  kind: 'channel',
   guild_id: 'g',
   channel_id: 'c',
   guild_name: 'Home',
@@ -109,6 +110,14 @@ describe('DiscordTabComponent', () => {
     expect(el.textContent).toContain('as Vix');
     expect(el.querySelector('a[href^="https://discord.com/oauth2/authorize"]')).toBeTruthy();
     expect(el.querySelector('[data-testid=discord-binding]')?.textContent).toContain('#general · Home');
+  });
+
+  it('shows the linked DMs in their own section, not among the channels', async () => {
+    const dm: DiscordBinding = { ...binding, id: 'b-dm', chat_id: 'chat-dm', kind: 'dm', guild_id: '', guild_name: '', channel_id: 'dm' };
+    const fixture = await create([binding, dm]);
+    const el = fixture.nativeElement as HTMLElement;
+    expect(el.querySelectorAll('[data-testid=discord-binding]').length).toBe(1);
+    expect(el.querySelector('[data-testid=discord-dm-linked]')).toBeTruthy();
   });
 
   it('shows a bot Discord refused the Message Content intent for, and checks it again', async () => {

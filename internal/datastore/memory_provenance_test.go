@@ -172,6 +172,28 @@ func TestAChatBoundOnTwoPlatformsRecordsNoPlatform(t *testing.T) {
 	require.Nil(t, sum.SourcePlatform)
 }
 
+// The owner's Discord DM thread is one platform, not two: its extraction note speaks of a "Discord
+// DM", and what it saves records Discord, turn after turn.
+func TestADiscordDMThreadRecordsDiscord(t *testing.T) {
+	f := newDiscordFixture(t)
+	ctx := context.Background()
+	_, err := f.ds.CreateDiscordBinding(ctx, f.owner, f.bot(t).ID, models.DiscordBindingCreate{ChatID: f.chat, Kind: models.DiscordBindingDM, ChannelID: "dm1"})
+	require.NoError(t, err)
+
+	platforms, err := f.ds.RelayPlatformsForChat(ctx, f.owner, f.chat)
+	require.NoError(t, err)
+	require.Equal(t, []string{models.RelayPlatformDiscordDM}, platforms)
+
+	for _, summary := range []string{"talked about tea", "and coffee"} {
+		require.NoError(t, f.ds.UpsertChatSummaryMemory(ctx, f.owner, f.chat, summary, []float32{1}))
+		sum, err := f.ds.GetChatSummaryMemory(ctx, f.owner, f.chat)
+		require.NoError(t, err)
+		require.Equal(t, pExternal, sum.Provenance)
+		require.NotNil(t, sum.SourcePlatform)
+		require.Equal(t, "Discord", *sum.SourcePlatform)
+	}
+}
+
 // A summary that names a platform loses it once the chat is bound on another as well.
 func TestASummaryLosesItsPlatformWhenAnotherIsAdded(t *testing.T) {
 	f := newSlackFixture(t)

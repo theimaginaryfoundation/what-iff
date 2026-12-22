@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/gorilla/mux"
@@ -26,6 +27,8 @@ type Store interface {
 	GetDiscordBotCredentials(ctx context.Context, userID, id uuid.UUID) (*models.DiscordBotCredentials, error)
 	UpdateDiscordBot(ctx context.Context, userID, id uuid.UUID, p models.DiscordBotPatch) (*models.DiscordBot, error)
 	DeleteDiscordBot(ctx context.Context, userID, id uuid.UUID) error
+	// StartDiscordDMLink makes the one-time code the owner sends the bot to link their DMs.
+	StartDiscordDMLink(ctx context.Context, userID, botID uuid.UUID) (code string, expiresAt time.Time, err error)
 
 	CreateDiscordBinding(ctx context.Context, userID, botID uuid.UUID, in models.DiscordBindingCreate) (*models.DiscordBinding, error)
 	ListDiscordBindings(ctx context.Context, userID uuid.UUID) ([]models.DiscordBinding, error)
@@ -66,6 +69,7 @@ func (h *Handler) Register(r *mux.Router) {
 	r.HandleFunc("/bots/{id}", h.updateBot).Methods(http.MethodPatch)
 	r.HandleFunc("/bots/{id}", h.deleteBot).Methods(http.MethodDelete)
 	r.HandleFunc("/bots/{id}/sync-profile", h.syncProfile).Methods(http.MethodPost)
+	r.HandleFunc("/bots/{id}/dm-link", h.startDMLink).Methods(http.MethodPost)
 	r.HandleFunc("/bots/{id}/guilds", h.listGuilds).Methods(http.MethodGet)
 	r.HandleFunc("/bots/{id}/guilds/{guildId}/channels", h.listChannels).Methods(http.MethodGet)
 
@@ -296,6 +300,33 @@ func (h *Handler) syncProfile(w http.ResponseWriter, r *http.Request) {
 		"bot":           botResponse(*bot),
 		"avatar_synced": avatar != "",
 	})
+}
+
+// DMLinkResponse is a started DM link: the code the owner sends the bot in a Discord DM, and
+// when it stops working. The code is shown only here; the server keeps its hash.
+type DMLinkResponse struct {
+	Code      string    `json:"code"`
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
+// startDMLink starts linking the owner's DMs with a bot (discordrelay's direct_messages.go).
+// Starting again replaces an earlier code. The DM binding it leads to is removed like any
+// other binding.
+func (h *Handler) startDMLink(w http.ResponseWriter, r *http.Request) {
+	userID, ok := h.user(w, r)
+	if !ok {
+		return
+	}
+	botID, ok := h.pathID(w, r, "id")
+	if !ok {
+		return
+	}
+	code, expiresAt, err := h.Store.StartDiscordDMLink(r.Context(), userID, botID)
+	if err != nil {
+		h.fail(w, err, "Failed to start the DM link")
+		return
+	}
+	handlerutils.RespondWithJSON(w, h.Logger, http.StatusOK, DMLinkResponse{Code: code, ExpiresAt: expiresAt})
 }
 
 // avatarDataURI reads the persona's portrait as a data URI, or "" when there is
@@ -786,6 +817,15 @@ func (h *Handler) fail(w http.ResponseWriter, err error, msg string) {
 	case errors.Is(err, datastore.ErrDiscordBindingExists):
 		handlerutils.RespondWithError(w, h.Logger, http.StatusConflict, handlerutils.CodeNotSet,
 			"That channel is already connected for this bot.", nil)
+	case errors.Is(err, datastore.ErrDiscordDMAlreadyLinked):
+		handlerutils.RespondWithError(w, h.Logger, http.StatusConflict, handlerutils.CodeNotSet,
+			"Your DMs with this bot are already linked. Unlink them first to link again.", nil)
+	case errors.Is(err, datastore.ErrDiscordDMThreadExclusive):
+		handlerutils.RespondWithError(w, h.Logger, http.StatusConflict, handlerutils.CodeNotSet,
+			"That thread holds a bot's private DMs, so no channel can be connected to it. Pick another thread.", nil)
+	case errors.Is(err, datastore.ErrDiscordBindingNeedsGuild):
+		handlerutils.RespondWithError(w, h.Logger, http.StatusBadRequest, handlerutils.CodeNotSet,
+			"A channel connection needs its server.", nil)
 	default:
 		handlerutils.RespondWithError(w, h.Logger, http.StatusInternalServerError, handlerutils.CodeNotSet, msg, err)
 	}

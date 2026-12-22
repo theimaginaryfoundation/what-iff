@@ -24,6 +24,8 @@ func TestTriggered(t *testing.T) {
 		"another bot mentioning": {with(human, func(m *InboundMessage) { m.AuthorIsBot = true; m.MentionUserIDs = []string{botID} }), TriggerMention, true}, // the binding decides
 		"webhook mentioning":     {with(human, func(m *InboundMessage) { m.WebhookID = "w"; m.MentionUserIDs = []string{botID} }), "", false},
 		"the bot itself":         {with(human, func(m *InboundMessage) { m.AuthorID = botID; m.MentionUserIDs = []string{botID} }), "", false},
+		"a DM":                   {with(human, func(m *InboundMessage) { m.DirectMessage = true }), TriggerDirectMessage, true},
+		"the bot's own DM":       {with(human, func(m *InboundMessage) { m.DirectMessage = true; m.AuthorID = botID }), "", false},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {

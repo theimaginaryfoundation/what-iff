@@ -248,6 +248,10 @@ func (d *Datastore) CreateSlackBinding(ctx context.Context, userID, appID uuid.U
 	if err := d.requireOwnedChat(ctx, userID, in.ChatID); err != nil {
 		return nil, err
 	}
+	// A Discord DM thread is never shared with another relay (requireThreadFreeFor).
+	if err := requireThreadFreeFor(ctx, d.dbClient, in.ChatID, false, uuid.Nil); err != nil {
+		return nil, err
+	}
 	row, err := d.dbClient.SlackBinding.Create().
 		SetAppID(appID).
 		SetChatID(in.ChatID).
@@ -334,6 +338,9 @@ func (d *Datastore) UpdateSlackBinding(ctx context.Context, userID, id uuid.UUID
 	}
 	if p.ChatID != nil {
 		if err := d.requireOwnedChat(ctx, userID, *p.ChatID); err != nil {
+			return nil, err
+		}
+		if err := requireThreadFreeFor(ctx, d.dbClient, *p.ChatID, false, uuid.Nil); err != nil {
 			return nil, err
 		}
 	}

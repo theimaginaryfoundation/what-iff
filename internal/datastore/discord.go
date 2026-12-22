@@ -12,6 +12,7 @@ import (
 	"entgo.io/ent/dialect/sql/sqljson"
 	"github.com/google/uuid"
 	"github.com/theimaginaryfoundation/what-iff/ent"
+	"github.com/theimaginaryfoundation/what-iff/ent/buzzbinding"
 	"github.com/theimaginaryfoundation/what-iff/ent/chat"
 	"github.com/theimaginaryfoundation/what-iff/ent/chatmessage"
 	"github.com/theimaginaryfoundation/what-iff/ent/discordbinding"
@@ -19,8 +20,10 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/ent/discordmessagelink"
 	"github.com/theimaginaryfoundation/what-iff/ent/discordpendingpost"
 	"github.com/theimaginaryfoundation/what-iff/ent/personality"
+	"github.com/theimaginaryfoundation/what-iff/ent/slackbinding"
 	"github.com/theimaginaryfoundation/what-iff/ent/user"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
+	"go.uber.org/zap"
 )
 
 // Discord relay storage (docs/adr/0x025-discord-relay.md). Methods taking a userID are owner-scoped:
@@ -34,9 +37,23 @@ var (
 	// ErrDiscordBotExists: the persona already has a bot, or the bot is already
 	// connected (by this or another account).
 	ErrDiscordBotExists = errors.New("discord bot already connected")
-	// ErrDiscordBindingExists: the bot already has a binding for the channel.
+	// ErrDiscordBindingExists: the bot already has a binding for the channel, or already
+	// has its DM binding.
 	ErrDiscordBindingExists = errors.New("discord channel already bound for this bot")
+	// ErrDiscordDMLinkInvalid: the code is not the bot's pending DM link code, or it expired.
+	ErrDiscordDMLinkInvalid = errors.New("discord dm link code is wrong or expired")
+	// ErrDiscordDMAlreadyLinked: the bot's DMs are linked already; unlink them before a new link.
+	ErrDiscordDMAlreadyLinked = errors.New("discord dms already linked for this bot")
+	// ErrDiscordBindingNeedsGuild: a channel binding was asked for without its server.
+	ErrDiscordBindingNeedsGuild = errors.New("a discord channel binding needs a guild id")
+	// ErrDiscordDMThreadExclusive: a DM thread belongs to its DM binding alone (it holds the owner's
+	// private conversation and owner-only instructions), so no channel may be bound to it, and a
+	// DM binding needs a thread nothing else is bound to.
+	ErrDiscordDMThreadExclusive = errors.New("a discord DM thread cannot share its thread with another binding")
 )
+
+// DiscordDMLinkTTL is how long a DM link code works after the owner starts the link.
+const DiscordDMLinkTTL = 10 * time.Minute
 
 // CreateDiscordBot stores a bot for one of the user's personas, encrypting its token.
 func (d *Datastore) CreateDiscordBot(ctx context.Context, userID uuid.UUID, in models.DiscordBotCreate) (*models.DiscordBot, error) {
@@ -198,9 +215,22 @@ func (d *Datastore) CreateDiscordBinding(ctx context.Context, userID, botID uuid
 	if err := d.requireOwnedChat(ctx, userID, in.ChatID); err != nil {
 		return nil, err
 	}
+	kind := in.Kind
+	if kind == "" {
+		kind = models.DiscordBindingChannel
+	}
+	if kind == models.DiscordBindingChannel && in.GuildID == "" {
+		return nil, ErrDiscordBindingNeedsGuild
+	}
+	if err := requireThreadFreeFor(ctx, d.dbClient, in.ChatID, kind == models.DiscordBindingDM, uuid.Nil); err != nil {
+		return nil, err
+	}
+	// A second DM binding for the bot breaks the schema's partial unique index, and is reported
+	// as ErrDiscordBindingExists below.
 	row, err := d.dbClient.DiscordBinding.Create().
 		SetBotID(botID).
 		SetChatID(in.ChatID).
+		SetKind(discordbinding.Kind(kind)).
 		SetGuildID(in.GuildID).
 		SetChannelID(in.ChannelID).
 		SetGuildName(in.GuildName).
@@ -218,6 +248,133 @@ func (d *Datastore) CreateDiscordBinding(ctx context.Context, userID, botID uuid
 		return nil, fmt.Errorf("create discord binding: %w", err)
 	}
 	return discordBindingModel(row, botID), nil
+}
+
+// LinkDiscordDM binds the owner's DM channel with a bot to chatID (a "dm" binding, open only to
+// the sender of the link code) and records the code message as handled, in one transaction: a
+// redelivery of that message then finds it already recorded and starts no turn. The relay calls it
+// once the code is redeemed (discordrelay's direct_messages.go). in carries the code message: its
+// channel becomes the binding's, its author the only allowed user. ErrDiscordBindingExists when the
+// bot's DMs are linked already; ErrDiscordDMThreadExclusive when chatID has another binding.
+func (d *Datastore) LinkDiscordDM(ctx context.Context, userID, botID, chatID uuid.UUID, in models.DiscordInbound) (*models.DiscordBinding, error) {
+	if _, err := d.ownedDiscordBot(ctx, userID, botID); err != nil {
+		return nil, err
+	}
+	if err := d.requireOwnedChat(ctx, userID, chatID); err != nil {
+		return nil, err
+	}
+	tx, err := d.dbClient.Tx(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("start discord dm link: %w", err)
+	}
+	binding, err := linkDiscordDM(ctx, tx.Client(), botID, chatID, in)
+	if err != nil {
+		if rerr := tx.Rollback(); rerr != nil {
+			d.logger.Warn("discord dm link: rollback failed", zap.Error(rerr))
+		}
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("commit discord dm link: %w", err)
+	}
+	return binding, nil
+}
+
+// linkDiscordDM is LinkDiscordDM's work inside its transaction.
+func linkDiscordDM(ctx context.Context, client *ent.Client, botID, chatID uuid.UUID, in models.DiscordInbound) (*models.DiscordBinding, error) {
+	if err := requireThreadFreeFor(ctx, client, chatID, true, uuid.Nil); err != nil {
+		return nil, err
+	}
+	row, err := client.DiscordBinding.Create().
+		SetBotID(botID).
+		SetChatID(chatID).
+		SetKind(discordbinding.KindDm).
+		SetChannelID(in.DiscordChannelID).
+		SetInboundEnabled(true).
+		SetAllowUserIds([]string{in.AuthorID}).
+		SetDenyUserIds([]string{}).
+		Save(ctx)
+	if err != nil {
+		if ent.IsConstraintError(err) {
+			return nil, ErrDiscordBindingExists
+		}
+		return nil, fmt.Errorf("create discord dm binding: %w", err)
+	}
+	if err := client.DiscordMessageLink.Create().
+		SetBindingID(row.ID).
+		SetDirection(discordmessagelink.DirectionInbound).
+		SetDiscordMessageID(in.DiscordMessageID).
+		SetDiscordChannelID(in.DiscordChannelID).
+		SetAuthorID(in.AuthorID).
+		SetAuthorName(in.AuthorName).
+		SetStatus(discordmessagelink.StatusReceived).
+		Exec(ctx); err != nil {
+		return nil, fmt.Errorf("record the discord dm link message: %w", err)
+	}
+	return discordBindingModel(row, botID), nil
+}
+
+// StartDiscordDMLink starts linking the owner's DMs with one of their bots. It returns a
+// one-time code, good for DiscordDMLinkTTL, that the owner sends the bot in a Discord DM
+// (the relay redeems it). Only the code's hash is stored; starting again replaces the
+// previous code. ErrDiscordDMAlreadyLinked while the bot has its DM binding: a code then could
+// only be wasted.
+func (d *Datastore) StartDiscordDMLink(ctx context.Context, userID, botID uuid.UUID) (code string, expiresAt time.Time, err error) {
+	if _, err := d.ownedDiscordBot(ctx, userID, botID); err != nil {
+		return "", time.Time{}, err
+	}
+	linked, err := d.dbClient.DiscordBinding.Query().
+		Where(discordbinding.KindEQ(discordbinding.KindDm), discordbinding.HasBotWith(discordbot.ID(botID))).
+		Exist(ctx)
+	if err != nil {
+		return "", time.Time{}, fmt.Errorf("check discord dm binding: %w", err)
+	}
+	if linked {
+		return "", time.Time{}, ErrDiscordDMAlreadyLinked
+	}
+	code, err = NewSharePasscode()
+	if err != nil {
+		return "", time.Time{}, fmt.Errorf("make discord dm link code: %w", err)
+	}
+	expiresAt = time.Now().Add(DiscordDMLinkTTL)
+	if err := d.dbClient.DiscordBot.UpdateOneID(botID).
+		SetDmLinkCodeHash(hashWebhookToken(code)).
+		SetDmLinkExpiresAt(expiresAt).
+		Exec(ctx); err != nil {
+		return "", time.Time{}, fmt.Errorf("start discord dm link: %w", err)
+	}
+	return code, expiresAt, nil
+}
+
+// RedeemDiscordDMLink uses up the bot's pending DM link code when code is that code and has
+// not expired, and returns the bot's credentials (with its owner). A code works once: the
+// statement that matches it also clears it. ErrDiscordDMLinkInvalid otherwise.
+func (d *Datastore) RedeemDiscordDMLink(ctx context.Context, botID uuid.UUID, code string) (*models.DiscordBotCredentials, error) {
+	// Anything that cannot be a code is refused before it costs a database write: every DM in an
+	// unlinked channel, from anyone, comes here.
+	code = strings.TrimSpace(code)
+	if len(code) != SharePasscodeLength {
+		return nil, ErrDiscordDMLinkInvalid
+	}
+	n, err := d.dbClient.DiscordBot.Update().
+		Where(discordbot.ID(botID), discordbot.DmLinkCodeHash(hashWebhookToken(code)), discordbot.DmLinkExpiresAtGT(time.Now())).
+		ClearDmLinkCodeHash().
+		ClearDmLinkExpiresAt().
+		Save(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("redeem discord dm link: %w", err)
+	}
+	if n == 0 {
+		return nil, ErrDiscordDMLinkInvalid
+	}
+	row, err := d.dbClient.DiscordBot.Query().Where(discordbot.ID(botID)).WithOwner().Only(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("load discord bot: %w", err)
+	}
+	if row.Edges.Owner == nil {
+		return nil, ErrDiscordBotNotFound
+	}
+	return d.discordCredentials(row, row.Edges.Owner.ID)
 }
 
 // ListDiscordBindings returns all of the user's bindings, oldest first.
@@ -285,15 +442,52 @@ func (d *Datastore) GetDiscordBinding(ctx context.Context, userID, id uuid.UUID)
 // UpdateDiscordBinding changes one of the user's bindings. Moving it to another
 // chat checks that chat is the user's.
 func (d *Datastore) UpdateDiscordBinding(ctx context.Context, userID, id uuid.UUID, p models.DiscordBindingPatch) (*models.DiscordBinding, error) {
-	if _, err := d.GetDiscordBinding(ctx, userID, id); err != nil {
+	current, err := d.GetDiscordBinding(ctx, userID, id)
+	if err != nil {
 		return nil, err
 	}
 	if p.ChatID != nil {
 		if err := d.requireOwnedChat(ctx, userID, *p.ChatID); err != nil {
 			return nil, err
 		}
+		if err := requireThreadFreeFor(ctx, d.dbClient, *p.ChatID, current.Kind == models.DiscordBindingDM, id); err != nil {
+			return nil, err
+		}
 	}
 	return d.patchDiscordBinding(ctx, id, p)
+}
+
+// requireThreadFreeFor keeps a Discord DM thread to itself, across every relay (Discord, Buzz,
+// Slack), since it holds the owner's private conversation and owner-only instructions. For a DM
+// binding (dm true) the thread must have no other binding of any relay; for any other binding it
+// must not be a Discord DM thread. except is the Discord binding being moved, which does not count
+// against itself. client is the datastore's, or a transaction's.
+func requireThreadFreeFor(ctx context.Context, client *ent.Client, chatID uuid.UUID, dm bool, except uuid.UUID) error {
+	discord := client.DiscordBinding.Query().Where(discordbinding.ChatID(chatID), discordbinding.IDNEQ(except))
+	if !dm {
+		shared, err := discord.Where(discordbinding.KindEQ(discordbinding.KindDm)).Exist(ctx)
+		if err != nil {
+			return fmt.Errorf("check for a discord dm thread: %w", err)
+		}
+		if shared {
+			return ErrDiscordDMThreadExclusive
+		}
+		return nil
+	}
+	for _, exists := range []func() (bool, error){
+		func() (bool, error) { return discord.Exist(ctx) },
+		func() (bool, error) { return client.BuzzBinding.Query().Where(buzzbinding.ChatID(chatID)).Exist(ctx) },
+		func() (bool, error) { return client.SlackBinding.Query().Where(slackbinding.ChatID(chatID)).Exist(ctx) },
+	} {
+		shared, err := exists()
+		if err != nil {
+			return fmt.Errorf("check the thread's other relay bindings: %w", err)
+		}
+		if shared {
+			return ErrDiscordDMThreadExclusive
+		}
+	}
+	return nil
 }
 
 // WithdrawDiscordBindingAcknowledgement clears a binding's "not sandboxed is fine" acknowledgement.
@@ -765,6 +959,18 @@ func externalDiscordChat(ctx context.Context, client *ent.Client, userID, chatID
 		Exist(ctx)
 }
 
+// externalDiscordDMChat reports whether chatID is the relay thread of one of the user's bots'
+// DMs with its owner (a dm binding).
+func externalDiscordDMChat(ctx context.Context, client *ent.Client, userID, chatID uuid.UUID) (bool, error) {
+	return client.DiscordBinding.Query().
+		Where(
+			discordbinding.ChatID(chatID),
+			discordbinding.KindEQ(discordbinding.KindDm),
+			discordbinding.HasBotWith(discordbot.HasOwnerWith(user.ID(userID))),
+		).
+		Exist(ctx)
+}
+
 // ExternalSpeakerForMessage returns the display name recorded for one of the user's saved
 // messages, when that message arrived through a relay (Discord, Buzz or Slack); "" otherwise.
 func (d *Datastore) ExternalSpeakerForMessage(ctx context.Context, userID, chatMessageID uuid.UUID) (string, error) {
@@ -912,7 +1118,7 @@ func (d *Datastore) discordCredentials(row *ent.DiscordBot, ownerID uuid.UUID) (
 }
 
 func discordBotModel(r *ent.DiscordBot) *models.DiscordBot {
-	return &models.DiscordBot{
+	bot := &models.DiscordBot{
 		ID:             r.ID,
 		PersonalityID:  r.PersonalityID,
 		ApplicationID:  r.ApplicationID,
@@ -924,6 +1130,11 @@ func discordBotModel(r *ent.DiscordBot) *models.DiscordBot {
 		CreatedAt:      r.CreatedAt,
 		UpdatedAt:      r.UpdatedAt,
 	}
+	// An expired code is no longer pending.
+	if r.DmLinkExpiresAt != nil && r.DmLinkExpiresAt.After(time.Now()) {
+		bot.DMLinkExpiresAt = r.DmLinkExpiresAt
+	}
+	return bot
 }
 
 func bindingModels(rows []*ent.DiscordBinding) []models.DiscordBinding {
@@ -943,6 +1154,7 @@ func discordBindingModel(r *ent.DiscordBinding, botID uuid.UUID) *models.Discord
 		ID:                r.ID,
 		BotID:             botID,
 		ChatID:            r.ChatID,
+		Kind:              models.DiscordBindingKind(r.Kind),
 		GuildID:           r.GuildID,
 		ChannelID:         r.ChannelID,
 		GuildName:         r.GuildName,
