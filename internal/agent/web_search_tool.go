@@ -169,6 +169,9 @@ func (a *Agent) webSearchUsage(userID, chatID uuid.UUID, chatCtx *chatContext, a
 		ChatID:              chatID.String(),
 		WebSearchCount:      chatCtx.webSearchCount,
 		WebSearchFirstParty: a.FirstPartyWebSearch(),
+		// First-party searches go through the deployment's own search service, whoever's key the
+		// model runs on.
+		OwnKey: !a.FirstPartyWebSearch() && a.ownKey(chatCtx.connection),
 	}, true
 }
 

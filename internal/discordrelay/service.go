@@ -37,6 +37,12 @@ type Store interface {
 	// loop guard; RenameDiscordChannel records a channel's current name on the bot's bindings.
 	LastInboundDiscordLink(ctx context.Context, bindingID uuid.UUID, since time.Time) (*models.DiscordMessageLink, error)
 	RenameDiscordChannel(ctx context.Context, botID uuid.UUID, channelID, name string) error
+	// FindInboundDiscordLinkByMessage and FindOutboundDiscordLinkByPosted find what an edited or
+	// deleted Discord message was to the relay: a message it took, or part of a reply it posted.
+	// ChatMessageInChat tells whether that message is in the binding's relay chat now.
+	FindInboundDiscordLinkByMessage(ctx context.Context, bindingID uuid.UUID, discordMessageID string) (*models.DiscordMessageLink, error)
+	FindOutboundDiscordLinkByPosted(ctx context.Context, bindingID uuid.UUID, discordMessageID string) (*models.DiscordMessageLink, error)
+	ChatMessageInChat(ctx context.Context, chatMessageID, chatID uuid.UUID) (bool, error)
 	// ListDiscordBindings lists the owner's bindings, to refresh their channel names from a
 	// server's full channel list (ChannelsSeen).
 	ListDiscordBindings(ctx context.Context, userID uuid.UUID) ([]models.DiscordBinding, error)
@@ -135,6 +141,8 @@ type Service struct {
 	// botNamesRead makes the messages that find a bot's names cold or expired at the same moment
 	// share one read: the gateway hands messages over concurrently.
 	botNamesRead singleflight.Group
+	// edits holds edits and deletes not yet delivered (edits.go).
+	edits editState
 }
 
 type cachedNames struct {
@@ -188,16 +196,10 @@ func (s *Service) setDefaults() {
 // with the other tags of its place to be answered together (relaykit.TurnQueue).
 func (s *Service) HandleInbound(ctx context.Context, botID uuid.UUID, botUserID string, msg InboundMessage) {
 	s.defaults()
-	reason, ok := Triggered(msg, botUserID)
+	// A message that neither tags nor names the bot is dropped here, without a binding lookup.
+	reason, ok := s.trigger(ctx, botID, botUserID, msg)
 	if !ok {
-		// Not a tag. A message that names the bot may still be one, where its binding answers to
-		// its name (checked below). One with no text (the bot has no Message Content) or that names
-		// nobody is dropped here without a binding lookup; the bot's stored names cost at most one
-		// read per bot every botNamesTTL.
-		if strings.TrimSpace(msg.Content) == "" || !NamedBy(msg, botUserID, append(slices.Clone(msg.BotNames), s.storedNames(ctx, botID)...)) {
-			return
-		}
-		reason = TriggerName
+		return
 	}
 	target, err := s.Store.FindDiscordBindingTarget(ctx, botID, msg.BindingChannelID())
 	if err != nil {
@@ -228,9 +230,15 @@ func (s *Service) HandleInbound(ctx context.Context, botID uuid.UUID, botUserID 
 		return
 	}
 
+	// Marked before it is queued, in one step with the check: an edit handled meanwhile
+	// (HandleEdit) or a redelivered event does not queue it again.
+	if !s.edits.markTagged(target.Bot.ID, msg.ID) {
+		return
+	}
 	if s.enqueue(ctx, b.ChatID, inboundWork{target: *target, msg: msg, reason: reason}) {
 		return
 	}
+	s.edits.forgetTagged(target.Bot.ID, msg.ID)
 	s.Logger.Warn("discord relay: queue full; dropping tag",
 		zap.String("binding_id", b.ID.String()), zap.String("discord_message_id", msg.ID))
 	// Never to a bot: a notice it answers would feed the flood. Nor to someone who only said the
@@ -238,6 +246,20 @@ func (s *Service) HandleInbound(ctx context.Context, botID uuid.UUID, botUserID 
 	if !msg.AuthorIsBot && reason != TriggerName && s.busyNoticeDue(b.ID) {
 		go s.notice(ctx, target.Bot.Token, msg.ChannelID, msg.ID, NoticeBusy)
 	}
+}
+
+// trigger is why msg may be answered: it tags the bot (Triggered), or names it (TriggerName),
+// which counts only where the binding answers to its name: the caller checks that. A message with
+// no text (the bot has no Message Content) names nobody; the bot's stored names cost at most one
+// read per bot every botNamesTTL.
+func (s *Service) trigger(ctx context.Context, botID uuid.UUID, botUserID string, msg InboundMessage) (TriggerReason, bool) {
+	if reason, ok := Triggered(msg, botUserID); ok {
+		return reason, true
+	}
+	if strings.TrimSpace(msg.Content) == "" || !NamedBy(msg, botUserID, append(slices.Clone(msg.BotNames), s.storedNames(ctx, botID)...)) {
+		return "", false
+	}
+	return TriggerName, true
 }
 
 // storedNames are the names botID answers to from the store (its persona's name and its last

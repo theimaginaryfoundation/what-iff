@@ -46,8 +46,10 @@
   } @else if (cardVms().length === 0) {
     <p class="rounded-2xl border border-border-base bg-surface-card p-6 text-sm text-text-secondary">
       No jobs match your current filters.
+      <app-marketplace-browse-link kind="job" variant="empty" />
     </p>
   } @else {
+    <app-marketplace-browse-link kind="job" variant="strip" />
     <div class="grid gap-3 sm:grid-cols-1 lg:grid-cols-2">
       @for (job of cardVms(); track job.id) {
         <app-job-card

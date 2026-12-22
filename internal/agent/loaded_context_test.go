@@ -163,7 +163,7 @@ func TestBuildHistoryContextKeepsToolReadsForAudit(t *testing.T) {
 	}
 	chat := &models.Chat{ID: uuid.New(), UserID: uuid.New()}
 
-	modelCtx, _, _, err := b.buildHistoryContext(t.Context(), chat.UserID, chat, resolveContextBudget(chat), nil, false, "", "")
+	modelCtx, _, _, err := b.buildHistoryContext(t.Context(), chat.UserID, chat, resolveContextBudget(chat), nil, false, true, "", "")
 	require.NoError(t, err)
 	require.Equal(t, []models.CompactionLoadedContext{
 		{Type: "entity", Ref: "entity:alex", Name: "Alex", Via: "entity_get", Content: "Runs the book club."},

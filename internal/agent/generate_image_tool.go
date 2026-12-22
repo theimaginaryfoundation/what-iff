@@ -406,6 +406,7 @@ func (a *Agent) generateImageTool(ctx context.Context, chat *models.Chat, args [
 				ImageQuality:  string(quality),
 				ImageProvider: string(generator.Provider()),
 				Source:        metering.TurnSourceFromContext(ctx),
+				OwnKey:        a.ownKey(nil),
 				Metadata: map[string]interface{}{
 					"path":        path,
 					"engine":      generator.Model(),

@@ -297,6 +297,61 @@ func TestOutboundLinksAreIdempotentPerReply(t *testing.T) {
 	assert.Empty(t, links)
 }
 
+func TestLinksAreFoundByTheirDiscordMessage(t *testing.T) {
+	f := newDiscordFixture(t)
+	ctx := context.Background()
+	bot := f.bot(t)
+	b := f.binding(t, bot.ID, "c1")
+	other := f.binding(t, bot.ID, "c2")
+
+	_, _, err := f.ds.RecordInboundDiscordMessage(ctx, models.DiscordInbound{BindingID: b.ID, DiscordMessageID: "m1", DiscordChannelID: "c1", AuthorName: "alice"})
+	require.NoError(t, err)
+	reply, _, err := f.ds.StartOutboundDiscordLink(ctx, b.ID, uuid.New(), "c1", nil)
+	require.NoError(t, err)
+	require.NoError(t, f.ds.FinishOutboundDiscordLink(ctx, reply.ID, []string{"d1", "d2"}, nil))
+
+	in, err := f.ds.FindInboundDiscordLinkByMessage(ctx, b.ID, "m1")
+	require.NoError(t, err)
+	require.NotNil(t, in)
+	assert.Equal(t, "alice", in.AuthorName)
+	in, err = f.ds.FindInboundDiscordLinkByMessage(ctx, other.ID, "m1")
+	require.NoError(t, err)
+	assert.Nil(t, in, "another binding's message")
+
+	out, err := f.ds.FindOutboundDiscordLinkByPosted(ctx, b.ID, "d2")
+	require.NoError(t, err)
+	require.NotNil(t, out, "any part of a split reply")
+	assert.Equal(t, reply.ID, out.ID)
+	out, err = f.ds.FindOutboundDiscordLinkByPosted(ctx, b.ID, "m1")
+	require.NoError(t, err)
+	assert.Nil(t, out, "an inbound message is not a posted reply")
+	out, err = f.ds.FindOutboundDiscordLinkByPosted(ctx, other.ID, "d1")
+	require.NoError(t, err)
+	assert.Nil(t, out, "another binding's reply")
+}
+
+func TestAChatMessageIsFoundInItsOwnChatOnly(t *testing.T) {
+	ds, cleanup := newTestDatastore(t, createMemoryImportTestSchema, alterChatsTableForAgentJobTests, createAccountBackupTestSchema)
+	t.Cleanup(cleanup)
+	ctx := context.Background()
+	owner, relay, other := uuid.New(), uuid.New(), uuid.New()
+	createTestUser(t, ds, owner)
+	createTestChat(t, ds, relay, owner)
+	createTestChat(t, ds, other, owner)
+	msg, err := ds.dbClient.ChatMessage.Create().SetMessage("hi").SetOrigin("User").SetChatID(relay).Save(ctx)
+	require.NoError(t, err)
+
+	in, err := ds.ChatMessageInChat(ctx, msg.ID, relay)
+	require.NoError(t, err)
+	assert.True(t, in)
+	in, err = ds.ChatMessageInChat(ctx, msg.ID, other)
+	require.NoError(t, err)
+	assert.False(t, in, "another chat")
+	in, err = ds.ChatMessageInChat(ctx, uuid.New(), relay)
+	require.NoError(t, err)
+	assert.False(t, in, "a message that is gone")
+}
+
 func TestPendingPostsAreConsumedOnceAndExpire(t *testing.T) {
 	f := newDiscordFixture(t)
 	ctx := context.Background()

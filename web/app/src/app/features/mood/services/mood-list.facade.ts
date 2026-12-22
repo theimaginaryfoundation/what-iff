@@ -170,6 +170,7 @@ export class MoodListFacade {
   });
   readonly modalState = computed<ModeEditModalState>(() => ({
     mode: this.modalMode(),
+    moodId: this.editingMoodId(),
     open: this.isEditModalOpen(),
     loading: this.editLoading(),
     error: this.editError(),

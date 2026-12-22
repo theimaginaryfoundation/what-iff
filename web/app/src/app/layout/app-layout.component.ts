@@ -3,10 +3,12 @@ import {
   Component,
   ElementRef,
   HostListener,
+  Injector,
   OnDestroy,
   OnInit,
   effect,
   inject,
+  runInInjectionContext,
   signal,
   viewChild,
 } from '@angular/core';
@@ -46,6 +48,7 @@ import { PersonalityGenerateComponent } from '../features/personality/personalit
 import { ProfileSettingsModalHostComponent } from '../features/profile-settings/profile-settings-modal-host.component';
 import { ProviderKeyPromptComponent } from '../features/provider-keys/provider-key-prompt.component';
 import { HelpExtensionOutletComponent } from '../extensions/help-extension-outlet.component';
+import { extraPaletteCommands } from '../extensions/palette-commands';
 import { RightPanelHostComponent } from './right-panel/right-panel-host.component';
 import { AppSidebarComponent } from './sidebar/app-sidebar.component';
 import { ContextPanelComponent } from '../features/chat/components/context-panel/context-panel.component';
@@ -98,6 +101,7 @@ import { TimezonePausedNoticeComponent } from './timezone-paused-notice/timezone
 })
 export class AppLayoutComponent implements OnInit, OnDestroy {
   readonly nav = inject(NavService);
+  private readonly injector = inject(Injector);
   private readonly palette = inject(CommandPaletteService);
   private readonly shortcuts = inject(KeyboardShortcutService);
   private readonly searchApi = inject(SearchApiService);
@@ -233,6 +237,7 @@ export class AppLayoutComponent implements OnInit, OnDestroy {
         keywords: ['dark', 'light', 'appearance'],
         run: () => this.theme.setTheme(this.theme.theme() === 'dark' ? 'light' : 'dark'),
       }),
+      ...runInInjectionContext(this.injector, extraPaletteCommands).map(command => this.palette.registerCommand(command)),
     );
   }
 

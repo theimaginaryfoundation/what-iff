@@ -23,7 +23,7 @@ import {
   bindingLabel,
   needsRelayAcknowledgement,
 } from './discord.service';
-import { DiscordBindingThreadComponent } from './discord-binding-thread.component';
+import { RelayBindingThreadComponent, RelayThreadMove } from '../relay/relay-binding-thread.component';
 import { RelayIdChipsComponent } from '../relay/relay-id-chips.component';
 import { CheckboxComponent } from '../../shared/ui/checkbox/checkbox.component';
 
@@ -58,7 +58,7 @@ interface AccessDraft {
 @Component({
   selector: 'app-discord-tab',
   standalone: true,
-  imports: [CheckboxComponent, DatePipe, FormsModule, RouterLink, DiscordBindingThreadComponent, RelayIdChipsComponent],
+  imports: [CheckboxComponent, DatePipe, FormsModule, RouterLink, RelayBindingThreadComponent, RelayIdChipsComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="space-y-6" data-testid="discord-tab">
@@ -262,7 +262,16 @@ interface AccessDraft {
                         >
                       }
                       <a class="text-indigo-600 underline dark:text-indigo-400" [routerLink]="['/chat', b.chat_id]">Open relay thread</a>
-                      <app-discord-binding-thread [binding]="b" [personalityId]="bot.personality_id" (moved)="onThreadMoved($event)" />
+                      <app-relay-binding-thread
+                        [bindingId]="b.id"
+                        [currentChatId]="b.chat_id"
+                        [personalityId]="bot.personality_id"
+                        [newThreadName]="'Discord · #' + (b.channel_name || b.channel_id)"
+                        [warning]="unrestrictedWarning"
+                        testIdPrefix="discord-binding"
+                        [save]="saveThreadMove"
+                        (moved)="onThreadMoved($event)"
+                      />
                       @if (b.last_activity_at) {
                         <span>Last activity {{ b.last_activity_at | date: 'short' }}</span>
                       }
@@ -731,7 +740,10 @@ export class DiscordTabComponent implements OnInit {
     );
   }
 
-  /** The binding now points at another thread (app-discord-binding-thread); show it as the server returned it. */
+  /** Moves a binding to another relay thread, for app-relay-binding-thread. */
+  readonly saveThreadMove = (id: string, body: RelayThreadMove) => this.discord.updateBinding(id, body);
+
+  /** The binding now points at another thread (app-relay-binding-thread); show it as the server returned it. */
   onThreadMoved(updated: DiscordBinding): void {
     this.replaceBinding(updated);
   }

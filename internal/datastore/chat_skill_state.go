@@ -222,7 +222,8 @@ func (d *Datastore) ListChatMessageRitualIDs(ctx context.Context, userID, chatID
 
 // ListRitualsInChatScope returns the owner's skills a chat with the given personality can use:
 // those bound to that personality and the global ones (no personality). Sorted by slug, capped at
-// maxRitualsInScope. The caller filters by invocation flags.
+// maxRitualsInScope. The caller filters by invocation flags. Rows include full content and
+// personality and connector edges; configuration authoring relies on that completeness.
 func (d *Datastore) ListRitualsInChatScope(ctx context.Context, userID, personalityID uuid.UUID) ([]*models.Ritual, error) {
 	query := d.dbClient.Ritual.Query().
 		Where(entritual.HasOwnerWith(user.ID(userID))).

@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -48,6 +49,8 @@ type InboundMessage struct {
 	ReferencedAuthorID   string
 	ReferencedAuthorName string
 	ReferencedContent    string
+	// EditedAt is the time of the message's latest edit, set on an edit (HandleEdit).
+	EditedAt time.Time
 }
 
 // TriggerReason says why a message should be answered.

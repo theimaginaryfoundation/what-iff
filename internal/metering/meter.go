@@ -95,6 +95,11 @@ type Usage struct {
 	// meaning here. An implementation may persist it so per-turn cost can later
 	// be looked up by message; NoopMeter ignores it.
 	MessageID string
+	// OwnKey reports that the provider call this record covers ran on a key the account supplied (a
+	// provider connection of theirs, or any call where accounts supply the keys; ADR 0x027), so the
+	// provider bills them for it and not the operator. An implementation can price the two apart.
+	// The turn's background work (memory, summaries) is not covered: it may run on another key.
+	OwnKey bool
 	// Metadata augments the recorded usage event (e.g. cancellation details).
 	Metadata map[string]interface{}
 	// SubagentRun marks the usage as originating from a subagent job.

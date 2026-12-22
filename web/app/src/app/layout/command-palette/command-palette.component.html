@@ -23,6 +23,9 @@
           (input)="onInput($event)"
         />
         <span class="cmd-palette__shortcut" aria-hidden="true">esc</span>
+        <button type="button" class="cmd-palette__close" aria-label="Close command palette" (click)="onBackdropClick()">
+          <span aria-hidden="true">×</span>
+        </button>
       </div>
 
       <div

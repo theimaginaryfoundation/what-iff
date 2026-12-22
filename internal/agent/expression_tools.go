@@ -292,6 +292,7 @@ func (a *Agent) billExpressionGrid(ctx context.Context, qd metering.Decision, us
 		ImageQuality:  string(expressionGridImageQuality),
 		ImageProvider: string(models.ModelProviderOpenAI),
 		Source:        source,
+		OwnKey:        a.ownKey(nil),
 		Metadata: map[string]interface{}{
 			"path":           "expression_grid_tool",
 			"provider":       string(models.ModelProviderOpenAI),

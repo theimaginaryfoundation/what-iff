@@ -82,7 +82,7 @@ func (a *Agent) extractMemoriesWithScratchpadDelta(ctx context.Context, userID u
 		a.logger.Error("response ID is nil. cannot extract memories from conversation.")
 		return errors.New("no stored response to extract memories from")
 	}
-	prompt := memoryWritePromptText()
+	prompt := a.memoryWritePromptFor(ctx, chatCtx.chat)
 
 	// The extraction loop (ADR 0x058), when on, continues the same stored response with tools.
 	if handled, err := a.extractMemoriesAgentic(ctx, userID, chatID, provider.UtilityRequest{
@@ -130,7 +130,7 @@ func (a *Agent) extractMemoriesWithScratchpadDelta(ctx context.Context, userID u
 // chaining, makes the scratchpad delta (old → new) explicit via context blocks, and runs on
 // the memory role's model, like the chained path.
 func (a *Agent) extractMemoriesWithScratchpadDeltaClaude(ctx context.Context, userID, chatID uuid.UUID, modelContext *provider.ModelContext, inferenceModelContext *provider.ModelContext, chatCtx *chatContext, compactionEventID *uuid.UUID) error {
-	prompt := memoryWritePromptText()
+	prompt := a.memoryWritePromptFor(ctx, chatCtx.chat)
 
 	// The extraction loop (ADR 0x058), when on, runs over the same rebuilt context with tools.
 	if handled, err := a.extractMemoriesAgentic(ctx, userID, chatID, provider.UtilityRequest{
@@ -307,8 +307,20 @@ func (a *Agent) getMemories(ctx context.Context, userID uuid.UUID, chatID uuid.U
 	return memories, liveMemories, userNameLine, nil
 }
 
+// memoryWritePromptText is What Iff's own memory extraction prompt: its guidance, then the postamble.
 func memoryWritePromptText() string {
-	return fmt.Sprintf("%s\n\n%s", memoryExtractionPrompt, memoryExtractionPostamble)
+	return composeMemoryWritePrompt("")
+}
+
+// composeMemoryWritePrompt is the memory extraction prompt with guidance in place of What Iff's
+// (memoryExtractionPrompt), always followed by memoryExtractionPostamble. Blank guidance gives
+// What Iff's prompt byte for byte.
+func composeMemoryWritePrompt(guidance string) string {
+	guidance = strings.TrimSpace(guidance)
+	if guidance == "" {
+		guidance = memoryExtractionPrompt
+	}
+	return fmt.Sprintf("%s\n\n%s", guidance, memoryExtractionPostamble)
 }
 
 func (a *Agent) compactMemoriesFromCheckpoint(
