@@ -41,6 +41,12 @@ func (a *Agent) quotaExceeded(ctx context.Context, userID uuid.UUID) error {
 	return e
 }
 
+// RefusedByPlan reports whether a turn failed because the account's plan or credits do not allow it.
+// Such a turn was refused before it called a model.
+func RefusedByPlan(err error) bool {
+	return errors.Is(err, ErrQuotaExceeded) || errors.Is(err, planlimits.ErrModelNotInPlan)
+}
+
 // failureCode is the stable code recorded with a failed job or chat turn, so
 // clients can branch on it rather than on the text, or "" when the failure has
 // none.

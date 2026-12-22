@@ -243,7 +243,7 @@ func TestSkippedRepeatRunMovesTheNextRunOn(t *testing.T) {
 	slot := time.Date(2026, 3, 1, 10, 0, 0, 0, time.UTC)
 	job := repeatTestJob(10, 5, 2, &slot)
 
-	blocked := m.handleSchedulerCongestion(context.Background(), job.UserID, job.ID, uuid.New(), job, slot.Add(time.Second),
+	_, blocked := m.handleSchedulerCongestion(context.Background(), job.UserID, job.ID, uuid.New(), job, slot.Add(time.Second),
 		executionOptions{recurrenceHint: recurrenceBucketShort})
 
 	require.True(t, blocked)
