@@ -18,8 +18,9 @@ var ErrModelNotAllowed = errors.New("this deployment doesn't run background work
 
 // Allows reports whether the deployment pays for an account's background work on m. The
 // implementation sets it in its init(); nil when none is linked, and accounts then don't choose.
-// It must be safe for concurrent use, and is asked again at every call, so a model that stops
-// being allowed is passed over for the next choice.
+// It is set once, before the server starts, and never changed after. It must be safe for concurrent
+// use and cheap (no I/O): it is asked again at every call, so a model that stops being allowed is
+// passed over for the next choice, and for every listed model when the choices are shown.
 var Allows func(m *models.Model) bool
 
 // AccountsChoose reports whether an account's own choices count at all.

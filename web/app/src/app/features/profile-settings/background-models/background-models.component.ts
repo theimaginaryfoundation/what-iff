@@ -90,7 +90,7 @@ export class BackgroundModelsComponent implements OnInit {
   readonly models = computed(() => choosableBackgroundModels(this.accountModels(), this.utility()));
   readonly canChoose = computed(() => canChooseBackgroundModels(this.utility()));
   /** The server offers some models: no Off, effort or tier. */
-  readonly offeredOnly = computed(() => !this.utility()?.accounts_choose);
+  readonly offeredOnly = computed(() => !!this.utility()?.offered_model_ids && !this.utility()?.accounts_choose);
   /** Whether the account's models have loaded, so a choice missing from them really is gone. */
   readonly modelsLoaded = signal(false);
   /** The account's models couldn't be loaded, so only Off can be offered. */
