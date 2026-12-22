@@ -137,3 +137,46 @@ func TestTheNextTurnKnowsWhatHappenedInASilentForm(t *testing.T) {
 	form.App = nil
 	assert.NotContains(t, nextTurn(form), historyToolCallsNotePrefix)
 }
+
+// The local-model path has its own pipeline: it must save a silent form too, and still fail a turn
+// that shows nothing.
+func TestALocalModelsSilentFormIsSaved(t *testing.T) {
+	const empty = `{"id":"c","object":"chat.completion","created":1,"model":"m","choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":""}}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}`
+	run := func(t *testing.T, tool string) (*models.ChatMessage, error) {
+		ctx := context.Background()
+		a, ds, client, userID, chat := newSkillsAgentFixture(t)
+		a.mcpClient = mcpclient.New(loopbackMCPHTTPClient(), nil)
+		server, err := ds.CreateMCPServer(ctx, userID, models.MCPServer{Name: "GitHub", Description: "issues", ServerURL: formServer(t).URL})
+		require.NoError(t, err)
+		require.NoError(t, client.Chat.UpdateOneID(chat.ID).AddMcpServerIDs(server.ID).Exec(ctx))
+		full := "mcp__" + strings.ReplaceAll(server.ID.String(), "-", "")[:8] + "__" + tool
+		require.NoError(t, ds.SetChatMCPLoadedTools(ctx, userID, chat.ID, server.ID, []string{full}))
+
+		api := &fakeModelAPI{responses: []func([]string) string{
+			func([]string) string {
+				return `{"id":"c","object":"chat.completion","created":1,"model":"m","choices":[{"index":0,"finish_reason":"tool_calls","message":{"role":"assistant","content":null,"tool_calls":[` +
+					`{"id":"c1","type":"function","function":{"name":"` + full + `","arguments":"{}"}}]}}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}`
+			},
+			func([]string) string { return empty },
+		}}
+		srv := api.server(t, func(map[string]any) []string { return nil })
+		a.LocalProvider, a.localLLMModel = provider.NewLocalProvider(srv.URL, nil, nil), "local-model"
+
+		job := &models.Job{ID: uuid.New(), UserID: userID}
+		chatCtx := &chatContext{userID: userID, chat: chat, model: "local-model", modelProvider: "local", promptJob: job}
+		ask, err := ds.CreateChatMessage(ctx, userID, models.ChatMessage{ChatID: chat.ID, Message: "file an issue", Origin: models.MessageOriginUser})
+		require.NoError(t, err)
+		reply, _, err := a.generateAssistantForMessageLocal(ctx, userID, job, ask, chatCtx, &provider.ModelContext{})
+		return reply, err
+	}
+
+	reply, err := run(t, "issue_write")
+	require.NoError(t, err)
+	assert.Empty(t, reply.Message)
+	require.Len(t, reply.ToolCalls, 1)
+	require.NotNil(t, reply.ToolCalls[0].App, "the form is saved with the reply")
+	assert.Equal(t, "issue_write", reply.ToolCalls[0].App.ToolName)
+
+	_, err = run(t, "get_issue") // a failed read shows no view
+	require.Error(t, err)
+}

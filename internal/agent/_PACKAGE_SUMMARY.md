@@ -98,7 +98,7 @@ Orchestrates assistant behavior: user turns, OpenAI/Anthropic calls, tool execut
   A tool list cut at a cap leaves the connector active with a status reason saying how many tools are offered (`cutToolListReason`).
 - **MCP Apps (`mcp_apps.go`):** an MCP tool with a `ui://` view saves `ToolCall.App` (connector, resource, tool name, raw result); `MCPAppView` and `CallMCPAppTool` serve the chat's view endpoints, re-checking the account's connector each time.
   The app is saved on an errored call too: a server can hand a write to a form and mark that result `isError` so the model stops (GitHub does).
-  A turn that opened one may end without text (`openedMCPApp`).
+  A turn that opened one may end without text (`openedMCPApp`, applied on every provider path by `assertTurnAnswered`).
   `UpdateMCPAppModelContext` saves a view's `ui/update-model-context` on `ToolCall.App.ModelContext` (only `content` and `structuredContent`, at most 16 KB; each update replaces the last).
   The next turns carry it after the persisted tool results (`mcp_app_context.go`), framed as the connector's report rather than instructions, for as long as the tool call is in the post-checkpoint history.
   Each view is capped at 4000 bytes and all views at 12000 bytes per turn, the oldest dropped first; updates are refused once the account no longer has the view's connector.

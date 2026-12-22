@@ -344,6 +344,7 @@ func (c *Client) CallToolByFullNameWithSessionStateDetailed(ctx context.Context,
 	res.ToolName = original
 	res.ServerID = server.ID
 	if uiResource != "" {
+		// Before the note below, and whether or not the view is kept: the model needs the data either way.
 		res.Output = withViewData(res)
 	}
 	if uiResource != "" && !serverFeatures(server, sessions).Views && !keepsViewUnattended(server, sessions, found) {
@@ -379,7 +380,7 @@ func withViewData(res CallToolResult) string {
 // path; but a job's or relay's thread is read later in the web app, where the view can be shown.
 // Only a read-only tool's view is kept: it displays a result rather than waiting on a form, so
 // showing it later cannot suggest that something is still pending. The connector's owner can
-// still turn views off for it.
+// still turn views off for it; a call with no server record has no such setting, so views are allowed.
 func keepsViewUnattended(server *models.MCPServer, sessions SessionState, tool ConnectorTool) bool {
 	return sessions.Unattended() && tool.ReadOnly && (server == nil || !server.ViewsDisabled)
 }
