@@ -35,6 +35,12 @@ type Store interface {
 	// loop guard; RenameDiscordChannel records a channel's current name on the bot's bindings.
 	LastInboundDiscordLink(ctx context.Context, bindingID uuid.UUID, since time.Time) (*models.DiscordMessageLink, error)
 	RenameDiscordChannel(ctx context.Context, botID uuid.UUID, channelID, name string) error
+	// FindInboundDiscordLinkByMessage and FindOutboundDiscordLinkByPosted find what an edited or
+	// deleted Discord message was to the relay: a message it took, or part of a reply it posted.
+	// ChatMessageInChat tells whether that message is in the binding's relay chat now.
+	FindInboundDiscordLinkByMessage(ctx context.Context, bindingID uuid.UUID, discordMessageID string) (*models.DiscordMessageLink, error)
+	FindOutboundDiscordLinkByPosted(ctx context.Context, bindingID uuid.UUID, discordMessageID string) (*models.DiscordMessageLink, error)
+	ChatMessageInChat(ctx context.Context, chatMessageID, chatID uuid.UUID) (bool, error)
 	// ListDiscordBindings lists the owner's bindings, to refresh their channel names from a
 	// server's full channel list (ChannelsSeen).
 	ListDiscordBindings(ctx context.Context, userID uuid.UUID) ([]models.DiscordBinding, error)
@@ -121,6 +127,8 @@ type Service struct {
 	replies relaykit.Replies
 	// busy throttles NoticeBusy per binding.
 	busy relaykit.Throttle
+	// edits holds edits and deletes not yet delivered (edits.go).
+	edits editState
 }
 
 type inboundWork struct {
@@ -198,9 +206,15 @@ func (s *Service) HandleInbound(ctx context.Context, botID uuid.UUID, botUserID 
 		return
 	}
 
+	// Marked before it is queued, in one step with the check: an edit handled meanwhile
+	// (HandleEdit) or a redelivered event does not queue it again.
+	if !s.edits.markTagged(target.Bot.ID, msg.ID) {
+		return
+	}
 	if s.enqueue(ctx, b.ChatID, inboundWork{target: *target, msg: msg}) {
 		return
 	}
+	s.edits.forgetTagged(target.Bot.ID, msg.ID)
 	s.Logger.Warn("discord relay: queue full; dropping tag",
 		zap.String("binding_id", b.ID.String()), zap.String("discord_message_id", msg.ID))
 	// Never to a bot: a notice it answers would feed the flood.

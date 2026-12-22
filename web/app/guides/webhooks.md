@@ -94,6 +94,8 @@ A `user` message answers like this:
 
 `id` is your message's ID. `job_id` is the reply being written. Replies take a few seconds, so the call returns right away and you follow the job.
 
+A `background` message counts as one of your [10 job runs in 30 minutes](advanced-features.md#how-often-jobs-can-run). It always runs, but it can leave less room for your scheduled jobs.
+
 <!-- slot: cost -->
 > **What it costs.** A `user` or `background` message runs your personality, so your model provider bills it like any other reply. An `assistant` message runs no model, so it costs nothing.
 <!-- /slot -->

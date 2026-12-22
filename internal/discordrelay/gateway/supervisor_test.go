@@ -3,6 +3,7 @@ package gateway
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -101,6 +102,18 @@ type recordingSink struct {
 func (r *recordingSink) HandleInbound(_ context.Context, bot Bot, msg discordrelay.InboundMessage) {
 	r.mu.Lock()
 	r.seen = append(r.seen, bot.BotUserID+":"+msg.ID)
+	r.mu.Unlock()
+}
+
+func (r *recordingSink) HandleEdit(_ context.Context, bot Bot, msg discordrelay.InboundMessage) {
+	r.mu.Lock()
+	r.seen = append(r.seen, bot.BotUserID+":edit:"+msg.ID)
+	r.mu.Unlock()
+}
+
+func (r *recordingSink) HandleDelete(_ context.Context, bot Bot, d discordrelay.DeletedMessages) {
+	r.mu.Lock()
+	r.seen = append(r.seen, bot.BotUserID+":delete:"+strings.Join(d.IDs, ","))
 	r.mu.Unlock()
 }
 
@@ -205,7 +218,9 @@ func TestEventsReachTheSinkWithTheirBot(t *testing.T) {
 
 	d.deliver[a.ID].Message(discordrelay.InboundMessage{ID: "m1"})
 	d.deliver[a.ID].ChannelRenamed("c1", "lounge")
-	assert.Equal(t, []string{"111:m1", "111:rename:c1=lounge"}, sink.seen)
+	d.deliver[a.ID].Edited(discordrelay.InboundMessage{ID: "m1"})
+	d.deliver[a.ID].Deleted(discordrelay.DeletedMessages{ChannelID: "c1", IDs: []string{"m1", "m2"}})
+	assert.Equal(t, []string{"111:m1", "111:rename:c1=lounge", "111:edit:m1", "111:delete:m1,m2"}, sink.seen)
 }
 
 func TestChannelsSeenReachTheSinkWithTheirBot(t *testing.T) {

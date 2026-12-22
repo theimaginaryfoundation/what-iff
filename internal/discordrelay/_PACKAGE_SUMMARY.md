@@ -19,6 +19,14 @@ It talks to Discord through a small `Discord` interface (REST via discordgo), an
 - **The owner's DMs (`direct_messages.go`):** a DM in a channel with no binding goes to `linkDirectMessage`, which redeems the bot's pending link code (`RedeemDiscordDMLink`).
   The right code binds that DM channel (a `dm` binding) to a new sandboxed relay thread (`DMThreadName`) with the sender as its only allowed user, recording the code message in the same transaction (`LinkDiscordDM`), and posts `NoticeDMLinked`; anything else is dropped without a reply, and a store error other than a wrong code is logged.
   A bound DM is an ordinary binding from then on, its messages saved as `name (Discord DM): text`.
+- **Edits and deletes (`edits.go`):** `HandleEdit` and `HandleDelete` (the gateway's `MESSAGE_UPDATE`, `MESSAGE_DELETE` and `MESSAGE_DELETE_BULK`) never rewrite the relay thread.
+  An edit or delete of a message the relay took (`FindInboundDiscordLinkByMessage`), or a deleted part of a posted reply (`FindOutboundDiscordLinkByPosted`), becomes a relay note at the top of the relay chat's next turn (`withNotes`).
+  Notes are kept by chat, and name the bound channel; a link whose message is in another chat (the binding was pointed elsewhere, `ChatMessageInChat`) gives none.
+  An edit is noted only when the binding would still answer its author (allow and deny lists, Answer other bots), and nothing is noted while inbound is off.
+  When Discord leaves the author out of an update, the message's stored author (`DiscordMessageLink`) is checked; an edit adding a tag to a message never taken is then not answered.
+  A newer note about the same message replaces the older one, and the parts of a split reply give one note.
+  An update that repeats a message's edit time (a pin, say) or comes behind a newer edit is no edit (`editState.newEdit`, per bot, kept for 24 hours), and an edit handled after the message's delete is not told.
+  A tag still waiting in the queue is answered as it now reads (`editState.seal`), or dropped when deleted or when an edit took the bot's tag out (a reply whose author the update leaves out still counts as tagged, since Discord can't change what a message replies to), and an edit that adds the bot's tag to a message sent in the last 10 minutes, never answered, goes through `HandleInbound`.
 - **Attachments in (`attachments_in.go`):** fetches files posted with a tag (a batched turn shares one per-message budget) from Discord's CDN only (`CDNFetcher`: HTTPS, an allow-listed host, public addresses checked after DNS on every connection) and saves them through `plugins.AttachmentIngester`.
 - **Outbound (`Service.OnReply`, the reply hook):** posts a reply back to where the tag came from, and to any binding a composer toggle or `post_to_discord` armed (`ConsumeDiscordPendingPosts`); at most once per message and binding, with retries for transient errors.
 - **Formatting (`SplitForDiscord`):** 2000-character parts on paragraph and line boundaries, never splitting a code block without closing and reopening it; Markdown tables become code blocks.
@@ -29,7 +37,7 @@ It talks to Discord through a small `Discord` interface (REST via discordgo), an
 
 ## Key types and entry points
 
-- `Service`, `InboundMessage` (with `DirectMessage`), `Triggered`, `Allowed`, `PromptText`, `SplitForDiscord`.
+- `Service` (`HandleInbound`, `HandleEdit`, `HandleDelete`, `OnReply`), `InboundMessage` (with `DirectMessage`), `DeletedMessages`, `Triggered`, `Allowed`, `PromptText`, `SplitForDiscord`.
 - `Discord` and `REST` (`NewREST`), `InviteURL`, `ErrInvalidToken`, `ErrNoAccess`.
 - `RegisterRelayThreadDisabledTool` (forwarding), `TurnSource`, `ThreadDeletedError`.
 - Subpackage `gateway`: the Gateway connections (see its summary).
@@ -55,9 +63,18 @@ It talks to Discord through a small `Discord` interface (REST via discordgo), an
   The queue, the reply bookkeeping (`relaykit.Replies`) and the busy throttle are shared with the Buzz relay; the thin unexported wrappers (`enqueue`, `setWaiter`, `release`, `keepOrphan`, `takeOrphan`) keep this package's tests and call sites unchanged.
 - **No pings.** Every post sets `allowed_mentions` to parse nothing except the replied-to user.
 - **Neutral notices.** A failed turn or a full queue posts `NoticeFailed` or `NoticeBusy`, which reveal nothing about the owner's account.
+- **Edits become notes, not rewrites.**
+  The relay thread's history must read the same on every turn (the prompt cache), and the persona's later replies must still match what they answered, so a change is told, not applied.
+  One lock orders a change against the moment a turn fixes its prompt, after its files are downloaded (`editState.remember` and `seal`, which also takes the chat's notes), so an edit or delete reaches either that turn or a note, never neither and never both.
+  A note is checked again under the lock when added, after the lookups that found it (`addNote`): an edit is dropped when the message was deleted or edited again since, and any note when a turn read the change itself or did not start.
+  A turn that fails to start marks its tags failed and drops notes about them (`unseal`), and tags dropped before a turn fixes its prompt are forgotten, so an edit or redelivery can queue them again.
+  A tag deleted before its files are downloaded has them skipped; one deleted during the download leaves the files saved in the owner's account, unused.
+  Queued tags and changes are remembered per bot, so two bots bound in one channel each answer a tag moved from one to the other, and a bot without the Message Content intent (which sees an edit that does not mention it as empty) cannot blank the other bot's text.
+  A tag is marked as queued in the same step that checks it was not, so a create and an edit handled at once do not queue it twice.
+  Notes and pending changes are in memory on the gateway's instance (at most 20 notes per relay chat, changes for 30 minutes, or for as long as their tag waits in the queue): a restart loses only notes not yet delivered.
 - **A reply can finish before its waiter registers** (the turn starter returns after the job starts), so `release` remembers early replies for the turn timeout.
 
 ## Testing
 
-- `service_test.go` drives the whole flow against fake `Store`, `Discord` and turn starter; `format_test.go`, `trigger_test.go`, `attachments_in_test.go` (including the address checks) and `thread_defaults_test.go` cover the pure parts.
+- `service_test.go` drives the whole flow against fake `Store`, `Discord` and turn starter; `edits_test.go` covers edits and deletes through the same fakes; `format_test.go`, `trigger_test.go`, `attachments_in_test.go` (including the address checks) and `thread_defaults_test.go` cover the pure parts.
   The DM tests in `service_test.go` cover linking, strangers and unlinked DMs, and a link that cannot be saved.

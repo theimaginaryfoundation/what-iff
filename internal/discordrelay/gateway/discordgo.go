@@ -37,6 +37,27 @@ func DiscordgoDialer(logger *zap.Logger) Dialer {
 			}
 			on.Message(ToInbound(s, m.Message))
 		})
+		// An edit. Discord also sends updates that only add a link preview: those carry no edit
+		// time and are not edits.
+		session.AddHandler(func(s *discordgo.Session, m *discordgo.MessageUpdate) {
+			if m == nil || m.Message == nil || m.EditedTimestamp == nil || on.Edited == nil {
+				return
+			}
+			on.Edited(ToInbound(s, m.Message))
+		})
+		session.AddHandler(func(s *discordgo.Session, m *discordgo.MessageDelete) {
+			if m == nil || m.Message == nil || on.Deleted == nil {
+				return
+			}
+			on.Deleted(ToDeleted(s, m.ChannelID, []string{m.ID}))
+		})
+		// A moderator's purge.
+		session.AddHandler(func(s *discordgo.Session, m *discordgo.MessageDeleteBulk) {
+			if m == nil || len(m.Messages) == 0 || on.Deleted == nil {
+				return
+			}
+			on.Deleted(ToDeleted(s, m.ChannelID, m.Messages))
+		})
 		// A renamed channel: discordgo's state cache already holds the new name for the next
 		// message (BindingChannelName); this records it on the binding right away.
 		session.AddHandler(func(_ *discordgo.Session, c *discordgo.ChannelUpdate) {
@@ -115,6 +136,18 @@ func Answerable(m *discordgo.Message) bool {
 	return m.Type == discordgo.MessageTypeDefault || m.Type == discordgo.MessageTypeReply
 }
 
+// ToDeleted describes deleted messages, with the parent channel when they were in a Discord
+// thread (from the state cache; s may be nil).
+func ToDeleted(s *discordgo.Session, channelID string, ids []string) discordrelay.DeletedMessages {
+	d := discordrelay.DeletedMessages{ChannelID: channelID, IDs: ids}
+	if s != nil && s.State != nil {
+		if ch, err := s.State.Channel(channelID); err == nil && ch != nil && ch.IsThread() {
+			d.ParentChannelID = ch.ParentID
+		}
+	}
+	return d
+}
+
 // ToInbound converts a discordgo message. s may be nil (no thread lookup).
 func ToInbound(s *discordgo.Session, m *discordgo.Message) discordrelay.InboundMessage {
 	in := discordrelay.InboundMessage{
@@ -125,6 +158,9 @@ func ToInbound(s *discordgo.Session, m *discordgo.Message) discordrelay.InboundM
 		DirectMessage: m.GuildID == "",
 		WebhookID:     m.WebhookID,
 		Content:       m.Content,
+	}
+	if m.EditedTimestamp != nil {
+		in.EditedAt = *m.EditedTimestamp
 	}
 	if m.Author != nil {
 		in.AuthorID = m.Author.ID

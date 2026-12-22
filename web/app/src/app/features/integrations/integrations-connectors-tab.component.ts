@@ -19,6 +19,7 @@ import {
 import { apiErrorMessage, hasErrorCode } from '../../core/utils/api-error.helpers';
 import { Ritual } from '../../core/models/ritual.model';
 import { EntityMarketplaceOutletComponent } from '../../extensions/entity-marketplace-outlet.component';
+import { MarketplaceBrowseLinkComponent } from '../../extensions/marketplace-browse-link.component';
 import { CheckboxComponent } from '../../shared/ui/checkbox/checkbox.component';
 import { ButtonComponent } from '../../shared/ui/button/button.component';
 import { IconButtonComponent } from '../../shared/ui/icon-button/icon-button.component';
@@ -35,7 +36,7 @@ import {
 @Component({
   selector: 'app-integrations-connectors-tab',
   standalone: true,
-  imports: [ButtonComponent, CheckboxComponent, IconButtonComponent, TrashIconComponent, CommonModule, FormsModule, HelpHintComponent, TooltipDirective, EntityMarketplaceOutletComponent],
+  imports: [ButtonComponent, CheckboxComponent, IconButtonComponent, TrashIconComponent, CommonModule, FormsModule, HelpHintComponent, TooltipDirective, EntityMarketplaceOutletComponent, MarketplaceBrowseLinkComponent],
   changeDetection: ChangeDetectionStrategy.Eager,
   templateUrl: './integrations-connectors-tab.component.html'
 })

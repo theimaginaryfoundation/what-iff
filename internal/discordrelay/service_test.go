@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -171,6 +172,37 @@ func (f *fakeStore) RenameDiscordChannel(_ context.Context, botID uuid.UUID, cha
 		}
 	}
 	return nil
+}
+
+func (f *fakeStore) FindInboundDiscordLinkByMessage(_ context.Context, bindingID uuid.UUID, discordMessageID string) (*models.DiscordMessageLink, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, l := range f.links {
+		if l.Direction == "inbound" && l.BindingID == bindingID && l.DiscordMessageID != nil && *l.DiscordMessageID == discordMessageID {
+			c := *l
+			return &c, nil
+		}
+	}
+	return nil, nil
+}
+
+func (f *fakeStore) FindOutboundDiscordLinkByPosted(_ context.Context, bindingID uuid.UUID, discordMessageID string) (*models.DiscordMessageLink, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, l := range f.links {
+		if l.Direction == "outbound" && l.BindingID == bindingID && slices.Contains(l.PostedMessageIDs, discordMessageID) {
+			c := *l
+			return &c, nil
+		}
+	}
+	return nil, nil
+}
+
+func (f *fakeStore) ChatMessageInChat(_ context.Context, chatMessageID, chatID uuid.UUID) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	m, ok := f.messages[chatMessageID]
+	return ok && m.ChatID == chatID, nil
 }
 
 func (f *fakeStore) StartOutboundDiscordLink(_ context.Context, bindingID, msgID uuid.UUID, channelID string, replyTo *uuid.UUID) (*models.DiscordMessageLink, bool, error) {
@@ -433,6 +465,7 @@ func (t *fakeTurns) StartUserTurn(_ context.Context, turn plugins.UserTurn) (*mo
 	t.ids = append(t.ids, msgID)
 	t.store.mu.Lock()
 	t.store.jobs[jobID] = &models.Job{ID: jobID, Status: models.JobStatusProcessing}
+	t.store.messages[msgID] = &models.ChatMessage{ID: msgID, ChatID: turn.Message.ChatID, Message: turn.Message.Message}
 	t.store.mu.Unlock()
 	return &models.ChatMessageResponse{ID: msgID, JobID: jobID.String()}, nil
 }

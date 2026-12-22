@@ -59,6 +59,12 @@ type StatusStore interface {
 // return quickly (hand work off) and be safe for concurrent use across bots.
 type Sink interface {
 	HandleInbound(ctx context.Context, bot Bot, msg discordrelay.InboundMessage)
+	// HandleEdit and HandleDelete are told of edited and deleted messages (MESSAGE_UPDATE,
+	// MESSAGE_DELETE and MESSAGE_DELETE_BULK). They look links up before returning, which holds
+	// up no other event: discordgo runs each handler on a goroutine of its own (SyncEvents is
+	// left off).
+	HandleEdit(ctx context.Context, bot Bot, msg discordrelay.InboundMessage)
+	HandleDelete(ctx context.Context, bot Bot, deleted discordrelay.DeletedMessages)
 	ChannelRenamed(ctx context.Context, bot Bot, channelID, name string)
 	// ChannelsSeen is a server's text channels as they are now (ID to name), from GUILD_CREATE.
 	ChannelsSeen(ctx context.Context, bot Bot, channels map[string]string)
@@ -67,6 +73,9 @@ type Sink interface {
 // Handlers are a connection's event callbacks.
 type Handlers struct {
 	Message func(discordrelay.InboundMessage)
+	// Edited is told of an edited message; Deleted of deleted ones.
+	Edited  func(discordrelay.InboundMessage)
+	Deleted func(discordrelay.DeletedMessages)
 	// ChannelRenamed is told a channel's new name (CHANNEL_UPDATE).
 	ChannelRenamed func(channelID, name string)
 	// ChannelsSeen is told a server's channels, ID to name, when the connection opens
@@ -126,6 +135,8 @@ func (s *Supervisor) inner() *relaykit.Supervisor[Bot] {
 			Dial: func(ctx context.Context, bot Bot) (relaykit.Conn, error) {
 				conn, err := s.Dial(ctx, bot, Handlers{
 					Message: func(msg discordrelay.InboundMessage) { s.Sink.HandleInbound(ctx, bot, msg) },
+					Edited:  func(msg discordrelay.InboundMessage) { s.Sink.HandleEdit(ctx, bot, msg) },
+					Deleted: func(d discordrelay.DeletedMessages) { s.Sink.HandleDelete(ctx, bot, d) },
 					ChannelRenamed: func(channelID, name string) {
 						s.Sink.ChannelRenamed(ctx, bot, channelID, name)
 					},

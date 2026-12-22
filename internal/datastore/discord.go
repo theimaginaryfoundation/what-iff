@@ -8,10 +8,13 @@ import (
 	"strings"
 	"time"
 
+	entsql "entgo.io/ent/dialect/sql"
+	"entgo.io/ent/dialect/sql/sqljson"
 	"github.com/google/uuid"
 	"github.com/theimaginaryfoundation/what-iff/ent"
 	"github.com/theimaginaryfoundation/what-iff/ent/buzzbinding"
 	"github.com/theimaginaryfoundation/what-iff/ent/chat"
+	"github.com/theimaginaryfoundation/what-iff/ent/chatmessage"
 	"github.com/theimaginaryfoundation/what-iff/ent/discordbinding"
 	"github.com/theimaginaryfoundation/what-iff/ent/discordbot"
 	"github.com/theimaginaryfoundation/what-iff/ent/discordmessagelink"
@@ -690,6 +693,56 @@ func (d *Datastore) FindInboundDiscordLink(ctx context.Context, chatMessageID uu
 		return nil, fmt.Errorf("find inbound discord link: %w", err)
 	}
 	return discordLinkModel(row, row.Edges.Binding.ID), nil
+}
+
+// FindInboundDiscordLinkByMessage returns the binding's inbound link for a Discord message, or
+// nil when the relay never took that message: what an edit or a delete in Discord refers to.
+func (d *Datastore) FindInboundDiscordLinkByMessage(ctx context.Context, bindingID uuid.UUID, discordMessageID string) (*models.DiscordMessageLink, error) {
+	row, err := d.dbClient.DiscordMessageLink.Query().
+		Where(
+			discordmessagelink.DiscordMessageID(discordMessageID),
+			discordmessagelink.HasBindingWith(discordbinding.ID(bindingID)),
+			discordmessagelink.DirectionEQ(discordmessagelink.DirectionInbound),
+		).
+		First(ctx)
+	if err != nil {
+		if ent.IsNotFound(err) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("find inbound discord link by message: %w", err)
+	}
+	return discordLinkModel(row, bindingID), nil
+}
+
+// FindOutboundDiscordLinkByPosted returns the binding's outbound link whose reply was posted as
+// (or partly as) a Discord message, or nil: what a deleted bot message belonged to.
+func (d *Datastore) FindOutboundDiscordLinkByPosted(ctx context.Context, bindingID uuid.UUID, discordMessageID string) (*models.DiscordMessageLink, error) {
+	row, err := d.dbClient.DiscordMessageLink.Query().
+		Where(
+			discordmessagelink.HasBindingWith(discordbinding.ID(bindingID)),
+			discordmessagelink.DirectionEQ(discordmessagelink.DirectionOutbound),
+			func(s *entsql.Selector) {
+				s.Where(sqljson.ValueContains(discordmessagelink.FieldPostedMessageIds, discordMessageID))
+			},
+		).
+		First(ctx)
+	if err != nil {
+		if ent.IsNotFound(err) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("find outbound discord link by posted message: %w", err)
+	}
+	return discordLinkModel(row, bindingID), nil
+}
+
+// ChatMessageInChat reports whether a saved message is in the chat: whether a Discord link's
+// message is in the relay chat a binding points at now. A message deleted since is not.
+func (d *Datastore) ChatMessageInChat(ctx context.Context, chatMessageID, chatID uuid.UUID) (bool, error) {
+	in, err := d.dbClient.ChatMessage.Query().Where(chatmessage.ID(chatMessageID), chatmessage.HasChatWith(chat.ID(chatID))).Exist(ctx)
+	if err != nil {
+		return false, fmt.Errorf("chat message in chat: %w", err)
+	}
+	return in, nil
 }
 
 // LastInboundDiscordLink returns the binding's newest inbound link created after since, or

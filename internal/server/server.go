@@ -541,7 +541,7 @@ func (s *Server) setupRoutes() {
 		s.logger,
 	)
 	mountAccountKeyRoutes(authRouter, keyResolver, accountKeys, connectionsHandler)
-	provideraccess.NewHandler(keyResolver, s.logger).RegisterRoutes(authRouter)
+	provideraccess.NewHandler(keyResolver, connectionStore, s.logger).RegisterRoutes(authRouter)
 	utilitymodel.NewHandler(dataStore, keyResolver, s.logger).RegisterRoutes(authRouter)
 	toolsHandler.RegisterRoutes(authRouter)
 	searchHandler.RegisterRoutes(authRouter)
