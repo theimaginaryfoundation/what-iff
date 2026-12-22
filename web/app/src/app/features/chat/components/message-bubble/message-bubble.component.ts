@@ -20,7 +20,7 @@ import { FileWorkspaceService } from '../../../file-workspace/file-workspace.ser
 import { ToolCall } from '../../../../core/models/toolcall.model';
 import { CHAT_PENDING_ASSISTANT_MESSAGE_ID } from '../../chat.constants';
 import { parseThreadReferenceBlock } from '../../helpers/thread-reference.helpers';
-import { finalRoundIndex, splitNarration } from '../../helpers/narration.helpers';
+import { foldedNarrationIndex, splitNarration } from '../../helpers/narration.helpers';
 import { TooltipDirective } from '../../../../shared/ui/tooltip/tooltip.directive';
 import {
   BrainIconComponent,
@@ -800,13 +800,15 @@ export class MessageBubbleComponent {
     this.message().origin === 'User' ? parseThreadReferenceBlock(this.displayContent()) : { references: [], body: this.displayContent() },
   );
   /**
-   * Where a saved reply's final round starts (final_round_offset as a string index), or null
-   * when it has no narration to fold: no tool rounds, an older message, or the live placeholder.
+   * Where a saved reply's final round starts (final_round_offset as a string index) when its
+   * earlier text is vendor commentary to fold away; null when the reply shows whole: no tool
+   * rounds, text between tool calls that isn't labelled commentary, an older message, or the
+   * live placeholder.
    */
   private readonly finalRoundIndex = computed(() => {
     const m = this.message();
-    if (m.origin !== 'Assistant' || m.id === CHAT_PENDING_ASSISTANT_MESSAGE_ID) return null;
-    return finalRoundIndex(m.message ?? '', m.final_round_offset);
+    if (m.id === CHAT_PENDING_ASSISTANT_MESSAGE_ID) return null;
+    return foldedNarrationIndex(m);
   });
   private readonly narrationSplit = computed(() =>
     splitNarration(this.message().message ?? '', this.displayContent(), this.finalRoundIndex()),

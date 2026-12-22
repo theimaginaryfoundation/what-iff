@@ -2,11 +2,13 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
 	"github.com/google/uuid"
 	"github.com/openai/openai-go/v3/responses"
+	"github.com/theimaginaryfoundation/what-iff/internal/agent/mcpclient"
 	"github.com/theimaginaryfoundation/what-iff/internal/agent/provider"
 	"github.com/theimaginaryfoundation/what-iff/internal/agent/tools"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
@@ -37,6 +39,9 @@ func getAgentToolsList(disabledTools map[string]bool, includeMoodTools bool) []r
 // a handler, is what authorises a call.
 func (a *Agent) dispatchToolUse(ctx context.Context, chatCtx *chatContext, use provider.ToolUse) (string, []*models.FileAttachment, error) {
 	if !chatCtx.toolOffered(use.Name) {
+		if reason, ok := chatCtx.withheldMCPTool(use.Name); ok {
+			return "", nil, errors.New(reason)
+		}
 		return "", nil, fmt.Errorf("tool %q is not available in this conversation", use.Name)
 	}
 	if chatCtx.builtinToolNeedsLoad(use.Name) {
@@ -71,7 +76,7 @@ func (a *Agent) toolHandlers(chatCtx *chatContext) map[string]toolHandler {
 			return out, nil, err
 		},
 		tools.CreateMemoryToolSpec.Name: func(ctx context.Context, input []byte) (string, []*models.FileAttachment, error) {
-			out, err := a.memoryTool.CreateMemoryToolWithOrigin(ctx, chatCtx.chat, a.createMemoryOrigin(ctx, chatCtx), input)
+			out, err := a.memoryTool.CreateMemoryToolAs(ctx, chatCtx.chat, a.createMemoryOrigin(ctx, chatCtx), a.createMemoryNames(ctx, chatCtx), input)
 			return out, nil, err
 		},
 		tools.ArchiveMemoryToolSpec.Name: func(ctx context.Context, input []byte) (string, []*models.FileAttachment, error) {
@@ -83,7 +88,8 @@ func (a *Agent) toolHandlers(chatCtx *chatContext) map[string]toolHandler {
 				MCPServers: func(ctx context.Context) ([]*models.MCPServer, error) {
 					return a.mcpServersInScope(ctx, chatCtx)
 				},
-				LoadedSkillIDs: chatCtx.loadedSkillIDs(),
+				LoadedSkillIDs:  chatCtx.loadedSkillIDs(),
+				OtherConnectors: a.otherConnectorsForList(chatCtx),
 			})
 			return out, nil, err
 		},
@@ -128,6 +134,10 @@ func (a *Agent) toolHandlers(chatCtx *chatContext) map[string]toolHandler {
 		},
 		tools.UpdatePlanToolSpec.Name: func(_ context.Context, input []byte) (string, []*models.FileAttachment, error) {
 			out, err := updatePlanTool(chatCtx, input)
+			return out, nil, err
+		},
+		tools.SetupConnectorToolSpec.Name: func(ctx context.Context, input []byte) (string, []*models.FileAttachment, error) {
+			out, err := a.setupConnectorTool(ctx, chatCtx, input)
 			return out, nil, err
 		},
 		tools.AskUserToolSpec.Name: func(ctx context.Context, input []byte) (string, []*models.FileAttachment, error) {
@@ -237,6 +247,14 @@ func (a *Agent) dispatchMCPToolUse(ctx context.Context, chatCtx *chatContext, us
 	// A server may ask the person for input while its tool runs (elicitation, ADR 0x042).
 	out, err := a.mcpClient.CallToolByFullNameWithSessionStateDetailed(a.elicitationContext(ctx, chatCtx), servers, use.Name, use.Input, sessionStateFromChatContext(chatCtx))
 	if err != nil {
+		var scopeErr *mcpclient.InsufficientScopeError
+		if errors.As(err, &scopeErr) {
+			if server := findMCPServerByID(servers, scopeErr.ServerID); server != nil {
+				return "", nil, &stepUpError{message: a.stepUpMCPAccess(ctx, chatCtx.userID, server, scopeErr).message, cause: scopeErr}
+			}
+			a.logger.Warn("an MCP server asked for more access, but its connector is not in this turn's scope",
+				zap.String("mcp_server_id", scopeErr.ServerID.String()))
+		}
 		return "", nil, err
 	}
 	if err := out.Err(); err != nil {

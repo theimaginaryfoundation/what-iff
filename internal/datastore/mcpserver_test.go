@@ -35,6 +35,7 @@ func createMCPServerTestSchema(t *testing.T, db *sql.DB) {
 			oauth_client_id text,
 			oauth_client_secret text,
 			oauth_scopes json,
+			oauth_signin_scopes json,
 			oauth_pkce_policy text NOT NULL DEFAULT 'supported',
 			oauth_resource text NOT NULL DEFAULT '',
 			oauth_issuer text NOT NULL DEFAULT '',
@@ -42,6 +43,9 @@ func createMCPServerTestSchema(t *testing.T, db *sql.DB) {
 			oauth_client_registration text NOT NULL DEFAULT '',
 			oauth_token_auth_method text NOT NULL DEFAULT '',
 			fixed_arguments json,
+			unattended_writes text not null default 'allow',
+			views_disabled bool not null default false,
+			custom_headers json,
 			oauth_access_token text,
 			oauth_refresh_token text,
 			oauth_access_token_expires_at datetime,
@@ -55,6 +59,7 @@ func createMCPServerTestSchema(t *testing.T, db *sql.DB) {
 			last_healthy_at datetime,
 			tool_count integer NOT NULL DEFAULT 0,
 			default_enabled bool NOT NULL DEFAULT false,
+			agent_can_enable bool NOT NULL DEFAULT false,
 			user_mcp_servers uuid NOT NULL
 		)`,
 		`CREATE TABLE chat_mcp_servers (

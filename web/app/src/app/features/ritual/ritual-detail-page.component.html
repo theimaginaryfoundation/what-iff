@@ -24,7 +24,7 @@
             {{ creating() ? 'Create skill' : 'Edit skill' }}
           </h1>
           @if (ritual() && !creating()) {
-            <app-entity-marketplace-outlet kind="skill" [entityId]="ritual()!.id" />
+            <app-entity-marketplace-outlet kind="skill" [entityId]="ritual()!.id" placement="header" />
           }
         </div>
 

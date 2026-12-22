@@ -15,6 +15,16 @@ type AgentJobScheduleType string
 const (
 	AgentJobScheduleTypeCron AgentJobScheduleType = "cron"
 	AgentJobScheduleTypeAt   AgentJobScheduleType = "at"
+	// AgentJobScheduleTypeRepeat runs a job RepeatMaxRuns times, RepeatIntervalMinutes apart, then
+	// completes it (ADR 0x060).
+	AgentJobScheduleTypeRepeat AgentJobScheduleType = "repeat"
+)
+
+// Repeat schedule bounds (ADR 0x060). The minimum interval matches the recurring minimum.
+const (
+	MinRepeatIntervalMinutes = 5
+	MaxRepeatIntervalMinutes = 30 * 24 * 60
+	MaxRepeatRuns            = 1000
 )
 
 // AgentJobStatus represents the lifecycle state of an AgentJob.
@@ -56,6 +66,11 @@ type AgentJob struct {
 	LastRunAt       *time.Time     `json:"last_run_at,omitempty"`
 	LastError       string         `json:"last_error,omitempty"`
 	RunCount        int            `json:"run_count"`
+	// RepeatIntervalMinutes and RepeatMaxRuns describe a repeat schedule (nil otherwise);
+	// RepeatRunCount is how many runs of the current series are done (ADR 0x060).
+	RepeatIntervalMinutes *int `json:"repeat_interval_minutes,omitempty"`
+	RepeatMaxRuns         *int `json:"repeat_max_runs,omitempty"`
+	RepeatRunCount        int  `json:"repeat_run_count"`
 	// Parameters define the prompt's `{{name}}` placeholders (ADR 0x044); they travel with a shared job.
 	Parameters []modeltypes.JobParameter `json:"parameters"`
 	// ParameterValues are the owner's values; never published.
@@ -78,6 +93,22 @@ func (j AgentJob) ScheduleTimezone() string {
 		return tz
 	}
 	return strings.TrimSpace(j.Timezone)
+}
+
+// RepeatInterval is the time between a repeat job's runs (0 when it isn't a repeat job).
+func (j AgentJob) RepeatInterval() time.Duration {
+	if j.ScheduleType != AgentJobScheduleTypeRepeat || j.RepeatIntervalMinutes == nil {
+		return 0
+	}
+	return time.Duration(*j.RepeatIntervalMinutes) * time.Minute
+}
+
+// RepeatRunsLeft is how many runs a repeat series has left (0 when it isn't a repeat job).
+func (j AgentJob) RepeatRunsLeft() int {
+	if j.ScheduleType != AgentJobScheduleTypeRepeat || j.RepeatMaxRuns == nil {
+		return 0
+	}
+	return max(*j.RepeatMaxRuns-j.RepeatRunCount, 0)
 }
 
 // AgentJobFilters defines filters for listing AgentJobs.

@@ -41,7 +41,7 @@ func (f *fakeRitualOpsProvider) UpdateAgentJobTitle(ctx context.Context, userID,
 func (f *fakeRitualOpsProvider) UpdateAgentJobParameters(ctx context.Context, userID, id uuid.UUID, patch models.AgentJobParametersPatch) (*models.AgentJob, error) {
 	return nil, errors.New("not implemented")
 }
-func (f *fakeRitualOpsProvider) UpdateAgentJobSchedule(ctx context.Context, userID, id uuid.UUID, scheduleInput string, scheduleType models.AgentJobScheduleType, schedule *string, runAt *time.Time, timezone string, nextRunAt *time.Time) (*models.AgentJob, error) {
+func (f *fakeRitualOpsProvider) UpdateAgentJobSchedule(ctx context.Context, userID, id uuid.UUID, sched models.AgentJobScheduleUpdate) (*models.AgentJob, error) {
 	return nil, errors.New("not implemented")
 }
 func (f *fakeRitualOpsProvider) UpdateAgentJobStatus(ctx context.Context, userID, id uuid.UUID, status models.AgentJobStatus, lastError string) (*models.AgentJob, error) {

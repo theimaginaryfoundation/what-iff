@@ -8,6 +8,8 @@ export type ModelProvider = 'openai' | 'anthropic' | 'zai' | 'google' | 'mistral
 export interface ProviderAccess {
   keys_from: 'deployment' | 'account';
   providers: ModelProvider[];
+  /** How many connections of its own the account has (Custom, Ollama, LM Studio); built-in providers' keys are in `providers`. */
+  connections: number;
   /** Whether an account may choose a provider's address (Custom, or a server on this computer). */
   custom_addresses: boolean;
 }

@@ -31,12 +31,15 @@ const (
 // messageContextBuilder is the single owner of request-context construction for chat turns.
 // It builds provider-specific request payloads from shared chat state, history, and user input.
 type messageContextBuilder struct {
-	ds                   *datastore.Datastore
-	fileStore            storage.FileStore
-	telemetry            *telemetry.Telemetry
-	tokenCounter         *provider.TokenCounter
-	loadHistoryOverride  func(ctx context.Context, userID, chatID, excludeMessageID uuid.UUID, pageSize int, minDate *time.Time, logContext string) []*models.ChatMessage
-	expressionThumbCache *expressionPortraitThumbCache
+	ds                  *datastore.Datastore
+	fileStore           storage.FileStore
+	telemetry           *telemetry.Telemetry
+	tokenCounter        *provider.TokenCounter
+	loadHistoryOverride func(ctx context.Context, userID, chatID, excludeMessageID uuid.UUID, pageSize int, minDate *time.Time, logContext string) []*models.ChatMessage
+	// recentMessagesOverride replaces the datastore read of recent messages (newest first, the
+	// filters' MinDate and MaxDate applied); tests only.
+	recentMessagesOverride func(ctx context.Context, userID, chatID uuid.UUID, pageSize int, filters models.ChatMessageFilters) []*models.ChatMessage
+	expressionThumbCache   *expressionPortraitThumbCache
 	// memoryIDLookup re-checks persisted memory ids against the chat a sandboxed turn replays them
 	// into; nil uses ds.
 	memoryIDLookup memoryIDLookup
@@ -92,7 +95,10 @@ type messageContextBuildRequest struct {
 	SkillsIndex        string
 	IsAutoMood         bool
 	MoodToolsAvailable bool
-	Attachments        []*models.FileAttachment
+	// ModeAuthoringAvailable: update_mode is offered this turn, so the mode block asks the model
+	// to keep the active mode current.
+	ModeAuthoringAvailable bool
+	Attachments            []*models.FileAttachment
 	// ImageBytes maps attachment ID → raw image bytes for the current turn's vision input.
 	ImageBytes map[uuid.UUID][]byte
 
@@ -115,6 +121,9 @@ type messageContextBuildRequest struct {
 	// messages (models.TurnOptions.MemoryRecall false); the caller passes none of its own. False
 	// (every ordinary turn) replays them as usual.
 	WithoutMemoryRecall bool
+	// WithoutElapsedNotes leaves the elapsed-time note (withElapsedNote) off every user message's
+	// stamp this turn, history included, for a chat that turned it off (elapsedNoteForChat).
+	WithoutElapsedNotes bool
 	// Budget is the turn's context budget (resolveTurnContextBudget); nil resolves the chat's.
 	Budget *contextBudget
 	// Retrieved are this turn's retrieved items besides memories (ADR 0x056), merged and
@@ -144,11 +153,16 @@ func (b *messageContextBuilder) buildTurn(ctx context.Context, req messageContex
 	if req.Budget != nil {
 		budget = *req.Budget
 	}
-	modelCtx, carryOver, history, err := b.buildHistoryContext(ctx, req.UserID, req.Chat, budget, excludeID, req.LoadHistoryImageBytes, req.BaseSystemPrompt, req.PreContext)
+	modelCtx, carryOver, history, err := b.buildHistoryContext(ctx, req.UserID, req.Chat, budget, excludeID, req.LoadHistoryImageBytes, !req.WithoutElapsedNotes, req.BaseSystemPrompt, req.PreContext)
 	if err != nil {
 		return nil, builtTurn{}, err
 	}
 	built := builtTurn{replaysExcludedTurn: replaysExcludedTurn(carryOver, history)}
+	// How long after the conversation's last message this one came, rendered as the history will
+	// render it on the next turn (withElapsedNote).
+	if req.CurrentMessage != nil && !req.WithoutElapsedNotes {
+		req.UserPrompt = withElapsedNote(req.UserPrompt, req.CurrentMessage.SentAt, previousSentAt(req.CurrentMessage.SentAt, carryOver, history))
+	}
 	keepPersisted := b.persistedMemoryFilter(ctx, req.UserID, req.Chat, persistedAdditionalContext(carryOver, history, req.CurrentMessage)...)
 	if req.WithoutMemoryRecall {
 		keepPersisted = withoutRecalledMemories(keepPersisted)
@@ -162,6 +176,7 @@ func (b *messageContextBuilder) buildTurn(ctx context.Context, req messageContex
 	appendMoodContextForChatTurn(modelCtx, req.ActiveMood, req.ActiveMoodRituals, moodContextOptions{
 		IsAutoMood:         req.IsAutoMood,
 		MoodToolsAvailable: req.MoodToolsAvailable,
+		AuthoringAvailable: req.ModeAuthoringAvailable,
 	})
 	appendSkillsContext(modelCtx, req.ActiveSkills, req.SkillsIndex)
 	if req.ExpressionsEnabled {
@@ -286,6 +301,9 @@ func (b *messageContextBuilder) loadHistoryMessages(ctx context.Context, userID,
 // logContext is included in the debug log on error.
 func (b *messageContextBuilder) fetchRecentMessages(ctx context.Context, userID, chatID uuid.UUID, excludeMessageID *uuid.UUID, pageSize int, filters models.ChatMessageFilters, logContext string) []*models.ChatMessage {
 	filters.SkipTotal = true
+	if b.recentMessagesOverride != nil {
+		return dropUnusableMessages(b.recentMessagesOverride(ctx, userID, chatID, pageSize, filters), excludeMessageID)
+	}
 	resp, err := b.ds.ListChatMessages(ctx, userID, chatID, 1, pageSize, filters)
 	if err != nil {
 		b.telemetry.Logger.Info(logContext+": failed to fetch messages", zap.Error(err),
@@ -296,15 +314,32 @@ func (b *messageContextBuilder) fetchRecentMessages(ctx context.Context, userID,
 		// continue composing context without hard-failing the turn.
 		return []*models.ChatMessage{}
 	}
-	out := make([]*models.ChatMessage, 0, len(resp.Results))
+	msgs := make([]*models.ChatMessage, 0, len(resp.Results))
 	for _, item := range resp.Results {
-		msg, ok := item.(*models.ChatMessage)
-		if !ok || msg == nil || (excludeMessageID != nil && msg.ID == *excludeMessageID) || strings.TrimSpace(msg.Message) == "" {
+		if msg, ok := item.(*models.ChatMessage); ok {
+			msgs = append(msgs, msg)
+		}
+	}
+	return dropUnusableMessages(msgs, excludeMessageID)
+}
+
+// dropUnusableMessages keeps the messages a replay can use: not nil, not the excluded (current)
+// one, with a body.
+func dropUnusableMessages(msgs []*models.ChatMessage, excludeMessageID *uuid.UUID) []*models.ChatMessage {
+	out := make([]*models.ChatMessage, 0, len(msgs))
+	for _, msg := range msgs {
+		if msg == nil || (excludeMessageID != nil && msg.ID == *excludeMessageID) || strings.TrimSpace(msg.Message) == "" {
 			continue
 		}
 		out = append(out, msg)
 	}
 	return out
+}
+
+// carryOverFetchLimit is how many recent messages the carry-over selector reads: two per turn plus
+// the odd unpaired one, never fewer than the 50 it has always read.
+func carryOverFetchLimit(maxTurns int) int {
+	return max(50, 4*maxTurns)
 }
 
 // selectCarryOverTurns is the canonical carry-over selector used across providers.
@@ -313,23 +348,23 @@ func (b *messageContextBuilder) selectCarryOverTurns(
 	ctx context.Context,
 	userID, chatID uuid.UUID,
 	excludeMessageID *uuid.UUID,
-	maxTurns, maxTokens int,
+	maxTurns, maxTokens, maxTurnTokens int,
 	lastCheckpointAt *time.Time,
 	logContext string,
 ) ([][2]*models.ChatMessage, error) {
 	if maxTurns <= 0 || maxTokens <= 0 {
 		return nil, fmt.Errorf("max turns or max tokens is less than 0")
 	}
-	recent := b.fetchRecentMessages(ctx, userID, chatID, excludeMessageID, 50, models.ChatMessageFilters{MaxDate: lastCheckpointAt}, logContext)
+	recent := b.fetchRecentMessages(ctx, userID, chatID, excludeMessageID, carryOverFetchLimit(maxTurns), models.ChatMessageFilters{MaxDate: lastCheckpointAt}, logContext)
 
-	return b.tokenCounter.SelectCarryOverTurns(recent, maxTurns, maxTokens), nil
+	return b.tokenCounter.SelectCarryOverTurnsCapped(recent, maxTurns, maxTokens, maxTurnTokens), nil
 }
 
 // buildHistoryContext starts the turn's context: the system material (base and personality
 // prompt, checkpoint summary, scratchpad, then the turn's preContext, all cacheable) and the
 // history after it. basePrompt "" is What Iff's own base prompt; preContext is "" on every
 // ordinary turn.
-func (b *messageContextBuilder) buildHistoryContext(ctx context.Context, userID uuid.UUID, chat *models.Chat, budget contextBudget, excludeMessageID *uuid.UUID, loadHistoryImageBytes bool, basePrompt, preContext string) (
+func (b *messageContextBuilder) buildHistoryContext(ctx context.Context, userID uuid.UUID, chat *models.Chat, budget contextBudget, excludeMessageID *uuid.UUID, loadHistoryImageBytes, elapsedNotes bool, basePrompt, preContext string) (
 	modelCtx *provider.ModelContext,
 	carryOver [][2]*models.ChatMessage,
 	history []*models.ChatMessage,
@@ -339,7 +374,7 @@ func (b *messageContextBuilder) buildHistoryContext(ctx context.Context, userID 
 	if basePrompt == "" {
 		basePrompt = baseSystemPrompt
 	}
-	sysText := mergePrompts(basePrompt, chat.SystemPrompt)
+	sysText := joinSystemPrompt(basePrompt, chat.SystemPrompt)
 	modelCtx.Append(provider.SegmentKindSystemPrompt, provider.RoleDeveloper, sysText, true)
 
 	if chat.CheckpointSummary != "" {
@@ -354,7 +389,7 @@ func (b *messageContextBuilder) buildHistoryContext(ctx context.Context, userID 
 	}
 
 	if chat.LastCheckpointAt != nil {
-		carryOver, err = b.selectCarryOverTurns(ctx, userID, chat.ID, excludeMessageID, budget.CarryOverMaxTurns, budget.CarryOverMaxTokens, chat.LastCheckpointAt, "checkpoint carry-over")
+		carryOver, err = b.selectCarryOverTurns(ctx, userID, chat.ID, excludeMessageID, budget.CarryOverMaxTurns, budget.CarryOverMaxTokens, budget.CarryOverMaxTurnTokens, chat.LastCheckpointAt, "checkpoint carry-over")
 		if err != nil {
 			return nil, nil, nil, err
 		}
@@ -369,14 +404,23 @@ func (b *messageContextBuilder) buildHistoryContext(ctx context.Context, userID 
 	if loadHistoryImageBytes {
 		inlineImages = selectHistoryImages(carryOver, history, maxHistoryImages)
 	}
+	// previous is when the message rendered just before was sent, for each user message's elapsed
+	// note (withElapsedNote).
+	var previous time.Time
+	appendNext := func(msg *models.ChatMessage) {
+		b.appendHistoryMessage(ctx, modelCtx, userID, chat.ID, msg, previous, normalizedTZ, inlineImages)
+		if msg != nil && elapsedNotes {
+			previous = msg.SentAt
+		}
+	}
 	if chat.LastCheckpointAt != nil {
 		for _, t := range carryOver {
-			b.appendHistoryMessage(ctx, modelCtx, userID, chat.ID, t[0], normalizedTZ, inlineImages)
-			b.appendHistoryMessage(ctx, modelCtx, userID, chat.ID, t[1], normalizedTZ, inlineImages)
+			appendNext(t[0])
+			appendNext(t[1])
 		}
 	}
 	for _, msg := range history {
-		b.appendHistoryMessage(ctx, modelCtx, userID, chat.ID, msg, normalizedTZ, inlineImages)
+		appendNext(msg)
 	}
 
 	// Carry prior-turn tool results back into context so they don't vanish the moment
@@ -389,6 +433,9 @@ func (b *messageContextBuilder) buildHistoryContext(ctx context.Context, userID 
 	turns := withExpressionCandidateStates(ctx, b.expressionLookup(), userID, assistantTurnsFromHistory(history))
 	appendPersistedToolResults(modelCtx, selectPersistedToolResults(turns))
 	appendMCPAppModelContexts(modelCtx, mcpAppModelContexts(history))
+	// What entity_get, agent_file_read and find_context read earlier in this window, kept for the
+	// compaction log (#623); not rendered.
+	modelCtx.LoadedContext = append(modelCtx.LoadedContext, toolLoadedContext(toolCallsOf(history))...)
 
 	return modelCtx, carryOver, history, nil
 }
@@ -398,6 +445,7 @@ func (b *messageContextBuilder) appendHistoryMessage(
 	modelCtx *provider.ModelContext,
 	userID, chatID uuid.UUID,
 	msg *models.ChatMessage,
+	previous time.Time,
 	normalizedTZ string,
 	inlineImages historyImageSet,
 ) {
@@ -408,10 +456,13 @@ func (b *messageContextBuilder) appendHistoryMessage(
 	body := msg.Message
 	if msg.Origin == models.MessageOriginUser {
 		role = provider.RoleUser
-		body = withFileCommentContext(formatUserMessageWithTime(msg.SentAt, normalizedTZ, msg.Message), msg)
+		body = withElapsedNote(withFileCommentContext(formatUserMessageWithTime(msg.SentAt, normalizedTZ, msg.Message), msg), msg.SentAt, previous)
 	}
 	images := historyImagesForMessage(ctx, b.telemetry.Logger, b.fileStore, userID, chatID, msg, inlineImages)
 	modelCtx.AppendHistoryTurn(role, body, images, true)
+	// What the turn actually called, so a reply's claims can be told from its calls
+	// (history_tool_calls.go). After the turn, not inside its text: see appendHistoryToolCalls.
+	appendHistoryToolCalls(modelCtx, msg)
 }
 
 // assistantTurnsFromHistory returns the assistant messages from a chronological history
@@ -667,6 +718,8 @@ func appendMergedAdditionalContext(modelCtx *provider.ModelContext, items []mode
 	byType := make(map[string][]string)
 	memoryRefs := make([]provider.ContextMemoryRef, 0, len(items))
 	var retrieved []string
+	// The retrieved items are also kept structured for the compaction log (#623).
+	modelCtx.LoadedContext = append(modelCtx.LoadedContext, retrievedLoadedContext(items)...)
 	for _, it := range items {
 		// A document comment is rendered in its message's turn (withFileCommentContext).
 		if strings.TrimSpace(it.Content) == "" || it.Type == models.AdditionalContextTypeFileComment {
@@ -727,6 +780,15 @@ func appendMergedAdditionalContext(modelCtx *provider.ModelContext, items []mode
 	}
 }
 
-func mergePrompts(prompts ...string) string {
-	return strings.Join(prompts, "\n\n")
+// joinSystemPrompt is the system prompt a turn or sub-agent starts with: the base prompt, then the
+// personality prompt under personalityPromptHeading, then systemPromptBoundaryNote saying which
+// part is which, so the model neither treats its personality prompt as fixed app rules nor thinks
+// update_personality can rewrite the base. The framing is added here, where the two are joined,
+// and not in the base text, so it holds when a deployment replaces the base norms. With no
+// personality prompt there is nothing to tell apart, and the base is sent as it always was.
+func joinSystemPrompt(base, personality string) string {
+	if strings.TrimSpace(personality) == "" {
+		return base + "\n\n" + personality
+	}
+	return base + "\n\n" + personalityPromptHeading + personality + "\n\n" + systemPromptBoundaryNote
 }

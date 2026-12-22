@@ -989,6 +989,19 @@ func (h *Handler) updateBinding(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		p.AllowUnrestricted = &record
+		// A move is also the way out of a binding broken because its thread was deleted: it
+		// starts again on its new thread, as Try again would (#492). Broken for any other
+		// reason (lost access to the channel, say), it stays broken with that reason, which a
+		// new thread does not fix.
+		current, err := h.Store.GetBuzzBinding(r.Context(), userID, id)
+		if err != nil {
+			h.fail(w, err, "Failed to load the channel")
+			return
+		}
+		if current.LastError != nil && *current.LastError == buzzrelay.ThreadDeletedError {
+			active, clear := models.BuzzBindingActive, ""
+			p.Status, p.LastError = &active, &clear
+		}
 	} else if req.AllowUnrestricted != nil {
 		current, err := h.Store.GetBuzzBinding(r.Context(), userID, id)
 		if err != nil {
@@ -1192,6 +1205,9 @@ func (h *Handler) fail(w http.ResponseWriter, err error, msg string) {
 	case errors.Is(err, datastore.ErrBuzzCommunityExists):
 		handlerutils.RespondWithError(w, h.Logger, http.StatusConflict, handlerutils.CodeNotSet,
 			"That persona is already in that community.", nil)
+	case errors.Is(err, datastore.ErrDiscordDMThreadExclusive):
+		handlerutils.RespondWithError(w, h.Logger, http.StatusConflict, handlerutils.CodeNotSet,
+			"That thread holds a Discord bot's private DMs, so no channel can be connected to it. Pick another thread.", nil)
 	case errors.Is(err, datastore.ErrBuzzBindingExists):
 		handlerutils.RespondWithError(w, h.Logger, http.StatusConflict, handlerutils.CodeNotSet,
 			"That channel is already connected for this persona.", nil)

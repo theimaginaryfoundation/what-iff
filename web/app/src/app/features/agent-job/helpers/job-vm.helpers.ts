@@ -1,4 +1,5 @@
 import { AgentJob, AgentJobStatus } from '../../../core/models/agent-job.model';
+import { isRepeatJob, repeatProgressLabel, repeatScheduleLabel } from './job-repeat.helpers';
 import { JobStatusTone, jobStatusDescription, jobStatusLabel, jobStatusTone } from './job-status.helpers';
 
 export interface JobCardVm {
@@ -16,13 +17,19 @@ export interface JobCardVm {
   nextRunLabel: string;
   lastRunLabel: string;
   runCount: number;
+  /** "3 of 5 runs" for a repeat job, else null (the card shows runCount). */
+  repeatProgress: string | null;
+  /** Repeat jobs run at fixed intervals, so the card doesn't show a timezone for them. */
+  isRepeat: boolean;
+  /** Tooltip for Run now: what it does to the schedule. */
+  runNowTooltip: string;
   canRunNow: boolean;
   canPauseResume: boolean;
 }
 
 export function toJobCardVm(job: AgentJob): JobCardVm {
-  const scheduleTypeLabel = job.schedule_type === 'cron' ? 'Recurring' : 'One-off';
-  const scheduleValue = job.schedule_type === 'cron' ? (job.schedule || job.schedule_input) : (job.run_at || job.schedule_input);
+  const scheduleTypeLabel = scheduleTypeLabelFor(job);
+  const scheduleValue = scheduleValueFor(job);
 
   return {
     id: job.id,
@@ -39,9 +46,48 @@ export function toJobCardVm(job: AgentJob): JobCardVm {
     nextRunLabel: formatDate(job.next_run_at),
     lastRunLabel: formatDate(job.last_run_at),
     runCount: job.run_count,
+    repeatProgress: repeatProgressLabel(job),
+    isRepeat: isRepeatJob(job),
+    runNowTooltip: runNowTooltip(job),
     canRunNow: canRunJobNow(job),
     canPauseResume: job.status === 'active' || (job.status === 'paused' && !hasMissingParameters(job)),
   };
+}
+
+function scheduleTypeLabelFor(job: AgentJob): string {
+  switch (job.schedule_type) {
+    case 'cron':
+      return 'Recurring';
+    case 'repeat':
+      return 'Repeats';
+    default:
+      return 'One-off';
+  }
+}
+
+function scheduleValueFor(job: AgentJob): string {
+  switch (job.schedule_type) {
+    case 'cron':
+      return job.schedule || job.schedule_input;
+    case 'repeat':
+      return repeatScheduleLabel(job) || job.schedule_input;
+    default:
+      return job.run_at || job.schedule_input;
+  }
+}
+
+/** What Run now does to the job's schedule, for its tooltip (the jobs list and the job page). */
+export function runNowTooltip(job: Pick<AgentJob, 'schedule_type' | 'repeat_max_runs'>): string {
+  switch (job.schedule_type) {
+    case 'cron':
+      return 'Run once now; the schedule stays the same';
+    case 'repeat':
+      return job.repeat_max_runs
+        ? `Run once now; it counts as one of the ${job.repeat_max_runs} runs and the next run stays as it is`
+        : 'Run once now; it counts as one of the runs and the next run stays as it is';
+    default:
+      return 'Run it now instead; the job then counts as done';
+  }
 }
 
 /** A job with a parameter that has no value can't run, be resumed or be run by hand (ADR 0x044). */

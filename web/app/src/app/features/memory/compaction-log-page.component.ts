@@ -3,7 +3,14 @@ import { ChangeDetectionStrategy, Component, inject, input, OnInit, signal } fro
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { forkJoin, map, of } from 'rxjs';
 
-import { CheckpointSnapshot, CompactionEvent, CompactionLoadedMemory, MemoryMergeEvent } from '../../core/models/memory.model';
+import {
+  CheckpointSnapshot,
+  CompactionContextType,
+  CompactionEvent,
+  CompactionLoadedContext,
+  CompactionLoadedMemory,
+  MemoryMergeEvent,
+} from '../../core/models/memory.model';
 import { Chat } from '../../core/models/chat.model';
 import { Personality, PersonalityPromptChange } from '../../core/models/personality.model';
 import { ChatService } from '../../core/services/chat.service';
@@ -16,6 +23,20 @@ import { ExtractionLogComponent } from './components/extraction-log.component';
 import { memoryScopeLabel, mergeTypeDescription, mergeTypeLabel } from './helpers/memory-vm.helpers';
 
 type PromptAuditEntry = PersonalityPromptChange & { personality_name: string };
+
+/** One kind of non-memory loaded context, with the items of that kind. */
+export interface LoadedContextGroup {
+  type: CompactionContextType;
+  label: string;
+  items: CompactionLoadedContext[];
+}
+
+const LOADED_CONTEXT_GROUPS: readonly { type: CompactionContextType; label: string }[] = [
+  { type: 'entity', label: 'Entities' },
+  { type: 'summary', label: 'Conversation summaries' },
+  { type: 'file', label: 'Files' },
+  { type: 'thread', label: 'Conversation excerpts' },
+];
 
 @Component({
   selector: 'app-compaction-log-page',
@@ -51,6 +72,7 @@ export class CompactionLogPageComponent implements OnInit {
   readonly collapsedSummaryIds = signal<Set<string>>(new Set());
   readonly collapsedMemoryIds = signal<Set<string>>(new Set());
   readonly collapsedLoadedMemoryIds = signal<Set<string>>(new Set());
+  readonly collapsedLoadedContextIds = signal<Set<string>>(new Set());
   readonly revertingId = signal<string | null>(null);
   readonly revertingPromptChangeId = signal<string | null>(null);
   readonly revertedIds = signal<Set<string>>(new Set());
@@ -215,6 +237,32 @@ export class CompactionLogPageComponent implements OnInit {
     const next = new Set(this.collapsedLoadedMemoryIds());
     next.has(event.id) ? next.delete(event.id) : next.add(event.id);
     this.collapsedLoadedMemoryIds.set(next);
+  }
+
+  isLoadedContextCollapsed(event: CompactionEvent): boolean {
+    return this.collapsedLoadedContextIds().has(event.id);
+  }
+
+  toggleLoadedContext(event: CompactionEvent): void {
+    const next = new Set(this.collapsedLoadedContextIds());
+    next.has(event.id) ? next.delete(event.id) : next.add(event.id);
+    this.collapsedLoadedContextIds.set(next);
+  }
+
+  /** The non-memory context the segment loaded, grouped by kind; empty for checkpoints from before it was recorded. */
+  loadedContextGroups(event: CompactionEvent): LoadedContextGroup[] {
+    const items = event.loaded_context ?? [];
+    return LOADED_CONTEXT_GROUPS.map(g => ({ ...g, items: items.filter(it => it.type === g.type) })).filter(g => g.items.length > 0);
+  }
+
+  loadedContextCount(event: CompactionEvent): number {
+    return event.loaded_context?.length ?? 0;
+  }
+
+  /** How an item reached the conversation, in words. */
+  loadedContextVia(item: CompactionLoadedContext): string {
+    if (!item.via) return '';
+    return item.via === 'retrieved' ? 'Fetched before the turn' : `Read with ${item.via}`;
   }
 
   summaryChanged(event: CompactionEvent): boolean {

@@ -33,8 +33,19 @@ export abstract class ChatSendGate {
    * a null loop runs Standard).
    */
   abstract setActiveTurnSettings(settings: ActiveTurnSettings): void;
+  /** Notify the gate of what the next message would send, e.g. to estimate what it costs. */
+  abstract setPendingMessage(pending: PendingMessage): void;
   /** Reset in-memory state (call on logout). */
   abstract clearCache(): void;
+}
+
+/** What the next message would send, passed to {@link ChatSendGate.setPendingMessage}. */
+export interface PendingMessage {
+  threadId: string | null;
+  /** The model input of the thread's last turn, in tokens; null before the first one. */
+  contextTokens: number | null;
+  /** Characters typed so far. */
+  draftLength: number;
 }
 
 /** The effective turn settings passed to {@link ChatSendGate.setActiveTurnSettings}. */
@@ -78,6 +89,10 @@ export class NoopChatSendGate extends ChatSendGate {
 
   setActiveTurnSettings(): void {
     // Turn settings do not affect sending here.
+  }
+
+  setPendingMessage(_pending: PendingMessage): void {
+    // Nothing to estimate.
   }
 
   clearCache(): void {

@@ -1,35 +1,27 @@
-import { environment } from '@environments/environment';
-
 /**
- * Product guides on the docs site, linked from in-app help hints and the
- * new-user welcome. Paths resolve against `environment.docsUrl`, so a deployment that points
- * docsUrl elsewhere (or blanks it) moves or hides every guide link at once.
+ * Links to the user guides that ship with the app (`web/app/guides`, shown at `/guides`).
+ *
+ * Always write a guide's address as a guidePath() call with literal arguments, the guide and
+ * optionally a heading's id: the guides build reads the source for those calls and fails on one
+ * that goes nowhere (scripts/guides/build.mjs). Open guides in a new tab, so people keep their place.
  */
-export type GuideKey = 'docs' | 'gettingStarted' | 'context' | 'continuity' | 'expressions' | 'advanced' | 'webhooks' | 'connectors';
-
-const GUIDE_PATHS: Record<Exclude<GuideKey, 'docs'>, string> = {
-  gettingStarted: 'guides/getting-started.html',
-  context: 'guides/how-context-works.html',
-  continuity: 'guides/memory-and-context.html',
-  expressions: 'guides/expressions.html',
-  advanced: 'guides/advanced-features.html',
-  webhooks: 'guides/webhooks.html',
-  connectors: 'guides/mcp-connectors.html',
-};
-
-/**
- * Absolute URL for a guide, or null when docs are not configured (empty, an unsubstituted
- * container placeholder like `__DOCS_URL__`, or not an http(s) URL). Callers hide the link on null.
- */
-export function guideUrl(key: GuideKey, docsUrl: string = environment.docsUrl): string | null {
-  const base = docsUrl?.trim();
-  if (!base) return null;
-  // Browser-only SPA (no SSR), so URL is always available; any parse failure just hides the link.
-  try {
-    const parsed = new URL(base);
-    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
-    return key === 'docs' ? parsed.toString() : new URL(GUIDE_PATHS[key], parsed).toString();
-  } catch {
-    return null;
-  }
+export function guidePath(slug: string, anchor?: string): string {
+  return `/guides/${slug}${anchor ? `#${anchor}` : ''}`;
 }
+
+/** Every guide. */
+export const GUIDES_PATH = '/guides';
+
+/** Guides linked from help hints, by what the hint explains. */
+export const GUIDE_LINKS = {
+  gettingStarted: guidePath('getting-started'),
+  context: guidePath('how-context-works'),
+  continuity: guidePath('memory-and-context'),
+  expressions: guidePath('expressions'),
+  advanced: guidePath('advanced-features'),
+  webhooks: guidePath('webhooks'),
+  connectors: guidePath('mcp-connectors'),
+  remoteSync: guidePath('remote-sync'),
+} as const;
+
+export type GuideKey = keyof typeof GUIDE_LINKS;

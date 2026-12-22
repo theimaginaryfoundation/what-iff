@@ -202,6 +202,42 @@ func TestCreateChatMessage_ModelReasoningRoundTrips(t *testing.T) {
 	require.Nil(t, got.ModelReasoning)
 }
 
+// A reply whose pre-final text was vendor commentary keeps the flag with its final-round
+// offset; without an offset there is nothing before the final round, so no flag either.
+func TestCreateChatMessage_PreambleCommentaryRoundTrips(t *testing.T) {
+	ds, cleanup := newChatMessageTestDatastore(t)
+	defer cleanup()
+	ctx := context.Background()
+
+	userID := createCMTestUser(t, ds)
+	chatID := createCMTestChat(t, ds, userID, createCMTestModel(t, ds))
+	narration := "Let me check your notes.\n\n"
+	reply := narration + "Your tomatoes go in next week."
+
+	save := func(offset int, commentary bool) *models.ChatMessage {
+		created, err := ds.CreateChatMessage(ctx, userID, models.ChatMessage{
+			ChatID: chatID, Message: reply, Origin: models.MessageOriginAssistant,
+			FinalRoundOffset: offset, PreambleCommentary: commentary,
+		})
+		require.NoError(t, err)
+		got, err := ds.GetChatMessage(ctx, userID, created.ID)
+		require.NoError(t, err)
+		return got
+	}
+
+	got := save(len(narration), true)
+	require.Equal(t, len(narration), got.FinalRoundOffset)
+	require.True(t, got.PreambleCommentary)
+
+	got = save(len(narration), false)
+	require.Equal(t, len(narration), got.FinalRoundOffset)
+	require.False(t, got.PreambleCommentary)
+
+	got = save(0, true)
+	require.Zero(t, got.FinalRoundOffset)
+	require.False(t, got.PreambleCommentary)
+}
+
 // A scheduled run's reply keeps the job it ran for (ADR 0x040); other replies have none.
 func TestCreateChatMessage_JobRunRoundTrips(t *testing.T) {
 	ds, cleanup := newChatMessageTestDatastore(t)

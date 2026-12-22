@@ -35,6 +35,12 @@ type Store interface {
 	// loop guard; RenameDiscordChannel records a channel's current name on the bot's bindings.
 	LastInboundDiscordLink(ctx context.Context, bindingID uuid.UUID, since time.Time) (*models.DiscordMessageLink, error)
 	RenameDiscordChannel(ctx context.Context, botID uuid.UUID, channelID, name string) error
+	// FindInboundDiscordLinkByMessage and FindOutboundDiscordLinkByPosted find what an edited or
+	// deleted Discord message was to the relay: a message it took, or part of a reply it posted.
+	// ChatMessageInChat tells whether that message is in the binding's relay chat now.
+	FindInboundDiscordLinkByMessage(ctx context.Context, bindingID uuid.UUID, discordMessageID string) (*models.DiscordMessageLink, error)
+	FindOutboundDiscordLinkByPosted(ctx context.Context, bindingID uuid.UUID, discordMessageID string) (*models.DiscordMessageLink, error)
+	ChatMessageInChat(ctx context.Context, chatMessageID, chatID uuid.UUID) (bool, error)
 	// ListDiscordBindings lists the owner's bindings, to refresh their channel names from a
 	// server's full channel list (ChannelsSeen).
 	ListDiscordBindings(ctx context.Context, userID uuid.UUID) ([]models.DiscordBinding, error)
@@ -42,6 +48,12 @@ type Store interface {
 	GetJob(ctx context.Context, userID, id uuid.UUID) (*models.Job, error)
 	// GetChat reads the bound thread, for the sandbox check on every tag.
 	GetChat(ctx context.Context, userID, id uuid.UUID) (*models.Chat, error)
+	// RedeemDiscordDMLink uses up the owner's pending DM link code; CreateChat, LinkDiscordDM
+	// and DeleteChat make the DM binding and its relay thread (direct_messages.go).
+	RedeemDiscordDMLink(ctx context.Context, botID uuid.UUID, code string) (*models.DiscordBotCredentials, error)
+	CreateChat(ctx context.Context, userID uuid.UUID, chat models.Chat) (*models.Chat, error)
+	LinkDiscordDM(ctx context.Context, userID, botID, chatID uuid.UUID, in models.DiscordInbound) (*models.DiscordBinding, error)
+	DeleteChat(ctx context.Context, userID, id uuid.UUID) error
 }
 
 // Notices posted to Discord when a tag cannot be answered. They are neutral on
@@ -115,6 +127,8 @@ type Service struct {
 	replies relaykit.Replies
 	// busy throttles NoticeBusy per binding.
 	busy relaykit.Throttle
+	// edits holds edits and deletes not yet delivered (edits.go).
+	edits editState
 }
 
 type inboundWork struct {
@@ -164,7 +178,11 @@ func (s *Service) HandleInbound(ctx context.Context, botID uuid.UUID, botUserID 
 	}
 	target, err := s.Store.FindDiscordBindingTarget(ctx, botID, msg.BindingChannelID())
 	if err != nil {
-		// Not a bound channel (the common case for a tag elsewhere) or a lookup error.
+		// Not a bound channel (the common case for a tag elsewhere) or a lookup error. A DM
+		// that is not linked yet may be the owner's link code.
+		if msg.DirectMessage {
+			s.linkDirectMessage(ctx, botID, msg)
+		}
 		return
 	}
 	b := target.Binding
@@ -188,9 +206,15 @@ func (s *Service) HandleInbound(ctx context.Context, botID uuid.UUID, botUserID 
 		return
 	}
 
+	// Marked before it is queued, in one step with the check: an edit handled meanwhile
+	// (HandleEdit) or a redelivered event does not queue it again.
+	if !s.edits.markTagged(target.Bot.ID, msg.ID) {
+		return
+	}
 	if s.enqueue(ctx, b.ChatID, inboundWork{target: *target, msg: msg}) {
 		return
 	}
+	s.edits.forgetTagged(target.Bot.ID, msg.ID)
 	s.Logger.Warn("discord relay: queue full; dropping tag",
 		zap.String("binding_id", b.ID.String()), zap.String("discord_message_id", msg.ID))
 	// Never to a bot: a notice it answers would feed the flood.
@@ -227,19 +251,22 @@ func (s *Service) busyNoticeDue(bindingID uuid.UUID) bool {
 // threadOpen is the relay's fail-closed check that the bound thread may be driven from
 // Discord (relaykit.ThreadOpen): sandboxed, or acknowledged by the owner, read fresh on every
 // tag. When it closes, the reason is recorded on the binding so the app can show it; nothing
-// is posted to Discord.
+// is posted to Discord. The owner's DMs need no acknowledgement: only the owner can write there.
 func (s *Service) threadOpen(ctx context.Context, t models.DiscordBindingTarget) bool {
 	b := t.Binding
 	chat, err := s.Store.GetChat(ctx, t.Bot.OwnerID, b.ChatID)
 	open := relaykit.ThreadOpen(relaykit.Gate{
 		Chat: chat, ChatErr: err,
-		Acknowledged: b.AllowUnrestricted, Broken: b.Status == models.DiscordBindingBroken, LastError: b.LastError,
+		Acknowledged: b.AllowUnrestricted || b.Kind == models.DiscordBindingDM, Broken: b.Status == models.DiscordBindingBroken, LastError: b.LastError,
 		Warning: UnrestrictedWarning, DeletedError: ThreadDeletedError,
 		MarkBroken: func(reason string) {
 			_ = s.Store.SetDiscordBindingStatus(ctx, b.ID, models.DiscordBindingBroken, reason)
 		},
 		SetLastError: func(msg string) { _ = s.Store.SetDiscordBindingStatus(ctx, b.ID, b.Status, msg) },
 		Withdraw: func() {
+			if !b.AllowUnrestricted {
+				return // a DM's, which is not stored
+			}
 			if err := s.Store.WithdrawDiscordBindingAcknowledgement(ctx, b.ID); err != nil {
 				s.Logger.Warn("discord relay: could not withdraw a stale acknowledgement",
 					zap.String("binding_id", b.ID.String()), zap.Error(err))

@@ -95,6 +95,13 @@ func (a *Agent) connectionFor(ctx context.Context, userID uuid.UUID, m *models.M
 	return &ep, nil
 }
 
+// ownKey reports whether a call runs on a key the account supplied (metering.Usage.OwnKey): conn is
+// the connection that serves the call, nil for a built-in provider's own path, where the key is the
+// account's only on a deployment whose accounts supply the keys. With no resolver the answer is no.
+func (a *Agent) ownKey(conn *ConnectionEndpoint) bool {
+	return conn != nil || (a.keyResolver != nil && a.keyResolver.AccountsSupplyKeys())
+}
+
 // connectionLabels is how a connection's calls are labelled: the telemetry
 // dependency, and the provider named on a recorded safety refusal.
 func connectionLabels(preset string) (string, models.SafetyViolationProvider) {

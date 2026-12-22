@@ -42,6 +42,36 @@ type fakeStore struct {
 	getFileAttachmentFn       func(ctx context.Context, userID, id uuid.UUID) (*models.FileAttachment, error)
 	grants                    [][2]uuid.UUID
 	listChatMessagesFn        func(ctx context.Context, userID, chatID uuid.UUID, pageNum, pageSize int, filters models.ChatMessageFilters) (*models.PaginatedResponse, error)
+	forkChatFn                func(ctx context.Context, userID uuid.UUID, params models.ForkChatParams) (*models.ForkChatResult, error)
+	listChatBranchesFn        func(ctx context.Context, userID, chatID uuid.UUID) ([]models.ChatBranchSummary, error)
+	getChatNameFn             func(ctx context.Context, userID, chatID uuid.UUID) (string, error)
+	branchOmitsFn             func(ctx context.Context, userID, branchID, parentID uuid.UUID) (bool, error)
+}
+
+func (f *fakeStore) BranchOmitsParentHistory(ctx context.Context, userID, branchID, parentID uuid.UUID) (bool, error) {
+	if f.branchOmitsFn != nil {
+		return f.branchOmitsFn(ctx, userID, branchID, parentID)
+	}
+	return false, nil
+}
+
+func (f *fakeStore) ForkChat(ctx context.Context, userID uuid.UUID, params models.ForkChatParams) (*models.ForkChatResult, error) {
+	if f.forkChatFn != nil {
+		return f.forkChatFn(ctx, userID, params)
+	}
+	return nil, errors.New("not implemented")
+}
+func (f *fakeStore) ListChatBranches(ctx context.Context, userID, chatID uuid.UUID) ([]models.ChatBranchSummary, error) {
+	if f.listChatBranchesFn != nil {
+		return f.listChatBranchesFn(ctx, userID, chatID)
+	}
+	return nil, errors.New("not implemented")
+}
+func (f *fakeStore) GetChatName(ctx context.Context, userID, chatID uuid.UUID) (string, error) {
+	if f.getChatNameFn != nil {
+		return f.getChatNameFn(ctx, userID, chatID)
+	}
+	return "", errors.New("not implemented")
 }
 
 func (f *fakeStore) CreateChat(ctx context.Context, userID uuid.UUID, chat models.Chat) (*models.Chat, error) {

@@ -140,6 +140,8 @@ func (b botSource) ActiveBots(ctx context.Context) ([]gateway.Bot, error) {
 // inbound is what the gateway sink hands events to (the relay service).
 type inbound interface {
 	HandleInbound(ctx context.Context, botID uuid.UUID, botUserID string, msg discordrelay.InboundMessage)
+	HandleEdit(ctx context.Context, botID uuid.UUID, botUserID string, msg discordrelay.InboundMessage)
+	HandleDelete(ctx context.Context, botID uuid.UUID, deleted discordrelay.DeletedMessages)
 	ChannelRenamed(ctx context.Context, botID uuid.UUID, channelID, name string)
 	ChannelsSeen(ctx context.Context, ownerID, botID uuid.UUID, channels map[string]string)
 }
@@ -148,6 +150,14 @@ type sink struct{ svc inbound }
 
 func (s sink) HandleInbound(ctx context.Context, bot gateway.Bot, msg discordrelay.InboundMessage) {
 	s.svc.HandleInbound(ctx, bot.ID, bot.BotUserID, msg)
+}
+
+func (s sink) HandleEdit(ctx context.Context, bot gateway.Bot, msg discordrelay.InboundMessage) {
+	s.svc.HandleEdit(ctx, bot.ID, bot.BotUserID, msg)
+}
+
+func (s sink) HandleDelete(ctx context.Context, bot gateway.Bot, deleted discordrelay.DeletedMessages) {
+	s.svc.HandleDelete(ctx, bot.ID, deleted)
 }
 
 // ChannelRenamed runs off the gateway's event goroutine: it writes to the database.

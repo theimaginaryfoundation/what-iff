@@ -134,6 +134,12 @@ export interface ChatMessage {
    * in UTF-8 bytes. The text before it was written before a tool call. Absent = all final round.
    */
   final_round_offset?: number | null;
+  /**
+   * True when the vendor labelled all the text before `final_round_offset` commentary (the
+   * OpenAI Responses phase), narration the final answer restates: the bubble folds it into
+   * collapsed progress notes. Absent for every other reply, which shows whole.
+   */
+  preamble_commentary?: boolean | null;
   sent_at: string;
   attachments?: FileAttachment[];
   rituals?: Ritual[];

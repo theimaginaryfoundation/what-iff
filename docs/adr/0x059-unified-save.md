@@ -59,6 +59,17 @@ No page is touched at all when:
 - the memory's provenance is **external** (a Discord relay): other people's claims do not edit the owner's pages;
 - the content **reads like a log entry** (a leading date or time, or an opener like "Today", "Tonight", "This session"). The memory is kept, and the result tells the agent to save any lasting fact about the subject as its own short memory. Pages collect facts, not diary lines.
 
+A subject that names **the user or the assistant** gets no page. Facts about the user are already what memories are for, and a page named after the user or the personality only collects everything:
+
+- The words "user", "the user", "me", "myself", "I", "you", "yourself" and "the assistant" count as such a subject.
+- So does the user's name as the model is told it ("The user's name is …"), and the first word of that name when it has several, since models write the given name.
+- So does the personality's name.
+- Matching ignores case and applies to `[[links]]` as well as `about`.
+- Each such subject comes back as skipped, with "facts about the user or yourself need no subject", and does not count toward the three.
+- When it was the only subject, no page is touched and the result's note says why. The memory is saved either way.
+
+A live A/B of the tool wording found models do put the user in `about`, so this is enforced in code as well as asked in the description.
+
 Otherwise, for each subject, at most three:
 
 | Page state | Outcome |
@@ -74,6 +85,24 @@ A page counts as user-edited when it has no "last written by" personality or cha
 A user edit in the Memories panel already clears both (ADR 0x034 §9), so existing data needs no migration.
 
 On the page, a `[[Name]]` link to the page's own subject is written as plain text, so Dana's page does not link to itself.
+
+#### Cross-links
+
+Dogfooding showed saved pages standing alone: they named other people and projects in plain text, so entity lookup had nothing to follow.
+The system links them, not the model (#621).
+When the page line is built, the first mention of each other entity is written as `[[Name]]` (or `[[Name|as written]]` when the wording differs from the page's title).
+The entities it may link to are the pages the conversation can see, plus the other subjects of the same save, whose pages exist once the save is done.
+The stored memory is never rewritten, only the page line, so recall and embeddings are unaffected.
+
+To keep it from becoming noise:
+
+- a name is linked once per line and not again where the page already links it, so a page links an entity where it first says it;
+- at most four links a line, none inside code, an existing link or a URL;
+- a title that starts with a capital letter is linked only from a capitalised mention, and names under three characters are never linked;
+- a link the model wrote by hand is left as it is, and counts as the entity's link;
+- a fact that differs from one already on the page only in its link markup is the same fact.
+
+The tool wording also asks the model to write the other people and projects a fact turns on as `[[Name]]`, which is how a name with no page yet gets one (it counts toward the three subjects).
 
 ### 3. The result shows what happened
 
@@ -97,6 +126,8 @@ The routing and writing live in `internal/memorysave`, not in the tool:
 - `Service.Save(ctx, Request)` stores the memory and routes it to entity pages (what `create_memory` calls).
 - `Service.FileUnderEntities(ctx, Request)` routes a fact to entity pages without storing a memory, for a caller that saved the memory itself.
 - `Plan(...)` is the pure routing decision, so callers and tests can see what would happen without writing anything.
+
+`Request.UserName` and `Request.AssistantName` carry the names the router keeps out of pages. The `create_memory` handler fills them from the turn: the user's name as the model is told it, and the chat's personality name. A caller that leaves them empty still gets the generic words ("user", "me", …) dropped.
 
 `Request.Source` says who is saving: `agent_tool` or `extraction`.
 The rules are the same for both today.
@@ -126,3 +157,9 @@ The extraction loop's Tier 2 entity writes call this API, so automatic writes fo
 3. Is three subjects per memory the right limit?
 4. Should the extraction loop condense pages that get close to the cap, with a background model?
 5. Does each page need a short change history (what was appended, by which save, with undo) before the extraction loop writes pages unattended?
+6. Pages read like a log (#622). Is that structural? Yes: nothing in the save path ever composes a page, it only appends the memory's own sentence, so a page is the memories in the order they arrived.
+   The issue asks to observe first; this ADR does not change the shape yet.
+   If it persists, the sketch is a bounded "compose" step run when an append would take a page past a soft size (say 3,000 of its 5,000 characters), not on every save: a utility-model call that rewrites the page as a two-or-three sentence summary plus a deduplicated fact list.
+   It must keep every `[[link]]`, never run on a page the user edited last, fall back to the plain append on any failure or on output that drops a link or goes over the cap, and be undoable.
+   That last point is question 5 again, and it is why composing is not done here: it replaces agent-written text, so it needs the change history first.
+   Provenance (which memories a line came from) needs a place to live: a column or table of memory ids per page, since a marker inside the body would show to the user and the model.

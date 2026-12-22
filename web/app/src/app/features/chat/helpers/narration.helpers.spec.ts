@@ -1,4 +1,4 @@
-import { finalRoundIndex, messageCopyText, splitNarration } from './narration.helpers';
+import { finalRoundIndex, foldedNarrationIndex, messageCopyText, splitNarration } from './narration.helpers';
 
 const bytes = (s: string) => new TextEncoder().encode(s).length;
 
@@ -26,16 +26,50 @@ describe('narration helpers', () => {
     });
   });
 
+  describe('foldedNarrationIndex', () => {
+    const narration = 'Checking your notes.\n\n';
+    const reply = {
+      origin: 'Assistant' as const,
+      message: `${narration}The answer.`,
+      final_round_offset: bytes(narration),
+      preamble_commentary: true,
+    };
+
+    it('folds only text the vendor labelled commentary', () => {
+      expect(foldedNarrationIndex(reply)).toBe(narration.length);
+      expect(foldedNarrationIndex({ ...reply, preamble_commentary: false })).toBeNull();
+      expect(foldedNarrationIndex({ ...reply, preamble_commentary: undefined })).toBeNull();
+    });
+
+    it('shows labelled commentary whole when the answer is too short to restate it', () => {
+      const diagnosis = 'Diagnosis: a CDN caches the page for an hour. Options: (a) purge on change, (b) shorter TTL. I recommend (a).\n\n';
+      const filed = { ...reply, message: `${diagnosis}Filed.`, final_round_offset: bytes(diagnosis) };
+      expect(foldedNarrationIndex(filed)).toBeNull();
+      expect(messageCopyText(filed, filed.message)).toBe(filed.message);
+    });
+
+    it('never folds user messages or replies without an offset', () => {
+      expect(foldedNarrationIndex({ ...reply, origin: 'User' })).toBeNull();
+      expect(foldedNarrationIndex({ ...reply, final_round_offset: 0 })).toBeNull();
+    });
+  });
+
   describe('messageCopyText', () => {
     const narration = 'Checking your notes.\n\n';
-    const reply = { origin: 'Assistant' as const, message: `${narration}The answer.`, final_round_offset: bytes(narration) };
+    const reply = {
+      origin: 'Assistant' as const,
+      message: `${narration}The answer.`,
+      final_round_offset: bytes(narration),
+      preamble_commentary: true,
+    };
 
-    it("copies a reply's final answer without its progress notes, even mid-typing", () => {
+    it("copies a reply's final answer without its folded commentary, even mid-typing", () => {
       expect(messageCopyText(reply, reply.message)).toBe('The answer.');
       expect(messageCopyText(reply, 'Checking')).toBe('The answer.');
     });
 
-    it('copies everything shown without an offset, and on user messages', () => {
+    it('copies everything shown when nothing is folded: no commentary label, no offset, user messages', () => {
+      expect(messageCopyText({ ...reply, preamble_commentary: undefined }, reply.message)).toBe(reply.message);
       expect(messageCopyText({ ...reply, final_round_offset: undefined }, reply.message)).toBe(reply.message);
       expect(messageCopyText({ ...reply, origin: 'User' }, reply.message)).toBe(reply.message);
       expect(messageCopyText({ ...reply, final_round_offset: null }, '')).toBe(reply.message);

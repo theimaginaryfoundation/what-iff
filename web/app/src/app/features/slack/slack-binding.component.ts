@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, inject, input, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, input, signal } from '@angular/core';
 import { DatePipe } from '@angular/common';
 import { RouterLink } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
@@ -6,6 +6,7 @@ import { firstValueFrom } from 'rxjs';
 import { ConfirmationService } from '../../core/services/confirmation.service';
 import { saveCheckbox } from '../../core/utils/checkbox.helpers';
 import { RELAY_EMPTY_ALLOW_NOTE, RELAY_UNRESTRICTED_WARNING } from '../relay/relay-copy';
+import { RelayBindingThreadComponent, RelayThreadMove } from '../relay/relay-binding-thread.component';
 import { RelayIdChipsComponent } from '../relay/relay-id-chips.component';
 import { RELAY_TONE_CLASS, RELAY_UI } from '../relay/relay-ui';
 import { SLACK_USER_IDS, SlackBinding, SlackService, UpdateSlackBindingRequest, slackBindingLabel } from './slack.service';
@@ -28,7 +29,7 @@ type BindingFlag = 'allow_unrestricted' | 'inbound_enabled' | 'answer_agents';
 @Component({
   selector: 'app-slack-binding',
   standalone: true,
-  imports: [CheckboxComponent, DatePipe, RouterLink, RelayIdChipsComponent],
+  imports: [CheckboxComponent, DatePipe, RouterLink, RelayBindingThreadComponent, RelayIdChipsComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @let b = binding();
@@ -56,6 +57,18 @@ type BindingFlag = 'allow_unrestricted' | 'inbound_enabled' | 'answer_agents';
               <span [class]="ui.chip + ' ' + tone.paused" data-testid="slack-binding-open-to-anyone">Open to anyone in the channel</span>
             }
             <a [class]="ui.link" [routerLink]="['/chat', b.chat_id]" data-testid="slack-binding-open-thread">Open relay thread</a>
+            @if (personalityId(); as personaId) {
+              <app-relay-binding-thread
+                [bindingId]="b.id"
+                [currentChatId]="b.chat_id"
+                [personalityId]="personaId"
+                [newThreadName]="'Slack · #' + (b.channel_name || b.channel_id)"
+                [warning]="unrestrictedWarning"
+                testIdPrefix="slack-binding"
+                [save]="saveThreadMove"
+                (moved)="state.putBinding($event)"
+              />
+            }
             @if (b.last_activity_at) {
               <span>Last activity {{ b.last_activity_at | date: 'short' }}</span>
             }
@@ -183,6 +196,10 @@ export class SlackBindingComponent {
   readonly unrestrictedWarning = RELAY_UNRESTRICTED_WARNING;
   readonly emptyAllowNote = RELAY_EMPTY_ALLOW_NOTE;
   private readonly edited = signal<AccessDraft | null>(null);
+  /** The persona of the binding's app: a moved binding's new thread is for it. */
+  readonly personalityId = computed(() => this.state.apps().find(a => a.id === this.binding().app_id)?.personality_id ?? '');
+  /** Moves the binding to another relay thread, for app-relay-binding-thread. */
+  readonly saveThreadMove = (id: string, body: RelayThreadMove) => this.slack.updateBinding(id, body);
 
   label(): string {
     return slackBindingLabel(this.binding(), this.teamName());

@@ -48,6 +48,7 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/search"
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/sharelink"
 	speechhandler "github.com/theimaginaryfoundation/what-iff/internal/handlers/speech"
+	startershandler "github.com/theimaginaryfoundation/what-iff/internal/handlers/starters"
 	toolshandler "github.com/theimaginaryfoundation/what-iff/internal/handlers/tools"
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/user"
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/utilitymodel"
@@ -58,11 +59,14 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/middleware"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"github.com/theimaginaryfoundation/what-iff/internal/netguard"
+	"github.com/theimaginaryfoundation/what-iff/internal/onboarding"
+	"github.com/theimaginaryfoundation/what-iff/internal/planlimits"
 	"github.com/theimaginaryfoundation/what-iff/internal/plugins"
 	"github.com/theimaginaryfoundation/what-iff/internal/providerconnections"
 	"github.com/theimaginaryfoundation/what-iff/internal/providerkeys"
 	"github.com/theimaginaryfoundation/what-iff/internal/pushnotify"
 	"github.com/theimaginaryfoundation/what-iff/internal/reauth"
+	"github.com/theimaginaryfoundation/what-iff/internal/signuprequest"
 	"github.com/theimaginaryfoundation/what-iff/internal/storage"
 	"github.com/theimaginaryfoundation/what-iff/internal/telemetry"
 	"github.com/theimaginaryfoundation/what-iff/internal/userhooks"
@@ -336,12 +340,20 @@ func (s *Server) setupRoutes() {
 	if featuregate.New != nil {
 		featuregate.Active = featuregate.New(dataStore)
 	}
+	// Optional plan limits (linked privately; nil in the open-source build, which has no plans).
+	if planlimits.New != nil {
+		planlimits.Active = planlimits.New(dataStore)
+	}
 	// Optional post-registration hook (linked privately; nil in the open-source
 	// build, where registration has no extra side effects). Registered via a blank
 	// import in cmd/api-server, same as the meter and the entitlement gate.
 	if userhooks.New != nil {
 		userhooks.OnRegistered = userhooks.New(dataStore, s.logger)
 	}
+	// New-account onboarding (ADR 0x057): mark new accounts so the app offers them the starter
+	// catalogue, when the deployment has one (ONBOARDING_CATALOGUE or a build-linked source).
+	onboardingSvc := onboarding.NewService(dataStore, s.logger, onboarding.ParseConfig(s.config.OnboardingCatalogue))
+	dataStore.OnUserProvisioned(onboardingSvc.MarkNewAccount)
 	memoryEmbeddingBackfillCfg := agent.MemoryEmbeddingBackfillConfig{
 		LockKey: s.config.MemoryEmbeddingBackfillLockKey,
 	}
@@ -430,6 +442,7 @@ func (s *Server) setupRoutes() {
 	modelHandler := model.NewHandler(dataStore, s.logger)
 	personalityHandler := personality.NewHandler(dataStore, s.logger, agent)
 	speechHandler := speechhandler.NewHandler(agent, s.logger)
+	onboardingHandler := startershandler.NewHandler(onboardingSvc, s.logger)
 	// Deletes the audio of replies nobody plays (ADR 0x052 §7).
 	go agent.SweepSpeech(s.lifecycleCtx, time.Hour)
 	// Deletes agent-generated expression candidates nobody kept.
@@ -524,6 +537,7 @@ func (s *Server) setupRoutes() {
 	modelRouter.HandleFunc("", modelHandler.ListModels).Methods("GET")
 	personalityHandler.RegisterRoutes(authRouter)
 	speechHandler.RegisterRoutes(authRouter)
+	onboardingHandler.RegisterRoutes(authRouter)
 	ritualHandler.RegisterRoutes(authRouter)
 	fileAttachmentHandler.RegisterRoutes(authRouter)
 	imageGalleryHandler.RegisterRoutes(authRouter)
@@ -537,7 +551,7 @@ func (s *Server) setupRoutes() {
 		s.logger,
 	)
 	mountAccountKeyRoutes(authRouter, keyResolver, accountKeys, connectionsHandler)
-	provideraccess.NewHandler(keyResolver, s.logger).RegisterRoutes(authRouter)
+	provideraccess.NewHandler(keyResolver, connectionStore, s.logger).RegisterRoutes(authRouter)
 	utilitymodel.NewHandler(dataStore, keyResolver, s.logger).RegisterRoutes(authRouter)
 	toolsHandler.RegisterRoutes(authRouter)
 	searchHandler.RegisterRoutes(authRouter)
@@ -715,7 +729,7 @@ func (s *Server) corsMiddleware(next http.Handler) http.Handler {
 
 		// Keep in sync with handlePreflight (and any frontend usage).
 		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
-		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, If-Match")
+		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, If-Match, "+signuprequest.DeviceIDHeader)
 		w.Header().Set("Access-Control-Expose-Headers", "Content-Disposition, Content-Length, Content-Type, ETag")
 
 		if r.Method == "OPTIONS" {
@@ -737,7 +751,7 @@ func (s *Server) handlePreflight(w http.ResponseWriter, r *http.Request) {
 	}
 
 	w.Header().Set("Access-Control-Allow-Methods", "DELETE, GET, HEAD, OPTIONS, PATCH, POST, PUT")
-	w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, If-Match")
+	w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, If-Match, "+signuprequest.DeviceIDHeader)
 	w.WriteHeader(http.StatusOK)
 }
 

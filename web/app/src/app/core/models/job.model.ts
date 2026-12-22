@@ -57,7 +57,7 @@ export interface ChatTurnProgress {
  */
 export type AgentPromptSource = 'agent' | 'mcp_elicitation' | 'tool_approval';
 /** The card's shape. */
-export type AgentPromptKind = 'questions' | 'approval' | 'form' | 'url';
+export type AgentPromptKind = 'questions' | 'approval' | 'form' | 'url' | 'connector_setup';
 export type AgentPromptAction = 'accept' | 'decline' | 'cancel';
 
 export interface AgentPromptOption {

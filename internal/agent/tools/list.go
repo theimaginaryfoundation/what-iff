@@ -207,9 +207,14 @@ type listItem struct {
 	MissingParameters []string                      `json:"missing_parameters,omitempty"`
 	UpdatedAt         string                        `json:"updated_at,omitempty"` // personalities, conversations
 	URL               string                        `json:"url,omitempty"`        // mcp_servers
-	Archived          *bool                         `json:"archived,omitempty"`   // conversations
+	// TurnsOnWithoutAsking marks an other_installed connector enable_connectors can turn on
+	// without asking the user (mcp_servers).
+	TurnsOnWithoutAsking *bool `json:"turns_on_without_asking,omitempty"`
+	Archived             *bool `json:"archived,omitempty"` // conversations
 	// FollowsUserTimezone is set (true) on jobs whose schedule follows the user's current timezone.
 	FollowsUserTimezone *bool `json:"follows_user_timezone,omitempty"`
+	// RepeatRuns is set on repeated jobs (ADR 0x060): runs made out of the total, e.g. "3 of 5".
+	RepeatRuns string `json:"repeat_runs,omitempty"`
 }
 
 type listResult struct {
@@ -220,8 +225,11 @@ type listResult struct {
 	HasMore    bool       `json:"has_more,omitempty"`
 	Items      []listItem `json:"items"`
 	Tree       string     `json:"tree,omitempty"` // files with view="tree", in place of items
-	Note       string     `json:"note,omitempty"`
-	Error      string     `json:"error,omitempty"`
+	// OtherInstalled are the user's connectors that are not on in this thread (mcp_servers, when
+	// enable_connectors is offered).
+	OtherInstalled []listItem `json:"other_installed,omitempty"`
+	Note           string     `json:"note,omitempty"`
+	Error          string     `json:"error,omitempty"`
 }
 
 // listPageMeta is set for kinds that page through the datastore.
@@ -243,6 +251,10 @@ type MCPScopeFunc func(ctx context.Context) ([]*models.MCPServer, error)
 type ListScope struct {
 	MCPServers     MCPScopeFunc
 	LoadedSkillIDs []uuid.UUID
+	// OtherConnectors, when set, returns the user's connectors that are not in scope, which
+	// kind="mcp_servers" lists under other_installed for enable_connectors. Nil when the turn
+	// doesn't offer enable_connectors.
+	OtherConnectors func(ctx context.Context) []*models.MCPServer
 }
 
 // List executes a list tool call, routing on `kind`. kind="mcp_servers" lists only the
@@ -283,7 +295,7 @@ func (t *ListTool) ListWithScope(ctx context.Context, chat *models.Chat, args []
 	case listKindJobs:
 		return t.listJobs(ctx, chat, a)
 	case listKindMCPServers:
-		return t.listMCPServers(ctx, chat, mcpScope)
+		return t.listMCPServers(ctx, chat, mcpScope, scope.OtherConnectors)
 	case "":
 		return t.fail("", "kind is required; one of: models, personalities, skills, files, conversations, jobs, mcp_servers")
 	default:

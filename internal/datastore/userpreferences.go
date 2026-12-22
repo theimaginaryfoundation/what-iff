@@ -56,6 +56,10 @@ func toUserPreferencesModel(e *ent.UserPreference) *models.UserPreferences {
 		prefs.ImageGenerationProvider = e.ImageGenerationProvider.String()
 	}
 	prefs.TurnSettingValues = turnSettingsFromEnt(e.ReasoningEffort, e.AgentLoop)
+	prefs.StarterPersonalityID = e.StarterPersonalityID
+	if e.OnboardingStatus != nil {
+		prefs.OnboardingStatus = e.OnboardingStatus.String()
+	}
 	extractionLoop := e.ExperimentalMemoryExtractionLoop
 	prefs.ExperimentalMemoryExtractionLoop = &extractionLoop
 

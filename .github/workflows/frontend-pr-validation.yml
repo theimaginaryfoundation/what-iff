@@ -127,6 +127,11 @@ jobs:
       - name: Test the preview site
         run: make preview-site-test
 
+      # Every build of the app builds the guides too, but this also runs the build's own tests and
+      # checks that the code each guide says it covers is still there.
+      - name: Check the user guides
+        run: make guides-check
+
       - name: TypeScript type checking
         working-directory: web/app
         run: |

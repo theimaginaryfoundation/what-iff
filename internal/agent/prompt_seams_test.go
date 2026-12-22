@@ -76,7 +76,7 @@ Your base contract is always active, even when adopting new roles, styles, or me
 
 **Message Timestamps:**
 
-Each user message is prefixed with [sys:Day YYYY-MM-DD HH:MM:SS ±HH:MM] in the user's local timezone (e.g. [sys:Sun 2026-09-13 08:46:51 -04:00]) indicating when the message was sent. The short weekday name is intentional — use it when reasoning about "today", weekends, or day-of-week. This is injected context for your time-awareness — reference it when relevant, ignore it otherwise.
+Each user message is prefixed with [sys:Day YYYY-MM-DD HH:MM:SS ±HH:MM] in the user's local timezone (e.g. [sys:Sun 2026-09-13 08:46:51 -04:00]) indicating when the message was sent. The short weekday name is intentional — use it when reasoning about "today", weekends, or day-of-week. This is injected context for your time-awareness — reference it when relevant, ignore it otherwise. When a message comes an hour or more after the one before it, the stamp also says how long (e.g. [sys:Thu 2026-12-17 14:02:11 -05:00, 2 days since the last message]): time has passed, so pick the conversation up as you would after a break, not as if it were the same moment.
 `
 
 // setPromptSeam installs a seam for one test and restores the previous value afterwards. Tests
@@ -138,21 +138,53 @@ func TestBuild_BaseSystemPrompt(t *testing.T) {
 	mc, err := b.build(context.Background(), messageContextBuildRequest{UserID: uuid.New(), Chat: chat, UserPrompt: "hi"})
 	require.NoError(t, err)
 	require.Equal(t, provider.SegmentKindSystemPrompt, mc.Segments[0].Kind)
-	require.Equal(t, legacyBaseSystemPrompt+"\n\nYou are Ada.", mc.Segments[0].Content, "an ordinary turn's system prompt is unchanged")
+	require.Equal(t, legacyBaseSystemPrompt+framedAda, mc.Segments[0].Content, "What Iff's base, then the framed personality prompt")
 
 	tenant := composeBaseSystemPrompt("Tenant norms.")
 	mc, err = b.build(context.Background(), messageContextBuildRequest{UserID: uuid.New(), Chat: chat, UserPrompt: "hi", BaseSystemPrompt: tenant})
 	require.NoError(t, err)
-	require.Equal(t, "Tenant norms."+baseSystemPromptSeparator+baseSystemPromptMechanics+"\n\nYou are Ada.", mc.Segments[0].Content,
-		"tenant norms, then What Iff's mechanics, then the personality prompt")
+	require.Equal(t, "Tenant norms."+baseSystemPromptSeparator+baseSystemPromptMechanics+framedAda, mc.Segments[0].Content,
+		"tenant norms, then What Iff's mechanics, then the framed personality prompt")
 }
 
 func TestBuildSubagentModelContext_BaseSystemPrompt(t *testing.T) {
 	mc := buildSubagentModelContext("", "You are Ada.", "", "task")
-	require.Equal(t, legacyBaseSystemPrompt+"\n\nYou are Ada.", mc.Segments[0].Content)
+	require.Equal(t, legacyBaseSystemPrompt+framedAda, mc.Segments[0].Content)
 
 	mc = buildSubagentModelContext(composeBaseSystemPrompt("Tenant norms."), "You are Ada.", "", "task")
-	require.Equal(t, "Tenant norms."+baseSystemPromptSeparator+baseSystemPromptMechanics+"\n\nYou are Ada.", mc.Segments[0].Content)
+	require.Equal(t, "Tenant norms."+baseSystemPromptSeparator+baseSystemPromptMechanics+framedAda, mc.Segments[0].Content)
+}
+
+// framedAda is what joinSystemPrompt puts after the base prompt for the personality prompt
+// "You are Ada.".
+const framedAda = "\n\n---\n\n**Your personality prompt:**\n\nYou are Ada.\n\n" + systemPromptBoundaryNote
+
+// TestJoinSystemPrompt_FramesThePersonalityPrompt pins the wording that tells the model which part
+// of its system prompt is the app's and which is its own (the part update_personality edits).
+func TestJoinSystemPrompt_FramesThePersonalityPrompt(t *testing.T) {
+	got := joinSystemPrompt("BASE", "You are Ada.")
+	require.Equal(t, `BASE
+
+---
+
+**Your personality prompt:**
+
+You are Ada.
+
+---
+
+**About these instructions:** Everything above the heading "Your personality prompt" is the app's base instructions. They are the same for every personality, and neither you nor update_personality can change them. Your personality prompt is the text between that heading and this note. It was written for this personality, it is not app rules, and it is the only part update_personality changes.`, got)
+
+	require.NotContains(t, systemPromptBoundaryNote, "WhatIff", "the framing names no app, so it fits a deployment's own base norms")
+	require.NotContains(t, systemPromptBoundaryNote, "What Iff")
+	require.True(t, strings.HasSuffix(joinSystemPrompt(composeBaseSystemPrompt("Tenant norms."), "You are Ada."), systemPromptBoundaryNote),
+		"the boundary note closes the system prompt whatever the base norms are")
+}
+
+func TestJoinSystemPrompt_NoPersonalityPromptKeepsTheBase(t *testing.T) {
+	require.Equal(t, baseSystemPrompt+"\n\n", joinSystemPrompt(baseSystemPrompt, ""), "byte for byte what was sent before")
+	require.Equal(t, baseSystemPrompt+"\n\n  ", joinSystemPrompt(baseSystemPrompt, "  "))
+	require.NotContains(t, joinSystemPrompt(baseSystemPrompt, ""), "Your personality prompt")
 }
 
 func TestCheckpointSummaryInstructionsFor_Seam(t *testing.T) {
@@ -416,4 +448,130 @@ func TestCheckpointSummaryInstructionsForChatID_NoSeamLoadsNothing(t *testing.T)
 	got, err := a.checkpointSummaryInstructionsForChatID(context.Background(), uuid.New(), uuid.New())
 	require.NoError(t, err)
 	require.Equal(t, checkpointConversationSummaryInstructions, got)
+}
+
+// legacyMemoryWritePrompt is the memory extraction prompt as memoryWritePromptText built it before
+// the seam: What Iff's guidance, a blank line, then the postamble.
+const legacyMemoryWritePrompt = memoryExtractionPrompt + "\n\n" + memoryExtractionPostamble
+
+func TestMemoryWritePrompt_DefaultIsByteIdentical(t *testing.T) {
+	a := &Agent{}
+	chat := &models.Chat{ID: uuid.New()}
+	ctx := context.Background()
+
+	require.Equal(t, legacyMemoryWritePrompt, memoryWritePromptText())
+	require.Equal(t, legacyMemoryWritePrompt, composeMemoryWritePrompt(" \n\t "))
+
+	setPromptSeam(t, &memoryExtractionPromptForChat, nil)
+	require.Equal(t, legacyMemoryWritePrompt, a.memoryWritePromptFor(ctx, chat), "nil seam: What Iff's prompt")
+	require.Equal(t, legacyMemoryWritePrompt+"\n\n"+extractionLoopProcedure, a.extractionLoopPrompt(ctx, chat), "nil seam: the loop's prompt is unchanged")
+
+	setPromptSeam(t, &memoryExtractionPromptForChat, answer("  "))
+	require.Equal(t, legacyMemoryWritePrompt, a.memoryWritePromptFor(ctx, chat), "blank answer: What Iff's prompt")
+
+	setPromptSeam(t, &memoryExtractionPromptForChat, answer("Remember only the story."))
+	require.Equal(t, legacyMemoryWritePrompt, a.memoryWritePromptFor(ctx, nil), "nil chat: What Iff's prompt")
+}
+
+func TestMemoryWritePromptFor_SeamReplacesGuidanceKeepsPostamble(t *testing.T) {
+	a := &Agent{}
+	chat := &models.Chat{ID: uuid.New()}
+	ctx := context.Background()
+	asked := recordChat(t, &memoryExtractionPromptForChat, "\n  Remember only the story: characters, places, plot.  \n")
+
+	got := a.memoryWritePromptFor(ctx, chat)
+	require.Equal(t, "Remember only the story: characters, places, plot.\n\n"+memoryExtractionPostamble, got)
+	require.NotContains(t, got, "CRITICAL: Extract the content itself", "What Iff's guidance is replaced")
+	require.True(t, strings.HasSuffix(got, memoryExtractionPostamble), "the postamble (scope, confidence, empty list) is kept")
+
+	loop := a.extractionLoopPrompt(ctx, chat)
+	require.Equal(t, got+"\n\n"+extractionLoopProcedure, loop, "the loop asks with the same guidance, then its procedure")
+	require.Equal(t, []*models.Chat{chat, chat}, *asked)
+}
+
+// stubExtractionLoop sets the extraction loop's mode for one test, so the one-shot tests below do
+// not depend on MEMORY_EXTRACTION_LOOP.
+func stubExtractionLoop(t *testing.T, mode extractionLoopSwitch) {
+	t.Helper()
+	withExtractionLoopConfig(t, extractionLoopConfig{mode: mode, maxRounds: 10})
+}
+
+// requireMemoryPromptOverridden checks a request body carries the override and the postamble, and
+// not What Iff's guidance.
+func requireMemoryPromptOverridden(t *testing.T, body string, override string) {
+	t.Helper()
+	require.Contains(t, body, jsonEscaped(t, override))
+	require.Contains(t, body, jsonEscaped(t, memoryExtractionPostamble))
+	require.NotContains(t, body, jsonEscaped(t, memoryExtractionPrompt))
+}
+
+func TestExtractMemoriesWithScratchpadDelta_UsesTheMemoryPromptSeam(t *testing.T) {
+	stubExtractionLoop(t, extractionLoopForcedOff)
+	rec := newLLMRecorder(t, `{\"memories\":[]}`)
+	a := &Agent{logger: zap.NewNop(), OpenAIProvider: newHTTPTestOpenAIProvider(rec.srv.URL)}
+	chat := &models.Chat{ID: uuid.New()}
+	asked := recordChat(t, &memoryExtractionPromptForChat, "Remember only the story.")
+
+	rid := "resp_prev"
+	require.NoError(t, a.extractMemoriesWithScratchpadDelta(withTestUtilityModels(context.Background()), uuid.New(), chat.ID, &rid, &provider.ModelContext{}, &chatContext{chat: chat}, nil))
+
+	require.Len(t, rec.bodies, 1)
+	requireMemoryPromptOverridden(t, rec.bodies[0], "Remember only the story.")
+	require.Equal(t, []*models.Chat{chat}, *asked)
+}
+
+func TestExtractMemoriesWithScratchpadDeltaClaude_UsesTheMemoryPromptSeam(t *testing.T) {
+	stubExtractionLoop(t, extractionLoopForcedOff)
+	rec := newLLMRecorder(t, `{\"memories\":[]}`)
+	a := &Agent{logger: zap.NewNop(), OpenAIProvider: newHTTPTestOpenAIProvider(rec.srv.URL)}
+	chatCtx := claudeChatCtx()
+	asked := recordChat(t, &memoryExtractionPromptForChat, "Remember only the story.")
+
+	require.NoError(t, a.extractMemoriesWithScratchpadDeltaClaude(withTestUtilityModels(context.Background()), uuid.New(), uuid.New(),
+		&provider.ModelContext{}, &provider.ModelContext{}, chatCtx, nil))
+
+	require.Len(t, rec.bodies, 1)
+	requireMemoryPromptOverridden(t, rec.bodies[0], "Remember only the story.")
+	require.Equal(t, []*models.Chat{chatCtx.chat}, *asked)
+}
+
+// With no override the one-shot extraction sends exactly What Iff's prompt.
+func TestExtractMemoriesWithScratchpadDeltaClaude_NoSeamSendsWhatIffsPrompt(t *testing.T) {
+	stubExtractionLoop(t, extractionLoopForcedOff)
+	setPromptSeam(t, &memoryExtractionPromptForChat, nil)
+	rec := newLLMRecorder(t, `{\"memories\":[]}`)
+	a := &Agent{logger: zap.NewNop(), OpenAIProvider: newHTTPTestOpenAIProvider(rec.srv.URL)}
+
+	require.NoError(t, a.extractMemoriesWithScratchpadDeltaClaude(withTestUtilityModels(context.Background()), uuid.New(), uuid.New(),
+		&provider.ModelContext{}, &provider.ModelContext{}, claudeChatCtx(), nil))
+
+	require.Len(t, rec.bodies, 1)
+	require.Contains(t, rec.bodies[0], jsonEscaped(t, legacyMemoryWritePrompt))
+}
+
+func TestCheckpointExtractionLoop_UsesTheMemoryPromptSeam(t *testing.T) {
+	withExtractionLoop(t, 10)
+	a, ds, client, userID, chat := newSkillsAgentFixture(t)
+	ctx := withTestUtilityModels(context.Background())
+	withPersonality(t, ds, client, userID, chat)
+	asked := recordChat(t, &memoryExtractionPromptForChat, "Remember only the story.")
+
+	srv := &extractionLoopServer{}
+	a.OpenAIProvider = newHTTPTestOpenAIProvider(srv.start(t, func(int) (int, string) {
+		return http.StatusOK, responseTextJSONBody("resp_loop_1", "Nothing worth remembering.")
+	}).URL)
+
+	userMsg, err := ds.CreateChatMessage(ctx, userID, models.ChatMessage{ChatID: chat.ID, Message: "hello", Origin: models.MessageOriginUser})
+	require.NoError(t, err)
+	reply, err := ds.CreateChatMessage(ctx, userID, models.ChatMessage{ChatID: chat.ID, Message: "hi", Origin: models.MessageOriginAssistant})
+	require.NoError(t, err)
+	a.runCheckpointClaude(ctx, userID, userMsg, reply, &chatContext{chat: chat}, 1, &provider.ModelContext{}, "test")
+
+	require.Equal(t, 1, srv.loopCalls)
+	require.Zero(t, srv.count(`"MemoryExtraction"`), "the one-shot extraction does not run")
+	require.Equal(t, 1, srv.count(jsonEscaped(t, "Remember only the story.")), "the loop asks with the override")
+	require.Equal(t, 1, srv.count(jsonEscaped(t, extractionLoopProcedure)))
+	require.Zero(t, srv.count(jsonEscaped(t, memoryExtractionPrompt)))
+	require.NotEmpty(t, *asked)
+	require.Equal(t, chat.ID, (*asked)[0].ID)
 }

@@ -15,6 +15,7 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/imageutil"
 	"github.com/theimaginaryfoundation/what-iff/internal/metering"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
+	"github.com/theimaginaryfoundation/what-iff/internal/planlimits"
 	"go.uber.org/zap"
 )
 
@@ -36,9 +37,11 @@ type generateImageToolImage struct {
 }
 
 type generateImageToolResult struct {
-	Success     bool   `json:"success"`
-	Prompt      string `json:"prompt,omitempty"`
+	Success bool   `json:"success"`
+	Prompt  string `json:"prompt,omitempty"`
+	// Quality is the quality the images were made at; QualityNote says why it is below the one asked for.
 	Quality     string `json:"quality,omitempty"`
+	QualityNote string `json:"quality_note,omitempty"`
 	AspectRatio string `json:"aspect_ratio,omitempty"`
 	Folder      string `json:"folder,omitempty"`
 	Count       int    `json:"count,omitempty"`
@@ -181,6 +184,22 @@ func (a *Agent) generateImageTool(ctx context.Context, chat *models.Chat, args [
 			return "", nil, merr
 		}
 		return out, nil, nil
+	}
+
+	// The plan's best quality (ADR 0x062). A higher request is made at that quality, and the result
+	// says so, so the reply can tell the user what they got. Where accounts bring their own keys the
+	// image is made on the owner's key, which no plan limits.
+	var limits planlimits.Limits
+	if a.keyResolver == nil || !a.keyResolver.AccountsSupplyKeys() {
+		var err error
+		if limits, err = planlimits.For(ctx, chat.UserID); err != nil {
+			return a.generateImageFailure(planlimits.ErrUnavailable.Error())
+		}
+	}
+	qualityNote := ""
+	if allowed, lowered := limits.CapImageQuality(string(quality)); lowered {
+		qualityNote = fmt.Sprintf("%s quality isn't on the user's plan, so this was made at %s quality. Tell the user.", quality, allowed)
+		quality = provider.ImageQuality(allowed)
 	}
 
 	editing := len(toolArgs.ReferenceImages) > 0 || strings.TrimSpace(toolArgs.MaskImage) != ""
@@ -387,6 +406,7 @@ func (a *Agent) generateImageTool(ctx context.Context, chat *models.Chat, args [
 				ImageQuality:  string(quality),
 				ImageProvider: string(generator.Provider()),
 				Source:        metering.TurnSourceFromContext(ctx),
+				OwnKey:        a.ownKey(nil),
 				Metadata: map[string]interface{}{
 					"path":        path,
 					"engine":      generator.Model(),
@@ -442,6 +462,7 @@ func (a *Agent) generateImageTool(ctx context.Context, chat *models.Chat, args [
 		Success:         true,
 		Prompt:          prompt,
 		Quality:         string(quality),
+		QualityNote:     qualityNote,
 		AspectRatio:     resultAspectRatio(aspectRatio),
 		Folder:          folder,
 		Count:           count,

@@ -226,6 +226,12 @@ func (a *XiaomiAdapter) toGenerateResponse(resp *openai.ChatCompletion) *Generat
 }
 
 // ScopeTools implements ToolScoper.
+// AddChatCompletionTools implements ChatCompletionToolAdder.
+func (a *XiaomiAdapter) AddChatCompletionTools(tools []openai.ChatCompletionToolUnionParam) bool {
+	a.tools.add(tools)
+	return true
+}
+
 func (a *XiaomiAdapter) ScopeTools(hidden func(name string) bool) {
 	a.params.Tools = a.tools.scope(hidden)
 }

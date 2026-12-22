@@ -34,7 +34,7 @@ const (
 	// schedulerExecutionWindow is the sliding window used for per-user execution limiting.
 	schedulerExecutionWindow = 30 * time.Minute
 	// schedulerMaxExecutionsPerWindow is the max agent-job runs allowed per user per window
-	// (datastore.CountRecentSuccessfulAgentJobExecutions).
+	// (datastore.ReserveAgentJobRun). It says nothing about how many run at once (run_limit.go).
 	schedulerMaxExecutionsPerWindow = 10
 	// schedulerShortRecurrenceThreshold skips immediately when over limit.
 	schedulerShortRecurrenceThreshold = 10 * time.Minute
@@ -58,7 +58,7 @@ const (
 
 var (
 	// schedulerSkipMessage is sent when a run is skipped due to congestion/rate limiting.
-	schedulerSkipMessage = fmt.Sprintf("I skipped this scheduled run because you reached the limit of %d scheduled runs in %d minutes. Please revise your schedules to run less frequently.",
+	schedulerSkipMessage = fmt.Sprintf("I skipped this scheduled run because you reached the limit of %d job runs in %d minutes. Runs you start yourself and background webhook messages count too. Please revise your schedules to run less frequently.",
 		schedulerMaxExecutionsPerWindow, int(schedulerExecutionWindow/time.Minute))
 	// schedulerManualSkipMessage is sent when a manual run loses the last slot in the window to
 	// another run after RunAgentJobNow accepted it.
@@ -81,9 +81,12 @@ type reconciliationStore interface {
 // executionStore contains methods used while executing individual AgentJobs.
 type executionStore interface {
 	GetAgentJob(ctx context.Context, userID, id uuid.UUID) (*models.AgentJob, error)
-	CountRecentSuccessfulAgentJobExecutions(ctx context.Context, userID uuid.UUID, since time.Time) (int, error)
-	ListRecentAgentJobExecutionTimes(ctx context.Context, userID uuid.UUID, since time.Time) ([]time.Time, error)
+	ReserveAgentJobRun(ctx context.Context, run models.AgentJobRunStart, limit int, window time.Duration) (uuid.UUID, models.AgentJobRunWindow, error)
+	DiscardAgentJobRun(ctx context.Context, userID, id uuid.UUID) error
+	AgentJobRunsSince(ctx context.Context, userID uuid.UUID, since time.Time) (models.AgentJobRunWindow, error)
+	CountActiveAgentJobs(ctx context.Context, userID uuid.UUID, now time.Time) (int, error)
 	RecordAgentJobRun(ctx context.Context, userID, id uuid.UUID, lastRunAt time.Time, lastRunTimezone string, nextRunAt *time.Time, runError string, newStatus *models.AgentJobStatus) (*models.AgentJob, error)
+	RecordAgentJobSkip(ctx context.Context, userID, id uuid.UUID, nextRunAt *time.Time, reason string) error
 	SetAgentJobChat(ctx context.Context, userID, id uuid.UUID, chatID *uuid.UUID) (*models.AgentJob, error)
 	ClaimAgentJobRun(ctx context.Context, userID, id, claimID uuid.UUID, now, until time.Time) (bool, error)
 	ReleaseAgentJobRun(ctx context.Context, userID, id, claimID uuid.UUID) error
@@ -98,6 +101,11 @@ type schedulerStore interface {
 	lockStore
 	reconciliationStore
 	executionStore
+}
+
+// jobAgent runs a job's prompt (*agent.Agent).
+type jobAgent interface {
+	HandleAgentJobPrompt(ctx context.Context, chatID uuid.UUID, prompt string, modelOverrideID, personalityOverrideID *uuid.UUID, ritualIDs []uuid.UUID, trackingJob *models.Job) (*models.ChatMessage, error)
 }
 
 type Config struct {
@@ -119,7 +127,7 @@ type leaderLifecycle struct {
 
 type Manager struct {
 	ds     schedulerStore
-	agent  *agent.Agent
+	agent  jobAgent
 	logger *zap.Logger
 
 	cfg Config
@@ -533,7 +541,7 @@ func (m *Manager) reconcileOnce(ctx context.Context) {
 		// A job that follows the user moves when their timezone does, and nothing else updates its
 		// stored next run until it runs. Also on the first schedule after startup or a leader
 		// handover, in case the timezone changed in between; it writes only a changed value.
-		if j.FollowUserTimezone {
+		if j.FollowUserTimezone && j.ScheduleType == models.AgentJobScheduleTypeCron {
 			m.storeNextRunAt(ctx, j, next)
 		}
 		// Moving east can skip a run that had passed in the new timezone but not come up in the old
@@ -616,7 +624,19 @@ func (m *Manager) logMisfires(ch chan quartz.ScheduledJob) {
 	}
 }
 
+// fingerprint changes whenever the job must be rescheduled. A repeat job's trigger is built from
+// its stored next run, which each recorded run moves; it does not depend on a timezone.
 func fingerprint(j models.AgentJob) string {
+	if j.ScheduleType == models.AgentJobScheduleTypeRepeat {
+		interval, next := 0, ""
+		if j.RepeatIntervalMinutes != nil {
+			interval = *j.RepeatIntervalMinutes
+		}
+		if j.NextRunAt != nil {
+			next = j.NextRunAt.UTC().Format(time.RFC3339Nano)
+		}
+		return fmt.Sprintf("%s|%d|%s", j.ScheduleType, interval, next)
+	}
 	sched := ""
 	if j.Schedule != nil {
 		sched = *j.Schedule

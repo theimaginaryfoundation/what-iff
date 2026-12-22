@@ -32,6 +32,11 @@ type agentTestHooks struct {
 	ExpressionStore expressionToolStore
 	// PersonalityStore replaces the datastore behind create_personality / update_personality.
 	PersonalityStore personalityToolStore
+	// ConnectorStore replaces the datastore behind enable_connectors.
+	ConnectorStore connectorToolStore
+	// ConfigurationStore replaces the datastore behind create_mode / update_mode / create_skill /
+	// update_skill.
+	ConfigurationStore configurationToolStore
 	// GeneratePersonality replaces the personality generator's model call (input is the user
 	// message it would send).
 	GeneratePersonality func(ctx context.Context, input string) (*GeneratePersonalityResult, error)
@@ -53,6 +58,8 @@ func (h agentTestHooks) anySet() bool {
 		h.GenerateExpressionCandidates != nil ||
 		h.ExpressionStore != nil ||
 		h.PersonalityStore != nil ||
+		h.ConnectorStore != nil ||
+		h.ConfigurationStore != nil ||
 		h.GeneratePersonality != nil ||
 		h.RetrievalStore != nil ||
 		h.RetrievalPlan != nil ||

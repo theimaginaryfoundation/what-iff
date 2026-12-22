@@ -1,6 +1,9 @@
 package datastore
 
-import "errors"
+import (
+	"errors"
+	"fmt"
+)
 
 // Common errors returned by datastore operations
 var (
@@ -39,6 +42,8 @@ var (
 	// ErrAgentJobNeedsValues wraps a *params.MissingError: the job can't be active or run until
 	// every parameter has a value (ADR 0x044).
 	ErrAgentJobNeedsValues = errors.New("agent job needs parameter values")
+	// ErrAgentJobRepeatRunsDone is what a *RepeatRunsDoneError matches with errors.Is.
+	ErrAgentJobRepeatRunsDone = errors.New("repeat series has already made that many runs")
 
 	// Chat-related errors
 	ErrChatNotFound                            = errors.New("chat not found")
@@ -107,3 +112,16 @@ var (
 	ErrUnsupportedAccountBackupVersion  = errors.New("unsupported account backup format version")
 	ErrAccountBackupDefaultModelMissing = errors.New("target user has no default model for account backup import")
 )
+
+// RepeatRunsDoneError is returned when a repeat schedule saved over a series under way asks for no
+// more runs than the series has already made (ADR 0x060).
+type RepeatRunsDoneError struct {
+	Done int
+}
+
+func (e *RepeatRunsDoneError) Error() string {
+	return fmt.Sprintf("this job has already run %d times in its current series; ask for more than %d runs, or pause or delete the job to stop it", e.Done, e.Done)
+}
+
+// Is makes errors.Is(err, ErrAgentJobRepeatRunsDone) hold for any *RepeatRunsDoneError.
+func (e *RepeatRunsDoneError) Is(target error) bool { return target == ErrAgentJobRepeatRunsDone }

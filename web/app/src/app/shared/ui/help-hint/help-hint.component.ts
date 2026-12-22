@@ -12,7 +12,7 @@ import {
   viewChild,
 } from '@angular/core';
 
-import { GuideKey, guideUrl } from '../../../core/constants/guides.constants';
+import { GUIDE_LINKS, GuideKey } from '../../../core/constants/guides.constants';
 import { CircleHelpIconComponent } from '../icons/icons';
 
 let helpHintId = 0;
@@ -39,7 +39,7 @@ export class HelpHintComponent {
   readonly label = input.required<string>();
   /** Optional bold heading inside the panel. */
   readonly heading = input<string>('');
-  /** Guide to link to; the link is hidden when docs aren't configured. */
+  /** Guide to link to, if any. */
   readonly guide = input<GuideKey | null>(null);
   readonly guideLabel = input('Read the guide');
   /** Which edge of the button the panel lines up with. */
@@ -51,7 +51,7 @@ export class HelpHintComponent {
   readonly panelId = `ui-help-hint-${++helpHintId}`;
   readonly guideHref = computed(() => {
     const key = this.guide();
-    return key ? guideUrl(key) : null;
+    return key ? GUIDE_LINKS[key] : null;
   });
 
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);

@@ -22,6 +22,11 @@ type GenerateResponse struct {
 	// FinalRoundStart is where the final round's text starts in Text, in bytes, when Text
 	// joins the text of several tool rounds (ADR 0x052 §6); zero when it is one round's.
 	FinalRoundStart int
+	// PreambleCommentary is true when the vendor labelled all the text written before the
+	// turn's final round as commentary (the OpenAI Responses `phase`), a preamble its final
+	// answer restates, and there was some. Only such a preamble is folded away in the chat;
+	// any other provider's text between tool calls can hold the substance of the reply.
+	PreambleCommentary bool
 	// StopReason is the provider's own account of why generation ended, verbatim and
 	// un-normalised ("end_turn", "max_tokens", "max_output_tokens", "refusal",
 	// "incomplete", …). Without it a turn that ends without usable text is
@@ -36,6 +41,29 @@ type GenerateResponse struct {
 	// it (z.ai GLM thinking blocks, Xiaomi MiMo reasoning_content). Persisted for display
 	// only; it is never replayed to the model. Empty when the provider reported none.
 	Reasoning string
+}
+
+// commentaryLog records, across a turn's tool rounds, whether the text written in rounds
+// that went on to call a tool was all labelled commentary by the vendor.
+type commentaryLog struct {
+	tagged, untagged bool
+}
+
+// round notes one pre-final round's text and whether the vendor labelled it commentary.
+func (c *commentaryLog) round(text string, commentary bool) {
+	if strings.TrimSpace(text) == "" {
+		return
+	}
+	if commentary {
+		c.tagged = true
+	} else {
+		c.untagged = true
+	}
+}
+
+// only is true when the turn's pre-final text was all commentary, and there was some.
+func (c *commentaryLog) only() bool {
+	return c.tagged && !c.untagged
 }
 
 // reasoningLog accumulates per-call reasoning text across a turn's tool rounds so the

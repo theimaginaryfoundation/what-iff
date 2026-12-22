@@ -31,6 +31,72 @@ func responseToolCallJSON(id, callID, name, args string) string {
 		`"usage":{"input_tokens":5,"output_tokens":7,"total_tokens":12}}`
 }
 
+// responseNarratedToolCallJSON is a tool round whose text came first, labelled with phase
+// ("" leaves the field out, as models without phases do).
+func responseNarratedToolCallJSON(id, text, phase string) string {
+	phaseField := ""
+	if phase != "" {
+		phaseField = `"phase":"` + phase + `",`
+	}
+	return `{"id":"` + id + `","object":"response","created_at":1,"model":"test","status":"completed",` +
+		`"output":[{"type":"message","id":"m0","role":"assistant","status":"completed",` + phaseField +
+		`"content":[{"type":"output_text","text":"` + text + `"}]},` +
+		`{"type":"function_call","call_id":"call_` + id + `","name":"lookup","arguments":"{}"}],` +
+		`"usage":{"input_tokens":5,"output_tokens":7,"total_tokens":12}}`
+}
+
+// sequenceServer answers each request with the next body.
+func sequenceServer(t *testing.T, bodies ...string) *httptest.Server {
+	t.Helper()
+	n := 0
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(bodies[min(n, len(bodies)-1)]))
+		n++
+	}))
+}
+
+// The final response reports whether all the text of the rounds that called tools was
+// labelled commentary: GPT-5's narration the final answer restates, which the chat folds away.
+// Untagged text (any other model on the Responses API) is the reply's own and stays inline.
+func TestOpenAIAdapter_PreambleCommentary(t *testing.T) {
+	cases := []struct {
+		name   string
+		rounds []string
+		want   bool
+	}{
+		{"all commentary", []string{
+			responseNarratedToolCallJSON("r1", "Let me look that up.", "commentary"),
+			responseNarratedToolCallJSON("r2", "Checking the calendar too.", "commentary"),
+		}, true},
+		{"untagged text", []string{responseNarratedToolCallJSON("r1", "The cause is X; options (a) and (b).", "")}, false},
+		{"one round untagged", []string{
+			responseNarratedToolCallJSON("r1", "Let me look that up.", "commentary"),
+			responseNarratedToolCallJSON("r2", "Here is the analysis.", ""),
+		}, false},
+		{"final_answer before a tool", []string{responseNarratedToolCallJSON("r1", "An answer.", "final_answer")}, false},
+		{"tool rounds without text", []string{responseToolCallJSON("r1", "call_1", "lookup", "{}")}, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := sequenceServer(t, append(tc.rounds, responseTextJSON("final", "The answer."))...)
+			defer srv.Close()
+
+			a := NewOpenAIAdapter(newTestOpenAIProvider(srv.URL), responses.ResponseNewParams{Model: "test"})
+			for range tc.rounds {
+				resp, uses, err := a.Call(context.Background())
+				require.NoError(t, err)
+				require.Nil(t, resp)
+				require.NotEmpty(t, uses)
+			}
+			resp, uses, err := a.Call(context.Background())
+			require.NoError(t, err)
+			require.Empty(t, uses)
+			require.Equal(t, tc.want, resp.PreambleCommentary)
+		})
+	}
+}
+
 func jsonHandlerServer(t *testing.T, body string) *httptest.Server {
 	t.Helper()
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

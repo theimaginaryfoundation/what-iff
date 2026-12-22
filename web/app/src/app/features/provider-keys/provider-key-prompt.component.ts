@@ -51,12 +51,18 @@ export class ProviderKeyPromptComponent {
     return !step || step.saving() || step.loadFailed();
   });
 
-  /** A key, but no model: the account brings its own keys, has one, and has no default model yet. */
+  /** A provider, but no model: the account brings its own keys, has a key or connection, and has no default model yet. */
   readonly needsFirstModel = computed(() => {
     const access = this.keys.access();
     const prefs = this.prefs();
-    return access?.keys_from === 'account' && access.providers.length > 0 && prefs !== null && !hasDefaultModel(prefs);
+    return access?.keys_from === 'account' && this.keys.hasProvider() && prefs !== null && !hasDefaultModel(prefs);
   });
+
+  /** The account reaches its models through a connection of its own only (Custom, Ollama, LM Studio), with no key. */
+  readonly connectionOnly = computed(() => this.keys.access()?.providers.length === 0 && this.keys.hasProvider());
+
+  /** No OpenAI key: memories are stored and found with OpenAI embeddings, whichever model the account chats with (ADR 0x027). */
+  readonly withoutOpenAI = computed(() => this.keys.access()?.providers.includes('openai') === false);
 
   /**
    * A default model, but a background role with nothing chosen at any level: where accounts
@@ -67,7 +73,7 @@ export class ProviderKeyPromptComponent {
     const utility = this.utility();
     return (
       access?.keys_from === 'account' &&
-      access.providers.length > 0 &&
+      this.keys.hasProvider() &&
       hasDefaultModel(this.prefs()) &&
       !!utility?.accounts_choose &&
       utility.roles.some(roleNotSet)
@@ -80,17 +86,30 @@ export class ProviderKeyPromptComponent {
   /** Which step the account is on: 0 the key, 1 the models, 2 the background models. */
   readonly step = computed(() => (this.keys.needsFirstKey() ? 0 : this.needsFirstModel() ? 1 : 2));
 
+  /**
+   * Whether to say memories need an OpenAI key: during onboarding only, past the first step. The one-off
+   * background-models step an existing account sees is about something else.
+   */
+  readonly showOpenAINote = computed(() => this.step() > 0 && this.withoutOpenAI() && !(this.step() === 2 && this.pastOnboarding()));
+
   readonly open = computed(
     () => (this.keys.needsFirstKey() || this.needsFirstModel() || this.needsBackgroundModels()) && !this.settings.openState(),
   );
 
-  readonly steps = [
-    { title: 'Add your OpenAI key', body: 'Billed to your own OpenAI account. Other providers are optional.' },
+  /** What's left to set up. An account that already has a personality (a starter it picked) skips that step. */
+  readonly steps = computed(() => [
+    {
+      // Done through a connection or another provider's key: say so, rather than tick an OpenAI key off.
+      title: this.step() > 0 && this.withoutOpenAI() ? 'Connect a provider' : 'Add your OpenAI key',
+      body: 'Billed to your own OpenAI account. Other providers are optional.',
+    },
     { title: 'Choose your models', body: 'From OpenAI, or any other provider you add.' },
     { title: 'Choose background models', body: 'What saves memories and does the work behind a chat.' },
-    { title: 'Create a personality', body: 'Who you talk to: a voice, expertise and look of your own.' },
+    ...(this.pastOnboarding()
+      ? []
+      : [{ title: 'Create a personality', body: 'Who you talk to: a voice, expertise and look of your own.' }]),
     { title: 'Start chatting', body: 'It remembers you across conversations.' },
-  ];
+  ]);
 
   constructor() {
     // At start, and whenever settings close: they may have added a key or chosen models.

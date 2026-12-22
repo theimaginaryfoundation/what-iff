@@ -629,6 +629,9 @@ export class AuthService {
           }),
           import('./speech.service').then(({ SpeechService }) => {
             this.injector.get(SpeechService).clearCache();
+          }),
+          import('./starter-onboarding.service').then(({ StarterOnboardingService }) => {
+            this.injector.get(StarterOnboardingService).clearCache();
           })
         ]).catch(() => {
           // Ignore if services can't be loaded

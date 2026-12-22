@@ -16,6 +16,8 @@ export interface Memory {
   provenance?: MemoryProvenance;
   /** For an external memory, the relay display name it came from, when known (unverified). */
   source_speaker?: string | null;
+  /** For an external memory, the relay platform it came from, when known (not for memories saved before it was recorded). */
+  source_platform?: 'Discord' | 'Buzz' | 'Slack' | null;
   // Stored confidence is a float in [0,1] (LLM buckets map to anchors 0.3/0.6/0.9; other signals
   // can refine it). Create/patch still accept the coarse buckets below.
   confidence: number;
@@ -202,6 +204,20 @@ export interface CompactionLoadedMemory {
   confidence?: number;
 }
 
+/** The kinds of non-memory context a compaction records. */
+export type CompactionContextType = 'entity' | 'summary' | 'file' | 'thread';
+
+/** One piece of non-memory context that was live in the compacted segment (an excerpt, not the full text). */
+export interface CompactionLoadedContext {
+  type: CompactionContextType;
+  /** The handle that identifies it, e.g. "entity:alex"; absent for a conversation chunk. */
+  ref?: string;
+  name?: string;
+  /** "retrieved" (pre-turn retrieval) or the tool that read it. */
+  via?: string;
+  content?: string;
+}
+
 /** The audit record for one conversation checkpoint ("compaction"). */
 export interface CompactionEvent {
   id: string;
@@ -216,6 +232,8 @@ export interface CompactionEvent {
   old_scratchpad?: CheckpointSnapshot | null;
   new_scratchpad?: CheckpointSnapshot | null;
   loaded_memories?: CompactionLoadedMemory[];
+  /** Entities, summaries, files and conversation chunks the segment loaded; absent on older checkpoints. */
+  loaded_context?: CompactionLoadedContext[];
   created_memories?: CompactionLoadedMemory[];
   merge_events?: MemoryMergeEvent[];
   /** What the checkpoint's memory extraction did (ADR 0x058); absent on older checkpoints. */

@@ -35,6 +35,35 @@ func TestMockDirectives_DriveToolRoundsThenAnswer(t *testing.T) {
 	assert.Contains(t, res.Text, `mock_call_1 (ok): {"approved":true}`)
 }
 
+// /mock-commentary narrates like /mock-say with the text labelled commentary; the answer reports
+// it only when every narrated round was.
+func TestMockDirectives_CommentaryMarksThePreamble(t *testing.T) {
+	run := func(echo string) *GenerateResponse {
+		t.Helper()
+		m := NewMockAdapter(MockAdapterConfig{Mode: MockModeEcho, EchoText: echo})
+		for {
+			resp, uses, err := m.Call(context.Background())
+			require.NoError(t, err)
+			if len(uses) == 0 {
+				return resp
+			}
+			m.AppendToolResults([]ToolResult{{ID: uses[0].ID, Output: "ok"}})
+		}
+	}
+
+	commentary := run("Plan it\n/mock-commentary Checking.\n/mock-tool update_scratchpad {}\n/mock-commentary Saving.\n/mock-tool update_scratchpad {}")
+	require.True(t, commentary.PreambleCommentary)
+
+	said := run("Plan it\n/mock-say The cause is X.\n/mock-tool update_scratchpad {}")
+	require.False(t, said.PreambleCommentary)
+
+	mixed := run("Plan it\n/mock-commentary Checking.\n/mock-tool update_scratchpad {}\n/mock-say The cause is X.\n/mock-tool update_scratchpad {}")
+	require.False(t, mixed.PreambleCommentary)
+
+	silent := run("Plan it\n/mock-tool update_scratchpad {}")
+	require.False(t, silent.PreambleCommentary)
+}
+
 func TestMockDirectives_SayStreamsBeforeTheToolCall(t *testing.T) {
 	m := NewMockAdapter(MockAdapterConfig{Mode: MockModeEcho, EchoText: "All set.\n/mock-say Let me check.\n/mock-tool find_context {}\n/mock-say Saving it."})
 	var streamed []string

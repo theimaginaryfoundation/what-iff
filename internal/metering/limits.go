@@ -23,3 +23,9 @@ type AdvancedLimits struct {
 type AdvancedLimiter interface {
 	AdvancedLimits(ctx context.Context, userID uuid.UUID) AdvancedLimits
 }
+
+// ResetReporter is an optional Meter capability: when an account that has run out gets credits
+// again. ok is false when it has none coming.
+type ResetReporter interface {
+	CreditsResetAt(ctx context.Context, userID uuid.UUID) (at time.Time, ok bool)
+}

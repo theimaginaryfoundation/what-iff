@@ -76,10 +76,10 @@
   `MemoryMergeEventFilters.OnlyChatID` limits merge history to folds of memories created in one chat.
 - **Agent memory archive (ADR 0x036):** `MemoryMergeTypeArchive` is the merge-event type for an `archive_memory` archive, and `MemoryArchival` (personality, conversation, reason; `MaxMemoryArchiveReasonRunes`) is carried on the event as `Archival`.
   `Memory.ArchivedAt` / `ArchivedByPersonalityID` / `ArchivedByChatID` are set while an agent's archive stands (the memory is then inactive).
-- **Memory provenance:** `provenance.go` defines `MemoryProvenance` (`user`, the default, or `external`: learned from people outside the account in a Discord relay thread, unverified) and `MemoryOrigin` (provenance plus the Discord speaker).
-  `Memory.Provenance` / `Memory.SourceSpeaker` carry it; an empty value reads as `user`, an unknown non-empty one as `external`.
-  `MergeOrigins` combines folded members: external when any member is, a speaker only when every member names the same one.
-  `CleanSpeakerName` makes an untrusted display name safe to store and render inside a memory's metadata block.
+- **Memory provenance:** `provenance.go` defines `MemoryProvenance` (`user`, the default, or `external`: learned from people outside the account in a relay thread, unverified) and `MemoryOrigin` (provenance plus the speaker and the relay platform).
+  `Memory.Provenance` / `Memory.SourceSpeaker` / `Memory.SourcePlatform` carry it; an empty provenance reads as `user`, an unknown non-empty one as `external`.
+  `MergeOrigins` combines folded members: external when any member is, a speaker only when every member names the same one, and a platform the same way on its own.
+  `CleanSpeakerName` makes an untrusted display name safe to store and render inside a memory's metadata block, and `CleanRelayPlatform` keeps a platform to the known names (`RelayPlatforms`: Discord, Buzz, Slack).
   `ExtractedRelayMemory` is the relay-thread extraction schema variant with a `speaker` per memory; `ExtractedMemory.Speaker` carries it without being part of the default schema.
 - **Context depth (ADR 0x056, `context_depth.go`):** `ContextDepth` (`standard`/`extended`), nullable on the personality (the default) and the chat (an override); `Chat.EffectiveContextDepth` resolves it (a sandboxed chat uses only its own value; unset is standard).
   `ParseContextDepthUpdate` reads an update field (`""` clears), `ValidateContextDepth` / `NormalizedContextDepth` check a stored value, and `ContextDepthSent` lets the personality PUT keep a value its body omitted.
@@ -97,10 +97,11 @@
   `Chat.SetReasoningEffort` / `SetAgentLoop` mark explicit changes on `UpdateChat`, like `SetContextScope`.
   `ChatTurnProgress` carries an Advanced run's `Step` and `Plan` (`PlanItem`).
   `agent_run.go` aliases the saved run types from `modeltypes` (`AgentRun`, versioned, with per-step ordered `AgentRunEvent`s; `AgentRunEnd`; `AgentRunDraft`), which `ChatMessage.AgentRun` and the job's draft use.
+  `compaction_event.go` also defines `CompactionLoadedContext`: one non-memory item (entity, summary, file or thread) a checkpoint's segment loaded, with its ref, name, how it was loaded and an excerpt, on `CompactionEvent.LoadedContext`.
   `extraction_log.go` aliases `modeltypes.ExtractionLog` and its entries: what a checkpoint's memory extraction did (tool calls, memories touched, skips and why), stored on `CompactionEvent.ExtractionLog` (ADR 0x058).
   The model tables fail closed: a model they do not list gets no reasoning control.
   `ContextWindowFor` (`context_window.go`) gives a model's context window by name prefix (`DefaultContextWindow` when unknown; a family's smallest member), for Advanced compaction.
-- **Discord relay:** `discord.go` holds the relay's models (`DiscordBot`, `DiscordBinding`, `DiscordMessageLink`, and the server-only `DiscordBotCredentials`, which carries the decrypted token and never leaves the server).
+- **Discord relay:** `discord.go` holds the relay's models (`DiscordBot`, `DiscordBinding` with its `DiscordBindingKind` of channel or dm, `DiscordMessageLink`, and the server-only `DiscordBotCredentials`, which carries the decrypted token and never leaves the server).
 - **Remote sync:** `remote_sync.go` holds the settings, run results and apply inputs and outcomes (ADR 0x033); `RemoteSyncAccount` carries the decrypted token and never leaves the server.
   `ConversationImportHash` (`chat_import.go`) is the import dedup key shared by chat import, account import and remote sync.
 

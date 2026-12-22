@@ -95,6 +95,10 @@ func renderClaudeContext(ctx *ModelContext) ([]anthropic.TextBlockParam, []anthr
 			messages = append(messages, anthropic.NewUserMessage(textBlockUnionWithOptionalCache(seg.Content, mark)))
 		case SegmentKindHistoryTurn:
 			appendClaudeHistoryTurn(&messages, seg, mark)
+		case SegmentKindHistoryToolCalls:
+			// Anthropic has no developer role: a user message after the assistant turn, as for the
+			// images an assistant turn carried (HistoryAssistantImageCaption).
+			messages = append(messages, anthropic.NewUserMessage(textBlockUnionWithOptionalCache(seg.Content, mark)))
 		case SegmentKindExpressionPortrait:
 			blocks := claudeUserMessageBlocksWithCaptionFirst(seg, mark)
 			if len(blocks) == 0 {

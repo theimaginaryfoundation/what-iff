@@ -50,6 +50,23 @@ func (UserPreference) Fields() []ent.Field {
 			Optional().
 			Nillable().
 			Comment("Vendor the generate_image tool and image ritual call; unset means OpenAI. Values match models.ModelProvider."),
+		field.Enum("onboarding_status").
+			Values("pending", "chosen", "skipped").
+			Optional().
+			Nillable().
+			Comment("New-account onboarding (internal/onboarding, ADR 0x057): pending while the account may still pick a starter from the catalogue, chosen once it has, skipped when the person set things up themselves. Null for accounts that were never offered it (created before onboarding existed, or on a deployment without a catalogue); nothing is backfilled."),
+		field.Time("onboarding_updated_at").
+			Optional().
+			Nillable().
+			Comment("When onboarding_status last changed."),
+		field.String("starter_option_id").
+			Optional().
+			Nillable().
+			Comment("The onboarding catalogue option the account chose; its starter chips are looked up by it."),
+		field.UUID("starter_personality_id", uuid.UUID{}).
+			Optional().
+			Nillable().
+			Comment("The personality onboarding installed as the account's starter; the app opens the first chat with it. A plain id, not an edge: the user may delete the personality, and a dangling id simply matches nothing."),
 	}, turnSettingFields("account default")...)
 }
 

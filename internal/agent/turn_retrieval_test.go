@@ -5,39 +5,51 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/theimaginaryfoundation/what-iff/internal/agent/provider"
+	"github.com/theimaginaryfoundation/what-iff/internal/agent/tools"
 	"github.com/theimaginaryfoundation/what-iff/internal/metering"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"go.uber.org/zap"
 )
 
-// fakeRetrievalStore serves fixed rows; block, when set, delays a source past any deadline.
+// fakeRetrievalStore serves fixed rows; block, when set, delays a source past any deadline. A
+// blocked source whose context ends first fails with the context's error, as a real query does:
+// returning rows at the deadline instead would race wait(), which keeps what lands that instant.
 type fakeRetrievalStore struct {
 	entities  []*models.AgentEntity
 	summaries []*models.Memory
 	files     []*models.FileAttachment
 	memories  []*models.Memory
 	block     map[string]time.Duration
+	// windowRefs are the refs earlier turns since the checkpoint saved; windowSince records the
+	// checkpoint the lookup was bounded by.
+	windowRefs  []string
+	windowSince *time.Time
 
 	summaryPersonality uuid.UUID
 	summaryExclude     uuid.UUID
 }
 
-func (f *fakeRetrievalStore) wait(ctx context.Context, source string) {
+func (f *fakeRetrievalStore) wait(ctx context.Context, source string) error {
 	if d := f.block[source]; d > 0 {
 		select {
 		case <-time.After(d):
 		case <-ctx.Done():
+			return ctx.Err()
 		}
 	}
+	return nil
 }
 
 func (f *fakeRetrievalStore) ListVisibleAgentEntities(ctx context.Context, _, _ uuid.UUID, _ string, _ int) ([]*models.AgentEntity, int, error) {
-	f.wait(ctx, "entities")
+	if err := f.wait(ctx, "entities"); err != nil {
+		return nil, 0, err
+	}
 	return f.entities, len(f.entities), nil
 }
 
@@ -55,18 +67,30 @@ func (f *fakeRetrievalStore) GetVisibleAgentEntitiesByKeys(_ context.Context, _,
 }
 
 func (f *fakeRetrievalStore) GetRelatedPersonalitySummaries(ctx context.Context, _, personalityID, excludeChatID uuid.UUID, _ []float32, limit int) ([]*models.Memory, error) {
-	f.wait(ctx, "summaries")
+	if err := f.wait(ctx, "summaries"); err != nil {
+		return nil, err
+	}
 	f.summaryPersonality, f.summaryExclude = personalityID, excludeChatID
 	return f.summaries[:min(limit, len(f.summaries))], nil
 }
 
 func (f *fakeRetrievalStore) ListPersonalityAgentFiles(ctx context.Context, _, _, _ uuid.UUID, _ int) ([]*models.FileAttachment, error) {
-	f.wait(ctx, "files")
+	if err := f.wait(ctx, "files"); err != nil {
+		return nil, err
+	}
 	return f.files, nil
 }
 
 func (f *fakeRetrievalStore) GetRelatedMemories(_ context.Context, _, _ uuid.UUID, _ []float32, _ uuid.UUID, _ bool) ([]*models.Memory, error) {
 	return f.memories, nil
+}
+
+func (f *fakeRetrievalStore) ListChatRetrievedRefs(ctx context.Context, _, _ uuid.UUID, since *time.Time, _ int, _ uuid.UUID) ([]string, error) {
+	if err := f.wait(ctx, "window"); err != nil {
+		return nil, err
+	}
+	f.windowSince = since
+	return f.windowRefs, nil
 }
 
 func depthPtr(d models.ContextDepth) *models.ContextDepth { return &d }
@@ -135,7 +159,7 @@ func TestResolveTurnContextBudget_ExtendedWindowAndAdvanced(t *testing.T) {
 	chat := &models.Chat{ID: uuid.New(), ContextDepth: depthPtr(models.ContextDepthExtended)}
 	b := resolveTurnContextBudget(&chatContext{chat: chat})
 	assert.Equal(t, 75_000, b.MaxLastInputTokens)
-	assert.Equal(t, 6, b.CarryOverMaxTurns)
+	assert.Equal(t, 16, b.CarryOverMaxTurns)
 	assert.True(t, b.Retrieval.Plan)
 
 	// Advanced keeps today's window but the extended retrieval.
@@ -143,6 +167,8 @@ func TestResolveTurnContextBudget_ExtendedWindowAndAdvanced(t *testing.T) {
 	b = resolveTurnContextBudget(adv)
 	assert.Equal(t, checkpointMaxLastInputTokens, b.MaxLastInputTokens)
 	assert.Equal(t, carryOverMaxTurns, b.CarryOverMaxTurns)
+	assert.Equal(t, carryOverMaxTokens, b.CarryOverMaxTokens, "the standard bridge, uncapped")
+	assert.Zero(t, b.CarryOverMaxTurnTokens)
 	assert.True(t, b.Retrieval.Plan)
 	assert.Equal(t, models.ContextDepthExtended, chat.EffectiveContextDepth(), "the chat itself is not changed")
 }
@@ -210,6 +236,27 @@ func TestLoadTurnRecall_ExtendedFetchesAllSources(t *testing.T) {
 	assert.Equal(t, models.AdditionalContextTypeFilePointer, r.retrieved[len(r.retrieved)-1].Type)
 }
 
+// The display row is "Load Context" only on a turn whose retrieval ran extended; every other turn
+// keeps "Load Memory", and the persisted row follows the same name as the live one.
+func TestLoadTurnRecall_ExtendedNamesTheRowLoadContext(t *testing.T) {
+	store := retrievalTestStore()
+	a := extendedTestAgent(store, models.RetrievalPlan{ShouldEnrich: true, Query: "garden"})
+	msg := &models.ChatMessage{Message: "How is the garden? Ask Alex."}
+
+	extended := a.loadTurnRecall(context.Background(), nil, uuid.New(), msg, &models.Chat{PersonalityID: uuid.New(), ContextDepth: depthPtr(models.ContextDepthExtended)})
+	require.True(t, extended.extended)
+	calls := memoryToolCallsForChatContext(&chatContext{memories: []string{"Likes tomatoes"}, extendedRecall: extended.extended})
+	require.Len(t, calls, 1)
+	assert.Equal(t, "Load Context", calls[0].ToolName)
+	failed := memoryToolCallsForChatContext(&chatContext{memoryEnrichmentFailed: true, extendedRecall: true})
+	require.Len(t, failed, 1)
+	assert.Equal(t, "Load Context", failed[0].ToolName)
+
+	std := memoryToolCallsForChatContext(&chatContext{memories: []string{"Likes tomatoes"}})
+	require.Len(t, std, 1)
+	assert.Equal(t, "Load Memory", std[0].ToolName)
+}
+
 func TestLoadTurnRecall_ExtendedDropsLateSources(t *testing.T) {
 	prev := contextBudgetForChat
 	t.Cleanup(func() { contextBudgetForChat = prev })
@@ -237,10 +284,16 @@ func TestFitRetrievalBudget(t *testing.T) {
 	small := models.AdditionalContextItem{Type: models.AdditionalContextTypeEntity, Ref: "entity:b", Content: "short"}
 	dup := models.AdditionalContextItem{Type: models.AdditionalContextTypeEntity, Ref: "entity:b", Content: "short again"}
 
-	got := fitRetrievalBudget([]models.AdditionalContextItem{big, small, dup}, retrievalBudget{Tokens: 50})
+	got := fitRetrievalBudget([]models.AdditionalContextItem{big, small, dup}, retrievalBudget{Tokens: 50}, nil)
 	require.Len(t, got, 1, "the item that does not fit is skipped; the duplicate ref is dropped")
 	assert.Equal(t, "entity:b", got[0].Ref)
-	assert.Nil(t, fitRetrievalBudget([]models.AdditionalContextItem{small}, retrievalBudget{}))
+	assert.Nil(t, fitRetrievalBudget([]models.AdditionalContextItem{small}, retrievalBudget{}, nil))
+
+	// An item already in the window spends nothing, so a new one fits in its place.
+	other := models.AdditionalContextItem{Type: models.AdditionalContextTypeEntity, Ref: "entity:c", Content: strings.Repeat("y", 150)}
+	got = fitRetrievalBudget([]models.AdditionalContextItem{small, other}, retrievalBudget{Tokens: 40}, map[string]bool{"entity:b": true})
+	require.Len(t, got, 1)
+	assert.Equal(t, "entity:c", got[0].Ref)
 }
 
 func TestSelectFilePointers(t *testing.T) {
@@ -320,4 +373,76 @@ func TestMemoryToolCall_RetrievedContextHeader(t *testing.T) {
 	both := memoryToolCall(append([]string{"User likes tea"}, retrievedDisplayLines(items)...)).ToolOutput
 	assert.True(t, strings.HasPrefix(both, "Retrieved memories:"), both)
 	assert.Contains(t, both, retrievedDisplayHeader)
+}
+
+// The live "Load Memory" row is capped, but only the memories are cut: the retrieved section
+// always shows whole (Gori saw "Also retrieved: - earlier conv…" when long memories came first).
+func TestMemoryProgressPreview_NeverClipsRetrievedSection(t *testing.T) {
+	memories := []string{strings.Repeat("a long memory ", 200), strings.Repeat("another one ", 200)}
+	items := []models.AdditionalContextItem{
+		{Type: models.AdditionalContextTypeEntity, Content: `- entity "Orchard": a garden app [read: entity_get "Orchard"]`},
+		{Type: models.AdditionalContextTypeSummary, Content: `- earlier conversation "Garden plan" (3 days ago): raised beds [read: find_context fetch summary:abc]`},
+	}
+	out := memoryProgressPreview(append(append([]string{}, memories...), retrievedDisplayLines(items)...))
+	assert.LessOrEqual(t, utf8.RuneCountInString(out), memoryProgressPreviewRunes+10)
+	assert.True(t, strings.HasPrefix(out, "Retrieved memories:"), out[:40])
+	assert.Contains(t, out, "…", "the memories were cut")
+	for _, it := range items {
+		assert.Contains(t, out, it.Content, "retrieved items are never clipped")
+	}
+	assert.True(t, strings.HasSuffix(out, items[1].Content))
+
+	// Short output is unchanged; memories alone are cut as before.
+	short := []string{"User likes tea"}
+	assert.Equal(t, memoryToolCall(short).ToolOutput, memoryProgressPreview(short))
+	assert.Equal(t, tools.TruncateRunes(memoryToolCall(memories).ToolOutput, memoryProgressPreviewRunes), memoryProgressPreview(memories))
+}
+
+// The retrieval budget is for new material each turn (Gori's intent: the budget on top of what the
+// conversation loaded since its checkpoint, which replays). An item an earlier turn since the
+// checkpoint brought in is not fetched again; a late window lookup excludes nothing.
+func TestLoadTurnRecall_SkipsItemsAlreadyInTheWindow(t *testing.T) {
+	checkpoint := time.Now().Add(-time.Hour)
+	chat := &models.Chat{PersonalityID: uuid.New(), ContextDepth: depthPtr(models.ContextDepthExtended), LastCheckpointAt: &checkpoint}
+	msg := &models.ChatMessage{Message: "How is the garden coming along? Ask Alex."}
+	plan := models.RetrievalPlan{ShouldEnrich: true, Query: "garden", Names: []string{"Project Orchard"}}
+
+	store := retrievalTestStore()
+	r := extendedTestAgent(store, plan).loadTurnRecall(context.Background(), nil, uuid.New(), msg, chat)
+	before := map[string]bool{}
+	for _, it := range r.retrieved {
+		before[it.Ref] = true
+	}
+	require.True(t, before["entity:alex"], "fetched when not yet in the window")
+
+	store = retrievalTestStore()
+	store.windowRefs = []string{"entity:alex"}
+	r = extendedTestAgent(store, plan).loadTurnRecall(context.Background(), nil, uuid.New(), msg, chat)
+	for _, it := range r.retrieved {
+		assert.NotEqual(t, "entity:alex", it.Ref, "already in the window: not fetched again")
+	}
+	assert.NotEmpty(t, r.retrieved, "the rest still comes in")
+	require.NotNil(t, store.windowSince)
+	assert.True(t, store.windowSince.Equal(checkpoint), "the window is bounded by the last checkpoint")
+
+	// Standard mode excludes the same way.
+	std := &models.Chat{PersonalityID: chat.PersonalityID}
+	store = retrievalTestStore()
+	store.windowRefs = []string{"entity:alex"}
+	a := &Agent{logger: zap.NewNop()}
+	a.testHooks.RetrievalStore = store
+	a.testHooks.GetMemoriesOverride = func(context.Context, uuid.UUID, uuid.UUID, uuid.UUID, string) ([]string, error) { return nil, nil }
+	r = a.loadTurnRecall(context.Background(), nil, uuid.New(), &models.ChatMessage{Message: "Ask Alex."}, std)
+	assert.Empty(t, r.retrieved)
+
+	// A window lookup that misses the deadline excludes nothing.
+	store = retrievalTestStore()
+	store.windowRefs = []string{"entity:alex"}
+	store.block = map[string]time.Duration{"window": time.Second}
+	a = &Agent{logger: zap.NewNop()}
+	a.testHooks.RetrievalStore = store
+	a.testHooks.GetMemoriesOverride = func(context.Context, uuid.UUID, uuid.UUID, uuid.UUID, string) ([]string, error) { return nil, nil }
+	r = a.loadTurnRecall(context.Background(), nil, uuid.New(), &models.ChatMessage{Message: "Ask Alex."}, std)
+	require.Len(t, r.retrieved, 1)
+	assert.Equal(t, "entity:alex", r.retrieved[0].Ref)
 }

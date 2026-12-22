@@ -1469,6 +1469,22 @@ let nextPreviewId = 0;
         }
       }
 
+      /*
+       * A short viewport (a phone in landscape, or with the soft keyboard open)
+       * can't fit the auto-sized textarea's full row cap plus the toolbar under
+       * the thread header: Send was pushed off-screen at 568x200. The cap here is
+       * CSS, not resizeTextarea(), because that deliberately ignores height-only
+       * resizes (see lastViewportWidth), which is how a keyboard opening arrives.
+       * The inline overflow is "hidden" when the text fits the row cap, so it is
+       * overridden for text that this tighter cap clips.
+       */
+      @media (max-height: 480px) {
+        textarea {
+          max-height: 30dvh;
+          overflow-y: auto !important;
+        }
+      }
+
       @media (max-width: 767px) {
         .composer__send,
         .composer__stop {

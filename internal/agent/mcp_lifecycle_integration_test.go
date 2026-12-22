@@ -270,7 +270,7 @@ func TestDispatchMCPToolUse_ScopeResolveFailureIsReported(t *testing.T) {
 	require.ErrorContains(t, err, "unable to resolve the connectors")
 }
 
-func newMCPLifecycleAgentFixture(t *testing.T, serverURL string) (*Agent, *chatContext, uuid.UUID, func()) {
+func newMCPLifecycleAgentFixture(t *testing.T, serverURL string, opts ...func(*models.MCPServer)) (*Agent, *chatContext, uuid.UUID, func()) {
 	t.Helper()
 	ctx := context.Background()
 
@@ -332,7 +332,9 @@ func newMCPLifecycleAgentFixture(t *testing.T, serverURL string) (*Agent, *chatC
 			reasoning_effort text,
 			agent_loop text,
 			voice_autoplay bool NULL,
-			context_depth text NULL
+			context_depth text NULL,
+			forked_from_chat_id uuid NULL,
+			forked_from_message_id uuid NULL
 		)`,
 		`CREATE TABLE mcp_servers (
 			id uuid PRIMARY KEY,
@@ -348,6 +350,7 @@ func newMCPLifecycleAgentFixture(t *testing.T, serverURL string) (*Agent, *chatC
 			oauth_client_id text,
 			oauth_client_secret text,
 			oauth_scopes json,
+			oauth_signin_scopes json,
 			oauth_pkce_policy text NOT NULL DEFAULT 'supported',
 			oauth_resource text NOT NULL DEFAULT '',
 			oauth_issuer text NOT NULL DEFAULT '',
@@ -355,6 +358,9 @@ func newMCPLifecycleAgentFixture(t *testing.T, serverURL string) (*Agent, *chatC
 			oauth_client_registration text NOT NULL DEFAULT '',
 			oauth_token_auth_method text NOT NULL DEFAULT '',
 			fixed_arguments json,
+			unattended_writes text not null default 'allow',
+			views_disabled bool not null default false,
+			custom_headers json,
 			oauth_access_token text,
 			oauth_refresh_token text,
 			oauth_access_token_expires_at datetime,
@@ -368,6 +374,7 @@ func newMCPLifecycleAgentFixture(t *testing.T, serverURL string) (*Agent, *chatC
 			last_healthy_at datetime,
 			tool_count integer NOT NULL DEFAULT 0,
 			default_enabled bool NOT NULL DEFAULT false,
+			agent_can_enable bool NOT NULL DEFAULT false,
 			user_mcp_servers uuid NOT NULL
 		)`,
 		`CREATE TABLE chat_mcp_servers (
@@ -435,11 +442,15 @@ func newMCPLifecycleAgentFixture(t *testing.T, serverURL string) (*Agent, *chatC
 		chatID, now, now, "test chat", userID)
 	require.NoError(t, err)
 
-	created, err := ds.CreateMCPServer(ctx, userID, models.MCPServer{
+	connector := models.MCPServer{
 		Name:        "tracker",
 		Description: "test mcp",
 		ServerURL:   serverURL,
-	})
+	}
+	for _, opt := range opts {
+		opt(&connector)
+	}
+	created, err := ds.CreateMCPServer(ctx, userID, connector)
 	require.NoError(t, err)
 	require.NoError(t, ds.AddMCPServerToChat(ctx, userID, chatID, created.ID))
 

@@ -48,8 +48,8 @@ func toolContextPolicyFor(toolName string) toolContextPolicy {
 	name := strings.TrimSpace(toolName)
 
 	switch name {
-	case memoryEnrichmentToolCallName:
-		// "Load Memory" is a display-only pseudo tool call recording the automatic
+	case memoryEnrichmentToolCallName, contextEnrichmentToolCallName:
+		// "Load Memory" (or "Load Context" on an extended turn) is a display-only pseudo tool call recording the automatic
 		// per-turn memory enrichment. That same context is re-fetched and injected fresh
 		// every turn (SegmentKindMemoryContext), so persisting the historical dump would
 		// only duplicate it. Never carry it over.
@@ -74,6 +74,10 @@ func toolContextPolicyFor(toolName string) toolContextPolicy {
 		tools.MoveFilesToolSpec.Name,
 		tools.UpdateScratchpadToolSpec.Name,
 		tools.ChangeMoodToolSpec.Name,
+		tools.CreateModeToolSpec.Name,
+		tools.UpdateModeToolSpec.Name,
+		tools.CreateSkillToolSpec.Name,
+		tools.UpdateSkillToolSpec.Name,
 		tools.CreateAgentJobToolSpec.Name,
 		tools.UpdateAgentJobToolSpec.Name,
 		tools.EntityWriteToolSpec.Name,

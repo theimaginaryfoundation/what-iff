@@ -11,9 +11,10 @@ Holds one Discord Gateway (websocket) connection per active bot, on exactly one 
 - **Refused connections:** a Gateway close Discord repeats on every retry is recorded on the bot through `Supervisor.Status` (`SetDiscordBotStatus`).
   Close 4004 (authentication failed) marks it `invalid_token` and 4014 (disallowed intents: Message Content switched off in the Developer Portal) marks it `intent_disabled`, each with the reason the owner is shown.
   Either takes the bot off the active list, so it is not redialled every reconcile; other dial errors leave it active for the next one.
-- **`DiscordgoDialer`:** opens a discordgo session with the guild and guild-message intents (plus Message Content when the application has it) and converts each `MESSAGE_CREATE` with `ToInbound`, resolving a Discord thread to its parent channel and carrying the bound channel's current name from the state cache.
+- **`DiscordgoDialer`:** opens a discordgo session with the guild, guild-message and direct-message intents (plus Message Content when the application has it) and converts each `MESSAGE_CREATE` with `ToInbound`, resolving a Discord thread to its parent channel, marking a message with no server as a DM (`DirectMessage`), and carrying the bound channel's current name from the state cache.
   A renamed channel (`CHANNEL_UPDATE`, not threads) goes to `Sink.ChannelRenamed` (ADR 0x031), and each server's channels at connect (`GUILD_CREATE`, mapped by `GuildChannelNames`) to `Sink.ChannelsSeen`, so renames made while no connection was open are picked up (what-iff#353).
-- **`Handlers`:** a connection's callbacks (`Message`, `ChannelRenamed`, `ChannelsSeen`), which the `Dialer` receives.
+  An edit (`MESSAGE_UPDATE` with an edit time; updates that only add a link preview have none) goes to `Sink.HandleEdit`, and deletes (`MESSAGE_DELETE`, `MESSAGE_DELETE_BULK`, mapped by `ToDeleted` with the thread's parent) to `Sink.HandleDelete`.
+- **`Handlers`:** a connection's callbacks (`Message`, `Edited`, `Deleted`, `ChannelRenamed`, `ChannelsSeen`), which the `Dialer` receives.
   `Bot` carries its `OwnerID` so the sink can read the owner's bindings.
 - **Lockers:** `AdvisoryLocker` (the datastore's Postgres advisory lock, key `DefaultLockKey` = 80920032) and `SingleInstanceLocker` (always leads; one process only), both aliases of `relaykit`'s.
 

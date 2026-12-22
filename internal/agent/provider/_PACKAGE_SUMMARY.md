@@ -102,6 +102,8 @@ Maps **`ModelContext`** (ordered prompt segments) to OpenAI Responses and Anthro
   A zero there once stamped threads 1970-01-01 and sank them to the bottom of every thread list (#367).
   Also carries **`Reasoning`** (see "Model reasoning capture").
 - **`TokenCounter` + carry-over selection:** Token budget and `SelectCarryOverTurns` for history trimming.
+  `SelectCarryOverTurnsCapped` adds a per-turn cap (extended context depth): newest turns first, a long turn trimmed in the middle so older turns keep their share.
+  A trimmed message is a copy of the stored one with only its text changed.
 - **Inference metrics (`genai_metrics.go`):** every vendor call goes through one wrapper, and each wrapper records through a `genAICall` (`startGenAICall`, then `end(err)`) on `tel.Metrics`.
   Wrappers: `responsesNew`/`responsesNewStreaming` (timed once per logical call in `callWithRetry`), `messagesNew`/`betaMessagesNew`, the Claude streaming calls (timed in `retryLLMCall`), `chatCompletionsNew`/`chatCompletionsStream` for every Chat Completions provider, the Images API calls and the Files/Containers calls.
   `gen_ai.client.operation.duration` has provider, model, operation (`chat`, `generate_image`, `edit_image`, `file`), `call_path` and, on failure, `error.type`; the duration includes app-level retries and their waits, and a stream is timed to its terminal event.

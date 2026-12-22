@@ -218,6 +218,8 @@ func RenderOpenAIInputItems(ctx *ModelContext) []responses.ResponseInputItemUnio
 			out = append(out, responses.ResponseInputItemParamOfMessage(seg.Content, RoleDeveloper))
 		case SegmentKindHistoryTurn:
 			appendOpenAIHistoryTurn(&out, seg)
+		case SegmentKindHistoryToolCalls:
+			out = append(out, responses.ResponseInputItemParamOfMessage(seg.Content, RoleDeveloper))
 		case SegmentKindExpressionPortrait:
 			var parts responses.ResponseInputMessageContentListParam
 			if strings.TrimSpace(seg.Content) != "" {

@@ -22,7 +22,13 @@ type Store interface {
 	GetAgentEntity(ctx context.Context, userID, activePersonalityID uuid.UUID, key string) (*models.AgentEntity, error)
 	CreateAgentEntity(ctx context.Context, userID uuid.UUID, w models.AgentEntityWriter, key, body string) (*models.AgentEntity, error)
 	UpdateAgentEntity(ctx context.Context, userID uuid.UUID, w models.AgentEntityWriter, key string, change func(body string) (string, error)) (*models.AgentEntity, error)
+	// ListVisibleAgentEntities lists the pages the conversation sees (names only), so a page line
+	// can link to the ones it mentions.
+	ListVisibleAgentEntities(ctx context.Context, userID, activePersonalityID uuid.UUID, prefix string, limit int) ([]*models.AgentEntity, int, error)
 }
+
+// knownEntityScanMax bounds how many page names a save reads to link mentions.
+const knownEntityScanMax = 500
 
 // Embedder embeds a memory's text for recall.
 type Embedder func(ctx context.Context, text string) ([]float32, error)
@@ -42,6 +48,10 @@ type Request struct {
 	About  []string
 	Origin models.MemoryOrigin
 	Source Source
+	// UserName is the user's name as the model knows it, and AssistantName the personality's
+	// name. A subject naming either gets no page (PlanInput.UserName); both may be "".
+	UserName      string
+	AssistantName string
 }
 
 // Outcome is what happened to one subject's page.
@@ -95,11 +105,12 @@ func (s *Service) Save(ctx context.Context, req Request) (Result, error) {
 		return Result{}, fmt.Errorf("failed to create memory embedding: %w", err)
 	}
 	mem, err := s.store.CreateMemory(ctx, req.UserID, models.Memory{
-		ChatID:        req.ChatID,
-		Content:       content,
-		Scope:         req.Scope,
-		Provenance:    req.Origin.Provenance.OrDefault(),
-		SourceSpeaker: req.Origin.SpeakerPtr(),
+		ChatID:         req.ChatID,
+		Content:        content,
+		Scope:          req.Scope,
+		Provenance:     req.Origin.Provenance.OrDefault(),
+		SourceSpeaker:  req.Origin.SpeakerPtr(),
+		SourcePlatform: req.Origin.PlatformPtr(),
 	}, emb, req.PersonalityID)
 	if err != nil {
 		return Result{}, fmt.Errorf("failed to create memory: %w", err)
@@ -147,13 +158,18 @@ func (s *Service) plan(ctx context.Context, req Request) (PlanResult, map[string
 		Sandboxed: req.Sandboxed,
 		External:  req.Origin.External(),
 		Pages:     map[string]PageState{},
+
+		UserName:      req.UserName,
+		AssistantName: req.AssistantName,
 	}
 	failed := map[string]bool{}
 	// Only read pages when some page could be touched: the cheap checks come first.
-	probe := Plan(PlanInput{Content: in.Content, Scope: in.Scope, About: in.About, Sandboxed: in.Sandboxed, External: in.External})
+	probe := Plan(PlanInput{Content: in.Content, Scope: in.Scope, About: in.About, Sandboxed: in.Sandboxed, External: in.External,
+		UserName: in.UserName, AssistantName: in.AssistantName})
 	if probe.NoEntitiesReason != "" || len(probe.Subjects) == 0 {
 		return probe, failed
 	}
+	in.Known = s.knownEntities(ctx, req)
 	for _, sub := range probe.Subjects {
 		if sub.Key == "" || sub.Action == ActionSkip {
 			continue
@@ -169,6 +185,21 @@ func (s *Service) plan(ctx context.Context, req Request) (PlanResult, map[string
 		}
 	}
 	return Plan(in), failed
+}
+
+// knownEntities are the pages the conversation sees, for linking. A failed read means no automatic
+// links to existing pages, never a failed save.
+func (s *Service) knownEntities(ctx context.Context, req Request) []KnownEntity {
+	rows, _, err := s.store.ListVisibleAgentEntities(ctx, req.UserID, req.PersonalityID, "", knownEntityScanMax)
+	if err != nil {
+		s.logger.Warn("memorysave: could not list entity pages to link", zap.String("user_id", req.UserID.String()), zap.Error(err))
+		return nil
+	}
+	known := make([]KnownEntity, 0, len(rows))
+	for _, e := range rows {
+		known = append(known, KnownEntity{Key: e.Key, Title: e.Title})
+	}
+	return known
 }
 
 func (s *Service) fileUnder(ctx context.Context, req Request) ([]Outcome, string) {

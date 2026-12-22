@@ -10,6 +10,7 @@ import (
 	"entgo.io/ent/dialect/sql/schema"
 	"github.com/google/uuid"
 	"github.com/theimaginaryfoundation/what-iff/ent/accountdeletion"
+	"github.com/theimaginaryfoundation/what-iff/ent/agentjobrun"
 	"github.com/theimaginaryfoundation/what-iff/ent/agentprompt"
 	"github.com/theimaginaryfoundation/what-iff/ent/auditlog"
 	"github.com/theimaginaryfoundation/what-iff/ent/chat"
@@ -97,6 +98,7 @@ var publicSteps = []Step{
 	{Table: checkpointsnapshot.Table, Key: checkpointsnapshot.FieldUserID},
 	{Table: personalitypromptchange.Table, Key: personalitypromptchange.FieldUserID},
 	{Table: agentprompt.Table, Key: agentprompt.FieldUserID},
+	{Table: agentjobrun.Table, Key: agentjobrun.FieldUserID},
 	{Table: auditlog.Table, Key: auditlog.FieldSubjectUserID},
 	// The big parents, batched so the final cascade from the user row is small.
 	*messagesOf,

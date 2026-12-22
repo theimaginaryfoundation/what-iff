@@ -1,0 +1,26 @@
+[
+  {
+    "id": "getting-started",
+    "title": "Getting Started"
+  },
+  {
+    "id": "memory-and-context",
+    "title": "Memory & Context"
+  },
+  {
+    "id": "agents-and-tools",
+    "title": "Agents & Tools"
+  },
+  {
+    "id": "files-and-notebooks",
+    "title": "Files & Notebooks"
+  },
+  {
+    "id": "chat-apps",
+    "title": "Chat Apps"
+  },
+  {
+    "id": "connect-and-extend",
+    "title": "Connect & Extend"
+  }
+]

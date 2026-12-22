@@ -22,6 +22,10 @@ var sandboxedToolSurface = map[string]struct {
 }{
 	agenttools.UpdateScratchpadToolSpec.Name:    {true, "appends to this chat's own sandbox scratchpad, never the personality-wide one"},
 	agenttools.MoveFilesToolSpec.Name:           {false, "sorts the owner's account-wide gallery images into folders"},
+	agenttools.CreateModeToolSpec.Name:          {false, "writes the owner's reusable account configuration"},
+	agenttools.UpdateModeToolSpec.Name:          {false, "writes the owner's reusable account configuration"},
+	agenttools.CreateSkillToolSpec.Name:         {false, "writes the owner's reusable account configuration"},
+	agenttools.UpdateSkillToolSpec.Name:         {false, "writes the owner's reusable account configuration"},
 	agenttools.CreateAgentJobToolSpec.Name:      {false, "schedules a job in a new ordinary chat and can attach the owner's skills and their MCP servers"},
 	agenttools.UpdateAgentJobToolSpec.Name:      {false, "changes the owner's jobs, which run outside the sandbox and can attach skills and MCP servers"},
 	agenttools.AgentFileReadToolSpec.Name:       {false, "reads the owner's account-wide files"},
@@ -50,6 +54,7 @@ var sandboxedToolSurface = map[string]struct {
 	slackPostToolName:                           {true, "a sandboxed chat may only post to its own bound Slack channel (slackChannelsFor); other channels are refused"},
 	agenttools.CreatePersonalityToolSpec.Name:   {false, "creates a personality in the owner's account, outside the sandbox"},
 	agenttools.UpdatePersonalityToolSpec.Name:   {false, "changes the owner's personality, which every other thread with it shares"},
+	agenttools.EnableConnectorsToolSpec.Name:    {false, "attaches the owner's account connectors; a sandbox sees none"},
 }
 
 // conditionalSandboxedTools are classified tools that are only offered when some deployment
@@ -63,6 +68,7 @@ var conditionalSandboxedTools = map[string]struct{}{
 	discordPostToolName:                       {}, // only where the persona's bot has a connected channel
 	buzzPostToolName:                          {}, // only where the persona has a bound Buzz channel
 	slackPostToolName:                         {}, // only where the persona's Slack app has a bound channel
+	agenttools.EnableConnectorsToolSpec.Name:  {}, // only when the user has a connector that is not on in the thread
 }
 
 func sortedNames(set map[string]struct{}) []string {
@@ -163,8 +169,11 @@ func TestSandboxedChatToolSurface_ExactOfferedSets(t *testing.T) {
 	noHuman := &models.Chat{ID: uuid.New(), UserID: uuid.New(), ToolsEnabled: true}
 	policy := a.buildTurnToolPolicy(context.Background(), &chatContext{chat: noHuman}, noHuman.UserID, &models.ChatMessage{})
 	for _, name := range agenttools.ApprovalRequiredToolNames() {
-		require.Contains(t, offered(false, false), name)
 		require.NotContains(t, sortedNames(policy.offeredAgentToolNames()), name)
+		if _, conditional := conditionalSandboxedTools[name]; conditional {
+			continue // not offered by a bare agent at all (enable_connectors: TestApplyEnableConnectorsPolicy)
+		}
+		require.Contains(t, offered(false, false), name)
 	}
 
 	// The concrete difference, spelled out: a sandboxed chat loses these, and keeps its own scratchpad.

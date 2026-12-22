@@ -3,6 +3,7 @@ package datastore
 import (
 	"database/sql"
 	"fmt"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -28,6 +29,11 @@ type Datastore struct {
 	lastSharePrune  atomic.Int64
 	// signupPolicy limits which email domains may get a new account (SetSignupPolicy).
 	signupPolicy signup.Policy
+	// lastAgentJobRunPrune is when old agent-job runs were last deleted (pruneAgentJobRuns).
+	lastAgentJobRunPrune atomic.Int64
+	// provisionHooks run after a new account is committed (OnUserProvisioned).
+	provisionMu    sync.RWMutex
+	provisionHooks []UserProvisionedHook
 }
 
 // NewDatastore creates a new Datastore.

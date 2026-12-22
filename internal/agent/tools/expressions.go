@@ -24,7 +24,7 @@ Before you call it:
 
 Names are short labels ("happy", "in love", "smug").
 
-After it returns, the portraits are on a card in the chat where the user keeps or discards each one and saves. That card is how they choose: don't ask them which to keep (no ask_user for it), and don't list the candidates back. Tell them briefly that the portraits are ready on the card. You see their thumbnails with the result, and on later turns you're told which the user kept or discarded. Portraits nobody keeps are deleted after a few days.
+After it returns, the portraits are on a card in the chat where the user keeps or discards each one and saves. That card is how they choose: don't ask them which to keep (no ask_user for it), and don't list the candidates back. Tell them briefly that the portraits are ready on the card. You see their thumbnails with the result, and on later turns you're told which the user kept or discarded. Portraits nobody keeps are deleted after a week.
 
 Only available while the user is here in the chat.`
 

@@ -64,22 +64,42 @@ export function isTerminalStatus(status: AgentJobStatus): boolean {
 const SCHEDULE_ERROR_MARKER = 'failed to compute next_run_at:';
 
 export type JobStatusFields = Pick<AgentJob, 'status' | 'schedule_type' | 'last_error'> &
-  Partial<Pick<AgentJob, 'missing_parameters' | 'parameters'>>;
+  Partial<Pick<AgentJob, 'missing_parameters' | 'parameters' | 'repeat_max_runs'>>;
 
 /**
  * Why the scheduler paused a recurring job, or null when the job isn't in that state (including
  * jobs the user paused).
  */
 export function scheduleFailureReason(job: JobStatusFields): string | null {
-  if (job.status !== 'paused' || job.schedule_type !== 'cron' || !job.last_error) return null;
+  if (job.status !== 'paused' || job.schedule_type === 'at' || !job.last_error) return null;
   const at = job.last_error.indexOf(SCHEDULE_ERROR_MARKER);
   if (at < 0) return null;
   return job.last_error.slice(at + SCHEDULE_ERROR_MARKER.length).trim() || 'unknown error';
 }
 
+/**
+ * Prefixes of the reasons the scheduler stores in `last_error` for runs the account's plan or
+ * credits did not allow (`SkippedRunMarker` and `SlowedRunMarker` in
+ * internal/agentjobs/scheduler/plan.go). The job is still active and picks up again by itself.
+ */
+const PLAN_NOTE_LABELS: Readonly<Record<string, string>> = { 'Paused: ': 'On hold', 'Slowed: ': 'Slowed' };
+
+/** Why the plan or credits hold an active job back, as a badge label and a sentence; null when nothing does. */
+export function planHoldNote(job: Pick<JobStatusFields, 'status' | 'last_error'>): { label: string; reason: string } | null {
+  if (job.status !== 'active' || !job.last_error) return null;
+  for (const [marker, label] of Object.entries(PLAN_NOTE_LABELS)) {
+    if (job.last_error.startsWith(marker)) {
+      const reason = job.last_error.slice(marker.length);
+      return { label, reason: reason.charAt(0).toUpperCase() + reason.slice(1) };
+    }
+  }
+  return null;
+}
+
 /** Badge text for a job; a scheduler-paused recurring job reads differently from a user pause. */
 export function jobStatusLabel(job: JobStatusFields): string {
-  return scheduleFailureReason(job) === null ? statusLabel(job.status) : 'Paused: schedule error';
+  if (scheduleFailureReason(job) !== null) return 'Paused: schedule error';
+  return planHoldNote(job)?.label ?? statusLabel(job.status);
 }
 
 /** Tooltip for the status badge, including the reason when the scheduler paused the job. */
@@ -87,14 +107,19 @@ export function jobStatusDescription(job: JobStatusFields): string {
   if (job.status === 'needs_values' && job.missing_parameters?.length) {
     return `Waiting for values: ${missingParameterLabels(job).join(', ')}`;
   }
+  if (job.schedule_type === 'repeat' && job.status === 'complete') {
+    const runs = job.repeat_max_runs;
+    return runs ? `All ${runs} runs are done; it won't run again` : "All its runs are done; it won't run again";
+  }
   const reason = scheduleFailureReason(job);
   return reason === null
-    ? statusDescription(job.status)
+    ? (planHoldNote(job)?.reason ?? statusDescription(job.status))
     : `Paused: couldn't schedule the next run (${reason}). Fix the schedule, then resume it`;
 }
 
 export function jobStatusTone(job: JobStatusFields): JobStatusTone {
-  return scheduleFailureReason(job) === null ? statusTone(job.status) : 'danger';
+  if (scheduleFailureReason(job) !== null) return 'danger';
+  return planHoldNote(job) ? 'warning' : statusTone(job.status);
 }
 
 /** Labels of the job's parameters that have no value, for messages (falls back to the name). */

@@ -28,6 +28,7 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/middleware"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"github.com/theimaginaryfoundation/what-iff/internal/modeltypes"
+	"github.com/theimaginaryfoundation/what-iff/internal/planlimits"
 	"github.com/theimaginaryfoundation/what-iff/internal/providerkeys"
 	"github.com/theimaginaryfoundation/what-iff/internal/pushnotify"
 	"github.com/theimaginaryfoundation/what-iff/internal/storage"
@@ -671,6 +672,13 @@ func (a *Agent) buildModelContextForChatMessage(ctx context.Context, userID uuid
 	if canLoad {
 		additionalDevContext = mcpLifecycleDeveloperContext()
 	}
+	if policy.offersEnableConnectors() {
+		note := enableConnectorsDeveloperNote(chatCtx.promptJob != nil)
+		additionalDevContext = strings.TrimSpace(additionalDevContext + "\n\n" + note)
+	}
+	if note := configurationDeveloperNote(policy, chatCtx); note != "" {
+		additionalDevContext = strings.TrimSpace(additionalDevContext + "\n\n" + note)
+	}
 	if policy.toolsEnabled {
 		if loadable := loadableToolsDeveloperContext(policy.offeredAgentToolNames(), a.loadedBuiltinToolSet(ctx, userID, chatCtx), canLoad); loadable != "" {
 			if additionalDevContext != "" {
@@ -708,7 +716,9 @@ func (a *Agent) buildModelContextForChatMessage(ctx context.Context, userID uuid
 		SkillsIndex:                skillsIndex,
 		IsAutoMood:                 chatCtx.chat.IsAutoMood,
 		MoodToolsAvailable:         moodToolsAvailable,
+		ModeAuthoringAvailable:     policy.offersTool(tools.UpdateModeToolSpec.Name),
 		Attachments:                chatMessage.Attachments,
+		WithoutElapsedNotes:        !a.elapsedNotesFor(ctx, chatCtx.chat),
 		ImageBytes:                 imageBytes,
 		ExpressionsEnabled:         chatCtx.expressionsEnabled,
 		IncludeAttachmentContext:   chatCtx.chat.ToolsEnabled,
@@ -979,7 +989,10 @@ type chatContext struct {
 	liveMemories []*models.Memory
 	// retrievedItems are this turn's retrieved items besides memories (ADR 0x056,
 	// turn_retrieval.go): persisted on the user message and rendered with the memories.
-	retrievedItems         []models.AdditionalContextItem
+	retrievedItems []models.AdditionalContextItem
+	// extendedRecall is set when the turn's retrieval ran the extended plan (turnRecall.extended).
+	// It only names the display row "Load Context" instead of "Load Memory".
+	extendedRecall         bool
 	prefetchedMemoryCount  int // leading liveMemories from enrichment; the rest came from tools
 	memoryEnrichmentFailed bool
 	// userNameLine is this turn's profile line naming the user (the first line of memories on a
@@ -990,16 +1003,27 @@ type chatContext struct {
 	// relay thread (Discord, Buzz or Slack), user otherwise (memoryProvenanceForChat).
 	memoryProvenance models.MemoryProvenance
 	// relayPlatform names the service an external thread is relayed from ("Discord", "Buzz", "Slack"),
-	// for the extraction note; "" elsewhere (relayPlatformForChat).
-	relayPlatform string
+	// for the extraction note; "" elsewhere. memoryPlatform is the one its memories record: the
+	// same, unless the thread is bound on several platforms, when it is "" (relayPlatformsForChat).
+	relayPlatform  string
+	memoryPlatform string
 	// triggerMessageID is the saved user message this turn answers (uuid.Nil when there is none);
-	// create_memory attributes an external memory to its Discord author by default.
+	// create_memory attributes an external memory to its relay author by default.
 	triggerMessageID uuid.UUID
 	// offeredTools is the set of function-tool names given to the model for this turn (or this
 	// sub-agent loop); dispatchToolUse refuses any other. See setOfferedTools.
-	offeredTools  map[string]struct{}
-	model         string
-	modelProvider string
+	offeredTools map[string]struct{}
+	// withheldMCPTools maps the MCP tools a turn nobody watches was not offered, because their
+	// connector's unattended_writes setting excludes them, to the refusal naming that setting
+	// (ADR 0x061 §2). Dispatch and load_tools answer with it instead of a generic refusal.
+	// Turn-scoped like offeredTools: a chatContext is built per turn, and prepareTurnMCPToolSpecs
+	// replaces the map whenever it builds the turn's tools.
+	withheldMCPTools map[string]string
+	// resolvedModelID is a stored model row snapshot for authoring only. It may diverge
+	// from model, the inference route name, if the thread selection changes mid-turn.
+	resolvedModelID uuid.UUID
+	model           string
+	modelProvider   string
 	// connection is the provider connection the model is reached through, for a
 	// model from OpenRouter, a local server or a Custom server (ADR 0x027); nil
 	// for a model on a built-in provider's own path.
@@ -1067,11 +1091,24 @@ type chatContext struct {
 	// mcpServers caches the connectors in scope for this turn (thread-attached plus the active
 	// skills' connectors) for the list/load/unload tools and dynamic mcp__ tool dispatch.
 	mcpServers []*models.MCPServer
+	// connectorSetupScope freezes the permitted MCP IDs before a setup card is shown.
+	// Non-nil (even empty) is the canonical frozen indicator used by
+	// connectorsDeferredThisTurn; only nil means unfrozen on a fresh turn.
+	connectorSetupScope map[uuid.UUID]struct{}
 	// mcpRitualIDs are the skill/ritual IDs whose connectors are in scope this turn, so a late
 	// resolve (cache miss) reaches the same connectors prepareTurnMCPToolSpecs registered.
 	mcpRitualIDs []uuid.UUID
 	// loadedMCPTools tracks the per-connector set of loaded MCP full tool names for this chat.
 	loadedMCPTools map[uuid.UUID]map[string]struct{}
+	// otherConnectors are the user's connectors not in this turn's scope, read once per turn by
+	// otherInstalledConnectors (otherConnectorsRead) for enable_connectors and its note.
+	otherConnectors     []*models.MCPServer
+	otherConnectorsRead bool
+	// addLateTools adds function tools to the turn's running provider adapter, so a connector
+	// enable_connectors attached mid-turn can be loaded and called in the same turn. The agent
+	// loop sets it for its adapter (lateToolAdder); nil, or false from it, means the adapter
+	// can't take new tools and they wait for the next turn.
+	addLateTools func(specs []tools.FunctionToolSpec) bool
 	// toolsLoadGated is set for a chat turn (not a sub-agent loop): the agent loop then sends the
 	// model only loaded MCP tools and loaded loadable built-in tools each round (see
 	// loadedToolFilter).
@@ -1226,7 +1263,7 @@ func (a *Agent) handleUserMessage(ctx context.Context, chatJob *models.Job, chat
 	// quota consumption at Record time is the precise enforcer.
 	qd := a.meter.Check(ctx, chatJob.UserID, chatCtx.modelSubscriptionTier, turnActionType)
 	if !qd.Allowed {
-		quotaErr := fmt.Errorf("%w for user %s", ErrQuotaExceeded, chatJob.UserID)
+		quotaErr := a.quotaExceeded(ctx, chatJob.UserID)
 		a.logger.Warn("quota check failed, rejecting message", zap.String("user_id", chatJob.UserID.String()))
 		a.recordQuotaRejection(ctx)
 		a.setJobStatusFailed(ctx, chatJob, quotaErr)
@@ -1515,6 +1552,7 @@ func (a *Agent) runGeneration(ctx context.Context, userID uuid.UUID, chatJob *mo
 		result.Text = streamed
 		result.FinalRoundStart = finalStart
 	}
+	result.PreambleCommentary = result.PreambleCommentary && result.FinalRoundStart > 0
 	return a.finishGeneration(ctx, userID, chatMessage, chatCtx, adapter, opts, result, toolCalls, generatedAttachments)
 }
 
@@ -2505,7 +2543,25 @@ func (b *jobDraftDeltaBuffer) persist(chunk string) {
 // memories are re-fetched fresh each turn.
 const memoryEnrichmentToolCallName = "Load Memory"
 
+// contextEnrichmentToolCallName is that same row on a turn whose retrieval ran the extended plan
+// (ADR 0x056): it loads entities, other conversations' summaries and file pointers as well as
+// memories, so "Load Memory" understated it. Rows saved before the rename keep the old name.
+const contextEnrichmentToolCallName = "Load Context"
+
+// enrichmentToolCallName is the row's name for a turn: "Load Context" when its retrieval ran
+// extended, "Load Memory" otherwise.
+func enrichmentToolCallName(extended bool) string {
+	if extended {
+		return contextEnrichmentToolCallName
+	}
+	return memoryEnrichmentToolCallName
+}
+
 func memoryToolCall(memories []string) *models.ToolCall {
+	return enrichmentToolCall(false, memories)
+}
+
+func enrichmentToolCall(extended bool, memories []string) *models.ToolCall {
 	header := "Retrieved memories:"
 	// Retrieved context alone (no memories) gets its own header rather than an empty memory list.
 	if len(memories) > 0 && memories[0] == retrievedDisplayHeader {
@@ -2513,16 +2569,16 @@ func memoryToolCall(memories []string) *models.ToolCall {
 	}
 	output := fmt.Sprintf("%s\n\n %s", header, strings.Join(memories, "\n\n"))
 	return &models.ToolCall{
-		ToolName:   memoryEnrichmentToolCallName,
+		ToolName:   enrichmentToolCallName(extended),
 		ToolOutput: output,
 	}
 }
 
 const memoryEnrichmentFailureMessage = "Failed to retrieve memories"
 
-func failedMemoryEnrichmentToolCall() *models.ToolCall {
+func failedMemoryEnrichmentToolCall(extended bool) *models.ToolCall {
 	return &models.ToolCall{
-		ToolName:  memoryEnrichmentToolCallName,
+		ToolName:  enrichmentToolCallName(extended),
 		ToolError: memoryEnrichmentFailureMessage,
 	}
 }
@@ -2566,15 +2622,15 @@ func memoryToolCallsForChatContext(chatCtx *chatContext) []*models.ToolCall {
 		return nil
 	}
 	if chatCtx.memoryEnrichmentFailed {
-		return []*models.ToolCall{failedMemoryEnrichmentToolCall()}
+		return []*models.ToolCall{failedMemoryEnrichmentToolCall(chatCtx.extendedRecall)}
 	}
 	// A recall-off turn retrieved nothing: its user-name line alone is no "Load Memory" call.
 	if len(chatCtx.memories) > 0 && !chatCtx.recallOffWithoutMemories() {
-		return []*models.ToolCall{memoryToolCall(append(append([]string{}, chatCtx.memories...), retrievedDisplayLines(chatCtx.retrievedItems)...))}
+		return []*models.ToolCall{enrichmentToolCall(chatCtx.extendedRecall, append(append([]string{}, chatCtx.memories...), retrievedDisplayLines(chatCtx.retrievedItems)...))}
 	}
 	// Retrieved items alone (no memories, such as an entity hint) still show what was loaded.
 	if len(chatCtx.retrievedItems) > 0 {
-		return []*models.ToolCall{memoryToolCall(retrievedDisplayLines(chatCtx.retrievedItems))}
+		return []*models.ToolCall{enrichmentToolCall(chatCtx.extendedRecall, retrievedDisplayLines(chatCtx.retrievedItems))}
 	}
 	return nil
 }
@@ -2616,6 +2672,10 @@ func (a *Agent) prepareChatContextOn(ctx context.Context, userID uuid.UUID, chat
 	if err := a.assertUserCanRunChatModel(ctx, userID, parentChat, resolved.provider); err != nil {
 		return nil, err
 	}
+	// Every turn passes here: chat, scheduled jobs, webhooks and relays (ADR 0x062).
+	if err := planlimits.CheckModel(ctx, userID, resolved.row); err != nil {
+		return nil, err
+	}
 	connection, err := a.connectionFor(ctx, userID, resolved.row)
 	if err != nil {
 		return nil, err
@@ -2635,13 +2695,22 @@ func (a *Agent) prepareChatContextOn(ctx context.Context, userID uuid.UUID, chat
 	// ExpressionsEnabled comes from the personality edge already eager-loaded by GetChat.
 	expressionsEnabled := parentChat.PersonalityExpressionsEnabled
 
+	// Snapshot for configuration authoring only; inference still uses the resolved route.
+	// A fallback name without a persisted row is valid for inference but not mode creation.
+	var resolvedModelID uuid.UUID
+	if resolved.row != nil {
+		resolvedModelID = resolved.row.ID
+	}
+	relayPlatform, memoryPlatform := a.relayPlatformsForChat(ctx, userID, parentChat)
 	return &chatContext{
+		resolvedModelID:        resolvedModelID,
 		userID:                 userID,
 		chat:                   parentChat,
 		memories:               memories,
 		userNameLine:           userNameLine,
 		liveMemories:           liveMemories,
 		retrievedItems:         recall.retrieved,
+		extendedRecall:         recall.extended,
 		prefetchedMemoryCount:  len(liveMemories),
 		memoryEnrichmentFailed: memoryEnrichmentFailed,
 		model:                  resolved.name,
@@ -2654,7 +2723,8 @@ func (a *Agent) prepareChatContextOn(ctx context.Context, userID uuid.UUID, chat
 		memoryProgress:         memoryProgress,
 		mcpSessions:            make(map[string]string),
 		memoryProvenance:       a.memoryProvenanceForChat(ctx, userID, parentChat),
-		relayPlatform:          a.relayPlatformForChat(ctx, userID, parentChat),
+		relayPlatform:          relayPlatform,
+		memoryPlatform:         memoryPlatform,
 		triggerMessageID:       chatMessage.ID,
 	}, nil
 }
@@ -3072,11 +3142,13 @@ func (a *Agent) saveAgentResponse(ctx context.Context, userID, chatID uuid.UUID,
 		ChatID:           chatID,
 		Message:          result.Text,
 		FinalRoundOffset: result.FinalRoundStart,
-		Origin:           models.MessageOriginAssistant,
-		ResponseID:       &result.ID,
-		Tokens:           result.OutputTokens,
-		ModelReasoning:   nonEmptyStringPtr(result.Reasoning),
-		AgentRun:         agentRun,
+		// Standard turns only: an Advanced run's earlier steps end in answers of their own.
+		PreambleCommentary: result.PreambleCommentary && agentRun == nil,
+		Origin:             models.MessageOriginAssistant,
+		ResponseID:         &result.ID,
+		Tokens:             result.OutputTokens,
+		ModelReasoning:     nonEmptyStringPtr(result.Reasoning),
+		AgentRun:           agentRun,
 		// A scheduled run's reply records its job (ADR 0x040); nil on every other turn.
 		JobRun:                models.JobRunFromContext(ctx),
 		GenerationModel:       generationModel,
@@ -3338,6 +3410,7 @@ func (a *Agent) postMessageProcessing(ctx context.Context, userID uuid.UUID, cha
 			Tokens:     chatMessage.Tokens,
 			MessageID:  messageID,
 			Source:     metering.TurnSourceFromContext(ctx),
+			OwnKey:     a.ownKey(chatCtx.connection),
 		}))
 
 		if usage, ok := a.webSearchUsage(userID, chatMessage.ChatID, chatCtx, actionType); ok {
@@ -3518,7 +3591,7 @@ func (a *Agent) runCheckpointOpenAI(ctx context.Context, userID uuid.UUID, chatM
 
 	// Open the compaction audit record now that the new scratchpad exists but BEFORE memory
 	// extraction, so every merge/link/create event groups under this compaction.
-	compactionEventID := a.beginCompactionEvent(ctx, userID, chatCtx, inferenceModelContext, chatMessage.ChatID, "OpenAI", reason, agentMessage.ID, oldScratchpadContent, newScratchpadContent, hasScratchpad)
+	compactionEventID := a.beginCompactionEvent(ctx, userID, chatCtx, inferenceModelContext, chatMessage.ChatID, "OpenAI", reason, agentMessage.ID, oldScratchpadContent, newScratchpadContent, hasScratchpad, agentMessage.ToolCalls)
 
 	// 2) Memory extraction — hangs off the scratchpad response so the model sees the scratchpad
 	// delta (old vs new) without advancing the user thread pointer. If scratchpad generation
@@ -3603,7 +3676,7 @@ func (a *Agent) runCheckpointClaude(ctx context.Context, userID uuid.UUID, chatM
 	}
 
 	// Open the compaction audit record before memory extraction so merge events group under it.
-	compactionEventID := a.beginCompactionEvent(ctx, userID, chatCtx, modelContext, chatMessage.ChatID, "Claude", reason, agentMessage.ID, oldScratchpadContent, newScratchpadContent, hasScratchpad)
+	compactionEventID := a.beginCompactionEvent(ctx, userID, chatCtx, modelContext, chatMessage.ChatID, "Claude", reason, agentMessage.ID, oldScratchpadContent, newScratchpadContent, hasScratchpad, agentMessage.ToolCalls)
 
 	// 2) Memory extraction — old scratchpad is chatCtx.chat.Scratchpad (pre-turn value); new
 	// scratchpad is the just-generated content. If scratchpad generation failed, intentionally
@@ -3800,6 +3873,8 @@ func (a *Agent) setJobStatusFailed(ctx context.Context, chatJob *models.Job, cau
 	}
 	if cerr := a.ds.ClearJobDraftDeltas(ctx, chatJob.UserID, chatJob.ID); cerr != nil {
 		a.logger.Warn("failed to clear job draft deltas on failed job", zap.Error(cerr))
+	} else {
+		updated = draftCleared(updated)
 	}
 	*chatJob = *updated
 
@@ -3946,6 +4021,7 @@ func (a *Agent) recordCancelledChatUsage(
 		Model:      chatCtx.model,
 		ChatID:     userMessage.ChatID.String(),
 		Tokens:     inputTokens,
+		OwnKey:     a.ownKey(chatCtx.connection),
 		Metadata:   metadata,
 	})
 	if chatCtx.turnSettings.Advanced() {

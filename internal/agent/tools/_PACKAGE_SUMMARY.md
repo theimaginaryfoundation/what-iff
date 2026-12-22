@@ -76,6 +76,7 @@ Provider-neutral function tool catalog plus concrete tool implementations, JSON 
 | `FunctionToolDefinition` | Catalog metadata, including optional human-facing description and user-toggleable/default flags. |
 | `FunctionToolCatalog` / `AgentFunctionToolSpecs` / `UserToggleableFunctionToolSpecs` | Ordered static catalog projections used by agent/tool metadata assembly. |
 | `LoadableFunctionToolNames` | The catalog tools marked `Loadable` (sent to the model only after `load_tools`), each with a one-line summary for the developer context. |
+| `ToolGroup` (`Group` on a catalog entry) | Which section of the thread Tools panel a user-toggleable tool is listed under (memory, files, activities, automation, setup, system); a tool without one lands under "Other". |
 | `ToolRequiresApproval` / `ApprovalRequiredToolNames` | The catalog tools marked `RequiresApproval`, which run only through the agent's approval gate (ADR 0x042 enforced approvals). |
 | `RecallTool`, `NewVectorStoreMemoryTool`, `NewScratchpadTool` | Wired from `internal/agent` when building tool lists. |
 | `OpenAIToolUnionParam` | Builds `responses.ToolUnionParam` from a spec. |
@@ -150,3 +151,7 @@ Provider-neutral function tool catalog plus concrete tool implementations, JSON 
 
 - [Architecture summary](../../../docs/ARCHITECTURE_SUMMARY.md) — agent layer and tools; **Model context** for how tools attach to chat turns.
 - [ADR 0x036](../../../docs/adr/0x036-agent-memory-archive.md) — `archive_memory`.
+
+- **Mode and skill authoring (`configuration_tools.go`):** specs and parsers for `create_mode`, `update_mode`, `create_skill`, `update_skill` (RequiresApproval, Loadable).
+  `OnlyAdds` marks the calls that need no approval; `ApplyTextEdits` / `AppendText` are the find-and-replace and append helpers (adds are de-duplicated).
+  Empty strings mean "leave it", as in the personality tools.

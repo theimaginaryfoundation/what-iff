@@ -128,6 +128,23 @@ func TestDiscordDeveloperContextListsChannelsAndExplainsTheRelayThread(t *testin
 	assert.NotContains(t, other, "This thread is the relay")
 }
 
+func TestTheOwnersDMsAreNamedAndExplainedAsPrivate(t *testing.T) {
+	chat := testChat()
+	dm := models.DiscordBinding{ID: uuid.New(), ChatID: chat.ID, Kind: models.DiscordBindingDM, ChannelID: "1180000000000000003", Status: models.DiscordBindingActive}
+
+	ctx := discordDeveloperContext([]models.DiscordBinding{binding("Home", "general"), dm}, chat, true)
+	assert.Contains(t, ctx, "#general (in Home), DMs with your owner")
+	assert.Contains(t, ctx, "This thread is your private Discord DM with your owner")
+	assert.Contains(t, ctx, `"name (Discord DM): text"`)
+	assert.NotContains(t, ctx, "1180000000000000003", "a DM is never named by its id")
+	assert.NotContains(t, ctx, "where other people can read them")
+
+	store := &fakeDiscordToolStore{bindings: []models.DiscordBinding{dm}}
+	_, err := discordPost(context.Background(), store, testChat(), []byte(`{"channel":"DMs with your owner"}`))
+	require.NoError(t, err)
+	assert.Equal(t, []uuid.UUID{dm.ID}, store.pending)
+}
+
 // --- sandboxed threads reach only their own bound channel ---
 
 func sandboxedChat() *models.Chat {

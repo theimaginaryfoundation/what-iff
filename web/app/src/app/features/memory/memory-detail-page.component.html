@@ -35,7 +35,7 @@
           {{ currentMemory.updated_at | date: "medium" }}
         </p>
         <div class="mt-2 flex flex-wrap gap-2">
-          <app-memory-provenance-badge [provenance]="currentMemory.provenance" [speaker]="currentMemory.source_speaker" />
+          <app-memory-provenance-badge [provenance]="currentMemory.provenance" [speaker]="currentMemory.source_speaker" [platform]="currentMemory.source_platform" />
         </div>
       </article>
       <div class="flex gap-2">
@@ -82,7 +82,7 @@
               <dt class="font-medium text-text-primary">Source</dt>
               <dd>
                 @if (currentMemory.provenance === 'external') {
-                  <app-memory-provenance-badge [provenance]="currentMemory.provenance" [speaker]="currentMemory.source_speaker" />
+                  <app-memory-provenance-badge [provenance]="currentMemory.provenance" [speaker]="currentMemory.source_speaker" [platform]="currentMemory.source_platform" />
                 } @else {
                   Yours
                 }

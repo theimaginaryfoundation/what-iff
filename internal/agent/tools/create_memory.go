@@ -14,8 +14,8 @@ import (
 type createMemoryToolArgs struct {
 	Content string `json:"content"`
 	Scope   string `json:"scope"`
-	// Speaker is optional and used only in a Discord relay thread, where every memory is
-	// external: the Discord display name the memory came from. It defaults to the author of the
+	// Speaker is optional and used only in a relay thread (Discord, Buzz or Slack), where every
+	// memory is external: the display name the memory came from. It defaults to the author of the
 	// message being answered.
 	Speaker string `json:"speaker,omitempty"`
 	// About names the people, places, projects or things the memory is about; each gets the fact
@@ -30,7 +30,7 @@ type createMemoryToolResult struct {
 	Content  string `json:"content"`
 	Scope    string `json:"scope"`
 	Error    string `json:"error,omitempty"`
-	// Provenance and Speaker are reported only for an external memory (a Discord relay thread),
+	// Provenance and Speaker are reported only for an external memory (a relay thread),
 	// so the model sees whom it was attributed to.
 	Provenance string `json:"provenance,omitempty"`
 	Speaker    string `json:"speaker,omitempty"`
@@ -67,13 +67,27 @@ func (t *VectorStoreMemoryTool) CreateMemoryTool(ctx context.Context, chat *mode
 }
 
 // CreateMemoryToolWithOrigin is the create_memory function writing with origin: the chat's
-// provenance and, for an external memory, the default speaker (the Discord author of the message
-// being answered), which the tool's speaker argument overrides. Outside an external chat the
+// provenance and, for an external memory, the relay platform and the default speaker (the author
+// of the message being answered), which the tool's speaker argument overrides. Outside an external chat the
 // speaker argument is ignored.
 //
 // The save goes through memorysave (ADR 0x059): the memory is stored, then filed under the entity
 // pages of the subjects named in about or linked as [[Name]] in the content.
 func (t *VectorStoreMemoryTool) CreateMemoryToolWithOrigin(ctx context.Context, chat *models.Chat, origin models.MemoryOrigin, args []byte) (string, error) {
+	return t.CreateMemoryToolAs(ctx, chat, origin, SaveNames{}, args)
+}
+
+// SaveNames are who is talking in the chat a memory is saved from: the user's name as the model
+// knows it and the personality's name. A subject in about (or a [[link]]) naming either gets no
+// entity page; the fact is kept as a memory (ADR 0x059).
+type SaveNames struct {
+	User      string
+	Assistant string
+}
+
+// CreateMemoryToolAs is CreateMemoryToolWithOrigin knowing who the user and the assistant are, so
+// it can keep them out of entity pages.
+func (t *VectorStoreMemoryTool) CreateMemoryToolAs(ctx context.Context, chat *models.Chat, origin models.MemoryOrigin, names SaveNames, args []byte) (string, error) {
 	var memoryArgs createMemoryToolArgs
 	if err := json.Unmarshal(args, &memoryArgs); err != nil {
 		result := createMemoryToolResult{
@@ -117,6 +131,8 @@ func (t *VectorStoreMemoryTool) CreateMemoryToolWithOrigin(ctx context.Context, 
 		About:         memoryArgs.About,
 		Origin:        origin,
 		Source:        memorysave.SourceAgentTool,
+		UserName:      names.User,
+		AssistantName: names.Assistant,
 	})
 	if err != nil {
 		t.logger.Error("failed to create memory",

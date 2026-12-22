@@ -55,11 +55,15 @@ func (Memory) Fields() []ent.Field {
 		field.Enum("provenance").
 			Values("user", "external").
 			Default("user").
-			Comment("Where the memory came from. 'user' (the default) is the account owner's own conversation or the memory manager; 'external' was learned from people outside the account, in a Discord relay thread, and is unverified."),
+			Comment("Where the memory came from. 'user' (the default) is the account owner's own conversation or the memory manager; 'external' was learned from people outside the account, in a relay thread (Discord, Buzz or Slack), and is unverified."),
 		field.String("source_speaker").
 			Optional().
 			Nillable().
-			Comment("For an external memory, the display name of the Discord user it came from, as labelled in the relay thread; null when unknown or when merged members disagreed."),
+			Comment("For an external memory, the display name of the person it came from, as labelled in the relay thread; null when unknown or when merged members disagreed."),
+		field.String("source_platform").
+			Optional().
+			Nillable().
+			Comment("For an external memory, the relay service it came from: Discord, Buzz or Slack; null when unknown (memories from before it was recorded) or when merged members disagreed."),
 		field.JSON("chain_metadata", &MemoryChainMetadata{}).
 			Optional().
 			Comment("Chain-of-trust metadata for merged memory lineages"),

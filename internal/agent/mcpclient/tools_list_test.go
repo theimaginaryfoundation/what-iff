@@ -68,11 +68,12 @@ func TestListTools_FollowsPagesWithinBounds(t *testing.T) {
 		pages, perPage     int
 		loop               bool
 		wantTools, wantMax int
+		wantCut            bool
 	}{
 		{name: "every page is read", pages: 3, perPage: 2, wantTools: 6, wantMax: 3},
 		{name: "a repeated cursor ends the list", loop: true, perPage: 2, wantTools: 4, wantMax: 2},
-		{name: "the tool cap cuts a long list", pages: 5, perPage: 400, wantTools: maxListedTools, wantMax: 3},
-		{name: "the page cap stops an endless list", pages: 1000, perPage: 1, wantTools: maxToolListPages, wantMax: maxToolListPages},
+		{name: "the tool cap cuts a long list", pages: 5, perPage: 400, wantTools: maxListedTools, wantMax: 3, wantCut: true},
+		{name: "the page cap stops an endless list", pages: 1000, perPage: 1, wantTools: maxToolListPages, wantMax: maxToolListPages, wantCut: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			listCalls := 0
@@ -83,6 +84,11 @@ func TestListTools_FollowsPagesWithinBounds(t *testing.T) {
 			require.NoError(t, err)
 			assert.Len(t, res.Tools, tt.wantTools)
 			assert.LessOrEqual(t, listCalls, tt.wantMax)
+			if tt.wantCut {
+				assert.Equal(t, map[uuid.UUID]int{server.ID: tt.wantTools}, res.Cut, "a cut list is reported")
+			} else {
+				assert.Empty(t, res.Cut)
+			}
 		})
 	}
 }

@@ -15,11 +15,11 @@ import (
 )
 
 type congestionStoreStub struct {
-	countToReturn int
+	countToReturn int // runs already in the window, unless times is set
 	countErr      error
 	times         []time.Time
-	timesErr      error
 	messages      []models.ChatMessage
+	skips         []string // reasons given to RecordAgentJobSkip
 }
 
 func (s *congestionStoreStub) TryAcquireSchedulerLeaderLock(ctx context.Context, lockKey int64) (datastore.SchedulerLeaderLock, bool, error) {
@@ -38,16 +38,39 @@ func (s *congestionStoreStub) GetAgentJob(ctx context.Context, userID, id uuid.U
 	return nil, nil
 }
 
-func (s *congestionStoreStub) CountRecentSuccessfulAgentJobExecutions(ctx context.Context, userID uuid.UUID, since time.Time) (int, error) {
-	return s.countToReturn, s.countErr
+func (s *congestionStoreStub) AgentJobRunsSince(_ context.Context, _ uuid.UUID, since time.Time) (models.AgentJobRunWindow, error) {
+	times := s.times
+	if times == nil {
+		for range s.countToReturn {
+			times = append(times, since.Add(time.Minute))
+		}
+	}
+	return models.AgentJobRunWindow{Since: since, StartedAt: times}, s.countErr
 }
 
-func (s *congestionStoreStub) ListRecentAgentJobExecutionTimes(ctx context.Context, userID uuid.UUID, since time.Time) ([]time.Time, error) {
-	return s.times, s.timesErr
+func (s *congestionStoreStub) ReserveAgentJobRun(ctx context.Context, run models.AgentJobRunStart, limit int, window time.Duration) (uuid.UUID, models.AgentJobRunWindow, error) {
+	used, err := s.AgentJobRunsSince(ctx, run.UserID, run.StartedAt.Add(-window))
+	if err != nil || used.Count() >= limit {
+		return uuid.Nil, used, err
+	}
+	return uuid.New(), used, nil
+}
+
+func (s *congestionStoreStub) DiscardAgentJobRun(context.Context, uuid.UUID, uuid.UUID) error {
+	return nil
+}
+
+func (s *congestionStoreStub) CountActiveAgentJobs(context.Context, uuid.UUID, time.Time) (int, error) {
+	return 1, nil
 }
 
 func (s *congestionStoreStub) RecordAgentJobRun(ctx context.Context, userID, id uuid.UUID, lastRunAt time.Time, lastRunTimezone string, nextRunAt *time.Time, runError string, newStatus *models.AgentJobStatus) (*models.AgentJob, error) {
 	return nil, nil
+}
+
+func (s *congestionStoreStub) RecordAgentJobSkip(_ context.Context, _, _ uuid.UUID, _ *time.Time, reason string) error {
+	s.skips = append(s.skips, reason)
+	return nil
 }
 
 func (s *congestionStoreStub) SetAgentJobChat(ctx context.Context, userID, id uuid.UUID, chatID *uuid.UUID) (*models.AgentJob, error) {
@@ -106,7 +129,7 @@ func TestHandleSchedulerCongestion_ShortRecurrenceSkipsWithSystemMessage(t *test
 	sched := &congestionSchedulerStub{}
 	m := &Manager{ds: ds, logger: zap.NewNop(), sched: sched}
 
-	blocked := m.handleSchedulerCongestion(
+	_, blocked := m.handleSchedulerCongestion(
 		context.Background(),
 		uuid.New(),
 		uuid.New(),
@@ -137,7 +160,7 @@ func TestHandleSchedulerCongestion_MediumRecurrenceDefersOnceThenAborts(t *testi
 	sched := &congestionSchedulerStub{}
 	m := &Manager{ds: ds, logger: zap.NewNop(), sched: sched}
 
-	blockedFirst := m.handleSchedulerCongestion(
+	_, blockedFirst := m.handleSchedulerCongestion(
 		context.Background(),
 		uuid.New(),
 		uuid.New(),
@@ -153,7 +176,7 @@ func TestHandleSchedulerCongestion_MediumRecurrenceDefersOnceThenAborts(t *testi
 		t.Fatalf("expected no message on first defer")
 	}
 
-	blockedSecond := m.handleSchedulerCongestion(
+	_, blockedSecond := m.handleSchedulerCongestion(
 		context.Background(),
 		uuid.New(),
 		uuid.New(),
@@ -207,7 +230,7 @@ func TestHandleSchedulerCongestion_DeferSchedulingFailureSkipsExecution(t *testi
 	sched := &congestionSchedulerStub{scheduleErr: errors.New("transient scheduler failure")}
 	m := &Manager{ds: ds, logger: zap.NewNop(), sched: sched}
 
-	blocked := m.handleSchedulerCongestion(
+	_, blocked := m.handleSchedulerCongestion(
 		context.Background(),
 		uuid.New(),
 		uuid.New(),
@@ -232,7 +255,7 @@ func TestHandleSchedulerCongestion_SchedulerInactiveSkipsExecution(t *testing.T)
 	ds := &congestionStoreStub{countToReturn: schedulerMaxExecutionsPerWindow}
 	m := &Manager{ds: ds, logger: zap.NewNop(), sched: nil}
 
-	blocked := m.handleSchedulerCongestion(
+	_, blocked := m.handleSchedulerCongestion(
 		context.Background(),
 		uuid.New(),
 		uuid.New(),
@@ -259,7 +282,7 @@ func TestHandleSchedulerCongestion_CountErrorSkipsExecution(t *testing.T) {
 	}
 	m := &Manager{ds: ds, logger: zap.NewNop(), sched: &congestionSchedulerStub{}}
 
-	blocked := m.handleSchedulerCongestion(
+	_, blocked := m.handleSchedulerCongestion(
 		context.Background(),
 		uuid.New(),
 		uuid.New(),

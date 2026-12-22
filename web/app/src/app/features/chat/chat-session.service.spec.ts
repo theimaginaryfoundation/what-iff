@@ -425,6 +425,33 @@ describe('ChatSessionService', () => {
         activeJob$.complete();
     });
 
+    it('keeps a stopped job\'s late text out of the next turn\'s placeholder', async () => {
+        const stopped$ = new Subject<any>();
+        const next$ = new Subject<any>();
+        jobService.pollJob.mockImplementation(((jobId: string) => (jobId === 'job-1' ? stopped$ : next$)) as any);
+        messageService.sendMessage.mockReturnValue(of({ id: 'user-msg-2', job_id: 'job-2', type: 'chat_message' }));
+        service.setActive('chat-1');
+        service.startAssistantJobPolling('job-1', 'chat-1');
+        const snapshot = (id: string, draft_deltas: string[]) => ({
+            id, user_id: 'user-1', status: 'processing', job_type: 'chat_message', reference: `${id}-user`,
+            draft_deltas, created_at: '', updated_at: '',
+        });
+        stopped$.next(snapshot('job-1', ['Part 1']));
+
+        // Stop, then send again before job-1 reaches a terminal status.
+        service.cancelGeneration();
+        await service.sendMessage('again');
+
+        // The worker streamed a little more before honouring the cancel: that tail is job-1's.
+        stopped$.next(snapshot('job-1', ['Part 1', ' and a late tail']));
+        expect(service.pendingAssistantDraftText()).toBe('');
+
+        next$.next(snapshot('job-2', ['New reply']));
+        expect(service.pendingAssistantDraftText()).toBe('New reply');
+        stopped$.complete();
+        next$.complete();
+    });
+
     it('falls back to stopping local streaming when no active job id exists', () => {
         // The reply is still animating in after its job's bookkeeping was already cleared.
         const job$ = new Subject<any>();

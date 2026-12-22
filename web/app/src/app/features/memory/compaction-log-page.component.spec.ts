@@ -157,6 +157,67 @@ describe('CompactionLogPageComponent', () => {
         expect(component.isLoadedMemoriesCollapsed(event)).toBe(false);
     });
 
+    it('shows no other-context section for a checkpoint recorded before loaded context existed', () => {
+        expect(fixture.nativeElement.textContent).not.toContain('Other loaded context');
+        expect(component.loadedContextGroups(event)).toEqual([]);
+    });
+
+    it('lists the non-memory context a segment loaded, grouped by type', () => {
+        const withContext: CompactionEvent = {
+            ...event,
+            id: 'checkpoint-ctx',
+            loaded_context: [
+                { type: 'file', ref: 'file:f1', name: 'notes/journal.md', via: 'agent_file_read', content: 'Tuesday: rain' },
+                { type: 'entity', ref: 'entity:alex', via: 'retrieved', content: '- entity "Alex": runs the book club' },
+                { type: 'thread', name: 'Trip planning', via: 'find_context', content: 'user: where to?' },
+                { type: 'summary', ref: 'summary:c9', name: 'Rome', via: 'find_context', content: 'went to Rome' },
+                { type: 'entity', ref: 'entity:sam', name: 'Sam', via: 'entity_get', content: 'Sam is a neighbour' },
+            ],
+        };
+        component.events.set([withContext]);
+        fixture.detectChanges();
+        component.toggleExpanded(withContext);
+        fixture.detectChanges();
+
+        // A fixed order: entities, summaries, files, then conversation excerpts.
+        expect(component.loadedContextGroups(withContext).map(g => [g.type, g.items.length])).toEqual([
+            ['entity', 2],
+            ['summary', 1],
+            ['file', 1],
+            ['thread', 1],
+        ]);
+        const text = fixture.nativeElement.textContent;
+        expect(text).toContain('Other loaded context (5)');
+        expect(text).toContain('Entities (2)');
+        expect(text).toContain('Conversation summaries (1)');
+        expect(text).toContain('Files (1)');
+        expect(text).toContain('Conversation excerpts (1)');
+        expect(text).toContain('notes/journal.md');
+        expect(text).toContain('entity:alex'); // no name: the ref stands in
+        expect(text).toContain('Fetched before the turn');
+        expect(text).toContain('Read with agent_file_read');
+        expect(text).toContain('Tuesday: rain');
+    });
+
+    it('collapses the other-context segment', () => {
+        const withContext: CompactionEvent = {
+            ...event,
+            id: 'checkpoint-ctx-2',
+            loaded_context: [{ type: 'entity', ref: 'entity:alex', name: 'Alex', via: 'retrieved', content: 'runs the book club' }],
+        };
+        component.events.set([withContext]);
+        fixture.detectChanges();
+        component.toggleExpanded(withContext);
+        fixture.detectChanges();
+        expect(fixture.nativeElement.textContent).toContain('runs the book club');
+
+        component.toggleLoadedContext(withContext);
+        fixture.detectChanges();
+        expect(component.isLoadedContextCollapsed(withContext)).toBe(true);
+        expect(fixture.nativeElement.textContent).toContain('Other loaded context (1)');
+        expect(fixture.nativeElement.textContent).not.toContain('runs the book club');
+    });
+
     it('renders created memories from a checkpoint', () => {
         const withCreated: CompactionEvent = {
             ...event,

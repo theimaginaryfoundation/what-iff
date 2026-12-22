@@ -18,6 +18,19 @@ Application **repository layer** over Ent: CRUD, ownership checks, pagination, v
   - `toolcall_app.go` (ADR 0x042): `GetChatToolCall` loads a saved tool call of the account's chat (an MCP App's view is served through it); `setToolCallFields` saves `ToolCall.App`; `SetToolCallAppModelContext` replaces the App's `model_context`.
   - Chat & messages: `chat.go`, `chatmessage.go`, `chat_checkpoint.go` (checkpoint semantics), `chatexport.go`, `mark_read` / quota helpers.
     **`ListChats`** defaults to `archived=false`; set `ChatFilters.Archived` to `true` for the archive view or `IncludeArchived` for agent discovery spanning both states; **`ChatFilters.HasMessages`** excludes empty shells (`last_message_time IS NOT NULL`); **`UpdateChat`** persists `archived` from the loaded model (including PATCH).
+  - Thread branches (ADR 0x063): `chat_fork.go` and `chat_fork_context.go`.
+    **`ForkChat`** creates a branch in one transaction with `forked_from_chat_id` / `forked_from_message_id` lineage; it is the one fork implementation, for the thread API and any other caller.
+    It works on positions in the parent's live messages in thread order (`forkThreadOrder`), not timestamp comparisons.
+    `planForkContext` picks the context: eligible checkpoints are compaction events with a written summary whose boundary reply is live and before the last copied message.
+    The base is the second-to-last of them (`forkExtraCheckpointSegments`), so the branch copies from the start of the segment before the one it branches in; it gets the base's summary, and its window starts one microsecond after the base boundary.
+    With fewer than two it copies from the thread start with no summary, unless the parent had a summary its log does not explain (an import, a rehydrated or a pre-log thread): that is refused with `ErrForkHistoryNotLogged`.
+    A sandboxed thread is refused with `ErrForkSandboxed`.
+    `forkCheckpointCount` sets the counter so the branch's next checkpoint comes on the parent's cadence, counted from the newest eligible checkpoint.
+    Copies settings (context depth, turn settings, voice autoplay), live messages and their tool calls; never superseded messages, attachments or context items.
+    `copyForkThreadMemories` (`chat_fork_memories.go`) gives the branch its own copies of the parent's live thread memories from before the branch point, cut by time (a checkpoint's memories by its boundary), with their embeddings and fresh link groups; `CopiedMemories` counts them.
+    The result maps each copied message to its copy (`MessageIDMap`).
+    The unexported `forkChat` takes an optional `forkChatHook`, run in the fork's transaction after the copy, for a caller in this package that must add rows of its own for the branch atomically (an error rolls the fork back).
+    **`ListChatBranches`**, **`GetChatName`** and **`BranchOmitsParentHistory`** back the lineage API (`GET /chat/{id}/lineage`).
   - Conversation import & rehydration: `chat_import.go` (**`ImportChats`** — one tx per conversation, dedups on `(owner_id, import_hash)`, sets `source`, optional progress callback) and `chat_rehydration.go` (**`GetChatMessagesForSummary`** lean chronological transcript; **`GetChatRehydrationState`**; **`GetChatPersonalityID`** (cheap lookup of the thread's personality for memory seeding); **`SetChatRehydrationState`**; **`SetImportedThreadRehydrated`** — writes checkpoint summary + count + window pointer `last_checkpoint_at` and flips `rehydration_state=ready` in one update; **`GetChatSummary`** — the summary and window start, for the webhook summary route and the catch-up; `ClaimChatRehydration` also claims a thread remote sync flagged `stale`).
 - Account backup: `accountbackup.go` imports versioned admin ZIP archives into an existing target user with UUID-based idempotency.
 - **Audit trail:** `auditlog.go` appends rows to Ent `AuditLog` for admin model CRUD, quota bucket **consume** / lazy **refill**, account backup import, user account export/import, profile **memory ZIP** export/import, memory scope moves (`memory` / `scope_move`, ids and levels only, never content), and personality changes an agent made with the person's approval (`personality` / `agent_create`, `agent_update`: ids, field names and the approval's prompt id, never the prompt text; `personality_agent_audit.go`) (best-effort writes; failures only log).
@@ -59,6 +72,7 @@ Application **repository layer** over Ent: CRUD, ownership checks, pagination, v
     `ArchiveAgentEntity` is the agent's delete: it sets `archived_at` and the writer, and every live query skips archived rows (`liveAgentEntities`); the unique indexes ignore them.
     `ListAgentEntities` with `Archived` lists them for the Memories panel, `RestoreAgentEntity` brings one back (`ErrAgentEntityExists` when a live page has taken the name), and the UI's `DeleteAgentEntity` removes a row for good.
     `GetVisibleAgentEntitiesByKeys` (`context_retrieval.go`, ADR 0x056) loads the visible pages (with bodies) for a list of keys, the pinned one winning, in the order asked (at most 50 keys); it is the read pre-turn retrieval uses and any name-matching caller can reuse.
+    `ListChatRetrievedRefs` lists the distinct refs of context items on a chat's newest N live (non-superseded) messages since a time (the checkpoint), so retrieval skips what the window already replays.
     `GetRelatedPersonalitySummaries` finds the closest checkpoint summaries of the same personality's other chats (active, user provenance, account-scoped chats, the current chat excluded) under a distance floor; `ListPersonalityAgentFiles` lists the agent's own files for that personality, newest change first.
     **Gallery folders** are a normalized path string on `file_attachments.folder` (a label; the `s3_key` never changes), indexed with the owner.
     `FileAttachmentFilters.Folder` matches one folder exactly and `FolderPrefix` matches a folder and everything beneath it (the trailing `/` keeps `charts` from matching `charts-old`).
@@ -87,7 +101,9 @@ Application **repository layer** over Ent: CRUD, ownership checks, pagination, v
   - Usage: `usagestats.go`.
     Quota-bucket types live in `internal/models` (`billing.go`, `quotabucket.go`); the quota-enforcement logic itself (free-tier limits, trial grants, subscription reconciliation) is in a private extension, not this tree.
   - Users & access: `user.go`, `userpreferences.go`, `role.go`, `admin.go`.
-  - MCP: `mcpserver.go`.
+  - MCP: `mcpserver.go`; custom header values are encrypted one by one like the auth token, and one that cannot be decrypted is dropped with an `ErrorMessage` (`mcpserver_headers.go`, ADR 0x061).
+  - MCP step-up: `MarkMCPServerNeedsMoreAccess` saves the scopes to ask for with the `needs_more_access` status (and, the first time, the sign-in baseline); `SaveMCPServerOAuthTokens` clears it on a sign-in (`AuthenticatedAt` set), records the scopes that sign-in asked for (`oauth_signin_scopes`), and keeps the status through a token refresh, which carries the old scopes.
+    `MarkMCPServerOAuthExpiring` and a transient `MarkMCPServerOAuthRefreshFailure` leave `needs_more_access` alone (a terminal failure still sets `invalid`), so the refresh sweep can't clear it.
     Per-chat loaded tools live in `chat_mcp_tool_states`: one row per connector, plus the built-in tools' row under the nil connector ID (`ListChatLoadedBuiltinTools` / `SetChatLoadedBuiltinTools`), which `ListChatMCPLoadedTools` leaves out.
     `RetainChatLoadedTools` prunes every row of a chat to a kept set in one transaction (the checkpoint's unload step), and `ChatToolNamesUsedSince` (`toolcall.go`) lists the tools a chat's messages called since a time.
   - Models: `model.go`.
@@ -126,6 +142,7 @@ Application **repository layer** over Ent: CRUD, ownership checks, pagination, v
 | `NewDatastore` | Requires Ent client, `sql.DB`, logger, token encryption secret, and optional metrics (`nil` in tests). |
 | Methods on `Datastore` | Domain-specific; handlers depend on narrow interfaces where possible (`handlers/*/provider.go`). |
 | `AdminImportAccountBackup` | Admin-only restore of an account packet containing chats, personalities, memories, moods, and agent jobs. |
+| `OnUserProvisioned` / `RunUserProvisionedHooks` | Post-commit hooks for a just-created account (`user_provisioned.go`). `CreateUser` runs them; an external-provider creation path a build links must call `RunUserProvisionedHooks` itself. `internal/onboarding` registers one. |
 
 ## Dependencies
 
@@ -137,6 +154,11 @@ Application **repository layer** over Ent: CRUD, ownership checks, pagination, v
 - **Memory import metrics:** `importMemories` (behind `ImportMemories` and `ImportMemoriesWithBatchEmbeddings`, used by `/memory/import` and account import) records `parse`, `embed` and `store` times on `whatiff.file.operation.duration` (operation `memory_import`), with embed and store summed across batches so each import records one value per phase.
   It also records per-import memory counts (imported, skipped, failed) on `whatiff.file.operation.items`, including on partial failures.
 - **Chat message context items:** `createContextItemsBulk` returns errors to callers; failed inserts **roll back** the surrounding transaction and increment `telemetry.ChatMessageContextItemsPersistFailures` when metrics are configured.
+- **Account provisioning hooks:** `userCreatedTxHook` runs inside the creation transaction (an error rolls the signup back); `OnUserProvisioned` hooks run after commit, synchronously, and cannot fail it (a panicking hook is logged and skipped).
+  `userCreatedTxHook` can return a `SignupRefusedError` (code and message) to refuse an account, which handlers answer with 403; the request is on the context (`internal/signuprequest`, ADR 0x062).
+  Use the latter for setup that must not fail a signup, such as marking the account for onboarding.
+- **Onboarding state** (`onboarding.go`, ADR 0x057): `user_preferences.onboarding_status` moves from `pending` to `chosen` or `skipped` only through conditional updates (`MarkOnboardingPending`, `ClaimOnboardingChoice`, `SkipOnboarding`), so each happens at most once per account.
+  `ReleaseOnboardingChoice` puts a claim back to `pending` only while it has no starter recorded; `RecordOnboardingChoice` stores the starter and audits the outcome (category `onboarding`).
 - **Mark all read:** `MarkAllChatMessagesRead` flips every unread assistant message in the user's own chats (archived included) to read in one scoped UPDATE, so it either clears everything or nothing.
   Other users' chats are excluded by the owner predicate, not by a pre-check.
 - **Message pagination:** `ListChatMessages` is newest-first and offset-paginated for the chat UI's initial page.
@@ -190,9 +212,11 @@ Application **repository layer** over Ent: CRUD, ownership checks, pagination, v
   `toAgentJobModel` derives `missing_parameters`.
   A backup import keeps parameters that still check out and applies the same status rule.
 - **Agent jobs:** `UpdateAgentJobSchedule` (`agentjob.go`) sets status back to **active** and clears **last_error** when the job was **complete** or **failed** and the new schedule still has a **next_run_at**, so the in-process scheduler (which only schedules **active** jobs) picks it up again.
-- **Agent job run limit (`agentjob_ratelimit.go`):** `CountRecentSuccessfulAgentJobExecutions` and `ListRecentAgentJobExecutionTimes` (oldest first, for the limit's reset time) call hooks a metering implementation links in; both are empty in the open-source build.
-  An implementation counts runs, not `job_run` usage events, which are billing rows (one per Advanced step, plus `run_subagent` from any turn; issue #427, [ADR 0x053](../../docs/adr/0x053-manual-job-runs-on-any-instance.md)).
-  The times hook must list exactly the runs the count counts (grouped by `metadata.turn_id`, `job_type = 'subagent'` left out), since the reset time comes from its length.
+- **Agent job run log (`agentjob_runlog.go`, [ADR 0x064](../../docs/adr/0x064-agent-job-run-limit.md)):** `agent_job_runs` has one row per run that started, and is all the per-user run limit counts.
+  `ReserveAgentJobRun` checks the limit and logs the run in one transaction, under a per-user advisory lock on Postgres, so concurrent runs cannot share the last slot.
+  `LogAgentJobRun` logs a run the limit does not hold back (webhooks), `DiscardAgentJobRun` takes out one the plan refused, and `AgentJobRunsSince` reads a window, oldest first and split by source.
+  Rows older than a day are deleted as runs are logged, at most every 10 minutes per instance.
+  `CountActiveAgentJobs` is a different number: jobs with a live run claim right now.
 - **Agent job run claim (`agentjob_claim.go`, ADR 0x053):** `ClaimAgentJobRun` takes or renews `agent_jobs.run_claim_id` / `run_claimed_until` with one conditional update (free, lapsed, or already the caller's), so one job runs on one instance at a time; `ReleaseAgentJobRun` clears it only for the same claim id.
 - **Live reasoning draft:** `Job.draft_reasoning` mirrors `draft_deltas` for model reasoning (`AppendJobDraftReasoning`).
   Unlike the text draft it can be emptied mid-turn (`ResetJobDraftReasoning`) when a truncated attempt is retried, so clients render it wholesale per poll.
@@ -289,6 +313,7 @@ Application **repository layer** over Ent: CRUD, ownership checks, pagination, v
 - **Sandboxed chats:** the SQL side of the sandbox.
   `GetRelatedMemories` scopes a sandboxed chat to its own Chat-scoped memories in the `WHERE` clause (so it still gets a full set of matches), and `GetRelatedSummaryMemories` takes the one chat whose summary may be searched.
   `ListMemoryMergeEvents` takes `OnlyChatID` (fold events whose survivor memory was created in that chat; link events are excluded).
+  `CreateCompactionEvent` also stores the segment's non-memory loaded context (`loaded_context`: entities, summaries, files, conversation chunks, by type); events from before it read back with none.
   `SetCompactionEventExtractionLog` replaces a compaction event's `extraction_log` (ADR 0x058); the extraction loop saves it before its first call and after every round.
   `MemoryIDsCreatedInChat` re-checks persisted memory ids against the chat's own memories.
   `toChatModel` leaves out the personality scratchpad for a sandboxed chat; `GetChat` fills `Chat.Scratchpad` with the chat's own sandbox scratchpad for its current personality instead (`sandbox_scratchpad.go`: `SandboxScratchpad` rows keyed by chat and personality, FK-cascaded from the chat, the personality and the user), so a turn and `GetChatContext` see only that.
@@ -309,14 +334,20 @@ Application **repository layer** over Ent: CRUD, ownership checks, pagination, v
   The account export (`whatiff_context_scope`, omitted for `account`), account backup and conversation import carry the chat's `context_scope`; absent reads as `account`.
   `WithChatMemoriesOnly` confines `PersistMemoryMergeGroup` and `PersistMemoryLinkGroup` to memories the asking chat created (`ErrMemoryOutsideChat`, nothing written) and makes anything they create Chat-scoped.
   `ErrMemoryIDPrefixAmbiguous` lets a sandboxed chat treat an ambiguous id prefix like a missing memory.
-- **Memory provenance:** every memory row has `provenance` (`user` or `external`) and an optional `source_speaker`.
-  `CreateMemory`, `createMergedMemory` (with `CollapsedExtractedMemory.Provenance` / `Speaker`), `PersistMemoryLinkGroup` (`LinkGroupNewMember.Origin`) and `PersistMemoryMergeGroup` (`WithNewMemberOrigin`) write it.
-  A fold's survivor is external when any member is and keeps a speaker only when all agree (`models.MergeOrigins`); the undo snapshot records `PriorProvenance` / `PriorSourceSpeaker` and undo restores them unless the user relabelled the memory since.
-  `UpsertChatSummaryMemory` marks a relay thread's summary (Discord, Buzz or Slack) external, and it stays so.
-  `ListMemories` filters by `MemoryFilters.Provenance`, `UpdateMemory` accepts a provenance patch (the owner confirming a memory), and memory export/import carry both fields (the `user` default is not written).
+- **Memory provenance:** every memory row has `provenance` (`user` or `external`) and an optional `source_speaker` and `source_platform` (Discord, Buzz or Slack).
+  `CreateMemory`, `createMergedMemory` (with `CollapsedExtractedMemory.Provenance` / `Speaker` / `Platform`), `PersistMemoryLinkGroup` (`LinkGroupNewMember.Origin`) and `PersistMemoryMergeGroup` (`WithNewMemberOrigin`) write it.
+  A fold's survivor is external when any member is and keeps a speaker, or a platform, only when all agree (`models.MergeOrigins`); the undo snapshot records `PriorProvenance` / `PriorSourceSpeaker` / `PriorSourcePlatform` and undo restores them unless the user relabelled the memory since.
+  `UpsertChatSummaryMemory` marks a relay thread's summary (Discord, Buzz or Slack) external, and it stays so; it records the chat's platform (`relayPlatformsForChat`, `models.SoleRelayPlatform`) when it first becomes external, keeps it while the chat is bound on that one alone or unbound, and clears it for good once the chat is bound on another.
+  `ListMemories` filters by `MemoryFilters.Provenance`, `UpdateMemory` accepts a provenance patch (the owner confirming a memory), and memory export/import carry the provenance, speaker and platform (the `user` default is not written).
 - **Discord relay (`discord.go`):** bots (token encrypted with the MCP token helper), bindings, message links and pending posts.
+  A bot has at most one `dm` binding (its owner's DMs, no guild; a partial unique index), linked with a one-time code: `StartDiscordDMLink` stores only the code's hash and refuses while the DMs are linked (`ErrDiscordDMAlreadyLinked`), and `RedeemDiscordDMLink` refuses anything that cannot be a code, then matches and clears it in one statement.
+  `RelayPlatformForChat` names a DM thread "Discord DM", so its memory note speaks of the owner.
+  A DM thread is never shared, across every relay (`requireThreadFreeFor`, `ErrDiscordDMThreadExclusive`): no Discord, Buzz or Slack binding is created on it or moved to it, and a DM binding needs a thread with no other binding of any relay.
+  `LinkDiscordDM` saves a DM binding and the inbound record of the code message in one transaction, so a redelivered code starts no turn.
   Methods taking a userID are owner-scoped; the relay's own (`FindDiscordBindingTarget`, `GetDiscordBindingTarget`, `ListActiveDiscordBotCredentials`, link and pending-post bookkeeping) act for the owner recorded on the bot.
-  `IsExternalRelayChat` (any chat bound by one of the user's Discord bots, Buzz identities or Slack apps) and `ExternalSpeakerForMessage` (the Discord, Buzz or Slack authors of a saved message, "alice, bob" for a batched turn) back memory provenance in the agent; `RelayPlatformForChat` names the platform for the extraction note.
+  `FindInboundDiscordLinkByMessage` and `FindOutboundDiscordLinkByPosted` find what an edited or deleted Discord message was to the relay: a message it took, or part of a reply it posted (a JSON-contains match on `posted_message_ids`, as Buzz does).
+  `ChatMessageInChat` tells whether such a message is in the relay chat a binding points at now.
+  `IsExternalRelayChat` (any chat bound by one of the user's Discord bots, Buzz identities or Slack apps) and `ExternalSpeakerForMessage` (the Discord, Buzz or Slack authors of a saved message, "alice, bob" for a batched turn) back memory provenance in the agent; `RelayPlatformsForChat` names every platform the chat is bound on (the first words the extraction note; memories record one only when there is just one), and `RelayPlatformForChat` the first.
   For every relay (ADR 0x031): inbound links record an `agent_depth`, `LastInbound…Link` returns a binding's newest one within the loop guard's window, `FindInbound…Link` returns the newest link of a batched turn's message, and `RenameDiscordChannel` / `RenameBuzzChannel` / `RenameSlackChannel` record a channel's new name when it changed.
 - **Buzz relay (`buzz.go`, ADR 0x028):** personas' Buzz identities (secret key encrypted with the token helper), communities (attestation encrypted too), bindings, message links and pending posts, mirroring `discord.go`.
   `ListActiveBuzzConnections` is the gateway's work list; `SetBuzzCommunityState` never resumes a community the owner paused; `MarkBuzzBindingEvent` moves a binding's resume point forward only while it is listened to, the writes that pause a persona or community, turn inbound off or break a binding clear it (`forgetBuzzResume`), and `ClearBuzzBindingEvents` forgets it for the gateway; `BuzzThreadContinues` decides thread continuations from the links.
@@ -326,6 +357,7 @@ Application **repository layer** over Ent: CRUD, ownership checks, pagination, v
 - **Remote sync (`remotesync.go`, `remotesync_apply.go`, ADR 0x033):** each user's sync settings (token encrypted with the MCP token helper) and lease, and the links from remote threads and messages to local ones.
   `ApplyRemoteSyncThread` brings one remote thread in under one transaction: it creates a mirror (an imported thread with `source` `remote_sync` and the remote id's import hash), adopts a thread an account import already holds (aligning the shared prefix), appends, or forks when the tracking thread has a message with no remote link (decided by link, not by `sent_at`, which comes from two clocks).
   A fork copies the tracking thread's linked messages and takes the remote id's import hash with the link, so a sync set up again re-adopts the fork rather than forking the old thread twice.
+  It records the old thread and the last shared message as its `forked_from_*` lineage (ADR 0x063), so lineage reports it.
   A deleted mirror detaches its link instead of being recreated.
   `ReleaseRemoteSync` drops the lease without recording a run.
   Each claim writes a new `lease_id`; extending, finishing and releasing are conditional on it, so a run overtaken after its lease expired cannot extend or clear the lease of the run that took over (`ExtendRemoteSyncLease` reports false instead).
@@ -354,6 +386,10 @@ Application **repository layer** over Ent: CRUD, ownership checks, pagination, v
 - `memory_scope_move_test.go` — scope moves: record moved not copied, source thread and embedding kept, audit row, moves across personalities and threads, the sandbox rule, ownership, and that `relatedMemoryReadable` follows each move.
 - `accountbackup_test.go` — backup JSONL parsing edge cases such as large records and optional sections.
 - `accountexport_test.go` — conversation export’s timestamp/ID cursor covers a batch boundary where all messages share a timestamp.
+- `chat_fork_hook_test.go` — `MessageIDMap` and the `forkChatHook` (runs in the transaction, its error rolls the fork back).
+- `chat_fork_test.go` — the n-1 base rule with 0/1/2/4 checkpoints and the include/exclude pivot, skipped events (no summary, superseded boundary, re-run, missing snapshot), superseded messages, tool-call copies, refusing sandboxed and pre-log threads, cross-user/cross-thread isolation, branch listing and `BranchOmitsParentHistory`.
+  The fork suite adds the compaction tables (`createCompactionEventTestSchema`).
+  Hand-written `chats` fixtures get the lineage columns from `ensureChatForkTestColumns` (`chat_fork_testschema_test.go`), applied by `newTestDatastore` for every suite.
 - `token_crypto_test.go` — round-trip encryption.
 - `user_test.go`, `quotabucket_test.go`, `scheduler_lock_test.go`, `free_tier_quota_test.go`, `trial_quota_test.go` — quotas, locking, and trial-credit grant/backfill (sqlite harness must include the unique `(owner_type, owner_id, resource_type)` index).
 - `job_telemetry_test.go` — job enqueue and age-at-status labels (no double count on a repeated status), cancel-without-worker, and the backlog query feeding its gauges.

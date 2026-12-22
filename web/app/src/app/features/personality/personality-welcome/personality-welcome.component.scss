@@ -89,6 +89,43 @@
   padding-top: 1.25rem;
 }
 
+.welcome__add-header {
+  display: grid;
+  gap: 0.375rem;
+  justify-items: start;
+}
+
+.welcome__title--add {
+  margin: 0.25rem 0 0;
+}
+
+.welcome__back {
+  align-items: center;
+  border-radius: 0.375rem;
+  color: var(--color-text-secondary);
+  display: inline-flex;
+  font-size: 0.875rem;
+  font-weight: 600;
+  gap: 0.375rem;
+  margin-left: -0.375rem;
+  padding: 0.25rem 0.375rem;
+
+  &:hover {
+    color: var(--color-text-primary);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+  }
+}
+
+// Adding to an account that has personalities: no welcome copy above, so no divider either.
+.welcome__start--adding {
+  border-top: 0;
+  padding-top: 0;
+}
+
 .welcome__start-title {
   color: var(--color-text-primary);
   font-size: 1rem;

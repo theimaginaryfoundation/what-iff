@@ -12,7 +12,12 @@
         }
 
         <section class="mode-modal__intro">
-          <div class="mode-modal__kicker">{{ state().mode === 'create' ? 'CREATE MODE' : 'EDIT MODE' }}</div>
+          <div class="mode-modal__kicker-row">
+            <div class="mode-modal__kicker">{{ state().mode === 'create' ? 'CREATE MODE' : 'EDIT MODE' }}</div>
+            @if (state().mode === 'edit' && state().moodId; as moodId) {
+              <app-entity-marketplace-outlet kind="mode" [entityId]="moodId" placement="header" />
+            }
+          </div>
           <div class="mode-modal__name-row">
             <input class="mode-modal__name-input" type="text" placeholder="Mode name" aria-label="Mode name" [ngModel]="state().name" (ngModelChange)="nameChange.emit($event)" />
           </div>
@@ -46,7 +51,7 @@
           <div class="mode-modal__section-head">
             <h3>DEFAULT MODEL</h3>
           </div>
-          <select [ngModel]="state().recommendedModel" (ngModelChange)="recommendedModelChange.emit($event)">
+          <select [uiLockedModels]="modelOptions()" [ngModel]="state().recommendedModel" (ngModelChange)="recommendedModelChange.emit($event)">
             <option value="">Auto / no recommendation</option>
             @for (model of modelOptions(); track model.id) {
               <option [value]="model.id">{{ model.label }}</option>

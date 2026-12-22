@@ -33,8 +33,8 @@ func (AgentJob) Fields() []ent.Field {
 			NotEmpty().
 			Comment("User-provided natural language schedule input"),
 		field.Enum("schedule_type").
-			Values("cron", "at").
-			Comment("Whether this job is scheduled by a cron expression or a one-off run_at time"),
+			Values("cron", "at", "repeat").
+			Comment("Whether this job is scheduled by a cron expression, a one-off run_at time, or a fixed number of runs at a fixed interval (repeat)"),
 		field.String("schedule").
 			Optional().
 			Nillable().
@@ -74,6 +74,20 @@ func (AgentJob) Fields() []ent.Field {
 			Default(0).
 			NonNegative().
 			Comment("Total number of times this job has executed"),
+		field.Int("repeat_interval_minutes").
+			Optional().
+			Nillable().
+			Positive().
+			Comment("Minutes between runs when schedule_type=repeat"),
+		field.Int("repeat_max_runs").
+			Optional().
+			Nillable().
+			Positive().
+			Comment("How many runs a repeat series has when schedule_type=repeat; the job completes after the last one"),
+		field.Int("repeat_run_count").
+			Default(0).
+			NonNegative().
+			Comment("Runs done in the current repeat series (run_count counts every run the job ever made)"),
 		field.UUID("personality_id", uuid.UUID{}).
 			Optional().
 			Nillable().

@@ -20,7 +20,12 @@ import (
 //
 //	/mock-say <text>
 //
-// streams text in the next round before its tool call, as a model narrates before using a tool. After the directives the mock
+// streams text in the next round before its tool call, as a model narrates before using a tool, and
+//
+//	/mock-commentary <text>
+//
+// does the same with the text labelled commentary, as OpenAI's phase does (so the chat folds it
+// into progress notes when every round's text before the answer is). After the directives the mock
 // answers with the rest of the message and a summary of the tool results it got. Only echo mode
 // reads directives, and echo mode only runs with LLM_BACKEND=mock.
 
@@ -31,6 +36,8 @@ type mockDirective struct {
 	tool *ToolUse
 	wait time.Duration
 	say  string
+	// commentary labels say as vendor commentary (/mock-commentary).
+	commentary bool
 }
 
 // parseMockDirectives splits an echo text into its directives (in order) and the remaining text.
@@ -56,6 +63,10 @@ func parseMockDirectives(text string) ([]mockDirective, string) {
 		case strings.HasPrefix(trimmed, "/mock-say "):
 			if say := strings.TrimSpace(strings.TrimPrefix(trimmed, "/mock-say ")); say != "" {
 				directives = append(directives, mockDirective{say: say})
+			}
+		case strings.HasPrefix(trimmed, "/mock-commentary "):
+			if say := strings.TrimSpace(strings.TrimPrefix(trimmed, "/mock-commentary ")); say != "" {
+				directives = append(directives, mockDirective{say: say, commentary: true})
 			}
 		case strings.HasPrefix(trimmed, "/mock-wait "):
 			if d, err := time.ParseDuration(strings.TrimSpace(strings.TrimPrefix(trimmed, "/mock-wait "))); err == nil && d > 0 {

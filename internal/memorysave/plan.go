@@ -47,6 +47,7 @@ const (
 	ReasonAlreadyThere = "the page already says this"
 	ReasonPageFull     = "the page is full (5000 characters); condense it with entity_write update, then save again"
 	ReasonWriteFailed  = "the page could not be written; the fact is kept as a memory"
+	ReasonSelf         = "facts about the user or yourself need no subject"
 )
 
 // Reasons no page is touched at all (PlanResult.NoEntitiesReason).
@@ -55,6 +56,7 @@ const (
 	NoEntitiesSandboxed = "a sandboxed thread does not write entity pages"
 	NoEntitiesExternal  = "memories from other people do not change entity pages"
 	NoEntitiesLogEntry  = "this reads like a log entry, so it is kept as a memory only; if it established a lasting fact about someone or something, save that fact on its own with about"
+	NoEntitiesSelf      = "facts about the user or yourself need no subject, so it is kept as a memory only"
 )
 
 // PageState is what the router needs to know about one subject's current page.
@@ -85,9 +87,18 @@ type PlanInput struct {
 	About     []string
 	Sandboxed bool
 	External  bool
+	// UserName and AssistantName are the user's name as the model knows it and the personality's
+	// name. Subjects naming either (or "user", "me", "you" and the like) get no page: facts about
+	// the user or the assistant are memories, not entity pages.
+	UserName      string
+	AssistantName string
 	// Pages maps a normalized entity key (models.NormalizeEntityKey) to its page's state. A key
 	// that is missing has no page.
 	Pages map[string]PageState
+	// Known are the pages the conversation can see. A page line links to the ones it mentions
+	// (LinkMentions), so pages built from saves form a linked graph. Empty means no automatic links
+	// to existing pages; the other subjects of the same save are still linked.
+	Known []KnownEntity
 }
 
 // SubjectPlan is the routing decision for one subject.
@@ -143,8 +154,11 @@ func Subjects(content string, about []string) []SubjectPlan {
 // outcome with a reason.
 func Plan(in PlanInput) PlanResult {
 	content := strings.TrimSpace(in.Content)
-	subjects := Subjects(content, in.About)
+	subjects, self := splitSelf(Subjects(content, in.About), in.UserName, in.AssistantName)
 	if len(subjects) == 0 {
+		if len(self) > 0 {
+			return PlanResult{NoEntitiesReason: NoEntitiesSelf}
+		}
 		return PlanResult{}
 	}
 	switch {
@@ -159,6 +173,15 @@ func Plan(in PlanInput) PlanResult {
 	}
 
 	res := PlanResult{Subjects: make([]SubjectPlan, 0, len(subjects))}
+	// The pages a line may link to: the ones the conversation sees, and the subjects of this save
+	// (their pages exist once it is done).
+	peers := append([]KnownEntity(nil), in.Known...)
+	for filed, i := 0, 0; i < len(subjects) && filed < MaxSubjects; i++ {
+		if subjects[i].Key != "" {
+			peers = append(peers, KnownEntity{Key: subjects[i].Key, Title: subjects[i].Name})
+			filed++
+		}
+	}
 	valid := 0
 	for _, s := range subjects {
 		if s.Key == "" {
@@ -171,13 +194,47 @@ func Plan(in PlanInput) PlanResult {
 			continue
 		}
 		valid++
-		res.Subjects = append(res.Subjects, planSubject(s, content, in.Pages[s.Key]))
+		res.Subjects = append(res.Subjects, planSubject(s, content, in.Pages[s.Key], peers))
 	}
+	// The user and the assistant are reported as skipped so the model sees why they got no page.
+	res.Subjects = append(res.Subjects, self...)
 	return res
 }
 
-func planSubject(s SubjectPlan, content string, page PageState) SubjectPlan {
-	line := pageLine(content, s.Key)
+// selfWords are subjects that always mean the user or the assistant.
+var selfWords = []string{"user", "the user", "me", "myself", "i", "you", "yourself", "the assistant"}
+
+// splitSelf separates the subjects naming the user or the assistant (returned in self, skipped with
+// ReasonSelf) from the rest. The user matches by full name and, for a name of several words, by its
+// first word, since models usually write the given name ("Sam" for "Sam Carter").
+func splitSelf(subjects []SubjectPlan, userName, assistantName string) (rest, self []SubjectPlan) {
+	keys := map[string]bool{}
+	addKey := func(name string) {
+		if k, err := models.NormalizeEntityKey(name); err == nil {
+			keys[k] = true
+		}
+	}
+	for _, w := range selfWords {
+		addKey(w)
+	}
+	addKey(userName)
+	if f := strings.Fields(userName); len(f) > 1 {
+		addKey(f[0])
+	}
+	addKey(assistantName)
+	for _, s := range subjects {
+		if s.Key != "" && keys[s.Key] {
+			s.Action, s.Reason = ActionSkip, ReasonSelf
+			self = append(self, s)
+			continue
+		}
+		rest = append(rest, s)
+	}
+	return rest, self
+}
+
+func planSubject(s SubjectPlan, content string, page PageState, peers []KnownEntity) SubjectPlan {
+	line := pageLine(content, s.Key, page.Body, peers)
 	switch {
 	case !page.Exists:
 		s.Action, s.Body = ActionCreate, line
@@ -202,8 +259,12 @@ func AppendLine(body, line string) string {
 }
 
 // pageLine is the fact as a page line: a bullet, with links to the page's own subject written as
-// plain text so a page never links to itself.
-func pageLine(content, ownKey string) string {
+// plain text so a page never links to itself, and the first mention of each other known entity
+// written as a [[link]] (LinkMentions). An entity the page already links is not linked again, so a
+// name is linked where the page first says it. known holds the pages the conversation sees and the
+// other subjects of the same save, whose pages exist once the save is done. A subject the text does
+// not name gets no link: the line is the fact as written, and nothing is added to it.
+func pageLine(content, ownKey, pageBody string, known []KnownEntity) string {
 	text := linkPattern.ReplaceAllStringFunc(content, func(m string) string {
 		inner := linkPattern.FindStringSubmatch(m)
 		name, shown := splitLink(inner[1])
@@ -213,9 +274,12 @@ func pageLine(content, ownKey string) string {
 		return m
 	})
 	text = strings.TrimSpace(text)
-	if strings.HasPrefix(text, "- ") || strings.HasPrefix(text, "* ") {
-		return "- " + strings.TrimSpace(text[2:])
+	text = strings.TrimSpace(strings.TrimPrefix(strings.TrimPrefix(text, "- "), "* "))
+	exclude := map[string]bool{ownKey: true}
+	for _, k := range linkedKeys(pageBody) {
+		exclude[k] = true
 	}
+	text = LinkMentions(text, known, exclude)
 	return "- " + text
 }
 
@@ -247,8 +311,8 @@ func linkNames(text string) []string {
 
 // containsFold reports whether body contains needle, ignoring case and runs of whitespace.
 func containsFold(body, needle string) bool {
-	n := squash(needle)
-	return n != "" && strings.Contains(squash(body), n)
+	n := squash(stripLinks(needle))
+	return n != "" && strings.Contains(squash(stripLinks(body)), n)
 }
 
 func squash(s string) string {

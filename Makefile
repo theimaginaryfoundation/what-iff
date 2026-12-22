@@ -106,7 +106,7 @@ build: $(ENT_SENTINEL) ## Verify build works
 	@GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build \
 		-ldflags="-s -w $(BUILDINFO_LDFLAGS)" \
 		-o bootstrap \
-		cmd/api-server/main.go
+		./cmd/api-server
 	@rm -f bootstrap
 	@echo "✅ Build successful"
 
@@ -148,12 +148,12 @@ generate: ## Run go generate (Ent code generation)
 .PHONY: run
 run: ## Run the API server locally
 	@echo "Starting API server..."
-	@go run cmd/api-server/main.go
+	@go run ./cmd/api-server
 
 .PHONY: watch
 watch: ## Watch for changes and rebuild (requires entr)
 	@echo "Watching for changes (ctrl-c to stop)..."
-	@find . -name '*.go' | entr -r go run cmd/api-server/main.go
+	@find . -name '*.go' | entr -r go run ./cmd/api-server
 
 # =============================================================================
 # Local development stack (hybrid: Postgres in Docker, native backend + web)
@@ -194,13 +194,13 @@ print-local-llm-pins: ## Print OLLAMA_VERSION and LOCAL_LLM_MODEL as shell var a
 
 .PHONY: run-mock
 run-mock: ## Run the API locally in mock LLM mode (no provider egress, no keys)
-	@ENV=development LLM_BACKEND=mock go run cmd/api-server/main.go
+	@ENV=development LLM_BACKEND=mock go run ./cmd/api-server
 
 .PHONY: run-local
 run-local: ## Run the API locally against a real local model server (e.g. Ollama)
 	@ENV=development LLM_BACKEND=local \
 		LOCAL_LLM_MODEL=$(LOCAL_LLM_MODEL) LOCAL_LLM_BASE_URL=$(LOCAL_LLM_BASE_URL) \
-		go run cmd/api-server/main.go
+		go run ./cmd/api-server
 
 .PHONY: local-llm-install
 local-llm-install: ## Install Ollama (macOS: Homebrew; Linux/CI: pinned OLLAMA_VERSION)
@@ -294,6 +294,15 @@ design-review: ## Before/after HTML of every screen this branch changes (ARGS="-
 .PHONY: design-review-test
 design-review-test: ## Test the design review report tooling (node --test, no deps, no browser)
 	@cd $(WEB_DIR) && npm run design:review:test
+
+.PHONY: guides-check
+guides-check: ## Check the user guides (web/app/guides): links, headings, images, slots and their build's tests
+	@cd $(WEB_DIR) && npm run -s guides:check
+
+.PHONY: guides-affected
+GUIDES_BASE ?= origin/main
+guides-affected: ## List guides describing code this branch touches but not updated by it (ARGS=--github for PR warnings)
+	@git diff --name-only $(GUIDES_BASE)...HEAD | node $(WEB_DIR)/scripts/guides/affected.mjs $(ARGS)
 
 # npm ci runs only when the manifests change, keyed via a stamp file.
 $(WEB_DIR)/node_modules/.stamp: $(WEB_DIR)/package.json $(WEB_DIR)/package-lock.json

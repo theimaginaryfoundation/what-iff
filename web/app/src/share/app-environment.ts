@@ -16,7 +16,6 @@ export const environment = {
     requireSymbol: true,
   },
   enableGalleryExpressionAssignment: false,
-  docsUrl: '',
   diagramsUrl: '',
   previewUrl: '',
   shareUrl: '',

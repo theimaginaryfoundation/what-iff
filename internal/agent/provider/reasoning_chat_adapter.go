@@ -165,6 +165,12 @@ func (a *reasoningChatAdapter) toGenerateResponse(resp *openai.ChatCompletion) *
 }
 
 // ScopeTools implements ToolScoper.
+// AddChatCompletionTools implements ChatCompletionToolAdder.
+func (a *reasoningChatAdapter) AddChatCompletionTools(tools []openai.ChatCompletionToolUnionParam) bool {
+	a.tools.add(tools)
+	return true
+}
+
 func (a *reasoningChatAdapter) ScopeTools(hidden func(name string) bool) {
 	a.params.Tools = a.tools.scope(hidden)
 }

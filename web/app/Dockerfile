@@ -12,7 +12,6 @@ COPY . ./
 ARG API_URL=http://localhost:8080/api
 ARG AUTH_MODE=local
 ARG ENABLE_GALLERY_EXPRESSION_ASSIGNMENT=false
-ARG DOCS_URL=https://whatiff.chat/docs.html
 ARG JUPYTERLITE_URL=
 ARG DIAGRAMS_URL=
 ARG PREVIEW_URL=
@@ -34,7 +33,6 @@ ARG OVERLAY_COMMIT=
 RUN sed -i "s|__API_URL__|${API_URL}|g" src/environments/environment.docker.ts && \
     sed -i "s|__AUTH_MODE__|${AUTH_MODE}|g" src/environments/environment.docker.ts && \
     sed -i "s|__ENABLE_GALLERY_EXPRESSION_ASSIGNMENT__|${ENABLE_GALLERY_EXPRESSION_ASSIGNMENT}|g" src/environments/environment.docker.ts && \
-    sed -i "s|__DOCS_URL__|${DOCS_URL}|g" src/environments/environment.docker.ts && \
     sed -i "s|__JUPYTERLITE_URL__|${JUPYTERLITE_URL}|g" src/environments/environment.docker.ts && \
     sed -i "s|__DIAGRAMS_URL__|${DIAGRAMS_URL}|g" src/environments/environment.docker.ts && \
     sed -i "s|__PREVIEW_URL__|${PREVIEW_URL}|g" src/environments/environment.docker.ts && \

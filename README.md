@@ -56,7 +56,7 @@ Want the story behind it? Read the [Imagination Foundry blog](https://imaginatio
 - **Remote MCP connectors** with per-chat activation controls
 - **Webhook API tokens** (stored as one-way hashes) with static bearer auth isolated from session JWTs, each limited to the scopes it was created with (`messages:write`, `chat:read`)
 - Webhook trigger modes for existing chats: `user`, `assistant` (write-only), and `background` (async agent trigger)
-- Webhook read routes (scope `chat:read`): threads (filterable by persona), persona names, messages, and job status; see the [webhooks guide](https://whatiff.chat/guides/webhooks.html) and the [integration reference](docs/integrations.md)
+- Webhook read routes (scope `chat:read`): threads (filterable by persona), persona names, messages, and job status; see the [webhooks guide](web/app/guides/webhooks.md) and the [integration reference](docs/integrations.md)
 
 ### 🔧 Built for operators
 - OpenAPI specification and structured logging (Zap)
@@ -181,7 +181,8 @@ what-iff/
 
 - **[ARCHITECTURE.md](ARCHITECTURE.md)** — system design, patterns, and internals
 - **[openapi.yaml](openapi.yaml)** — full REST API specification
-- **[Mullet mode](docs/guides/mullet-mode.md)** — keep a copy of your whatiff.chat threads on your own server and continue them there
+- **[User guides](web/app/guides/)** — how to use each part of the app; the same guides open in the app from its help button
+- **[Remote sync ("mullet mode")](web/app/guides/remote-sync.md)** — keep a copy of your whatiff.chat threads on your own server and continue them there
 - **[CONTRIBUTING.md](CONTRIBUTING.md)** — how to contribute
 - **[SECURITY.md](SECURITY.md)** — reporting vulnerabilities
 

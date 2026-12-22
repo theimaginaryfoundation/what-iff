@@ -6,10 +6,13 @@ import { Subject, firstValueFrom, isObservable, of, throwError } from 'rxjs';
 
 import { personalitySetupGuard } from './personality-setup.guard';
 import { PersonalityChange, PersonalityService } from '../services/personality.service';
+import { StarterOnboardingService } from '../services/starter-onboarding.service';
+import { OnboardingState } from '../models/starter-onboarding.model';
 
 describe('personalitySetupGuard', () => {
     let personalityService: Pick<MockedObject<PersonalityService>, 'listPersonalities'>;
     let changes: Subject<PersonalityChange>;
+    let onboarding: { load: ReturnType<typeof vi.fn> };
 
     beforeEach(() => {
         changes = new Subject<PersonalityChange>();
@@ -18,11 +21,14 @@ describe('personalitySetupGuard', () => {
             changes$: changes.asObservable(),
         } as unknown as Pick<MockedObject<PersonalityService>, 'listPersonalities'>;
 
+        onboarding = { load: vi.fn().mockReturnValue(of({ status: '', starter_personality_id: null } as OnboardingState)) };
+
         TestBed.configureTestingModule({
             providers: [
                 provideZonelessChangeDetection(),
                 provideRouter([]),
                 { provide: PersonalityService, useValue: personalityService },
+                { provide: StarterOnboardingService, useValue: onboarding },
             ],
         });
     });
@@ -65,6 +71,41 @@ describe('personalitySetupGuard', () => {
         const value = await runGuard('/chat');
         expect(value instanceof UrlTree).toBe(true);
         expect((value as UrlTree).toString()).toBe('/personality?setup=1');
+    });
+
+    it('sends a new account with onboarding pending to the starter chooser', async () => {
+        personalityService.listPersonalities.mockReturnValue(of({ results: [], total_count: 0, page: 1 }));
+        onboarding.load.mockReturnValue(of({
+            status: 'pending',
+            starter_personality_id: null,
+            catalogue: { heading: 'What brings you here?', categories: [{ id: 'c', label: 'C', options: [] }] },
+        } as OnboardingState));
+
+        const value = await runGuard('/chat');
+        expect((value as UrlTree).toString()).toBe('/welcome');
+    });
+
+    it('falls back to the wizard when onboarding is pending but there is no catalogue', async () => {
+        personalityService.listPersonalities.mockReturnValue(of({ results: [], total_count: 0, page: 1 }));
+        onboarding.load.mockReturnValue(of({ status: 'pending', starter_personality_id: null } as OnboardingState));
+
+        const value = await runGuard('/chat');
+        expect((value as UrlTree).toString()).toBe('/personality?setup=1');
+    });
+
+    it('sends a new account to the chooser, which offers a retry, when onboarding could not be read', async () => {
+        personalityService.listPersonalities.mockReturnValue(of({ results: [], total_count: 0, page: 1 }));
+        onboarding.load.mockReturnValue(of({ status: '', starter_personality_id: null, unreachable: true }));
+
+        const value = await runGuard('/chat');
+        expect((value as UrlTree).toString()).toBe('/welcome');
+    });
+
+    it('does not read onboarding once a personality exists', async () => {
+        personalityService.listPersonalities.mockReturnValue(of({ results: [{ id: 'p-1' } as any], total_count: 1, page: 1 }));
+
+        await runGuard('/chat');
+        expect(onboarding.load).not.toHaveBeenCalled();
     });
 
     it('allows app routes when at least one personality exists', async () => {

@@ -243,6 +243,15 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
+                /** @description The deployment's own sign-up checks refused the account. The code is the deployment's (`signup_...`) and the message says what to do; a deployment without checks never sends it. */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
                 /** @description Username or email already exists */
                 409: {
                     headers: {
@@ -1454,6 +1463,53 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/discord/bots/{id}/dm-link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["DiscordBotID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start linking the owner's DMs with the bot
+         * @description Returns a one-time code that works for ten minutes. The owner sends it to the bot in a Discord DM, and that DM is then bound (a binding of kind dm) to a new relay thread that answers only the Discord user who sent the code. The thread is not sandboxed: only the owner can write in it, so it reads the account like any of their chats. The code is returned only here; the server keeps its hash. Starting again replaces an earlier code. 409 while the bot's DMs are linked: remove the dm binding to unlink first.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: components["parameters"]["DiscordBotID"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Link started */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["DiscordDMLink"];
+                    };
+                };
+                401: components["responses"]["DiscordUnauthorized"];
+                404: components["responses"]["DiscordNotFound"];
+                409: components["responses"]["DiscordConflict"];
+                500: components["responses"]["DiscordServerError"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/discord/bots/{id}/guilds": {
         parameters: {
             query?: never;
@@ -1652,7 +1708,7 @@ export interface paths {
         head?: never;
         /**
          * Update a channel binding
-         * @description Repointing to a thread that is not sandboxed needs `allow_unrestricted`; the acknowledgement is only recorded while the thread is not sandboxed.
+         * @description Repointing (`chat_id`) to a thread that is not sandboxed needs `allow_unrestricted`; the acknowledgement is only recorded while the thread is not sandboxed. Repointing a binding that is broken because its thread was deleted also reactivates it.
          */
         patch: {
             parameters: {
@@ -2393,7 +2449,10 @@ export interface paths {
         };
         options?: never;
         head?: never;
-        /** Update a binding */
+        /**
+         * Update a binding
+         * @description Repointing (`chat_id`) to a thread that is not sandboxed needs `allow_unrestricted`; the acknowledgement is only recorded while the thread is not sandboxed. Repointing a binding that is broken because its thread was deleted also reactivates it.
+         */
         patch: {
             parameters: {
                 query?: never;
@@ -2953,7 +3012,7 @@ export interface paths {
         head?: never;
         /**
          * Update a Slack channel binding
-         * @description Repointing to a thread that is not sandboxed needs `allow_unrestricted`; the acknowledgement is only recorded while the thread is not sandboxed.
+         * @description Repointing (`chat_id`) to a thread that is not sandboxed needs `allow_unrestricted`; the acknowledgement is only recorded while the thread is not sandboxed. Repointing a binding that is broken because its thread was deleted also reactivates it.
          */
         patch: {
             parameters: {
@@ -5455,6 +5514,236 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/onboarding": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get new-account onboarding
+         * @description The account's onboarding (ADR 0x057): its status, the starter catalogue while it is pending, and the chosen starter's chips once it has chosen. The catalogue leaves out prompts and where each starter is installed from.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The account's onboarding */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["OnboardingState"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/onboarding/choose": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Choose a starter personality
+         * @description Installs the catalogue option's starter personality for an account whose onboarding is pending, seeds its scratchpad with the category's activities, and makes it the default personality. Once only: repeating the same choice after it succeeded returns the same starter; a different choice is a 409. If the install fails the account can choose again.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        option_id: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description The installed starter */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["OnboardingChoice"];
+                    };
+                };
+                /** @description No option_id, or it is not in the catalogue */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description This deployment offers no onboarding */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description The account already chose or skipped, or was never offered onboarding */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description The starter could not be installed; the account may choose again */
+                502: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/onboarding/skip": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Skip onboarding
+         * @description Records that a pending account sets things up itself (the personality wizard).
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Skipped */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Onboarding is not pending for this account */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/onboarding/restart": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start onboarding over
+         * @description Puts an account that finished onboarding (chose a starter, or skipped), or was never offered it (made before the deployment had onboarding), to pending, so it can pick a starter: after deleting every personality, or from the personalities page's "add" card. An account that already has personalities keeps them and its default personality; the new starter is added beside them. Refused while a choice is still installing. `can_restart` on the account's onboarding says whether this deployment and account allow it.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Onboarding is pending again */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description This deployment offers no onboarding */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Onboarding cannot be restarted for this account */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/speech/preview": {
         parameters: {
             query?: never;
@@ -5963,6 +6252,15 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
+                /** @description The schedule runs more often than the account's plan allows (`job_interval_not_in_plan`) */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
                 /** @description Chat not found */
                 404: {
                     headers: {
@@ -6026,6 +6324,15 @@ export interface paths {
                 };
                 /** @description Unauthorized */
                 401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description The schedule runs more often than the account's plan allows (`job_interval_not_in_plan`) */
+                403: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -6142,6 +6449,15 @@ export interface paths {
                 };
                 /** @description Unauthorized */
                 401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description The schedule runs more often than the account's plan allows (`job_interval_not_in_plan`) */
+                403: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -11399,6 +11715,166 @@ export interface paths {
         };
         trace?: never;
     };
+    "/chat/{id}/fork": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Branch a chat ("What if…")
+         * @description Creates a new thread that shares this thread's history up to `message_id` and then diverges (ADR 0x063). Checkpoints split a thread into segments; the branch copies, word for word, the live messages from the start of the segment before the one it branches in, and starts from the summary of everything older (`context_from: checkpoint`). For example, with checkpoints after messages 5 and 25, branching at 30 copies 6-30 on the summary of 0-5. With fewer than two checkpoints before the branch point it copies from the start of the thread with no summary (`thread_start`). Copies thread settings (model, personality, mood, tools, tags, MCP servers, context depth, reasoning effort, agent loop, voice autoplay), each copied message's text, generation metadata and tool calls, and the thread memories from before the branch point. Superseded messages are never copied, and neither are attachments, context snapshots or bookmarks. The parent is not modified. Sandboxed threads, and threads whose earlier history was imported or summarized before checkpoints were recorded (until they have two recorded checkpoints before the branch point), can't be branched (409).
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description Parent chat ID */
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["ForkChatRequest"];
+                };
+            };
+            responses: {
+                /** @description Branch created */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ForkChatResponse"];
+                    };
+                };
+                /** @description Invalid chat ID, message ID, or name */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Chat not found, or the message is not in this chat */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description The thread can't be branched: it is sandboxed, or its history before the branch point was imported or summarized before checkpoints were recorded */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Failed to create the branch */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/chat/{id}/lineage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get a chat's branch lineage
+         * @description Returns where this thread was branched from (`parent`, null for original threads; `deleted` when the parent no longer exists; `earlier_messages_summarized` when the branch left out the parent's earliest messages) and the branches taken directly off it (newest first), so the UI can show a "branched from" banner and per-message branch markers.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description Chat ID */
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Lineage for the chat */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ChatLineage"];
+                    };
+                };
+                /** @description Invalid chat ID */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Chat not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/chat/{id}/export": {
         parameters: {
             query?: never;
@@ -12181,6 +12657,15 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
+                /** @description The model is not on the account's plan (`model_not_in_plan`) */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
                 /** @description Chat not found */
                 404: {
                     headers: {
@@ -12190,7 +12675,7 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
-                /** @description Monthly free-tier message quota exceeded (upgrade required) */
+                /** @description Out of credits (`quota_exceeded`) */
                 429: {
                     headers: {
                         [name: string]: unknown;
@@ -12581,6 +13066,15 @@ export interface paths {
                 };
                 /** @description Unauthorized */
                 401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description The model is not on the account's plan (`model_not_in_plan`) */
+                403: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -17557,6 +18051,63 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /**
+         * @description New-account onboarding (ADR 0x057): pending while the account may still choose a
+         *     starter, chosen once it has, skipped when it set things up itself. Absent for accounts
+         *     never offered onboarding.
+         * @enum {string}
+         */
+        OnboardingStatus: "pending" | "chosen" | "skipped";
+        OnboardingStarter: {
+            label: string;
+            /** @description The message choosing the chip sends. */
+            prompt: string;
+        };
+        OnboardingOption: {
+            id: string;
+            name: string;
+            tagline?: string;
+            accent_color?: string;
+            /** @description A picture the catalogue sets for the card. */
+            avatar_url?: string;
+            /** @description When avatar_url is empty, the starter's own portrait as a path on the API (for example /nexus/listings/{id}/cover); prefix the API base URL. */
+            avatar_path?: string;
+            /** @description The starter comes without a portrait or pictures (an inline personality, or a source with none), so the chooser can say so before it is picked. */
+            no_pictures?: boolean;
+        };
+        OnboardingCategory: {
+            id: string;
+            label: string;
+            description?: string;
+            emoji?: string;
+            options: components["schemas"]["OnboardingOption"][];
+        };
+        OnboardingCatalogue: {
+            heading: string;
+            subheading?: string;
+            categories: components["schemas"]["OnboardingCategory"][];
+        };
+        OnboardingState: {
+            /**
+             * @description Empty when the account was never offered onboarding.
+             * @enum {string}
+             */
+            status: "" | "pending" | "chosen" | "skipped";
+            option_id?: string;
+            /** Format: uuid */
+            starter_personality_id: string | null;
+            catalogue?: components["schemas"]["OnboardingCatalogue"];
+            /** @description The chosen starter's chips; absent means the app's generic set. */
+            starters?: components["schemas"]["OnboardingStarter"][];
+            /** @description True when onboarding is over (chosen or skipped) or was never offered, and the deployment has a catalogue, so the account may open the starter chooser (POST /onboarding/restart). */
+            can_restart?: boolean;
+        };
+        OnboardingChoice: {
+            /** Format: uuid */
+            personality_id: string;
+            name: string;
+            starters?: components["schemas"]["OnboardingStarter"][];
+        };
         /** @description One of the user's files the agent of a chat may change (ADR 0x046) */
         FileEditGrant: {
             /**
@@ -17899,6 +18450,15 @@ export interface components {
              */
             readonly image_generation_providers?: components["schemas"]["ImageGenerationProvider"][];
             /**
+             * Format: uuid
+             * @description The starter personality the account chose in new-account onboarding (ADR 0x057),
+             *     which the app opens the account's first chat with. Null until one was chosen and
+             *     installed. The personality may since have been deleted, so clients should check it
+             *     still exists. Read-only; ignored on update.
+             */
+            readonly starter_personality_id?: string | null;
+            onboarding_status?: components["schemas"]["OnboardingStatus"];
+            /**
              * @description Opt-in to the agentic memory extraction loop at checkpoints (ADR 0x058): extraction checks
              *     stored memories before saving, can correct or archive ones it sees are wrong, and keeps a
              *     log in the compaction log. Always present on a response (false by default); omitted on
@@ -18067,6 +18627,8 @@ export interface components {
              * @enum {string}
              */
             subscription_tier?: "low" | "medium" | "high" | "ultra";
+            /** @description The account's plan does not include this model (ADR 0x062); a message that uses it is refused with `model_not_in_plan`. Absent when the model can be used, and always absent on a deployment without plans. */
+            locked?: boolean;
             /** @description Whether the model is soft deleted */
             deleted: boolean;
             /** @description Whether this is the application-wide default model (at most one active model) */
@@ -18164,10 +18726,11 @@ export interface components {
             updated_at?: string;
         };
         /**
+         * @description `cron`: recurring until paused or deleted. `at`: one run at run_at. `repeat`: a fixed number of runs (repeat_max_runs) a fixed interval apart (repeat_interval_minutes), after which the job completes (ADR 0x060).
          * @example cron
          * @enum {string}
          */
-        AgentJobScheduleType: "cron" | "at";
+        AgentJobScheduleType: "cron" | "at" | "repeat";
         /**
          * @description `needs_values`: the job has a parameter with no value and can't run until it gets one (ADR 0x044). `paused` is always the user's choice.
          * @example active
@@ -18225,8 +18788,16 @@ export interface components {
             next_run_at?: string | null;
             /** Format: date-time */
             last_run_at?: string | null;
+            /** @description Why the last run failed. On an active job, text starting with `Paused: ` or `Slowed: ` is instead why scheduled runs are being skipped (ADR 0x062); it clears when a run works. */
             last_error?: string | null;
+            /** @description Every run this job has made, whatever its schedule. */
             run_count?: number;
+            /** @description Minutes between runs; only for schedule_type=repeat. */
+            repeat_interval_minutes?: number;
+            /** @description Runs in the series; only for schedule_type=repeat. The job completes after the last one. */
+            repeat_max_runs?: number;
+            /** @description Runs made in the current repeat series (failed and Run now runs count; skipped runs don't). 0 for other schedule types. */
+            repeat_run_count?: number;
             /** @description Definitions of the prompt's `{{name}}` placeholders, in form order (ADR 0x044). */
             parameters?: components["schemas"]["AgentJobParameter"][];
             parameter_values?: components["schemas"]["AgentJobParameterValues"];
@@ -18297,7 +18868,12 @@ export interface components {
             run_at: string | null;
             timezone: string;
             human_summary: string;
+            /** @description Upcoming runs; for a repeat schedule, the first few runs of the series. */
             next_runs: string[];
+            /** @description Minutes between runs; only for schedule_type=repeat. */
+            repeat_interval_minutes?: number;
+            /** @description Runs in the series; only for schedule_type=repeat. */
+            repeat_max_runs?: number;
         };
         UpdateAgentJobRequest: {
             /**
@@ -18316,7 +18892,7 @@ export interface components {
             prompt?: string | null;
             /** @description Associated chat ID (set empty string or null to clear association) */
             chat_id?: string | null;
-            /** @description Natural-language schedule input */
+            /** @description Natural-language schedule input. A repeat schedule saved over a repeat series under way keeps the runs already made (repeat_run_count) and restarts the timing from now; asking for no more runs than that answers 400. */
             schedule_input?: string | null;
             /** @description Optional IANA timezone (used when schedule_input is provided) */
             timezone?: string | null;
@@ -18383,10 +18959,76 @@ export interface components {
              * @enum {string}
              */
             context_scope?: "account" | "sandbox";
+            /**
+             * Format: uuid
+             * @description Set on "What if…" branches: the thread this chat was branched from. The parent may since have been deleted (see `GET /chat/{id}/lineage`).
+             */
+            forked_from_chat_id?: string;
+            /**
+             * Format: uuid
+             * @description Set on branches — the message in the parent thread where this branch diverged.
+             */
+            forked_from_message_id?: string;
             /** Format: date-time */
             created_at?: string;
             /** Format: date-time */
             updated_at?: string;
+        };
+        ForkChatRequest: {
+            /**
+             * Format: uuid
+             * @description Branch point — a message in the parent thread.
+             */
+            message_id: string;
+            /**
+             * @description Keep the branch-point message in the branch (continue after it). False ends the branch just before it, for re-asking a user turn differently.
+             * @default true
+             */
+            include_message: boolean;
+            /** @description Optional branch name; defaults to "What if: <parent name>". */
+            name?: string;
+        };
+        ForkChatResponse: {
+            chat: components["schemas"]["Chat"];
+            /** @description How many parent messages the branch starts with. */
+            copied_messages: number;
+            /** @description How many of the parent's thread memories the branch got its own copies of (the live ones from before the branch point). */
+            copied_memories: number;
+            /**
+             * @description Where the branch's context comes from. `checkpoint`: older turns are in the branch's summary and were not copied, so a client can say so. `thread_start`: every message from the start of the thread was copied and there is no summary.
+             * @enum {string}
+             */
+            context_from: "checkpoint" | "thread_start";
+            /**
+             * Format: uuid
+             * @description The parent message the copy starts at. Absent when nothing was copied.
+             */
+            copied_from_message_id?: string;
+        };
+        ChatBranchSummary: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** Format: uuid */
+            forked_from_message_id?: string;
+            /** Format: date-time */
+            last_message_time?: string;
+            /** Format: date-time */
+            created_at: string;
+        };
+        ChatLineage: {
+            parent: {
+                /** Format: uuid */
+                id: string;
+                /** Format: uuid */
+                message_id?: string;
+                /** @description Empty when the parent was deleted. */
+                name?: string;
+                deleted: boolean;
+                /** @description True when this branch did not copy the parent's earliest messages: they reach it only through its summary. False when the parent was deleted. */
+                earlier_messages_summarized: boolean;
+            } | null;
+            branches: components["schemas"]["ChatBranchSummary"][];
         };
         ChatContext: {
             /** Format: uuid */
@@ -18440,7 +19082,7 @@ export interface components {
             oauth_refresh_fail_count?: number;
             oauth_has_refresh_token?: boolean;
             oauth_has_access_token?: boolean;
-            /** @description Runtime connector status (for example active, refresh_failed, invalid, disabled). */
+            /** @description Runtime connector status (for example active, refresh_failed, needs_more_access, invalid, disabled). needs_more_access means the server asked for scopes the OAuth sign-in did not grant; the connector keeps working for the rest, and the next sign-in asks for the saved scopes plus the new ones. */
             status: string;
             /** @description Optional machine/user-readable reason associated with the current status. */
             status_reason?: string;
@@ -18462,7 +19104,21 @@ export interface components {
             fixed_arguments?: {
                 [key: string]: unknown;
             };
+            /**
+             * @description Which of this connector's tools turns nobody is watching (chat relays, scheduled jobs, subagents) may run, judged by the tools' readOnlyHint and destructiveHint annotations (ADR 0x061). allow runs every tool; non_destructive runs read-only tools and writes marked destructiveHint false; read_only runs only tools marked readOnlyHint true. Attended turns are not affected.
+             * @enum {string}
+             */
+            unattended_writes?: "allow" | "non_destructive" | "read_only";
+            /** @description When true the MCP Apps extension is never claimed to this connector, even on attended turns, so a server that defers work to an interactive view takes its direct path and no views are shown. */
+            views_disabled?: boolean;
+            /** @description Names of the custom request headers saved on this connector. Their values are encrypted and never returned. Omitted when none are set. */
+            custom_header_names?: string[];
             default_enabled: boolean;
+            /**
+             * @description Lets an agent turn this connector on in a thread (the enable_connectors tool) without asking first.
+             *     Off by default: the person approves each time.
+             */
+            agent_can_enable: boolean;
             /** @description Rituals that attach this MCP when triggered (bidirectional with Ritual.mcp_server_ids). */
             ritual_ids?: string[];
             /** Format: date-time */
@@ -18494,7 +19150,21 @@ export interface components {
             fixed_arguments?: {
                 [key: string]: unknown;
             } | null;
+            /**
+             * @description Which tools unattended turns may run (see MCPServer.unattended_writes). Defaults to allow.
+             * @enum {string}
+             */
+            unattended_writes?: "allow" | "non_destructive" | "read_only";
+            /** @description Never claim the MCP Apps extension to this connector (see MCPServer.views_disabled). Defaults to false. */
+            views_disabled?: boolean;
+            /** @description Extra headers sent on every request to the MCP server, for servers that authenticate with something other than Authorization (X-API-Key, for example). Values are encrypted at rest and never returned. Names the client sets itself are refused with 400 (Authorization, Content-Type, Accept, Content-Length, Host, Mcp-Session-Id, MCP-Protocol-Version, Last-Event-ID, Accept-Encoding), as are duplicates and values over 4096 bytes. Every header needs a value. */
+            custom_headers?: components["schemas"]["MCPCustomHeaderInput"][];
             default_enabled: boolean;
+            /**
+             * @description Lets an agent turn this connector on in a thread (the enable_connectors tool) without asking first.
+             *     Off by default: the person approves each time.
+             */
+            agent_can_enable?: boolean;
         };
         /**
          * @description Authentication update semantics:
@@ -18528,8 +19198,28 @@ export interface components {
             fixed_arguments?: {
                 [key: string]: unknown;
             } | null;
+            /**
+             * @description Which tools unattended turns may run (see MCPServer.unattended_writes). Omitting it keeps what is saved.
+             * @enum {string}
+             */
+            unattended_writes?: "allow" | "non_destructive" | "read_only";
+            /** @description Never claim the MCP Apps extension to this connector (see MCPServer.views_disabled). Omitting it keeps what is saved. */
+            views_disabled?: boolean;
+            /** @description Replaces the connector's custom headers (see CreateMCPServerRequest.custom_headers). A header sent without a value keeps the value saved under that name, so a client can resend the list without knowing any value; a saved header left out is removed. null or [] removes them all, and omitting the field keeps what is saved. */
+            custom_headers?: components["schemas"]["MCPCustomHeaderInput"][] | null;
             default_enabled?: boolean;
+            /**
+             * @description Lets an agent turn this connector on in a thread (the enable_connectors tool) without asking first.
+             *     Off by default: the person approves each time.
+             */
+            agent_can_enable?: boolean;
             ritual_ids?: string[];
+        };
+        MCPCustomHeaderInput: {
+            /** @description Header name (an HTTP token); matched case-insensitively and saved in canonical form. */
+            name: string;
+            /** @description Header value; at most 4096 bytes. Omit to keep the saved value of this name (updates and connection tests). */
+            value?: string;
         };
         TestMCPServerConnectionRequest: {
             /** Format: uri */
@@ -18548,6 +19238,8 @@ export interface components {
              * @description Optional existing connector id used for auth fallback when authentication is omitted.
              */
             connector_id?: string;
+            /** @description The custom headers to test with, as the form holds them. A header without a value takes the saved value of connector_id's header of that name, only when server_url is that connector's server. Omitted: the saved headers, under the same condition. */
+            custom_headers?: components["schemas"]["MCPCustomHeaderInput"][];
         };
         TestMCPServerConnectionResponse: {
             pass: boolean;
@@ -18633,6 +19325,8 @@ export interface components {
         ChatMessage: {
             /** @description Where an assistant reply's final round starts in `message`, in bytes (ADR 0x052): the text before it was written before a tool call, and is not read aloud. Absent for a reply with no tool rounds. */
             final_round_offset?: number;
+            /** @description True when the vendor labelled all the text before `final_round_offset` commentary (the OpenAI Responses phase), a preamble the final answer restates; the chat folds it into collapsed progress notes. Absent for every other reply, whose text between tool calls is shown inline. */
+            preamble_commentary?: boolean;
             /** Format: uuid */
             id?: string;
             /** Format: uuid */
@@ -18961,6 +19655,8 @@ export interface components {
             keys_from: "deployment" | "account";
             /** @description Providers the account has a key for right now, in provider order. Empty when none. */
             providers: components["schemas"]["ModelProvider"][];
+            /** @description How many connections of its own the account has (Custom, Ollama, LM Studio and the like). A key for a built-in provider is listed in `providers` instead, and is not counted here. */
+            connections: number;
             /** @description Whether an account may choose a provider's address (Custom, or a server on the same computer) when adding a connection. */
             custom_addresses: boolean;
         };
@@ -20229,8 +20925,13 @@ export interface components {
              */
             archived_by_chat_id?: string | null;
             provenance: components["schemas"]["MemoryProvenance"];
-            /** @description For an external memory, the Discord display name it came from, when known (unverified) */
+            /** @description For an external memory, the display name it came from, when known (unverified) */
             source_speaker?: string;
+            /**
+             * @description For an external memory, the relay platform it came from, when known. Absent for memories saved before it was recorded, and when merged memories came from different platforms.
+             * @enum {string}
+             */
+            source_platform?: "Discord" | "Buzz" | "Slack";
             /**
              * Format: float
              * @description Stored confidence in [0,1]. Create/patch accept coarse buckets (low/medium/high) that map to anchors 0.3/0.6/0.9; other signals may refine the float over time.
@@ -20248,7 +20949,7 @@ export interface components {
             updated_at: string;
         };
         /**
-         * @description Where a memory came from. `user` (the default) is the account owner's own conversations or the memory manager. `external` was learned from people outside the account in a Discord relay thread (any thread bound to a Discord channel, sandboxed or not); it is unverified, and is shown to the model as unverified and attributed to its `source_speaker`. A merge of memories is external when any member is. A sandboxed thread writes only Chat-scoped memories, so what it learns stays in that thread. The owner can set `user` to confirm one.
+         * @description Where a memory came from. `user` (the default) is the account owner's own conversations or the memory manager. `external` was learned from people outside the account in a relay thread (any thread bound to a Discord, Buzz or Slack channel, sandboxed or not); it is unverified, and is shown to the model as unverified and attributed to its `source_speaker` and `source_platform`. A merge of memories is external when any member is. A sandboxed thread writes only Chat-scoped memories, so what it learns stays in that thread. The owner can set `user` to confirm one.
          * @enum {string}
          */
         MemoryProvenance: "user" | "external";
@@ -20337,10 +21038,21 @@ export interface components {
             last_error?: string;
             /** @description Link that adds the bot to a server with the permissions the relay needs */
             invite_url: string;
+            /**
+             * Format: date-time
+             * @description When the pending DM link code stops working; absent when no link is pending
+             */
+            dm_link_expires_at?: string;
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */
             updated_at: string;
+        };
+        /** @description A started DM link. The owner sends the code to the bot in a Discord DM before it expires. */
+        DiscordDMLink: {
+            code: string;
+            /** Format: date-time */
+            expires_at: string;
         };
         DiscordBotCreateRequest: {
             /** Format: uuid */
@@ -20356,7 +21068,7 @@ export interface components {
             /** @description Pause (false) or resume (true) the bot */
             enabled?: boolean;
         };
-        /** @description One Discord channel, seen by one bot, bound to a relay thread. */
+        /** @description One Discord channel, seen by one bot, bound to a relay thread. A binding of kind dm is the bot's DMs with its owner. */
         DiscordBinding: {
             /** Format: uuid */
             id: string;
@@ -20364,6 +21076,12 @@ export interface components {
             bot_id: string;
             /** Format: uuid */
             chat_id: string;
+            /**
+             * @description A server channel, or the bot's DMs with its owner (linked with a code from POST /discord/bots/{id}/dm-link)
+             * @enum {string}
+             */
+            kind: "channel" | "dm";
+            /** @description The server; empty for a dm binding */
             guild_id: string;
             channel_id: string;
             guild_name: string;
@@ -20376,7 +21094,7 @@ export interface components {
             deny_user_ids: string[];
             /** @description Let other bots (other personas' among them) start turns. Off by default; the relay's loop guard caps consecutive bot-started turns and asks the persona to wrap up near the cap (ADR 0x031). */
             answer_agents: boolean;
-            /** @description The owner's acknowledgement that the bound thread is not sandboxed, so it can read the account. Without it the relay answers only sandboxed threads. */
+            /** @description The owner's acknowledgement that the bound thread is not sandboxed, so it can read the account. Without it the relay answers only sandboxed threads, except for a dm binding, which needs none. */
             allow_unrestricted: boolean;
             /** @description Whether the bound thread is sandboxed right now (computed; absent when the thread could not be read) */
             chat_sandboxed?: boolean;
@@ -20979,6 +21697,17 @@ export interface components {
             /** Format: float */
             confidence?: number;
         };
+        /** @description One piece of non-memory context that was live in the compacted conversation segment: an entity page, another conversation's summary, an agent file or a chunk of one, or part of a conversation. Content is an excerpt of what the model saw, not the full text. */
+        CompactionLoadedContext: {
+            /** @enum {string} */
+            type: "entity" | "summary" | "file" | "thread";
+            /** @description The handle that identifies the item, such as "entity:alex" or "summary:<chat-id>". Absent when the source gave none (a conversation chunk is known by its name only). */
+            ref?: string;
+            name?: string;
+            /** @description How it reached the conversation: "retrieved" (pre-turn retrieval) or the name of the tool that read it (find_context, entity_get, agent_file_read). */
+            via?: string;
+            content?: string;
+        };
         /** @description The audit record for one conversation checkpoint ("compaction"): before/after summary and scratchpad snapshots, the loaded-memory set, and every merge/link/create action produced. */
         CompactionEvent: {
             /** Format: uuid */
@@ -20998,6 +21727,8 @@ export interface components {
             old_scratchpad?: components["schemas"]["CheckpointSnapshot"];
             new_scratchpad?: components["schemas"]["CheckpointSnapshot"];
             loaded_memories?: components["schemas"]["CompactionLoadedMemory"][];
+            /** @description The non-memory context the segment loaded (entities, summaries, files, conversation chunks), each marked by type. Absent on checkpoints from before it was recorded. */
+            loaded_context?: components["schemas"]["CompactionLoadedContext"][];
             merge_events?: components["schemas"]["MemoryMergeEvent"][];
             extraction_log?: components["schemas"]["ExtractionLog"];
             /** Format: date-time */
@@ -21118,14 +21849,11 @@ export interface components {
             publishable_key: string;
             /** @description Configured subscription tiers (Stripe price IDs and credit allotments) */
             plans?: components["schemas"]["PlanConfig"][];
+            /** @description New accounts start on the plan marked `free` in `plans`. */
+            free_tier_enabled?: boolean;
             /**
              * Format: int64
-             * @description Trial period in days
-             */
-            trial_period_days?: number;
-            /**
-             * Format: int64
-             * @description One-time free-trial credit allowance granted to new users (0 = no trial)
+             * @description One-time credits granted to new users when there is no free plan (0 = none)
              */
             free_trial_credits?: number;
         };
@@ -21141,6 +21869,8 @@ export interface components {
             rank: number;
             /** @description When true, tier is hidden from new subscribers unless they are already on it */
             legacy?: boolean;
+            /** @description When true, the plan costs nothing and is never bought */
+            free?: boolean;
             /**
              * Format: int64
              * @description Price amount in cents (from Stripe)
@@ -21271,7 +22001,7 @@ export interface components {
          *       on a generic code — use the HTTP status instead.
          * @enum {string}
          */
-        ErrorCode: "bad_request" | "unauthorized" | "forbidden" | "not_found" | "method_not_allowed" | "conflict" | "payload_too_large" | "unprocessable_entity" | "too_many_requests" | "internal_error" | "bad_gateway" | "service_unavailable" | "gateway_timeout" | "client_error" | "server_error" | "message_too_long" | "quota_exceeded" | "system_prompt_too_long" | "buzz_terms_required" | "provider_not_configured" | "utility_model_not_set" | "utility_role_off" | "utility_model_unavailable" | "model_wrong_kind" | "audio_format_unsupported" | "clip_too_long" | "voice_unavailable" | "reauthentication_required" | "account_pending_deletion" | "account_deletion_code_invalid" | "account_deletion_not_self_service" | "signup_restricted" | "provider_unreachable" | "provider_key_rejected" | "provider_incompatible" | "provider_unavailable" | "custom_address_not_allowed" | "provider_connection_exists" | "job_run_limit_reached" | "job_already_running" | "default_model_in_use" | "connection_name_taken" | "model_name_taken" | "no_model_selected" | "content_blocked" | "moderation_unavailable" | "mcp_oauth_not_required" | "mcp_oauth_client_id_required" | "mcp_oauth_discovery_failed";
+        ErrorCode: "bad_request" | "unauthorized" | "forbidden" | "not_found" | "method_not_allowed" | "conflict" | "payload_too_large" | "unprocessable_entity" | "too_many_requests" | "internal_error" | "bad_gateway" | "service_unavailable" | "gateway_timeout" | "client_error" | "server_error" | "message_too_long" | "quota_exceeded" | "model_not_in_plan" | "job_interval_not_in_plan" | "system_prompt_too_long" | "buzz_terms_required" | "provider_not_configured" | "utility_model_not_set" | "utility_role_off" | "utility_model_unavailable" | "model_wrong_kind" | "audio_format_unsupported" | "clip_too_long" | "voice_unavailable" | "reauthentication_required" | "account_pending_deletion" | "account_deletion_code_invalid" | "account_deletion_not_self_service" | "signup_restricted" | "provider_unreachable" | "provider_key_rejected" | "provider_incompatible" | "provider_unavailable" | "custom_address_not_allowed" | "provider_connection_exists" | "job_run_limit_reached" | "job_already_running" | "default_model_in_use" | "connection_name_taken" | "model_name_taken" | "no_model_selected" | "content_blocked" | "moderation_unavailable" | "mcp_oauth_not_required" | "mcp_oauth_client_id_required" | "mcp_oauth_discovery_failed";
         /** @description `details` of a `content_blocked` error (ADR 0x055): what the deployment's content moderation refused. A deployment that counts no strikes sends 0 for `strikes` and `strike_limit`. */
         ContentBlockedDetails: {
             /**
@@ -21355,7 +22085,7 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
-        /** @description The personality already has a bot, the bot is already connected, or the channel is already bound for this bot */
+        /** @description The personality already has a bot, the bot is already connected, the channel is already bound for this bot, or the bot's DMs are already linked */
         DiscordConflict: {
             headers: {
                 [name: string]: unknown;

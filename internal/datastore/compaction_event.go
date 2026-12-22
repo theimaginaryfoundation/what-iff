@@ -120,7 +120,8 @@ func (d *Datastore) CreateCompactionEvent(ctx context.Context, userID uuid.UUID,
 		SetProvider(input.Provider).
 		SetReason(input.Reason).
 		SetOldSummaryID(oldSummary.ID).
-		SetLoadedMemories(toEntLoadedMemories(input.LoadedMemories))
+		SetLoadedMemories(toEntLoadedMemories(input.LoadedMemories)).
+		SetLoadedContext(toEntLoadedContext(input.LoadedContext))
 
 	// Scratchpad snapshots only exist when the checkpoint had a personality to update. A sandboxed
 	// chat's scratchpad is its own, so its snapshots carry the chat as well as the personality
@@ -487,6 +488,28 @@ func toEntLoadedMemories(memories []models.CompactionLoadedMemory) []entschema.C
 	return out
 }
 
+func toEntLoadedContext(items []models.CompactionLoadedContext) []entschema.CompactionLoadedContext {
+	if len(items) == 0 {
+		return nil
+	}
+	out := make([]entschema.CompactionLoadedContext, len(items))
+	for i, it := range items {
+		out[i] = entschema.CompactionLoadedContext{Type: it.Type, Ref: it.Ref, Name: it.Name, Via: it.Via, Content: it.Content}
+	}
+	return out
+}
+
+func loadedContextToModel(items []entschema.CompactionLoadedContext) []models.CompactionLoadedContext {
+	if len(items) == 0 {
+		return nil
+	}
+	out := make([]models.CompactionLoadedContext, len(items))
+	for i, it := range items {
+		out[i] = models.CompactionLoadedContext{Type: it.Type, Ref: it.Ref, Name: it.Name, Via: it.Via, Content: it.Content}
+	}
+	return out
+}
+
 func loadedMemoriesToModel(memories []entschema.CompactionLoadedMemory) []models.CompactionLoadedMemory {
 	if len(memories) == 0 {
 		return nil
@@ -529,6 +552,7 @@ func toCompactionEventModel(row *ent.CompactionEvent) *models.CompactionEvent {
 		Provider:           row.Provider,
 		Reason:             row.Reason,
 		LoadedMemories:     loadedMemoriesToModel(row.LoadedMemories),
+		LoadedContext:      loadedContextToModel(row.LoadedContext),
 		CreatedMemories:    loadedMemoriesToModel(row.CreatedMemories),
 		ExtractionLog:      row.ExtractionLog,
 		CreatedAt:          row.CreatedAt,

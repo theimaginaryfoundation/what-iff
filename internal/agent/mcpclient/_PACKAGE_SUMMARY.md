@@ -51,14 +51,24 @@ In-process MCP runtime client for connector tool discovery and invocation.
 - Session state (`Mcp-Session-Id`, protocol version) lasts one turn, but the tool list is cached across turns, so `rpcCallTool` runs `initialize` itself when this turn's state has no session for the server (`ensureSession`).
   Stateful servers refuse calls without a session ("Session ID is required").
   A 404 to a call that carried a session ID means the server ended it: the client starts a new session and calls once more.
+  A 403 whose Bearer challenge says `insufficient_scope` becomes an `InsufficientScopeError` (`step_up.go`) carrying the connector and the scopes the server named; discovery reports them in `DiscoveryResult.NeedScopes`.
+  A connector with status `needs_more_access` stays eligible: it still works for what its token reaches.
 - A reply that is an SSE stream is read event by event, not to the end first: a server request on it (elicitation) must be answered with a POST before the response arrives.
   `tools/call` runs on a client with no overall timeout, bounded instead by `streamIdleTimeout` (60s) of silence, which is paused while the person answers, and by the caller's context.
+- Signals around a call (`signals.go`): every `tools/call` sends `_meta.progressToken` (its request ID), so a server that reports progress only when asked keeps a long call alive.
+  When the client gives up on a call (the caller's context ends or the idle timer fires), it sends `notifications/cancelled` with the request ID in the background (so Stop never waits on the server), on its own short context, best effort.
+  A `notifications/tools/list_changed` on a reply stream drops the connector's discovery cache, so the next turn lists again; progress messages are logged at debug, not shown.
 - A connector may carry fixed arguments (issue #561, `fixed_arguments.go`), for servers that require a parameter fixed by the deployment rather than the conversation.
   `callToolRPC` and `CallAppTool` deep-merge them into the arguments just before the call, so a call does not depend on who made it; the fixed value wins and a fixed array replaces the model's.
   With none set the model's argument JSON still goes through verbatim; only when there is something to merge is it decoded and re-encoded (numbers keep their written form), and arguments that are not a JSON object are then refused.
   The model's tool schemas drop the fixed top-level keys and prune them from `required`, whole and only at the top level.
   The discovery cache keeps the schemas as the server sent them and strips on the way out, so editing a connector's fixed arguments applies on the next turn.
   Nothing in the package knows any server by name or URL.
+- Connector settings (ADR 0x061):
+  `newRPCRequest` sends a connector's custom headers on every request, after the ones the client sets (reserved names are refused when saved).
+  `serverFeatures` drops views from what a turn claims to a connector with `ViewsDisabled`, so it is never offered MCP Apps and its discovery is cached apart.
+  Discovery keeps `readOnlyHint` and `destructiveHint` as `ConnectorTool.ReadOnly` and `NonDestructive` (`annotations.go`), and reports a list cut at a cap in `DiscoveryResult.Cut`.
+  A turn that claims neither elicitation nor views is unattended (`SessionState.Unattended`); on one, a call to a tool the connector's `UnattendedWrites` excludes is refused with an error naming the setting in the form's words (`UnattendedRefusal`, `UnattendedRule` in `unattended.go`), and a tool the server says nothing about counts as destructive.
 - A tool whose visibility leaves out `model` (an MCP App's helper) is never in the discovered list and is refused by name; only `CallAppTool` reaches it.
 - Tool invocation resolves sanitized display names back to original MCP tool names via cached discovery records.
 - Eligibility filtering is state-driven (`active` and `refresh_failed` allowed by default).
@@ -77,6 +87,8 @@ In-process MCP runtime client for connector tool discovery and invocation.
 - `client_features_test.go` covers the claims per feature set, the state reset on a change, an unattended `initialize`, and the cache split.
 - `server_requests_test.go` covers an elicitation answered mid-stream (with ping and notifications on the stream), no handler (cancel), a handler error, the idle timer, and URL elicitation retries.
 - `apps_test.go` covers app-only tools hidden from the model, which tools a view may call, reading a view, `_meta.ui` parsing, and the CSP (sanitised domains, no smuggled directives).
+- `connector_settings_test.go` covers headers on every request, views off on an attended turn, and annotations through the cache; `tools_list_test.go` also checks the cut report.
+- `signals_test.go` covers the progress token, `notifications/cancelled` on a stopped call (and none on a completed one), and `list_changed` dropping the cache.
 - `fixed_arguments_test.go` covers the merge (unset passthrough, fixed wins, nested merge, non-object arguments), the schema strip, and an end-to-end connector through a model call, an app view's call, and an edit through the cache.
 - `client_test.go` also covers the nil-client default refusing a loopback server; `loopback_test.go` holds the loopback client the other tests use.
 - `tool_result_test.go` covers structured output (text wins, structured fallback), tool-level errors, raw fallback, and detailed versus string-returning calls, embedded resources (text and blob), resource links and the note for blocks not shown.

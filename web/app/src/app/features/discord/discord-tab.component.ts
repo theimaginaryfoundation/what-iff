@@ -23,7 +23,8 @@ import {
   bindingLabel,
   needsRelayAcknowledgement,
 } from './discord.service';
-import { DiscordBindingThreadComponent } from './discord-binding-thread.component';
+import { DiscordDmLinkComponent } from './discord-dm-link.component';
+import { RelayBindingThreadComponent, RelayThreadMove } from '../relay/relay-binding-thread.component';
 import { RelayIdChipsComponent } from '../relay/relay-id-chips.component';
 import { CheckboxComponent } from '../../shared/ui/checkbox/checkbox.component';
 
@@ -58,7 +59,15 @@ interface AccessDraft {
 @Component({
   selector: 'app-discord-tab',
   standalone: true,
-  imports: [CheckboxComponent, DatePipe, FormsModule, RouterLink, DiscordBindingThreadComponent, RelayIdChipsComponent],
+  imports: [
+    CheckboxComponent,
+    DatePipe,
+    FormsModule,
+    RouterLink,
+    DiscordDmLinkComponent,
+    RelayBindingThreadComponent,
+    RelayIdChipsComponent,
+  ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="space-y-6" data-testid="discord-tab">
@@ -217,6 +226,17 @@ interface AccessDraft {
             </div>
           </div>
 
+          <!-- Direct messages -->
+          <div class="border-t border-gray-200 dark:border-gray-700">
+            <app-discord-dm-link
+              [bot]="bot"
+              [binding]="dmBindingFor(bot.id)"
+              (sent)="reload()"
+              (unlinked)="forgetBinding($event)"
+              (changed)="onBindingChanged($event)"
+            />
+          </div>
+
           <!-- Channels -->
           <div class="border-t border-gray-200 dark:border-gray-700">
             @for (b of bindingsFor(bot.id); track b.id) {
@@ -250,7 +270,16 @@ interface AccessDraft {
                         >
                       }
                       <a class="text-indigo-600 underline dark:text-indigo-400" [routerLink]="['/chat', b.chat_id]">Open relay thread</a>
-                      <app-discord-binding-thread [binding]="b" [personalityId]="bot.personality_id" (moved)="onThreadMoved($event)" />
+                      <app-relay-binding-thread
+                        [bindingId]="b.id"
+                        [currentChatId]="b.chat_id"
+                        [personalityId]="bot.personality_id"
+                        [newThreadName]="'Discord · #' + (b.channel_name || b.channel_id)"
+                        [warning]="unrestrictedWarning"
+                        testIdPrefix="discord-binding"
+                        [save]="saveThreadMove"
+                        (moved)="onThreadMoved($event)"
+                      />
                       @if (b.last_activity_at) {
                         <span>Last activity {{ b.last_activity_at | date: 'short' }}</span>
                       }
@@ -516,8 +545,24 @@ export class DiscordTabComponent implements OnInit {
     return this.personas().find(p => p.id === id)?.name ?? 'a persona';
   }
 
+  /** The bot's channel bindings; its DMs have their own section (dmBindingFor). */
   bindingsFor(botId: string): DiscordBinding[] {
-    return this.bindings().filter(b => b.bot_id === botId);
+    return this.bindings().filter(b => b.bot_id === botId && b.kind !== 'dm');
+  }
+
+  /** The bot's linked DMs with its owner, if any. */
+  dmBindingFor(botId: string): DiscordBinding | null {
+    return this.bindings().find(b => b.bot_id === botId && b.kind === 'dm') ?? null;
+  }
+
+  /** A binding was changed elsewhere (the DM section); show it as the server returned it. */
+  onBindingChanged(updated: DiscordBinding): void {
+    this.replaceBinding(updated);
+  }
+
+  /** A binding was removed elsewhere (the DM section). */
+  forgetBinding(id: string): void {
+    this.bindings.update(list => list.filter(b => b.id !== id));
   }
 
   botStatusLabel(status: DiscordBot['status']): string {
@@ -586,7 +631,7 @@ export class DiscordTabComponent implements OnInit {
     const ok = await this.confirm.confirm({
       title: 'Remove bot',
       message:
-        'This disconnects all of its channels. The relay threads stay in your thread list. The Discord application itself is not deleted.',
+        'This disconnects all of its channels and unlinks its DMs. The relay threads stay in your thread list. The Discord application itself is not deleted.',
       confirmText: 'Remove',
       type: 'danger',
     });
@@ -697,7 +742,10 @@ export class DiscordTabComponent implements OnInit {
     );
   }
 
-  /** The binding now points at another thread (app-discord-binding-thread); show it as the server returned it. */
+  /** Moves a binding to another relay thread, for app-relay-binding-thread. */
+  readonly saveThreadMove = (id: string, body: RelayThreadMove) => this.discord.updateBinding(id, body);
+
+  /** The binding now points at another thread (app-relay-binding-thread); show it as the server returned it. */
   onThreadMoved(updated: DiscordBinding): void {
     this.replaceBinding(updated);
   }

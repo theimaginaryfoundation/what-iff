@@ -4,6 +4,9 @@ import (
 	"encoding/json"
 	"net/http"
 	"strings"
+	"time"
+
+	"github.com/theimaginaryfoundation/what-iff/internal/agentjobs/schedule"
 
 	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/handlerutils"
@@ -51,6 +54,10 @@ func (h *Handler) UpdateAgentJobStatus(w http.ResponseWriter, r *http.Request) {
 	}
 
 	job, err := h.provider.UpdateAgentJobStatus(r.Context(), userID, id, req.Status, "")
+	if err == nil {
+		// A resumed job's next run may have passed while it was paused; show the one it will make.
+		job, err = schedule.StoreNextRun(r.Context(), h.provider, job, time.Now())
+	}
 	if h.respondIfParamsError(w, err) {
 		return
 	}

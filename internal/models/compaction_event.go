@@ -33,6 +33,40 @@ type CompactionLoadedMemory struct {
 	Confidence float64    `json:"confidence,omitempty"`
 }
 
+// Kinds of non-memory context a compaction records (CompactionLoadedContext.Type).
+const (
+	CompactionContextEntity  = "entity"
+	CompactionContextSummary = "summary"
+	CompactionContextFile    = "file"
+	CompactionContextThread  = "thread"
+)
+
+// How a CompactionLoadedContext item reached the conversation (CompactionLoadedContext.Via):
+// "retrieved" is pre-turn retrieval (ADR 0x056); anything else is the name of the tool that read it.
+const CompactionContextViaRetrieved = "retrieved"
+
+// CompactionLoadedContext is one piece of non-memory context that was live in the compacted segment:
+// an entity page, another conversation's summary, an agent file or a chunk of one, or part of a
+// conversation. Memories keep their own list (CompactionLoadedMemory). Content is an excerpt
+// (CompactionContextExcerptRunes), not the full text: this is an audit receipt of what the model saw.
+type CompactionLoadedContext struct {
+	Type string `json:"type"`
+	// Ref is the handle that identifies the item, such as "entity:alex" or "summary:<chat-id>";
+	// "" when the source gave none (a conversation chunk is known by its name only).
+	Ref  string `json:"ref,omitempty"`
+	Name string `json:"name,omitempty"`
+	// Via is how it got into the conversation: CompactionContextViaRetrieved, or the tool's name
+	// (find_context, entity_get, agent_file_read).
+	Via     string `json:"via,omitempty"`
+	Content string `json:"content,omitempty"`
+}
+
+// CompactionContextExcerptRunes bounds one loaded-context item's recorded Content.
+const CompactionContextExcerptRunes = 600
+
+// CompactionContextMaxItems bounds how many loaded-context items one compaction records.
+const CompactionContextMaxItems = 200
+
 // CompactionEvent is the audit record for one conversation checkpoint. It captures the before/after
 // of both the conversation summary and the personality scratchpad, the loaded-memory set, memories
 // newly created during the compaction, and merge/link actions that changed existing agent state.
@@ -50,9 +84,12 @@ type CompactionEvent struct {
 	OldScratchpad *CheckpointSnapshot `json:"old_scratchpad,omitempty"`
 	NewScratchpad *CheckpointSnapshot `json:"new_scratchpad,omitempty"`
 
-	LoadedMemories  []CompactionLoadedMemory `json:"loaded_memories,omitempty"`
-	CreatedMemories []CompactionLoadedMemory `json:"created_memories,omitempty"`
-	MergeEvents     []MemoryMergeEvent       `json:"merge_events,omitempty"`
+	LoadedMemories []CompactionLoadedMemory `json:"loaded_memories,omitempty"`
+	// LoadedContext is the non-memory context the segment loaded: entities, summaries, files and
+	// conversation chunks, each marked by type. Nil for checkpoints from before it was recorded.
+	LoadedContext   []CompactionLoadedContext `json:"loaded_context,omitempty"`
+	CreatedMemories []CompactionLoadedMemory  `json:"created_memories,omitempty"`
+	MergeEvents     []MemoryMergeEvent        `json:"merge_events,omitempty"`
 	// ExtractionLog is what the checkpoint's memory extraction did (ADR 0x058); nil for checkpoints
 	// from before the log existed, or whose extraction did not run.
 	ExtractionLog *ExtractionLog `json:"extraction_log,omitempty"`
@@ -80,4 +117,5 @@ type CompactionEventInput struct {
 	// to the sandbox.
 	SandboxScratchpad bool
 	LoadedMemories    []CompactionLoadedMemory
+	LoadedContext     []CompactionLoadedContext
 }

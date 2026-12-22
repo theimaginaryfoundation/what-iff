@@ -22,11 +22,14 @@ export class ProviderKeysService {
   /** Keys come from accounts, so the key screen and first-run prompt apply. */
   readonly accountsSupplyKeys = computed(() => this.access()?.keys_from === 'account');
 
-  /** The account has no key yet, in a deployment where it needs one. */
-  readonly needsFirstKey = computed(() => {
+  /** The account can reach a provider: a key for one, or a connection of its own (Custom, Ollama, LM Studio). */
+  readonly hasProvider = computed(() => {
     const access = this.access();
-    return access?.keys_from === 'account' && access.providers.length === 0;
+    return !!access && (access.providers.length > 0 || access.connections > 0);
   });
+
+  /** The account has no provider yet, in a deployment where it needs one. */
+  readonly needsFirstKey = computed(() => this.access()?.keys_from === 'account' && !this.hasProvider());
 
   /**
    * Reloads access. A failure leaves the last answer in place: a network blip

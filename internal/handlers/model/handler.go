@@ -9,6 +9,7 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/metering"
 	"github.com/theimaginaryfoundation/what-iff/internal/middleware"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
+	"github.com/theimaginaryfoundation/what-iff/internal/planlimits"
 
 	"github.com/gorilla/mux"
 	"go.uber.org/zap"
@@ -43,6 +44,7 @@ func (h *Handler) RegisterRoutes(router *mux.Router) {
 // enable_experimental_models; unauthenticated callers see the default catalog
 // (experimental providers hidden, same as enable_experimental_models=false).
 // Subscription tiers are included only where they apply (metering.Linked).
+// A model the account's plan does not include is listed with locked: true (ADR 0x062).
 // kind=speech or kind=transcription lists the voice or dictation models the
 // account can use instead (ADR 0x052); chat models are the default.
 func (h *Handler) ListModels(w http.ResponseWriter, r *http.Request) {
@@ -72,6 +74,17 @@ func (h *Handler) ListModels(w http.ResponseWriter, r *http.Request) {
 		h.logger.Error("failed to list models", zap.Error(err))
 		handlerutils.RespondWithError(w, h.logger, http.StatusInternalServerError, handlerutils.CodeNotSet, "Failed to list models", err)
 		return
+	}
+
+	if signedIn && !kind.IsAudio() {
+		limits, err := planlimits.For(ctx, userID)
+		if err != nil {
+			// The list is still useful, and sending checks again.
+			h.logger.Warn("failed to look up plan limits for the model list", zap.Error(err))
+		}
+		for _, m := range modelList {
+			m.Locked = !limits.AllowsModel(m)
+		}
 	}
 
 	if !h.tiersApply() {

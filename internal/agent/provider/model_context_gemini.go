@@ -48,6 +48,10 @@ func renderGeminiMessages(ctx *ModelContext) []openai.ChatCompletionMessageParam
 			} else {
 				messages = append(messages, openai.UserMessage(seg.Content))
 			}
+		case SegmentKindHistoryToolCalls:
+			// No developer role here, and a system message mid-conversation is not accepted
+			// everywhere: a user message after the assistant turn, like the other developer context.
+			messages = append(messages, openai.UserMessage(seg.Content))
 		case SegmentKindMemoryContext:
 			messages = append(messages,
 				openai.UserMessage(fmt.Sprintf("[CONTEXT] Here are potentially relevant memories:\n\n%s", seg.Content)),

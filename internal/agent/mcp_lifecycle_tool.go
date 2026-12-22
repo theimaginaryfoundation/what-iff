@@ -24,6 +24,7 @@ type mcpToolLifecycleResult struct {
 	AlreadyLoaded []string `json:"already_loaded,omitempty"`
 	Unloaded      []string `json:"unloaded,omitempty"`
 	NotLoaded     []string `json:"not_loaded,omitempty"`
+	Withheld      []string `json:"withheld,omitempty"`
 	Remaining     []string `json:"remaining_loaded,omitempty"`
 	Note          string   `json:"note,omitempty"`
 	Error         string   `json:"error,omitempty"`
@@ -57,7 +58,8 @@ func (a *Agent) loadMCPToolsTool(ctx context.Context, chatCtx *chatContext, inpu
 	if err != nil {
 		return marshalMCPToolLifecycleResult(mcpToolLifecycleResult{ServerID: serverID.String(), Error: err.Error()})
 	}
-	discovery, err := a.mcpClient.DiscoverToolsWithSessionState(ctx, chatCtx.userID, []*models.MCPServer{server}, sessionStateFromChatContext(chatCtx))
+	sessions := sessionStateFromChatContext(chatCtx)
+	discovery, err := a.mcpClient.DiscoverToolsWithSessionState(ctx, chatCtx.userID, []*models.MCPServer{server}, sessions)
 	if err != nil && len(discovery.Tools) == 0 {
 		return marshalMCPToolLifecycleResult(mcpToolLifecycleResult{
 			ServerID: serverID.String(),
@@ -75,6 +77,31 @@ func (a *Agent) loadMCPToolsTool(ctx context.Context, chatCtx *chatContext, inpu
 	targetNames, unknown := resolveRequestedToolNames(catalog, requested)
 	if requested.all {
 		targetNames = catalog.allFullNames
+	}
+	// A turn nobody watches can't load what the connector's unattended_writes setting withholds
+	// from it (ADR 0x061 §2): say so, in the setting's words, rather than load a tool that can't run.
+	var withheld []string
+	if sessions.Unattended() {
+		byFullName := make(map[string]mcpclient.ConnectorTool, len(discovery.Tools))
+		for _, t := range discovery.Tools {
+			byFullName[t.FullName] = t
+		}
+		kept := targetNames[:0:0]
+		for _, name := range targetNames {
+			if t, ok := byFullName[name]; ok && !t.AllowedUnattended(server.UnattendedWrites) {
+				withheld = append(withheld, name)
+				continue
+			}
+			kept = append(kept, name)
+		}
+		targetNames = kept
+	}
+	if len(targetNames) == 0 && len(withheld) > 0 {
+		return marshalMCPToolLifecycleResult(mcpToolLifecycleResult{
+			ServerID: serverID.String(),
+			Withheld: withheld,
+			Error:    "not loaded: " + mcpclient.UnattendedRule(server),
+		})
 	}
 	if len(targetNames) == 0 {
 		return marshalMCPToolLifecycleResult(mcpToolLifecycleResult{
@@ -112,6 +139,10 @@ func (a *Agent) loadMCPToolsTool(ctx context.Context, chatCtx *chatContext, inpu
 	}
 	if len(unknown) > 0 {
 		res.Note += fmt.Sprintf(" Ignored unknown tool names: %s", strings.Join(unknown, ", "))
+	}
+	if len(withheld) > 0 {
+		res.Withheld = withheld
+		res.Note += fmt.Sprintf(" Not loaded: %s, because %s.", strings.Join(withheld, ", "), mcpclient.UnattendedRule(server))
 	}
 	return marshalMCPToolLifecycleResult(res)
 }

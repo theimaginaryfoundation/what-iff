@@ -3,6 +3,7 @@ import { DatePipe } from '@angular/common';
 
 import { AgentPrompt, AgentPromptResponse } from '../../../../core/models/job.model';
 import { ButtonComponent, CheckboxComponent, IconButtonComponent, XIconComponent } from '../../../../shared/ui';
+import { ConnectorSetupCardComponent } from './connector-setup-card.component';
 import { AgentPromptChangesComponent } from './agent-prompt-changes.component';
 import { AgentPromptChoiceComponent } from './agent-prompt-choice.component';
 import { AgentPromptQuestionsComponent } from './agent-prompt-questions.component';
@@ -29,7 +30,7 @@ const MAX_RADIO_CHOICES = 6;
 @Component({
   selector: 'app-agent-prompt-card',
   standalone: true,
-  imports: [AgentPromptChangesComponent, AgentPromptChoiceComponent, AgentPromptQuestionsComponent, ButtonComponent, CheckboxComponent, DatePipe, IconButtonComponent, XIconComponent],
+  imports: [ConnectorSetupCardComponent, AgentPromptChangesComponent, AgentPromptChoiceComponent, AgentPromptQuestionsComponent, ButtonComponent, CheckboxComponent, DatePipe, IconButtonComponent, XIconComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   styleUrl: './agent-prompt-card.shared.scss',
   template: `
@@ -81,6 +82,12 @@ const MAX_RADIO_CHOICES = 6;
             <ui-button size="xs" variant="ghost" (activate)="emit({ action: 'decline', note: note() })" data-testid="agent-prompt-deny">Deny</ui-button>
             <ui-button size="xs" variant="primary" (activate)="emit({ action: 'accept', note: note() })" data-testid="agent-prompt-approve">Approve</ui-button>
           </footer>
+        }
+
+        @case ('connector_setup') {
+          @for (entry of [p]; track entry.id) {
+            <app-connector-setup-card [payload]="entry.payload" [chatId]="chatId()" (answer)="emit($event)" />
+          }
         }
 
         @case ('questions') {
@@ -235,6 +242,7 @@ const MAX_RADIO_CHOICES = 6;
 })
 export class AgentPromptCardComponent {
   readonly prompt = input.required<AgentPrompt>();
+  readonly chatId = input<string | null>(null);
   readonly answer = output<AgentPromptResponse>();
 
   private readonly element = inject<ElementRef<HTMLElement>>(ElementRef);

@@ -10,6 +10,14 @@ import { unsavedWorkspaceGuard } from './features/file-workspace/unsaved-workspa
 
 export const routes: Routes = [
   {
+    // The user guides: no sign-in and no app layout (see GuidesPageComponent).
+    path: 'guides',
+    children: [
+      { path: '', loadComponent: () => import('./features/guides/guides-page.component').then(m => m.GuidesPageComponent) },
+      { path: ':slug', loadComponent: () => import('./features/guides/guides-page.component').then(m => m.GuidesPageComponent) },
+    ],
+  },
+  {
     path: 'auth',
     canActivate: [guestGuard],
     // Auth screens (local sign-in/registration), defined in the extensions
@@ -23,6 +31,13 @@ export const routes: Routes = [
     canActivate: [authGuard],
     loadComponent: () => import('./features/account-deletion/pending-deletion-page.component')
       .then(m => m.PendingDeletionPageComponent)
+  },
+  {
+    // New-account onboarding (ADR 0x057): "what brings you here?" and a starter personality.
+    // Outside the app layout, like the restore screen: there is nothing else to use yet.
+    path: 'welcome',
+    canActivate: [authGuard],
+    loadComponent: () => import('./features/welcome/welcome-page.component').then(m => m.WelcomePageComponent),
   },
   {
     path: '',

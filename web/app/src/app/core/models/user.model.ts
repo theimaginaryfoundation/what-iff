@@ -91,6 +91,11 @@ export interface UserPreferences {
   /** Read-only: the image vendors this deployment has keys for, in display order. */
   image_generation_providers?: ImageGenerationProvider[];
   /**
+   * Read-only: the starter (guide) personality new-account onboarding installed, which the app
+   * opens the first chat with. Null/absent when none was installed; it may since have been deleted.
+   */
+  starter_personality_id?: string | null;
+  /**
    * Account-default reasoning effort (ADR 0x026): used at each turn whose job, mode, thread and
    * personality set none (never in a sandboxed thread). Null when not set (the model's default).
    */

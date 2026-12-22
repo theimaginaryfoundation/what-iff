@@ -292,7 +292,7 @@ func (a *Agent) prepareUpdatePersonality(ctx context.Context, chatCtx *chatConte
 	}
 	return &pendingApproval{
 		title:   fmt.Sprintf("Change the personality “%s”", current.Name),
-		message: "The personality you are talking to wants to change itself. Nothing changes unless you approve; a prompt change can be undone from its prompt history.",
+		message: "The personality you are talking to wants to change itself. Nothing changes unless you approve; a prompt change can be undone later in Memory Manager > Compaction log > Personality prompt changes (Restore previous).",
 		changes: plan.changes,
 		execute: func(ctx context.Context, approval approvalRecord) (string, error) {
 			return a.executeUpdatePersonality(ctx, store, chatCtx, plan, approval)

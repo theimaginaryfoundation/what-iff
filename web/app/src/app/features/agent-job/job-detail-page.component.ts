@@ -37,7 +37,7 @@ import {
   missingParameterLabels,
   scheduleFailureReason,
 } from './helpers/job-status.helpers';
-import { canRunJobNow, hasMissingParameters } from './helpers/job-vm.helpers';
+import { canRunJobNow, hasMissingParameters, runNowTooltip } from './helpers/job-vm.helpers';
 import { EntityMarketplaceOutletComponent } from '../../extensions/entity-marketplace-outlet.component';
 import { JobFormComponent } from './components/job-form.component';
 import { JobRunHistoryComponent } from './components/job-run-history.component';
@@ -90,6 +90,7 @@ export class JobDetailPageComponent implements OnInit, OnDestroy, LeaveConfirmab
   readonly scheduleFailureReason = scheduleFailureReason;
   readonly missingParameterLabels = missingParameterLabels;
   readonly hasMissingParameters = hasMissingParameters;
+  readonly runNowTooltip = runNowTooltip;
 
   ngOnInit(): void {
     const id = this.route.snapshot.paramMap.get('id');

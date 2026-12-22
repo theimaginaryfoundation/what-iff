@@ -45,6 +45,7 @@ func createCompactionEventTestSchema(t *testing.T, db *sql.DB) {
 			provider text,
 			reason text,
 			loaded_memories json,
+			loaded_context json,
 			created_memories json,
 			old_summary_id uuid,
 			new_summary_id uuid,
@@ -200,6 +201,40 @@ func TestCompactionEventRecordsCreatedMemories(t *testing.T) {
 	require.Equal(t, "User prefers dark mode", loaded.CreatedMemories[0].Content)
 	require.NotNil(t, loaded.CreatedMemories[0].MemoryID)
 	require.Equal(t, mem.ID, *loaded.CreatedMemories[0].MemoryID)
+}
+
+// TestCompactionEventRecordsLoadedContext pins that the non-memory loaded context (#623) round-trips
+// with its type, ref, name and how it was loaded, and that an event recorded without any reads back
+// with none (the shape of every checkpoint from before the field).
+func TestCompactionEventRecordsLoadedContext(t *testing.T) {
+	ds, cleanup := newCompactionEventTestDatastore(t)
+	defer cleanup()
+
+	ctx := context.Background()
+	userID := uuid.New()
+	chatID := uuid.New()
+	require.NoError(t, insertMemoryMergeTestUser(t, ds, userID))
+	require.NoError(t, insertMemoryMergeTestChat(t, ds, userID, chatID))
+
+	want := []models.CompactionLoadedContext{
+		{Type: models.CompactionContextEntity, Ref: "entity:alex", Via: models.CompactionContextViaRetrieved, Content: "- entity Alex: a friend"},
+		{Type: models.CompactionContextFile, Ref: "file:f1", Name: "notes/journal.md", Via: "agent_file_read", Content: "Tuesday"},
+		{Type: models.CompactionContextThread, Name: "Trip planning", Via: "find_context", Content: "user: where to?"},
+	}
+	ev, err := ds.CreateCompactionEvent(ctx, userID, models.CompactionEventInput{
+		ChatID: chatID, Provider: "Claude", OldSummary: "before", LoadedContext: want,
+	})
+	require.NoError(t, err)
+
+	loaded, err := ds.GetCompactionEvent(ctx, userID, ev.ID)
+	require.NoError(t, err)
+	require.Equal(t, want, loaded.LoadedContext)
+
+	bare, err := ds.CreateCompactionEvent(ctx, userID, models.CompactionEventInput{ChatID: chatID, Provider: "Claude", OldSummary: "x"})
+	require.NoError(t, err)
+	loadedBare, err := ds.GetCompactionEvent(ctx, userID, bare.ID)
+	require.NoError(t, err)
+	require.Empty(t, loadedBare.LoadedContext)
 }
 
 // TestCompactionEventDeleteNullsMergeEventFK pins ON DELETE SET NULL: pruning a compaction event

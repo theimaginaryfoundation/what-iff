@@ -238,6 +238,13 @@
   text-align: left;
 }
 
+.loaded-group__title {
+  margin: 0.5rem 0 0.25rem;
+  color: var(--color-text-secondary);
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
 .compaction-section-toggle {
   display: flex;
   align-items: center;
