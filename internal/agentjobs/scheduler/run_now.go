@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"go.uber.org/zap"
 )
 
@@ -15,7 +16,7 @@ var ErrRunLimitReached = errors.New("agent job run limit reached")
 
 // RunLimitError is returned by RunAgentJobNow when the user has used up the per-user execution
 // window (schedulerMaxExecutionsPerWindow runs per schedulerExecutionWindow). RetryAt is when the
-// window next frees a slot, or nil when the datastore cannot say (issue #427).
+// window next frees a slot.
 type RunLimitError struct {
 	Limit   int
 	Window  time.Duration
@@ -46,9 +47,9 @@ var ErrJobAlreadyRunning = errors.New("agent job is already running")
 //
 // It returns ErrSchedulerNotActive only when the manager is not running here (not started, its
 // start failed, or it was stopped), and a *RunLimitError when the user is already over the
-// execution window, so the caller can say so instead of the run being skipped later. That check is
-// best effort: it counts runs that have recorded usage, not runs accepted and still executing, so
-// concurrent clicks near the limit can all be accepted (scheduled runs have the same gap).
+// execution window, so the caller can say so instead of the run being skipped later. That check only
+// reads the window; the run takes its slot when it executes. So clicks at the same moment near the
+// limit can all be accepted, and those that then find no slot are skipped with a chat message.
 //
 // It also claims the job in the datastore (acquireAgentJobRunClaim) before accepting the run, and
 // returns ErrJobAlreadyRunning when a run of the same job is already executing on any instance, so
@@ -57,7 +58,7 @@ func (m *Manager) RunAgentJobNow(ctx context.Context, userID, id uuid.UUID) erro
 	if m == nil || !m.running.Load() {
 		return ErrSchedulerNotActive
 	}
-	if err := m.checkManualRunLimit(ctx, userID, time.Now().UTC()); err != nil {
+	if err := m.checkManualRunLimit(ctx, userID, id, time.Now().UTC()); err != nil {
 		return err
 	}
 
@@ -89,9 +90,8 @@ func (m *Manager) RunAgentJobNow(ctx context.Context, userID, id uuid.UUID) erro
 // effort (see RunAgentJobNow); the congestion check still runs when the run executes and has the
 // last word. If the count cannot be read, the run is let through and that check decides: this is
 // congestion control, not billing, so a read error must not block Run now.
-func (m *Manager) checkManualRunLimit(ctx context.Context, userID uuid.UUID, now time.Time) error {
-	since := now.Add(-schedulerExecutionWindow)
-	executions, err := m.ds.CountRecentSuccessfulAgentJobExecutions(ctx, userID, since)
+func (m *Manager) checkManualRunLimit(ctx context.Context, userID, agentJobID uuid.UUID, now time.Time) error {
+	used, err := m.ds.AgentJobRunsSince(ctx, userID, now.Add(-schedulerExecutionWindow))
 	if err != nil {
 		m.logger.Warn("failed to count agent job runs before a manual run; accepting it",
 			zap.String("user_id", userID.String()),
@@ -99,33 +99,19 @@ func (m *Manager) checkManualRunLimit(ctx context.Context, userID uuid.UUID, now
 		)
 		return nil
 	}
-	if executions < schedulerMaxExecutionsPerWindow {
+	if used.Count() < schedulerMaxExecutionsPerWindow {
 		return nil
 	}
+	m.logRunLimit(ctx, runLimitRefused, userID, agentJobID, models.AgentJobRunManual, used)
 	return &RunLimitError{
 		Limit:   schedulerMaxExecutionsPerWindow,
 		Window:  schedulerExecutionWindow,
-		RetryAt: m.runLimitRetryAt(ctx, userID, since),
+		RetryAt: retryAtFromExecutionTimes(used.StartedAt, schedulerMaxExecutionsPerWindow, schedulerExecutionWindow),
 	}
 }
 
-// runLimitRetryAt is when enough counted executions leave the window for the count to drop below
-// the limit: the (count-limit+1)th oldest one plus the window. nil when the times are unavailable
-// (no implementation linked, or the read failed); the limit still applies, the reset time is just
-// not reported.
-func (m *Manager) runLimitRetryAt(ctx context.Context, userID uuid.UUID, since time.Time) *time.Time {
-	times, err := m.ds.ListRecentAgentJobExecutionTimes(ctx, userID, since)
-	if err != nil {
-		m.logger.Warn("failed to read agent job execution times for the run limit reset",
-			zap.String("user_id", userID.String()),
-			zap.Error(err),
-		)
-		return nil
-	}
-	return retryAtFromExecutionTimes(times, schedulerMaxExecutionsPerWindow, schedulerExecutionWindow)
-}
-
-// retryAtFromExecutionTimes takes execution times oldest first. With n of them and a limit of l,
+// retryAtFromExecutionTimes is when enough runs leave the window for the count to drop below the
+// limit. It takes their start times oldest first. With n of them and a limit of l,
 // n-l+1 have to age out before a run is allowed, so the answer is times[n-l] + window.
 func retryAtFromExecutionTimes(times []time.Time, limit int, window time.Duration) *time.Time {
 	if limit <= 0 || len(times) < limit {

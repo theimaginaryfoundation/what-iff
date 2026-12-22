@@ -1463,6 +1463,53 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/discord/bots/{id}/dm-link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["DiscordBotID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start linking the owner's DMs with the bot
+         * @description Returns a one-time code that works for ten minutes. The owner sends it to the bot in a Discord DM, and that DM is then bound (a binding of kind dm) to a new relay thread that answers only the Discord user who sent the code. The thread is not sandboxed: only the owner can write in it, so it reads the account like any of their chats. The code is returned only here; the server keeps its hash. Starting again replaces an earlier code. 409 while the bot's DMs are linked: remove the dm binding to unlink first.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: components["parameters"]["DiscordBotID"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Link started */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["DiscordDMLink"];
+                    };
+                };
+                401: components["responses"]["DiscordUnauthorized"];
+                404: components["responses"]["DiscordNotFound"];
+                409: components["responses"]["DiscordConflict"];
+                500: components["responses"]["DiscordServerError"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/discord/bots/{id}/guilds": {
         parameters: {
             query?: never;
@@ -19608,6 +19655,8 @@ export interface components {
             keys_from: "deployment" | "account";
             /** @description Providers the account has a key for right now, in provider order. Empty when none. */
             providers: components["schemas"]["ModelProvider"][];
+            /** @description How many connections of its own the account has (Custom, Ollama, LM Studio and the like). A key for a built-in provider is listed in `providers` instead, and is not counted here. */
+            connections: number;
             /** @description Whether an account may choose a provider's address (Custom, or a server on the same computer) when adding a connection. */
             custom_addresses: boolean;
         };
@@ -20876,8 +20925,13 @@ export interface components {
              */
             archived_by_chat_id?: string | null;
             provenance: components["schemas"]["MemoryProvenance"];
-            /** @description For an external memory, the Discord display name it came from, when known (unverified) */
+            /** @description For an external memory, the display name it came from, when known (unverified) */
             source_speaker?: string;
+            /**
+             * @description For an external memory, the relay platform it came from, when known. Absent for memories saved before it was recorded, and when merged memories came from different platforms.
+             * @enum {string}
+             */
+            source_platform?: "Discord" | "Buzz" | "Slack";
             /**
              * Format: float
              * @description Stored confidence in [0,1]. Create/patch accept coarse buckets (low/medium/high) that map to anchors 0.3/0.6/0.9; other signals may refine the float over time.
@@ -20895,7 +20949,7 @@ export interface components {
             updated_at: string;
         };
         /**
-         * @description Where a memory came from. `user` (the default) is the account owner's own conversations or the memory manager. `external` was learned from people outside the account in a Discord relay thread (any thread bound to a Discord channel, sandboxed or not); it is unverified, and is shown to the model as unverified and attributed to its `source_speaker`. A merge of memories is external when any member is. A sandboxed thread writes only Chat-scoped memories, so what it learns stays in that thread. The owner can set `user` to confirm one.
+         * @description Where a memory came from. `user` (the default) is the account owner's own conversations or the memory manager. `external` was learned from people outside the account in a relay thread (any thread bound to a Discord, Buzz or Slack channel, sandboxed or not); it is unverified, and is shown to the model as unverified and attributed to its `source_speaker` and `source_platform`. A merge of memories is external when any member is. A sandboxed thread writes only Chat-scoped memories, so what it learns stays in that thread. The owner can set `user` to confirm one.
          * @enum {string}
          */
         MemoryProvenance: "user" | "external";
@@ -20984,10 +21038,21 @@ export interface components {
             last_error?: string;
             /** @description Link that adds the bot to a server with the permissions the relay needs */
             invite_url: string;
+            /**
+             * Format: date-time
+             * @description When the pending DM link code stops working; absent when no link is pending
+             */
+            dm_link_expires_at?: string;
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */
             updated_at: string;
+        };
+        /** @description A started DM link. The owner sends the code to the bot in a Discord DM before it expires. */
+        DiscordDMLink: {
+            code: string;
+            /** Format: date-time */
+            expires_at: string;
         };
         DiscordBotCreateRequest: {
             /** Format: uuid */
@@ -21003,7 +21068,7 @@ export interface components {
             /** @description Pause (false) or resume (true) the bot */
             enabled?: boolean;
         };
-        /** @description One Discord channel, seen by one bot, bound to a relay thread. */
+        /** @description One Discord channel, seen by one bot, bound to a relay thread. A binding of kind dm is the bot's DMs with its owner. */
         DiscordBinding: {
             /** Format: uuid */
             id: string;
@@ -21011,6 +21076,12 @@ export interface components {
             bot_id: string;
             /** Format: uuid */
             chat_id: string;
+            /**
+             * @description A server channel, or the bot's DMs with its owner (linked with a code from POST /discord/bots/{id}/dm-link)
+             * @enum {string}
+             */
+            kind: "channel" | "dm";
+            /** @description The server; empty for a dm binding */
             guild_id: string;
             channel_id: string;
             guild_name: string;
@@ -21025,7 +21096,7 @@ export interface components {
             answer_agents: boolean;
             /** @description Answer a message that names the bot (its username, its server nickname or its persona's name, as a whole word) as if it were tagged. Off by default; needs the bot's Message Content intent. */
             answer_name: boolean;
-            /** @description The owner's acknowledgement that the bound thread is not sandboxed, so it can read the account. Without it the relay answers only sandboxed threads. */
+            /** @description The owner's acknowledgement that the bound thread is not sandboxed, so it can read the account. Without it the relay answers only sandboxed threads, except for a dm binding, which needs none. */
             allow_unrestricted: boolean;
             /** @description Whether the bound thread is sandboxed right now (computed; absent when the thread could not be read) */
             chat_sandboxed?: boolean;
@@ -22019,7 +22090,7 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
-        /** @description The personality already has a bot, the bot is already connected, or the channel is already bound for this bot */
+        /** @description The personality already has a bot, the bot is already connected, the channel is already bound for this bot, or the bot's DMs are already linked */
         DiscordConflict: {
             headers: {
                 [name: string]: unknown;

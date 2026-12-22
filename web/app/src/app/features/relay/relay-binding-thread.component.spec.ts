@@ -10,6 +10,7 @@ const binding: DiscordBinding = {
   id: 'b1',
   bot_id: 'bot',
   chat_id: 'chat-current',
+  kind: 'channel',
   guild_id: 'g',
   channel_id: 'c',
   guild_name: 'Home',

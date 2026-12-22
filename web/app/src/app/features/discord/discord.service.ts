@@ -11,6 +11,8 @@ import { RelayIdKind } from '../relay/relay-id-chips.component';
 
 export type DiscordBotStatus = 'active' | 'invalid_token' | 'intent_disabled' | 'disabled';
 export type DiscordBindingStatus = 'active' | 'broken';
+/** A server channel, or the bot's DMs with its owner (linked with a code, see DiscordDmLink). */
+export type DiscordBindingKind = 'channel' | 'dm';
 
 export interface DiscordBot {
   id: string;
@@ -21,6 +23,8 @@ export interface DiscordBot {
   message_content: boolean;
   status: DiscordBotStatus;
   last_error?: string | null;
+  /** When the pending DM link code stops working; absent when no link is pending. */
+  dm_link_expires_at?: string | null;
   created_at: string;
   updated_at: string;
   invite_url: string;
@@ -30,6 +34,8 @@ export interface DiscordBinding {
   id: string;
   bot_id: string;
   chat_id: string;
+  kind: DiscordBindingKind;
+  /** Empty for a dm binding. */
   guild_id: string;
   channel_id: string;
   guild_name: string;
@@ -53,6 +59,12 @@ export interface DiscordBinding {
   last_activity_at?: string | null;
   created_at: string;
   updated_at: string;
+}
+
+/** A started DM link: the owner sends the code to the bot in a Discord DM before it expires. */
+export interface DiscordDmLink {
+  code: string;
+  expires_at: string;
 }
 
 export interface DiscordMessageLink {
@@ -133,8 +145,11 @@ export function needsRelayAcknowledgement(sandboxed: boolean | null | undefined)
   return sandboxed !== true;
 }
 
-/** "#general · Home" for a binding. */
-export function bindingLabel(b: Pick<DiscordBinding, 'channel_name' | 'channel_id' | 'guild_name'>): string {
+/** "#general · Home" for a binding; "Direct messages" for the owner's DMs. */
+export function bindingLabel(
+  b: Pick<DiscordBinding, 'channel_name' | 'channel_id' | 'guild_name'> & Partial<Pick<DiscordBinding, 'kind'>>,
+): string {
+  if (b.kind === 'dm') return 'Direct messages';
   const channel = `#${b.channel_name || b.channel_id}`;
   return b.guild_name ? `${channel} · ${b.guild_name}` : channel;
 }
@@ -177,6 +192,11 @@ export class DiscordService {
 
   syncProfile(id: string): Observable<{ bot: DiscordBot; avatar_synced: boolean }> {
     return this.http.post<{ bot: DiscordBot; avatar_synced: boolean }>(`${this.base}/bots/${id}/sync-profile`, {});
+  }
+
+  /** Starts linking the owner's DMs with the bot; starting again replaces an earlier code. */
+  startDmLink(botId: string): Observable<DiscordDmLink> {
+    return this.http.post<DiscordDmLink>(`${this.base}/bots/${botId}/dm-link`, {});
   }
 
   listGuilds(botId: string): Observable<DiscordGuild[]> {

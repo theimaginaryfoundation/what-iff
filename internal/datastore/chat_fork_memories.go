@@ -90,6 +90,7 @@ func copyForkThreadMemories(ctx context.Context, tx *ent.Tx, userID, parentID, b
 				SetConfidence(m.Confidence).
 				SetProvenance(m.Provenance).
 				SetNillableSourceSpeaker(m.SourceSpeaker).
+				SetNillableSourcePlatform(m.SourcePlatform).
 				SetStarred(m.Starred).
 				SetNillablePinnedPersonalityID(m.PinnedPersonalityID).
 				SetCreatedAt(m.CreatedAt).

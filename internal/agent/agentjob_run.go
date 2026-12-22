@@ -22,12 +22,15 @@ import (
 type ephemeralPromptOptions struct {
 	skipQuotaCheck     bool
 	skipUsageRecording bool
+	// countsAsJobRun logs the turn as one of the user's agent-job runs (ADR 0x064).
+	countsAsJobRun bool
 }
 
 // HandleAgentJobPromptAsync creates a background job and processes the prompt asynchronously.
-// It returns once the handoff to background processing succeeds.
+// It returns once the handoff to background processing succeeds. This is a webhook's background
+// message: it counts towards the user's agent-job run limit but is never held back by it (ADR 0x064).
 func (a *Agent) HandleAgentJobPromptAsync(ctx context.Context, chatID uuid.UUID, prompt string, modelOverrideID *uuid.UUID, personalityOverrideID *uuid.UUID) (*models.ChatMessageResponse, error) {
-	return a.handleEphemeralPromptAsync(ctx, chatID, prompt, modelOverrideID, personalityOverrideID, ephemeralPromptOptions{})
+	return a.handleEphemeralPromptAsync(ctx, chatID, prompt, modelOverrideID, personalityOverrideID, ephemeralPromptOptions{countsAsJobRun: true})
 }
 
 // HandleWelcomeMessagePromptAsync enqueues onboarding welcome generation without
@@ -67,6 +70,10 @@ func (a *Agent) handleEphemeralPromptAsync(ctx context.Context, chatID uuid.UUID
 	})
 	if err != nil {
 		return nil, fmt.Errorf("failed to create background job: %w", err)
+	}
+	discardRun := func() {}
+	if opts.countsAsJobRun {
+		discardRun = a.logWebhookRun(detachedCtx, userID)
 	}
 
 	runCtx, cancel := context.WithCancel(detachedCtx)
@@ -130,6 +137,9 @@ func (a *Agent) handleEphemeralPromptAsync(ctx context.Context, chatID uuid.UUID
 			telemetry.CallPathAgentJob,
 			opts,
 		)
+		if RefusedByPlan(runErr) {
+			discardRun()
+		}
 		// As on the chat path, a cancelled run context means the job was cancelled even when the
 		// error it surfaced as (a provider or datastore failure) doesn't wrap context.Canceled.
 		cancelled := runErr != nil && (errors.Is(runErr, context.Canceled) || errors.Is(runCtx.Err(), context.Canceled))
@@ -180,6 +190,26 @@ func (a *Agent) handleEphemeralPromptAsync(ctx context.Context, chatID uuid.UUID
 		JobID: backgroundJob.ID.String(),
 		Type:  JobTypeAgentJobRun,
 	}, nil
+}
+
+// logWebhookRun logs a webhook's background run in the agent-job run log and returns how to take it
+// back out. Both are best effort: the log only feeds the scheduler's run limit, which never holds a
+// webhook run back, so a failure here must not either.
+func (a *Agent) logWebhookRun(ctx context.Context, userID uuid.UUID) (discard func()) {
+	id, err := a.ds.LogAgentJobRun(ctx, models.AgentJobRunStart{
+		UserID:    userID,
+		Source:    models.AgentJobRunWebhook,
+		StartedAt: time.Now().UTC(),
+	})
+	if err != nil {
+		a.logger.Warn("failed to log a webhook background run", zap.String("user_id", userID.String()), zap.Error(err))
+		return func() {}
+	}
+	return func() {
+		if err := a.ds.DiscardAgentJobRun(ctx, userID, id); err != nil {
+			a.logger.Warn("failed to take a refused webhook run out of the run log", zap.String("user_id", userID.String()), zap.Error(err))
+		}
+	}
 }
 
 // HandleAgentJobPrompt runs the agent for a scheduled AgentJob prompt without persisting

@@ -7,7 +7,7 @@ It talks to Discord through a small `Discord` interface (REST via discordgo), an
 
 ## Responsibilities
 
-- **Inbound (`Service.HandleInbound`):** decides whether a message tags the bot (`Triggered`: an @mention, or a reply to one of its messages; webhooks and the bot itself never), or names it where the binding has `answer_name` (`NamedBy`: the bot's username, server nickname, or persona's name or synced username as a whole word, case-folded; a message that is neither is dropped before the binding is looked up, and the stored names are cached for five minutes by `storedNames`, so at most one read per bot every five minutes), answers other bots only when the binding has `answer_agents`, applies the binding's allow and deny lists (`Allowed`), and re-checks the bound thread before every tag (`threadOpen`).
+- **Inbound (`Service.HandleInbound`):** decides whether a message tags the bot (`Triggered`: an @mention, a reply to one of its messages, or any message in a DM; webhooks and the bot itself never), or names it where the binding has `answer_name` (`NamedBy`: the bot's username, server nickname, or persona's name or synced username as a whole word, case-folded; a message that is neither is dropped before the binding is looked up, and the stored names are cached for five minutes by `storedNames`, so at most one read per bot every five minutes), answers other bots only when the binding has `answer_agents`, applies the binding's allow and deny lists (`Allowed`), and re-checks the bound thread before every tag (`threadOpen`).
   The first tag of an idle relay thread starts a turn at once; tags that arrive while it runs wait as one batch per Discord channel or thread (`relaykit.TurnQueue`, `Policy.BatchMax`) and are answered in one turn (ADR 0x031).
   Each tag is recorded once (`RecordInboundDiscordMessage`, the dedupe key) with its agent depth, and the turn starts through `plugins.TurnStarter` with the text `name (Discord, #channel): text` (`PromptText`: the bot's mention removed, line breaks kept, further lines marked by `relaykit.MessageBody`), a batch under a relay note (`relaykit.BatchPrompt`).
 - **Batched turns (`inbound.go`):** `runInbound` re-checks the binding, records each tag, builds the prompt and waits for the reply.
@@ -16,6 +16,10 @@ It talks to Discord through a small `Discord` interface (REST via discordgo), an
 - **Channel renames (`channel_names.go`, what-iff#353):** bindings are keyed by channel ID; the stored name is only what the app shows and `post_to_discord` offers.
   A tag carries the bound channel's current name from the gateway's cache (`InboundMessage.BindingChannelName`), and `ChannelRenamed` (called by the gateway on `CHANNEL_UPDATE`, too) records it on the binding (`RenameDiscordChannel`).
   `ChannelsSeen` (the gateway's `GUILD_CREATE` at every connect) and `SyncChannelNames` (the app's channel listing) record the names of every bound channel from a server's full channel list, writing only those that changed, so a rename missed while disconnected does not wait for the next tag.
+- **The owner's DMs (`direct_messages.go`):** a DM in a channel with no binding goes to `linkDirectMessage`, which redeems the bot's pending link code (`RedeemDiscordDMLink`).
+  The right code binds that DM channel (a `dm` binding) to a new relay thread (`DMThreadName`) with the sender as its only allowed user, recording the code message in the same transaction (`LinkDiscordDM`), and posts `NoticeDMLinked`; anything else is dropped without a reply, and a store error other than a wrong code is logged.
+  The DM thread is not sandboxed (only the owner can write there), and a `dm` binding needs no acknowledgement for it (`threadOpen`).
+  A bound DM is an ordinary binding from then on, its messages saved as `name (Discord DM): text`.
 - **Edits and deletes (`edits.go`):** `HandleEdit` and `HandleDelete` (the gateway's `MESSAGE_UPDATE`, `MESSAGE_DELETE` and `MESSAGE_DELETE_BULK`) never rewrite the relay thread.
   An edit or delete of a message the relay took (`FindInboundDiscordLinkByMessage`), or a deleted part of a posted reply (`FindOutboundDiscordLinkByPosted`), becomes a relay note at the top of the relay chat's next turn (`withNotes`).
   Notes are kept by chat, and name the bound channel; a link whose message is in another chat (the binding was pointed elsewhere, `ChatMessageInChat`) gives none.
@@ -29,13 +33,13 @@ It talks to Discord through a small `Discord` interface (REST via discordgo), an
 - **Outbound (`Service.OnReply`, the reply hook):** posts a reply back to where the tag came from, and to any binding a composer toggle or `post_to_discord` armed (`ConsumeDiscordPendingPosts`); at most once per message and binding, with retries for transient errors.
 - **Formatting (`SplitForDiscord`):** 2000-character parts on paragraph and line boundaries, never splitting a code block without closing and reopening it; Markdown tables become code blocks.
   The splitter is `relaykit.SplitText`, shared with the Slack relay.
-- **New relay thread defaults:** a server-created relay thread is a sandbox (`models.ContextScopeSandbox`), and the sandbox brings its own defaults (`models.SandboxDefaultDisabledTools`, applied by `datastore.CreateChat`); the relay keeps no list of its own.
+- **New relay thread defaults:** a server-created channel relay thread is a sandbox (`models.ContextScopeSandbox`), and the sandbox brings its own defaults (`models.SandboxDefaultDisabledTools`, applied by `datastore.CreateChat`); the relay keeps no list of its own.
   `RegisterRelayThreadDisabledTool` forwards to `models.RegisterSandboxDefaultDisabledTool` for builds that already call it from an `init()`.
 - **Metering:** the relay's turns carry `Source: "discord"` (`TurnSource`, `plugins.UserTurn.Source`), so a metering implementation can keep them out of the owner's own chat allowance.
 
 ## Key types and entry points
 
-- `Service` (`HandleInbound`, `HandleEdit`, `HandleDelete`, `OnReply`), `InboundMessage` (with `BotNames`), `DeletedMessages`, `Triggered`, `NamedBy`, `Allowed`, `PromptText`, `SplitForDiscord`.
+- `Service` (`HandleInbound`, `HandleEdit`, `HandleDelete`, `OnReply`), `InboundMessage` (with `DirectMessage` and `BotNames`), `DeletedMessages`, `Triggered`, `NamedBy`, `Allowed`, `PromptText`, `SplitForDiscord`.
 - `Discord` and `REST` (`NewREST`), `InviteURL`, `ErrInvalidToken`, `ErrNoAccess`.
 - `RegisterRelayThreadDisabledTool` (forwarding), `TurnSource`, `ThreadDeletedError`.
 - Subpackage `gateway`: the Gateway connections (see its summary).
@@ -75,3 +79,4 @@ It talks to Discord through a small `Discord` interface (REST via discordgo), an
 ## Testing
 
 - `service_test.go` drives the whole flow against fake `Store`, `Discord` and turn starter; `edits_test.go` covers edits and deletes through the same fakes; `format_test.go`, `trigger_test.go`, `attachments_in_test.go` (including the address checks) and `thread_defaults_test.go` cover the pure parts.
+  The DM tests in `service_test.go` cover linking, strangers and unlinked DMs, and a link that cannot be saved.
