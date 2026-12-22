@@ -10,7 +10,7 @@ import {
   UsersIconComponent,
   WrenchIconComponent,
 } from '../../shared/ui/icons/icons';
-import { extraConfigNavItems } from '../../extensions/nav-items';
+import { extraAppNavItems, extraConfigNavItems } from '../../extensions/nav-items';
 import { environment } from '../../../environments/environment';
 import { shareSiteUrl } from '../../core/services/share-link.service';
 
@@ -32,6 +32,11 @@ export interface NavItem {
   /** What the section is for; shown as the nav tooltip in every sidebar state. */
   readonly hint: string;
   readonly route: string;
+  /**
+   * An absolute URL on another site. When set the entry is a plain link that opens it in a new
+   * tab, and `route` is unused (leave it '').
+   */
+  readonly href?: string;
   readonly icon: Type<unknown>;
 }
 
@@ -107,10 +112,16 @@ const CONFIG_BASE_ITEMS: ReadonlyArray<NavItem> = [
 export const extraConfigItems: ReadonlyArray<NavItem> = extraConfigNavItems;
 
 /**
- * App-mode primary nav: chat / personalities / gallery.
+ * Extra app-mode entries contributed by the build (see `extensions/nav-items.ts`). Empty in the
+ * open-source build.
  */
-export function appNavItems(): ReadonlyArray<NavItem> {
-  return APP_NAV_ITEMS;
+export const extraAppItems: ReadonlyArray<NavItem> = extraAppNavItems;
+
+/**
+ * App-mode primary nav: chat / personalities / gallery, then `extras` (the build's own entries).
+ */
+export function appNavItems(extras: ReadonlyArray<NavItem> = extraAppItems): ReadonlyArray<NavItem> {
+  return extras.length ? [...APP_NAV_ITEMS, ...extras] : APP_NAV_ITEMS;
 }
 
 /**
