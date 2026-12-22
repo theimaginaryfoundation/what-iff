@@ -50,6 +50,8 @@ type speechTarget struct {
 	provider string // a built-in provider, or a connection's preset
 	spec     models.KnownSpeechModel
 	endpoint provider.SpeechEndpoint
+	// ownKey is metering.Usage.OwnKey for a call to it.
+	ownKey bool
 }
 
 // maxDictationSeconds bounds a clip whatever the model takes (ADR 0x052 §10), and
@@ -76,7 +78,7 @@ func (a *Agent) speechTargetFor(t utilityTarget) (speechTarget, error) {
 		}
 		return speechTarget{model: t.name, provider: t.connection.Preset, spec: spec, endpoint: provider.SpeechEndpoint{
 			Provider: models.ModelProvider(t.connection.Preset), BaseURL: t.connection.BaseURL, Key: t.connection.Key, HTTP: a.connectionClient,
-		}}, nil
+		}, ownKey: true}, nil
 	}
 	p := models.ProviderForModel(t.provider, t.name)
 	ep, ok := a.speechEndpoints[p]
@@ -88,7 +90,7 @@ func (a *Agent) speechTargetFor(t utilityTarget) (speechTarget, error) {
 		// A catalog model the table doesn't know: the provider's own adapter.
 		spec = models.KnownSpeechModel{ID: t.name, Kind: t.kind, Adapter: builtinSpeechAdapter(p, t.kind), Formats: []models.AudioFormat{models.AudioFormatWAV, models.AudioFormatMP3}}
 	}
-	return speechTarget{model: t.name, provider: string(p), spec: spec, endpoint: ep}, nil
+	return speechTarget{model: t.name, provider: string(p), spec: spec, endpoint: ep, ownKey: a.ownKey(nil)}, nil
 }
 
 // builtinSpeechAdapter is the client for a built-in provider's speech model.
@@ -249,6 +251,7 @@ func (a *Agent) Transcribe(ctx context.Context, userID uuid.UUID, clip Dictation
 			SpeechProvider: st.provider,
 			AudioSeconds:   seconds,
 			Source:         metering.TurnSourceApp,
+			OwnKey:         st.ownKey,
 		})
 	}
 	return text, nil

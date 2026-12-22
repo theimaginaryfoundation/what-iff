@@ -135,6 +135,7 @@ func (a *Agent) advancedQuotaAllowed(ctx context.Context, userID uuid.UUID, chat
 		Calls:         append([]provider.CallUsage(nil), pending...),
 		CallsReported: true,
 		TurnID:        chatCtx.turnID,
+		OwnKey:        a.ownKey(chatCtx.connection),
 	}
 	u.ReasoningEffort = chatCtx.meteredReasoningEffort()
 	ctx = metering.WithPendingUsage(ctx, u)
