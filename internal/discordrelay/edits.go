@@ -346,13 +346,27 @@ func (s *Service) HandleEdit(ctx context.Context, botID uuid.UUID, botUserID str
 	}
 	// The binding's filters, as for a tag (HandleInbound): someone denied since, or a bot no
 	// longer answered, cannot put new text before the persona through an edit.
-	if (msg.AuthorIsBot && !b.AnswerAgents) || !Allowed(msg.AuthorID, b.AllowUserIDs, b.DenyUserIDs) {
+	answered := func() bool {
+		return (!msg.AuthorIsBot || b.AnswerAgents) && Allowed(msg.AuthorID, b.AllowUserIDs, b.DenyUserIDs)
+	}
+	if msg.AuthorID != "" && !answered() {
 		return
 	}
 	link, err := s.Store.FindInboundDiscordLinkByMessage(ctx, b.ID, msg.ID)
 	if err != nil {
 		s.Logger.Warn("discord relay: find the edited message", zap.String("binding_id", b.ID.String()), zap.Error(err))
 		return
+	}
+	// Discord may leave out what an edit did not change, the author included: the filters then go
+	// by who the message was taken from. One never taken has no author to check, so it is left.
+	if msg.AuthorID == "" {
+		if link == nil {
+			return
+		}
+		msg.AuthorID, msg.AuthorIsBot = link.AuthorID, link.AgentDepth > 0
+		if !answered() {
+			return
+		}
 	}
 	if link != nil {
 		if s.inChat(ctx, *target, link) {

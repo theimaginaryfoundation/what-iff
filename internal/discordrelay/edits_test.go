@@ -441,6 +441,65 @@ func TestAnEditFromSomeoneNoLongerAnsweredIsNotNoted(t *testing.T) {
 	assert.Equal(t, "bob (Discord, #general): hello", h.turns.started()[1].Message.Message)
 }
 
+// Discord may leave the author out of an update: the message's stored author is checked instead.
+func TestAnEditWithoutItsAuthorIsFilteredByWhoSentTheMessage(t *testing.T) {
+	const alice, agent = "alice-id", "agent-id"
+	for name, tc := range map[string]struct {
+		fromBot bool
+		change  func(b *models.DiscordBinding)
+		noted   bool
+	}{
+		"no filters":          {noted: true},
+		"on the allow list":   {change: func(b *models.DiscordBinding) { b.AllowUserIDs = []string{alice} }, noted: true},
+		"off the allow list":  {change: func(b *models.DiscordBinding) { b.AllowUserIDs = []string{"someone-else"} }},
+		"on the deny list":    {change: func(b *models.DiscordBinding) { b.DenyUserIDs = []string{alice} }},
+		"an answered bot":     {fromBot: true, noted: true},
+		"bots off since then": {fromBot: true, change: func(b *models.DiscordBinding) { b.AnswerAgents = false }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t)
+			h.store.mu.Lock()
+			h.target.Binding.AnswerAgents = true
+			h.store.mu.Unlock()
+			first := h.tagFrom(snowflake(time.Now().Add(-time.Minute)), "alice", tc.fromBot)
+			first.AuthorID = alice
+			if tc.fromBot {
+				first.AuthorID = agent
+			}
+			h.svc.HandleInbound(h.ctx, h.target.Bot.ID, testBotUser, first)
+			h.replyToTurn(t, 0, "hi alice")
+
+			if tc.change != nil {
+				h.store.mu.Lock()
+				tc.change(&h.target.Binding)
+				h.store.mu.Unlock()
+			}
+			edited := first
+			edited.AuthorID, edited.AuthorName, edited.AuthorIsBot = "", "", false
+			edited.Content, edited.EditedAt = "<@111> hello again", time.Now()
+			h.svc.HandleEdit(h.ctx, h.target.Bot.ID, testBotUser, edited)
+
+			notes := h.svc.edits.takeNotes(h.target.Binding.ChatID)
+			if !tc.noted {
+				assert.Empty(t, notes)
+				return
+			}
+			require.Len(t, notes, 1)
+			assert.Contains(t, notes[0].text, "alice edited their Discord message")
+			assert.Contains(t, notes[0].text, "hello again")
+		})
+	}
+}
+
+func TestAnEditThatAddsTheTagWithoutItsAuthorIsNotAnswered(t *testing.T) {
+	h := newHarness(t)
+	m := h.tag(snowflake(time.Now().Add(-time.Minute)))
+	m.AuthorID, m.AuthorName, m.EditedAt = "", "", time.Now()
+	h.svc.HandleEdit(h.ctx, h.target.Bot.ID, testBotUser, m)
+	time.Sleep(30 * time.Millisecond)
+	assert.Empty(t, h.turns.started(), "nobody to check against the allow and deny lists")
+}
+
 func TestAnEditMovingTheTagToAnotherBotIsAnsweredByIt(t *testing.T) {
 	h := newHarness(t)
 	other := &models.DiscordBindingTarget{

@@ -20,6 +20,7 @@ It talks to Discord through a small `Discord` interface (REST via discordgo), an
   An edit or delete of a message the relay took (`FindInboundDiscordLinkByMessage`), or a deleted part of a posted reply (`FindOutboundDiscordLinkByPosted`), becomes a relay note at the top of the relay chat's next turn (`withNotes`).
   Notes are kept by chat, and name the bound channel; a link whose message is in another chat (the binding was pointed elsewhere, `ChatMessageInChat`) gives none.
   An edit is noted only when the binding would still answer its author (allow and deny lists, Answer other bots), and nothing is noted while inbound is off.
+  When Discord leaves the author out of an update, the message's stored author (`DiscordMessageLink`) is checked; an edit adding a tag to a message never taken is then not answered.
   A newer note about the same message replaces the older one, and the parts of a split reply give one note.
   An update that repeats a message's edit time (a pin, say) or comes behind a newer edit is no edit (`editState.newEdit`, per bot, kept for 24 hours), and an edit handled after the message's delete is not told.
   A tag still waiting in the queue is answered as it now reads (`editState.seal`), or dropped when deleted or when an edit took the bot's tag out (a reply whose author the update leaves out still counts as tagged, since Discord can't change what a message replies to), and an edit that adds the bot's tag to a message sent in the last 10 minutes, never answered, goes through `HandleInbound`.
