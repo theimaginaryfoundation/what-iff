@@ -47,6 +47,13 @@ func DiscordgoDialer(logger *zap.Logger) Dialer {
 			}
 			on.ChannelRenamed(c.ID, c.Name)
 		})
+		// The bot was renamed (from the Discord tab, or in the developer portal): its old name must
+		// stop starting turns now, not at the next reconnect.
+		session.AddHandler(func(s *discordgo.Session, u *discordgo.UserUpdate) {
+			if u != nil {
+				recordBotUser(s.State, u.User)
+			}
+		})
 		// Every server's channels as they are now, sent when the connection opens: renames made
 		// while it was closed (a deploy, an outage) are recorded here rather than waiting for the
 		// next tag in that channel.
@@ -87,6 +94,19 @@ func classifyClose(err error) error {
 	return err
 }
 
+// recordBotUser puts the bot's own user as it is now in the state cache, where ToInbound reads its
+// username. discordgo sets it when a connection opens and does not follow changes after that.
+func recordBotUser(state *discordgo.State, user *discordgo.User) {
+	if state == nil || user == nil {
+		return
+	}
+	state.Lock()
+	defer state.Unlock()
+	if state.User != nil && state.User.ID == user.ID {
+		state.User = user
+	}
+}
+
 // GuildChannelNames maps a server's channels that can be bound (not threads, which follow their
 // parent) to their current names.
 func GuildChannelNames(g *discordgo.Guild) map[string]string {
@@ -122,8 +142,7 @@ func ToInbound(s *discordgo.Session, m *discordgo.Message) discordrelay.InboundM
 	}
 	// The names the bot goes by here, for the name trigger: its username, and its nickname in
 	// this server when it has one, both from the state cache (no call to Discord).
-	// The state is read under its lock: a reconnect replaces it. Its username does not follow a
-	// rename until the bot reconnects, so the relay adds the username stored at the last sync.
+	// The state is read under its lock: a reconnect or a rename (recordBotUser) replaces the user.
 	if s != nil && s.State != nil {
 		s.State.RLock()
 		var botID, username string

@@ -431,8 +431,8 @@ func (d *Datastore) FindDiscordBindingTarget(ctx context.Context, botID uuid.UUI
 }
 
 // DiscordBotNames are the stored names a bot answers to for the relay's name trigger: its
-// persona's name and its Discord username as last synced (the gateway's state cache does not see
-// a username change until the bot reconnects).
+// persona's name and its Discord username as last synced. The gateway adds
+// the names it knows from Discord itself (InboundMessage.BotNames).
 func (d *Datastore) DiscordBotNames(ctx context.Context, botID uuid.UUID) ([]string, error) {
 	row, err := d.dbClient.DiscordBot.Get(ctx, botID)
 	if err != nil {

@@ -12,6 +12,7 @@ Holds one Discord Gateway (websocket) connection per active bot, on exactly one 
   Close 4004 (authentication failed) marks it `invalid_token` and 4014 (disallowed intents: Message Content switched off in the Developer Portal) marks it `intent_disabled`, each with the reason the owner is shown.
   Either takes the bot off the active list, so it is not redialled every reconcile; other dial errors leave it active for the next one.
 - **`DiscordgoDialer`:** opens a discordgo session with the guild and guild-message intents (plus Message Content when the application has it) and converts each `MESSAGE_CREATE` with `ToInbound`, resolving a Discord thread to its parent channel and carrying the bound channel's current name and the bot's own names (username, server nickname; `BotNames`) from the state cache.
+  A renamed bot (`USER_UPDATE`) replaces the user in the state cache (`recordBotUser`), which discordgo does not do itself, so its old username stops matching the name trigger without a reconnect.
   A renamed channel (`CHANNEL_UPDATE`, not threads) goes to `Sink.ChannelRenamed` (ADR 0x031), and each server's channels at connect (`GUILD_CREATE`, mapped by `GuildChannelNames`) to `Sink.ChannelsSeen`, so renames made while no connection was open are picked up (what-iff#353).
 - **`Handlers`:** a connection's callbacks (`Message`, `ChannelRenamed`, `ChannelsSeen`), which the `Dialer` receives.
   `Bot` carries its `OwnerID` so the sink can read the owner's bindings.
