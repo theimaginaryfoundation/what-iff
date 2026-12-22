@@ -54,6 +54,7 @@ func TestAViewSavedUnattendedMayOnlyRead(t *testing.T) {
 	_, call := callMCPTool(t, srv.URL, "show_weather", false)
 	require.NotNil(t, call.App)
 	assert.True(t, call.App.Unattended)
+	assert.False(t, openedMCPApp([]*models.ToolCall{call}), "no form waits in it, so a reply that says nothing still fails the turn")
 	assert.Contains(t, call.ToolOutput, `"temperature":55`, "the model can read what the view shows")
 	_, err := a.callToolForApp(ctx, server, call.App, "show_weather", nil)
 	require.NoError(t, err)

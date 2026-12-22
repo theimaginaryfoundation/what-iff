@@ -102,3 +102,38 @@ func TestAFormIsNotKeptWhenNobodyIsWatching(t *testing.T) {
 	assert.Nil(t, call.App)
 	assert.Contains(t, call.ToolError, mcpclient.ViewNotShownNote)
 }
+
+// A reply that was only a form stays in the history, so the next turn knows it was shown and what
+// the person did in it. One with neither text nor a view stays out.
+func TestTheNextTurnKnowsWhatHappenedInASilentForm(t *testing.T) {
+	_, form := callMCPTool(t, formServer(t).URL, "issue_write", true)
+	form.App.ModelContext = json.RawMessage(`{"content":[{"type":"text","text":"Created issue 42"}]}`)
+	chat := &models.Chat{ID: uuid.New(), UserID: uuid.New()}
+
+	nextTurn := func(call *models.ToolCall) string {
+		b := testMessageContextBuilder(t)
+		b.recentMessagesOverride = func(context.Context, uuid.UUID, uuid.UUID, int, models.ChatMessageFilters) []*models.ChatMessage {
+			return []*models.ChatMessage{ // newest first, as the datastore lists them
+				{ID: uuid.New(), Origin: models.MessageOriginAssistant, ToolCalls: []*models.ToolCall{call}},
+				{ID: uuid.New(), Origin: models.MessageOriginUser, Message: "file an issue"},
+			}
+		}
+		mc, _, _, err := b.buildHistoryContext(context.Background(), chat.UserID, chat, contextBudget{HistoryPageSize: 20}, nil, false, false, "", "")
+		require.NoError(t, err)
+		var all []string
+		for _, s := range mc.Segments {
+			if s.Kind == provider.SegmentKindHistoryTurn {
+				assert.NotEmpty(t, strings.TrimSpace(s.Content), "an empty reply is never replayed as a turn")
+			}
+			all = append(all, s.Content)
+		}
+		return strings.Join(all, "\n")
+	}
+
+	got := nextTurn(form)
+	assert.Contains(t, got, "Created issue 42")
+	assert.Contains(t, got, historyToolCallsNotePrefix, "and that the tool was called")
+
+	form.App = nil
+	assert.NotContains(t, nextTurn(form), historyToolCallsNotePrefix)
+}

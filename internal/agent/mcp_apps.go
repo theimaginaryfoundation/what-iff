@@ -40,8 +40,15 @@ func (c *chatContext) takeMCPApp(toolUseID string) *models.ToolCallApp {
 	return app
 }
 
-// openedMCPApp reports whether any of the calls has an MCP App to show under the reply.
+// openedMCPApp reports whether any of the calls showed an MCP App to a person who was watching, so
+// a turn that says nothing else still answered them. A view kept from an unattended turn doesn't
+// count: no form waits in it, and an empty reply there is a turn that stopped early.
 func openedMCPApp(calls []*models.ToolCall) bool {
+	return slices.ContainsFunc(calls, func(tc *models.ToolCall) bool { return tc != nil && tc.App != nil && !tc.App.Unattended })
+}
+
+// hasMCPApp reports whether any of the calls saved an MCP App, whoever was watching.
+func hasMCPApp(calls []*models.ToolCall) bool {
 	return slices.ContainsFunc(calls, func(tc *models.ToolCall) bool { return tc != nil && tc.App != nil })
 }
 
