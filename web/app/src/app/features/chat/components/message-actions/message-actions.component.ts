@@ -1,5 +1,18 @@
 import { DOCUMENT } from '@angular/common';
-import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, afterRenderEffect, computed, effect, inject, input, output, signal, viewChild } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  DestroyRef,
+  ElementRef,
+  afterRenderEffect,
+  computed,
+  effect,
+  inject,
+  input,
+  output,
+  signal,
+  viewChild,
+} from '@angular/core';
 
 import { ChatMessage } from '../../../../core/models/message.model';
 import { SpeechPlayerService } from '../../../../core/services/speech-player.service';
@@ -16,11 +29,6 @@ import { IconButtonComponent } from '../../../../shared/ui/icon-button/icon-butt
 import { speechChunks, toSpokenText } from '../../helpers/browser-speech.helpers';
 import { TooltipDirective } from '../../../../shared/ui/tooltip/tooltip.directive';
 
-/**
- * The icon row under a message: copy, read aloud, bookmark, context, fork and a "…" menu with the
- * message's date, model and re-run. Read-aloud is handled here (the personality's voice when it has
- * one, else the browser's speech synthesis); every other action is emitted to the parent.
- */
 let nextPanelId = 0;
 
 const MONTHS = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
@@ -37,6 +45,12 @@ export function formatStamp(iso: string, now: Date = new Date()): string {
   return `${MONTHS[d.getMonth()]} ${d.getDate()}${year}  ${hour}:${String(d.getMinutes()).padStart(2, '0')} ${d.getHours() < 12 ? 'AM' : 'PM'}`;
 }
 
+/**
+ * The row under a message. Every message gets its date, copy and bookmark; a reply also gets read
+ * aloud, context and a "…" menu with the model, mode, fork and re-run. Read-aloud is handled here
+ * (the personality's voice when it has one, else the browser's speech synthesis); every other action
+ * is emitted to the parent.
+ */
 @Component({
   selector: 'app-message-actions',
   standalone: true,
@@ -56,14 +70,19 @@ export function formatStamp(iso: string, now: Date = new Date()): string {
       class="bubble__meta"
       role="toolbar"
       aria-label="Message actions"
-      [class.bubble__meta--assistant]="message().origin === 'Assistant'"
+      [class.bubble__meta--assistant]="isAssistant()"
       (keydown)="onToolbarKeydown($event)"
       (focusin)="onToolbarFocus($event)"
     >
-      @if (isAssistant()) {
-        <time class="bubble__stamp" [attr.datetime]="message().sent_at">{{ stamp() }}</time>
-      }
-      <ui-icon-button class="action bubble__copy" size="xs" ariaLabel="Copy" uiTooltip="Copy" [tabIndex]="tab('bubble__copy')" (activate)="copy.emit(message())">
+      <time class="bubble__stamp" [attr.datetime]="message().sent_at">{{ stamp() }}</time>
+      <ui-icon-button
+        class="action bubble__copy"
+        size="xs"
+        ariaLabel="Copy"
+        uiTooltip="Copy"
+        [tabIndex]="tab('bubble__copy')"
+        (activate)="copy.emit(message())"
+      >
         <ui-copy-icon />
       </ui-icon-button>
       @if (canSpeak()) {
@@ -103,159 +122,214 @@ export function formatStamp(iso: string, now: Date = new Date()): string {
           <ui-layers-icon />
         </ui-icon-button>
       }
-      <span
-        class="more"
-        (pointerenter)="onPointerEnter($event)"
-        (pointerleave)="hovering.set(false)"
-        (focusout)="onFocusOut($event)"
-        (keydown.escape)="dismiss()"
-      >
-        <ui-icon-button
-          class="action bubble__more"
-          size="xs"
-          ariaLabel="More options"
-          [expanded]="menuOpen()"
-          [controls]="panelId"
-          [tabIndex]="tab('bubble__more')"
-          (activate)="toggleMenu()"
+      @if (isAssistant()) {
+        <span
+          class="more"
+          (pointerenter)="onPointerEnter($event)"
+          (pointerleave)="hovering.set(false)"
+          (focusout)="onFocusOut($event)"
+          (keydown.escape)="dismiss()"
         >
-          <ui-more-horizontal-icon />
-        </ui-icon-button>
-        @if (menuOpen()) {
-          <div class="more__anchor" [class.more__anchor--end]="alignEnd()" [class.more__anchor--below]="openBelow()" [style.transform]="shiftX() ? 'translateX(' + shiftX() + 'px)' : null">
-            <div #panel class="more__panel" role="group" aria-label="Message details" [id]="panelId" [style.max-height.px]="maxHeight()">
-              @if (!isAssistant()) {
-                <time class="bubble__timestamp" [attr.datetime]="message().sent_at">{{ stamp() }}</time>
-              }
-              @if (model() || mode()) {
-                <dl class="more__details">
-                  @if (model(); as value) {
-                    <dt>Model</dt>
-                    <dd class="bubble__model">{{ value }}</dd>
-                  }
-                  @if (mode(); as value) {
-                    <dt>Mode</dt>
-                    <dd class="bubble__mode">{{ value }}</dd>
-                  }
-                </dl>
-              }
-              @if (threadActions()) {
-                <button type="button" class="more__item bubble__fork" (click)="onFork()">
-                  <ui-fork-icon [size]="14" />
-                  <span>Fork thread from here</span>
-                </button>
-              }
-              @if (threadActions() && isAssistant()) {
-                <button type="button" class="more__item bubble__rerun" (click)="onRerun()">
-                  <ui-refresh-icon [size]="14" />
-                  <span>Re-run</span>
-                </button>
-              }
+          <ui-icon-button
+            class="action bubble__more"
+            size="xs"
+            ariaLabel="More options"
+            [expanded]="menuOpen()"
+            [controls]="panelId"
+            [tabIndex]="tab('bubble__more')"
+            (activate)="toggleMenu()"
+          >
+            <ui-more-horizontal-icon />
+          </ui-icon-button>
+          @if (menuOpen()) {
+            <div
+              class="more__anchor"
+              [class.more__anchor--end]="alignEnd()"
+              [class.more__anchor--below]="openBelow()"
+              [style.transform]="shiftX() ? 'translateX(' + shiftX() + 'px)' : null"
+            >
+              <div #panel class="more__panel" role="group" aria-label="Message details" [id]="panelId" [style.max-height.px]="maxHeight()">
+                @if (model() || mode()) {
+                  <dl class="more__details">
+                    @if (model(); as value) {
+                      <dt>Model</dt>
+                      <dd class="bubble__model">{{ value }}</dd>
+                    }
+                    @if (mode(); as value) {
+                      <dt>Mode</dt>
+                      <dd class="bubble__mode">{{ value }}</dd>
+                    }
+                  </dl>
+                }
+                @if (threadActions()) {
+                  <button type="button" class="more__item bubble__fork" (click)="onFork()">
+                    <ui-fork-icon [size]="14" />
+                    <span>Fork thread from here</span>
+                  </button>
+                  <button type="button" class="more__item bubble__rerun" (click)="onRerun()">
+                    <ui-refresh-icon [size]="14" />
+                    <span>Re-run</span>
+                  </button>
+                }
+              </div>
             </div>
-          </div>
-        }
-      </span>
+          }
+        </span>
+      }
     </div>
   `,
-  styles: [`
-    :host { display: block; }
+  styles: [
+    `
+      :host {
+        display: block;
+      }
 
-    .bubble__meta {
-      align-items: center;
-      display: flex;
-      gap: 0.25rem;
-      flex-wrap: wrap;
-      min-height: calc(var(--message-actions-row, 2rem) - var(--message-actions-gap, 0.25rem));
-      width: 100%;
-    }
+      .bubble__meta {
+        align-items: center;
+        display: flex;
+        gap: 0.25rem;
+        flex-wrap: wrap;
+        min-height: calc(var(--message-actions-row, 2rem) - var(--message-actions-gap, 0.25rem));
+        width: 100%;
+      }
 
-    /* Touch buttons are 36px wide already, so no gap between them; a very narrow phone wraps the row
+      /* Touch buttons are 36px wide already, so no gap between them; a very narrow phone wraps the row
        instead of letting it run past the bubble. */
-    @media (pointer: coarse) {
-      .bubble__meta { gap: 0; }
-    }
+      @media (pointer: coarse) {
+        .bubble__meta {
+          gap: 0;
+        }
+      }
 
-    /* Date of an agent reply: first in the row, secondary text, never a Tab stop. */
-    .bubble__stamp {
-      color: var(--color-text-secondary);
-      font-size: 0.6875rem;
-      font-variant-numeric: tabular-nums;
-      margin-right: 0.25rem;
-      white-space: pre;
-    }
+      /* Date of the message: first in the row, secondary text, never a Tab stop. */
+      .bubble__stamp {
+        color: var(--color-text-secondary);
+        font-size: 0.6875rem;
+        font-variant-numeric: tabular-nums;
+        margin-right: 0.25rem;
+        white-space: pre;
+      }
 
-    .action--on ui-volume-icon { color: var(--color-accent); }
+      /* On a reply the date and the icons share one spot: the date sits over the start of the row. */
+      .bubble__meta--assistant {
+        position: relative;
+      }
 
-    /* The icon, not the button, carries the colour, so hover and focus styles don't override it. */
-    .bubble__bookmark--active ui-bookmark-icon { color: var(--bookmark-gold); }
+      .bubble__meta--assistant .bubble__stamp {
+        left: 0;
+        position: absolute;
+        top: 50%;
+        transform: translateY(-50%);
+        visibility: var(--stamp-visibility, visible);
+      }
 
-    .more { display: inline-flex; position: relative; }
+      .bubble__meta--assistant > .action,
+      .bubble__meta--assistant > .more {
+        opacity: var(--icons-opacity, 1);
+        pointer-events: var(--icons-events, auto);
+        transition: opacity 150ms ease;
+      }
 
-    /* Padding rather than a margin, so the pointer can travel from the button to the panel. */
-    .more__anchor {
-      bottom: 100%;
-      left: 0;
-      padding-bottom: 2px;
-      position: absolute;
-      z-index: 20;
-    }
+      /* An open menu keeps its button and panel up, wherever the pointer has gone. */
+      .bubble__meta--assistant > .more:has(.more__anchor) {
+        opacity: 1;
+        pointer-events: auto;
+      }
 
-    /* Used only when opening rightward would run off the screen. */
-    .more__anchor--end { left: auto; right: 0; }
+      .action--on ui-volume-icon {
+        color: var(--color-accent);
+      }
 
-    /* Used only when opening upward would run off the top of the list. */
-    .more__anchor--below { bottom: auto; padding-bottom: 0; padding-top: 2px; top: 100%; }
+      /* The icon, not the button, carries the colour, so hover and focus styles don't override it. */
+      .bubble__bookmark--active ui-bookmark-icon {
+        color: var(--bookmark-gold);
+      }
 
-    .more__panel {
-      background: var(--color-surface-elevated);
-      border: 1px solid var(--color-border-base);
-      border-radius: 0.6rem;
-      box-shadow:
-        0 1px 3px color-mix(in srgb, black 35%, transparent),
-        0 8px 24px color-mix(in srgb, black 40%, transparent);
-      color: var(--color-text-secondary);
-      display: grid;
-      font-size: 0.75rem;
-      gap: 0.3rem;
-      max-width: min(24rem, calc(100vw - 1rem));
-      overflow-y: auto;
-      width: max-content;
-      padding: 0.5rem 0.65rem;
-    }
+      .more {
+        display: inline-flex;
+        position: relative;
+      }
 
-    .bubble__timestamp { white-space: pre; }
+      /* Padding rather than a margin, so the pointer can travel from the button to the panel. */
+      .more__anchor {
+        bottom: 100%;
+        left: 0;
+        padding-bottom: 2px;
+        position: absolute;
+        z-index: 20;
+      }
 
-    .more__details {
-      column-gap: 0.75rem;
-      display: grid;
-      grid-template-columns: auto minmax(0, 1fr);
-      margin: 0;
-      row-gap: 0.25rem;
-    }
-    .more__details dt { color: var(--color-text-muted); font-size: 0.6875rem; }
-    .more__details dd {
-      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-      font-size: 0.6875rem;
-      margin: 0;
-      overflow-wrap: anywhere;
-    }
+      /* Used only when opening rightward would run off the screen. */
+      .more__anchor--end {
+        left: auto;
+        right: 0;
+      }
 
-    .more__item {
-      align-items: center;
-      background: transparent;
-      border: 0;
-      border-top: 1px solid var(--color-border-base);
-      color: var(--color-text-primary);
-      cursor: pointer;
-      display: flex;
-      gap: 0.4rem;
-      padding-top: 0.4rem;
-      text-align: left;
-    }
-    .more__item:hover,
-    .more__item:focus-visible { color: var(--color-accent); }
-    .more__item:focus-visible { outline: 2px solid var(--color-focus-ring); outline-offset: 2px; }
-  `],
+      /* Used only when opening upward would run off the top of the list. */
+      .more__anchor--below {
+        bottom: auto;
+        padding-bottom: 0;
+        padding-top: 2px;
+        top: 100%;
+      }
+
+      .more__panel {
+        background: var(--color-surface-elevated);
+        border: 1px solid var(--color-border-base);
+        border-radius: 0.6rem;
+        box-shadow:
+          0 1px 3px color-mix(in srgb, black 35%, transparent),
+          0 8px 24px color-mix(in srgb, black 40%, transparent);
+        color: var(--color-text-secondary);
+        display: grid;
+        font-size: 0.75rem;
+        gap: 0.3rem;
+        max-width: min(24rem, calc(100vw - 1rem));
+        overflow-y: auto;
+        width: max-content;
+        padding: 0.5rem 0.65rem;
+      }
+
+      .more__details {
+        column-gap: 0.75rem;
+        display: grid;
+        grid-template-columns: auto minmax(0, 1fr);
+        margin: 0;
+        row-gap: 0.25rem;
+      }
+      .more__details dt {
+        color: var(--color-text-muted);
+        font-size: 0.6875rem;
+      }
+      .more__details dd {
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 0.6875rem;
+        margin: 0;
+        overflow-wrap: anywhere;
+      }
+
+      .more__item {
+        align-items: center;
+        background: transparent;
+        border: 0;
+        border-top: 1px solid var(--color-border-base);
+        color: var(--color-text-primary);
+        cursor: pointer;
+        display: flex;
+        gap: 0.4rem;
+        padding-top: 0.4rem;
+        text-align: left;
+      }
+      .more__item:hover,
+      .more__item:focus-visible {
+        color: var(--color-accent);
+      }
+      .more__item:focus-visible {
+        outline: 2px solid var(--color-focus-ring);
+        outline-offset: 2px;
+      }
+    `,
+  ],
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class MessageActionsComponent {
@@ -303,18 +377,17 @@ export class MessageActionsComponent {
   private readonly browserSpeaking = signal(false);
   private speechRun = 0;
   private appliedShift = 0;
+  readonly isAssistant = computed(() => this.message().origin === 'Assistant');
   /** A voiced personality reads from the server; otherwise the browser's own voice reads it. */
   private readonly serverVoice = computed(() => this.player.chatHasVoice(this.message().chat_id));
   /** Reading aloud is for replies; the person's own messages have no Voice button. */
-  readonly canSpeak = computed(() => this.message().origin === 'Assistant' && (this.serverVoice() || !!this.view?.speechSynthesis));
+  readonly canSpeak = computed(() => this.isAssistant() && (this.serverVoice() || !!this.view?.speechSynthesis));
   readonly speaking = computed(() =>
     this.serverVoice()
       ? this.player.loading() === this.message().id || this.player.playing() === this.message().id
       : this.browserSpeaking(),
   );
-  readonly isAssistant = computed(() => this.message().origin === 'Assistant');
   readonly stamp = computed(() => formatStamp(this.message().sent_at));
-
 
   constructor() {
     // Keep the whole panel on screen. It opens upward and rightward from the button; where that would

@@ -21,6 +21,11 @@ interface AssistantVisual {
   standalone: true,
   imports: [CommonModule, AuthImagePipe, MessageBubbleComponent, TooltipDirective],
   template: `
+    <ng-template #popoutExpression>
+      @if (expressionKeySnippet(); as exprKey) {
+        <span class="message-group__avatar-popout-expression">{{ exprKey }}</span>
+      }
+    </ng-template>
     <section
       class="message-group"
       [class.message-group--user]="origin() === 'User'"
@@ -61,52 +66,40 @@ interface AssistantVisual {
                   <img [src]="resolvedExpr" alt="" />
                   <span class="message-group__avatar-popout-label">
                     {{ assistantLabel() }}
-                    @if (expressionKeySnippet(); as exprKey) {
-                      <span class="message-group__avatar-popout-expression">{{ exprKey }}</span>
-                    }
+                    <ng-container [ngTemplateOutlet]="popoutExpression" />
                   </span>
                 } @else {
                   <span class="message-group__avatar-popout-fallback">
                     <span class="message-group__avatar-popout-initials">{{ assistantInitials() }}</span>
                     <span class="message-group__avatar-popout-fallback-name">{{ assistantLabel() }}</span>
-                    @if (expressionKeySnippet(); as exprKey) {
-                      <span class="message-group__avatar-popout-expression">{{ exprKey }}</span>
-                    }
+                    <ng-container [ngTemplateOutlet]="popoutExpression" />
                   </span>
                 }
               } @else if (assistantThumbnail(); as thumbnail) {
                 <img [src]="'data:image/jpeg;base64,' + thumbnail" alt="" />
                 <span class="message-group__avatar-popout-label">
-                    {{ assistantLabel() }}
-                    @if (expressionKeySnippet(); as exprKey) {
-                      <span class="message-group__avatar-popout-expression">{{ exprKey }}</span>
-                    }
-                  </span>
+                  {{ assistantLabel() }}
+                  <ng-container [ngTemplateOutlet]="popoutExpression" />
+                </span>
               } @else if (assistantAvatarUrl(); as avatarUrl) {
                 @if (avatarUrl | authImage | async; as resolvedAvatarUrl) {
                   <img [src]="resolvedAvatarUrl" alt="" />
                   <span class="message-group__avatar-popout-label">
                     {{ assistantLabel() }}
-                    @if (expressionKeySnippet(); as exprKey) {
-                      <span class="message-group__avatar-popout-expression">{{ exprKey }}</span>
-                    }
+                    <ng-container [ngTemplateOutlet]="popoutExpression" />
                   </span>
                 } @else {
                   <span class="message-group__avatar-popout-fallback">
                     <span class="message-group__avatar-popout-initials">{{ assistantInitials() }}</span>
                     <span class="message-group__avatar-popout-fallback-name">{{ assistantLabel() }}</span>
-                    @if (expressionKeySnippet(); as exprKey) {
-                      <span class="message-group__avatar-popout-expression">{{ exprKey }}</span>
-                    }
+                    <ng-container [ngTemplateOutlet]="popoutExpression" />
                   </span>
                 }
               } @else {
                 <span class="message-group__avatar-popout-fallback">
                   <span class="message-group__avatar-popout-initials">{{ assistantInitials() }}</span>
                   <span class="message-group__avatar-popout-fallback-name">{{ assistantLabel() }}</span>
-                    @if (expressionKeySnippet(); as exprKey) {
-                      <span class="message-group__avatar-popout-expression">{{ exprKey }}</span>
-                    }
+                  <ng-container [ngTemplateOutlet]="popoutExpression" />
                 </span>
               }
             </span>
@@ -211,6 +204,7 @@ interface AssistantVisual {
      * design did), so it scales down with a smaller avatar on a phone. A hang past the row's height
      * leaves it flush with the row's bottom, which is where it sits on touch screens.
      */
+
     /* The avatar keeps its original 6.875 x 9.125 proportions at every size: width follows height. */
     .message-group {
       --avatar-h: 9.125rem;
@@ -440,23 +434,13 @@ interface AssistantVisual {
         gap: 0.5rem;
       }
 
-      .message-group__avatar-column {
-        flex: 0 0 var(--avatar-w);
-      }
-
-      .message-group__avatar {
-        flex: 0 0 var(--avatar-w);
-      }
-
       .message-group__avatar-main {
         border-radius: 0.5rem;
         font-size: clamp(0.875rem, 3.5vw, 1.25rem);
-        width: var(--avatar-w);
       }
 
       .message-group__expression-key {
         font-size: 0.5rem;
-        max-width: var(--avatar-w);
       }
 
       .message-group__items {
@@ -473,21 +457,8 @@ interface AssistantVisual {
         --avatar-h: clamp(2.75rem, 32vw, 4.25rem);
       }
 
-      .message-group__avatar-column {
-        flex: 0 0 var(--avatar-w);
-      }
-
-      .message-group__avatar {
-        flex: 0 0 var(--avatar-w);
-      }
-
       .message-group__avatar-main {
         font-size: 0.75rem;
-        width: var(--avatar-w);
-      }
-
-      .message-group__expression-key {
-        max-width: var(--avatar-w);
       }
     }
   `],

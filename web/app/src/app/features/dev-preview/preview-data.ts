@@ -77,38 +77,52 @@ export const FIRST_THREAD_ID = threadId(1);
 
 export function createPreviewThreads(): PreviewThread[] {
   return [
-    buildThread(threadId(1), 'Planning a week in Kyoto', 14, { is_favorite: true, tags: ['travel'] }, [
+    buildThread(
+      threadId(1),
+      'Planning a week in Kyoto',
+      14,
+      { is_favorite: true, tags: ['travel'] },
       [
-        'I have seven days in Kyoto in early April. Where do I start?',
-        'Group your days by area so you are not crossing the city twice:\n\n1. **Higashiyama** for temples and old streets\n2. **Arashiyama** for the bamboo grove and river\n3. **Fushimi** for the shrine gates',
+        [
+          'I have seven days in Kyoto in early April. Where do I start?',
+          'Group your days by area so you are not crossing the city twice:\n\n1. **Higashiyama** for temples and old streets\n2. **Arashiyama** for the bamboo grove and river\n3. **Fushimi** for the shrine gates',
+        ],
+        [
+          'I hate crowds. Any way around them?',
+          'Go early. Fushimi Inari is open all night, so a **6am** start gets you the lower gates almost to yourself.',
+        ],
+        [
+          'Is a day trip to Nara worth it?',
+          'Yes, if you can spare one day. It is under an hour by train, and the park and Todai-ji fit comfortably before mid-afternoon.',
+        ],
+        [
+          'Great, draft day one for me.',
+          '**Day one, Higashiyama**\n\n- 7:00 Kiyomizu-dera\n- 9:30 Sannenzaka and Ninenzaka\n- 12:00 Lunch near Yasaka Shrine\n- 15:00 Philosopher’s Path',
+        ],
       ],
+      [2, 8],
+    ),
+    buildThread(
+      threadId(2),
+      'Debugging a slow SQL query',
+      15,
+      { tags: ['work', 'sql'], unread_count: 1 },
       [
-        'I hate crowds. Any way around them?',
-        'Go early. Fushimi Inari is open all night, so a **6am** start gets you the lower gates almost to yourself.',
+        [
+          'This query takes 8 seconds on 2M rows. What should I check first?',
+          'Run it with `EXPLAIN (ANALYZE, BUFFERS)` and look for a sequential scan on the large table.',
+        ],
+        [
+          'It is scanning `orders` sequentially. I filter on customer_id and created_at.',
+          'Add a composite index, equality column first:\n\n```sql\nCREATE INDEX CONCURRENTLY idx_orders_customer_created\n  ON orders (customer_id, created_at);\n```',
+        ],
+        [
+          'Down to 40ms. Why does column order matter?',
+          'The index is sorted by `customer_id`, then `created_at`. An equality match narrows to one contiguous block, and the date range is read in order inside it.',
+        ],
       ],
-      [
-        'Is a day trip to Nara worth it?',
-        'Yes, if you can spare one day. It is under an hour by train, and the park and Todai-ji fit comfortably before mid-afternoon.',
-      ],
-      [
-        'Great, draft day one for me.',
-        '**Day one, Higashiyama**\n\n- 7:00 Kiyomizu-dera\n- 9:30 Sannenzaka and Ninenzaka\n- 12:00 Lunch near Yasaka Shrine\n- 15:00 Philosopher’s Path',
-      ],
-    ], [2, 8]),
-    buildThread(threadId(2), 'Debugging a slow SQL query', 15, { tags: ['work', 'sql'], unread_count: 1 }, [
-      [
-        'This query takes 8 seconds on 2M rows. What should I check first?',
-        'Run it with `EXPLAIN (ANALYZE, BUFFERS)` and look for a sequential scan on the large table.',
-      ],
-      [
-        'It is scanning `orders` sequentially. I filter on customer_id and created_at.',
-        'Add a composite index, equality column first:\n\n```sql\nCREATE INDEX CONCURRENTLY idx_orders_customer_created\n  ON orders (customer_id, created_at);\n```',
-      ],
-      [
-        'Down to 40ms. Why does column order matter?',
-        'The index is sorted by `customer_id`, then `created_at`. An equality match narrows to one contiguous block, and the date range is read in order inside it.',
-      ],
-    ], [4]),
+      [4],
+    ),
     buildThread(threadId(3), 'Short story: the lighthouse keeper', 16, { tags: ['writing'] }, [
       [
         'Give me an opening line about a lighthouse keeper who never sees the sea.',
@@ -122,14 +136,8 @@ export function createPreviewThreads(): PreviewThread[] {
         'I love that. What does she do when it lifts?',
         'She looks for a long while, then turns the lamp on in broad daylight, so the ships know she can finally see them too.',
       ],
-      [
-        'Suggest a title.',
-        'Three options:\n\n- **Clear Weather**\n- **The Lamp in Daylight**\n- **Thirty-One Years of Fog**',
-      ],
-      [
-        'The second one.',
-        '**The Lamp in Daylight** it is. Want me to outline the middle section next?',
-      ],
+      ['Suggest a title.', 'Three options:\n\n- **Clear Weather**\n- **The Lamp in Daylight**\n- **Thirty-One Years of Fog**'],
+      ['The second one.', '**The Lamp in Daylight** it is. Want me to outline the middle section next?'],
     ]),
   ];
 }

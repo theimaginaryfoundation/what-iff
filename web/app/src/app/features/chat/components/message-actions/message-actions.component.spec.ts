@@ -8,7 +8,14 @@ import { ChatMessage } from '../../../../core/models/message.model';
 import { SpeechPlayerService } from '../../../../core/services/speech-player.service';
 
 function message(patch: Partial<ChatMessage> = {}): ChatMessage {
-  return { id: 'm1', chat_id: 'c1', message: 'Hello there. Second sentence.', origin: 'Assistant', sent_at: '2026-01-01T12:00:00Z', ...patch };
+  return {
+    id: 'm1',
+    chat_id: 'c1',
+    message: 'Hello there. Second sentence.',
+    origin: 'Assistant',
+    sent_at: '2026-01-01T12:00:00Z',
+    ...patch,
+  };
 }
 
 describe('MessageActionsComponent', () => {
@@ -44,12 +51,18 @@ describe('MessageActionsComponent', () => {
       expect(root().querySelector('.bubble__meta .bubble__fork')).toBeNull();
     });
 
-    it('shows the date first on a reply, and not on a message you wrote', () => {
-      render();
-      expect(root().querySelector('.bubble__meta')?.firstElementChild?.matches('time.bubble__stamp')).toBe(true);
-      expect(root().querySelector('.bubble__stamp')?.getAttribute('datetime')).toBe('2026-01-01T12:00:00Z');
-      render({ message: message({ origin: 'User' }) });
-      expect(root().querySelector('.bubble__stamp')).toBeNull();
+    it('shows the date first, on replies and on your own messages', () => {
+      for (const origin of ['Assistant', 'User'] as const) {
+        render({ message: message({ origin }) });
+        expect(root().querySelector('.bubble__meta')?.firstElementChild?.matches('time.bubble__stamp')).toBe(true);
+        expect(root().querySelector('.bubble__stamp')?.getAttribute('datetime')).toBe('2026-01-01T12:00:00Z');
+      }
+    });
+
+    it('gives a message you wrote only Copy and Bookmark, with no menu or Fork', () => {
+      render({ message: message({ origin: 'User' }), threadActions: true });
+      const names = Array.from(root().querySelectorAll('.bubble__meta button'), el => el.getAttribute('aria-label'));
+      expect(names).toEqual(['Copy', 'Bookmark this message']);
     });
 
     it('names the bookmark button by what it will do, without a second pressed state', () => {
@@ -71,7 +84,8 @@ describe('MessageActionsComponent', () => {
   });
 
   describe('keyboard', () => {
-    const key = (el: HTMLElement, name: string) => el.dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true }));
+    const key = (el: HTMLElement, name: string) =>
+      el.dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true }));
 
     it('has a single Tab stop, which follows focus', () => {
       render({ threadActions: true });
@@ -161,7 +175,9 @@ describe('MessageActionsComponent', () => {
     it('stays closed after Escape until the mouse comes back', () => {
       render();
       pointerenter('mouse');
-      root().querySelector('.more')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      root()
+        .querySelector('.more')!
+        .dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
       fixture.detectChanges();
       expect(panel()).toBeNull();
       pointerenter('mouse');
@@ -189,32 +205,16 @@ describe('MessageActionsComponent', () => {
       expect(panel()).toBeNull();
     });
 
-    it('offers Fork in the menu on any message, and closes after using it', () => {
-      for (const origin of ['Assistant', 'User'] as const) {
-        render({ message: message({ origin }), threadActions: true });
-        const fork = vi.fn();
-        fixture.componentInstance.fork.subscribe(fork);
-        button('bubble__more').click();
-        fixture.detectChanges();
-        (root().querySelector('.bubble__fork') as HTMLButtonElement).click();
-        fixture.detectChanges();
-        expect(fork).toHaveBeenCalledOnce();
-        expect(panel()).toBeNull();
-      }
-    });
-
-    it('keeps the date in the menu for a message you wrote', () => {
-      render({ message: message({ origin: 'User' }) });
+    it('offers Fork in the menu on a reply, and closes after using it', () => {
+      render({ threadActions: true });
+      const fork = vi.fn();
+      fixture.componentInstance.fork.subscribe(fork);
       button('bubble__more').click();
       fixture.detectChanges();
-      expect(root().querySelector('.bubble__timestamp')).not.toBeNull();
-    });
-
-    it('has no Re-run on a message you wrote', () => {
-      render({ message: message({ origin: 'User' }), threadActions: true });
-      button('bubble__more').click();
+      (root().querySelector('.bubble__fork') as HTMLButtonElement).click();
       fixture.detectChanges();
-      expect(root().querySelector('.bubble__rerun')).toBeNull();
+      expect(fork).toHaveBeenCalledOnce();
+      expect(panel()).toBeNull();
     });
   });
 

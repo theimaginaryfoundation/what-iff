@@ -169,7 +169,7 @@ A few things to keep in mind: models have different personalities of their own, 
 
 ## <a id="see-it"></a>See Exactly What It Sees
 
-Curious what went into a reply? Select **Context** under any of your personality's replies (or the layers icon on the right) to open the **Turn context** view. It shows how big that reply's briefing was, and how much of it came from each piece: the system prompt, the summary, the scratchpad, memories, history, tools and your message.
+Curious what went into a reply? Hover over any of your personality's replies (on a phone, tap it) and select the layers button, **Context** (or the layers icon on the right), to open the **Turn context** view. It shows how big that reply's briefing was, and how much of it came from each piece: the system prompt, the summary, the scratchpad, memories, history, tools and your message.
 
 ![The Context tab showing Turn context: 14,820 of 30,000 tokens, 49 percent full, broken down into Tool definitions, History, System prompt, Memories, Checkpoint summary, Scratchpad and Your message](images/memory-and-context/context-xray@2x.png)
 *The Turn context view breaks a reply's briefing down, piece by piece.*

@@ -6,7 +6,11 @@ import { TapRevealDirective } from './tap-reveal.directive';
 @Component({
   standalone: true,
   imports: [TapRevealDirective],
-  template: `<div id="box" [appTapReveal]="enabled()"><p id="text">Hello</p><a id="link" href="#x">link</a></div><p id="other">elsewhere</p>`,
+  template: `<div id="box" [appTapReveal]="enabled()">
+      <p id="text">Hello</p>
+      <a id="link" href="#x">link</a>
+    </div>
+    <p id="other">elsewhere</p>`,
 })
 class HostComponent {
   enabled = signal(true);
@@ -21,7 +25,11 @@ describe('TapRevealDirective', () => {
   };
 
   function touchScreen(matches: boolean): void {
-    vi.stubGlobal('matchMedia', (query: string) => ({ matches: matches && query === '(hover: none)', addEventListener() {}, removeEventListener() {} }));
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: matches && query === '(hover: none)',
+      addEventListener() {},
+      removeEventListener() {},
+    }));
   }
 
   beforeEach(async () => {

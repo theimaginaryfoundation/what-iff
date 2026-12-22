@@ -70,7 +70,12 @@ function respond(req: HttpRequest<unknown>): unknown {
     return { id: 'preview-user', username: 'preview', email: 'preview@localhost', first_name: 'Preview', created_at: NOW, updated_at: NOW };
   }
   if (root === 'user-preferences' || (root === 'user' && id === 'preferences')) {
-    return { user_id: 'preview-user', default_model_id: PREVIEW_MODELS[0].id, default_personality_id: personality.id, favorite_model_ids: [] };
+    return {
+      user_id: 'preview-user',
+      default_model_id: PREVIEW_MODELS[0].id,
+      default_personality_id: personality.id,
+      favorite_model_ids: [],
+    };
   }
   if (root === 'model') return PREVIEW_MODELS;
   if (root === 'utility-models') return { accounts_choose: false, roles: [] };

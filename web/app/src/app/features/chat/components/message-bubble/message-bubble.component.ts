@@ -483,24 +483,37 @@ function jobChip(run: JobRun, liveLabel: string | null): JobChip {
         white-space: nowrap;
       }
 
+      /*
+       * The action row. Your own message's row is hidden until hover, focus or a tap. A reply's row
+       * is always there showing its date, and the same triggers swap the date for the icons
+       * (MessageActionsComponent reads these variables).
+       */
       .bubble__actions {
         margin-top: var(--message-actions-gap, 0.25rem);
         opacity: 0;
         transition: opacity 150ms ease;
       }
 
-      .bubble--user .bubble__actions {
-        display: flex;
-        justify-content: flex-end;
+      .bubble:not(.bubble--user) .bubble__actions {
+        --icons-events: none;
+        --icons-opacity: 0;
+        --stamp-visibility: visible;
+        opacity: 1;
       }
 
       .bubble:focus-within .bubble__actions {
+        --icons-events: auto;
+        --icons-opacity: 1;
+        --stamp-visibility: hidden;
         opacity: 1;
       }
 
       /* Touch screens keep the last hover until another tap, so only a real hover counts. */
       @media (hover: hover) {
         .bubble:hover .bubble__actions {
+          --icons-events: auto;
+          --icons-opacity: 1;
+          --stamp-visibility: hidden;
           opacity: 1;
         }
       }
@@ -508,7 +521,14 @@ function jobChip(run: JobRun, liveLabel: string | null): JobChip {
       /* No hover on touch screens: a tap on the message reveals the row (TapRevealDirective). */
       @media (hover: none) {
         .bubble__actions { pointer-events: none; }
-        .bubble.is-revealed .bubble__actions { opacity: 1; pointer-events: auto; }
+
+        .bubble.is-revealed .bubble__actions {
+          --icons-events: auto;
+          --icons-opacity: 1;
+          --stamp-visibility: hidden;
+          opacity: 1;
+          pointer-events: auto;
+        }
       }
 
       @media (prefers-reduced-motion: reduce) {
