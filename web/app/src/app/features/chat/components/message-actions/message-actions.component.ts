@@ -201,6 +201,11 @@ export function formatStamp(iso: string, now: Date = new Date()): string {
         }
       }
 
+      /* Your own message's row sits against the right edge, under its bubble. */
+      .bubble__meta:not(.bubble__meta--assistant) {
+        justify-content: flex-end;
+      }
+
       /* Date of the message: first in the row, secondary text, never a Tab stop. */
       .bubble__stamp {
         color: var(--color-text-secondary);
