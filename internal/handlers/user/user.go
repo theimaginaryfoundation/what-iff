@@ -144,8 +144,8 @@ func (h *Handler) Register(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Sign-up policy (SIGNUP_ALLOWED_DOMAINS). Cognito sign-ups are checked where the account is
-	// provisioned (Datastore.CheckSignupAllowed).
+	// Sign-up policy (SIGNUP_ALLOWED_DOMAINS). External sign-ups are checked as the account is
+	// saved (datastore/signup_policy.go).
 	if err := h.signupPolicy.Check(emailLower); err != nil {
 		_, domain, _ := strings.Cut(emailLower, "@") // log the domain only, not the address
 		h.logger.Info("registration blocked - email domain not allowed", zap.String("domain", domain))

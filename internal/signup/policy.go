@@ -20,7 +20,8 @@ type Policy struct {
 // ParseDomains reads a comma-separated list of email domains (SIGNUP_ALLOWED_DOMAINS), e.g.
 // "example.com, example.org". A leading "@" is allowed, and repeats are dropped. Matching is exact
 // and case-insensitive: "example.com" does not admit "mail.example.com". A domain must contain a
-// dot, so single-label names such as "localhost" or "corp" are rejected. An empty list accepts
+// dot, so single-label names such as "localhost" or "corp" are rejected. An internationalized domain
+// matches only the form it is written in; list both forms to accept both. An empty list accepts
 // every address.
 func ParseDomains(raw string) (Policy, error) {
 	var p Policy

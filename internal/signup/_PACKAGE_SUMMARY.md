@@ -14,11 +14,13 @@ Decides who may create an account on a deployment.
 
 ## Dependencies
 
-- **Inbound:** `internal/server` (config), `internal/handlers/user` (local registration), `internal/datastore` (`CheckSignupAllowed`, which external-identity provisioning calls before creating a user).
+- **Inbound:** `internal/server` (config), `internal/handlers/user` (local registration), `internal/datastore` (accounts created for an external identity).
 - **Outbound:** none.
 
 ## Non-obvious decisions
 
+- Accounts for an external identity are created by code a build links in, so the datastore checks the policy as the user is saved (`internal/datastore/signup_policy.go`).
+  A linked implementation gets the check without calling anything.
 - The policy applies to new accounts only.
   Signing in to an existing account, or linking an existing local account to an external identity, is not a sign-up.
 - An unreadable `SIGNUP_ALLOWED_DOMAINS` stops the server from starting rather than opening sign-ups.
