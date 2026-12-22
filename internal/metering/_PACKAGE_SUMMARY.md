@@ -36,6 +36,8 @@ Defines the implementation-independent metering contract used by the agent.
   `WithPendingUsage` / `PendingUsageFromContext` (`source.go`) carry a running Advanced turn's not-yet-recorded calls into the `Check` it makes before each further model call, so a meter can stop the run before it spends past the quota.
   `WithAgentLoop` / `AgentLoopFromContext` (`source.go`) let `Check` see an Advanced turn before it runs.
   The public build prices none of it.
+- `Usage.OwnKey` says the call a record covers ran on a key the account supplied (its own provider connection, or any call where accounts supply the keys, ADR 0x027), so an implementation can price bring-your-own-key apart from the deployment's keys.
+  It says nothing about the turn's background work, which may run on another key, and a first-party web search is never the account's.
 - `New` is intentionally nil when no implementation is linked.
 - `Linked()` reports `New != nil`. Model subscription tiers mean something only to a linked meter, so the model list sends them only when it is true.
   `Agent.NewAgent` then chooses `NoopMeter`, so removing the production meter does not require agent or server changes.
