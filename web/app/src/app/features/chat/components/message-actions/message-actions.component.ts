@@ -79,7 +79,7 @@ export function formatFullStamp(iso: string): string {
       (keydown)="onToolbarKeydown($event)"
       (focusin)="onToolbarFocus($event)"
     >
-      <time class="bubble__stamp" [attr.datetime]="message().sent_at" [uiTooltip]="fullStamp()">{{ stamp() }}</time>
+      <time class="bubble__stamp" [attr.datetime]="message().sent_at" [uiTooltip]="stampTooltip()">{{ stamp() }}</time>
       <ui-icon-button
         class="action bubble__copy"
         size="xs"
@@ -402,8 +402,10 @@ export class MessageActionsComponent {
       : this.browserSpeaking(),
   );
   readonly stamp = computed(() => formatStamp(this.message().sent_at));
-  /** In the menu of a reply, whose own date gives way to the icons on hover; on your message, its date's tooltip. */
+  /** In the menu of a reply; on your own message, its date's tooltip. */
   readonly fullStamp = computed(() => formatFullStamp(this.message().sent_at));
+  /** None on a reply: its date gives way to the icons on hover, so a tooltip there could never open. */
+  readonly stampTooltip = computed(() => (this.isAssistant() ? '' : this.fullStamp()));
 
   constructor() {
     // Keep the whole panel on screen. It opens upward and rightward from the button; where that would

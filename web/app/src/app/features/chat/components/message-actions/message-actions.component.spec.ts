@@ -59,6 +59,22 @@ describe('MessageActionsComponent', () => {
       }
     });
 
+    it('gives the full date as a tooltip on your own message, not on a reply, whose date hides on hover', () => {
+      vi.stubGlobal('matchMedia', () => ({ matches: false }));
+      const tooltipFor = (origin: ChatMessage['origin']) => {
+        render({ message: message({ origin }) });
+        const stamp = root().querySelector('.bubble__stamp')!;
+        stamp.dispatchEvent(new Event('mouseenter'));
+        const id = stamp.getAttribute('aria-describedby');
+        const text = id ? document.getElementById(id)?.textContent : null;
+        stamp.dispatchEvent(new Event('mouseleave'));
+        return text;
+      };
+      expect(tooltipFor('User')).toBe(new Date('2026-01-01T12:00:00Z').toLocaleString());
+      expect(tooltipFor('Assistant')).toBeNull();
+      vi.unstubAllGlobals();
+    });
+
     it('gives a message you wrote only Copy and Bookmark, with no menu or Fork', () => {
       render({ message: message({ origin: 'User' }), threadActions: true });
       const names = Array.from(root().querySelectorAll('.bubble__meta button'), el => el.getAttribute('aria-label'));
