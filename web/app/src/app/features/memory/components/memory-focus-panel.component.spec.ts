@@ -15,6 +15,7 @@ function makeVm(partial: Partial<MemoryCardVm> = {}): MemoryCardVm {
     status: 'active',
     provenance: 'user',
     sourceSpeaker: null,
+    sourcePlatform: null,
     starred: false,
     chatName: null,
     chatId: null,

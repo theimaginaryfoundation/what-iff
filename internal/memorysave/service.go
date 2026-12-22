@@ -105,11 +105,12 @@ func (s *Service) Save(ctx context.Context, req Request) (Result, error) {
 		return Result{}, fmt.Errorf("failed to create memory embedding: %w", err)
 	}
 	mem, err := s.store.CreateMemory(ctx, req.UserID, models.Memory{
-		ChatID:        req.ChatID,
-		Content:       content,
-		Scope:         req.Scope,
-		Provenance:    req.Origin.Provenance.OrDefault(),
-		SourceSpeaker: req.Origin.SpeakerPtr(),
+		ChatID:         req.ChatID,
+		Content:        content,
+		Scope:          req.Scope,
+		Provenance:     req.Origin.Provenance.OrDefault(),
+		SourceSpeaker:  req.Origin.SpeakerPtr(),
+		SourcePlatform: req.Origin.PlatformPtr(),
 	}, emb, req.PersonalityID)
 	if err != nil {
 		return Result{}, fmt.Errorf("failed to create memory: %w", err)
