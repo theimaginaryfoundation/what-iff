@@ -17,6 +17,49 @@ This page is the maintainers' reference: the rationale for the webhook surface i
 A webhook token acts as the account that created it, limited to the scopes it was created with.
 Integrations should use the webhook surface and never hold an account credential.
 
+## The MCP server
+
+`POST /api/mcp` serves What Iff's own agent tools to outside agents over the Model Context Protocol ([ADR 0x065](adr/0x065-what-iff-as-an-mcp-server.md)).
+Use it when the thing connecting is an *agent* that should know what the user's personalities know, or add to it.
+Use the webhook surface when it is a *program* that posts and reads messages.
+
+It takes the same `wht_` tokens, with scopes of its own:
+
+| Scope | Tools |
+|---|---|
+| `mcp:read` | `find_context`, `list`, `entity_get`, `agent_file_read`, `get_personality`* |
+| `mcp:write` | `create_memory`, `archive_memory`, `entity_write`, `move_files`, `update_scratchpad`*, `agent_file_write`* |
+| `mcp:jobs` | `create_agent_job`, `update_agent_job` |
+
+\* only on a connection that acts as a personality: add `?personality=<id>` to the address.
+Such a connection also sees the memories, pages and files pinned to that personality.
+
+To connect Claude Code (use your own server's address when self-hosting):
+
+```sh
+claude mcp add --transport http what-iff "https://api.whatiff.chat/api/mcp" --header "Authorization: Bearer wht_..."
+```
+
+Other clients take the same address and header, usually as:
+
+```json
+{
+  "mcpServers": {
+    "what-iff": {
+      "type": "http",
+      "url": "https://api.whatiff.chat/api/mcp",
+      "headers": { "Authorization": "Bearer wht_..." }
+    }
+  }
+}
+```
+
+Clients that can only sign in with OAuth (custom connectors on claude.ai and ChatGPT) are not supported yet.
+
+On a deployment with subscriptions, the account needs an active one; this is checked on every request.
+Calls use no credits, except that a job uses them when it runs.
+Each account may make 120 tool calls a minute.
+
 ## Capability inventory
 
 The spec has 132 operations on 100 paths.

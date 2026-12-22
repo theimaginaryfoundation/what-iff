@@ -9037,6 +9037,79 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
 
+  /mcp:
+    post:
+      summary: MCP server
+      description: |
+        What Iff's own tools for outside agents, over the Model Context Protocol's Streamable HTTP transport (ADR 0x065).
+        One JSON-RPC message per request, answered as JSON; there is no session and no stream, so `GET` and `DELETE` are 405.
+        Methods: `initialize`, `ping`, `tools/list` and `tools/call`. Point an MCP client at this address rather than calling it by hand.
+
+        Takes an API token with at least one of the scopes `mcp:read`, `mcp:write` and `mcp:jobs`; the tools listed are the ones
+        the token may call. A deployment with subscriptions serves only accounts with an active one.
+      tags:
+        - MCP Server
+      security:
+        - webhookAuth: []
+      parameters:
+        - in: query
+          name: personality
+          schema:
+            type: string
+            format: uuid
+          description: Act as this personality, which sees and writes what is pinned to it. Without it, only what every personality shares.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/JSONRPCMessage'
+      responses:
+        '200':
+          description: The JSON-RPC response, which may carry an error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JSONRPCMessage'
+        '202':
+          description: A notification was accepted; there is no body
+        '400':
+          description: Not a valid JSON-RPC request, or `personality` is not an ID
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JSONRPCMessage'
+        '401':
+          description: Missing or invalid API token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: The token has no MCP scope, or the account has no active subscription
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JSONRPCMessage'
+        '404':
+          description: No such personality in the account
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JSONRPCMessage'
+        '413':
+          description: The request is larger than 2 MB
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JSONRPCMessage'
+        '429':
+          description: Too many tool calls; `Retry-After` says how long to wait
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JSONRPCMessage'
+
   /webhooks/chat:
     get:
       summary: List threads (webhook)
@@ -12232,7 +12305,7 @@ components:
     webhookAuth:
       type: http
       scheme: bearer
-      description: Static webhook API token created via /webhook-tokens. Webhook calls act as the user who created the token, limited to the scopes the token was created with (`messages:write`, `chat:read`); a route that needs a scope the token lacks returns 403.
+      description: Static webhook API token created via /webhook-tokens. Webhook calls act as the user who created the token, limited to the scopes the token was created with (`messages:write`, `chat:read`, and `mcp:read`, `mcp:write` and `mcp:jobs` for the MCP server); a route that needs a scope the token lacks returns 403.
 
   schemas:
     OnboardingStatus:
@@ -15289,7 +15362,8 @@ components:
           type: array
           description: |
             What the token may do. Omit for `messages:write` only, which is what tokens have always done.
-            Reading threads, messages, job status and persona names has to be asked for with `chat:read`.
+            Reading threads, messages, job status and persona names has to be asked for with `chat:read`,
+            and using the MCP server with the `mcp:` scopes.
             Unknown scopes are rejected with 400.
           items:
             $ref: '#/components/schemas/WebhookScope'
@@ -15310,11 +15384,41 @@ components:
 
     WebhookScope:
       type: string
-      enum: [messages:write, chat:read]
+      enum: [messages:write, chat:read, mcp:read, mcp:write, mcp:jobs]
       description: |
         What a webhook token may do. `messages:write` allows `POST /webhooks/chat/{chatId}/messages`.
         `chat:read` allows the read routes (threads, messages, thread summaries, job status, persona names) and never exposes
         system prompts, scratchpads or memories. Tokens created before scopes existed are `messages:write` only.
+        The `mcp:` scopes are for the MCP server (`POST /mcp`) and give nothing on the webhook routes: `mcp:read` reads memories, entity pages,
+        files, threads and personality prompts; `mcp:write` changes memories, entity pages, scratchpads and files; `mcp:jobs` creates and changes
+        scheduled jobs.
+
+    JSONRPCMessage:
+      type: object
+      description: A JSON-RPC 2.0 message, as the Model Context Protocol defines them.
+      required: [jsonrpc]
+      properties:
+        jsonrpc:
+          type: string
+          enum: ['2.0']
+        id:
+          description: A string or a number; absent on notifications.
+        method:
+          type: string
+        params:
+          type: object
+          additionalProperties: true
+        result:
+          type: object
+          additionalProperties: true
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: integer
+            message:
+              type: string
 
     ChatSummary:
       type: object

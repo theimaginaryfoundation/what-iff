@@ -30,7 +30,7 @@ A token can only ever see and change **your own** threads. It can't create, edit
 
 1. Open **Tools** in the sidebar (the wrench icon) and choose the **Webhooks** tab.
 2. Give the token a name that says what it's for, like `Slack bridge`.
-3. Choose what it may do: **Post messages** lets the app post into your threads and trigger replies; **Read threads** lets it read your threads, messages, reply progress, and personality names. Tick only what the app needs. A bridge usually needs both; a read-only dashboard needs only reading.
+3. Choose what it may do: **Post messages** lets the app post into your threads and trigger replies; **Read threads** lets it read your threads, messages, reply progress, and personality names. Tick only what the app needs. A bridge usually needs both; a read-only dashboard needs only reading. The **MCP** permissions are for something else: [using WhatIff from other agents](use-from-other-agents.md).
 4. Select **Create Token** and copy the token. It starts with `wht_` and is shown **once**.
 
 Each token shows what it can do and when it was last used. Revoke one at any time and anything using it stops working immediately.

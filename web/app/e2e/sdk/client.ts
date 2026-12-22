@@ -860,9 +860,13 @@ export async function deleteRitual(client: ApiClient, id: string): Promise<void>
 
 // --- Webhook tokens --------------------------------------------------------
 
-/** Creates a webhook token; the raw `api_token` is only returned here, once. */
-export async function createWebhookToken(client: ApiClient, name: string): Promise<CreateWebhookTokenResponse> {
-  const { data, error, response } = await client.POST('/webhook-tokens', { body: { name } });
+/** Creates a webhook token; the raw `api_token` is only returned here, once. Without `scopes` it can only post. */
+export async function createWebhookToken(
+  client: ApiClient,
+  name: string,
+  scopes?: WebhookToken['scopes'],
+): Promise<CreateWebhookTokenResponse> {
+  const { data, error, response } = await client.POST('/webhook-tokens', { body: { name, scopes } });
   if (error || !data) {
     fail('create webhook token', response.status, error);
   }
