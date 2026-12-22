@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/google/uuid"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
@@ -358,11 +359,19 @@ func (s *Service) decideListen(ctx context.Context, heard []inboundWork) []inbou
 		log.Warn("discord relay: listening check", zap.Error(err))
 		return nil
 	}
-	if !strings.HasPrefix(strings.ToUpper(strings.TrimSpace(answer)), "JOIN") {
+	if !saysJoin(answer) {
 		return nil
 	}
 	log.Info("discord relay: joining the conversation", zap.Int("messages", len(join)))
 	return join
+}
+
+// saysJoin reports whether a check's answer is the one word JOIN, in any capitals and give or take
+// the punctuation or quotes a model may put around it. Anything else ("JOINING", a sentence) is a
+// WAIT: staying quiet is the safe reading of an unclear answer.
+func saysJoin(answer string) bool {
+	word := strings.TrimFunc(answer, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsPunct(r) || r == '`' })
+	return strings.EqualFold(word, "JOIN")
 }
 
 // heardIn is the place's unexpired conversation, for a tag's turn to take along as context

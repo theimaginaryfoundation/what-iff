@@ -66,6 +66,15 @@ func (h *harness) chatter(id, author, content string) InboundMessage {
 	return InboundMessage{ID: id, GuildID: "g", ChannelID: "c", AuthorID: author, AuthorName: "user" + author, Content: content}
 }
 
+func TestOnlyTheOneWordJoinJoins(t *testing.T) {
+	for _, answer := range []string{"JOIN", " join\n", "JOIN.", `"JOIN"`, "**JOIN**", "`JOIN`"} {
+		assert.True(t, saysJoin(answer), "%q", answer)
+	}
+	for _, answer := range []string{"", "WAIT", "JOINING", "JOINED", "JOIN or WAIT", "JOIN: they asked a question", "Don't JOIN"} {
+		assert.False(t, saysJoin(answer), "%q", answer)
+	}
+}
+
 func TestListeningJoinsTheConversationAfterALull(t *testing.T) {
 	h := newHarness(t)
 	h.store.personaName = "Vix"
