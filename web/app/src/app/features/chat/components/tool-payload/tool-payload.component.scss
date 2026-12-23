@@ -1,0 +1,184 @@
+:host {
+  color: var(--text-secondary);
+  display: grid;
+  font-size: var(--text-compact);
+  gap: 0.625rem;
+  grid-template-columns: minmax(0, 1fr);
+  line-height: var(--leading-normal);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.payload__section--input {
+  --payload-clamp-height: 9rem;
+
+  color: var(--text-muted);
+}
+
+// What was asked, then what came back.
+.payload__section--input + .payload__section {
+  border-top: 1px solid var(--border);
+  padding-top: 0.625rem;
+}
+
+.payload__blocks,
+.payload__list {
+  display: grid;
+  gap: 0.625rem;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.payload__label {
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+  font-weight: 500;
+}
+
+.payload__text > .payload__label,
+.payload__list-block > .payload__label {
+  margin-bottom: 0.25rem;
+}
+
+.payload__note,
+.payload__text--muted {
+  color: var(--text-muted);
+}
+
+.payload__rows {
+  display: grid;
+  gap: 0.125rem;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.payload__row {
+  align-items: baseline;
+  column-gap: 0.75rem;
+  display: grid;
+  grid-template-columns: 7rem minmax(0, 1fr);
+}
+
+.payload__list {
+  list-style: none;
+}
+
+.payload__title {
+  color: var(--text-primary);
+  font-weight: 500;
+}
+
+.payload__link {
+  color: var(--text-primary);
+  text-decoration: underline;
+  text-decoration-color: var(--text-muted);
+  text-underline-offset: 3px;
+}
+
+.payload__link:hover {
+  text-decoration-color: currentcolor;
+}
+
+.payload__meta {
+  color: var(--text-muted);
+  display: block;
+  font-size: var(--text-xs);
+}
+
+.payload__error {
+  border-left: 2px solid var(--danger);
+  color: var(--text-primary);
+  padding-left: 0.625rem;
+}
+
+// The approval card's diff, in this panel's type. It is shown whole: the clamp around it is the
+// only thing that cuts it short, so nothing scrolls inside it.
+.payload__change {
+  ::ng-deep .change__label {
+    color: var(--text-muted);
+    font-weight: 500;
+    letter-spacing: normal;
+    text-transform: none;
+  }
+
+  ::ng-deep .change__text {
+    font-family: inherit;
+    font-size: inherit;
+    max-height: none;
+  }
+}
+
+.payload__code,
+.payload__pre {
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: var(--text-xs);
+  white-space: pre-wrap;
+}
+
+// The number is drawn beside the line, so selecting the text does not pick it up.
+.payload__code-line {
+  min-height: 1lh;
+  padding-left: 2.75rem;
+  position: relative;
+}
+
+.payload__code-line::before {
+  color: var(--text-muted);
+  content: attr(data-line);
+  left: 0;
+  position: absolute;
+  text-align: right;
+  width: 2rem;
+}
+
+.payload__raw-head {
+  align-items: center;
+  display: flex;
+  justify-content: space-between;
+}
+
+.payload__actions {
+  display: flex;
+  gap: 1rem;
+}
+
+.payload__action,
+.payload__actions ::ng-deep button,
+.payload__fold {
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+  min-height: 1.75rem;
+}
+
+.payload__action:hover,
+.payload__actions ::ng-deep button:hover,
+.payload__fold:hover,
+.payload__action[aria-pressed="true"] {
+  color: var(--text-primary);
+}
+
+.payload__action[aria-pressed="true"] {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.payload__chevron {
+  display: inline-block;
+  transition: transform 150ms ease;
+}
+
+.payload__chevron--open {
+  transform: rotate(90deg);
+}
+
+@media (pointer: coarse) {
+  .payload__action,
+  .payload__actions ::ng-deep button,
+  .payload__fold {
+    min-height: 2.25rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .payload__chevron {
+    transition: none;
+  }
+}
