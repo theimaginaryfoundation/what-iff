@@ -49,6 +49,10 @@ func createDiscordTestTables(t *testing.T, db *sql.DB) {
 			deny_user_ids json NOT NULL,
 			answer_agents bool NOT NULL DEFAULT false,
 			answer_name bool NOT NULL DEFAULT false,
+			listen bool NOT NULL DEFAULT false,
+			listen_daily_checks integer NOT NULL DEFAULT 100,
+			listen_checks integer NOT NULL DEFAULT 0,
+			listen_checks_day text NOT NULL DEFAULT '',
 			allow_unrestricted bool NOT NULL DEFAULT false,
 			post_without_asking bool NOT NULL DEFAULT false,
 			status text NOT NULL DEFAULT 'active',
@@ -210,6 +214,45 @@ func TestAnsweringToItsNameIsOffUntilSwitchedOn(t *testing.T) {
 	assert.Equal(t, []string{"personality-" + f.persona.String(), "vix"}, names, "the persona's name and the stored username, for the name trigger")
 	_, err = f.ds.DiscordBotNames(ctx, uuid.New())
 	assert.ErrorIs(t, err, ErrDiscordBotNotFound)
+}
+
+func TestListeningIsOffByDefaultAndItsChecksStopAtTheDailyCap(t *testing.T) {
+	f := newDiscordFixture(t)
+	ctx := context.Background()
+	bot := f.bot(t)
+	b := f.binding(t, bot.ID, "c1")
+	assert.False(t, b.Listen, "off by default")
+	assert.Equal(t, models.DefaultDiscordListenDailyChecks, b.ListenDailyChecks)
+
+	on, two := true, 2
+	b, err := f.ds.UpdateDiscordBinding(ctx, f.owner, b.ID, models.DiscordBindingPatch{Listen: &on, ListenDailyChecks: &two})
+	require.NoError(t, err)
+	assert.True(t, b.Listen)
+	assert.Equal(t, 2, b.ListenDailyChecks)
+
+	for i, want := range []bool{true, true, false} {
+		ok, err := f.ds.UseDiscordListenCheck(ctx, b.ID, "2026-12-17")
+		require.NoError(t, err)
+		assert.Equal(t, want, ok, "check %d of a cap of 2", i+1)
+	}
+	ok, err := f.ds.UseDiscordListenCheck(ctx, b.ID, "2026-12-18")
+	require.NoError(t, err)
+	assert.True(t, ok, "a new day starts the count again")
+
+	channels, err := f.ds.DiscordListeningChannels(ctx, bot.ID)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"c1"}, channels)
+	off := false
+	_, err = f.ds.UpdateDiscordBinding(ctx, f.owner, b.ID, models.DiscordBindingPatch{InboundEnabled: &off})
+	require.NoError(t, err)
+	channels, err = f.ds.DiscordListeningChannels(ctx, bot.ID)
+	require.NoError(t, err)
+	assert.Empty(t, channels, "a channel with inbound messages off does not listen")
+
+	created, err := f.ds.CreateDiscordBinding(ctx, f.owner, bot.ID, models.DiscordBindingCreate{ChatID: f.chat, GuildID: "g", ChannelID: "c2", Listen: true, ListenDailyChecks: 7})
+	require.NoError(t, err)
+	assert.True(t, created.Listen)
+	assert.Equal(t, 7, created.ListenDailyChecks)
 }
 
 func TestDiscordDMLinkCodeWorksOnceAndOnlyBeforeItExpires(t *testing.T) {

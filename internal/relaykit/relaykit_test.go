@@ -183,6 +183,34 @@ func TestTurnQueueBatches(t *testing.T) {
 	}
 }
 
+func TestTurnQueueEnqueueTogetherCountsOnlyWhatTakesRoom(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	clock := newFakeClock()
+	rec := &batchRecorder{release: make(chan struct{})}
+	// Items starting with "~" are context that never takes a real item's room.
+	q := &TurnQueue[string]{Max: 2, Gather: time.Second, Clock: clock, Run: rec.run, Place: func(s string) string { return "p" },
+		Counts: func(s string) bool { return !strings.HasPrefix(s, "~") }}
+	chat := uuid.New()
+
+	assert.False(t, q.EnqueueTogether(ctx, chat, nil), "an empty group adds nothing")
+	assert.False(t, q.Busy(chat, "p"))
+	require.True(t, q.EnqueueTogether(ctx, chat, []string{"~a", "b"}))
+	require.Eventually(t, func() bool { return len(rec.ran()) == 1 }, time.Second, time.Millisecond, "an idle thread runs the group at once")
+	assert.True(t, q.Busy(chat, "p"), "its place's turn is running")
+	assert.False(t, q.Busy(chat, "other"))
+	require.True(t, q.EnqueueTogether(ctx, chat, []string{"~c", "~d", "~e", "f"}), "context takes no room")
+	require.True(t, q.Enqueue(ctx, chat, "g"))
+	assert.False(t, q.EnqueueTogether(ctx, chat, []string{"~h", "i"}), "past the cap, a group with a real item is refused whole")
+	require.True(t, q.EnqueueTogether(ctx, chat, []string{"~j"}), "context alone always joins")
+	close(rec.release)
+	require.Eventually(t, func() bool {
+		clock.Advance(100 * time.Millisecond)
+		return len(rec.ran()) == 2
+	}, time.Second, time.Millisecond)
+	assert.Equal(t, [][]string{{"~a", "b"}, {"~c", "~d", "~e", "f", "g", "~j"}}, rec.ran())
+}
+
 func TestTurnQueueGathersABurstAfterAShortTurn(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

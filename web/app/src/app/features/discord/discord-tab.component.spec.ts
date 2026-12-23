@@ -35,6 +35,8 @@ const binding: DiscordBinding = {
   deny_user_ids: [],
   answer_agents: false,
   answer_name: false,
+  listen: false,
+  listen_daily_checks: 20,
   allow_unrestricted: false,
   post_without_asking: false,
   status: 'active',
@@ -299,6 +301,48 @@ describe('DiscordTabComponent', () => {
     box.dispatchEvent(new Event('change'));
     await settle();
     expect(discord['updateBinding']).toHaveBeenCalledWith('b1', { answer_name: true });
+  });
+
+  it('offers listening only for a bot with Message Content, off until turned on', async () => {
+    const without = await create();
+    expect((without.nativeElement as HTMLElement).querySelector('[data-testid=discord-binding-listen]')).toBeNull();
+    TestBed.resetTestingModule();
+
+    const fixture = await create([binding], [{ ...bot, message_content: true }]);
+    const el = fixture.nativeElement as HTMLElement;
+    const box = el.querySelector('[data-testid=discord-binding-listen]') as HTMLInputElement;
+    expect(box.checked).toBe(false);
+    expect(el.querySelector('[data-testid=discord-binding-listen-checks]')).toBeNull();
+    box.checked = true;
+    box.dispatchEvent(new Event('change'));
+    await settle();
+    expect(discord['updateBinding']).toHaveBeenCalledWith('b1', { listen: true });
+  });
+
+  it('saves the daily listening decisions, and puts the saved number back when it cannot', async () => {
+    const fixture = await create([{ ...binding, listen: true }], [{ ...bot, message_content: true }]);
+    const el = fixture.nativeElement as HTMLElement;
+    const checks = () => el.querySelector('[data-testid=discord-binding-listen-checks]') as HTMLInputElement;
+    expect(checks().value).toBe('20');
+
+    checks().value = '0';
+    checks().dispatchEvent(new Event('change'));
+    await settle();
+    expect(checks().value).toBe('20');
+    expect(discord['updateBinding']).not.toHaveBeenCalled();
+
+    checks().value = '5';
+    checks().dispatchEvent(new Event('change'));
+    await settle();
+    fixture.detectChanges();
+    expect(discord['updateBinding']).toHaveBeenCalledWith('b1', { listen_daily_checks: 5 });
+    expect(checks().value).toBe('5');
+
+    discord['updateBinding'].mockReturnValueOnce(throwError(() => new HttpErrorResponse({ status: 500 })));
+    checks().value = '7';
+    checks().dispatchEvent(new Event('change'));
+    await settle();
+    expect(checks().value).toBe('5');
   });
 
   it('re-reads Message Content for a bot that does not have it yet', async () => {
