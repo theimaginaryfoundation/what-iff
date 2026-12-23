@@ -28,10 +28,7 @@ export const PROFILE_EMAIL_DISPLAY_MAX = 24;
  *
  * Visible only — accessible names always use the full email via {@link profileFullName}.
  */
-export function truncateEmailForDisplay(
-  email: string,
-  maxLen: number = PROFILE_EMAIL_DISPLAY_MAX,
-): string {
+export function truncateEmailForDisplay(email: string, maxLen: number = PROFILE_EMAIL_DISPLAY_MAX): string {
   const value = email.trim();
   if (!value || value.length <= maxLen) return value;
 
@@ -55,7 +52,10 @@ export function truncateEmailForDisplay(
 /** Full name for accessible labels: "First Last", falling back to username, email, then "Guest". */
 export function profileFullName(user: ProfileUser | null): string {
   if (!user) return 'Guest';
-  const composed = [user.first_name, user.last_name].map(part => part?.trim()).filter(Boolean).join(' ');
+  const composed = [user.first_name, user.last_name]
+    .map(part => part?.trim())
+    .filter(Boolean)
+    .join(' ');
   return composed || user.username?.trim() || user.email?.trim() || 'Guest';
 }
 

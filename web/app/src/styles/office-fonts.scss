@@ -8,12 +8,7 @@
 // `local()` matches a font's full name, so bold and italic are named faces of their own. Declaring
 // only one weight would leave bold to the browser's synthesis, which canvas text does not reliably get.
 @mixin office-alias($name, $fonts...) {
-  $styles: (
-    (normal, normal, ""),
-    (700, normal, " Bold"),
-    (normal, italic, " Italic"),
-    (700, italic, " Bold Italic")
-  );
+  $styles: ((normal, normal, ""), (700, normal, " Bold"), (normal, italic, " Italic"), (700, italic, " Bold Italic"));
   @each $weight, $style, $suffix in $styles {
     $sources: ();
     @each $font in $fonts {
@@ -29,22 +24,8 @@
 }
 
 @include office-alias("Aptos", "Aptos", "Segoe UI", "Helvetica Neue", "Arial", "Liberation Sans");
-@include office-alias(
-  "Aptos Display",
-  "Aptos Display",
-  "Segoe UI",
-  "Helvetica Neue",
-  "Arial",
-  "Liberation Sans"
-);
-@include office-alias(
-  "Aptos Narrow",
-  "Aptos Narrow",
-  "Arial Narrow",
-  "Liberation Sans Narrow",
-  "Helvetica Neue",
-  "Arial"
-);
+@include office-alias("Aptos Display", "Aptos Display", "Segoe UI", "Helvetica Neue", "Arial", "Liberation Sans");
+@include office-alias("Aptos Narrow", "Aptos Narrow", "Arial Narrow", "Liberation Sans Narrow", "Helvetica Neue", "Arial");
 @include office-alias("Calibri", "Calibri", "Carlito", "Helvetica Neue", "Arial", "Liberation Sans");
 @include office-alias("Calibri Light", "Calibri Light", "Carlito", "Helvetica Neue", "Arial");
 @include office-alias("Cambria", "Cambria", "Caladea", "Georgia", "Liberation Serif", "Times New Roman");

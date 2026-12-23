@@ -52,9 +52,7 @@ export function emptyDrafts(questions: readonly AgentPromptQuestion[] | undefine
 /** Picks an option: single-select questions replace the pick and close "Other", multi add/remove. */
 export function toggleOption(draft: QuestionDraft, question: AgentPromptQuestion, label: string): QuestionDraft {
   if (question.multi_select) {
-    const selected = draft.selected.includes(label)
-      ? draft.selected.filter(s => s !== label)
-      : [...draft.selected, label];
+    const selected = draft.selected.includes(label) ? draft.selected.filter(s => s !== label) : [...draft.selected, label];
     return { ...draft, selected };
   }
   return { ...draft, selected: [label], other: false };

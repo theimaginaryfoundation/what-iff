@@ -100,9 +100,7 @@ export class PersonalityViewService implements OnDestroy {
   private requestActive(personalityId: string): void {
     const expressionsEpochAtStart = this.expressionsMutationEpoch;
     const personality$ = this.personalityService.getPersonality(personalityId);
-    const expressions$ = this.personalityService
-      .listExpressions(personalityId)
-      .pipe(catchError(() => of([] as PersonalityExpression[])));
+    const expressions$ = this.personalityService.listExpressions(personalityId).pipe(catchError(() => of([] as PersonalityExpression[])));
 
     this.subscriptions.add(
       forkJoin({ personality: personality$, expressions: expressions$ }).subscribe({

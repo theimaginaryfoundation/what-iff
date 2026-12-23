@@ -1,21 +1,9 @@
-import {
-  Injectable,
-  OnDestroy,
-  Signal,
-  Type,
-  computed,
-  inject,
-  signal,
-} from '@angular/core';
+import { Injectable, OnDestroy, Signal, Type, computed, inject, signal } from '@angular/core';
 import { Subscription, forkJoin, of } from 'rxjs';
 import { catchError, map } from 'rxjs/operators';
 import { Observable } from 'rxjs';
 
-import {
-  mergeSections,
-  rankResults,
-  RankableItem,
-} from '../../layout/command-palette/command-palette.helpers';
+import { mergeSections, rankResults, RankableItem } from '../../layout/command-palette/command-palette.helpers';
 import { SearchSection } from '../models/search.model';
 
 /**
@@ -68,9 +56,7 @@ export class CommandPaletteService implements OnDestroy {
     const items: Array<{ cmd: PaletteCommand } & RankableItem> = all.map(cmd => ({
       cmd,
       label: cmd.label,
-      description: [cmd.description ?? '', ...(cmd.keywords ?? [])]
-        .filter(Boolean)
-        .join(' '),
+      description: [cmd.description ?? '', ...(cmd.keywords ?? [])].filter(Boolean).join(' '),
     }));
     return rankResults(items, q).map(scored => scored.cmd);
   });
@@ -154,9 +140,7 @@ export class CommandPaletteService implements OnDestroy {
     }
 
     this.loading.set(true);
-    const observables = Array.from(this.handlers).map(handler =>
-      handler(trimmed).pipe(catchError(() => of<SearchSection[]>([]))),
-    );
+    const observables = Array.from(this.handlers).map(handler => handler(trimmed).pipe(catchError(() => of<SearchSection[]>([]))));
 
     this.inflight = forkJoin(observables)
       .pipe(map(results => mergeSections(results.flat())))

@@ -141,7 +141,12 @@ import { TooltipDirective } from '../../../../shared/ui/tooltip/tooltip.directiv
             <app-context-files-tab [chatId]="context.activeChatId()" />
           }
           @case ('context') {
-            <app-context-breakdown-tab [breakdown]="context.shownBreakdown()" [messageId]="context.shownBreakdownId()" [turns]="context.breakdownTurns()" (showTurn)="context.selectBreakdown($event.breakdown, $event.id)" />
+            <app-context-breakdown-tab
+              [breakdown]="context.shownBreakdown()"
+              [messageId]="context.shownBreakdownId()"
+              [turns]="context.breakdownTurns()"
+              (showTurn)="context.selectBreakdown($event.breakdown, $event.id)"
+            />
           }
         }
       </div>

@@ -74,7 +74,15 @@ describe('pivot engine', () => {
     const crossed = computePivot(base({ values, columns: ['Year'], rows: ['Rep'] }), SOURCE);
     expect(crossed.cells[0]).toEqual([null, 'Column Labels', null, null, null, null, null]);
     expect(crossed.cells[1]).toEqual([null, '2024', null, '2025', null, 'Grand Total', null]);
-    expect(crossed.cells[2]).toEqual(['Row Labels', 'Sum of Qty', 'Average of Qty', 'Sum of Qty', 'Average of Qty', 'Total Sum of Qty', 'Total Average of Qty']);
+    expect(crossed.cells[2]).toEqual([
+      'Row Labels',
+      'Sum of Qty',
+      'Average of Qty',
+      'Sum of Qty',
+      'Average of Qty',
+      'Total Sum of Qty',
+      'Total Average of Qty',
+    ]);
     expect(crossed.firstDataRow).toBe(3);
     expect(crossed.colItems[1]).toEqual({ path: ['2024'], kind: 'item', valueIndex: 1 });
   });
@@ -132,8 +140,18 @@ describe('pivot engine', () => {
 
   it('refuses sources it cannot use, and says why', () => {
     expect(() => sourceFields([['a']])).toThrow(PivotSourceError);
-    expect(() => sourceFields([['a', null], [1, 2]])).toThrow(/needs a name/);
-    expect(() => sourceFields([['a', 'A'], [1, 2]])).toThrow(/same name/);
+    expect(() =>
+      sourceFields([
+        ['a', null],
+        [1, 2],
+      ]),
+    ).toThrow(/needs a name/);
+    expect(() =>
+      sourceFields([
+        ['a', 'A'],
+        [1, 2],
+      ]),
+    ).toThrow(/same name/);
     expect(() => computePivot(base({ rows: ['Gone'] }), SOURCE)).toThrow(/no longer has/);
   });
 });

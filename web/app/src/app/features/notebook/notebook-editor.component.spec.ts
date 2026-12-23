@@ -8,8 +8,16 @@ import { MONACO_LOADER } from '../file-workspace/editors/monaco/monaco-loader';
 import { IPYNB_MIME, NotebookEditorComponent } from './notebook-editor.component';
 import { JUPYTERLITE_URL, usableRunUrl } from './notebook-run.config';
 
-const nb = (cells: unknown[]) => new Blob([JSON.stringify({ cells, metadata: { language_info: { name: 'python' } }, nbformat: 4, nbformat_minor: 5 }, null, 1) + '\n']);
-const code = (id: string, source: string, outputs: unknown[] = []) => ({ cell_type: 'code', id, metadata: {}, source: [source], outputs, execution_count: outputs.length ? 1 : null });
+const nb = (cells: unknown[]) =>
+  new Blob([JSON.stringify({ cells, metadata: { language_info: { name: 'python' } }, nbformat: 4, nbformat_minor: 5 }, null, 1) + '\n']);
+const code = (id: string, source: string, outputs: unknown[] = []) => ({
+  cell_type: 'code',
+  id,
+  metadata: {},
+  source: [source],
+  outputs,
+  execution_count: outputs.length ? 1 : null,
+});
 const md = (id: string, source: string) => ({ cell_type: 'markdown', id, metadata: {}, source: [source] });
 const file: FileAttachment = { id: 'f-1', user_id: 'u', name: 'a.ipynb', file_type: IPYNB_MIME, created_at: '2026-11-07T00:00:00Z' };
 
@@ -112,7 +120,10 @@ describe('NotebookEditorComponent', () => {
     expect(c.cells()).toHaveLength(3);
     expect(c.editingUid()).toBe(c.activeUid());
     for (let i = 0; i < 5; i++) c.undo();
-    expect(c.cells().map(x => [x.raw['id'], x.type])).toEqual([['a', 'code'], ['b', 'markdown']]);
+    expect(c.cells().map(x => [x.raw['id'], x.type])).toEqual([
+      ['a', 'code'],
+      ['b', 'markdown'],
+    ]);
     expect(c.canUndo()).toBe(false);
     c.redo();
     expect(c.cells().map(x => x.raw['id'])).toEqual(['b', 'a']);
@@ -200,7 +211,11 @@ describe('NotebookEditorComponent', () => {
   });
 
   it('runs script-driven output only after the reader asks, sandboxed, until another file opens', async () => {
-    const scripted = { output_type: 'display_data', metadata: {}, data: { 'text/html': '<div></div><script>window.x=1</script>', 'text/plain': '<Figure>' } };
+    const scripted = {
+      output_type: 'display_data',
+      metadata: {},
+      data: { 'text/html': '<div></div><script>window.x=1</script>', 'text/plain': '<Figure>' },
+    };
     const el = await open(nb([code('a', 'plot()', [scripted]), code('b', 'plot()', [scripted])]));
     expect(el.querySelector('iframe')).toBeNull();
     expect(el.querySelector('.nb-output--text')?.textContent).toContain('<Figure>');
@@ -229,7 +244,9 @@ describe('NotebookEditorComponent', () => {
     const own = {} as Window;
     Object.defineProperty(frame, 'contentWindow', { value: own });
     const height = (source: unknown, value: unknown) =>
-      window.dispatchEvent(new MessageEvent('message', { data: { type: 'nb-output-height', height: value }, source: source as MessageEventSource }));
+      window.dispatchEvent(
+        new MessageEvent('message', { data: { type: 'nb-output-height', height: value }, source: source as MessageEventSource }),
+      );
     height(window, 500);
     await settle();
     expect(frame.style.height).toBe('360px');
@@ -280,7 +297,10 @@ describe('NotebookEditorComponent', () => {
       fixture.componentInstance.saveRequested.subscribe(asked);
       message(frame, { type: 'whatiff:ready' });
       const stream = { output_type: 'stream', name: 'stdout', text: ['1\n'] };
-      message(frame, { type: 'whatiff:save', content: { cells: [code('a', 'print(1)', [stream])], metadata: {}, nbformat: 4, nbformat_minor: 5 } });
+      message(frame, {
+        type: 'whatiff:save',
+        content: { cells: [code('a', 'print(1)', [stream])], metadata: {}, nbformat: 4, nbformat_minor: 5 },
+      });
       expect(asked).toHaveBeenCalledTimes(1);
       const out = await saved();
       expect(out.cells[0].source).toEqual(['print(1)']);

@@ -79,7 +79,10 @@ describe('BackgroundNoticesComponent', () => {
 
   it('offers no fix where the deployment supplies the keys, since it chooses the models', async () => {
     accountsSupplyKeys.set(false);
-    const el = await render([notice({ code: 'provider_not_configured', provider: 'Mistral' }), notice({ id: 'b', step: 'fallback_memory', code: 'model_unavailable' })]);
+    const el = await render([
+      notice({ code: 'provider_not_configured', provider: 'Mistral' }),
+      notice({ id: 'b', step: 'fallback_memory', code: 'model_unavailable' }),
+    ]);
     expect(texts(el).length).toBe(2);
     expect(el.querySelector('[data-testid="background-notice-fix"]')).toBeNull();
     expect(texts(el)[0]).toContain("Mistral isn't set up on this server.");
@@ -103,7 +106,9 @@ describe('BackgroundNoticesComponent', () => {
     ]);
     const [error, fallback] = texts(el);
     expect(error).toContain("This chat's summary wasn't updated.");
-    expect(error).toContain('OpenAI returned an error (gpt-5.6-luna). It runs again as the chat goes on, and this goes away once it works.');
+    expect(error).toContain(
+      'OpenAI returned an error (gpt-5.6-luna). It runs again as the chat goes on, and this goes away once it works.',
+    );
     expect(fallback).toContain("The model chosen for Memory and summaries wasn't available.");
   });
 
@@ -153,7 +158,7 @@ describe('BackgroundNoticesComponent', () => {
     expect(texts(el)).toEqual([]);
   });
 
-  it("puts a notice back if dismissing fails, but never on a chat the person has moved to", async () => {
+  it('puts a notice back if dismissing fails, but never on a chat the person has moved to', async () => {
     const el = await render([notice({})]);
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     const failing = new Subject<void>();

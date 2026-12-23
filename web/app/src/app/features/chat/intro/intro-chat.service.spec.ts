@@ -31,7 +31,10 @@ describe('IntroChatService', () => {
       createChat: vi.fn().mockReturnValue(of(introChat)),
     };
     preferences = { getUserPreferences: vi.fn().mockReturnValue(of(prefs())) };
-    onboarding = { state: signal<OnboardingState | null>(null), load: vi.fn().mockReturnValue(of({ status: 'chosen', starter_personality_id: 'guide-1' })) };
+    onboarding = {
+      state: signal<OnboardingState | null>(null),
+      load: vi.fn().mockReturnValue(of({ status: 'chosen', starter_personality_id: 'guide-1' })),
+    };
     TestBed.configureTestingModule({
       providers: [
         provideZonelessChangeDetection(),

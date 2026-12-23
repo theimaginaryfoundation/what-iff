@@ -1,4 +1,16 @@
-import { ChangeDetectionStrategy, Component, computed, effect, input, output, signal, Injector, afterNextRender, inject, ElementRef } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  computed,
+  effect,
+  input,
+  output,
+  signal,
+  Injector,
+  afterNextRender,
+  inject,
+  ElementRef,
+} from '@angular/core';
 import { DatePipe } from '@angular/common';
 
 import { AgentPrompt, AgentPromptResponse } from '../../../../core/models/job.model';
@@ -30,7 +42,17 @@ const MAX_RADIO_CHOICES = 6;
 @Component({
   selector: 'app-agent-prompt-card',
   standalone: true,
-  imports: [ConnectorSetupCardComponent, AgentPromptChangesComponent, AgentPromptChoiceComponent, AgentPromptQuestionsComponent, ButtonComponent, CheckboxComponent, DatePipe, IconButtonComponent, XIconComponent],
+  imports: [
+    ConnectorSetupCardComponent,
+    AgentPromptChangesComponent,
+    AgentPromptChoiceComponent,
+    AgentPromptQuestionsComponent,
+    ButtonComponent,
+    CheckboxComponent,
+    DatePipe,
+    IconButtonComponent,
+    XIconComponent,
+  ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   styleUrl: './agent-prompt-card.shared.scss',
   template: `
@@ -72,15 +94,21 @@ const MAX_RADIO_CHOICES = 6;
                 (input)="note.set($any($event.target).value)"
               ></textarea>
             } @else {
-              <button type="button" class="prompt__add-note" (click)="openNote()" data-testid="agent-prompt-add-note">Add a note for the agent</button>
+              <button type="button" class="prompt__add-note" (click)="openNote()" data-testid="agent-prompt-add-note">
+                Add a note for the agent
+              </button>
             }
           </div>
           <footer class="prompt__footer">
             @if (p.source === 'tool_approval') {
               <p class="prompt__footer-note" data-testid="agent-prompt-enforced">{{ enforcedNote() }}</p>
             }
-            <ui-button size="xs" variant="ghost" (activate)="emit({ action: 'decline', note: note() })" data-testid="agent-prompt-deny">Deny</ui-button>
-            <ui-button size="xs" variant="primary" (activate)="emit({ action: 'accept', note: note() })" data-testid="agent-prompt-approve">Approve</ui-button>
+            <ui-button size="xs" variant="ghost" (activate)="emit({ action: 'decline', note: note() })" data-testid="agent-prompt-deny"
+              >Deny</ui-button
+            >
+            <ui-button size="xs" variant="primary" (activate)="emit({ action: 'accept', note: note() })" data-testid="agent-prompt-approve"
+              >Approve</ui-button
+            >
           </footer>
         }
 
@@ -110,18 +138,43 @@ const MAX_RADIO_CHOICES = 6;
                   }
                   @case ('select') {
                     @if (f.choices.length <= maxRadioChoices) {
-                      <span class="prompt__field-label">{{ f.label }}@if (f.required) {<span aria-hidden="true"> *</span>}</span>
+                      <span class="prompt__field-label"
+                        >{{ f.label }}
+                        @if (f.required) {
+                          <span aria-hidden="true"> *</span>
+                        }
+                      </span>
                       <div class="prompt__choices" role="radiogroup" [attr.aria-label]="f.label">
                         @for (c of f.choices; track c.value) {
-                          <app-prompt-choice [name]="fieldId(f)" [label]="c.label" [checked]="values()[f.name] === c.value" (picked)="setValue(f.name, c.value)" />
+                          <app-prompt-choice
+                            [name]="fieldId(f)"
+                            [label]="c.label"
+                            [checked]="values()[f.name] === c.value"
+                            (picked)="setValue(f.name, c.value)"
+                          />
                         }
                         @if (!f.required) {
-                          <app-prompt-choice [name]="fieldId(f)" label="No answer" [checked]="!values()[f.name]" (picked)="setValue(f.name, '')" />
+                          <app-prompt-choice
+                            [name]="fieldId(f)"
+                            label="No answer"
+                            [checked]="!values()[f.name]"
+                            (picked)="setValue(f.name, '')"
+                          />
                         }
                       </div>
                     } @else {
-                      <label class="prompt__field-label" [for]="fieldId(f)">{{ f.label }}@if (f.required) {<span aria-hidden="true"> *</span>}</label>
-                      <select class="prompt__input" [id]="fieldId(f)" [value]="values()[f.name] ?? ''" (change)="setValue(f.name, $any($event.target).value)">
+                      <label class="prompt__field-label" [for]="fieldId(f)"
+                        >{{ f.label }}
+                        @if (f.required) {
+                          <span aria-hidden="true"> *</span>
+                        }
+                      </label>
+                      <select
+                        class="prompt__input"
+                        [id]="fieldId(f)"
+                        [value]="values()[f.name] ?? ''"
+                        (change)="setValue(f.name, $any($event.target).value)"
+                      >
                         <option value="">Choose…</option>
                         @for (c of f.choices; track c.value) {
                           <option [value]="c.value" [selected]="values()[f.name] === c.value">{{ c.label }}</option>
@@ -130,15 +183,30 @@ const MAX_RADIO_CHOICES = 6;
                     }
                   }
                   @case ('multi') {
-                    <span class="prompt__field-label">{{ f.label }}@if (f.required) {<span aria-hidden="true"> *</span>}</span>
+                    <span class="prompt__field-label"
+                      >{{ f.label }}
+                      @if (f.required) {
+                        <span aria-hidden="true"> *</span>
+                      }
+                    </span>
                     <div class="prompt__choices" role="group" [attr.aria-label]="f.label">
                       @for (c of f.choices; track c.value) {
-                        <app-prompt-choice [multiple]="true" [label]="c.label" [checked]="multiHas(f, c.value)" (picked)="toggleMulti(f, c.value)" />
+                        <app-prompt-choice
+                          [multiple]="true"
+                          [label]="c.label"
+                          [checked]="multiHas(f, c.value)"
+                          (picked)="toggleMulti(f, c.value)"
+                        />
                       }
                     </div>
                   }
                   @default {
-                    <label class="prompt__field-label" [for]="fieldId(f)">{{ f.label }}@if (f.required) {<span aria-hidden="true"> *</span>}</label>
+                    <label class="prompt__field-label" [for]="fieldId(f)"
+                      >{{ f.label }}
+                      @if (f.required) {
+                        <span aria-hidden="true"> *</span>
+                      }
+                    </label>
                     <input
                       class="prompt__input"
                       [id]="fieldId(f)"
@@ -174,7 +242,9 @@ const MAX_RADIO_CHOICES = 6;
               <p class="prompt__message">{{ p.payload.message }}</p>
             }
             @if (host(); as h) {
-              <p class="prompt__link"><strong>{{ h }}</strong><span class="prompt__link-url">{{ p.payload.url }}</span></p>
+              <p class="prompt__link">
+                <strong>{{ h }}</strong><span class="prompt__link-url">{{ p.payload.url }}</span>
+              </p>
             } @else {
               <p class="prompt__error">The connector sent a link that can't be opened safely.</p>
             }
@@ -184,7 +254,9 @@ const MAX_RADIO_CHOICES = 6;
             @if (host(); as h) {
               @if (opened()) {
                 <ui-button size="xs" variant="secondary" (activate)="openLink()" data-testid="agent-prompt-open-link">Open again</ui-button>
-                <ui-button size="xs" variant="primary" (activate)="emit({ action: 'accept' })" data-testid="agent-prompt-finished">I've finished</ui-button>
+                <ui-button size="xs" variant="primary" (activate)="emit({ action: 'accept' })" data-testid="agent-prompt-finished"
+                  >I've finished</ui-button
+                >
               } @else {
                 <ui-button size="xs" variant="primary" (activate)="openLink()" data-testid="agent-prompt-open-link">Open {{ h }}</ui-button>
               }
@@ -194,51 +266,154 @@ const MAX_RADIO_CHOICES = 6;
       }
     </section>
   `,
-  styles: [`
-    /* Lined up with the composer's message box below it (chat-composer: same insets and width). */
-    :host { display: block; padding: 0 3.25rem 0 1rem; }
-    @media (max-width: 1023px) { :host { padding-right: 1rem; } }
-    .prompt {
-      background: var(--bg-card);
-      border: 1px solid var(--border);
-      border-radius: 0.75rem;
-      box-shadow: var(--card-shadow);
-      color: var(--text-primary);
-      margin: 0 auto 0.5rem;
-      overflow: hidden;
-      width: min(100%, 720px);
-    }
-    .prompt__head { align-items: center; display: flex; gap: 0.5rem; min-height: 2.25rem; padding: 0.25rem 0.375rem 0.25rem 0.75rem; }
-    .prompt__dot {
-      animation: prompt-pulse 1.6s ease-in-out infinite;
-      background: var(--accent);
-      border-radius: 999px;
-      flex: none;
-      height: 0.4375rem;
-      width: 0.4375rem;
-    }
-    @keyframes prompt-pulse { 50% { opacity: 0.35; } }
-    @media (prefers-reduced-motion: reduce) { .prompt__dot { animation: none; } }
-    .prompt__title { font-size: 0.8125rem; font-weight: 600; margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .prompt__expiry { color: var(--text-muted); flex: none; font-size: 0.75rem; margin-left: auto; padding-right: 0.375rem; }
-    .prompt__body { display: grid; gap: 0.5rem; padding: 0.25rem 0.75rem 0.75rem; }
-    .prompt__body--scroll { gap: 0.75rem; max-height: min(46vh, 24rem); overflow-y: auto; }
-    /* An enforced approval's change can be a whole prompt: give it more room. */
-    .prompt__body--scroll:has(app-agent-prompt-changes) { max-height: min(60vh, 36rem); }
-    .prompt__action { font-size: 0.9375rem; font-weight: 500; margin: 0; }
-    .prompt__message { color: var(--text-secondary); font-size: 0.875rem; margin: 0; white-space: pre-wrap; }
-    .prompt__add-note { background: none; border: 0; color: var(--accent); cursor: pointer; font-size: 0.8125rem; justify-self: start; padding: 0; }
-    .prompt__add-note:hover { text-decoration: underline; }
-    .prompt__add-note:focus-visible { border-radius: 0.25rem; outline: 2px solid var(--focus-ring); outline-offset: 2px; }
-    .prompt__field { display: grid; gap: 0.25rem; }
-    .prompt__field-label { color: var(--text-secondary); font-size: 0.8125rem; font-weight: 500; }
-    .prompt__choices { display: grid; gap: 0.0625rem; margin-inline: -0.5rem; }
-    .prompt__check { align-items: center; display: flex; font-size: 0.875rem; gap: 0.625rem; }
-    .prompt__hint { color: var(--text-muted); font-size: 0.75rem; margin: 0; }
-    .prompt__error { color: var(--danger); font-size: 0.8125rem; margin: 0; }
-    .prompt__link { display: grid; font-size: 0.875rem; gap: 0.125rem; margin: 0; overflow-wrap: anywhere; }
-    .prompt__link-url { color: var(--text-muted); font-size: 0.8125rem; }
-  `],
+  styles: [
+    `
+      /* Lined up with the composer's message box below it (chat-composer: same insets and width). */
+      :host {
+        display: block;
+        padding: 0 3.25rem 0 1rem;
+      }
+      @media (max-width: 1023px) {
+        :host {
+          padding-right: 1rem;
+        }
+      }
+      .prompt {
+        background: var(--bg-card);
+        border: 1px solid var(--border);
+        border-radius: 0.75rem;
+        box-shadow: var(--card-shadow);
+        color: var(--text-primary);
+        margin: 0 auto 0.5rem;
+        overflow: hidden;
+        width: min(100%, 720px);
+      }
+      .prompt__head {
+        align-items: center;
+        display: flex;
+        gap: 0.5rem;
+        min-height: 2.25rem;
+        padding: 0.25rem 0.375rem 0.25rem 0.75rem;
+      }
+      .prompt__dot {
+        animation: prompt-pulse 1.6s ease-in-out infinite;
+        background: var(--accent);
+        border-radius: 999px;
+        flex: none;
+        height: 0.4375rem;
+        width: 0.4375rem;
+      }
+      @keyframes prompt-pulse {
+        50% {
+          opacity: 0.35;
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .prompt__dot {
+          animation: none;
+        }
+      }
+      .prompt__title {
+        font-size: 0.8125rem;
+        font-weight: 600;
+        margin: 0;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .prompt__expiry {
+        color: var(--text-muted);
+        flex: none;
+        font-size: 0.75rem;
+        margin-left: auto;
+        padding-right: 0.375rem;
+      }
+      .prompt__body {
+        display: grid;
+        gap: 0.5rem;
+        padding: 0.25rem 0.75rem 0.75rem;
+      }
+      .prompt__body--scroll {
+        gap: 0.75rem;
+        max-height: min(46vh, 24rem);
+        overflow-y: auto;
+      }
+      /* An enforced approval's change can be a whole prompt: give it more room. */
+      .prompt__body--scroll:has(app-agent-prompt-changes) {
+        max-height: min(60vh, 36rem);
+      }
+      .prompt__action {
+        font-size: 0.9375rem;
+        font-weight: 500;
+        margin: 0;
+      }
+      .prompt__message {
+        color: var(--text-secondary);
+        font-size: 0.875rem;
+        margin: 0;
+        white-space: pre-wrap;
+      }
+      .prompt__add-note {
+        background: none;
+        border: 0;
+        color: var(--accent);
+        cursor: pointer;
+        font-size: 0.8125rem;
+        justify-self: start;
+        padding: 0;
+      }
+      .prompt__add-note:hover {
+        text-decoration: underline;
+      }
+      .prompt__add-note:focus-visible {
+        border-radius: 0.25rem;
+        outline: 2px solid var(--focus-ring);
+        outline-offset: 2px;
+      }
+      .prompt__field {
+        display: grid;
+        gap: 0.25rem;
+      }
+      .prompt__field-label {
+        color: var(--text-secondary);
+        font-size: 0.8125rem;
+        font-weight: 500;
+      }
+      .prompt__choices {
+        display: grid;
+        gap: 0.0625rem;
+        margin-inline: -0.5rem;
+      }
+      .prompt__check {
+        align-items: center;
+        display: flex;
+        font-size: 0.875rem;
+        gap: 0.625rem;
+      }
+      .prompt__hint {
+        color: var(--text-muted);
+        font-size: 0.75rem;
+        margin: 0;
+      }
+      .prompt__error {
+        color: var(--danger);
+        font-size: 0.8125rem;
+        margin: 0;
+      }
+      .prompt__link {
+        display: grid;
+        font-size: 0.875rem;
+        gap: 0.125rem;
+        margin: 0;
+        overflow-wrap: anywhere;
+      }
+      .prompt__link-url {
+        color: var(--text-muted);
+        font-size: 0.8125rem;
+      }
+    `,
+  ],
 })
 export class AgentPromptCardComponent {
   readonly prompt = input.required<AgentPrompt>();

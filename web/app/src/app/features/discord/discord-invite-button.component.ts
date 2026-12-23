@@ -28,8 +28,8 @@ import { ModalComponent } from '../../shared/ui/modal/modal.component';
       <div class="space-y-3 text-sm text-text-secondary" data-testid="discord-invite-dialog">
         <p>If you can manage the server, open the invite in Discord and pick it there.</p>
         <p>
-          If someone else runs it, copy the link and send it to them. Send the whole link: it asks for the permissions the bot needs to
-          read and answer.
+          If someone else runs it, copy the link and send it to them. Send the whole link: it asks for the permissions the bot needs to read
+          and answer.
         </p>
         <input
           class="w-full rounded-md border border-border-base bg-(--color-surface-base) px-2 py-1.5 text-xs text-text-primary"

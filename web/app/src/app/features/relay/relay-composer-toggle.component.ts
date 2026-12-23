@@ -60,10 +60,10 @@ export interface RelayComposerSource<B extends RelayComposerBinding> {
       <p class="paused" role="status" [attr.data-testid]="s.tab + '-paused-note'">
         This thread is no longer sandboxed, so {{ s.platform }} {{ s.triggers }} in
         @for (b of pausedBindings().slice(0, collapseAbove + 1); track b.id) {
-          <strong>{{ s.label(b) }}</strong
-          >{{ $last ? '' : ', ' }}
+          <strong>{{ s.label(b) }}</strong>{{ $last ? '' : ', ' }}
         }
-        {{ pausedBindings().length > collapseAbove + 1 ? 'and ' + (pausedBindings().length - collapseAbove - 1) + ' more ' : '' }}are paused until you acknowledge it{{ s.pausedRemedy ?? '' }} in
+        {{ pausedBindings().length > collapseAbove + 1 ? 'and ' + (pausedBindings().length - collapseAbove - 1) + ' more ' : '' }}are paused
+        until you acknowledge it{{ s.pausedRemedy ?? '' }} in
         <a [routerLink]="['/integrations']" [queryParams]="{ tab: s.tab }">Integrations → {{ s.platform }}</a
         >.
       </p>
@@ -82,9 +82,9 @@ export interface RelayComposerSource<B extends RelayComposerBinding> {
           @if (armed().length > 0) {
             Next reply posts to
             @for (b of armed(); track b.id) {
-              <strong>{{ s.label(b) }}</strong
-              >{{ $last ? '' : ', ' }}
-            }{{ s.toggleSuffix ?? '' }}
+              <strong>{{ s.label(b) }}</strong>{{ $last ? '' : ', ' }}
+            }
+            {{ s.toggleSuffix ?? '' }}
           } @else {
             Post the next reply to {{ s.platform }}…
             <span class="toggle__count">{{ bindings().length }} channels</span>
@@ -94,13 +94,17 @@ export interface RelayComposerSource<B extends RelayComposerBinding> {
       </button>
     }
     @if (bindings().length > 0 && (!collapsible() || expanded())) {
-      <div class="toggle" [class.toggle--list]="collapsible()" [id]="s.tab + '-composer-toggle-list'" [attr.data-testid]="s.tab + '-composer-toggle'">
+      <div
+        class="toggle"
+        [class.toggle--list]="collapsible()"
+        [id]="s.tab + '-composer-toggle-list'"
+        [attr.data-testid]="s.tab + '-composer-toggle'"
+      >
         @for (b of bindings(); track b.id) {
           <label class="toggle__option" [class.toggle__option--on]="pending().has(b.id)" [class.toggle__option--disabled]="saving()">
             <ui-checkbox [checked]="pending().has(b.id)" [disabled]="saving()" (change)="toggle(b, $any($event.target))" />
             <span class="toggle__text"
-              >Post the next reply to <strong>{{ s.label(b) }}</strong
-              >{{ s.toggleSuffix ?? '' }}</span
+              >Post the next reply to <strong>{{ s.label(b) }}</strong>{{ s.toggleSuffix ?? '' }}</span
             >
           </label>
         }

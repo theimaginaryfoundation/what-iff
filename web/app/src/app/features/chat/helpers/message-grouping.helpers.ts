@@ -6,12 +6,7 @@ import { CHAT_PENDING_ASSISTANT_MESSAGE_ID } from '../chat.constants';
 import { toolCallsOutsideAgentRun } from './agent-run.helpers';
 import type { ExpressionRunItem } from './expression-runs.helpers';
 
-export type GroupedItem =
-  | MessageGroupItem
-  | ToolCallGroupItem
-  | ModelChangeDividerItem
-  | SystemMessageItem
-  | ExpressionRunItem;
+export type GroupedItem = MessageGroupItem | ToolCallGroupItem | ModelChangeDividerItem | SystemMessageItem | ExpressionRunItem;
 
 export interface MessageGroupItem {
   readonly kind: 'message-group';
@@ -174,10 +169,7 @@ export function pendingAssistantPlaceholderMessage(opts: {
 /**
  * True while a chat_message job is pending (not streaming) and no Assistant message has arrived yet after the last user message.
  */
-export function needsPendingAssistantPlaceholder(
-  messages: readonly ChatMessage[],
-  assistantJobPending: boolean,
-): boolean {
+export function needsPendingAssistantPlaceholder(messages: readonly ChatMessage[], assistantJobPending: boolean): boolean {
   if (!assistantJobPending) return false;
   if (messages.length === 0) return true;
   let lastUserIdx = -1;

@@ -1,10 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, input, linkedSignal, output } from '@angular/core';
 
-import {
-  AgentJobParameter,
-  AgentJobParameterFormat,
-  AgentJobParameterType,
-} from '../../../../core/models/agent-job.model';
+import { AgentJobParameter, AgentJobParameterFormat, AgentJobParameterType } from '../../../../core/models/agent-job.model';
 import { TagComponent } from '../../../../shared/ui/tag/tag.component';
 import {
   MAX_OPTIONS,
@@ -61,7 +57,9 @@ export class JobParametersBuilderComponent {
   private readonly nameAtFocus = new Map<number, string>();
 
   rowProblems(index: number): string[] {
-    return this.analysis().problems.filter(p => p.index === index).map(p => p.message);
+    return this.analysis()
+      .problems.filter(p => p.index === index)
+      .map(p => p.message);
   }
 
   isUnused(name: string): boolean {

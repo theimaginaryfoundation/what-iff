@@ -1,9 +1,4 @@
-import {
-  DEFAULT_RITUAL_VIEW_FILTERS,
-  parseQueryParams,
-  serializeFilters,
-  toApiFilters,
-} from './ritual-filter.helpers';
+import { DEFAULT_RITUAL_VIEW_FILTERS, parseQueryParams, serializeFilters, toApiFilters } from './ritual-filter.helpers';
 
 describe('ritual-filter.helpers', () => {
   it('parses query params into ritual filters', () => {

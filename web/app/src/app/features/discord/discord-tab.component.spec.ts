@@ -323,7 +323,9 @@ describe('DiscordTabComponent', () => {
 
   it('lets agents post without asking only once the owner turns it on', async () => {
     const fixture = await create();
-    const box = (fixture.nativeElement as HTMLElement).querySelector('[data-testid=discord-binding-post-without-asking]') as HTMLInputElement;
+    const box = (fixture.nativeElement as HTMLElement).querySelector(
+      '[data-testid=discord-binding-post-without-asking]',
+    ) as HTMLInputElement;
     expect(box.checked).toBe(false);
     box.checked = true;
     box.dispatchEvent(new Event('change'));

@@ -53,7 +53,10 @@ describe('BackgroundModelsStepComponent', () => {
   }
 
   beforeEach(async () => {
-    service = { choose: vi.fn(() => of(utility(['memory', 'memory_merge', 'simple', 'personality']))), switchOff: vi.fn(() => of(utility())) };
+    service = {
+      choose: vi.fn(() => of(utility(['memory', 'memory_merge', 'simple', 'personality']))),
+      switchOff: vi.fn(() => of(utility())),
+    };
     await TestBed.configureTestingModule({
       imports: [HostComponent],
       providers: [
@@ -101,7 +104,9 @@ describe('BackgroundModelsStepComponent', () => {
 
   it('says why and stops when a save fails, handing back nothing', async () => {
     service.choose.mockReturnValueOnce(
-      throwError(() => new HttpErrorResponse({ status: 409, error: { code: 'provider_not_configured', message: 'No Anthropic API key is set.' } })),
+      throwError(
+        () => new HttpErrorResponse({ status: 409, error: { code: 'provider_not_configured', message: 'No Anthropic API key is set.' } }),
+      ),
     );
     await step().save();
     fixture.detectChanges();
@@ -128,7 +133,10 @@ describe('BackgroundModelsStepComponent with no models loaded', () => {
       providers: [
         provideZonelessChangeDetection(),
         { provide: UtilityModelsService, useValue: service },
-        { provide: ModelService, useValue: { models$: new BehaviorSubject<Model[]>([]), getModels: vi.fn(() => throwError(() => new Error('offline'))) } },
+        {
+          provide: ModelService,
+          useValue: { models$: new BehaviorSubject<Model[]>([]), getModels: vi.fn(() => throwError(() => new Error('offline'))) },
+        },
       ],
     }).compileComponents();
     const fixture = TestBed.createComponent(HostComponent);

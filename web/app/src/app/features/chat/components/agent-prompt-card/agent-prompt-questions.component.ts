@@ -44,7 +44,15 @@ const AUTO_ADVANCE_MS = 180;
 @Component({
   selector: 'app-agent-prompt-questions',
   standalone: true,
-  imports: [AgentPromptChoiceComponent, ButtonComponent, NgTemplateOutlet, CheckIconComponent, TabComponent, TabPanelComponent, TabsComponent],
+  imports: [
+    AgentPromptChoiceComponent,
+    ButtonComponent,
+    NgTemplateOutlet,
+    CheckIconComponent,
+    TabComponent,
+    TabPanelComponent,
+    TabsComponent,
+  ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   styleUrl: './agent-prompt-card.shared.scss',
   template: `
@@ -74,7 +82,12 @@ const AUTO_ADVANCE_MS = 180;
         <!-- The legend must be the fieldset's first child to name the group for assistive tech. -->
         <legend class="sr-only">{{ q.question }}</legend>
         @if (many()) {
-          <p class="steps__count">Question {{ step() + 1 }} of {{ questions().length }}@if (q.optional) { · optional }</p>
+          <p class="steps__count">
+            Question {{ step() + 1 }} of {{ questions().length }}
+            @if (q.optional) {
+              · optional
+            }
+          </p>
         }
         <p class="steps__question" aria-hidden="true">{{ q.question }}</p>
 
@@ -133,40 +146,98 @@ const AUTO_ADVANCE_MS = 180;
         <p class="prompt__footer-note" data-testid="agent-prompt-remaining">Still to answer: {{ remaining() }}</p>
       }
       @if (many()) {
-        <ui-button size="xs" variant="ghost" [disabled]="step() === 0" (activate)="go(step() - 1)" data-testid="agent-prompt-back">Back</ui-button>
+        <ui-button size="xs" variant="ghost" [disabled]="step() === 0" (activate)="go(step() - 1)" data-testid="agent-prompt-back"
+          >Back</ui-button
+        >
       }
       @if (!onLast()) {
-        <ui-button size="xs" [variant]="allComplete() ? 'secondary' : 'primary'" (activate)="go(step() + 1)" data-testid="agent-prompt-next">Next</ui-button>
+        <ui-button size="xs" [variant]="allComplete() ? 'secondary' : 'primary'" (activate)="go(step() + 1)" data-testid="agent-prompt-next"
+          >Next</ui-button
+        >
       }
       @if (onLast() || allComplete()) {
-        <ui-button size="xs" variant="primary" [disabled]="!allComplete()" (activate)="submit()" data-testid="agent-prompt-submit">{{ many() ? 'Send answers' : 'Send answer' }}</ui-button>
+        <ui-button size="xs" variant="primary" [disabled]="!allComplete()" (activate)="submit()" data-testid="agent-prompt-submit">{{
+          many() ? 'Send answers' : 'Send answer'
+        }}</ui-button>
       }
     </footer>
   `,
-  styles: [`
-    :host { display: block; }
-    ui-tabs { padding: 0.125rem 0.75rem 0; }
-    .steps__tick { color: var(--success); display: inline-flex; }
-    .steps__tab-label { display: inline-block; max-width: 9rem; overflow: hidden; text-overflow: ellipsis; }
-    .steps__panel {
-      border: 0;
-      display: grid;
-      gap: 0.5rem;
-      margin: 0;
-      max-height: min(42vh, 22rem);
-      min-width: 0;
-      overflow-y: auto;
-      padding: 0.75rem 0.25rem 0.625rem;
-    }
-    :host(:not(.steps--many)) .steps__panel { padding-top: 0.25rem; }
-    ui-tabs .steps__panel { margin: 0 -0.75rem; padding-inline: 0.25rem; }
-    .steps__count { color: var(--text-muted); font-size: 0.75rem; margin: 0; padding-inline: 0.5rem; }
-    .steps__question { color: var(--text-primary); font-size: 0.9375rem; font-weight: 500; line-height: 1.375rem; margin: 0; padding-inline: 0.5rem; white-space: pre-wrap; }
-    .steps__choices { display: grid; gap: 0.0625rem; }
-    .steps__text { justify-self: stretch; margin-inline: 0.5rem; width: calc(100% - 1rem); }
-    .steps__text--nested { margin-left: 2.125rem; width: calc(100% - 2.625rem); }
-    .sr-only { border: 0; clip: rect(0 0 0 0); height: 1px; margin: -1px; overflow: hidden; padding: 0; position: absolute; white-space: nowrap; width: 1px; }
-  `],
+  styles: [
+    `
+      :host {
+        display: block;
+      }
+      ui-tabs {
+        padding: 0.125rem 0.75rem 0;
+      }
+      .steps__tick {
+        color: var(--success);
+        display: inline-flex;
+      }
+      .steps__tab-label {
+        display: inline-block;
+        max-width: 9rem;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .steps__panel {
+        border: 0;
+        display: grid;
+        gap: 0.5rem;
+        margin: 0;
+        max-height: min(42vh, 22rem);
+        min-width: 0;
+        overflow-y: auto;
+        padding: 0.75rem 0.25rem 0.625rem;
+      }
+      :host(:not(.steps--many)) .steps__panel {
+        padding-top: 0.25rem;
+      }
+      ui-tabs .steps__panel {
+        margin: 0 -0.75rem;
+        padding-inline: 0.25rem;
+      }
+      .steps__count {
+        color: var(--text-muted);
+        font-size: 0.75rem;
+        margin: 0;
+        padding-inline: 0.5rem;
+      }
+      .steps__question {
+        color: var(--text-primary);
+        font-size: 0.9375rem;
+        font-weight: 500;
+        line-height: 1.375rem;
+        margin: 0;
+        padding-inline: 0.5rem;
+        white-space: pre-wrap;
+      }
+      .steps__choices {
+        display: grid;
+        gap: 0.0625rem;
+      }
+      .steps__text {
+        justify-self: stretch;
+        margin-inline: 0.5rem;
+        width: calc(100% - 1rem);
+      }
+      .steps__text--nested {
+        margin-left: 2.125rem;
+        width: calc(100% - 2.625rem);
+      }
+      .sr-only {
+        border: 0;
+        clip: rect(0 0 0 0);
+        height: 1px;
+        margin: -1px;
+        overflow: hidden;
+        padding: 0;
+        position: absolute;
+        white-space: nowrap;
+        width: 1px;
+      }
+    `,
+  ],
   host: { '[class.steps--many]': 'many()' },
 })
 export class AgentPromptQuestionsComponent {
@@ -186,7 +257,11 @@ export class AgentPromptQuestionsComponent {
   readonly onLast = computed(() => this.step() >= this.questions().length - 1);
   readonly unanswered = computed(() => this.questions().filter(q => !questionComplete(q, this.drafts()[q.id])));
   readonly allComplete = computed(() => this.unanswered().length === 0);
-  readonly remaining = computed(() => this.unanswered().map(q => questionTabLabel(q, this.questions().indexOf(q))).join(', '));
+  readonly remaining = computed(() =>
+    this.unanswered()
+      .map(q => questionTabLabel(q, this.questions().indexOf(q)))
+      .join(', '),
+  );
 
   protected readonly questionAnswered = questionAnswered;
   private advanceTimer: ReturnType<typeof setTimeout> | null = null;
