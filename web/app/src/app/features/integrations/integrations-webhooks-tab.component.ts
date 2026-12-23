@@ -13,7 +13,7 @@ import { CheckboxComponent } from '../../shared/ui/checkbox/checkbox.component';
   standalone: true,
   imports: [CheckboxComponent, CommonModule, FormsModule, HelpHintComponent, TooltipDirective],
   changeDetection: ChangeDetectionStrategy.Eager,
-  templateUrl: './integrations-webhooks-tab.component.html'
+  templateUrl: './integrations-webhooks-tab.component.html',
 })
 export class IntegrationsWebhooksTabComponent implements OnInit {
   private confirmationService = inject(ConfirmationService);
@@ -36,14 +36,14 @@ export class IntegrationsWebhooksTabComponent implements OnInit {
   loadWebhookTokens(): void {
     this.webhookTokensLoading.set(true);
     this.webhookTokenService.listWebhookTokens().subscribe({
-      next: (tokens) => {
+      next: tokens => {
         this.webhookTokens.set(tokens || []);
         this.webhookTokensLoading.set(false);
       },
       error: () => {
         this.webhookTokens.set([]);
         this.webhookTokensLoading.set(false);
-      }
+      },
     });
   }
 
@@ -66,12 +66,12 @@ export class IntegrationsWebhooksTabComponent implements OnInit {
   }
 
   scopeLabel(scope: WebhookScope): string {
-    return this.scopeOptions.find((option) => option.scope === scope)?.label ?? scope;
+    return this.scopeOptions.find(option => option.scope === scope)?.label ?? scope;
   }
 
   /** Tooltip for an active token: what it can do, in plain words. */
   activeTokenHint(token: WebhookToken): string {
-    const parts = (token.scopes ?? []).map((scope) => this.scopeOptions.find((o) => o.scope === scope)?.description ?? scope);
+    const parts = (token.scopes ?? []).map(scope => this.scopeOptions.find(o => o.scope === scope)?.description ?? scope);
     return parts.length > 0 ? parts.join(' ') : 'Active';
   }
 
@@ -82,22 +82,22 @@ export class IntegrationsWebhooksTabComponent implements OnInit {
 
     this.webhookTokenSaving.set(true);
     // Send scopes in a stable order so the request does not depend on click order.
-    const scopes = this.scopeOptions.map((o) => o.scope).filter((scope) => this.selectedScopes().has(scope));
+    const scopes = this.scopeOptions.map(o => o.scope).filter(scope => this.selectedScopes().has(scope));
     this.webhookTokenService.createWebhookToken({ name: this.webhookTokenName().trim(), scopes }).subscribe({
-      next: (response) => {
+      next: response => {
         this.webhookTokenSaving.set(false);
         this.webhookTokenName.set('');
         this.selectedScopes.set(new Set<WebhookScope>(['messages:write']));
         this.justCreatedToken.set(response.api_token);
         this.loadWebhookTokens();
       },
-      error: async (error) => {
+      error: async error => {
         this.webhookTokenSaving.set(false);
         await this.confirmationService.alert({
           message: error?.message || 'Failed to create webhook token.',
-          type: 'danger'
+          type: 'danger',
         });
-      }
+      },
     });
   }
 
@@ -107,7 +107,7 @@ export class IntegrationsWebhooksTabComponent implements OnInit {
       message: `Revoke "${token.name}"? Existing webhook clients using it will stop working.`,
       type: 'danger',
       confirmText: 'Revoke',
-      cancelText: 'Cancel'
+      cancelText: 'Cancel',
     });
     if (!confirmed) return;
 
@@ -115,12 +115,12 @@ export class IntegrationsWebhooksTabComponent implements OnInit {
       next: () => {
         this.loadWebhookTokens();
       },
-      error: async (error) => {
+      error: async error => {
         await this.confirmationService.alert({
           message: error?.message || 'Failed to revoke webhook token.',
-          type: 'danger'
+          type: 'danger',
         });
-      }
+      },
     });
   }
 
@@ -132,12 +132,12 @@ export class IntegrationsWebhooksTabComponent implements OnInit {
       await navigator.clipboard.writeText(token);
       await this.confirmationService.alert({
         message: 'API token copied to clipboard.',
-        type: 'success'
+        type: 'success',
       });
     } catch {
       await this.confirmationService.alert({
         message: 'Unable to copy token automatically. Please copy it manually.',
-        type: 'warning'
+        type: 'warning',
       });
     }
   }

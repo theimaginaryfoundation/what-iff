@@ -41,7 +41,10 @@ describe('TabsComponent', () => {
   let fixture: ComponentFixture<TabsHostComponent>;
 
   beforeEach(async () => {
-    await TestBed.configureTestingModule({ imports: [TabsHostComponent], providers: [provideZonelessChangeDetection()] }).compileComponents();
+    await TestBed.configureTestingModule({
+      imports: [TabsHostComponent],
+      providers: [provideZonelessChangeDetection()],
+    }).compileComponents();
     fixture = TestBed.createComponent(TabsHostComponent);
     fixture.detectChanges();
   });

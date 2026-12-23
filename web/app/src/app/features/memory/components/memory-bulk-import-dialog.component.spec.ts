@@ -35,7 +35,9 @@ function respond(items: CreateMemoryInput[], reject: (item: CreateMemoryInput) =
   return { results, created_count: results.length, failed };
 }
 
-const CSV = ['content,level,personality', 'Likes tea,user,', 'Prefers short replies,personality,Nova', 'Bad row,personality,Wren'].join('\n');
+const CSV = ['content,level,personality', 'Likes tea,user,', 'Prefers short replies,personality,Nova', 'Bad row,personality,Wren'].join(
+  '\n',
+);
 
 describe('MemoryBulkImportDialogComponent', () => {
   let fixture: ComponentFixture<MemoryBulkImportDialogComponent>;
@@ -153,7 +155,12 @@ describe('MemoryBulkImportDialogComponent', () => {
     component.requestClose();
     expect(close).not.toHaveBeenCalled();
 
-    pending.next(respond([{ content: 'One', level: 'global' }, { content: 'Two', level: 'global' }]));
+    pending.next(
+      respond([
+        { content: 'One', level: 'global' },
+        { content: 'Two', level: 'global' },
+      ]),
+    );
     pending.complete();
     fixture.detectChanges();
     expect(component.importing()).toBe(false);

@@ -23,18 +23,13 @@ export function parseSlash(input: string): ParsedSlashCommand {
   return { command: command.toLowerCase(), args };
 }
 
-export function matchCommands(
-  query: string,
-  registry: readonly SlashCommand[],
-): SlashCommand[] {
+export function matchCommands(query: string, registry: readonly SlashCommand[]): SlashCommand[] {
   const normalized = query.startsWith('/') ? query.slice(1) : query;
   const ranked = rankResults(
     registry.map(command => ({
       command,
       label: command.id,
-      description: [command.label, command.description, ...(command.keywords ?? [])]
-        .filter(Boolean)
-        .join(' '),
+      description: [command.label, command.description, ...(command.keywords ?? [])].filter(Boolean).join(' '),
     })),
     normalized,
   );
@@ -42,18 +37,13 @@ export function matchCommands(
 }
 
 /** Resolves a bare slash token (no args) to a registry entry by id or keyword alias. */
-export function resolveSlashCommand(
-  token: string,
-  registry: readonly SlashCommand[],
-): SlashCommand | null {
+export function resolveSlashCommand(token: string, registry: readonly SlashCommand[]): SlashCommand | null {
   const q = token.trim().toLowerCase();
   if (!q) return null;
   return (
     registry.find(
       command =>
-        command.id === q ||
-        command.label.toLowerCase() === q ||
-        (command.keywords ?? []).some(keyword => keyword.toLowerCase() === q),
+        command.id === q || command.label.toLowerCase() === q || (command.keywords ?? []).some(keyword => keyword.toLowerCase() === q),
     ) ?? null
   );
 }

@@ -1,5 +1,16 @@
 import { DatePipe } from '@angular/common';
-import { ChangeDetectionStrategy, Component, ElementRef, afterRenderEffect, computed, inject, input, output, signal, viewChild } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  ElementRef,
+  afterRenderEffect,
+  computed,
+  inject,
+  input,
+  output,
+  signal,
+  viewChild,
+} from '@angular/core';
 
 import { TooltipDirective } from '../../../../../shared/ui/tooltip/tooltip.directive';
 import { CONTEXT_GROUPS, ContextHistoryPoint, ContextTurn, contextHistory } from '../../../helpers/context-history.helpers';
@@ -27,35 +38,43 @@ const MIN_TURNS = 3;
           }
         </div>
         <div class="scroller" #scroller>
-        <div class="plot" role="group" aria-label="Context used by each reply, oldest first" (keydown)="onKey($event)" (pointerleave)="hoveredId.set(null)">
-          @if (drawnCeiling(); as ceiling) {
-            <span class="ceiling" [style.bottom.%]="(ceiling / scale()) * 100" aria-hidden="true"><span class="ceiling__label">Limit {{ format(ceiling) }}</span></span>
-          }
-          @for (p of points(); track p.id) {
-            <button
-              type="button"
-              class="column"
-              [class.column--selected]="p.id === selected()?.id"
-              [class.column--checkpoint]="p.afterCheckpoint"
-              [attr.data-id]="p.id"
-              [attr.aria-label]="describe(p)"
-              [attr.aria-pressed]="p.id === selected()?.id"
-              [attr.tabindex]="p.id === tabStop()?.id ? 0 : -1"
-              (pointerenter)="hoveredId.set(p.id)"
-              (focus)="hoveredId.set(p.id)"
-              (blur)="hoveredId.set(null)"
-              (click)="choose.emit(p)"
-            >
-              <span class="stack" [style.height.%]="(p.total / scale()) * 100">
-                @for (tokens of p.groups; track $index) {
-                  @if (tokens > 0) {
-                    <span class="part" [attr.data-group]="groups[$index].key" [style.flex-grow]="tokens"></span>
+          <div
+            class="plot"
+            role="group"
+            aria-label="Context used by each reply, oldest first"
+            (keydown)="onKey($event)"
+            (pointerleave)="hoveredId.set(null)"
+          >
+            @if (drawnCeiling(); as ceiling) {
+              <span class="ceiling" [style.bottom.%]="(ceiling / scale()) * 100" aria-hidden="true"
+                ><span class="ceiling__label">Limit {{ format(ceiling) }}</span></span
+              >
+            }
+            @for (p of points(); track p.id) {
+              <button
+                type="button"
+                class="column"
+                [class.column--selected]="p.id === selected()?.id"
+                [class.column--checkpoint]="p.afterCheckpoint"
+                [attr.data-id]="p.id"
+                [attr.aria-label]="describe(p)"
+                [attr.aria-pressed]="p.id === selected()?.id"
+                [attr.tabindex]="p.id === tabStop()?.id ? 0 : -1"
+                (pointerenter)="hoveredId.set(p.id)"
+                (focus)="hoveredId.set(p.id)"
+                (blur)="hoveredId.set(null)"
+                (click)="choose.emit(p)"
+              >
+                <span class="stack" [style.height.%]="(p.total / scale()) * 100">
+                  @for (tokens of p.groups; track $index) {
+                    @if (tokens > 0) {
+                      <span class="part" [attr.data-group]="groups[$index].key" [style.flex-grow]="tokens"></span>
+                    }
                   }
-                }
-              </span>
-            </button>
-          }
-        </div>
+                </span>
+              </button>
+            }
+          </div>
         </div>
         @if (shown(); as p) {
           <div class="readout" data-testid="context-history-readout">
@@ -82,51 +101,203 @@ const MIN_TURNS = 3;
       </section>
     }
   `,
-  styles: [`
-    /* Categorical slots checked for colour-blind separation in this stacking order, in each theme. */
-    :host { --instructions: #257de0; --memory: #f47230; --conversation: #00b894; --files: #f2a600; --other: var(--color-text-muted); display: block; }
-    :host-context([data-theme='dark']) { --instructions: #338ced; --memory: #e76624; --conversation: #00a888; --files: #d28e05; }
-    [data-group='instructions'] { background: var(--instructions); }
-    [data-group='memory'] { background: var(--memory); }
-    [data-group='conversation'] { background: var(--conversation); }
-    [data-group='files'] { background: var(--files); }
-    [data-group='other'] { background: var(--other); }
+  styles: [
+    `
+      /* Categorical slots checked for colour-blind separation in this stacking order, in each theme. */
+      :host {
+        --instructions: #257de0;
+        --memory: #f47230;
+        --conversation: #00b894;
+        --files: #f2a600;
+        --other: var(--color-text-muted);
+        display: block;
+      }
+      :host-context([data-theme='dark']) {
+        --instructions: #338ced;
+        --memory: #e76624;
+        --conversation: #00a888;
+        --files: #d28e05;
+      }
+      [data-group='instructions'] {
+        background: var(--instructions);
+      }
+      [data-group='memory'] {
+        background: var(--memory);
+      }
+      [data-group='conversation'] {
+        background: var(--conversation);
+      }
+      [data-group='files'] {
+        background: var(--files);
+      }
+      [data-group='other'] {
+        background: var(--other);
+      }
 
-    .history { display: grid; gap: 0.5rem; }
-    .history__head { align-items: baseline; display: flex; gap: 0.5rem; justify-content: space-between; }
-    .history__limit { color: var(--color-text-secondary); font-size: 0.6875rem; }
-    .history__title { color: var(--color-text-secondary); font-size: 0.75rem; font-weight: 600; margin: 0; }
+      .history {
+        display: grid;
+        gap: 0.5rem;
+      }
+      .history__head {
+        align-items: baseline;
+        display: flex;
+        gap: 0.5rem;
+        justify-content: space-between;
+      }
+      .history__limit {
+        color: var(--color-text-secondary);
+        font-size: 0.6875rem;
+      }
+      .history__title {
+        color: var(--color-text-secondary);
+        font-size: 0.75rem;
+        font-weight: 600;
+        margin: 0;
+      }
 
-    /* Its padding holds the limit's label and the checkpoint dots, which a scroller would clip. */
-    .scroller { overflow-x: auto; padding: 1.25rem 0 0.875rem; }
-    .plot { border-bottom: 1px solid var(--color-border-base); display: flex; height: 6rem; position: relative; }
-    .column { align-items: flex-end; background: none; border: 0; cursor: pointer; display: flex; flex: 1 1 0; height: 100%; justify-content: center; max-width: 1.625rem; min-width: 0; padding: 0 1px; position: relative; }
-    /* A finger needs a wider target than 40 columns leave, so there the chart scrolls, newest in view. */
-    @media (pointer: coarse) {
-      .plot { min-width: 100%; width: max-content; }
-      .column { flex: 1 0 1.75rem; max-width: none; }
-    }
-    .column:hover, .column:focus-visible { background: color-mix(in srgb, var(--color-text-primary) 8%, transparent); }
-    .column:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 1px; z-index: 1; }
-    .stack { border-radius: 0.1875rem 0.1875rem 0 0; display: flex; flex-direction: column-reverse; gap: 1px; min-height: 2px; overflow: hidden; width: 100%; }
-    .column--selected { background: color-mix(in srgb, var(--color-text-primary) 14%, transparent); box-shadow: 0 2px 0 var(--color-text-primary); }
-    .part { display: block; flex-basis: 0; min-height: 0; }
-    /* A checkpoint sits on the axis under the first reply after it; the readout says it in words. */
-    .column--checkpoint::after { background: var(--color-text-secondary); border-radius: 999px; bottom: -0.5rem; content: ''; height: 0.25rem; left: 50%; position: absolute; transform: translateX(-50%); width: 0.25rem; }
+      /* Its padding holds the limit's label and the checkpoint dots, which a scroller would clip. */
+      .scroller {
+        overflow-x: auto;
+        padding: 1.25rem 0 0.875rem;
+      }
+      .plot {
+        border-bottom: 1px solid var(--color-border-base);
+        display: flex;
+        height: 6rem;
+        position: relative;
+      }
+      .column {
+        align-items: flex-end;
+        background: none;
+        border: 0;
+        cursor: pointer;
+        display: flex;
+        flex: 1 1 0;
+        height: 100%;
+        justify-content: center;
+        max-width: 1.625rem;
+        min-width: 0;
+        padding: 0 1px;
+        position: relative;
+      }
+      /* A finger needs a wider target than 40 columns leave, so there the chart scrolls, newest in view. */
+      @media (pointer: coarse) {
+        .plot {
+          min-width: 100%;
+          width: max-content;
+        }
+        .column {
+          flex: 1 0 1.75rem;
+          max-width: none;
+        }
+      }
+      .column:hover,
+      .column:focus-visible {
+        background: color-mix(in srgb, var(--color-text-primary) 8%, transparent);
+      }
+      .column:focus-visible {
+        outline: 2px solid var(--color-accent);
+        outline-offset: 1px;
+        z-index: 1;
+      }
+      .stack {
+        border-radius: 0.1875rem 0.1875rem 0 0;
+        display: flex;
+        flex-direction: column-reverse;
+        gap: 1px;
+        min-height: 2px;
+        overflow: hidden;
+        width: 100%;
+      }
+      .column--selected {
+        background: color-mix(in srgb, var(--color-text-primary) 14%, transparent);
+        box-shadow: 0 2px 0 var(--color-text-primary);
+      }
+      .part {
+        display: block;
+        flex-basis: 0;
+        min-height: 0;
+      }
+      /* A checkpoint sits on the axis under the first reply after it; the readout says it in words. */
+      .column--checkpoint::after {
+        background: var(--color-text-secondary);
+        border-radius: 999px;
+        bottom: -0.5rem;
+        content: '';
+        height: 0.25rem;
+        left: 50%;
+        position: absolute;
+        transform: translateX(-50%);
+        width: 0.25rem;
+      }
 
-    .ceiling { border-top: 1.5px dashed var(--color-text-secondary); left: 0; pointer-events: none; position: absolute; right: 0; z-index: 1; }
-    .ceiling__label { background: var(--color-surface-elevated, var(--color-surface-base)); bottom: 0.125rem; color: var(--color-text-secondary); font-size: 0.6875rem; position: absolute; right: 0; }
+      .ceiling {
+        border-top: 1.5px dashed var(--color-text-secondary);
+        left: 0;
+        pointer-events: none;
+        position: absolute;
+        right: 0;
+        z-index: 1;
+      }
+      .ceiling__label {
+        background: var(--color-surface-elevated, var(--color-surface-base));
+        bottom: 0.125rem;
+        color: var(--color-text-secondary);
+        font-size: 0.6875rem;
+        position: absolute;
+        right: 0;
+      }
 
-    .readout { display: grid; font-size: 0.75rem; gap: 0.375rem; padding-top: 0.25rem; }
-    .readout__head { color: var(--color-text-secondary); display: flex; justify-content: space-between; margin: 0; }
-    .readout__head strong { color: var(--color-text-primary); }
-    .readout__groups { display: grid; gap: 0.125rem 1rem; grid-template-columns: 1fr 1fr; list-style: none; margin: 0; padding: 0; }
-    .readout__groups li { align-items: center; color: var(--color-text-secondary); display: flex; gap: 0.375rem; min-width: 0; }
-    .readout__groups .readout__none { opacity: 0.6; }
-    .readout__value { color: var(--color-text-primary); font-variant-numeric: tabular-nums; margin-left: auto; }
-    .key { border-radius: 0.125rem; flex-shrink: 0; height: 0.5rem; width: 0.5rem; }
-    .readout__note { color: var(--color-text-secondary); margin: 0; }
-  `],
+      .readout {
+        display: grid;
+        font-size: 0.75rem;
+        gap: 0.375rem;
+        padding-top: 0.25rem;
+      }
+      .readout__head {
+        color: var(--color-text-secondary);
+        display: flex;
+        justify-content: space-between;
+        margin: 0;
+      }
+      .readout__head strong {
+        color: var(--color-text-primary);
+      }
+      .readout__groups {
+        display: grid;
+        gap: 0.125rem 1rem;
+        grid-template-columns: 1fr 1fr;
+        list-style: none;
+        margin: 0;
+        padding: 0;
+      }
+      .readout__groups li {
+        align-items: center;
+        color: var(--color-text-secondary);
+        display: flex;
+        gap: 0.375rem;
+        min-width: 0;
+      }
+      .readout__groups .readout__none {
+        opacity: 0.6;
+      }
+      .readout__value {
+        color: var(--color-text-primary);
+        font-variant-numeric: tabular-nums;
+        margin-left: auto;
+      }
+      .key {
+        border-radius: 0.125rem;
+        flex-shrink: 0;
+        height: 0.5rem;
+        width: 0.5rem;
+      }
+      .readout__note {
+        color: var(--color-text-secondary);
+        margin: 0;
+      }
+    `,
+  ],
 })
 export class ContextHistoryComponent {
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);

@@ -10,7 +10,12 @@ import { MemoryService } from '../../core/services/memory.service';
 import { MemoryViewService } from '../../core/services/memory-view.service';
 import { PersonalityService } from '../../core/services/personality.service';
 import { Personality } from '../../core/models/personality.model';
-import { DEFAULT_MEMORY_VIEW_FILTERS, GLOBAL_PERSONALITY_FILTER, MemoryViewFilters, normalizeDateRange } from './helpers/memory-filter.helpers';
+import {
+  DEFAULT_MEMORY_VIEW_FILTERS,
+  GLOBAL_PERSONALITY_FILTER,
+  MemoryViewFilters,
+  normalizeDateRange,
+} from './helpers/memory-filter.helpers';
 import { MemoriesListTabComponent } from './memories-list-tab.component';
 
 const SAMPLE_MEMORY: Memory = {
@@ -1155,7 +1160,7 @@ describe('MemoriesListTabComponent per-card single actions', () => {
 });
 
 describe('MemoriesListTabComponent focus panel wiring and merge events', () => {
-  it('loads the focused memory\'s merge events, and again for another memory', async () => {
+  it("loads the focused memory's merge events, and again for another memory", async () => {
     const listMergeEvents = vi.fn((_page: number, _limit: number, id: string) =>
       of({ results: [mergeEvent(`event-of-${id}`)], total_count: 1, page: 1 }),
     );

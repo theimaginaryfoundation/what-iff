@@ -7,7 +7,14 @@ import { FidelityCollector, FidelityReport } from '../shared/fidelity';
 import { OoxmlPackage, emuToPx, parseXml } from '../shared/ooxml';
 import { addSlicerPictures, notePivotLimits } from '../sheets/slicers/slicer-pictures';
 import { parseChartXml } from './xlsx-chart-xml';
-import { ChartSpec, DRAWN_NOTICE, KEPT_FEATURES_NOTICE, NOT_EDITABLE_NOTICE, cachedSeries, chartDataFor } from '../sheets/charts/chart-spec';
+import {
+  ChartSpec,
+  DRAWN_NOTICE,
+  KEPT_FEATURES_NOTICE,
+  NOT_EDITABLE_NOTICE,
+  cachedSeries,
+  chartDataFor,
+} from '../sheets/charts/chart-spec';
 import { chartSpecsFromPreserved } from './xlsx-chart-save';
 import { XlsxDefinedName, definedNamesToWorkbook, parseDefinedNames } from './xlsx-defined-names';
 import { collectExtras } from './xlsx-extras';
@@ -113,13 +120,19 @@ function notePreserved(preserved: PreservedParts, fidelity: FidelityCollector): 
     if (entry.exts.length) fidelity.warn('Sparklines are kept in the file but not shown here', name);
   }
   notePivotLimits(preserved, fidelity);
-  if (Object.keys(preserved.slicers?.sheetTimelines ?? {}).length) fidelity.warn('Timelines are kept in the file but not shown here; edit them in Excel');
+  if (Object.keys(preserved.slicers?.sheetTimelines ?? {}).length)
+    fidelity.warn('Timelines are kept in the file but not shown here; edit them in Excel');
   if (preserved.externalLinks.length) fidelity.warn('Links to other workbooks are kept in the file');
   if (preserved.vbaProject) fidelity.warn('Macros are kept in the file but cannot run here');
 }
 
 /** Draws each kept chart from its cached data as a picture at its anchor. */
-function addPreservedCharts(workbook: UniverWorkbook, preserved: PreservedParts, excel: ExcelJS.Workbook, specs: readonly ChartSpec[]): void {
+function addPreservedCharts(
+  workbook: UniverWorkbook,
+  preserved: PreservedParts,
+  excel: ExcelJS.Workbook,
+  specs: readonly ChartSpec[],
+): void {
   if (!Object.values(preserved.bySheet).some(s => s.drawing?.charts.length)) return;
   const theme = parseThemeColors((excel.model as unknown as { themes?: Record<string, string> }).themes?.['theme1']);
   const drawings = readResourceMap<UniverDrawingsForSheet>(workbook, RESOURCE_DRAWINGS);
@@ -423,7 +436,13 @@ function richTextDoc(row: number, col: number, runs: { text: string; style: Univ
 function hyperlinkDoc(row: number, col: number, text: string, url: string, tooltip?: string): UniverCellDoc {
   const doc = cellDoc(row, col, text, []);
   doc.body.customRanges = [
-    { startIndex: 0, endIndex: Math.max(0, text.length - 1), rangeId: `link-${row}-${col}`, rangeType: 0, properties: { ...linkProperties(url), tooltip } },
+    {
+      startIndex: 0,
+      endIndex: Math.max(0, text.length - 1),
+      rangeId: `link-${row}-${col}`,
+      rangeType: 0,
+      properties: { ...linkProperties(url), tooltip },
+    },
   ];
   return doc;
 }

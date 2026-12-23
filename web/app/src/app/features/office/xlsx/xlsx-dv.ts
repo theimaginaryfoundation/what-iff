@@ -20,7 +20,12 @@ const ATTR_BOOLS: Record<string, keyof UniverDataValidationRule> = {
 /** Univer's DataValidationErrorStyle. */
 const ERROR_STYLE_TO_UNIVER: Record<string, number> = { information: 0, stop: 1, warning: 2 };
 const ERROR_STYLE_FROM_UNIVER: Record<number, string> = { 0: 'information', 2: 'warning' };
-const TEXT_ATTRS: Record<string, 'error' | 'errorTitle' | 'prompt' | 'promptTitle'> = { error: 'error', errorTitle: 'errorTitle', prompt: 'prompt', promptTitle: 'promptTitle' };
+const TEXT_ATTRS: Record<string, 'error' | 'errorTitle' | 'prompt' | 'promptTitle'> = {
+  error: 'error',
+  errorTitle: 'errorTitle',
+  prompt: 'prompt',
+  promptTitle: 'promptTitle',
+};
 const KNOWN_TYPES = new Set(['list', 'whole', 'decimal', 'date', 'time', 'textLength', 'custom']);
 
 function kids(parent: Element | null | undefined, localName: string): Element[] {
@@ -51,7 +56,14 @@ function formulaToXml(type: string, formula: string | undefined): string | undef
   return formula;
 }
 
-function readRule(el: Element, uid: string, formula: (n: 1 | 2) => string | undefined, sqref: string, fidelity: FidelityCollector, where: string): UniverDataValidationRule | null {
+function readRule(
+  el: Element,
+  uid: string,
+  formula: (n: 1 | 2) => string | undefined,
+  sqref: string,
+  fidelity: FidelityCollector,
+  where: string,
+): UniverDataValidationRule | null {
   const type = el.getAttribute('type') ?? 'none';
   if (!KNOWN_TYPES.has(type)) {
     fidelity.drop('Data validation of an unsupported kind', where);
@@ -94,7 +106,14 @@ export function parseDataValidation(sheet: Element, idPrefix: string, fidelity: 
       rawRegular.push(serializeXml(el));
       continue;
     }
-    const rule = readRule(el, `${idPrefix}-${n}`, i => kids(el, `formula${i}`)[0]?.textContent ?? undefined, el.getAttribute('sqref') ?? '', fidelity, where);
+    const rule = readRule(
+      el,
+      `${idPrefix}-${n}`,
+      i => kids(el, `formula${i}`)[0]?.textContent ?? undefined,
+      el.getAttribute('sqref') ?? '',
+      fidelity,
+      where,
+    );
     if (rule) {
       rules.push(rule);
       n += 1;
@@ -103,7 +122,14 @@ export function parseDataValidation(sheet: Element, idPrefix: string, fidelity: 
   for (const ext of kids(kids(sheet, 'extLst')[0], 'ext')) {
     for (const el of kids(kids(ext, 'dataValidations')[0], 'dataValidation')) {
       const sqref = kids(el, 'sqref')[0]?.textContent ?? '';
-      const rule = readRule(el, `${idPrefix}-${n}`, i => kids(kids(el, `formula${i}`)[0], 'f')[0]?.textContent ?? undefined, sqref, fidelity, where);
+      const rule = readRule(
+        el,
+        `${idPrefix}-${n}`,
+        i => kids(kids(el, `formula${i}`)[0], 'f')[0]?.textContent ?? undefined,
+        sqref,
+        fidelity,
+        where,
+      );
       if (rule) {
         rules.push(rule);
         n += 1;
@@ -139,7 +165,12 @@ export interface DataValidationXml {
   ext: string;
 }
 
-export function dataValidationXml(rules: readonly UniverDataValidationRule[], rawRegular: readonly string[], fidelity: FidelityCollector, where: string): DataValidationXml {
+export function dataValidationXml(
+  rules: readonly UniverDataValidationRule[],
+  rawRegular: readonly string[],
+  fidelity: FidelityCollector,
+  where: string,
+): DataValidationXml {
   const regular: string[] = rawRegular.map(xml => xml.replace(/\sxmlns(:\w+)?="[^"]*"/g, ''));
   const x14: string[] = [];
   for (const rule of rules) {

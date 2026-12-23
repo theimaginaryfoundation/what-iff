@@ -131,9 +131,7 @@ describe('MemoryDetailPageComponent', () => {
     fixture.componentInstance.ngOnInit();
     fixture.detectChanges();
 
-    const labels = Array.from((fixture.nativeElement as HTMLElement).querySelectorAll('aside dt')).map(dt =>
-      dt.textContent?.trim(),
-    );
+    const labels = Array.from((fixture.nativeElement as HTMLElement).querySelectorAll('aside dt')).map(dt => dt.textContent?.trim());
     expect(labels).toContain('Level');
     expect(labels).not.toContain('Type');
   });

@@ -88,7 +88,12 @@ async function sheetPaths(pkg: OoxmlPackage): Promise<Map<string, string>> {
 }
 
 /** Reads the rules and threads of every sheet into the workbook's resources; returns what rides beside them. */
-export async function readSheetRules(pkg: OoxmlPackage, workbook: UniverWorkbook, theme: ExcelThemeColors, fidelity: FidelityCollector): Promise<SheetRuleExtras> {
+export async function readSheetRules(
+  pkg: OoxmlPackage,
+  workbook: UniverWorkbook,
+  theme: ExcelThemeColors,
+  fidelity: FidelityCollector,
+): Promise<SheetRuleExtras> {
   const extras: SheetRuleExtras = { cf: {}, rawValidation: {}, threads: { persons: [], mentions: {} } };
   const paths = await sheetPaths(pkg);
   const styles = await pkg.xml(STYLES_PATH);
@@ -115,7 +120,13 @@ export async function readSheetRules(pkg: OoxmlPackage, workbook: UniverWorkbook
     if (dv.rawRegular.length) extras.rawValidation[sheetId] = dv.rawRegular;
     const threadRel = [...(await pkg.rels(path)).values()].find((r: Relationship) => r.type === REL_THREADED_COMMENT);
     if (threadRel) {
-      const parsed = parseThreadedComments(await pkg.xml(resolveTarget(path, threadRel.target)), extras.threads.persons, workbook.id, sheetId, extras.threads.mentions);
+      const parsed = parseThreadedComments(
+        await pkg.xml(resolveTarget(path, threadRel.target)),
+        extras.threads.persons,
+        workbook.id,
+        sheetId,
+        extras.threads.mentions,
+      );
       if (parsed.length) threads[sheetId] = parsed;
       // A thread's legacy note is its placeholder for old versions of Excel, not a note of its own.
       for (const thread of parsed) {
@@ -167,12 +178,17 @@ function writeDxfs(xml: string, table: DxfTable, base: number): string {
 }
 
 function addOverride(types: string, part: string, contentType: string): string {
-  return types.includes(`PartName="/${part}"`) ? types : types.replace('</Types>', `<Override PartName="/${part}" ContentType="${contentType}"/></Types>`);
+  return types.includes(`PartName="/${part}"`)
+    ? types
+    : types.replace('</Types>', `<Override PartName="/${part}" ContentType="${contentType}"/></Types>`);
 }
 
 function relsXml(rels: Relationship[]): string {
   const entries = rels
-    .map(r => `<Relationship Id="${r.id}" Type="${r.type}" Target="${r.target.replace(/&/g, '&amp;').replace(/"/g, '&quot;')}"${r.external ? ' TargetMode="External"' : ''}/>`)
+    .map(
+      r =>
+        `<Relationship Id="${r.id}" Type="${r.type}" Target="${r.target.replace(/&/g, '&amp;').replace(/"/g, '&quot;')}"${r.external ? ' TargetMode="External"' : ''}/>`,
+    )
     .join('');
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="${NS.rel}">${entries}</Relationships>`;
 }
@@ -184,13 +200,20 @@ function nextRelId(rels: Relationship[]): string {
 }
 
 /** Writes rules and threads into a package that holds the workbook's sheets. */
-export async function writeSheetRules(bytes: Uint8Array, workbook: UniverWorkbook, extras: SheetRuleExtras | undefined, fidelity: FidelityCollector, mimeType: string): Promise<Uint8Array> {
+export async function writeSheetRules(
+  bytes: Uint8Array,
+  workbook: UniverWorkbook,
+  extras: SheetRuleExtras | undefined,
+  fidelity: FidelityCollector,
+  mimeType: string,
+): Promise<Uint8Array> {
   const validation = readResource<Record<string, UniverDataValidationRule[]>>(workbook, RESOURCE_DATA_VALIDATION) ?? {};
   const formatting = readResource<Record<string, UniverCfRule[]>>(workbook, RESOURCE_CONDITIONAL_FORMATTING) ?? {};
   const threads = readResource<Record<string, UniverComment[]>>(workbook, RESOURCE_THREAD_COMMENTS) ?? {};
   const rawValidation = extras?.rawValidation ?? {};
   const hasAny = (m: Record<string, unknown[]>) => Object.values(m).some(list => list?.length);
-  if (!hasAny(validation) && !hasAny(formatting) && !hasAny(threads) && !hasAny(rawValidation) && !extras?.threads.persons.length) return bytes;
+  if (!hasAny(validation) && !hasAny(formatting) && !hasAny(threads) && !hasAny(rawValidation) && !extras?.threads.persons.length)
+    return bytes;
 
   const pkg = await OoxmlPackage.open(bytes);
   const paths = await sheetPaths(pkg);
@@ -229,7 +252,12 @@ export async function writeSheetRules(bytes: Uint8Array, workbook: UniverWorkboo
       const legacy = await pkg.text(commentsPath);
       if (legacy) pkg.put(commentsPath, linkLegacyComments(legacy, sheetThreads, state.ids));
     }
-    rels.push({ id: nextRelId(rels), type: REL_THREADED_COMMENT, target: `../threadedComments/threadedComment${threadParts}.xml`, external: false });
+    rels.push({
+      id: nextRelId(rels),
+      type: REL_THREADED_COMMENT,
+      target: `../threadedComments/threadedComment${threadParts}.xml`,
+      external: false,
+    });
     pkg.put(relsPathFor(path), relsXml(rels));
   }
   if (state.persons.size) {
@@ -246,4 +274,3 @@ export async function writeSheetRules(bytes: Uint8Array, workbook: UniverWorkboo
   pkg.put('[Content_Types].xml', types);
   return pkg.save(mimeType);
 }
-

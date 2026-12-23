@@ -80,4 +80,3 @@ export interface ChatExpressionRun {
   candidates: { candidate_id: string; expression: string }[];
   created_at: string;
 }
-

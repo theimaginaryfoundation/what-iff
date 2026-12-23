@@ -28,7 +28,9 @@ describe('ProviderKeysService', () => {
 
   it('needs a first key when accounts supply keys and this one has none', () => {
     service.refreshAccess().subscribe();
-    httpMock.expectOne(`${environment.apiUrl}/provider-access`).flush({ keys_from: 'account', providers: [], connections: 0, custom_addresses: true });
+    httpMock
+      .expectOne(`${environment.apiUrl}/provider-access`)
+      .flush({ keys_from: 'account', providers: [], connections: 0, custom_addresses: true });
 
     expect(service.accountsSupplyKeys()).toBe(true);
     expect(service.needsFirstKey()).toBe(true);
@@ -36,7 +38,9 @@ describe('ProviderKeysService', () => {
 
   it('does not ask for a key once the account has one', () => {
     service.refreshAccess().subscribe();
-    httpMock.expectOne(`${environment.apiUrl}/provider-access`).flush({ keys_from: 'account', providers: ['openai'], connections: 0, custom_addresses: true });
+    httpMock
+      .expectOne(`${environment.apiUrl}/provider-access`)
+      .flush({ keys_from: 'account', providers: ['openai'], connections: 0, custom_addresses: true });
 
     expect(service.needsFirstKey()).toBe(false);
   });
@@ -44,7 +48,9 @@ describe('ProviderKeysService', () => {
   // A Custom, Ollama or LM Studio connection is a provider too, with no key in `providers`.
   it('does not ask for a key once the account has a connection of its own', () => {
     service.refreshAccess().subscribe();
-    httpMock.expectOne(`${environment.apiUrl}/provider-access`).flush({ keys_from: 'account', providers: [], connections: 1, custom_addresses: true });
+    httpMock
+      .expectOne(`${environment.apiUrl}/provider-access`)
+      .flush({ keys_from: 'account', providers: [], connections: 1, custom_addresses: true });
 
     expect(service.hasProvider()).toBe(true);
     expect(service.needsFirstKey()).toBe(false);
@@ -52,7 +58,9 @@ describe('ProviderKeysService', () => {
 
   it('never asks where the deployment supplies keys', () => {
     service.refreshAccess().subscribe();
-    httpMock.expectOne(`${environment.apiUrl}/provider-access`).flush({ keys_from: 'deployment', providers: [], connections: 0, custom_addresses: true });
+    httpMock
+      .expectOne(`${environment.apiUrl}/provider-access`)
+      .flush({ keys_from: 'deployment', providers: [], connections: 0, custom_addresses: true });
 
     expect(service.accountsSupplyKeys()).toBe(false);
     expect(service.needsFirstKey()).toBe(false);
@@ -61,7 +69,9 @@ describe('ProviderKeysService', () => {
   // A network blip must not flash the first-run prompt at someone who has keys.
   it('keeps the last answer when a refresh fails', () => {
     service.refreshAccess().subscribe();
-    httpMock.expectOne(`${environment.apiUrl}/provider-access`).flush({ keys_from: 'account', providers: ['openai'], connections: 0, custom_addresses: true });
+    httpMock
+      .expectOne(`${environment.apiUrl}/provider-access`)
+      .flush({ keys_from: 'account', providers: ['openai'], connections: 0, custom_addresses: true });
 
     service.refreshAccess().subscribe();
     httpMock.expectOne(`${environment.apiUrl}/provider-access`).flush('down', { status: 503, statusText: 'Unavailable' });

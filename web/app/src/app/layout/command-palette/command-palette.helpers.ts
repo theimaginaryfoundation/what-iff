@@ -50,14 +50,9 @@ export function scoreItem(query: string, item: RankableItem): number {
  * Filters and ranks a list of items by query. Stable: equal-scored items keep
  * their input order (alphabetical sort is the caller's choice when desired).
  */
-export function rankResults<T extends RankableItem>(
-  items: readonly T[],
-  query: string,
-): Array<T & { score: number }> {
+export function rankResults<T extends RankableItem>(items: readonly T[], query: string): Array<T & { score: number }> {
   const scored = items.map(item => ({ ...item, score: scoreItem(query, item) }));
-  return scored
-    .filter(s => s.score > SCORE_NO_MATCH)
-    .sort((a, b) => b.score - a.score);
+  return scored.filter(s => s.score > SCORE_NO_MATCH).sort((a, b) => b.score - a.score);
 }
 
 /**
@@ -71,9 +66,7 @@ export function mergeSections(sections: readonly SearchSection[]): SearchSection
       byType.set(section.type, section);
     }
   }
-  return SECTION_ORDER.map(type => byType.get(type)).filter(
-    (section): section is SearchSection => section !== undefined,
-  );
+  return SECTION_ORDER.map(type => byType.get(type)).filter((section): section is SearchSection => section !== undefined);
 }
 
 function hasWordBoundaryMatch(haystack: string, needle: string): boolean {

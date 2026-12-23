@@ -3,15 +3,22 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideZonelessChangeDetection } from '@angular/core';
 import { BadgeComponent } from './badge.component';
 
-@Component({ standalone: true, imports: [BadgeComponent], changeDetection: ChangeDetectionStrategy.Eager,
- template: '<ui-badge intent="success">Active</ui-badge>' })
+@Component({
+  standalone: true,
+  imports: [BadgeComponent],
+  changeDetection: ChangeDetectionStrategy.Eager,
+  template: '<ui-badge intent="success">Active</ui-badge>',
+})
 class BadgeHostComponent {}
 
 describe('BadgeComponent', () => {
   let fixture: ComponentFixture<BadgeHostComponent>;
 
   beforeEach(async () => {
-    await TestBed.configureTestingModule({ imports: [BadgeHostComponent], providers: [provideZonelessChangeDetection()] }).compileComponents();
+    await TestBed.configureTestingModule({
+      imports: [BadgeHostComponent],
+      providers: [provideZonelessChangeDetection()],
+    }).compileComponents();
     fixture = TestBed.createComponent(BadgeHostComponent);
     fixture.detectChanges();
   });

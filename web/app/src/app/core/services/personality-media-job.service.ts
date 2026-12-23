@@ -18,11 +18,7 @@ import { environment } from '../../../environments/environment';
 import { Job, JobStatus } from '../models/job.model';
 import { JobService } from './job.service';
 import { apiErrorMessage } from '../utils/api-error.helpers';
-import {
-  ActivePersonalityMediaJob,
-  PersonalityMediaJobConflict,
-  PersonalityMediaJobResponse,
-} from '../models/personality-media-job.model';
+import { ActivePersonalityMediaJob, PersonalityMediaJobConflict, PersonalityMediaJobResponse } from '../models/personality-media-job.model';
 
 const TERMINAL: JobStatus[] = ['complete', 'failed'];
 
@@ -41,28 +37,19 @@ export class PersonalityMediaJobService {
         observe: 'response',
       })
       .pipe(
-        map((res: HttpResponse<ActivePersonalityMediaJob>) =>
-          res.status === 204 ? null : res.body,
-        ),
+        map((res: HttpResponse<ActivePersonalityMediaJob>) => (res.status === 204 ? null : res.body)),
         tap(job => this.activeJobSubject.next(job)),
         catchError(err => this.handleError(err)),
       );
   }
 
-  startExpressionGrid(
-    personalityId: string,
-    opts?: { force?: boolean },
-  ): Observable<PersonalityMediaJobResponse> {
+  startExpressionGrid(personalityId: string, opts?: { force?: boolean }): Observable<PersonalityMediaJobResponse> {
     let params: Record<string, string> = {};
     if (opts?.force) {
       params = { force: 'true' };
     }
     return this.http
-      .post<PersonalityMediaJobResponse>(
-        `${this.personalityApi}/${personalityId}/expressions/generate-default-grid`,
-        {},
-        { params },
-      )
+      .post<PersonalityMediaJobResponse>(`${this.personalityApi}/${personalityId}/expressions/generate-default-grid`, {}, { params })
       .pipe(
         switchMap(res =>
           this.refreshActiveJob().pipe(
@@ -84,10 +71,10 @@ export class PersonalityMediaJobService {
     referenceImageId: string | null,
   ): Observable<PersonalityMediaJobResponse> {
     return this.http
-      .post<PersonalityMediaJobResponse>(
-        `${this.personalityApi}/${personalityId}/expressions/generate-candidates`,
-        { expressions, reference_image_id: referenceImageId },
-      )
+      .post<PersonalityMediaJobResponse>(`${this.personalityApi}/${personalityId}/expressions/generate-candidates`, {
+        expressions,
+        reference_image_id: referenceImageId,
+      })
       .pipe(
         switchMap(res =>
           this.refreshActiveJob().pipe(
@@ -100,33 +87,22 @@ export class PersonalityMediaJobService {
   }
 
   startFlowPortrait(flowId: string): Observable<PersonalityMediaJobResponse> {
-    return this.http
-      .post<PersonalityMediaJobResponse>(
-        `${this.personalityApi}/generate/${flowId}/portrait`,
-        {},
-      )
-      .pipe(
-        switchMap(res =>
-          this.refreshActiveJob().pipe(
-            map(() => res),
-            catchError(() => of(res)),
-          ),
+    return this.http.post<PersonalityMediaJobResponse>(`${this.personalityApi}/generate/${flowId}/portrait`, {}).pipe(
+      switchMap(res =>
+        this.refreshActiveJob().pipe(
+          map(() => res),
+          catchError(() => of(res)),
         ),
-        catchError(err => this.handleConflict(err)),
-      );
+      ),
+      catchError(err => this.handleConflict(err)),
+    );
   }
 
-  pollUntilTerminal(
-    jobId: string,
-    pollingInterval = 2000,
-  ): Observable<Job> {
+  pollUntilTerminal(jobId: string, pollingInterval = 2000): Observable<Job> {
     return timer(0, pollingInterval).pipe(
       switchMap(() => this.jobService.getJob(jobId)),
       distinctUntilChanged(
-        (a, b) =>
-          a.status === b.status &&
-          (a.result_id ?? '') === (b.result_id ?? '') &&
-          (a.error ?? '') === (b.error ?? ''),
+        (a, b) => a.status === b.status && (a.result_id ?? '') === (b.result_id ?? '') && (a.error ?? '') === (b.error ?? ''),
       ),
       takeWhile(job => !TERMINAL.includes(job.status), true),
       switchMap(job => {

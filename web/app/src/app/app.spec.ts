@@ -8,11 +8,7 @@ describe('App', () => {
   beforeEach(async () => {
     await TestBed.configureTestingModule({
       imports: [App],
-      providers: [
-        provideZonelessChangeDetection(),
-        provideHttpClient(withXhr()),
-        ...externalAuthProviders
-      ]
+      providers: [provideZonelessChangeDetection(), provideHttpClient(withXhr()), ...externalAuthProviders],
     }).compileComponents();
   });
 

@@ -7,14 +7,21 @@ import { MCPServer } from '../../../../core/models/mcp-server.model';
 import { AccessGate } from '../../../../core/services/access-gate';
 import { MCPServerService } from '../../../../core/services/mcp-server.service';
 import { ConnectorSetupCardComponent } from './connector-setup-card.component';
-import { buildCreateRequest, matchingAuthorizationUrl, connectorReturnUrl,
-  CONNECTOR_LOOKUP_MAX_PAGES } from './connector-setup.helpers';
+import { buildCreateRequest, matchingAuthorizationUrl, connectorReturnUrl, CONNECTOR_LOOKUP_MAX_PAGES } from './connector-setup.helpers';
 
 describe('ConnectorSetupCardComponent', () => {
   const server: MCPServer = {
-    id: 'connector-1', user_id: 'user-1', name: 'Tracker', description: 'Issues',
-    server_url: 'https://mcp.example.com/mcp', auth_mode: 'header', status: 'active',
-    default_enabled: false, agent_can_enable: false, created_at: '', updated_at: '',
+    id: 'connector-1',
+    user_id: 'user-1',
+    name: 'Tracker',
+    description: 'Issues',
+    server_url: 'https://mcp.example.com/mcp',
+    auth_mode: 'header',
+    status: 'active',
+    default_enabled: false,
+    agent_can_enable: false,
+    created_at: '',
+    updated_at: '',
   };
   const api = {
     createMCPServer: vi.fn(),
@@ -48,7 +55,10 @@ describe('ConnectorSetupCardComponent', () => {
     }).compileComponents();
     fixture = TestBed.createComponent(ConnectorSetupCardComponent);
     fixture.componentRef.setInput('payload', {
-      kind: 'connector_setup', title: server.name, message: server.description, url: server.server_url,
+      kind: 'connector_setup',
+      title: server.name,
+      message: server.description,
+      url: server.server_url,
     });
     fixture.componentRef.setInput('chatId', 'chat-1');
     card = fixture.componentInstance;
@@ -68,7 +78,10 @@ describe('ConnectorSetupCardComponent', () => {
     'blocks all setup actions for invalid endpoint %s',
     async url => {
       fixture.componentRef.setInput('payload', {
-        kind: 'connector_setup', title: server.name, message: server.description, url,
+        kind: 'connector_setup',
+        title: server.name,
+        message: server.description,
+        url,
       });
       fixture.detectChanges();
       expect(fixture.nativeElement.textContent).toContain('Setup is blocked');
@@ -105,7 +118,10 @@ describe('ConnectorSetupCardComponent', () => {
     expect(card.endpointConfirmed()).toBe(true);
     expect(fixture.nativeElement.querySelector('input[type=password]')).not.toBeNull();
     fixture.componentRef.setInput('payload', {
-      kind: 'connector_setup', title: 'Tracker', message: 'Issues', url: 'https://lookalike.example.net/mcp',
+      kind: 'connector_setup',
+      title: 'Tracker',
+      message: 'Issues',
+      url: 'https://lookalike.example.net/mcp',
     });
     fixture.detectChanges();
     expect(card.endpointConfirmed()).toBe(false);
@@ -118,9 +134,13 @@ describe('ConnectorSetupCardComponent', () => {
     card.changeMode('header');
     card.token.set('Bearer test-only-token');
     await card.create();
-    expect(api.createMCPServer).toHaveBeenCalledWith(expect.objectContaining({
-      authentication: 'Bearer test-only-token', default_enabled: false, unattended_writes: 'read_only',
-    }));
+    expect(api.createMCPServer).toHaveBeenCalledWith(
+      expect.objectContaining({
+        authentication: 'Bearer test-only-token',
+        default_enabled: false,
+        unattended_writes: 'read_only',
+      }),
+    );
     expect(card.token()).toBe('');
     expect(answers).toEqual([]);
     await card.attach();
@@ -185,9 +205,12 @@ describe('ConnectorSetupCardComponent', () => {
 
   it('caps lookup even if each page is different and total_count never resolves', async () => {
     card.confirmEndpoint();
-    api.listMCPServers.mockImplementation((page: number) => of({
-      results: [{ ...server, id: 'connector-' + page }], total_count: 999999,
-    }));
+    api.listMCPServers.mockImplementation((page: number) =>
+      of({
+        results: [{ ...server, id: 'connector-' + page }],
+        total_count: 999999,
+      }),
+    );
     await card.findExisting();
     expect(api.listMCPServers).toHaveBeenCalledTimes(CONNECTOR_LOOKUP_MAX_PAGES);
     expect(card.existing()).toHaveLength(CONNECTOR_LOOKUP_MAX_PAGES);
@@ -214,9 +237,12 @@ describe('ConnectorSetupCardComponent', () => {
     fixture.componentRef.setInput('chatId', null);
     card.changeMode('header');
     await card.create();
-    expect(api.createMCPServer).toHaveBeenCalledWith(expect.objectContaining({
-      default_enabled: false, unattended_writes: 'read_only',
-    }));
+    expect(api.createMCPServer).toHaveBeenCalledWith(
+      expect.objectContaining({
+        default_enabled: false,
+        unattended_writes: 'read_only',
+      }),
+    );
     expect(api.addToChat).not.toHaveBeenCalled();
     expect(answers).toEqual([]);
   });
@@ -260,16 +286,24 @@ describe('ConnectorSetupCardComponent', () => {
     card.confirmEndpoint();
     const oauth = { ...server, auth_mode: 'oauth' as const };
     api.createMCPServer.mockReturnValue(of(oauth));
-    api.discoverOAuth.mockReturnValue(of({
-      issuer: 'https://auth.example.com', scopes: ['read'], registration: 'dynamic',
-    }));
+    api.discoverOAuth.mockReturnValue(
+      of({
+        issuer: 'https://auth.example.com',
+        scopes: ['read'],
+        registration: 'dynamic',
+      }),
+    );
     await card.create();
     expect(api.createMCPServer).not.toHaveBeenCalled();
     await card.discover();
     await card.create();
-    expect(api.createMCPServer).toHaveBeenCalledWith(expect.objectContaining({
-      auth_mode: 'oauth', oauth_auto: true, default_enabled: false,
-    }));
+    expect(api.createMCPServer).toHaveBeenCalledWith(
+      expect.objectContaining({
+        auth_mode: 'oauth',
+        oauth_auto: true,
+        default_enabled: false,
+      }),
+    );
     expect(api.startOAuth).not.toHaveBeenCalled();
     expect(answers).toEqual([]);
   });
@@ -278,30 +312,56 @@ describe('ConnectorSetupCardComponent', () => {
 describe('buildCreateRequest', () => {
   const proposal = { name: 'Tracker', description: 'Issues', serverUrl: 'https://mcp.example.com/mcp' };
   const base = {
-    name: proposal.name, description: proposal.description, server_url: proposal.serverUrl,
-    default_enabled: false, agent_can_enable: false, unattended_writes: 'read_only',
+    name: proposal.name,
+    description: proposal.description,
+    server_url: proposal.serverUrl,
+    default_enabled: false,
+    agent_can_enable: false,
+    unattended_writes: 'read_only',
   };
   it('sends only the header credential for header authentication', () => {
-    expect(buildCreateRequest(proposal, { kind: 'header', token: 'Bearer test' }))
-      .toEqual({ ...base, auth_mode: 'header', authentication: 'Bearer test' });
+    expect(buildCreateRequest(proposal, { kind: 'header', token: 'Bearer test' })).toEqual({
+      ...base,
+      auth_mode: 'header',
+      authentication: 'Bearer test',
+    });
   });
   it('builds manual OAuth with PKCE and normalized scopes without changing the secret', () => {
-    expect(buildCreateRequest(proposal, {
-      kind: 'manual', authUrl: ' https://auth.example.com/authorize ', tokenUrl: ' https://auth.example.com/token ',
-      clientId: ' client ', secret: ' secret ', scopes: ' read   write ',
-    })).toEqual({
-      ...base, auth_mode: 'oauth', oauth_auth_url: 'https://auth.example.com/authorize',
-      oauth_token_url: 'https://auth.example.com/token', oauth_client_id: 'client',
-      oauth_client_secret: ' secret ', oauth_scopes: ['read', 'write'], oauth_pkce_policy: 'required',
+    expect(
+      buildCreateRequest(proposal, {
+        kind: 'manual',
+        authUrl: ' https://auth.example.com/authorize ',
+        tokenUrl: ' https://auth.example.com/token ',
+        clientId: ' client ',
+        secret: ' secret ',
+        scopes: ' read   write ',
+      }),
+    ).toEqual({
+      ...base,
+      auth_mode: 'oauth',
+      oauth_auth_url: 'https://auth.example.com/authorize',
+      oauth_token_url: 'https://auth.example.com/token',
+      oauth_client_id: 'client',
+      oauth_client_secret: ' secret ',
+      oauth_scopes: ['read', 'write'],
+      oauth_pkce_policy: 'required',
     });
   });
   it.each(['dynamic', 'metadata_document'] as const)('omits stale client credentials for %s registration', registration => {
-    expect(buildCreateRequest(proposal, { kind: 'discovered', registration, clientId: 'old', secret: 'old' }))
-      .toEqual({ ...base, auth_mode: 'oauth', oauth_auto: true });
+    expect(buildCreateRequest(proposal, { kind: 'discovered', registration, clientId: 'old', secret: 'old' })).toEqual({
+      ...base,
+      auth_mode: 'oauth',
+      oauth_auto: true,
+    });
   });
   it('includes credentials for discovery with manual client registration', () => {
-    expect(buildCreateRequest(proposal, { kind: 'discovered', registration: 'manual', clientId: ' client ', secret: 'secret' }))
-      .toEqual({ ...base, auth_mode: 'oauth', oauth_auto: true, oauth_client_id: 'client', oauth_client_secret: 'secret' });
+    expect(buildCreateRequest(proposal, { kind: 'discovered', registration: 'manual', clientId: ' client ', secret: 'secret' })).toEqual({
+      ...base,
+      auth_mode: 'oauth',
+      oauth_auto: true,
+      oauth_client_id: 'client',
+      oauth_client_secret: 'secret',
+    });
   });
 });
 
@@ -311,9 +371,7 @@ describe('connectorReturnUrl', () => {
     const id = '4f72a00e-42cd-4c4e-b3ad-a08acdeb1512';
     expect(connectorReturnUrl(origin, id)).toBe(origin + '/chat/' + id);
   });
-  it.each([null, '../redirect', '//other.example.com', 'chat?next=evil', 'chat#fragment'])(
-    'falls back to the chat route for %s', id => {
-      expect(connectorReturnUrl(origin, id)).toBe(origin + '/chat');
-    },
-  );
+  it.each([null, '../redirect', '//other.example.com', 'chat?next=evil', 'chat#fragment'])('falls back to the chat route for %s', id => {
+    expect(connectorReturnUrl(origin, id)).toBe(origin + '/chat');
+  });
 });

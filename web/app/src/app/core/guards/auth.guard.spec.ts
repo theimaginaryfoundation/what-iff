@@ -3,63 +3,60 @@ import { provideZonelessChangeDetection } from '@angular/core';
 import { Router } from '@angular/router';
 
 import { AuthService } from '../services/auth.service';
-import {
-    ExternalAuthProvider,
-    NoopExternalAuthProvider,
-} from '../auth/external-auth.provider';
+import { ExternalAuthProvider, NoopExternalAuthProvider } from '../auth/external-auth.provider';
 import { guestGuard } from './auth.guard';
 
 describe('guestGuard', () => {
-    it('redirects authenticated users to chat', async () => {
-        const authService = {
-            isLoggedIn: vi.fn().mockName("AuthService.isLoggedIn"),
-        };
-        const router = {
-            navigate: vi.fn().mockName("Router.navigate")
-        };
-        authService.isLoggedIn.mockReturnValue(true);
+  it('redirects authenticated users to chat', async () => {
+    const authService = {
+      isLoggedIn: vi.fn().mockName('AuthService.isLoggedIn'),
+    };
+    const router = {
+      navigate: vi.fn().mockName('Router.navigate'),
+    };
+    authService.isLoggedIn.mockReturnValue(true);
 
-        TestBed.configureTestingModule({
-            providers: [
-                provideZonelessChangeDetection(),
-                { provide: AuthService, useValue: authService },
-                { provide: ExternalAuthProvider, useClass: NoopExternalAuthProvider },
-                { provide: Router, useValue: router },
-            ],
-        });
-
-        const allowed = await TestBed.runInInjectionContext(() => guestGuard({} as any, {} as any));
-
-        expect(allowed).toBe(false);
-        expect(router.navigate).toHaveBeenCalledWith(['/chat']);
+    TestBed.configureTestingModule({
+      providers: [
+        provideZonelessChangeDetection(),
+        { provide: AuthService, useValue: authService },
+        { provide: ExternalAuthProvider, useClass: NoopExternalAuthProvider },
+        { provide: Router, useValue: router },
+      ],
     });
 
-    it('allows an authenticated user onto a route that opts in via data.allowAuthenticated', async () => {
-        const authService = {
-            isLoggedIn: vi.fn().mockName("AuthService.isLoggedIn"),
-        };
-        const router = {
-            navigate: vi.fn().mockName("Router.navigate")
-        };
-        // Even though a session exists, the opt-out short-circuits before any
-        // redirect — so isLoggedIn should not even be consulted.
-        authService.isLoggedIn.mockReturnValue(true);
+    const allowed = await TestBed.runInInjectionContext(() => guestGuard({} as any, {} as any));
 
-        TestBed.configureTestingModule({
-            providers: [
-                provideZonelessChangeDetection(),
-                { provide: AuthService, useValue: authService },
-                { provide: ExternalAuthProvider, useClass: NoopExternalAuthProvider },
-                { provide: Router, useValue: router },
-            ],
-        });
+    expect(allowed).toBe(false);
+    expect(router.navigate).toHaveBeenCalledWith(['/chat']);
+  });
 
-        // Parent route with the flag living on the activating child (mirrors the
-        // `/auth` -> `callback` shape).
-        const route = { firstChild: { firstChild: null, data: { allowAuthenticated: true } } };
-        const allowed = await TestBed.runInInjectionContext(() => guestGuard(route as any, {} as any));
+  it('allows an authenticated user onto a route that opts in via data.allowAuthenticated', async () => {
+    const authService = {
+      isLoggedIn: vi.fn().mockName('AuthService.isLoggedIn'),
+    };
+    const router = {
+      navigate: vi.fn().mockName('Router.navigate'),
+    };
+    // Even though a session exists, the opt-out short-circuits before any
+    // redirect — so isLoggedIn should not even be consulted.
+    authService.isLoggedIn.mockReturnValue(true);
 
-        expect(allowed).toBe(true);
-        expect(router.navigate).not.toHaveBeenCalled();
+    TestBed.configureTestingModule({
+      providers: [
+        provideZonelessChangeDetection(),
+        { provide: AuthService, useValue: authService },
+        { provide: ExternalAuthProvider, useClass: NoopExternalAuthProvider },
+        { provide: Router, useValue: router },
+      ],
     });
+
+    // Parent route with the flag living on the activating child (mirrors the
+    // `/auth` -> `callback` shape).
+    const route = { firstChild: { firstChild: null, data: { allowAuthenticated: true } } };
+    const allowed = await TestBed.runInInjectionContext(() => guestGuard(route as any, {} as any));
+
+    expect(allowed).toBe(true);
+    expect(router.navigate).not.toHaveBeenCalled();
+  });
 });

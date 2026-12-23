@@ -16,7 +16,10 @@ describe('AvatarComponent', () => {
   let fixture: ComponentFixture<AvatarHostComponent>;
 
   beforeEach(async () => {
-    await TestBed.configureTestingModule({ imports: [AvatarHostComponent], providers: [provideZonelessChangeDetection()] }).compileComponents();
+    await TestBed.configureTestingModule({
+      imports: [AvatarHostComponent],
+      providers: [provideZonelessChangeDetection()],
+    }).compileComponents();
     fixture = TestBed.createComponent(AvatarHostComponent);
     fixture.detectChanges();
   });

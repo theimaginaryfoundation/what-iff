@@ -1,40 +1,40 @@
-import { lockBodyScroll, releaseBodyScroll, resetBodyScrollLockForTests, } from './body-scroll-lock.helpers';
+import { lockBodyScroll, releaseBodyScroll, resetBodyScrollLockForTests } from './body-scroll-lock.helpers';
 
 describe('body scroll lock helpers', () => {
-    let body: HTMLElement;
+  let body: HTMLElement;
 
-    beforeEach(() => {
-        resetBodyScrollLockForTests();
-        body = document.createElement('body');
-    });
+  beforeEach(() => {
+    resetBodyScrollLockForTests();
+    body = document.createElement('body');
+  });
 
-    it('adds and removes the overflow-hidden class', () => {
-        const handle = lockBodyScroll(body);
+  it('adds and removes the overflow-hidden class', () => {
+    const handle = lockBodyScroll(body);
 
-        expect(body.classList.contains('overflow-hidden')).toBe(true);
+    expect(body.classList.contains('overflow-hidden')).toBe(true);
 
-        releaseBodyScroll(handle);
+    releaseBodyScroll(handle);
 
-        expect(body.classList.contains('overflow-hidden')).toBe(false);
-    });
+    expect(body.classList.contains('overflow-hidden')).toBe(false);
+  });
 
-    it('preserves a pre-existing overflow-hidden class', () => {
-        body.classList.add('overflow-hidden');
-        const handle = lockBodyScroll(body);
+  it('preserves a pre-existing overflow-hidden class', () => {
+    body.classList.add('overflow-hidden');
+    const handle = lockBodyScroll(body);
 
-        releaseBodyScroll(handle);
+    releaseBodyScroll(handle);
 
-        expect(body.classList.contains('overflow-hidden')).toBe(true);
-    });
+    expect(body.classList.contains('overflow-hidden')).toBe(true);
+  });
 
-    it('keeps the body locked until all locks are released', () => {
-        const first = lockBodyScroll(body);
-        const second = lockBodyScroll(body);
+  it('keeps the body locked until all locks are released', () => {
+    const first = lockBodyScroll(body);
+    const second = lockBodyScroll(body);
 
-        releaseBodyScroll(first);
-        expect(body.classList.contains('overflow-hidden')).toBe(true);
+    releaseBodyScroll(first);
+    expect(body.classList.contains('overflow-hidden')).toBe(true);
 
-        releaseBodyScroll(second);
-        expect(body.classList.contains('overflow-hidden')).toBe(false);
-    });
+    releaseBodyScroll(second);
+    expect(body.classList.contains('overflow-hidden')).toBe(false);
+  });
 });

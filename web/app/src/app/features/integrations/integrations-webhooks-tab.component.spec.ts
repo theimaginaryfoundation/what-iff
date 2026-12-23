@@ -23,7 +23,7 @@ describe('IntegrationsWebhooksTabComponent', () => {
       status: 'active',
       scopes,
       created_at: '2026-09-30T00:00:00Z',
-      updated_at: '2026-09-30T00:00:00Z'
+      updated_at: '2026-09-30T00:00:00Z',
     };
   }
 
@@ -51,14 +51,12 @@ describe('IntegrationsWebhooksTabComponent', () => {
     tokenService = {
       listWebhookTokens: vi.fn().mockName('WebhookTokenService.listWebhookTokens'),
       createWebhookToken: vi.fn().mockName('WebhookTokenService.createWebhookToken'),
-      revokeWebhookToken: vi.fn().mockName('WebhookTokenService.revokeWebhookToken')
+      revokeWebhookToken: vi.fn().mockName('WebhookTokenService.revokeWebhookToken'),
     };
-    tokenService.createWebhookToken.mockReturnValue(
-      of({ token: makeToken('new', ['messages:write']), api_token: 'wht_secret' })
-    );
+    tokenService.createWebhookToken.mockReturnValue(of({ token: makeToken('new', ['messages:write']), api_token: 'wht_secret' }));
     confirmationService = {
       confirm: vi.fn().mockName('ConfirmationService.confirm'),
-      alert: vi.fn().mockName('ConfirmationService.alert')
+      alert: vi.fn().mockName('ConfirmationService.alert'),
     };
     confirmationService.alert.mockResolvedValue();
 
@@ -67,8 +65,8 @@ describe('IntegrationsWebhooksTabComponent', () => {
       providers: [
         provideZonelessChangeDetection(),
         { provide: WebhookTokenService, useValue: tokenService },
-        { provide: ConfirmationService, useValue: confirmationService }
-      ]
+        { provide: ConfirmationService, useValue: confirmationService },
+      ],
     }).compileComponents();
   });
 
@@ -83,7 +81,7 @@ describe('IntegrationsWebhooksTabComponent', () => {
 
     expect(tokenService.createWebhookToken).toHaveBeenCalledWith({
       name: 'Slack trigger',
-      scopes: ['messages:write']
+      scopes: ['messages:write'],
     });
   });
 
@@ -95,7 +93,7 @@ describe('IntegrationsWebhooksTabComponent', () => {
     await component.createWebhookToken();
     expect(tokenService.createWebhookToken).toHaveBeenLastCalledWith({
       name: 'Bridge',
-      scopes: ['messages:write', 'chat:read']
+      scopes: ['messages:write', 'chat:read'],
     });
 
     // Read only. The selection went back to posting-only after the create above, so untick posting
@@ -106,7 +104,7 @@ describe('IntegrationsWebhooksTabComponent', () => {
     await component.createWebhookToken();
     expect(tokenService.createWebhookToken).toHaveBeenLastCalledWith({
       name: 'Reader',
-      scopes: ['chat:read']
+      scopes: ['chat:read'],
     });
   });
 
@@ -141,7 +139,7 @@ describe('IntegrationsWebhooksTabComponent', () => {
     const rows = Array.from(fixture.nativeElement.querySelectorAll('[data-testid="webhook-token-row"]')) as HTMLElement[];
     expect(rows).toHaveLength(2);
     const chips = (row: HTMLElement) =>
-      Array.from(row.querySelectorAll('[data-testid="webhook-token-scope"]')).map((el) => (el as HTMLElement).textContent?.trim());
+      Array.from(row.querySelectorAll('[data-testid="webhook-token-scope"]')).map(el => (el as HTMLElement).textContent?.trim());
 
     expect(chips(rows[0])).toEqual(['Post messages']);
     expect(chips(rows[1])).toEqual(['Read threads']);
