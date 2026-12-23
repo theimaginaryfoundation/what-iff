@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/theimaginaryfoundation/what-iff/internal/agentjobs/schedule"
+	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
 	"github.com/theimaginaryfoundation/what-iff/internal/middleware"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"github.com/theimaginaryfoundation/what-iff/internal/modeltypes"
@@ -56,7 +57,8 @@ type createAgentJobToolResult struct {
 	Error             string   `json:"error,omitempty"`
 }
 
-func (a *Agent) createAgentJobTool(ctx context.Context, chat *models.Chat, args []byte) (string, error) {
+// createAgentJobTool schedules a job through jobs, which holds the turn to its limits on starting jobs.
+func (a *Agent) createAgentJobTool(ctx context.Context, chat *models.Chat, jobs *datastore.AgentJobTurn, args []byte) (string, error) {
 	var toolArgs createAgentJobToolArgs
 	if err := json.Unmarshal(args, &toolArgs); err != nil {
 		return marshalAgentJobToolResult(createAgentJobToolResult{
@@ -179,8 +181,8 @@ func (a *Agent) createAgentJobTool(ctx context.Context, chat *models.Chat, args 
 		newJob.ModelID = &modelID
 	}
 
-	created, err := a.ds.CreateAgentJob(ctx, chat.UserID, newJob)
-	if msg := jobParamsToolError(err); msg != "" {
+	created, err := jobs.CreateAgentJob(ctx, chat.UserID, newJob)
+	if msg := jobWriteRefusal(err); msg != "" {
 		return marshalAgentJobToolResult(createAgentJobToolResult{Success: false, Error: msg})
 	}
 	if err != nil {

@@ -126,6 +126,11 @@ func toAgentJobModel(e *ent.AgentJob) *models.AgentJob {
 
 // CreateAgentJob creates a new AgentJob for a user.
 func (d *Datastore) CreateAgentJob(ctx context.Context, userID uuid.UUID, jobModel models.AgentJob) (*models.AgentJob, error) {
+	return d.createAgentJob(ctx, userID, jobModel, nil)
+}
+
+// createAgentJob is CreateAgentJob held to turn's limits (nil: none); see AgentJobTurn.
+func (d *Datastore) createAgentJob(ctx context.Context, userID uuid.UUID, jobModel models.AgentJob, turn *AgentJobTurn) (*models.AgentJob, error) {
 	tx, err := d.dbClient.Tx(ctx)
 	if err != nil {
 		d.logger.Error(i18n.T("tx.start_failed"), zap.Error(err))
@@ -155,6 +160,11 @@ func (d *Datastore) CreateAgentJob(ctx context.Context, userID uuid.UUID, jobMod
 		return nil, err
 	}
 	jobModel.Status = params.StatusAfterSave(jobModel.Status, len(params.Missing(defs, values)) > 0)
+
+	if err := turn.admit(ctx, tx, userID, uuid.Nil, jobModel.NextRunAt); err != nil {
+		tx.Rollback()
+		return nil, err
+	}
 
 	create := tx.AgentJob.Create().
 		SetOwnerID(userID).
@@ -397,6 +407,11 @@ func shouldReactivateAgentJobAfterScheduleSave(prev agentjob.Status, nextRunAt *
 // Any other save starts a new series: over a finished series, or over a job that wasn't a repeat
 // job. A schedule that isn't a repeat clears the repeat fields.
 func (d *Datastore) UpdateAgentJobSchedule(ctx context.Context, userID, id uuid.UUID, sched models.AgentJobScheduleUpdate) (*models.AgentJob, error) {
+	return d.updateAgentJobSchedule(ctx, userID, id, sched, nil)
+}
+
+// updateAgentJobSchedule is UpdateAgentJobSchedule held to turn's limits (nil: none).
+func (d *Datastore) updateAgentJobSchedule(ctx context.Context, userID, id uuid.UUID, sched models.AgentJobScheduleUpdate, turn *AgentJobTurn) (*models.AgentJob, error) {
 	scheduleInput, scheduleType, schedule, runAt, timezone, nextRunAt := sched.ScheduleInput, sched.ScheduleType, sched.Schedule, sched.RunAt, sched.Timezone, sched.NextRunAt
 	tx, err := d.dbClient.Tx(ctx)
 	if err != nil {
@@ -472,6 +487,12 @@ func (d *Datastore) UpdateAgentJobSchedule(ctx context.Context, userID, id uuid.
 	if shouldReactivateAgentJobAfterScheduleSave(existing.Status, nextRunAt) {
 		// A job missing a parameter value waits for it instead (ADR 0x044).
 		status := params.StatusAfterSave(models.AgentJobStatusActive, len(params.Missing(existing.Parameters, existing.ParameterValues)) > 0)
+		if status == models.AgentJobStatusActive {
+			if err := turn.admit(ctx, tx, userID, id, nextRunAt); err != nil {
+				tx.Rollback()
+				return nil, err
+			}
+		}
 		update = update.SetStatus(agentjob.Status(status)).ClearLastError()
 	}
 
@@ -513,6 +534,11 @@ func repeatSeriesUnderWay(e *ent.AgentJob) bool {
 
 // UpdateAgentJobStatus updates the status of an AgentJob.
 func (d *Datastore) UpdateAgentJobStatus(ctx context.Context, userID, id uuid.UUID, status models.AgentJobStatus, lastError string) (*models.AgentJob, error) {
+	return d.updateAgentJobStatus(ctx, userID, id, status, lastError, nil)
+}
+
+// updateAgentJobStatus is UpdateAgentJobStatus held to turn's limits (nil: none).
+func (d *Datastore) updateAgentJobStatus(ctx context.Context, userID, id uuid.UUID, status models.AgentJobStatus, lastError string, turn *AgentJobTurn) (*models.AgentJob, error) {
 	tx, err := d.dbClient.Tx(ctx)
 	if err != nil {
 		d.logger.Error(i18n.T("tx.start_failed"), zap.Error(err))
@@ -540,6 +566,12 @@ func (d *Datastore) UpdateAgentJobStatus(ctx context.Context, userID, id uuid.UU
 		if missing := params.Missing(existing.Parameters, existing.ParameterValues); len(missing) > 0 {
 			tx.Rollback()
 			return nil, fmt.Errorf("%w: %w", ErrAgentJobNeedsValues, &params.MissingError{Names: missing})
+		}
+		if existing.Status != agentjob.StatusActive {
+			if err := turn.admit(ctx, tx, userID, id, oneOffRunAt(existing)); err != nil {
+				tx.Rollback()
+				return nil, err
+			}
 		}
 	}
 
@@ -708,6 +740,11 @@ func (d *Datastore) updateAgentJobField(ctx context.Context, userID, id uuid.UUI
 // value. The result is checked with params.Prepare (a *params.ValidationError is returned as is)
 // and the job's status follows params.StatusAfterSave.
 func (d *Datastore) UpdateAgentJobParameters(ctx context.Context, userID, id uuid.UUID, patch models.AgentJobParametersPatch) (*models.AgentJob, error) {
+	return d.updateAgentJobParameters(ctx, userID, id, patch, nil)
+}
+
+// updateAgentJobParameters is UpdateAgentJobParameters held to turn's limits (nil: none).
+func (d *Datastore) updateAgentJobParameters(ctx context.Context, userID, id uuid.UUID, patch models.AgentJobParametersPatch, turn *AgentJobTurn) (*models.AgentJob, error) {
 	tx, err := d.dbClient.Tx(ctx)
 	if err != nil {
 		d.logger.Error(i18n.T("tx.start_failed"), zap.Error(err))
@@ -754,6 +791,13 @@ func (d *Datastore) UpdateAgentJobParameters(ctx context.Context, userID, id uui
 		SetParameters(defs).
 		SetParameterValues(values).
 		SetStatus(agentjob.Status(status))
+	// The last missing value starts a job that was waiting for it.
+	if status == models.AgentJobStatusActive && existing.Status != agentjob.StatusActive {
+		if err := turn.admit(ctx, tx, userID, id, oneOffRunAt(existing)); err != nil {
+			tx.Rollback()
+			return nil, err
+		}
+	}
 	if _, err := update.Save(ctx); err != nil {
 		d.logger.Error(i18n.T1("update.failed", "Entity", "agent job parameters"), zap.Error(err))
 		tx.Rollback()

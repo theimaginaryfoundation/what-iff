@@ -11,6 +11,7 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/agent/mcpclient"
 	"github.com/theimaginaryfoundation/what-iff/internal/agent/provider"
 	"github.com/theimaginaryfoundation/what-iff/internal/agent/tools"
+	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"go.uber.org/zap"
 )
@@ -65,6 +66,19 @@ func (a *Agent) dispatchToolUse(ctx context.Context, chatCtx *chatContext, use p
 	}
 	// Tools a build contributes see the turn's chat context too (turnChatContextFrom).
 	return handler(withTurnChatContext(ctx, chatCtx), use.Input)
+}
+
+// turnAgentJobs is the writer every job this turn creates or changes goes through, made once so its
+// limits hold across the turn's calls.
+func (a *Agent) turnAgentJobs(ctx context.Context, chatCtx *chatContext) *datastore.AgentJobTurn {
+	chatCtx.agentJobsOnce.Do(func() {
+		var runJobID uuid.UUID
+		if run := models.JobRunFromContext(ctx); run != nil {
+			runJobID = run.AgentJobID
+		}
+		chatCtx.agentJobs = a.ds.AgentJobsForTurn(a.maxActiveAgentJobs, runJobID)
+	})
+	return chatCtx.agentJobs
 }
 
 type toolHandler func(context.Context, []byte) (string, []*models.FileAttachment, error)
@@ -157,11 +171,11 @@ func (a *Agent) toolHandlers(chatCtx *chatContext) map[string]toolHandler {
 			return out, nil, err
 		},
 		tools.CreateAgentJobToolSpec.Name: func(ctx context.Context, input []byte) (string, []*models.FileAttachment, error) {
-			out, err := a.createAgentJobTool(ctx, chatCtx.chat, input)
+			out, err := a.createAgentJobTool(ctx, chatCtx.chat, a.turnAgentJobs(ctx, chatCtx), input)
 			return out, nil, err
 		},
 		tools.UpdateAgentJobToolSpec.Name: func(ctx context.Context, input []byte) (string, []*models.FileAttachment, error) {
-			out, err := a.updateAgentJobTool(ctx, chatCtx.chat, input)
+			out, err := a.updateAgentJobTool(ctx, chatCtx.chat, a.turnAgentJobs(ctx, chatCtx), input)
 			return out, nil, err
 		},
 		tools.LoadToolsToolSpec.Name: func(ctx context.Context, input []byte) (string, []*models.FileAttachment, error) {

@@ -146,6 +146,8 @@ type Agent struct {
 	// is chosen at construction and swapped via server wiring, so no push detail
 	// reaches this package.
 	pushNotifier pushnotify.Notifier
+	// maxActiveAgentJobs is AgentConfig.MaxActiveAgentJobs.
+	maxActiveAgentJobs int
 	// webSearch backs the first-party web search tools; nil when not configured (ADR 0x021).
 	webSearch *websearch.Service
 	// imageGenerators are the image vendors this deployment can call, keyed by
@@ -229,6 +231,9 @@ type AgentConfig struct {
 	// WebSearch backs the first-party web_search / fetch_page tools (ADR 0x021). Nil leaves them
 	// off and vendor-native web search in place. NewAgent ignores it under non-vendor backends.
 	WebSearch *websearch.Service
+	// MaxActiveAgentJobs is how many active agent jobs an account may have before an agent can't
+	// create or resume another; people can. 0 means no cap.
+	MaxActiveAgentJobs int
 	// LifecycleContext is cancelled on app shutdown and used for detached work.
 	// Nil defaults to context.Background().
 	LifecycleContext context.Context
@@ -333,6 +338,7 @@ func NewAgent(ds *datastore.Datastore, logger *zap.Logger, tel *telemetry.Teleme
 		meter:                        cfg.Meter,
 		pushNotifier:                 cfg.PushNotifier,
 		webSearch:                    vendorOnlyWebSearch(cfg),
+		maxActiveAgentJobs:           cfg.MaxActiveAgentJobs,
 		pushEnabled:                  cfg.PushNotifier != nil,
 		runningJobCancels:            make(map[uuid.UUID]runningJobCancel),
 		lifecycleCtx:                 cfg.LifecycleContext,
@@ -1150,6 +1156,9 @@ type chatContext struct {
 	// (what-iff#547). See rememberTurnFiles.
 	turnFilesMu sync.Mutex
 	turnFiles   []*models.FileAttachment
+	// agentJobs writes the jobs this turn creates or changes, within its limits (turnAgentJobs).
+	agentJobsOnce sync.Once
+	agentJobs     *datastore.AgentJobTurn
 	// turnOptions are the caller's per-turn settings (pre/post context, output cap; see
 	// models.TurnOptions and turn_options.go). Nil on every ordinary turn.
 	turnOptions *models.TurnOptions

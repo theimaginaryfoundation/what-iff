@@ -95,6 +95,7 @@ If the what is unclear (e.g., "remind me later about this" with no context), inf
 
 Be careful with jobs that make jobs:
 - When you are running as a scheduled job yourself, don't create another job unless that job's instructions ask for it (a snooze, a follow-up it was set up to arrange).
+- A scheduled run can start only one other job, which must first run at least 5 minutes later.
 - Never write a job prompt that tells the future run to schedule further jobs; to repeat something, create one recurring or repeated job instead of a chain of one-off jobs.
 - Before creating a job, check list (kind="jobs") for one that already covers it, and change that one (update_agent_job) instead of adding a duplicate.
 

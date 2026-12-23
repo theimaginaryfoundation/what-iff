@@ -135,6 +135,9 @@ type Config struct {
 	OnboardingCatalogue string
 	// EnableAgentJobsScheduler starts the in-process AgentJob scheduler (single-server MVP).
 	EnableAgentJobsScheduler bool
+	// AgentJobsMaxActive is how many active agent jobs an account may have before its agents can't
+	// create or resume another (AGENTJOBS_MAX_ACTIVE, 0 for no cap). People are not held to it.
+	AgentJobsMaxActive int
 	// AgentJobsSchedulerDistributed enables Postgres-backed leader election so only one
 	// instance actively runs the scheduler in multi-instance environments.
 	AgentJobsSchedulerDistributed bool
@@ -165,6 +168,10 @@ type Config struct {
 	// RunMigrations controls whether startup migrations and data backfills run.
 	RunMigrations bool
 }
+
+// defaultAgentJobsMaxActive leaves room for a full set of recurring jobs plus pending one-off
+// reminders, which count as active until they run, while still stopping a runaway agent.
+const defaultAgentJobsMaxActive = 50
 
 // durationEnv reads a Go duration (e.g. "90s", "10m") from name, or returns def when it is
 // unset, invalid or negative. "0" is kept, and means no limit.
@@ -347,6 +354,13 @@ func NewConfig() *Config {
 		agentJobsSchedulerDistributed = true
 	}
 
+	agentJobsMaxActive := defaultAgentJobsMaxActive
+	if v := strings.TrimSpace(os.Getenv("AGENTJOBS_MAX_ACTIVE")); v != "" {
+		if parsed, err := strconv.Atoi(v); err == nil && parsed >= 0 {
+			agentJobsMaxActive = parsed
+		}
+	}
+
 	agentJobsSchedulerLockKey := int64(80920031)
 	if v := strings.TrimSpace(os.Getenv("AGENTJOBS_SCHEDULER_LOCK_KEY")); v != "" {
 		if parsed, err := strconv.ParseInt(v, 10, 64); err == nil {
@@ -441,6 +455,7 @@ func NewConfig() *Config {
 		PublicAPIURL:                        strings.TrimSpace(os.Getenv("PUBLIC_API_URL")),
 		OnboardingCatalogue:                 os.Getenv("ONBOARDING_CATALOGUE"),
 		EnableAgentJobsScheduler:            enableAgentJobsScheduler,
+		AgentJobsMaxActive:                  agentJobsMaxActive,
 		AgentJobsSchedulerDistributed:       agentJobsSchedulerDistributed,
 		AgentJobsSchedulerLockKey:           agentJobsSchedulerLockKey,
 		MemoryEmbeddingBackfillLockKey:      memoryEmbeddingBackfillLockKey,
