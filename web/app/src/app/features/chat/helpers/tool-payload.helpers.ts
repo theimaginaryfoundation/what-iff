@@ -277,7 +277,12 @@ function textOutputBlocks(tool: string, text: string): PayloadBlock[] {
 /** One source: `- Title (https://…)`, or `- https://…` alone, with the text found there after two spaces. */
 const SEARCH_SOURCE = /^- (?:(.+?) \((https?:\/\/\S+)\)|(https?:\/\/\S+))(?: {2}(.*))?$/;
 
-/** What a vendor puts before a source's text: its citation mark, then notes about its own copy of the page. */
+/**
+ * What OpenAI puts before a source's text: its citation mark (between private-use characters), then
+ * notes about its own copy of the page, any of which can be missing. For example, with ‹› for the mark:
+ * `‹cite turn1search0› [wordlim: 100] Published: 2 days ago; Crawled: today; Date: Tue Dec 22 09:21:44 2026 UTC ...`
+ * If the format changes, the notes show before the text; nothing is lost.
+ */
 const SEARCH_NOTES =
   /^\s*\uE200cite[^\uE201]*\uE201\s*(?:\[wordlim: \d+\]\s*)?(?:(?:Published|Crawled): [^;]*;\s*)*(?:Date: .*? UTC\b\s*)?(?:\.{3}\s*)?/;
 
@@ -286,6 +291,7 @@ const SEARCH_TEXT_MAX_CHARS = 240;
 /**
  * A model vendor's own web search, saved as text. The same source can be listed more than once, first
  * as a bare address and later with its title and text, so each is shown once with what any line gave.
+ * Lines that name no web address, and page text past the first line, are left to the Raw view.
  */
 function nativeSearchResults(text: string): PayloadListItem[] {
   const items = new Map<string, PayloadListItem>();
