@@ -17,11 +17,13 @@ import (
 // The extraction loop's tools (ADR 0x058). Tier 1 is find_context (read), create_memory (staged),
 // archive_memory, update_memory, and log_note (the self-notes log).
 //
-// Tier 2 (entity writes, agent-file writes, one-off jobs) plugs in by adding an extractionTool to
-// extractionTools: its spec, whether a chat is offered it, and a run function that does the work
-// and records what it did with box.record. Entity writes should go through the unified save once it
-// lands, not a second write path. Anything added must stay maintenance-shaped: never the
-// scratchpad, nothing user-facing, spending or social. TestExtractionToolsetIsNarrow pins the list.
+// Tier 2's entity writes are not a tool: create_memory takes the fact's subjects (about), and the
+// facts the merge step stores go through the unified save (memory_pages.go), as in the one-shot
+// extraction. The rest of Tier 2 (agent-file writes, one-off jobs) plugs in by adding an
+// extractionTool to extractionTools: its spec, whether a chat is offered it, and a run function that
+// does the work and records what it did with box.record. Anything added must stay
+// maintenance-shaped: never the scratchpad, nothing user-facing, spending or social.
+// TestExtractionToolsetIsNarrow pins the list.
 
 // extractionTool is one tool the extraction loop offers.
 type extractionTool struct {
@@ -94,8 +96,13 @@ func (b *extractionToolbox) specs() []tools.FunctionToolSpec {
 	out := make([]tools.FunctionToolSpec, 0, len(b.order))
 	for _, name := range b.order {
 		spec := b.tools[name].spec
-		if name == extractionCreateMemoryTool && b.chatCtx.externalMemoryChat() {
-			spec = extractionCreateRelayMemorySpec
+		if name == extractionCreateMemoryTool {
+			switch {
+			case b.chatCtx.externalMemoryChat():
+				spec = extractionCreateRelayMemorySpec
+			case b.chatCtx.filesEntityPages():
+				spec = extractionCreatePagedMemorySpec
+			}
 		}
 		out = append(out, spec)
 	}
@@ -242,12 +249,33 @@ var extractionCreateRelayMemorySpec = func() tools.FunctionToolSpec {
 	}
 }()
 
+// extractionCreatePagedMemorySpec is create_memory where facts also go on entity pages: each memory
+// may name its subjects, as the one-shot checkpoint schema does.
+var extractionCreatePagedMemorySpec = func() tools.FunctionToolSpec {
+	props := make(map[string]interface{}, len(extractionCreateMemoryProperties)+1)
+	for k, v := range extractionCreateMemoryProperties {
+		props[k] = v
+	}
+	props["about"] = map[string]interface{}{
+		"type":        "array",
+		"items":       map[string]interface{}{"type": "string"},
+		"description": "Up to 3 names of the specific people, places, projects or things this memory is about, as you would title a page about each (for example \"Dana Lee\" or \"Project Orchard\"). The fact is also added to each one's page, created if there is none. Never the user or yourself, and not general topics. Leave it out for a Chat memory.",
+	}
+	return tools.FunctionToolSpec{
+		Name:        extractionCreateMemoryTool,
+		Description: extractionCreateMemoryDescription,
+		Properties:  props,
+		Required:    []string{"content", "scope", "confidence"},
+	}
+}()
+
 func runExtractionCreateMemory(_ context.Context, b *extractionToolbox, input []byte) (string, bool) {
 	var args struct {
-		Content    string `json:"content"`
-		Scope      string `json:"scope"`
-		Confidence string `json:"confidence"`
-		Speaker    string `json:"speaker"`
+		Content    string   `json:"content"`
+		Scope      string   `json:"scope"`
+		Confidence string   `json:"confidence"`
+		Speaker    string   `json:"speaker"`
+		About      []string `json:"about"`
 	}
 	entry := models.ExtractionLogEntry{Kind: models.ExtractionEntryTool, Tool: extractionCreateMemoryTool}
 	fail := func(msg string) (string, bool) {
@@ -276,6 +304,9 @@ func runExtractionCreateMemory(_ context.Context, b *extractionToolbox, input []
 	mem := models.ExtractedMemory{Content: content, Scope: scope, Confidence: conf}
 	if b.chatCtx.externalMemoryChat() {
 		mem.Speaker = strings.TrimSpace(args.Speaker)
+	}
+	if b.chatCtx.filesEntityPages() {
+		mem.About = args.About
 	}
 	b.staged = append(b.staged, mem)
 	b.record(entry)

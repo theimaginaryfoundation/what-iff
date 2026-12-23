@@ -30,7 +30,7 @@ func NormalizeExtractedMemories(mems []models.ExtractedMemory, max int) []models
 		if confidence == "" {
 			confidence = models.MemoryConfidenceMedium
 		}
-		out = append(out, models.ExtractedMemory{Content: content, Scope: scope, Confidence: confidence, Speaker: models.CleanSpeakerName(m.Speaker)})
+		out = append(out, models.ExtractedMemory{Content: content, Scope: scope, Confidence: confidence, Speaker: models.CleanSpeakerName(m.Speaker), About: m.About})
 		if max > 0 && len(out) >= max {
 			break
 		}

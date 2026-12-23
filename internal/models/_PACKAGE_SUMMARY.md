@@ -81,6 +81,7 @@
   `MergeOrigins` combines folded members: external when any member is, a speaker only when every member names the same one, and a platform the same way on its own.
   `CleanSpeakerName` makes an untrusted display name safe to store and render inside a memory's metadata block, and `CleanRelayPlatform` keeps a platform to the known names (`RelayPlatforms`: Discord, Buzz, Slack).
   `ExtractedRelayMemory` is the relay-thread extraction schema variant with a `speaker` per memory; `ExtractedMemory.Speaker` carries it without being part of the default schema.
+  `ExtractedCheckpointMemory` is the variant for a checkpoint whose facts go on entity pages, with the subjects each is `about` (`ExtractedMemory.About`).
 - **Context depth (ADR 0x056, `context_depth.go`):** `ContextDepth` (`standard`/`extended`), nullable on the personality (the default) and the chat (an override); `Chat.EffectiveContextDepth` resolves it (a sandboxed chat uses only its own value; unset is standard).
   `ParseContextDepthUpdate` reads an update field (`""` clears), `ValidateContextDepth` / `NormalizedContextDepth` check a stored value, and `ContextDepthSent` lets the personality PUT keep a value its body omitted.
   `RetrievalPlan` (`extractmemory.go`) is the extended mode's planning call's output; `FindEntityMentions` (`agententity_mentions.go`) finds known entity keys in text (whole word, case-folded, longest match wins, keys under 3 runes skipped), shared by any caller that matches names without a model call.
@@ -98,7 +99,7 @@
   `ChatTurnProgress` carries an Advanced run's `Step` and `Plan` (`PlanItem`).
   `agent_run.go` aliases the saved run types from `modeltypes` (`AgentRun`, versioned, with per-step ordered `AgentRunEvent`s; `AgentRunEnd`; `AgentRunDraft`), which `ChatMessage.AgentRun` and the job's draft use.
   `compaction_event.go` also defines `CompactionLoadedContext`: one non-memory item (entity, summary, file or thread) a checkpoint's segment loaded, with its ref, name, how it was loaded and an excerpt, on `CompactionEvent.LoadedContext`.
-  `extraction_log.go` aliases `modeltypes.ExtractionLog` and its entries: what a checkpoint's memory extraction did (tool calls, memories touched, skips and why), stored on `CompactionEvent.ExtractionLog` (ADR 0x058).
+  `extraction_log.go` aliases `modeltypes.ExtractionLog` and its entries: what a checkpoint's memory extraction did (tool calls, memories touched, skips and why, entity pages changed), stored on `CompactionEvent.ExtractionLog` (ADR 0x058).
   The model tables fail closed: a model they do not list gets no reasoning control.
   `ContextWindowFor` (`context_window.go`) gives a model's context window by name prefix (`DefaultContextWindow` when unknown; a family's smallest member), for Advanced compaction.
 - **Discord relay:** `discord.go` holds the relay's models (`DiscordBot`, `DiscordBinding` with its `DiscordBindingKind` of channel or dm, `DiscordMessageLink`, and the server-only `DiscordBotCredentials`, which carries the decrypted token and never leaves the server).

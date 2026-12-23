@@ -110,6 +110,14 @@
     min-width: 0;
   }
 
+  &__page {
+    margin: 0;
+    font-size: 0.8125rem;
+    font-weight: 600;
+    color: var(--color-text-primary);
+    overflow-wrap: anywhere;
+  }
+
   &__summary,
   &__before,
   &__error {

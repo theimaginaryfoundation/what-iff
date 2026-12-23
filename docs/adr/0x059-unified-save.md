@@ -130,10 +130,10 @@ The routing and writing live in `internal/memorysave`, not in the tool:
 `Request.UserName` and `Request.AssistantName` carry the names the router keeps out of pages. The `create_memory` handler fills them from the turn: the user's name as the model is told it, and the chat's personality name. A caller that leaves them empty still gets the generic words ("user", "me", …) dropped.
 
 `Request.Source` says who is saving: `agent_tool` or `extraction`.
-The rules are the same for both today.
-The source is kept so the extraction loop can log the outcomes in its own record of what it did, and so the rules can change for one source later.
+The rules are the same for both but one: an extraction save never makes a page again that an agent deleted while its archived copy is still there (`HasArchivedAgentEntity`).
+A checkpoint runs unattended, so it should not undo a delete; an agent saving a fact in a chat still makes the page again.
 
-The extraction loop's Tier 2 entity writes call this API, so automatic writes follow the same guards: user-edited pages are never touched, and every change comes back as an outcome the loop records.
+Every checkpoint calls this API for the memories it creates (ADR 0x058 §6), with the extraction loop on or off, so automatic writes follow the same guards: user-edited pages are never touched, and every change comes back as an outcome in the compaction log.
 
 ## Alternatives considered
 
@@ -156,7 +156,8 @@ The extraction loop's Tier 2 entity writes call this API, so automatic writes fo
 2. Is the log-entry check right? It looks only at how the text starts, so it catches "Today we …" and dated entries but not every log-style memory.
 3. Is three subjects per memory the right limit?
 4. Should the extraction loop condense pages that get close to the cap, with a background model?
-5. Does each page need a short change history (what was appended, by which save, with undo) before the extraction loop writes pages unattended?
+5. Does each page need a short change history (what was appended, by which save, with undo)?
+   Checkpoints now write pages unattended (ADR 0x058 §6) without one: the compaction log lists each change, but there is no undo.
 6. Pages read like a log (#622). Is that structural? Yes: nothing in the save path ever composes a page, it only appends the memory's own sentence, so a page is the memories in the order they arrived.
    The issue asks to observe first; this ADR does not change the shape yet.
    If it persists, the sketch is a bounded "compose" step run when an append would take a page past a soft size (say 3,000 of its 5,000 characters), not on every save: a utility-model call that rewrites the page as a two-or-three sentence summary plus a deduplicated fact list.

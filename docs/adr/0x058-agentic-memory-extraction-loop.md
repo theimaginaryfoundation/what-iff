@@ -71,9 +71,8 @@ It is **user-visible**: the compaction log (Memories → Compaction log) shows i
 
 ### 4. Tier 2 and Tier 3 are later
 
-- **Tier 2** (entity writes, agent-file writes, one-off jobs only) plugs in as more `extractionTool`s.
-  Entity writes should go through the unified save (`save_memory` + `save_entity` merged) once it lands, not a second write path.
-  Hand-curated entity pages stay sacred.
+- **Tier 2, entity writes: built** (2026-12-23, #668), see §6.
+  The rest of Tier 2 (agent-file writes, one-off jobs only) is still later, and plugs in as more `extractionTool`s.
 - **Tier 3** (Nexus install) can never execute here: install needs the user's approval, and extraction runs unattended.
   It must be *queue, not execute*: stash a candidate the next attended session shows.
 
@@ -82,6 +81,25 @@ It is **user-visible**: the compaction log (Memories → Compaction log) shows i
 - `whatiff.memory.extraction.rounds` (histogram, `outcome` = done/capped/failed): p50 should land at 2-3; a drift toward the cap is worth a look.
 - Each compaction event's `extraction_log` carries rounds, status, and every create/archive/update/skip, so the other success criteria can be read off the audit records:
   dedup at write time (skips citing an existing memory, fewer merge-step folds per checkpoint), same-checkpoint corrections (archive/update entries), and loop rounds per checkpoint.
+
+### 6. Tier 2: checkpoint memories go on entity pages
+
+Every checkpoint files the memories it creates under the entity pages of their subjects, with the loop on or off.
+There is no entity tool and no second write path:
+
+- **Extraction names the subjects.** The one-shot schema and the loop's `create_memory` gain `about`, up to three names per fact, as the chat tool has (ADR 0x059).
+  A sandboxed chat, a relay thread and an import are not asked, since their memories touch no page.
+- **Filing happens after the merge step**, through `memorysave.Service.FileUnderEntities` with `SourceExtraction` (`internal/agent/memory_pages.go`), so a memory is always stored first and a page failure cannot lose it.
+- **Only a new memory is filed.** A fact folded into a memory that was already stored is not: that memory's own save had its chance, and a reworded copy of a line already on the page would not be recognised as the same line.
+  New facts merged with each other are filed once, under all their subjects.
+- **Checkpoints may create pages**, not only add to them (decided 2026-12-23).
+  Otherwise a person who only comes up in checkpoint memories would never get a page.
+- **The guards are ADR 0x059's**: a page the user edited last is never changed; sandboxed, external and thread-scoped memories and log entries touch no page; nor do the user and the assistant.
+- **A page an agent deleted is not made again.** It is still in the archive, so a checkpoint finds it there and skips the subject; `create_memory` in a chat still makes the page again, as before.
+  A page the *user* deleted leaves no row, so there is nothing to check: a later checkpoint with a new fact about that subject creates it again.
+  Closing that gap needs a record of user deletes (a schema change), and is an open question.
+- **Every page is on the log**: a `page` entry with the page's name, what happened to it (created, appended, unchanged, skipped) and the fact or the reason.
+  The one-shot extraction, which had no log, gets one when it has page entries, so unattended page changes always have a receipt.
 
 ## Consequences
 

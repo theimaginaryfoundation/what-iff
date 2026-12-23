@@ -120,7 +120,8 @@ func (a *Agent) extractMemoriesWithScratchpadDelta(ctx context.Context, userID u
 	}
 
 	a.logger.Info("extracted memories (scratchpad delta)", zap.Any("count", len(extracted)))
-	a.compactMemoriesFromCheckpoint(ctx, userID, chatID, chatCtx.chat.PersonalityID, inferenceModelContext, chatCtx, extracted, compactionEventID)
+	pages := a.compactMemoriesFromCheckpoint(ctx, userID, chatID, chatCtx.chat.PersonalityID, inferenceModelContext, chatCtx, extracted, compactionEventID)
+	a.recordOneShotPages(ctx, userID, compactionEventID, pages)
 	return nil
 }
 
@@ -168,7 +169,8 @@ func (a *Agent) extractMemoriesWithScratchpadDeltaClaude(ctx context.Context, us
 	}
 
 	a.logger.Info("extracted memories (rebuilt-context scratchpad delta)", zap.Int("count", len(extracted)))
-	a.compactMemoriesFromCheckpoint(ctx, userID, chatID, chatCtx.chat.PersonalityID, inferenceModelContext, chatCtx, extracted, compactionEventID)
+	pages := a.compactMemoriesFromCheckpoint(ctx, userID, chatID, chatCtx.chat.PersonalityID, inferenceModelContext, chatCtx, extracted, compactionEventID)
+	a.recordOneShotPages(ctx, userID, compactionEventID, pages)
 
 	return nil
 }
@@ -323,6 +325,9 @@ func composeMemoryWritePrompt(guidance string) string {
 	return fmt.Sprintf("%s\n\n%s", guidance, memoryExtractionPostamble)
 }
 
+// compactMemoriesFromCheckpoint merges a checkpoint's extracted memories into the store, then files
+// the new ones under the entity pages of their subjects (memory_pages.go). It returns one log entry
+// per page, for the caller's extraction log.
 func (a *Agent) compactMemoriesFromCheckpoint(
 	ctx context.Context,
 	userID uuid.UUID,
@@ -332,7 +337,7 @@ func (a *Agent) compactMemoriesFromCheckpoint(
 	chatCtx *chatContext,
 	memories []models.ExtractedMemory,
 	compactionEventID *uuid.UUID,
-) {
+) []models.ExtractionLogEntry {
 	sandboxed := chatCtx != nil && chatCtx.chat.IsSandboxed()
 	var liveMemories []*models.Memory
 	if chatCtx != nil {
@@ -365,7 +370,7 @@ func (a *Agent) compactMemoriesFromCheckpoint(
 	// MemoryRefs snapshot misses.
 	candidates := buildMemoryMergeCandidates(inferenceModelContext, liveMemories, collapsed)
 	if len(candidates) == 0 {
-		return
+		return nil
 	}
 	// POV consistency: judge merges from the agent's own persona — the same voice that formed
 	// these memories (mirrors extraction, which uses chatCtx.chat.SystemPrompt as Instructions).
@@ -380,7 +385,8 @@ func (a *Agent) compactMemoriesFromCheckpoint(
 	// are not retrieved again, so a settled cluster reduces to a singleton next checkpoint.
 	groups := a.inferMemoryMergeGroups(ctx, userID, personaInstructions, candidates)
 	plan := planMemoryCompaction(groups, candidates)
-	a.applyMemoryCompactionPlan(ctx, userID, chatID, activePersonalityID, plan, compactionEventID, sandboxed)
+	stored := a.applyMemoryCompactionPlan(ctx, userID, chatID, activePersonalityID, plan, compactionEventID, sandboxed)
+	return a.fileFactsUnderPages(ctx, userID, chatID, activePersonalityID, sandboxed, stored)
 }
 
 // sandboxedCompactionLiveMemories narrows a sandboxed chat's loaded memories to the ones this chat
@@ -418,13 +424,15 @@ func foldMemberOptions(fold memoryFoldPlan, sandboxed bool) []datastore.MergeGro
 // applyMemoryCompactionPlan embeds where needed and writes fold/link plans to the datastore.
 // Decision logic (no-op guards, survivor selection, link eligibility) lives in planMemoryCompaction.
 // Plans treat Group as immutable — do not mutate fold.Group / link.Group before persistence.
+// It returns the facts stored as new memories; one folded into a memory already stored is not new.
 func (a *Agent) applyMemoryCompactionPlan(
 	ctx context.Context,
 	userID, chatID, activePersonalityID uuid.UUID,
 	plan memoryCompactionPlan,
 	compactionEventID *uuid.UUID,
 	sandboxed bool,
-) {
+) []storedFact {
+	var stored []storedFact
 	for _, fold := range plan.Folds {
 		var embedding []float32
 		if fold.NeedsEmbedding {
@@ -445,7 +453,7 @@ func (a *Agent) applyMemoryCompactionPlan(
 		// adopt the canonical phrasing when embedding is set and the survivor is not starred);
 		// new-only groups (no survivor) create the row and attach it to compaction.created_memories
 		// with no merge event — collapsing brand-new extractions does not change existing agent state.
-		if _, err := a.ds.PersistMemoryMergeGroup(
+		mem, err := a.ds.PersistMemoryMergeGroup(
 			ctx,
 			userID,
 			chatID,
@@ -458,13 +466,23 @@ func (a *Agent) applyMemoryCompactionPlan(
 			fold.SourceMembers,
 			compactionEventID,
 			foldMemberOptions(fold, sandboxed)...,
-		); err != nil {
+		)
+		if err != nil {
 			a.logger.Error("failed to persist memory merge group", zap.Error(err))
+			continue
+		}
+		if fold.SurvivorID == nil && mem != nil {
+			fact := storedFact{content: fold.Group.CanonicalContent, scope: fold.Group.Scope, about: fold.NewAbout, memoryID: mem.ID}
+			if fold.NewOrigin != nil {
+				fact.origin = *fold.NewOrigin
+			}
+			stored = append(stored, fact)
 		}
 	}
 
 	for _, link := range plan.Links {
 		newMembers := make([]datastore.LinkGroupNewMember, 0, len(link.NewMembers))
+		var facts []storedFact
 		for _, member := range link.NewMembers {
 			vec, err := a.memoryTool.CreateEmbedding(ctx, member.Content)
 			if err != nil {
@@ -477,6 +495,7 @@ func (a *Agent) applyMemoryCompactionPlan(
 				Embedding:  vec,
 				Origin:     member.Origin,
 			})
+			facts = append(facts, storedFact{content: member.Content, scope: link.Scope, about: member.About, origin: member.Origin})
 		}
 		if len(link.ExistingIDs)+len(newMembers) < 2 {
 			continue
@@ -495,6 +514,9 @@ func (a *Agent) applyMemoryCompactionPlan(
 			mergeOptions(sandboxed)...,
 		); err != nil {
 			a.logger.Error("failed to persist memory link group", zap.Error(err))
+			continue
 		}
+		stored = append(stored, facts...)
 	}
+	return stored
 }

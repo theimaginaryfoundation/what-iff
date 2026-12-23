@@ -20,8 +20,8 @@ const (
 	ScopeChat = "Chat"
 )
 
-// Source says who is saving. The routing rules are the same for both today; the source is kept
-// so outcomes can be logged by who caused them, and so the rules can diverge later.
+// Source says who is saving. The routing rules are the same for both but one: an extraction save
+// never makes a page again whose archived copy is still there (PageState.Deleted).
 type Source string
 
 const (
@@ -48,6 +48,7 @@ const (
 	ReasonPageFull     = "the page is full (5000 characters); condense it with entity_write update, then save again"
 	ReasonWriteFailed  = "the page could not be written; the fact is kept as a memory"
 	ReasonSelf         = "facts about the user or yourself need no subject"
+	ReasonDeleted      = "this page was deleted and is in the archive, so a checkpoint does not make it again; the fact is kept as a memory"
 )
 
 // Reasons no page is touched at all (PlanResult.NoEntitiesReason).
@@ -65,7 +66,10 @@ type PageState struct {
 	// UserCurated is true when the user edited the page last (no "last written by" personality or
 	// chat; a user edit in the Memories panel clears both).
 	UserCurated bool
-	Body        string
+	// Deleted is true when there is no page but an archived one had the name (an agent deleted it).
+	// Only an extraction save looks: it runs unattended, so it never brings a deleted page back.
+	Deleted bool
+	Body    string
 }
 
 // PageStateOf describes e for Plan; nil means there is no page.
@@ -236,6 +240,8 @@ func splitSelf(subjects []SubjectPlan, userName, assistantName string) (rest, se
 func planSubject(s SubjectPlan, content string, page PageState, peers []KnownEntity) SubjectPlan {
 	line := pageLine(content, s.Key, page.Body, peers)
 	switch {
+	case !page.Exists && page.Deleted:
+		s.Action, s.Reason = ActionSkip, ReasonDeleted
 	case !page.Exists:
 		s.Action, s.Body = ActionCreate, line
 	case page.UserCurated:

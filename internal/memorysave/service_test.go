@@ -22,6 +22,9 @@ type fakeStore struct {
 	updateErr error
 	getErr    error
 	listErr   error
+	// archived are the keys of pages an agent deleted.
+	archived    map[string]bool
+	archivedErr error
 }
 
 func newFakeStore() *fakeStore { return &fakeStore{pages: map[string]*models.AgentEntity{}} }
@@ -100,6 +103,10 @@ func (f *fakeStore) ListVisibleAgentEntities(_ context.Context, _, _ uuid.UUID, 
 		out = append(out, &models.AgentEntity{Key: e.Key, Title: e.Title})
 	}
 	return out, len(out), nil
+}
+
+func (f *fakeStore) HasArchivedAgentEntity(_ context.Context, _, _ uuid.UUID, key string) (bool, error) {
+	return f.archived[key], f.archivedErr
 }
 
 func agentWritten(body string) *models.AgentEntity {
@@ -316,4 +323,47 @@ func TestSave_ListFailureSavesWithoutLinks(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, ActionCreate, res.Entities[0].Action)
 	require.Equal(t, "- Dana moved to Lisbon with Alex Rivera", store.pages["dana"].Body)
+}
+
+// A checkpoint runs unattended, so it never makes a page again that an agent deleted. An agent's own
+// save still does: it is someone talking about the subject now.
+func TestFileUnderEntities_DeletedPageStaysDeletedForExtraction(t *testing.T) {
+	t.Parallel()
+	store := newFakeStore()
+	store.archived = map[string]bool{"dana": true}
+	svc := newTestService(store)
+
+	req := baseRequest("Dana and Alex moved to Lisbon", "Dana", "Alex")
+	req.Source = SourceExtraction
+	got, note, err := svc.FileUnderEntities(context.Background(), req)
+	require.NoError(t, err)
+	require.Empty(t, note)
+	require.Len(t, got, 2)
+	require.Equal(t, Outcome{Name: "Dana", Action: ActionSkip, Reason: ReasonDeleted}, got[0])
+	require.Equal(t, ActionCreate, got[1].Action, "the other subject is filed as usual")
+	require.NotContains(t, store.pages, "dana")
+
+	req.Source = SourceAgentTool
+	got, _, err = svc.FileUnderEntities(context.Background(), req)
+	require.NoError(t, err)
+	require.Equal(t, ActionCreate, got[0].Action, "create_memory makes the page again, as before")
+
+	// Once there is a live page again, checkpoints add to it: the old archived copy does not matter.
+	req.Source, req.Content = SourceExtraction, "Dana works at the harbour"
+	got, _, err = svc.FileUnderEntities(context.Background(), req)
+	require.NoError(t, err)
+	require.Equal(t, ActionAppend, got[0].Action)
+}
+
+// When the archive cannot be read, the page is skipped rather than possibly brought back.
+func TestFileUnderEntities_ArchiveCheckFailureSkipsThePage(t *testing.T) {
+	t.Parallel()
+	store := newFakeStore()
+	store.archivedErr = errors.New("db down")
+	req := baseRequest("Dana moved to Lisbon", "Dana")
+	req.Source = SourceExtraction
+	got, _, err := newTestService(store).FileUnderEntities(context.Background(), req)
+	require.NoError(t, err)
+	require.Equal(t, []Outcome{{Name: "Dana", Action: ActionSkip, Reason: ReasonWriteFailed}}, got)
+	require.Empty(t, store.pages)
 }

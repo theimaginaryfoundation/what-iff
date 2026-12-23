@@ -25,6 +25,9 @@ type Store interface {
 	// ListVisibleAgentEntities lists the pages the conversation sees (names only), so a page line
 	// can link to the ones it mentions.
 	ListVisibleAgentEntities(ctx context.Context, userID, activePersonalityID uuid.UUID, prefix string, limit int) ([]*models.AgentEntity, int, error)
+	// HasArchivedAgentEntity reports whether a page the conversation would see was deleted by an
+	// agent and is still in the archive.
+	HasArchivedAgentEntity(ctx context.Context, userID, activePersonalityID uuid.UUID, key string) (bool, error)
 }
 
 // knownEntityScanMax bounds how many page names a save reads to link mentions.
@@ -179,6 +182,16 @@ func (s *Service) plan(ctx context.Context, req Request) (PlanResult, map[string
 		case err == nil:
 			in.Pages[sub.Key] = PageStateOf(e)
 		case errors.Is(err, datastore.ErrAgentEntityNotFound):
+			if req.Source != SourceExtraction {
+				continue
+			}
+			deleted, err := s.store.HasArchivedAgentEntity(ctx, req.UserID, req.PersonalityID, sub.Key)
+			if err != nil {
+				s.logger.Warn("memorysave: could not check for a deleted entity page", zap.String("user_id", req.UserID.String()), zap.Error(err))
+				failed[sub.Key] = true
+				continue
+			}
+			in.Pages[sub.Key] = PageState{Deleted: deleted}
 		default:
 			s.logger.Warn("memorysave: could not read an entity page", zap.String("user_id", req.UserID.String()), zap.Error(err))
 			failed[sub.Key] = true

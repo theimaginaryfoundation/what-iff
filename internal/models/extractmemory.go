@@ -7,10 +7,42 @@ type ExtractedMemory struct {
 	// Speaker is set only by the relay-thread extraction variant (ExtractedRelayMemory): the
 	// display name of the person the memory came from. It is not part of the default schema.
 	Speaker string `json:"-"`
+	// About is set only by checkpoint extraction (ExtractedCheckpointMemory): the subjects whose
+	// entity pages the fact is filed under (ADR 0x059). It is not part of the default schema.
+	About []string `json:"-"`
 }
 
 type ExtractedMemoryResponse struct {
 	Memories []ExtractedMemory `json:"memories"`
+}
+
+// ExtractedCheckpointMemory is the extraction schema variant used at a checkpoint of an ordinary
+// chat, where a fact can also go on entity pages (ADR 0x058 Tier 2). It adds the fact's subjects. A
+// relay thread, a sandboxed chat and an import touch no page, so their schemas do not ask.
+type ExtractedCheckpointMemory struct {
+	Content    string           `json:"content" jsonschema_description:"The content of the memory"`
+	Scope      string           `json:"scope" jsonschema_description:"The scope of the memory. e.g. 'User' or 'Chat'" jsonschema:"enum=User,enum=Chat"`
+	Confidence MemoryConfidence `json:"confidence" jsonschema_description:"How confident you are that this memory is factually correct and durable." jsonschema:"enum=low,enum=medium,enum=high"`
+	About      []string         `json:"about" jsonschema_description:"Up to 3 names of the specific people, places, projects or things this memory is about, as you would title a page about each (for example 'Dana Lee' or 'Project Orchard'). The fact is also added to each one's page. Never the user or yourself, and not general topics. Empty when it is about nobody and nothing in particular, or when the scope is Chat."`
+}
+
+// ExtractedCheckpointMemoryResponse is the response of the checkpoint extraction variant.
+type ExtractedCheckpointMemoryResponse struct {
+	Memories []ExtractedCheckpointMemory `json:"memories"`
+}
+
+// ToExtracted converts the checkpoint variant to ExtractedMemory, keeping the subjects.
+func (r ExtractedCheckpointMemoryResponse) ToExtracted() []ExtractedMemory {
+	out := make([]ExtractedMemory, 0, len(r.Memories))
+	for _, m := range r.Memories {
+		out = append(out, ExtractedMemory{
+			Content:    m.Content,
+			Scope:      m.Scope,
+			Confidence: m.Confidence,
+			About:      m.About,
+		})
+	}
+	return out
 }
 
 // ExtractedRelayMemory is the extraction schema variant used in a relay thread (Discord, Buzz or
