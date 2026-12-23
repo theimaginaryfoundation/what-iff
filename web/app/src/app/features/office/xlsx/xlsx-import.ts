@@ -2,7 +2,7 @@ import { linkProperties } from '../shared/safe-link';
 import ExcelJS from 'exceljs';
 
 import { cellA1, parseRangeA1 } from '../shared/a1';
-import { chartSvgDataUrl } from '../shared/chart-svg';
+import { ChartData, chartSvgDataUrl } from '../shared/chart-svg';
 import { FidelityCollector, FidelityReport } from '../shared/fidelity';
 import { OoxmlPackage, emuToPx, parseXml } from '../shared/ooxml';
 import { addSlicerPictures, notePivotLimits } from '../sheets/slicers/slicer-pictures';
@@ -10,15 +10,21 @@ import { parseChartXml } from './xlsx-chart-xml';
 import {
   ChartSpec,
   DRAWN_NOTICE,
+  GridReader,
   KEPT_FEATURES_NOTICE,
+  LiveSeries,
+  MISSING_VALUES_NOTICE,
   NOT_EDITABLE_NOTICE,
-  cachedSeries,
+  SeriesRef,
   chartDataFor,
+  firstDrawnSeries,
+  hasValues,
 } from '../sheets/charts/chart-spec';
 import { chartSpecsFromPreserved } from './xlsx-chart-save';
 import { XlsxDefinedName, definedNamesToWorkbook, parseDefinedNames } from './xlsx-defined-names';
+import { packageForExcelJs } from './xlsx-exceljs-input';
 import { collectExtras } from './xlsx-extras';
-import { PreservedParts, XLSX_MIME, collectPreservedParts } from './xlsx-preserve';
+import { PreservedParts, collectPreservedParts, importedSheetId, unreadSheets } from './xlsx-preserve';
 import {
   DEFAULT_COLUMN_WIDTH_PX,
   DEFAULT_ROW_HEIGHT_PX,
@@ -71,24 +77,32 @@ const MS_PER_DAY = 86_400_000;
  */
 export async function xlsxToWorkbook(bytes: ArrayBuffer | Uint8Array, opts: XlsxImportOptions): Promise<XlsxImportResult> {
   const excel = new ExcelJS.Workbook();
-  await excel.xlsx.load((await withoutDataValidations(bytes)) as never);
+  await excel.xlsx.load((await packageForExcelJs(bytes)) as never);
   const result = excelToWorkbook(excel, opts);
   // Charts, pivot tables, tables, macros and the rest: ExcelJS reads none of them, so they come
   // from the package itself; what ExcelJS reads but Univer has no model for rides along as extras.
   let preserved: PreservedParts;
   let definedNames: XlsxDefinedName[] = [];
+  let unkept = false;
+  let unread: Awaited<ReturnType<typeof unreadSheets>> = [];
   try {
     const pkg = await OoxmlPackage.open(bytes);
     preserved = await collectPreservedParts(pkg);
     const wb = await pkg.xml('xl/workbook.xml');
-    if (wb) definedNames = parseDefinedNames(wb);
+    if (wb) {
+      definedNames = parseDefinedNames(wb);
+      unread = await unreadSheets(pkg, wb, result.workbook);
+    }
   } catch {
+    unkept = true;
     preserved = { parts: {}, rels: {}, bySheet: {}, pivotCaches: [], externalLinks: [], customXml: [] };
   }
   preserved.extras = collectExtras(excel);
   const fidelity = new FidelityCollector();
   for (const item of result.report.dropped) for (let i = 0; i < (item.count ?? 1); i++) fidelity.drop(item.feature, item.where);
   for (const item of result.report.warnings) for (let i = 0; i < (item.count ?? 1); i++) fidelity.warn(item.feature, item.where);
+  if (unkept) fidelity.drop('Charts, tables and other objects, which could not be read');
+  for (const sheet of unread) fidelity.drop(sheet.chart ? 'Chart sheets' : 'Sheets of a kind this editor cannot read', sheet.name);
   // Conditional formatting, validation and threaded comments come from the package as well: ExcelJS
   // reads them only in part (xlsx-sheet-rules.ts).
   preserved.rules = await readSheetRules(
@@ -100,7 +114,7 @@ export async function xlsxToWorkbook(bytes: ArrayBuffer | Uint8Array, opts: Xlsx
   definedNamesToWorkbook(definedNames, result.workbook);
   const chartTheme = parseThemeColors((excel.model as unknown as { themes?: Record<string, string> }).themes?.['theme1']);
   const chartSpecs = chartSpecsFromPreserved(preserved, result.workbook, chartTheme);
-  addPreservedCharts(result.workbook, preserved, excel, chartSpecs);
+  addPreservedCharts(result.workbook, preserved, excel, chartSpecs, fidelity);
   addSlicerPictures(result.workbook, preserved);
   notePreserved(preserved, fidelity);
   for (const spec of chartSpecs) {
@@ -126,16 +140,79 @@ function notePreserved(preserved: PreservedParts, fidelity: FidelityCollector): 
   if (preserved.vbaProject) fidelity.warn('Macros are kept in the file but cannot run here');
 }
 
-/** Draws each kept chart from its cached data as a picture at its anchor. */
+/** The imported cells, for a chart whose part holds no values. Rows past the sheet's own are left out. */
+function importedCells(workbook: UniverWorkbook): GridReader {
+  const byName = new Map(Object.values(workbook.sheets).map(s => [s.name, s]));
+  return {
+    values: (name, range) => {
+      const sheet = byName.get(name);
+      if (!sheet) return [];
+      const rows = Math.max(0, Math.min(range.endRow, sheet.rowCount - 1) - range.startRow + 1);
+      const columns = Math.max(0, Math.min(range.endColumn, sheet.columnCount - 1) - range.startColumn + 1);
+      return Array.from({ length: rows }, (_, r) =>
+        Array.from({ length: columns }, (_, c) => sheet.cellData[range.startRow + r]?.[range.startColumn + c]?.v ?? null),
+      );
+    },
+    isRowHidden: (name, row) => byName.get(name)?.rowData[row]?.hd === 1,
+  };
+}
+
+/** Which points of a reference, counted as they are drawn, are formulas saved without a result, as openpyxl writes them. */
+function uncalculatedPoints(ref: SeriesRef | null, workbook: UniverWorkbook, visibleOnly: boolean): Set<number> {
+  const points = new Set<number>();
+  const cells = ref?.cells;
+  const sheet = cells && Object.values(workbook.sheets).find(s => s.name === cells.sheet);
+  if (!cells || !sheet) return points;
+  const { startRow, endRow, startColumn, endColumn } = cells.range;
+  const lastColumn = Math.min(endColumn, sheet.columnCount - 1);
+  let point = 0;
+  for (let row = startRow; row <= Math.min(endRow, sheet.rowCount - 1); row++) {
+    if (visibleOnly && sheet.rowData[row]?.hd === 1) continue;
+    for (let column = startColumn; column <= lastColumn; column++, point++) {
+      const cell = sheet.cellData[row]?.[column];
+      if (cell && (cell.f || cell.si) && (cell.v ?? null) === null) points.add(point);
+    }
+  }
+  return points;
+}
+
+/** Whether a chart cannot place some of its points: a formula has no result, and the chart holds none for it either. */
+function lacksValues(spec: ChartSpec, type: ChartData['type'], workbook: UniverWorkbook): boolean {
+  // These place their points by the categories too; elsewhere those are only labels.
+  const placedByCategory = type === 'scatter' || type === 'bubble';
+  return spec.series.some(({ values, categories, cached }) => {
+    const missing = (ref: SeriesRef | null, held: readonly unknown[]) =>
+      [...uncalculatedPoints(ref, workbook, spec.visibleOnly)].some(point => (held[point] ?? null) === null);
+    return missing(values, cached.values) || (placedByCategory && missing(categories, cached.labels));
+  });
+}
+
+/** Names a series, or numbers a category, whose own text is a formula without a result. */
+function withFallbackLabels(spec: ChartSpec, live: readonly LiveSeries[], workbook: UniverWorkbook): LiveSeries[] {
+  return live.map((drawn, i) => {
+    const { nameRef, categories, cached } = spec.series[i];
+    const unnamed = uncalculatedPoints(nameRef, workbook, false).has(0);
+    const unlabelled = uncalculatedPoints(categories, workbook, spec.visibleOnly);
+    return {
+      ...drawn,
+      name: unnamed ? cached.name : drawn.name,
+      labels: drawn.labels.map((label, point) => (unlabelled.has(point) ? String(point + 1) : label)),
+    };
+  });
+}
+
+/** Draws each kept chart as a picture at its anchor, from its cached data or, without any, from the cells. */
 function addPreservedCharts(
   workbook: UniverWorkbook,
   preserved: PreservedParts,
   excel: ExcelJS.Workbook,
   specs: readonly ChartSpec[],
+  fidelity: FidelityCollector,
 ): void {
   if (!Object.values(preserved.bySheet).some(s => s.drawing?.charts.length)) return;
   const theme = parseThemeColors((excel.model as unknown as { themes?: Record<string, string> }).themes?.['theme1']);
   const drawings = readResourceMap<UniverDrawingsForSheet>(workbook, RESOURCE_DRAWINGS);
+  const cells = importedCells(workbook);
   for (const sheetId of workbook.sheetOrder) {
     const sheet = workbook.sheets[sheetId];
     const entry = preserved.bySheet[sheet.name];
@@ -161,12 +238,40 @@ function addPreservedCharts(
         data = null;
       }
       const spec = specs.find(c => c.id === `chart-${sheetId}-${index}`);
-      if (spec?.editable) data = chartDataFor(spec, cachedSeries(spec), theme);
+      let undrawn = chart.name;
+      if (spec && data) {
+        const fromCells = !hasValues(spec.series.map(s => s.cached));
+        const drawn = firstDrawnSeries(spec, cells);
+        const series = fromCells ? withFallbackLabels(spec, drawn, workbook) : drawn;
+        if (spec.editable) data = chartDataFor(spec, series, theme);
+        else if (fromCells) data = { ...chartDataFor(spec, series, theme), type: data.type };
+        // An empty chart, or one without some of its bars, would look like missing data. One with
+        // values of its own is drawn from those, with a notice when they are not all there.
+        const title = spec.title || chart.name;
+        if (!hasValues(series)) undrawn = `${title}: no saved values to draw`;
+        else if (lacksValues(spec, data.type, workbook)) {
+          if (fromCells) undrawn = `${title}: some formulas have no saved result to draw`;
+          else fidelity.warn(MISSING_VALUES_NOTICE, sheet.name);
+        }
+        if (undrawn !== chart.name) data = null;
+      }
       const left = colLeft(chart.from.col) + emuToPx(chart.from.colOff);
       const top = rowTop(chart.from.row) + emuToPx(chart.from.rowOff);
-      const width = Math.max(40, colLeft(chart.to.col) + emuToPx(chart.to.colOff) - left);
-      const height = Math.max(30, rowTop(chart.to.row) + emuToPx(chart.to.rowOff) - top);
-      const source = data ? chartSvgDataUrl(data, { width, height, background: '#FFFFFF' }) : placeholderSvg(width, height, chart.name);
+      const from = {
+        column: chart.from.col,
+        columnOffset: emuToPx(chart.from.colOff),
+        row: chart.from.row,
+        rowOffset: emuToPx(chart.from.rowOff),
+      };
+      let to = { column: chart.to.col, columnOffset: emuToPx(chart.to.colOff), row: chart.to.row, rowOffset: emuToPx(chart.to.rowOff) };
+      let width = Math.max(40, colLeft(to.column) + to.columnOffset - left);
+      let height = Math.max(30, rowTop(to.row) + to.rowOffset - top);
+      if (chart.size) {
+        width = emuToPx(chart.size.width);
+        height = emuToPx(chart.size.height);
+        to = { ...from, columnOffset: from.columnOffset + width, rowOffset: from.rowOffset + height };
+      }
+      const source = data ? chartSvgDataUrl(data, { width, height, background: '#FFFFFF' }) : placeholderSvg(width, height, undrawn);
       const drawingId = `chart-${sheetId}-${index}`;
       forSheet.data[drawingId] = {
         unitId: workbook.id,
@@ -176,16 +281,7 @@ function addPreservedCharts(
         imageSourceType: 'BASE64',
         source,
         transform: { left, top, width, height, angle: 0 },
-        sheetTransform: {
-          from: {
-            column: chart.from.col,
-            columnOffset: emuToPx(chart.from.colOff),
-            row: chart.from.row,
-            rowOffset: emuToPx(chart.from.rowOff),
-          },
-          to: { column: chart.to.col, columnOffset: emuToPx(chart.to.colOff), row: chart.to.row, rowOffset: emuToPx(chart.to.rowOff) },
-          angle: 0,
-        },
+        sheetTransform: { from, to, angle: 0 },
         anchorType: '1',
       };
       forSheet.order.push(drawingId);
@@ -228,7 +324,7 @@ export function excelToWorkbook(excel: ExcelJS.Workbook, opts: XlsxImportOptions
   const filters: Record<string, { ref: UniverRange }> = {};
 
   excel.eachSheet(ws => {
-    const id = `sheet-${ws.id}`;
+    const id = importedSheetId(ws.id);
     workbook.sheetOrder.push(id);
     const sheet = importSheet(ws, id, styles, fidelity);
     workbook.sheets[id] = sheet;
@@ -673,30 +769,4 @@ export function parseDelimited(text: string, delimiter: string): string[][] {
     rows.push(row);
   }
   return rows;
-}
-
-/**
- * The package with each sheet's <dataValidations> removed, for ExcelJS only. ExcelJS expands every
- * validation range into one entry per cell, so a rule on whole columns takes minutes and gigabytes
- * to load; validation is read from the package itself (xlsx-dv.ts), so ExcelJS never needs it.
- */
-export async function withoutDataValidations(bytes: ArrayBuffer | Uint8Array): Promise<ArrayBuffer | Uint8Array> {
-  let pkg: OoxmlPackage;
-  try {
-    pkg = await OoxmlPackage.open(bytes);
-  } catch {
-    return bytes; // Not a package we can read; ExcelJS reports it.
-  }
-  let changed = false;
-  for (const path of pkg.paths()) {
-    if (!/^xl\/worksheets\/[^/]+\.xml$/.test(path)) continue;
-    const xml = await pkg.text(path);
-    if (!xml || !xml.includes('dataValidations')) continue;
-    const stripped = xml.replace(/<dataValidations\b[^>]*?(?:\/>|>[\s\S]*?<\/dataValidations>)/, '');
-    if (stripped !== xml) {
-      pkg.put(path, stripped);
-      changed = true;
-    }
-  }
-  return changed ? pkg.save(XLSX_MIME) : bytes;
 }

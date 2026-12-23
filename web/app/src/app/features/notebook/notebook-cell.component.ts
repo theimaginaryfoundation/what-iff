@@ -18,6 +18,7 @@ import {
 import { DomSanitizer, SafeHtml } from '@angular/platform-browser';
 import { MarkdownModule } from 'ngx-markdown';
 
+import { TableScrollDirective } from '../../shared/ui/table-scroll/table-scroll.directive';
 import { renderLatexMath } from '../../core/utils/latex-math.helpers';
 import { renderMermaid } from '../../core/utils/mermaid.helpers';
 import { MONACO_LOADER, type Monaco } from '../file-workspace/editors/monaco/monaco-loader';
@@ -36,7 +37,7 @@ const MIN_EDITOR_HEIGHT_PX = 38;
 @Component({
   selector: 'app-notebook-cell',
   standalone: true,
-  imports: [MarkdownModule, NotebookOutputComponent],
+  imports: [MarkdownModule, TableScrollDirective, NotebookOutputComponent],
   templateUrl: './notebook-cell.component.html',
   styleUrl: './notebook-cell.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

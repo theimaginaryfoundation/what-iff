@@ -17,6 +17,7 @@ import {
 import { Router } from '@angular/router';
 import { MarkdownModule } from 'ngx-markdown';
 
+import { TableScrollDirective } from '../../../shared/ui/table-scroll/table-scroll.directive';
 import { FileAttachment } from '../../../core/models/file-attachment.model';
 import { renderLatexMath } from '../../../core/utils/latex-math.helpers';
 import { ENTITY_LINKS, EntityLinkResolverService } from '../../../core/services/entity-link-resolver.service';
@@ -66,7 +67,7 @@ const MAX_HIGHLIGHT_CHARS = 200_000;
 @Component({
   selector: 'app-text-viewer',
   standalone: true,
-  imports: [MarkdownModule, CheckboxComponent, CommentsPanelComponent, HtmlPreviewComponent],
+  imports: [MarkdownModule, TableScrollDirective, CheckboxComponent, CommentsPanelComponent, HtmlPreviewComponent],
   templateUrl: './text-viewer.component.html',
   styleUrl: './text-viewer.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

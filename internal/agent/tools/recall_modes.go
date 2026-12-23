@@ -695,7 +695,7 @@ func (t *RecallTool) origin(ctx context.Context, chat *models.Chat, a recallArgs
 // conversation recovers conversation history for ONE conversation: the target conversation ID, or
 // the current conversation by default (including the "current_conversation" sentinel). time_scope
 // filters messages within that conversation by SentAt.
-// (Cross-conversation time sweeps wait on a future list_conversations tool.)
+// (digest is the mode that sweeps the other conversations by time.)
 func (t *RecallTool) conversation(ctx context.Context, chat *models.Chat, a recallArgs) (string, []*models.Memory, []*models.FileAttachment, error) {
 	cur, err := decodeCursor(a.NextPageToken)
 	if err != nil {

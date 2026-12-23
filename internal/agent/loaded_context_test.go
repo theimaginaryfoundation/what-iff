@@ -67,6 +67,16 @@ func TestFindContextConversationWithoutMessagesIsOnlyASummary(t *testing.T) {
 	}, got)
 }
 
+// A digest's rows are conversations too, so a checkpoint records the excerpts it showed.
+func TestFindContextDigestIsConversationExcerpts(t *testing.T) {
+	got := toolLoadedContext([]*models.ToolCall{
+		{ToolName: "find_context", ToolOutput: `{"mode":"digest","conversations":[{"conversation_id":"c4","conversation_name":"Garden","activity":{"message_count":9},"messages":[{"origin":"User","text":"when?"},{"origin":"Assistant","text":"May"}]}]}`},
+	})
+	require.Equal(t, []models.CompactionLoadedContext{
+		{Type: "thread", Ref: "conversation:c4", Name: "Garden", Via: "find_context", Content: "User: when?\nAssistant: May"},
+	}, got)
+}
+
 func TestToolLoadedContextIgnoresUnparseableOutput(t *testing.T) {
 	require.Empty(t, toolLoadedContext([]*models.ToolCall{
 		{ToolName: "entity_get", ToolOutput: `{"entities":[{"name":"Al`}, // cut off when persisted

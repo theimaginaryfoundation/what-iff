@@ -110,6 +110,7 @@ const GROUP_NAME = /^(area|area3D|line|line3D|stock|radar|scatter|pie|pie3D|doug
 
 export const NOT_EDITABLE_NOTICE = '3D and combination charts are kept but not editable here';
 export const KEPT_FEATURES_NOTICE = 'Trendlines and error bars are kept but not editable here';
+export const MISSING_VALUES_NOTICE = 'Some values are missing from a chart, as their formulas have no saved result';
 export const DRAWN_NOTICE = "Charts are drawn here in a simpler style than Excel's; their formatting is kept in the file";
 
 interface SpecContext {
@@ -443,4 +444,18 @@ export function specFromSelection(id: string, grid: GridReader, sheet: string, r
 /** What a chart's caches hold, in the shape of live data: what it draws until something changes. */
 export function cachedSeries(spec: ChartSpec): LiveSeries[] {
   return spec.series.map(s => ({ ...s.cached, numericLabels: false }));
+}
+
+export function hasValues(series: readonly CachedSeries[]): boolean {
+  return series.some(s => s.values.some(v => v !== null));
+}
+
+/**
+ * What a chart draws when its workbook opens: its caches, or the cells for a chart without any.
+ * openpyxl, among others, writes only the references. The caches themselves stay as read, so a save
+ * from the editor still fills them.
+ */
+export function firstDrawnSeries(spec: ChartSpec, grid: GridReader): LiveSeries[] {
+  const cached = cachedSeries(spec);
+  return hasValues(cached) ? cached : liveSeries(spec, grid);
 }

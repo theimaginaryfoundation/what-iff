@@ -21,6 +21,7 @@ export * from './password-field/password-field.component';
 export * from './radio/radio.component';
 export * from './sheet/sheet.component';
 export * from './spinner/spinner.component';
+export * from './table-scroll/table-scroll.directive';
 export * from './tabs/tab-panel.component';
 export * from './tabs/tab.component';
 export * from './tabs/tabs.component';
