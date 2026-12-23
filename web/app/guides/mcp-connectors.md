@@ -171,7 +171,7 @@ You don't need to tell your personality which tool to call, or how. Just ask for
 2. **Loads** the tools it needs: a few by name, or a whole connector's worth if the job calls for it.
 3. **Uses** them, then answers you. Loaded tools stay ready in the thread, across replies, until it puts them away.
 
-Curious what it actually did? Open the thread's **Tools** panel and switch to **Tool call history**. Every call is there with its inputs. Connector tools show the connector's short ID in their name, like "Mcp 7a1b2c3d List Issues".
+Curious what it actually did? Open the thread's **Tools** panel and switch to **Tool call history**. Every call is there with its inputs. To see what came back, open the call in the conversation itself; **Raw** there shows the exact data the connector sent. Connector tools show the connector's short ID in their name, like "Mcp 7a1b2c3d List Issues".
 
 ![Tool call history showing three calls in order: List with input kind mcp\_servers, Load Mcp Tools with a connector ID, and Mcp 7a1b2c3d List Issues with input assignee me, state open](images/mcp-connectors/tool-call-history@2x.png)
 *Looking, loading, then using: one reply's tool calls, in order.*

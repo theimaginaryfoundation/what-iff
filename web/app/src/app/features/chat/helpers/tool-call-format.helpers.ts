@@ -32,14 +32,6 @@ export function parseToolPayload(raw: string | null | undefined): unknown {
   }
 }
 
-/** Pretty-printed JSON when the payload parses, otherwise the trimmed raw text. */
-export function formatToolPayload(raw: string | null | undefined): string {
-  const parsed = parseToolPayload(raw);
-  if (parsed === undefined) return raw?.trim() ?? '';
-  if (typeof parsed === 'string') return parsed;
-  return JSON.stringify(parsed, null, 2);
-}
-
 /** A short "what is this call doing" line from its arguments, e.g. `"fox"` or `limit: 5, tag: work`. */
 export function summarizeToolInput(raw: string | null | undefined): string {
   const parsed = parseToolPayload(raw);
@@ -127,10 +119,10 @@ function clip(text: string | null | undefined): string {
   return flat.length > SUMMARY_MAX_CHARS ? `${flat.slice(0, SUMMARY_MAX_CHARS - 1)}…` : flat;
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-function isScalar(value: unknown): value is string | number | boolean {
+export function isScalar(value: unknown): value is string | number | boolean {
   return typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean';
 }

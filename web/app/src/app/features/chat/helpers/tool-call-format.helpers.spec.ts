@@ -1,11 +1,4 @@
-import {
-  formatToolPayload,
-  friendlyToolName,
-  parseToolPayload,
-  summarizeToolCall,
-  summarizeToolInput,
-  summarizeToolOutput,
-} from './tool-call-format.helpers';
+import { friendlyToolName, parseToolPayload, summarizeToolCall, summarizeToolInput, summarizeToolOutput } from './tool-call-format.helpers';
 
 describe('tool-call format helpers', () => {
   describe('parseToolPayload', () => {
@@ -23,20 +16,6 @@ describe('tool-call format helpers', () => {
       expect(parseToolPayload('{not json')).toBeUndefined();
       expect(parseToolPayload('')).toBeUndefined();
       expect(parseToolPayload(undefined)).toBeUndefined();
-    });
-  });
-
-  describe('formatToolPayload', () => {
-    it('pretty-prints JSON', () => {
-      expect(formatToolPayload('{"a":1,"b":[true]}')).toBe('{\n  "a": 1,\n  "b": [\n    true\n  ]\n}');
-    });
-
-    it('passes plain text through trimmed', () => {
-      expect(formatToolPayload('  hello\nworld  ')).toBe('hello\nworld');
-    });
-
-    it('shows a JSON string value as its text', () => {
-      expect(formatToolPayload('"just text"')).toBe('just text');
     });
   });
 
