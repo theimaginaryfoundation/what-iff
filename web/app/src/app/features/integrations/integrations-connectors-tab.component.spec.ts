@@ -514,7 +514,7 @@ describe('IntegrationsConnectorsTabComponent', () => {
 
   it('copies the redirect URI', async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
-    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText, write: () => Promise.resolve() }, configurable: true });
     component.formAuthMode.set('oauth');
     fixture.detectChanges();
 
