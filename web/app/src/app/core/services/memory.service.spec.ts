@@ -406,6 +406,13 @@ describe('MemoryService', () => {
     });
   });
 
+  it("asks for one memory's merge events by id", () => {
+    service.listMergeEvents(1, 100, 'm-1').subscribe();
+    const req = httpMock.expectOne(r => r.url === `${environment.apiUrl}/memory/merge-events`);
+    expect(req.request.params.get('memory_id')).toBe('m-1');
+    req.flush({ results: [], total_count: 0, page: 1 });
+  });
+
   describe('undoMergeEvent', () => {
     it('POSTs an empty body to the undo endpoint', () => {
       service.undoMergeEvent('merge-1').subscribe();

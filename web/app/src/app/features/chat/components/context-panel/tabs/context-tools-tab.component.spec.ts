@@ -331,6 +331,98 @@ describe('ContextToolsTabComponent', () => {
     expect(mcpService.listAvailableForChat.mock.calls.filter(call => call[0] === 'chat-2').map(call => call[1])).toEqual([1, 2]);
   });
 
+  describe('answers that arrive after switching threads', () => {
+    type Mocks = Record<string, ReturnType<typeof vi.fn>>;
+    const show = (id: string | null) => {
+      fixture.componentRef.setInput('chat', id && { id, user_id: 'user-1', name: id, disabled_tools: [], created_at: '', updated_at: '' });
+      fixture.detectChanges();
+    };
+    /** Lets the promises behind an answer run. */
+    const settle = () => new Promise(resolve => setTimeout(resolve, 0));
+    const server = { id: 'srv-late', name: 'Late server', description: '', server_url: '', status: 'active' };
+    let component: ContextToolsTabComponent;
+    let tools: Record<string, Subject<unknown>>;
+    let skills: Record<string, Subject<unknown>>;
+    let servers: Record<string, Subject<unknown>>;
+
+    beforeEach(() => {
+      component = fixture.componentInstance;
+      const perThread = () => ({ 'chat-2': new Subject<unknown>(), 'chat-3': new Subject<unknown>() });
+      [tools, skills, servers] = [perThread(), perThread(), perThread()];
+      (TestBed.inject(ToolService) as unknown as Mocks)['listTools'].mockImplementation((id?: string) => (id ? tools[id] : of([])));
+      (TestBed.inject(RitualService) as unknown as Mocks)['listLoadedSkills'].mockImplementation((id: string) => skills[id]);
+      (TestBed.inject(MCPServerService) as unknown as Mocks)['listActiveForChat'].mockImplementation((id: string) => servers[id]);
+      show('chat-2');
+    });
+
+    const answer = (id: string, name: string) => {
+      tools[id].next([{ name, description: '' }]);
+      skills[id].next([{ id: name, slug: name, name, description: '' }]);
+      servers[id].next([{ ...server, id: name, name }]);
+      for (const source of [tools, skills, servers]) source[id].complete();
+    };
+    const rows = () => [component.tools()[0]?.name, component.loadedSkills()[0]?.name, component.connected()[0]?.name];
+    const loading = () => [component.toolsLoading(), component.skillsLoading(), component.mcpLoading()];
+
+    it('keeps the rows and the loading state of the thread shown', async () => {
+      show('chat-3');
+      answer('chat-2', 'late');
+      await settle();
+      expect(rows()).not.toContain('late');
+      expect(loading()).toEqual([true, true, true]);
+
+      answer('chat-3', 'current');
+      await settle();
+      expect(rows()).toEqual(['current', 'current', 'current']);
+      expect(loading()).toEqual([false, false, false]);
+    });
+
+    it('does not show the errors of the thread left', async () => {
+      show('chat-3');
+      for (const source of [tools, skills, servers]) source['chat-2'].error(new Error('late failure'));
+      await settle();
+      expect(component.error()).toBeNull();
+      expect(loading()).toEqual([true, true, true]);
+
+      skills['chat-3'].error(new Error('own failure'));
+      await settle();
+      expect(component.error()).toBe('own failure');
+      expect(component.skillsLoading()).toBe(false);
+    });
+
+    it('stops loading when no thread is shown any more', async () => {
+      show(null);
+      await settle();
+      expect(loading()).toEqual([false, false, false]);
+    });
+
+    it.each(['attach', 'detach', 'unloadSkill'] as const)('leaves the thread shown alone when %s ends late', async action => {
+      const done = new Subject<void>();
+      const mcp = TestBed.inject(MCPServerService) as unknown as Mocks;
+      const ritual = TestBed.inject(RitualService) as unknown as Mocks;
+      for (const save of [mcp['addToChat'], mcp['removeFromChat'], ritual['unloadSkill']]) save.mockReturnValue(done);
+      const start = () => component[action](server as never);
+
+      const saved = start();
+      show('chat-3');
+      mcp['listActiveForChat'].mockClear();
+      ritual['listLoadedSkills'].mockClear();
+      done.next();
+      done.complete();
+      await saved;
+      expect(mcp['listActiveForChat']).not.toHaveBeenCalled();
+      expect(ritual['listLoadedSkills']).not.toHaveBeenCalled();
+
+      const failing = new Subject<void>();
+      for (const save of [mcp['addToChat'], mcp['removeFromChat'], ritual['unloadSkill']]) save.mockReturnValue(failing);
+      const failed = start();
+      show('chat-2');
+      failing.error(new Error('late failure'));
+      await failed;
+      expect(component.error()).toBeNull();
+    });
+  });
+
   it('switches to loaded tool call history', () => {
     const historyTab = fixture.nativeElement.querySelectorAll('.context-tabs button')[1] as HTMLButtonElement;
     historyTab.click();

@@ -73,7 +73,7 @@ Where the scratchpad is a notebook, memories are a filing cabinet. Each memory i
 
 - **Automatically.** At each checkpoint, your personality picks out the lasting facts from the conversation and files them. If a fact is already there, it's folded into the existing memory instead of being saved twice. A new fact about a particular person, place or thing also goes on its [entity page](agent-files-and-entities.md#memories-to-pages).
 - **When you ask.** Just say "remember that…" and it saves the memory right then. You'll see a **create memory** step on the reply.
-- **By hand.** Use **Add memory** in a thread's Memories tab, or **Add Memory** in the Memory Manager.
+- **By hand.** Use **Add memory** in a thread's Memories tab or in the Memory Manager.
 
 ![A thread called Japan trip with a Summary bar under the title, a Scratchpad and summary updated divider between messages, and a create memory step after the user asks Vix to remember that they prefer quiet temples](images/memory-and-context/thread-checkpoint@2x.png)
 *Asking to remember something saves it on the spot. The divider above marks a checkpoint.*
@@ -82,14 +82,14 @@ Where the scratchpad is a notebook, memories are a filing cabinet. Each memory i
 
 Every memory has a reach, shown as a badge:
 
-- **Global:** used in threads with *every* personality. Good for facts about you.
+- **User:** used in threads with *every* personality. Good for facts about you.
 - **Personality:** used only by one personality. Good for keeping, say, a work persona and a creative partner apart. Switch on **Auto-pin new User memories** on a personality's page to make this the default for its new memories.
 - **Thread:** used only in the thread it came from. Good for project details that won't matter anywhere else.
 
-When you ask your personality to remember something, it's usually Global (or Personality, if auto-pin is on) unless you say otherwise. "Remember, just for this thread, that we're using the 14-day pass" keeps it local.
+When you ask your personality to remember something, it's usually a User memory (or Personality, if auto-pin is on) unless you say otherwise. "Remember, just for this thread, that we're using the 14-day pass" keeps it local.
 
 ![The Memories tab beside a thread, with a Sandbox card, This thread and Global tabs, and two thread memories about the Japan trip, each with edit and delete links](images/memory-and-context/memories-tab@2x.png)
-*The Memories tab shows this thread's memories and your global ones.*
+*The Memories tab shows this thread's memories and your User ones (called Global in this older screenshot).*
 
 ### How memories come back
 
@@ -100,9 +100,10 @@ Before each reply, WhatIff looks at what you just said, searches your memories b
 For the full view, open **Memories** from the Config side of the sidebar, or select **Manage all memories** in a thread. The **Memory Manager** lets you search, filter by personality, date or source, and edit, move, star, archive or delete anything.
 
 ![The Memory Manager with Memories, Merge history and Compaction log tabs, a search box, filters for personality, dates, sort and source, User, Thread, Summaries and Archived tabs, and memory cards with Global and Personality badges and confidence levels](images/memory-and-context/memory-manager@2x.png)
-*The Memory Manager: every memory, with its reach and how confident your personality is about it.*
+*The Memory Manager: every memory, with its reach and how confident your personality is about it. User memories were called Global in this older screenshot.*
 
 - **Archive** takes a memory out of use without deleting it. Archived memories are never used in replies.
+- **Star** a memory to keep it as it is. Your personality can't reword or archive a starred memory, and combining similar memories never removes one: the others are folded into it. You can still edit, archive or delete it yourself.
 - **Merge history** shows where similar memories were combined, with **Undo** if it got it wrong.
 - A **3×**-style tag means the same fact came up several times, so your personality is surer of it.
 
@@ -187,7 +188,7 @@ You never need special commands. Plain language works. Here's a cheat sheet:
 <!-- table: Things you can say to your personality and what happens. -->
 | Say something like… | What happens |
 | --- | --- |
-| "Remember that I'm allergic to peanuts." | Saves a Global memory, used with every personality. |
+| "Remember that I'm allergic to peanuts." | Saves a User memory, used with every personality. |
 | "Remember, just for this thread, that…" | Saves a Thread memory that stays here. |
 | "Add to your notes that I prefer bullet points." | Updates the scratchpad, so every thread with this personality knows. |
 | "What do you remember about Priya?" | Searches memories and past threads, and tells you what it found. |
@@ -212,7 +213,7 @@ Type `/` at the start of the message box to see these. Each one opens a picker o
 <!-- slot: usage-note -->
 <!-- /slot -->
 
-- **To forget something, delete it yourself.** Your personality can save memories but not delete them (with [checkpoint checking](#extraction-log) on, it can archive ones that turn out wrong), so outdated facts are best removed (or archived) in the Memory Manager. Check the scratchpad too; a stale line there will keep coming back until it's gone.
+- **To correct something, just say so.** Tell your personality a memory is wrong or out of date and it can archive it, which you can undo from **Merge history**. It can't delete memories; to remove one for good, use the Memory Manager. Check the scratchpad too; a stale line there will keep coming back until it's gone.
 - **Start fresh threads freely.** A new thread starts with a clean conversation but the same personality, scratchpad and memories, so it still knows you. New topic, new thread is a great habit.
 - **Long threads are fine, too.** Thanks to checkpoints, the 500th reply in a thread costs about the same as the 50th. No need to start over just because a thread got long.
 - **Tidy the scratchpad now and then.** It's the most powerful piece you can edit. A minute of pruning keeps your personality focused on what matters now.
@@ -226,7 +227,7 @@ It happens. Before re-explaining, a quick look usually finds the reason:
 - **Is it saved anywhere?** Search the Memory Manager. If it isn't there or in the scratchpad, it may have only been in an older part of the conversation. Ask your personality to look it up, or just tell it again and say "remember that."
 - **Is it in the right place?** A Thread memory won't show up in other threads, and a Personality memory won't show up with other personalities. Use **Move** in the Memory Manager to widen it.
 - **Is it archived?** Archived memories are never used. Check the **Archived** tab.
-- **Is the thread sandboxed?** A **Sandboxed** badge at the top means it can't see your memories or your personality's main scratchpad, on purpose.
+- **Is the thread sandboxed?** A shield at the top means it can't see your memories or your personality's main scratchpad, on purpose.
 - **Is it the wrong version of the fact?** Edit the memory or the scratchpad line. Correcting it at the source beats arguing with it in chat.
 
 ## Next Steps

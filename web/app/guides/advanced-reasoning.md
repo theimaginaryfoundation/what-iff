@@ -68,7 +68,8 @@ Next to the message box is a small brain-icon button showing what the next reply
 
 - Under **Reasoning**, pick **Off**, **Low**, **Medium** or **High** (or whichever the model offers).
 - Under **Agent loop**, pick **Standard** or **Advanced**.
-- **Inherit** clears the thread's own choice, so it follows its personality or your account default again. The hint beside it tells you what that is, like *(High, from personality)*.
+- **Inherit** clears the thread's own choice, so it follows its personality or your account default again. The hint beside it tells you what that is, like *(High, from personality)*. In a sandboxed thread it reads **Model default** or **Default** instead.
+- **Context depth**, in the same place, is about what your personality looks up before it replies. See [How Context Works](how-context-works.md#context-depth).
 
 Your choice is saved on the thread and applies to every reply in it until you change it.
 
@@ -112,7 +113,7 @@ For each reply, WhatIff checks these in order and uses the first one that's set.
 
 If none is set, the reply uses the model's own reasoning default and the Standard loop.
 
-**Sandboxed threads are different.** In a [sandboxed thread](sandboxed-threads.md) (including every Discord relay thread), other people can start replies on your account, so your modes, personalities and account default don't apply there. A sandboxed thread runs Standard at the model's default unless you set the thread itself.
+**Sandboxed threads are different.** In a [sandboxed thread](sandboxed-threads.md) (including the relay threads made for Discord, Slack and Buzz channels), other people can start replies on your account, so your modes, personalities and account default don't apply there. A sandboxed thread runs Standard at the model's default unless you set the thread itself.
 
 ## <a id="working-with-advanced"></a>Working With an Advanced Run
 

@@ -87,6 +87,25 @@ func TestCreateMood(t *testing.T) {
 	require.Equal(t, []uuid.UUID{ritualID}, got.RitualIDs)
 }
 
+func TestCreateMood_KeepsRecommendedModel(t *testing.T) {
+	ds, cleanup := newMoodCatalogTestDatastore(t)
+	defer cleanup()
+	ctx := context.Background()
+	userID := createMoodTestUser(t, ds)
+
+	got, err := ds.CreateMood(ctx, userID, models.CreateMoodRequest{Name: "Cozy", RecommendedModel: "gpt-5.1"})
+	require.NoError(t, err)
+	require.Equal(t, "gpt-5.1", got.RecommendedModel)
+
+	// An agent's mode takes the approved model only, whatever the request carries.
+	loop := models.AgentLoopStandard
+	got, err = ds.CreateAgentMood(ctx, userID, createMoodTestPersonality(t, ds, userID), "", models.CreateMoodRequest{
+		Name: "Agent's", RecommendedModel: "gpt-5.1", TurnSettingValues: models.TurnSettingValues{AgentLoop: &loop},
+	})
+	require.NoError(t, err)
+	require.Empty(t, got.RecommendedModel)
+}
+
 func TestCreateMood_RejectsNonOwnedImage(t *testing.T) {
 	ds, cleanup := newMoodCatalogTestDatastore(t)
 	defer cleanup()
@@ -201,6 +220,35 @@ func TestListMoods(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 2, got.TotalCount)
 	require.Len(t, got.Results, 2)
+}
+
+// Moods created at the same moment (an import, say) still page without skips or repeats.
+func TestListMoods_PagesThroughTies(t *testing.T) {
+	ds, cleanup := newMoodCatalogTestDatastore(t)
+	defer cleanup()
+	ctx := context.Background()
+	userID := createMoodTestUser(t, ds)
+	at := time.Now().UTC()
+	want := map[uuid.UUID]bool{}
+	for range 5 {
+		m, err := ds.dbClient.Mood.Create().SetName("Tied").SetOwnerID(userID).SetCreatedAt(at).Save(ctx)
+		require.NoError(t, err)
+		want[m.ID] = true
+	}
+
+	var order []string
+	for page := 1; page <= 3; page++ {
+		got, err := ds.ListMoods(ctx, userID, page, 2, models.MoodFilters{})
+		require.NoError(t, err)
+		for _, r := range got.Results {
+			id := r.(*models.Mood).ID
+			require.True(t, want[id], "repeated or unknown mood")
+			delete(want, id)
+			order = append(order, id.String())
+		}
+	}
+	require.Empty(t, want)
+	require.IsDecreasing(t, order)
 }
 
 func TestListMoods_NameFilter(t *testing.T) {

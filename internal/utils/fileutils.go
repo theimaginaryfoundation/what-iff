@@ -129,7 +129,7 @@ var fileTypes = map[string]FileTypeInfo{
 	".pptx": {
 		ContentType:   "application/vnd.openxmlformats-officedocument.presentationml.presentation",
 		Extension:     ".pptx",
-		VectorSupport: false,
+		VectorSupport: true,
 	},
 	".py": {
 		ContentType:   "text/x-script.python",
@@ -179,7 +179,7 @@ var fileTypes = map[string]FileTypeInfo{
 	".ipynb": {
 		ContentType:   "application/x-ipynb+json",
 		Extension:     ".ipynb",
-		VectorSupport: false,
+		VectorSupport: true,
 	},
 	".jsonl": {
 		ContentType:   "application/x-ndjson",
@@ -204,7 +204,7 @@ var fileTypes = map[string]FileTypeInfo{
 	".xlsx": {
 		ContentType:   "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
 		Extension:     ".xlsx",
-		VectorSupport: false,
+		VectorSupport: true,
 	},
 	".xml": {
 		ContentType:   "application/xml",
