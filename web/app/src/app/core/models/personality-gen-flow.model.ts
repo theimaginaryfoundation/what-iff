@@ -46,7 +46,7 @@ export const IMAGE_STYLES = [
   { value: IMAGE_STYLE_OTHER, label: 'Other', emphasis: 'other' as const },
 ] as const;
 
-export type ImageStyleValue = typeof IMAGE_STYLES[number]['value'];
+export type ImageStyleValue = (typeof IMAGE_STYLES)[number]['value'];
 
 const PRESET_STYLE_VALUES = new Set<string>(IMAGE_STYLES.map(s => s.value));
 

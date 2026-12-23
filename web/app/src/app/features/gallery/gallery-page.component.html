@@ -3,16 +3,16 @@
     <div class="gallery-page__title-spacer" aria-hidden="true"></div>
     <h1 class="gallery-page__title inline-flex items-center gap-1">
       {{ pageTitle() }}
-      @if (mode() === 'gallery') {
+      @if (mode() === "gallery") {
         <ui-help-hint label="What is the gallery?" heading="Gallery" guide="expressions">
-          Every image made by the image tool in your threads, plus images you import. Any of them can become a
-          personality's portrait or one of its expressions. Files from your threads and your personalities' documents
-          are here too: open one to read it, or file it in a folder.
+          Every image made by the image tool in your threads, plus images you import. Any of them can become a personality's portrait or one
+          of its expressions. Files from your threads and your personalities' documents are here too: open one to read it, or file it in a
+          folder.
         </ui-help-hint>
       } @else {
         <ui-help-hint label="What are expressions?" heading="Expressions" guide="expressions">
-          Portraits shown next to a personality's replies. After each reply the personality picks the one that fits,
-          using the labels to know when each applies.
+          Portraits shown next to a personality's replies. After each reply the personality picks the one that fits, using the labels to
+          know when each applies.
         </ui-help-hint>
       }
     </h1>
@@ -24,7 +24,9 @@
         uiTooltip="Browse, search and import images"
         placement="bottom"
         (click)="setMode('gallery')"
-      >Gallery</button>
+      >
+        Gallery
+      </button>
       <button
         type="button"
         [attr.aria-pressed]="mode() === 'expressions'"
@@ -32,19 +34,21 @@
         uiTooltip="Set each personality's expression portraits"
         placement="bottom"
         (click)="setMode('expressions')"
-      >Expression Manager</button>
+      >
+        Expression Manager
+      </button>
     </div>
   </header>
 
-  @if (mode() === 'expressions') {
+  @if (mode() === "expressions") {
     <app-personality-media-job-banner />
   }
 
-  @if (mode() === 'gallery' && viewerOpen()) {
+  @if (mode() === "gallery" && viewerOpen()) {
     @if (openFile(); as file) {
       <app-file-workspace
         [file]="file"
-        [personalityName]="file.personality_id ? personalityNames()[file.personality_id] ?? null : null"
+        [personalityName]="file.personality_id ? (personalityNames()[file.personality_id] ?? null) : null"
         backLabel="Gallery"
         [showNavigation]="true"
         [showMove]="true"
@@ -58,10 +62,11 @@
         (fileChanged)="onFileChanged($event)"
         (saveAs)="onSaveAs($event)"
         [canEdit]="workspace.canEdit()"
-        (moveToFolder)="view.requestMove([$event])" />
+        (moveToFolder)="view.requestMove([$event])"
+      />
     } @else {
       <div class="gallery-page__file-missing" [attr.role]="openFileError() ? 'alert' : 'status'">
-        <p>{{ openFileError() ?? 'Loading the file…' }}</p>
+        <p>{{ openFileError() ?? "Loading the file…" }}</p>
         @if (openFileError()) {
           <button type="button" (click)="closeFile()">Back to the gallery</button>
         }
@@ -69,7 +74,7 @@
     }
   }
 
-  @if (mode() === 'gallery') {
+  @if (mode() === "gallery") {
     <div class="gallery-page__browse" [class.gallery-page__browse--hidden]="viewerOpen()">
       <div class="gallery-page__search-row">
         <input
@@ -90,7 +95,9 @@
               [class.gallery-page__segmented-button--active]="view.kind() === option.kind"
               [uiTooltip]="option.tooltip"
               (click)="view.setKind(option.kind)"
-            >{{ option.label }}</button>
+            >
+              {{ option.label }}
+            </button>
           }
         </div>
 
@@ -100,21 +107,27 @@
             [attr.aria-pressed]="view.filters().source === 'all'"
             [class.gallery-page__segmented-button--active]="view.filters().source === 'all'"
             (click)="setSourceFilter('all')"
-          >All {{ sourceCounts().all }}</button>
+          >
+            All {{ sourceCounts().all }}
+          </button>
           <button
             type="button"
             [attr.aria-pressed]="view.filters().source === 'generated'"
             [class.gallery-page__segmented-button--active]="view.filters().source === 'generated'"
             uiTooltip="Made by the assistant in your threads"
             (click)="setSourceFilter('generated')"
-          >Generated {{ sourceCounts().generated }}</button>
+          >
+            Generated {{ sourceCounts().generated }}
+          </button>
           <button
             type="button"
             [attr.aria-pressed]="view.filters().source === 'uploaded'"
             [class.gallery-page__segmented-button--active]="view.filters().source === 'uploaded'"
             uiTooltip="Files and images you uploaded"
             (click)="setSourceFilter('uploaded')"
-          >Imported {{ sourceCounts().imported }}</button>
+          >
+            Imported {{ sourceCounts().imported }}
+          </button>
         </div>
 
         <div class="gallery-page__segmented" role="group" aria-label="Sort images">
@@ -124,7 +137,9 @@
             [attr.aria-pressed]="sort() === 'created'"
             [class.gallery-page__segmented-button--active]="sort() === 'created'"
             (click)="setSort('created')"
-          >Created {{ sort() === 'created' ? (sortDescending() ? '▼' : '▲') : '' }}</button>
+          >
+            Created {{ sort() === "created" ? (sortDescending() ? "▼" : "▲") : "" }}
+          </button>
         </div>
 
         <span class="gallery-page__results-summary" role="status">{{ tiles().length }} of {{ sourceCounts().all }} shown</span>
@@ -137,7 +152,9 @@
               [class.gallery-page__segmented-button--active]="view.layout() === option.layout"
               [uiTooltip]="option.tooltip"
               (click)="view.setLayout(option.layout)"
-            >{{ option.label }}</button>
+            >
+              {{ option.label }}
+            </button>
           }
         </div>
       </div>
@@ -145,7 +162,7 @@
 
     <app-gallery-folder-tools [barHidden]="viewerOpen()" />
 
-    @if (view.layout() === 'list') {
+    @if (view.layout() === "list") {
       <app-gallery-list
         [class.gallery-page__browse--hidden]="viewerOpen()"
         [tiles]="tiles()"
@@ -163,7 +180,8 @@
         (openFolder)="view.openFolder($event)"
         (deleteImage)="onDelete($event)"
         (retry)="view.refresh()"
-        (loadMore)="view.loadNextPage()" />
+        (loadMore)="view.loadNextPage()"
+      />
     } @else {
       <app-gallery-grid
         [class.gallery-page__browse--hidden]="viewerOpen()"
@@ -190,7 +208,8 @@
         (deleteImage)="onDelete($event)"
         (assignImage)="onRequestAssign($event)"
         (retry)="view.refresh()"
-        (loadMore)="view.loadNextPage()" />
+        (loadMore)="view.loadNextPage()"
+      />
     }
   } @else {
     <section class="gallery-page__expressions-shell">
@@ -236,14 +255,16 @@
   (moveToFolder)="onMoveToFolder($event)"
   (addToThread)="onAddToThread($event)"
   (startNewChat)="onStartNewChat($event)"
-  (edit)="onEditImage($event)" />
+  (edit)="onEditImage($event)"
+/>
 
 <app-gallery-import-modal
   [open]="importOpen()"
   [personalities]="importPersonalityOptions()"
   [submitting]="importSubmitting()"
   (close)="closeImportModal()"
-  (submitFile)="onImportFile($event)" />
+  (submitFile)="onImportFile($event)"
+/>
 
 @if (assignmentEnabled) {
   <app-assign-as-expression-flow
@@ -252,5 +273,6 @@
     [imageUrl]="selectedTile()?.thumbnailUrl ?? null"
     [personalities]="importPersonalityOptions()"
     (close)="closeAssignModal()"
-    (assigned)="onAssigned()" />
+    (assigned)="onAssigned()"
+  />
 }

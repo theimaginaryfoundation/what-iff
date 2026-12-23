@@ -28,7 +28,7 @@
         >
           {{ displayTitle() }}
         </h2>
-        <p class="image-detail-modal__subtitle truncate">{{ image()?.sourceLabel ?? '' }}</p>
+        <p class="image-detail-modal__subtitle truncate">{{ image()?.sourceLabel ?? "" }}</p>
       }
     </div>
 
@@ -68,22 +68,8 @@
           <ui-download-icon [size]="14" />
         </button>
       }
-      <button
-        type="button"
-        class="image-detail-modal__nav-btn"
-        [disabled]="!hasPrev()"
-        (click)="previous.emit()"
-      >
-        Prev
-      </button>
-      <button
-        type="button"
-        class="image-detail-modal__nav-btn"
-        [disabled]="!hasNext()"
-        (click)="next.emit()"
-      >
-        Next
-      </button>
+      <button type="button" class="image-detail-modal__nav-btn" [disabled]="!hasPrev()" (click)="previous.emit()">Prev</button>
+      <button type="button" class="image-detail-modal__nav-btn" [disabled]="!hasNext()" (click)="next.emit()">Next</button>
     </div>
   </div>
 
@@ -104,7 +90,7 @@
             <dt class="font-medium text-text-primary">Personalities</dt>
             <dd>
               @if ((image()?.personalityNames?.length ?? 0) > 0) {
-                {{ image()?.personalityNames?.join(', ') }}
+                {{ image()?.personalityNames?.join(", ") }}
               } @else {
                 <span tabindex="0" uiTooltip="Not linked to any personality">Unassigned</span>
               }
@@ -127,7 +113,7 @@
           </div>
           <div>
             <dt class="font-medium text-text-primary">Created</dt>
-            <dd>{{ $safeNavigationMigration(image()?.createdAt) | date:'medium' }}</dd>
+            <dd>{{ $safeNavigationMigration(image()?.createdAt) | date: "medium" }}</dd>
           </div>
         </dl>
       </div>

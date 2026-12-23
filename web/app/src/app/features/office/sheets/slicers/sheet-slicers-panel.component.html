@@ -7,7 +7,9 @@
       <h3 class="objects-panel__title">{{ entry.caption }}</h3>
       <div class="objects-panel__row" role="group" [attr.aria-label]="entry.caption + ' items'">
         @for (item of itemsOf(entry); track item.label) {
-          <button type="button" class="objects-panel__tool" [attr.aria-pressed]="item.selected" (click)="click(entry, item.label, $event)">{{ item.label }}</button>
+          <button type="button" class="objects-panel__tool" [attr.aria-pressed]="item.selected" (click)="click(entry, item.label, $event)">
+            {{ item.label }}
+          </button>
         }
       </div>
       <div class="objects-panel__row">

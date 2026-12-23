@@ -5,11 +5,7 @@ import { catchError } from 'rxjs/operators';
 
 import { environment } from '../../../environments/environment';
 import { apiErrorMessage } from '../utils/api-error.helpers';
-import {
-  SearchOptions,
-  SearchResponse,
-  SearchSectionType,
-} from '../models/search.model';
+import { SearchOptions, SearchResponse, SearchSectionType } from '../models/search.model';
 
 /**
  * Thin wrapper over `GET /search` (Gap 06). The handler returns the canonical
@@ -30,9 +26,7 @@ export class SearchApiService {
     if (options.limitPerType !== undefined) {
       params = params.set('limit_per_type', String(options.limitPerType));
     }
-    return this.http
-      .get<SearchResponse>(this.endpoint, { params })
-      .pipe(catchError(this.handleError));
+    return this.http.get<SearchResponse>(this.endpoint, { params }).pipe(catchError(this.handleError));
   }
 
   private handleError(error: HttpErrorResponse): Observable<never> {

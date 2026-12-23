@@ -1,9 +1,4 @@
-import {
-  buildMemoryImportTemplate,
-  MEMORY_IMPORT_MAX_ROWS,
-  MemoryImportPersonality,
-  parseMemoryImportCsv,
-} from './memory-import.helpers';
+import { buildMemoryImportTemplate, MEMORY_IMPORT_MAX_ROWS, MemoryImportPersonality, parseMemoryImportCsv } from './memory-import.helpers';
 import { GLOBAL_SCOPE_LABEL } from './memory-vm.helpers';
 
 const NOVA: MemoryImportPersonality = { id: '11111111-1111-4111-8111-111111111111', label: 'Nova' };
@@ -113,7 +108,10 @@ describe('memory-import.helpers', () => {
 
     it.each([
       [[] as string[], 'The file is empty.'],
-      [['level,personality', 'user,'], 'The first row must name the columns, including "content" (expected: content, level, personality, thread_id, confidence, starred).'],
+      [
+        ['level,personality', 'user,'],
+        'The first row must name the columns, including "content" (expected: content, level, personality, thread_id, confidence, starred).',
+      ],
       [['content', ''], 'The file has a header but no memories.'],
     ])('reports a file-level problem for %j', (lines, error) => {
       const result = parse(lines);

@@ -3,11 +3,7 @@ import { finalize, forkJoin, map, Observable, of } from 'rxjs';
 
 import { Ritual } from '../models/ritual.model';
 import { RitualService } from './ritual.service';
-import {
-  DEFAULT_RITUAL_VIEW_FILTERS,
-  RitualViewFilters,
-  toApiFilters,
-} from '../../features/ritual/helpers/ritual-filter.helpers';
+import { DEFAULT_RITUAL_VIEW_FILTERS, RitualViewFilters, toApiFilters } from '../../features/ritual/helpers/ritual-filter.helpers';
 
 @Injectable({ providedIn: 'root' })
 export class RitualViewService {
@@ -68,9 +64,7 @@ export class RitualViewService {
   }
 
   toggleSelection(ritualId: string): void {
-    this.selectedIds.update(current =>
-      current.includes(ritualId) ? current.filter(id => id !== ritualId) : [...current, ritualId],
-    );
+    this.selectedIds.update(current => (current.includes(ritualId) ? current.filter(id => id !== ritualId) : [...current, ritualId]));
   }
 
   setAllSelected(selected: boolean): void {

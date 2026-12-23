@@ -272,7 +272,7 @@
   transition: transform 150ms ease;
 }
 
-[aria-expanded='true'] > .compaction-toggle__chevron {
+[aria-expanded="true"] > .compaction-toggle__chevron {
   transform: rotate(225deg);
 }
 

@@ -11,7 +11,11 @@ import {
 
 describe('parseEntityLink', () => {
   it('tidies the name and keys it the way the server does', () => {
-    expect(parseEntityLink('  Project   Orchard ')).toEqual({ name: 'Project Orchard', key: 'project orchard', display: 'Project Orchard' });
+    expect(parseEntityLink('  Project   Orchard ')).toEqual({
+      name: 'Project Orchard',
+      key: 'project orchard',
+      display: 'Project Orchard',
+    });
   });
 
   it('shows the text after the first | instead of the name', () => {

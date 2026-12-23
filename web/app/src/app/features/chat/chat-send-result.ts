@@ -2,10 +2,7 @@
  * Result of {@link ChatSessionService.sendMessage}.
  * Use the discriminant `status` — do not rely on truthiness of the whole object.
  */
-export type ChatSendMessageResult =
-  | { status: 'sent' }
-  | { status: 'skipped' }
-  | { status: 'failed'; error: unknown };
+export type ChatSendMessageResult = { status: 'sent' } | { status: 'skipped' } | { status: 'failed'; error: unknown };
 
 /** Optional extras for {@link ChatSessionService.sendMessage}. */
 export interface ChatSendMessageOptions {
@@ -13,9 +10,7 @@ export interface ChatSendMessageOptions {
   contextPrefix?: string;
 }
 
-export function isChatSendFailed(
-  result: ChatSendMessageResult,
-): result is { status: 'failed'; error: unknown } {
+export function isChatSendFailed(result: ChatSendMessageResult): result is { status: 'failed'; error: unknown } {
   return result.status === 'failed';
 }
 

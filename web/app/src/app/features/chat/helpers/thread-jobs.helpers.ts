@@ -139,9 +139,7 @@ export async function loadThreadsWithJobs(
   const chats: Chat[] = [];
   for (let i = 0; i < ids.length; i += THREAD_JOBS_IDS_PER_REQUEST) {
     const chunk = ids.slice(i, i + THREAD_JOBS_IDS_PER_REQUEST);
-    const result = await firstValueFrom(
-      sources.listAllChats(THREAD_JOBS_IDS_PER_REQUEST, { ...filters, ids: chunk.join(',') }),
-    );
+    const result = await firstValueFrom(sources.listAllChats(THREAD_JOBS_IDS_PER_REQUEST, { ...filters, ids: chunk.join(',') }));
     chats.push(...result.chats);
     truncated ||= result.truncated;
   }

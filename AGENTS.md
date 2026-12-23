@@ -20,6 +20,7 @@
 - `make generate` — regenerate Ent code after schema changes.
 - `make pre-commit` — run all pre-commit checks (`fmt vet tidy test build check-no-local-models check-compose-defaults check-public-hygiene check-package-summaries`). CI runs the same formatting/vet/tidy/build checks but regenerates Ent code first and uses `make test-ci` (mock LLM, dummy keys, race detector) as its test gate; the frontend is validated by its own `frontend-pr-validation` workflow. Passing locally is a strong signal, not a guarantee.
 - Frontend: `cd web/app && npm install && npm start`.
+- `make web-format` — format `web/app/src` with Prettier; `make web-format-check` is what CI runs.
 - Docker stack: `docker compose up --build`.
 - **CI stays on `make` wherever a target exists.** A workflow step must not
   inline a raw command that duplicates a Makefile target (e.g. `go generate
@@ -37,7 +38,7 @@
 ## Coding Style & Naming Conventions
 - `.editorconfig` enforced.
   - Go: tabs, `gofmt` required; packages lowercase (no underscores); exported identifiers `CamelCase`.
-  - JS/TS/JSON/YAML: 2-space indent; Prettier configured in the web app.
+  - JS/TS/JSON/YAML: 2-space indent; Prettier in `web/app/src`, checked in CI (`make web-format`).
 - Keep handlers thin; business logic in services/datastore. Avoid editing files under `ent/` manually.
 - API changes must update `openapi.yaml` and related docs.
 - Frontend UI: read [`web/app/docs/ui-style-standards.md`](web/app/docs/ui-style-standards.md) before adding or changing screens in `web/app`. Use the `shared/ui` primitives and theme tokens, not browser defaults or one-off Tailwind: `ui-checkbox` for every checkbox (never a bare `<input type="checkbox">`), and `ui-data-table` + `ui-bulk-action-bar` for tables with selection.

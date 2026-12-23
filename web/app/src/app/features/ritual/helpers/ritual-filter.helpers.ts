@@ -106,15 +106,15 @@ function normalizeSort(raw: unknown): RitualSort {
 }
 
 function normalizeBoolean(raw: unknown): boolean {
-  const value = String(raw ?? '').trim().toLowerCase();
+  const value = String(raw ?? '')
+    .trim()
+    .toLowerCase();
   return value === 'true' || value === '1';
 }
 
 function normalizePersonalityIds(raw: unknown): string[] {
   if (Array.isArray(raw)) {
-    return raw
-      .map(value => String(value ?? '').trim())
-      .filter(value => value.length > 0);
+    return raw.map(value => String(value ?? '').trim()).filter(value => value.length > 0);
   }
 
   const value = String(raw ?? '').trim();
