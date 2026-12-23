@@ -110,6 +110,7 @@ const GROUP_NAME = /^(area|area3D|line|line3D|stock|radar|scatter|pie|pie3D|doug
 
 export const NOT_EDITABLE_NOTICE = '3D and combination charts are kept but not editable here';
 export const KEPT_FEATURES_NOTICE = 'Trendlines and error bars are kept but not editable here';
+export const MISSING_VALUES_NOTICE = 'Some values are missing from a chart, as their formulas have no saved result';
 export const DRAWN_NOTICE = "Charts are drawn here in a simpler style than Excel's; their formatting is kept in the file";
 
 interface SpecContext {

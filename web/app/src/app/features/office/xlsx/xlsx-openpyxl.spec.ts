@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { OoxmlPackage } from '../shared/ooxml';
 import { RESOURCE_DRAWINGS, RESOURCE_NOTES, UniverDrawingsForSheet, UniverNote, readResource } from './univer-sheet-types';
 import { applyChartChanges, drawingBaseline } from './xlsx-chart-save';
+import { packageForExcelJs } from './xlsx-exceljs-input';
 import { workbookToXlsx } from './xlsx-export';
 import { xlsxToWorkbook } from './xlsx-import';
 
@@ -21,6 +22,8 @@ interface Contents {
   chart?: boolean | string;
   /** Writes this many of the Revenue cells as formulas without results. */
   formulas?: 1 | 2;
+  /** Writes the heading Revenue (B1) and the first region (A2) as formulas without results. */
+  textFormulas?: boolean;
   image?: 'oneCell' | 'absolute';
   comment?: boolean;
   table?: boolean;
@@ -51,6 +54,12 @@ async function openpyxlWorkbook(contents: Contents): Promise<ArrayBuffer> {
   if (contents.formulas) {
     await edit('xl/worksheets/sheet1.xml', '<v>12400</v>', '<f>6200*2</f>');
     if (contents.formulas === 2) await edit('xl/worksheets/sheet1.xml', '<v>9800</v>', '<f>4900*2</f>');
+  }
+  if (contents.textFormulas) {
+    const sheet = await zip.file('xl/worksheets/sheet1.xml')!.async('string');
+    const written = sheet.replace(/<c r="(B1|A2)" t="s"><v>\d+<\/v><\/c>/g, '<c r="$1"><f>UPPER("a")</f></c>');
+    expect(written.match(/<f>/g)).toHaveLength(2);
+    zip.file('xl/worksheets/sheet1.xml', written);
   }
   const sheetRels: [string, string, string][] = [];
   let references = '';
@@ -163,6 +172,59 @@ describe('workbooks written by openpyxl', () => {
   it('says so too when only some of its formulas have no result', async () => {
     const svg = drawn(await open(await openpyxlWorkbook({ chart: true, formulas: 1 })));
     expect(svg).toContain('Chart 1: some formulas have no saved result to draw');
+  });
+
+  const cache = (...points: string[]) =>
+    chartXml.replace('</f></numRef></val>', `</f><numCache><ptCount val="2" />${points.join('')}</numCache></numRef></val>`);
+  const MISSING = 'Some values are missing from a chart, as their formulas have no saved result';
+  const warnings = (opened: Opened) => opened.report.warnings.map(w => w.feature);
+
+  it('says a chart is missing values when what it holds leaves out a formula with no result', async () => {
+    const opened = await open(await openpyxlWorkbook({ chart: cache('<pt idx="1"><v>9800</v></pt>'), formulas: 1 }));
+    expect(drawn(opened)).toContain('>10k<');
+    expect(warnings(opened)).toContain(MISSING);
+  });
+
+  it('draws a chart from all the values it holds without that notice, though the formulas have no result', async () => {
+    const opened = await open(
+      await openpyxlWorkbook({ chart: cache('<pt idx="0"><v>12400</v></pt>', '<pt idx="1"><v>9800</v></pt>'), formulas: 2 }),
+    );
+    expect(drawn(opened)).toContain('>15k<');
+    expect(warnings(opened)).not.toContain(MISSING);
+  });
+
+  const categories = `<cat><strRef><f>'Data'!$A$2:$A$3</f></strRef></cat>`;
+  const labelled = chartXml
+    .replace('<val>', `${categories}<val>`)
+    .replace(/<ser>.*<\/ser>/, series => series + series)
+    .replace('</plotArea>', '</plotArea><legend><legendPos val="b" /></legend>');
+
+  it('draws a chart whose names or categories have no result, with stand-ins for those', async () => {
+    const svg = drawn(await open(await openpyxlWorkbook({ chart: labelled, textFormulas: true })));
+    expect(svg).toContain('>15k<');
+    expect(svg).toContain('>Series 1<');
+    expect(svg).toContain('>Series 2<');
+    expect(svg).toContain('>1<');
+    expect(svg).toContain('>South<');
+  });
+
+  it('does not draw a scatter chart whose horizontal positions have no result', async () => {
+    const scatter = labelled
+      .replace(/barChart/g, 'scatterChart')
+      .replace(/<(\/?)cat>/g, '<$1xVal>')
+      .replace(/<(\/?)val>/g, '<$1yVal>');
+    const svg = drawn(await open(await openpyxlWorkbook({ chart: scatter, textFormulas: true })));
+    expect(svg).toContain('Chart 1: some formulas have no saved result to draw');
+  });
+
+  it('keeps every block of validation rules from ExcelJS', async () => {
+    const zip = await JSZip.loadAsync(await openpyxlWorkbook({}));
+    const path = 'xl/worksheets/sheet1.xml';
+    const block =
+      '<dataValidations count="1"><dataValidation type="whole" sqref="C1:C1048576"><formula1>1</formula1></dataValidation></dataValidations>';
+    zip.file(path, (await zip.file(path)!.async('string')).replace('</sheetData>', `</sheetData>${block}${block}`));
+    const read = await OoxmlPackage.open(await packageForExcelJs(await zip.generateAsync({ type: 'arraybuffer' })));
+    expect(await read.text(path)).not.toContain('dataValidation');
   });
 
   it('saves the chart and its anchor as they were, beside an edited cell', async () => {

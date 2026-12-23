@@ -35,7 +35,7 @@ async function stripDataValidations(pkg: OoxmlPackage): Promise<boolean> {
     if (!/^xl\/worksheets\/[^/]+\.xml$/.test(path)) continue;
     const xml = await pkg.text(path);
     if (!xml || !xml.includes('dataValidations')) continue;
-    const stripped = xml.replace(/<dataValidations\b[^>]*?(?:\/>|>[\s\S]*?<\/dataValidations>)/, '');
+    const stripped = xml.replace(/<dataValidations\b[^>]*?(?:\/>|>[\s\S]*?<\/dataValidations>)/g, '');
     if (stripped !== xml) {
       pkg.put(path, stripped);
       changed = true;

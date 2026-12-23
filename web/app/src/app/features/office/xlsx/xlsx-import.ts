@@ -2,7 +2,7 @@ import { linkProperties } from '../shared/safe-link';
 import ExcelJS from 'exceljs';
 
 import { cellA1, parseRangeA1 } from '../shared/a1';
-import { chartSvgDataUrl } from '../shared/chart-svg';
+import { ChartData, chartSvgDataUrl } from '../shared/chart-svg';
 import { FidelityCollector, FidelityReport } from '../shared/fidelity';
 import { OoxmlPackage, emuToPx, parseXml } from '../shared/ooxml';
 import { addSlicerPictures, notePivotLimits } from '../sheets/slicers/slicer-pictures';
@@ -12,7 +12,10 @@ import {
   DRAWN_NOTICE,
   GridReader,
   KEPT_FEATURES_NOTICE,
+  LiveSeries,
+  MISSING_VALUES_NOTICE,
   NOT_EDITABLE_NOTICE,
+  SeriesRef,
   chartDataFor,
   firstDrawnSeries,
   hasValues,
@@ -111,7 +114,7 @@ export async function xlsxToWorkbook(bytes: ArrayBuffer | Uint8Array, opts: Xlsx
   definedNamesToWorkbook(definedNames, result.workbook);
   const chartTheme = parseThemeColors((excel.model as unknown as { themes?: Record<string, string> }).themes?.['theme1']);
   const chartSpecs = chartSpecsFromPreserved(preserved, result.workbook, chartTheme);
-  addPreservedCharts(result.workbook, preserved, excel, chartSpecs);
+  addPreservedCharts(result.workbook, preserved, excel, chartSpecs, fidelity);
   addSlicerPictures(result.workbook, preserved);
   notePreserved(preserved, fidelity);
   for (const spec of chartSpecs) {
@@ -154,24 +157,48 @@ function importedCells(workbook: UniverWorkbook): GridReader {
   };
 }
 
-/** Whether a chart uses a formula saved without its result, as openpyxl writes them. */
-function usesUncalculated(spec: ChartSpec, workbook: UniverWorkbook): boolean {
-  return spec.series.some(series =>
-    [series.nameRef, series.categories, series.values].some(ref => {
-      const sheet = ref?.cells && Object.values(workbook.sheets).find(s => s.name === ref.cells?.sheet);
-      if (!sheet || !ref.cells) return false;
-      const { startRow, endRow, startColumn, endColumn } = ref.cells.range;
-      return Object.entries(sheet.cellData).some(
-        ([row, cells]) =>
-          Number(row) >= startRow &&
-          Number(row) <= endRow &&
-          Object.entries(cells).some(
-            ([column, cell]) =>
-              Number(column) >= startColumn && Number(column) <= endColumn && !!(cell.f || cell.si) && (cell.v ?? null) === null,
-          ),
-      );
-    }),
-  );
+/** Which points of a reference, counted as they are drawn, are formulas saved without a result, as openpyxl writes them. */
+function uncalculatedPoints(ref: SeriesRef | null, workbook: UniverWorkbook, visibleOnly: boolean): Set<number> {
+  const points = new Set<number>();
+  const cells = ref?.cells;
+  const sheet = cells && Object.values(workbook.sheets).find(s => s.name === cells.sheet);
+  if (!cells || !sheet) return points;
+  const { startRow, endRow, startColumn, endColumn } = cells.range;
+  const lastColumn = Math.min(endColumn, sheet.columnCount - 1);
+  let point = 0;
+  for (let row = startRow; row <= Math.min(endRow, sheet.rowCount - 1); row++) {
+    if (visibleOnly && sheet.rowData[row]?.hd === 1) continue;
+    for (let column = startColumn; column <= lastColumn; column++, point++) {
+      const cell = sheet.cellData[row]?.[column];
+      if (cell && (cell.f || cell.si) && (cell.v ?? null) === null) points.add(point);
+    }
+  }
+  return points;
+}
+
+/** Whether a chart cannot place some of its points: a formula has no result, and the chart holds none for it either. */
+function lacksValues(spec: ChartSpec, type: ChartData['type'], workbook: UniverWorkbook): boolean {
+  // These place their points by the categories too; elsewhere those are only labels.
+  const placedByCategory = type === 'scatter' || type === 'bubble';
+  return spec.series.some(({ values, categories, cached }) => {
+    const missing = (ref: SeriesRef | null, held: readonly unknown[]) =>
+      [...uncalculatedPoints(ref, workbook, spec.visibleOnly)].some(point => (held[point] ?? null) === null);
+    return missing(values, cached.values) || (placedByCategory && missing(categories, cached.labels));
+  });
+}
+
+/** Names a series, or numbers a category, whose own text is a formula without a result. */
+function withFallbackLabels(spec: ChartSpec, live: readonly LiveSeries[], workbook: UniverWorkbook): LiveSeries[] {
+  return live.map((drawn, i) => {
+    const { nameRef, categories, cached } = spec.series[i];
+    const unnamed = uncalculatedPoints(nameRef, workbook, false).has(0);
+    const unlabelled = uncalculatedPoints(categories, workbook, spec.visibleOnly);
+    return {
+      ...drawn,
+      name: unnamed ? cached.name : drawn.name,
+      labels: drawn.labels.map((label, point) => (unlabelled.has(point) ? String(point + 1) : label)),
+    };
+  });
 }
 
 /** Draws each kept chart as a picture at its anchor, from its cached data or, without any, from the cells. */
@@ -180,6 +207,7 @@ function addPreservedCharts(
   preserved: PreservedParts,
   excel: ExcelJS.Workbook,
   specs: readonly ChartSpec[],
+  fidelity: FidelityCollector,
 ): void {
   if (!Object.values(preserved.bySheet).some(s => s.drawing?.charts.length)) return;
   const theme = parseThemeColors((excel.model as unknown as { themes?: Record<string, string> }).themes?.['theme1']);
@@ -212,14 +240,19 @@ function addPreservedCharts(
       const spec = specs.find(c => c.id === `chart-${sheetId}-${index}`);
       let undrawn = chart.name;
       if (spec && data) {
-        const series = firstDrawnSeries(spec, cells);
         const fromCells = !hasValues(spec.series.map(s => s.cached));
+        const drawn = firstDrawnSeries(spec, cells);
+        const series = fromCells ? withFallbackLabels(spec, drawn, workbook) : drawn;
         if (spec.editable) data = chartDataFor(spec, series, theme);
         else if (fromCells) data = { ...chartDataFor(spec, series, theme), type: data.type };
-        // An empty chart, or one without some of its bars, would look like missing data.
+        // An empty chart, or one without some of its bars, would look like missing data. One with
+        // values of its own is drawn from those, with a notice when they are not all there.
         const title = spec.title || chart.name;
         if (!hasValues(series)) undrawn = `${title}: no saved values to draw`;
-        else if (fromCells && usesUncalculated(spec, workbook)) undrawn = `${title}: some formulas have no saved result to draw`;
+        else if (lacksValues(spec, data.type, workbook)) {
+          if (fromCells) undrawn = `${title}: some formulas have no saved result to draw`;
+          else fidelity.warn(MISSING_VALUES_NOTICE, sheet.name);
+        }
         if (undrawn !== chart.name) data = null;
       }
       const left = colLeft(chart.from.col) + emuToPx(chart.from.colOff);
