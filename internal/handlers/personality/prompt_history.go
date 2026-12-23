@@ -46,7 +46,7 @@ func (h *Handler) UpdatePersonalityWithPromptHistory(w http.ResponseWriter, r *h
 		return
 	}
 
-	// Kept raw to tell an omitted turn setting or context depth from a cleared one.
+	// Kept raw to tell an omitted field from a cleared one.
 	var req models.Personality
 	body, err := io.ReadAll(r.Body)
 	if err == nil {
@@ -56,6 +56,7 @@ func (h *Handler) UpdatePersonalityWithPromptHistory(w http.ResponseWriter, r *h
 		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Invalid request body", err)
 		return
 	}
+	req.KeepSystemPrompt, req.KeepScratchpad = omittedPersonalityText(body)
 	if !h.validatePersonalityRequest(w, &req) {
 		return
 	}

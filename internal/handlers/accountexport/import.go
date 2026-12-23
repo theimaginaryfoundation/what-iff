@@ -703,14 +703,7 @@ func (h *Handler) importPersonalities(ctx context.Context, userID uuid.UUID, zr 
 			continue
 		}
 
-		created, err := h.ds.CreatePersonality(ctx, userID, models.Personality{
-			Name:              name,
-			SystemPrompt:      pf.SystemPrompt,
-			Scratchpad:        pf.Scratchpad,
-			AutoPinMemories:   pf.AutoPinMemories,
-			CharacterCard:     restoredCard(pf),
-			TurnSettingValues: models.TurnSettingValuesFromStrings(pf.ReasoningEffort, pf.AgentLoop),
-		})
+		created, err := h.ds.CreatePersonality(ctx, userID, restoredPersonality(name, pf))
 		if err != nil {
 			h.logger.Warn("account import: create personality failed", zap.String("name", name), zap.Error(err))
 			counts.Skipped++
@@ -724,6 +717,20 @@ func (h *Handler) importPersonalities(ctx context.Context, userID uuid.UUID, zr 
 		counts.Created++
 	}
 	return counts, ids
+}
+
+// restoredPersonality is the personality to create from an exported personality.json. The archive
+// doesn't carry expressions_enabled, so a restored personality gets the default, on.
+func restoredPersonality(name string, pf exporter.PersonalityFile) models.Personality {
+	return models.Personality{
+		Name:               name,
+		SystemPrompt:       pf.SystemPrompt,
+		Scratchpad:         pf.Scratchpad,
+		AutoPinMemories:    pf.AutoPinMemories,
+		ExpressionsEnabled: true,
+		CharacterCard:      restoredCard(pf),
+		TurnSettingValues:  models.TurnSettingValuesFromStrings(pf.ReasoningEffort, pf.AgentLoop),
+	}
 }
 
 // restoredCard rebuilds the character-card passthrough from an exported personality.json, or nil

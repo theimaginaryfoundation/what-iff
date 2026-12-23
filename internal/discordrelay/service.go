@@ -429,6 +429,11 @@ func (s *Service) OnReply(ctx context.Context, ev replyhook.Event) {
 		if err != nil || target.Bot.OwnerID != ev.UserID {
 			continue
 		}
+		if target.Binding.Status != models.DiscordBindingActive {
+			// Broken since the post was asked for (its thread was deleted, say).
+			s.Logger.Info("discord relay: binding not active; not posting", zap.String("binding_id", id.String()))
+			continue
+		}
 		s.post(ctx, *target, ev.MessageID, target.Binding.ChannelID, "", nil)
 	}
 }

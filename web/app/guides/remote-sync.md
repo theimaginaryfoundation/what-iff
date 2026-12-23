@@ -143,6 +143,7 @@ Under Docker Compose the server runs in a container, where `localhost` means the
 | **Needs attention** | whatiff.chat refused the token during a sync, so syncing paused. Saving a working token resumes it. |
 | **Will retry** | A sync hit a network or server problem. It tries again by itself. |
 | A copied thread shows **Unassigned** | No personality at home has its name yet. Create one with that name, or import an export, and it takes those threads. You can also pick a personality for the thread yourself. |
+| The link in the export email opens, but nothing downloads | Choose **Download** on the page it opens. If that does nothing either, turn off any ad blocker or browser shield for that page and reload it, or open the link in another browser. |
 | Two threads with the same name, one ending "(from api.whatiff.chat)" | You continued it in both places, and both continuations are kept. |
 | Syncing from a server on your own network fails | Set `REMOTE_SYNC_ALLOW_LOCAL_NETWORK=true` on the server doing the copying. |
 
