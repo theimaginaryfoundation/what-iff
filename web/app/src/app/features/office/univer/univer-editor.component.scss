@@ -60,7 +60,7 @@
     border-color: var(--border-hover, var(--accent));
   }
 
-  &[aria-pressed='true'] {
+  &[aria-pressed="true"] {
     border-color: var(--accent);
     color: var(--accent);
   }

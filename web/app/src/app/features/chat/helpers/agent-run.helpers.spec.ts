@@ -175,7 +175,18 @@ describe('agent-run helpers', () => {
 
     it('leaves out the calls the working notes show', () => {
       const calls = [call('tc-1'), call('tc-2'), call('tc-3')];
-      const run = { version: 1, steps: [{ step: 1, events: [{ kind: 'tool_call', tool_call_id: 'tc-1' }, { kind: 'tool_call', tool_call_id: 'tc-3' }] }] };
+      const run = {
+        version: 1,
+        steps: [
+          {
+            step: 1,
+            events: [
+              { kind: 'tool_call', tool_call_id: 'tc-1' },
+              { kind: 'tool_call', tool_call_id: 'tc-3' },
+            ],
+          },
+        ],
+      };
       expect(toolCallsOutsideAgentRun(reply({ tool_calls: calls, agent_run: run })).map(c => c.id)).toEqual(['tc-2']);
     });
 

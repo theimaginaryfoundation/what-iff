@@ -80,6 +80,9 @@ jobs:
           fi
           echo "✅ e2e SDK schema is in sync"
 
+      - name: Check formatting
+        run: make web-format-check
+
       # The e2e suite ships its own ESLint config; without this it never runs
       # on a PR, so the rules it defines enforce nothing. Static only —
       # executing the suite needs a backend and a database, which is a separate

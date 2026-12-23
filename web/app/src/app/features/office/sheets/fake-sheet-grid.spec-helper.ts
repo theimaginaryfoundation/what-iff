@@ -50,7 +50,8 @@ export class FakeSheetGrid implements SheetGrid {
 
   clear(sheet: string, r: UniverRange): void {
     for (let row = r.startRow; row <= r.endRow; row++) {
-      for (let column = r.startColumn; column <= r.endColumn; column++) if (this.sheets[sheet]?.[row]) this.sheets[sheet][row][column] = null;
+      for (let column = r.startColumn; column <= r.endColumn; column++)
+        if (this.sheets[sheet]?.[row]) this.sheets[sheet][row][column] = null;
     }
     this.changed();
   }

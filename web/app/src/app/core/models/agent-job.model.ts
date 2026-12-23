@@ -134,4 +134,3 @@ export interface AgentJobSchedulePreview {
   repeat_interval_minutes?: number | null;
   repeat_max_runs?: number | null;
 }
-

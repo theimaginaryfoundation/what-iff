@@ -124,9 +124,7 @@ export class ConversationZipService {
     const exportPaths = listConversationExportPaths(names);
 
     if (exportPaths.length === 0) {
-      throw new Error(
-        'No conversations.json (or conversations-000.json shards) found in that .zip.',
-      );
+      throw new Error('No conversations.json (or conversations-000.json shards) found in that .zip.');
     }
 
     const shards: unknown[][] = [];

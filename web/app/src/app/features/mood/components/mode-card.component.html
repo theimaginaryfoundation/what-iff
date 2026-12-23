@@ -8,7 +8,11 @@
       <p>{{ card().description }}</p>
       <div class="mode-card__chips">
         <span
-          [uiTooltip]="card().mood.recommended_model ? 'The thread switches to this model while the mode is active' : 'No default model; the thread keeps its current model'"
+          [uiTooltip]="
+            card().mood.recommended_model
+              ? 'The thread switches to this model while the mode is active'
+              : 'No default model; the thread keeps its current model'
+          "
           >{{ card().toolsSilencedLabel }}</span
         >
         <span uiTooltip="Skills whose content is added to replies while this mode is active">{{ card().skillsLabel }}</span>
@@ -24,7 +28,8 @@
         class="mode-card__action--danger"
         uiTooltip="Delete mode"
         aria-label="Delete mode"
-        (click)="delete.emit({ moodId: card().mood.id, event: $event })">
+        (click)="delete.emit({ moodId: card().mood.id, event: $event })"
+      >
         <ui-trash-icon [size]="12" />
       </button>
     </div>
@@ -39,7 +44,8 @@
               class="mode-card__carousel-remove"
               [attr.aria-label]="'Remove ' + personality.name + ' from mode'"
               uiTooltip="Stop this personality using the mode"
-              (click)="removeAssociation.emit({ moodId: card().mood.id, personalityId: personality.id, event: $event })">
+              (click)="removeAssociation.emit({ moodId: card().mood.id, personalityId: personality.id, event: $event })"
+            >
               ×
             </button>
             @if (personality.coverUrl) {
@@ -62,7 +68,8 @@
           type="button"
           class="mode-card__carousel-add-card"
           uiTooltip="Only attached personalities can use this mode"
-          (click)="openAssociationPicker.emit({ moodId: card().mood.id, event: $event })">
+          (click)="openAssociationPicker.emit({ moodId: card().mood.id, event: $event })"
+        >
           <span class="mode-card__carousel-add-avatar">+</span>
           <span class="mode-card__carousel-add-label">Add personality</span>
         </button>
@@ -76,7 +83,8 @@
           (openDropdown)="associationDropdownOpenRequest.emit()"
           (closeDropdown)="associationDropdownCloseRequest.emit()"
           (selectPersonality)="addAssociation.emit({ moodId: card().mood.id, personalityId: $event })"
-          (close)="closeAssociationPicker.emit()" />
+          (close)="closeAssociationPicker.emit()"
+        />
       }
     </div>
   </div>

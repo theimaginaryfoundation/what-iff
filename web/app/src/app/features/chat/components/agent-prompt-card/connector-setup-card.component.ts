@@ -7,8 +7,15 @@ import { MCPServer, MCPServerOAuthDiscovery } from '../../../../core/models/mcp-
 import { AccessGate } from '../../../../core/services/access-gate';
 import { MCPServerService } from '../../../../core/services/mcp-server.service';
 
-import { buildCreateRequest, matchingAuthorizationUrl, connectorReturnUrl, connectorSetupFailureKind,
-  CONNECTOR_LOOKUP_MAX_PAGES, CONNECTOR_LOOKUP_PAGE_SIZE, type ConnectorSetupAuth } from './connector-setup.helpers';
+import {
+  buildCreateRequest,
+  matchingAuthorizationUrl,
+  connectorReturnUrl,
+  connectorSetupFailureKind,
+  CONNECTOR_LOOKUP_MAX_PAGES,
+  CONNECTOR_LOOKUP_PAGE_SIZE,
+  type ConnectorSetupAuth,
+} from './connector-setup.helpers';
 
 @Component({
   selector: 'app-connector-setup-card',
@@ -30,14 +37,14 @@ export class ConnectorSetupCardComponent {
   readonly endpointOrigin = computed(() => {
     try {
       const endpoint = new URL(this.payload().url ?? '');
-      return endpoint.protocol === 'https:' && !endpoint.username && !endpoint.password &&
-        !endpoint.search && !endpoint.hash ? endpoint.origin : '';
+      return endpoint.protocol === 'https:' && !endpoint.username && !endpoint.password && !endpoint.search && !endpoint.hash
+        ? endpoint.origin
+        : '';
     } catch {
       return '';
     }
   });
-  readonly endpointConfirmed = computed(() => !!this.endpointOrigin() &&
-    this.reviewedEndpoint() === this.payload().url);
+  readonly endpointConfirmed = computed(() => !!this.endpointOrigin() && this.reviewedEndpoint() === this.payload().url);
 
   confirmEndpoint(): void {
     if (!this.ready() || !this.endpointOrigin()) return;
@@ -62,9 +69,11 @@ export class ConnectorSetupCardComponent {
 
   private requireEndpointConfirmation(): boolean {
     if (this.endpointConfirmed()) return true;
-    this.error.set(this.endpointOrigin()
-      ? 'Verify the suggested server address against the provider’s official documentation first.'
-      : 'Invalid connector address. Ask the assistant for a valid HTTPS endpoint without credentials, query or fragment.');
+    this.error.set(
+      this.endpointOrigin()
+        ? 'Verify the suggested server address against the provider’s official documentation first.'
+        : 'Invalid connector address. Ask the assistant for a valid HTTPS endpoint without credentials, query or fragment.',
+    );
     return false;
   }
   readonly error = signal('');
@@ -91,9 +100,14 @@ export class ConnectorSetupCardComponent {
   });
   readonly verified = signal(false);
   readonly toolCount = signal(0);
-  readonly canCreate = computed(() => this.endpointConfirmed() && (this.mode() === 'header' ||
-    (this.manual() ? !!(this.authUrl().trim() && this.tokenUrl().trim() && this.clientId().trim()) :
-      !!this.discovery() && (this.discovery()?.registration !== 'manual' || !!this.clientId().trim()))));
+  readonly canCreate = computed(
+    () =>
+      this.endpointConfirmed() &&
+      (this.mode() === 'header' ||
+        (this.manual()
+          ? !!(this.authUrl().trim() && this.tokenUrl().trim() && this.clientId().trim())
+          : !!this.discovery() && (this.discovery()?.registration !== 'manual' || !!this.clientId().trim()))),
+  );
 
   changeMode(mode: 'oauth' | 'header'): void {
     this.mode.set(mode);
@@ -189,16 +203,27 @@ export class ConnectorSetupCardComponent {
     if (!this.requireEndpointConfirmation()) return;
     if (this.saved() || !this.canCreate()) return;
     await this.run('Connector creation', async () => {
-      const auth: ConnectorSetupAuth = this.mode() === 'header'
-        ? { kind: 'header', token: this.token() }
-        : this.manual()
-          ? { kind: 'manual', authUrl: this.authUrl(), tokenUrl: this.tokenUrl(),
-              clientId: this.clientId(), secret: this.secret(), scopes: this.scopes() }
-          : { kind: 'discovered', registration: this.discovery()!.registration,
-              clientId: this.clientId(), secret: this.secret() };
-      const request = buildCreateRequest({
-        name: this.payload().title!, description: this.payload().message!, serverUrl: this.payload().url!,
-      }, auth);
+      const auth: ConnectorSetupAuth =
+        this.mode() === 'header'
+          ? { kind: 'header', token: this.token() }
+          : this.manual()
+            ? {
+                kind: 'manual',
+                authUrl: this.authUrl(),
+                tokenUrl: this.tokenUrl(),
+                clientId: this.clientId(),
+                secret: this.secret(),
+                scopes: this.scopes(),
+              }
+            : { kind: 'discovered', registration: this.discovery()!.registration, clientId: this.clientId(), secret: this.secret() };
+      const request = buildCreateRequest(
+        {
+          name: this.payload().title!,
+          description: this.payload().message!,
+          serverUrl: this.payload().url!,
+        },
+        auth,
+      );
       this.saved.set(await firstValueFrom(this.api.createMCPServer(request)));
       this.token.set('');
       this.secret.set('');
@@ -217,12 +242,13 @@ export class ConnectorSetupCardComponent {
       const current = await firstValueFrom(this.api.getMCPServer(server.id));
       if (this.destroyRef.destroyed) return;
       const reviewed = server.oauth_auth_url;
-      if (!reviewed || current.server_url !== server.server_url || current.auth_mode !== 'oauth' ||
-          current.oauth_auth_url !== reviewed) {
+      if (!reviewed || current.server_url !== server.server_url || current.auth_mode !== 'oauth' || current.oauth_auth_url !== reviewed) {
         this.error.set('The saved authorization settings are missing or have changed. Review the connector in Tools.');
         return;
       }
-      const { authorization_url } = await firstValueFrom(this.api.startOAuth(server.id, { redirect_after: connectorReturnUrl(window.location.origin, this.chatId()) }));
+      const { authorization_url } = await firstValueFrom(
+        this.api.startOAuth(server.id, { redirect_after: connectorReturnUrl(window.location.origin, this.chatId()) }),
+      );
       const url = matchingAuthorizationUrl(reviewed, authorization_url);
       if (!url) {
         this.error.set('Sign-in was blocked because the authorization address did not match the saved provider endpoint.');
@@ -241,12 +267,16 @@ export class ConnectorSetupCardComponent {
       const current = await firstValueFrom(this.api.getMCPServer(server.id));
       if (this.destroyRef.destroyed) return;
       if (current.server_url !== server.server_url || current.auth_mode !== server.auth_mode) {
-        this.error.set("The saved connector settings changed. Reopen setup before testing.");
+        this.error.set('The saved connector settings changed. Reopen setup before testing.');
         return;
       }
-      const result = await firstValueFrom(this.api.testMCPServerConnection({
-        connector_id: server.id, server_url: server.server_url, auth_mode: server.auth_mode,
-      }));
+      const result = await firstValueFrom(
+        this.api.testMCPServerConnection({
+          connector_id: server.id,
+          server_url: server.server_url,
+          auth_mode: server.auth_mode,
+        }),
+      );
       if (!result.pass) {
         this.error.set('Connection check failed. Verify credentials or sign in and try again.');
         return;

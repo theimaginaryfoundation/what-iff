@@ -97,7 +97,7 @@ All four tools are available in every ordinary thread. Just ask: "keep a file of
 
 ### 2. Switch one off for a thread
 
-Open the thread's side panel, choose the **Tools** tab, and stay on **Available tools**. Under **Tools for this thread**, untick **Agent File Write**, **Entity Write** or any of the others. Typing "entity" or "file" in the search box finds them quickly, and hovering over one shows what you can ask it for. Unticking a tool turns it off for this thread only.
+Open the thread's side panel, choose the **Tools** tab, and stay on **Available tools**. Under **Tools for this thread**, open **Files** or **Memory** (the entity tools are under Memory) and untick **Agent File Write**, **Entity Write** or any of the others. Typing "entity" or "file" in the search box finds them quickly, and hovering over one shows what you can ask it for. Unticking a tool turns it off for this thread only.
 
 ![The Tools tab beside a thread showing Agent File Read, Agent File Write, Entity Get and Entity Write, each ticked, with a one-line description under each name](images/agent-files-and-entities/tools-tab@2x.png)
 *The four tools in a thread's Tools tab. Untick one to turn it off for this thread.*
@@ -115,7 +115,7 @@ In the same **Tools** tab, switch to **Tool call history** to see each file and 
 Open **Memories** from the Config side of the sidebar (or select **Manage all memories** in a thread) and choose the **Entities** tab, between **Thread** and **Summaries**. Each page is a card showing its name, a badge for whether it's shared or kept by one personality, and when it was last updated. Hover the badge to see "Every personality sees it" or "Only this personality sees it".
 
 - **Search entities…** finds pages by name or by anything in their text, so "bouldering" finds Alex's page.
-- **Personality** filters to one personality's pages, or to **Global (every personality)** for the shared ones.
+- **Personality** filters to one personality's pages, or to **User (every personality)** for the shared ones.
 - Select a `[[link]]` inside a page to search for the page it points to.
 - **Edit** opens the page's text. A counter shows how close you are to the 5,000-character limit; select **Save** when you're done.
 - **Delete** asks "Delete this entity?" and then removes the page for good. Unlike your personality's deletes, *yours* aren't archived. If the subject comes up again, a new memory about it can start a new page.
@@ -162,7 +162,7 @@ If you want your personality to keep notes about a sandboxed conversation, conti
 <!-- table: Size and count limits for agent files and entities. -->
 | What | Limit |
 | --- | --- |
-| File types an agent can create | Text only: `.md`, `.txt`, `.json`, `.jsonl`, `.yaml`, `.yml`, `.csv`, `.tsv`, `.toml`, `.xml`, `.html`, `.log`. A name with no extension becomes `.md`. |
+| File types an agent can create | Text only: `.md`, `.txt`, `.json`, `.jsonl`, `.yaml`, `.yml`, `.csv`, `.tsv`, `.toml`, `.xml`, `.html`, `.log`, and the diagram types `.mmd`, `.mermaid` and `.drawio`. A name with no extension becomes `.md`. |
 | One file | Up to 1 MB. |
 | Agent files per account | 1,000. Your own uploads don't count toward this. |
 | One entity page | Up to 5,000 characters, with a name of up to 200 characters. |

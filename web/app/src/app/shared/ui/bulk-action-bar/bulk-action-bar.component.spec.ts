@@ -65,7 +65,9 @@ describe('BulkActionBarComponent', () => {
   it('closes on Escape and returns focus to the menu button', () => {
     toggle().click();
     fixture.detectChanges();
-    el().querySelector('.ui-bulk-bar__action')?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    el()
+      .querySelector('.ui-bulk-bar__action')
+      ?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     fixture.detectChanges();
 
     expect(fixture.componentInstance.menuOpen()).toBe(false);

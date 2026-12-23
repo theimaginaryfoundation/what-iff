@@ -49,14 +49,22 @@
   background: color-mix(in srgb, var(--level-color, transparent) 12%, transparent);
 }
 
-.focus-panel__level[data-level='global'],
-.focus-panel__scope-chip[data-level='global'] { --level-color: #4f6bed; }
-.focus-panel__level[data-level='personality'],
-.focus-panel__scope-chip[data-level='personality'] { --level-color: #8b5cf6; }
-.focus-panel__level[data-level='thread'],
-.focus-panel__scope-chip[data-level='thread'] { --level-color: #0d9488; }
-.focus-panel__level[data-level='summary'],
-.focus-panel__scope-chip[data-level='summary'] { --level-color: #d97706; }
+.focus-panel__level[data-level="global"],
+.focus-panel__scope-chip[data-level="global"] {
+  --level-color: #4f6bed;
+}
+.focus-panel__level[data-level="personality"],
+.focus-panel__scope-chip[data-level="personality"] {
+  --level-color: #8b5cf6;
+}
+.focus-panel__level[data-level="thread"],
+.focus-panel__scope-chip[data-level="thread"] {
+  --level-color: #0d9488;
+}
+.focus-panel__level[data-level="summary"],
+.focus-panel__scope-chip[data-level="summary"] {
+  --level-color: #d97706;
+}
 
 .focus-panel__starred {
   --level-color: var(--color-accent);

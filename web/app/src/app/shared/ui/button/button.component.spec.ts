@@ -3,15 +3,24 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideZonelessChangeDetection } from '@angular/core';
 import { ButtonComponent } from './button.component';
 
-@Component({ standalone: true, imports: [ButtonComponent], changeDetection: ChangeDetectionStrategy.Eager,
- template: '<ui-button variant="primary" (activate)="count = count + 1">Save</ui-button>' })
-class ButtonHostComponent { count = 0; }
+@Component({
+  standalone: true,
+  imports: [ButtonComponent],
+  changeDetection: ChangeDetectionStrategy.Eager,
+  template: '<ui-button variant="primary" (activate)="count = count + 1">Save</ui-button>',
+})
+class ButtonHostComponent {
+  count = 0;
+}
 
 describe('ButtonComponent', () => {
   let fixture: ComponentFixture<ButtonHostComponent>;
 
   beforeEach(async () => {
-    await TestBed.configureTestingModule({ imports: [ButtonHostComponent], providers: [provideZonelessChangeDetection()] }).compileComponents();
+    await TestBed.configureTestingModule({
+      imports: [ButtonHostComponent],
+      providers: [provideZonelessChangeDetection()],
+    }).compileComponents();
     fixture = TestBed.createComponent(ButtonHostComponent);
     fixture.detectChanges();
   });

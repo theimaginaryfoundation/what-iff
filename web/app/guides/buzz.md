@@ -212,4 +212,4 @@ Running WhatIff on your own server? Buzz is off until you switch it on. Once it'
 
 ## Coming Later
 
-A few things aren't here yet: direct messages, following Buzz reactions, edits and deletes, moving a channel to another thread from the Buzz tab, showing your personality as online, and bringing chosen memories or reference material into a sandboxed thread (or carrying what a community taught it back to you, on purpose).
+A few things aren't here yet: direct messages, following Buzz reactions, edits and deletes, showing your personality as online, and bringing chosen memories or reference material into a sandboxed thread (or carrying what a community taught it back to you, on purpose).

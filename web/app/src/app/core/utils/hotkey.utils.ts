@@ -30,22 +30,20 @@ export function parseHotkeyKeys(hotkey: string): string[] {
  */
 export function parseHotkey(hotkeyString: string): ParsedHotkey {
   const keys = parseHotkeyKeys(hotkeyString);
-  
+
   const modifiers = {
     ctrl: keys.includes('ctrl') || keys.includes('control'),
     shift: keys.includes('shift'),
     alt: keys.includes('alt'),
-    meta: keys.includes('meta') || keys.includes('cmd') || keys.includes('command')
+    meta: keys.includes('meta') || keys.includes('cmd') || keys.includes('command'),
   };
-  
-  const mainKeys = keys.filter(k => 
-    !['ctrl', 'control', 'shift', 'alt', 'meta', 'cmd', 'command'].includes(k)
-  );
-  
+
+  const mainKeys = keys.filter(k => !['ctrl', 'control', 'shift', 'alt', 'meta', 'cmd', 'command'].includes(k));
+
   return {
     modifiers,
     keys: mainKeys,
-    originalString: hotkeyString
+    originalString: hotkeyString,
   };
 }
 
@@ -57,23 +55,23 @@ export function parseHotkey(hotkeyString: string): ParsedHotkey {
 export function formatKeyForDisplay(key: string): string {
   const keyMap: { [key: string]: string } = {
     ' ': 'Space',
-    'arrowup': '↑',
-    'arrowdown': '↓',
-    'arrowleft': '←',
-    'arrowright': '→',
-    'enter': 'Enter',
-    'escape': 'Esc',
-    'backspace': 'Backspace',
-    'delete': 'Delete',
-    'tab': 'Tab',
-    'capslock': 'Caps Lock',
-    'shift': 'Shift',
-    'control': 'Ctrl',
-    'ctrl': 'Ctrl',
-    'alt': 'Alt',
-    'meta': 'Cmd',
-    'cmd': 'Cmd',
-    'command': 'Cmd'
+    arrowup: '↑',
+    arrowdown: '↓',
+    arrowleft: '←',
+    arrowright: '→',
+    enter: 'Enter',
+    escape: 'Esc',
+    backspace: 'Backspace',
+    delete: 'Delete',
+    tab: 'Tab',
+    capslock: 'Caps Lock',
+    shift: 'Shift',
+    control: 'Ctrl',
+    ctrl: 'Ctrl',
+    alt: 'Alt',
+    meta: 'Cmd',
+    cmd: 'Cmd',
+    command: 'Cmd',
   };
 
   // Handle function keys

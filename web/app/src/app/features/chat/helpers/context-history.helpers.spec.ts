@@ -17,7 +17,21 @@ const turn = (id: string, breakdown: ContextBreakdown) => ({ id, breakdown, afte
 describe('contextHistory', () => {
   it('groups the sources and puts unknown or unattributed tokens under Other', () => {
     const [point] = contextHistory([
-      turn('a', snapshot({ system_prompt: 100, tool_definitions: 50, memory_context: 30, history_turn: 400, tool_result: 15, history_tool_calls: 5, brand_new: 5 }, { total_tokens: 700 })),
+      turn(
+        'a',
+        snapshot(
+          {
+            system_prompt: 100,
+            tool_definitions: 50,
+            memory_context: 30,
+            history_turn: 400,
+            tool_result: 15,
+            history_tool_calls: 5,
+            brand_new: 5,
+          },
+          { total_tokens: 700 },
+        ),
+      ),
     ]);
     expect(point.groups).toEqual([150, 30, 400, 20, 100]);
     expect(point.total).toBe(700);

@@ -1,32 +1,11 @@
 import { DOCUMENT, NgComponentOutlet } from '@angular/common';
-import {
-  ChangeDetectionStrategy,
-  Component,
-  ElementRef,
-  OnDestroy,
-  computed,
-  effect,
-  inject,
-  signal,
-  viewChild,
-} from '@angular/core';
+import { ChangeDetectionStrategy, Component, ElementRef, OnDestroy, computed, effect, inject, signal, viewChild } from '@angular/core';
 import { Router } from '@angular/router';
 
-import {
-  CommandPaletteService,
-  PaletteCommand,
-} from '../../core/services/command-palette.service';
+import { CommandPaletteService, PaletteCommand } from '../../core/services/command-palette.service';
 import { SearchResult, SearchSection } from '../../core/models/search.model';
-import {
-  BodyScrollLockHandle,
-  lockBodyScroll,
-  releaseBodyScroll,
-} from '../../shared/ui/helpers/body-scroll-lock.helpers';
-import {
-  FocusTrapHandle,
-  createFocusTrap,
-  releaseFocusTrap,
-} from '../../shared/ui/helpers/focus-trap.helpers';
+import { BodyScrollLockHandle, lockBodyScroll, releaseBodyScroll } from '../../shared/ui/helpers/body-scroll-lock.helpers';
+import { FocusTrapHandle, createFocusTrap, releaseFocusTrap } from '../../shared/ui/helpers/focus-trap.helpers';
 import { isEscapeKey } from '../../shared/ui/helpers/keyboard.helpers';
 import {
   ChatIconComponent,

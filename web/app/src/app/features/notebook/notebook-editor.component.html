@@ -11,7 +11,7 @@
       (saved)="onRunSaved($event)"
       (closed)="running.set(false)"
     />
-  } @else if (!readOnly() && state() === 'ready') {
+  } @else if (!readOnly() && state() === "ready") {
     <div class="notebook__toolbar" role="toolbar" aria-label="Notebook">
       @if (runUrl) {
         <div class="notebook__group">
@@ -36,7 +36,9 @@
         }
       </div>
       <div class="notebook__group">
-        <button type="button" class="notebook__tool" aria-label="Move cell up" [disabled]="activeIndex() <= 0" (click)="moveActive(-1)">↑</button>
+        <button type="button" class="notebook__tool" aria-label="Move cell up" [disabled]="activeIndex() <= 0" (click)="moveActive(-1)">
+          ↑
+        </button>
         <button
           type="button"
           class="notebook__tool"
@@ -50,7 +52,9 @@
         <button type="button" class="notebook__tool" [disabled]="!activeCell()" (click)="deleteActive()">Delete</button>
       </div>
       <div class="notebook__group">
-        <button type="button" class="notebook__tool" [disabled]="!activeCell()?.outputs?.length" (click)="clearActiveOutputs()">Clear output</button>
+        <button type="button" class="notebook__tool" [disabled]="!activeCell()?.outputs?.length" (click)="clearActiveOutputs()">
+          Clear output
+        </button>
         <button type="button" class="notebook__tool" [disabled]="!hasOutputs()" (click)="clearAllOutputs()">Clear all</button>
       </div>
       <div class="notebook__group">
@@ -61,9 +65,9 @@
   }
   @if (running()) {
     <!-- The runner above stands in for the cells. -->
-  } @else if (state() === 'loading') {
+  } @else if (state() === "loading") {
     <p class="notebook__placeholder" role="status">Loading the notebook…</p>
-  } @else if (state() === 'error') {
+  } @else if (state() === "error") {
     <p class="notebook__placeholder" role="alert">{{ error() }}</p>
   } @else {
     <div class="notebook__cells">

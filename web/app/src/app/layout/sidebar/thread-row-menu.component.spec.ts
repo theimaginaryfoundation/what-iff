@@ -188,9 +188,17 @@ describe('ThreadRowMenuComponent', () => {
     });
 
     function stubTrigger(top: number): void {
-      vi.spyOn(q('thread-menu-trigger')!, 'getBoundingClientRect').mockReturnValue(
-        { top, bottom: top + 24, left: 250, right: 274, width: 24, height: 24, x: 250, y: top, toJSON: () => ({}) } as DOMRect,
-      );
+      vi.spyOn(q('thread-menu-trigger')!, 'getBoundingClientRect').mockReturnValue({
+        top,
+        bottom: top + 24,
+        left: 250,
+        right: 274,
+        width: 24,
+        height: 24,
+        x: 250,
+        y: top,
+        toJSON: () => ({}),
+      } as DOMRect);
     }
 
     /** jsdom doesn't lay out: report the panel where its inline style puts it, with this height. */
@@ -198,7 +206,17 @@ describe('ThreadRowMenuComponent', () => {
       vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
         const top = parseFloat(this.style.top) + shift;
         const right = 300 - parseFloat(this.style.right);
-        return { top, bottom: top + height, left: right - 150, right, width: 150, height, x: right - 150, y: top, toJSON: () => ({}) } as DOMRect;
+        return {
+          top,
+          bottom: top + height,
+          left: right - 150,
+          right,
+          width: 150,
+          height,
+          x: right - 150,
+          y: top,
+          toJSON: () => ({}),
+        } as DOMRect;
       });
     }
 

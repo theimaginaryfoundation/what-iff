@@ -34,7 +34,7 @@
       color: var(--text-secondary);
     }
 
-    &[aria-invalid='true'] {
+    &[aria-invalid="true"] {
       border-color: var(--danger, #ef4444);
     }
   }

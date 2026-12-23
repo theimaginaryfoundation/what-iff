@@ -7,16 +7,18 @@
       class="w-full rounded-xl border border-border-base bg-surface-base px-3 py-2 text-sm text-text-primary placeholder:text-text-muted md:max-w-sm"
       [ngModel]="filters().query"
       (ngModelChange)="onQueryChange($event)"
-      placeholder="Search by image name" />
+      placeholder="Search by image name"
+    />
 
     <label class="sr-only" for="gallery-filter-source">Filter by source</label>
     <select
       id="gallery-filter-source"
       class="rounded-xl border border-border-base bg-surface-base px-3 py-2 text-sm text-text-primary"
       [ngModel]="filters().source"
-      (ngModelChange)="onSourceChange($event)">
+      (ngModelChange)="onSourceChange($event)"
+    >
       @for (source of availableSources(); track source) {
-        <option [value]="source">{{ source === 'all' ? 'All sources' : (source | titlecase) }}</option>
+        <option [value]="source">{{ source === "all" ? "All sources" : (source | titlecase) }}</option>
       }
     </select>
 
@@ -25,7 +27,8 @@
       id="gallery-filter-personality"
       class="rounded-xl border border-border-base bg-surface-base px-3 py-2 text-sm text-text-primary"
       [ngModel]="filters().personalityId"
-      (ngModelChange)="onPersonalityChange($event)">
+      (ngModelChange)="onPersonalityChange($event)"
+    >
       <option value="all">All personalities</option>
       @for (personality of personalities(); track personality.id) {
         <option [value]="personality.id">{{ personality.name }}</option>
@@ -37,7 +40,8 @@
       id="gallery-filter-date"
       class="rounded-xl border border-border-base bg-surface-base px-3 py-2 text-sm text-text-primary"
       [ngModel]="filters().dateRange"
-      (ngModelChange)="onDateRangeChange($event)">
+      (ngModelChange)="onDateRangeChange($event)"
+    >
       <option value="any">Any time</option>
       <option value="7d">Last 7 days</option>
       <option value="30d">Last 30 days</option>
@@ -47,7 +51,8 @@
     <button
       type="button"
       class="rounded-xl border border-border-base px-3 py-2 text-sm text-text-secondary hover:border-accent hover:text-text-primary"
-      (click)="resetFilters.emit()">
+      (click)="resetFilters.emit()"
+    >
       Reset
     </button>
 
@@ -55,7 +60,8 @@
       type="button"
       class="rounded-xl bg-accent px-3 py-2 text-sm font-medium text-white hover:opacity-90 md:ml-auto"
       [disabled]="loading()"
-      (click)="openImport.emit()">
+      (click)="openImport.emit()"
+    >
       Import image
     </button>
   </div>
