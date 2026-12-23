@@ -110,7 +110,11 @@ describe('DiscordTabComponent', () => {
     const el = fixture.nativeElement as HTMLElement;
     expect(el.querySelectorAll('[data-testid=discord-bot]').length).toBe(1);
     expect(el.textContent).toContain('as Vix');
-    expect(el.querySelector('a[href^="https://discord.com/oauth2/authorize"]')).toBeTruthy();
+    el.querySelector<HTMLButtonElement>('[data-testid=discord-invite]')!.click();
+    fixture.detectChanges();
+    expect(document.body.querySelector('[data-testid=discord-invite-open]')?.getAttribute('href')).toMatch(
+      /^https:\/\/discord\.com\/oauth2\/authorize/,
+    );
     expect(el.querySelector('[data-testid=discord-binding]')?.textContent).toContain('#general · Home');
   });
 

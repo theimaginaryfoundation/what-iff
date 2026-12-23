@@ -92,7 +92,7 @@ In the connected channel, **@mention your personality**, and it answers. You'll 
 
 Every mention and every answer lands in the channel's relay thread in WhatIff. Messages from Buzz are labelled with who said them and where, like *sam (Buzz, #book-club): …*, so your personality always knows it's talking with someone other than you. When someone replies to another person's message, that message comes along as a quote, so it has the context.
 
-You can chat in the relay thread yourself, too. Normally those replies stay in the app, but tick **Post the next reply to #channel on Buzz** above the message box and the next reply goes to Buzz as well. It's off by default and resets after each use, so nothing reaches the channel by accident.
+You can chat in the relay thread yourself, too. Normally those replies stay in the app, but tick **Post the next reply to #channel on Buzz** above the message box and the next reply goes to Buzz as well. It's off by default and resets after each use, so nothing reaches the channel by accident. If the thread is connected to more than two channels, they fold into one line that always names the ones your next reply will go to.
 
 You can also just ask: in any of that personality's threads, say something like "post that to #general" and it will post its reply to that channel, exactly as written. (From a sandboxed or relay thread, it can only post to that thread's own channels.)
 

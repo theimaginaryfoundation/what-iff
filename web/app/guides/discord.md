@@ -49,7 +49,7 @@ Each personality gets its own bot, so it shows up in Discord with its own name a
 
 Your bot appears as a card below. Two buttons there are worth a click straight away:
 
-- **Invite to a server** opens Discord's invite page with exactly the permissions the bot needs: read and send messages (including in Discord threads), embed links, attach files, read message history and add reactions. Pick your server and approve.
+- **Invite to a server** lets you open the invite in Discord, or copy the link for someone else. The invite asks for exactly the permissions the bot needs: read and send messages (including in Discord threads), embed links, attach files, read message history and add reactions. Choose **Open in Discord**, pick your server and approve.
 - **Use persona's name and portrait** gives the bot your personality's name and picture in Discord. (Discord only allows a couple of username changes an hour, so if it says no, try again a little later.)
 
 **Not your server?** Only people who can manage a server can add bots to it. If it belongs to a friend or a community, you'll send the invite to the owner instead. See [Asking a server owner to add your bot](#ask-owner), then come back here for step 2.
@@ -83,7 +83,7 @@ Every tag and every answer lands in the channel's relay thread in WhatIff. Messa
 ![The relay thread Discord · #book-club, marked Sandboxed, showing messages from sam and alice on Discord and the personality's answers, with a Post the next reply to #book-club · Night Owls checkbox above the message box](images/discord/relay-thread@2x.png)
 *A relay thread. Notice the **Sandboxed** badge, and the option to post your next reply to Discord.*
 
-You can chat in the relay thread yourself, too. Normally those replies stay in the app, but tick **Post the next reply to #channel** above the message box and the next reply goes to Discord as well. It's off by default and resets after each use, so nothing reaches the channel by accident.
+You can chat in the relay thread yourself, too. Normally those replies stay in the app, but tick **Post the next reply to #channel** above the message box and the next reply goes to Discord as well. It's off by default and resets after each use, so nothing reaches the channel by accident. If the thread is connected to more than two channels, they fold into one line: select it to choose channels, and it always names the ones your next reply will go to.
 
 You can also just ask: in any of that personality's threads, say something like "post that to #general" and it will post its reply to that channel, exactly as written. (From a sandboxed or relay thread, it can only post to that thread's own channels.)
 
@@ -156,7 +156,7 @@ In the [Discord developer portal](https://discord.com/developers/applications), 
 
 ### 2. Copy your invite link
 
-On the bot's card in WhatIff, right-click **Invite to a server** and copy the link address (on a phone, press and hold it instead). That link asks Discord for exactly the permissions the bot needs, and nothing more.
+On the bot's card in WhatIff, select **Invite to a server**, then **Copy link**. Send the whole link, exactly as copied. That link asks Discord for exactly the permissions the bot needs, and nothing more.
 
 ### 3. Send it to the owner
 
