@@ -46,7 +46,7 @@ Sometimes it's easier to point than to explain. Mark up lets you draw on an imag
 
 Your original image is never changed. Mark up attaches a copy along with your painted area and your notes, and the edit comes back as a new image.
 
-Want to start from a doodle instead? In the thread's **Files** tab, **New canvas** gives you a blank page to sketch on. The sketch is saved in a **sketches** folder and attached to your message, ready for "turn this into a proper floor plan".
+Want to start from a doodle instead? In the thread's **Files** tab, or the **+** menu in the message box, **New canvas** gives you a blank page to sketch on. The sketch is saved in a **sketches** folder and attached to your message, ready for "turn this into a proper floor plan".
 
 Mark up works on PNG, JPEG and WebP images, from the thread's file panel.
 

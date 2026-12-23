@@ -35,7 +35,7 @@ The first time, your browser will ask to use the microphone. If you said no, you
 
 ## <a id="voices"></a>Give Your Personality a Voice
 
-Replies can only be read aloud once a personality has a voice. To give it one:
+Without a voice, a personality's replies are read by your browser's own voice, where it has one, and can't be read automatically. To give it a voice:
 
 1. Open **Personalities** in the sidebar and pick your personality.
 2. In the **Voice** section, select **Add a voice**.
@@ -72,7 +72,7 @@ Voice and dictation run on your own provider key, so your provider bills them at
 ## <a id="troubleshooting"></a>If Something Doesn't Work
 
 - **No microphone button?** Your browser needs microphone access and audio support. Try a current version of Chrome, Edge, Firefox or Safari.
-- **No Listen button?** The personality doesn't have a voice yet. Add one on its page.
+- **No Read aloud button?** The personality has no voice, and your browser doesn't have one of its own to use instead. Add a voice on the personality's page.
 <!-- slot: out-of-credits -->
 - **No microphone button, though your browser allows it?** No dictation model is chosen. Pick one under [background models](providers-and-models.md#background-models).
 <!-- /slot -->
