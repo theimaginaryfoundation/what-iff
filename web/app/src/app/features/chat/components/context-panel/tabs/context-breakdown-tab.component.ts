@@ -1,10 +1,12 @@
 import { DatePipe, DecimalPipe } from '@angular/common';
-import { ChangeDetectionStrategy, Component, computed, input } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, input, output } from '@angular/core';
 
 import { ContextBreakdown, ContextSegmentStat } from '../../../../../core/models/message.model';
 import { ContextCostOutletComponent } from '../../../../../extensions/context-cost-outlet.component';
 import { estimateInputAPICost } from '../../../helpers/api-pricing.helpers';
 import { ContextBudgetView, contextBudgetView } from '../../../helpers/context-budget.helpers';
+import { ContextTurn } from '../../../helpers/context-history.helpers';
+import { ContextHistoryComponent } from './context-history.component';
 import { HelpHintComponent } from '../../../../../shared/ui/help-hint/help-hint.component';
 import { TooltipDirective } from '../../../../../shared/ui/tooltip/tooltip.directive';
 
@@ -56,7 +58,7 @@ interface BreakdownRow {
 @Component({
   selector: 'app-context-breakdown-tab',
   standalone: true,
-  imports: [ContextCostOutletComponent, DatePipe, DecimalPipe, HelpHintComponent, TooltipDirective],
+  imports: [ContextCostOutletComponent, ContextHistoryComponent, DatePipe, DecimalPipe, HelpHintComponent, TooltipDirective],
   template: `
     <section class="tab-body" aria-label="Context breakdown">
       @if (breakdown(); as b) {
@@ -141,6 +143,8 @@ interface BreakdownRow {
               </p>
             }
           </div>
+
+          <app-context-history [turns]="turns()" [selectedId]="messageId()" (choose)="showTurn.emit({ id: $event.id, breakdown: $event.breakdown })" />
 
           <ul class="legend">
             @for (row of rows(); track row.kind) {
@@ -355,6 +359,10 @@ export class ContextBreakdownTabComponent {
   readonly breakdown = input<ContextBreakdown | null>(null);
   /** Owning message id of the shown breakdown; forwarded to the cost outlet (used by private builds). */
   readonly messageId = input<string | null>(null);
+  /** The thread's loaded replies with a snapshot, for the history chart. */
+  readonly turns = input<readonly ContextTurn[]>([]);
+  /** A reply was chosen in the history chart. */
+  readonly showTurn = output<ContextTurn>();
   readonly inputCost = computed(() => estimateInputAPICost(this.breakdown()));
 
   readonly total = computed(() => {

@@ -70,6 +70,7 @@ import { InheritedTurnSettings, effectiveReasoningEffort, resolveEffectiveTurnSe
 import { BackgroundNoticesComponent } from './components/background-notices/background-notices.component';
 import { ExpressionRunsService } from '../../core/services/expression-runs.service';
 import { ExpressionRunsTracker } from './expression-runs-tracker';
+import { contextTurns } from './helpers/context-history.helpers';
 import { expressionJobIdsShown, withExpressionRuns } from './helpers/expression-runs.helpers';
 import { GENERATE_EXPRESSIONS_TOOL } from './components/expression-candidates-card/expression-candidates-card.helpers';
 import { ChatSendOutletComponent } from '../../extensions/chat-send-outlet.component';
@@ -464,6 +465,7 @@ export class ChatPageComponent implements OnInit, OnDestroy {
   private readonly syncContextPanelBreakdown = effect(() => {
     const message = this.latestContextMessage();
     this.contextPanel.setLatestBreakdown(message?.context_breakdown ?? null, message?.id ?? null);
+    this.contextPanel.setBreakdownTurns(contextTurns(this.session.messages()));
   });
   // Load the complete bookmark list whenever the active thread changes.
   private lastBookmarksThreadId: string | null = null;

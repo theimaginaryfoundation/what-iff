@@ -6,6 +6,7 @@ import { ContextBreakdown } from '../../../core/models/message.model';
 import { FileAttachment } from '../../../core/models/file-attachment.model';
 import { RightPanelService } from '../../../core/services/right-panel.service';
 import { ToolCall } from '../../../core/models/toolcall.model';
+import { ContextTurn, sameTurns } from '../helpers/context-history.helpers';
 import { formatThreadReferences } from '../helpers/thread-reference.helpers';
 
 export type ContextPanelTab = 'scratchpad' | 'memories' | 'tools' | 'files' | 'context';
@@ -49,6 +50,8 @@ export class ContextPanelService {
   // breakdown always resolves to a message id (see shownBreakdownId).
   private readonly _pinnedBreakdownId = signal<string | null>(null);
 
+  private readonly _breakdownTurns = signal<readonly ContextTurn[]>([], { equal: sameTurns });
+
   // Latest server copy of the active chat after a panel-side change (e.g. sandbox). The
   // chat page folds it into the session's thread, which owns the chat and feeds activeChat back.
   private readonly _threadUpdate = signal<Chat | null>(null);
@@ -73,6 +76,8 @@ export class ContextPanelService {
   readonly shownBreakdownId = computed(() =>
     this._pinnedBreakdown() ? this._pinnedBreakdownId() : this._latestBreakdownId(),
   );
+  /** Every loaded reply of the active chat that captured a Context X-ray, oldest first. */
+  readonly breakdownTurns = this._breakdownTurns.asReadonly();
   readonly visible = computed(() => this.rightPanel.visible());
   readonly activeChatId = computed(() => this._activeChat()?.id ?? null);
   readonly activeTab = computed<ContextPanelTab>(() => {
@@ -183,6 +188,10 @@ export class ContextPanelService {
 
   setToolCalls(toolCalls: readonly ToolCall[]): void {
     this._toolCalls.set(toolCalls);
+  }
+
+  setBreakdownTurns(turns: readonly ContextTurn[]): void {
+    this._breakdownTurns.set(turns);
   }
 
   setLatestBreakdown(breakdown: ContextBreakdown | null, messageId: string | null = null): void {
