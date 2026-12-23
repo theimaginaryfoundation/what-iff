@@ -21109,6 +21109,8 @@ export interface components {
             answer_name: boolean;
             /** @description The owner's acknowledgement that the bound thread is not sandboxed, so it can read the account. Without it the relay answers only sandboxed threads, except for a dm binding, which needs none. */
             allow_unrestricted: boolean;
+            /** @description The channel's switch to let agents post here without asking. A post_to_* call from another thread into this channel needs the owner's approval while the bound thread is sandboxed, and is refused where nobody can approve (a job, a webhook or relay run), unless this is on. Off by default. */
+            post_without_asking: boolean;
             /** @description Whether the bound thread is sandboxed right now (computed; absent when the thread could not be read) */
             chat_sandboxed?: boolean;
             /** @enum {string} */
@@ -21143,6 +21145,11 @@ export interface components {
             answer_name: boolean;
             /** @description Acknowledge binding an existing thread that is not sandboxed */
             allow_unrestricted?: boolean;
+            /**
+             * @description Let the personality post here from its other threads without asking the owner first
+             * @default false
+             */
+            post_without_asking: boolean;
         };
         DiscordBindingUpdateRequest: {
             /** Format: uuid */
@@ -21155,6 +21162,8 @@ export interface components {
             answer_agents?: boolean;
             answer_name?: boolean;
             allow_unrestricted?: boolean;
+            /** @description Let the personality post here from its other threads without asking the owner first; kept when the binding moves to another thread */
+            post_without_asking?: boolean;
             /** @description Clear a broken status after fixing the bot's access */
             reactivate?: boolean;
         };
@@ -21302,6 +21311,8 @@ export interface components {
             answer_agents: boolean;
             /** @description The owner's acknowledgement that the bound thread is not sandboxed */
             allow_unrestricted: boolean;
+            /** @description The channel's switch to let agents post here without asking. A post_to_* call from another thread into this channel needs the owner's approval while the bound thread is sandboxed, and is refused where nobody can approve (a job, a webhook or relay run), unless this is on. Off by default. */
+            post_without_asking: boolean;
             /** @description Whether the bound thread is sandboxed right now (computed) */
             chat_sandboxed?: boolean;
             /** @enum {string} */
@@ -21330,6 +21341,11 @@ export interface components {
             deny_pubkeys?: string[];
             answer_agents?: boolean;
             allow_unrestricted?: boolean;
+            /**
+             * @description Let the personality post here from its other threads without asking the owner first
+             * @default false
+             */
+            post_without_asking: boolean;
         };
         BuzzBindingUpdateRequest: {
             /** Format: uuid */
@@ -21340,6 +21356,8 @@ export interface components {
             answer_agents?: boolean;
             channel_name?: string;
             allow_unrestricted?: boolean;
+            /** @description Let the personality post here from its other threads without asking the owner first; kept when the binding moves to another thread */
+            post_without_asking?: boolean;
             /** @description Clears a broken status */
             reactivate?: boolean;
         };
@@ -21465,6 +21483,8 @@ export interface components {
             answer_agents: boolean;
             /** @description The owner's acknowledgement that the bound thread is not sandboxed. Without it the relay answers only sandboxed threads. */
             allow_unrestricted: boolean;
+            /** @description The channel's switch to let agents post here without asking. A post_to_* call from another thread into this channel needs the owner's approval while the bound thread is sandboxed, and is refused where nobody can approve (a job, a webhook or relay run), unless this is on. Off by default. */
+            post_without_asking: boolean;
             /** @description Whether the bound thread is sandboxed right now (computed; absent when the thread could not be read) */
             chat_sandboxed?: boolean;
             /** @enum {string} */
@@ -21497,6 +21517,11 @@ export interface components {
             answer_agents: boolean;
             /** @description Acknowledge binding an existing thread that is not sandboxed */
             allow_unrestricted?: boolean;
+            /**
+             * @description Let the personality post here from its other threads without asking the owner first
+             * @default false
+             */
+            post_without_asking: boolean;
         };
         SlackBindingUpdateRequest: {
             /** Format: uuid */
@@ -21507,6 +21532,8 @@ export interface components {
             channel_name?: string;
             answer_agents?: boolean;
             allow_unrestricted?: boolean;
+            /** @description Let the personality post here from its other threads without asking the owner first; kept when the binding moves to another thread */
+            post_without_asking?: boolean;
             /** @description Clear a broken status after fixing the app's access to the channel */
             reactivate?: boolean;
         };

@@ -5,7 +5,7 @@ import { firstValueFrom } from 'rxjs';
 
 import { ConfirmationService } from '../../core/services/confirmation.service';
 import { saveCheckbox } from '../../core/utils/checkbox.helpers';
-import { RELAY_EMPTY_ALLOW_NOTE, RELAY_UNRESTRICTED_WARNING } from '../relay/relay-copy';
+import { RELAY_EMPTY_ALLOW_NOTE, RELAY_POST_WITHOUT_ASKING_HINT, RELAY_UNRESTRICTED_WARNING } from '../relay/relay-copy';
 import { RelayBindingThreadComponent, RelayThreadMove } from '../relay/relay-binding-thread.component';
 import { RelayIdChipsComponent } from '../relay/relay-id-chips.component';
 import { RELAY_TONE_CLASS, RELAY_UI } from '../relay/relay-ui';
@@ -24,7 +24,7 @@ interface AccessDraft {
  * One connected channel: its status, whether the relay thread is sandboxed, whether mentions are
  * answered (and from other apps' bots), who may mention the persona, and disconnect.
  */
-type BindingFlag = 'allow_unrestricted' | 'inbound_enabled' | 'answer_agents';
+type BindingFlag = 'allow_unrestricted' | 'inbound_enabled' | 'answer_agents' | 'post_without_asking';
 
 @Component({
   selector: 'app-slack-binding',
@@ -131,6 +131,19 @@ type BindingFlag = 'allow_unrestricted' | 'inbound_enabled' | 'answer_agents';
           </span>
         </span>
       </label>
+      <label class="mt-2 flex max-w-xl items-start gap-2 text-xs text-gray-700 dark:text-gray-300">
+        <ui-checkbox
+          class="mt-0.5"
+          [checked]="b.post_without_asking"
+          [disabled]="state.busy()"
+          (change)="setFlag('post_without_asking', $any($event.target))"
+          testId="slack-binding-post-without-asking"
+        />
+        <span>
+          Agents may post here without asking
+          <span class="block text-gray-500 dark:text-gray-400">{{ postWithoutAskingHint }}</span>
+        </span>
+      </label>
       <details class="mt-3 text-xs text-gray-700 dark:text-gray-300">
         <summary class="cursor-pointer select-none">Who can mention the persona here</summary>
         <p class="mt-2 text-gray-500 dark:text-gray-400">
@@ -195,6 +208,7 @@ export class SlackBindingComponent {
   readonly userIds = SLACK_USER_IDS;
   readonly unrestrictedWarning = RELAY_UNRESTRICTED_WARNING;
   readonly emptyAllowNote = RELAY_EMPTY_ALLOW_NOTE;
+  readonly postWithoutAskingHint = RELAY_POST_WITHOUT_ASKING_HINT;
   private readonly edited = signal<AccessDraft | null>(null);
   /** The persona of the binding's app: a moved binding's new thread is for it. */
   readonly personalityId = computed(() => this.state.apps().find(a => a.id === this.binding().app_id)?.personality_id ?? '');

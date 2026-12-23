@@ -850,6 +850,8 @@ type createBindingRequest struct {
 	AnswerAgents   bool       `json:"answer_agents"`
 	// AllowUnrestricted acknowledges binding an existing thread that is not sandboxed.
 	AllowUnrestricted bool `json:"allow_unrestricted"`
+	// PostWithoutAsking lets the persona post here from its other threads without asking.
+	PostWithoutAsking bool `json:"post_without_asking"`
 }
 
 func (h *Handler) createBinding(w http.ResponseWriter, r *http.Request) {
@@ -914,6 +916,7 @@ func (h *Handler) createBinding(w http.ResponseWriter, r *http.Request) {
 		DenyPubKeys:       deny,
 		AnswerAgents:      req.AnswerAgents,
 		AllowUnrestricted: allowUnrestricted,
+		PostWithoutAsking: req.PostWithoutAsking,
 	})
 	if err != nil {
 		if req.ChatID == nil {
@@ -945,6 +948,7 @@ type updateBindingRequest struct {
 	AnswerAgents      *bool      `json:"answer_agents"`
 	ChannelName       *string    `json:"channel_name"`
 	AllowUnrestricted *bool      `json:"allow_unrestricted"`
+	PostWithoutAsking *bool      `json:"post_without_asking"`
 	// Reactivate clears a broken status (after fixing the persona's access).
 	Reactivate bool `json:"reactivate"`
 }
@@ -962,7 +966,7 @@ func (h *Handler) updateBinding(w http.ResponseWriter, r *http.Request) {
 	if !h.decode(w, r, &req) {
 		return
 	}
-	p := models.BuzzBindingPatch{ChatID: req.ChatID, InboundEnabled: req.InboundEnabled, ChannelName: req.ChannelName, AnswerAgents: req.AnswerAgents}
+	p := models.BuzzBindingPatch{ChatID: req.ChatID, InboundEnabled: req.InboundEnabled, ChannelName: req.ChannelName, AnswerAgents: req.AnswerAgents, PostWithoutAsking: req.PostWithoutAsking}
 	if req.AllowPubKeys != nil {
 		keys, ok := h.pubkeys(w, *req.AllowPubKeys)
 		if !ok {

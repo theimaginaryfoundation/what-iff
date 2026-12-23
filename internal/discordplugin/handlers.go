@@ -480,6 +480,8 @@ type createBindingRequest struct {
 	// AllowUnrestricted acknowledges binding an existing thread that is not sandboxed.
 	// Without it such a thread is refused with a 400.
 	AllowUnrestricted bool `json:"allow_unrestricted"`
+	// PostWithoutAsking lets the persona post here from its other threads without asking.
+	PostWithoutAsking bool `json:"post_without_asking"`
 }
 
 func (h *Handler) createBinding(w http.ResponseWriter, r *http.Request) {
@@ -544,6 +546,7 @@ func (h *Handler) createBinding(w http.ResponseWriter, r *http.Request) {
 		AnswerName:     req.AnswerName,
 
 		AllowUnrestricted: allowUnrestricted,
+		PostWithoutAsking: req.PostWithoutAsking,
 	})
 	if err != nil {
 		if req.ChatID == nil {
@@ -586,6 +589,9 @@ type updateBindingRequest struct {
 	// acknowledgement that the thread is not sandboxed. Repointing to
 	// such a thread requires it; sending it alone acknowledges the current thread.
 	AllowUnrestricted *bool `json:"allow_unrestricted"`
+	// PostWithoutAsking lets the persona post here from its other threads without asking. It is
+	// about the channel, so a move to another thread keeps it.
+	PostWithoutAsking *bool `json:"post_without_asking"`
 	// Reactivate clears a broken status (after fixing the bot's access).
 	Reactivate bool `json:"reactivate"`
 }
@@ -605,7 +611,7 @@ func (h *Handler) updateBinding(w http.ResponseWriter, r *http.Request) {
 	}
 	p := models.DiscordBindingPatch{
 		ChatID: req.ChatID, InboundEnabled: req.InboundEnabled,
-		ChannelName: req.ChannelName, GuildName: req.GuildName, AnswerAgents: req.AnswerAgents, AnswerName: req.AnswerName,
+		ChannelName: req.ChannelName, GuildName: req.GuildName, AnswerAgents: req.AnswerAgents, PostWithoutAsking: req.PostWithoutAsking, AnswerName: req.AnswerName,
 	}
 	if req.AllowUserIDs != nil {
 		ids := cleanIDs(*req.AllowUserIDs)

@@ -58,6 +58,7 @@ func createBuzzTestTables(t *testing.T, db *sql.DB) {
 			deny_pubkeys json NOT NULL,
 			answer_agents bool NOT NULL DEFAULT false,
 			allow_unrestricted bool NOT NULL DEFAULT false,
+			post_without_asking bool NOT NULL DEFAULT false,
 			status text NOT NULL DEFAULT 'active',
 			last_error text,
 			last_activity_at datetime,

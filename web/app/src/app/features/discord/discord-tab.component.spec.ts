@@ -36,6 +36,7 @@ const binding: DiscordBinding = {
   answer_agents: false,
   answer_name: false,
   allow_unrestricted: false,
+  post_without_asking: false,
   status: 'active',
   created_at: '',
   updated_at: '',
@@ -241,6 +242,7 @@ describe('DiscordTabComponent', () => {
         ...binding,
         chat_sandboxed: false,
         allow_unrestricted: false,
+        post_without_asking: false,
         last_error: 'Paused: this thread is not sandboxed',
       };
       const fixture = await create([paused]);
@@ -259,6 +261,7 @@ describe('DiscordTabComponent', () => {
       ['discord-binding-ack', { chat_sandboxed: false, allow_unrestricted: false }, false],
       ['discord-binding-inbound', { inbound_enabled: true }, true],
       ['discord-binding-agents', { answer_agents: true }, true],
+      ['discord-binding-post-without-asking', { post_without_asking: true }, true],
     ] as const)('puts %s back and says why when the save fails', async (testId, fields, saved) => {
       const fixture = await create([{ ...binding, ...fields }]);
       discord['updateBinding'].mockReturnValue(
@@ -312,6 +315,16 @@ describe('DiscordTabComponent', () => {
     box.dispatchEvent(new Event('change'));
     await settle();
     expect(discord['updateBinding']).toHaveBeenCalledWith('b1', { answer_agents: true });
+  });
+
+  it('lets agents post without asking only once the owner turns it on', async () => {
+    const fixture = await create();
+    const box = (fixture.nativeElement as HTMLElement).querySelector('[data-testid=discord-binding-post-without-asking]') as HTMLInputElement;
+    expect(box.checked).toBe(false);
+    box.checked = true;
+    box.dispatchEvent(new Event('change'));
+    await settle();
+    expect(discord['updateBinding']).toHaveBeenCalledWith('b1', { post_without_asking: true });
   });
 
   describe('empty allow list', () => {

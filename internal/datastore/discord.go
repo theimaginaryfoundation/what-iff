@@ -241,6 +241,7 @@ func (d *Datastore) CreateDiscordBinding(ctx context.Context, userID, botID uuid
 		SetAnswerAgents(in.AnswerAgents).
 		SetAnswerName(in.AnswerName).
 		SetAllowUnrestricted(in.AllowUnrestricted).
+		SetPostWithoutAsking(in.PostWithoutAsking).
 		Save(ctx)
 	if err != nil {
 		if ent.IsConstraintError(err) {
@@ -561,6 +562,9 @@ func (d *Datastore) patchDiscordBinding(ctx context.Context, id uuid.UUID, p mod
 	}
 	if p.AllowUnrestricted != nil {
 		upd.SetAllowUnrestricted(*p.AllowUnrestricted)
+	}
+	if p.PostWithoutAsking != nil {
+		upd.SetPostWithoutAsking(*p.PostWithoutAsking)
 	}
 	if p.Status != nil {
 		upd.SetStatus(discordbinding.Status(*p.Status))
@@ -1187,6 +1191,7 @@ func discordBindingModel(r *ent.DiscordBinding, botID uuid.UUID) *models.Discord
 		AnswerAgents:      r.AnswerAgents,
 		AnswerName:        r.AnswerName,
 		AllowUnrestricted: r.AllowUnrestricted,
+		PostWithoutAsking: r.PostWithoutAsking,
 		Status:            models.DiscordBindingStatus(r.Status),
 		LastError:         r.LastError,
 		LastActivityAt:    r.LastActivityAt,

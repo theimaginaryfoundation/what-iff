@@ -87,6 +87,10 @@ You can chat in the relay thread yourself, too. Normally those replies stay in t
 
 You can also just ask: in any of that personality's threads, say something like "post that to #general" and it will post its reply to that channel, exactly as written. (From a sandboxed or relay thread, it can only post to that thread's own channels.)
 
+Because the channel's relay thread is sandboxed and yours isn't, WhatIff checks with you first: an [approval card](approvals-and-questions.md#approvals) names the channel, and nothing is posted unless you select **Approve**. The card comes before the reply is written, so it can't show you the text. If you'd rather your personality posted there on its own, tick **Agents may post here without asking** on the channel ([below](#who-can-tag)). Scheduled jobs, webhooks and other runs nobody is watching can post to a sandboxed channel only with that switch on.
+
+Don't want it posting from a particular thread at all? Untick **Post To Discord** in that thread's **Tools** tab. It's listed there once the personality has a channel connected.
+
 ### <a id="who-can-tag"></a>5. Who can tag it, and when
 
 Each connected channel appears on the bot's card with its status and a few handy controls.
@@ -98,6 +102,7 @@ Each connected channel appears on the bot's card with its status and a few handy
 - **Answer when tagged**, when unticked, turns the channel into "post only": your personality can still post there from the app, but it won't answer tags.
 - **Answer to its name** is off by default, and shows up only for bots with Message Content switched on. Tick it and a message that says your personality's name, the bot's Discord username or its nickname in that server is answered like a tag. It has to be the whole word: "hey Vix" counts, "Vixen" doesn't. (In languages written without spaces, like Japanese or Chinese, the name needs a space or punctuation next to it.) A name of two or more words has to be said in full: a personality called "Ada Lovelace" answers to that, not to "Ada". To have it answer to a first name, give the bot that name as its nickname in the server. Every answer is a reply on your account, so think twice in a busy channel or with a common name.
 - **Answer other bots** is off by default. Tick it if you want another bot (another personality, say) to be able to tag yours. Bots can only tag it a few times in a row before a person has to speak again.
+- **Agents may post here without asking** is off by default. Tick it to let your personality post to this channel from its other threads, and from scheduled jobs, without asking you first. It only matters while the relay thread is sandboxed, and it stays as you set it if you move the channel to another thread.
 - **Open relay thread** jumps to the conversation. **Move to another thread** continues the channel's conversation in a different thread (a new sandboxed one is the default); the old thread stays in your list.
 
 ### 6. What your personality learns from Discord

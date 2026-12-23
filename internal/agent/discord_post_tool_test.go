@@ -15,6 +15,7 @@ type fakeDiscordToolStore struct {
 	bindings []models.DiscordBinding
 	pending  []uuid.UUID
 	external bool // the chat is another relay's thread
+	fakeRelayChats
 }
 
 func (f *fakeDiscordToolStore) IsExternalRelayChat(_ context.Context, _, chatID uuid.UUID) (bool, error) {
@@ -59,9 +60,7 @@ func TestDiscordToolIsInTheCatalog(t *testing.T) {
 		names[d.Spec.Name] = true
 	}
 	assert.True(t, names[discordPostToolName])
-
-	handlers := extraToolHandlersForChat(&Agent{}, testChat())
-	assert.Contains(t, handlers, discordPostToolName)
+	assert.True(t, tools.ToolRequiresApproval(discordPostToolName), "its calls run through the approval gate")
 }
 
 func TestDiscordToolIsDisabledWithoutChannels(t *testing.T) {
@@ -287,4 +286,14 @@ func TestLooseChannel(t *testing.T) {
 	assert.Equal(t, "agentspeakeasy", looseChannel("#🤖・Agent-Speakeasy"))
 	assert.Equal(t, "café2", looseChannel(" Café 2 "))
 	assert.Equal(t, "", looseChannel("・🤖"))
+}
+
+// discordPost resolves the channel and marks the reply, without the approval gate (tested in
+// relay_post_approval_test.go).
+func discordPost(ctx context.Context, store discordToolStore, chat *models.Chat, input []byte) (string, error) {
+	target, err := resolveDiscordPost(ctx, store, chat, input)
+	if err != nil {
+		return "", err
+	}
+	return target.post(ctx)
 }

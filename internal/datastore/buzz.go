@@ -449,6 +449,7 @@ func (d *Datastore) CreateBuzzBinding(ctx context.Context, userID, communityID u
 		SetDenyPubkeys(nonNilStrings(in.DenyPubKeys)).
 		SetAnswerAgents(in.AnswerAgents).
 		SetAllowUnrestricted(in.AllowUnrestricted).
+		SetPostWithoutAsking(in.PostWithoutAsking).
 		Save(ctx)
 	if err != nil {
 		if ent.IsConstraintError(err) {
@@ -590,6 +591,9 @@ func (d *Datastore) patchBuzzBinding(ctx context.Context, id uuid.UUID, p models
 	}
 	if p.AllowUnrestricted != nil {
 		upd.SetAllowUnrestricted(*p.AllowUnrestricted)
+	}
+	if p.PostWithoutAsking != nil {
+		upd.SetPostWithoutAsking(*p.PostWithoutAsking)
 	}
 	if p.Status != nil {
 		upd.SetStatus(buzzbinding.Status(*p.Status))
@@ -1159,6 +1163,7 @@ func buzzBindingModel(r *ent.BuzzBinding, communityID uuid.UUID) *models.BuzzBin
 		DenyPubKeys:       nonNilStrings(r.DenyPubkeys),
 		AnswerAgents:      r.AnswerAgents,
 		AllowUnrestricted: r.AllowUnrestricted,
+		PostWithoutAsking: r.PostWithoutAsking,
 		Status:            models.BuzzBindingStatus(r.Status),
 		LastError:         r.LastError,
 		LastActivityAt:    r.LastActivityAt,

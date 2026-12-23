@@ -29,7 +29,7 @@ var buzzPostToolSpec = tools.FunctionToolSpec{
 	Description: "Post the reply you are writing now to a connected Buzz channel. " +
 		"Call it when the user asks you to post, share or send your reply to Buzz. " +
 		"It takes no text: after the call, finish your reply normally, and that reply is posted to the channel exactly as you write it. " +
-		"Only channels listed in your instructions can be used.",
+		"Only channels listed in your instructions can be used. The user may be asked to approve the post before you go on.",
 	Properties: map[string]interface{}{
 		"channel": map[string]interface{}{
 			"type":        "string",
@@ -44,6 +44,7 @@ type buzzToolStore interface {
 	ListBuzzBindingsForPersonality(ctx context.Context, userID, personalityID uuid.UUID) ([]models.BuzzBinding, error)
 	SetBuzzPendingPost(ctx context.Context, userID, bindingID, chatID uuid.UUID, source models.BuzzPendingPostSource) error
 	IsExternalRelayChat(ctx context.Context, userID, chatID uuid.UUID) (bool, error)
+	relayChatStore
 }
 
 // buzzRelayOn is whether the operator switched the relay on (buzzrelay.Enabled); tests
@@ -79,22 +80,10 @@ func init() {
 			// its own channel.
 			SandboxPolicy:  tools.SandboxAllowed,
 			UserToggleable: false,
+			Group:          tools.ToolGroupActivities,
+			// The gate asks only for another thread's sandboxed channel (relay_post_approval.go).
+			RequiresApproval: true,
 		})
-	}
-
-	prevHandlers := extraToolHandlersForChat
-	extraToolHandlersForChat = func(a *Agent, chat *models.Chat) map[string]ExtraToolHandler {
-		handlers := map[string]ExtraToolHandler{}
-		if prevHandlers != nil {
-			for k, v := range prevHandlers(a, chat) {
-				handlers[k] = v
-			}
-		}
-		handlers[buzzPostToolName] = func(ctx context.Context, input []byte) (string, []*models.FileAttachment, error) {
-			out, err := buzzPost(ctx, buzzToolStoreFor(a), chat, input)
-			return out, nil, err
-		}
-		return handlers
 	}
 
 	prevDisabled := additionalDisabledToolsForChat
@@ -207,16 +196,17 @@ func buzzDeveloperContext(bindings []models.BuzzBinding, chat *models.Chat, tool
 	return b.String()
 }
 
-func buzzPost(ctx context.Context, store buzzToolStore, chat *models.Chat, input []byte) (string, error) {
+// resolveBuzzPost finds the channel a post_to_buzz call names.
+func resolveBuzzPost(ctx context.Context, store buzzToolStore, chat *models.Chat, input []byte) (relayPostTarget, error) {
 	var args struct {
 		Channel string `json:"channel"`
 	}
 	if err := json.Unmarshal(input, &args); err != nil || strings.TrimSpace(args.Channel) == "" {
-		return "", fmt.Errorf("post_to_buzz needs a channel")
+		return relayPostTarget{}, fmt.Errorf("post_to_buzz needs a channel")
 	}
 	bindings := buzzChannelsFor(ctx, store, chat)
 	if len(bindings) == 0 {
-		return "", fmt.Errorf("this persona has no connected Buzz channels")
+		return relayPostTarget{}, fmt.Errorf("this persona has no connected Buzz channels")
 	}
 	ls := buzzLabels(bindings)
 	want := normalizeChannel(args.Channel)
@@ -236,16 +226,19 @@ func buzzPost(ctx context.Context, store buzzToolStore, chat *models.Chat, input
 	switch len(match) {
 	case 0:
 		if chat.IsSandboxed() {
-			return "", fmt.Errorf("this is a sandboxed thread, so it can only post to its own Buzz channel (%s); %q is not available", strings.Join(ls, ", "), args.Channel)
+			return relayPostTarget{}, fmt.Errorf("this is a sandboxed thread, so it can only post to its own Buzz channel (%s); %q is not available", strings.Join(ls, ", "), args.Channel)
 		}
-		return "", fmt.Errorf("unknown channel %q; use one of: %s", args.Channel, strings.Join(ls, ", "))
+		return relayPostTarget{}, fmt.Errorf("unknown channel %q; use one of: %s", args.Channel, strings.Join(ls, ", "))
 	case 1:
 	default:
-		return "", fmt.Errorf("%q matches more than one channel; use one of: %s", args.Channel, strings.Join(ls, ", "))
+		return relayPostTarget{}, fmt.Errorf("%q matches more than one channel; use one of: %s", args.Channel, strings.Join(ls, ", "))
 	}
 	b := bindings[match[0]]
-	if err := store.SetBuzzPendingPost(ctx, chat.UserID, b.ID, chat.ID, models.BuzzPostFromTool); err != nil {
-		return "", fmt.Errorf("could not schedule the post: %w", err)
-	}
-	return relayPostResult(buzzPostToolName, ls[match[0]]+" on Buzz"), nil
+	return relayPostTarget{
+		toolName: buzzPostToolName, platform: relayPostPlatforms[buzzPostToolName], label: ls[match[0]],
+		bindingID: b.ID, chatID: b.ChatID, withoutAsking: b.PostWithoutAsking,
+		schedule: func(ctx context.Context) error {
+			return store.SetBuzzPendingPost(ctx, chat.UserID, b.ID, chat.ID, models.BuzzPostFromTool)
+		},
+	}, nil
 }

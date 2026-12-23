@@ -21,6 +21,7 @@ const channel = {
   answer_agents: false,
   answer_name: false,
   allow_unrestricted: false,
+  post_without_asking: false,
   chat_sandboxed: true,
   status: 'active',
   created_at: '2026-12-01T18:00:00Z',

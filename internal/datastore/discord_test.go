@@ -50,6 +50,7 @@ func createDiscordTestTables(t *testing.T, db *sql.DB) {
 			answer_agents bool NOT NULL DEFAULT false,
 			answer_name bool NOT NULL DEFAULT false,
 			allow_unrestricted bool NOT NULL DEFAULT false,
+			post_without_asking bool NOT NULL DEFAULT false,
 			status text NOT NULL DEFAULT 'active',
 			last_error text,
 			last_activity_at datetime,

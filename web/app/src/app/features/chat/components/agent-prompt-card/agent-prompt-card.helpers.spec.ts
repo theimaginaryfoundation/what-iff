@@ -137,6 +137,9 @@ describe('agent prompt card helpers', () => {
     expect(enforcedApprovalNote('update_personality')).toBe('WhatIff will always ask you before updating a personality.');
     expect(enforcedApprovalNote('create_personality')).toBe('WhatIff will always ask you before creating a personality.');
     expect(enforcedApprovalNote('enable_connectors')).toContain('unless you let agents turn it on without asking');
+    for (const tool of ['post_to_discord', 'post_to_slack', 'post_to_buzz']) {
+      expect(enforcedApprovalNote(tool)).toContain('Agents may post here without asking');
+    }
     expect(enforcedApprovalNote(undefined)).toBe('WhatIff will always ask you before this runs.');
   });
 });

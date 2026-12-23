@@ -24,6 +24,7 @@ import {
   needsRelayAcknowledgement,
 } from './discord.service';
 import { DiscordDmLinkComponent } from './discord-dm-link.component';
+import { RELAY_POST_WITHOUT_ASKING_HINT } from '../relay/relay-copy';
 import { RelayBindingThreadComponent, RelayThreadMove } from '../relay/relay-binding-thread.component';
 import { RelayIdChipsComponent } from '../relay/relay-id-chips.component';
 import { CheckboxComponent } from '../../shared/ui/checkbox/checkbox.component';
@@ -334,6 +335,17 @@ interface AccessDraft {
                       />
                       Answer other bots
                     </label>
+                    <label
+                      class="inline-flex items-center gap-2 text-xs text-gray-700 dark:text-gray-300"
+                      [title]="postWithoutAskingHint"
+                    >
+                      <ui-checkbox
+                        [checked]="b.post_without_asking"
+                        (change)="setPostWithoutAsking(b, $any($event.target))"
+                        testId="discord-binding-post-without-asking"
+                      />
+                      Agents may post here without asking
+                    </label>
                     @if (bot.message_content) {
                       <label
                         class="inline-flex items-center gap-2 text-xs text-gray-700 dark:text-gray-300"
@@ -523,6 +535,7 @@ export class DiscordTabComponent implements OnInit {
   private readonly chats = inject(ChatService);
 
   readonly unrestrictedWarning = UNRESTRICTED_WARNING;
+  readonly postWithoutAskingHint = RELAY_POST_WITHOUT_ASKING_HINT;
   readonly userIds = DISCORD_USER_IDS;
   readonly emptyAllowNote = EMPTY_ALLOW_NOTE;
 
@@ -771,6 +784,15 @@ export class DiscordTabComponent implements OnInit {
     await saveCheckbox(box, on =>
       this.run(
         async () => this.replaceBinding(await firstValueFrom(this.discord.updateBinding(b.id, { answer_agents: on }))),
+        'Could not update the channel.',
+      ),
+    );
+  }
+
+  async setPostWithoutAsking(b: DiscordBinding, box: HTMLInputElement): Promise<void> {
+    await saveCheckbox(box, on =>
+      this.run(
+        async () => this.replaceBinding(await firstValueFrom(this.discord.updateBinding(b.id, { post_without_asking: on }))),
         'Could not update the channel.',
       ),
     );

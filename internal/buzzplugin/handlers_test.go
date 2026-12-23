@@ -155,6 +155,9 @@ func (f *fakeStore) UpdateBuzzBinding(_ context.Context, user, id uuid.UUID, p m
 	if p.AllowUnrestricted != nil {
 		b.AllowUnrestricted = *p.AllowUnrestricted
 	}
+	if p.PostWithoutAsking != nil {
+		b.PostWithoutAsking = *p.PostWithoutAsking
+	}
 	if p.Status != nil {
 		b.Status = *p.Status
 	}
@@ -171,7 +174,7 @@ func (f *fakeStore) UpdateBuzzBinding(_ context.Context, user, id uuid.UUID, p m
 
 func (f *fakeStore) CreateBuzzBinding(_ context.Context, _ uuid.UUID, communityID uuid.UUID, in models.BuzzBindingCreate) (*models.BuzzBinding, error) {
 	b := &models.BuzzBinding{ID: uuid.New(), CommunityID: communityID, ChatID: in.ChatID, ChannelID: in.ChannelID, ChannelName: in.ChannelName,
-		InboundEnabled: in.InboundEnabled, AllowPubKeys: in.AllowPubKeys, DenyPubKeys: in.DenyPubKeys, AllowUnrestricted: in.AllowUnrestricted, Status: models.BuzzBindingActive}
+		InboundEnabled: in.InboundEnabled, AllowPubKeys: in.AllowPubKeys, DenyPubKeys: in.DenyPubKeys, AllowUnrestricted: in.AllowUnrestricted, PostWithoutAsking: in.PostWithoutAsking, Status: models.BuzzBindingActive}
 	f.bindings[b.ID] = b
 	return b, nil
 }
@@ -409,4 +412,26 @@ func TestAnotherAccountsRowsAreNotFound(t *testing.T) {
 	r.user = uuid.New()
 	code, _ := r.do(http.MethodPost, "/buzz/agents/"+r.agentID.String()+"/communities", map[string]any{"relay_url": "acme.example"})
 	assert.Equal(t, http.StatusNotFound, code)
+}
+
+// "Agents may post here without asking" is off until set, and about the channel, not the thread, so
+// a move keeps it.
+func TestPostWithoutAskingIsOffUntilSetAndKeptByAMove(t *testing.T) {
+	r := newRig(t)
+	r.createAgent()
+	r.relay.member = true
+	_, comm := r.do(http.MethodPost, "/buzz/agents/"+r.agentID.String()+"/communities", map[string]any{"relay_url": "acme.example"})
+	code, out := r.do(http.MethodPost, "/buzz/bindings", map[string]any{"community_id": comm["id"], "channel_id": "c1"})
+	require.Equal(t, http.StatusCreated, code, out)
+	assert.Equal(t, false, out["post_without_asking"])
+	path := "/buzz/bindings/" + out["id"].(string)
+	code, out = r.do(http.MethodPatch, path, map[string]any{"post_without_asking": true})
+	require.Equal(t, http.StatusOK, code, out)
+	assert.Equal(t, true, out["post_without_asking"])
+
+	target := uuid.New()
+	r.store.chats[target] = &models.Chat{ID: target, ContextScope: models.ContextScopeSandbox}
+	code, out = r.do(http.MethodPatch, path, map[string]any{"chat_id": target})
+	require.Equal(t, http.StatusOK, code, out)
+	assert.Equal(t, true, out["post_without_asking"])
 }

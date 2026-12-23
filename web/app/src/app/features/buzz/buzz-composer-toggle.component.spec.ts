@@ -19,6 +19,7 @@ const binding: BuzzBinding = {
   deny_pubkeys: [],
   answer_agents: false,
   allow_unrestricted: false,
+  post_without_asking: false,
   status: 'active',
   created_at: '',
   updated_at: '',
