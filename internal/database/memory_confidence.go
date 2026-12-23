@@ -35,7 +35,7 @@ func BackfillMemoryConfidence(ctx context.Context, client *ent.Client, logger *z
 	}
 	n, err := res.RowsAffected()
 	if err != nil {
-		return 0, nil
+		return 0, fmt.Errorf("count the memories given a default confidence: %w", err)
 	}
 	if n > 0 && logger != nil {
 		logger.Info("gave memories saved without a confidence the default", zap.Int64("memories", n))

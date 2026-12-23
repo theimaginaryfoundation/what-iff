@@ -144,6 +144,10 @@ func (d *Datastore) PersistMemoryMergeGroup(
 	}
 
 	if survivorMemoryID != nil && *survivorMemoryID != uuid.Nil {
+		if err := lockFoldGroupTx(ctx, tx, userID, *survivorMemoryID, absorbMemoryIDs); err != nil {
+			_ = tx.Rollback()
+			return nil, err
+		}
 		// Lock the survivor for the rest of the transaction so a concurrent user edit or star
 		// cannot land between this read and the fold's write (and be overwritten by it).
 		survivorQuery := tx.Memory.Query().
@@ -706,7 +710,8 @@ func sameString(a, b *string) bool {
 
 // absorbedMemoryTraitsTx returns what the survivor takes from the memories a fold is about to
 // absorb: the origin (provenance and speaker) of each, and the highest confidence among them. It
-// reads the user's own rows in ids, never the survivor.
+// reads the user's own rows in ids, never the survivor. The caller holds their locks
+// (lockAbsorbableMemoriesTx), so no edit can raise a confidence between this read and the retire.
 func absorbedMemoryTraitsTx(ctx context.Context, tx *ent.Tx, userID, survivorID uuid.UUID, ids []uuid.UUID) (origins []models.MemoryOrigin, confidence float64, err error) {
 	if len(ids) == 0 {
 		return nil, 0, nil
@@ -728,6 +733,24 @@ func absorbedMemoryTraitsTx(ctx context.Context, tx *ent.Tx, userID, survivorID 
 		origins = append(origins, models.OriginFrom(models.MemoryProvenance(row.Provenance), row.SourceSpeaker, row.SourcePlatform))
 	}
 	return origins, confidence, nil
+}
+
+// lockFoldGroupTx locks a fold's survivor and other members in ID order, before anything locks them
+// one by one. Two transactions over the same memories (merges that chose different survivors, or a
+// merge and an undo) then wait for each other instead of deadlocking.
+func lockFoldGroupTx(ctx context.Context, tx *ent.Tx, userID, survivorID uuid.UUID, others []uuid.UUID) error {
+	if len(others) == 0 {
+		return nil // one row has no order
+	}
+	query := tx.Memory.Query().
+		Where(
+			memory.IDIn(append([]uuid.UUID{survivorID}, others...)...),
+			memory.HasOwnerWith(user.ID(userID)),
+		).
+		Order(memory.ByID())
+	query.Modify(lockRowsForUpdate)
+	_, err := query.IDs(ctx)
+	return err
 }
 
 // lockAbsorbableMemoriesTx locks the memories a fold is about to absorb for the rest of the
@@ -1172,6 +1195,19 @@ func (d *Datastore) undoFoldLiveMerge(ctx context.Context, tx *ent.Tx, userID uu
 	snap := event.Snapshot
 	if snap == nil {
 		return fmt.Errorf("merge event missing undo snapshot")
+	}
+
+	var others []uuid.UUID
+	for _, member := range snap.AbsorbedMembers {
+		others = append(others, member.MemoryID)
+	}
+	for _, member := range event.SourceMembers { // where a legacy event keeps them
+		if member.MemoryID != nil {
+			others = append(others, *member.MemoryID)
+		}
+	}
+	if err := lockFoldGroupTx(ctx, tx, userID, event.SurvivorMemoryID, others); err != nil {
+		return err
 	}
 
 	survivorQuery := tx.Memory.Query().

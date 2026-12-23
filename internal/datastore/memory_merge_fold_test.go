@@ -3,12 +3,14 @@ package datastore
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 	"time"
 
 	"entgo.io/ent/dialect"
 	entsql "entgo.io/ent/dialect/sql"
+	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"github.com/theimaginaryfoundation/what-iff/ent"
@@ -406,6 +408,44 @@ func TestLockRowsForUpdate_PostgresOnly(t *testing.T) {
 		query, _ := sel.Query()
 		require.Equal(t, tc.want, strings.Contains(query, "FOR UPDATE"), "%s: %s", tc.dialect, query)
 	}
+}
+
+// Two merges over the same memories must take their row locks in the same order, whichever memory
+// each one keeps. So a fold and its undo lock the whole group by ID before they read any of it.
+func TestFoldAndUndo_LockTheGroupInIDOrderFirst(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	require.NoError(t, err)
+	client := ent.NewClient(ent.Driver(entsql.OpenDB(dialect.Postgres, db)))
+	t.Cleanup(func() { _ = client.Close() })
+	ds := &Datastore{dbClient: client}
+	ctx := context.Background()
+	userID, survivorID, absorbedID := uuid.New(), uuid.New(), uuid.New()
+	stop := errors.New("stop after the lock")
+	expectLock := func() {
+		mock.ExpectBegin()
+		mock.ExpectQuery(`^SELECT "memories"\."id" FROM "memories" WHERE .* ORDER BY "memories"\."id" FOR UPDATE$`).
+			WithArgs(survivorID, absorbedID, userID).
+			WillReturnError(stop)
+		mock.ExpectRollback()
+	}
+
+	expectLock()
+	_, err = ds.PersistMemoryMergeGroup(ctx, userID, uuid.New(), foldTestGroup("canonical"), 2, &survivorID, []uuid.UUID{absorbedID}, nil, uuid.Nil, nil, nil)
+	require.ErrorIs(t, err, stop)
+
+	for name, event := range map[string]*ent.MemoryMergeEvent{
+		"current": {SurvivorMemoryID: survivorID, Snapshot: &entschema.MemoryMergeUndoSnapshot{
+			AbsorbedMembers: []entschema.MemoryMergeAbsorbedMember{{MemoryID: absorbedID}}}},
+		"legacy": {SurvivorMemoryID: survivorID, Snapshot: &entschema.MemoryMergeUndoSnapshot{},
+			SourceMembers: []entschema.MemoryMergeSourceMember{{MemoryID: &absorbedID}, {IsNew: true}}},
+	} {
+		expectLock()
+		tx, err := client.Tx(ctx)
+		require.NoError(t, err, name)
+		require.ErrorIs(t, ds.undoFoldLiveMerge(ctx, tx, userID, event), stop, name)
+		require.NoError(t, tx.Rollback(), name)
+	}
+	require.NoError(t, mock.ExpectationsWereMet())
 }
 
 // insertDuplicateFoldTestEmbedding gives a memory a second embedding row, a data bug the schema
