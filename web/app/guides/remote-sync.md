@@ -59,7 +59,7 @@ Your server also needs `TOKEN_ENCRYPTION_SECRET` (the compose stack generates on
 
 Remote sync copies conversations, not the personalities behind them. A personality's prompt is private, and a read token deliberately can't see it. Copied threads are matched to your home personalities **by name**. You can either:
 
-- **Import an export once.** On whatiff.chat, open **Import & Export** and choose **Export** (the download link arrives by email), then import that file on your server. This brings your memories too. Threads that came over in the export are recognized later, so they're continued rather than copied twice.
+- **Import an export once.** On whatiff.chat, open **Import & Export** and choose **Export** (the download link arrives by email), then import that file on your server. This brings your memories, entities, skills, modes and jobs too (jobs come in paused). Threads that came over in the export are recognized later, so they're continued rather than copied twice.
 - **Or just create a personality with the same name.** Make a *Vix* at home and every copied thread written with Vix picks it up straight away.
 
 You can do this before or after the next step. Afterwards, the welcome screen tells you which names your threads are waiting for.
@@ -103,7 +103,7 @@ That's it. From now on, open the app at home and your threads are there.
 | Comes over | Doesn't (yet) |
 | --- | --- |
 | Every thread, active and archived, with its name | Personality prompts and settings (bring them with an export, [step 3](#personas)) |
-| Every message: who said it, what was said and when, plus the thread's running summary | Memories (an export brings them; copied threads build new ones from what you say at home) |
+| Every message: who said it, what was said and when, plus the thread's running summary | Memories and entities (an export brings them; copied threads build new ones from what you say at home) |
 | Which model and personality wrote each reply, as a label | Attachments and images (their names come over, the files don't) |
 | Renames on whatiff.chat, unless you renamed the copy | Tool calls and model reasoning |
 

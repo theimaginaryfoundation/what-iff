@@ -16,6 +16,8 @@ export interface ArchiveContents {
   conversations: ArchiveConversation[];
   /** Whether the export bundles memories (a nested memories.zip). Memories are all-or-nothing. */
   hasMemories: boolean;
+  /** Whether the export has any skills, modes or jobs. They are all-or-nothing too. */
+  hasSetup: boolean;
 }
 
 /**
@@ -57,12 +59,26 @@ export class AccountArchiveService {
     const personalities = await this.readPersonalities(zip, names);
     const conversations = await this.readConversations(zip);
     const hasMemories = names.includes('memories.zip');
+    const hasSetup = await this.hasRows(zip, ['skills.json', 'modes.json', 'jobs.json']);
 
-    if (personalities.length === 0 && conversations.length === 0 && !hasMemories) {
+    if (personalities.length === 0 && conversations.length === 0 && !hasMemories && !hasSetup) {
       throw new Error('That export has no conversations, personalities, or memories to import.');
     }
 
-    return { personalities, conversations, hasMemories };
+    return { personalities, conversations, hasMemories, hasSetup };
+  }
+
+  /** True when any of these entries is a non-empty JSON array. Older exports don't have them. */
+  private async hasRows(zip: JSZip, entries: string[]): Promise<boolean> {
+    for (const name of entries) {
+      try {
+        const rows: unknown = JSON.parse((await zip.files[name]?.async('string')) ?? '[]');
+        if (Array.isArray(rows) && rows.length > 0) return true;
+      } catch {
+        // An unreadable entry isn't offered, like an unreadable personality.
+      }
+    }
+    return false;
   }
 
   private async readPersonalities(zip: JSZip, names: string[]): Promise<ArchivePersonality[]> {

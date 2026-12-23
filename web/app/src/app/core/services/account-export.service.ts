@@ -30,6 +30,10 @@ export interface AccountImportResult {
     skipped_missing_personality_count?: number;
   };
   personalities?: { created: number; skipped: number };
+  entities?: { created: number; skipped: number };
+  skills?: { created: number; skipped: number };
+  modes?: { created: number; skipped: number };
+  jobs?: { created: number; skipped: number };
   warnings?: string[];
 }
 
@@ -43,12 +47,14 @@ export interface AccountImportProgress extends AccountImportResult {
 /**
  * Narrows an account import to chosen items. Sent as a JSON `selection` form field; omitting it
  * imports everything. IDs are the source ids from the export ZIP (personality ids, conversation
- * uuids). Memories are all-or-nothing via includeMemories (an account can carry thousands).
+ * uuids). Memories are all-or-nothing via include_memories (an account can carry thousands), which
+ * covers entities too; include_setup does the same for skills, modes and jobs.
  */
 export interface AccountImportSelection {
   personality_ids: string[];
   conversation_ids: string[];
   include_memories: boolean;
+  include_setup: boolean;
 }
 
 /** One row of the user's import/export activity log. */

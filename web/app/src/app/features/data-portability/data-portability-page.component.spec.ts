@@ -100,14 +100,37 @@ describe('DataPortabilityPageComponent', () => {
     component.selectedPersonalityIds.set(new Set(['personality-1']));
     component.selectedConversationIds.set(new Set(['thread-1']));
     component.includeMemories.set(true);
+    component.includeSetup.set(false);
 
     await component.startSelectedImport();
 
     expect(confirmation.confirm).toHaveBeenCalledWith(
       expect.objectContaining({
-        message: expect.stringContaining('1 personality, 1 thread, and memories'),
+        message: expect.stringContaining('1 personality, 1 thread, and memories and entities'),
       }),
     );
+  });
+
+  it('sends the skills, modes and jobs choice, and lets it be the only one', async () => {
+    const importAccount = vi.fn().mockReturnValue(of({ id: 'job-1' }));
+    Object.assign(accountExport, { importAccount, trackActiveImport: vi.fn() });
+    confirmation.confirm.mockResolvedValue(true);
+    const component = TestBed.createComponent(DataPortabilityPageComponent).componentInstance;
+    (component as any).pendingFile = new File(['zip'], 'account.zip', { type: 'application/zip' });
+    component.includeMemories.set(false);
+    component.includeSetup.set(false);
+    expect(component.nothingSelected()).toBe(true);
+    component.includeSetup.set(true);
+    expect(component.nothingSelected()).toBe(false);
+
+    await component.startSelectedImport();
+
+    expect(importAccount).toHaveBeenCalledWith(expect.any(File), {
+      personality_ids: [],
+      conversation_ids: [],
+      include_memories: false,
+      include_setup: true,
+    });
   });
 
   it('uses the build-specific export delivery copy before confirmation', async () => {

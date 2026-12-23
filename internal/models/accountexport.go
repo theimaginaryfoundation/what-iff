@@ -45,6 +45,10 @@ type AccountImportResult struct {
 	Conversations ImportResult        `json:"conversations"`
 	Memories      MemoryImportResult  `json:"memories"`
 	Personalities SectionImportCounts `json:"personalities"`
+	Entities      SectionImportCounts `json:"entities"`
+	Skills        SectionImportCounts `json:"skills"`
+	Modes         SectionImportCounts `json:"modes"`
+	Jobs          SectionImportCounts `json:"jobs"`
 	Warnings      []string            `json:"warnings,omitempty"`
 }
 
@@ -85,9 +89,12 @@ type AccountActivityEntry struct {
 //
 // A selection that IS present is authoritative: only the listed personalities and conversations
 // are restored (empty list ⇒ none). Memories are all-or-nothing via IncludeMemories, since an
-// account can carry thousands and itemizing them is impractical.
+// account can carry thousands and itemizing them is impractical; entity pages, which are what
+// agents remember too, go with them. IncludeSetup does the same for skills, modes and jobs; a
+// client that predates it leaves them out.
 type AccountImportSelection struct {
 	PersonalityIDs  []uuid.UUID `json:"personality_ids"`
 	ConversationIDs []uuid.UUID `json:"conversation_ids"`
 	IncludeMemories bool        `json:"include_memories"`
+	IncludeSetup    bool        `json:"include_setup"`
 }

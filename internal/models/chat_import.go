@@ -106,9 +106,20 @@ type ImportConversation struct {
 	// by destination personality ID (personalities the import did not map are dropped).
 	SandboxScratchpads map[uuid.UUID]string
 	// TurnSettings restore the thread's reasoning effort and agent loop (ADR 0x026).
-	TurnSettings  TurnSettingValues
+	TurnSettings TurnSettingValues
+	// Archived is whether the thread comes in archived; nil (an export from before it was
+	// recorded) archives a thread that isn't RestoreReady.
+	Archived      *bool
+	VoiceAutoplay *bool
+	ContextDepth  *ContextDepth
+	// ModelID and ActiveMoodID are rows of the target account. The mode is restored only when it
+	// is attached to the thread's personality, as anywhere a mode is set.
+	ModelID       *uuid.UUID
+	ActiveMoodID  *uuid.UUID
 	AccountExport bool
-	RestoreReady  bool
+	// RestoreReady: the thread can be used as it is, with the summary it brings (if any), and
+	// needs none made on first use.
+	RestoreReady bool
 }
 
 // MaxImportTitleLen is the maximum number of runes from a conversation title included in

@@ -16,6 +16,7 @@ import (
 
 	"github.com/theimaginaryfoundation/what-iff/ent/chatmessage"
 	"github.com/theimaginaryfoundation/what-iff/internal/exporter"
+	"github.com/theimaginaryfoundation/what-iff/internal/models"
 )
 
 // newAccountExportTestDatastore is the shared SQLite fixture plus the chat_messages table and chat
@@ -212,4 +213,12 @@ func TestExportMemoriesNestedInOuterZipRoundTrips(t *testing.T) {
 	res, err := dst.ImportMemories(ctx, dstUserID, nr, func(context.Context, string) ([]float32, error) { return []float32{1}, nil })
 	require.NoError(t, err)
 	require.Equal(t, 3, res.ImportedCount)
+}
+
+func TestImportedConfidenceFallsBackToTheDefault(t *testing.T) {
+	high, over, under := 0.9, 1.5, -0.1
+	require.Equal(t, 0.9, importedConfidence(&high))
+	for _, v := range []*float64{nil, &over, &under} {
+		require.Equal(t, models.DefaultMemoryConfidence, importedConfidence(v))
+	}
 }

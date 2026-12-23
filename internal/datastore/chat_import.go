@@ -10,6 +10,8 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/ent"
 	entchat "github.com/theimaginaryfoundation/what-iff/ent/chat"
 	"github.com/theimaginaryfoundation/what-iff/ent/chatmessage"
+	entmood "github.com/theimaginaryfoundation/what-iff/ent/mood"
+	"github.com/theimaginaryfoundation/what-iff/ent/personality"
 	"github.com/theimaginaryfoundation/what-iff/ent/predicate"
 	entuser "github.com/theimaginaryfoundation/what-iff/ent/user"
 	"github.com/theimaginaryfoundation/what-iff/internal/i18n"
@@ -208,7 +210,14 @@ func (d *Datastore) persistImportedConversation(ctx context.Context, tx *ent.Tx,
 		SetCreatedAt(conv.CreatedAt).
 		SetLastMessageTime(lastMsgTime)
 	if conv.AccountExport {
-		create.SetArchived(!conv.RestoreReady).
+		archived := !conv.RestoreReady
+		if conv.Archived != nil {
+			archived = *conv.Archived
+		}
+		create.SetArchived(archived).
+			SetNillableVoiceAutoplay(conv.VoiceAutoplay).
+			SetNillableContextDepth(entContextDepth[entchat.ContextDepth](conv.ContextDepth)).
+			SetNillableModelID(conv.ModelID).
 			SetIsAutoMood(conv.IsAutoMood).
 			SetIsFavorite(conv.IsFavorite)
 		if conv.ContextScope != "" {
@@ -226,6 +235,24 @@ func (d *Datastore) persistImportedConversation(ctx context.Context, tx *ent.Tx,
 		}
 		if conv.PersonalityID != nil {
 			create.SetPersonalityID(*conv.PersonalityID)
+			if conv.ActiveMoodID != nil {
+				attached, err := tx.Mood.Query().
+					Where(
+						entmood.ID(*conv.ActiveMoodID),
+						entmood.HasOwnerWith(entuser.ID(userID)),
+						entmood.HasPersonalitiesWith(personality.ID(*conv.PersonalityID)),
+					).
+					Exist(ctx)
+				if err != nil {
+					rollback()
+					d.logger.Error("chat import: mode check failed", zap.String("title", conv.Title), zap.Error(err))
+					result.Errors = append(result.Errors, fmt.Sprintf("conversation %q: database error reading its mode", models.TruncateImportTitle(conv.Title)))
+					return false
+				}
+				if attached {
+					create.SetActiveMoodID(*conv.ActiveMoodID)
+				}
+			}
 		}
 		if conv.DisabledTools != nil {
 			create.SetDisabledTools(conv.DisabledTools)
@@ -259,7 +286,20 @@ func (d *Datastore) persistImportedConversation(ctx context.Context, tx *ent.Tx,
 				SetOrigin(chatmessage.Origin(msg.Origin)).
 				SetReadStatus(chatmessage.ReadStatusRead).
 				SetSentAt(msg.SentAt).
-				SetChatID(entChat.ID)
+				SetChatID(entChat.ID).
+				SetNillableGenerationMoodID(msg.GenerationMoodID).
+				SetFinalRoundOffset(msg.FinalRoundOffset).
+				SetPreambleCommentary(msg.PreambleCommentary).
+				SetBookmarked(msg.Bookmarked)
+			if msg.GenerationModel != "" {
+				c.SetGenerationModel(msg.GenerationModel)
+			}
+			if msg.GenerationPersonality != "" {
+				c.SetGenerationPersonality(msg.GenerationPersonality)
+			}
+			if msg.ExcludeFromMemory {
+				c.SetExcludeFromMemory(true)
+			}
 		}).Save(ctx)
 		if err != nil {
 			rollback()

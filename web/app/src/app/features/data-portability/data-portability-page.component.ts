@@ -29,7 +29,8 @@ type ImportPhase = 'idle' | 'inspecting' | 'review' | 'queued' | 'uploading' | '
 /**
  * The unified Import & Export ("your data") screen. Account export + restore-from-export, promoted
  * from /experimental, with durable structured result reporting and an itemized selection ledger for
- * restores (choose which personalities and threads to bring in; memories are a single toggle). An
+ * restores (choose which personalities and threads to bring in; memories with entities, and skills with
+ * modes and jobs, are one toggle each). An
  * active account-import job is restored from session storage when the page is recreated.
  */
 @Component({
@@ -77,10 +78,16 @@ export class DataPortabilityPageComponent {
   readonly selectedPersonalityIds = signal<Set<string>>(new Set());
   readonly selectedConversationIds = signal<Set<string>>(new Set());
   readonly includeMemories = signal(true);
+  /** Skills, modes and jobs, brought in together. */
+  readonly includeSetup = signal(true);
   private pendingFile: File | null = null;
 
   readonly nothingSelected = computed(
-    () => this.selectedPersonalityIds().size === 0 && this.selectedConversationIds().size === 0 && !this.includeMemories(),
+    () =>
+      this.selectedPersonalityIds().size === 0 &&
+      this.selectedConversationIds().size === 0 &&
+      !this.includeMemories() &&
+      !this.includeSetup(),
   );
 
   // --- Memories from a spreadsheet (the Memory Manager's CSV import) ---
@@ -190,6 +197,7 @@ export class DataPortabilityPageComponent {
       this.selectedPersonalityIds.set(new Set(contents.personalities.map(p => p.id)));
       this.selectedConversationIds.set(new Set(contents.conversations.map(c => c.id)));
       this.includeMemories.set(contents.hasMemories);
+      this.includeSetup.set(contents.hasSetup);
       this.importPhase.set('review');
       this.importMessage.set(null);
     } catch (error) {
@@ -231,12 +239,14 @@ export class DataPortabilityPageComponent {
     const personalityIds = [...this.selectedPersonalityIds()];
     const conversationIds = [...this.selectedConversationIds()];
     const includeMemories = this.includeMemories();
+    const includeSetup = this.includeSetup();
 
     const parts = [
       `${personalityIds.length} personalit${personalityIds.length === 1 ? 'y' : 'ies'}`,
       `${conversationIds.length} thread${conversationIds.length === 1 ? '' : 's'}`,
     ];
-    if (includeMemories) parts.push('memories');
+    if (includeMemories) parts.push('memories and entities');
+    if (includeSetup) parts.push('skills, modes and jobs');
     const confirmed = await this.confirmationService.confirm({
       title: 'Import selected data?',
       message: `This adds ${formatList(parts)} to this account. Existing matching items are skipped; nothing here is deleted.`,
@@ -249,6 +259,7 @@ export class DataPortabilityPageComponent {
       personality_ids: personalityIds,
       conversation_ids: conversationIds,
       include_memories: includeMemories,
+      include_setup: includeSetup,
     };
 
     this.importing.set(true);
@@ -351,6 +362,7 @@ export class DataPortabilityPageComponent {
     this.selectedPersonalityIds.set(new Set());
     this.selectedConversationIds.set(new Set());
     this.includeMemories.set(true);
+    this.includeSetup.set(true);
     this.pendingFile = null;
   }
 

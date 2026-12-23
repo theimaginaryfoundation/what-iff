@@ -10,6 +10,7 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/ent/chatmessage"
 	entjob "github.com/theimaginaryfoundation/what-iff/ent/job"
 	entmemory "github.com/theimaginaryfoundation/what-iff/ent/memory"
+	entmood "github.com/theimaginaryfoundation/what-iff/ent/mood"
 	"github.com/theimaginaryfoundation/what-iff/ent/personality"
 	entsandboxscratchpad "github.com/theimaginaryfoundation/what-iff/ent/sandboxscratchpad"
 	"github.com/theimaginaryfoundation/what-iff/ent/user"
@@ -86,6 +87,8 @@ func (d *Datastore) ForEachExportConversation(ctx context.Context, userID uuid.U
 		}
 		chats, err := query.
 			WithPersonality().
+			WithModel().
+			WithActiveMood(selectMoodID).
 			Order(ent.Asc(entchat.FieldCreatedAt), ent.Asc(entchat.FieldID)).
 			Limit(accountExportBatchSize).
 			All(ctx)
@@ -110,6 +113,9 @@ func (d *Datastore) ForEachExportConversation(ctx context.Context, userID uuid.U
 		hasCursor = true
 	}
 }
+
+// selectMoodID loads only a mode's id: its portrait is stored on the row.
+func selectMoodID(q *ent.MoodQuery) { q.Select(entmood.FieldID) }
 
 // exportConversationInput loads one chat's messages and projects it for export.
 func (d *Datastore) exportConversationInput(ctx context.Context, c *ent.Chat) (exporter.ConversationInput, error) {
@@ -143,6 +149,7 @@ func (d *Datastore) exportConversationInput(ctx context.Context, c *ent.Chat) (e
 			)
 		}
 		batch, err := query.
+			WithGenerationMood(selectMoodID).
 			Order(ent.Asc(chatmessage.FieldSentAt), ent.Asc(chatmessage.FieldID)).
 			Limit(accountExportBatchSize).
 			All(ctx)
@@ -157,6 +164,15 @@ func (d *Datastore) exportConversationInput(ctx context.Context, c *ent.Chat) (e
 				Origin: models.MessageOrigin(m.Origin),
 				Text:   m.Message,
 				SentAt: m.SentAt,
+				MessageExtras: exporter.MessageExtras{
+					ExcludeFromMemory:  m.ExcludeFromMemory != nil && *m.ExcludeFromMemory,
+					Bookmarked:         m.Bookmarked,
+					Model:              m.GenerationModel,
+					Personality:        m.GenerationPersonality,
+					ModeID:             moodID(m.Edges.GenerationMood),
+					FinalRoundOffset:   m.FinalRoundOffset,
+					PreambleCommentary: m.PreambleCommentary,
+				},
 			})
 		}
 		last := batch[len(batch)-1]
@@ -184,6 +200,10 @@ func (d *Datastore) exportConversationInput(ctx context.Context, c *ent.Chat) (e
 	}
 
 	effort, loop := turnSettingsFromEnt(c.ReasoningEffort, c.AgentLoop).Strings()
+	modelName := ""
+	if c.Edges.Model != nil {
+		modelName = c.Edges.Model.Name
+	}
 	return exporter.ConversationInput{
 		ID:                         c.ID,
 		Title:                      c.Name,
@@ -201,7 +221,27 @@ func (d *Datastore) exportConversationInput(ctx context.Context, c *ent.Chat) (e
 		ReasoningEffort:            effort,
 		AgentLoop:                  loop,
 		SandboxScratchpads:         sandboxScratchpads,
+		Archived:                   c.Archived,
+		NeedsSummary:               c.Source != "" && c.CheckpointSummary == "" && c.RehydrationState != models.RehydrationStateReady,
+		VoiceAutoplay:              c.VoiceAutoplay,
+		ContextDepth:               contextDepthString(contextDepthFromEnt(c.ContextDepth)),
+		Model:                      modelName,
+		ActiveModeID:               moodID(c.Edges.ActiveMood),
 	}, nil
+}
+
+func moodID(m *ent.Mood) *uuid.UUID {
+	if m == nil {
+		return nil
+	}
+	return &m.ID
+}
+
+func contextDepthString(d *models.ContextDepth) string {
+	if d == nil {
+		return ""
+	}
+	return string(*d)
 }
 
 // ImportedChatIDsByHash returns destination chat IDs for the supplied stable import hashes. It
@@ -230,7 +270,7 @@ func (d *Datastore) ImportedChatIDsByHash(ctx context.Context, userID uuid.UUID,
 }
 
 // ExportPersonalityInputs returns the user's personalities as allowlisted projection inputs
-// (current scratchpad included as its current state; no per-checkpoint history in the MVP).
+// (the scratchpad with its earlier states; images are in the files export).
 func (d *Datastore) ExportPersonalityInputs(ctx context.Context, userID uuid.UUID) ([]exporter.PersonalityInput, error) {
 	rows, err := d.dbClient.Personality.Query().
 		Where(personality.HasUserWith(user.ID(userID))).
@@ -240,8 +280,19 @@ func (d *Datastore) ExportPersonalityInputs(ctx context.Context, userID uuid.UUI
 	if err != nil {
 		return nil, err
 	}
+	var voiceModels []uuid.UUID
+	for _, p := range rows {
+		if p.VoiceModelID != nil {
+			voiceModels = append(voiceModels, *p.VoiceModelID)
+		}
+	}
+	modelNames, err := d.modelNames(ctx, voiceModels)
+	if err != nil {
+		return nil, err
+	}
 	out := make([]exporter.PersonalityInput, 0, len(rows))
 	for _, p := range rows {
+		m := toPersonalityModel(p)
 		in := exporter.PersonalityInput{
 			ID:              p.ID,
 			Name:            p.Name,
@@ -250,6 +301,18 @@ func (d *Datastore) ExportPersonalityInputs(ctx context.Context, userID uuid.UUI
 			AutoPinMemories: p.AutoPinMemories,
 			CreatedAt:       p.CreatedAt,
 			UpdatedAt:       p.UpdatedAt,
+
+			ScratchpadHistory:      p.ScratchpadHistory,
+			ScratchpadUpdatePrompt: p.ScratchpadUpdatePrompt,
+			AccentColor:            m.AccentColor,
+			ThumbnailCircle:        m.ThumbnailCircle,
+			ExpressionsEnabled:     p.ExpressionsEnabled,
+			ImageStyle:             p.ImageStyle,
+			ContextDepth:           contextDepthString(m.ContextDepth),
+		}
+		// A voice whose model row is gone has no name to travel by.
+		if v := m.Voice; v != nil && modelNames[v.ModelID] != "" {
+			in.Voice = &exporter.PersonalityVoice{Model: modelNames[v.ModelID], Voice: v.Voice, Style: v.Style, Autoplay: v.Autoplay}
 		}
 		in.ReasoningEffort, in.AgentLoop = turnSettingsFromEnt(p.ReasoningEffort, p.AgentLoop).Strings()
 		if p.Edges.Card != nil {

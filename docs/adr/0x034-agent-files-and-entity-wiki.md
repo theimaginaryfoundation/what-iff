@@ -177,4 +177,4 @@ The public tools stay basic on purpose.
 - Fuzzy entity matching and entity aliases.
 - Creating entities from the UI, and showing an entity's links back ("what links here").
 - Version history or undo for agent edits, which comes with version history for every save (ADR 0x043).
-- Including entities in account export and import.
+- Including entities in account export and import (done: `entities.json`, deduplicated by key within its scope).

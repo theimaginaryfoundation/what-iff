@@ -26,9 +26,9 @@ export interface ExportDeliveryCopy {
 export class ExportDeliveryService {
   readonly copy: ExportDeliveryCopy = {
     description:
-      'We build a ZIP of your conversations, personalities, and memories and save it to local storage. When it is ready, find its file link in the API logs. Files are stored under LOCAL_FILE_STORE_DIR (default: /tmp/chat-app-files inside the API container).',
+      'We build a ZIP of your conversations, personalities, memories, entities, skills, modes, and jobs and save it to local storage. When it is ready, find its file link in the API logs. Files are stored under LOCAL_FILE_STORE_DIR (default: /tmp/chat-app-files inside the API container).',
     confirmation:
-      'Your account details, conversations, personalities, and memories will be included in the export.\n\nWe’ll save the ZIP to local storage. When it is ready, find its file link in the API logs. Files are stored under LOCAL_FILE_STORE_DIR (default: /tmp/chat-app-files inside the API container).\n\nPreparing your export may take some time.\n\nTo proceed, click “Confirm export” below.',
+      'Your account details, conversations, personalities, memories, entities, skills, modes, and jobs will be included in the export. Connectors, API keys, and share links are not.\n\nWe’ll save the ZIP to local storage. When it is ready, find its file link in the API logs. Files are stored under LOCAL_FILE_STORE_DIR (default: /tmp/chat-app-files inside the API container).\n\nPreparing your export may take some time.\n\nTo proceed, click “Confirm export” below.',
     completed: 'Your export is ready. Find its file link in the API logs.',
     files: {
       description:

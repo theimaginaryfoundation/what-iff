@@ -10158,13 +10158,14 @@ export interface paths {
         put?: never;
         /**
          * Enqueue an account export ZIP import
-         * @description Restores conversations, memories, and personalities from an export ZIP (produced by
-         *     `/account/export`). Additive and id-stripped: conversations dedupe by import hash,
+         * @description Restores conversations, memories, personalities, entity pages, skills, modes and jobs from an
+         *     export ZIP (produced by `/account/export`). Additive and id-stripped: conversations dedupe by import hash,
          *     personalities dedupe by name, and everything is created fresh under the importing user, so an
          *     export loads into any account without key collisions. Whatiff metadata in `conversations.json`
          *     preserves checkpoint context and personality associations; source chat/personality references are
-         *     remapped before memories import. Summarized threads are immediately resumable, while threads
-         *     without a summary remain archived for lazy rehydration. The upload is staged to a temporary
+         *     remapped before memories import. A thread keeps whether it was archived; exports from before that
+         *     was recorded bring threads without a summary in archived, for lazy rehydration. Jobs come in
+         *     paused. Credentials, connectors, share links and approvals are never in an export. The upload is staged to a temporary
          *     file, then restored by a bounded in-process worker. Returns `202` with a Job; poll
          *     `GET /account/import/{id}` until terminal status. Its JSON-encoded `progress` contains phase,
          *     section counts, warnings, and the final result. Memory import requires the server to have an
@@ -10190,11 +10191,13 @@ export interface paths {
                         file: string;
                         /**
                          * @description Optional JSON object narrowing what is restored. Omit to import everything. Shape:
-                         *     `{"personality_ids":["<source-uuid>"],"conversation_ids":["<source-uuid>"],"include_memories":true}`.
+                         *     `{"personality_ids":["<source-uuid>"],"conversation_ids":["<source-uuid>"],"include_memories":true,"include_setup":true}`.
                          *     IDs are the source ids as they appear in the export (personality ids and conversation
                          *     uuids), which the client reads from the ZIP to build its selection ledger. When present
                          *     it is authoritative: only the listed personalities and conversations are restored (an
-                         *     empty list restores none), and memories are all-or-nothing via `include_memories`.
+                         *     empty list restores none), and memories are all-or-nothing via `include_memories`,
+                         *     which covers entity pages too. `include_setup` does the same for skills, modes and
+                         *     jobs, and is false when left out.
                          */
                         selection?: string;
                     };
