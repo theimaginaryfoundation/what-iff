@@ -97,6 +97,40 @@ describe('tool payload helpers', () => {
       expect(input('web_search', 'foxes')).toEqual([{ kind: 'text', text: 'Searched for “foxes”', muted: true }]);
     });
 
+    it('names a source listed by address first and with its title and text later', () => {
+      const cite = (n: number) => `\uE200cite\uE202turn1search${n}\uE201 [wordlim: 100]`;
+      const text = [
+        'Queries: eclipse',
+        'Sources:',
+        '- https://space.example/moon',
+        '- https://space.example/sun_(star)',
+        '- https://nasa.example/next',
+        '',
+        'Results:',
+        `- The moon today (https://space.example/moon)  ${cite(0)} Published: yesterday; Crawled: today; Date: Tue Dec 22 09:21:44 2026 UTC ...`,
+        'The moon is 13 days old. ...',
+        '  * A list item from the page',
+        `- The Sun (star) (https://space.example/sun_(star))  ${cite(1)} Crawled: today; Our star (https://other.example/)`,
+        'More of the page.',
+        '- Next eclipse (https://nasa.example/next)',
+      ].join('\n');
+      expect(list(output('web_search', text))).toEqual([
+        { title: 'The moon today', href: 'https://space.example/moon', meta: ['space.example'], text: 'The moon is 13 days old.' },
+        {
+          title: 'The Sun (star)',
+          href: 'https://space.example/sun_(star)',
+          meta: ['space.example'],
+          text: 'Our star (https://other.example/)',
+        },
+        { title: 'Next eclipse', href: 'https://nasa.example/next', meta: ['nasa.example'] },
+      ]);
+    });
+
+    it('shortens a long text from a source', () => {
+      const [item] = list(output('web_search', `Results:\n- Long (https://a.example/x)  ${'a'.repeat(500)}`));
+      expect(item.text).toBe('a'.repeat(240) + '…');
+    });
+
     it('says what was searched, then the other options', () => {
       const blocks = input('web_search', { query: 'foxes', recency: 'week' });
       expect(blocks[0]).toEqual({ kind: 'text', text: 'Searched for “foxes”', muted: true });
