@@ -27,6 +27,7 @@ import { DiscordDmLinkComponent } from './discord-dm-link.component';
 import { RelayBindingThreadComponent, RelayThreadMove } from '../relay/relay-binding-thread.component';
 import { RelayIdChipsComponent } from '../relay/relay-id-chips.component';
 import { CheckboxComponent } from '../../shared/ui/checkbox/checkbox.component';
+import { DiscordInviteButtonComponent } from './discord-invite-button.component';
 
 /** Per-bot "connect a channel" form state. */
 interface ConnectForm {
@@ -65,6 +66,7 @@ interface AccessDraft {
     FormsModule,
     RouterLink,
     DiscordDmLinkComponent,
+    DiscordInviteButtonComponent,
     RelayBindingThreadComponent,
     RelayIdChipsComponent,
   ],
@@ -177,14 +179,7 @@ interface AccessDraft {
               }
             </div>
             <div class="flex flex-wrap gap-2">
-              <a
-                class="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-indigo-700"
-                [href]="bot.invite_url"
-                target="_blank"
-                rel="noopener"
-              >
-                Invite to a server
-              </a>
+              <app-discord-invite-button [botId]="bot.id" [botName]="bot.bot_username || 'your bot'" [inviteUrl]="bot.invite_url" />
               <button
                 class="rounded-lg border border-gray-300 px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50 dark:border-gray-600 dark:text-gray-200 dark:hover:bg-gray-700"
                 [disabled]="busy()"

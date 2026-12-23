@@ -102,6 +102,34 @@ describe('DiscordComposerToggleComponent', () => {
     expect((fixture.nativeElement.querySelector('input') as HTMLInputElement).checked).toBe(true);
   });
 
+  it('folds many channels behind one line that names every destination', async () => {
+    const names = ['general', 'ask', 'bugs', 'art'];
+    state.bindings = names.map((channel_name, i) => ({ ...binding, id: `b${i}`, channel_name }));
+    const fixture = await create();
+    const summary = fixture.nativeElement.querySelector('[data-testid=discord-composer-toggle-summary]') as HTMLButtonElement;
+    expect(summary.textContent).toContain('4 channels');
+    expect(fixture.nativeElement.querySelector('input')).toBeNull();
+
+    summary.click();
+    fixture.detectChanges();
+    expect(summary.getAttribute('aria-expanded')).toBe('true');
+    const boxes = fixture.nativeElement.querySelectorAll('input[type=checkbox]') as NodeListOf<HTMLInputElement>;
+    expect(boxes.length).toBe(4);
+    for (const i of [1, 3]) {
+      boxes[i].checked = true;
+      boxes[i].dispatchEvent(new Event('change'));
+      await settle();
+    }
+
+    summary.click();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('input')).toBeNull();
+    expect(summary.textContent).toContain('Next reply posts to');
+    expect(summary.textContent).toContain('#ask · Home');
+    expect(summary.textContent).toContain('#art · Home');
+    expect(summary.textContent).not.toContain('#bugs');
+  });
+
   it('puts the box back and says so when the server does not save it', async () => {
     state.pending_binding_ids = ['b1'];
     const fixture = await create();
