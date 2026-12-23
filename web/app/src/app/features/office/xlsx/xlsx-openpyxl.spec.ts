@@ -19,8 +19,8 @@ const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwA
 
 interface Contents {
   chart?: boolean | string;
-  /** Writes the Revenue cells as formulas without results. */
-  formulas?: boolean;
+  /** Writes this many of the Revenue cells as formulas without results. */
+  formulas?: 1 | 2;
   image?: 'oneCell' | 'absolute';
   comment?: boolean;
   table?: boolean;
@@ -50,7 +50,7 @@ async function openpyxlWorkbook(contents: Contents): Promise<ArrayBuffer> {
   const edit = async (path: string, from: string, to: string) => zip.file(path, (await zip.file(path)!.async('string')).replace(from, to));
   if (contents.formulas) {
     await edit('xl/worksheets/sheet1.xml', '<v>12400</v>', '<f>6200*2</f>');
-    await edit('xl/worksheets/sheet1.xml', '<v>9800</v>', '<f>4900*2</f>');
+    if (contents.formulas === 2) await edit('xl/worksheets/sheet1.xml', '<v>9800</v>', '<f>4900*2</f>');
   }
   const sheetRels: [string, string, string][] = [];
   let references = '';
@@ -156,8 +156,13 @@ describe('workbooks written by openpyxl', () => {
   });
 
   it('says a chart has no values rather than drawing it empty', async () => {
-    expect(drawn(await open(await openpyxlWorkbook({ chart: true, formulas: true })))).toContain('Chart 1: no saved values to draw');
+    expect(drawn(await open(await openpyxlWorkbook({ chart: true, formulas: 2 })))).toContain('Chart 1: no saved values to draw');
     expect(drawn(await open(await openpyxlWorkbook({ chart: withoutValues })))).toContain('no saved values to draw');
+  });
+
+  it('says so too when only some of its formulas have no result', async () => {
+    const svg = drawn(await open(await openpyxlWorkbook({ chart: true, formulas: 1 })));
+    expect(svg).toContain('Chart 1: some formulas have no saved result to draw');
   });
 
   it('saves the chart and its anchor as they were, beside an edited cell', async () => {

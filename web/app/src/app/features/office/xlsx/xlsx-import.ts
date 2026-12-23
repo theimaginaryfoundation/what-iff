@@ -154,6 +154,26 @@ function importedCells(workbook: UniverWorkbook): GridReader {
   };
 }
 
+/** Whether a chart uses a formula saved without its result, as openpyxl writes them. */
+function usesUncalculated(spec: ChartSpec, workbook: UniverWorkbook): boolean {
+  return spec.series.some(series =>
+    [series.nameRef, series.categories, series.values].some(ref => {
+      const sheet = ref?.cells && Object.values(workbook.sheets).find(s => s.name === ref.cells?.sheet);
+      if (!sheet || !ref.cells) return false;
+      const { startRow, endRow, startColumn, endColumn } = ref.cells.range;
+      return Object.entries(sheet.cellData).some(
+        ([row, cells]) =>
+          Number(row) >= startRow &&
+          Number(row) <= endRow &&
+          Object.entries(cells).some(
+            ([column, cell]) =>
+              Number(column) >= startColumn && Number(column) <= endColumn && !!(cell.f || cell.si) && (cell.v ?? null) === null,
+          ),
+      );
+    }),
+  );
+}
+
 /** Draws each kept chart as a picture at its anchor, from its cached data or, without any, from the cells. */
 function addPreservedCharts(
   workbook: UniverWorkbook,
@@ -193,13 +213,14 @@ function addPreservedCharts(
       let undrawn = chart.name;
       if (spec && data) {
         const series = firstDrawnSeries(spec, cells);
+        const fromCells = !hasValues(spec.series.map(s => s.cached));
         if (spec.editable) data = chartDataFor(spec, series, theme);
-        else if (!hasValues(spec.series.map(s => s.cached))) data = { ...chartDataFor(spec, series, theme), type: data.type };
-        // Formulas saved without results: an empty chart would look like missing data.
-        if (!hasValues(series)) {
-          data = null;
-          undrawn = `${spec.title || chart.name}: no saved values to draw`;
-        }
+        else if (fromCells) data = { ...chartDataFor(spec, series, theme), type: data.type };
+        // An empty chart, or one without some of its bars, would look like missing data.
+        const title = spec.title || chart.name;
+        if (!hasValues(series)) undrawn = `${title}: no saved values to draw`;
+        else if (fromCells && usesUncalculated(spec, workbook)) undrawn = `${title}: some formulas have no saved result to draw`;
+        if (undrawn !== chart.name) data = null;
       }
       const left = colLeft(chart.from.col) + emuToPx(chart.from.colOff);
       const top = rowTop(chart.from.row) + emuToPx(chart.from.rowOff);
