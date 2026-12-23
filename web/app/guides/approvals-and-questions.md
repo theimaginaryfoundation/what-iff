@@ -21,7 +21,7 @@ Now it can just ask. A small card pops up above your message box with its questi
 While your personality is working on a reply, it can pause and send you one of two things:
 
 - **A question** (or up to four of them), usually with a few choices to pick from. You can always write your own answer instead.
-- **An approval request**: one action it wants to take, with details on what will change and whether it can be undone. You choose **Approve** or **Deny**.
+- **An approval request**: one action it wants to take, with details on what will change and whether it can be undone. You choose **Approve** or **Deny**. When it rewrites something long, like a personality's prompt, the card shows just the lines that change with the changed words highlighted; select **Show N unchanged lines** to read the rest.
 
 Your personality decides when to ask. It's told to check with you before anything you'd want to OK first, like sending something on your behalf, deleting or overwriting your data, spending money or anything hard to undo. It also asks when it needs a decision only you can make. But it's told *not* to pester you: if it can find something out itself, or there's a sensible default, it makes the call and tells you what it chose.
 

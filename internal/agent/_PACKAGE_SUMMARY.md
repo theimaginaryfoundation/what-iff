@@ -590,6 +590,7 @@ Subpackages: `provider/` (model context & SDK mapping), `tools/` (per-tool imple
 - **Mode and skill authoring (`configuration_tools.go`, `configuration_modes.go`, `configuration_skills.go`, `configuration_lookups.go`):** `create_mode`, `update_mode`, `create_skill`, `update_skill` are loadable approval-required tools (ADR 0x042 gate) for attended, non-sandboxed turns.
   Creating a mode or skill, or changing what one holds (name, description, model, a context or instruction edit, detaching a skill, attaching a connector-bearing skill), shows an approval card with a before and after.
   A call that only adds (`context_append`, `add_skills` without connectors, `content_append`) is prepared as `preApproved` and runs without a card, applied to the record as it is at execute.
+  An update's result says `saved` and `approval_required`; `approved` appears only when the user was asked, so an adds-only save never reads as a refusal.
   Gated edits are refused with `status: conflict` when the approved "before" changed meanwhile.
   A new mode takes the turn's model, loop and reasoning effort unless the call names a model; it is attached to the chat's personality and not activated (in auto mode the result points the model at `change_mode`).
   Skill edits never write connectors, allowed tools, scope or files.

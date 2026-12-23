@@ -23,6 +23,7 @@ The one save path for what agents keep (ADR 0x059): store a memory, then file th
 - `Service.Preview` — the plan against the pages as they are now, writing nothing.
 - `Request.Source` (`SourceAgentTool`, `SourceExtraction`) records who saved; the rules are the same for both today.
 - `Outcome` / `Result.Entities` / `Result.Note` — what happened to each page, reported back to the model in the `create_memory` result.
+  `Outcome.Written` is the line put on the page, with its links, so the model can report what it saved.
 
 ## Dependencies
 

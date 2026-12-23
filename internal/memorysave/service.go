@@ -59,6 +59,8 @@ type Outcome struct {
 	Name   string `json:"name"`
 	Action Action `json:"action"`
 	Reason string `json:"reason,omitempty"`
+	// Written is the line put on the page, links included; empty when the page was not changed.
+	Written string `json:"written,omitempty"`
 }
 
 // Result is what a save did.
@@ -229,6 +231,7 @@ func (s *Service) apply(ctx context.Context, req Request, w models.AgentEntityWr
 	case ActionCreate:
 		_, err := s.store.CreateAgentEntity(ctx, req.UserID, w, sub.Name, sub.Body)
 		if err == nil {
+			o.Written = sub.Body
 			return o
 		}
 		if !errors.Is(err, datastore.ErrAgentEntityExists) {
@@ -260,6 +263,7 @@ func (s *Service) appendLine(ctx context.Context, req Request, w models.AgentEnt
 	})
 	switch {
 	case err == nil:
+		o.Written = sub.Body
 		return o
 	case errors.Is(err, errUnchanged):
 		return Outcome{Name: sub.Name, Action: ActionUnchanged, Reason: ReasonAlreadyThere}
