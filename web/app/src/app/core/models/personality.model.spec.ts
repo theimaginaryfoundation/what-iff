@@ -31,6 +31,16 @@ describe('buildPersonalityUpdateRequest', () => {
     expect('reasoning_effort' in change).toBe(false);
   });
 
+  it('leaves the prompt and scratchpad out unless an override names them, so a switch cannot undo newer notes', () => {
+    const request = buildPersonalityUpdateRequest(personality, { expressions_enabled: false });
+    expect('system_prompt' in request).toBe(false);
+    expect('scratchpad' in request).toBe(false);
+
+    const cleared = buildPersonalityUpdateRequest(personality, { scratchpad: '' });
+    expect(cleared.scratchpad).toBe('');
+    expect('system_prompt' in cleared).toBe(false);
+  });
+
   it('lets an override clear a field explicitly', () => {
     expect(buildPersonalityUpdateRequest(personality, { accent_color: null }).accent_color).toBeNull();
   });

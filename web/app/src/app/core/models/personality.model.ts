@@ -114,7 +114,9 @@ export interface CreatePersonalityRequest {
 
 export interface UpdatePersonalityRequest {
   name: string;
-  system_prompt: string;
+  /** Omit to keep the stored prompt; send it only from a form that edited it. */
+  system_prompt?: string;
+  /** Omit to keep the stored scratchpad, which agents and jobs also write; an empty string clears it. */
   scratchpad?: string;
   /** @deprecated Ignored by the server. */
   archival_model?: string;
@@ -146,8 +148,10 @@ export interface UpdatePersonalityRequest {
  * Builds a full PUT body from a saved personality plus the fields being changed. The update
  * endpoint has PUT semantics, so any field left out is cleared (the cover image, accent color and
  * thumbnail circle included); always start from this rather than listing fields by hand. The turn
- * settings are the exception: the server keeps them when omitted, so they are sent only when an
- * override names them, and a value this client does not know is never written back.
+ * settings, the system prompt and the scratchpad are the exception: the server keeps them when
+ * omitted, so they are sent only when an override names them. A turn setting this client does not
+ * know is then never written back, and flipping a switch can't undo notes an agent wrote since the
+ * page loaded.
  */
 export function buildPersonalityUpdateRequest(
   personality: Personality,
@@ -155,12 +159,10 @@ export function buildPersonalityUpdateRequest(
 ): UpdatePersonalityRequest {
   return {
     name: personality.name,
-    system_prompt: personality.system_prompt,
     auto_pin_memories: personality.auto_pin_memories,
     cover_image_id: personality.cover_image_id,
     accent_color: personality.accent_color,
     thumbnail_circle: personality.thumbnail_circle,
-    scratchpad: personality.scratchpad,
     scratchpad_update_prompt: personality.scratchpad_update_prompt,
     archival_model: personality.archival_model,
     memory_search_prompt: personality.memory_search_prompt,

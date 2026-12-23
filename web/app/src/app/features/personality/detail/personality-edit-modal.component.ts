@@ -697,8 +697,6 @@ export class PersonalityEditModalComponent {
     }
     const request: UpdatePersonalityRequest = {
       name: draft.name.trim(),
-      system_prompt: draft.system_prompt.trim(),
-      scratchpad: draft.scratchpad,
       scratchpad_update_prompt: (draft.scratchpad_update_prompt ?? '').trim(),
       auto_pin_memories: draft.auto_pin_memories,
       expressions_enabled: personality.expressions_enabled,
@@ -710,6 +708,10 @@ export class PersonalityEditModalComponent {
       memory_write_prompt: personality.memory_write_prompt,
       archival_model: personality.archival_model,
     };
+    // The server keeps an omitted prompt or scratchpad. Sending only what was edited here leaves
+    // newer text saved by an agent or a job alone.
+    if (this.editorSession.isTextEdited('system_prompt')) request.system_prompt = draft.system_prompt.trim();
+    if (this.editorSession.isTextEdited('scratchpad')) request.scratchpad = draft.scratchpad;
     // The server keeps an omitted turn setting, so send only the ones the user changed: a value
     // this client does not know is then never written back or cleared.
     if (draft.reasoning_effort !== (personality.reasoning_effort ?? null)) request.reasoning_effort = draft.reasoning_effort;

@@ -68,7 +68,7 @@ The **Expressions** section shows each expression slot and its image:
 
 - **Generate** makes a 3×3 grid of new portraits. Name each one, optionally add a reference image, then **Keep** or **Discard** each before you save. You can regenerate just the ones you discarded.
 - **+ Add expression** adds a slot. Each slot has **Replace**, **Clear**, a **Label / when to use** note, and a delete button.
-- **Images in chat** turns expression images on or off for this personality.
+- **Images in chat** turns expression images on or off for this personality. It's on for a new personality.
 
 Your personality can also make expressions for itself when you ask ("make yourself a sleepy face and a proud one"). A card in the thread shows the new portraits so you can keep or discard each. <!-- slot: expression-cost -->Your image provider bills each one; portraits<!-- /slot --> you don't keep are deleted after a week. [Expressions](expressions.md) covers how your personality picks one for each reply.
 

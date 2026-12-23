@@ -6943,6 +6943,16 @@ export interface paths {
                         /** @description Optional hex accent color for this personality (for example */
                         accent_color?: string | null;
                         thumbnail_circle?: components["schemas"]["PersonalityThumbnailCircle"];
+                        /** @description Initial scratchpad text. Empty when omitted. */
+                        scratchpad?: string;
+                        /** @description Custom prompt for the scratchpad update at checkpoints. Omitted or empty uses the app default. */
+                        scratchpad_update_prompt?: string;
+                        /** @description Pin new User-scoped memories made while this personality is active to it. Off when omitted. */
+                        auto_pin_memories?: boolean;
+                        /** @description Pick and show expression images in chat. On when omitted. */
+                        expressions_enabled?: boolean;
+                        /** @description Preferred image generation style (for example `auto`, `anime` or `none`). `auto` when omitted or empty. */
+                        image_style?: string;
                     };
                 };
             };
@@ -8120,7 +8130,7 @@ export interface paths {
         };
         /**
          * Update personality
-         * @description Updates an existing personality
+         * @description Replaces an existing personality. An omitted `system_prompt`, `scratchpad`, `reasoning_effort`, `agent_loop` or `context_depth` keeps its stored value, so a client that changes one setting need not send text it did not edit; every other omitted field is reset. The voice has its own route.
          */
         put: {
             parameters: {
@@ -8137,8 +8147,8 @@ export interface paths {
                     "application/json": {
                         /** @description Name of the personality */
                         name: string;
-                        /** @description System prompt that defines the personality behavior */
-                        system_prompt: string;
+                        /** @description System prompt that defines the personality behavior. Omit it to keep the stored one; it can't be empty. */
+                        system_prompt?: string;
                         /**
                          * Format: uuid
                          * @description Optional gallery image ID used as the personality portrait cover. Send null to clear.
@@ -8147,6 +8157,16 @@ export interface paths {
                         /** @description Optional hex accent color for this personality (for example */
                         accent_color?: string | null;
                         thumbnail_circle?: components["schemas"]["PersonalityThumbnailCircle"];
+                        /** @description Replaces the scratchpad; an empty string clears it. Omit it to keep the stored one, which the personality and background jobs also write. The replaced text goes into the scratchpad history, unless it is unchanged. */
+                        scratchpad?: string;
+                        /** @description Custom prompt for the scratchpad update at checkpoints. Omitted or empty goes back to the app default. */
+                        scratchpad_update_prompt?: string;
+                        /** @description Pin new User-scoped memories made while this personality is active to it. Omitting it turns it off. */
+                        auto_pin_memories?: boolean;
+                        /** @description Pick and show expression images in chat. Omitting it turns them off. */
+                        expressions_enabled?: boolean;
+                        /** @description Preferred image generation style (for example `auto`, `anime` or `none`). Omitting it clears it. */
+                        image_style?: string;
                     };
                 };
             };
