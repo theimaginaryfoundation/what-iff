@@ -21105,6 +21105,8 @@ export interface components {
             deny_user_ids: string[];
             /** @description Let other bots (other personas' among them) start turns. Off by default; the relay's loop guard caps consecutive bot-started turns and asks the persona to wrap up near the cap (ADR 0x031). */
             answer_agents: boolean;
+            /** @description Answer a message that names the bot (its username, its server nickname or its persona's name, as a whole word) as if it were tagged. Off by default; needs the bot's Message Content intent. */
+            answer_name: boolean;
             /** @description The owner's acknowledgement that the bound thread is not sandboxed, so it can read the account. Without it the relay answers only sandboxed threads, except for a dm binding, which needs none. */
             allow_unrestricted: boolean;
             /** @description Whether the bound thread is sandboxed right now (computed; absent when the thread could not be read) */
@@ -21137,6 +21139,8 @@ export interface components {
             deny_user_ids?: string[];
             /** @default false */
             answer_agents: boolean;
+            /** @default false */
+            answer_name: boolean;
             /** @description Acknowledge binding an existing thread that is not sandboxed */
             allow_unrestricted?: boolean;
         };
@@ -21149,6 +21153,7 @@ export interface components {
             channel_name?: string;
             guild_name?: string;
             answer_agents?: boolean;
+            answer_name?: boolean;
             allow_unrestricted?: boolean;
             /** @description Clear a broken status after fixing the bot's access */
             reactivate?: boolean;

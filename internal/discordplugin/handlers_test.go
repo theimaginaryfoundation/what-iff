@@ -305,7 +305,7 @@ func TestCreateBindingOnAnExistingChatCreatesNoThread(t *testing.T) {
 	store := &stubStore{bots: map[uuid.UUID]*models.DiscordBotCredentials{botID: {ID: botID}}}
 
 	rec := serve(t, newHandler(store, &stubDiscord{}), http.MethodPost, "/bindings", map[string]any{
-		"bot_id": botID, "guild_id": "g", "channel_id": "c", "chat_id": chatID, "inbound_enabled": false, "answer_agents": true,
+		"bot_id": botID, "guild_id": "g", "channel_id": "c", "chat_id": chatID, "inbound_enabled": false, "answer_agents": true, "answer_name": true,
 	})
 
 	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
@@ -313,6 +313,7 @@ func TestCreateBindingOnAnExistingChatCreatesNoThread(t *testing.T) {
 	assert.Equal(t, chatID, store.bindings[0].ChatID)
 	assert.False(t, store.bindings[0].InboundEnabled)
 	assert.True(t, store.bindings[0].AnswerAgents)
+	assert.True(t, store.bindings[0].AnswerName)
 }
 
 func TestSetPendingArmsTheNextReply(t *testing.T) {

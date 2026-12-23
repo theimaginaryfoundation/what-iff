@@ -475,6 +475,8 @@ type createBindingRequest struct {
 	DenyUserIDs    []string   `json:"deny_user_ids"`
 	// AnswerAgents lets other bots start turns (within the relay's loop guard).
 	AnswerAgents bool `json:"answer_agents"`
+	// AnswerName lets naming the bot start a turn, like a tag (needs Message Content).
+	AnswerName bool `json:"answer_name"`
 	// AllowUnrestricted acknowledges binding an existing thread that is not sandboxed.
 	// Without it such a thread is refused with a 400.
 	AllowUnrestricted bool `json:"allow_unrestricted"`
@@ -539,6 +541,7 @@ func (h *Handler) createBinding(w http.ResponseWriter, r *http.Request) {
 		AllowUserIDs:   cleanIDs(req.AllowUserIDs),
 		DenyUserIDs:    cleanIDs(req.DenyUserIDs),
 		AnswerAgents:   req.AnswerAgents,
+		AnswerName:     req.AnswerName,
 
 		AllowUnrestricted: allowUnrestricted,
 	})
@@ -578,6 +581,7 @@ type updateBindingRequest struct {
 	ChannelName    *string    `json:"channel_name"`
 	GuildName      *string    `json:"guild_name"`
 	AnswerAgents   *bool      `json:"answer_agents"`
+	AnswerName     *bool      `json:"answer_name"`
 	// AllowUnrestricted acknowledges (true) or withdraws (false) the owner's
 	// acknowledgement that the thread is not sandboxed. Repointing to
 	// such a thread requires it; sending it alone acknowledges the current thread.
@@ -601,7 +605,7 @@ func (h *Handler) updateBinding(w http.ResponseWriter, r *http.Request) {
 	}
 	p := models.DiscordBindingPatch{
 		ChatID: req.ChatID, InboundEnabled: req.InboundEnabled,
-		ChannelName: req.ChannelName, GuildName: req.GuildName, AnswerAgents: req.AnswerAgents,
+		ChannelName: req.ChannelName, GuildName: req.GuildName, AnswerAgents: req.AnswerAgents, AnswerName: req.AnswerName,
 	}
 	if req.AllowUserIDs != nil {
 		ids := cleanIDs(*req.AllowUserIDs)

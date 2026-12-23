@@ -49,7 +49,7 @@ func (s *Service) runInbound(ctx context.Context, batch []inboundWork) {
 
 	msgs := make([]InboundMessage, 0, len(batch))
 	for _, w := range batch {
-		if (w.msg.AuthorIsBot && !b.AnswerAgents) || !Allowed(w.msg.AuthorID, b.AllowUserIDs, b.DenyUserIDs) {
+		if (w.msg.AuthorIsBot && !b.AnswerAgents) || (w.reason == TriggerName && !b.AnswerName) || !Allowed(w.msg.AuthorID, b.AllowUserIDs, b.DenyUserIDs) {
 			continue
 		}
 		if s.edits.dropped(newest.target.Bot.ID, w.msg.ID) {

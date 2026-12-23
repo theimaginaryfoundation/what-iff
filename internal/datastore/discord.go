@@ -239,6 +239,7 @@ func (d *Datastore) CreateDiscordBinding(ctx context.Context, userID, botID uuid
 		SetAllowUserIds(nonNilStrings(in.AllowUserIDs)).
 		SetDenyUserIds(nonNilStrings(in.DenyUserIDs)).
 		SetAnswerAgents(in.AnswerAgents).
+		SetAnswerName(in.AnswerName).
 		SetAllowUnrestricted(in.AllowUnrestricted).
 		Save(ctx)
 	if err != nil {
@@ -555,6 +556,9 @@ func (d *Datastore) patchDiscordBinding(ctx context.Context, id uuid.UUID, p mod
 	if p.AnswerAgents != nil {
 		upd.SetAnswerAgents(*p.AnswerAgents)
 	}
+	if p.AnswerName != nil {
+		upd.SetAnswerName(*p.AnswerName)
+	}
 	if p.AllowUnrestricted != nil {
 		upd.SetAllowUnrestricted(*p.AllowUnrestricted)
 	}
@@ -611,6 +615,24 @@ func (d *Datastore) FindDiscordBindingTarget(ctx context.Context, botID uuid.UUI
 		return nil, fmt.Errorf("find discord binding: %w", err)
 	}
 	return d.bindingTarget(row)
+}
+
+// DiscordBotNames are the stored names a bot answers to for the relay's name trigger: its
+// persona's name and its Discord username as last synced (the gateway's state cache does not see
+// a username change until the bot reconnects).
+func (d *Datastore) DiscordBotNames(ctx context.Context, botID uuid.UUID) ([]string, error) {
+	row, err := d.dbClient.DiscordBot.Get(ctx, botID)
+	if err != nil {
+		if ent.IsNotFound(err) {
+			return nil, ErrDiscordBotNotFound
+		}
+		return nil, fmt.Errorf("get discord bot: %w", err)
+	}
+	persona, err := d.dbClient.Personality.Get(ctx, row.PersonalityID)
+	if err != nil {
+		return nil, fmt.Errorf("get the discord bot's persona: %w", err)
+	}
+	return []string{persona.Name, row.BotUsername}, nil
 }
 
 // GetDiscordBindingTarget resolves a binding by id for the relay.
@@ -1163,6 +1185,7 @@ func discordBindingModel(r *ent.DiscordBinding, botID uuid.UUID) *models.Discord
 		AllowUserIDs:      nonNilStrings(r.AllowUserIds),
 		DenyUserIDs:       nonNilStrings(r.DenyUserIds),
 		AnswerAgents:      r.AnswerAgents,
+		AnswerName:        r.AnswerName,
 		AllowUnrestricted: r.AllowUnrestricted,
 		Status:            models.DiscordBindingStatus(r.Status),
 		LastError:         r.LastError,

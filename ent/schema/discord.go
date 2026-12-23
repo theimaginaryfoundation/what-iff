@@ -95,6 +95,10 @@ func (DiscordBinding) Fields() []ent.Field {
 		// Whether other bots (other personas' among them) may start turns. Off by default;
 		// when on, the loop guard bounds agent-to-agent exchanges (docs/adr/0x031).
 		field.Bool("answer_agents").Default(false),
+		// Whether naming the bot in a message (its username, server nickname or persona's
+		// name, as a whole word) starts a turn, like a tag. Off by default: it needs the
+		// Message Content intent, and a common name can be said often in a busy channel.
+		field.Bool("answer_name").Default(false),
 		// The owner's explicit acknowledgement that this relay thread is NOT sandboxed,
 		// so anyone allowed to tag the bot can use its full memory, scratchpad and tools.
 		// Default false: the relay answers only sandboxed threads unless this is set (fail

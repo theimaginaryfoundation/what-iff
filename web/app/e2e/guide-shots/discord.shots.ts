@@ -19,6 +19,7 @@ const channel = {
   allow_user_ids: ['1180000000000000011', '1180000000000000012'],
   deny_user_ids: [],
   answer_agents: false,
+  answer_name: false,
   allow_unrestricted: false,
   chat_sandboxed: true,
   status: 'active',

@@ -32,6 +32,7 @@ const dm: DiscordBinding = {
   allow_user_ids: ['42'],
   deny_user_ids: [],
   answer_agents: false,
+  answer_name: false,
   allow_unrestricted: false,
   status: 'active',
   created_at: '',

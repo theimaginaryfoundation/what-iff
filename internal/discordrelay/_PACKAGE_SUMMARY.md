@@ -7,7 +7,7 @@ It talks to Discord through a small `Discord` interface (REST via discordgo), an
 
 ## Responsibilities
 
-- **Inbound (`Service.HandleInbound`):** decides whether a message tags the bot (`Triggered`: an @mention, a reply to one of its messages, or any message in a DM; webhooks and the bot itself never), answers other bots only when the binding has `answer_agents`, applies the binding's allow and deny lists (`Allowed`), and re-checks the bound thread before every tag (`threadOpen`).
+- **Inbound (`Service.HandleInbound`):** decides whether a message tags the bot (`Triggered`: an @mention, a reply to one of its messages, or any message in a DM; webhooks and the bot itself never), or names it where the binding has `answer_name` (`NamedBy`: the bot's username, server nickname, or persona's name or synced username as a whole word, case-folded; a message that is neither is dropped before the binding is looked up, and the stored names are cached for five minutes by `storedNames`, so at most one read per bot every five minutes), answers other bots only when the binding has `answer_agents`, applies the binding's allow and deny lists (`Allowed`), and re-checks the bound thread before every tag (`threadOpen`).
   The first tag of an idle relay thread starts a turn at once; tags that arrive while it runs wait as one batch per Discord channel or thread (`relaykit.TurnQueue`, `Policy.BatchMax`) and are answered in one turn (ADR 0x031).
   Each tag is recorded once (`RecordInboundDiscordMessage`, the dedupe key) with its agent depth, and the turn starts through `plugins.TurnStarter` with the text `name (Discord, #channel): text` (`PromptText`: the bot's mention removed, line breaks kept, further lines marked by `relaykit.MessageBody`), a batch under a relay note (`relaykit.BatchPrompt`).
 - **Batched turns (`inbound.go`):** `runInbound` re-checks the binding, records each tag, builds the prompt and waits for the reply.
@@ -28,6 +28,7 @@ It talks to Discord through a small `Discord` interface (REST via discordgo), an
   A newer note about the same message replaces the older one, and the parts of a split reply give one note.
   An update that repeats a message's edit time (a pin, say) or comes behind a newer edit is no edit (`editState.newEdit`, per bot, kept for 24 hours), and an edit handled after the message's delete is not told.
   A tag still waiting in the queue is answered as it now reads (`editState.seal`), or dropped when deleted or when an edit took the bot's tag out (a reply whose author the update leaves out still counts as tagged, since Discord can't change what a message replies to), and an edit that adds the bot's tag to a message sent in the last 10 minutes, never answered, goes through `HandleInbound`.
+  Where the binding has `answer_name`, naming the bot counts as tagging it in both (`Service.trigger`, which `HandleInbound` uses too).
 - **Attachments in (`attachments_in.go`):** fetches files posted with a tag (a batched turn shares one per-message budget) from Discord's CDN only (`CDNFetcher`: HTTPS, an allow-listed host, public addresses checked after DNS on every connection) and saves them through `plugins.AttachmentIngester`.
 - **Outbound (`Service.OnReply`, the reply hook):** posts a reply back to where the tag came from, and to any binding a composer toggle or `post_to_discord` armed (`ConsumeDiscordPendingPosts`); at most once per message and binding, with retries for transient errors.
 - **Formatting (`SplitForDiscord`):** 2000-character parts on paragraph and line boundaries, never splitting a code block without closing and reopening it; Markdown tables become code blocks.
@@ -38,7 +39,7 @@ It talks to Discord through a small `Discord` interface (REST via discordgo), an
 
 ## Key types and entry points
 
-- `Service` (`HandleInbound`, `HandleEdit`, `HandleDelete`, `OnReply`), `InboundMessage` (with `DirectMessage`), `DeletedMessages`, `Triggered`, `Allowed`, `PromptText`, `SplitForDiscord`.
+- `Service` (`HandleInbound`, `HandleEdit`, `HandleDelete`, `OnReply`), `InboundMessage` (with `DirectMessage` and `BotNames`), `DeletedMessages`, `Triggered`, `NamedBy`, `Allowed`, `PromptText`, `SplitForDiscord`.
 - `Discord` and `REST` (`NewREST`), `InviteURL`, `ErrInvalidToken`, `ErrNoAccess`.
 - `RegisterRelayThreadDisabledTool` (forwarding), `TurnSource`, `ThreadDeletedError`.
 - Subpackage `gateway`: the Gateway connections (see its summary).

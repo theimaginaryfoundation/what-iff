@@ -48,6 +48,7 @@ func createDiscordTestTables(t *testing.T, db *sql.DB) {
 			allow_user_ids json NOT NULL,
 			deny_user_ids json NOT NULL,
 			answer_agents bool NOT NULL DEFAULT false,
+			answer_name bool NOT NULL DEFAULT false,
 			allow_unrestricted bool NOT NULL DEFAULT false,
 			status text NOT NULL DEFAULT 'active',
 			last_error text,
@@ -183,6 +184,31 @@ func TestActiveBotCredentialsCoverOnlyActiveBots(t *testing.T) {
 	list, err = f.ds.ListActiveDiscordBotCredentials(ctx)
 	require.NoError(t, err)
 	assert.Empty(t, list)
+}
+
+func TestAnsweringToItsNameIsOffUntilSwitchedOn(t *testing.T) {
+	f := newDiscordFixture(t)
+	ctx := context.Background()
+	bot := f.bot(t)
+	b := f.binding(t, bot.ID, "c1")
+	assert.False(t, b.AnswerName, "off by default")
+
+	on := true
+	updated, err := f.ds.UpdateDiscordBinding(ctx, f.owner, b.ID, models.DiscordBindingPatch{AnswerName: &on})
+	require.NoError(t, err)
+	assert.True(t, updated.AnswerName)
+	target, err := f.ds.FindDiscordBindingTarget(ctx, bot.ID, "c1")
+	require.NoError(t, err)
+	assert.True(t, target.Binding.AnswerName, "the relay sees it")
+
+	created, err := f.ds.CreateDiscordBinding(ctx, f.owner, bot.ID, models.DiscordBindingCreate{ChatID: f.chat, GuildID: "g", ChannelID: "c2", AnswerName: true})
+	require.NoError(t, err)
+	assert.True(t, created.AnswerName)
+	names, err := f.ds.DiscordBotNames(ctx, bot.ID)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"personality-" + f.persona.String(), "vix"}, names, "the persona's name and the stored username, for the name trigger")
+	_, err = f.ds.DiscordBotNames(ctx, uuid.New())
+	assert.ErrorIs(t, err, ErrDiscordBotNotFound)
 }
 
 func TestDiscordDMLinkCodeWorksOnceAndOnlyBeforeItExpires(t *testing.T) {

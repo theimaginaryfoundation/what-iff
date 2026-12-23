@@ -113,7 +113,7 @@ interface AccessDraft {
           <li>On its <strong>Bot</strong> page, choose <strong>Reset Token</strong> and copy the token.</li>
           <li>
             Optional: on the same page, switch on <strong>Message Content Intent</strong>. It is not needed for tags and replies, only for
-            future triggers.
+            answering to its name.
           </li>
           <li>Choose the persona and paste the token below. We check it with Discord and store it encrypted.</li>
         </ol>
@@ -207,6 +207,18 @@ interface AccessDraft {
                   data-testid="discord-bot-check-again"
                 >
                   Check again
+                </button>
+              } @else if (!bot.message_content) {
+                <!-- Message Content switched on in the Developer Portal after the bot was added: re-read it,
+                     so the channels can offer Answer to its name. -->
+                <button
+                  class="rounded-lg border border-gray-300 px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50 dark:border-gray-600 dark:text-gray-200 dark:hover:bg-gray-700"
+                  [disabled]="busy()"
+                  (click)="checkAgain(bot)"
+                  title="Turned on Message Content Intent in the Discord developer portal? Check it here to let channels answer to the bot's name."
+                  data-testid="discord-bot-check-message-content"
+                >
+                  Check Message Content
                 </button>
               }
               <button
@@ -322,6 +334,19 @@ interface AccessDraft {
                       />
                       Answer other bots
                     </label>
+                    @if (bot.message_content) {
+                      <label
+                        class="inline-flex items-center gap-2 text-xs text-gray-700 dark:text-gray-300"
+                        title="Off by default. A message that says the bot's name, its server nickname or its persona's name is answered like a tag. Each answer is a turn on your account."
+                      >
+                        <ui-checkbox
+                          [checked]="b.answer_name"
+                          (change)="setAnswerName(b, $any($event.target))"
+                          testId="discord-binding-name"
+                        />
+                        Answer to its name
+                      </label>
+                    }
                     @if (b.status === 'broken') {
                       <button
                         class="rounded-lg border border-gray-300 px-3 py-1.5 text-xs font-medium dark:border-gray-600 dark:text-gray-200"
@@ -728,6 +753,15 @@ export class DiscordTabComponent implements OnInit {
     await saveCheckbox(box, on =>
       this.run(
         async () => this.replaceBinding(await firstValueFrom(this.discord.updateBinding(b.id, { inbound_enabled: on }))),
+        'Could not update the channel.',
+      ),
+    );
+  }
+
+  async setAnswerName(b: DiscordBinding, box: HTMLInputElement): Promise<void> {
+    await saveCheckbox(box, on =>
+      this.run(
+        async () => this.replaceBinding(await firstValueFrom(this.discord.updateBinding(b.id, { answer_name: on }))),
         'Could not update the channel.',
       ),
     );

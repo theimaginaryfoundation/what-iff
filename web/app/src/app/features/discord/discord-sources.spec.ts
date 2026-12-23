@@ -18,6 +18,7 @@ function binding(overrides: Partial<DiscordBinding> = {}): DiscordBinding {
     allow_user_ids: [],
     deny_user_ids: [],
     answer_agents: false,
+    answer_name: false,
     allow_unrestricted: false,
     status: 'active',
     created_at: '',
