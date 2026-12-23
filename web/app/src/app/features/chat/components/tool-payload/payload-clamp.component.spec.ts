@@ -38,6 +38,18 @@ describe('PayloadClampComponent', () => {
     expect(button.getAttribute('aria-expanded')).toBe('true');
   });
 
+  it('drops the toggle on closing when the content shrank to fit meanwhile', () => {
+    fixture.componentInstance.overflows.set(true);
+    fixture.detectChanges();
+    const button = host.querySelector('button') as HTMLButtonElement;
+    button.click();
+    fixture.detectChanges();
+    button.click(); // here the content has no height, so it fits
+    fixture.detectChanges();
+    expect(host.querySelector('button')).toBeNull();
+    expect(box().classList).not.toContain('clamp--fade');
+  });
+
   it('opens when the browser scrolls a hidden part into view', () => {
     fixture.componentInstance.overflows.set(true);
     box().dispatchEvent(new Event('scroll'));

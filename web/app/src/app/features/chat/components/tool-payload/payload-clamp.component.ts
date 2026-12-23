@@ -4,6 +4,7 @@ import {
   DestroyRef,
   ElementRef,
   afterNextRender,
+  afterRenderEffect,
   inject,
   input,
   signal,
@@ -88,6 +89,10 @@ export class PayloadClampComponent {
       const observer = new ResizeObserver(() => this.measure());
       observer.observe(this.content().nativeElement);
       destroyRef.onDestroy(() => observer.disconnect());
+    });
+    // A live result can shrink while it is open, which measure() ignores: look again on closing.
+    afterRenderEffect(() => {
+      if (!this.opened()) this.measure();
     });
   }
 
