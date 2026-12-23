@@ -180,6 +180,9 @@ func hasEditGrant(ctx context.Context, store fileEditGrants, logger *zap.Logger,
 // mayChange reports whether the agent in chat may change att's content: its own file, or one the
 // user granted it.
 func (t *AgentFileTool) mayChange(ctx context.Context, chat *models.Chat, att *models.FileAttachment) bool {
+	if _, document := documentKind(att); document {
+		return false
+	}
 	return ownsAgentFile(chat, att) || t.granted(ctx, chat, att)
 }
 
@@ -213,6 +216,9 @@ func (t *AgentFileTool) resolve(ctx context.Context, chat *models.Chat, file str
 func (t *AgentFileTool) resolveChangeable(ctx context.Context, chat *models.Chat, file string) (*models.FileAttachment, error) {
 	att, err := t.resolve(ctx, chat, file)
 	if err != nil {
+		return nil, err
+	}
+	if err := refuseDocumentAsText(att); err != nil {
 		return nil, err
 	}
 	if t.granted(ctx, chat, att) {
@@ -249,7 +255,7 @@ func (t *AgentFileTool) checkOwned(chat *models.Chat, att *models.FileAttachment
 	return att, nil
 }
 
-// readText loads att's full text.
+// readText loads att's full text, to change it or to use it as it is; it refuses documents.
 func (t *AgentFileTool) readText(ctx context.Context, att *models.FileAttachment) (string, error) {
 	return ReadFileText(ctx, t.logger, t.files, att)
 }

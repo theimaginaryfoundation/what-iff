@@ -14,7 +14,9 @@ Working on a file with an AI used to be a relay race: upload it, get a version b
 
 For text-based files (Markdown, plain text, code, CSV, JSON, YAML), your personality sees what you see. When you save, its next reply works from your saved version.
 
-> **Good to know:** your personality reads text-based files directly. For Word documents, spreadsheets, slides, PDFs and notebooks it needs the **Shell Exec** tool, which opens them with code in a private workspace for the thread. That tool is on by default in ordinary threads and off in sandboxed ones; turn it on in the thread's **Tools** tab. Without it, paste the part you're working on into your message, or ask for a Markdown version you can both edit.
+Word documents, spreadsheets, slides and notebooks work too, with one difference: your personality reads their text, not how they look. It gets headings, lists, tables, cell values, speaker notes and code, but not page layout, pictures or charts. See [What your personality reads](#what-it-reads).
+
+> **Good to know:** to read a PDF, or to look closer at any file than its text, your personality needs the **Shell Exec** tool, which opens files with code in a private workspace for the thread. Not every WhatIff has it: look for **Shell Exec** in the thread's **Tools** tab, and check that it's ticked. Without it, paste the part you're working on into your message, or ask for a Markdown version you can both edit.
 
 ## How It Works
 
@@ -23,14 +25,14 @@ Select a file in a message, in the **Files** tab of the context panel, or in you
 A few things to know from the start:
 
 - **Saving changes the file everywhere.** A file attached to three messages and sitting in your Gallery is still one file. Save it once and every copy shows the new version.
-- **Your personality reads what you save** in text-based files. Its search over your files picks up the new text, so the next reply sees your edits.
+- **Your personality reads what you save.** Its search over your files picks up the new text, so the next reply sees your edits.
 - **You can edit any of your files, including the ones your personality wrote.** Your personality changes its own files, and one of yours only after you invite it in a comment. More on that in [How your personality's edits show up](#agent-edits).
 - **There's no version history yet.** Save replaces the file. To keep the original, use **Save as…** instead.
 
 ## <a id="ideas"></a>Things You Can Do There
 
 - **Tighten a cover letter together.** Paste the paragraph you're stuck on, ask for suggestions, then open your `.docx` beside the thread and make the changes you like, with its headings, styles and page layout intact.
-- **Fix the numbers, then ask about them.** Open last month's budget spreadsheet, correct a few cells and adjust a pivot table. Then paste the totals into the chat and ask what stands out.
+- **Fix the numbers, then ask about them.** Open last month's budget spreadsheet, correct a few cells and adjust a pivot table. Save, then ask what stands out.
 - **Mark up a contract.** Open a PDF, highlight the clauses you're worried about, add a note or two, save, and ask your personality to explain each highlighted section.
 - **Keep a living notes file.** Ask your personality to start a Markdown file for a project. Read it formatted beside the chat, and edit it yourself whenever you want to set the record straight.
 - **Polish a deck.** Open a `.pptx`, fix a typo on slide four, reorder a couple of slides and add a new one, without leaving the conversation.
@@ -51,6 +53,7 @@ In a thread, open the context panel and choose the **Files** tab. Under **Files 
 - **Recalled**: your personality looked it up from your files in this thread.
 - **Produced**: a tool made it during the latest reply.
 - **Agent file**: your personality wrote it in this thread.
+- **Skill**: it belongs to a skill your personality has loaded.
 
 If two files share a name, only the newest is in your personality's workspace. The older one is grayed out and marked **Replaced by a newer file**. Select any row to open it.
 
@@ -115,6 +118,12 @@ If a file contains something the editor keeps but can't show or change, a notice
 
 In view mode, the pencil button (**Rename this file**) changes the file's name. If that name is already taken in the folder, choose another. The download button (**Download this file**) always gives you the latest saved version.
 
+### <a id="sharing"></a>Sharing a link
+
+If your WhatIff has sharing set up, **Share** makes a link that people without an account can open. They see the file as it is now and can't change it. Tick **Require a passcode** if they should have to type one.
+
+A web page in a folder is shared as a web app, with every file in that folder and the folders inside it, including ones you add later. To end a link, open **Share** again and select **Stop sharing**, or use **Shared** on the Config side of the sidebar, which lists all your links.
+
 ## Comments
 
 Leave a note on a sentence, a cell, a slide or a line of code, reply to it, and mark it done when it's handled. Comments work while you're viewing a file as well as while you're editing it.
@@ -128,6 +137,8 @@ Select what the comment is about, then select **Comment** in the workspace toolb
 - **Slides:** on selected text or a shape, or on the whole slide.
 - **Text, Markdown and code:** on the selected text.
 - **Images:** on the whole image.
+- **Web pages:** select **Comment**, then an element of the page.
+- **Diagrams:** on the whole diagram, or on the element you chose.
 
 PDFs and notebooks don't have comments; PDFs have annotations instead.
 
@@ -153,7 +164,7 @@ You and your personality share the files, but not quite the same pen:
 
 - **You can edit anything you own.** That includes files your personality wrote. They're yours, too.
 - **Your personality edits its own files, and yours only when you ask in a comment.** Your files are read-only to it until you mention it in a comment on one (see below). Otherwise, if you ask it to change your document, it writes its version as a new file and leaves yours untouched. To learn how your personality creates, edits and organizes its own files, see [Files & Entities](agent-files-and-entities.md).
-- **New files land in the conversation.** Files your personality writes for itself show up in the **Files** tab, labeled **Agent file**, and in your Gallery. Files it makes with **Shell Exec** are also attached to its reply.
+- **New files land in the conversation.** Files your personality writes for itself show up in the **Files** tab, labeled **Agent file**, and in your Gallery. Files it makes with **Shell Exec**, where you have that tool, are also attached to its reply.
 - **The Files tab refreshes** when you send a message, when you come back to the app, and after you save.
 
 When your personality replies in a file's comments, the open file refreshes on its own, unless you have unsaved edits. If it changes a file without commenting on it, close and reopen the file to see the new version.
@@ -195,9 +206,26 @@ When in doubt, **Save as…** is the one you can't regret.
 | Images | `.png`, `.jpg`, `.webp` (edit); `.gif` (view) | Crop, rotate, resize, annotate, filters. **Mark up** to sketch changes for your personality. |
 | Markdown | `.md` | Read formatted or raw; edit with a live preview. |
 | Diagrams | `.drawio`, `.mermaid`, `.mmd`; Visio `.vsdx` becomes `.drawio` on upload | draw.io diagrams open and edit in a diagram editor, and download as PNG or SVG. Mermaid files are shown drawn, and edit as text. Your personality can draw diagrams too; see [Diagrams](images-and-gallery.md#diagrams). |
-| Text and code | `.txt`, `.json`, `.yaml`, `.html`, `.py`, `.js`, `.ts`, `.go`, `.sql` and many more | Syntax-highlighted viewing and editing. HTML and SVG are shown as source, never run. |
+| Web pages | `.html`, `.htm` | Shown as a page, with **Page** and **Source** to switch. The page's scripts run in a frame of their own, away from your account. Edit it as code. |
+| Text and code | `.txt`, `.json`, `.yaml`, `.py`, `.js`, `.ts`, `.go`, `.sql` and many more | Syntax-highlighted viewing and editing. SVG is shown as source, never run. |
 | Jupyter notebooks | `.ipynb` | Read, edit and run cells. See [Jupyter Notebooks](notebooks.md). |
 | Everything else | `.zip`, `.tar`, older `.doc` and other binaries | A badge and a **Download** button. |
+
+### <a id="what-it-reads"></a>What your personality reads
+
+When you attach one of these, your personality gets its text with your message. It can also find it later by searching or by name.
+
+<!-- table: What your personality can and can't read in Word, Excel, PowerPoint and notebook files. -->
+| File | It reads | It doesn't see |
+|---|---|---|
+| Word | Headings, paragraphs, lists, tables, footnotes | Page layout, pictures, headers and footers, deleted text in tracked changes |
+| Excel | Every sheet's cell values, with dates and the last saved result of each formula | Charts, colors and other formatting |
+| PowerPoint | Slide titles, text, tables and speaker notes, in order | Pictures, charts, SmartArt and how a slide looks |
+| Notebooks | Cells, and the text their code printed | Charts and pictures in the outputs |
+
+- **Long files come in parts.** Your personality gets the start of a long file with your message and looks up the rest when it needs it. Past about two million characters, the rest of a file isn't read.
+- **Some files can't be read:** ones with a password, and the older `.doc`, `.xls` and `.ppt` formats. Save a copy as `.docx`, `.xlsx` or `.pptx` without a password.
+- **Files you added a while ago** can be read when you mention them by name. To have searches find them too, edit and save the file, or upload it again.
 
 ### <a id="limits"></a>Limits worth knowing
 
@@ -239,6 +267,7 @@ Asking your personality about a file is billed by your model provider, just like
 
 A few things aren't here yet:
 
+- Your personality editing Word, Excel, PowerPoint and notebook files. It reads them, and can comment in the Office ones.
 - Version history and undo for saves.
 - Files that update live whenever your personality changes them, not only when it replies in a comment.
 - Your personality proposing edits to your own files for you to approve, with a side-by-side diff.

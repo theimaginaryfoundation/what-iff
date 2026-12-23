@@ -31,8 +31,8 @@ func (h *Handler) CreatePersonality(w http.ResponseWriter, r *http.Request) {
 
 	isFirstPersonality := h.hasNoPersonalities(r.Context(), userID)
 
-	// Parse request body
-	var req models.Personality
+	// Parse request body. An omitted expressions_enabled means on, the schema default.
+	req := models.Personality{ExpressionsEnabled: true}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Invalid request body", err)
 		return
@@ -236,8 +236,22 @@ func (h *Handler) attachUsageStats(ctx context.Context, userID uuid.UUID, p *mod
 	p.Stats = stats
 }
 
+// omittedPersonalityText reports which of the prompt and the scratchpad a PUT body leaves out. An
+// omitted one is kept (agents and checkpoints write them too, so a client saving something else
+// shouldn't send its copy); a key that is present, null or empty included, replaces the stored text.
+func omittedPersonalityText(body []byte) (systemPrompt, scratchpad bool) {
+	var sent struct {
+		SystemPrompt json.RawMessage `json:"system_prompt"`
+		Scratchpad   json.RawMessage `json:"scratchpad"`
+	}
+	if json.Unmarshal(body, &sent) != nil {
+		return false, false
+	}
+	return sent.SystemPrompt == nil, sent.Scratchpad == nil
+}
+
 // keepOmittedSettings keeps the stored turn settings and context depth a PUT body did not name.
-// A personality PUT replaces everything else, but these were added after clients that send whole
+// A personality PUT replaces everything else (but see omittedPersonalityText), but these were added after clients that send whole
 // personalities without them (and the app's own saves send them only when they change), so an
 // omitted key means "leave it" and only an explicit null clears it. Both PUT handlers call this.
 // A missing personality returns nil (the update reports it); any other read error is returned, so
@@ -296,7 +310,7 @@ func (h *Handler) UpdatePersonality(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Parse request body (kept to tell an omitted turn setting from a cleared one)
+	// Parse request body (kept to tell an omitted field from a cleared one)
 	var req models.Personality
 	body, err := io.ReadAll(r.Body)
 	if err == nil {
@@ -306,6 +320,7 @@ func (h *Handler) UpdatePersonality(w http.ResponseWriter, r *http.Request) {
 		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Invalid request body", err)
 		return
 	}
+	req.KeepSystemPrompt, req.KeepScratchpad = omittedPersonalityText(body)
 
 	if !h.validatePersonalityRequest(w, &req) {
 		return

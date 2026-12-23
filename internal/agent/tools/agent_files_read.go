@@ -24,7 +24,7 @@ const (
 )
 
 // AgentFileReadDescription is the agent-facing description of agent_file_read.
-var AgentFileReadDescription = fmt.Sprintf(`Read a text file front to back, or pull one section out of it by heading. Works on your own files and on the user's text files (Markdown, plain text, JSON, CSV, code and similar); for images and PDFs use find_context.
+var AgentFileReadDescription = fmt.Sprintf(`Read a text file front to back, or pull one section out of it by heading. Works on your own files and on the user's text files (Markdown, plain text, JSON, CSV, code and similar). Also reads the text of Word (.docx), Excel (.xlsx) and PowerPoint (.pptx) files and Jupyter notebooks (.ipynb), which you can't change; their sheets, slides and cells are headings. For images and PDFs use find_context.
 
 action:
 - "read": the file's text from start_line (default 1), up to %d lines or about %d characters. When there is more, the result gives next_start_line; call again with it to continue.
@@ -82,6 +82,8 @@ type agentFileReadResult struct {
 	OtherMatches  []agentFileHeading `json:"other_matches,omitempty"`
 	Outline       []agentFileHeading `json:"outline,omitempty"`
 	Note          string             `json:"note,omitempty"`
+	// Extracted says the content is text taken out of a document, and what that means.
+	Extracted string `json:"extracted,omitempty"`
 	// Preview says whether a picture of a web page follows the result, and whether it is current (ADR 0x050 §8).
 	Preview string `json:"preview,omitempty"`
 	Error   string `json:"error,omitempty"`
@@ -118,20 +120,27 @@ func (t *AgentFileTool) read(ctx context.Context, chat *models.Chat, a agentFile
 	if err != nil {
 		return agentFileReadResult{}, err
 	}
-	text, err := t.readText(ctx, att)
+	var text, extracted string
+	if _, ok := documentKind(att); ok {
+		text, extracted, err = ReadDocumentText(ctx, t.files, att)
+	} else {
+		text, err = t.readText(ctx, att)
+	}
 	if err != nil {
 		return agentFileReadResult{}, err
 	}
 	ref := t.refEditable(ctx, chat, att, text)
 	lines := splitLines(text)
-	res := agentFileReadResult{File: &ref, TotalLines: len(lines)}
+	res := agentFileReadResult{File: &ref, TotalLines: len(lines), Extracted: extracted}
 	// A web page's picture, once per read of it (its first stretch or its outline), as the user's
 	// browser last drew this version.
 	if models.IsHTMLFile(att.Name, att.FileType) && ((a.Action == "read" && a.StartLine <= 1) || (a.Action == "search" && strings.TrimSpace(a.Heading) == "")) {
 		res.Preview = t.pagePreview(ctx, chat.UserID, att)
 	}
 	if len(lines) == 0 {
-		res.Note = "The file is empty."
+		if extracted == "" {
+			res.Note = "The file is empty."
+		}
 		return res, nil
 	}
 	if a.Action == "read" {

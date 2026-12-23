@@ -256,6 +256,19 @@ describe('MemoryFocusPanelComponent', () => {
     expect(fixture.nativeElement.textContent).toContain('Loading merge events…');
   });
 
+  it('says when merge events could not be loaded, with a retry, instead of "none"', () => {
+    const retried = vi.fn();
+    fixture.componentInstance.retryMergeEvents.subscribe(retried);
+    fixture.componentRef.setInput('mergeEventsError', true);
+    fixture.detectChanges();
+
+    expect(fixture.nativeElement.textContent).toContain('Could not load merge events.');
+    expect(fixture.nativeElement.textContent).not.toContain('No merge events for this memory.');
+    const buttons = Array.from(fixture.nativeElement.querySelectorAll('button') as NodeListOf<HTMLButtonElement>);
+    buttons.find(button => button.textContent?.trim() === 'Try again')!.click();
+    expect(retried).toHaveBeenCalledOnce();
+  });
+
   it('shows an empty state with a link to merge history when there are no related events', () => {
     const text = fixture.nativeElement.textContent as string;
     expect(text).toContain('No merge events for this memory.');

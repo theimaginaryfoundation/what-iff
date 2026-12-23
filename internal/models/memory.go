@@ -214,6 +214,9 @@ type MemoryPatch struct {
 	Confidence             *MemoryConfidence `json:"confidence,omitempty"`
 	// Provenance lets the owner re-label a memory: user marks an external memory as verified.
 	Provenance *MemoryProvenance `json:"provenance,omitempty"`
+	// UnlessStarred refuses the patch (datastore.ErrMemoryStarred) when the memory is starred. Set
+	// for an agent's correction; the user's own edits leave it unset.
+	UnlessStarred bool `json:"-"`
 }
 
 // MemoryScopeMove moves one memory to another level (POST /memory/{id}/scope): a thread memory

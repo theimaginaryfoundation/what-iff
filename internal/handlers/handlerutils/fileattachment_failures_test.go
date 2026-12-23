@@ -148,7 +148,7 @@ func TestTriggerAsyncFileChunkingRemovesFilesItWillNotChunk(t *testing.T) {
 	for name, fileName := range map[string]string{
 		"unrecognised type":    "binary.exe",
 		"no vector support":    "table.csv",
-		"vector but not text":  "report.docx",
+		"vector but not text":  "report.doc",
 		"image without vector": "pic.gif",
 	} {
 		t.Run(name, func(t *testing.T) {

@@ -75,8 +75,9 @@ type memoryMergeCandidate struct {
 	Confidence models.MemoryConfidence
 	MemoryID   *uuid.UUID
 	IsNew      bool
-	// Starred is known only for stored memories loaded this turn (liveMemories); it lets the
-	// planner skip embedding a canonical rewrite the datastore would decline anyway.
+	// Starred is known only for stored memories loaded this turn (liveMemories). A starred member
+	// is its group's survivor and is never absorbed; the planner also skips embedding a canonical
+	// rewrite the datastore would decline anyway.
 	Starred bool
 	// Origin is set for new candidates only: the provenance the checkpoint writes with and the
 	// speaker extraction named. Stored memories keep their own origin in the database.
@@ -542,9 +543,12 @@ func applyLiveMemoryTraits(candidates []memoryMergeCandidate, liveMemories []*mo
 	}
 }
 
+// survivorMemoryIDForGroup picks the stored member a merge group folds into and the ones it
+// absorbs. The survivor is the first starred member, else the first stored one. No other starred
+// member is absorbed: a star is the user's "keep this", so it stays active on its own.
 func survivorMemoryIDForGroup(group models.MemoryMergeGroupProposal, candidates []memoryMergeCandidate) (*uuid.UUID, []uuid.UUID) {
-	var survivor *uuid.UUID
-	absorb := make([]uuid.UUID, 0)
+	var stored []memoryMergeCandidate
+	survivor := -1
 	groupScope := normalizeMemoryScope(group.Scope)
 	for _, idx := range group.MemberIndices {
 		if idx < 0 || idx >= len(candidates) {
@@ -554,19 +558,45 @@ func survivorMemoryIDForGroup(group models.MemoryMergeGroupProposal, candidates 
 		if candidate.Scope != groupScope {
 			continue
 		}
-		id := candidate.MemoryID
-		if id == nil {
+		if candidate.MemoryID == nil {
 			continue
 		}
-		if survivor == nil {
-			survivor = id
-			continue
+		if survivor < 0 || (candidate.Starred && !stored[survivor].Starred) {
+			survivor = len(stored)
 		}
-		if *id != *survivor {
-			absorb = append(absorb, *id)
+		stored = append(stored, candidate)
+	}
+	if survivor < 0 {
+		return nil, nil
+	}
+	survivorID := stored[survivor].MemoryID
+	absorb := make([]uuid.UUID, 0, len(stored)-1)
+	for _, c := range stored {
+		if *c.MemoryID != *survivorID && !c.Starred {
+			absorb = append(absorb, *c.MemoryID)
 		}
 	}
-	return survivor, absorb
+	return survivorID, absorb
+}
+
+// withoutOtherStarred drops the starred members a fold leaves alone (every one but the survivor),
+// so the duplicate count and the merge history list only what was folded.
+func withoutOtherStarred(group models.MemoryMergeGroupProposal, candidates []memoryMergeCandidate, survivorID *uuid.UUID) models.MemoryMergeGroupProposal {
+	if survivorID == nil {
+		return group
+	}
+	// A new slice: plans never change a shared proposal in place.
+	members := make([]int, 0, len(group.MemberIndices))
+	for _, idx := range group.MemberIndices {
+		if idx >= 0 && idx < len(candidates) {
+			if c := candidates[idx]; c.Starred && c.MemoryID != nil && *c.MemoryID != *survivorID {
+				continue
+			}
+		}
+		members = append(members, idx)
+	}
+	group.MemberIndices = members
+	return group
 }
 
 func sourceMembersForGroup(group models.MemoryMergeGroupProposal, candidates []memoryMergeCandidate) []models.MemoryMergeSourceMember {
@@ -666,6 +696,7 @@ func planMemoryCompaction(groups []models.MemoryMergeGroupProposal, candidates [
 
 func planFoldGroup(group models.MemoryMergeGroupProposal, candidates []memoryMergeCandidate) (memoryFoldPlan, bool) {
 	survivorID, absorbIDs := survivorMemoryIDForGroup(group, candidates)
+	group = withoutOtherStarred(group, candidates, survivorID)
 	hasNew := groupHasNewMember(group, candidates)
 
 	// No-op guard: a single already-stored memory with nothing to fold would otherwise
