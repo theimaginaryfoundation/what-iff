@@ -163,10 +163,14 @@ export class ContextHistoryComponent {
   private readonly newestId = computed(() => this.points().at(-1)?.id);
 
   constructor() {
-    // Where the columns scroll, a new reply brings the newest ones into view.
-    afterRenderEffect(() => {
+    // Where the columns scroll, start at the newest, and return there on a new reply. The observer
+    // reports once it starts watching, and again when a panel rendered while hidden gets its width.
+    afterRenderEffect(onCleanup => {
       const scroller = this.scroller()?.nativeElement;
-      if (scroller && this.newestId()) scroller.scrollLeft = scroller.scrollWidth;
+      if (!scroller || !this.newestId() || typeof ResizeObserver === 'undefined') return;
+      const observer = new ResizeObserver(() => (scroller.scrollLeft = scroller.scrollWidth));
+      observer.observe(scroller);
+      onCleanup(() => observer.disconnect());
     });
   }
 
