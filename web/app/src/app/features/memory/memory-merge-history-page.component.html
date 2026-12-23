@@ -1,28 +1,28 @@
-<section
-  class="mx-auto flex w-full max-w-5xl flex-col gap-4"
-  [class.p-4]="!embedded()"
-  [class.md:p-6]="!embedded()">
+<section class="mx-auto flex w-full max-w-5xl flex-col gap-4" [class.p-4]="!embedded()" [class.md:p-6]="!embedded()">
   @if (!embedded()) {
-  <header class="merge-history-header">
-    <div>
-      <a routerLink="/memories" class="merge-history-header__back">← Back to memories</a>
-      <h1 class="merge-history-title">
-        Merge history
-        <ui-help-hint label="What is merge history?" heading="Merge history" guide="continuity">
-          When a checkpoint extracts memories, near-duplicates are merged into one and related memories are linked.
-          Each event here records what happened so you can review or undo it.
-        </ui-help-hint>
-      </h1>
-      <p>{{ introText }} <strong>Merges</strong> fold duplicates into one memory and archive the others; <strong>links</strong> tag related memories as a group without removing any. {{ undoText }}</p>
-    </div>
-  </header>
+    <header class="merge-history-header">
+      <div>
+        <a routerLink="/memories" class="merge-history-header__back">← Back to memories</a>
+        <h1 class="merge-history-title">
+          Merge history
+          <ui-help-hint label="What is merge history?" heading="Merge history" guide="continuity">
+            When a checkpoint extracts memories, near-duplicates are merged into one and related memories are linked. Each event here
+            records what happened so you can review or undo it.
+          </ui-help-hint>
+        </h1>
+        <p>
+          {{ introText }} <strong>Merges</strong> fold duplicates into one memory and archive the others; <strong>links</strong> tag related
+          memories as a group without removing any. {{ undoText }}
+        </p>
+      </div>
+    </header>
   } @else {
     <div class="merge-history-embedded-header">
       <h2 class="merge-history-title">
         Merge history
         <ui-help-hint label="What is merge history?" heading="Merge history" guide="continuity">
-          When a checkpoint extracts memories, near-duplicates are merged into one and related memories are linked.
-          Each event here records what happened so you can review or undo it.
+          When a checkpoint extracts memories, near-duplicates are merged into one and related memories are linked. Each event here records
+          what happened so you can review or undo it.
         </ui-help-hint>
       </h2>
       <p>{{ introText }} {{ undoText }}</p>
@@ -37,18 +37,28 @@
   } @else {
     <ul class="merge-history-list" role="list">
       @for (event of events(); track event.id) {
-        <li class="merge-history-item" [class.merge-history-item--reverted]="isReverted(event)" [class.merge-history-item--expanded]="isExpanded(event)">
+        <li
+          class="merge-history-item"
+          [class.merge-history-item--reverted]="isReverted(event)"
+          [class.merge-history-item--expanded]="isExpanded(event)"
+        >
           <div class="merge-history-item__main">
             <div class="merge-history-item__badges">
-              <span class="merge-history-item__type" [uiTooltip]="mergeTypeDescription(event.merge_type)">{{ mergeTypeLabel(event.merge_type) }}</span>
+              <span class="merge-history-item__type" [uiTooltip]="mergeTypeDescription(event.merge_type)">{{
+                mergeTypeLabel(event.merge_type)
+              }}</span>
               @if (!isLink(event) && !isCreate(event) && mergedSourceCount(event) >= 2) {
-                <span class="merge-history-item__count" [uiTooltip]="mergedSourceCount(event) + ' memories folded into one'">{{ mergedSourceCount(event) }}×</span>
+                <span class="merge-history-item__count" [uiTooltip]="mergedSourceCount(event) + ' memories folded into one'"
+                  >{{ mergedSourceCount(event) }}×</span
+                >
               }
               @if (isLink(event)) {
                 <span class="merge-history-item__count merge-history-item__count--link">Nothing removed</span>
               }
               @if (isAgentArchive(event)) {
-                <span class="merge-history-item__count" uiTooltip="The memory is kept in the Archived view; Undo or Unarchive restores it">Kept, not deleted</span>
+                <span class="merge-history-item__count" uiTooltip="The memory is kept in the Archived view; Undo or Unarchive restores it"
+                  >Kept, not deleted</span
+                >
               }
               @if (isReverted(event)) {
                 <span class="merge-history-item__reverted" uiTooltip="This event was undone and no longer applies">Undone</span>
@@ -59,13 +69,21 @@
               <p class="merge-history-item__reason">Reason: {{ event.archival?.reason }}</p>
             }
             <div class="merge-history-item__meta">
-              <span>{{ event.created_at | date:'MMM d, y' | uppercase }}</span>
-              <span>{{ event.created_at | date:'h:mm a' }}</span>
+              <span>{{ event.created_at | date: "MMM d, y" | uppercase }}</span>
+              <span>{{ event.created_at | date: "h:mm a" }}</span>
             </div>
             @if (isExpanded(event)) {
               <div class="merge-history-item__sources">
                 <h3 class="merge-history-item__sources-title">
-                  {{ isLink(event) ? 'Linked memories (all kept)' : (isCreate(event) ? 'Created from extraction' : (isAgentArchive(event) ? 'Archived memory' : 'Merged from')) }}
+                  {{
+                    isLink(event)
+                      ? "Linked memories (all kept)"
+                      : isCreate(event)
+                        ? "Created from extraction"
+                        : isAgentArchive(event)
+                          ? "Archived memory"
+                          : "Merged from"
+                  }}
                 </h3>
                 @if ((event.source_members?.length ?? 0) === 0) {
                   <p class="merge-history-item__sources-empty">No source snapshot for this event (logged before audit detail was added).</p>
@@ -109,20 +127,20 @@
               class="merge-history-item__expand"
               [attr.aria-expanded]="isExpanded(event)"
               uiTooltip="See the memories this event merged, linked or created"
-              (click)="toggleExpanded(event)">
-              {{ isExpanded(event) ? 'Hide sources' : 'Show sources' }}
+              (click)="toggleExpanded(event)"
+            >
+              {{ isExpanded(event) ? "Hide sources" : "Show sources" }}
             </button>
-            <button type="button" class="merge-history-item__link" (click)="openMemory(event)">
-              View memory
-            </button>
+            <button type="button" class="merge-history-item__link" (click)="openMemory(event)">View memory</button>
             @if (!isReverted(event)) {
               <button
                 type="button"
                 class="merge-history-item__undo"
                 [disabled]="undoingId() === event.id"
                 [uiTooltip]="undoDescription(event.merge_type)"
-                (click)="undo(event)">
-                {{ undoingId() === event.id ? 'Undoing…' : 'Undo' }}
+                (click)="undo(event)"
+              >
+                {{ undoingId() === event.id ? "Undoing…" : "Undo" }}
               </button>
             }
           </div>

@@ -73,9 +73,7 @@ export class ContextPanelService {
   /** The breakdown the Context tab should render: a pinned past turn, else the latest. */
   readonly shownBreakdown = computed(() => this._pinnedBreakdown() ?? this._latestBreakdown());
   /** Owning message id of shownBreakdown, or null. Mirrors the pinned-else-latest choice above. */
-  readonly shownBreakdownId = computed(() =>
-    this._pinnedBreakdown() ? this._pinnedBreakdownId() : this._latestBreakdownId(),
-  );
+  readonly shownBreakdownId = computed(() => (this._pinnedBreakdown() ? this._pinnedBreakdownId() : this._latestBreakdownId()));
   /** Every loaded reply of the active chat that captured a Context X-ray, oldest first. */
   readonly breakdownTurns = this._breakdownTurns.asReadonly();
   readonly visible = computed(() => this.rightPanel.visible());

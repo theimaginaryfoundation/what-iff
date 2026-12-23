@@ -3,7 +3,7 @@
 - **Status:** Proposed
 - **Date:** 2026-12-16
 - **Deciders:** What Iff maintainers
-- **Builds on:** ADR 0x020 (error codes), `internal/metering`
+- **Builds on:** the error codes (`internal/models/error.go`), `internal/metering`
 - **PR:** see the pull request that adds this file
 
 ## Context

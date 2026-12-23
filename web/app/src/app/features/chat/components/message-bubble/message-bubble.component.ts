@@ -21,12 +21,7 @@ import { CHAT_PENDING_ASSISTANT_MESSAGE_ID } from '../../chat.constants';
 import { parseThreadReferenceBlock } from '../../helpers/thread-reference.helpers';
 import { foldedNarrationIndex, splitNarration } from '../../helpers/narration.helpers';
 import { TooltipDirective } from '../../../../shared/ui/tooltip/tooltip.directive';
-import {
-  BrainIconComponent,
-  ChevRightIconComponent,
-  ClockIconComponent,
-  WrenchIconComponent,
-} from '../../../../shared/ui/icons/icons';
+import { BrainIconComponent, ChevRightIconComponent, ClockIconComponent, WrenchIconComponent } from '../../../../shared/ui/icons/icons';
 import { MessageContentComponent } from '../message-content/message-content.component';
 import { MessageActionsComponent } from '../message-actions/message-actions.component';
 import { AgentRunNotesComponent } from '../agent-run-notes/agent-run-notes.component';
@@ -155,22 +150,22 @@ function jobChip(run: JobRun, liveLabel: string | null): JobChip {
         </details>
       }
       @if (!viewOnly()) {
-      <div class="bubble__body" [appBubbleResize]="message().id" [resizeEdge]="message().origin === 'User' ? 'left' : 'right'">
-        @if (showPendingDots()) {
-          @if (message().pending_status; as status) {
-            <span class="bubble__pending-status" role="status" aria-live="polite">{{ status }}</span>
+        <div class="bubble__body" [appBubbleResize]="message().id" [resizeEdge]="message().origin === 'User' ? 'left' : 'right'">
+          @if (showPendingDots()) {
+            @if (message().pending_status; as status) {
+              <span class="bubble__pending-status" role="status" aria-live="polite">{{ status }}</span>
+            } @else {
+              <span class="bubble__pending-dots" aria-hidden="true"> <span></span><span></span><span></span> </span>
+            }
           } @else {
-            <span class="bubble__pending-dots" aria-hidden="true"> <span></span><span></span><span></span> </span>
+            <app-message-content
+              [content]="bodyContent()"
+              [attachments]="message().attachments ?? []"
+              [preserveLineBreaks]="message().origin === 'User'"
+              imageSize="full"
+            />
           }
-        } @else {
-          <app-message-content
-            [content]="bodyContent()"
-            [attachments]="message().attachments ?? []"
-            [preserveLineBreaks]="message().origin === 'User'"
-            imageSize="full"
-          />
-        }
-      </div>
+        </div>
       }
       <app-speech-status [message]="message()" />
       @for (call of appCalls(); track call.id) {
@@ -528,7 +523,9 @@ function jobChip(run: JobRun, liveLabel: string | null): JobChip {
 
       /* No hover on touch screens: a tap on the message reveals the row (TapRevealDirective). */
       @media (hover: none) {
-        .bubble__actions { pointer-events: none; }
+        .bubble__actions {
+          pointer-events: none;
+        }
 
         .bubble.is-revealed .bubble__actions {
           --icons-events: auto;
@@ -540,7 +537,9 @@ function jobChip(run: JobRun, liveLabel: string | null): JobChip {
       }
 
       @media (prefers-reduced-motion: reduce) {
-        .bubble__actions { transition: none; }
+        .bubble__actions {
+          transition: none;
+        }
       }
 
       /* Always-visible gold bar so bookmarks are spottable while scrolling (layout-safe inset). */
@@ -767,11 +766,7 @@ export class MessageBubbleComponent {
 
   /** A reply with an app view and nothing else (a form to submit): no text box to draw above it. */
   readonly viewOnly = computed(
-    () =>
-      this.appCalls().length > 0 &&
-      !this.showPendingDots() &&
-      !this.bodyContent().trim() &&
-      !this.message().attachments?.length,
+    () => this.appCalls().length > 0 && !this.showPendingDots() && !this.bodyContent().trim() && !this.message().attachments?.length,
   );
 
   /** True for assistant replies that captured a Context X-ray snapshot. */

@@ -109,7 +109,9 @@ const REVEAL_FALLBACK_MS = 1500;
     <ui-modal [open]="!!pendingLink()" size="sm" labelledBy="mcp-app-link-title" (dismiss)="answerLink(false)">
       <h2 modal-header id="mcp-app-link-title" class="app-link__title">Open this link?</h2>
       @if (pendingLink(); as link) {
-        <p class="app-link__who">{{ title() }} wants to open a page on <strong>{{ link.host }}</strong>.</p>
+        <p class="app-link__who">
+          {{ title() }} wants to open a page on <strong>{{ link.host }}</strong>.
+        </p>
         <p class="app-link__url" data-testid="mcp-app-link-url">{{ link.url }}</p>
       }
       <div modal-footer class="app-link__actions">
@@ -118,41 +120,154 @@ const REVEAL_FALLBACK_MS = 1500;
       </div>
     </ui-modal>
   `,
-  styles: [`
-    :host { display: block; margin-top: 0.625rem; max-width: 100%; }
-    .app { background: var(--bg-card); border: 1px solid var(--border); border-radius: 0.75rem; overflow: hidden; }
-    .app--flush { background: transparent; border-color: transparent; }
-    .app__head { align-items: center; display: flex; gap: 0.375rem; min-height: 2rem; padding: 0.125rem 0.25rem 0.125rem 0.625rem; }
-    .app:not(.app--flush) .app__head { border-bottom: 1px solid var(--border); }
-    .app:has(.app__stage[hidden]) .app__head { border-bottom-color: transparent; }
-    .app__icon { color: var(--text-muted); display: inline-flex; flex: none; }
-    .app__name { color: var(--text-primary); font-size: 0.75rem; font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .app__server { color: var(--text-muted); flex: none; font-size: 0.75rem; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .app__toggle { margin-left: auto; }
-    .app__stage { position: relative; transition: height 160ms ease; }
-    .app__stage[hidden] { display: none; }
-    @media (prefers-reduced-motion: reduce) { .app__stage { transition: none; } }
-    .app__frame { background: transparent; border: 0; display: block; height: 100%; opacity: 0; transition: opacity 160ms ease; width: 100%; }
-    .app__frame--shown { opacity: 1; }
-    .app__skeleton { display: grid; gap: 0.625rem; inset: 0; align-content: start; padding: 0.875rem; position: absolute; }
-    .app__skeleton span {
-      animation: app-shimmer 1.4s ease-in-out infinite;
-      background: color-mix(in srgb, var(--text-primary) 8%, transparent);
-      border-radius: 0.375rem;
-      height: 0.75rem;
-    }
-    .app__skeleton span:nth-child(1) { width: 40%; }
-    .app__skeleton span:nth-child(2) { width: 85%; }
-    .app__skeleton span:nth-child(3) { width: 65%; }
-    @keyframes app-shimmer { 50% { opacity: 0.45; } }
-    @media (prefers-reduced-motion: reduce) { .app__skeleton span { animation: none; } }
-    .app__problem { align-items: center; display: flex; flex-wrap: wrap; gap: 0.75rem; justify-content: space-between; padding: 0.625rem 0.75rem; }
-    .app__problem p { color: var(--danger); font-size: 0.8125rem; margin: 0; }
-    .app-link__title { font-size: 1rem; font-weight: 600; margin: 0; }
-    .app-link__who { font-size: 0.875rem; margin: 0 0 0.5rem; }
-    .app-link__url { color: var(--text-muted); font-size: 0.8125rem; margin: 0; overflow-wrap: anywhere; }
-    .app-link__actions { display: flex; gap: 0.5rem; justify-content: flex-end; }
-  `],
+  styles: [
+    `
+      :host {
+        display: block;
+        margin-top: 0.625rem;
+        max-width: 100%;
+      }
+      .app {
+        background: var(--bg-card);
+        border: 1px solid var(--border);
+        border-radius: 0.75rem;
+        overflow: hidden;
+      }
+      .app--flush {
+        background: transparent;
+        border-color: transparent;
+      }
+      .app__head {
+        align-items: center;
+        display: flex;
+        gap: 0.375rem;
+        min-height: 2rem;
+        padding: 0.125rem 0.25rem 0.125rem 0.625rem;
+      }
+      .app:not(.app--flush) .app__head {
+        border-bottom: 1px solid var(--border);
+      }
+      .app:has(.app__stage[hidden]) .app__head {
+        border-bottom-color: transparent;
+      }
+      .app__icon {
+        color: var(--text-muted);
+        display: inline-flex;
+        flex: none;
+      }
+      .app__name {
+        color: var(--text-primary);
+        font-size: 0.75rem;
+        font-weight: 600;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .app__server {
+        color: var(--text-muted);
+        flex: none;
+        font-size: 0.75rem;
+        max-width: 40%;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .app__toggle {
+        margin-left: auto;
+      }
+      .app__stage {
+        position: relative;
+        transition: height 160ms ease;
+      }
+      .app__stage[hidden] {
+        display: none;
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .app__stage {
+          transition: none;
+        }
+      }
+      .app__frame {
+        background: transparent;
+        border: 0;
+        display: block;
+        height: 100%;
+        opacity: 0;
+        transition: opacity 160ms ease;
+        width: 100%;
+      }
+      .app__frame--shown {
+        opacity: 1;
+      }
+      .app__skeleton {
+        display: grid;
+        gap: 0.625rem;
+        inset: 0;
+        align-content: start;
+        padding: 0.875rem;
+        position: absolute;
+      }
+      .app__skeleton span {
+        animation: app-shimmer 1.4s ease-in-out infinite;
+        background: color-mix(in srgb, var(--text-primary) 8%, transparent);
+        border-radius: 0.375rem;
+        height: 0.75rem;
+      }
+      .app__skeleton span:nth-child(1) {
+        width: 40%;
+      }
+      .app__skeleton span:nth-child(2) {
+        width: 85%;
+      }
+      .app__skeleton span:nth-child(3) {
+        width: 65%;
+      }
+      @keyframes app-shimmer {
+        50% {
+          opacity: 0.45;
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .app__skeleton span {
+          animation: none;
+        }
+      }
+      .app__problem {
+        align-items: center;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.75rem;
+        justify-content: space-between;
+        padding: 0.625rem 0.75rem;
+      }
+      .app__problem p {
+        color: var(--danger);
+        font-size: 0.8125rem;
+        margin: 0;
+      }
+      .app-link__title {
+        font-size: 1rem;
+        font-weight: 600;
+        margin: 0;
+      }
+      .app-link__who {
+        font-size: 0.875rem;
+        margin: 0 0 0.5rem;
+      }
+      .app-link__url {
+        color: var(--text-muted);
+        font-size: 0.8125rem;
+        margin: 0;
+        overflow-wrap: anywhere;
+      }
+      .app-link__actions {
+        display: flex;
+        gap: 0.5rem;
+        justify-content: flex-end;
+      }
+    `,
+  ],
 })
 export class McpAppFrameComponent {
   readonly chatId = input.required<string>();
@@ -234,13 +349,16 @@ export class McpAppFrameComponent {
       void this.load();
       return;
     }
-    this.observer = new IO(entries => {
-      if (entries.some(e => e.isIntersecting)) {
-        this.observer?.disconnect();
-        this.observer = null;
-        void this.load();
-      }
-    }, { rootMargin: '400px' });
+    this.observer = new IO(
+      entries => {
+        if (entries.some(e => e.isIntersecting)) {
+          this.observer?.disconnect();
+          this.observer = null;
+          void this.load();
+        }
+      },
+      { rootMargin: '400px' },
+    );
     this.observer.observe(this.host.nativeElement);
   }
 

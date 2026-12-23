@@ -45,7 +45,7 @@
   // Theme-invariant fallbacks. Real per-theme values are in themes.scss; these
   // are kept here so the app still renders something sensible if data-theme is
   // briefly missing during early bootstrap or in legacy embeds.
-  --persona-accent: var(--accent, #4F46E5);
+  --persona-accent: var(--accent, #4f46e5);
 }
 
 // Space the message action row takes under a bubble: its buttons (28px, 36px on touch screens, see

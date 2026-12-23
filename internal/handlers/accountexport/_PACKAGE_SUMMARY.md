@@ -96,8 +96,6 @@ Authenticated user account portability: ZIP export by email, a separate files ex
 - `files_export_test.go` covers the files-export job: the email lists every part, one per user, the cooldown, the per-instance slot, shutdown, failures and panics.
 - `export_test.go` covers the streamed export against a store that only accepts readers: bytes reach the upload before the build finishes, the archive matches the buffered build entry for entry, and build failures, upload failures and build panics abort the upload without deadlocking.
 - `metrics_test.go` covers the import-slot queue wait and the bounded item kinds recorded for imports and exports.
-- `internal/handlers/chat/accountexport_roundtrip_test.go` verifies exported conversations round-trip through the existing importer.
 
 ## Related
 - [Architecture summary](../../../docs/ARCHITECTURE_SUMMARY.md)
-- [ADR 0x019](../../../docs/adr/0x019-account-export.md)

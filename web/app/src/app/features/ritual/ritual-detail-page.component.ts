@@ -73,9 +73,7 @@ export class RitualDetailPageComponent implements OnInit {
       this.personalities.set(
         (result.personalities.results ?? []).map((personality: any) => ({ id: personality.id, label: personality.name })),
       );
-      this.mcpServers.set(
-        (result.mcpServers.results ?? []).map((server: any) => ({ id: server.id, label: server.name })),
-      );
+      this.mcpServers.set((result.mcpServers.results ?? []).map((server: any) => ({ id: server.id, label: server.name })));
       this.chats.set((result.chats.results ?? []).map((chat: any) => ({ id: chat.id, label: chat.name || 'Untitled chat' })));
       if (!this.selectedChatId() && this.chats().length > 0) {
         this.selectedChatId.set(this.chats()[0].id);
@@ -86,22 +84,25 @@ export class RitualDetailPageComponent implements OnInit {
   private loadRitual(id: string, fromCopy: boolean): void {
     this.loading.set(true);
     this.error.set(null);
-    this.ritualService.getRitual(id).pipe(catchError(() => of(null))).subscribe({
-      next: found => {
-        if (!found) {
-          this.error.set('Skill not found.');
+    this.ritualService
+      .getRitual(id)
+      .pipe(catchError(() => of(null)))
+      .subscribe({
+        next: found => {
+          if (!found) {
+            this.error.set('Skill not found.');
+            this.loading.set(false);
+            return;
+          }
+          // A copy needs its own slug: the source's is taken, so saving it unchanged always conflicts.
+          this.ritual.set(fromCopy ? { ...found, id: '', slug: copySkillSlug(found.slug ?? '') } : found);
           this.loading.set(false);
-          return;
-        }
-        // A copy needs its own slug: the source's is taken, so saving it unchanged always conflicts.
-        this.ritual.set(fromCopy ? { ...found, id: '', slug: copySkillSlug(found.slug ?? '') } : found);
-        this.loading.set(false);
-      },
-      error: error => {
-        this.loading.set(false);
-        this.error.set(error instanceof Error ? error.message : 'Failed to load skill');
-      },
-    });
+        },
+        error: error => {
+          this.loading.set(false);
+          this.error.set(error instanceof Error ? error.message : 'Failed to load skill');
+        },
+      });
   }
 
   goBack(): void {

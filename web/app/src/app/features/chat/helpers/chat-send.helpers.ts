@@ -8,7 +8,5 @@ export function isHttpErrorResponse(error: unknown): error is HttpErrorResponse 
 /** Composer placeholder shown when nothing constrains sending. */
 export function defaultComposerPlaceholder(defaultName: string | null): string {
   const name = defaultName?.trim() || '';
-  return name
-    ? `Message ${name}... (type '/' for commands)`
-    : "Message... (type '/' for commands)";
+  return name ? `Message ${name}... (type '/' for commands)` : "Message... (type '/' for commands)";
 }

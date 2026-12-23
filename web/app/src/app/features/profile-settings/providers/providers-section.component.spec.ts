@@ -32,11 +32,37 @@ function connection(overrides: Partial<ProviderConnection>): ProviderConnection 
 }
 
 const OPENAI = connection({});
-const OLLAMA = connection({ id: 'c-ollama', preset: 'ollama', name: 'Ollama', hint: undefined, has_key: false, builtin: false, base_url: 'http://host.docker.internal:11434/v1' });
+const OLLAMA = connection({
+  id: 'c-ollama',
+  preset: 'ollama',
+  name: 'Ollama',
+  hint: undefined,
+  has_key: false,
+  builtin: false,
+  base_url: 'http://host.docker.internal:11434/v1',
+});
 
 const PRESETS: ProviderPreset[] = [
-  { id: 'openai', name: 'OpenAI', flavor: 'openai', base_url: 'https://api.openai.com/v1', address_editable: false, key_required: true, builtin: true, local: false },
-  { id: 'ollama', name: 'Ollama', flavor: 'openai', base_url: 'http://localhost:11434/v1', address_editable: true, key_required: false, builtin: false, local: true },
+  {
+    id: 'openai',
+    name: 'OpenAI',
+    flavor: 'openai',
+    base_url: 'https://api.openai.com/v1',
+    address_editable: false,
+    key_required: true,
+    builtin: true,
+    local: false,
+  },
+  {
+    id: 'ollama',
+    name: 'Ollama',
+    flavor: 'openai',
+    base_url: 'http://localhost:11434/v1',
+    address_editable: true,
+    key_required: false,
+    builtin: false,
+    local: true,
+  },
   { id: 'custom', name: 'Custom', address_editable: true, key_required: false, builtin: false, local: false },
 ];
 
@@ -161,7 +187,14 @@ describe('ProvidersSectionComponent', () => {
   });
 
   describe('models (ADR 0x027)', () => {
-    const model = (id: string, connectionId: string): Model => ({ id, name: id, display_name: id, description: '', tool_support: true, connection_id: connectionId });
+    const model = (id: string, connectionId: string): Model => ({
+      id,
+      name: id,
+      display_name: id,
+      description: '',
+      tool_support: true,
+      connection_id: connectionId,
+    });
 
     it("counts each connection's models, and opens a connection's chooser", async () => {
       connections.list.mockReturnValue(of([OPENAI, OLLAMA]));

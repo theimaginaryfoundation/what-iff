@@ -1,5 +1,17 @@
-
-import { ChangeDetectionStrategy, Component, ElementRef, Injector, afterNextRender, computed, effect, inject, input, output, signal, viewChild } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  ElementRef,
+  Injector,
+  afterNextRender,
+  computed,
+  effect,
+  inject,
+  input,
+  output,
+  signal,
+  viewChild,
+} from '@angular/core';
 
 import { ChatMessage } from '../../../../core/models/message.model';
 import { ToolCall } from '../../../../core/models/toolcall.model';
@@ -35,12 +47,7 @@ interface AssistantVisual {
     >
       <div class="message-list__lane">
         @if (hasMoreOlder()) {
-          <button
-            type="button"
-            class="message-list__history"
-            [disabled]="loadingOlder()"
-            (click)="requestLoadOlder()"
-          >
+          <button type="button" class="message-list__history" [disabled]="loadingOlder()" (click)="requestLoadOlder()">
             {{ loadingOlder() ? 'Loading…' : 'Load more history' }}
           </button>
         }
@@ -63,13 +70,20 @@ interface AssistantVisual {
               />
             }
             @case ('tool-call-group') {
-              <app-tool-call-group [toolCalls]="item.toolCalls" [live]="item.live ?? false" [advanced]="item.advanced ?? null" (openDetail)="openToolCallDetail.emit($event)" />
+              <app-tool-call-group
+                [toolCalls]="item.toolCalls"
+                [live]="item.live ?? false"
+                [advanced]="item.advanced ?? null"
+                (openDetail)="openToolCallDetail.emit($event)"
+              />
             }
             @case ('model-change-divider') {
               <div class="message-list__divider" role="separator" aria-label="Model changed">
                 <span class="message-list__divider-line" aria-hidden="true"></span>
                 <span class="message-list__divider-pill">
-                  {{ item.previousModel ? 'Model changed from ' + item.previousModel + ' to ' + item.model : 'Model changed to ' + item.model }}
+                  {{
+                    item.previousModel ? 'Model changed from ' + item.previousModel + ' to ' + item.model : 'Model changed to ' + item.model
+                  }}
                 </span>
                 <span class="message-list__divider-line" aria-hidden="true"></span>
               </div>
@@ -88,110 +102,112 @@ interface AssistantVisual {
       <button type="button" class="message-list__scroll" (click)="scrollToBottom()">Jump to latest</button>
     }
   `,
-  styles: [`
-    :host {
-      display: grid;
-      min-height: 0;
-      position: relative;
-    }
-
-    .message-list {
-      background: var(--color-surface-base);
-      overflow-x: hidden;
-      overflow-y: auto;
-      padding: 1rem 2.75rem 1rem 1rem;
-      scroll-behavior: smooth;
-    }
-
-    @media (max-width: 640px) {
-      .message-list {
-        padding: 0.75rem 0.75rem 0.75rem 0.625rem;
+  styles: [
+    `
+      :host {
+        display: grid;
+        min-height: 0;
+        position: relative;
       }
-    }
 
-    .message-list__lane {
-      display: grid;
-      gap: 1rem;
-      margin-inline: auto;
-      max-width: min(100%, 120rem);
-      min-width: 0;
-      width: 100%;
-    }
-
-    .message-list__system {
-      color: var(--color-text-muted);
-      font-size: 0.75rem;
-      justify-self: center;
-    }
-
-    .message-list__system {
-      border-radius: 999px;
-      padding: 0.25rem 0.75rem;
-      background: var(--color-surface-muted);
-    }
-
-    .message-list__divider {
-      align-items: center;
-      display: flex;
-      gap: 0.5rem;
-      width: min(100%, 76rem);
-      justify-self: center;
-    }
-
-    .message-list__divider-line {
-      background: var(--color-border-base);
-      flex: 1;
-      height: 1px;
-      min-width: 1rem;
-    }
-
-    .message-list__divider-pill {
-      background: var(--color-surface-muted);
-      border: 1px solid var(--color-border-base);
-      border-radius: 999px;
-      color: var(--color-text-muted);
-      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', 'Courier New', monospace;
-      font-size: 0.6875rem;
-      padding: 0.25rem 0.625rem;
-      white-space: nowrap;
-    }
-
-    .message-list__scroll,
-    .message-list__history {
-      border-radius: 999px;
-      background: var(--color-surface-base);
-      border: 1px solid var(--color-border-base);
-      color: var(--color-text-primary);
-      padding: 0.5rem 0.875rem;
-      box-shadow: 0 8px 24px rgb(0 0 0 / 0.12);
-    }
-
-    .message-list__history {
-      justify-self: center;
-      margin-bottom: 0.25rem;
-    }
-
-    .message-list__history:disabled {
-      cursor: wait;
-      opacity: 0.7;
-    }
-
-    .message-list__scroll {
-      bottom: 1rem;
-      justify-self: center;
-      position: absolute;
-    }
-
-    @media (max-width: 1023px) {
       .message-list {
-        padding-right: 1rem;
+        background: var(--color-surface-base);
+        overflow-x: hidden;
+        overflow-y: auto;
+        padding: 1rem 2.75rem 1rem 1rem;
+        scroll-behavior: smooth;
+      }
+
+      @media (max-width: 640px) {
+        .message-list {
+          padding: 0.75rem 0.75rem 0.75rem 0.625rem;
+        }
+      }
+
+      .message-list__lane {
+        display: grid;
+        gap: 1rem;
+        margin-inline: auto;
+        max-width: min(100%, 120rem);
+        min-width: 0;
+        width: 100%;
+      }
+
+      .message-list__system {
+        color: var(--color-text-muted);
+        font-size: 0.75rem;
+        justify-self: center;
+      }
+
+      .message-list__system {
+        border-radius: 999px;
+        padding: 0.25rem 0.75rem;
+        background: var(--color-surface-muted);
+      }
+
+      .message-list__divider {
+        align-items: center;
+        display: flex;
+        gap: 0.5rem;
+        width: min(100%, 76rem);
+        justify-self: center;
+      }
+
+      .message-list__divider-line {
+        background: var(--color-border-base);
+        flex: 1;
+        height: 1px;
+        min-width: 1rem;
       }
 
       .message-list__divider-pill {
-        white-space: normal;
+        background: var(--color-surface-muted);
+        border: 1px solid var(--color-border-base);
+        border-radius: 999px;
+        color: var(--color-text-muted);
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', 'Courier New', monospace;
+        font-size: 0.6875rem;
+        padding: 0.25rem 0.625rem;
+        white-space: nowrap;
       }
-    }
-  `],
+
+      .message-list__scroll,
+      .message-list__history {
+        border-radius: 999px;
+        background: var(--color-surface-base);
+        border: 1px solid var(--color-border-base);
+        color: var(--color-text-primary);
+        padding: 0.5rem 0.875rem;
+        box-shadow: 0 8px 24px rgb(0 0 0 / 0.12);
+      }
+
+      .message-list__history {
+        justify-self: center;
+        margin-bottom: 0.25rem;
+      }
+
+      .message-list__history:disabled {
+        cursor: wait;
+        opacity: 0.7;
+      }
+
+      .message-list__scroll {
+        bottom: 1rem;
+        justify-self: center;
+        position: absolute;
+      }
+
+      @media (max-width: 1023px) {
+        .message-list {
+          padding-right: 1rem;
+        }
+
+        .message-list__divider-pill {
+          white-space: normal;
+        }
+      }
+    `,
+  ],
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class MessageListComponent {
@@ -203,7 +219,7 @@ export class MessageListComponent {
   readonly assistantVisualResolver = input<(message: ChatMessage) => AssistantVisual | null>(() => null);
   /** Thread-level setting: when false, hide assistant image frames for all messages. */
   readonly expressionsEnabled = input(true);
-  readonly displayResolver = input<(message: ChatMessage) => string>((message) => message.message);
+  readonly displayResolver = input<(message: ChatMessage) => string>(message => message.message);
   readonly displayRevision = input(0);
   readonly hasMoreOlder = input(false);
   readonly loadingOlder = input(false);
@@ -269,7 +285,7 @@ export class MessageListComponent {
       const tailId = tail?.id ?? null;
       const now = Date.now();
       const isStreamingTailUpdate = tailId !== null && tailId === this.lastAutoScrollTailId;
-      if (isStreamingTailUpdate && now-this.lastAutoScrollAtMs < STREAM_FOLLOW_SCROLL_MIN_INTERVAL_MS) {
+      if (isStreamingTailUpdate && now - this.lastAutoScrollAtMs < STREAM_FOLLOW_SCROLL_MIN_INTERVAL_MS) {
         return;
       }
 

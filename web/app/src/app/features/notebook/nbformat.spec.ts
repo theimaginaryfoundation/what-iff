@@ -1,5 +1,18 @@
 import { deleteCell, duplicateCell, insertCell, moveCell, setCellType, setSource, clearOutputs } from './notebook-commands';
-import { NotebookCell, NotebookFormatError, isDataOutput, isErrorOutput, isStreamOutput, newCell, recordField, resolveAttachments, notebookLanguage, parseNotebook, serializeNotebook, splitSource } from './nbformat';
+import {
+  NotebookCell,
+  NotebookFormatError,
+  isDataOutput,
+  isErrorOutput,
+  isStreamOutput,
+  newCell,
+  recordField,
+  resolveAttachments,
+  notebookLanguage,
+  parseNotebook,
+  serializeNotebook,
+  splitSource,
+} from './nbformat';
 
 /** As Jupyter writes it: one-space indent, source as lines, a trailing newline, keys sorted. */
 const JUPYTER = `{
@@ -82,7 +95,14 @@ describe('nbformat', () => {
   });
 
   it('accepts a source written as one string, and keeps it one', () => {
-    const nb = parseNotebook(JSON.stringify({ nbformat: 4, nbformat_minor: 2, metadata: {}, cells: [{ cell_type: 'code', source: 'a\nb', outputs: [], execution_count: null, metadata: {} }] }));
+    const nb = parseNotebook(
+      JSON.stringify({
+        nbformat: 4,
+        nbformat_minor: 2,
+        metadata: {},
+        cells: [{ cell_type: 'code', source: 'a\nb', outputs: [], execution_count: null, metadata: {} }],
+      }),
+    );
     expect(nb.cells[0].source).toBe('a\nb');
     expect(JSON.parse(serializeNotebook(nb)).cells[0].source).toBe('a\nb');
   });

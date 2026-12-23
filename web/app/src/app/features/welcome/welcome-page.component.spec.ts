@@ -100,7 +100,7 @@ describe('WelcomePageComponent', () => {
     });
   });
 
-  it('asks what brings them here, then shows that category\'s starters', async () => {
+  it("asks what brings them here, then shows that category's starters", async () => {
     const el = await render();
     expect(el.querySelector('h1')?.textContent).toContain('What brings you here?');
     expect(el.textContent).toContain('Pick whatever fits best.');

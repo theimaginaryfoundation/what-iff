@@ -1,11 +1,4 @@
-import {
-  ChangeDetectionStrategy,
-  Component,
-  computed,
-  input,
-  output,
-  signal,
-} from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, input, output, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { CheckboxComponent } from '../../../shared/ui/checkbox/checkbox.component';
 
@@ -64,10 +57,7 @@ const SORT_LABELS: Record<PersonalitySortMode, string> = {
       </label>
 
       <label class="inline-flex select-none items-center gap-2 text-sm text-(--color-text-secondary)">
-        <ui-checkbox
-          [ngModel]="defaultOnly()"
-          (ngModelChange)="onDefaultOnlyChange($event)"
-        />
+        <ui-checkbox [ngModel]="defaultOnly()" (ngModelChange)="onDefaultOnlyChange($event)" />
         Default only
       </label>
     </div>
@@ -80,9 +70,9 @@ export class PersonalityFilterBarComponent {
 
   readonly valueChange = output<PersonalityFilterValue>();
 
-  readonly sortOptions: { value: PersonalitySortMode; label: string }[] = (
-    Object.keys(SORT_LABELS) as PersonalitySortMode[]
-  ).map(value => ({ value, label: SORT_LABELS[value] }));
+  readonly sortOptions: { value: PersonalitySortMode; label: string }[] = (Object.keys(SORT_LABELS) as PersonalitySortMode[]).map(
+    value => ({ value, label: SORT_LABELS[value] }),
+  );
 
   private readonly internalQuery = signal('');
   private readonly internalSort = signal<PersonalitySortMode>('recent');

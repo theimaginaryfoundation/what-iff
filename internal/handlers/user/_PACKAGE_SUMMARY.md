@@ -18,7 +18,7 @@ HTTP API for **users** — profile, preferences, registration/login-adjacent flo
 ## Non-obvious decisions
 
 - Cognito vs legacy JWT flows — follow comments in middleware and this handler when changing auth.
-- Production's plus-alias restriction is driven by `server.Config.Environment` (`ENV`, then `ENVIRONMENT`); the sign-up policy comes from `server.Config.SignupPolicy` (`WithSignupPolicy`).
+- Production's plus-alias restriction is driven by `server.Config.Environment` (`ENV`); the sign-up policy comes from `server.Config.SignupPolicy` (`WithSignupPolicy`).
   The same policy is enforced for accounts provisioned from an external identity, in the datastore (`signup_policy.go`).
   Both checks run before datastore/Stripe side effects.
 - **Preferences report the deployment's image vendors.**

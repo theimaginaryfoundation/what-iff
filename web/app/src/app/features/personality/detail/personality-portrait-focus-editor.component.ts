@@ -1,13 +1,4 @@
-import {
-  ChangeDetectionStrategy,
-  Component,
-  ElementRef,
-  effect,
-  input,
-  output,
-  signal,
-  viewChild,
-} from '@angular/core';
+import { ChangeDetectionStrategy, Component, ElementRef, effect, input, output, signal, viewChild } from '@angular/core';
 
 import { PersonalityThumbnailCircle } from '../../../core/models/personality.model';
 
@@ -110,13 +101,7 @@ export class PersonalityPortraitFocusEditorComponent {
     } else {
       const dx = x - this.cxPx();
       const dy = y - this.cyPx();
-      const next = fitCircleWithinViewport(
-        this.cxPx(),
-        this.cyPx(),
-        Math.sqrt(dx * dx + dy * dy),
-        rect.width,
-        rect.height,
-      );
+      const next = fitCircleWithinViewport(this.cxPx(), this.cyPx(), Math.sqrt(dx * dx + dy * dy), rect.width, rect.height);
       this.cxPx.set(next.cx);
       this.cyPx.set(next.cy);
       this.rPx.set(next.r);

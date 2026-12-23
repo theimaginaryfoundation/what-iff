@@ -1,8 +1,25 @@
-import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, computed, effect, inject, input, signal, untracked, viewChild } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  DestroyRef,
+  ElementRef,
+  computed,
+  effect,
+  inject,
+  input,
+  signal,
+  untracked,
+  viewChild,
+} from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { Subscription } from 'rxjs';
 
-import { ChatContextFile, ChatContextFilesResponse, ChatContextReason, FileAttachment } from '../../../../../core/models/file-attachment.model';
+import {
+  ChatContextFile,
+  ChatContextFilesResponse,
+  ChatContextReason,
+  FileAttachment,
+} from '../../../../../core/models/file-attachment.model';
 import { FileAttachmentService } from '../../../../../core/services/file-attachment.service';
 import { apiErrorMessage } from '../../../../../core/utils/api-error.helpers';
 import { HelpHintComponent } from '../../../../../shared/ui/help-hint/help-hint.component';
@@ -144,16 +161,19 @@ export class ContextFilesTabComponent {
     }
     this.uploadError.set(null);
     this.uploading.set(true);
-    this.files.uploadChatFileAttachment(chatId, file).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
-      next: attachment => {
-        this.uploading.set(false);
-        this.contextPanel.requestComposerAttachment(attachment);
-      },
-      error: error => {
-        this.uploading.set(false);
-        this.uploadError.set(apiErrorMessage(error, 'Upload failed'));
-      },
-    });
+    this.files
+      .uploadChatFileAttachment(chatId, file)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: attachment => {
+          this.uploading.set(false);
+          this.contextPanel.requestComposerAttachment(attachment);
+        },
+        error: error => {
+          this.uploading.set(false);
+          this.uploadError.set(apiErrorMessage(error, 'Upload failed'));
+        },
+      });
   }
 
   private load(chatId: string | null): void {
@@ -166,16 +186,19 @@ export class ContextFilesTabComponent {
       return;
     }
     this.loading.set(true);
-    this.loadSubscription = this.files.listChatContextFiles(chatId).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
-      next: response => {
-        this.response.set(response);
-        this.loading.set(false);
-      },
-      error: error => {
-        this.error.set(apiErrorMessage(error, "Failed to load the thread's files"));
-        this.loading.set(false);
-      },
-    });
+    this.loadSubscription = this.files
+      .listChatContextFiles(chatId)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: response => {
+          this.response.set(response);
+          this.loading.set(false);
+        },
+        error: error => {
+          this.error.set(apiErrorMessage(error, "Failed to load the thread's files"));
+          this.loading.set(false);
+        },
+      });
   }
 }
 

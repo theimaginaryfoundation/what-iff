@@ -1,12 +1,6 @@
 import { FormControl } from '@angular/forms';
 
-import {
-  detectBrowserTimezone,
-  isValidTimezone,
-  listTimezones,
-  resolveDefaultTimezone,
-  timezoneValidator,
-} from './timezone.helpers';
+import { detectBrowserTimezone, isValidTimezone, listTimezones, resolveDefaultTimezone, timezoneValidator } from './timezone.helpers';
 
 describe('timezone helpers', () => {
   afterEach(() => {
@@ -21,12 +15,16 @@ describe('timezone helpers', () => {
   });
 
   it('detects the browser timezone', () => {
-    vi.spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions').mockReturnValue({ timeZone: 'Europe/Berlin' } as Intl.ResolvedDateTimeFormatOptions);
+    vi.spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions').mockReturnValue({
+      timeZone: 'Europe/Berlin',
+    } as Intl.ResolvedDateTimeFormatOptions);
     expect(detectBrowserTimezone()).toBe('Europe/Berlin');
   });
 
   it('treats a placeholder zone the runtime cannot use as undetected', () => {
-    vi.spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions').mockReturnValue({ timeZone: 'Etc/Unknown' } as Intl.ResolvedDateTimeFormatOptions);
+    vi.spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions').mockReturnValue({
+      timeZone: 'Etc/Unknown',
+    } as Intl.ResolvedDateTimeFormatOptions);
     expect(detectBrowserTimezone()).toBe('');
     expect(resolveDefaultTimezone(undefined)).toBe('UTC');
   });
@@ -37,13 +35,17 @@ describe('timezone helpers', () => {
     });
 
     it('falls back to the browser timezone when nothing is saved', () => {
-      vi.spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions').mockReturnValue({ timeZone: 'Europe/Berlin' } as Intl.ResolvedDateTimeFormatOptions);
+      vi.spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions').mockReturnValue({
+        timeZone: 'Europe/Berlin',
+      } as Intl.ResolvedDateTimeFormatOptions);
       expect(resolveDefaultTimezone(undefined)).toBe('Europe/Berlin');
       expect(resolveDefaultTimezone('   ')).toBe('Europe/Berlin');
     });
 
     it('falls back to UTC when the browser reports nothing', () => {
-      vi.spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions').mockReturnValue({ timeZone: undefined } as unknown as Intl.ResolvedDateTimeFormatOptions);
+      vi.spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions').mockReturnValue({
+        timeZone: undefined,
+      } as unknown as Intl.ResolvedDateTimeFormatOptions);
       expect(resolveDefaultTimezone(null)).toBe('UTC');
     });
   });

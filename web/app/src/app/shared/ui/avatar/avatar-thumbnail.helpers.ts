@@ -5,9 +5,7 @@ export interface ThumbnailImageStyle {
   transform: string;
 }
 
-export function thumbnailCircleToImageStyle(
-  circle: PersonalityThumbnailCircle | null | undefined,
-): ThumbnailImageStyle | null {
+export function thumbnailCircleToImageStyle(circle: PersonalityThumbnailCircle | null | undefined): ThumbnailImageStyle | null {
   if (!circle || circle.r <= 0) return null;
   const scale = Math.max(1, Math.min(4, 0.5 / circle.r));
   return {
@@ -25,7 +23,7 @@ export function thumbnailCircleToCirclePreviewTransform(
   if (!circle || circle.r <= 0) return null;
   const radiusPx = circle.r * Math.min(sourceWidth, sourceHeight);
   if (radiusPx <= 0) return null;
-  const scale = (targetSize / 2) / radiusPx;
+  const scale = targetSize / 2 / radiusPx;
   const tx = targetSize / 2 - circle.cx * sourceWidth * scale;
   const ty = targetSize / 2 - circle.cy * sourceHeight * scale;
   return `translate(${tx.toFixed(2)}px, ${ty.toFixed(2)}px) scale(${scale.toFixed(4)})`;

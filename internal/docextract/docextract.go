@@ -121,9 +121,9 @@ var defaultLimits = limits{
 	timeLimit: 20 * time.Second,
 }
 
-// maxConcurrent bounds how many files are read at once in the process, so that several large ones
-// arriving together cannot exhaust its memory. Callers beyond it wait until their context ends.
-const maxConcurrent = 2
+// maxConcurrent bounds how many files are read at once in the process: a large workbook can take
+// 100 MB, which a small server has room for once. Callers beyond it wait until their context ends.
+const maxConcurrent = 1
 
 var slots = make(chan struct{}, maxConcurrent)
 

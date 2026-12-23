@@ -38,7 +38,7 @@ Here's what that does and doesn't mean:
 
 Notebooks are `.ipynb` files, so you bring one in like any other file: attach it to a message, use **Upload** in the **Files** tab of the context panel, or open one from your Gallery. Select it to open it in the workspace.
 
-There's no "new notebook" button yet. To start fresh, upload an empty notebook, open an existing one and use **Save as…** to make a copy, or ask your personality to make one with **Shell Exec**; it arrives attached to its reply.
+There's no "new notebook" button yet. To start fresh, upload an empty notebook, open an existing one and use **Save as…** to make a copy, or, if the thread's **Tools** tab lists **Shell Exec**, ask your personality to make one; it arrives attached to its reply.
 
 A notebook opens as rendered cells: Markdown as formatted text, code highlighted, and saved outputs (tables, text, pictures) underneath. This works everywhere, phones included.
 

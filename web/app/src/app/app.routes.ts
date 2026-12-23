@@ -30,8 +30,7 @@ export const routes: Routes = [
     // locked account can load nothing else (core/interceptors/account-lock.interceptor.ts).
     path: 'account-deletion',
     canActivate: [authGuard],
-    loadComponent: () => import('./features/account-deletion/pending-deletion-page.component')
-      .then(m => m.PendingDeletionPageComponent)
+    loadComponent: () => import('./features/account-deletion/pending-deletion-page.component').then(m => m.PendingDeletionPageComponent),
   },
   {
     // New-account onboarding (ADR 0x057): "what brings you here?" and a starter personality.
@@ -46,8 +45,8 @@ export const routes: Routes = [
         {
           path: 'thread-preview',
           canActivate: [() => import('./features/dev-preview/preview-backend').then(m => (m.startUiPreview(), false))],
-          children: []
-        }
+          children: [],
+        },
       ]
     : []),
   {

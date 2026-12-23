@@ -7,7 +7,8 @@
         type="search"
         [ngModel]="filters().query"
         (ngModelChange)="filterChanged.emit({ query: $event })"
-        placeholder="Name or content" />
+        placeholder="Name or content"
+      />
     </label>
 
     <label class="text-xs text-text-secondary">
@@ -15,7 +16,8 @@
       <select
         class="mt-1 w-full rounded-xl border border-border-base bg-surface-base px-3 py-2 text-sm text-text-primary"
         [ngModel]="filters().personalityId"
-        (ngModelChange)="filterChanged.emit({ personalityId: $event })">
+        (ngModelChange)="filterChanged.emit({ personalityId: $event })"
+      >
         <option value="">All affinities</option>
         @for (personality of personalities(); track personality.id) {
           <option [value]="personality.id">{{ personality.label }}</option>
@@ -28,7 +30,8 @@
       <select
         class="mt-1 w-full rounded-xl border border-border-base bg-surface-base px-3 py-2 text-sm text-text-primary"
         [ngModel]="filters().hasHotkey"
-        (ngModelChange)="filterChanged.emit({ hasHotkey: $event })">
+        (ngModelChange)="filterChanged.emit({ hasHotkey: $event })"
+      >
         @for (option of hotkeyOptions; track option.value) {
           <option [value]="option.value">{{ option.label }}</option>
         }
@@ -42,7 +45,8 @@
           class="mt-1 w-full rounded-xl border border-border-base bg-surface-base px-3 py-2 text-sm text-text-primary"
           type="date"
           [ngModel]="filters().minDate"
-          (ngModelChange)="filterChanged.emit({ minDate: $event })" />
+          (ngModelChange)="filterChanged.emit({ minDate: $event })"
+        />
       </label>
       <label class="text-xs text-text-secondary">
         End date
@@ -50,7 +54,8 @@
           class="mt-1 w-full rounded-xl border border-border-base bg-surface-base px-3 py-2 text-sm text-text-primary"
           type="date"
           [ngModel]="filters().maxDate"
-          (ngModelChange)="filterChanged.emit({ maxDate: $event })" />
+          (ngModelChange)="filterChanged.emit({ maxDate: $event })"
+        />
       </label>
     </div>
   </div>
@@ -59,9 +64,10 @@
     <button
       type="button"
       class="rounded-lg border border-border-base px-3 py-2 text-xs text-text-secondary hover:text-text-primary"
-      (click)="clear.emit()">
+      (click)="clear.emit()"
+    >
       Reset filters
     </button>
-    <span class="text-xs text-text-muted">{{ loading() ? 'Refreshing skills...' : 'Filters auto-apply' }}</span>
+    <span class="text-xs text-text-muted">{{ loading() ? "Refreshing skills..." : "Filters auto-apply" }}</span>
   </div>
 </section>
