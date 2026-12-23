@@ -1,4 +1,4 @@
-import { DestroyRef, Directive, ElementRef, inject } from '@angular/core';
+import { DestroyRef, Directive, ElementRef, Injectable, inject } from '@angular/core';
 import { MarkdownComponent } from 'ngx-markdown';
 
 export const TABLE_SCROLL_FRAME_CLASS = 'md-table';
@@ -7,6 +7,36 @@ const MORE_BEFORE_CLASS = 'md-table--more-before';
 const MORE_AFTER_CLASS = 'md-table--more-after';
 /** A word longer than this (a link, an identifier) may break, so one cell cannot make a table endless. */
 const LONGEST_WHOLE_WORD = 32;
+/** How long tables that went away may come back in another element: long enough to fetch a saved reply. */
+const HANDOVER_MS = 2000;
+
+/** A table as last rendered, and how far it is scrolled. */
+interface TableView {
+  headings: string;
+  cells: string[];
+  left: number;
+}
+
+/**
+ * Holds the tables of the last Markdown element to go away with one of them scrolled. A finished
+ * reply is a new message, so it is drawn in a new element in place of the one it streamed into.
+ */
+@Injectable({ providedIn: 'root' })
+export class TableScrollHandover {
+  private tables: readonly TableView[] = [];
+  private leftAt = 0;
+
+  leave(tables: readonly TableView[]): void {
+    if (!tables.some(table => table.left > 0)) return;
+    this.tables = tables;
+    this.leftAt = Date.now();
+  }
+
+  recent(): readonly TableView[] {
+    if (Date.now() - this.leftAt > HANDOVER_MS) this.tables = [];
+    return this.tables;
+  }
+}
 
 /**
  * Lets the tables of rendered Markdown scroll sideways when they do not fit, instead of squeezing
@@ -17,8 +47,9 @@ const LONGEST_WHOLE_WORD = 32;
 @Directive({ selector: 'markdown[uiTableScroll]', standalone: true })
 export class TableScrollDirective {
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
-  /** How far each table is scrolled, by its place and headings: a streaming reply is rendered anew for every piece. */
-  private readonly scrolled = new Map<string, number>();
+  private readonly handover = inject(TableScrollHandover);
+  /** The tables of the last render, in order; null before the first. A streaming reply is rendered anew for every piece. */
+  private tables: TableView[] | null = null;
   /** Regions not yet scrolled back to where they were. */
   private readonly toRestore = new Map<HTMLElement, number>();
   private readonly resizes = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(entries => this.onResize(entries));
@@ -28,26 +59,28 @@ export class TableScrollDirective {
     inject(DestroyRef).onDestroy(() => {
       ready.unsubscribe();
       this.resizes?.disconnect();
+      this.handover.leave(this.tables ?? []);
     });
   }
 
   private wrapTables(): void {
     this.resizes?.disconnect();
     this.toRestore.clear();
-    const tables = Array.from(this.host.querySelectorAll('table'));
-    tables.forEach((table, index) => {
+    const before = this.tables ?? this.handover.recent();
+    this.tables = Array.from(this.host.querySelectorAll('table')).map((table, index) => {
       const region = regionOf(table) ?? wrap(table);
-      const key = `${index} ${regionLabel(region)}`;
+      const view = viewOf(table);
+      if (before[index] && isSameTable(before[index], view)) view.left = before[index].left;
       region.onscroll = () => {
-        this.scrolled.set(key, region.scrollLeft);
+        view.left = region.scrollLeft;
         showWhatIsMore(region);
       };
-      const before = this.scrolled.get(key);
-      if (before) this.toRestore.set(region, before);
+      if (view.left) this.toRestore.set(region, view.left);
       // The observer reports once the text is laid out and before it is painted. By then whatever
       // else handles the rendered text has run too; moving the region would lose its scroll position.
       this.resizes?.observe(region);
       this.resizes?.observe(table);
+      return view;
     });
   }
 
@@ -68,6 +101,31 @@ export class TableScrollDirective {
 function regionOf(table: HTMLTableElement): HTMLElement | null {
   const parent = table.parentElement;
   return parent?.classList.contains(REGION_CLASS) ? parent : null;
+}
+
+function viewOf(table: HTMLTableElement): TableView {
+  const texts = (selector: string) => Array.from(table.querySelectorAll(selector), cell => (cell.textContent ?? '').trim());
+  const cells = texts('td');
+  // A row still being written is filled up with empty cells.
+  while (cells.length && !cells[cells.length - 1]) cells.pop();
+  return { headings: texts('th').join('\n'), cells, left: 0 };
+}
+
+/**
+ * Whether a table is the earlier one with more written, or with one place edited, rather than
+ * another table with the same headings. The cells that match from the start and from the end may
+ * leave out one: the cell that was being written or edited.
+ */
+function isSameTable(before: TableView, now: TableView): boolean {
+  if (before.headings !== now.headings) return false;
+  const [a, b] = [before.cells, now.cells];
+  if (a.length <= 1) return true;
+  const shorter = Math.min(a.length, b.length);
+  let start = 0;
+  while (start < shorter && a[start] === b[start]) start++;
+  let end = 0;
+  while (end < shorter - start && a[a.length - 1 - end] === b[b.length - 1 - end]) end++;
+  return start + end >= Math.max(1, shorter - 1);
 }
 
 function wrap(table: HTMLTableElement): HTMLElement {
