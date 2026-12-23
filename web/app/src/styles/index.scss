@@ -6,6 +6,7 @@
 //   3. `themes`   — sets [data-theme="light"|"dark"] custom property values.
 //   4. `motion`   — keyframes and the reduced-motion guard.
 //   5. `tailwind-theme` — @theme block binding tokens to Tailwind utilities.
+//   6. `markdown-tables` — tables in rendered Markdown, which scroll sideways when wide.
 //
 // Files do not export Sass symbols (only CSS at-rules), so `@use` here is
 // purely about ordering and incidental CSS injection.
@@ -15,3 +16,4 @@
 @use "./themes";
 @use "./motion";
 @use "./tailwind-theme";
+@use "./markdown-tables";

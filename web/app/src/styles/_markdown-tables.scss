@@ -1,0 +1,71 @@
+// Tables in rendered Markdown, wrapped by `uiTableScroll` (shared/ui/table-scroll): columns keep a
+// readable width and whole words, and a table that does not fit scrolls sideways in its own region.
+
+.md-table {
+  margin-block: 1.5rem;
+  position: relative;
+
+  // A shadow at each side that has more to show, over the cells and out of the way of the pointer.
+  &::before,
+  &::after {
+    bottom: 0;
+    content: "";
+    opacity: 0;
+    pointer-events: none;
+    position: absolute;
+    top: 0;
+    transition: opacity 150ms ease;
+    width: 1.25rem;
+    z-index: 1;
+  }
+
+  &::before {
+    background: linear-gradient(to right, var(--md-table-shadow), transparent);
+    left: 0;
+  }
+
+  &::after {
+    background: linear-gradient(to left, var(--md-table-shadow), transparent);
+    right: 0;
+  }
+
+  --md-table-shadow: color-mix(in srgb, var(--text-primary) 16%, transparent);
+}
+
+.md-table--more-before::before,
+.md-table--more-after::after {
+  opacity: 1;
+}
+
+.md-table__scroll {
+  overflow-x: auto;
+  // Only sideways: a vertical swipe or wheel over the table goes on to scroll what is around it.
+  overflow-y: hidden;
+
+  &:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  > table {
+    margin-block: 0;
+  }
+
+  th,
+  td {
+    min-width: min(var(--md-cell-chars, 0) * 1ch, 7.5rem);
+    overflow-wrap: normal;
+    word-break: normal;
+  }
+
+  table code {
+    overflow-wrap: inherit;
+    white-space: normal;
+    word-break: inherit;
+  }
+
+  .md-table__cell--breaks {
+    min-width: 12rem;
+    overflow-wrap: anywhere;
+  }
+}

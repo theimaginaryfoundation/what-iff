@@ -12,6 +12,7 @@ import { DIAGRAMS_URL } from '../../../diagrams/diagram-site.config';
 import { FileWorkspaceService } from '../../../file-workspace/file-workspace.service';
 import { previewKindFor } from '../../../gallery/helpers/file-preview.helpers';
 import { DownloadIconComponent } from '../../../../shared/ui/icons/icons';
+import { TableScrollDirective } from '../../../../shared/ui/table-scroll/table-scroll.directive';
 import { TooltipDirective } from '../../../../shared/ui/tooltip/tooltip.directive';
 import { addBlockCopyButtons } from '../../helpers/block-copy.helpers';
 import { buildClipboardPayload } from '../../helpers/html-clipboard.helpers';
@@ -21,9 +22,10 @@ import { MessageImageAttachmentsComponent } from './message-image-attachments.co
 @Component({
   selector: 'app-message-content',
   standalone: true,
-  imports: [MarkdownModule, MessageImageAttachmentsComponent, DownloadIconComponent, TooltipDirective],
+  imports: [MarkdownModule, MessageImageAttachmentsComponent, DownloadIconComponent, TableScrollDirective, TooltipDirective],
   template: `
     <markdown
+      uiTableScroll
       class="message-content__markdown prose prose-sm max-w-none dark:prose-invert"
       [class.message-content__markdown--preserve-breaks]="preserveLineBreaks()"
       [data]="content()"
