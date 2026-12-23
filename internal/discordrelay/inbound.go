@@ -71,7 +71,7 @@ func (s *Service) runInbound(ctx context.Context, batch []inboundWork) {
 			msgs, reasons = slices.Delete(msgs, i, i+1), slices.Delete(reasons, i, i+1)
 		}
 	}
-	depths, turnDepth, ok := s.guardBatch(ctx, b.ID, msgs, log)
+	depths, turnDepth, ok := s.guardBatch(ctx, b, msgs, log)
 	if !ok {
 		return
 	}
@@ -270,13 +270,13 @@ func (s *Service) lastInbound(ctx context.Context, bindingID uuid.UUID) *relayki
 
 // guardBatch applies the loop guard to a batch's tags (relaykit.LoopGuard.Batch), from the
 // binding's newest inbound link: each tag's agent depth, or -1 when it is dropped past the cap.
-func (s *Service) guardBatch(ctx context.Context, bindingID uuid.UUID, msgs []InboundMessage, log *zap.Logger) (depths []int, turnDepth int, ok bool) {
-	prev := s.lastInbound(ctx, bindingID)
-	fromBot := make([]bool, len(msgs))
+func (s *Service) guardBatch(ctx context.Context, b models.DiscordBinding, msgs []InboundMessage, log *zap.Logger) (depths []int, turnDepth int, ok bool) {
+	prev := s.lastInbound(ctx, b.ID)
+	from := make([]relaykit.Sender, len(msgs))
 	for i, m := range msgs {
-		fromBot[i] = m.AuthorIsBot
+		from[i] = m.sender(b)
 	}
-	depths, turnDepth, ok = s.guard.Batch(bindingID, fromBot, prev)
+	depths, turnDepth, ok = s.guard.Batch(b.ID, from, prev)
 	for i, d := range depths {
 		if d < 0 {
 			log.Info("discord relay: loop guard: too many bot turns in a row; dropping tag", zap.String("dropped_message_id", msgs[i].ID))

@@ -143,7 +143,7 @@ func TestAReplyWhoseAnswerIsLostIsPostedOnce(t *testing.T) {
 				}
 				h.store.messages[replyID] = reply
 
-				h.svc.post(h.ctx, *h.target, replyID, "c", "m1", nil)
+				h.svc.post(h.ctx, *h.target, replyhook.Event{MessageID: replyID}, "c", "m1", nil)
 
 				assert.Equal(t, []string{"only once"}, api.channel())
 				out := h.store.outbound()
@@ -165,7 +165,7 @@ func TestEqualPartsAndRepliesAreAllPosted(t *testing.T) {
 	for range 2 {
 		id := uuid.New()
 		h.store.messages[id] = &models.ChatMessage{ID: id, Message: para + "\n\n" + para}
-		h.svc.post(h.ctx, *h.target, id, "c", "", nil)
+		h.svc.post(h.ctx, *h.target, replyhook.Event{MessageID: id}, "c", "", nil)
 	}
 	assert.Equal(t, []string{para, para, para, para}, api.channel())
 }
@@ -182,13 +182,13 @@ func TestTwoSendsAtOncePostTheReplyOnce(t *testing.T) {
 	first := make(chan struct{})
 	go func() {
 		defer close(first)
-		h.svc.post(h.ctx, *h.target, replyID, "c", "", nil)
+		h.svc.post(h.ctx, *h.target, replyhook.Event{MessageID: replyID}, "c", "", nil)
 	}()
 	require.Eventually(t, func() bool { return len(h.store.outbound()) == 1 }, time.Second, time.Millisecond)
 	second := make(chan struct{})
 	go func() {
 		defer close(second)
-		h.svc.post(h.ctx, *h.target, replyID, "c", "", nil)
+		h.svc.post(h.ctx, *h.target, replyhook.Event{MessageID: replyID}, "c", "", nil)
 	}()
 	select {
 	case <-second:
@@ -248,6 +248,6 @@ func TestFoldedNarrationIsNotPosted(t *testing.T) {
 	replyID := uuid.New()
 	h.store.messages[replyID] = &models.ChatMessage{ID: replyID, Origin: models.MessageOriginAssistant, Message: notes + answer,
 		FinalRoundOffset: len(notes), PreambleCommentary: true}
-	h.svc.post(h.ctx, *h.target, replyID, "c", "", nil)
+	h.svc.post(h.ctx, *h.target, replyhook.Event{MessageID: replyID}, "c", "", nil)
 	assert.Equal(t, []post{{channel: "c", parts: []string{answer}}}, h.discord.allPosts())
 }

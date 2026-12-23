@@ -107,8 +107,8 @@ func TestAnEarlierLostAnswerKeepsTheClaim(t *testing.T) {
 	replyID := uuid.New()
 	h.store.messages[replyID] = &models.ChatMessage{ID: replyID, Message: "hello"}
 	h.discord.errs = []error{context.DeadlineExceeded, ErrNoAccess}
-	h.svc.post(h.ctx, *h.target, replyID, "c", "", nil)
-	h.svc.post(h.ctx, *h.target, replyID, "c", "", nil)
+	h.svc.post(h.ctx, *h.target, replyhook.Event{MessageID: replyID}, "c", "", nil)
+	h.svc.post(h.ctx, *h.target, replyhook.Event{MessageID: replyID}, "c", "", nil)
 	assert.Empty(t, h.discord.allPosts())
 	assert.Equal(t, models.DiscordLinkPending, h.store.outbound()[0].Status)
 }
@@ -122,7 +122,7 @@ func TestAReplySentPartwayIsFinishedByALaterHook(t *testing.T) {
 	replyID := uuid.New()
 	h.store.messages[replyID] = &models.ChatMessage{ID: replyID, Message: a + "\n\n" + b}
 
-	h.svc.post(h.ctx, *h.target, replyID, "thread", "m1", nil)
+	h.svc.post(h.ctx, *h.target, replyhook.Event{MessageID: replyID}, "thread", "m1", nil)
 	assert.Equal(t, []string{a}, discord.api.channel())
 	out := h.store.outbound()
 	require.Len(t, out, 1)
@@ -143,10 +143,10 @@ func TestAReplySentPartwayAndCutShortIsDone(t *testing.T) {
 	replyID := uuid.New()
 	h.store.messages[replyID] = &models.ChatMessage{ID: replyID, Message: strings.Repeat("a", 4100)}
 	h.discord.errs, h.discord.partial = []error{ErrNoAccess}, 2
-	h.svc.post(h.ctx, *h.target, replyID, "c", "", nil)
+	h.svc.post(h.ctx, *h.target, replyhook.Event{MessageID: replyID}, "c", "", nil)
 	require.Len(t, h.discord.allPosts(), 2)
 	h.store.messages[replyID].Message = "short"
-	h.svc.post(h.ctx, *h.target, replyID, "c", "", nil)
+	h.svc.post(h.ctx, *h.target, replyhook.Event{MessageID: replyID}, "c", "", nil)
 	assert.Len(t, h.discord.allPosts(), 2)
 	assert.Equal(t, models.DiscordLinkSent, h.store.outbound()[0].Status)
 }

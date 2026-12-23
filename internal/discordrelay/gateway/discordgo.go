@@ -232,6 +232,7 @@ func ToInbound(s *discordgo.Session, m *discordgo.Message) discordrelay.InboundM
 		if ref.Author != nil {
 			in.ReferencedAuthorID = ref.Author.ID
 			in.ReferencedAuthorName = ref.Author.DisplayName()
+			in.ReferencedAuthorIsBot = ref.Author.Bot || ref.WebhookID != ""
 		}
 	} else if m.MessageReference != nil {
 		in.ReferencedMessageID = m.MessageReference.MessageID

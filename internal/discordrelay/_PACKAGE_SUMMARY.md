@@ -7,7 +7,7 @@ It talks to Discord through a small `Discord` interface (REST via discordgo), an
 
 ## Responsibilities
 
-- **Inbound (`Service.HandleInbound`):** decides whether a message tags the bot (`Triggered`: an @mention, a reply to one of its messages, or any message in a DM; webhooks and the bot itself never), or names it where the binding has `answer_name` (`NamedBy`: the bot's username, server nickname, or persona's name or synced username as a whole word, case-folded; a message that is neither is dropped before the binding is looked up, and the stored names are cached for five minutes by `storedNames`, so at most one read per bot every five minutes), answers other bots only when the binding has `answer_agents`, applies the binding's allow and deny lists (`Allowed`), and re-checks the bound thread before every tag (`threadOpen`).
+- **Inbound (`Service.HandleInbound`):** decides whether a message tags the bot (`Triggered`: an @mention, a reply to one of its messages, or any message in a DM; webhooks and the bot itself never), or is a person's message naming it where the binding has `answer_name` (`NamedBy`: the bot's username, server nickname, or persona's name or synced username as a whole word, case-folded; a message that is neither is dropped before the binding is looked up, and the stored names are cached for five minutes by `storedNames`, so at most one read per bot every five minutes), answers other bots only when the binding has `answer_agents`, applies the binding's allow and deny lists (`Allowed`), and re-checks the bound thread before every tag (`threadOpen`).
   The first tag of an idle relay thread starts a turn at once; tags that arrive while it runs wait as one batch per Discord channel or thread (`relaykit.TurnQueue`, `Policy.BatchMax`) and are answered in one turn (ADR 0x031).
   Each tag is recorded once (`RecordInboundDiscordMessage`, the dedupe key) with its agent depth, and the turn starts through `plugins.TurnStarter` with the text `name (Discord, #channel): text` (`PromptText`: the bot's mention removed, line breaks kept, further lines marked by `relaykit.MessageBody`), a batch under a relay note (`relaykit.BatchPrompt`).
 - **Listening (`listen.go`):** where a binding has `listen`, an untagged message from someone the binding answers is heard (`hear`): the bot's listening channels are cached for a minute (`botCache`, shared with the names), so messages elsewhere cost no read.
@@ -21,7 +21,7 @@ It talks to Discord through a small `Discord` interface (REST via discordgo), an
   Overheard messages take no room under the queue's cap (`TurnQueue.Counts`).
   A listening turn opens with `listenNote`, above any note of an edit or delete, its reply is posted as an ordinary message rather than a Discord reply (read from the saved turn, so regenerations keep it), and it never gets a notice.
 - **Batched turns (`inbound.go`):** `runInbound` re-checks the binding, records each tag, builds the prompt and waits for the reply.
-- **Loop guard (`guardBatch`):** gives each tag its agent depth from the binding's newest inbound link (`LastInboundDiscordLink`), drops bot tags past the cap, adds the wrap-up note near it, and rate-limits bot-started turns (`relaykit.LoopGuard`).
+- **Loop guard (`guardBatch`):** gives each tag its agent depth from the binding's newest inbound link (`LastInboundDiscordLink`) and who sent it (`InboundMessage.sender`: a bot replying to a person starts a new exchange), drops bot tags past the cap, adds the wrap-up note near it, and rate-limits bot-started turns (`relaykit.LoopGuard`).
   A bot tag past the cap is dropped before it is queued (`LoopGuard.Closed`), and a failed read of the previous link counts as the chain at its cap (`lastInbound`).
 - **Channel renames (`channel_names.go`, what-iff#353):** bindings are keyed by channel ID; the stored name is only what the app shows and `post_to_discord` offers.
   A tag carries the bound channel's current name from the gateway's cache (`InboundMessage.BindingChannelName`), and `ChannelRenamed` (called by the gateway on `CHANNEL_UPDATE`, too) records it on the binding (`RenameDiscordChannel`).
@@ -48,6 +48,8 @@ It talks to Discord through a small `Discord` interface (REST via discordgo), an
   Narration the app folds away is left out (`relaykit.ReplyText`).
 - **Formatting (`SplitForDiscord`):** 2000-character parts on paragraph and line boundaries, never splitting a code block without closing and reopening it; Markdown tables become code blocks.
   The splitter is `relaykit.SplitText`, shared with the Slack relay.
+- **Tagging (`mentions.go`):** turns `@name` in a reply from the binding's own relay thread into a Discord mention (`resolveMentions`), for the people who spoke to the persona there in the last 7 days (`RecentDiscordSpeakers`) and, where the binding answers bots, the other personas' bots that would answer it (`DiscordPeerBots`).
+  `roster` marks who must stay plain text: the author being replied to, anyone the binding's lists exclude, and bots in the last reply the loop guard allows.
 - **New relay thread defaults:** a server-created channel relay thread is a sandbox (`models.ContextScopeSandbox`), and the sandbox brings its own defaults (`models.SandboxDefaultDisabledTools`, applied by `datastore.CreateChat`); the relay keeps no list of its own.
   `RegisterRelayThreadDisabledTool` forwards to `models.RegisterSandboxDefaultDisabledTool` for builds that already call it from an `init()`.
 - **Metering:** the relay's turns carry `Source: "discord"` (`TurnSource`, `plugins.UserTurn.Source`), so a metering implementation can keep them out of the owner's own chat allowance.
@@ -78,7 +80,10 @@ It talks to Discord through a small `Discord` interface (REST via discordgo), an
 - **Nothing is posted to a bot:** no busy or failure notice, and nothing past the loop guard's cap, since a bot would answer it.
 - **Queues are race-free:** a tag is enqueued under the lock the idle worker takes before retiring (`relaykit.TurnQueue`), and tuning defaults are set once.
   The queue, the reply bookkeeping (`relaykit.Replies`) and the busy throttle are shared with the Buzz relay; the thin unexported wrappers (`enqueue`, `setWaiter`, `release`, `keepOrphan`, `takeOrphan`) keep this package's tests and call sites unchanged.
-- **No pings.** Every post sets `allowed_mentions` to parse nothing except the replied-to user.
+- **Pings are an allow-list.**
+  Every post sets `allowed_mentions` to parse nothing: only the replied-to user and the ids `resolveMentions` returned (at most `models.DiscordMaxMentions`) are notified.
+  A bot is never replied to, as a reply always tags it: it hears the answer only when the persona tags it back, so two personas can stop.
+  Each is mentioned once, so a reply split into parts does not tag a bot twice, and a reply posted from another thread notifies nobody but keeps its text.
 - **Neutral notices.** A failed turn or a full queue posts `NoticeFailed` or `NoticeBusy`, which reveal nothing about the owner's account.
 - **Edits become notes, not rewrites.**
   The relay thread's history must read the same on every turn (the prompt cache), and the persona's later replies must still match what they answered, so a change is told, not applied.
@@ -95,5 +100,5 @@ It talks to Discord through a small `Discord` interface (REST via discordgo), an
 
 - `post_once_test.go` posts through the real `REST` client to a stand-in for Discord that takes a message and loses the answer (what-iff#694), and races two sends of one reply.
 - `post_again_test.go` fails posts in ways that did and did not leave a message, then runs the hook again.
-- `service_test.go` drives the whole flow against fake `Store`, `Discord` and turn starter; `edits_test.go` covers edits and deletes through the same fakes; `format_test.go`, `trigger_test.go`, `attachments_in_test.go` (including the address checks) and `thread_defaults_test.go` cover the pure parts.
+- `service_test.go` drives the whole flow against fake `Store`, `Discord` and turn starter; `edits_test.go` covers edits and deletes, and `mentions_test.go` tagging (two personas tagging each other until the guard stops them, too), through the same fakes; `format_test.go`, `trigger_test.go`, `attachments_in_test.go` (including the address checks) and `thread_defaults_test.go` cover the pure parts.
   The DM tests in `service_test.go` cover linking, strangers and unlinked DMs, and a link that cannot be saved.

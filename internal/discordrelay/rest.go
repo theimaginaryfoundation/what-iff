@@ -83,10 +83,10 @@ type Discord interface {
 	Channels(ctx context.Context, token, guildID string) ([]Channel, error)
 	// Post sends parts in order, the first as a reply to replyTo when set, with
 	// files attached to the last part. It returns the posted message ids (as many
-	// as succeeded, even on error). No mentions are ever parsed from the text
-	// except the replied-to author. nonces holds one per part (postNonce): sending a
-	// part again with its nonce returns the message Discord already has.
-	Post(ctx context.Context, token, channelID, replyTo string, parts, nonces []string, files []File) ([]string, error)
+	// as succeeded, even on error). Nobody is notified but the replied-to author and
+	// the user ids in mentions that a part mentions (<@id>). nonces holds one per part
+	// (postNonce): sending a part again with its nonce returns the message Discord already has.
+	Post(ctx context.Context, token, channelID, replyTo string, parts, nonces []string, files []File, mentions []string) ([]string, error)
 	Typing(ctx context.Context, token, channelID string) error
 	// SetProfile changes the bot's username and/or avatar (a data URI); empty
 	// values are left alone.
@@ -252,7 +252,7 @@ func sendMessage(ctx context.Context, s *discordgo.Session, channelID string, ms
 	return &m, nil
 }
 
-func (r *REST) Post(ctx context.Context, token, channelID, replyTo string, parts, nonces []string, files []File) ([]string, error) {
+func (r *REST) Post(ctx context.Context, token, channelID, replyTo string, parts, nonces []string, files []File, mentions []string) ([]string, error) {
 	if len(nonces) != len(parts) {
 		return nil, fmt.Errorf("discord post: %d nonces for %d parts", len(nonces), len(parts))
 	}
@@ -263,10 +263,8 @@ func (r *REST) Post(ctx context.Context, token, channelID, replyTo string, parts
 	var ids []string
 	for i, part := range parts {
 		msg := &discordgo.MessageSend{
-			Content: part,
-			// Nothing in the model's text may ping anyone; only the person being
-			// replied to is notified.
-			AllowedMentions: &discordgo.MessageAllowedMentions{Parse: []discordgo.AllowedMentionType{}, RepliedUser: true},
+			Content:         part,
+			AllowedMentions: allowedMentions(part, mentions),
 		}
 		if i == 0 && replyTo != "" {
 			msg.Reference = &discordgo.MessageReference{MessageID: replyTo, ChannelID: channelID, FailIfNotExists: boolPtr(false)}
@@ -283,6 +281,18 @@ func (r *REST) Post(ctx context.Context, token, channelID, replyTo string, parts
 		ids = append(ids, m.ID)
 	}
 	return ids, nil
+}
+
+// allowedMentions is who a message may notify: the author it replies to, and those of mentions
+// it contains. Anything else in the model's text (@everyone, a role, another id) pings nobody.
+func allowedMentions(part string, mentions []string) *discordgo.MessageAllowedMentions {
+	allowed := &discordgo.MessageAllowedMentions{Parse: []discordgo.AllowedMentionType{}, RepliedUser: true}
+	for _, id := range mentions {
+		if strings.Contains(part, "<@"+id+">") {
+			allowed.Users = append(allowed.Users, id)
+		}
+	}
+	return allowed
 }
 
 func (r *REST) Typing(ctx context.Context, token, channelID string) error {

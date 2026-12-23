@@ -249,24 +249,25 @@ func TestLoopGuardDepthAndHints(t *testing.T) {
 	recent := &LastInbound{Depth: 2, At: clock.Now().Add(-time.Minute)}
 	stale := &LastInbound{Depth: 2, At: clock.Now().Add(-time.Hour)}
 	tests := []struct {
-		name      string
-		fromAgent bool
-		prev      *LastInbound
-		want      int
-		allowed   bool
-		hint      string
+		name    string
+		from    Sender
+		prev    *LastInbound
+		want    int
+		allowed bool
+		hint    string
 	}{
-		{"a person resets the chain", false, recent, 0, true, ""},
-		{"an agent first", true, nil, 1, true, ""},
-		{"an agent after a person", true, &LastInbound{Depth: 0, At: clock.Now()}, 1, true, ""},
-		{"an agent near the cap is told to wrap up", true, &LastInbound{Depth: 1, At: clock.Now()}, 2, true, "1 more time"},
-		{"the last allowed reply says so", true, recent, 3, true, "last reply"},
-		{"past the cap is not answered", true, &LastInbound{Depth: 3, At: clock.Now()}, 4, false, "last reply"},
-		{"a quiet binding starts over", true, stale, 1, true, ""},
+		{"a person resets the chain", Person, recent, 0, true, ""},
+		{"an agent first", Agent, nil, 1, true, ""},
+		{"an agent after a person", Agent, &LastInbound{Depth: 0, At: clock.Now()}, 1, true, ""},
+		{"an agent near the cap is told to wrap up", Agent, &LastInbound{Depth: 1, At: clock.Now()}, 2, true, "1 more time"},
+		{"the last allowed reply says so", Agent, recent, 3, true, "last reply"},
+		{"past the cap is not answered", Agent, &LastInbound{Depth: 3, At: clock.Now()}, 4, false, "last reply"},
+		{"a quiet binding starts over", Agent, stale, 1, true, ""},
+		{"an agent answering a person starts over", AgentForPerson, &LastInbound{Depth: 3, At: clock.Now()}, 1, true, ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			d := g.Depth(tt.fromAgent, tt.prev)
+			d := g.Depth(tt.from, tt.prev)
 			assert.Equal(t, tt.want, d)
 			assert.Equal(t, tt.allowed, g.Allows(d))
 			if tt.hint == "" {
@@ -281,22 +282,24 @@ func TestLoopGuardDepthAndHints(t *testing.T) {
 func TestLoopGuardBatch(t *testing.T) {
 	tests := []struct {
 		name      string
-		fromAgent []bool
+		from      []Sender
 		prev      *LastInbound
 		budget    int
 		want      []int
 		turnDepth int
 		ok        bool
 	}{
-		{name: "a person's message", fromAgent: []bool{false}, want: []int{0}, ok: true},
+		{name: "a person's message", from: []Sender{Person}, want: []int{0}, ok: true},
 		// The hint counts from where the chain stands after the turn: its deepest message.
-		{name: "agents chain within the batch", fromAgent: []bool{true, true}, prev: &LastInbound{Depth: 1}, want: []int{2, 3}, turnDepth: 3, ok: true},
-		{name: "agents from the start of a chain", fromAgent: []bool{true, true, true}, want: []int{1, 2, 3}, turnDepth: 3, ok: true},
-		{name: "past the cap is dropped, the rest kept", fromAgent: []bool{true, true, true}, prev: &LastInbound{Depth: 2}, want: []int{3, -1, -1}, turnDepth: 3, ok: true},
-		{name: "a person in the batch resets it", fromAgent: []bool{true, false, true}, prev: &LastInbound{Depth: 3}, want: []int{-1, 0, 1}, turnDepth: 0, ok: true},
-		{name: "nothing left", fromAgent: []bool{true}, prev: &LastInbound{Depth: 3}, want: []int{-1}},
-		{name: "agents only, over budget", fromAgent: []bool{true}, budget: -1, want: []int{1}},
-		{name: "a person's turn spends no budget", fromAgent: []bool{false, true}, budget: -1, want: []int{0, 1}, ok: true},
+		{name: "agents chain within the batch", from: []Sender{Agent, Agent}, prev: &LastInbound{Depth: 1}, want: []int{2, 3}, turnDepth: 3, ok: true},
+		{name: "agents from the start of a chain", from: []Sender{Agent, Agent, Agent}, want: []int{1, 2, 3}, turnDepth: 3, ok: true},
+		{name: "past the cap is dropped, the rest kept", from: []Sender{Agent, Agent, Agent}, prev: &LastInbound{Depth: 2}, want: []int{3, -1, -1}, turnDepth: 3, ok: true},
+		{name: "a person in the batch resets it", from: []Sender{Agent, Person, Agent}, prev: &LastInbound{Depth: 3}, want: []int{-1, 0, 1}, turnDepth: 0, ok: true},
+		{name: "an agent answering a person starts over", from: []Sender{AgentForPerson, Agent}, prev: &LastInbound{Depth: 3}, want: []int{1, 2}, turnDepth: 2, ok: true},
+		{name: "an agent answering a person spends the budget", from: []Sender{AgentForPerson}, budget: -1, want: []int{1}},
+		{name: "nothing left", from: []Sender{Agent}, prev: &LastInbound{Depth: 3}, want: []int{-1}},
+		{name: "agents only, over budget", from: []Sender{Agent}, budget: -1, want: []int{1}},
+		{name: "a person's turn spends no budget", from: []Sender{Person, Agent}, budget: -1, want: []int{0, 1}, ok: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -309,7 +312,7 @@ func TestLoopGuardBatch(t *testing.T) {
 			if tt.budget < 0 {
 				require.True(t, g.TakeAgentTurn(binding)) // spend the hour's one turn
 			}
-			depths, turnDepth, ok := g.Batch(binding, tt.fromAgent, tt.prev)
+			depths, turnDepth, ok := g.Batch(binding, tt.from, tt.prev)
 			assert.Equal(t, tt.want, depths)
 			assert.Equal(t, tt.ok, ok)
 			if ok {
@@ -329,7 +332,7 @@ func TestLoopGuardStaysClosedWhileAnAgentKeepsTrying(t *testing.T) {
 	assert.True(t, g.Closed(binding, capped))
 	for range 3 {
 		clock.Advance(20 * time.Minute) // past ChainGap from the last answered message
-		depths, _, ok := g.Batch(binding, []bool{true}, capped)
+		depths, _, ok := g.Batch(binding, []Sender{Agent}, capped)
 		assert.Equal(t, []int{-1}, depths)
 		assert.False(t, ok)
 	}
@@ -346,7 +349,7 @@ func TestLoopGuardStaysClosedWhileAnAgentKeepsTrying(t *testing.T) {
 // dropped, people are still answered.
 func TestLoopGuardSaturated(t *testing.T) {
 	g := &LoopGuard{MaxDepth: 3, Clock: newFakeClock()}
-	depths, turnDepth, ok := g.Batch(uuid.New(), []bool{true, false}, g.Saturated())
+	depths, turnDepth, ok := g.Batch(uuid.New(), []Sender{Agent, Person}, g.Saturated())
 	assert.Equal(t, []int{-1, 0}, depths)
 	assert.True(t, ok)
 	assert.Equal(t, 0, turnDepth)

@@ -21211,9 +21211,9 @@ export interface components {
             allow_user_ids: string[];
             /** @description Discord user ids that may never tag the bot; deny always wins */
             deny_user_ids: string[];
-            /** @description Let other bots (other personas' among them) start turns. Off by default; the relay's loop guard caps consecutive bot-started turns and asks the persona to wrap up near the cap (ADR 0x031). */
+            /** @description Let other bots (other personas' among them) start turns, and let the persona tag them. Off by default; the relay's loop guard caps consecutive bot-started turns and asks the persona to wrap up near the cap (ADR 0x031). */
             answer_agents: boolean;
-            /** @description Answer a message that names the bot (its username, its server nickname or its persona's name, as a whole word) as if it were tagged. Off by default; needs the bot's Message Content intent. */
+            /** @description Answer a message that names the bot (its username, its server nickname or its persona's name, as a whole word) as if it were tagged. Another bot's message has to tag it. Off by default; needs the bot's Message Content intent. */
             answer_name: boolean;
             /** @description Join a conversation in the channel without being addressed. After a lull, the account's simple background model decides whether the persona has something to add. Off by default; needs the bot's Message Content intent. */
             listen: boolean;

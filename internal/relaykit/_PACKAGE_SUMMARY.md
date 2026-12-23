@@ -16,7 +16,7 @@ Each relay keeps its own storage, wire format and trigger rules; what is the sam
   `Counts` marks the items that take room under `Max` (overheard context never crowds out a real tag), and `Busy` tells whether a turn for a place is waiting or running.
   A thread's worker starts on first use and retires once idle; `Active` tells whether a relay turn is running in a thread.
 - **`LoopGuard`, `Policy`, `BatchPrompt`:** the agent-to-agent loop guard and the batch prompt.
-  `Depth` gives a message its agent depth from the binding's previous one (0 for a person), `Allows` caps it (`DefaultAgentMaxDepth`, 3), `Hint` is the wrap-up note near the cap, and `TakeAgentTurn` rate-limits agent-started turns per binding (`DefaultAgentTurnsPerHour`, 20).
+  `Depth` gives a message its agent depth from the binding's previous one (0 for a person, 1 for an agent that was answering a person: `AgentForPerson`), `Allows` caps it (`DefaultAgentMaxDepth`, 3), `Hint` is the wrap-up note near the cap, and `TakeAgentTurn` rate-limits agent-started turns per binding (`DefaultAgentTurnsPerHour`, 20).
   `Batch` runs all of that over a batch, oldest first, so both relays apply it the same way.
   `PolicyFromEnv` reads `RELAY_BATCH_MAX`, `RELAY_AGENT_MAX_DEPTH` and `RELAY_AGENT_TURNS_PER_HOUR`.
   `BatchPrompt` joins a batch's relayed lines under a note that they get one reply.

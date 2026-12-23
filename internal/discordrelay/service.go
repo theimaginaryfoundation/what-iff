@@ -25,6 +25,10 @@ type Store interface {
 	AttachDiscordLinkMessage(ctx context.Context, linkID, chatMessageID uuid.UUID) error
 	DeleteDiscordLink(ctx context.Context, linkID uuid.UUID) error
 	FindInboundDiscordLink(ctx context.Context, chatMessageID uuid.UUID) (*models.DiscordMessageLink, error)
+	// RecentDiscordSpeakers and DiscordPeerBots are who a reply may tag (mentions.go): the authors
+	// the binding answered since a time, and the other personas' bots that would answer a tag there.
+	RecentDiscordSpeakers(ctx context.Context, bindingID uuid.UUID, since time.Time) ([]models.DiscordMentionable, error)
+	DiscordPeerBots(ctx context.Context, bindingID uuid.UUID) ([]models.DiscordMentionable, error)
 	StartOutboundDiscordLink(ctx context.Context, bindingID, chatMessageID uuid.UUID, channelID string, replyTo *uuid.UUID) (*models.DiscordMessageLink, bool, error)
 	FinishOutboundDiscordLink(ctx context.Context, linkID uuid.UUID, postedIDs []string, postErr error) error
 	ConsumeDiscordPendingPosts(ctx context.Context, userID, chatID uuid.UUID) ([]uuid.UUID, error)
@@ -249,7 +253,7 @@ func (s *Service) HandleInbound(ctx context.Context, botID uuid.UUID, botUserID 
 	if !s.threadOpen(ctx, *target) {
 		return
 	}
-	if msg.AuthorIsBot && s.guard.Closed(b.ID, s.lastInbound(ctx, b.ID)) {
+	if msg.sender(b) == relaykit.Agent && s.guard.Closed(b.ID, s.lastInbound(ctx, b.ID)) {
 		// Past the loop guard's cap: dropped now, so it takes no place from people in the queue.
 		s.Logger.Info("discord relay: loop guard: too many bot turns in a row; dropping tag",
 			zap.String("binding_id", b.ID.String()), zap.String("discord_message_id", msg.ID))
@@ -285,7 +289,7 @@ func (s *Service) HandleInbound(ctx context.Context, botID uuid.UUID, botUserID 
 	}
 }
 
-// trigger is why msg may be answered: it tags the bot (Triggered), or names it (TriggerName),
+// trigger is why msg may be answered: it tags the bot (Triggered), or a person names it (TriggerName),
 // which counts only where the binding answers to its name: the caller checks that. A message with
 // no text (the bot has no Message Content) names nobody; the bot's stored names cost at most one
 // read per bot every botNamesTTL.
@@ -293,7 +297,9 @@ func (s *Service) trigger(ctx context.Context, botID uuid.UUID, botUserID string
 	if reason, ok := Triggered(msg, botUserID); ok {
 		return reason, true
 	}
-	if strings.TrimSpace(msg.Content) == "" || !NamedBy(msg, botUserID, append(slices.Clone(msg.BotNames), s.storedNames(ctx, botID)...)) {
+	// Only a person can call the bot by name. A persona's "@Vix" that the relay left as text
+	// (mentions.go), such as in the last reply of an exchange, must not start another.
+	if msg.AuthorIsBot || strings.TrimSpace(msg.Content) == "" || !NamedBy(msg, botUserID, append(slices.Clone(msg.BotNames), s.storedNames(ctx, botID)...)) {
 		return "", false
 	}
 	return TriggerName, true
@@ -417,7 +423,7 @@ func (s *Service) OnReply(ctx context.Context, ev replyhook.Event) {
 			s.Logger.Info("discord relay: binding not active; not posting", zap.String("binding_id", id.String()))
 			continue
 		}
-		s.post(ctx, *target, ev.MessageID, target.Binding.ChannelID, "", nil)
+		s.post(ctx, *target, ev, target.Binding.ChannelID, "", nil)
 	}
 }
 
@@ -428,9 +434,22 @@ func (s *Service) OnReply(ctx context.Context, ev replyhook.Event) {
 // longer usable. A post that failed and certainly left no message may be claimed by a later call,
 // which sends the parts still missing. Nonces only last minutes, so one Discord may have taken
 // stays claimed.
-func (s *Service) post(ctx context.Context, target models.DiscordBindingTarget, messageID uuid.UUID, channelID, replyTo string, replyToLink *uuid.UUID) {
+// answered is the inbound message the reply answers (nil: none).
+//
+// Only a reply written in the binding's own relay thread can tag anyone. One posted from another
+// thread (post_to_discord) notifies nobody, so text injected there cannot make the persona ping
+// a channel's people.
+func (s *Service) post(ctx context.Context, target models.DiscordBindingTarget, ev replyhook.Event, channelID, replyTo string, answered *models.DiscordMessageLink) {
 	s.defaults()
-	b, bot := target.Binding, target.Bot
+	b, bot, messageID := target.Binding, target.Bot, ev.MessageID
+	replied := "" // whom the reply itself notifies
+	if answered != nil && replyTo != "" {
+		replied = answered.AuthorID
+	}
+	var replyToLink *uuid.UUID
+	if answered != nil {
+		replyToLink = &answered.ID
+	}
 	log := s.Logger.With(zap.String("binding_id", b.ID.String()), zap.String("message_id", messageID.String()))
 
 	link, created, err := s.Store.StartOutboundDiscordLink(ctx, b.ID, messageID, channelID, replyToLink)
@@ -453,7 +472,11 @@ func (s *Service) post(ctx context.Context, target models.DiscordBindingTarget, 
 		_ = s.Store.FinishOutboundDiscordLink(ctx, link.ID, ids, err)
 		return
 	}
-	parts := SplitForDiscord(relaykit.ReplyText(reply))
+	text, mentions := relaykit.ReplyText(reply), []string(nil)
+	if ev.ChatID == b.ChatID && strings.Contains(text, "@") {
+		text, mentions = resolveMentions(text, s.roster(ctx, b, bot.BotUserID, answered, replied), models.DiscordMaxMentions)
+	}
+	parts := SplitForDiscord(text)
 	files, skipped := s.loadReplyFiles(ctx, reply)
 	if len(skipped) > 0 {
 		parts = withNote(parts, skippedNote(skipped))
@@ -476,7 +499,7 @@ func (s *Service) post(ctx context.Context, target models.DiscordBindingTarget, 
 			nonces = append(nonces, postNonce("reply", b.ID.String(), messageID.String(), strconv.Itoa(i)))
 		}
 		var posted []string
-		posted, err = s.Discord.Post(ctx, bot.Token, channelID, replyTo, parts[len(ids):], nonces, toFiles(files))
+		posted, err = s.Discord.Post(ctx, bot.Token, channelID, replyTo, parts[len(ids):], nonces, toFiles(files), mentions)
 		ids = append(ids, posted...)
 		unsure = (unsure && len(posted) == 0) || (err != nil && !notTaken(err))
 		if errors.Is(err, ErrNoAccess) && len(files) > 0 && len(ids) < len(parts) {
@@ -533,15 +556,16 @@ func (s *Service) postInboundReply(ctx context.Context, inbound *models.DiscordM
 		// A failed read posts it plainly too: better a reply without a ping than a wrong ping.
 		trigger, err := s.Store.GetChatMessage(ctx, target.Bot.OwnerID, *ev.TriggerMessageID)
 		joined := err != nil || strings.HasPrefix(trigger.Message, listenNote)
-		if inbound.DiscordMessageID != nil && !joined {
+		// Nor is a bot replied to, since every reply is a tag to it and two personas could not stop
+		// thanking each other. The persona brings it back in by tagging it (roster).
+		if inbound.DiscordMessageID != nil && !joined && inbound.AgentDepth == 0 {
 			replyTo = *inbound.DiscordMessageID
 		}
 		channel := inbound.DiscordChannelID
 		if channel == "" {
 			channel = target.Binding.ChannelID
 		}
-		linkID := inbound.ID
-		s.post(ctx, *target, ev.MessageID, channel, replyTo, &linkID)
+		s.post(ctx, *target, ev, channel, replyTo, inbound)
 		postedTo[target.Binding.ID] = true
 	}
 	s.release(*ev.TriggerMessageID)
@@ -562,7 +586,7 @@ func (s *Service) takeOrphan(messageID uuid.UUID) (replyhook.Event, bool) {
 
 // notice posts a short reply to the triggering message; failures are ignored.
 func (s *Service) notice(ctx context.Context, token, channelID, replyTo, text string) {
-	if _, err := s.Discord.Post(ctx, token, channelID, replyTo, []string{text}, []string{postNonce("notice", channelID, replyTo, text)}, nil); err != nil {
+	if _, err := s.Discord.Post(ctx, token, channelID, replyTo, []string{text}, []string{postNonce("notice", channelID, replyTo, text)}, nil, nil); err != nil {
 		s.Logger.Debug("discord relay: notice failed", zap.Error(err))
 	}
 }
