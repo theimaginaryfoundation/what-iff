@@ -49,7 +49,8 @@ interface Month {
       (keydown)="onKeydown($event)"
       (pointerover)="onPointer($event)"
       (pointerdown)="onPointer($event)"
-      (pointerleave)="active.set(null)"
+      (pointerleave)="onPointerLeave($event)"
+      (pointercancel)="active.set(null)"
     >
       @for (month of months(); track month.name) {
         <div class="calendar__month" aria-hidden="true">
@@ -180,6 +181,14 @@ export class YearCalendarComponent {
   protected onPointer(event: Event): void {
     const date = (event.target as HTMLElement).closest<HTMLElement>('[data-date]')?.dataset['date'];
     this.active.set(date && date <= this.today() ? date : null);
+  }
+
+  /**
+   * A finger "leaves" the moment it lifts, so a tapped day stays until another tap or a tap elsewhere.
+   * A touch that turns into a scroll is cancelled instead, and clears the day.
+   */
+  protected onPointerLeave(event: PointerEvent): void {
+    if (event.pointerType !== 'touch') this.active.set(null);
   }
 
   /** Focus starts on the first day with messages. A click focuses too, and has chosen its own day. */

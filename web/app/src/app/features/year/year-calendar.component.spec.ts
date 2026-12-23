@@ -60,6 +60,30 @@ describe('YearCalendarComponent', () => {
     expect(calendar.querySelector('.calendar__day--active')).toBeNull();
   });
 
+  it('keeps a tapped day after the finger lifts, but not after a scroll or a mouse leaving', () => {
+    const { calendar, fixture } = render(days);
+    const send = (type: string, pointerType: string, on: Element = calendar) => {
+      on.dispatchEvent(Object.assign(new Event(type, { bubbles: type === 'pointerdown' }), { pointerType }));
+      fixture.detectChanges();
+    };
+    const day = calendar.querySelector('[data-date="2026-12-02"]')!;
+    const active = () => calendar.querySelector('.calendar__day--active')?.getAttribute('data-date');
+
+    // The order a browser sends for a tap: the focus comes last.
+    send('pointerdown', 'touch', day);
+    send('pointerleave', 'touch');
+    calendar.dispatchEvent(new FocusEvent('focus'));
+    fixture.detectChanges();
+    expect(active()).toBe('2026-12-02');
+
+    send('pointercancel', 'touch');
+    expect(active()).toBeUndefined();
+
+    send('pointerdown', 'mouse', day);
+    send('pointerleave', 'mouse');
+    expect(active()).toBeUndefined();
+  });
+
   it('has the same numbers as a table', () => {
     const { el } = render(days);
     const rows = [...el.querySelectorAll('tbody tr')].map(row => [...row.querySelectorAll('td')].map(td => td.textContent));
