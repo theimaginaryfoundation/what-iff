@@ -267,15 +267,11 @@ func (s *Service) HandleInbound(ctx context.Context, botID uuid.UUID, botUserID 
 	key := placeKey(b.ID, msg.ChannelID)
 	s.listenMu.Lock()
 	works := append(s.heardIn(key, b.ChatID), inboundWork{target: *target, msg: msg, reason: reason})
-	queued := s.turns.EnqueueTogether(ctx, b.ChatID, works)
-	if queued {
-		s.answeredIn(key, works)
-	}
+	queued := s.queueTogether(ctx, key, works, works)
 	s.listenMu.Unlock()
 	if queued {
 		return
 	}
-	s.edits.forgetTagged(target.Bot.ID, msg.ID)
 	s.Logger.Warn("discord relay: queue full; dropping tag",
 		zap.String("binding_id", b.ID.String()), zap.String("discord_message_id", msg.ID))
 	// Never to a bot: a notice it answers would feed the flood. Nor to someone who only said the

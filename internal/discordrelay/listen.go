@@ -162,6 +162,43 @@ func (s *Service) hearIn(ctx context.Context, target models.DiscordBindingTarget
 	s.armListen(ctx, key, p, now)
 }
 
+// queueTogether queues a place's works as one batch and takes answered, what the turn covers, out
+// of its conversation. Overheard works are marked first, so an edit or delete while they wait
+// changes them in the queue. It reports false when the queue is full. Call it under listenMu.
+func (s *Service) queueTogether(ctx context.Context, key string, works, answered []inboundWork) bool {
+	target := works[0].target
+	s.edits.markOverheard(target.Bot.ID, works)
+	if s.turns.EnqueueTogether(ctx, target.Binding.ChatID, works) {
+		s.answeredIn(key, answered)
+		return true
+	}
+	for _, w := range works {
+		s.edits.forgetTagged(target.Bot.ID, w.msg.ID)
+	}
+	return false
+}
+
+// changeHeard makes a change in Discord to messages still in the place's conversation: a deleted
+// one leaves it, and an edited one reads as it does now.
+func (s *Service) changeHeard(key string, c change, ids ...string) {
+	s.listenMu.Lock()
+	defer s.listenMu.Unlock()
+	p, ok := s.listening[key]
+	if !ok {
+		return
+	}
+	if c.deleted {
+		p.heard = slices.DeleteFunc(p.heard, func(h heardMessage) bool { return slices.Contains(ids, h.work.msg.ID) })
+		return
+	}
+	for i := range p.heard {
+		// Edits can be handled out of order: an older one never replaces a newer.
+		if m := &p.heard[i].work.msg; slices.Contains(ids, m.ID) && c.edited.After(m.EditedAt) {
+			m.Content, m.EditedAt = c.content, c.edited
+		}
+	}
+}
+
 // answeredIn records that a turn for the place was queued (a tag's, which took the conversation
 // along, or a JOIN's): what it answers leaves the conversation, and a check running there is
 // dropped. No check runs while the turn is queued or running (TurnQueue.Busy); placeDone re-arms
@@ -288,8 +325,7 @@ func (s *Service) checkListen(ctx context.Context, key string, p *listenPlace, s
 	// joining now would reply twice. The queue is taken under listenMu, as a tag's is, so a tag
 	// cannot slip in between this test and the enqueue.
 	if join != nil && p.gen == gen && s.connected(join[0].target.Bot.ID) {
-		if s.turns.EnqueueTogether(ctx, join[0].target.Binding.ChatID, join) {
-			s.answeredIn(key, heard)
+		if s.queueTogether(ctx, key, join, heard) {
 			// The JOIN's turn is queued: placeDone takes over when it ends.
 			if p.timer != nil {
 				p.timer.Stop()
