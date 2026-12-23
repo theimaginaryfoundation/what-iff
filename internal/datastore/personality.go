@@ -22,9 +22,12 @@ const maxScratchpadHistoryEntries = 10
 
 var preferredPersonalityCoverExpressionKeys = []string{"default", "neutral", "happy", "content"}
 
-func buildScratchpadHistory(current string, history []string) []string {
+// buildScratchpadHistory returns the history to store when next replaces current: current goes in
+// front, unless it is empty or next is the same text. Saving an unchanged scratchpad must not push
+// a real earlier version out of the ten entries.
+func buildScratchpadHistory(current, next string, history []string) []string {
 	result := append([]string(nil), history...)
-	if current != "" {
+	if current != "" && current != next {
 		result = append([]string{current}, result...)
 	}
 
@@ -181,12 +184,16 @@ func (d *Datastore) CreatePersonality(ctx context.Context, userID uuid.UUID, per
 		SetName(personalityModel.Name).
 		SetSystemPrompt(personalityModel.SystemPrompt).
 		SetScratchpad(personalityModel.Scratchpad).
+		SetScratchpadUpdatePrompt(personalityModel.ScratchpadUpdatePrompt).
+		SetAutoPinMemories(personalityModel.AutoPinMemories).
 		SetUserID(userID).
 		SetExpressionsEnabled(personalityModel.ExpressionsEnabled).
-		SetImageStyle(personalityModel.ImageStyle).
 		SetNillableReasoningEffort(entEffort[personality.ReasoningEffort](personalityModel.ReasoningEffort)).
 		SetNillableAgentLoop(entLoop[personality.AgentLoop](personalityModel.AgentLoop)).
 		SetNillableContextDepth(entContextDepth[personality.ContextDepth](personalityModel.ContextDepth))
+	if personalityModel.ImageStyle != "" { // otherwise the schema default
+		create = create.SetImageStyle(personalityModel.ImageStyle)
+	}
 	if personalityModel.CoverImageID != nil {
 		create = create.SetCoverImageID(*personalityModel.CoverImageID)
 	}
@@ -595,21 +602,25 @@ func (d *Datastore) UpdatePersonality(ctx context.Context, userID uuid.UUID, per
 
 // applyPersonalityPut sets everything a personality PUT replaces, for both update paths
 // (UpdatePersonality and UpdatePersonalityWithPromptHistory), so the two cannot drift: the
-// editable fields, the scratchpad history, the turn settings and context depth (nil clears;
-// the handler keeps a stored value the client omitted), the accent colour, the thumbnail and
-// the cover image.
+// editable fields, the prompt and the scratchpad with its history (each unless the model says to
+// keep it), the turn settings and context depth (nil clears; the handler keeps a stored value the
+// client omitted), the accent colour, the thumbnail and the cover image.
 func applyPersonalityPut(update *ent.PersonalityUpdateOne, current *ent.Personality, personalityModel models.Personality) *ent.PersonalityUpdateOne {
-	history := buildScratchpadHistory(current.Scratchpad, current.ScratchpadHistory)
+	if !personalityModel.KeepSystemPrompt {
+		update = update.SetSystemPrompt(personalityModel.SystemPrompt)
+	}
+	if !personalityModel.KeepScratchpad {
+		update = update.
+			SetScratchpad(personalityModel.Scratchpad).
+			SetScratchpadHistory(buildScratchpadHistory(current.Scratchpad, personalityModel.Scratchpad, current.ScratchpadHistory))
+	}
 	update = update.
 		SetName(personalityModel.Name).
-		SetSystemPrompt(personalityModel.SystemPrompt).
-		SetScratchpad(personalityModel.Scratchpad).
 		SetArchivalModel(personalityModel.ArchivalModel).
 		SetScratchpadUpdatePrompt(personalityModel.ScratchpadUpdatePrompt).
 		SetMemorySearchPrompt(personalityModel.MemorySearchPrompt).
 		SetMemoryWritePrompt(personalityModel.MemoryWritePrompt).
 		SetAutoPinMemories(personalityModel.AutoPinMemories).
-		SetScratchpadHistory(history).
 		SetExpressionsEnabled(personalityModel.ExpressionsEnabled).
 		SetImageStyle(personalityModel.ImageStyle)
 	applyTurnSettings[personality.ReasoningEffort, personality.AgentLoop](update, personalityModel.TurnSettingValues)
@@ -682,7 +693,7 @@ func (d *Datastore) UpdatePersonalityScratchpad(ctx context.Context, userID uuid
 		return nil, err
 	}
 
-	history := buildScratchpadHistory(currentPersonality.Scratchpad, currentPersonality.ScratchpadHistory)
+	history := buildScratchpadHistory(currentPersonality.Scratchpad, personalityModel.Scratchpad, currentPersonality.ScratchpadHistory)
 
 	entPersonality, err := tx.Personality.UpdateOneID(personalityModel.ID).
 		SetScratchpad(personalityModel.Scratchpad).

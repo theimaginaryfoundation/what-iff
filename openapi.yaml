@@ -4198,6 +4198,21 @@ paths:
                   description: Optional hex accent color for this personality (for example #C2572A).
                 thumbnail_circle:
                   $ref: '#/components/schemas/PersonalityThumbnailCircle'
+                scratchpad:
+                  type: string
+                  description: Initial scratchpad text. Empty when omitted.
+                scratchpad_update_prompt:
+                  type: string
+                  description: Custom prompt for the scratchpad update at checkpoints. Omitted or empty uses the app default.
+                auto_pin_memories:
+                  type: boolean
+                  description: Pin new User-scoped memories made while this personality is active to it. Off when omitted.
+                expressions_enabled:
+                  type: boolean
+                  description: Pick and show expression images in chat. On when omitted.
+                image_style:
+                  type: string
+                  description: Preferred image generation style (for example `auto`, `anime` or `none`). `auto` when omitted or empty.
               required:
                 - name
                 - system_prompt
@@ -4963,7 +4978,10 @@ paths:
 
     put:
       summary: Update personality
-      description: Updates an existing personality
+      description: >-
+        Replaces an existing personality. An omitted `system_prompt`, `scratchpad`, `reasoning_effort`,
+        `agent_loop` or `context_depth` keeps its stored value, so a client that changes one setting need not
+        send text it did not edit; every other omitted field is reset. The voice has its own route.
       tags: [Personality Management]
       parameters:
         - name: id
@@ -4986,7 +5004,7 @@ paths:
                   maxLength: 255
                 system_prompt:
                   type: string
-                  description: System prompt that defines the personality behavior
+                  description: System prompt that defines the personality behavior. Omit it to keep the stored one; it can't be empty.
                 cover_image_id:
                   type: string
                   format: uuid
@@ -4999,9 +5017,26 @@ paths:
                   description: Optional hex accent color for this personality (for example #C2572A).
                 thumbnail_circle:
                   $ref: '#/components/schemas/PersonalityThumbnailCircle'
+                scratchpad:
+                  type: string
+                  description: >-
+                    Replaces the scratchpad; an empty string clears it. Omit it to keep the stored one, which
+                    the personality and background jobs also write. The replaced text goes into the scratchpad
+                    history, unless it is unchanged.
+                scratchpad_update_prompt:
+                  type: string
+                  description: Custom prompt for the scratchpad update at checkpoints. Omitted or empty goes back to the app default.
+                auto_pin_memories:
+                  type: boolean
+                  description: Pin new User-scoped memories made while this personality is active to it. Omitting it turns it off.
+                expressions_enabled:
+                  type: boolean
+                  description: Pick and show expression images in chat. Omitting it turns them off.
+                image_style:
+                  type: string
+                  description: Preferred image generation style (for example `auto`, `anime` or `none`). Omitting it clears it.
               required:
                 - name
-                - system_prompt
               example:
                 name: "Creative Writer Pro"
                 system_prompt: "You are an advanced creative writing assistant with expertise in multiple genres. You help users develop complex narratives, create compelling characters, and master various writing techniques including dialogue, pacing, and literary devices."

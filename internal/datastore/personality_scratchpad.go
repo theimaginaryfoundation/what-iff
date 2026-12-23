@@ -105,7 +105,7 @@ func (d *Datastore) RewritePersonalityScratchpad(ctx context.Context, userID, pe
 	updated := rewrittenKeepingLateNotes(current.Scratchpad, base, rewritten)
 	saved, err := tx.Personality.UpdateOneID(personalityID).
 		SetScratchpad(updated).
-		SetScratchpadHistory(buildScratchpadHistory(current.Scratchpad, current.ScratchpadHistory)).
+		SetScratchpadHistory(buildScratchpadHistory(current.Scratchpad, updated, current.ScratchpadHistory)).
 		Save(ctx)
 	if err != nil {
 		d.logger.Error(i18n.T1("update.failed", "Entity", "personality"), zap.Error(err))

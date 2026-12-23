@@ -213,6 +213,28 @@ describe('PersonalityEditModalComponent', () => {
         expect(component.dismissed.emit).toHaveBeenCalled();
     });
 
+    it('sends the prompt and scratchpad only when they were edited', () => {
+        component.setDraftField('auto_pin_memories', true);
+        component.save();
+        const toggled = vi.mocked(personalityService.updatePersonality).mock.lastCall![1];
+        expect('system_prompt' in toggled).toBe(false);
+        expect('scratchpad' in toggled).toBe(false);
+
+        component.setDraftField('system_prompt', ' New prompt ');
+        component.setDraftField('scratchpad', '');
+        component.save();
+        const edited = vi.mocked(personalityService.updatePersonality).mock.lastCall![1];
+        expect(edited.system_prompt).toBe('New prompt');
+        expect(edited.scratchpad).toBe('');
+    });
+
+    it('keeps the advanced scratchpad section open while typing', () => {
+        component.scratchpadAdvancedOpen.set(true);
+        component.setDraftField('scratchpad_update_prompt', 'Keep it short');
+        fixture.detectChanges();
+        expect(component.scratchpadAdvancedOpen()).toBe(true);
+    });
+
     it('sends only the turn settings that changed, so an unrecognised stored value is kept', () => {
         fixture.componentRef.setInput('personality', { ...personality, id: 'p-unknown', reasoning_effort: 'xhigh' as never, agent_loop: null });
         fixture.detectChanges();

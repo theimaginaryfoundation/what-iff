@@ -74,6 +74,87 @@ func TestPersonalityPut_KeepsOmittedTurnSettingsAndContextDepth(t *testing.T) {
 	}
 }
 
+// A PUT without system_prompt or scratchpad (a switch on the personality page) tells the datastore to
+// leave that text alone; a key that is there replaces it, and an empty scratchpad still clears it.
+func TestPersonalityPut_KeepsOmittedText(t *testing.T) {
+	t.Parallel()
+	cases := map[string]struct {
+		body                            string
+		wantStatus                      int
+		wantKeepPrompt, wantKeepScratch bool
+	}{
+		"neither sent":                     {`{"name":"Vix","expressions_enabled":false}`, http.StatusOK, true, true},
+		"both sent":                        {`{"name":"Vix","system_prompt":"p","scratchpad":"s"}`, http.StatusOK, false, false},
+		"prompt only":                      {`{"name":"Vix","system_prompt":"p"}`, http.StatusOK, false, true},
+		"empty scratchpad clears":          {`{"name":"Vix","scratchpad":""}`, http.StatusOK, true, false},
+		"null scratchpad clears":           {`{"name":"Vix","scratchpad":null}`, http.StatusOK, true, false},
+		"an empty prompt is still refused": {`{"name":"Vix","system_prompt":""}`, http.StatusBadRequest, false, false},
+		"a null prompt is still refused":   {`{"name":"Vix","system_prompt":null}`, http.StatusBadRequest, false, false},
+	}
+	paths := map[string]func(base *fakeStore) Store{
+		"history-aware (app path)": func(base *fakeStore) Store {
+			return &promptHistoryFakeStore{fakeStore: base, updateWithHistoryFn: base.updatePersonalityFn}
+		},
+		"legacy fallback": func(base *fakeStore) Store { return base },
+	}
+	for pathName, store := range paths {
+		for name, tc := range cases {
+			t.Run(pathName+"/"+name, func(t *testing.T) {
+				t.Parallel()
+				id := uuid.New()
+				var saved *models.Personality
+				base := &fakeStore{
+					getPersonalityFn: func(context.Context, uuid.UUID, uuid.UUID) (*models.Personality, error) {
+						return &models.Personality{ID: id, Name: "Vix", SystemPrompt: "stored", Scratchpad: "stored"}, nil
+					},
+					updatePersonalityFn: func(_ context.Context, _ uuid.UUID, p models.Personality) (*models.Personality, error) {
+						saved = &p
+						return &p, nil
+					},
+				}
+				w := serveUsageStatsRequest(t, store(base), http.MethodPut, "/personality/"+id.String(), tc.body, uuid.New())
+				require.Equal(t, tc.wantStatus, w.Code, w.Body.String())
+				if tc.wantStatus != http.StatusOK {
+					require.Nil(t, saved)
+					return
+				}
+				require.NotNil(t, saved)
+				require.Equal(t, tc.wantKeepPrompt, saved.KeepSystemPrompt)
+				require.Equal(t, tc.wantKeepScratch, saved.KeepScratchpad)
+			})
+		}
+	}
+}
+
+// A create still needs a prompt, and an omitted expressions_enabled means on.
+func TestCreatePersonality_OmittedFields(t *testing.T) {
+	t.Parallel()
+	cases := map[string]struct {
+		body            string
+		wantStatus      int
+		wantExpressions bool
+	}{
+		"omitted is on":         {`{"name":"Vix","system_prompt":"p"}`, http.StatusCreated, true},
+		"explicit false is off": {`{"name":"Vix","system_prompt":"p","expressions_enabled":false}`, http.StatusCreated, false},
+		"explicit true is on":   {`{"name":"Vix","system_prompt":"p","expressions_enabled":true}`, http.StatusCreated, true},
+		"no prompt is refused":  {`{"name":"Vix"}`, http.StatusBadRequest, false},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			cs := newCardStore()
+			w := serveCard(t, cs, http.MethodPost, "/personality", tc.body)
+			require.Equal(t, tc.wantStatus, w.Code, w.Body.String())
+			if tc.wantStatus != http.StatusCreated {
+				require.Empty(t, cs.created)
+				return
+			}
+			require.Len(t, cs.created, 1)
+			require.Equal(t, tc.wantExpressions, cs.created[0].ExpressionsEnabled)
+		})
+	}
+}
+
 // A save that leaves settings out needs the stored ones; if they can't be read, nothing is saved,
 // rather than the omitted settings being cleared. A missing personality is still the update's 404.
 func TestPersonalityPut_ReadFailureSavesNothing(t *testing.T) {

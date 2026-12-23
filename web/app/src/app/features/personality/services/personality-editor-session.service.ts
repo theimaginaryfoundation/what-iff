@@ -1,4 +1,4 @@
-import { Injectable, signal } from '@angular/core';
+import { Injectable, signal, untracked } from '@angular/core';
 
 import {
   Personality,
@@ -23,6 +23,9 @@ export interface PersonalityEditDraft {
   context_depth: ContextDepth | null;
 }
 
+/** Draft fields that agents and jobs also write, so they are saved only when edited here. */
+type SharedTextField = 'system_prompt' | 'scratchpad';
+
 const DEFAULT_THUMBNAIL_CIRCLE: PersonalityThumbnailCircle = { cx: 0.5, cy: 0.42, r: 0.34 };
 
 /**
@@ -35,12 +38,29 @@ export class PersonalityEditorSessionService {
   readonly personalityId = signal<string | null>(null);
   readonly draft = signal<PersonalityEditDraft | null>(null);
 
+  /** The prompt and scratchpad the draft started from, to tell an edit from text that was only loaded. */
+  private loadedText: Pick<PersonalityEditDraft, SharedTextField> | null = null;
+
+  /**
+   * Starts a draft, or keeps the one already open for this personality. A kept draft takes over
+   * newer prompt and scratchpad text unless the user has edited that field. Untracked: the editors
+   * call this from an effect, which should run for a new personality, not for every keystroke.
+   */
   begin(personality: Personality): void {
-    if (this.personalityId() === personality.id && this.draft()) {
-      return;
-    }
-    this.personalityId.set(personality.id);
-    this.draft.set(this.draftFromPersonality(personality));
+    untracked(() => {
+      if (this.personalityId() !== personality.id || !this.draft()) {
+        this.commit(personality);
+        return;
+      }
+      this.refreshText('system_prompt', personality.system_prompt);
+      this.refreshText('scratchpad', personality.scratchpad ?? '');
+    });
+  }
+
+  /** Whether the user changed this text since it was loaded; if not, leave it out of the save. */
+  isTextEdited(field: SharedTextField): boolean {
+    const draft = this.draft();
+    return !!draft && draft[field] !== this.loadedText?.[field];
   }
 
   update<K extends keyof PersonalityEditDraft>(key: K, value: PersonalityEditDraft[K]): void {
@@ -48,8 +68,10 @@ export class PersonalityEditorSessionService {
   }
 
   commit(personality: Personality): void {
+    const draft = this.draftFromPersonality(personality);
     this.personalityId.set(personality.id);
-    this.draft.set(this.draftFromPersonality(personality));
+    this.loadedText = { system_prompt: draft.system_prompt, scratchpad: draft.scratchpad };
+    this.draft.set(draft);
   }
 
   clear(personalityId?: string): void {
@@ -58,6 +80,13 @@ export class PersonalityEditorSessionService {
     }
     this.personalityId.set(null);
     this.draft.set(null);
+  }
+
+  private refreshText(field: SharedTextField, latest: string): void {
+    // Edited, and not just saved as it stands: keep the user's text and what it started from.
+    if (!this.loadedText || (this.isTextEdited(field) && this.draft()?.[field] !== latest)) return;
+    this.loadedText[field] = latest;
+    if (this.draft()?.[field] !== latest) this.update(field, latest);
   }
 
   private draftFromPersonality(personality: Personality): PersonalityEditDraft {
