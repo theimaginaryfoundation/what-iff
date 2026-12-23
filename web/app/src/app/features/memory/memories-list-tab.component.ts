@@ -3,7 +3,7 @@ import { ChangeDetectionStrategy, Component, computed, DestroyRef, inject, OnIni
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router } from '@angular/router';
-import { fromEvent } from 'rxjs';
+import { Subscription, fromEvent } from 'rxjs';
 
 import { MemoryService } from '../../core/services/memory.service';
 import { MemoryViewService } from '../../core/services/memory-view.service';
@@ -87,7 +87,8 @@ export class MemoriesListTabComponent implements OnInit {
   readonly isDesktopFocusLayout = signal(this.readDesktopFocusLayout());
   readonly createOpen = signal(false);
   readonly bulkImportOpen = signal(false);
-  private mergeEventsLoaded = false;
+  readonly mergeEventsError = signal(false);
+  private mergeEventsLoad: Subscription | null = null;
 
   readonly filters = this.view.filters;
   readonly loading = this.view.loading;
@@ -334,28 +335,32 @@ export class MemoriesListTabComponent implements OnInit {
 
   focusMemory(id: string): void {
     this.focusedId.set(id);
-    this.ensureMergeEventsLoaded();
+    this.loadMergeEvents(id);
   }
 
   clearFocus(): void {
     this.focusedId.set(null);
   }
 
-  private ensureMergeEventsLoaded(): void {
-    if (this.mergeEventsLoaded || this.mergeEventsLoading()) return;
+  /** Loads one memory's merge events. Focusing another memory drops the answer for the last one. */
+  loadMergeEvents(memoryId: string): void {
+    this.mergeEventsLoad?.unsubscribe();
+    this.mergeEvents.set([]);
+    this.mergeEventsError.set(false);
     this.mergeEventsLoading.set(true);
-    this.memoryService.listMergeEvents(1, 100).subscribe({
-      next: response => {
-        this.mergeEvents.set(response.results ?? []);
-        this.mergeEventsLoaded = true;
-        this.mergeEventsLoading.set(false);
-      },
-      error: () => {
-        this.mergeEvents.set([]);
-        this.mergeEventsLoaded = true;
-        this.mergeEventsLoading.set(false);
-      },
-    });
+    this.mergeEventsLoad = this.memoryService
+      .listMergeEvents(1, 100, memoryId)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: response => {
+          this.mergeEvents.set(response.results ?? []);
+          this.mergeEventsLoading.set(false);
+        },
+        error: () => {
+          this.mergeEventsError.set(true);
+          this.mergeEventsLoading.set(false);
+        },
+      });
   }
 
   toggleSelection(id: string): void {

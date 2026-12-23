@@ -40,17 +40,15 @@ describe('ToolCallComponent', () => {
     expect(host.querySelector('.tool-call__panel')).toBeNull();
     expect(toggle.getAttribute('aria-expanded')).toBe('false');
     expect(host.querySelector('.tool-call__name')?.textContent).toBe('web search');
-    expect(host.querySelector('.tool-call__summary')?.textContent).toBe('"Angular" · Found the result');
+    expect(host.querySelector('.tool-call__summary')?.textContent).toBe('“Angular” · Found the result');
     expect(host.textContent).toContain('Complete');
 
     toggle.click();
     fixture.detectChanges();
 
     expect(host.querySelector('.tool-call__panel')).not.toBeNull();
-    expect(sections(host)).toEqual([
-      ['Input', '{\n  "query": "Angular"\n}'],
-      ['Output', 'Found the result'],
-    ]);
+    expect(panelText(host)).toContain('Searched for “Angular”');
+    expect(panelText(host)).toContain('Found the result');
     expect(toggle.getAttribute('aria-expanded')).toBe('true');
   });
 
@@ -80,17 +78,18 @@ describe('ToolCallComponent', () => {
 
     expect(host.querySelector('.tool-call__status-dot--error')).not.toBeNull();
     expect(host.textContent).toContain('Failed');
-    expect(sections(host).at(-1)).toEqual(['Error', 'Network unavailable']);
+    expect(host.querySelector('.payload__error')?.textContent).toContain('Network unavailable');
   });
 
-  it('pretty-prints JSON output', () => {
-    fixture.componentRef.setInput('toolCall', { ...toolCall, tool_output: '{"memories":[{"id":"m1"}]}' });
+  it('shows JSON output to be read, not as JSON', () => {
+    fixture.componentRef.setInput('toolCall', { ...toolCall, tool_output: '{"memories":[{"id":"m1","content":"Likes foxes."}]}' });
     fixture.componentInstance.expanded.set(true);
     fixture.detectChanges();
     const host = fixture.nativeElement as HTMLElement;
 
-    expect(host.querySelector('.tool-call__summary')?.textContent).toBe('"Angular" · 1 memory');
-    expect(sections(host).at(-1)).toEqual(['Output', '{\n  "memories": [\n    {\n      "id": "m1"\n    }\n  ]\n}']);
+    expect(host.querySelector('.tool-call__summary')?.textContent).toBe('1 memory for “Angular”');
+    expect(panelText(host)).toContain('Likes foxes.');
+    expect(panelText(host)).not.toContain('{');
   });
 
   it('renders a live call as running until it settles', () => {
@@ -102,8 +101,8 @@ describe('ToolCallComponent', () => {
 
     expect(host.querySelector('.tool-call__status-dot--running')).not.toBeNull();
     expect(host.querySelector('.tool-call__status')?.textContent).toBe('Running…');
-    expect(host.querySelector('.tool-call__summary')?.textContent).toBe('"Angular"');
-    expect(sections(host).at(-1)).toEqual(['Output', 'Waiting for result…']);
+    expect(host.querySelector('.tool-call__summary')?.textContent).toBe('“Angular”');
+    expect(panelText(host)).toContain('Waiting for result…');
     expect(host.querySelector('.tool-call__details')).toBeNull();
 
     fixture.componentRef.setInput('toolCall', toolCall);
@@ -124,10 +123,6 @@ describe('ToolCallComponent', () => {
   });
 });
 
-/** [label, body] for each Input/Output/Error section of the expanded panel. */
-function sections(host: HTMLElement): string[][] {
-  return Array.from(host.querySelectorAll('.tool-call__section')).map(section => [
-    section.querySelector('.tool-call__section-label')?.textContent?.trim() ?? '',
-    section.querySelector('pre')?.textContent ?? '',
-  ]);
+function panelText(host: HTMLElement): string {
+  return host.querySelector('.tool-call__panel')?.textContent ?? '';
 }

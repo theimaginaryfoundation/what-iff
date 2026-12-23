@@ -88,7 +88,7 @@ You can chat in the relay thread yourself, too. Normally those replies stay in t
 
 You can also just ask: in any of that personality's threads, say something like "post that to #general" and it will post its reply to that channel, exactly as written. (From a sandboxed or relay thread, it can only post to that thread's own channels.)
 
-Because the channel's relay thread is sandboxed and yours isn't, WhatIff checks with you first: an [approval card](approvals-and-questions.md#approvals) names the channel, and nothing is posted unless you select **Approve**. The card comes before the reply is written, so it can't show you the text. If you'd rather your personality posted there on its own, tick **Agents may post here without asking** on the channel ([below](#who-can-tag)). Scheduled jobs, webhooks and other runs nobody is watching can post to a sandboxed channel only with that switch on.
+Because the channel's relay thread is sandboxed and yours isn't, WhatIff checks with you first: an [approval card](approvals-and-questions.md#approvals) names the channel, and nothing is posted unless you select **Approve**. The card comes before the reply is written, so it can't show you the text. If you move the channel to another thread before the reply is finished, the reply isn't posted there. If you'd rather your personality posted there on its own, tick **Agents may post here without asking** on the channel ([below](#who-can-tag)). Scheduled jobs, webhooks and other runs nobody is watching can post to a sandboxed channel only with that switch on.
 
 Don't want it posting from a particular thread at all? Untick **Post To Discord** in that thread's **Tools** tab. It's listed there once the personality has a channel connected.
 

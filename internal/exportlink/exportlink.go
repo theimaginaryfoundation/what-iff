@@ -3,9 +3,9 @@
 // A presigned S3 URL stops working when the credentials that signed it expire. On ECS those are
 // the task role's temporary credentials, which rotate every few hours, so a link promised for 24
 // hours could die much sooner. Instead, the email carries a link to the API holding a signed token
-// (the object key and an expiry). Opening it checks the token and redirects to a freshly presigned
-// URL that only has to live a few minutes (handlers/accountexport serves it). Like the presigned
-// URL before it, the token is the only credential: access to the app alone still cannot fetch an
+// (the object key and an expiry). Opening it shows a page that starts the download from a freshly
+// presigned URL, which only has to live a few minutes (handlers/accountexport serves both). Like the
+// presigned URL before it, the token is the only credential: access to the app alone still cannot fetch an
 // export, because the link is only ever sent by email.
 package exportlink
 

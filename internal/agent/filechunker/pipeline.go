@@ -12,14 +12,14 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/ent/fileattachment"
 	"github.com/theimaginaryfoundation/what-iff/internal/agent/embedding"
 	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
+	"github.com/theimaginaryfoundation/what-iff/internal/docextract"
 	"github.com/theimaginaryfoundation/what-iff/internal/telemetry"
 	"go.uber.org/zap"
 )
 
 // SupportedTextTypes maps MIME content types that we can chunk directly as text.
 // Note: XML (application/xml) intentionally excluded - VectorSupport: false in fileutils.go
-// Follow-up: add PDF/DOCX extraction for application/pdf,
-// application/vnd.openxmlformats-officedocument.wordprocessingml.document
+// Documents that are not text (Word, Excel, ...) are read by internal/docextract; see Indexable.
 var SupportedTextTypes = map[string]struct{}{
 	"text/vnd.mermaid": {},
 	// text/* types
@@ -101,6 +101,15 @@ func IsTextFileByExtension(fileName string) bool {
 	return ok
 }
 
+// Indexable reports whether the pipeline can index a file: it is text, or a document whose text
+// docextract reads.
+func Indexable(fileName, contentType string) bool {
+	if _, ok := docextract.KindOf(fileName, contentType); ok {
+		return true
+	}
+	return IsTextType(contentType) || IsTextFileByExtension(fileName)
+}
+
 // embedBatchSize bounds how many chunks go into one Embeddings request. At the current
 // DefaultChunkSize (~512 tokens of English, more for dense scripts) this stays well under the
 // API's per-request input and token limits while turning a large file into a handful of round
@@ -139,7 +148,7 @@ func NewMockFileChunkPipeline(ds *datastore.Datastore, logger *zap.Logger) *File
 // This method is safe to call from a goroutine — it logs errors rather than panicking.
 func (p *FileChunkPipeline) ProcessAndStore(ctx context.Context, fileAttachmentID uuid.UUID, content []byte, fileName string, contentType string) error {
 	// 1. Check if the content type is supported.
-	if !IsTextType(contentType) && !IsTextFileByExtension(fileName) {
+	if !Indexable(fileName, contentType) {
 		return fmt.Errorf("unsupported content type %q for file %q", contentType, fileName)
 	}
 
@@ -157,13 +166,28 @@ func (p *FileChunkPipeline) ProcessAndStore(ctx context.Context, fileAttachmentI
 		return nil
 	}
 
-	// 2. Convert content bytes to string.
-	text := string(content)
-
-	// 3. Chunk the text. Stage timings and the chunk count go on the file metrics under the
-	// upload operation (this pipeline only runs for uploads).
+	// 2. Get the text: the bytes of a text file, or what docextract reads out of a document (part
+	// of the chunk stage's time). Stage timings and the chunk count go on the file metrics under
+	// the upload operation (this pipeline only runs for uploads).
 	metrics := telemetry.Global()
 	doneChunk := metrics.TimeFileStage(ctx, telemetry.FileOpUpload, telemetry.FileStageChunk)
+	text := string(content)
+	if _, ok := docextract.KindOf(fileName, contentType); ok {
+		doc, err := docextract.Extract(ctx, contentType, fileName, content)
+		if err != nil {
+			doneChunk(err)
+			// The file stays without a chunk status, so the read tools try it themselves and tell
+			// the model why it cannot be read.
+			return fmt.Errorf("extracting text from %q: %w", fileName, err)
+		}
+		if doc.Truncated {
+			p.logger.Info("document has more text than is indexed",
+				zap.String("file_attachment_id", fileAttachmentID.String()), zap.Int("indexed_bytes", len(doc.Text)))
+		}
+		text = doc.Text
+	}
+
+	// 3. Chunk the text.
 	textChunks := ChunkText(text, DefaultChunkSize, DefaultOverlap)
 	doneChunk(nil)
 

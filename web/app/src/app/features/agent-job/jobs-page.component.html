@@ -14,7 +14,7 @@
       <app-marketplace-browse-link kind="job" />
       <button
         type="button"
-        class="rounded-lg border border-accent-primary bg-accent-primary px-4 py-2 text-sm font-medium text-white hover:opacity-90"
+        class="rounded-lg border border-accent bg-accent px-4 py-2 text-sm font-medium text-white hover:opacity-90"
         (click)="onCreateJob()"
       >
         Create job
@@ -73,7 +73,7 @@
   @if (!loading() && !error() && hiddenCount() > 0) {
     <p class="text-sm text-text-secondary" data-testid="hidden-jobs">
       {{ hiddenCount() }} {{ hiddenLabel() }} {{ hiddenCount() === 1 ? "job is" : "jobs are" }} hidden.
-      <button type="button" class="font-medium text-accent-primary underline" (click)="showAllStatuses()">Show all</button>
+      <button type="button" class="font-medium text-accent underline" (click)="showAllStatuses()">Show all</button>
     </p>
   }
 
