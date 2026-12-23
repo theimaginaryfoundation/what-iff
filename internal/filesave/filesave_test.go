@@ -196,6 +196,22 @@ func TestReplace_AgentFileStaysUnderTheAgentPrefixAndIsNotReindexed(t *testing.T
 	require.Empty(t, st.cleared)
 }
 
+// A document uploaded before documents were indexed has no chunk status; saving it indexes it. An
+// agent's stays unindexed, like all its files.
+func TestReplace_IndexesADocumentThatNeverWas(t *testing.T) {
+	const docx = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+	userID := uuid.New()
+	row := &models.FileAttachment{ID: uuid.New(), UserID: userID, Name: "lease.docx", FileType: docx, S3Key: "k1"}
+	agents := &models.FileAttachment{ID: uuid.New(), UserID: userID, Name: "mine.docx", FileType: docx, S3Key: "users/u/agent/a.docx", Origin: models.FileOriginAgent}
+	archive := &models.FileAttachment{ID: uuid.New(), UserID: userID, Name: "a.zip", FileType: "application/zip", S3Key: "k2"}
+	s, _, _, ch := newService(t, row, agents, archive)
+	for _, att := range []*models.FileAttachment{row, agents, archive} {
+		_, err := s.Replace(context.Background(), userID, Request{ID: att.ID, Content: []byte("v2")})
+		require.NoError(t, err)
+	}
+	require.Equal(t, []string{"lease.docx=v2"}, ch.calls)
+}
+
 func TestReplace_ImageGetsAThumbnailAndStaysInTheImageStore(t *testing.T) {
 	userID := uuid.New()
 	row := &models.FileAttachment{ID: uuid.New(), UserID: userID, Name: "p.png", FileType: "image/png", S3Key: "users/u/images/old.png", ContentVersion: 1}
