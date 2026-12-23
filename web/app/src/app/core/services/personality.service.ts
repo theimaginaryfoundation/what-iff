@@ -12,7 +12,7 @@ import {
   PaginatedPersonalityResponse,
   PersonalityExpression,
   PersonalityCardImportResult,
-  UpdatePersonalityExpressionRequest
+  UpdatePersonalityExpressionRequest,
 } from '../models/personality.model';
 
 /**
@@ -21,12 +21,10 @@ import {
  * a create that failed because a cached id no longer exists): refetch.
  */
 export type PersonalityChange =
-  | { kind: 'created' | 'updated'; personality: Personality }
-  | { kind: 'deleted'; id: string }
-  | { kind: 'invalidated' };
+  { kind: 'created' | 'updated'; personality: Personality } | { kind: 'deleted'; id: string } | { kind: 'invalidated' };
 
 @Injectable({
-  providedIn: 'root'
+  providedIn: 'root',
 })
 export class PersonalityService {
   private http = inject(HttpClient);
@@ -55,9 +53,7 @@ export class PersonalityService {
   }
 
   listPersonalities(page: number = 1, limit: number = 10, filters?: PersonalityFilters): Observable<PaginatedPersonalityResponse> {
-    let params = new HttpParams()
-      .set('page', page.toString())
-      .set('limit', limit.toString());
+    let params = new HttpParams().set('page', page.toString()).set('limit', limit.toString());
 
     if (filters?.name) params = params.set('name', filters.name);
     if (filters?.query) params = params.set('query', filters.query);
@@ -71,9 +67,7 @@ export class PersonalityService {
   getPromptDefaults(): Observable<PromptDefaults> {
     const cached = this.promptDefaultsSignal();
     if (cached) return of(cached);
-    return this.http.get<PromptDefaults>(`${this.apiUrl}/prompt-defaults`).pipe(
-      tap(defaults => this.promptDefaultsSignal.set(defaults))
-    );
+    return this.http.get<PromptDefaults>(`${this.apiUrl}/prompt-defaults`).pipe(tap(defaults => this.promptDefaultsSignal.set(defaults)));
   }
 
   promptDefaults(): PromptDefaults | null {
@@ -96,7 +90,11 @@ export class PersonalityService {
     return this.http.get<PersonalityExpression[]>(`${this.apiUrl}/${personalityId}/expressions`);
   }
 
-  upsertExpression(personalityId: string, expressionKey: string, request: UpdatePersonalityExpressionRequest): Observable<PersonalityExpression> {
+  upsertExpression(
+    personalityId: string,
+    expressionKey: string,
+    request: UpdatePersonalityExpressionRequest,
+  ): Observable<PersonalityExpression> {
     return this.http.put<PersonalityExpression>(`${this.apiUrl}/${personalityId}/expressions/${expressionKey}`, request);
   }
 
@@ -107,22 +105,31 @@ export class PersonalityService {
   generateDefaultExpressionGrid(personalityId: string, opts?: { force?: boolean }): Observable<PersonalityExpression[]> {
     let params = new HttpParams();
     if (opts?.force) params = params.set('force', 'true');
-    return this.http.post<PersonalityExpression[]>(`${this.apiUrl}/${personalityId}/expressions/generate-default-grid`, {}, { params, observe: 'response' }).pipe(
-      map(res => {
-        if (res.status === 202) throw new Error('Expected synchronous expression list; job was enqueued instead');
-        return res.body ?? [];
-      }),
-    );
+    return this.http
+      .post<PersonalityExpression[]>(
+        `${this.apiUrl}/${personalityId}/expressions/generate-default-grid`,
+        {},
+        { params, observe: 'response' },
+      )
+      .pipe(
+        map(res => {
+          if (res.status === 202) throw new Error('Expected synchronous expression list; job was enqueued instead');
+          return res.body ?? [];
+        }),
+      );
   }
 
   createPersonality(personality: CreatePersonalityRequest): Observable<Personality> {
-    return this.http.post<Personality>(this.apiUrl, personality).pipe(
-      tap(created => this.notifyChanged({ kind: 'created', personality: created }))
-    );
+    return this.http
+      .post<Personality>(this.apiUrl, personality)
+      .pipe(tap(created => this.notifyChanged({ kind: 'created', personality: created })));
   }
 
   /** Creates a personality from a SillyTavern character card: its JSON text, or the bytes of a PNG card. */
-  importSillyTavernCard(card: string | ArrayBuffer, contentType: 'application/json' | 'image/png' = 'application/json'): Observable<PersonalityCardImportResult> {
+  importSillyTavernCard(
+    card: string | ArrayBuffer,
+    contentType: 'application/json' | 'image/png' = 'application/json',
+  ): Observable<PersonalityCardImportResult> {
     return this.http
       .post<PersonalityCardImportResult>(`${this.apiUrl}/import/sillytavern`, card, {
         headers: { 'Content-Type': contentType },
@@ -140,14 +147,12 @@ export class PersonalityService {
   }
 
   updatePersonality(id: string, personality: UpdatePersonalityRequest): Observable<Personality> {
-    return this.http.put<Personality>(`${this.apiUrl}/${id}`, personality).pipe(
-      tap(updated => this.notifyChanged({ kind: 'updated', personality: updated }))
-    );
+    return this.http
+      .put<Personality>(`${this.apiUrl}/${id}`, personality)
+      .pipe(tap(updated => this.notifyChanged({ kind: 'updated', personality: updated })));
   }
 
   deletePersonality(id: string): Observable<void> {
-    return this.http.delete<void>(`${this.apiUrl}/${id}`).pipe(
-      tap(() => this.notifyChanged({ kind: 'deleted', id }))
-    );
+    return this.http.delete<void>(`${this.apiUrl}/${id}`).pipe(tap(() => this.notifyChanged({ kind: 'deleted', id })));
   }
 }

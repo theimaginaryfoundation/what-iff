@@ -287,7 +287,13 @@
       </div>
       <div class="slides__status-group">
         @if (readOnly() && commentable()) {
-          <button type="button" class="slides__tool" (mousedown)="$event.preventDefault()" (click)="startComment()" title="Comment on the selected text or this slide (Ctrl+Alt+M)">
+          <button
+            type="button"
+            class="slides__tool"
+            (mousedown)="$event.preventDefault()"
+            (click)="startComment()"
+            title="Comment on the selected text or this slide (Ctrl+Alt+M)"
+          >
             Comment
           </button>
         }

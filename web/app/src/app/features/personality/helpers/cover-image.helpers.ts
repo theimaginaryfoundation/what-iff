@@ -44,10 +44,7 @@ export function personalityCoverUrl(
   return expressionImageUrl(sorted[0], getImageUrl);
 }
 
-function expressionImageUrl(
-  expression: PersonalityExpression | null | undefined,
-  getImageUrl?: ImageUrlResolver,
-): string | null {
+function expressionImageUrl(expression: PersonalityExpression | null | undefined, getImageUrl?: ImageUrlResolver): string | null {
   if (!expression) return null;
   if (expression.image_id && getImageUrl) {
     return getImageUrl(expression.image_id, 'thumbnail');

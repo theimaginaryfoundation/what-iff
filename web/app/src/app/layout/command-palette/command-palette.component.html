@@ -1,13 +1,6 @@
 @if (service.visible()) {
   <div class="cmd-palette-backdrop" (click)="onBackdropClick()" (keydown)="onKeydown($event)">
-    <div
-      #dialog
-      class="cmd-palette"
-      role="dialog"
-      aria-modal="true"
-      aria-label="Command palette"
-      (click)="onDialogClick($event)"
-    >
+    <div #dialog class="cmd-palette" role="dialog" aria-modal="true" aria-label="Command palette" (click)="onDialogClick($event)">
       <div class="cmd-palette__input-row">
         <input
           #input
@@ -28,17 +21,12 @@
         </button>
       </div>
 
-      <div
-        id="cmd-palette-results"
-        class="cmd-palette__results"
-        role="listbox"
-        aria-label="Search results"
-      >
+      <div id="cmd-palette-results" class="cmd-palette__results" role="listbox" aria-label="Search results">
         @if (service.commandResults().length > 0) {
           <div class="cmd-palette__section" role="group" aria-label="Commands">
             <div class="cmd-palette__section-title">Commands</div>
             @for (row of rows(); track row.id; let i = $index) {
-              @if (row.kind === 'command') {
+              @if (row.kind === "command") {
                 <button
                   type="button"
                   class="cmd-palette__row"
@@ -66,14 +54,10 @@
 
         @for (section of service.sections(); track section.type) {
           @if (section.results.length > 0) {
-            <div
-              class="cmd-palette__section"
-              role="group"
-              [attr.aria-label]="sectionLabel(section.type)"
-            >
+            <div class="cmd-palette__section" role="group" [attr.aria-label]="sectionLabel(section.type)">
               <div class="cmd-palette__section-title">{{ sectionLabel(section.type) }}</div>
               @for (row of rows(); track row.id; let i = $index) {
-                @if (row.kind === 'result' && row.result?.icon_type === section.type) {
+                @if (row.kind === "result" && row.result?.icon_type === section.type) {
                   <button
                     type="button"
                     class="cmd-palette__row"

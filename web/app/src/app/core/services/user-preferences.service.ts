@@ -6,7 +6,7 @@ import { environment } from '../../../environments/environment';
 import { UserPreferences, UserPreferencesUpdateRequest } from '../models/user.model';
 
 @Injectable({
-  providedIn: 'root'
+  providedIn: 'root',
 })
 export class UserPreferencesService {
   private http = inject(HttpClient);
@@ -19,7 +19,7 @@ export class UserPreferencesService {
     return this.http.get<UserPreferences>(this.apiUrl).pipe(
       tap(preferences => {
         this.preferencesSubject.next(preferences);
-      })
+      }),
     );
   }
 
@@ -27,7 +27,7 @@ export class UserPreferencesService {
     return this.http.put<UserPreferences>(this.apiUrl, preferences).pipe(
       tap(updatedPreferences => {
         this.preferencesSubject.next(updatedPreferences);
-      })
+      }),
     );
   }
 

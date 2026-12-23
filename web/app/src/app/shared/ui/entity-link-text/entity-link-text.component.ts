@@ -25,7 +25,29 @@ const PENDING: EntityLinkState = { status: 'pending' };
   imports: [RouterLink, TooltipDirective],
   changeDetection: ChangeDetectionStrategy.OnPush,
   // On one line: whitespace between the blocks would show up in the text.
-  template: `@for (segment of segments(); track $index) {@if (segment.kind === 'text') {<ng-container>{{ segment.text }}</ng-container>} @else {@let state = stateOf(segment.key);@if (state.status === 'missing') {<span class="entity-link entity-link--missing" data-testid="entity-link-missing" [uiTooltip]="tooltip(segment.name, state)">{{ segment.display }}</span>} @else {<a class="entity-link" data-testid="entity-link" [class.entity-link--pending]="state.status === 'pending'" routerLink="/memories" [queryParams]="queryParams(segment.name)" [uiTooltip]="tooltip(segment.name, state)" (click)="$event.stopPropagation()">{{ segment.display }}</a>}}}`,
+  template: `@for (segment of segments(); track $index) {
+    @if (segment.kind === 'text') {
+      <ng-container>{{ segment.text }}</ng-container>
+    } @else {
+      @let state = stateOf(segment.key);
+      @if (state.status === 'missing') {
+        <span class="entity-link entity-link--missing" data-testid="entity-link-missing" [uiTooltip]="tooltip(segment.name, state)">{{
+          segment.display
+        }}</span>
+      } @else {
+        <a
+          class="entity-link"
+          data-testid="entity-link"
+          [class.entity-link--pending]="state.status === 'pending'"
+          routerLink="/memories"
+          [queryParams]="queryParams(segment.name)"
+          [uiTooltip]="tooltip(segment.name, state)"
+          (click)="$event.stopPropagation()"
+          >{{ segment.display }}</a
+        >
+      }
+    }
+  }`,
 })
 export class EntityLinkTextComponent {
   private readonly injector = inject(Injector);

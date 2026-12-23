@@ -7,5 +7,4 @@ import { TextSizeService } from './app/core/services/text-size.service';
 ThemeService.initializeThemeEarly();
 TextSizeService.initializeEarly();
 
-bootstrapApplication(App, appConfig)
-  .catch((err) => console.error(err));
+bootstrapApplication(App, appConfig).catch(err => console.error(err));

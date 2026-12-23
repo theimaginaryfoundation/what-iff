@@ -26,10 +26,7 @@ export class ConversationImportChunkService {
    * Always reports {@link totalConversations} (including the under-cap pass-through path) so the
    * modal can show accurate totals before the backend's first progress tick.
    */
-  async splitExport(
-    blob: Blob,
-    options?: SplitExportOptions,
-  ): Promise<{ chunks: Blob[]; totalConversations: number }> {
+  async splitExport(blob: Blob, options?: SplitExportOptions): Promise<{ chunks: Blob[]; totalConversations: number }> {
     const maxChunkBytes = options?.maxChunkBytes ?? CHAT_IMPORT_CHUNK_BYTES;
     if (blob.size <= maxChunkBytes) {
       let totalConversations = 0;

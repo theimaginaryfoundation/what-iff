@@ -99,7 +99,14 @@ describe('pivots and slicers, opened and saved', () => {
     const before = await OoxmlPackage.open(await slicerWorkbook());
     const { pkg } = await save(ctx);
     await expectConsistent(pkg);
-    for (const path of ['xl/pivotTables/pivotTable1.xml', 'xl/pivotCache/pivotCacheDefinition1.xml', 'xl/pivotCache/pivotCacheRecords1.xml', 'xl/tables/table1.xml', 'xl/slicers/slicer1.xml', 'xl/slicers/slicer2.xml']) {
+    for (const path of [
+      'xl/pivotTables/pivotTable1.xml',
+      'xl/pivotCache/pivotCacheDefinition1.xml',
+      'xl/pivotCache/pivotCacheRecords1.xml',
+      'xl/tables/table1.xml',
+      'xl/slicers/slicer1.xml',
+      'xl/slicers/slicer2.xml',
+    ]) {
       expect(await pkg.text(path), path).toBe(await before.text(path));
     }
     // ExcelJS numbers sheets afresh; the pivot slicer's address follows.
@@ -129,7 +136,9 @@ describe('pivots and slicers, opened and saved', () => {
     const drawings = readResource<Record<string, UniverDrawingsForSheet>>(ctx.workbook, RESOURCE_DRAWINGS)!;
     const ids = Object.values(drawings).flatMap(d => d.order);
     expect(ids).toEqual(expect.arrayContaining(['slicer-Region', 'slicer-Year']));
-    const image = Object.values(drawings).flatMap(d => Object.values(d.data)).find(i => i.drawingId === 'slicer-Region')!;
+    const image = Object.values(drawings)
+      .flatMap(d => Object.values(d.data))
+      .find(i => i.drawingId === 'slicer-Region')!;
     expect(image.sheetTransform.from.column).toBe(3);
     expect(decodeURIComponent(image.source)).toContain('North');
     const { pkg } = await save(ctx);
@@ -220,7 +229,12 @@ describe('pivots and slicers, opened and saved', () => {
     const tableSlicerXml = (await pkg.text('xl/slicerCaches/slicerCache4.xml')) ?? '';
     expect(tableSlicerXml).toContain('tableId="5"');
     expect(tableSlicerXml).toContain('column="1"');
-    const drawings = await Promise.all(pkg.paths().filter(p => /^xl\/drawings\/[^/]+\.xml$/.test(p)).map(p => pkg.text(p)));
+    const drawings = await Promise.all(
+      pkg
+        .paths()
+        .filter(p => /^xl\/drawings\/[^/]+\.xml$/.test(p))
+        .map(p => pkg.text(p)),
+    );
     const frames = drawings.join('');
     expect(frames).toContain('name="Year 1"');
     expect(frames).toContain('Requires="sle15"');
@@ -241,7 +255,12 @@ describe('pivots and slicers, opened and saved', () => {
     const book = (await pkg.text('xl/workbook.xml')) ?? '';
     expect(book).not.toContain('Slicer_Region');
     expect(book).not.toContain('{BBE1A952-AA13-448e-AADC-164F8A28A991}');
-    const drawings = await Promise.all(pkg.paths().filter(p => /^xl\/drawings\/[^/]+\.xml$/.test(p)).map(p => pkg.text(p)));
+    const drawings = await Promise.all(
+      pkg
+        .paths()
+        .filter(p => /^xl\/drawings\/[^/]+\.xml$/.test(p))
+        .map(p => pkg.text(p)),
+    );
     expect(drawings.join('')).not.toContain('name="Region"');
     expect(ctx.calls).toEqual(['remove Region']);
   });
@@ -258,7 +277,18 @@ describe('pivots and slicers, opened and saved', () => {
     expect(ctx.pivots.entries()[0].location.range.endColumn).toBe(3);
 
     ctx.grid.sheets['Pivot'][5][5] = 'neighbour';
-    const wider = { ...ctx.pivots.entries()[0].config, rows: ['Region', 'Year'], columns: [], values: [{ field: 'Qty', aggregate: 'sum' as const }, { field: 'Qty', aggregate: 'max' as const }, { field: 'Qty', aggregate: 'min' as const }, { field: 'Qty', aggregate: 'count' as const }, { field: 'Qty', aggregate: 'average' as const }] };
+    const wider = {
+      ...ctx.pivots.entries()[0].config,
+      rows: ['Region', 'Year'],
+      columns: [],
+      values: [
+        { field: 'Qty', aggregate: 'sum' as const },
+        { field: 'Qty', aggregate: 'max' as const },
+        { field: 'Qty', aggregate: 'min' as const },
+        { field: 'Qty', aggregate: 'count' as const },
+        { field: 'Qty', aggregate: 'average' as const },
+      ],
+    };
     expect(ctx.pivots.apply(id, wider)).toEqual({ kind: 'conflict', where: expect.stringMatching(/^F6/) });
     expect(ctx.pivots.apply(id, wider, { force: true })).toEqual({ kind: 'ok' });
 
@@ -272,17 +302,28 @@ describe('pivots and slicers, opened and saved', () => {
 
   it('refuses to lay a pivot over its own source', async () => {
     const ctx = await open();
-    const made = ctx.pivots.create({ sheet: 'Data', range: { startRow: 0, startColumn: 0, endRow: 4, endColumn: 2 } }, { sheet: 'Data', row: 2, column: 1 });
+    const made = ctx.pivots.create(
+      { sheet: 'Data', range: { startRow: 0, startColumn: 0, endRow: 4, endColumn: 2 } },
+      { sheet: 'Data', row: 2, column: 1 },
+    );
     if ('error' in made) throw new Error(made.error);
-    expect(ctx.pivots.apply(made.entry.id, { ...made.entry.config, rows: ['Region'] })).toMatchObject({ kind: 'error', message: expect.stringContaining('own source') });
+    expect(ctx.pivots.apply(made.entry.id, { ...made.entry.config, rows: ['Region'] })).toMatchObject({
+      kind: 'error',
+      message: expect.stringContaining('own source'),
+    });
   });
 
   it('creates a new pivot with every part, and removes one', async () => {
     const ctx = await open();
-    const made = ctx.pivots.create({ sheet: 'Data', range: { startRow: 0, startColumn: 0, endRow: 4, endColumn: 2 } }, { sheet: 'Pivot', row: 10, column: 0 });
+    const made = ctx.pivots.create(
+      { sheet: 'Data', range: { startRow: 0, startColumn: 0, endRow: 4, endColumn: 2 } },
+      { sheet: 'Pivot', row: 10, column: 0 },
+    );
     if ('error' in made) throw new Error(made.error);
     expect(made.entry.name).toBe('PivotTable1');
-    expect(ctx.pivots.apply(made.entry.id, { ...made.entry.config, rows: ['Year'], values: [{ field: 'Qty', aggregate: 'sum' }] })).toEqual({ kind: 'ok' });
+    expect(ctx.pivots.apply(made.entry.id, { ...made.entry.config, rows: ['Year'], values: [{ field: 'Qty', aggregate: 'sum' }] })).toEqual(
+      { kind: 'ok' },
+    );
     expect(ctx.grid.sheets['Pivot'][11]).toEqual(['2024', 35]);
     const { pkg, bytes } = await save(ctx);
     await expectConsistent(pkg);
@@ -306,8 +347,10 @@ describe('pivots and slicers, opened and saved', () => {
   it('refuses a source without proper headers', async () => {
     const ctx = await open();
     ctx.grid.sheets['Data'][0][1] = null;
-    const made = ctx.pivots.create({ sheet: 'Data', range: { startRow: 0, startColumn: 0, endRow: 4, endColumn: 2 } }, { sheet: 'Pivot', row: 10, column: 0 });
+    const made = ctx.pivots.create(
+      { sheet: 'Data', range: { startRow: 0, startColumn: 0, endRow: 4, endColumn: 2 } },
+      { sheet: 'Pivot', row: 10, column: 0 },
+    );
     expect(made).toEqual({ error: expect.stringContaining('needs a name') });
   });
 });
-

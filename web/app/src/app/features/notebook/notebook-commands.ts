@@ -58,7 +58,9 @@ export function clearOutputs(notebook: Notebook, uid?: string): Notebook {
   return withCells(
     notebook,
     notebook.cells.map(c =>
-      (uid === undefined || c.uid === uid) && (c.outputs.length || c.executionCount !== null) ? { ...c, outputs: [], executionCount: null } : c,
+      (uid === undefined || c.uid === uid) && (c.outputs.length || c.executionCount !== null)
+        ? { ...c, outputs: [], executionCount: null }
+        : c,
     ),
   );
 }

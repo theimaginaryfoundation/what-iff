@@ -53,7 +53,9 @@ export class SheetPivotsPanelComponent {
     const field = this.filterField();
     if (!entry || !field) return [];
     const hidden = new Set(entry.config.hidden[field] ?? []);
-    return this.workspace().itemsOf(entry, field).map(label => ({ label, shown: !hidden.has(label) }));
+    return this.workspace()
+      .itemsOf(entry, field)
+      .map(label => ({ label, shown: !hidden.has(label) }));
   });
 
   areaOf(entry: PivotEntry, field: string): Area {
@@ -156,7 +158,15 @@ export class SheetPivotsPanelComponent {
   startCreate(): void {
     const selection = this.grid().selection();
     this.newSheet.set(selection?.sheet ?? this.grid().activeSheetName() ?? '');
-    if (selection) this.newCell.set(rangeA1({ startRow: selection.range.startRow, startColumn: selection.range.endColumn + 2, endRow: selection.range.startRow, endColumn: selection.range.endColumn + 2 }));
+    if (selection)
+      this.newCell.set(
+        rangeA1({
+          startRow: selection.range.startRow,
+          startColumn: selection.range.endColumn + 2,
+          endRow: selection.range.startRow,
+          endColumn: selection.range.endColumn + 2,
+        }),
+      );
     this.message.set(selection ? null : 'Select the source cells, with their header row, first.');
     this.creating.set(true);
   }

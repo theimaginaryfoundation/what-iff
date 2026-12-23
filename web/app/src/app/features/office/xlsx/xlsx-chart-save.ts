@@ -77,7 +77,12 @@ function nextRelId(rels: Relationship[]): string {
  * so saving twice is the same as saving once; `preserved` is not changed.
  */
 export function applyChartChanges(preserved: PreservedParts, workbook: UniverWorkbook, state: ChartSaveState): PreservedParts {
-  const out: PreservedParts = { ...preserved, parts: { ...preserved.parts }, rels: { ...preserved.rels }, bySheet: { ...preserved.bySheet } };
+  const out: PreservedParts = {
+    ...preserved,
+    parts: { ...preserved.parts },
+    rels: { ...preserved.rels },
+    bySheet: { ...preserved.bySheet },
+  };
   const encoder = new TextEncoder();
   // A copy, so the bytes belong to this realm (JSZip checks, and a test runner's TextEncoder may differ).
   const encode = (text: string) => new Uint8Array(encoder.encode(text));
@@ -192,7 +197,9 @@ function removePartTree(out: PreservedParts, path: string): void {
   for (const rel of rels) {
     if (rel.external) continue;
     const target = resolveTarget(path, rel.target);
-    const stillUsed = Object.entries(out.rels).some(([owner, list]) => list.some(r => !r.external && resolveTarget(owner, r.target) === target));
+    const stillUsed = Object.entries(out.rels).some(([owner, list]) =>
+      list.some(r => !r.external && resolveTarget(owner, r.target) === target),
+    );
     if (!stillUsed && out.parts[target]) removePartTree(out, target);
   }
 }

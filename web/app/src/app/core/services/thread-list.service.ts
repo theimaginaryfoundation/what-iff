@@ -91,19 +91,13 @@ export class ThreadListService implements OnDestroy {
   readonly tags = computed(() => uniqueTags(this.allThreads()));
   readonly personalities = computed<PersonalityOption[]>(() => uniquePersonalityOptions(this.allThreads()));
 
-  readonly filteredThreads = computed(() =>
-    applyThreadFilters(this.allThreads(), this.filterState()),
-  );
+  readonly filteredThreads = computed(() => applyThreadFilters(this.allThreads(), this.filterState()));
 
   /** Loaded threads (current tab, ignoring filters) that still show an unread badge. */
-  readonly unreadThreadCount = computed(
-    () => this.allThreads().filter(thread => (thread.unread_count ?? 0) > 0).length,
-  );
+  readonly unreadThreadCount = computed(() => this.allThreads().filter(thread => (thread.unread_count ?? 0) > 0).length);
 
   readonly groups = computed<ThreadGroup[]>(() => buildThreadGroups(this.filteredThreads()));
-  readonly pinnedThreads = computed(() =>
-    this.filteredThreads().filter(thread => !!thread.is_favorite && !!thread.id),
-  );
+  readonly pinnedThreads = computed(() => this.filteredThreads().filter(thread => !!thread.is_favorite && !!thread.id));
 
   setActiveThreadId(threadId: string | null): void {
     this.activeThreadId.set(threadId);
@@ -200,17 +194,13 @@ export class ThreadListService implements OnDestroy {
    */
   async markAllRead(): Promise<number> {
     const response = await firstValueFrom(this.chatService.markAllChatsRead());
-    this.allThreads.update(threads =>
-      threads.map(t => ((t.unread_count ?? 0) > 0 ? { ...t, unread_count: 0 } : t)),
-    );
+    this.allThreads.update(threads => threads.map(t => ((t.unread_count ?? 0) > 0 ? { ...t, unread_count: 0 } : t)));
     return response.updated_count;
   }
 
   /** Clears local unread badge for a thread (e.g. after mark-read); does not hit the API. */
   clearUnreadForThread(threadId: string): void {
-    this.allThreads.update(threads =>
-      threads.map(t => (t.id === threadId ? { ...t, unread_count: 0 } : t)),
-    );
+    this.allThreads.update(threads => threads.map(t => (t.id === threadId ? { ...t, unread_count: 0 } : t)));
   }
 
   /**
@@ -334,15 +324,12 @@ export class ThreadListService implements OnDestroy {
     const snapshot = this.allThreads();
     const scope = this.scope();
     // The Jobs tab lists threads in either state, so archiving there only flips the flag.
-    const removeFromList =
-      (scope === 'active' && archived) || (scope === 'archived' && !archived);
+    const removeFromList = (scope === 'active' && archived) || (scope === 'archived' && !archived);
     if (removeFromList) {
       this.allThreads.set(snapshot.filter(item => item.id !== thread.id));
     } else {
       this.allThreads.set(
-        snapshot.map(item =>
-          item.id === thread.id ? { ...item, archived, updated_at: new Date().toISOString() } : item,
-        ),
+        snapshot.map(item => (item.id === thread.id ? { ...item, archived, updated_at: new Date().toISOString() } : item)),
       );
     }
     try {

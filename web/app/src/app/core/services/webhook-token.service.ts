@@ -4,14 +4,10 @@ import { Observable, throwError } from 'rxjs';
 import { catchError } from 'rxjs/operators';
 import { environment } from '../../../environments/environment';
 import { apiErrorMessage } from '../utils/api-error.helpers';
-import {
-  CreateWebhookTokenRequest,
-  CreateWebhookTokenResponse,
-  WebhookToken
-} from '../models/webhook-token.model';
+import { CreateWebhookTokenRequest, CreateWebhookTokenResponse, WebhookToken } from '../models/webhook-token.model';
 
 @Injectable({
-  providedIn: 'root'
+  providedIn: 'root',
 })
 export class WebhookTokenService {
   private http = inject(HttpClient);

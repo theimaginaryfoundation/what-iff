@@ -16,13 +16,13 @@ export const WEBHOOK_SCOPE_OPTIONS: readonly WebhookScopeOption[] = [
   {
     scope: 'messages:write',
     label: 'Post messages',
-    description: 'Post messages into your threads and trigger replies.'
+    description: 'Post messages into your threads and trigger replies.',
   },
   {
     scope: 'chat:read',
     label: 'Read threads',
-    description: 'Read your threads, messages, job status and persona names. Never system prompts or memories.'
-  }
+    description: 'Read your threads, messages, job status and persona names. Never system prompts or memories.',
+  },
 ];
 
 export interface WebhookToken {

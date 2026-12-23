@@ -330,10 +330,7 @@ interface AccessDraft {
                       />
                       Answer other bots
                     </label>
-                    <label
-                      class="inline-flex items-center gap-2 text-xs text-gray-700 dark:text-gray-300"
-                      [title]="postWithoutAskingHint"
-                    >
+                    <label class="inline-flex items-center gap-2 text-xs text-gray-700 dark:text-gray-300" [title]="postWithoutAskingHint">
                       <ui-checkbox
                         [checked]="b.post_without_asking"
                         (change)="setPostWithoutAsking(b, $any($event.target))"

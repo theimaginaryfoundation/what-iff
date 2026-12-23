@@ -10,7 +10,8 @@
         class="rounded-xl border border-border-base bg-surface-base px-3 py-2 text-text-primary"
         [ngModel]="selectedPersonalityId()"
         uiTooltip="Whose expressions this image joins"
-        (ngModelChange)="onPersonalityChange($event)">
+        (ngModelChange)="onPersonalityChange($event)"
+      >
         <option value="" disabled>Select personality</option>
         @for (personality of personalities(); track personality.id) {
           <option [value]="personality.id">{{ personality.name }}</option>
@@ -27,7 +28,8 @@
             type="button"
             class="rounded-full border border-border-base px-2 py-1 text-xs text-text-secondary hover:border-accent hover:text-text-primary"
             uiTooltip="Use this existing expression; its current image is replaced"
-            (click)="chooseKey(key)">
+            (click)="chooseKey(key)"
+          >
             {{ key }}
           </button>
         }
@@ -42,7 +44,8 @@
         class="rounded-xl border border-border-base bg-surface-base px-3 py-2 text-text-primary"
         [ngModel]="expressionKey()"
         uiTooltip="Pick an existing expression above or type a new one"
-        (ngModelChange)="expressionKey.set($event)" />
+        (ngModelChange)="expressionKey.set($event)"
+      />
     </label>
 
     <label class="flex flex-col gap-1">
@@ -53,7 +56,8 @@
         maxlength="80"
         class="rounded-xl border border-border-base bg-surface-base px-3 py-2 text-text-primary"
         [ngModel]="label()"
-        (ngModelChange)="label.set($event)" />
+        (ngModelChange)="label.set($event)"
+      />
     </label>
 
     @if (error()) {
@@ -66,15 +70,17 @@
       type="button"
       class="rounded-lg border border-border-base px-3 py-2 text-sm text-text-secondary"
       [disabled]="submitting()"
-      (click)="close.emit()">
+      (click)="close.emit()"
+    >
       Cancel
     </button>
     <button
       type="button"
       class="rounded-lg bg-accent px-3 py-2 text-sm font-medium text-white disabled:opacity-50"
       [disabled]="submitting() || !selectedPersonalityId() || !expressionKey().trim()"
-      (click)="submit()">
-      {{ submitting() ? 'Saving…' : 'Assign image' }}
+      (click)="submit()"
+    >
+      {{ submitting() ? "Saving…" : "Assign image" }}
     </button>
   </div>
 </ui-modal>
