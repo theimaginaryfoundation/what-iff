@@ -1,6 +1,7 @@
 package discordrelay
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"testing"
@@ -17,6 +18,7 @@ func TestResolveMentions(t *testing.T) {
 	who := []mentionable{
 		{id: "1", name: "alice"}, {id: "2", name: "Magpie"}, {id: "3", name: "Magpie Jr"}, {id: "4", name: "Zoë"},
 		{id: "5", name: "sam"}, {id: "6", name: "Sam"}, {id: "7", name: "quiet", quiet: true},
+		{id: "8", name: "alice,"}, {id: "9", name: "kim"}, {id: "10", name: "\u212aim"}, // the Kelvin sign
 	}
 	tests := []struct {
 		name, in, want string
@@ -30,6 +32,8 @@ func TestResolveMentions(t *testing.T) {
 		{name: "only the first of each", in: "@alice @alice <@1>", want: "<@1> @alice @alice", ids: []string{"1"}},
 		{name: "at most the limit", in: "@alice @Magpie @Magpie Jr @Zoë", want: "<@1> <@2> <@3> @Zoë", ids: []string{"1", "2", "3"}},
 		{name: "a shared name tags nobody", in: "@sam", want: "@sam"},
+		{name: "nor one that only a wider case folding shares", in: "@kim", want: "@kim"},
+		{name: "punctuation added to a name does not take its tags", in: "@alice, hi", want: "<@1>, hi", ids: []string{"1"}},
 		{name: "a quiet one stays text", in: "@quiet <@7>", want: "@quiet @quiet"},
 		{name: "a known raw id", in: "<@!2> hi", want: "<@2> hi", ids: []string{"2"}},
 		{name: "unknown ids and everyone are left alone", in: "<@99> @everyone @here <@&5>", want: "<@99> @everyone @here <@&5>"},
@@ -69,7 +73,7 @@ func (h *harness) answerWith(t *testing.T, depth int, text string) (string, []st
 	require.NoError(t, err)
 	trigger := uuid.New()
 	h.store.mu.Lock()
-	h.store.messages[trigger] = &models.ChatMessage{ID: trigger, ChatID: h.target.Binding.ChatID, Message: "go"}
+	h.store.messages[trigger] = &models.ChatMessage{ID: trigger, ChatID: h.target.Binding.ChatID, Message: cmp.Or(h.triggerText, "go")}
 	h.store.mu.Unlock()
 	require.NoError(t, h.store.AttachDiscordLinkMessage(h.ctx, link.ID, trigger))
 	return h.finish(t, h.target.Binding.ChatID, &trigger, text)
@@ -141,6 +145,16 @@ func TestAnAnswerReachesABotOnlyWhenItTagsTheBot(t *testing.T) {
 			assert.Equal(t, tt.replied, posts[len(posts)-1].replyTo != "")
 		})
 	}
+}
+
+// A conversation the persona joined is answered without a reply, so a tag is the only way to reach
+// the last person who spoke.
+func TestAPersonaThatJoinedCanTagTheLastSpeaker(t *testing.T) {
+	h := newHarness(t)
+	h.triggerText = listenNote + "\nalice (Discord, #general): anyone?"
+	text, ids := h.answerWith(t, 0, "I am here, @alice.")
+	assert.Equal(t, "I am here, <@222>.", text)
+	assert.Equal(t, []string{"222"}, ids)
 }
 
 func TestOnlyTheRelayThreadTagsWhenPostingFromTheApp(t *testing.T) {

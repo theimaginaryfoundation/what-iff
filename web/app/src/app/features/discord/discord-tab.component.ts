@@ -342,7 +342,7 @@ interface AccessDraft {
                     @if (bot.message_content) {
                       <label
                         class="inline-flex items-center gap-2 text-xs text-gray-700 dark:text-gray-300"
-                        title="Off by default. A message that says the bot's name, its server nickname or its persona's name is answered like a tag. Each answer is a turn on your account."
+                        title="Off by default. A message that says the bot's name, its server nickname or its persona's name is answered like a tag. Other bots have to tag it. Each answer is a turn on your account."
                       >
                         <ui-checkbox
                           [checked]="b.answer_name"

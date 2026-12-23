@@ -31,15 +31,15 @@ type mentionable struct {
 // roster lists who a reply from the binding may tag: those who spoke to the persona there
 // recently and the other personas' bots that answer bots in the channel. answered is the inbound
 // message the reply answers (nil: none). Quiet are:
-//   - the person being replied to, whom the reply notifies already (a bot is not replied to, and
-//     hears an answer only when tagged: postInboundReply);
+//   - the person being replied to (replied, "" when the message is not a Discord reply:
+//     postInboundReply), whom the reply notifies already;
 //   - whoever the binding would not answer (its allow and deny lists);
 //   - bots, unless the binding answers bots and the loop guard would still answer one, so that
 //     the last reply of an exchange does not start another.
 //
 // A failed lookup is logged and tags nobody (half a roster could hide that two people share a
 // name); the reply is still posted.
-func (s *Service) roster(ctx context.Context, b models.DiscordBinding, botUserID string, answered *models.DiscordMessageLink) []mentionable {
+func (s *Service) roster(ctx context.Context, b models.DiscordBinding, botUserID string, answered *models.DiscordMessageLink, replied string) []mentionable {
 	log := s.Logger.With(zap.String("binding_id", b.ID.String()))
 	speakers, err := s.Store.RecentDiscordSpeakers(ctx, b.ID, time.Now().Add(-recentSpeakers))
 	if err != nil {
@@ -51,9 +51,9 @@ func (s *Service) roster(ctx context.Context, b models.DiscordBinding, botUserID
 		log.Warn("discord relay: read the channel's other bots", zap.Error(err))
 		return nil
 	}
-	depth, author := 0, ""
+	depth := 0
 	if answered != nil {
-		depth, author = answered.AgentDepth, answered.AuthorID
+		depth = answered.AgentDepth
 	}
 	tagBots := b.AnswerAgents && s.guard.Allows(depth+1)
 	var out []mentionable
@@ -63,7 +63,7 @@ func (s *Service) roster(ctx context.Context, b models.DiscordBinding, botUserID
 		}
 		out = append(out, mentionable{
 			id: m.UserID, name: speakerLabel(m.Name),
-			quiet: (m.UserID == author && depth == 0) || !Allowed(m.UserID, b.AllowUserIDs, b.DenyUserIDs) || (m.Bot && !tagBots),
+			quiet: m.UserID == replied || !Allowed(m.UserID, b.AllowUserIDs, b.DenyUserIDs) || (m.Bot && !tagBots),
 		})
 	}
 	return out
@@ -72,30 +72,41 @@ func (s *Service) roster(ctx context.Context, b models.DiscordBinding, botUserID
 // resolveMentions turns the first "@name" (or raw <@id>) of each person or bot in who into a
 // Discord mention, up to limit of them, and returns their ids. Names match in any capitals and as
 // whole words, the longest first. A name two ids share is left as text, so nobody can take
-// another's tags by copying their name. Code is left alone: Discord shows a mention there as
+// another's tags by copying their name, nor by adding punctuation to it ("alice,"). Code is left alone: Discord shows a mention there as
 // written.
 func resolveMentions(text string, who []mentionable, limit int) (string, []string) {
 	if len(who) == 0 || !strings.Contains(text, "@") {
 		return text, nil
 	}
 	r := mentionResolver{byID: map[string]mentionable{}, limit: limit}
-	owner := map[string]string{} // folded name -> id, "" when shared
-	for _, m := range who {
-		if known, ok := r.byID[m.id]; !ok {
-			r.byID[m.id] = m
-		} else if m.quiet && !known.quiet {
-			known.quiet = true
-			r.byID[m.id] = known
-		}
-		key := strings.ToLower(m.name)
-		if id, seen := owner[key]; seen {
-			if id != m.id {
-				owner[key] = ""
+	owner := map[string]string{} // name -> id, "" when shared
+	known := func(name string) (string, bool) {
+		for n := range owner {
+			if strings.EqualFold(n, name) {
+				return n, true
 			}
+		}
+		return "", false
+	}
+	for _, m := range who {
+		if seen, ok := r.byID[m.id]; !ok {
+			r.byID[m.id] = m
+		} else if m.quiet && !seen.quiet {
+			seen.quiet = true
+			r.byID[m.id] = seen
+		}
+		if name, ok := known(m.name); !ok {
+			owner[m.name] = m.id
+		} else if owner[name] != m.id {
+			owner[name] = ""
+		}
+	}
+	for name, id := range owner {
+		bare, ok := known(strings.TrimRightFunc(name, func(c rune) bool { return !wordRune(c) }))
+		if ok && bare != name && owner[bare] != id {
 			continue
 		}
-		owner[key] = m.id
-		r.names = append(r.names, m.name)
+		r.names = append(r.names, name)
 	}
 	slices.SortStableFunc(r.names, func(a, b string) int { return runeLen(b) - runeLen(a) })
 	r.owner = owner
@@ -193,7 +204,7 @@ func (r *mentionResolver) match(text string) (string, int) {
 		if next, _ := utf8.DecodeRuneInString(text[n:]); n < len(text) && wordRune(next) {
 			continue
 		}
-		return r.owner[strings.ToLower(name)], n
+		return r.owner[name], n
 	}
 	return "", 0
 }

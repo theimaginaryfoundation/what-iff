@@ -253,7 +253,7 @@ func (s *Service) HandleInbound(ctx context.Context, botID uuid.UUID, botUserID 
 	if !s.threadOpen(ctx, *target) {
 		return
 	}
-	if msg.sender() == relaykit.Agent && s.guard.Closed(b.ID, s.lastInbound(ctx, b.ID)) {
+	if msg.sender(b) == relaykit.Agent && s.guard.Closed(b.ID, s.lastInbound(ctx, b.ID)) {
 		// Past the loop guard's cap: dropped now, so it takes no place from people in the queue.
 		s.Logger.Info("discord relay: loop guard: too many bot turns in a row; dropping tag",
 			zap.String("binding_id", b.ID.String()), zap.String("discord_message_id", msg.ID))
@@ -289,7 +289,7 @@ func (s *Service) HandleInbound(ctx context.Context, botID uuid.UUID, botUserID 
 	}
 }
 
-// trigger is why msg may be answered: it tags the bot (Triggered), or names it (TriggerName),
+// trigger is why msg may be answered: it tags the bot (Triggered), or a person names it (TriggerName),
 // which counts only where the binding answers to its name: the caller checks that. A message with
 // no text (the bot has no Message Content) names nobody; the bot's stored names cost at most one
 // read per bot every botNamesTTL.
@@ -297,7 +297,9 @@ func (s *Service) trigger(ctx context.Context, botID uuid.UUID, botUserID string
 	if reason, ok := Triggered(msg, botUserID); ok {
 		return reason, true
 	}
-	if strings.TrimSpace(msg.Content) == "" || !NamedBy(msg, botUserID, append(slices.Clone(msg.BotNames), s.storedNames(ctx, botID)...)) {
+	// Only a person can call the bot by name. A persona's "@Vix" that the relay left as text
+	// (mentions.go), such as in the last reply of an exchange, must not start another.
+	if msg.AuthorIsBot || strings.TrimSpace(msg.Content) == "" || !NamedBy(msg, botUserID, append(slices.Clone(msg.BotNames), s.storedNames(ctx, botID)...)) {
 		return "", false
 	}
 	return TriggerName, true
@@ -440,6 +442,10 @@ func (s *Service) OnReply(ctx context.Context, ev replyhook.Event) {
 func (s *Service) post(ctx context.Context, target models.DiscordBindingTarget, ev replyhook.Event, channelID, replyTo string, answered *models.DiscordMessageLink) {
 	s.defaults()
 	b, bot, messageID := target.Binding, target.Bot, ev.MessageID
+	replied := "" // whom the reply itself notifies
+	if answered != nil && replyTo != "" {
+		replied = answered.AuthorID
+	}
 	var replyToLink *uuid.UUID
 	if answered != nil {
 		replyToLink = &answered.ID
@@ -468,7 +474,7 @@ func (s *Service) post(ctx context.Context, target models.DiscordBindingTarget, 
 	}
 	text, mentions := relaykit.ReplyText(reply), []string(nil)
 	if ev.ChatID == b.ChatID && strings.Contains(text, "@") {
-		text, mentions = resolveMentions(text, s.roster(ctx, b, bot.BotUserID, answered), models.DiscordMaxMentions)
+		text, mentions = resolveMentions(text, s.roster(ctx, b, bot.BotUserID, answered, replied), models.DiscordMaxMentions)
 	}
 	parts := SplitForDiscord(text)
 	files, skipped := s.loadReplyFiles(ctx, reply)
