@@ -4262,6 +4262,21 @@ paths:
                   description: Optional hex accent color for this personality (for example #C2572A).
                 thumbnail_circle:
                   $ref: '#/components/schemas/PersonalityThumbnailCircle'
+                scratchpad:
+                  type: string
+                  description: Initial scratchpad text. Empty when omitted.
+                scratchpad_update_prompt:
+                  type: string
+                  description: Custom prompt for the scratchpad update at checkpoints. Omitted or empty uses the app default.
+                auto_pin_memories:
+                  type: boolean
+                  description: Pin new User-scoped memories made while this personality is active to it. Off when omitted.
+                expressions_enabled:
+                  type: boolean
+                  description: Pick and show expression images in chat. On when omitted.
+                image_style:
+                  type: string
+                  description: Preferred image generation style (for example `auto`, `anime` or `none`). `auto` when omitted or empty.
               required:
                 - name
                 - system_prompt
@@ -5027,7 +5042,10 @@ paths:
 
     put:
       summary: Update personality
-      description: Updates an existing personality
+      description: >-
+        Replaces an existing personality. An omitted `system_prompt`, `scratchpad`, `reasoning_effort`,
+        `agent_loop` or `context_depth` keeps its stored value, so a client that changes one setting need not
+        send text it did not edit; every other omitted field is reset. The voice has its own route.
       tags: [Personality Management]
       parameters:
         - name: id
@@ -5050,7 +5068,7 @@ paths:
                   maxLength: 255
                 system_prompt:
                   type: string
-                  description: System prompt that defines the personality behavior
+                  description: System prompt that defines the personality behavior. Omit it to keep the stored one; it can't be empty.
                 cover_image_id:
                   type: string
                   format: uuid
@@ -5063,9 +5081,26 @@ paths:
                   description: Optional hex accent color for this personality (for example #C2572A).
                 thumbnail_circle:
                   $ref: '#/components/schemas/PersonalityThumbnailCircle'
+                scratchpad:
+                  type: string
+                  description: >-
+                    Replaces the scratchpad; an empty string clears it. Omit it to keep the stored one, which
+                    the personality and background jobs also write. The replaced text goes into the scratchpad
+                    history, unless it is unchanged.
+                scratchpad_update_prompt:
+                  type: string
+                  description: Custom prompt for the scratchpad update at checkpoints. Omitted or empty goes back to the app default.
+                auto_pin_memories:
+                  type: boolean
+                  description: Pin new User-scoped memories made while this personality is active to it. Omitting it turns it off.
+                expressions_enabled:
+                  type: boolean
+                  description: Pick and show expression images in chat. Omitting it turns them off.
+                image_style:
+                  type: string
+                  description: Preferred image generation style (for example `auto`, `anime` or `none`). Omitting it clears it.
               required:
                 - name
-                - system_prompt
               example:
                 name: "Creative Writer Pro"
                 system_prompt: "You are an advanced creative writing assistant with expertise in multiple genres. You help users develop complex narratives, create compelling characters, and master various writing techniques including dialogue, pacing, and literary devices."
@@ -5277,6 +5312,12 @@ paths:
         Returns paginated dedupe/merge log entries for the authenticated user.
       tags: [Memory Management]
       parameters:
+        - name: memory_id
+          in: query
+          description: Only events that kept this memory (its survivor_memory_id).
+          schema:
+            type: string
+            format: uuid
         - name: page
           in: query
           schema:
@@ -6043,10 +6084,53 @@ paths:
         The link an account or files export email carries when the deployment sets PUBLIC_API_URL.
         The token is signed by the server, names one export object and expires with the link (72
         hours); it is the only credential, so no sign-in is needed, and it is only ever sent by
-        email. A valid link redirects (302) to a freshly presigned storage URL that lives 15 minutes,
-        or, on a local file store, serves the ZIP itself. Answers are no-store and no-referrer, and the
-        path is kept out of traces. A use without a Range header is recorded as `downloaded` in the
-        owner's account activity.
+        email. A valid link answers with a small HTML page that starts the download and has a button
+        for it. Clients that want the ZIP itself request `/export-download/{token}/file`. Answers are
+        no-store, no-referrer and noindex, and the path is kept out of traces. Opening the page is not
+        recorded as a download.
+      tags: [Account Export]
+      security: []
+      parameters:
+        - name: token
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: A page that starts the download
+          content:
+            text/html:
+              schema:
+                type: string
+        '404':
+          description: Not a valid link
+          content:
+            text/plain:
+              schema:
+                type: string
+        '410':
+          description: The link has expired, or the export has been removed
+          content:
+            text/plain:
+              schema:
+                type: string
+        '503':
+          description: The download could not be started
+          content:
+            text/plain:
+              schema:
+                type: string
+
+  /export-download/{token}/file:
+    get:
+      summary: Download the export behind an emailed link (public)
+      description: >-
+        The ZIP an emailed export link leads to, for the link's page and for clients that are not
+        browsers. The token is the one in the link and the only credential. Redirects (302) to a
+        freshly presigned storage URL that lives 15 minutes, or, on a local file store, serves the ZIP
+        itself. Answers are no-store, no-referrer and noindex, and the path is kept out of traces. A
+        use without a Range header is recorded as `downloaded` in the owner's account activity.
       tags: [Account Export]
       security: []
       parameters:
@@ -17435,8 +17519,7 @@ components:
           description: Acknowledge binding an existing thread that is not sandboxed
         post_without_asking:
           type: boolean
-          default: false
-          description: Let the personality post here from its other threads without asking the owner first
+          description: Let the personality post here from its other threads without asking the owner first. Off when omitted.
       required: [bot_id, guild_id, channel_id]
 
     DiscordBindingUpdateRequest:
@@ -17792,8 +17875,7 @@ components:
           type: boolean
         post_without_asking:
           type: boolean
-          default: false
-          description: Let the personality post here from its other threads without asking the owner first
+          description: Let the personality post here from its other threads without asking the owner first. Off when omitted.
       required: [community_id, channel_id]
 
     BuzzBindingUpdateRequest:
@@ -18103,8 +18185,7 @@ components:
           description: Acknowledge binding an existing thread that is not sandboxed
         post_without_asking:
           type: boolean
-          default: false
-          description: Let the personality post here from its other threads without asking the owner first
+          description: Let the personality post here from its other threads without asking the owner first. Off when omitted.
       required: [app_id, channel_id]
 
     SlackBindingUpdateRequest:

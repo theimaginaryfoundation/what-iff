@@ -21,7 +21,7 @@
 
 ## Key types and entry points
 
-- Split across files by domain: `chat.go`, `chatmessage.go`, `memory.go`, `personality.go`, `ritual.go`, `agentjob.go`, `agentjob_schedule.go`, `fileattachment.go`, `user.go`, `mcpserver.go`, `quotabucket.go`, etc.
+- Split across files by domain: `chat.go`, `chatmessage.go`, `memory.go`, `personality.go`, `ritual.go`, `agentjob.go`, `agentjob_schedule.go`, `fileattachment.go`, `user.go`, `mcpserver.go`, etc.
 - **Conversation import (`chat_import.go`):** `ImportConversation` (parsed thread incl.
   `Source`) carries optional account-export continuation fields (checkpoint state, remapped personality, and per-chat UI/tool state) while regular OpenAI/Anthropic imports retain the archived/lazy-rehydration defaults; `ImportResult` and `ImportProgress` report `chat_import` work (the JSON written to `Job.progress`: phase/source/total/imported/skipped).
   Source constants (`ChatSourceOpenAI`/`ChatSourceAnthropic`) and rehydration-state constants (`RehydrationState*`) also live here; `Chat.RehydrationState` and `Job.Progress` surface them.
@@ -65,7 +65,7 @@
 ## Non-obvious decisions
 
 - When adding fields, update **OpenAPI** and any **frontend** contracts in sync; this package is the backend source of truth for JSON shapes.
-- **Error codes have two tiers with different guarantees (ADR 0x020).**
+- **Error codes have two tiers with different guarantees.**
   Specific codes are a published contract and are never renamed or repurposed.
   Generic codes are status-derived defaults and explicitly *not* stable branch targets, so a call site may narrow from a generic to a specific code freely.
   `ErrorResponse.Code` deliberately omits `omitempty`, so a missing code shows up as `""` rather than disappearing.

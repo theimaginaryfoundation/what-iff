@@ -7,7 +7,7 @@ HTTP API for **personalities** — CRUD, defaults, file attachments, and persona
 ## Responsibilities
 
 - **`Handler`:** Core routes in `handler.go`; file attachment helpers in `fileattachment.go`; provider binding in `provider.go`.
-- Generation and default flows may invoke `internal/agent` (see `generate.go`, `create_default.go`).
+- Generation invokes `internal/agent` (see `generate.go`).
 - **First-personality auto-default** (create, card import, generation accept) goes through `makeDefault` → `Store.SetDefaultPersonality`, a write of that one field.
   The handler never reads or writes the rest of the user's preferences.
 - **Expressions:** slot CRUD in `expressions.go`; `POST .../expressions/generate-default-grid` (`expression_grid.go`) enqueues the default 3×3 grid; `POST .../expressions/generate-candidates` (`expression_candidates.go`) validates nine unique URL-safe keys + optional `reference_image_id` and enqueues an unassigned-candidates run (the UI's Generate modal assigns keepers via `PUT .../expressions/{key}`).
@@ -28,6 +28,10 @@ HTTP API for **personalities** — CRUD, defaults, file attachments, and persona
 - **Usage stats on single-personality responses:** `ListPersonalities` fills `stats` (thread count / last used) in the datastore, but `GetPersonality`/`UpdatePersonality` return zeroed `stats` (they sit on hot agent paths).
   `GET`/`PUT /personality/{id}` therefore call `attachUsageStats` (`Store.GetPersonalityUsageStats`) so the stand-alone page matches the list card (#129).
   A stats error is logged and the personality is still returned.
+- **What a PUT keeps when omitted:** `system_prompt` and `scratchpad` (`omittedPersonalityText` sets `KeepSystemPrompt`/`KeepScratchpad` and the datastore doesn't write them), and the turn settings and context depth (`keepOmittedSettings`).
+  Agents and checkpoints write the scratchpad too, so a client that flips a switch must not have to send its copy back.
+  A present key replaces the text, an empty or null scratchpad clears it, and every other omitted field is reset.
+- **A create that omits `expressions_enabled` turns it on** (the schema default): the handler decodes onto a personality with it set, and the card import sets it, since the datastore can't tell an unset bool from false.
 - **Deleting a personality releases its attachment objects.**
   `DeletePersonality` reads the personality's attachment rows before the cascade and calls `storage.ReleaseAttachmentObjects` after it (reference counted, best effort).
 

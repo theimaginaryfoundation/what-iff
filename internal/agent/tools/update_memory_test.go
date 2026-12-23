@@ -157,3 +157,21 @@ func TestUpdateMemory_StoreFailureIsAResult(t *testing.T) {
 	assert.Contains(t, res.Error, "try again")
 	assert.Nil(t, update)
 }
+
+// The user can star the memory between the tool's check and its write; the store refuses then.
+func TestUpdateMemory_RefusesAMemoryStarredMeanwhile(t *testing.T) {
+	chat := &models.Chat{ID: uuid.New(), UserID: uuid.New()}
+	mem := &models.Memory{ID: uuid.New(), Content: "old", Scope: MemoryScopeUser, Status: models.MemoryStatusActive}
+	args := fmt.Sprintf(`{"memory_id":%q,"content":"new","reason":"r"}`, mem.ID)
+
+	store := &fakeUpdateMemoryStore{mem: mem}
+	_, _ = runUpdateMemory(t, store, chat, false, args)
+	assert.True(t, store.patch.UnlessStarred, "the store is asked to check the star as it writes")
+
+	store = &fakeUpdateMemoryStore{mem: mem, updateErr: datastore.ErrMemoryStarred}
+	res, update := runUpdateMemory(t, store, chat, false, args)
+	assert.False(t, res.Success)
+	assert.Contains(t, res.Error, "starred")
+	assert.Nil(t, update)
+	assert.Empty(t, store.embedded)
+}

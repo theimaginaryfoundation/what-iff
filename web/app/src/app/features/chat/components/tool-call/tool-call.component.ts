@@ -1,12 +1,14 @@
 import { ChangeDetectionStrategy, Component, computed, input, output, signal } from '@angular/core';
 
 import { ToolCall, ToolCallStatus } from '../../../../core/models/toolcall.model';
-import { formatToolPayload, summarizeToolCall, toolCallDisplayName, toolCallFailed } from '../../helpers/tool-call-format.helpers';
+import { toolCallDisplayName, toolCallFailed } from '../../helpers/tool-call-format.helpers';
+import { summarizeToolCall } from '../../helpers/tool-summary.helpers';
+import { ToolPayloadComponent } from '../tool-payload/tool-payload.component';
 
 @Component({
   selector: 'app-tool-call',
   standalone: true,
-  imports: [],
+  imports: [ToolPayloadComponent],
   template: `
     <article class="tool-call" [class.tool-call--grouped]="grouped()" [class.tool-call--running]="isRunning()">
       <button type="button" class="tool-call__toggle" [attr.aria-expanded]="expanded()" [attr.aria-controls]="panelId()" (click)="toggle()">
@@ -28,19 +30,11 @@ import { formatToolPayload, summarizeToolCall, toolCallDisplayName, toolCallFail
       </button>
       @if (expanded()) {
         <div class="tool-call__panel" [id]="panelId()">
-          @if (formattedInput()) {
-            <section class="tool-call__section">
-              <h4 class="tool-call__section-label">Input</h4>
-              <pre>{{ formattedInput() }}</pre>
-            </section>
-          }
-          <section class="tool-call__section">
-            <h4 class="tool-call__section-label">{{ hasError() && !seeView() ? 'Error' : 'Output' }}</h4>
-            <pre>{{ formattedResult() }}</pre>
-          </section>
-          @if (!isRunning()) {
-            <button type="button" class="tool-call__details" (click)="openDetail.emit(toolCall())">View details</button>
-          }
+          <app-tool-payload [toolCall]="toolCall()" [status]="status()">
+            @if (!isRunning()) {
+              <button type="button" class="tool-call__details" (click)="openDetail.emit(toolCall())">View details</button>
+            }
+          </app-tool-payload>
         </div>
       }
     </article>
@@ -104,6 +98,7 @@ import { formatToolPayload, summarizeToolCall, toolCallDisplayName, toolCallFail
       .tool-call__status-dot {
         background: var(--color-success, #22c55e);
         border-radius: 999px;
+        flex-shrink: 0;
         height: 0.375rem;
         width: 0.375rem;
       }
@@ -146,8 +141,21 @@ import { formatToolPayload, summarizeToolCall, toolCallDisplayName, toolCallFail
       .tool-call__summary {
         color: var(--color-text-muted);
         font-size: 0.6875rem;
-        overflow-wrap: anywhere;
-        white-space: normal;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      /* A phone's row is too narrow for one line to say much. */
+      @media (max-width: 640px) {
+        .tool-call__summary {
+          -webkit-box-orient: vertical;
+          -webkit-line-clamp: 2;
+          display: -webkit-box;
+          overflow-wrap: anywhere;
+          white-space: normal;
+        }
       }
 
       .tool-call__status {
@@ -167,49 +175,8 @@ import { formatToolPayload, summarizeToolCall, toolCallDisplayName, toolCallFail
       }
 
       .tool-call__panel {
-        display: grid;
-        gap: 0.625rem;
         border-top: 1px solid var(--color-border-base);
-        padding: 0.625rem 0.75rem 0.75rem;
-      }
-
-      .tool-call__section {
-        display: grid;
-        gap: 0.25rem;
-        min-width: 0;
-      }
-
-      .tool-call__section-label {
-        color: var(--color-text-muted);
-        font-size: 0.625rem;
-        font-weight: 600;
-        letter-spacing: 0.04em;
-        margin: 0;
-        text-transform: uppercase;
-      }
-
-      pre {
-        background: color-mix(in srgb, var(--color-surface-base) 70%, transparent);
-        border-radius: 0.375rem;
-        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-        max-height: 16rem;
-        overflow-y: auto;
-        padding: 0.5rem 0.625rem;
-        color: var(--color-text-secondary);
-        font-size: 0.75rem;
-        margin: 0;
-        overflow-x: auto;
-        overflow-wrap: anywhere;
-        word-break: break-word;
-        white-space: pre-wrap;
-      }
-
-      .tool-call__details {
-        justify-self: start;
-        color: var(--color-accent);
-        font-size: 0.6875rem;
-        text-decoration: underline;
-        text-underline-offset: 2px;
+        padding: 0.625rem 0.75rem 0.375rem;
       }
     `,
   ],
@@ -231,12 +198,6 @@ export class ToolCallComponent {
   readonly panelId = computed(() => `tool-call-${this.toolCall().id}`);
   readonly displayName = computed(() => toolCallDisplayName(this.toolCall().tool_name));
   readonly summary = computed(() => summarizeToolCall(this.toolCall(), this.resolvedStatus()));
-  readonly formattedInput = computed(() => formatToolPayload(this.toolCall().tool_input));
-  readonly formattedResult = computed(() => {
-    if (this.isRunning()) return 'Waiting for result…';
-    const call = this.toolCall();
-    return formatToolPayload(this.hasError() ? call.tool_error : call.tool_output) || 'No output';
-  });
 
   toggle(): void {
     this.expanded.set(!this.expanded());

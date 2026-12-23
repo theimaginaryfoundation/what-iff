@@ -100,6 +100,15 @@ export function contextHistory(turns: readonly ContextTurn[]): ContextHistoryPoi
   return points.slice(-CONTEXT_HISTORY_MAX);
 }
 
+/** A token count cut to about three digits: 885, 1.2k, 17.9k, 116k, 1.1m. */
+export function shortTokens(tokens: number): string {
+  const n = Math.round(tokens);
+  if (n < 1000) return String(n);
+  // 999,500 and up would round to "1000k".
+  const [value, unit] = n < 999_500 ? [n / 1000, 'k'] : [n / 1_000_000, 'm'];
+  return (value < 99.95 ? value.toFixed(1).replace(/\.0$/, '') : String(Math.round(value))) + unit;
+}
+
 function groupTokens(breakdown: ContextBreakdown): number[] {
   const groups = CONTEXT_GROUPS.map(() => 0);
   for (const segment of breakdown.segments) {

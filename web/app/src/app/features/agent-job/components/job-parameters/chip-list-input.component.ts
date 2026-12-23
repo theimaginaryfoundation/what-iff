@@ -16,11 +16,11 @@ import { ChangeDetectionStrategy, Component, input, linkedSignal, output, signal
       [class.border-amber-500]="invalid()"
     >
       @for (item of current(); track $index) {
-        <span class="inline-flex max-w-full items-center gap-1 rounded-full bg-accent-primary/15 px-2 py-0.5 text-xs text-accent-primary">
+        <span class="inline-flex max-w-full items-center gap-1 rounded-full bg-accent/15 px-2 py-0.5 text-xs text-accent">
           <span class="truncate">{{ item }}</span>
           <button
             type="button"
-            class="shrink-0 text-accent-primary"
+            class="shrink-0 text-accent"
             [attr.aria-label]="'Remove ' + item"
             [disabled]="disabled()"
             (click)="remove($index)"

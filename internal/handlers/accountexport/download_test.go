@@ -2,6 +2,8 @@ package accountexport
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
 	"errors"
 	"io"
 	"net/http"
@@ -62,11 +64,18 @@ func (a *recordingAuditor) AuditAccountExport(_ context.Context, userID uuid.UUI
 	a.users = append(a.users, userID)
 }
 
+// download requests the file address behind an emailed link.
 func download(t *testing.T, h *Handler, token string, header http.Header) *httptest.ResponseRecorder {
+	t.Helper()
+	return serveLink(t, h, http.MethodGet, token+"/file", header)
+}
+
+// serveLink requests an emailed link, or an address below it, through the public routes.
+func serveLink(t *testing.T, h *Handler, method, link string, header http.Header) *httptest.ResponseRecorder {
 	t.Helper()
 	router := mux.NewRouter()
 	h.RegisterPublicRoutes(router.PathPrefix("/api").Subrouter())
-	req := httptest.NewRequest(http.MethodGet, "/api"+exportlink.RoutePrefix+token, nil)
+	req := httptest.NewRequest(method, "/api"+exportlink.RoutePrefix+link, nil)
 	for k, v := range header {
 		req.Header[k] = v
 	}
@@ -104,6 +113,11 @@ func TestDownloadExport_RedirectsToAFreshShortLivedURL(t *testing.T) {
 	// A resumed download (Range) is not a new download.
 	download(t, h, tokenFor(t, links, key, time.Now().Add(time.Hour)), http.Header{"Range": {"bytes=100-"}})
 	assert.Len(t, auditor.actions, 1)
+
+	// Nor is a HEAD, which still answers with the redirect.
+	head := serveLink(t, h, http.MethodHead, tokenFor(t, links, key, time.Now().Add(time.Hour))+"/file", nil)
+	assert.Equal(t, http.StatusFound, head.Code)
+	assert.Len(t, auditor.actions, 1)
 }
 
 func TestDownloadExport_RefusesWhatItShould(t *testing.T) {
@@ -130,16 +144,21 @@ func TestDownloadExport_RefusesWhatItShould(t *testing.T) {
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
-			rec := download(t, h, c.token, nil)
-			assert.Equal(t, c.want, rec.Code)
-			assert.Empty(t, rec.Header().Get("Location"))
-			assert.Contains(t, rec.Header().Get("Content-Type"), "text/plain")
+			for _, link := range []string{c.token, c.token + "/file"} {
+				rec := serveLink(t, h, http.MethodGet, link, nil)
+				assert.Equal(t, c.want, rec.Code)
+				assert.Empty(t, rec.Header().Get("Location"))
+				assert.Contains(t, rec.Header().Get("Content-Type"), "text/plain")
+				assert.Equal(t, "no-store", rec.Header().Get("Cache-Control"))
+				assert.Equal(t, "no-referrer", rec.Header().Get("Referrer-Policy"))
+			}
 		})
 	}
 
-	// With download links off, the route serves nothing.
+	// With download links off, neither address serves anything.
 	off := &Handler{logger: zap.NewNop(), fileStore: store}
 	assert.Equal(t, http.StatusNotFound, download(t, off, valid, nil).Code)
+	assert.Equal(t, http.StatusNotFound, serveLink(t, off, http.MethodGet, valid, nil).Code)
 }
 
 // A self-hosted install's local store "presigns" to a file:// path; the route serves the file.
@@ -162,8 +181,89 @@ func TestDownloadExport_ServesLocalExports(t *testing.T) {
 	assert.Equal(t, "application/zip", rec.Header().Get("Content-Type"))
 	assert.Contains(t, rec.Header().Get("Content-Disposition"), "account-export-20261203-120000.zip")
 
+	page := serveLink(t, h, http.MethodGet, tokenFor(t, links, key, time.Now().Add(time.Hour)), nil)
+	require.Equal(t, http.StatusOK, page.Code, page.Body.String())
+	assert.Contains(t, page.Header().Get("Content-Security-Policy"), "frame-src 'self';")
+	assert.NotContains(t, page.Body.String(), "file://", "the server's paths stay out of the page")
+
 	require.NoError(t, store.DeleteFile(context.Background(), key))
 	assert.Equal(t, http.StatusGone, download(t, h, tokenFor(t, links, key, time.Now().Add(time.Hour)), nil).Code)
+}
+
+// The emailed link opens a page that starts the download, so a browser that blocks the jump to file
+// storage still shows something (#679).
+func TestExportDownloadPage(t *testing.T) {
+	owner := uuid.New()
+	key := "exports/" + owner.String() + "/files-export-20261203-120000-part-01.zip"
+	links := exportlink.New("secret", "https://app.test/api")
+	token := tokenFor(t, links, key, time.Now().Add(time.Hour))
+	auditor := &recordingAuditor{}
+	h := &Handler{logger: zap.NewNop(), fileStore: &presigningStore{keys: map[string]bool{key: true}}, auditor: auditor}
+	h.UseDownloadLinks(links)
+
+	rec := serveLink(t, h, http.MethodGet, token, nil)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.Empty(t, rec.Header().Get("Location"))
+	assert.Equal(t, "text/html; charset=utf-8", rec.Header().Get("Content-Type"))
+	assert.Equal(t, "no-store", rec.Header().Get("Cache-Control"))
+	assert.Equal(t, "no-referrer", rec.Header().Get("Referrer-Policy"))
+	assert.Equal(t, "noindex", rec.Header().Get("X-Robots-Tag"))
+
+	body := rec.Body.String()
+	assert.Contains(t, body, `<a class="button" href="`+token+`/file">Download</a>`, "a plain link, so it works without JavaScript")
+	assert.Contains(t, body, `src="`+token+`/file"></iframe>`, "the download starts by itself")
+	assert.Contains(t, body, "files-export-20261203-120000-part-01.zip")
+	assert.NotContains(t, body, "X-Amz-Signature", "the presigned URL is not put in the page")
+	assert.NotContains(t, body, "<script")
+
+	csp := rec.Header().Get("Content-Security-Policy")
+	assert.Contains(t, csp, "default-src 'none'")
+	assert.Contains(t, csp, "frame-src 'self' https://bucket.s3.test;", "the frame may follow the redirect to storage, and nowhere else")
+	assert.Contains(t, csp, "frame-ancestors 'none'")
+	_, rest, _ := strings.Cut(body, "<style>")
+	style, _, _ := strings.Cut(rest, "</style>")
+	sum := sha256.Sum256([]byte(style))
+	assert.Contains(t, csp, "style-src 'sha256-"+base64.StdEncoding.EncodeToString(sum[:])+"'", "the hash is of the style as served")
+
+	head := serveLink(t, h, http.MethodHead, token, nil)
+	assert.Equal(t, http.StatusOK, head.Code)
+	assert.Equal(t, csp, head.Header().Get("Content-Security-Policy"))
+	assert.Empty(t, auditor.actions, "opening the page is not a download")
+}
+
+// presignFunc is a store that only presigns, and cannot list.
+type presignFunc struct {
+	storage.FileStore
+	presign func() (string, error)
+}
+
+func (s presignFunc) PresignGetObject(context.Context, string, time.Duration) (string, error) {
+	return s.presign()
+}
+
+// When storage gives no usable address, the page says so rather than offering a dead button, and
+// the file address records no download.
+func TestExportDownload_StorageFailures(t *testing.T) {
+	key := "exports/" + uuid.NewString() + "/account-export.zip"
+	links := exportlink.New("secret", "https://app.test/api")
+	token := tokenFor(t, links, key, time.Now().Add(time.Hour))
+	for name, presign := range map[string]func() (string, error){
+		"presign fails":      func() (string, error) { return "", errors.New("no credentials") },
+		"unusable URL":       func() (string, error) { return "https://bucket.s3.test/%zz", nil },
+		"unsupported scheme": func() (string, error) { return "ftp://bucket.s3.test/a.zip", nil },
+	} {
+		t.Run(name, func(t *testing.T) {
+			auditor := &recordingAuditor{}
+			h := &Handler{logger: zap.NewNop(), fileStore: presignFunc{presign: presign}, auditor: auditor}
+			h.UseDownloadLinks(links)
+			for _, link := range []string{token, token + "/file"} {
+				rec := serveLink(t, h, http.MethodGet, link, nil)
+				assert.Equal(t, http.StatusServiceUnavailable, rec.Code)
+				assert.Contains(t, rec.Body.String(), msgDownloadFailed)
+			}
+			assert.Empty(t, auditor.actions)
+		})
+	}
 }
 
 func TestPresignBundle_EmailsAppLinksWhenConfigured(t *testing.T) {

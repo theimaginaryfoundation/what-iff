@@ -44,7 +44,7 @@ Add first-party search tools that run in our agent loop for every model, and use
 - `web_search` takes optional date (`recency`, `published_after`) and domain (`include_domains`, `exclude_domains`) filters, mapped to Parallel's source policy.
 - The tools are enabled when `PARALLEL_API_KEY` is set.
   Without a key they are never offered to the model, not stubbed.
-- Under the non-vendor LLM backends (`mock`, `local`; ADR 0x018) the tools make no network calls, so the hermetic E2E suite stays offline.
+- Under the non-vendor LLM backends (`mock`, `local`) the tools make no network calls, so the hermetic E2E suite stays offline.
 - With a key, vendor-native web search is fully off: the native tool is not sent, its result extraction is not wired in, and a turn never has two competing search tools.
 - Without a key, vendor-native search stays as the fallback, so open-source deployments keep search on OpenAI and Claude models without another API key.
   Its code is fenced into `native_web_search*.go` files rather than removed.

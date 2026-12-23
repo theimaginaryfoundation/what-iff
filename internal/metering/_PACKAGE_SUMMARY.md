@@ -24,7 +24,7 @@ Defines the implementation-independent metering contract used by the agent.
 
 ## Non-obvious decisions
 
-- The agent reads only `Decision.Allowed` and `Decision.FreeChat`; `State` remains owned by the implementation.
+- The agent reads only `Decision.Allowed` and `Decision.Err`; `State` remains owned by the implementation.
 - `Usage.MessageID` is a plain fact the agent owns (the assistant message the turn produced), not metering data.
 - Speech (ADR 0x052) is metered as its own action types, `speech_synthesis` and `transcription`, with `Usage.SpeechProvider`, `SpeechCharacters` (synthesis; `SpeechTrackCharacters` is the track's running total, so a meter rounding to whole credits rounds each track once, not each segment) and `AudioSeconds` (transcription); like images, it is checked with no model tier, so a meter never prices it as chat.
   It exists so an implementation can persist a link from a recorded turn to the message whose Context X-ray it paid for; `NoopMeter` ignores it and the core reads it back nowhere.
