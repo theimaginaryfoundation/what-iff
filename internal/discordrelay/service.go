@@ -266,7 +266,10 @@ func (s *Service) HandleInbound(ctx context.Context, botID uuid.UUID, botUserID 
 	// finishes now cannot add its own turn for the same conversation.
 	key := placeKey(b.ID, msg.ChannelID)
 	s.listenMu.Lock()
-	works := append(s.heardIn(key, b.ChatID), inboundWork{target: *target, msg: msg, reason: reason})
+	// Without the tag itself: a tag added by an edit was overheard first, and that copy would be
+	// recorded in its place, leaving nothing in the turn that addressed the persona.
+	heard := slices.DeleteFunc(s.heardIn(key, b.ChatID), func(w inboundWork) bool { return w.msg.ID == msg.ID })
+	works := append(heard, inboundWork{target: *target, msg: msg, reason: reason})
 	queued := s.queueTogether(ctx, key, works, works)
 	s.listenMu.Unlock()
 	if queued {

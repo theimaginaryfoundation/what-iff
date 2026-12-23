@@ -305,6 +305,27 @@ func TestAnOverheardMessageIsReadAsEditedAndLeavesWhenDeleted(t *testing.T) {
 	assert.NotContains(t, prompt, "never mind")
 }
 
+func TestATagEditedIntoAnOverheardMessageIsAnsweredOnce(t *testing.T) {
+	h := newHarness(t)
+	bg := h.listening(t, "WAIT")
+	h.svc.Listening.LullQuiet, h.svc.Listening.MaxQuiet = time.Hour, time.Hour
+	bot := h.target.Bot.ID
+	forgot := h.chatter(snowflake(time.Now()), "333", "is a hot dog a sandwich?")
+	h.svc.HandleInbound(h.ctx, bot, testBotUser, h.chatter("m1", "222", "lunch?"))
+	h.svc.HandleInbound(h.ctx, bot, testBotUser, forgot)
+	forgot.Content, forgot.MentionUserIDs, forgot.EditedAt = "<@111> is a hot dog a sandwich?", []string{testBotUser}, time.Now()
+	h.svc.HandleEdit(h.ctx, bot, testBotUser, forgot)
+
+	prompt := h.startedMessage(t).Message
+	assert.True(t, strings.HasPrefix(prompt, fmt.Sprintf(listenTagNote, 2)), prompt)
+	assert.Equal(t, 1, strings.Count(prompt, "is a hot dog a sandwich?"), "the tag, without the copy overheard before it")
+	assert.Contains(t, prompt, "lunch?", "the rest of the conversation still comes along")
+	h.reply(t, 0, "No.")
+	require.Eventually(t, func() bool { return len(h.discord.allPosts()) == 1 }, time.Second, 5*time.Millisecond)
+	assert.Equal(t, forgot.ID, h.discord.allPosts()[0].replyTo)
+	assert.Empty(t, bg.asked())
+}
+
 func TestAnOverheardMessageWaitingWithATagIsReadAsEditedOrDroppedWhenDeleted(t *testing.T) {
 	h := newHarness(t)
 	h.listening(t, "WAIT")
