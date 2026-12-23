@@ -1,4 +1,3 @@
-import { ListenButtonComponent } from '../listen-button/listen-button.component';
 import { SpeechStatusComponent } from '../speech-status/speech-status.component';
 import { McpAppFrameComponent } from '../mcp-app-frame/mcp-app-frame.component';
 import {
@@ -26,12 +25,13 @@ import {
   BrainIconComponent,
   ChevRightIconComponent,
   ClockIconComponent,
-  StarIconComponent,
   WrenchIconComponent,
 } from '../../../../shared/ui/icons/icons';
 import { MessageContentComponent } from '../message-content/message-content.component';
+import { MessageActionsComponent } from '../message-actions/message-actions.component';
 import { AgentRunNotesComponent } from '../agent-run-notes/agent-run-notes.component';
 import { BubbleResizeDirective } from './bubble-resize.directive';
+import { TapRevealDirective } from './tap-reveal.directive';
 import { AgentRunView, agentRunView } from '../../helpers/agent-run.helpers';
 
 /** How near the bottom (px) the live reasoning box counts as "at the bottom" (sub-pixel rounding). */
@@ -62,14 +62,14 @@ function jobChip(run: JobRun, liveLabel: string | null): JobChip {
   selector: 'app-message-bubble',
   standalone: true,
   imports: [
-    ListenButtonComponent,
+    MessageActionsComponent,
     SpeechStatusComponent,
     BubbleResizeDirective,
+    TapRevealDirective,
     AgentRunNotesComponent,
     McpAppFrameComponent,
     MessageContentComponent,
     TooltipDirective,
-    StarIconComponent,
     BrainIconComponent,
     ChevRightIconComponent,
     ClockIconComponent,
@@ -78,6 +78,7 @@ function jobChip(run: JobRun, liveLabel: string | null): JobChip {
   template: `
     <article
       class="bubble"
+      [appTapReveal]="!isPendingPlaceholder()"
       [class.bubble--user]="message().origin === 'User'"
       [class.bubble--pending]="showPendingDots()"
       [class.bubble--bookmarked]="message().bookmarked && !isPendingPlaceholder()"
@@ -197,43 +198,20 @@ function jobChip(run: JobRun, liveLabel: string | null): JobChip {
         </div>
       }
       @if (!isPendingPlaceholder()) {
-        <div class="bubble__meta" [class.bubble__meta--assistant]="message().origin === 'Assistant'">
-          <div class="bubble__meta-start">
-            <time class="bubble__timestamp" [attr.datetime]="message().sent_at" [uiTooltip]="formatTimestamp(message().sent_at)">
-              <span>{{ shortDate(message().sent_at) }}</span>
-              <span>{{ shortTime(message().sent_at) }}</span>
-            </time>
-            <button type="button" class="bubble__copy" (click)="copy.emit(message())">Copy</button>
-            <app-listen-button [message]="message()" />
-            <button
-              type="button"
-              class="bubble__bookmark"
-              [class.bubble__bookmark--active]="message().bookmarked"
-              [attr.aria-pressed]="!!message().bookmarked"
-              [attr.aria-label]="message().bookmarked ? 'Remove bookmark' : 'Bookmark this message'"
-              (click)="toggleBookmark.emit(message())"
-              [uiTooltip]="message().bookmarked ? 'Remove bookmark' : 'Bookmark to jump back to this message later'"
-            >
-              <ui-star-icon [size]="12" [filled]="!!message().bookmarked" />
-              <span>{{ message().bookmarked ? 'Bookmarked' : 'Bookmark' }}</span>
-            </button>
-          </div>
-          <div class="bubble__meta-end">
-            @if (hasContextBreakdown()) {
-              <button
-                type="button"
-                class="bubble__context"
-                (click)="showContext.emit(message())"
-                uiTooltip="See what was sent to the model for this reply"
-              >
-                Context
-              </button>
-            }
-            @if (modelMoodHint(); as hint) {
-              <span class="bubble__hint" uiTooltip="Model and mode used for this reply">{{ hint }}</span>
-            }
-          </div>
-        </div>
+        <app-message-actions
+          class="bubble__actions"
+          [message]="message()"
+          [spokenText]="bodyContent()"
+          [model]="generationModel()"
+          [mode]="generationMode()"
+          [showContextAction]="hasContextBreakdown()"
+          [threadActions]="threadActions()"
+          (copy)="copy.emit($event)"
+          (toggleBookmark)="toggleBookmark.emit($event)"
+          (showContext)="showContext.emit($event)"
+          (fork)="fork.emit($event)"
+          (rerun)="rerun.emit($event)"
+        />
       }
     </article>
   `,
@@ -243,8 +221,6 @@ function jobChip(run: JobRun, liveLabel: string | null): JobChip {
         display: block;
         max-width: 100%;
         min-width: 0;
-        /* Bookmark accent; a warm gold that reads on both light and dark surfaces. */
-        --bookmark-gold: #e0a53a;
       }
 
       .bubble {
@@ -507,105 +483,56 @@ function jobChip(run: JobRun, liveLabel: string | null): JobChip {
         white-space: nowrap;
       }
 
-      .bubble__meta {
-        align-items: center;
-        color: var(--color-text-muted);
-        display: flex;
-        font-family: 'Outfit', sans-serif;
-        font-size: 0.5625rem;
-        gap: 0.5rem;
-        justify-content: flex-start;
-        margin-top: 0.25rem;
+      /*
+       * The action row. Your own message's row is hidden until hover, focus or a tap. A reply's row
+       * is always there showing its date, and the same triggers swap the date for the icons
+       * (MessageActionsComponent reads these variables).
+       */
+      .bubble__actions {
+        margin-top: var(--message-actions-gap, 0.25rem);
         opacity: 0;
         transition: opacity 150ms ease;
-        width: 100%;
       }
 
-      .bubble__meta--assistant {
-        justify-content: space-between;
-        gap: 0.375rem;
-      }
-
-      .bubble__meta-start {
-        align-items: center;
-        display: inline-flex;
-        flex-shrink: 0;
-        gap: 0.5rem;
-      }
-
-      .bubble__meta-end {
-        align-items: center;
-        display: inline-flex;
-        gap: 0.5rem;
-        margin-left: auto;
-        min-width: 0;
-      }
-
-      .bubble__hint {
-        color: var(--color-text-muted);
-        flex: 1 1 auto;
-        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', 'Courier New', monospace;
-        font-size: 0.5rem;
-        letter-spacing: 0.02em;
-        line-height: 1.2;
-        max-width: none;
-        min-width: 0;
-        opacity: 0.92;
-        overflow-wrap: anywhere;
-      }
-
-      .bubble__timestamp {
-        align-items: baseline;
-        display: inline-flex;
-        gap: 0.375rem;
-      }
-
-      .bubble__copy,
-      .bubble__context {
-        border: 1px solid color-mix(in srgb, var(--color-accent) 35%, var(--color-border-base));
-        border-radius: 999px;
-        color: var(--color-accent);
-        flex-shrink: 0;
-        opacity: 0.8;
-        padding: 0.125rem 0.375rem;
-        transition:
-          background 150ms ease,
-          opacity 150ms ease;
-      }
-
-      .bubble__copy:hover,
-      .bubble__copy:focus-visible,
-      .bubble__context:hover,
-      .bubble__context:focus-visible {
-        background: color-mix(in srgb, var(--color-accent) 14%, transparent);
+      .bubble:not(.bubble--user) .bubble__actions {
+        --icons-events: none;
+        --icons-opacity: 0;
+        --stamp-visibility: visible;
         opacity: 1;
       }
 
-      .bubble__bookmark {
-        align-items: center;
-        border: 1px solid var(--color-border-base);
-        border-radius: 999px;
-        color: var(--color-text-muted);
-        display: inline-flex;
-        flex-shrink: 0;
-        gap: 0.2rem;
-        opacity: 0.8;
-        padding: 0.125rem 0.375rem;
-        transition:
-          background 150ms ease,
-          color 150ms ease,
-          opacity 150ms ease;
-      }
-
-      .bubble__bookmark:hover,
-      .bubble__bookmark:focus-visible {
+      .bubble:focus-within .bubble__actions {
+        --icons-events: auto;
+        --icons-opacity: 1;
+        --stamp-visibility: hidden;
         opacity: 1;
       }
 
-      .bubble__bookmark--active {
-        border-color: color-mix(in srgb, var(--bookmark-gold) 50%, var(--color-border-base));
-        color: var(--bookmark-gold);
-        opacity: 1;
+      /* Touch screens keep the last hover until another tap, so only a real hover counts. */
+      @media (hover: hover) {
+        .bubble:hover .bubble__actions {
+          --icons-events: auto;
+          --icons-opacity: 1;
+          --stamp-visibility: hidden;
+          opacity: 1;
+        }
+      }
+
+      /* No hover on touch screens: a tap on the message reveals the row (TapRevealDirective). */
+      @media (hover: none) {
+        .bubble__actions { pointer-events: none; }
+
+        .bubble.is-revealed .bubble__actions {
+          --icons-events: auto;
+          --icons-opacity: 1;
+          --stamp-visibility: hidden;
+          opacity: 1;
+          pointer-events: auto;
+        }
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        .bubble__actions { transition: none; }
       }
 
       /* Always-visible gold bar so bookmarks are spottable while scrolling (layout-safe inset). */
@@ -614,15 +541,6 @@ function jobChip(run: JobRun, liveLabel: string | null): JobChip {
       }
       .bubble--bookmarked.bubble--user .bubble__body {
         box-shadow: inset -3px 0 0 0 var(--bookmark-gold);
-      }
-
-      .bubble--user .bubble__meta {
-        justify-content: flex-end;
-      }
-
-      .bubble:hover .bubble__meta,
-      .bubble:focus-within .bubble__meta {
-        opacity: 1;
       }
 
       .bubble__job {
@@ -822,6 +740,10 @@ export class MessageBubbleComponent {
   readonly copy = output<ChatMessage>();
   readonly toggleBookmark = output<ChatMessage>();
   readonly showContext = output<ChatMessage>();
+  /** Offers Fork and Re-run; see `MessageActionsComponent.threadActions`. */
+  readonly threadActions = input(false);
+  readonly fork = output<ChatMessage>();
+  readonly rerun = output<ChatMessage>();
   /** A tool call opened from the working notes. */
   readonly openToolCall = output<ToolCall>();
 
@@ -909,18 +831,13 @@ export class MessageBubbleComponent {
     return jobChip(run, this.isPendingPlaceholder() ? (message.pending_label ?? null) : null);
   });
   readonly showPendingDots = computed(() => this.isPendingPlaceholder() && !this.displayContent().trim());
-  readonly modelMoodHint = computed((): string | null => {
-    const m = this.message();
-    if (m.origin !== 'Assistant') {
-      return null;
-    }
-    const model = m.generation_model?.trim();
-    const mood = m.generation_mood_name?.trim();
-    if (!model && !mood) {
-      return null;
-    }
-    return `[${model || '—'}:${mood || '—'}]`;
-  });
+  /** Model and mode (personality mood) an assistant reply was generated with, for the "…" menu. */
+  readonly generationModel = computed((): string | null =>
+    this.message().origin === 'Assistant' ? this.message().generation_model?.trim() || null : null,
+  );
+  readonly generationMode = computed((): string | null =>
+    this.message().origin === 'Assistant' ? this.message().generation_mood_name?.trim() || null : null,
+  );
 
   readonly userSkillNames = computed((): string[] => {
     if (this.message().origin !== 'User') {
@@ -943,17 +860,5 @@ export class MessageBubbleComponent {
 
   openReferencedThread(event: MouseEvent, threadId: string): void {
     this.navigateInApp(event, `/chat/${encodeURIComponent(threadId)}`);
-  }
-
-  shortTime(value: string): string {
-    return new Date(value).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-  }
-
-  shortDate(value: string): string {
-    return new Date(value).toLocaleDateString([], { month: 'short', day: 'numeric' }).toUpperCase();
-  }
-
-  formatTimestamp(value: string): string {
-    return new Date(value).toLocaleString();
   }
 }

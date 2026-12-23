@@ -112,8 +112,10 @@ describe('MessageBubbleComponent', () => {
     fixture.componentRef.setInput('displayContent', 'Hi');
     fixture.detectChanges();
 
-    const hint = fixture.nativeElement.querySelector('.bubble__hint');
-    expect(hint?.textContent?.trim()).toBe('[claude-sonnet:Focus]');
+    (fixture.nativeElement.querySelector('.bubble__more button') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('.bubble__model')?.textContent?.trim()).toBe('claude-sonnet');
+    expect(fixture.nativeElement.querySelector('.bubble__mode')?.textContent?.trim()).toBe('Focus');
     expect(fixture.nativeElement.querySelector('.bubble__meta')?.classList).toContain('bubble__meta--assistant');
   });
 
@@ -310,7 +312,7 @@ describe('MessageBubbleComponent', () => {
     const spy = vi.fn().mockName('copy');
     fixture.componentInstance.copy.subscribe(spy);
 
-    const copyBtn = fixture.nativeElement.querySelector('.bubble__copy') as HTMLButtonElement;
+    const copyBtn = fixture.nativeElement.querySelector('.bubble__copy button') as HTMLButtonElement;
     copyBtn.click();
 
     expect(fixture.nativeElement.querySelector('article').getAttribute('aria-label')).toBe('User message');
@@ -337,30 +339,39 @@ describe('MessageBubbleComponent', () => {
 
     const spy = vi.fn().mockName('showContext');
     fixture.componentInstance.showContext.subscribe(spy);
-    const btn = fixture.nativeElement.querySelector('.bubble__context') as HTMLButtonElement;
+    const btn = fixture.nativeElement.querySelector('.bubble__context button') as HTMLButtonElement;
     expect(btn).toBeTruthy();
     btn.click();
     expect(spy).toHaveBeenCalled();
   });
 
-  it('places Context before the model and personality hint', () => {
-    fixture.componentRef.setInput('message', {
-      ...message('Assistant'),
-      generation_model: 'claude-sonnet',
-      generation_mood_name: 'Focus',
-      context_breakdown: {
-        segments: [{ kind: 'history_turn', segments: 1, tokens: 100, cacheable: false }],
-        total_tokens: 100,
-        budget_tokens: 30000,
-        captured_at: '2026-08-17T12:00:00Z',
-      },
-    });
+  it('shows an agent reply date in the row and keeps model, fork and re-run in the More options menu', () => {
+    fixture.componentRef.setInput('message', { ...message('Assistant'), generation_model: 'claude-sonnet' });
+    fixture.componentRef.setInput('threadActions', true);
     fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('.bubble__meta .bubble__stamp')).toBeTruthy();
 
-    const labels = Array.from(fixture.nativeElement.querySelector('.bubble__meta-end')?.children ?? [], (element: Element) =>
-      element.textContent?.trim(),
-    );
-    expect(labels).toEqual(['Context', '[claude-sonnet:Focus]']);
+    const spy = vi.fn().mockName('rerun');
+    fixture.componentInstance.rerun.subscribe(spy);
+    (fixture.nativeElement.querySelector('.bubble__more button') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('.bubble__timestamp')).toBeNull();
+    expect(fixture.nativeElement.querySelector('.bubble__fork')).toBeTruthy();
+    (fixture.nativeElement.querySelector('.bubble__rerun') as HTMLButtonElement).click();
+    expect(spy).toHaveBeenCalled();
+  });
+
+  it('offers Fork only when the host supports thread actions', () => {
+    fixture.componentRef.setInput('message', { ...message('Assistant') });
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('.bubble__fork')).toBeNull();
+
+    fixture.componentRef.setInput('threadActions', true);
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('.bubble__fork')).toBeNull(); // in the menu, which is closed
+    (fixture.nativeElement.querySelector('.bubble__more button') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('.bubble__fork')).toBeTruthy();
   });
 
   it('shows skill name pills for user messages with rituals', () => {
@@ -527,7 +538,7 @@ describe('MessageBubbleComponent', () => {
       const copied = vi.fn();
       fixture.componentInstance.copy.subscribe(copied);
 
-      (fixture.nativeElement.querySelector('.bubble__copy') as HTMLButtonElement).click();
+      (fixture.nativeElement.querySelector('.bubble__copy button') as HTMLButtonElement).click();
 
       expect(copied).toHaveBeenCalledWith(saved);
       expect(copied.mock.calls[0][0].message).toBe(narration + answer);

@@ -28,6 +28,13 @@ export class IconButtonComponent {
   readonly variant = input<ButtonVariant>('ghost');
   readonly size = input<IconButtonSize>('md');
   readonly disabled = input(false);
+  /** Makes it a toggle button (`aria-pressed`). Leave unset for a plain button. */
+  readonly pressed = input<boolean | null>(null);
+  /** Marks it as opening something (`aria-expanded` + `aria-controls`). Leave unset for a plain button. */
+  readonly expanded = input<boolean | null>(null);
+  readonly controls = input<string | null>(null);
+  /** For a roving-tabindex toolbar: `-1` takes the button out of the Tab order. */
+  readonly tabIndex = input<number | null>(null);
   readonly activate = output<Event>();
 
   readonly buttonClass = computed(() => [

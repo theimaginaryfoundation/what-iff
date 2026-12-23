@@ -21,6 +21,11 @@ interface AssistantVisual {
   standalone: true,
   imports: [CommonModule, AuthImagePipe, MessageBubbleComponent, TooltipDirective],
   template: `
+    <ng-template #popoutExpression>
+      @if (expressionKeySnippet(); as exprKey) {
+        <span class="message-group__avatar-popout-expression">{{ exprKey }}</span>
+      }
+    </ng-template>
     <section
       class="message-group"
       [class.message-group--user]="origin() === 'User'"
@@ -59,30 +64,42 @@ interface AssistantVisual {
               @if (expressionImageUrl(); as exprUrl) {
                 @if (exprUrl | authImage | async; as resolvedExpr) {
                   <img [src]="resolvedExpr" alt="" />
-                  <span class="message-group__avatar-popout-label">{{ assistantLabel() }}</span>
+                  <span class="message-group__avatar-popout-label">
+                    {{ assistantLabel() }}
+                    <ng-container [ngTemplateOutlet]="popoutExpression" />
+                  </span>
                 } @else {
                   <span class="message-group__avatar-popout-fallback">
                     <span class="message-group__avatar-popout-initials">{{ assistantInitials() }}</span>
                     <span class="message-group__avatar-popout-fallback-name">{{ assistantLabel() }}</span>
+                    <ng-container [ngTemplateOutlet]="popoutExpression" />
                   </span>
                 }
               } @else if (assistantThumbnail(); as thumbnail) {
                 <img [src]="'data:image/jpeg;base64,' + thumbnail" alt="" />
-                <span class="message-group__avatar-popout-label">{{ assistantLabel() }}</span>
+                <span class="message-group__avatar-popout-label">
+                  {{ assistantLabel() }}
+                  <ng-container [ngTemplateOutlet]="popoutExpression" />
+                </span>
               } @else if (assistantAvatarUrl(); as avatarUrl) {
                 @if (avatarUrl | authImage | async; as resolvedAvatarUrl) {
                   <img [src]="resolvedAvatarUrl" alt="" />
-                  <span class="message-group__avatar-popout-label">{{ assistantLabel() }}</span>
+                  <span class="message-group__avatar-popout-label">
+                    {{ assistantLabel() }}
+                    <ng-container [ngTemplateOutlet]="popoutExpression" />
+                  </span>
                 } @else {
                   <span class="message-group__avatar-popout-fallback">
                     <span class="message-group__avatar-popout-initials">{{ assistantInitials() }}</span>
                     <span class="message-group__avatar-popout-fallback-name">{{ assistantLabel() }}</span>
+                    <ng-container [ngTemplateOutlet]="popoutExpression" />
                   </span>
                 }
               } @else {
                 <span class="message-group__avatar-popout-fallback">
                   <span class="message-group__avatar-popout-initials">{{ assistantInitials() }}</span>
                   <span class="message-group__avatar-popout-fallback-name">{{ assistantLabel() }}</span>
+                  <ng-container [ngTemplateOutlet]="popoutExpression" />
                 </span>
               }
             </span>
@@ -99,6 +116,9 @@ interface AssistantVisual {
             (showContext)="showContext.emit($event)"
             (toggleBookmark)="toggleBookmark.emit($event)"
             (openToolCall)="openToolCall.emit($event)"
+            [threadActions]="threadActions()"
+            (fork)="fork.emit($event)"
+            (rerun)="rerun.emit($event)"
           />
         }
         @if (userGenerationError(); as errInfo) {
@@ -171,10 +191,39 @@ interface AssistantVisual {
     .message-group__avatar-column {
       align-items: center;
       display: flex;
-      flex: 0 0 6.875rem;
+      flex: 0 0 var(--avatar-w, 6.875rem);
       flex-direction: column;
       gap: 0.25rem;
       min-width: 0;
+    }
+
+    /*
+     * The group aligns its children to the bottom, and the reply column ends with the icon row under
+     * the last bubble (--message-actions-row, set once in tokens.scss). The avatar is lifted so it
+     * hangs below the balloon by a share of its own height, capped at 1.5rem (24px, as the original
+     * design did), so it scales down with a smaller avatar on a phone. A hang past the row's height
+     * leaves it flush with the row's bottom, which is where it sits on touch screens.
+     */
+
+    /* The avatar keeps its original 6.875 x 9.125 proportions at every size: width follows height. */
+    .message-group {
+      --avatar-h: 9.125rem;
+      --avatar-w: calc(var(--avatar-h) * 6.875 / 9.125);
+    }
+
+    .message-group--assistant {
+      --avatar-hang: clamp(0.75rem, calc(var(--avatar-h) * 0.25), 1.5rem);
+    }
+
+    .message-group--assistant .message-group__avatar-column {
+      margin-bottom: max(0px, calc(var(--message-actions-row, 2rem) - var(--avatar-hang)));
+    }
+
+    /* On touch screens the avatar hangs by the whole row, so its bottom is level with the row's. */
+    @media (pointer: coarse) {
+      .message-group--assistant {
+        --avatar-hang: var(--message-actions-row, 2.25rem);
+      }
     }
 
     .message-group__expression-key {
@@ -183,7 +232,7 @@ interface AssistantVisual {
       font-size: 0.5625rem;
       font-weight: 600;
       line-height: 1.2;
-      max-width: 6.875rem;
+      max-width: var(--avatar-w, 6.875rem);
       overflow: hidden;
       text-align: center;
       text-overflow: ellipsis;
@@ -193,7 +242,7 @@ interface AssistantVisual {
 
     .message-group__avatar {
       display: inline-flex;
-      flex: 0 0 6.875rem;
+      flex: 0 0 var(--avatar-w, 6.875rem);
       position: relative;
     }
 
@@ -206,10 +255,10 @@ interface AssistantVisual {
       display: inline-flex;
       font-size: 1.875rem;
       font-weight: 800;
-      height: 9.125rem;
+      height: var(--avatar-h, 9.125rem);
       justify-content: center;
       overflow: hidden;
-      width: 6.875rem;
+      width: var(--avatar-w, 6.875rem);
     }
 
     .message-group__avatar-main img,
@@ -245,15 +294,24 @@ interface AssistantVisual {
       visibility: visible;
     }
 
+    .message-group__avatar-popout-expression {
+      display: block;
+      font-family: ui-monospace, monospace;
+      font-size: 0.625rem;
+      font-weight: 600;
+      opacity: 0.85;
+    }
+
     .message-group__avatar-popout-label {
-      align-items: end;
+      align-items: center;
       background: linear-gradient(to top, rgb(0 0 0 / 0.75) 0%, rgb(0 0 0 / 0) 100%);
       color: #fff;
       display: flex;
+      flex-direction: column;
       font-size: 0.75rem;
       font-weight: 700;
       inset: auto 0 0 0;
-      justify-content: center;
+      justify-content: flex-end;
       min-height: 3.125rem;
       padding: 0.75rem 0.625rem 0.5rem;
       position: absolute;
@@ -372,27 +430,17 @@ interface AssistantVisual {
 
     @media (max-width: 640px) {
       .message-group {
+        --avatar-h: clamp(3.25rem, 38vw, 5.75rem);
         gap: 0.5rem;
-      }
-
-      .message-group__avatar-column {
-        flex: 0 0 clamp(2.5rem, 30vw, 4.25rem);
-      }
-
-      .message-group__avatar {
-        flex: 0 0 clamp(2.5rem, 30vw, 4.25rem);
       }
 
       .message-group__avatar-main {
         border-radius: 0.5rem;
         font-size: clamp(0.875rem, 3.5vw, 1.25rem);
-        height: clamp(3.25rem, 38vw, 5.75rem);
-        width: clamp(2.5rem, 30vw, 4.25rem);
       }
 
       .message-group__expression-key {
         font-size: 0.5rem;
-        max-width: clamp(2.5rem, 30vw, 4.25rem);
       }
 
       .message-group__items {
@@ -405,22 +453,12 @@ interface AssistantVisual {
     }
 
     @media (max-width: 420px) {
-      .message-group__avatar-column {
-        flex: 0 0 clamp(2.125rem, 24vw, 3.25rem);
-      }
-
-      .message-group__avatar {
-        flex: 0 0 clamp(2.125rem, 24vw, 3.25rem);
+      .message-group {
+        --avatar-h: clamp(2.75rem, 32vw, 4.25rem);
       }
 
       .message-group__avatar-main {
         font-size: 0.75rem;
-        height: clamp(2.75rem, 32vw, 4.25rem);
-        width: clamp(2.125rem, 24vw, 3.25rem);
-      }
-
-      .message-group__expression-key {
-        max-width: clamp(2.125rem, 24vw, 3.25rem);
       }
     }
   `],
@@ -436,6 +474,9 @@ export class MessageGroupComponent {
   readonly toggleBookmark = output<ChatMessage>();
   readonly retryUserMessage = output<ChatMessage>();
   readonly openToolCall = output<ToolCall>();
+  readonly threadActions = input(false);
+  readonly fork = output<ChatMessage>();
+  readonly rerun = output<ChatMessage>();
 
   /** When false, hide the entire assistant image column (expression, portrait, thinking). */
   readonly showAssistantAvatar = computed(() => this.assistantVisual()?.expressionsEnabled !== false);
