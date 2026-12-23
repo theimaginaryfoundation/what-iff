@@ -380,7 +380,7 @@ describe('ChatPageComponent', () => {
     it('copies only the final answer of a reply with folded commentary, and all of any other', async () => {
         fixture.detectChanges();
         const writeText = vi.fn().mockResolvedValue(undefined);
-        Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+        Object.defineProperty(navigator, 'clipboard', { value: { writeText, write: () => Promise.resolve() }, configurable: true });
         const narration = 'Let me look that up.\n\n';
         const reply = {
             id: 'm-1',

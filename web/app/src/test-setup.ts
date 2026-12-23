@@ -25,6 +25,7 @@ function installClipboardStub(): void {
     value: {
       writeText: () => Promise.resolve(),
       readText: () => Promise.resolve(''),
+      write: () => Promise.resolve(),
     },
     writable: true,
     configurable: true,
@@ -36,6 +37,22 @@ installClipboardStub();
 beforeEach(() => {
   installClipboardStub();
 });
+
+// Monaco takes jsdom for a WebKit web view, and there it writes a pending ClipboardItem at every click
+// and key press on the page. The page outlives the spec that loaded Monaco (see above), so without this
+// a click in some unrelated spec fails the whole run. Like a browser, it takes a promise's rejection:
+// Monaco cancels the last one at each new click.
+if (typeof ClipboardItem === 'undefined') {
+  Object.defineProperty(globalThis, 'ClipboardItem', {
+    value: class {
+      constructor(items: Record<string, unknown>) {
+        for (const value of Object.values(items)) Promise.resolve(value).catch(() => {});
+      }
+    },
+    writable: true,
+    configurable: true,
+  });
+}
 
 if (!Element.prototype.scrollTo) {
   Element.prototype.scrollTo = () => {};

@@ -81,7 +81,7 @@ describe('MessageContentComponent', () => {
 
   it('adds a copy button to each code block, quote and table that copies just that block', async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
-    vi.spyOn(navigator, 'clipboard', 'get').mockReturnValue({ writeText } as unknown as Clipboard);
+    vi.spyOn(navigator, 'clipboard', 'get').mockReturnValue({ writeText, write: () => Promise.resolve() } as unknown as Clipboard);
     fixture.componentRef.setInput(
       'content',
       'Intro\n\n```sh\necho hi\n```\n\n> quoted *text*\n\n| A | B |\n| - | - |\n| 1 | 2 |\n',
