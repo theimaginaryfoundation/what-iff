@@ -4,9 +4,9 @@ import { of } from 'rxjs';
 
 import { environment } from '../../../environments/environment';
 import { ChatMessage } from '../../core/models/message.model';
+import { previewYear } from './preview-year';
 import { THREAD_ACTIONS, ThreadActions } from '../chat/thread-actions';
 import { FIRST_THREAD_ID, PREVIEW_MODELS, PreviewThread, createPreviewThreads } from './preview-data';
-import { previewYear } from './preview-year';
 
 /**
  * Dev-only stand-in for the API, so the real app screens can be shown with sample threads and no
