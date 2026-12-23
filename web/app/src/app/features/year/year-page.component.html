@@ -1,0 +1,139 @@
+<article class="year" [attr.aria-busy]="state().kind === 'loading'">
+  @switch (state().kind) {
+    @case ("loading") {
+      <div class="year__center" role="status">
+        <ui-spinner />
+        <p>Looking back over your year</p>
+      </div>
+    }
+    @case ("error") {
+      <div class="year__center">
+        <h1 class="year__headline">Something went wrong.</h1>
+        <p role="alert">{{ $any(state()).message }}</p>
+        <ui-button (activate)="retry()">Try again</ui-button>
+      </div>
+    }
+    @case ("empty") {
+      <div class="year__center" data-testid="year-empty">
+        @if (year() === "" + thisYear) {
+          <h1 class="year__headline">Your {{ thisYear }} has room in it.</h1>
+          <p>Once you have talked with a personality, this page fills in with the days you spent together.</p>
+          <a class="year__link" routerLink="/personality">Find someone to talk to</a>
+        } @else {
+          <h1 class="year__headline">There is nothing from that year.</h1>
+          <p>This page only has years you wrote messages in.</p>
+          <a class="year__link" [routerLink]="['/year', thisYear]">See your {{ thisYear }}</a>
+        }
+      </div>
+    }
+  }
+
+  @if (review(); as r) {
+    <header class="year__moment year__opening">
+      <h1 class="year__title">{{ copy.title(r.year, now) }}</h1>
+      <p class="year__hero">{{ copy.opening(r, now) }}</p>
+      @if (copy.openingDetail(r); as detail) {
+        <p class="year__text">{{ detail }}</p>
+      }
+    </header>
+
+    <section class="year__moment" aria-labelledby="year-days">
+      <h2 id="year-days" class="year__headline">{{ copy.calendarHeadline(r) }}</h2>
+      <app-year-calendar class="year__wide" [year]="r.year" [days]="r.days" [today]="today()" />
+    </section>
+
+    @if (r.personalities.length > 0) {
+      <section class="year__moment" aria-labelledby="year-people">
+        <h2 id="year-people" class="year__headline">{{ copy.peopleHeadline(r) }}</h2>
+        <ul class="people" role="list">
+          @for (p of r.personalities; track p.id) {
+            <li class="people__one" [class.people__one--first]="$first">
+              <ui-avatar
+                [name]="p.name"
+                [imageUrl]="p.cover_image_url | authImage | async"
+                [thumbnailCircle]="p.thumbnail_circle"
+                [accentColor]="p.accent_color"
+                [size]="$first ? '3xl' : 'xl'"
+              />
+              <div class="people__text">
+                <a class="people__name" [routerLink]="['/personality', p.id]">{{ p.name }}</a>
+                <p>{{ copy.personLine(p) }}</p>
+              </div>
+            </li>
+          }
+        </ul>
+        @if (copy.morePeople(r); as more) {
+          <p class="year__text">{{ more }}</p>
+        }
+      </section>
+    }
+
+    @if (copy.rhythmHeadline(r); as headline) {
+      <section class="year__moment" aria-labelledby="year-rhythm">
+        <h2 id="year-rhythm" class="year__headline">{{ headline }}</h2>
+        @if (copy.hasHabits(r)) {
+          <figure
+            class="hours"
+            role="img"
+            [attr.aria-label]="'When you wrote, hour by hour. Most around ' + copy.hourName(r.favorite_hour!)"
+          >
+            <div class="hours__bars">
+              @for (h of hours(); track h.hour) {
+                <span class="hours__hour" [uiTooltip]="h.tip">
+                  <span class="hours__bar" [class.hours__bar--favorite]="h.favorite" [style.--share]="h.share"></span>
+                </span>
+              }
+            </div>
+            <div class="hours__labels">
+              @for (label of hourLabels; track label.hour) {
+                <span>{{ label.name }}</span>
+              }
+            </div>
+          </figure>
+        }
+        @for (line of copy.rhythmLines(r); track line) {
+          <p class="year__text">{{ line }}</p>
+        }
+      </section>
+    }
+
+    @if (copy.firstMessageHeadline(r); as headline) {
+      <section class="year__moment" aria-labelledby="year-first">
+        <h2 id="year-first" class="year__headline">{{ headline }}</h2>
+        @if (r.first_message?.excerpt; as excerpt) {
+          <blockquote class="year__quote">{{ excerpt }}</blockquote>
+        }
+        @if (r.first_message?.chat_id; as id) {
+          <a class="year__link" [routerLink]="['/chat', id]">{{ copy.openThread(r) }}</a>
+        }
+        @if (copy.longestThread(r); as longest) {
+          <p class="year__text year__text--apart">
+            {{ longest.before }}
+            @if (longest.chatId) {
+              <a class="year__inline-link" [routerLink]="['/chat', longest.chatId]">{{ longest.name }}</a>{{ longest.after }}
+            }
+          </p>
+        }
+      </section>
+    }
+
+    @if (copy.madeHeadline(r); as headline) {
+      <section class="year__moment" aria-labelledby="year-made">
+        <h2 id="year-made" class="year__headline">{{ headline }}</h2>
+        <p class="year__links">
+          @for (place of copy.madePlaces(r); track place.path) {
+            <a class="year__link" [routerLink]="place.path">Open {{ place.name }}</a>
+          }
+        </p>
+      </section>
+    }
+
+    <footer class="year__moment year__closing">
+      <p class="year__headline">{{ copy.closing(r.year, now) }}</p>
+      <p class="year__small">Only you can see this page.</p>
+      @if (r.has_earlier_year) {
+        <a class="year__link" [routerLink]="['/year', r.year - 1]">See your {{ r.year - 1 }}</a>
+      }
+    </footer>
+  }
+</article>

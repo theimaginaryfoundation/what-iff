@@ -1,12 +1,13 @@
 import type { MockedObject } from 'vitest';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { provideZonelessChangeDetection } from '@angular/core';
+import { provideZonelessChangeDetection, signal } from '@angular/core';
 import { HttpErrorResponse, provideHttpClient, withXhr } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { ActivatedRoute, convertToParamMap, Router } from '@angular/router';
 import { BehaviorSubject, of, throwError } from 'rxjs';
 
 import { PersonalitiesPageComponent } from './personalities-page.component';
+import { AuthService } from '../../core/services/auth.service';
 import { PersonalityService } from '../../core/services/personality.service';
 import { PersonalityCardImportOutcome, PersonalityCardService } from '../../core/services/personality-card.service';
 import { ConfirmationService } from '../../core/services/confirmation.service';
@@ -93,6 +94,7 @@ describe('PersonalitiesPageComponent', () => {
         provideHttpClient(withXhr()),
         provideHttpClientTesting(),
         { provide: PersonalityService, useValue: personalityService },
+        { provide: AuthService, useValue: { currentUser: signal(null) } },
         { provide: UserPreferencesService, useValue: userPrefsService },
         { provide: ConfirmationService, useValue: confirmation },
         { provide: Router, useValue: router },

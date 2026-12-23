@@ -59,6 +59,7 @@
       Loading personalities…
     </div>
   } @else if (hasResults() && !addMode()) {
+    <app-year-card />
     <app-marketplace-browse-link kind="personality" variant="strip" />
     <app-personality-card-grid
       [personalities]="visiblePersonalities()"

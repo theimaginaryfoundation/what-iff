@@ -7,6 +7,7 @@ import { confirmLeaveGuard } from './core/guards/confirm-leave.guard';
 import { AppLayoutComponent } from './layout/app-layout.component';
 import { privateChildRoutes } from './extensions/private-routes';
 import { authChildRoutes } from './extensions/auth-routes';
+import { defaultYear } from './features/year/year-dates';
 import { unsavedWorkspaceGuard } from './features/file-workspace/unsaved-workspace.guard';
 
 export const routes: Routes = [
@@ -208,6 +209,14 @@ export const routes: Routes = [
       {
         path: 'profile',
         loadComponent: () => import('./features/profile/profile.component').then(m => m.ProfileComponent),
+      },
+      {
+        // "Your year": the owner's year with their personalities.
+        path: 'year',
+        children: [
+          { path: '', redirectTo: () => `/year/${defaultYear(new Date())}`, pathMatch: 'full' },
+          { path: ':year', loadComponent: () => import('./features/year/year-page.component').then(m => m.YearPageComponent) },
+        ],
       },
       // Privately-maintained routes (billing/subscription/usage, etc.) compose
       // in here from the overlay; empty in the open-source build.

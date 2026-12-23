@@ -84,6 +84,10 @@ Application **repository layer** over Ent: CRUD, ownership checks, pagination, v
     `toFileAttachmentModel` derives **`Source`** (`generated`/`imported`, empty when the chat-message edge was not loaded): linked message origin decides (Assistant ⇒ generated, User ⇒ imported); unlinked rows are generated only for the pipelines' fixed names (`expression-*.png`, `personality-portrait.png`).
     `fileattachment_objects.go` backs object-store cleanup: `List{Chat,Personality,User}FileAttachmentObjectRefs` read the rows a cascade is about to delete, `ReferencedFileAttachmentKeys` reports which keys any remaining row (of any owner) still uses, and `FileAttachmentProviderFileShared` guards the provider file reference copies share.
     **`FileAttachmentFilters.ExcludeReferenceCopies`** (image gallery) drops `CreateFileAttachmentReference` clones in SQL — keeps the earliest row per `(owner, s3_key)`, backed by an `(s3_key, owner)` index — so counts/pagination and classification follow the original row.
+  - "Your year": `year_review.go` answers `GetYearInReview` from one aggregate of messages by thread, 15-minute slot and replying personality, so a long year is never read into memory; 15 minutes is the finest any timezone is offset by.
+    `yearConversation` is what counts as conversation: it leaves out superseded and job replies, system and webhook turns, other people's channel messages, branch copies, and imported conversations that came without dates.
+    `year_review_summary.go` turns the counts into days, streaks, hours and people in Go, so Postgres and SQLite share it.
+    A sandboxed thread counts, but its name, id and text never leave this file.
   - Personalities & rituals: `personality.go`, `personality_gen_flow.go`, `ritual.go`.
     A ritual's mode and job links are many-to-many (`mood_rituals`, `agent_job_rituals` join tables, ADR 0x035 §11), so one skill can sit on any number of modes and jobs; before that the edges were FK columns on `rituals` and a second attach silently detached the first.
     Rituals carry the Agent Skills fields (ADR 0x035 §1): `slug` (unique per owner through a partial index that lets pre-migration rows share `""` until `database.BackfillRitualSlugs` names them), `license`, `compatibility`, `metadata`, `allowed_tools`, `disable_model_invocation`, `user_invocable`.
@@ -400,6 +404,7 @@ Application **repository layer** over Ent: CRUD, ownership checks, pagination, v
 - `job_telemetry_test.go` — job enqueue and age-at-status labels (no double count on a repeated status), cancel-without-worker, and the backlog query feeding its gauges.
 - `dbmetrics_test.go` — ent instrumentation on the sqlite harness: collections, operation names, bulk create as one sample, eager loads folded, NotFound handling, transactions.
 - `agentjob_schedule_reactivate_test.go` — terminal-state → active when rescheduling with a next run.
+- `year_review_test.go` — a whole year, midnight and New Year across timezones, streaks, what is left out, another account, imports, branches, sandbox privacy, and the Postgres SQL.
 - `userpreferences_test.go` — favorites mapping plus the nil-vs-empty write rule.
   The write assertions capture the SQL Ent emits and filter to `UPDATE` statements, because "was this column written at all" is the behaviour under test and the re-read that follows names every column regardless.
 

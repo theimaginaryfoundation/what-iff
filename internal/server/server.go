@@ -54,6 +54,7 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/utilitymodel"
 	versionhandler "github.com/theimaginaryfoundation/what-iff/internal/handlers/version"
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/webhook"
+	"github.com/theimaginaryfoundation/what-iff/internal/handlers/yearreview"
 	"github.com/theimaginaryfoundation/what-iff/internal/mcpoauth"
 	"github.com/theimaginaryfoundation/what-iff/internal/metering"
 	"github.com/theimaginaryfoundation/what-iff/internal/middleware"
@@ -556,6 +557,7 @@ func (s *Server) setupRoutes() {
 	toolsHandler.RegisterRoutes(authRouter)
 	searchHandler.RegisterRoutes(authRouter)
 	shareLinkHandler.RegisterRoutes(authRouter)
+	yearreview.NewHandler(dataStore, s.logger).RegisterRoutes(authRouter)
 
 	// The /api/v1 surface. Authentication only — every route mounted here
 	// applies its own authorization.
