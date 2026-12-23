@@ -23,6 +23,7 @@ describe('JobsPageComponent', () => {
             currentPage: signal(1),
             totalPages: signal(1),
             totalCount: signal(0),
+            hiddenCount: signal(0),
             runningNowIds: signal<Record<string, boolean>>({}),
             load: vi.fn().mockName('load'),
             startPollingActiveJobs: vi.fn().mockName('startPollingActiveJobs'),
@@ -87,7 +88,20 @@ describe('JobsPageComponent', () => {
         expect(fixture.nativeElement.querySelectorAll('app-job-card').length).toBe(2);
         expect(fixture.nativeElement.textContent).toContain('Morning summary');
         expect(fixture.nativeElement.textContent).toContain('Evening review');
-        expect(fixture.nativeElement.textContent).toContain('2 total jobs');
+        expect(fixture.nativeElement.textContent).toContain('2 jobs');
+        expect(fixture.nativeElement.querySelector('[data-testid=hidden-jobs]')).toBeNull();
+    });
+
+    it('says how many jobs the default filter hides, and shows them on request', () => {
+        view.filters.set({ ...filters, status: 'current' });
+        view.totalCount.set(1);
+        view.hiddenCount.set(3);
+        fixture.detectChanges();
+        expect(fixture.nativeElement.textContent).toContain('1 current job');
+        const note = fixture.nativeElement.querySelector('[data-testid=hidden-jobs]') as HTMLElement;
+        expect(note.textContent).toContain('3 paused or finished jobs are hidden.');
+        note.querySelector('button')!.click();
+        expect(view.setFilters).toHaveBeenCalledWith({ status: '' });
     });
 
     it('shows pagination only when there is more than one page and reflects boundary states', () => {

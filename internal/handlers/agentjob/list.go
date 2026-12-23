@@ -2,6 +2,7 @@ package agentjob
 
 import (
 	"net/http"
+	"strings"
 
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/handlerutils"
 	"github.com/theimaginaryfoundation/what-iff/internal/middleware"
@@ -26,6 +27,11 @@ func (h *Handler) ListAgentJobs(w http.ResponseWriter, r *http.Request) {
 	if statusStr := queryParams.Get("status"); statusStr != "" {
 		status := models.AgentJobStatus(statusStr)
 		filters.Status = &status
+	}
+	for _, s := range strings.Split(queryParams.Get("exclude_status"), ",") {
+		if s = strings.TrimSpace(s); s != "" {
+			filters.ExcludeStatuses = append(filters.ExcludeStatuses, models.AgentJobStatus(s))
+		}
 	}
 	if stStr := queryParams.Get("schedule_type"); stStr != "" {
 		st := models.AgentJobScheduleType(stStr)

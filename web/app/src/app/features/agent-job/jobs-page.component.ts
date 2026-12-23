@@ -30,6 +30,12 @@ export class JobsPageComponent implements OnInit, OnDestroy {
   readonly currentPage = this.view.currentPage;
   readonly totalPages = this.view.totalPages;
   readonly totalCount = this.view.totalCount;
+  readonly hiddenCount = this.view.hiddenCount;
+  /** "12 jobs", or "12 current jobs" while the default filter hides the paused and finished ones. */
+  readonly countLabel = computed(() => {
+    const n = this.totalCount();
+    return `${n} ${this.filters().status === 'current' ? 'current ' : ''}${n === 1 ? 'job' : 'jobs'}`;
+  });
   readonly runningNowIds = this.view.runningNowIds;
   /** Why the last "Run now" from this page failed; shown above the cards. */
   readonly runNowError = signal<string | null>(null);
@@ -51,6 +57,10 @@ export class JobsPageComponent implements OnInit, OnDestroy {
 
   onFiltersChanged(partial: Partial<JobViewFilters>): void {
     this.view.setFilters(partial);
+  }
+
+  showAllStatuses(): void {
+    this.view.setFilters({ status: '' });
   }
 
   onClearFilters(): void {

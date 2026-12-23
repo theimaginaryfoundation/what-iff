@@ -113,9 +113,11 @@ func (j AgentJob) RepeatRunsLeft() int {
 
 // AgentJobFilters defines filters for listing AgentJobs.
 type AgentJobFilters struct {
-	Status       *AgentJobStatus       `json:"status,omitempty"`
-	ScheduleType *AgentJobScheduleType `json:"schedule_type,omitempty"`
-	Query        *string               `json:"query,omitempty"`
+	Status *AgentJobStatus `json:"status,omitempty"`
+	// ExcludeStatuses leaves out jobs in any of these states.
+	ExcludeStatuses []AgentJobStatus      `json:"exclude_status,omitempty"`
+	ScheduleType    *AgentJobScheduleType `json:"schedule_type,omitempty"`
+	Query           *string               `json:"query,omitempty"`
 }
 
 // SetAgentJobOverridesPatch selects which override fields to change.

@@ -15,7 +15,7 @@
       <select
         class="mt-1 w-full rounded-xl border border-border-base bg-surface-base px-3 py-2 text-sm text-text-primary"
         [ngModel]="filters().status"
-        uiTooltip="Active jobs run on schedule; Complete and Failed are finished one-offs"
+        uiTooltip="Current leaves out paused and complete jobs; Active jobs run on schedule; Complete and Failed are finished one-offs"
         (ngModelChange)="filtersChanged.emit({ status: $event })">
         @for (status of statuses; track status.value) {
           <option [value]="status.value">{{ status.label }}</option>

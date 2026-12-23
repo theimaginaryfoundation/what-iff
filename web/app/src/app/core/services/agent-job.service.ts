@@ -74,6 +74,7 @@ export class AgentJobService {
 
     if (filters) {
       if (filters.status) params.status = filters.status;
+      if (filters.exclude_status?.length) params.exclude_status = filters.exclude_status.join(',');
       if (filters.schedule_type) params.schedule_type = filters.schedule_type;
       if (filters.search) params.search = filters.search;
     }

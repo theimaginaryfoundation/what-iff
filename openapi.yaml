@@ -3636,6 +3636,15 @@ paths:
           description: Filter by agent job status
           schema:
             $ref: '#/components/schemas/AgentJobStatus'
+        - name: exclude_status
+          in: query
+          description: Leave out jobs in these states, comma-separated (e.g. `paused,complete`)
+          style: form
+          explode: false
+          schema:
+            type: array
+            items:
+              $ref: '#/components/schemas/AgentJobStatus'
         - name: schedule_type
           in: query
           description: Filter by schedule type

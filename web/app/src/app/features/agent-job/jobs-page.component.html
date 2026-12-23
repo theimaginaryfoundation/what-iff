@@ -8,7 +8,7 @@
           Each run posts into its thread, so you can read the results there.
         </ui-help-hint>
       </h1>
-      <p class="text-sm text-text-secondary">{{ totalCount() }} total jobs</p>
+      <p class="text-sm text-text-secondary">{{ countLabel() }}</p>
     </div>
     <div class="flex flex-wrap items-center gap-2">
       <app-marketplace-browse-link kind="job" />
@@ -61,6 +61,13 @@
           (delete)="onDelete($event)" />
       }
     </div>
+  }
+
+  @if (!loading() && !error() && hiddenCount() > 0) {
+    <p class="text-sm text-text-secondary" data-testid="hidden-jobs">
+      {{ hiddenCount() }} paused or finished {{ hiddenCount() === 1 ? 'job is' : 'jobs are' }} hidden.
+      <button type="button" class="font-medium text-accent-primary underline" (click)="showAllStatuses()">Show all</button>
+    </p>
   }
 
   @if (!loading() && totalPages() > 1) {

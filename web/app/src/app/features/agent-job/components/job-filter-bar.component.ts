@@ -2,8 +2,8 @@
 import { ChangeDetectionStrategy, Component, input, output } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 
-import { AgentJobScheduleType, AgentJobStatus } from '../../../core/models/agent-job.model';
-import { JobViewFilters } from '../../../core/services/job-view.service';
+import { AgentJobScheduleType } from '../../../core/models/agent-job.model';
+import { JobStatusFilter, JobViewFilters } from '../../../core/services/job-view.service';
 import { TooltipDirective } from '../../../shared/ui/tooltip/tooltip.directive';
 
 @Component({
@@ -22,7 +22,8 @@ export class JobFilterBarComponent {
   readonly clear = output<void>();
   readonly createRequested = output<void>();
 
-  readonly statuses: ReadonlyArray<{ value: AgentJobStatus | ''; label: string }> = [
+  readonly statuses: ReadonlyArray<{ value: JobStatusFilter; label: string }> = [
+    { value: 'current', label: 'Current' },
     { value: '', label: 'All statuses' },
     { value: 'active', label: 'Active' },
     { value: 'paused', label: 'Paused' },

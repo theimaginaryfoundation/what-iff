@@ -1,9 +1,10 @@
 import type { MockedObject } from "vitest";
 import { TestBed } from '@angular/core/testing';
 import { provideZonelessChangeDetection } from '@angular/core';
-import { of, throwError } from 'rxjs';
+import { Subject, of, throwError } from 'rxjs';
 
 import { AgentJob } from '../models/agent-job.model';
+import { PaginatedResponse } from '../models/common.model';
 import { AgentJobService } from './agent-job.service';
 import { JobViewService } from './job-view.service';
 
@@ -55,6 +56,34 @@ describe('JobViewService', () => {
         expect(agentJobService.listAgentJobs).toHaveBeenCalled();
         expect(service.jobs().length).toBe(1);
         expect(service.filters().search).toBe('daily');
+    });
+
+    it('leaves paused and finished jobs out by default, and counts them', () => {
+        agentJobService.listAgentJobs.mockImplementation((_page, _limit, filters) =>
+            of({ results: [job], total_count: filters?.exclude_status ? 1 : 6, page: 1 }));
+        service.load();
+        expect(agentJobService.listAgentJobs).toHaveBeenNthCalledWith(1, 1, 12, { exclude_status: ['paused', 'complete'] });
+        expect(agentJobService.listAgentJobs).toHaveBeenNthCalledWith(2, 1, 1, {});
+        expect(service.totalCount()).toBe(1);
+        expect(service.hiddenCount()).toBe(5);
+    });
+
+    it('hides nothing once all statuses are asked for, and Reset returns to the default', () => {
+        service.setFilters({ status: '' });
+        expect(agentJobService.listAgentJobs).toHaveBeenLastCalledWith(1, 12, {});
+        expect(service.hiddenCount()).toBe(0);
+        service.clearFilters();
+        expect(service.filters().status).toBe('current');
+    });
+
+    it('drops the answer of a load that a newer one replaced', () => {
+        const slow = new Subject<PaginatedResponse<AgentJob>>();
+        agentJobService.listAgentJobs.mockReturnValueOnce(slow);
+        service.setFilters({ search: 'd' });
+        service.setFilters({ search: 'da', status: 'active' });
+        slow.next({ results: [], total_count: 0, page: 1 });
+        expect(service.jobs().length).toBe(1);
+        expect(service.loading()).toBe(false);
     });
 
     it('sets error on failed load', () => {

@@ -276,6 +276,13 @@ func (d *Datastore) ListAgentJobs(ctx context.Context, userID uuid.UUID, pageNum
 	if filters.Status != nil {
 		query = query.Where(agentjob.StatusEQ(agentjob.Status(*filters.Status)))
 	}
+	if len(filters.ExcludeStatuses) > 0 {
+		excluded := make([]agentjob.Status, len(filters.ExcludeStatuses))
+		for i, s := range filters.ExcludeStatuses {
+			excluded[i] = agentjob.Status(s)
+		}
+		query = query.Where(agentjob.StatusNotIn(excluded...))
+	}
 	if filters.ScheduleType != nil {
 		query = query.Where(agentjob.ScheduleTypeEQ(agentjob.ScheduleType(*filters.ScheduleType)))
 	}

@@ -27,8 +27,9 @@ describe('JobFilterBarComponent', () => {
         fixture.detectChanges();
         const selects = fixture.nativeElement.querySelectorAll('select') as NodeListOf<HTMLSelectElement>;
 
-        expect(selects[0].options.length).toBe(6);
+        expect(selects[0].options.length).toBe(7);
         expect(Array.from(selects[0].options).map(option => option.text)).toEqual([
+            'Current',
             'All statuses',
             'Active',
             'Paused',

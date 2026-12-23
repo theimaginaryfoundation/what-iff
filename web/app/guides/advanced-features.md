@@ -105,7 +105,9 @@ At the limit, **Run now** tells you when to try again. A scheduled run may wait 
 This isn't a limit on how many jobs run at the same time. Different jobs can overlap, but a job never runs twice at once.
 
 ![Job list menu with examples](images/advanced-features/advanced-8.png)
-*Jobs panel — view all of your jobs and see the status of each.*
+*Jobs panel — view your jobs and see the status of each.*
+
+The page opens on your **current** jobs: active ones, plus any that failed or still need setup. Paused and finished jobs are hidden, with a count and a **Show all** link under the list. You can also pick any status in the filter at the top.
 
 Jobs enable a lot of exciting use cases where your personality can think without you being there. Some things early users have come up with:
 

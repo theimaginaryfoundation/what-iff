@@ -6174,6 +6174,8 @@ export interface paths {
                     limit?: number;
                     /** @description Filter by agent job status */
                     status?: components["schemas"]["AgentJobStatus"];
+                    /** @description Leave out jobs in these states, comma-separated (e.g. `paused,complete`) */
+                    exclude_status?: components["schemas"]["AgentJobStatus"][];
                     /** @description Filter by schedule type */
                     schedule_type?: components["schemas"]["AgentJobScheduleType"];
                     /** @description Search in title, prompt, or schedule input */
