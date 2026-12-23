@@ -1,16 +1,9 @@
 import { CommonModule, DatePipe, UpperCasePipe } from '@angular/common';
-import { ChangeDetectionStrategy, Component, inject, input, OnInit, signal } from '@angular/core';
+import { afterNextRender, ChangeDetectionStrategy, Component, ElementRef, inject, Injector, input, OnInit, signal } from '@angular/core';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { forkJoin, map, of } from 'rxjs';
 
-import {
-  CheckpointSnapshot,
-  CompactionContextType,
-  CompactionEvent,
-  CompactionLoadedContext,
-  CompactionLoadedMemory,
-  MemoryMergeEvent,
-} from '../../core/models/memory.model';
+import { CheckpointSnapshot, CompactionContextType, CompactionEvent, CompactionLoadedContext } from '../../core/models/memory.model';
 import { Chat } from '../../core/models/chat.model';
 import { Personality, PersonalityPromptChange } from '../../core/models/personality.model';
 import { ChatService } from '../../core/services/chat.service';
@@ -19,8 +12,16 @@ import { MemoryService } from '../../core/services/memory.service';
 import { PersonalityService } from '../../core/services/personality.service';
 import { HelpHintComponent } from '../../shared/ui/help-hint/help-hint.component';
 import { TooltipDirective } from '../../shared/ui/tooltip/tooltip.directive';
+import { CompactionMemoryListComponent } from './components/compaction-memory-list.component';
 import { ExtractionLogComponent } from './components/extraction-log.component';
-import { memoryScopeLabel, mergeTypeDescription, mergeTypeLabel } from './helpers/memory-vm.helpers';
+import {
+  compactionMergeSummary,
+  createdMemoryRows,
+  scratchpadChanged,
+  summaryChanged,
+  updatedMemoryRows,
+} from './helpers/compaction-event.helpers';
+import { memoryScopeLabel } from './helpers/memory-vm.helpers';
 
 type PromptAuditEntry = PersonalityPromptChange & { personality_name: string };
 
@@ -41,7 +42,16 @@ const LOADED_CONTEXT_GROUPS: readonly { type: CompactionContextType; label: stri
 @Component({
   selector: 'app-compaction-log-page',
   standalone: true,
-  imports: [CommonModule, DatePipe, RouterLink, UpperCasePipe, HelpHintComponent, TooltipDirective, ExtractionLogComponent],
+  imports: [
+    CommonModule,
+    DatePipe,
+    RouterLink,
+    UpperCasePipe,
+    HelpHintComponent,
+    TooltipDirective,
+    CompactionMemoryListComponent,
+    ExtractionLogComponent,
+  ],
   templateUrl: './compaction-log-page.component.html',
   styleUrl: './compaction-log-page.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -84,12 +94,17 @@ export class CompactionLogPageComponent implements OnInit {
   private static readonly PAGE_SIZE = 20;
   /** Set when opened from a thread (`?chat=`): expand that thread's newest checkpoint once it loads. */
   private expandNewestOnLoad = false;
+  /** Set when opened from one checkpoint (`&event=`): expand that one instead, looking through later pages for it. */
+  private linkedEventID = '';
+  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
+  private readonly injector = inject(Injector);
 
   ngOnInit(): void {
     const chatID = this.route.snapshot.queryParamMap.get('chat')?.trim();
     if (chatID) {
       this.selectedChatID.set(chatID);
-      this.expandNewestOnLoad = true;
+      this.linkedEventID = this.route.snapshot.queryParamMap.get('event')?.trim() ?? '';
+      this.expandNewestOnLoad = !this.linkedEventID;
     }
     this.chatService.listChats(1, 100).subscribe({ next: response => this.chats.set(response.results ?? []) });
     this.personalityService.listPersonalities(1, 100).subscribe({
@@ -121,12 +136,31 @@ export class CompactionLogPageComponent implements OnInit {
           this.totalCount.set(response.total_count ?? 0);
           this.totalPages.set(Math.max(1, Math.ceil((response.total_count ?? 0) / CompactionLogPageComponent.PAGE_SIZE)));
           this.loading.set(false);
+          this.openLinkedEvent();
         },
         error: err => {
           this.error.set(err instanceof Error ? err.message : 'Failed to load compaction log');
           this.loading.set(false);
         },
       });
+  }
+
+  /** Expands the linked checkpoint and brings it into view, or loads the next page to look for it. */
+  private openLinkedEvent(): void {
+    const id = this.linkedEventID;
+    if (!id) return;
+    if (this.events().some(event => event.id === id)) {
+      this.linkedEventID = '';
+      this.expandedIds.set(new Set([id]));
+      afterNextRender(() => this.host.querySelector(`[data-event-id="${id}"]`)?.scrollIntoView({ block: 'start' }), {
+        injector: this.injector,
+      });
+    } else if (this.page() < this.totalPages()) {
+      this.load(this.page() + 1);
+    } else {
+      this.linkedEventID = '';
+      if (this.page() > 1) this.load(1);
+    }
   }
 
   private loadPromptChanges(): void {
@@ -166,6 +200,7 @@ export class CompactionLogPageComponent implements OnInit {
   }
 
   updateFilters(chatID: string, personalityID: string): void {
+    this.linkedEventID = '';
     this.selectedChatID.set(chatID);
     this.selectedPersonalityID.set(personalityID);
     this.load(1);
@@ -265,44 +300,12 @@ export class CompactionLogPageComponent implements OnInit {
     return item.via === 'retrieved' ? 'Fetched before the turn' : `Read with ${item.via}`;
   }
 
-  summaryChanged(event: CompactionEvent): boolean {
-    return (event.old_summary?.content ?? '') !== (event.new_summary?.content ?? '');
-  }
-
-  scratchpadChanged(event: CompactionEvent): boolean {
-    return (event.old_scratchpad?.content ?? '') !== (event.new_scratchpad?.content ?? '');
-  }
-
-  mergeSummary(event: CompactionEvent): string {
-    const created = event.created_memories?.length ?? 0;
-    const updates = this.updatedMemoryEvents(event);
-    if (created === 0 && updates.length === 0) return 'No memory changes';
-    const counts = { fold_live: 0, link: 0 } as Record<string, number>;
-    for (const me of updates) counts[me.merge_type] = (counts[me.merge_type] ?? 0) + 1;
-    const parts: string[] = [];
-    if (created) parts.push(`${created} created`);
-    if (counts['fold_live']) parts.push(`${counts['fold_live']} merged`);
-    if (counts['link']) parts.push(`${counts['link']} linked`);
-    return parts.join(' · ');
-  }
-
-  readonly mergeTypeLabel = mergeTypeLabel;
-  readonly mergeTypeDescription = mergeTypeDescription;
+  readonly summaryChanged = summaryChanged;
+  readonly scratchpadChanged = scratchpadChanged;
+  readonly mergeSummary = compactionMergeSummary;
+  readonly createdMemoryRows = createdMemoryRows;
+  readonly updatedMemoryRows = updatedMemoryRows;
   readonly scopeLabel = memoryScopeLabel;
-
-  mergedSourceCount(event: MemoryMergeEvent): number {
-    const fromMembers = event.source_members?.length ?? 0;
-    if (fromMembers > 0) return fromMembers;
-    return Math.max(event.duplicates_folded + 1, 0);
-  }
-
-  createdMemories(event: CompactionEvent): CompactionLoadedMemory[] {
-    return event.created_memories ?? [];
-  }
-
-  updatedMemoryEvents(event: CompactionEvent): MemoryMergeEvent[] {
-    return (event.merge_events ?? []).filter(item => item.merge_type !== 'create');
-  }
 
   isSnapshotReverted(snapshot: CheckpointSnapshot | null | undefined): boolean {
     return !!snapshot && this.revertedIds().has(snapshot.id);

@@ -46,7 +46,10 @@ Selection guidance:
 - When more than one listed expression is appropriate, prefer variety and avoid repeating the previous assistant expression if another listed key fits this reply well.
 - Choose exactly one expression_key from the list; do not hedge or describe multiple options in the final answer.
 
-Include a non-empty reasoning string whenever possible (one or two sentences).
+Include a non-empty reasoning string whenever possible (one or two short sentences). It is shown to the user as the assistant's own reason for wearing this expression, so write it in the assistant's voice:
+- First person ("I"), speaking to the user as "you", in the assistant's usual tone.
+- Say what in this exchange led to this expression. Do not make up feelings or events that are not in the conversation.
+- Do not mention classification, keys, lists, or "the assistant", "the user" or "the reply".
 `)
 
 var expressionPickSchema = &provider.UtilitySchema{

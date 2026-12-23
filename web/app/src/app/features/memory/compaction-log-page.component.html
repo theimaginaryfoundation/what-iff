@@ -136,7 +136,7 @@
   } @else {
     <ul class="compaction-log-list" role="list">
       @for (event of events(); track event.id) {
-        <li class="compaction-card" [class.compaction-card--expanded]="isExpanded(event)">
+        <li class="compaction-card" [class.compaction-card--expanded]="isExpanded(event)" [attr.data-event-id]="event.id">
           <div class="compaction-card__head">
             <div class="compaction-card__badges">
               @if (event.chat_name) {
@@ -400,53 +400,19 @@
                 }
 
                 <section class="detail-block">
-                  <h3 class="detail-block__title">New memories ({{ createdMemories(event).length }})</h3>
-                  @if (createdMemories(event).length === 0) {
+                  <h3 class="detail-block__title">New memories ({{ createdMemoryRows(event).length }})</h3>
+                  @if (createdMemoryRows(event).length === 0) {
                     <p class="detail-block__empty">No new memories created in this compaction.</p>
                   } @else {
-                    <ul class="merge-list" role="list">
-                      @for (mem of createdMemories(event); track mem.memory_id ?? mem.content) {
-                        <li class="merge-item">
-                          <div class="merge-item__head">
-                            <span class="merge-item__type">Created</span>
-                            @if (mem.memory_id) {
-                              <button type="button" class="merge-item__link" (click)="openMemory(mem.memory_id)">View memory</button>
-                            }
-                          </div>
-                          <p class="merge-item__content">{{ mem.content }}</p>
-                        </li>
-                      }
-                    </ul>
+                    <app-compaction-memory-list [rows]="createdMemoryRows(event)" (openMemory)="openMemory($event)" />
                   }
                 </section>
                 <section class="detail-block">
-                  <h3 class="detail-block__title">Memory updates ({{ updatedMemoryEvents(event).length }})</h3>
-                  @if (updatedMemoryEvents(event).length === 0) {
+                  <h3 class="detail-block__title">Memory updates ({{ updatedMemoryRows(event).length }})</h3>
+                  @if (updatedMemoryRows(event).length === 0) {
                     <p class="detail-block__empty">No dedupe/merge/link actions in this compaction.</p>
                   } @else {
-                    <ul class="merge-list" role="list">
-                      @for (me of updatedMemoryEvents(event); track me.id) {
-                        <li class="merge-item">
-                          <div class="merge-item__head">
-                            <span
-                              class="merge-item__type merge-item__type--{{ me.merge_type }}"
-                              [uiTooltip]="mergeTypeDescription(me.merge_type)"
-                              >{{ mergeTypeLabel(me.merge_type) }}</span
-                            >
-                            @if (me.merge_type === "fold_live" && mergedSourceCount(me) >= 2) {
-                              <span class="merge-item__count" [uiTooltip]="mergedSourceCount(me) + ' memories folded into one'"
-                                >{{ mergedSourceCount(me) }}×</span
-                              >
-                            }
-                            @if (me.reverted_at) {
-                              <span class="merge-item__reverted" uiTooltip="This event was undone and no longer applies">Undone</span>
-                            }
-                            <button type="button" class="merge-item__link" (click)="openMemory(me.survivor_memory_id)">View memory</button>
-                          </div>
-                          <p class="merge-item__content">{{ me.content }}</p>
-                        </li>
-                      }
-                    </ul>
+                    <app-compaction-memory-list [rows]="updatedMemoryRows(event)" (openMemory)="openMemory($event)" />
                   }
                 </section>
               }

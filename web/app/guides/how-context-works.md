@@ -59,7 +59,7 @@ Current checkpoint behavior (subject to change as the system evolves):
 - **Ongoing cadence:** then every 20 assistant messages.
 - **Token safeguard:** when images or large chat blocks push total context toward roughly 30k tokens, WhatIff may checkpoint early to keep per-turn cost predictable.
 
-Checkpoint markers appear in the chat timeline so you can see exactly when compaction happened.
+Checkpoint markers appear in the chat timeline so you can see exactly when compaction happened. Select one to see what it saved and rewrote.
 
 > **Note:** post-turn checkpoint work runs asynchronously. Markers and updated panels may appear shortly after the assistant response lands.
 

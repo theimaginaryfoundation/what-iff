@@ -1,11 +1,12 @@
-import { CommonModule } from '@angular/common';
-import { ChangeDetectionStrategy, Component, computed, inject, input, output } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, input, output, signal, viewChild } from '@angular/core';
 
 import { ChatMessage } from '../../../../core/models/message.model';
 import { ProviderKeysService } from '../../../../core/services/provider-keys.service';
 import { ProfileSettingsModalService } from '../../../profile-settings/profile-settings-modal.service';
 import { ToolCall } from '../../../../core/models/toolcall.model';
-import { AuthImagePipe } from '../../../../core/pipes/auth-image.pipe';
+import { CHAT_PENDING_ASSISTANT_MESSAGE_ID } from '../../chat.constants';
+import { CheckpointDetailsComponent } from '../checkpoint-details/checkpoint-details.component';
+import { MessageAvatarComponent } from '../message-avatar/message-avatar.component';
 import { MessageBubbleComponent } from '../message-bubble/message-bubble.component';
 import { TooltipDirective } from '../../../../shared/ui/tooltip/tooltip.directive';
 
@@ -16,16 +17,13 @@ interface AssistantVisual {
   expressionsEnabled: boolean;
 }
 
+let nextCheckpointPanelId = 0;
+
 @Component({
   selector: 'app-message-group',
   standalone: true,
-  imports: [CommonModule, AuthImagePipe, MessageBubbleComponent, TooltipDirective],
+  imports: [CheckpointDetailsComponent, MessageAvatarComponent, MessageBubbleComponent, TooltipDirective],
   template: `
-    <ng-template #popoutExpression>
-      @if (expressionKeySnippet(); as exprKey) {
-        <span class="message-group__avatar-popout-expression">{{ exprKey }}</span>
-      }
-    </ng-template>
     <section
       class="message-group"
       [class.message-group--user]="origin() === 'User'"
@@ -39,75 +37,16 @@ interface AssistantVisual {
     >
       @if (origin() === 'Assistant' && showAssistantAvatar()) {
         <div class="message-group__avatar-column">
-          @if (expressionKeySnippet(); as exprKey) {
-            <div class="message-group__expression-key" [uiTooltip]="'Expression the personality chose for this reply: ' + exprKey">
-              {{ exprKey }}
-            </div>
-          }
-          <div class="message-group__avatar" aria-hidden="true">
-            <span class="message-group__avatar-main">
-              @if (expressionImageUrl(); as exprUrl) {
-                @if (exprUrl | authImage | async; as resolvedExpr) {
-                  <img [src]="resolvedExpr" alt="" />
-                } @else {
-                  {{ assistantLabel().charAt(0) }}
-                }
-              } @else if (assistantThumbnail(); as thumbnail) {
-                <img [src]="'data:image/jpeg;base64,' + thumbnail" alt="" />
-              } @else if (assistantAvatarUrl(); as avatarUrl) {
-                @if (avatarUrl | authImage | async; as resolvedAvatarUrl) {
-                  <img [src]="resolvedAvatarUrl" alt="" />
-                } @else {
-                  {{ assistantLabel().charAt(0) }}
-                }
-              } @else {
-                {{ assistantLabel().charAt(0) }}
-              }
-            </span>
-            <span class="message-group__avatar-popout">
-              @if (expressionImageUrl(); as exprUrl) {
-                @if (exprUrl | authImage | async; as resolvedExpr) {
-                  <img [src]="resolvedExpr" alt="" />
-                  <span class="message-group__avatar-popout-label">
-                    {{ assistantLabel() }}
-                    <ng-container [ngTemplateOutlet]="popoutExpression" />
-                  </span>
-                } @else {
-                  <span class="message-group__avatar-popout-fallback">
-                    <span class="message-group__avatar-popout-initials">{{ assistantInitials() }}</span>
-                    <span class="message-group__avatar-popout-fallback-name">{{ assistantLabel() }}</span>
-                    <ng-container [ngTemplateOutlet]="popoutExpression" />
-                  </span>
-                }
-              } @else if (assistantThumbnail(); as thumbnail) {
-                <img [src]="'data:image/jpeg;base64,' + thumbnail" alt="" />
-                <span class="message-group__avatar-popout-label">
-                  {{ assistantLabel() }}
-                  <ng-container [ngTemplateOutlet]="popoutExpression" />
-                </span>
-              } @else if (assistantAvatarUrl(); as avatarUrl) {
-                @if (avatarUrl | authImage | async; as resolvedAvatarUrl) {
-                  <img [src]="resolvedAvatarUrl" alt="" />
-                  <span class="message-group__avatar-popout-label">
-                    {{ assistantLabel() }}
-                    <ng-container [ngTemplateOutlet]="popoutExpression" />
-                  </span>
-                } @else {
-                  <span class="message-group__avatar-popout-fallback">
-                    <span class="message-group__avatar-popout-initials">{{ assistantInitials() }}</span>
-                    <span class="message-group__avatar-popout-fallback-name">{{ assistantLabel() }}</span>
-                    <ng-container [ngTemplateOutlet]="popoutExpression" />
-                  </span>
-                }
-              } @else {
-                <span class="message-group__avatar-popout-fallback">
-                  <span class="message-group__avatar-popout-initials">{{ assistantInitials() }}</span>
-                  <span class="message-group__avatar-popout-fallback-name">{{ assistantLabel() }}</span>
-                  <ng-container [ngTemplateOutlet]="popoutExpression" />
-                </span>
-              }
-            </span>
-          </div>
+          <app-message-avatar
+            [name]="assistantLabel()"
+            [expressionImageUrl]="expressionImageUrl()"
+            [thumbnail]="assistantThumbnail()"
+            [avatarUrl]="assistantAvatarUrl()"
+            [expressionKey]="expressionKeySnippet()"
+            [expressionLabel]="expressionMessage()?.generation_expression_label ?? null"
+            [expressionReason]="expressionMessage()?.generation_expression_reasoning ?? null"
+            [pending]="messages()[0]?.id === pendingMessageId"
+          />
         </div>
       }
       <div class="message-group__items">
@@ -137,19 +76,39 @@ interface AssistantVisual {
             <button type="button" class="message-group__gen-error-retry" (click)="retryUserMessage.emit(errInfo.message)">Retry</button>
           </div>
         }
-        @if (assistantCheckpointLine(); as ck) {
-          <div class="message-group__checkpoint" role="status" [attr.aria-label]="ck">
+        @if (checkpointMessage()) {
+          <div class="message-group__checkpoint">
             <span class="message-group__checkpoint-line" aria-hidden="true"></span>
-            <span
+            <button
+              type="button"
               class="message-group__checkpoint-pill"
-              uiTooltip="Checkpoint: notes about you refreshed, older turns folded into the summary"
-              >{{ ck }}</span
+              [attr.aria-expanded]="checkpointOpen()"
+              [attr.aria-controls]="checkpointLoaded() ? checkpointPanelId : null"
+              uiTooltip="Checkpoint: notes about you refreshed, older turns folded into the summary. Select to see what changed."
+              (click)="toggleCheckpoint()"
             >
+              Scratchpad &amp; summary updated
+              <span
+                class="message-group__checkpoint-chevron"
+                [class.message-group__checkpoint-chevron--open]="checkpointOpen()"
+                aria-hidden="true"
+              ></span>
+            </button>
             <span class="message-group__checkpoint-line" aria-hidden="true"></span>
           </div>
         }
       </div>
     </section>
+    <!-- Outside the group: inside it, the avatar (aligned to the group's bottom) would drop by the panel's height. -->
+    @if (checkpointLoaded() && checkpointMessage(); as message) {
+      <app-checkpoint-details
+        class="message-group__checkpoint-panel"
+        [id]="checkpointPanelId"
+        [hidden]="!checkpointOpen()"
+        [chatId]="message.chat_id"
+        [messageId]="message.id"
+      />
+    }
   `,
   styles: [
     `
@@ -226,126 +185,6 @@ interface AssistantVisual {
         }
       }
 
-      .message-group__expression-key {
-        color: var(--color-text-muted);
-        font-family: ui-monospace, monospace;
-        font-size: 0.5625rem;
-        font-weight: 600;
-        line-height: 1.2;
-        max-width: var(--avatar-w, 6.875rem);
-        overflow: hidden;
-        text-align: center;
-        text-overflow: ellipsis;
-        white-space: nowrap;
-        width: 100%;
-      }
-
-      .message-group__avatar {
-        display: inline-flex;
-        flex: 0 0 var(--avatar-w, 6.875rem);
-        position: relative;
-      }
-
-      .message-group__avatar-main,
-      .message-group__avatar-popout {
-        align-items: center;
-        background: var(--assistant-accent-surface);
-        border-radius: 0.75rem;
-        color: var(--assistant-accent, var(--color-accent));
-        display: inline-flex;
-        font-size: 1.875rem;
-        font-weight: 800;
-        height: var(--avatar-h, 9.125rem);
-        justify-content: center;
-        overflow: hidden;
-        width: var(--avatar-w, 6.875rem);
-      }
-
-      .message-group__avatar-main img,
-      .message-group__avatar-popout img {
-        height: 100%;
-        object-fit: cover;
-        object-position: center top;
-        width: 100%;
-      }
-
-      .message-group__avatar-popout {
-        border: 2px solid var(--assistant-accent, var(--color-accent));
-        border-radius: 0.625rem;
-        box-shadow: 0 12px 40px rgb(0 0 0 / 0.55);
-        height: 12.5rem;
-        left: calc(100% + 0.5rem);
-        opacity: 0;
-        pointer-events: none;
-        position: absolute;
-        top: 50%;
-        transform: translateY(-50%) scale(0.96);
-        transform-origin: left center;
-        transition:
-          opacity 140ms ease,
-          transform 140ms ease;
-        visibility: hidden;
-        width: 9.375rem;
-        z-index: 8;
-      }
-
-      .message-group__avatar:hover .message-group__avatar-popout,
-      .message-group__avatar:focus-within .message-group__avatar-popout {
-        opacity: 1;
-        transform: translateY(-50%) scale(1);
-        visibility: visible;
-      }
-
-      .message-group__avatar-popout-expression {
-        display: block;
-        font-family: ui-monospace, monospace;
-        font-size: 0.625rem;
-        font-weight: 600;
-        opacity: 0.85;
-      }
-
-      .message-group__avatar-popout-label {
-        align-items: center;
-        background: linear-gradient(to top, rgb(0 0 0 / 0.75) 0%, rgb(0 0 0 / 0) 100%);
-        color: #fff;
-        display: flex;
-        flex-direction: column;
-        font-size: 0.75rem;
-        font-weight: 700;
-        inset: auto 0 0 0;
-        justify-content: flex-end;
-        min-height: 3.125rem;
-        padding: 0.75rem 0.625rem 0.5rem;
-        position: absolute;
-        text-align: center;
-      }
-
-      .message-group__avatar-popout-fallback {
-        align-items: center;
-        background: color-mix(in oklab, var(--assistant-accent, var(--color-accent)) 14%, var(--color-surface-elevated));
-        color: var(--assistant-accent, var(--color-accent));
-        display: flex;
-        flex-direction: column;
-        gap: 0.5rem;
-        height: 100%;
-        justify-content: center;
-        width: 100%;
-      }
-
-      .message-group__avatar-popout-initials {
-        font-size: 3.25rem;
-        font-weight: 800;
-        letter-spacing: -0.05em;
-        line-height: 1;
-      }
-
-      .message-group__avatar-popout-fallback-name {
-        color: color-mix(in srgb, var(--assistant-accent, var(--color-accent)) 72%, var(--color-text-secondary));
-        font-size: 0.75rem;
-        font-weight: 600;
-        text-align: center;
-      }
-
       .message-group__items {
         display: grid;
         gap: 0.75rem;
@@ -419,30 +258,57 @@ interface AssistantVisual {
       }
 
       .message-group__checkpoint-pill {
-        background: var(--color-surface-muted);
-        border: 1px solid var(--color-border-base);
-        border-radius: 999px;
+        align-items: center;
+        border-radius: 0.25rem;
         color: var(--color-text-muted);
-        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', 'Courier New', monospace;
+        cursor: pointer;
+        display: inline-flex;
         font-size: 0.6875rem;
-        padding: 0.25rem 0.625rem;
+        gap: 0.375rem;
+        line-height: 1rem;
+        position: relative;
         text-align: center;
         white-space: nowrap;
+      }
+
+      /* A 44px touch target around one line of text, without making the divider taller. */
+      .message-group__checkpoint-pill::after {
+        content: '';
+        inset: -0.875rem -0.5rem;
+        position: absolute;
+      }
+
+      .message-group__checkpoint-pill:hover,
+      .message-group__checkpoint-pill[aria-expanded='true'] {
+        color: var(--color-text-primary);
+      }
+
+      .message-group__checkpoint-pill:focus-visible {
+        outline: 2px solid var(--color-accent);
+        outline-offset: 1px;
+      }
+
+      .message-group__checkpoint-chevron {
+        border-bottom: 1.5px solid currentcolor;
+        border-right: 1.5px solid currentcolor;
+        flex: 0 0 auto;
+        height: 0.3125rem;
+        transform: translateY(-25%) rotate(45deg);
+        width: 0.3125rem;
+      }
+
+      .message-group__checkpoint-chevron--open {
+        transform: translateY(25%) rotate(225deg);
+      }
+
+      .message-group__checkpoint-panel {
+        margin-top: 0.75rem;
       }
 
       @media (max-width: 640px) {
         .message-group {
           --avatar-h: clamp(3.25rem, 38vw, 5.75rem);
           gap: 0.5rem;
-        }
-
-        .message-group__avatar-main {
-          border-radius: 0.5rem;
-          font-size: clamp(0.875rem, 3.5vw, 1.25rem);
-        }
-
-        .message-group__expression-key {
-          font-size: 0.5rem;
         }
 
         .message-group__items {
@@ -457,10 +323,6 @@ interface AssistantVisual {
       @media (max-width: 420px) {
         .message-group {
           --avatar-h: clamp(2.75rem, 32vw, 4.25rem);
-        }
-
-        .message-group__avatar-main {
-          font-size: 0.75rem;
         }
       }
     `,
@@ -480,6 +342,8 @@ export class MessageGroupComponent {
   readonly threadActions = input(false);
   readonly fork = output<ChatMessage>();
   readonly rerun = output<ChatMessage>();
+
+  readonly pendingMessageId = CHAT_PENDING_ASSISTANT_MESSAGE_ID;
 
   /** When false, hide the entire assistant image column (expression, portrait, thinking). */
   readonly showAssistantAvatar = computed(() => this.assistantVisual()?.expressionsEnabled !== false);
@@ -515,15 +379,25 @@ export class MessageGroupComponent {
     this.settings.openModelChooser();
   }
 
-  /** Shown after assistant bubbles when a post-turn checkpoint (scratchpad + summary) completed. */
-  readonly assistantCheckpointLine = computed((): string | null => {
+  /** The reply a finished checkpoint (scratchpad, memories, summary) ran after, when this group ends with one. */
+  readonly checkpointMessage = computed((): ChatMessage | null => {
     if (this.origin() !== 'Assistant') return null;
-    const msgs = this.messages();
-    if (!msgs.length) return null;
-    const last = msgs[msgs.length - 1];
-    if (!last.checkpoint_completed_at?.trim()) return null;
-    return 'Scratchpad & summary updated';
+    const last = this.messages().at(-1);
+    return last?.checkpoint_completed_at?.trim() ? last : null;
   });
+
+  readonly checkpointPanelId = `checkpoint-details-${++nextCheckpointPanelId}`;
+  readonly checkpointOpen = signal(false);
+  /** Set on first open and kept: closing only hides the details, so reopening has them at once. */
+  readonly checkpointLoaded = signal(false);
+  private readonly checkpointDetails = viewChild(CheckpointDetailsComponent);
+
+  toggleCheckpoint(): void {
+    this.checkpointLoaded.set(true);
+    // Reopened: what it did may have been undone since. The first time, the details load themselves.
+    if (!this.checkpointOpen()) this.checkpointDetails()?.load();
+    this.checkpointOpen.update(open => !open);
+  }
 
   displayMessage(message: ChatMessage): string {
     return this.displayResolver()(message);
@@ -531,15 +405,6 @@ export class MessageGroupComponent {
 
   assistantLabel(): string {
     return this.messages().find(message => message.generation_personality)?.generation_personality ?? 'Assistant';
-  }
-
-  assistantInitials(): string {
-    return this.assistantLabel()
-      .split(/\s+/)
-      .map(part => part.charAt(0))
-      .join('')
-      .toUpperCase()
-      .slice(0, 2);
   }
 
   assistantThumbnail(): string | null {
@@ -551,12 +416,14 @@ export class MessageGroupComponent {
     return this.messages().find(message => message.generation_expression_image_url)?.generation_expression_image_url ?? null;
   }
 
-  expressionKeySnippet(): string | null {
+  /** The message whose expression the avatar shows; its label and reason belong to that same pick. */
+  readonly expressionMessage = computed((): ChatMessage | null => {
     if (!this.showAssistantAvatar()) return null;
-    const key = this.messages()
-      .find(m => m.generation_expression_key?.trim())
-      ?.generation_expression_key?.trim();
-    return key || null;
+    return this.messages().find(m => m.generation_expression_key?.trim()) ?? null;
+  });
+
+  expressionKeySnippet(): string | null {
+    return this.expressionMessage()?.generation_expression_key?.trim() || null;
   }
 
   assistantAvatarUrl(): string | null {

@@ -145,6 +145,8 @@ interface ChangeView {
       .line__sign {
         color: var(--text-muted);
         display: inline-block;
+        /* Not the line's hanging indent again, which put the sign outside the box. */
+        text-indent: 0;
         user-select: none;
         width: 1rem;
       }

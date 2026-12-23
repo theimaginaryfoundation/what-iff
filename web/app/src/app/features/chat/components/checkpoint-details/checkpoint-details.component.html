@@ -1,0 +1,62 @@
+@if (stale()) {
+  <div class="checkpoint__note" role="alert">
+    <span>This could not be refreshed, so anything undone since may not show.</span>
+    <ui-button size="xs" variant="secondary" (activate)="load()">Try again</ui-button>
+  </div>
+}
+@switch (state().kind) {
+  @case ("loading") {
+    <p class="checkpoint__status" role="status">Loading what this checkpoint did…</p>
+  }
+  @case ("error") {
+    <div class="checkpoint__note" role="alert">
+      <span>This checkpoint could not be loaded.</span>
+      <ui-button size="xs" variant="secondary" (activate)="load()">Try again</ui-button>
+    </div>
+  }
+  @case ("missing") {
+    <p class="checkpoint__status">There is no record of this checkpoint. Older checkpoints were not recorded.</p>
+  }
+  @case ("ready") {
+    @for (note of notes(); track note.text) {
+      <div class="checkpoint__note">
+        <span>{{ note.text }}</span>
+        @if (note.running) {
+          <ui-button size="xs" variant="secondary" [loading]="refreshing()" (activate)="load()">Check again</ui-button>
+        }
+      </div>
+    }
+    <section class="checkpoint__section">
+      <h3 class="checkpoint__title">
+        Memories
+        @if (memoryRows().length) {
+          <span class="checkpoint__count">{{ memorySummary() }}</span>
+        }
+      </h3>
+      @if (memoryRows().length) {
+        <app-compaction-memory-list compact [rows]="memoryRows()" [limit]="memoryLimit" (openMemory)="openMemory($event)" />
+      } @else {
+        <p class="checkpoint__status">None saved or changed.</p>
+      }
+    </section>
+    @if (changes().length || unchanged().length) {
+      <section class="checkpoint__section">
+        <h3 class="checkpoint__title">Summary and scratchpad</h3>
+        @if (changes().length) {
+          <app-agent-prompt-changes [changes]="changes()" />
+        }
+        @for (label of unchanged(); track label) {
+          <p class="checkpoint__status">{{ label }}: no change.</p>
+        }
+      </section>
+    }
+    @if (event()?.extraction_log; as log) {
+      <app-extraction-log [log]="log" (openMemory)="openMemory($event)" />
+    }
+  }
+}
+@if (state().kind === "ready" || state().kind === "missing") {
+  <a class="checkpoint__link" routerLink="/memories" [queryParams]="logParams()">{{
+    event() ? "Open the full record" : "Open this thread's compaction log"
+  }}</a>
+}

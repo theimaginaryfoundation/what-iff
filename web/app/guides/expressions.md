@@ -6,7 +6,7 @@ intro: Bring your AI personality to life with images that react in real time: em
 section: getting-started
 order: 30
 editions: [oss, hosted]
-covers: [web/app/src/app/features/personality/detail/personality-expressions-manager.component.ts, web/app/src/app/features/chat/components/expression-candidates-card]
+covers: [web/app/src/app/features/personality/detail/personality-expressions-manager.component.ts, web/app/src/app/features/chat/components/expression-candidates-card, web/app/src/app/features/chat/components/message-avatar]
 ---
 
 ## What Are Expressions?
@@ -16,7 +16,7 @@ Expressions bring your AI personality to life.
 ![A row of expression thumbnails showing different emotional states](images/expressions/image3.png)
 *Each expression pairs an image with a key (or name) and optional guidance about when to use it.*
 
-Every time your personality responds, it chooses the expression that best fits its reply and displays that image alongside the message.
+Every time your personality responds, it chooses the expression that best fits its reply, and that image shows alongside the message.
 
 ![An expression image displayed beside a chat message](images/expressions/image1.png)
 
@@ -25,7 +25,7 @@ You can think of expressions as your personality's face: a small but meaningful 
 Behind the scenes, your personality also *sees*:
 
 - which expression it used last turn (including the actual thumbnail image)
-- the internal rationale for why that expression was chosen.
+- the reason it chose that expression.
 
 That means you can build real emotional continuity and more complex visual “vocabularies” over time, not just one-off emojis.
 
@@ -68,13 +68,15 @@ If you have a **Thinking** expression, it appears while your personality is comp
 
 ### On every response
 
-After composing a reply, **your** personality:
+Once your personality has written a reply, it chooses its face in a separate, quick step, with its own prompt and the conversation in view. It:
 
 1. Looks at the content and tone of what it just said.
 2. Evaluates all available expressions (names and labels).
 3. Picks the expression that best fits.
 
 That expression’s image appears beside the message in the chat window.
+
+Want to know why it chose that face? Point at the picture, or select it with a tap or the keyboard, to see the expression's name, its guidance and your personality's reason. Your personality is reminded of it at the start of its next turn. Reasons on older replies may read like notes about the conversation rather than your personality talking.
 
 Expression selection happens on every turn <!-- slot: cost -->and runs on your **Simple tasks** [background model](providers-and-models.md#background-models)<!-- /slot -->.
 

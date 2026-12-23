@@ -5,7 +5,7 @@ import { of } from 'rxjs';
 import { environment } from '../../../environments/environment';
 import { ChatMessage } from '../../core/models/message.model';
 import { THREAD_ACTIONS, ThreadActions } from '../chat/thread-actions';
-import { FIRST_THREAD_ID, PREVIEW_MODELS, PreviewThread, createPreviewThreads } from './preview-data';
+import { FIRST_THREAD_ID, PREVIEW_MODELS, PreviewThread, createPreviewThreads, previewCheckpoints } from './preview-data';
 
 /**
  * Dev-only stand-in for the API, so the real app screens can be shown with sample threads and no
@@ -86,6 +86,12 @@ function respond(req: HttpRequest<unknown>): unknown {
     if (!id) return page([personality]);
     if (id === personality.id && !child) return personality;
     return [];
+  }
+
+  if (root === 'memory' && id === 'compaction-events') {
+    const message = url.searchParams.get('assistant_message_id');
+    const chat = url.searchParams.get('chat_id');
+    return page(previewCheckpoints().filter(e => (!message || e.assistant_message_id === message) && (!chat || e.chat_id === chat)));
   }
 
   if (root === 'chat') {

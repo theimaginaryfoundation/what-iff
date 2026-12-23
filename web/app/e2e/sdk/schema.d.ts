@@ -8847,11 +8847,17 @@ export interface paths {
         };
         /**
          * List compaction (checkpoint) audit events
-         * @description Returns paginated compaction events, newest first. Each captures a conversation checkpoint: the before/after conversation summary and personality scratchpad (as content-addressed snapshots), the memories loaded into the segment, and every merge/link/create action produced.
+         * @description Returns paginated compaction events, newest first. Each captures a conversation checkpoint: the before/after conversation summary and personality scratchpad (as content-addressed snapshots), the memories loaded into the segment, and every merge/link/create action produced. The filters combine, and only ever narrow the caller's own events.
          */
         get: {
             parameters: {
                 query?: {
+                    /** @description Only checkpoints of this conversation. */
+                    chat_id?: string;
+                    /** @description Only checkpoints that ran with this personality active. */
+                    personality_id?: string;
+                    /** @description Only the checkpoint that ran after this assistant message. Empty when it has no record. */
+                    assistant_message_id?: string;
                     page?: number;
                     limit?: number;
                 };
@@ -8870,6 +8876,15 @@ export interface paths {
                         "application/json": components["schemas"]["PaginatedResponse"] & {
                             results?: components["schemas"]["CompactionEvent"][];
                         };
+                    };
+                };
+                /** @description A filter is not a valid UUID */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
                     };
                 };
                 /** @description Unauthorized */
@@ -19475,7 +19490,7 @@ export interface components {
             generation_expression_image_url?: string;
             /** @description Expression label from the personality slot at load time (short display + when-to-use hint) */
             generation_expression_label?: string | null;
-            /** @description Short classifier rationale for why this expression portrait was chosen */
+            /** @description Short reason this expression portrait was chosen, in the personality's own voice (older ones are in the third person) */
             generation_expression_reasoning?: string | null;
             /** @description Reasoning/thinking text the model reported for this assistant turn (e.g. z.ai GLM thinking blocks, Xiaomi MiMo reasoning_content, OpenAI reasoning summaries and Anthropic thinking when a reasoning effort is selected), joined across the turn's tool rounds. Display-only; never replayed to the model. Omitted when the provider reported none, and on Advanced turns, whose working notes are in agent_run. */
             model_reasoning?: string | null;
