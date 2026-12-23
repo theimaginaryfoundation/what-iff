@@ -88,9 +88,10 @@ type updateAgentJobToolResult struct {
 	Error string `json:"error,omitempty"`
 }
 
-func (a *Agent) updateAgentJobTool(ctx context.Context, chat *models.Chat, args []byte) (string, error) {
+// updateAgentJobTool changes a job through jobs, which holds the turn to its limits on starting jobs.
+func (a *Agent) updateAgentJobTool(ctx context.Context, chat *models.Chat, jobs *datastore.AgentJobTurn, args []byte) (string, error) {
 	u := agentJobUpdater{
-		store: a.ds,
+		store: jobs,
 		parseSchedule: func(ctx context.Context, userID uuid.UUID, input, tz string, now time.Time) (*models.AgentJobSchedulePreview, error) {
 			return schedule.Parse(ctx, a, userID, input, tz, now)
 		},
@@ -219,6 +220,12 @@ func (u *agentJobUpdater) update(ctx context.Context, chat *models.Chat, args []
 	// Apply. A write that fails after others succeeded says what did change.
 	var done []string
 	failWrite := func(field string, err error) (string, error) {
+		if msg := jobWriteRefusal(err); msg != "" {
+			if len(done) > 0 {
+				msg = fmt.Sprintf("updated %s, but %s", strings.Join(done, ", "), msg)
+			}
+			return fail(msg)
+		}
 		u.logger.Error("update_agent_job: write", zap.String("user_id", userID.String()),
 			zap.String("agent_job_id", jobID.String()), zap.String("field", field), zap.Error(err))
 		msg := fmt.Sprintf("could not update %s; try again", field)
@@ -240,12 +247,6 @@ func (u *agentJobUpdater) update(ctx context.Context, chat *models.Chat, args []
 	}
 	if !paramsPatch.IsZero() {
 		if job, err = u.store.UpdateAgentJobParameters(ctx, userID, jobID, paramsPatch); err != nil {
-			if msg := jobParamsToolError(err); msg != "" {
-				if len(done) > 0 {
-					msg = fmt.Sprintf("updated %s, but %s", strings.Join(done, ", "), msg)
-				}
-				return fail(msg)
-			}
 			return failWrite("prompt and parameters", err)
 		}
 		for _, field := range []struct {
@@ -287,13 +288,6 @@ func (u *agentJobUpdater) update(ctx context.Context, chat *models.Chat, args []
 	}
 	if preview != nil {
 		if job, err = u.store.UpdateAgentJobSchedule(ctx, userID, jobID, preview.ScheduleUpdate(scheduleInput)); err != nil {
-			if errors.Is(err, datastore.ErrAgentJobRepeatRunsDone) {
-				msg := err.Error()
-				if len(done) > 0 {
-					msg = fmt.Sprintf("updated %s, but %s", strings.Join(done, ", "), msg)
-				}
-				return fail(msg)
-			}
 			return failWrite("schedule_input", err)
 		}
 		done = append(done, "schedule_input")
@@ -302,12 +296,6 @@ func (u *agentJobUpdater) update(ctx context.Context, chat *models.Chat, args []
 	// schedule reactivates a finished job).
 	if a.Status != nil {
 		if job, err = u.store.UpdateAgentJobStatus(ctx, userID, jobID, status, ""); err != nil {
-			if msg := jobParamsToolError(err); msg != "" {
-				if len(done) > 0 {
-					msg = fmt.Sprintf("updated %s, but %s", strings.Join(done, ", "), msg)
-				}
-				return fail(msg)
-			}
 			return failWrite("status", err)
 		}
 		// A resumed job's next run may have passed while it was paused.

@@ -214,6 +214,11 @@ Application **repository layer** over Ent: CRUD, ownership checks, pagination, v
   `toAgentJobModel` derives `missing_parameters`.
   A backup import keeps parameters that still check out and applies the same status rule.
 - **Agent jobs:** `UpdateAgentJobSchedule` (`agentjob.go`) sets status back to **active** and clears **last_error** when the job was **complete** or **failed** and the new schedule still has a **next_run_at**, so the in-process scheduler (which only schedules **active** jobs) picks it up again.
+- **Agents starting jobs (`agentjob_turn.go`, #475):** `AgentJobsForTurn` returns the `Datastore` with its job writes held to an agent turn's limits: `ErrAgentJobActiveLimit`, `ErrAgentJobRunStartedJob`, `ErrAgentJobTooSoon`.
+  Creating a job and every update that makes one active again (status, schedule, parameter values) check them in the same transaction as the write, with the active count under a per-user advisory lock on Postgres; the plain `Datastore` methods, which the API uses for people, have no limits.
+  A job a run starts first runs at least `minAgentJobRunGap` (the recurring minimum) after the turn first used its jobs, so a job that keeps scheduling its successor runs no more often than a recurring one.
+  A recurring job made active again is held to the same gap by its next run, computed by the `NextRunFunc` the agent passes in (`schedule.NextRunAt`, which this package cannot import).
+  A new job that waits for parameter values is not active, so the active-job cap does not refuse it, but it is still its run's one job.
 - **Agent job run log (`agentjob_runlog.go`, [ADR 0x064](../../docs/adr/0x064-agent-job-run-limit.md)):** `agent_job_runs` has one row per run that started, and is all the per-user run limit counts.
   `ReserveAgentJobRun` checks the limit and logs the run in one transaction, under a per-user advisory lock on Postgres, so concurrent runs cannot share the last slot.
   `LogAgentJobRun` logs a run the limit does not hold back (webhooks), `DiscardAgentJobRun` takes out one the plan refused, and `AgentJobRunsSince` reads a window, oldest first and split by source.

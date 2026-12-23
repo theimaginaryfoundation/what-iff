@@ -301,6 +301,8 @@ func (s *Server) setupRoutes() {
 		ConnectionHTTPClient: listingHTTPClient,
 
 		MCPHTTPClient: mcpHTTPClient,
+
+		MaxActiveAgentJobs: s.config.AgentJobsMaxActive,
 	}
 	if s.config.LLMBackend == "vendor" {
 		// ErrNotConfigured (no PARALLEL_API_KEY) leaves vendor-native search in place; any
