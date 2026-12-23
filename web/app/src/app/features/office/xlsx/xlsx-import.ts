@@ -10,10 +10,12 @@ import { parseChartXml } from './xlsx-chart-xml';
 import {
   ChartSpec,
   DRAWN_NOTICE,
+  GridReader,
   KEPT_FEATURES_NOTICE,
   NOT_EDITABLE_NOTICE,
-  cachedSeries,
   chartDataFor,
+  firstDrawnSeries,
+  hasValues,
 } from '../sheets/charts/chart-spec';
 import { chartSpecsFromPreserved } from './xlsx-chart-save';
 import { XlsxDefinedName, definedNamesToWorkbook, parseDefinedNames } from './xlsx-defined-names';
@@ -135,7 +137,24 @@ function notePreserved(preserved: PreservedParts, fidelity: FidelityCollector): 
   if (preserved.vbaProject) fidelity.warn('Macros are kept in the file but cannot run here');
 }
 
-/** Draws each kept chart from its cached data as a picture at its anchor. */
+/** The imported cells, for a chart whose part holds no values. Rows past the sheet's own are left out. */
+function importedCells(workbook: UniverWorkbook): GridReader {
+  const byName = new Map(Object.values(workbook.sheets).map(s => [s.name, s]));
+  return {
+    values: (name, range) => {
+      const sheet = byName.get(name);
+      if (!sheet) return [];
+      const rows = Math.max(0, Math.min(range.endRow, sheet.rowCount - 1) - range.startRow + 1);
+      const columns = Math.max(0, Math.min(range.endColumn, sheet.columnCount - 1) - range.startColumn + 1);
+      return Array.from({ length: rows }, (_, r) =>
+        Array.from({ length: columns }, (_, c) => sheet.cellData[range.startRow + r]?.[range.startColumn + c]?.v ?? null),
+      );
+    },
+    isRowHidden: (name, row) => byName.get(name)?.rowData[row]?.hd === 1,
+  };
+}
+
+/** Draws each kept chart as a picture at its anchor, from its cached data or, without any, from the cells. */
 function addPreservedCharts(
   workbook: UniverWorkbook,
   preserved: PreservedParts,
@@ -145,6 +164,7 @@ function addPreservedCharts(
   if (!Object.values(preserved.bySheet).some(s => s.drawing?.charts.length)) return;
   const theme = parseThemeColors((excel.model as unknown as { themes?: Record<string, string> }).themes?.['theme1']);
   const drawings = readResourceMap<UniverDrawingsForSheet>(workbook, RESOURCE_DRAWINGS);
+  const cells = importedCells(workbook);
   for (const sheetId of workbook.sheetOrder) {
     const sheet = workbook.sheets[sheetId];
     const entry = preserved.bySheet[sheet.name];
@@ -170,7 +190,17 @@ function addPreservedCharts(
         data = null;
       }
       const spec = specs.find(c => c.id === `chart-${sheetId}-${index}`);
-      if (spec?.editable) data = chartDataFor(spec, cachedSeries(spec), theme);
+      let undrawn = chart.name;
+      if (spec && data) {
+        const series = firstDrawnSeries(spec, cells);
+        if (spec.editable) data = chartDataFor(spec, series, theme);
+        else if (!hasValues(spec.series.map(s => s.cached))) data = { ...chartDataFor(spec, series, theme), type: data.type };
+        // Formulas saved without results: an empty chart would look like missing data.
+        if (!hasValues(series)) {
+          data = null;
+          undrawn = `${spec.title || chart.name}: no saved values to draw`;
+        }
+      }
       const left = colLeft(chart.from.col) + emuToPx(chart.from.colOff);
       const top = rowTop(chart.from.row) + emuToPx(chart.from.rowOff);
       const from = {
@@ -187,7 +217,7 @@ function addPreservedCharts(
         height = emuToPx(chart.size.height);
         to = { ...from, columnOffset: from.columnOffset + width, rowOffset: from.rowOffset + height };
       }
-      const source = data ? chartSvgDataUrl(data, { width, height, background: '#FFFFFF' }) : placeholderSvg(width, height, chart.name);
+      const source = data ? chartSvgDataUrl(data, { width, height, background: '#FFFFFF' }) : placeholderSvg(width, height, undrawn);
       const drawingId = `chart-${sheetId}-${index}`;
       forSheet.data[drawingId] = {
         unitId: workbook.id,

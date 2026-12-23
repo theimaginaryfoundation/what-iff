@@ -444,3 +444,17 @@ export function specFromSelection(id: string, grid: GridReader, sheet: string, r
 export function cachedSeries(spec: ChartSpec): LiveSeries[] {
   return spec.series.map(s => ({ ...s.cached, numericLabels: false }));
 }
+
+export function hasValues(series: readonly CachedSeries[]): boolean {
+  return series.some(s => s.values.some(v => v !== null));
+}
+
+/**
+ * What a chart draws when its workbook opens: its caches, or the cells for a chart without any.
+ * openpyxl, among others, writes only the references. The caches themselves stay as read, so a save
+ * from the editor still fills them.
+ */
+export function firstDrawnSeries(spec: ChartSpec, grid: GridReader): LiveSeries[] {
+  const cached = cachedSeries(spec);
+  return hasValues(cached) ? cached : liveSeries(spec, grid);
+}

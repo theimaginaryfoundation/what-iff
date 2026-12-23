@@ -18,7 +18,9 @@ const MAIN = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
 const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
 
 interface Contents {
-  chart?: boolean;
+  chart?: boolean | string;
+  /** Writes the Revenue cells as formulas without results. */
+  formulas?: boolean;
   image?: 'oneCell' | 'absolute';
   comment?: boolean;
   table?: boolean;
@@ -46,11 +48,15 @@ async function openpyxlWorkbook(contents: Contents): Promise<ArrayBuffer> {
   ]);
   const zip = await JSZip.loadAsync(await wb.xlsx.writeBuffer());
   const edit = async (path: string, from: string, to: string) => zip.file(path, (await zip.file(path)!.async('string')).replace(from, to));
+  if (contents.formulas) {
+    await edit('xl/worksheets/sheet1.xml', '<v>12400</v>', '<f>6200*2</f>');
+    await edit('xl/worksheets/sheet1.xml', '<v>9800</v>', '<f>4900*2</f>');
+  }
   const sheetRels: [string, string, string][] = [];
   let references = '';
   const anchors: string[] = [];
   if (contents.chart) {
-    zip.file('xl/charts/chart1.xml', chartXml);
+    zip.file('xl/charts/chart1.xml', typeof contents.chart === 'string' ? contents.chart : chartXml);
     anchors.push(oneCell(1, 5400000, 2700000, chartFrame));
   }
   if (contents.image) {
@@ -129,6 +135,29 @@ describe('workbooks written by openpyxl', () => {
     const chart = drawingsOf(opened)['chart-sheet-1-0'];
     expect(chart.transform.width).toBeCloseTo(566.93, 1);
     expect(chart.transform.height).toBeCloseTo(283.46, 1);
+  });
+
+  const drawn = (opened: Opened) => decodeURIComponent(drawingsOf(opened)['chart-sheet-1-0'].source);
+  const withoutValues = chartXml.replace(`'Data'!$B$2:$B$3`, `'Data'!$F$2:$F$3`);
+
+  it('draws a chart from the cells, as the file holds no values for it', async () => {
+    // The value axis goes up to the largest cell's round number.
+    expect(drawn(await open(await openpyxlWorkbook({ chart: true })))).toContain('>15k<');
+  });
+
+  it('draws a kind of chart it cannot edit from the cells too', async () => {
+    const svg = drawn(await open(await openpyxlWorkbook({ chart: chartXml.replace(/barChart/g, 'bar3DChart') })));
+    expect(svg).toContain('>15k<');
+  });
+
+  it('leaves out the rows past the end of the sheet when a chart takes a whole column', async () => {
+    const whole = chartXml.replace(`$B$2:$B$3`, `$B$2:$B$1048576`);
+    expect(drawn(await open(await openpyxlWorkbook({ chart: whole })))).toContain('>15k<');
+  });
+
+  it('says a chart has no values rather than drawing it empty', async () => {
+    expect(drawn(await open(await openpyxlWorkbook({ chart: true, formulas: true })))).toContain('Chart 1: no saved values to draw');
+    expect(drawn(await open(await openpyxlWorkbook({ chart: withoutValues })))).toContain('no saved values to draw');
   });
 
   it('saves the chart and its anchor as they were, beside an edited cell', async () => {
