@@ -139,7 +139,7 @@ type mentionResolver struct {
 	names  []string
 	owner  map[string]string
 	limit  int
-	room   int // how many runes the part may still grow by
+	room   int // how many runes the part being read may still grow by; set anew for each part
 	tagged []string
 }
 
@@ -189,7 +189,8 @@ func (r *mentionResolver) line(line string) string {
 }
 
 // write is what stands in the part for m, named there as was: a mention, or plain when m is not
-// to be notified (again). It is was when the part has no room for that.
+// to be notified (again). It is was when the part has no room for that. Room is checked before
+// anything is counted, so a mention that does not fit uses up neither the limit nor m's one tag.
 func (r *mentionResolver) write(m mentionable, plain, was string) string {
 	out := plain
 	tag := !m.quiet && len(r.tagged) < r.limit && !slices.Contains(r.tagged, m.id)
