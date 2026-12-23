@@ -91,6 +91,16 @@ func IsTransient(err error) bool {
 	return !errors.Is(err, context.Canceled) && !errors.Is(err, errFileTooLarge) && !errors.Is(err, errFileHost)
 }
 
+// notTaken reports whether a failed post certainly left no message: Slack said no, or the request
+// never left. After anything else (a timeout, a 5xx) the message may be there.
+func notTaken(err error) bool {
+	var e *Error
+	if errors.As(err, &e) {
+		return e.Code == "ratelimited" || !transientCodes[e.Code]
+	}
+	return relaykit.NeverSent(err)
+}
+
 // API is a small client for the Web API methods the relay uses. Every call is a form POST
 // with the token in the Authorization header, which every method accepts.
 type API struct {
@@ -240,8 +250,9 @@ func (a *API) OpenConnection(ctx context.Context, appToken string) (string, erro
 
 // PostMessage posts text (Slack mrkdwn) to a channel, in a thread when threadTS is set, and
 // returns the new message's ts. Mentions are never parsed from the text (link_names off), and
-// the text is escaped by the caller (ToMrkdwn).
-func (a *API) PostMessage(ctx context.Context, botToken, channel, threadTS, text string) (string, error) {
+// the text is escaped by the caller (ToMrkdwn). key, when set, goes with the message as its
+// metadata, so that FindPosted can tell whether it was posted.
+func (a *API) PostMessage(ctx context.Context, botToken, channel, threadTS, text, key string) (string, error) {
 	params := url.Values{"channel": {channel}, "text": {text}, "link_names": {"false"}}
 	if threadTS != "" {
 		params.Set("thread_ts", threadTS)
@@ -249,10 +260,60 @@ func (a *API) PostMessage(ctx context.Context, botToken, channel, threadTS, text
 	var out struct {
 		TS string `json:"ts"`
 	}
+	if key != "" {
+		raw, err := json.Marshal(map[string]any{"event_type": replyEventType, "event_payload": replyMetadata{Key: key}})
+		if err != nil {
+			return "", err
+		}
+		params.Set("metadata", string(raw))
+	}
 	if err := a.call(ctx, botToken, "chat.postMessage", params, &out); err != nil {
 		return "", err
 	}
 	return out.TS, nil
+}
+
+// replyMetadata is the payload of the message metadata a reply is posted with. Readers of the
+// channel do not see it, but any app in the workspace can: the key is an id that says nothing.
+type replyMetadata struct {
+	Key string `json:"key"`
+}
+
+const replyEventType = "whatiff_reply"
+
+// findPostedSkew allows for this server's clock running ahead of Slack's.
+const findPostedSkew = 2 * time.Minute
+
+// FindPosted looks for the message PostMessage posted under key in channel (in threadTS's
+// thread, when set) since a time, and returns its ts, or "" when there is none.
+func (a *API) FindPosted(ctx context.Context, botToken, channel, threadTS, key string, since time.Time) (string, error) {
+	method := "conversations.history"
+	params := url.Values{"channel": {channel}, "limit": {"100"}, "include_all_metadata": {"true"},
+		"oldest": {strconv.FormatInt(since.Add(-findPostedSkew).Unix(), 10)}}
+	if threadTS != "" {
+		method = "conversations.replies"
+		params.Set("ts", threadTS)
+	}
+	var out struct {
+		Messages []struct {
+			TS       string `json:"ts"`
+			Metadata struct {
+				EventType string `json:"event_type"`
+				// Other apps' payloads can hold anything, so it is read only for our own.
+				EventPayload json.RawMessage `json:"event_payload"`
+			} `json:"metadata"`
+		} `json:"messages"`
+	}
+	if err := a.call(ctx, botToken, method, params, &out); err != nil {
+		return "", err
+	}
+	for _, m := range out.Messages {
+		var meta replyMetadata
+		if m.Metadata.EventType == replyEventType && json.Unmarshal(m.Metadata.EventPayload, &meta) == nil && meta.Key == key {
+			return m.TS, nil
+		}
+	}
+	return "", nil
 }
 
 // AddReaction and RemoveReaction set the bot's emoji reaction on a message.

@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/theimaginaryfoundation/what-iff/ent"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 )
 
@@ -446,6 +447,40 @@ func TestOutboundLinksAreIdempotentPerReply(t *testing.T) {
 	links, err = f.ds.ListDiscordLinksForChat(ctx, f.other, f.chat, 10)
 	require.NoError(t, err)
 	assert.Empty(t, links)
+}
+
+// Two callers (two sends in one process, or two API instances) can both look before either has
+// claimed the reply. The database lets one of them in.
+func TestAnOutboundLinkIsClaimedOnce(t *testing.T) {
+	f := newDiscordFixture(t)
+	ctx := context.Background()
+	bot := f.bot(t)
+	b := f.binding(t, bot.ID, "c1")
+	reply := uuid.New()
+
+	// The other caller gets in after this one has looked and before it inserts.
+	var other *models.DiscordMessageLink
+	raced := false
+	f.ds.dbClient.DiscordMessageLink.Use(func(next ent.Mutator) ent.Mutator {
+		return ent.MutateFunc(func(ctx context.Context, m ent.Mutation) (ent.Value, error) {
+			if !raced {
+				raced = true
+				link, claimed, err := f.ds.StartOutboundDiscordLink(ctx, b.ID, reply, "c1", nil)
+				require.NoError(t, err)
+				require.True(t, claimed)
+				other = link
+			}
+			return next.Mutate(ctx, m)
+		})
+	})
+	link, claimed, err := f.ds.StartOutboundDiscordLink(ctx, b.ID, reply, "c1", nil)
+	require.NoError(t, err)
+	assert.False(t, claimed, "the other caller posts it")
+	assert.Equal(t, other.ID, link.ID)
+
+	_, claimed, err = f.ds.StartOutboundDiscordLink(ctx, f.binding(t, bot.ID, "c2").ID, reply, "c2", nil)
+	require.NoError(t, err)
+	assert.True(t, claimed, "another channel's post of the same reply is its own")
 }
 
 func TestLinksAreFoundByTheirDiscordMessage(t *testing.T) {

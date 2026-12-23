@@ -31,6 +31,9 @@ It talks to Discord through a small `Discord` interface (REST via discordgo), an
   Where the binding has `answer_name`, naming the bot counts as tagging it in both (`Service.trigger`, which `HandleInbound` uses too).
 - **Attachments in (`attachments_in.go`):** fetches files posted with a tag (a batched turn shares one per-message budget) from Discord's CDN only (`CDNFetcher`: HTTPS, an allow-listed host, public addresses checked after DNS on every connection) and saves them through `plugins.AttachmentIngester`.
 - **Outbound (`Service.OnReply`, the reply hook):** posts a reply back to where the tag came from, and to any binding a composer toggle or `post_to_discord` armed (`ConsumeDiscordPendingPosts`); at most once per message and binding, with retries for transient errors.
+  Whoever creates the outbound link sends the reply (`StartOutboundDiscordLink` is the claim), and every part carries the same `nonce` on each attempt with `enforce_nonce` (`postNonce`), so a part whose answer was lost is not posted twice.
+  A failed post that certainly left nothing in Discord (`notTaken`) can be claimed by a later hook, which sends the missing parts; one that may have been taken stays claimed (`relaykit.Unconfirmed`).
+  Narration the app folds away is left out (`relaykit.ReplyText`).
 - **Formatting (`SplitForDiscord`):** 2000-character parts on paragraph and line boundaries, never splitting a code block without closing and reopening it; Markdown tables become code blocks.
   The splitter is `relaykit.SplitText`, shared with the Slack relay.
 - **Tagging (`mentions.go`):** turns `@name` in a reply from the binding's own relay thread into a Discord mention (`resolveMentions`), for the people who spoke to the persona there in the last 7 days (`RecentDiscordSpeakers`) and, where the binding answers bots, the other personas' bots that would answer it (`DiscordPeerBots`).
@@ -82,5 +85,7 @@ It talks to Discord through a small `Discord` interface (REST via discordgo), an
 
 ## Testing
 
+- `post_once_test.go` posts through the real `REST` client to a stand-in for Discord that takes a message and loses the answer (what-iff#694), and races two sends of one reply.
+- `post_again_test.go` fails posts in ways that did and did not leave a message, then runs the hook again.
 - `service_test.go` drives the whole flow against fake `Store`, `Discord` and turn starter; `edits_test.go` covers edits and deletes, and `mentions_test.go` tagging (two personas tagging each other until the guard stops them, too), through the same fakes; `format_test.go`, `trigger_test.go`, `attachments_in_test.go` (including the address checks) and `thread_defaults_test.go` cover the pure parts.
   The DM tests in `service_test.go` cover linking, strangers and unlinked DMs, and a link that cannot be saved.

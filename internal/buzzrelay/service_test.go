@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"slices"
 	"strings"
 	"sync"
@@ -142,8 +143,12 @@ func (f *fakeStore) StartOutboundBuzzLink(_ context.Context, bindingID, msgID uu
 	defer f.mu.Unlock()
 	for _, l := range f.links {
 		if l.Direction == "outbound" && *l.ChatMessageID == msgID {
+			again := l.Status == models.BuzzLinkFailed
+			if again {
+				l.Status = models.BuzzLinkPending
+			}
 			c := *l
-			return &c, false, nil
+			return &c, again, nil
 		}
 	}
 	l := &models.BuzzMessageLink{ID: uuid.New(), BindingID: bindingID, Direction: "outbound", ChatMessageID: &msgID, ThreadRoot: root, ReplyToLinkID: replyTo, Status: models.BuzzLinkPending}
@@ -160,6 +165,9 @@ func (f *fakeStore) FinishOutboundBuzzLink(_ context.Context, id uuid.UUID, ids 
 			l.Status = models.BuzzLinkSent
 			if err != nil {
 				l.Status = models.BuzzLinkFailed
+			}
+			if errors.Is(err, models.ErrPostUnconfirmed) {
+				l.Status = models.BuzzLinkPending
 			}
 		}
 	}
@@ -236,6 +244,10 @@ type fakeRelay struct {
 	// metadata answers channel metadata (kind 39000) queries.
 	metadata []nostr.Event
 	err      error
+	// errs is returned by Publish, one per call, before err (nil lets that call through).
+	errs []error
+	// lost is how many Publish calls take the event but lose the answer.
+	lost     int
 	queryErr error
 	fetches  int
 }
@@ -243,10 +255,27 @@ type fakeRelay struct {
 func (r *fakeRelay) Publish(_ context.Context, _ Endpoint, _ Signer, ev *nostr.Event) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if len(r.errs) > 0 {
+		err := r.errs[0]
+		r.errs = r.errs[1:]
+		if err != nil {
+			return err
+		}
+	}
 	if r.err != nil {
 		return r.err
 	}
+	// A relay keeps one event per id, and says so.
+	for _, had := range r.published {
+		if had.ID == ev.ID {
+			return &RejectedError{Reason: "duplicate: already have this event"}
+		}
+	}
 	r.published = append(r.published, *ev)
+	if r.lost > 0 {
+		r.lost--
+		return ErrUnreachable
+	}
 	return nil
 }
 
@@ -937,4 +966,82 @@ func TestARenamedChannelIsRecordedOnTheBinding(t *testing.T) {
 			h.store.mu.Unlock()
 		})
 	}
+}
+
+// A post that certainly left nothing in the channel is posted by the next call, once. One the relay
+// may have taken is not: it would be signed again, as a second message.
+func TestAFailedReplyIsPostedByALaterCall(t *testing.T) {
+	refused := fmt.Errorf("%w: %w", ErrUnreachable, &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("connection refused")})
+	limited := fmt.Errorf("%w: %w", ErrUnreachable, errRateLimited)
+	for name, tt := range map[string]struct {
+		errs  []error
+		again bool
+	}{
+		"no connection":             {[]error{refused, refused, refused}, true},
+		"refused":                   {[]error{&RejectedError{Reason: "invalid: x"}}, true},
+		"rate limited":              {[]error{limited, limited, limited}, true},
+		"no answer":                 {[]error{ErrUnreachable, ErrUnreachable, ErrUnreachable}, false},
+		"no answer, then a refusal": {[]error{ErrUnreachable, &RejectedError{Reason: "invalid: x"}}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t)
+			replyID := uuid.New()
+			h.store.messages[replyID] = &models.ChatMessage{ID: replyID, Message: "x"}
+			h.relay.errs = tt.errs
+			for range 3 {
+				h.svc.post(h.ctx, h.store.target, replyID, nil, "", nil)
+			}
+			h.store.mu.Lock()
+			defer h.store.mu.Unlock()
+			require.Len(t, h.store.links, 1)
+			if tt.again {
+				assert.Len(t, h.relay.messages(), 1)
+				assert.Equal(t, models.BuzzLinkSent, h.store.links[0].Status)
+			} else {
+				assert.Empty(t, h.relay.messages())
+				assert.Equal(t, models.BuzzLinkPending, h.store.links[0].Status)
+			}
+		})
+	}
+}
+
+// The parts that went out are not sent again, and the rest goes in the same thread.
+func TestAReplySentPartwayIsFinishedByALaterCall(t *testing.T) {
+	h := newHarness(t)
+	replyID := uuid.New()
+	h.store.messages[replyID] = &models.ChatMessage{ID: replyID, Message: strings.Repeat("a", MaxMessageBytes) + strings.Repeat("b", MaxMessageBytes) + "c"}
+	h.relay.errs = []error{nil, &RejectedError{Reason: "invalid: x"}}
+	h.svc.post(h.ctx, h.store.target, replyID, &ThreadRef{Root: "root", Parent: "root"}, "", nil)
+	require.Len(t, h.relay.messages(), 1)
+	for range 2 { // an armed post, which knows of no thread
+		h.svc.post(h.ctx, h.store.target, replyID, nil, "", nil)
+	}
+	sent := h.relay.messages()
+	require.Len(t, sent, 3)
+	for i, ev := range sent {
+		assert.Equal(t, "abc"[i:i+1], ev.Content[:1])
+		assert.Equal(t, sent[0].Tags, ev.Tags, "the same channel and thread")
+	}
+}
+
+// The relay can take an event and its answer still be lost. The retry sends the same event, so
+// the channel shows the reply once (what-iff#694).
+func TestAPublishWhoseAnswerIsLostIsNotRepeated(t *testing.T) {
+	h := newHarness(t)
+	h.svc.RetryBackoff = 1100 * time.Millisecond // an event signed again would have a later time
+	replyID := uuid.New()
+	notes, answer := "Checking: it opens at nine.\n\n", "It opens at nine."
+	h.store.messages[replyID] = &models.ChatMessage{ID: replyID, Message: notes + answer, FinalRoundOffset: len(notes), PreambleCommentary: true}
+	h.relay.lost = 1
+	h.svc.post(h.ctx, h.store.target, replyID, nil, "", nil)
+	h.svc.post(h.ctx, h.store.target, replyID, nil, "", nil) // claimed already
+
+	sent := h.relay.messages()
+	require.Len(t, sent, 1)
+	assert.Equal(t, answer, sent[0].Content, "narration the app folds away is not posted")
+	h.store.mu.Lock()
+	defer h.store.mu.Unlock()
+	require.Len(t, h.store.links, 1)
+	assert.Equal(t, models.BuzzLinkSent, h.store.links[0].Status)
+	assert.Equal(t, []string{sent[0].ID}, h.store.links[0].PostedEventIDs)
 }

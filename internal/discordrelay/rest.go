@@ -2,6 +2,9 @@ package discordrelay
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -11,6 +14,7 @@ import (
 	"sync"
 
 	"github.com/bwmarrin/discordgo"
+	"github.com/theimaginaryfoundation/what-iff/internal/relaykit"
 )
 
 // Application flags that mean the Message Content intent is enabled (the
@@ -80,8 +84,9 @@ type Discord interface {
 	// Post sends parts in order, the first as a reply to replyTo when set, with
 	// files attached to the last part. It returns the posted message ids (as many
 	// as succeeded, even on error). Nobody is notified but the replied-to author and
-	// the user ids in mentions that a part mentions (<@id>).
-	Post(ctx context.Context, token, channelID, replyTo string, parts []string, files []File, mentions []string) ([]string, error)
+	// the user ids in mentions that a part mentions (<@id>). nonces holds one per part
+	// (postNonce): sending a part again with its nonce returns the message Discord already has.
+	Post(ctx context.Context, token, channelID, replyTo string, parts, nonces []string, files []File, mentions []string) ([]string, error)
 	Typing(ctx context.Context, token, channelID string) error
 	// SetProfile changes the bot's username and/or avatar (a data URI); empty
 	// values are left alone.
@@ -189,7 +194,68 @@ func (r *REST) Channels(ctx context.Context, token, guildID string) ([]Channel, 
 	return out, nil
 }
 
-func (r *REST) Post(ctx context.Context, token, channelID, replyTo string, parts []string, files []File, mentions []string) ([]string, error) {
+// nonceLength keeps a nonce within Discord's 25 characters.
+const nonceLength = 24
+
+// postNonce names one message the relay sends, from what makes it that message (the reply,
+// where it goes, which part it is). It is the same on every attempt and in every process.
+func postNonce(of ...string) string {
+	sum := sha256.Sum256([]byte(strings.Join(of, "\x00")))
+	return hex.EncodeToString(sum[:])[:nonceLength]
+}
+
+// messageSend is discordgo's message with the nonce fields it lacks. With EnforceNonce,
+// Discord answers a nonce the bot used in the past few minutes with the message it already
+// created. An answer can be lost after Discord took the message (a timeout, a 502), and both
+// discordgo and the relay then send again; without this the channel shows the reply twice.
+type messageSend struct {
+	*discordgo.MessageSend
+	Nonce        string `json:"nonce,omitempty"`
+	EnforceNonce bool   `json:"enforce_nonce,omitempty"`
+}
+
+// notTaken reports whether a failed post certainly left no message: Discord said no (a 4xx), or the
+// request never left. After anything else (a timeout, a 5xx) the message may be there.
+func notTaken(err error) bool {
+	var rest *discordgo.RESTError
+	if errors.As(err, &rest) && rest.Response != nil {
+		return rest.Response.StatusCode < http.StatusInternalServerError
+	}
+	return errors.Is(err, ErrInvalidToken) || errors.Is(err, ErrNoAccess) || relaykit.NeverSent(err)
+}
+
+// sendMessage is discordgo's ChannelMessageSendComplex for a messageSend. discordgo's own retry of
+// a 502 is off: it would hide that an earlier try may have been taken, and post retries anyway.
+func sendMessage(ctx context.Context, s *discordgo.Session, channelID string, msg messageSend) (*discordgo.Message, error) {
+	endpoint := discordgo.EndpointChannelMessages(channelID)
+	options := []discordgo.RequestOption{discordgo.WithContext(ctx), discordgo.WithRestRetries(0)}
+	var (
+		body []byte
+		err  error
+	)
+	if len(msg.Files) > 0 {
+		contentType, form, encodeErr := discordgo.MultipartBodyWithJSON(msg, msg.Files)
+		if encodeErr != nil {
+			return nil, encodeErr
+		}
+		body, err = s.RequestRaw(http.MethodPost, endpoint, contentType, form, endpoint, 0, options...)
+	} else {
+		body, err = s.RequestWithBucketID(http.MethodPost, endpoint, msg, endpoint, options...)
+	}
+	if err != nil {
+		return nil, err
+	}
+	var m discordgo.Message
+	if err := json.Unmarshal(body, &m); err != nil {
+		return nil, fmt.Errorf("read discord's answer: %w", err)
+	}
+	return &m, nil
+}
+
+func (r *REST) Post(ctx context.Context, token, channelID, replyTo string, parts, nonces []string, files []File, mentions []string) ([]string, error) {
+	if len(nonces) != len(parts) {
+		return nil, fmt.Errorf("discord post: %d nonces for %d parts", len(nonces), len(parts))
+	}
 	s, err := r.session(token)
 	if err != nil {
 		return nil, err
@@ -208,7 +274,7 @@ func (r *REST) Post(ctx context.Context, token, channelID, replyTo string, parts
 				msg.Files = append(msg.Files, &discordgo.File{Name: f.Name, ContentType: f.ContentType, Reader: f.Reader})
 			}
 		}
-		m, err := s.ChannelMessageSendComplex(channelID, msg, discordgo.WithContext(ctx))
+		m, err := sendMessage(ctx, s, channelID, messageSend{MessageSend: msg, Nonce: nonces[i], EnforceNonce: true})
 		if err != nil {
 			return ids, classify(err)
 		}

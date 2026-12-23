@@ -353,6 +353,8 @@ Application **repository layer** over Ent: CRUD, ownership checks, pagination, v
   A DM thread is never shared, across every relay (`requireThreadFreeFor`, `ErrDiscordDMThreadExclusive`): no Discord, Buzz or Slack binding is created on it or moved to it, and a DM binding needs a thread with no other binding of any relay.
   `LinkDiscordDM` saves a DM binding and the inbound record of the code message in one transaction, so a redelivered code starts no turn.
   Methods taking a userID are owner-scoped; the relay's own (`FindDiscordBindingTarget`, `GetDiscordBindingTarget`, `ListActiveDiscordBotCredentials`, link and pending-post bookkeeping) act for the owner recorded on the bot.
+  `StartOutboundDiscordLink` (and its Slack and Buzz twins) claims the posting of a reply: the link id is derived from the binding and the reply (`outboundLinkID`), so only one caller creates it.
+  A `failed` link can be claimed again by one caller (a conditional update); one finished with `models.ErrPostUnconfirmed` stays `pending`, since the message may have been posted.
   `RecentDiscordSpeakers` and `DiscordPeerBots` list who a reply may tag; the latter crosses accounts, and returns only another bot's Discord id and username.
   `FindInboundDiscordLinkByMessage` and `FindOutboundDiscordLinkByPosted` find what an edited or deleted Discord message was to the relay: a message it took, or part of a reply it posted (a JSON-contains match on `posted_message_ids`, as Buzz does).
   `ChatMessageInChat` tells whether such a message is in the relay chat a binding points at now.

@@ -456,13 +456,22 @@ func (d *Datastore) UpdateDiscordBinding(ctx context.Context, userID, id uuid.UU
 		if err := requireThreadFreeFor(ctx, d.dbClient, *p.ChatID, current.Kind == models.DiscordBindingDM, id); err != nil {
 			return nil, err
 		}
-		if *p.ChatID != current.ChatID && !current.PostWithoutAsking {
-			if err := d.dropToolDiscordPendingPosts(ctx, id, *p.ChatID); err != nil {
-				return nil, err
+	}
+	var updated *models.DiscordBinding
+	err = d.inTx(ctx, func(tx *ent.Tx) error {
+		if withdrawsToolPosts(current.ChatID, p.ChatID, current.PostWithoutAsking, p.PostWithoutAsking) {
+			if err := dropToolDiscordPendingPosts(ctx, tx.Client(), id, *p.ChatID); err != nil {
+				return err
 			}
 		}
+		var err error
+		updated, err = patchDiscordBinding(ctx, tx.Client(), id, p)
+		return err
+	})
+	if err != nil {
+		return nil, err
 	}
-	return d.patchDiscordBinding(ctx, id, p)
+	return updated, nil
 }
 
 // requireThreadFreeFor keeps a Discord DM thread to itself, across every relay (Discord, Buzz,
@@ -503,14 +512,14 @@ func requireThreadFreeFor(ctx context.Context, client *ent.Client, chatID uuid.U
 // later cannot silently re-open the binding.
 func (d *Datastore) WithdrawDiscordBindingAcknowledgement(ctx context.Context, id uuid.UUID) error {
 	off := false
-	_, err := d.patchDiscordBinding(ctx, id, models.DiscordBindingPatch{AllowUnrestricted: &off})
+	_, err := patchDiscordBinding(ctx, d.dbClient, id, models.DiscordBindingPatch{AllowUnrestricted: &off})
 	return err
 }
 
 // SetDiscordBindingStatus records a binding's health from the relay (a channel it
 // can no longer post to, say). An empty lastError clears it.
 func (d *Datastore) SetDiscordBindingStatus(ctx context.Context, id uuid.UUID, status models.DiscordBindingStatus, lastError string) error {
-	_, err := d.patchDiscordBinding(ctx, id, models.DiscordBindingPatch{Status: &status, LastError: &lastError})
+	_, err := patchDiscordBinding(ctx, d.dbClient, id, models.DiscordBindingPatch{Status: &status, LastError: &lastError})
 	return err
 }
 
@@ -540,8 +549,8 @@ func (d *Datastore) TouchDiscordBinding(ctx context.Context, id uuid.UUID) error
 	return d.dbClient.DiscordBinding.UpdateOneID(id).SetLastActivityAt(time.Now()).Exec(ctx)
 }
 
-func (d *Datastore) patchDiscordBinding(ctx context.Context, id uuid.UUID, p models.DiscordBindingPatch) (*models.DiscordBinding, error) {
-	upd := d.dbClient.DiscordBinding.UpdateOneID(id)
+func patchDiscordBinding(ctx context.Context, client *ent.Client, id uuid.UUID, p models.DiscordBindingPatch) (*models.DiscordBinding, error) {
+	upd := client.DiscordBinding.UpdateOneID(id)
 	if p.ChatID != nil {
 		upd.SetChatID(*p.ChatID)
 	}
@@ -873,9 +882,11 @@ func (d *Datastore) DiscordPeerBots(ctx context.Context, bindingID uuid.UUID) ([
 	return out, nil
 }
 
-// StartOutboundDiscordLink records that a reply is being posted to a binding. If
-// it was already recorded (a retried hook), the existing link is returned with
-// created false, and the caller posts only if it is not yet sent.
+// StartOutboundDiscordLink claims the posting of a reply to a binding: only the caller told true
+// posts it. The link's id is derived from the two (outboundLinkID), so of two callers at the same
+// moment, in one process or two, the database lets one in. A claimed reply is returned with false,
+// unless its post failed: then one caller may claim it again, and carries on after the parts the
+// link says went out.
 func (d *Datastore) StartOutboundDiscordLink(ctx context.Context, bindingID, chatMessageID uuid.UUID, channelID string, replyTo *uuid.UUID) (*models.DiscordMessageLink, bool, error) {
 	existing, err := d.dbClient.DiscordMessageLink.Query().
 		Where(
@@ -885,12 +896,26 @@ func (d *Datastore) StartOutboundDiscordLink(ctx context.Context, bindingID, cha
 		).
 		First(ctx)
 	if err == nil {
-		return discordLinkModel(existing, bindingID), false, nil
+		if existing.Status != discordmessagelink.StatusFailed {
+			return discordLinkModel(existing, bindingID), false, nil
+		}
+		// The update matches the link only as it was read, so of two callers one changes it.
+		n, err := d.dbClient.DiscordMessageLink.Update().
+			Where(discordmessagelink.ID(existing.ID), discordmessagelink.StatusEQ(discordmessagelink.StatusFailed), discordmessagelink.Attempts(existing.Attempts)).
+			SetStatus(discordmessagelink.StatusPending).
+			ClearError().
+			Save(ctx)
+		if err != nil {
+			return nil, false, fmt.Errorf("claim failed outbound discord link: %w", err)
+		}
+		existing.Status, existing.Error = discordmessagelink.StatusPending, nil
+		return discordLinkModel(existing, bindingID), n == 1, nil
 	}
 	if !ent.IsNotFound(err) {
 		return nil, false, fmt.Errorf("find outbound discord link: %w", err)
 	}
 	create := d.dbClient.DiscordMessageLink.Create().
+		SetID(outboundLinkID(bindingID, chatMessageID)).
 		SetBindingID(bindingID).
 		SetDirection(discordmessagelink.DirectionOutbound).
 		SetChatMessageID(chatMessageID).
@@ -900,6 +925,12 @@ func (d *Datastore) StartOutboundDiscordLink(ctx context.Context, bindingID, cha
 		create.SetReplyToLinkID(*replyTo)
 	}
 	row, err := create.Save(ctx)
+	if ent.IsConstraintError(err) {
+		// Claimed since the lookup above (or the binding is gone, and there is no link).
+		if claimed, gerr := d.dbClient.DiscordMessageLink.Get(ctx, outboundLinkID(bindingID, chatMessageID)); gerr == nil {
+			return discordLinkModel(claimed, bindingID), false, nil
+		}
+	}
 	if err != nil {
 		return nil, false, fmt.Errorf("start outbound discord link: %w", err)
 	}
@@ -911,10 +942,13 @@ func (d *Datastore) FinishOutboundDiscordLink(ctx context.Context, linkID uuid.U
 	upd := d.dbClient.DiscordMessageLink.UpdateOneID(linkID).
 		AddAttempts(1).
 		SetPostedMessageIds(nonNilStrings(postedIDs))
-	if postErr != nil {
-		upd.SetStatus(discordmessagelink.StatusFailed).SetError(postErr.Error())
-	} else {
+	switch {
+	case postErr == nil:
 		upd.SetStatus(discordmessagelink.StatusSent).ClearError()
+	case errors.Is(postErr, models.ErrPostUnconfirmed):
+		upd.SetError(postErr.Error()) // still pending: nobody may claim it again
+	default:
+		upd.SetStatus(discordmessagelink.StatusFailed).SetError(postErr.Error())
 	}
 	return upd.Exec(ctx)
 }
@@ -981,8 +1015,8 @@ func (d *Datastore) ClearDiscordPendingPost(ctx context.Context, userID, binding
 // the thread newChatID. Whether such a post needs the owner's approval depends on the thread the
 // channel belongs to, so what was allowed for the old thread does not carry over. A post from
 // newChatID itself needs none and stays, as do the owner's own composer requests.
-func (d *Datastore) dropToolDiscordPendingPosts(ctx context.Context, bindingID, newChatID uuid.UUID) error {
-	_, err := d.dbClient.DiscordPendingPost.Delete().
+func dropToolDiscordPendingPosts(ctx context.Context, client *ent.Client, bindingID, newChatID uuid.UUID) error {
+	_, err := client.DiscordPendingPost.Delete().
 		Where(
 			discordpendingpost.SourceEQ(discordpendingpost.SourceTool),
 			discordpendingpost.ChatIDNEQ(newChatID),
