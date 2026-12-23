@@ -455,6 +455,9 @@ func (a *Agent) handleEphemeralPrompt(
 		return nil, fmt.Errorf("failed to advance agent job after inference: %w", err)
 	}
 
+	// The prompt was ephemeral, so there is no saved user message to point at.
+	a.fireReplyHook(userID, agentMessage, nil, trackingJob, callPath)
+
 	exprErr := a.applyExpressionPhase(ctx, userID, trackingJob, chatCtx, modelContext, prompt, agentMessage)
 
 	donePostProcess := a.timeTurnStage(ctx, turnStagePostProcess)
@@ -470,9 +473,6 @@ func (a *Agent) handleEphemeralPrompt(
 	if err := a.advanceChatJobStatus(ctx, trackingJob, models.JobStatusComplete); err != nil {
 		return nil, fmt.Errorf("finalize agent job: %w", err)
 	}
-
-	// The prompt was ephemeral, so there is no saved user message to point at.
-	a.fireReplyHook(userID, agentMessage, nil, trackingJob, callPath)
 
 	// Notify the user of this completed reply. Gated to the agent-job path
 	// (callPath) — scheduled/autonomous jobs and webhook background-mode

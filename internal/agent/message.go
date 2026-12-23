@@ -1343,8 +1343,8 @@ func (a *Agent) handleUserMessage(ctx context.Context, chatJob *models.Job, chat
 	return agentMessage, nil
 }
 
-// runUserChatPostInferencePhases runs expression picking, finalizeChat (checkpoints, memories, usage metering),
-// and job completion advances. Call only after persistInferencePhase succeeds; do not call when the job is failed.
+// runUserChatPostInferencePhases tells the reply hooks about the saved reply, then runs expression picking,
+// finalizeChat (checkpoints, memories, usage metering), and job completion advances. Call only after persistInferencePhase succeeds; do not call when the job is failed.
 func (a *Agent) runUserChatPostInferencePhases(
 	ctx context.Context,
 	chatJob *models.Job,
@@ -1365,6 +1365,8 @@ func (a *Agent) runUserChatPostInferencePhases(
 		return
 	}
 
+	a.fireReplyHook(chatJob.UserID, agentMessage, chatMessage, chatJob, userTurnCallPath(chatJob))
+
 	// The caller's per-turn context applied to this turn's reply only: the expression pick and
 	// the checkpoint (scratchpad, memories, summary) never see it, so none of it gets stored.
 	modelContext = modelContext.WithoutTurnContext()
@@ -1381,8 +1383,6 @@ func (a *Agent) runUserChatPostInferencePhases(
 	if err := a.advanceChatJobStatus(ctx, chatJob, models.JobStatusComplete); err != nil {
 		a.logger.Error("failed to finalize job", zap.Error(err))
 	}
-
-	a.fireReplyHook(chatJob.UserID, agentMessage, chatMessage, chatJob, userTurnCallPath(chatJob))
 }
 
 // generateAssistantForMessage runs the provider dispatch and, on success, captures the

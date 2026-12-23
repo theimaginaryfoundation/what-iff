@@ -4,6 +4,10 @@
 // chat service, an archive, an audit log) registers a Hook from an init() and is
 // called once per completed reply.
 //
+// The call comes once the reply is saved, before the turn's follow-up work (the
+// expression pick, chat naming, the checkpoint). A hook can rely on the reply's text
+// and files, but not on its expression, the chat's name or a finished job.
+//
 // Like internal/plugins, the core registers nothing itself. With no hook linked,
 // the default, Fire returns immediately without starting a goroutine.
 //
