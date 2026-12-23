@@ -21797,10 +21797,10 @@ export interface components {
             /** Format: date-time */
             updated_at: string;
         };
-        /** @description The self-notes log of one checkpoint's memory extraction (ADR 0x058): what the extraction loop did, with which tools, which memories it touched, and what it skipped and why. An audit receipt kept on the compaction record, never a memory. Absent on checkpoints from before the log existed, or whose extraction did not run. */
+        /** @description The self-notes log of one checkpoint's memory extraction (ADR 0x058): what the extraction loop did, with which tools, which memories it touched, and what it skipped and why. An audit receipt kept on the compaction record, never a memory. Absent on checkpoints from before the log existed, whose extraction did not run, or whose one-shot extraction filed nothing under an entity page. */
         ExtractionLog: {
             /**
-             * @description loop is the bounded tool loop; single is the one-shot extraction, run when the loop could not start.
+             * @description loop is the bounded tool loop; single is the one-shot extraction, run when the loop is off (the log then holds only page entries) or could not start.
              * @enum {string}
              */
             mode: "loop" | "single";
@@ -21823,17 +21823,25 @@ export interface components {
             finished_at?: string | null;
         };
         ExtractionLogEntry: {
+            /** @description The model call the entry came from; 0 for a page entry. */
             round: number;
             /**
-             * @description tool entries are recorded by the loop itself; the others are the model's own notes.
+             * @description tool entries are recorded by the loop itself; page entries say what happened to one entity page a new memory was filed under; the others are the model's own notes.
              * @enum {string}
              */
-            kind: "tool" | "intent" | "skip" | "note";
+            kind: "tool" | "intent" | "skip" | "note" | "page";
             tool?: string;
             summary: string;
             memory_ids?: string[];
             /** @description A memory's content before an update or archive. */
             before?: string;
+            /** @description For a page entry, the entity page's name. */
+            page?: string;
+            /**
+             * @description For a page entry, what happened to the page; summary is then the fact, or why the page was left as it was.
+             * @enum {string}
+             */
+            page_action?: "created" | "appended" | "unchanged" | "skipped";
             error?: string;
         };
         /** @description Free-trial credit status for a non-subscriber, derived from their tokens.core quota bucket. Values are credits, not messages (the legacy lifetime message counter was replaced by the trial credit bucket), so imported conversations no longer affect the allowance. */

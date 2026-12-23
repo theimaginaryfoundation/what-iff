@@ -77,6 +77,8 @@ type memoryMergeCandidate struct {
 	// Origin is set for new candidates only: the provenance the checkpoint writes with and the
 	// speaker extraction named. Stored memories keep their own origin in the database.
 	Origin models.MemoryOrigin
+	// About is set for new candidates only: the subjects extraction named for the fact.
+	About []string
 }
 
 func dedupeContextMemoryRefs(refs []provider.ContextMemoryRef) []models.ContextMemoryRef {
@@ -218,6 +220,7 @@ func buildMemoryMergeCandidates(modelContext *provider.ModelContext, liveMemorie
 			Confidence: item.Confidence,
 			IsNew:      true,
 			Origin:     item.Origin(),
+			About:      item.About,
 		})
 		for dup := 1; dup < item.BatchDuplicateCount; dup++ {
 			candidates = append(candidates, memoryMergeCandidate{
@@ -591,6 +594,10 @@ type memoryFoldPlan struct {
 	// NewOrigin is the new members' combined origin (models.MergeOrigins); nil when the group has
 	// none.
 	NewOrigin *models.MemoryOrigin
+	// NewAbout is the subjects the new members named, for the entity pages (memory_pages.go).
+	NewAbout []string
+	// NewAboutFacts is how many new members named any, which sets how many pages the fold may touch.
+	NewAboutFacts int
 }
 
 // memoryLinkNewMemberPlan is a freshly-extracted surface in a link cluster (embedding deferred).
@@ -598,6 +605,7 @@ type memoryLinkNewMemberPlan struct {
 	Content    string
 	Confidence models.MemoryConfidence
 	Origin     models.MemoryOrigin
+	About      []string
 }
 
 // memoryLinkPlan is one cross-reference action ready for PersistMemoryLinkGroup.
@@ -642,6 +650,7 @@ func planFoldGroup(group models.MemoryMergeGroupProposal, candidates []memoryMer
 		duplicatesFolded = 1
 	}
 
+	about, aboutFacts := newMemberSubjects(group, candidates)
 	return memoryFoldPlan{
 		Group:            group,
 		SurvivorID:       survivorID,
@@ -650,7 +659,22 @@ func planFoldGroup(group models.MemoryMergeGroupProposal, candidates []memoryMer
 		NeedsEmbedding:   survivorID == nil || survivorMayBeRewritten(group, candidates, *survivorID),
 		SourceMembers:    sourceMembersForGroup(group, candidates),
 		NewOrigin:        newMemberOrigin(group, candidates),
+		NewAbout:         about,
+		NewAboutFacts:    aboutFacts,
 	}, true
+}
+
+// newMemberSubjects is every subject a group's new members named, in order, and how many members
+// named any. Repeats are left in: memorysave de-duplicates by page and applies the cap of three per
+// member.
+func newMemberSubjects(group models.MemoryMergeGroupProposal, candidates []memoryMergeCandidate) (about []string, facts int) {
+	for _, idx := range group.MemberIndices {
+		if idx >= 0 && idx < len(candidates) && candidates[idx].IsNew && len(candidates[idx].About) > 0 {
+			facts++
+			about = append(about, candidates[idx].About...)
+		}
+	}
+	return about, facts
 }
 
 // newMemberOrigin is the combined origin of a group's new members (external if any is, a speaker
@@ -715,6 +739,7 @@ func planLinkGroup(group models.MemoryMergeGroupProposal, candidates []memoryMer
 			Content:    c.Content,
 			Confidence: c.Confidence,
 			Origin:     c.Origin,
+			About:      c.About,
 		})
 	}
 	if len(existingIDs)+len(newMembers) < 2 {

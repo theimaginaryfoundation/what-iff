@@ -158,11 +158,30 @@ func (a *Agent) relayPlatformsForChat(ctx context.Context, userID uuid.UUID, cha
 
 var relayMemoryExtractionSchema = provider.GenerateSchema[models.ExtractedRelayMemoryResponse]()
 
-// memoryExtractionSchemaFor picks the extraction schema: the speaker variant in a Discord
-// relay thread, the default otherwise.
+// checkpointMemoryExtractionSchema asks for each fact's subjects in create_memory's own words.
+var checkpointMemoryExtractionSchema = func() map[string]interface{} {
+	schema := provider.GenerateSchema[models.ExtractedCheckpointMemoryResponse]()
+	memories := schema["properties"].(map[string]interface{})["memories"].(map[string]interface{})
+	fact := memories["items"].(map[string]interface{})["properties"].(map[string]interface{})
+	fact["about"].(map[string]interface{})["description"] = tools.CreateMemoryAboutDescription + " Empty when there are none."
+	return schema
+}()
+
+// filesEntityPages reports whether memories extracted in this chat may go on entity pages: not in a
+// sandboxed chat or a relay thread, whose saves memorysave would refuse anyway, so extraction is
+// not asked for subjects there.
+func (c *chatContext) filesEntityPages() bool {
+	return c != nil && !c.chat.IsSandboxed() && !c.externalMemoryChat()
+}
+
+// memoryExtractionSchemaFor picks the extraction schema: the speaker variant in a relay thread,
+// the one naming each fact's subjects where facts go on entity pages, the default otherwise.
 func memoryExtractionSchemaFor(chatCtx *chatContext) map[string]interface{} {
 	if chatCtx.externalMemoryChat() {
 		return relayMemoryExtractionSchema
+	}
+	if chatCtx.filesEntityPages() {
+		return checkpointMemoryExtractionSchema
 	}
 	return memoryExtractionSchema
 }
@@ -177,6 +196,13 @@ func decodeExtractedMemories(chatCtx *chatContext, raw []byte) ([]models.Extract
 		}
 		return relay.ToExtracted(), nil
 	}
+	if chatCtx.filesEntityPages() {
+		var checkpoint models.ExtractedCheckpointMemoryResponse
+		if err := json.Unmarshal(raw, &checkpoint); err != nil {
+			return nil, err
+		}
+		return checkpoint.ToExtracted(), nil
+	}
 	var out models.ExtractedMemoryResponse
 	if err := json.Unmarshal(raw, &out); err != nil {
 		return nil, err
@@ -188,13 +214,21 @@ func decodeExtractedMemories(chatCtx *chatContext, raw []byte) ([]models.Extract
 // personality name, so create_memory keeps both out of entity pages (ADR 0x059). A lookup that fails
 // leaves its name empty: the save still works, only that name is not recognised.
 func (a *Agent) createMemoryNames(ctx context.Context, chatCtx *chatContext) tools.SaveNames {
+	if chatCtx == nil || chatCtx.chat == nil {
+		return tools.SaveNames{}
+	}
+	return a.saveNames(ctx, chatCtx.userID, chatCtx.chat.PersonalityID)
+}
+
+// saveNames is createMemoryNames for a caller that has the ids: the checkpoint's page filing.
+func (a *Agent) saveNames(ctx context.Context, userID, personalityID uuid.UUID) tools.SaveNames {
 	var names tools.SaveNames
-	if a.ds == nil || chatCtx == nil || chatCtx.chat == nil {
+	if a.ds == nil {
 		return names
 	}
-	if user, err := a.ds.GetUserByID(ctx, chatCtx.userID); err == nil && user != nil {
+	if user, err := a.ds.GetUserByID(ctx, userID); err == nil && user != nil {
 		names.User = a.contextUserName(ctx, user)
 	}
-	names.Assistant = a.resolvePersonalityName(ctx, chatCtx.userID, chatCtx.chat.PersonalityID)
+	names.Assistant = a.resolvePersonalityName(ctx, userID, personalityID)
 	return names
 }

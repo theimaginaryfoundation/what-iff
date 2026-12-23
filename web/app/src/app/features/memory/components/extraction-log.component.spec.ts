@@ -58,6 +58,22 @@ describe('ExtractionLogComponent', () => {
     expect(opened).toEqual(['berlin-id']);
   });
 
+  it('names each entity page a memory went to, with no round', () => {
+    const el = render({
+      ...LOG,
+      mode: 'single',
+      entries: [
+        { round: 0, kind: 'page', page: 'Dana Lee', page_action: 'created', summary: 'Dana Lee moved to Lisbon', memory_ids: ['dana-id'] },
+        { round: 0, kind: 'page', page: 'Garden', page_action: 'skipped', summary: 'the user edits this page by hand' },
+      ],
+    }).nativeElement as HTMLElement;
+    const text = (selector: string) => Array.from(el.querySelectorAll(selector)).map(n => n.textContent?.trim());
+    expect(text('.extraction-entry__label')).toEqual(['New page', 'Page skipped']);
+    expect(text('.extraction-entry__page')).toEqual(['Dana Lee', 'Garden']);
+    expect(text('.extraction-entry__round')).toEqual(['', '']);
+    expect(text('.extraction-entry__summary')[0]).toBe('Dana Lee moved to Lisbon');
+  });
+
   it('says when there was nothing to log', () => {
     const el = render({ ...LOG, entries: [] }).nativeElement as HTMLElement;
     expect(el.querySelector('.extraction-log__empty')).not.toBeNull();

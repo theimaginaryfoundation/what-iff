@@ -71,7 +71,7 @@ Where the scratchpad is a notebook, memories are a filing cabinet. Each memory i
 
 ### How memories get made
 
-- **Automatically.** At each checkpoint, your personality picks out the lasting facts from the conversation and files them. If a fact is already there, it's folded into the existing memory instead of being saved twice.
+- **Automatically.** At each checkpoint, your personality picks out the lasting facts from the conversation and files them. If a fact is already there, it's folded into the existing memory instead of being saved twice. A new fact about a particular person, place or thing also goes on its [entity page](agent-files-and-entities.md#memories-to-pages).
 - **When you ask.** Just say "remember that…" and it saves the memory right then. You'll see a **create memory** step on the reply.
 - **By hand.** Use **Add memory** in a thread's Memories tab, or **Add Memory** in the Memory Manager.
 
@@ -116,6 +116,8 @@ Want your personality to be more careful at checkpoints? Turn on **Check, correc
 - **writes down** what it did and what it chose to skip.
 
 That record appears in the Memory Manager's **Compaction log**, as an **Extraction log** on each checkpoint. Each line says what happened (**Checked**, **Saved**, **Corrected**, **Archived**, **Skipped**, or a **Note**), with **View memory** links where a memory changed. The log is only a record: your personality never reads it as a memory.
+
+Even with this setting off, a checkpoint that puts memories on [entity pages](agent-files-and-entities.md#memories-to-pages) has an **Extraction log** listing each page: **New page**, **Added to**, **No change** (the page already says it), or **Page skipped** with the reason.
 
 To jump straight to a thread's log, use the log button on the thread's Summary bar, or **Compaction log** in the summary window.
 

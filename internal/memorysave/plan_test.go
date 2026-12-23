@@ -80,6 +80,19 @@ func TestPlan_Routing(t *testing.T) {
 			},
 		},
 		{
+			name: "a merge of two facts keeps up to three subjects of each",
+			in:   PlanInput{Content: "Met", Scope: ScopeUser, About: []string{"A", "B", "C", "A", "D", "E", "F", "G"}, Facts: 2},
+			want: []SubjectPlan{
+				{Name: "A", Action: ActionCreate, Body: "- Met"},
+				{Name: "B", Action: ActionCreate, Body: "- Met"},
+				{Name: "C", Action: ActionCreate, Body: "- Met"},
+				{Name: "D", Action: ActionCreate, Body: "- Met"},
+				{Name: "E", Action: ActionCreate, Body: "- Met"},
+				{Name: "F", Action: ActionCreate, Body: "- Met"},
+				{Name: "G", Action: ActionSkip, Reason: ReasonTooMany},
+			},
+		},
+		{
 			name: "invalid name reported, the rest still filed",
 			in:   PlanInput{Content: "Likes jazz", Scope: ScopeUser, About: []string{strings.Repeat("n", 201), "Dana"}},
 			want: []SubjectPlan{

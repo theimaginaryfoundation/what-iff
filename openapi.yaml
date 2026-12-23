@@ -18552,12 +18552,15 @@ components:
         The self-notes log of one checkpoint's memory extraction (ADR 0x058): what the extraction
         loop did, with which tools, which memories it touched, and what it skipped and why. An audit
         receipt kept on the compaction record, never a memory. Absent on checkpoints from before the
-        log existed, or whose extraction did not run.
+        log existed, whose extraction did not run, or whose one-shot extraction filed nothing under
+        an entity page.
       properties:
         mode:
           type: string
           enum: [loop, single]
-          description: loop is the bounded tool loop; single is the one-shot extraction, run when the loop could not start.
+          description: >
+            loop is the bounded tool loop; single is the one-shot extraction, run when the loop is off
+            (the log then holds only page entries) or could not start.
         status:
           type: string
           enum: [running, done, capped, failed]
@@ -18598,10 +18601,13 @@ components:
       properties:
         round:
           type: integer
+          description: The model call the entry came from; 0 for a page entry.
         kind:
           type: string
-          enum: [tool, intent, skip, note]
-          description: tool entries are recorded by the loop itself; the others are the model's own notes.
+          enum: [tool, intent, skip, note, page]
+          description: >
+            tool entries are recorded by the loop itself; page entries say what happened to one entity
+            page a new memory was filed under; the others are the model's own notes.
         tool:
           type: string
         summary:
@@ -18614,6 +18620,13 @@ components:
         before:
           type: string
           description: A memory's content before an update or archive.
+        page:
+          type: string
+          description: For a page entry, the entity page's name.
+        page_action:
+          type: string
+          enum: [created, appended, unchanged, skipped]
+          description: For a page entry, what happened to the page; summary is then the fact, or why the page was left as it was.
         error:
           type: string
       required:
