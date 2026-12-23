@@ -322,3 +322,13 @@ func TestExtractionAsksForSubjectsOnlyWherePagesApply(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{"Dana"}, got[0].About)
 }
+
+// Every way a memory is saved tells the model the same thing about naming subjects.
+func TestAboutIsDescribedOnce(t *testing.T) {
+	require.Equal(t, tools.CreateMemoryToolSpec.Properties["about"], extractionCreatePagedMemorySpec.Properties["about"])
+	schema, err := json.Marshal(checkpointMemoryExtractionSchema)
+	require.NoError(t, err)
+	want, err := json.Marshal(tools.CreateMemoryAboutDescription)
+	require.NoError(t, err)
+	require.Contains(t, string(schema), strings.Trim(string(want), `"`))
+}

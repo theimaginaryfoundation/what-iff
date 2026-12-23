@@ -158,7 +158,14 @@ func (a *Agent) relayPlatformsForChat(ctx context.Context, userID uuid.UUID, cha
 
 var relayMemoryExtractionSchema = provider.GenerateSchema[models.ExtractedRelayMemoryResponse]()
 
-var checkpointMemoryExtractionSchema = provider.GenerateSchema[models.ExtractedCheckpointMemoryResponse]()
+// checkpointMemoryExtractionSchema asks for each fact's subjects in create_memory's own words.
+var checkpointMemoryExtractionSchema = func() map[string]interface{} {
+	schema := provider.GenerateSchema[models.ExtractedCheckpointMemoryResponse]()
+	memories := schema["properties"].(map[string]interface{})["memories"].(map[string]interface{})
+	fact := memories["items"].(map[string]interface{})["properties"].(map[string]interface{})
+	fact["about"].(map[string]interface{})["description"] = tools.CreateMemoryAboutDescription + " Empty when there are none."
+	return schema
+}()
 
 // filesEntityPages reports whether memories extracted in this chat may go on entity pages: not in a
 // sandboxed chat or a relay thread, whose saves memorysave would refuse anyway, so extraction is

@@ -256,11 +256,7 @@ var extractionCreatePagedMemorySpec = func() tools.FunctionToolSpec {
 	for k, v := range extractionCreateMemoryProperties {
 		props[k] = v
 	}
-	props["about"] = map[string]interface{}{
-		"type":        "array",
-		"items":       map[string]interface{}{"type": "string"},
-		"description": "Up to 3 names of the specific people, places, projects or things this memory is about, as you would title a page about each (for example \"Dana Lee\" or \"Project Orchard\"). The fact is also added to each one's page, created if there is none. Never the user or yourself, and not general topics. Leave it out for a Chat memory.",
-	}
+	props["about"] = tools.CreateMemoryAboutProperty
 	return tools.FunctionToolSpec{
 		Name:        extractionCreateMemoryTool,
 		Description: extractionCreateMemoryDescription,
