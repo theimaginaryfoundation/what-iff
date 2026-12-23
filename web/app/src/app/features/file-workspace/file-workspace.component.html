@@ -237,7 +237,8 @@
 </section>
 
 @if (conflictVersion() !== null) {
-  <ui-modal [open]="true" labelledBy="file-workspace-conflict-title" size="sm" (dismiss)="dismissConflict()">
+  <!-- portal: the docked workspace sits in the right panel, whose stacking context is under the chat's rail (#512). -->
+  <ui-modal [open]="true" [portal]="true" labelledBy="file-workspace-conflict-title" size="sm" (dismiss)="dismissConflict()">
     <h2 modal-header id="file-workspace-conflict-title" class="file-workspace__dialog-title">The file changed</h2>
     <p class="file-workspace__dialog-text">
       Someone, or the agent, saved {{ title() }} since you opened it (now version {{ conflictVersion() }}). Reload to see their version and
@@ -254,7 +255,7 @@
 }
 
 @if (saveAsOpen()) {
-  <ui-modal [open]="true" labelledBy="file-workspace-save-as-title" size="sm" (dismiss)="cancelSaveAs()">
+  <ui-modal [open]="true" [portal]="true" labelledBy="file-workspace-save-as-title" size="sm" (dismiss)="cancelSaveAs()">
     <h2 modal-header id="file-workspace-save-as-title" class="file-workspace__dialog-title">Save as a new file</h2>
     <form class="file-workspace__dialog-form" (submit)="$event.preventDefault(); submitSaveAs()">
       <label class="file-workspace__dialog-label">

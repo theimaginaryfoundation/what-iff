@@ -129,7 +129,11 @@
   </div>
 
   <div class="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg p-4 h-fit">
-    <h2 class="inline-flex items-center gap-1 text-sm font-semibold text-gray-900 dark:text-white mb-3">
+    <h2
+      #formHeading
+      tabindex="-1"
+      data-testid="connector-form-heading"
+      class="inline-flex scroll-mt-4 items-center gap-1 text-sm font-semibold text-gray-900 dark:text-white mb-3 outline-none">
       {{ editingServer() ? 'Edit connector' : 'Add connector' }}
       <ui-help-hint label="What is a connector?" heading="Connectors" guide="connectors" guideLabel="Read the connectors guide" align="end">
         A connector links an outside service (an MCP server) so your personalities can use its tools. After saving,

@@ -29,6 +29,10 @@ interface ShownToolGroup extends ToolGroup {
 /** Where the Tools tab remembers which groups are open, across threads and visits. */
 const EXPANDED_GROUPS_KEY = 'whatiff.contextTools.expandedGroups';
 
+/** How the MCP servers list is read: every page, up to a bound that only a runaway answer reaches. */
+const AVAILABLE_SERVERS_PAGE_SIZE = 100;
+const AVAILABLE_SERVERS_MAX_PAGES = 20;
+
 type ToolContextTab = 'available' | 'history';
 
 @Component({
@@ -795,17 +799,35 @@ export class ContextToolsTabComponent implements OnChanges {
     }
     this.mcpLoading.set(true);
     try {
-      const [active, availablePage] = await Promise.all([
+      const [active, available] = await Promise.all([
         firstValueFrom(this.mcpService.listActiveForChat(chatId)),
-        firstValueFrom(this.mcpService.listAvailableForChat(chatId, 1, 20)),
+        this.loadAllAvailable(chatId),
       ]);
+      if (this.chat()?.id !== chatId) return;
       this.connected.set(active ?? []);
-      this.available.set(availablePage.results ?? []);
+      this.available.set(available);
     } catch (error) {
       this.error.set(apiErrorMessage(error, 'Failed to load MCP servers'));
     } finally {
       this.mcpLoading.set(false);
     }
+  }
+
+  /**
+   * Every server the thread could attach, across all of the API's pages. The panel's search filters
+   * this list on the client, so a server left on an unread page could not be found at all (#675).
+   */
+  private async loadAllAvailable(chatId: string): Promise<MCPServer[]> {
+    const byId = new Map<string, MCPServer>();
+    for (let page = 1; page <= AVAILABLE_SERVERS_MAX_PAGES; page++) {
+      const { results, total_count } = await firstValueFrom(
+        this.mcpService.listAvailableForChat(chatId, page, AVAILABLE_SERVERS_PAGE_SIZE),
+      );
+      const before = byId.size;
+      for (const server of results ?? []) byId.set(server.id, server);
+      if (byId.size === before || byId.size >= (total_count ?? 0)) break;
+    }
+    return [...byId.values()];
   }
 }
 

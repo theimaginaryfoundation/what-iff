@@ -39,7 +39,9 @@ import { AsyncPipe } from '@angular/common';
 import { ExpressionGenerateModalComponent } from './expression-generate-modal.component';
 import { HelpHintComponent } from '../../../shared/ui/help-hint/help-hint.component';
 import { TooltipDirective } from '../../../shared/ui/tooltip/tooltip.directive';
-import { ExpandIconComponent } from '../../../shared/ui/icons';
+import { ButtonComponent } from '../../../shared/ui/button/button.component';
+import { ExpandIconComponent, TrashIconComponent } from '../../../shared/ui/icons';
+import { ConfirmationService } from '../../../core/services/confirmation.service';
 import { ProviderKeysService } from '../../../core/services/provider-keys.service';
 import { utilityRoleUnavailableMessage } from '../../../core/utils/utility-role-copy';
 
@@ -65,6 +67,8 @@ import { utilityRoleUnavailableMessage } from '../../../core/utils/utility-role-
     HelpHintComponent,
     TooltipDirective,
     ExpandIconComponent,
+    ButtonComponent,
+    TrashIconComponent,
   ],
   template: `
     <section
@@ -181,7 +185,16 @@ import { utilityRoleUnavailableMessage } from '../../../core/utils/utility-role-
                     No image
                   </div>
                 }
-                <div class="absolute inset-0 flex flex-col items-center justify-center gap-1 bg-black/55 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
+                <!-- Touch screens have no hover to reveal the overlay below, so there a tap on the tile opens
+                     the larger view, which has the same actions (or the picker, when there is no image). -->
+                <button
+                  type="button"
+                  class="absolute inset-0 hidden [@media(hover:none)]:block"
+                  data-testid="expression-slot-tap"
+                  [attr.aria-label]="slotImageUrl(slot) ? 'Open ' + slot.expressionKey : 'Choose an image for ' + slot.expressionKey"
+                  (click)="slotImageUrl(slot) ? openViewer(slot, $event) : onAssign(slot)"
+                ></button>
+                <div class="absolute inset-0 flex flex-col items-center justify-center gap-1 bg-black/55 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:hidden">
                   <button
                     type="button"
                     class="rounded-md border border-border-base bg-(--color-surface-base) px-2 py-1 text-[0.6875rem] font-semibold tracking-wide text-(--color-text-primary)"
@@ -221,11 +234,19 @@ import { utilityRoleUnavailableMessage } from '../../../core/utils/utility-role-
               @if (slot.expressionKey !== 'thinking') {
                 <button
                   type="button"
-                  class="absolute right-1 top-1 rounded bg-black/45 px-1 text-[0.625rem] text-white opacity-0 transition-opacity group-hover:opacity-100"
+                  class="absolute right-1 top-1 rounded bg-black/45 px-1 text-[0.625rem] text-white opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:hidden"
                   [attr.aria-label]="'Remove ' + slot.expressionKey"
                   uiTooltip="Delete this expression"
                   (click)="onRemove(slot)"
                 >✕</button>
+                <!-- Touch: always shown, big enough to hit, and it asks first since a stray tap is easy. -->
+                <button
+                  type="button"
+                  class="absolute right-0 top-0 hidden h-8 w-8 items-center justify-center text-(--color-text-secondary) [@media(hover:none)]:inline-flex"
+                  data-testid="expression-slot-delete-touch"
+                  [attr.aria-label]="'Delete ' + slot.expressionKey"
+                  (click)="confirmRemove(slot)"
+                ><ui-trash-icon [size]="14" /></button>
               }
             </li>
           }
@@ -273,6 +294,17 @@ import { utilityRoleUnavailableMessage } from '../../../core/utils/utility-role-
           />
         }
       }
+      <div modal-footer class="flex flex-wrap justify-end gap-2">
+        @if (viewerSlot(); as slot) {
+          @if (slot.expressionKey !== 'thinking') {
+            <ui-button size="sm" variant="danger" data-testid="expression-viewer-delete" (activate)="confirmRemove(slot)">Delete</ui-button>
+          }
+          @if (slot.imageId) {
+            <ui-button size="sm" variant="secondary" uiTooltip="Remove the image but keep the expression" (activate)="onClear(slot)">Clear image</ui-button>
+          }
+          <ui-button size="sm" variant="secondary" (activate)="replaceFromViewer(slot)">Replace image</ui-button>
+        }
+      </div>
     </ui-modal>
 
     <ui-modal [open]="isCustomKeyOpen()" [labelledBy]="customKeyLabelId" size="sm" (dismiss)="closeCustomKey()">
@@ -438,6 +470,7 @@ export class PersonalityExpressionsManagerComponent implements OnInit {
   private readonly mediaJobs = inject(PersonalityMediaJobService);
   private readonly jobs = inject(JobService);
   private readonly destroyRef = inject(DestroyRef);
+  private readonly confirmation = inject(ConfirmationService);
 
   readonly customKeyLabelId = `expressions-add-key-${randomId()}`;
   readonly galleryLabelId = `expressions-pick-image-${randomId()}`;
@@ -542,18 +575,19 @@ export class PersonalityExpressionsManagerComponent implements OnInit {
   /** Expression key currently open in the larger-size viewer, if any. */
   private readonly viewerKey = signal<string | null>(null);
   private viewerTrigger: HTMLElement | null = null;
+  readonly viewerSlot = computed<MergedExpression | null>(
+    () => this.slots().find(s => s.expressionKey === this.viewerKey()) ?? null,
+  );
 
   /**
    * The slot shown in the larger-size viewer. Derived from the live slots so the image stays tied to its
    * expression (and the viewer closes itself if that slot loses its image or is removed while open).
    */
   readonly viewer = computed<{ key: string; label: string | null; url: string } | null>(() => {
-    const key = this.viewerKey();
-    if (!key) return null;
-    const slot = this.slots().find(s => s.expressionKey === key);
+    const slot = this.viewerSlot();
     if (!slot) return null;
     const url = slot.imageId ? this.imageGallery.getImageUrl(slot.imageId, 'full') : slot.imageUrl;
-    return url ? { key, label: slot.label?.trim() || null, url } : null;
+    return url ? { key: slot.expressionKey, label: slot.label?.trim() || null, url } : null;
   });
 
   openViewer(slot: MergedExpression, event?: Event): void {
@@ -567,6 +601,11 @@ export class PersonalityExpressionsManagerComponent implements OnInit {
     this.viewerTrigger = null;
     // ui-modal restores focus to whatever was focused when it opened; Safari does not focus a clicked button.
     if (trigger?.isConnected) trigger.focus();
+  }
+
+  replaceFromViewer(slot: MergedExpression): void {
+    this.closeViewer();
+    this.onAssign(slot);
   }
 
   slotImageUrl(slot: MergedExpression): string | null {
@@ -602,6 +641,19 @@ export class PersonalityExpressionsManagerComponent implements OnInit {
     this.assignment.clear(this.personalityId(), slot.expressionKey, ctx).subscribe({
       error: err => this.flashError(err?.message ?? 'Failed to clear image.'),
     });
+  }
+
+  /** Deletes after asking, for the places where one press is easy to make by accident (#667). */
+  async confirmRemove(slot: MergedExpression): Promise<void> {
+    const ok = await this.confirmation.confirm({
+      title: 'Delete expression',
+      message: `Delete “${slot.expressionKey}”?${slot.imageId ? ' Its image stays in your gallery.' : ''}`,
+      confirmText: 'Delete',
+      type: 'danger',
+    });
+    if (!ok) return;
+    this.viewerKey.set(null);
+    this.onRemove(slot);
   }
 
   onRemove(slot: MergedExpression): void {

@@ -53,6 +53,8 @@ You can:
 - Delete expressions
 - Add completely new ones
 
+On a computer, move the pointer over an expression to see its buttons. On a phone or tablet, tap the picture to open a larger view with **Delete**, **Clear image** and **Replace image**, or tap the trash icon in its corner to delete it. An empty expression opens the image picker instead.
+
 The defaults are only a starting point. Over time, you can build a mix of emotional states, memes, symbols, and custom art that fits the personality.
 
 ## How Expressions Work
