@@ -54,3 +54,14 @@ func TestUpdatePreferences_UnknownImageVendorIsBadRequest(t *testing.T) {
 	require.Equal(t, http.StatusBadRequest, rr.Code)
 	require.Contains(t, rr.Body.String(), "deepseek")
 }
+
+func TestUpdatePreferences_UnknownDefaultPersonalityIsBadRequest(t *testing.T) {
+	store := &mockUserStore{updatePrefsErr: datastore.ErrPersonalityNotFound}
+	h := NewHandler(store, zap.NewNop(), "test")
+
+	rr := httptest.NewRecorder()
+	h.UpdateUserPreferences(rr, preferencesRequest(http.MethodPut, `{"default_personality_id":"123e4567-e89b-12d3-a456-426614174003"}`))
+
+	require.Equal(t, http.StatusBadRequest, rr.Code)
+	require.Contains(t, rr.Body.String(), "That personality is not available")
+}

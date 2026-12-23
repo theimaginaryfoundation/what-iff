@@ -299,7 +299,7 @@ func TestGenerateExpressionCandidates_ImageStyleNone(t *testing.T) {
 }
 
 // expectCreatePersonalityAttachment mocks CreateFileAttachment for a personality-pinned image
-// (user check, insert, relationship reload, expression-usage lookup) returning attID.
+// (user check, personality check, insert, relationship reload, expression-usage lookup) returning attID.
 func expectCreatePersonalityAttachment(mock sqlmock.Sqlmock, uid, pid, attID uuid.UUID) {
 	expectCreatePersonalityAttachmentWithInsert(mock, uid, pid, attID, nil)
 }
@@ -310,6 +310,7 @@ func expectCreatePersonalityAttachment(mock sqlmock.Sqlmock, uid, pid, attID uui
 func expectCreatePersonalityAttachmentWithInsert(mock sqlmock.Sqlmock, uid, pid, attID uuid.UUID, insertArgs []driver.Value) {
 	mock.ExpectBegin()
 	mock.ExpectQuery("SELECT .* FROM `users`").WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(uid.String()))
+	mock.ExpectQuery("SELECT .* FROM `personalities`").WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(pid.String()))
 	insert := mock.ExpectExec("INSERT INTO `file_attachments`")
 	if insertArgs != nil {
 		insert = insert.WithArgs(insertArgs...)

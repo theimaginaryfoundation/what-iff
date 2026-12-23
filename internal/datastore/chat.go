@@ -160,7 +160,7 @@ func (d *Datastore) CreateChat(ctx context.Context, userID uuid.UUID, chat model
 	userPreferences, err := tx.UserPreference.Query().
 		Where(userpreference.HasUserWith(user.ID(userID))).
 		WithModel().
-		WithPersonality().
+		WithPersonality(ownedBy(userID)).
 		Only(ctx)
 	if err != nil {
 		d.logger.Error(i18n.T1("query.failed", "Entity", "user preferences"), zap.Error(err))
@@ -594,7 +594,7 @@ func (d *Datastore) GetChat(ctx context.Context, userID, id uuid.UUID) (*models.
 	if entChat.Edges.Personality == nil {
 		userPrefs, prefsErr := tx.UserPreference.Query().
 			Where(userpreference.HasUserWith(user.ID(userID))).
-			WithPersonality().
+			WithPersonality(ownedBy(userID)).
 			Only(ctx)
 		if prefsErr == nil && userPrefs.Edges.Personality != nil {
 			_, updateErr := tx.Chat.UpdateOneID(id).
@@ -1009,6 +1009,12 @@ func (d *Datastore) UpdateChat(ctx context.Context, userID uuid.UUID, chat model
 	}
 
 	if chat.PersonalityID != uuid.Nil {
+		if err := ensureUserOwnsPersonality(ctx, tx, userID, chat.PersonalityID); err != nil {
+			if rerr := tx.Rollback(); rerr != nil {
+				d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+			}
+			return nil, err
+		}
 		update.SetPersonalityID(chat.PersonalityID)
 	} else {
 		update.ClearPersonality()
