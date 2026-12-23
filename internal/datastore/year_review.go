@@ -25,6 +25,7 @@ import (
 	entfileattachment "github.com/theimaginaryfoundation/what-iff/ent/fileattachment"
 	entmemory "github.com/theimaginaryfoundation/what-iff/ent/memory"
 	"github.com/theimaginaryfoundation/what-iff/ent/personality"
+	"github.com/theimaginaryfoundation/what-iff/ent/personalityexpression"
 	"github.com/theimaginaryfoundation/what-iff/ent/predicate"
 	"github.com/theimaginaryfoundation/what-iff/ent/slackapp"
 	"github.com/theimaginaryfoundation/what-iff/ent/slackbinding"
@@ -92,7 +93,12 @@ func (d *Datastore) GetYearInReview(ctx context.Context, userID uuid.UUID, year 
 		return nil, err
 	}
 
-	s := summarizeYear(year, loc, counts, yearThreads(chats), yearPersonalityNames(people))
+	names := yearPersonalityNames(people)
+	formerly, err := d.yearFormerNames(ctx, userID, conversation, unknownSpeakers(counts, names))
+	if err != nil {
+		return nil, err
+	}
+	s := summarizeYear(year, loc, counts, yearThreads(chats), names, formerly)
 	if s.review.MessagesSent == 0 && year < thisYear {
 		return nil, ErrYearNotAvailable
 	}
@@ -304,6 +310,48 @@ func (d *Datastore) yearMessageCounts(ctx context.Context, where []predicate.Cha
 		}
 	}
 	return counts, nil
+}
+
+// yearFormerNames says which personality wrote under each of these names, none of which is in use
+// now. A reply stores only the name, but the expression it showed belongs to its personality and
+// survives a rename. A name whose replies showed no expression, or those of two personalities, is
+// left out: those replies are credited to nobody rather than to a guess.
+func (d *Datastore) yearFormerNames(ctx context.Context, userID uuid.UUID, conversation []predicate.ChatMessage, speakers []string) (map[string]uuid.UUID, error) {
+	if len(speakers) == 0 {
+		return nil, nil
+	}
+	var rows []struct {
+		Speaker       string    `sql:"speaker"`
+		PersonalityID uuid.UUID `sql:"personality_id"`
+	}
+	err := d.dbClient.ChatMessage.Query().
+		Where(conversation...).
+		Where(
+			chatmessage.GenerationPersonalityIn(speakers...),
+			chatmessage.HasGenerationExpressionWith(personalityexpression.HasPersonalityWith(personality.HasUserWith(user.ID(userID)))),
+		).
+		Modify(func(s *entsql.Selector) {
+			e := entsql.Dialect(s.Dialect()).Table(personalityexpression.Table).As("shown")
+			s.Join(e).On(s.C(chatmessage.GenerationExpressionColumn), e.C(personalityexpression.FieldID))
+			s.Select(
+				entsql.As(s.C(chatmessage.FieldGenerationPersonality), "speaker"),
+				entsql.As(e.C(personalityexpression.PersonalityColumn), "personality_id"),
+			).Distinct()
+		}).
+		Scan(ctx, &rows)
+	if err != nil {
+		return nil, fmt.Errorf("year in review: former names: %w", err)
+	}
+	out := make(map[string]uuid.UUID, len(rows))
+	for _, r := range rows {
+		key := nameKey(r.Speaker)
+		if id, seen := out[key]; seen && id != r.PersonalityID {
+			out[key] = uuid.Nil
+			continue
+		}
+		out[key] = r.PersonalityID
+	}
+	return out, nil
 }
 
 // fillYearPersonalities adds the names and portraits of the personalities the review lists.

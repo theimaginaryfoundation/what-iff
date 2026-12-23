@@ -108,6 +108,7 @@ To open it, go to **Profile & Settings** and select **Open** next to **Your year
 - Select a day on the calendar to see how many messages it had. With a keyboard, move to the calendar and use the arrow keys. **Read it month by month** gives the same thing as a table.
 - A year is there as soon as you've written a message in it. Before December, this year's page says "so far".
 - Messages count on the day you wrote them, in your own timezone. Imported conversations count on their original dates; ones that came without dates are left out.
+- Each reply counts for the personality that wrote it, even if you've since given the thread to another. If WhatIff can't tell who that was (a personality you've deleted, or sometimes one you've renamed), the reply counts in the totals but not under anyone's name.
 - [Sandboxed threads](sandboxed-threads.md) are included in the numbers, but their names and messages are never shown here. Deleted threads aren't counted.
 
 ## <a id="sharing"></a>Sharing and Backing Up

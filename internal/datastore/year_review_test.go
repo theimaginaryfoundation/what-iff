@@ -353,15 +353,63 @@ func TestYearInReviewCreditsWhoAnswered(t *testing.T) {
 	f.reply(c, "2026-02-02 10:01", "Ivo")
 	f.say(c, "2026-02-03 10:00", "no answer yet")
 	f.say(c, "2026-02-04 10:00", "d")
-	f.reply(c, "2026-02-04 10:01", "A name since changed")
+	f.reply(c, "2026-02-04 10:01", "Someone deleted")
 
 	got := map[string]int{}
 	r := f.review(2026)
 	for _, p := range r.Personalities {
 		got[p.Name] = p.Messages
 	}
-	require.Equal(t, map[string]int{"Wren": 2, "Ivo": 5}, got)
+	require.Equal(t, map[string]int{"Wren": 2, "Ivo": 3}, got, "a turn with someone unknown is nobody's")
 	require.Equal(t, 2, r.PersonalityCount)
+	require.Equal(t, 4, r.MessagesSent, "but still counts in the totals")
+	require.Equal(t, 3, r.MessagesReceived)
+}
+
+func TestYearInReviewCreditsARenamedPersonality(t *testing.T) {
+	f := newYearFixture(t)
+	ctx := context.Background()
+	face := func(p uuid.UUID, key string) func(*ent.ChatMessageCreate) {
+		e, err := f.ds.dbClient.PersonalityExpression.Create().SetPersonalityID(p).SetExpressionKey(key).Save(ctx)
+		require.NoError(t, err)
+		return func(m *ent.ChatMessageCreate) { m.SetGenerationExpressionID(e.ID) }
+	}
+	ivy, wren := f.personality("Ivy"), f.personality("Wren")
+	c := f.thread("Renamed, then given to Wren", "2026-02-01 10:00", with(wren))
+	// Ivy was called Ivo then. Only one of the replies showed an expression, which says so.
+	f.say(c, "2026-02-01 10:00", "a")
+	f.reply(c, "2026-02-01 10:01", "Ivo", face(ivy, "happy"))
+	f.say(c, "2026-02-02 10:00", "b")
+	f.reply(c, "2026-02-02 10:01", "ivo")
+	// Both have been called Sam, so that name says nothing.
+	f.say(c, "2026-02-03 10:00", "c")
+	f.reply(c, "2026-02-03 10:01", "Sam", face(ivy, "sad"))
+	f.reply(c, "2026-02-03 10:02", "Sam", face(wren, "sad"))
+	f.say(c, "2026-02-04 10:00", "d")
+	f.reply(c, "2026-02-04 10:01", "Wren")
+
+	r := f.review(2026)
+	got := map[string]int{}
+	for _, p := range r.Personalities {
+		got[p.Name] = p.Messages
+	}
+	require.Equal(t, map[string]int{"Ivy": 4, "Wren": 2}, got)
+	require.Equal(t, "Ivy", r.FirstMessage.PersonalityName)
+}
+
+func TestYearInReviewCreditsASharedNameToTheThreadsOwn(t *testing.T) {
+	f := newYearFixture(t)
+	f.personality("Ivo")
+	second, wren := f.personality("Ivo"), f.personality("Wren")
+	for _, p := range []uuid.UUID{second, wren} { // the second thread was Ivo's before it was Wren's
+		c := f.thread("Two of a name", "2026-02-01 10:00", with(p))
+		f.say(c, "2026-02-01 10:00", "a")
+		f.reply(c, "2026-02-01 10:01", "Ivo")
+	}
+	r := f.review(2026)
+	require.Len(t, r.Personalities, 1)
+	require.Equal(t, second, r.Personalities[0].ID)
+	require.Equal(t, 2, r.Personalities[0].Messages)
 }
 
 func TestYearInReviewListsFivePersonalities(t *testing.T) {
@@ -472,4 +520,12 @@ func TestYearInReviewCountsMessagesOnPostgres(t *testing.T) {
 	require.Contains(t, query, `CAST(FLOOR(EXTRACT(EPOCH FROM "chat_messages"."sent_at") / 900) AS BIGINT) AS "slot"`)
 	require.Contains(t, query, `GROUP BY "chat_id", "slot", "speaker"`)
 	require.Contains(t, query, `HAVING COUNT(*) > 1 AND MAX(EXTRACT(EPOCH FROM "dated"."sent_at"))`)
+
+	mock.ExpectQuery("").WillReturnRows(sqlmock.NewRows([]string{"speaker", "personality_id"}).AddRow("Ivo", chat.String()))
+	formerly, err := ds.yearFormerNames(context.Background(), uuid.New(), yearConversation(uuid.New(), span, nil), []string{"Ivo"})
+	require.NoError(t, err)
+	require.Equal(t, map[string]uuid.UUID{"ivo": chat}, formerly)
+	require.NotContains(t, query, "`")
+	require.NotContains(t, query, "?")
+	require.Contains(t, query, `SELECT DISTINCT "chat_messages"."generation_personality" AS "speaker", "shown"."personality_expressions" AS "personality_id"`)
 }

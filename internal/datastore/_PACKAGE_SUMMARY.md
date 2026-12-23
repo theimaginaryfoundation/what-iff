@@ -87,6 +87,7 @@ Application **repository layer** over Ent: CRUD, ownership checks, pagination, v
   - "Your year": `year_review.go` answers `GetYearInReview` from one aggregate of messages by thread, 15-minute slot and replying personality, so a long year is never read into memory; 15 minutes is the finest any timezone is offset by.
     `yearConversation` is what counts as conversation: it leaves out superseded and job replies, system and webhook turns, other people's channel messages, branch copies, and imported conversations that came without dates.
     `year_review_summary.go` turns the counts into days, streaks, hours and people in Go, so Postgres and SQLite share it.
+    Replies are credited by the personality name they carry; one no personality has now is looked up through the expressions its replies showed (`yearFormerNames`), and otherwise credited to nobody.
     A sandboxed thread counts, but its name, id and text never leave this file.
   - Personalities & rituals: `personality.go`, `personality_gen_flow.go`, `ritual.go`.
     A personality update replaces the prompt and scratchpad unless `KeepSystemPrompt` / `KeepScratchpad` is set.

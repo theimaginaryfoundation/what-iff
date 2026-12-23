@@ -80,7 +80,10 @@ func (s *yearSummary) firstSpeaker(chat uuid.UUID) uuid.UUID {
 // summarizeYear works the review out from the message counts, in loc. Days, hours and the streak
 // follow what the person wrote, so a reply that arrives on its own does not make a day they talked;
 // threads they never wrote in during the year (one a job reports into, say) are left out entirely.
-func summarizeYear(year int, loc *time.Location, counts []yearMessageCount, threads map[uuid.UUID]yearThread, names map[uuid.UUID]string) *yearSummary {
+//
+// formerly maps the names replies carry that no personality has now to the one that wrote them, where
+// that is known (yearFormerNames).
+func summarizeYear(year int, loc *time.Location, counts []yearMessageCount, threads map[uuid.UUID]yearThread, names map[uuid.UUID]string, formerly map[string]uuid.UUID) *yearSummary {
 	review := &models.YearInReview{Year: year, Timezone: loc.String(), Days: []models.YearDay{}, Personalities: []models.YearPersonality{}}
 	s := &yearSummary{review: review, loc: loc, threads: threads, names: names}
 
@@ -104,7 +107,8 @@ func summarizeYear(year int, loc *time.Location, counts []yearMessageCount, thre
 		}
 		return kept[i].speaker < kept[j].speaker
 	})
-	s.speakers = yearSpeakers(kept, threads, names)
+	by := yearNames{byName: personalitiesByName(names), names: names, formerly: formerly}
+	s.speakers = yearSpeakers(kept, threads, by)
 
 	type day struct{ sent, all int }
 	days := map[string]*day{}
@@ -112,7 +116,6 @@ func summarizeYear(year int, loc *time.Location, counts []yearMessageCount, thre
 	people := map[uuid.UUID]*models.YearPersonality{}
 	wroteTo := map[uuid.UUID]bool{}
 	var weekdays [7]int
-	byName := personalitiesByName(names)
 
 	for _, c := range kept {
 		local := c.start.In(loc)
@@ -139,10 +142,10 @@ func summarizeYear(year int, loc *time.Location, counts []yearMessageCount, thre
 		}
 
 		who := s.speakers[threadSlot{c.chatID, c.start}]
-		if named, ok := byName[nameKey(c.speaker)]; ok && c.sent == 0 {
-			who = named
+		if c.sent == 0 && nameKey(c.speaker) != "" {
+			who = by.find(c.speaker, threads[c.chatID].personality)
 		}
-		if names[who] == "" { // no personality, or one deleted since
+		if names[who] == "" { // no personality, one deleted since, or a name nobody has now
 			continue
 		}
 		p := people[who]
@@ -200,9 +203,8 @@ func summarizeYear(year int, loc *time.Location, counts []yearMessageCount, thre
 
 // yearSpeakers says who the person was talking with in each thread and quarter of an hour: the
 // personality that wrote the most replies there, so a thread that changed hands credits each one,
-// or else the one the thread is set to. Replies carry the name their personality had at the time.
-func yearSpeakers(counts []yearMessageCount, threads map[uuid.UUID]yearThread, names map[uuid.UUID]string) map[threadSlot]uuid.UUID {
-	byName := personalitiesByName(names)
+// or else the one the thread is set to. uuid.Nil when whoever replied cannot be told.
+func yearSpeakers(counts []yearMessageCount, threads map[uuid.UUID]yearThread, by yearNames) map[threadSlot]uuid.UUID {
 	out := make(map[threadSlot]uuid.UUID)
 	most := map[threadSlot]int{}
 	for _, c := range counts {
@@ -210,17 +212,53 @@ func yearSpeakers(counts []yearMessageCount, threads map[uuid.UUID]yearThread, n
 		if _, ok := out[at]; !ok {
 			out[at] = threads[c.chatID].personality
 		}
-		if id, ok := byName[nameKey(c.speaker)]; ok && c.received > most[at] {
-			out[at], most[at] = id, c.received
+		if nameKey(c.speaker) != "" && c.received > most[at] {
+			out[at], most[at] = by.find(c.speaker, threads[c.chatID].personality), c.received
 		}
 	}
 	return out
 }
 
+// yearNames finds who wrote a reply from the name it carries, which is the one their personality had
+// at the time.
+type yearNames struct {
+	names    map[uuid.UUID]string
+	byName   map[string]uuid.UUID
+	formerly map[string]uuid.UUID
+}
+
+// find returns uuid.Nil for a name it cannot place. The thread's own personality (own) is only the
+// answer when it has that name: the thread may have been given to another since the reply.
+func (y yearNames) find(name string, own uuid.UUID) uuid.UUID {
+	key := nameKey(name)
+	if id, ok := y.byName[key]; ok {
+		return id
+	}
+	if nameKey(y.names[own]) == key { // a name two of them share
+		return own
+	}
+	return y.formerly[key]
+}
+
 func nameKey(name string) string { return strings.ToLower(strings.TrimSpace(name)) }
 
-// personalitiesByName finds a personality by its name. A name two of them share finds neither: the
-// thread's own personality is the better guess then.
+// unknownSpeakers lists the names on the replies that no personality has now.
+func unknownSpeakers(counts []yearMessageCount, names map[uuid.UUID]string) []string {
+	have := map[string]bool{"": true}
+	for _, name := range names {
+		have[nameKey(name)] = true
+	}
+	var out []string
+	for _, c := range counts {
+		if c.received > 0 && !have[nameKey(c.speaker)] {
+			have[nameKey(c.speaker)] = true
+			out = append(out, c.speaker)
+		}
+	}
+	return out
+}
+
+// personalitiesByName finds a personality by its name. A name two of them share finds neither.
 func personalitiesByName(names map[uuid.UUID]string) map[string]uuid.UUID {
 	out := make(map[string]uuid.UUID, len(names))
 	shared := map[string]bool{}
