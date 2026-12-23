@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -45,14 +46,27 @@ func TestResolveMentions(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, ids := resolveMentions(tt.in, who, 3)
-			assert.Equal(t, tt.want, got)
+			got, ids := resolveMentions(SplitForDiscord(tt.in), who, 3)
+			assert.Equal(t, SplitForDiscord(tt.want), got)
 			assert.Equal(t, tt.ids, ids)
 		})
 	}
-	got, ids := resolveMentions("@alice", nil, 3)
-	assert.Equal(t, "@alice", got)
+	got, ids := resolveMentions([]string{"@alice"}, nil, 3)
+	assert.Equal(t, []string{"@alice"}, got)
 	assert.Empty(t, ids)
+}
+
+func TestResolveMentionsAcrossParts(t *testing.T) {
+	who := []mentionable{{id: "123456789012345678", name: "alice"}, {id: "2", name: "Magpie"}}
+	full := strings.Repeat("a", MaxMessageRunes-7) + " @alice"
+
+	got, ids := resolveMentions([]string{full, "@alice @Magpie"}, who, 3)
+	assert.Equal(t, []string{full, "<@123456789012345678> <@2>"}, got, "a mention that does not fit stays a name, and may still be made later")
+	assert.Equal(t, []string{"123456789012345678", "2"}, ids)
+
+	got, ids = resolveMentions([]string{"@alice", "@alice @Magpie"}, who, 1)
+	assert.Equal(t, []string{"<@123456789012345678>", "@alice @Magpie"}, got, "one limit for the whole reply")
+	assert.Equal(t, []string{"123456789012345678"}, ids)
 }
 
 func TestAllowedMentionsCoverOnlyTheGivenIDs(t *testing.T) {

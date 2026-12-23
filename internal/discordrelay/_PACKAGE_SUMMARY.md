@@ -49,6 +49,7 @@ It talks to Discord through a small `Discord` interface (REST via discordgo), an
 - **Formatting (`SplitForDiscord`):** 2000-character parts on paragraph and line boundaries, never splitting a code block without closing and reopening it; Markdown tables become code blocks.
   The splitter is `relaykit.SplitText`, shared with the Slack relay.
 - **Tagging (`mentions.go`):** turns `@name` in a reply from the binding's own relay thread into a Discord mention (`resolveMentions`), for the people who spoke to the persona there in the last 7 days (`RecentDiscordSpeakers`) and, where the binding answers bots, the other personas' bots that would answer it (`DiscordPeerBots`).
+  It runs on the parts after `SplitForDiscord`, so who may be tagged never moves a cut: a later claim finishes a half-sent reply by counting its parts.
   `roster` marks who must stay plain text: the author being replied to, anyone the binding's lists exclude, and bots in the last reply the loop guard allows.
 - **New relay thread defaults:** a server-created channel relay thread is a sandbox (`models.ContextScopeSandbox`), and the sandbox brings its own defaults (`models.SandboxDefaultDisabledTools`, applied by `datastore.CreateChat`); the relay keeps no list of its own.
   `RegisterRelayThreadDisabledTool` forwards to `models.RegisterSandboxDefaultDisabledTool` for builds that already call it from an `init()`.

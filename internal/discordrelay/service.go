@@ -473,10 +473,13 @@ func (s *Service) post(ctx context.Context, target models.DiscordBindingTarget, 
 		return
 	}
 	text, mentions := relaykit.ReplyText(reply), []string(nil)
-	if ev.ChatID == b.ChatID && strings.Contains(text, "@") {
-		text, mentions = resolveMentions(text, s.roster(ctx, b, bot.BotUserID, answered, replied), models.DiscordMaxMentions)
-	}
 	parts := SplitForDiscord(text)
+	// A later claim that no longer knows what the reply answers tags nobody: it cannot tell
+	// whether the loop guard would still allow a bot.
+	known := answered != nil || link.ReplyToLinkID == nil
+	if ev.ChatID == b.ChatID && known && strings.Contains(text, "@") {
+		parts, mentions = resolveMentions(parts, s.roster(ctx, b, bot.BotUserID, answered, replied), models.DiscordMaxMentions)
+	}
 	files, skipped := s.loadReplyFiles(ctx, reply)
 	if len(skipped) > 0 {
 		parts = withNote(parts, skippedNote(skipped))
