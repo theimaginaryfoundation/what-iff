@@ -436,6 +436,23 @@ func (d *Datastore) ArchiveAgentEntity(ctx context.Context, userID uuid.UUID, w 
 	return m, nil
 }
 
+// HasArchivedAgentEntity reports whether an archived entity has key, among those a conversation with
+// activePersonalityID would see if it were live. key is normalized here. A user's own delete removes
+// the row, so it leaves nothing for this to find.
+func (d *Datastore) HasArchivedAgentEntity(ctx context.Context, userID, activePersonalityID uuid.UUID, key string) (bool, error) {
+	norm, err := models.NormalizeEntityKey(key)
+	if err != nil {
+		return false, err
+	}
+	pinned := agententity.PinnedPersonalityIDIsNil()
+	if activePersonalityID != uuid.Nil {
+		pinned = agententity.Or(pinned, agententity.PinnedPersonalityIDEQ(activePersonalityID))
+	}
+	return d.dbClient.AgentEntity.Query().
+		Where(agententity.HasOwnerWith(user.ID(userID)), agententity.ArchivedAtNotNil(), agententity.KeyEQ(norm), pinned).
+		Exist(ctx)
+}
+
 // RestoreAgentEntity brings the user's archived entity id back. The restore is the user's, so the
 // agent provenance is cleared. It returns ErrAgentEntityNotFound when id is not an archived entity
 // of the user's, or ErrAgentEntityExists when a live entity in the same scope has taken its name

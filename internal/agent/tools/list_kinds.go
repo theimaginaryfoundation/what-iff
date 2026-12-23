@@ -288,8 +288,7 @@ func (t *ListTool) listJobs(ctx context.Context, chat *models.Chat, a listArgs) 
 	pageNum := clampPage(a.Page)
 	filters := models.AgentJobFilters{}
 	if !a.IncludeCompleted {
-		active := models.AgentJobStatusActive
-		filters.Status = &active
+		filters.Statuses = []models.AgentJobStatus{models.AgentJobStatusActive}
 	}
 	if f, ok := validateNonEmptyString(a.Filter); ok {
 		filters.Query = &f

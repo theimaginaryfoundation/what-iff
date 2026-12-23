@@ -1,10 +1,4 @@
-import {
-  ChangeDetectionStrategy,
-  Component,
-  computed,
-  inject,
-  input,
-} from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, input } from '@angular/core';
 import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 
 import { PersonalityMediaJobService } from '../../../core/services/personality-media-job.service';
@@ -25,8 +19,7 @@ export function mediaJobBannerCopy(
     return null;
   }
 
-  const hint =
-    'This usually takes about a minute. You can leave this page—the job will keep running in the background.';
+  const hint = 'This usually takes about a minute. You can leave this page—the job will keep running in the background.';
 
   if (job.job_type === 'personality_portrait') {
     return {
@@ -36,8 +29,7 @@ export function mediaJobBannerCopy(
   }
 
   const name = job.personality_name?.trim() || 'this personality';
-  const otherPersonality =
-    !!contextPersonalityId && !!job.personality_id && job.personality_id !== contextPersonalityId;
+  const otherPersonality = !!contextPersonalityId && !!job.personality_id && job.personality_id !== contextPersonalityId;
 
   if (job.expression_mode === 'candidates' && job.expression_origin === 'agent') {
     // Started by an agent in a chat: its candidates show on that chat's card.
@@ -95,14 +87,9 @@ export class PersonalityMediaJobBannerComponent {
   private readonly mediaJobs = inject(PersonalityMediaJobService);
   private readonly activeJob = toSignal(this.mediaJobs.activeJob$, { initialValue: null });
 
-  readonly copy = computed(() =>
-    mediaJobBannerCopy(this.activeJob(), this.personalityId()),
-  );
+  readonly copy = computed(() => mediaJobBannerCopy(this.activeJob(), this.personalityId()));
 
   constructor() {
-    this.mediaJobs
-      .refreshActiveJob()
-      .pipe(takeUntilDestroyed())
-      .subscribe();
+    this.mediaJobs.refreshActiveJob().pipe(takeUntilDestroyed()).subscribe();
   }
 }

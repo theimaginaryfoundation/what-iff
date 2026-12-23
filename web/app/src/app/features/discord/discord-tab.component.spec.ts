@@ -25,6 +25,7 @@ const binding: DiscordBinding = {
   id: 'b1',
   bot_id: 'bot1',
   chat_id: 'chat-1',
+  kind: 'channel',
   guild_id: 'g',
   channel_id: 'c',
   guild_name: 'Home',
@@ -33,7 +34,9 @@ const binding: DiscordBinding = {
   allow_user_ids: [],
   deny_user_ids: [],
   answer_agents: false,
+  answer_name: false,
   allow_unrestricted: false,
+  post_without_asking: false,
   status: 'active',
   created_at: '',
   updated_at: '',
@@ -107,8 +110,20 @@ describe('DiscordTabComponent', () => {
     const el = fixture.nativeElement as HTMLElement;
     expect(el.querySelectorAll('[data-testid=discord-bot]').length).toBe(1);
     expect(el.textContent).toContain('as Vix');
-    expect(el.querySelector('a[href^="https://discord.com/oauth2/authorize"]')).toBeTruthy();
+    el.querySelector<HTMLButtonElement>('[data-testid=discord-invite]')!.click();
+    fixture.detectChanges();
+    expect(document.body.querySelector('[data-testid=discord-invite-open]')?.getAttribute('href')).toMatch(
+      /^https:\/\/discord\.com\/oauth2\/authorize/,
+    );
     expect(el.querySelector('[data-testid=discord-binding]')?.textContent).toContain('#general · Home');
+  });
+
+  it('shows the linked DMs in their own section, not among the channels', async () => {
+    const dm: DiscordBinding = { ...binding, id: 'b-dm', chat_id: 'chat-dm', kind: 'dm', guild_id: '', guild_name: '', channel_id: 'dm' };
+    const fixture = await create([binding, dm]);
+    const el = fixture.nativeElement as HTMLElement;
+    expect(el.querySelectorAll('[data-testid=discord-binding]').length).toBe(1);
+    expect(el.querySelector('[data-testid=discord-dm-linked]')).toBeTruthy();
   });
 
   it('shows a bot Discord refused the Message Content intent for, and checks it again', async () => {
@@ -231,6 +246,7 @@ describe('DiscordTabComponent', () => {
         ...binding,
         chat_sandboxed: false,
         allow_unrestricted: false,
+        post_without_asking: false,
         last_error: 'Paused: this thread is not sandboxed',
       };
       const fixture = await create([paused]);
@@ -249,6 +265,7 @@ describe('DiscordTabComponent', () => {
       ['discord-binding-ack', { chat_sandboxed: false, allow_unrestricted: false }, false],
       ['discord-binding-inbound', { inbound_enabled: true }, true],
       ['discord-binding-agents', { answer_agents: true }, true],
+      ['discord-binding-post-without-asking', { post_without_asking: true }, true],
     ] as const)('puts %s back and says why when the save fails', async (testId, fields, saved) => {
       const fixture = await create([{ ...binding, ...fields }]);
       discord['updateBinding'].mockReturnValue(
@@ -270,6 +287,30 @@ describe('DiscordTabComponent', () => {
     });
   });
 
+  it('offers answering to its name only for a bot with Message Content, off until turned on', async () => {
+    const without = await create();
+    expect((without.nativeElement as HTMLElement).querySelector('[data-testid=discord-binding-name]')).toBeNull();
+    TestBed.resetTestingModule();
+
+    const fixture = await create([binding], [{ ...bot, message_content: true }]);
+    const box = (fixture.nativeElement as HTMLElement).querySelector('[data-testid=discord-binding-name]') as HTMLInputElement;
+    expect(box.checked).toBe(false);
+    box.checked = true;
+    box.dispatchEvent(new Event('change'));
+    await settle();
+    expect(discord['updateBinding']).toHaveBeenCalledWith('b1', { answer_name: true });
+  });
+
+  it('re-reads Message Content for a bot that does not have it yet', async () => {
+    const fixture = await create([binding], [{ ...bot, message_content: false }]);
+    const button = (fixture.nativeElement as HTMLElement).querySelector(
+      '[data-testid=discord-bot-check-message-content]',
+    ) as HTMLButtonElement;
+    button.click();
+    await settle();
+    expect(discord['updateBot']).toHaveBeenCalledWith('bot1', { refresh: true });
+  });
+
   it('answers other bots only once the owner turns it on', async () => {
     const fixture = await create();
     const box = (fixture.nativeElement as HTMLElement).querySelector('[data-testid=discord-binding-agents]') as HTMLInputElement;
@@ -278,6 +319,18 @@ describe('DiscordTabComponent', () => {
     box.dispatchEvent(new Event('change'));
     await settle();
     expect(discord['updateBinding']).toHaveBeenCalledWith('b1', { answer_agents: true });
+  });
+
+  it('lets agents post without asking only once the owner turns it on', async () => {
+    const fixture = await create();
+    const box = (fixture.nativeElement as HTMLElement).querySelector(
+      '[data-testid=discord-binding-post-without-asking]',
+    ) as HTMLInputElement;
+    expect(box.checked).toBe(false);
+    box.checked = true;
+    box.dispatchEvent(new Event('change'));
+    await settle();
+    expect(discord['updateBinding']).toHaveBeenCalledWith('b1', { post_without_asking: true });
   });
 
   describe('empty allow list', () => {

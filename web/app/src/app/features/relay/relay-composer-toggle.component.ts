@@ -7,6 +7,7 @@ import { apiErrorMessage } from '../../core/utils/api-error.helpers';
 import { saveCheckbox } from '../../core/utils/checkbox.helpers';
 import { ContextPanelService } from '../chat/services/context-panel.service';
 import { CheckboxComponent } from '../../shared/ui/checkbox/checkbox.component';
+import { ChevDownIconComponent } from '../../shared/ui/icons';
 
 /** The part of a relay binding the composer toggle reads. */
 export interface RelayComposerBinding {
@@ -51,30 +52,59 @@ export interface RelayComposerSource<B extends RelayComposerBinding> {
 @Component({
   selector: 'app-relay-composer-toggle',
   standalone: true,
-  imports: [CheckboxComponent, RouterLink],
+  imports: [CheckboxComponent, ChevDownIconComponent, RouterLink],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @let s = source();
     @if (pausedBindings().length > 0) {
       <p class="paused" role="status" [attr.data-testid]="s.tab + '-paused-note'">
         This thread is no longer sandboxed, so {{ s.platform }} {{ s.triggers }} in
-        @for (b of pausedBindings(); track b.id) {
-          <strong>{{ s.label(b) }}</strong
-          >{{ $last ? '' : ', ' }}
+        @for (b of pausedBindings().slice(0, collapseAbove + 1); track b.id) {
+          <strong>{{ s.label(b) }}</strong>{{ $last ? '' : ', ' }}
         }
-        are paused until you acknowledge it{{ s.pausedRemedy ?? '' }} in
+        {{ pausedBindings().length > collapseAbove + 1 ? 'and ' + (pausedBindings().length - collapseAbove - 1) + ' more ' : '' }}are paused
+        until you acknowledge it{{ s.pausedRemedy ?? '' }} in
         <a [routerLink]="['/integrations']" [queryParams]="{ tab: s.tab }">Integrations → {{ s.platform }}</a
         >.
       </p>
     }
-    @if (bindings().length > 0) {
-      <div class="toggle" [attr.data-testid]="s.tab + '-composer-toggle'">
+    @if (collapsible()) {
+      <button
+        type="button"
+        class="toggle__option toggle__summary"
+        [class.toggle__option--on]="armed().length > 0"
+        [attr.data-testid]="s.tab + '-composer-toggle-summary'"
+        [attr.aria-expanded]="expanded()"
+        [attr.aria-controls]="expanded() ? s.tab + '-composer-toggle-list' : null"
+        (click)="expanded.set(!expanded())"
+      >
+        <span class="toggle__text">
+          @if (armed().length > 0) {
+            Next reply posts to
+            @for (b of armed(); track b.id) {
+              <strong>{{ s.label(b) }}</strong>{{ $last ? '' : ', ' }}
+            }
+            {{ s.toggleSuffix ?? '' }}
+          } @else {
+            Post the next reply to {{ s.platform }}…
+            <span class="toggle__count">{{ bindings().length }} channels</span>
+          }
+        </span>
+        <ui-chev-down-icon class="toggle__chevron" [class.toggle__chevron--open]="expanded()" [size]="14" />
+      </button>
+    }
+    @if (bindings().length > 0 && (!collapsible() || expanded())) {
+      <div
+        class="toggle"
+        [class.toggle--list]="collapsible()"
+        [id]="s.tab + '-composer-toggle-list'"
+        [attr.data-testid]="s.tab + '-composer-toggle'"
+      >
         @for (b of bindings(); track b.id) {
           <label class="toggle__option" [class.toggle__option--on]="pending().has(b.id)" [class.toggle__option--disabled]="saving()">
             <ui-checkbox [checked]="pending().has(b.id)" [disabled]="saving()" (change)="toggle(b, $any($event.target))" />
             <span class="toggle__text"
-              >Post the next reply to <strong>{{ s.label(b) }}</strong
-              >{{ s.toggleSuffix ?? '' }}</span
+              >Post the next reply to <strong>{{ s.label(b) }}</strong>{{ s.toggleSuffix ?? '' }}</span
             >
           </label>
         }
@@ -109,6 +139,28 @@ export interface RelayComposerSource<B extends RelayComposerBinding> {
         flex-wrap: wrap;
         gap: 0.5rem;
         margin-bottom: 0.5rem;
+      }
+      .toggle--list {
+        max-height: 9rem;
+        overflow-y: auto;
+      }
+      .toggle__summary {
+        margin-bottom: 0.5rem;
+        max-width: 100%;
+        text-align: left;
+      }
+      .toggle__summary.toggle__option--on {
+        border-radius: 0.75rem;
+      }
+      .toggle__count {
+        opacity: 0.8;
+      }
+      .toggle__chevron {
+        flex-shrink: 0;
+        transition: transform 120ms ease;
+      }
+      .toggle__chevron--open {
+        transform: rotate(180deg);
       }
       .toggle__option {
         align-items: center;
@@ -161,6 +213,12 @@ export class RelayComposerToggleComponent<B extends RelayComposerBinding> {
     return this.bindings().filter(b => !b.allow_unrestricted);
   });
   readonly pending = signal<ReadonlySet<string>>(new Set());
+  /** Up to this many channels each get their own toggle in view; more fold behind one summary (#625). */
+  readonly collapseAbove = 2;
+  readonly collapsible = computed(() => this.bindings().length > this.collapseAbove);
+  readonly expanded = signal(false);
+  /** Where the next reply will go. The summary names every one, so folding never hides a destination. */
+  readonly armed = computed(() => this.bindings().filter(b => this.pending().has(b.id)));
   readonly saving = signal(false);
   /** Why the last toggle did not save; cleared by the next toggle or a reload of the thread. */
   readonly error = signal<string | null>(null);
@@ -168,10 +226,13 @@ export class RelayComposerToggleComponent<B extends RelayComposerBinding> {
   constructor() {
     // Reload when the thread changes, and when a new reply lands (the server consumes the
     // pending post with that reply, so the toggle resets).
+    let shownChatId: string | null = null;
     effect(() => {
       const chatId = this.contextPanel.activeChatId();
       this.contextPanel.latestBreakdown();
       untracked(() => {
+        if (chatId !== shownChatId) this.expanded.set(false);
+        shownChatId = chatId;
         this.error.set(null);
         void this.load(chatId);
       });

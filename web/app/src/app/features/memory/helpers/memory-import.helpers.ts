@@ -73,10 +73,7 @@ export function buildMemoryImportTemplate(personalities: ReadonlyArray<MemoryImp
 }
 
 /** Parses and validates an import file. Blank rows are skipped. */
-export function parseMemoryImportCsv(
-  text: string,
-  personalities: ReadonlyArray<MemoryImportPersonality>,
-): MemoryImportParseResult {
+export function parseMemoryImportCsv(text: string, personalities: ReadonlyArray<MemoryImportPersonality>): MemoryImportParseResult {
   const records = parseCsv(text);
   const headerIndex = records.findIndex(record => !isBlankRecord(record));
   if (headerIndex < 0) {
@@ -114,14 +111,18 @@ export function parseMemoryImportCsv(
   };
 
   const rows = dataRows.map(({ record, rowNumber }) => {
-    const row = validateRow(rowNumber, {
-      content: cell(record, 'content'),
-      level: cell(record, 'level').toLowerCase(),
-      personality: cell(record, 'personality'),
-      threadId: cell(record, 'thread_id'),
-      confidence: cell(record, 'confidence').toLowerCase(),
-      starred: cell(record, 'starred').toLowerCase(),
-    }, resolvePersonality);
+    const row = validateRow(
+      rowNumber,
+      {
+        content: cell(record, 'content'),
+        level: cell(record, 'level').toLowerCase(),
+        personality: cell(record, 'personality'),
+        threadId: cell(record, 'thread_id'),
+        confidence: cell(record, 'confidence').toLowerCase(),
+        starred: cell(record, 'starred').toLowerCase(),
+      },
+      resolvePersonality,
+    );
 
     if (!row.error) {
       const key = row.content.toLowerCase();

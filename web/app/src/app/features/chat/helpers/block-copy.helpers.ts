@@ -59,7 +59,10 @@ export function addBlockCopyButtons(root: HTMLElement, options: BlockCopyOptions
     const wrapper = document.createElement('div');
     wrapper.className = `${BLOCK_COPY_WRAPPER_CLASS} ${BLOCK_COPY_WRAPPER_CLASS}--${kind}`;
     element.before(wrapper);
-    wrapper.append(element, copyButton(document, kind, () => blockSource(root, kind, element, options.markdown()), options.copy));
+    wrapper.append(
+      element,
+      copyButton(document, kind, () => blockSource(root, kind, element, options.markdown()), options.copy),
+    );
   }
 }
 
@@ -105,8 +108,7 @@ export function tableMarkdownFromDom(table: HTMLTableElement): string {
   const rows = Array.from(table.rows).map(row => Array.from(row.cells).map(cellText));
   if (!rows.length) return '';
   const width = Math.max(...rows.map(row => row.length));
-  const line = (cells: string[]) =>
-    `| ${Array.from({ length: width }, (_, i) => cells[i] ?? '').join(' | ')} |`;
+  const line = (cells: string[]) => `| ${Array.from({ length: width }, (_, i) => cells[i] ?? '').join(' | ')} |`;
   return [line(rows[0]), line(Array<string>(width).fill('---')), ...rows.slice(1).map(line)].join('\n');
 }
 

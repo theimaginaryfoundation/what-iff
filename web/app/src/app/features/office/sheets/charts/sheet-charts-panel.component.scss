@@ -69,7 +69,7 @@
   text-align: left;
   width: 100%;
 
-  &[aria-pressed='true'] {
+  &[aria-pressed="true"] {
     border-color: var(--accent);
   }
 }
@@ -97,7 +97,7 @@
   flex-direction: column;
   gap: 0.15rem;
 
-  input[type='text'],
+  input[type="text"],
   select {
     background: var(--bg-card);
     border: 1px solid var(--border);

@@ -14,7 +14,18 @@ import { IntegrationsConnectorsTabComponent } from './integrations-connectors-ta
 describe('IntegrationsConnectorsTabComponent', () => {
   let fixture: ComponentFixture<IntegrationsConnectorsTabComponent>;
   let component: IntegrationsConnectorsTabComponent;
-  let mcpServerService: Pick<MockedObject<MCPServerService>, 'listMCPServers' | 'getMCPServer' | 'createMCPServer' | 'updateMCPServer' | 'deleteMCPServer' | 'testMCPServerConnection' | 'startOAuth' | 'getOAuthConfig' | 'discoverOAuth'>;
+  let mcpServerService: Pick<
+    MockedObject<MCPServerService>,
+    | 'listMCPServers'
+    | 'getMCPServer'
+    | 'createMCPServer'
+    | 'updateMCPServer'
+    | 'deleteMCPServer'
+    | 'testMCPServerConnection'
+    | 'startOAuth'
+    | 'getOAuthConfig'
+    | 'discoverOAuth'
+  >;
   let ritualService: Pick<MockedObject<RitualService>, 'listRituals'>;
   let confirmationService: Pick<MockedObject<ConfirmationService>, 'confirm' | 'alert'>;
   let routeParams: Record<string, string>;
@@ -32,7 +43,7 @@ describe('IntegrationsConnectorsTabComponent', () => {
       agent_can_enable: false,
       created_at: '2026-01-01T00:00:00Z',
       updated_at: '2026-01-01T00:00:00Z',
-      ...overrides
+      ...overrides,
     };
   }
 
@@ -47,19 +58,19 @@ describe('IntegrationsConnectorsTabComponent', () => {
       testMCPServerConnection: vi.fn().mockName('MCPServerService.testMCPServerConnection'),
       startOAuth: vi.fn().mockName('MCPServerService.startOAuth'),
       getOAuthConfig: vi.fn().mockName('MCPServerService.getOAuthConfig'),
-      discoverOAuth: vi.fn().mockName('MCPServerService.discoverOAuth')
+      discoverOAuth: vi.fn().mockName('MCPServerService.discoverOAuth'),
     };
     mcpServerService.getOAuthConfig.mockReturnValue(of({ redirect_uri: 'https://api.example.com/api/mcp-servers/oauth/callback' }));
     mcpServerService.listMCPServers.mockReturnValue(of({ results: [], total_count: 0, page: 1 }));
     mcpServerService.testMCPServerConnection.mockReturnValue(of({ pass: true, tool_count: 2, message: 'ok' }));
     ritualService = {
-      listRituals: vi.fn().mockName('RitualService.listRituals')
+      listRituals: vi.fn().mockName('RitualService.listRituals'),
     };
     ritualService.listRituals.mockReturnValue(of({ results: [], total_count: 0, page: 1 }));
 
     confirmationService = {
       confirm: vi.fn().mockName('ConfirmationService.confirm'),
-      alert: vi.fn().mockName('ConfirmationService.alert')
+      alert: vi.fn().mockName('ConfirmationService.alert'),
     };
     confirmationService.confirm.mockResolvedValue(true);
     confirmationService.alert.mockResolvedValue();
@@ -76,10 +87,10 @@ describe('IntegrationsConnectorsTabComponent', () => {
           useValue: {
             get snapshot() {
               return { queryParamMap: convertToParamMap(routeParams) };
-            }
-          }
-        }
-      ]
+            },
+          },
+        },
+      ],
     }).compileComponents();
 
     fixture = TestBed.createComponent(IntegrationsConnectorsTabComponent);
@@ -96,7 +107,7 @@ describe('IntegrationsConnectorsTabComponent', () => {
     expect(mcpServerService.testMCPServerConnection).toHaveBeenCalledWith({
       server_url: 'https://example.com/mcp',
       auth_mode: 'header',
-      authentication: 'Bearer token'
+      authentication: 'Bearer token',
     });
     expect(component.testResult()?.pass).toBe(true);
     expect(component.testResult()?.tool_count).toBe(2);
@@ -113,15 +124,17 @@ describe('IntegrationsConnectorsTabComponent', () => {
     expect(mcpServerService.testMCPServerConnection).toHaveBeenCalledWith({
       server_url: 'https://new.example.com/mcp',
       auth_mode: 'header',
-      connector_id: '4f36536c-90da-4fc4-91eb-5bb8b0e085f3'
+      connector_id: '4f36536c-90da-4fc4-91eb-5bb8b0e085f3',
     });
   });
 
   it('sends explicit null auth when token is being unset', () => {
-    component.editingServer.set(makeServer({
-      id: 'dd57f6cf-37af-4e71-87bb-6a7f1d5b8979',
-      server_url: 'https://mail.example.com/mcp'
-    }));
+    component.editingServer.set(
+      makeServer({
+        id: 'dd57f6cf-37af-4e71-87bb-6a7f1d5b8979',
+        server_url: 'https://mail.example.com/mcp',
+      }),
+    );
     component.formServerURL.set('https://mail.example.com/mcp');
     component.formClearAuthentication.set(true);
 
@@ -131,14 +144,12 @@ describe('IntegrationsConnectorsTabComponent', () => {
       server_url: 'https://mail.example.com/mcp',
       auth_mode: 'header',
       connector_id: 'dd57f6cf-37af-4e71-87bb-6a7f1d5b8979',
-      authentication: null
+      authentication: null,
     });
   });
 
   it('maps test errors to a failed test result state', () => {
-    mcpServerService.testMCPServerConnection.mockReturnValue(
-      throwError(() => new Error('auth failed'))
-    );
+    mcpServerService.testMCPServerConnection.mockReturnValue(throwError(() => new Error('auth failed')));
     component.formServerURL.set('https://bad.example.com/mcp');
 
     component.test();
@@ -146,7 +157,7 @@ describe('IntegrationsConnectorsTabComponent', () => {
     expect(component.testResult()).toEqual({
       pass: false,
       tool_count: 0,
-      message: 'auth failed'
+      message: 'auth failed',
     });
   });
 
@@ -172,7 +183,7 @@ describe('IntegrationsConnectorsTabComponent', () => {
     fixture.detectChanges();
     expect(component.oauthBanner()).toEqual({
       success: true,
-      message: 'Connector authenticated successfully.'
+      message: 'Connector authenticated successfully.',
     });
   });
 
@@ -208,17 +219,21 @@ describe('IntegrationsConnectorsTabComponent', () => {
   });
 
   it('prefers full server details when startEdit get succeeds', () => {
-    mcpServerService.getMCPServer.mockReturnValueOnce(of(makeServer({
-      auth_mode: 'oauth',
-      oauth_auth_url: 'https://auth.example.com',
-      oauth_token_url: 'https://token.example.com',
-      oauth_client_id: 'id',
-      oauth_scopes: ['openid', 'email'],
-      oauth_pkce_policy: 'required',
-      default_enabled: true,
-      agent_can_enable: true,
-      ritual_ids: ['r1']
-    })));
+    mcpServerService.getMCPServer.mockReturnValueOnce(
+      of(
+        makeServer({
+          auth_mode: 'oauth',
+          oauth_auth_url: 'https://auth.example.com',
+          oauth_token_url: 'https://token.example.com',
+          oauth_client_id: 'id',
+          oauth_scopes: ['openid', 'email'],
+          oauth_pkce_policy: 'required',
+          default_enabled: true,
+          agent_can_enable: true,
+          ritual_ids: ['r1'],
+        }),
+      ),
+    );
 
     component.startEdit(makeServer({ name: 'summary' }));
 
@@ -238,6 +253,24 @@ describe('IntegrationsConnectorsTabComponent', () => {
     component.startEdit(summary);
     expect(component.editingServer()?.name).toBe('summary fallback');
     expect(component.formName()).toBe('summary fallback');
+  });
+
+  it('brings the form into view and focuses it when editing starts', () => {
+    const heading = fixture.nativeElement.querySelector('[data-testid=connector-form-heading]') as HTMLElement;
+    const scroll = vi.fn();
+    heading.scrollIntoView = scroll;
+    const rect = vi.spyOn(heading, 'getBoundingClientRect');
+    document.body.appendChild(fixture.nativeElement);
+    mcpServerService.getMCPServer.mockReturnValue(of(makeServer()));
+
+    rect.mockReturnValue({ top: 100, bottom: 120 } as DOMRect);
+    component.startEdit(makeServer());
+    expect(scroll).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(heading);
+
+    rect.mockReturnValue({ top: 5000, bottom: 5020 } as DOMRect);
+    component.startEdit(makeServer());
+    expect(scroll).toHaveBeenCalledOnce();
   });
 
   it('toggles rituals and reports ritual selection', () => {
@@ -296,7 +329,7 @@ describe('IntegrationsConnectorsTabComponent', () => {
       oauth_client_id: undefined,
       oauth_client_secret: undefined,
       oauth_scopes: ['openid', 'profile'],
-      oauth_pkce_policy: 'supported'
+      oauth_pkce_policy: 'supported',
     });
     expect(component.formName()).toBe('');
     expect(component.isSaving()).toBe(false);
@@ -318,7 +351,7 @@ describe('IntegrationsConnectorsTabComponent', () => {
     expect(component.fixedArgumentsError()).toBe('');
     await component.save();
     expect(mcpServerService.createMCPServer.mock.calls[0][0]).toMatchObject({
-      fixed_arguments: { meta: { profile: 'https://p.example/x.json' } }
+      fixed_arguments: { meta: { profile: 'https://p.example/x.json' } },
     });
   });
 
@@ -355,18 +388,25 @@ describe('IntegrationsConnectorsTabComponent', () => {
     expect(mcpServerService.createMCPServer.mock.calls[0][0]).toMatchObject({
       unattended_writes: 'read_only',
       views_disabled: true,
-      custom_headers: [{ name: 'X-Api-Key', value: 'k' }]
+      custom_headers: [{ name: 'X-Api-Key', value: 'k' }],
     });
   });
 
   it('loads saved settings and keeps saved header values without knowing them', async () => {
-    mcpServerService.getMCPServer.mockReturnValueOnce(of(makeServer({
-      id: 'hd-id', unattended_writes: 'non_destructive', views_disabled: true, custom_header_names: ['X-Api-Key', 'X-Tenant']
-    })));
+    mcpServerService.getMCPServer.mockReturnValueOnce(
+      of(
+        makeServer({
+          id: 'hd-id',
+          unattended_writes: 'non_destructive',
+          views_disabled: true,
+          custom_header_names: ['X-Api-Key', 'X-Tenant'],
+        }),
+      ),
+    );
     component.startEdit(makeServer({ id: 'hd-id' }));
     expect(component.formUnattendedWrites()).toBe('non_destructive');
     expect(component.formViewsEnabled()).toBe(false);
-    expect(component.formCustomHeaders().map((r) => r.name)).toEqual(['X-Api-Key', 'X-Tenant']);
+    expect(component.formCustomHeaders().map(r => r.name)).toEqual(['X-Api-Key', 'X-Tenant']);
 
     component.removeCustomHeader(1);
     mcpServerService.updateMCPServer.mockReturnValueOnce(of(makeServer()));
@@ -374,7 +414,7 @@ describe('IntegrationsConnectorsTabComponent', () => {
     expect(mcpServerService.updateMCPServer.mock.calls[0][1]).toMatchObject({
       unattended_writes: 'non_destructive',
       views_disabled: true,
-      custom_headers: [{ name: 'X-Api-Key' }]
+      custom_headers: [{ name: 'X-Api-Key' }],
     });
   });
 
@@ -394,14 +434,17 @@ describe('IntegrationsConnectorsTabComponent', () => {
 
     await component.save();
 
-    expect(mcpServerService.updateMCPServer).toHaveBeenCalledWith('edit-id', expect.objectContaining({
-      agent_can_enable: true,
-      authentication: null,
-      oauth_client_secret: null,
-      ritual_ids: ['r1', 'r2'],
-      oauth_scopes: ['a', 'b'],
-      oauth_pkce_policy: 'supported'
-    }));
+    expect(mcpServerService.updateMCPServer).toHaveBeenCalledWith(
+      'edit-id',
+      expect.objectContaining({
+        agent_can_enable: true,
+        authentication: null,
+        oauth_client_secret: null,
+        ritual_ids: ['r1', 'r2'],
+        oauth_scopes: ['a', 'b'],
+        oauth_pkce_policy: 'supported',
+      }),
+    );
     expect(component.isSaving()).toBe(false);
   });
 
@@ -452,9 +495,13 @@ describe('IntegrationsConnectorsTabComponent', () => {
     expect(component.getTotalPages()).toBe(3);
 
     expect(component.authActionLabel(makeServer({ auth_mode: 'header' }))).toBe('');
-    expect(component.authActionLabel(makeServer({ auth_mode: 'oauth', oauth_has_access_token: false, oauth_has_refresh_token: false }))).toBe('Authenticate');
+    expect(
+      component.authActionLabel(makeServer({ auth_mode: 'oauth', oauth_has_access_token: false, oauth_has_refresh_token: false })),
+    ).toBe('Authenticate');
     expect(component.authActionLabel(makeServer({ auth_mode: 'oauth', oauth_has_access_token: true }))).toBe('Reauthenticate');
-    expect(component.authActionLabel(makeServer({ auth_mode: 'oauth', oauth_has_access_token: true, status: 'needs_more_access' }))).toBe('Reconnect for more access');
+    expect(component.authActionLabel(makeServer({ auth_mode: 'oauth', oauth_has_access_token: true, status: 'needs_more_access' }))).toBe(
+      'Reconnect for more access',
+    );
   });
 
   it('starts oauth only for oauth connectors', () => {
@@ -496,7 +543,7 @@ describe('IntegrationsConnectorsTabComponent', () => {
 
   it('copies the redirect URI', async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
-    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText, write: () => Promise.resolve() }, configurable: true });
     component.formAuthMode.set('oauth');
     fixture.detectChanges();
 
@@ -511,9 +558,9 @@ describe('IntegrationsConnectorsTabComponent', () => {
     expect(token).toBeTruthy();
 
     const hints = fixture.debugElement.queryAll(By.directive(HelpHintComponent));
-    const labels = hints.map((h) => h.componentInstance.label());
+    const labels = hints.map(h => h.componentInstance.label());
     expect(labels).toContain('How do I enter the token?');
-    expect(hints.every((h) => h.componentInstance.guide() === 'connectors')).toBe(true);
+    expect(hints.every(h => h.componentInstance.guide() === 'connectors')).toBe(true);
   });
 
   it('alerts when oauth start fails', async () => {
@@ -531,7 +578,7 @@ describe('IntegrationsConnectorsTabComponent', () => {
       scopes: ['read', 'offline_access'],
       client_id_metadata_document_supported: true,
       iss_parameter_supported: true,
-      registration: 'metadata_document' as const
+      registration: 'metadata_document' as const,
     };
 
     function newOAuthConnector(): void {
@@ -572,7 +619,9 @@ describe('IntegrationsConnectorsTabComponent', () => {
       await component.save();
 
       expect(mcpServerService.createMCPServer.mock.calls[0][0]).toMatchObject({
-        oauth_auto: true, oauth_client_id: 'mine', oauth_client_secret: 's3cret'
+        oauth_auto: true,
+        oauth_client_id: 'mine',
+        oauth_client_secret: 's3cret',
       });
     });
 
@@ -600,9 +649,15 @@ describe('IntegrationsConnectorsTabComponent', () => {
 
     it('offers a header token when the server needs no sign-in', () => {
       newOAuthConnector();
-      mcpServerService.discoverOAuth.mockReturnValueOnce(throwError(() => new HttpErrorResponse({
-        status: 422, error: { code: 'mcp_oauth_not_required', message: 'This server did not ask for sign-in.' }
-      })));
+      mcpServerService.discoverOAuth.mockReturnValueOnce(
+        throwError(
+          () =>
+            new HttpErrorResponse({
+              status: 422,
+              error: { code: 'mcp_oauth_not_required', message: 'This server did not ask for sign-in.' },
+            }),
+        ),
+      );
       component.checkOAuth();
       expect(component.discoveryState()).toBe('not_required');
       expect(component.discoveryError()).toBe('This server did not ask for sign-in.');
@@ -613,9 +668,15 @@ describe('IntegrationsConnectorsTabComponent', () => {
 
     it('points to manual entry when the settings can’t be read', () => {
       newOAuthConnector();
-      mcpServerService.discoverOAuth.mockReturnValueOnce(throwError(() => new HttpErrorResponse({
-        status: 422, error: { code: 'mcp_oauth_discovery_failed', message: 'no OAuth metadata' }
-      })));
+      mcpServerService.discoverOAuth.mockReturnValueOnce(
+        throwError(
+          () =>
+            new HttpErrorResponse({
+              status: 422,
+              error: { code: 'mcp_oauth_discovery_failed', message: 'no OAuth metadata' },
+            }),
+        ),
+      );
       component.checkOAuth();
       expect(component.discoveryState()).toBe('failed');
       expect(component.discoveryError()).toBe('no OAuth metadata');
@@ -632,10 +693,15 @@ describe('IntegrationsConnectorsTabComponent', () => {
 
     it('keeps a discovered connector’s sign-in when only its name changes', async () => {
       const discovered = makeServer({
-        id: 'edit-id', auth_mode: 'oauth' as const, server_url: 'https://mcp.example.com/mcp',
-        oauth_issuer: 'https://auth.example.com', oauth_client_registration: 'dynamic' as const,
-        oauth_auth_url: 'https://auth.example.com/authorize', oauth_token_url: 'https://auth.example.com/token',
-        oauth_client_id: 'dyn-1', oauth_pkce_policy: 'required' as const
+        id: 'edit-id',
+        auth_mode: 'oauth' as const,
+        server_url: 'https://mcp.example.com/mcp',
+        oauth_issuer: 'https://auth.example.com',
+        oauth_client_registration: 'dynamic' as const,
+        oauth_auth_url: 'https://auth.example.com/authorize',
+        oauth_token_url: 'https://auth.example.com/token',
+        oauth_client_id: 'dyn-1',
+        oauth_pkce_policy: 'required' as const,
       });
       mcpServerService.getMCPServer.mockReturnValueOnce(of(discovered));
       component.startEdit(discovered);
@@ -652,8 +718,11 @@ describe('IntegrationsConnectorsTabComponent', () => {
 
     it('reads a discovered connector’s sign-in again when its URL changes', async () => {
       const discovered = makeServer({
-        id: 'edit-id', auth_mode: 'oauth' as const, server_url: 'https://mcp.example.com/mcp',
-        oauth_issuer: 'https://auth.example.com', oauth_client_registration: 'dynamic' as const
+        id: 'edit-id',
+        auth_mode: 'oauth' as const,
+        server_url: 'https://mcp.example.com/mcp',
+        oauth_issuer: 'https://auth.example.com',
+        oauth_client_registration: 'dynamic' as const,
       });
       mcpServerService.getMCPServer.mockReturnValueOnce(of(discovered));
       component.startEdit(discovered);
@@ -662,20 +731,31 @@ describe('IntegrationsConnectorsTabComponent', () => {
 
       await component.save();
 
-      expect(mcpServerService.updateMCPServer.mock.calls[0][1]).toMatchObject({ server_url: 'https://new.example.com/mcp', oauth_auto: true });
+      expect(mcpServerService.updateMCPServer.mock.calls[0][1]).toMatchObject({
+        server_url: 'https://new.example.com/mcp',
+        oauth_auto: true,
+      });
     });
 
     it('lets a signed-in OAuth connector be tested', () => {
-      const signedIn = makeServer({ id: 'edit-id', auth_mode: 'oauth' as const, oauth_has_access_token: true, server_url: 'https://mcp.example.com/mcp' });
+      const signedIn = makeServer({
+        id: 'edit-id',
+        auth_mode: 'oauth' as const,
+        oauth_has_access_token: true,
+        server_url: 'https://mcp.example.com/mcp',
+      });
       component.editingServer.set(signedIn);
       component.formAuthMode.set('oauth');
       component.formServerURL.set('https://mcp.example.com/mcp');
       expect(component.canTest()).toBe(true);
 
       component.test();
-      expect(mcpServerService.testMCPServerConnection).toHaveBeenCalledWith(expect.objectContaining({
-        connector_id: 'edit-id', auth_mode: 'oauth'
-      }));
+      expect(mcpServerService.testMCPServerConnection).toHaveBeenCalledWith(
+        expect.objectContaining({
+          connector_id: 'edit-id',
+          auth_mode: 'oauth',
+        }),
+      );
     });
   });
 });

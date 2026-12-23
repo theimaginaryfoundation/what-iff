@@ -1,4 +1,3 @@
-
 import { ChangeDetectionStrategy, Component, DestroyRef, OnInit, effect, inject, input, output, signal } from '@angular/core';
 import { NgTemplateOutlet } from '@angular/common';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
@@ -94,12 +93,17 @@ function parseImportCount(value: unknown): number | null {
                 @if ((progress()?.imported ?? 0) === 0 && (progress()?.skipped ?? 0) > 0) {
                   No new threads — all {{ progress()?.skipped }} were already imported.
                 } @else {
-                  Imported {{ progress()?.imported ?? 0 }} {{ (progress()?.imported ?? 0) === 1 ? 'thread' : 'threads' }}@if ((progress()?.skipped ?? 0) > 0) {, skipped {{ progress()?.skipped }} already-imported}.
+                  Imported {{ progress()?.imported ?? 0 }} {{ (progress()?.imported ?? 0) === 1 ? 'thread' : 'threads' }}
+                  @if ((progress()?.skipped ?? 0) > 0) {
+                    , skipped {{ progress()?.skipped }} already-imported
+                  }
+                  .
                 }
               </p>
               @if (preparedCount() > 0) {
                 <p class="import__hint">
-                  Preparing {{ preparedCount() }} {{ preparedCount() === 1 ? 'thread' : 'threads' }} now — {{ preparedCount() === 1 ? 'it' : 'they' }}'ll appear in your active list with a summary and seeded memories shortly.
+                  Preparing {{ preparedCount() }} {{ preparedCount() === 1 ? 'thread' : 'threads' }} now —
+                  {{ preparedCount() === 1 ? 'it' : 'they' }}'ll appear in your active list with a summary and seeded memories shortly.
                 </p>
               } @else {
                 <p class="import__hint">
@@ -136,10 +140,18 @@ function parseImportCount(value: unknown): number | null {
                 <div class="import__spinner" aria-hidden="true"></div>
                 <p class="import__progress-label">{{ progressLabel() }}</p>
                 @if ((progress()?.total ?? 0) > 0) {
-                  <div class="import__bar" [attr.aria-valuenow]="progressPercent()" aria-valuemin="0" aria-valuemax="100" role="progressbar">
+                  <div
+                    class="import__bar"
+                    [attr.aria-valuenow]="progressPercent()"
+                    aria-valuemin="0"
+                    aria-valuemax="100"
+                    role="progressbar"
+                  >
                     <span class="import__bar-fill" [style.width.%]="progressPercent()"></span>
                   </div>
-                  <p class="import__progress-count">{{ (progress()?.imported ?? 0) + (progress()?.skipped ?? 0) }} / {{ progress()?.total }} threads</p>
+                  <p class="import__progress-count">
+                    {{ (progress()?.imported ?? 0) + (progress()?.skipped ?? 0) }} / {{ progress()?.total }} threads
+                  </p>
                 }
               </div>
             } @else {
@@ -168,10 +180,18 @@ function parseImportCount(value: unknown): number | null {
               }
 
               <ul class="import__tips">
-                <li>From ChatGPT: Settings → Data controls → Export, then drop the export <code>.zip</code> here (or unzip and pick <code>conversations.json</code>).</li>
+                <li>
+                  From ChatGPT: Settings → Data controls → Export, then drop the export <code>.zip</code> here (or unzip and pick
+                  <code>conversations.json</code>).
+                </li>
                 <li>From Claude: Settings → Privacy → Export Data, then drop the <code>.zip</code> or <code>conversations.json</code>.</li>
-                <li>Imported threads land in your <strong>Archived</strong> tab. You can prepare a few right away, or restore them later.</li>
-                <li>Large ChatGPT exports may be split into <code>conversations-000.json</code>, <code>conversations-001.json</code>, … — drop the whole <code>.zip</code> and we’ll merge them, or import each shard one at a time.</li>
+                <li>
+                  Imported threads land in your <strong>Archived</strong> tab. You can prepare a few right away, or restore them later.
+                </li>
+                <li>
+                  Large ChatGPT exports may be split into <code>conversations-000.json</code>, <code>conversations-001.json</code>, … — drop
+                  the whole <code>.zip</code> and we’ll merge them, or import each shard one at a time.
+                </li>
               </ul>
             }
           }
@@ -188,26 +208,18 @@ function parseImportCount(value: unknown): number | null {
         }
       } @else if (stage() === 'picker') {
         <button type="button" class="import__btn import__btn--ghost" (click)="skipPicker()">Skip for now</button>
-        <button
-          type="button"
-          class="import__btn import__btn--primary"
-          (click)="prepareSelected()"
-          [disabled]="selectedCount() === 0"
-        >
+        <button type="button" class="import__btn import__btn--primary" (click)="prepareSelected()" [disabled]="selectedCount() === 0">
           Prepare {{ selectedCount() }} {{ selectedCount() === 1 ? 'thread' : 'threads' }}
         </button>
       } @else if (stage() === 'preparing') {
         <button type="button" class="import__btn import__btn--primary" disabled>Preparing…</button>
       } @else {
         @if (!inline()) {
-          <button type="button" class="import__btn import__btn--ghost" (click)="onDismiss()" [disabled]="stage() === 'uploading'">Cancel</button>
+          <button type="button" class="import__btn import__btn--ghost" (click)="onDismiss()" [disabled]="stage() === 'uploading'">
+            Cancel
+          </button>
         }
-        <button
-          type="button"
-          class="import__btn import__btn--primary"
-          (click)="startImport()"
-          [disabled]="stage() !== 'ready'"
-        >
+        <button type="button" class="import__btn import__btn--primary" (click)="startImport()" [disabled]="stage() !== 'ready'">
           {{ stage() === 'uploading' || stage() === 'running' ? 'Importing…' : 'Import' }}
         </button>
       }
@@ -227,67 +239,218 @@ function parseImportCount(value: unknown): number | null {
       </ui-modal>
     }
   `,
-  styles: [`
-    .import-inline { display: flex; flex-direction: column; gap: 1rem; }
-    .import { display: flex; flex-direction: column; gap: 1rem; }
-    .import__title { color: var(--color-text-primary); font-size: 1.0625rem; font-weight: 700; margin: 0; }
-    .import__subtitle { color: var(--color-text-muted); font-size: 0.8125rem; margin: 0.25rem 0 0; }
+  styles: [
+    `
+      .import-inline {
+        display: flex;
+        flex-direction: column;
+        gap: 1rem;
+      }
+      .import {
+        display: flex;
+        flex-direction: column;
+        gap: 1rem;
+      }
+      .import__title {
+        color: var(--color-text-primary);
+        font-size: 1.0625rem;
+        font-weight: 700;
+        margin: 0;
+      }
+      .import__subtitle {
+        color: var(--color-text-muted);
+        font-size: 0.8125rem;
+        margin: 0.25rem 0 0;
+      }
 
-    .import__drop {
-      align-items: center;
-      background: var(--color-surface-muted);
-      border: 1.5px dashed var(--color-border-base);
-      border-radius: 0.625rem;
-      cursor: pointer;
-      display: flex;
-      flex-direction: column;
-      gap: 0.25rem;
-      padding: 1.75rem 1rem;
-      position: relative;
-      text-align: center;
-      transition: border-color 0.15s, background 0.15s;
-    }
-    .import__drop:hover { border-color: var(--color-accent); }
-    .import__drop--busy { cursor: progress; opacity: 0.8; }
-    .import__file-input { inset: 0; opacity: 0; position: absolute; width: 100%; height: 100%; cursor: pointer; }
-    .import__file-input:disabled { cursor: progress; }
-    .import__drop-icon { color: var(--color-accent); font-size: 1.5rem; line-height: 1; }
-    .import__drop-text { color: var(--color-text-primary); font-size: 0.875rem; font-weight: 600; word-break: break-all; }
-    .import__drop-sub { color: var(--color-text-muted); font-size: 0.75rem; }
+      .import__drop {
+        align-items: center;
+        background: var(--color-surface-muted);
+        border: 1.5px dashed var(--color-border-base);
+        border-radius: 0.625rem;
+        cursor: pointer;
+        display: flex;
+        flex-direction: column;
+        gap: 0.25rem;
+        padding: 1.75rem 1rem;
+        position: relative;
+        text-align: center;
+        transition:
+          border-color 0.15s,
+          background 0.15s;
+      }
+      .import__drop:hover {
+        border-color: var(--color-accent);
+      }
+      .import__drop--busy {
+        cursor: progress;
+        opacity: 0.8;
+      }
+      .import__file-input {
+        inset: 0;
+        opacity: 0;
+        position: absolute;
+        width: 100%;
+        height: 100%;
+        cursor: pointer;
+      }
+      .import__file-input:disabled {
+        cursor: progress;
+      }
+      .import__drop-icon {
+        color: var(--color-accent);
+        font-size: 1.5rem;
+        line-height: 1;
+      }
+      .import__drop-text {
+        color: var(--color-text-primary);
+        font-size: 0.875rem;
+        font-weight: 600;
+        word-break: break-all;
+      }
+      .import__drop-sub {
+        color: var(--color-text-muted);
+        font-size: 0.75rem;
+      }
 
-    .import__tips { color: var(--color-text-muted); display: flex; flex-direction: column; gap: 0.375rem; font-size: 0.75rem; margin: 0; padding-left: 1rem; }
-    .import__tips code { background: var(--color-surface-muted); border-radius: 4px; padding: 0 0.25rem; }
+      .import__tips {
+        color: var(--color-text-muted);
+        display: flex;
+        flex-direction: column;
+        gap: 0.375rem;
+        font-size: 0.75rem;
+        margin: 0;
+        padding-left: 1rem;
+      }
+      .import__tips code {
+        background: var(--color-surface-muted);
+        border-radius: 4px;
+        padding: 0 0.25rem;
+      }
 
-    .import__inline-error { color: var(--color-danger); font-size: 0.8125rem; margin: 0; }
+      .import__inline-error {
+        color: var(--color-danger);
+        font-size: 0.8125rem;
+        margin: 0;
+      }
 
-    .import__progress { align-items: center; display: flex; flex-direction: column; gap: 0.75rem; padding: 1.5rem 0; }
-    .import__progress-label { color: var(--color-text-primary); font-size: 0.875rem; font-weight: 600; margin: 0; }
-    .import__progress-count { color: var(--color-text-muted); font-size: 0.75rem; margin: 0; }
-    .import__bar { background: var(--color-surface-muted); border-radius: 999px; height: 0.5rem; overflow: hidden; width: 100%; }
-    .import__bar-fill { background: var(--color-accent); border-radius: 999px; display: block; height: 100%; transition: width 0.3s ease; }
-    .import__spinner {
-      border: 3px solid var(--color-surface-muted);
-      border-top-color: var(--color-accent);
-      border-radius: 50%;
-      height: 1.75rem; width: 1.75rem;
-      animation: import-spin 0.8s linear infinite;
-    }
-    @keyframes import-spin { to { transform: rotate(360deg); } }
+      .import__progress {
+        align-items: center;
+        display: flex;
+        flex-direction: column;
+        gap: 0.75rem;
+        padding: 1.5rem 0;
+      }
+      .import__progress-label {
+        color: var(--color-text-primary);
+        font-size: 0.875rem;
+        font-weight: 600;
+        margin: 0;
+      }
+      .import__progress-count {
+        color: var(--color-text-muted);
+        font-size: 0.75rem;
+        margin: 0;
+      }
+      .import__bar {
+        background: var(--color-surface-muted);
+        border-radius: 999px;
+        height: 0.5rem;
+        overflow: hidden;
+        width: 100%;
+      }
+      .import__bar-fill {
+        background: var(--color-accent);
+        border-radius: 999px;
+        display: block;
+        height: 100%;
+        transition: width 0.3s ease;
+      }
+      .import__spinner {
+        border: 3px solid var(--color-surface-muted);
+        border-top-color: var(--color-accent);
+        border-radius: 50%;
+        height: 1.75rem;
+        width: 1.75rem;
+        animation: import-spin 0.8s linear infinite;
+      }
+      @keyframes import-spin {
+        to {
+          transform: rotate(360deg);
+        }
+      }
 
-    .import__result { align-items: center; display: flex; flex-direction: column; gap: 0.5rem; padding: 1rem 0; text-align: center; }
-    .import__result-icon { align-items: center; border-radius: 50%; display: flex; font-size: 1.25rem; font-weight: 700; height: 2.5rem; justify-content: center; width: 2.5rem; }
-    .import__result-icon--ok { background: color-mix(in srgb, var(--color-accent) 18%, transparent); color: var(--color-accent); }
-    .import__result-icon--err { background: color-mix(in srgb, var(--color-danger) 18%, transparent); color: var(--color-danger); }
-    .import__result-title { color: var(--color-text-primary); font-size: 0.9375rem; font-weight: 700; margin: 0; }
-    .import__result-detail { color: var(--color-text-secondary); font-size: 0.8125rem; margin: 0; }
-    .import__hint { color: var(--color-text-muted); font-size: 0.75rem; margin: 0.25rem 0 0; }
+      .import__result {
+        align-items: center;
+        display: flex;
+        flex-direction: column;
+        gap: 0.5rem;
+        padding: 1rem 0;
+        text-align: center;
+      }
+      .import__result-icon {
+        align-items: center;
+        border-radius: 50%;
+        display: flex;
+        font-size: 1.25rem;
+        font-weight: 700;
+        height: 2.5rem;
+        justify-content: center;
+        width: 2.5rem;
+      }
+      .import__result-icon--ok {
+        background: color-mix(in srgb, var(--color-accent) 18%, transparent);
+        color: var(--color-accent);
+      }
+      .import__result-icon--err {
+        background: color-mix(in srgb, var(--color-danger) 18%, transparent);
+        color: var(--color-danger);
+      }
+      .import__result-title {
+        color: var(--color-text-primary);
+        font-size: 0.9375rem;
+        font-weight: 700;
+        margin: 0;
+      }
+      .import__result-detail {
+        color: var(--color-text-secondary);
+        font-size: 0.8125rem;
+        margin: 0;
+      }
+      .import__hint {
+        color: var(--color-text-muted);
+        font-size: 0.75rem;
+        margin: 0.25rem 0 0;
+      }
 
-    .import__footer { display: flex; gap: 0.5rem; justify-content: flex-end; }
-    .import__btn { border-radius: 0.5rem; cursor: pointer; font-size: 0.8125rem; font-weight: 600; padding: 0.4375rem 1rem; }
-    .import__btn:disabled { cursor: not-allowed; opacity: 0.55; }
-    .import__btn--ghost { background: transparent; border: 1px solid var(--color-border-base); color: var(--color-text-primary); }
-    .import__btn--primary { background: var(--color-accent); border: 0; color: #fff; }
-  `],
+      .import__footer {
+        display: flex;
+        gap: 0.5rem;
+        justify-content: flex-end;
+      }
+      .import__btn {
+        border-radius: 0.5rem;
+        cursor: pointer;
+        font-size: 0.8125rem;
+        font-weight: 600;
+        padding: 0.4375rem 1rem;
+      }
+      .import__btn:disabled {
+        cursor: not-allowed;
+        opacity: 0.55;
+      }
+      .import__btn--ghost {
+        background: transparent;
+        border: 1px solid var(--color-border-base);
+        color: var(--color-text-primary);
+      }
+      .import__btn--primary {
+        background: var(--color-accent);
+        border: 0;
+        color: #fff;
+      }
+    `,
+  ],
 })
 export class ChatImportModalComponent implements OnInit {
   readonly open = input<boolean>(false);
@@ -369,9 +532,12 @@ export class ChatImportModalComponent implements OnInit {
     if (this.stage() === 'uploading') return `Uploading export${partLabel}…`;
     if (!p) return `Preparing import${partLabel}…`;
     switch (p.phase) {
-      case 'parsing': return `Reading conversations${partLabel}…`;
-      case 'importing': return `Importing threads${partLabel}…`;
-      default: return `Working${partLabel}…`;
+      case 'parsing':
+        return `Reading conversations${partLabel}…`;
+      case 'importing':
+        return `Importing threads${partLabel}…`;
+      default:
+        return `Working${partLabel}…`;
     }
   }
 
@@ -404,7 +570,8 @@ export class ChatImportModalComponent implements OnInit {
     this.selectedName.set('');
     this.selectedSize.set(0);
 
-    const isZip = file.name.toLowerCase().endsWith('.zip') || file.type === 'application/zip' || file.type === 'application/x-zip-compressed';
+    const isZip =
+      file.name.toLowerCase().endsWith('.zip') || file.type === 'application/zip' || file.type === 'application/x-zip-compressed';
 
     if (isZip) {
       if (file.size > MAX_ZIP_BYTES) {
@@ -484,9 +651,7 @@ export class ChatImportModalComponent implements OnInit {
         this.stage.set('uploading');
 
         const job = await firstValueFrom(
-          this.chatService.importConversations(this.payloads[i], this.payloadName).pipe(
-            takeUntil(this.importAbort$),
-          ),
+          this.chatService.importConversations(this.payloads[i], this.payloadName).pipe(takeUntil(this.importAbort$)),
         );
 
         this.stage.set('running');
@@ -581,7 +746,6 @@ export class ChatImportModalComponent implements OnInit {
     return parseChatImportProgress(job.progress);
   }
 
-
   /** Loads threads created in this import run as picker candidates. */
   private loadCandidates(): void {
     const ids = this.importedChatIds();
@@ -592,7 +756,8 @@ export class ChatImportModalComponent implements OnInit {
 
     this.stage.set('picker');
     this.candidatesLoading.set(true);
-    this.chatService.listChatsPage(1, CANDIDATE_LIMIT, { ids: ids.join(',') })
+    this.chatService
+      .listChatsPage(1, CANDIDATE_LIMIT, { ids: ids.join(',') })
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
         next: page => {
@@ -634,7 +799,9 @@ export class ChatImportModalComponent implements OnInit {
       return;
     }
     this.stage.set('preparing');
-    forkJoin(ids.map(id => this.chatService.patchChat(id, { archived: false }).pipe(switchMap(chat => this.chatService.rehydrateChat(chat.id)))))
+    forkJoin(
+      ids.map(id => this.chatService.patchChat(id, { archived: false }).pipe(switchMap(chat => this.chatService.rehydrateChat(chat.id)))),
+    )
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
         next: () => {

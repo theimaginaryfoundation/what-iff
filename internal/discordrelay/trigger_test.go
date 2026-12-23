@@ -24,6 +24,8 @@ func TestTriggered(t *testing.T) {
 		"another bot mentioning": {with(human, func(m *InboundMessage) { m.AuthorIsBot = true; m.MentionUserIDs = []string{botID} }), TriggerMention, true}, // the binding decides
 		"webhook mentioning":     {with(human, func(m *InboundMessage) { m.WebhookID = "w"; m.MentionUserIDs = []string{botID} }), "", false},
 		"the bot itself":         {with(human, func(m *InboundMessage) { m.AuthorID = botID; m.MentionUserIDs = []string{botID} }), "", false},
+		"a DM":                   {with(human, func(m *InboundMessage) { m.DirectMessage = true }), TriggerDirectMessage, true},
+		"the bot's own DM":       {with(human, func(m *InboundMessage) { m.DirectMessage = true; m.AuthorID = botID }), "", false},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -83,6 +85,41 @@ func TestPromptTextTruncatesLongQuotesAndHandlesEmptyContent(t *testing.T) {
 	assert.Contains(t, got, strings.Repeat("x", maxQuoteRunes)+"…")
 	assert.NotContains(t, got, strings.Repeat("x", maxQuoteRunes+1))
 	assert.True(t, strings.HasSuffix(got, "someone (Discord, #general): (no text)"))
+}
+
+func TestNamedBy(t *testing.T) {
+	msg := func(content string) InboundMessage {
+		return InboundMessage{ID: "m", AuthorID: "222", AuthorName: "alice", Content: content}
+	}
+	names := []string{"Vix", "Zoë Bot"}
+	cases := map[string]struct {
+		msg InboundMessage
+		ok  bool
+	}{
+		"the name in a sentence":       {msg("hey vix, are you there?"), true},
+		"any capitals":                 {msg("VIX!"), true},
+		"after an at sign":             {msg("thanks @Vix"), true},
+		"a name with a space":          {msg("is zoë bot around"), true},
+		"inside another word":          {msg("vixen are foxes"), false},
+		"followed by a digit":          {msg("vix2 is a different bot"), false},
+		"no name":                      {msg("hello everyone"), false},
+		"no text (no Message Content)": {msg(""), false},
+		"the bot itself":               {with(msg("vix here"), func(m *InboundMessage) { m.AuthorID = botID }), false},
+		"a webhook":                    {with(msg("vix here"), func(m *InboundMessage) { m.WebhookID = "w" }), false},
+		"a custom emoji with the name": {msg("<:vix:1180000000000000001> nice"), false},
+		"a decomposed accent":          {msg("is zo\u0065\u0308 bot around"), true},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			assert.Equal(t, tc.ok, NamedBy(tc.msg, botID, names))
+		})
+	}
+	assert.False(t, NamedBy(msg("a b c"), botID, []string{"a", " ", ""}), "one-letter and empty names never match")
+	assert.True(t, NamedBy(msg("ΟΔΥΣΣΕΥΣ, are you there?"), botID, []string{"Οδυσσευς"}), "case folding, not just lowering: the final sigma")
+	assert.True(t, NamedBy(msg("GROSS"), botID, []string{"Groß"}), "ß folds to ss")
+	assert.False(t, NamedBy(msg("रामू आया"), botID, []string{"राम"}), "a vowel sign after the name makes a different name")
+	assert.True(t, NamedBy(msg("राम जी, नमस्ते"), botID, []string{"राम"}))
+	assert.False(t, NamedBy(msg("vix"), "", names), "an unknown bot id never matches")
 }
 
 func with(m InboundMessage, f func(*InboundMessage)) InboundMessage {

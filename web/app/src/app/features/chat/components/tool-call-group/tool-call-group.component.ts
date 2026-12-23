@@ -4,7 +4,10 @@ import { ChatTurnAdvancedProgress } from '../../../../core/models/job.model';
 import { ToolCall, ToolCallView } from '../../../../core/models/toolcall.model';
 import { AdvancedRunProgressComponent } from '../advanced-run-progress/advanced-run-progress.component';
 import { ExpressionCandidatesCardComponent } from '../expression-candidates-card/expression-candidates-card.component';
-import { GENERATE_EXPRESSIONS_TOOL, parseGenerateExpressionsOutput } from '../expression-candidates-card/expression-candidates-card.helpers';
+import {
+  GENERATE_EXPRESSIONS_TOOL,
+  parseGenerateExpressionsOutput,
+} from '../expression-candidates-card/expression-candidates-card.helpers';
 import { ToolCallComponent } from '../tool-call/tool-call.component';
 import { TooltipDirective } from '../../../../shared/ui/tooltip/tooltip.directive';
 
@@ -35,7 +38,12 @@ import { TooltipDirective } from '../../../../shared/ui/tooltip/tooltip.directiv
               @if (stepStarts().has(toolCall.id)) {
                 <p class="tool-call-group__step">Step {{ toolCall.step }}</p>
               }
-              <app-tool-call [toolCall]="toolCall" [status]="toolCall.status ?? null" [grouped]="true" (openDetail)="openDetail.emit($event)" />
+              <app-tool-call
+                [toolCall]="toolCall"
+                [status]="toolCall.status ?? null"
+                [grouped]="true"
+                (openDetail)="openDetail.emit($event)"
+              />
             }
           </div>
         }
@@ -50,89 +58,91 @@ import { TooltipDirective } from '../../../../shared/ui/tooltip/tooltip.directiv
       }
     </section>
   `,
-  styles: [`
-    .tool-call-group {
-      align-items: center;
-      display: flex;
-      flex-direction: column;
-      padding: 0.125rem 0;
-    }
+  styles: [
+    `
+      .tool-call-group {
+        align-items: center;
+        display: flex;
+        flex-direction: column;
+        padding: 0.125rem 0;
+      }
 
-    .tool-call-group__toggle,
-    .tool-call-group__items {
-      border: 1px solid var(--color-border-base);
-      width: min(100%, 35rem);
-    }
+      .tool-call-group__toggle,
+      .tool-call-group__items {
+        border: 1px solid var(--color-border-base);
+        width: min(100%, 35rem);
+      }
 
-    .tool-call-group__toggle {
-      align-items: center;
-      background: color-mix(in srgb, var(--color-surface-muted) 64%, var(--color-surface-base));
-      border-radius: 0.5rem;
-      color: var(--color-text-muted);
-      display: flex;
-      font-size: 0.6875rem;
-      font-weight: 600;
-      justify-content: space-between;
-      letter-spacing: 0.02em;
-      padding: 0.4375rem 0.75rem;
-    }
+      .tool-call-group__toggle {
+        align-items: center;
+        background: color-mix(in srgb, var(--color-surface-muted) 64%, var(--color-surface-base));
+        border-radius: 0.5rem;
+        color: var(--color-text-muted);
+        display: flex;
+        font-size: 0.6875rem;
+        font-weight: 600;
+        justify-content: space-between;
+        letter-spacing: 0.02em;
+        padding: 0.4375rem 0.75rem;
+      }
 
-    .tool-call-group__items {
-      background: color-mix(in srgb, var(--color-surface-muted) 64%, var(--color-surface-base));
-      border-top: none;
-      border-radius: 0 0 0.5rem 0.5rem;
-      display: grid;
-      grid-template-columns: minmax(0, 1fr);
-      overflow: hidden;
-    }
+      .tool-call-group__items {
+        background: color-mix(in srgb, var(--color-surface-muted) 64%, var(--color-surface-base));
+        border-top: none;
+        border-radius: 0 0 0.5rem 0.5rem;
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+        overflow: hidden;
+      }
 
-    .tool-call-group__items app-tool-call + app-tool-call,
-    .tool-call-group__step + app-tool-call {
-      border-top: 1px solid var(--color-border-base);
-    }
+      .tool-call-group__items app-tool-call + app-tool-call,
+      .tool-call-group__step + app-tool-call {
+        border-top: 1px solid var(--color-border-base);
+      }
 
-    .tool-call-group__step {
-      border-top: 1px solid var(--color-border-base);
-      color: var(--color-text-muted);
-      font-size: 0.6875rem;
-      font-weight: 600;
-      letter-spacing: 0.02em;
-      margin: 0;
-      padding: 0.3125rem 0.75rem 0.25rem;
-    }
+      .tool-call-group__step {
+        border-top: 1px solid var(--color-border-base);
+        color: var(--color-text-muted);
+        font-size: 0.6875rem;
+        font-weight: 600;
+        letter-spacing: 0.02em;
+        margin: 0;
+        padding: 0.3125rem 0.75rem 0.25rem;
+      }
 
-    .tool-call-group__step:first-child {
-      border-top: none;
-    }
+      .tool-call-group__step:first-child {
+        border-top: none;
+      }
 
-    .tool-call-group__items app-tool-call {
-      min-width: 0;
-    }
+      .tool-call-group__items app-tool-call {
+        min-width: 0;
+      }
 
-    .tool-call-group__title {
-      text-transform: lowercase;
-    }
+      .tool-call-group__title {
+        text-transform: lowercase;
+      }
 
-    .tool-call-group__chevron {
-      display: inline-block;
-      font-size: 0.875rem;
-      line-height: 1;
-      transform: rotate(0deg);
-      transition: transform 150ms ease;
-    }
+      .tool-call-group__chevron {
+        display: inline-block;
+        font-size: 0.875rem;
+        line-height: 1;
+        transform: rotate(0deg);
+        transition: transform 150ms ease;
+      }
 
-    .tool-call-group__chevron--open {
-      transform: rotate(90deg);
-    }
+      .tool-call-group__chevron--open {
+        transform: rotate(90deg);
+      }
 
-    .tool-call-group__items {
-      margin-top: -1px;
-    }
+      .tool-call-group__items {
+        margin-top: -1px;
+      }
 
-    .tool-call-group__card {
-      margin-top: 0.5rem;
-    }
-  `],
+      .tool-call-group__card {
+        margin-top: 0.5rem;
+      }
+    `,
+  ],
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class ToolCallGroupComponent {

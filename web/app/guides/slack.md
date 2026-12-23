@@ -147,6 +147,7 @@ In the connected channel, **@mention your personality**, and it answers. A 👀 
 - It only answers when it's mentioned. It doesn't jump into every message in the channel.
 - Once it has answered you in a thread, you can keep talking to it there without mentioning it again. Anyone else in that thread still needs to mention it.
 - It always answers in a thread, never as a new message in the channel. Slack notifies everyone following the thread, but your personality never pings anyone itself: no @mentions, @here or @channel.
+- It doesn't answer messages it sent itself, including ones a Slack connector using its app posts under your name.
 - By default it never answers other apps' bots, so two personalities can share a channel without talking in circles. You can change that per channel.
 - Formatting is converted to Slack's style: bold, links and lists carry over, and tables arrive as code blocks. Long answers are split into several messages, and files it creates are uploaded to the same thread.
 - Files you post with a mention come along too, up to four per reply.
@@ -155,9 +156,13 @@ In the connected channel, **@mention your personality**, and it answers. A 👀 
 
 Every mention and every answer lands in the channel's relay thread in WhatIff. Messages from Slack are labelled with who said them and where, like *sam (Slack, #book-club): …*, so your personality always knows it's talking with someone other than you. If someone mentions it in a Slack thread started by somebody else, the first message of that thread comes along as a quote, so it has the context.
 
-You can chat in the relay thread yourself, too. Normally those replies stay in the app, but tick **Post the next reply to #channel in Slack** above the message box and the next reply goes to Slack as well. It's off by default and resets after each use, so nothing reaches the channel by accident.
+You can chat in the relay thread yourself, too. Normally those replies stay in the app, but tick **Post the next reply to #channel in Slack** above the message box and the next reply goes to Slack as well. It's off by default and resets after each use, so nothing reaches the channel by accident. If the thread is connected to more than two channels, they fold into one line that always names the ones your next reply will go to.
 
 You can also just ask: in any of that personality's threads, say something like "post that to #general" and it will post its reply to that channel, exactly as written. (From a sandboxed or relay thread, it can only post to that thread's own channels.)
+
+Because the channel's relay thread is sandboxed and yours isn't, WhatIff checks with you first: an [approval card](approvals-and-questions.md#approvals) names the channel, and nothing is posted unless you select **Approve**. The card comes before the reply is written, so it can't show you the text. If you'd rather your personality posted there on its own, tick **Agents may post here without asking** on the channel ([below](#who-can-mention)). Scheduled jobs, webhooks and other runs nobody is watching can post to a sandboxed channel only with that switch on.
+
+Don't want it posting from a particular thread at all? Untick **Post To Slack** in that thread's **Tools** tab. It's listed there once the personality has a channel connected.
 
 ### <a id="who-can-mention"></a>5. Who can mention it, and when
 
@@ -166,6 +171,7 @@ Each connected channel appears on the app's card with its status and a few handy
 - **Who can mention the persona here** holds the **Allow** and **Deny** lists of Slack member IDs. An empty allow list means anyone in the channel; deny always wins. Select **Save** after changing them.
 - **Answer when mentioned**, when unticked, turns the channel into "post only": your personality can still post there from the app, but it won't answer mentions.
 - **Answer other apps' bots** is off by default. Turn it on to let other bots, including another personality's app, talk to it. After a few in a row it wraps up, and a person has to speak before it answers bots again.
+- **Agents may post here without asking** is off by default. Tick it to let your personality post to this channel from its other threads, and from scheduled jobs, without asking you first. It only matters while the relay thread is sandboxed, and it stays as you set it if you move the channel to another thread.
 - **Open relay thread** jumps to the conversation. **Move to another thread** continues the channel's conversation in a different thread (a new sandboxed one is the default); the old thread stays in your list.
 
 ### 6. What your personality learns from Slack
@@ -253,4 +259,4 @@ Running WhatIff on your own server? Slack is off until you switch it on. Once it
 
 ## Coming Later
 
-A few things aren't here yet: direct messages, slash commands and shortcuts, Slack's AI assistant panel, following Slack edits and deletes, moving a channel to another thread from the Slack tab, setting the app's picture for you, a shared ready-made app for workspaces that don't want one app per personality, and bringing chosen memories or reference material into a sandboxed thread.
+A few things aren't here yet: direct messages, slash commands and shortcuts, Slack's AI assistant panel, following Slack edits and deletes, setting the app's picture for you, a shared ready-made app for workspaces that don't want one app per personality, and bringing chosen memories or reference material into a sandboxed thread.

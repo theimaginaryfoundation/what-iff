@@ -154,6 +154,35 @@ func (c *Client) ReadAppResource(ctx context.Context, server *models.MCPServer, 
 // ErrToolNotForApps refuses a view's call to a tool whose visibility leaves out "app".
 var ErrToolNotForApps = fmt.Errorf("this tool cannot be called from an app")
 
+// ErrAppReadOnly refuses a write from a view that was saved on a turn nobody was watching.
+var ErrAppReadOnly = fmt.Errorf("this app was saved while nobody was watching, so it can only read")
+
+// CallReadOnlyAppTool is CallAppTool for a view saved on an unattended turn: only a tool the server
+// marks read-only runs. Such a view loads by itself when someone opens the thread, so nothing it
+// calls can be taken as the person's doing, and a write would get past the connector's
+// unattended_writes setting (ADR 0x061).
+//
+// It asks the server for its tools now rather than trusting the discovery cache, which could still
+// say read-only after the tool changed, and decides from that one listing. A tool the listing does
+// not confirm as read-only does not run.
+func (c *Client) CallReadOnlyAppTool(ctx context.Context, server *models.MCPServer, toolName string, args json.RawMessage, sessions SessionState) (json.RawMessage, error) {
+	if sessions == nil {
+		sessions = make(SessionState)
+	}
+	listed, _, err := c.listToolsRPC(ctx, server, sessions)
+	if err != nil {
+		return nil, err
+	}
+	i := slices.IndexFunc(listed, func(t mcpToolDefinition) bool { return strings.TrimSpace(t.Name) == toolName })
+	if i < 0 {
+		return nil, fmt.Errorf("unknown tool %q", toolName)
+	}
+	if !listed[i].Annotations.readOnly() {
+		return nil, ErrAppReadOnly
+	}
+	return c.callVisibleAppTool(ctx, server, toolName, parseToolUIMeta(listed[i].Meta), args, sessions)
+}
+
 // CallAppTool runs a tool on behalf of an MCP App's view and returns the raw CallToolResult. Only
 // a tool the server lists as visible to apps may be called (the spec: hosts MUST reject others),
 // and only on the view's own server (the caller passes that server).
@@ -168,6 +197,11 @@ func (c *Client) CallAppTool(ctx context.Context, server *models.MCPServer, tool
 	if !ok {
 		return nil, fmt.Errorf("unknown tool %q", toolName)
 	}
+	return c.callVisibleAppTool(ctx, server, toolName, meta, args, sessions)
+}
+
+// callVisibleAppTool makes a view's call if meta, the tool's own, lets views call it.
+func (c *Client) callVisibleAppTool(ctx context.Context, server *models.MCPServer, toolName string, meta toolUIMeta, args json.RawMessage, sessions SessionState) (json.RawMessage, error) {
 	if !meta.visibleTo("app") {
 		return nil, ErrToolNotForApps
 	}
@@ -175,7 +209,7 @@ func (c *Client) CallAppTool(ctx context.Context, server *models.MCPServer, tool
 		args = json.RawMessage(`{}`)
 	}
 	// The same fixed arguments as a model's call, so a call does not depend on who made it.
-	args, err = mergeFixedArguments(server, args)
+	args, err := mergeFixedArguments(server, args)
 	if err != nil {
 		return nil, fmt.Errorf("decode tool input: %w", err)
 	}

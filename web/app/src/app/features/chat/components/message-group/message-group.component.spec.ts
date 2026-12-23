@@ -64,7 +64,9 @@ describe('MessageGroupComponent failed turns', () => {
 
   // ADR 0x027: the API states the fact; the app says what to do about it.
   it('says what to do for a turn with no model, and opens the chooser', () => {
-    const alert = render(userMessage({ last_error_message: 'no model is selected for this account', last_error_code: 'no_model_selected' }));
+    const alert = render(
+      userMessage({ last_error_message: 'no model is selected for this account', last_error_code: 'no_model_selected' }),
+    );
     expect(alert.textContent).toContain("No model to reply with yet. Choose which of your providers' models to chat with, then retry.");
     expect(alert.textContent).not.toContain('no model is selected for this account');
     button(alert, 'Choose models')!.click();

@@ -49,9 +49,10 @@ You can:
 
 - Replace any expression image at any time
 - Change the guidance on when to use an expression
-- Rename expressions
-- Delete expressions
+- Delete expressions, except **Thinking**
 - Add completely new ones
+
+On a computer, move the pointer over an expression to see its buttons. On a phone or tablet, tap the picture to open a larger view with **Delete**, **Clear image** and **Replace image**, or tap the trash icon in its corner to delete it. An empty expression opens the image picker instead.
 
 The defaults are only a starting point. Over time, you can build a mix of emotional states, memes, symbols, and custom art that fits the personality.
 
@@ -63,7 +64,7 @@ The defaults are only a starting point. Over time, you can build a mix of emotio
 
 If you have a **Thinking** expression, it appears while your personality is composing its response, a small visual cue that something is happening on the other end of the conversation.
 
-- **Thinking is a reserved keyword.** If you rename or delete this expression, the “show while generating” behavior turns off and doesn’t automatically move to another expression. If you recreate the 'thinking' expression, it will automatically turn on again.
+- **Thinking is a reserved name.** This expression can't be deleted. If you'd rather not see an image while your personality composes, clear the picture from it.
 
 ### On every response
 
@@ -126,8 +127,8 @@ You’re not limited to the initial nine expressions. Over time, each personalit
 1. **Start with the defaults.** Use them for a while to get a feel for how the personality picks and uses expressions.
 2. **Add memes and symbols as they show up in your conversations.** When a joke or symbol lands, turn it into an expression so the personality can call it back later.
 3. **Attach descriptions when the name isn’t obvious.** If the label alone doesn’t fully explain when to use it, add a one-line description. The personality will read this and use it to decide when that expression fits.
-4. **Generate new images in-app.** From an existing expression or from your personality page, you can generate new images that match your personality’s look and feel, then attach those images back to expressions.
-5. **Refine over time.** Delete expressions that don’t get used, rename ones whose meaning has evolved, and keep adding new ones as your shared “vocabulary” grows.
+4. **Generate new images in-app.** Use **Generate** on the personality's page or in the Expression Manager, or ask your personality to make some for itself, then keep the ones you like.
+5. **Refine over time.** Delete expressions that don’t get used, update the note on ones whose meaning has evolved, and keep adding new ones as your shared “vocabulary” grows.
 
 The goal isn’t to get a perfect set on day one. It’s to give you a lightweight way to **grow a shared visual language with your personality over time.**
 
@@ -139,20 +140,20 @@ You can manage expressions from two places:
 
 ![The Expression Manager in the Gallery](images/expressions/image5.png)
 
-**Personality → Edit personality → “Manage Expressions”**
+**Personality → Edit personality → “Manage expressions”**
 
 ![Manage Expressions from the personality editor](images/expressions/image2.png)
 
 From the expression manager page, you can:
 
-- **Regenerate your default set** if you’ve deleted or changed a bunch and want a fresh baseline.
-- **Edit any existing expression:** change the picture, rename it, or update its description.
+- **Generate** nine new portraits at once. Name each one, then **Keep** or **Discard** it before you save. You can regenerate just the ones you discarded.
+- **Edit any existing expression:** change the picture, or update its **Label / when to use** note.
 - **Add new expressions** with your own images, memes, symbols, and in-jokes.
 
-> **Note:** Regenerating swaps in a fresh set of default images. Your previous images aren’t deleted. They stay in the Gallery, and you can assign them back to any expression whenever you like.
+> **Note:** Only the portraits you keep are saved; one with the same name as an expression you have replaces its image. The images they replace aren’t deleted. They stay in the Gallery, and you can assign them back to any expression whenever you like.
 
 Over time, this is where you’ll tune your personality’s “face” and keep your shared visual language up to date.
 
 ## Disabling
 
-If you’d rather not see expression images in chat, you can turn them off without removing your expressions. Go to **Gallery → Expression Manager** and disable **Images in Chat**.
+If you’d rather not see expression images in chat, you can turn them off without removing your expressions. Go to **Gallery → Expression Manager** and turn off **Images in chat**. The same switch is on the personality's page.

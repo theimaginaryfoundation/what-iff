@@ -47,7 +47,7 @@
     opacity: 0.45;
   }
 
-  &[aria-pressed='true'] {
+  &[aria-pressed="true"] {
     border-color: var(--accent);
     color: var(--accent);
   }

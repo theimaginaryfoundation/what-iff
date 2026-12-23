@@ -74,7 +74,7 @@ Enforced gating means the app, not the agent, asks before certain tools run. It 
 - The gate first *prepares* the call: it validates the arguments and works out the exact change without making it. A bad call fails here as an ordinary tool error, and nobody is asked.
 - It then shows an approval card built from the prepared change (`payload.changes`: field, label, before, after), not from the model's description of it, and blocks like `ask_user`.
 - Approve runs the tool. Decline, dismiss, Stop or no answer in time returns a result saying nothing changed and not to retry unasked; the tool never runs. No answer also ends the turn (`awaitingUser`).
-- It fails closed. A turn nobody can answer (agent-job runs, webhooks, relay-driven turns, sub-agents: no `promptJob`) is not offered these tools (`disableApprovalToolsWithoutHuman` in `buildTurnToolPolicy`), and the gate refuses if one is called anyway. The one exception is `enable_connectors` (`preApprovableWithoutHuman`): there it can still turn on connectors the user set to turn on without asking, and nothing else (see below).
+- It fails closed. A turn nobody can answer (agent-job runs, webhooks, relay-driven turns, sub-agents: no `promptJob`) is not offered these tools (`disableApprovalToolsWithoutHuman` in `buildTurnToolPolicy`), and the gate refuses if one is called anyway. The exceptions are in `preApprovableWithoutHuman`: `enable_connectors` can still turn on connectors the user set to turn on without asking, and nothing else (see below), and `post_to_discord`, `post_to_slack` and `post_to_buzz` can still make the posts that need no approval (ADR 0x025 §4).
 - An approved update re-reads what it changes before saving. If a field moved on while the person decided, it saves nothing (`conflict`): they approved that change, not one over different text.
 - The card shows the change in full: long text (a prompt) whole for a create and as a line diff for an update; short values as before → after. A footer says WhatIff will always ask before this kind of change (per tool, e.g. "before updating a personality").
 
@@ -132,8 +132,20 @@ The claimed job's worker sees the cancel (`watchChatJobCancel`) and exits withou
   What a turn claims is kept with its sessions (`ClientFeatures` on the `SessionState`), and the discovery cache is keyed by connector and claim, so nothing obtained under one claim is reused under another.
 - **A view that will not be shown is said so.**
   If a tool with a `ui://` view still runs on a turn without views (a server that lists the view whatever the client claims), the view is not recorded and the output ends with a fixed note that anything waiting in a view or form has not happened.
+  The exception is a tool the server marks read-only (`readOnlyHint: true`): its view displays a result rather than waiting on a form, and an unattended thread (a job's run, a relay thread) is read later in the web app, so the view is recorded and no note is added.
+  Such a view loads by itself when the thread is opened, so it may call only tools the server's current listing (not the discovery cache) marks read-only; a write would get past the connector's `unattended_writes` setting (ADR 0x061).
+  A connector whose owner turned views off records none, read-only or not, and views saved before that no longer load.
+- **What a view shows, the model can read.**
+  A view draws from the result's `structuredContent`, and a server writing for one often sends only a title as text, so a tool with a view also gets its `structuredContent` in the model's text.
+  For other tools the text is the model's rendering, and `structuredContent` is added only when the server sent no text block (a line this client writes about a link or an attachment does not count).
+- **A form is shown even though its result is an error.**
+  A server that hands a write to a form can mark that result `isError`, so that the model stops rather than carrying on as if the write happened (GitHub's MCP server does).
+  The model gets the error, and the view is still recorded and shown under the reply.
+  A read-only tool's error records no view: there is nothing to submit or show.
+  A turn that opened a view may end without any text, since such a server tells the model to wait silently.
 - **Tool results keep every content block.**
   Embedded resources reach the model as text or an attachment, resource links are listed as not opened, and a block that cannot be shown is named rather than dropped.
+  An embedded `ui://` resource is an app's interface, not content: it is named in one line and its HTML is left out.
   `tools/list` follows `nextCursor`, capped at 50 pages and 1,000 tools; a repeated cursor also ends the list, and a cut list is logged.
 - A streamed reply is now **read event by event**.
   Server requests on the stream are answered with a POST of their own: `elicitation/create` goes to the handler on the context, `ping` gets an empty result, and anything else gets -32601.

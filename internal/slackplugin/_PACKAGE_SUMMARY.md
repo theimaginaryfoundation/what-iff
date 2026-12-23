@@ -34,4 +34,4 @@ Linked by a blank import in `cmd/api-server/plugins.go`.
 
 ## Testing
 
-- `handlers_test.go` uses a fake store and Slack: the manifest, token checks (wrong kinds, revoked, two apps), replacing tokens, sandboxed relay threads and the unrestricted acknowledgement, a binding whose thread was deleted reconnected by moving it, and one broken for another reason left broken, id cleaning, joining channels, ownership, resuming only undoing a pause, member-id cleaning, and the gateway's fingerprint.
+- `handlers_test.go` uses a fake store and Slack: the manifest, token checks (wrong kinds, revoked, two apps), replacing tokens, sandboxed relay threads and the unrestricted acknowledgement, a binding whose thread was deleted reconnected by moving it, and one broken for another reason left broken, id cleaning, joining channels, the post-without-asking switch kept by a move, ownership, resuming only undoing a pause, member-id cleaning, and the gateway's fingerprint.

@@ -126,6 +126,39 @@ func TestAWaitingTagEditedToTakeTheTagOutIsNotAnswered(t *testing.T) {
 	assert.Equal(t, "alice (Discord, #general): back again", h.turns.started()[1].Message.Message, "the tag taken out is not answered")
 }
 
+func TestTheBotsNameCountsAsATagInAnEditWhereTheChannelAnswersToIt(t *testing.T) {
+	h := newHarness(t)
+	h.setAnswerName(true)
+	h.svc.HandleInbound(h.ctx, h.target.Bot.ID, testBotUser, h.tag("m1"))
+	require.Eventually(t, func() bool { return len(h.turns.started()) == 1 }, time.Second, 5*time.Millisecond)
+	now := time.Now()
+	fixed, dropped := h.named(snowflake(now.Add(-3*time.Second)), "vixbot, hwo are you?"), h.named(snowflake(now.Add(-2*time.Second)), "vixbot, hi")
+	h.svc.HandleInbound(h.ctx, h.target.Bot.ID, testBotUser, fixed)
+	h.svc.HandleInbound(h.ctx, h.target.Bot.ID, testBotUser, dropped)
+	fixed.Content, fixed.EditedAt = "vixbot, how are you?", now
+	h.svc.HandleEdit(h.ctx, h.target.Bot.ID, testBotUser, fixed)
+	dropped.Content, dropped.EditedAt = "never mind", now
+	h.svc.HandleEdit(h.ctx, h.target.Bot.ID, testBotUser, dropped)
+
+	h.replyToTurn(t, 0, "first")
+	require.Eventually(t, func() bool { return len(h.turns.started()) == 2 }, time.Second, 5*time.Millisecond)
+	assert.Equal(t, "alice (Discord, #general): vixbot, how are you?", h.turns.started()[1].Message.Message,
+		"a corrected typo keeps its place; the one that no longer names the bot is dropped")
+	h.replyToTurn(t, 1, "second")
+
+	// Never answered, and the edit adds the name: answered only where the channel answers to it.
+	added := h.named(snowflake(now.Add(-time.Minute)), "vixbot, you there?")
+	added.EditedAt = now
+	h.setAnswerName(false)
+	h.svc.HandleEdit(h.ctx, h.target.Bot.ID, testBotUser, added)
+	time.Sleep(30 * time.Millisecond)
+	require.Len(t, h.turns.started(), 2)
+	h.setAnswerName(true)
+	added.EditedAt = now.Add(time.Second)
+	h.svc.HandleEdit(h.ctx, h.target.Bot.ID, testBotUser, added)
+	require.Eventually(t, func() bool { return len(h.turns.started()) == 3 }, time.Second, 5*time.Millisecond)
+}
+
 // Discord can't change what a message replies to, so an update that leaves out the replied-to
 // message's author doesn't drop a waiting reply-to-the-bot tag.
 func TestAWaitingReplyTagStaysTaggedWhenAnEditLeavesOutWhoItRepliesTo(t *testing.T) {

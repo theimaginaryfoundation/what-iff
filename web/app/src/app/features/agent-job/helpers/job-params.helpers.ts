@@ -147,9 +147,8 @@ export function cleanParameterValues(defs: AgentJobParameter[], values: AgentJob
     if (!isValueSet(def, value)) continue;
     if (Array.isArray(value)) {
       const items = value.map(item => item.trim()).filter(Boolean);
-      out[def.name] = def.type === 'multi_select'
-        ? (def.options ?? []).map(option => option.trim()).filter(option => items.includes(option))
-        : items;
+      out[def.name] =
+        def.type === 'multi_select' ? (def.options ?? []).map(option => option.trim()).filter(option => items.includes(option)) : items;
     } else {
       out[def.name] = (value as string).trim();
     }
@@ -182,6 +181,10 @@ export function sameDefinitions(a: AgentJobParameter[] | undefined, b: AgentJobP
 /** Stable comparison of values for dirty checks (key order ignored). */
 export function sameValues(a: AgentJobParameterValues | undefined, b: AgentJobParameterValues | undefined): boolean {
   const canon = (values: AgentJobParameterValues | undefined) =>
-    JSON.stringify(Object.keys(values ?? {}).sort().map(key => [key, values![key]]));
+    JSON.stringify(
+      Object.keys(values ?? {})
+        .sort()
+        .map(key => [key, values![key]]),
+    );
   return canon(a) === canon(b);
 }

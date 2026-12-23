@@ -1,4 +1,3 @@
-
 import { ChangeDetectionStrategy, Component, computed, effect, input, output, signal } from '@angular/core';
 
 import { SlashCommand } from '../../helpers/slash-command.helpers';
@@ -34,37 +33,39 @@ import { SlashCommand } from '../../helpers/slash-command.helpers';
       </div>
     }
   `,
-  styles: [`
-    .slash-menu {
-      background: var(--color-surface-base);
-      border: 1px solid var(--color-border-base);
-      border-radius: 1rem;
-      box-shadow: 0 18px 45px rgb(0 0 0 / 0.18);
-      display: grid;
-      gap: 0.25rem;
-      max-height: 18rem;
-      overflow-y: auto;
-      padding: 0.375rem;
-    }
+  styles: [
+    `
+      .slash-menu {
+        background: var(--color-surface-base);
+        border: 1px solid var(--color-border-base);
+        border-radius: 1rem;
+        box-shadow: 0 18px 45px rgb(0 0 0 / 0.18);
+        display: grid;
+        gap: 0.25rem;
+        max-height: 18rem;
+        overflow-y: auto;
+        padding: 0.375rem;
+      }
 
-    .slash-menu__row {
-      border-radius: 0.75rem;
-      color: var(--color-text-primary);
-      display: grid;
-      gap: 0.125rem;
-      padding: 0.625rem 0.75rem;
-      text-align: left;
-    }
+      .slash-menu__row {
+        border-radius: 0.75rem;
+        color: var(--color-text-primary);
+        display: grid;
+        gap: 0.125rem;
+        padding: 0.625rem 0.75rem;
+        text-align: left;
+      }
 
-    .slash-menu__row--active,
-    .slash-menu__row:hover {
-      background: var(--color-surface-muted);
-    }
+      .slash-menu__row--active,
+      .slash-menu__row:hover {
+        background: var(--color-surface-muted);
+      }
 
-    small {
-      color: var(--color-text-muted);
-    }
-  `],
+      small {
+        color: var(--color-text-muted);
+      }
+    `,
+  ],
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class SlashMenuComponent {
@@ -73,7 +74,7 @@ export class SlashMenuComponent {
   readonly selected = output<SlashCommand>();
   readonly closed = output<void>();
   readonly selectedIndex = signal(0);
-  readonly activeId = computed(() => this.commands()[this.selectedIndex()] ? this.rowId(this.commands()[this.selectedIndex()]) : null);
+  readonly activeId = computed(() => (this.commands()[this.selectedIndex()] ? this.rowId(this.commands()[this.selectedIndex()]) : null));
 
   constructor() {
     effect(() => {

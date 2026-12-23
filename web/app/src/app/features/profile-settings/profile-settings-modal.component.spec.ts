@@ -122,7 +122,12 @@ describe('ProfileSettingsModalComponent (open-source profile-only)', () => {
       ),
     };
     router = { navigate: vi.fn().mockName('Router.navigate') };
-    providerAccess = signal<ProviderAccess | null>({ keys_from: 'deployment', providers: ['openai'], connections: 0, custom_addresses: true });
+    providerAccess = signal<ProviderAccess | null>({
+      keys_from: 'deployment',
+      providers: ['openai'],
+      connections: 0,
+      custom_addresses: true,
+    });
     providerKeys = {
       access: providerAccess,
       accountsSupplyKeys: computed(() => providerAccess()?.keys_from === 'account'),

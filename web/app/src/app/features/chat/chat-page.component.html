@@ -15,7 +15,11 @@
                   @if (avatarUrl | authImage | async; as resolvedAvatarUrl) {
                     @if (selectedPersonalityAvatarTransform(); as avatarTransform) {
                       <span class="chat-page__personality-avatar-frame" [style.transform]="avatarTransform">
-                        <img class="chat-page__personality-avatar-frame-image" [src]="resolvedAvatarUrl" [alt]="selectedPersonalityName() || 'Personality avatar'" />
+                        <img
+                          class="chat-page__personality-avatar-frame-image"
+                          [src]="resolvedAvatarUrl"
+                          [alt]="selectedPersonalityName() || 'Personality avatar'"
+                        />
                       </span>
                     } @else {
                       <img [src]="resolvedAvatarUrl" [alt]="selectedPersonalityName() || 'Personality avatar'" />
@@ -31,71 +35,89 @@
                 @if (selectedPersonalityPortraitUrl(); as portraitUrl) {
                   @if (portraitUrl | authImage | async; as resolvedPortraitUrl) {
                     <img [src]="resolvedPortraitUrl" [alt]="selectedPersonalityName() || 'Personality avatar'" />
-                    <span class="chat-page__personality-avatar-popout-label">{{ selectedPersonalityName() || 'Assistant' }}</span>
+                    <span class="chat-page__personality-avatar-popout-label">{{ selectedPersonalityName() || "Assistant" }}</span>
                   } @else {
                     <span class="chat-page__personality-avatar-fallback">
                       <span class="chat-page__personality-avatar-fallback-initials">{{ selectedPersonalityInitials() }}</span>
-                      <span class="chat-page__personality-avatar-fallback-name">{{ selectedPersonalityName() || 'Assistant' }}</span>
+                      <span class="chat-page__personality-avatar-fallback-name">{{ selectedPersonalityName() || "Assistant" }}</span>
                     </span>
                   }
                 } @else {
                   <span class="chat-page__personality-avatar-fallback">
                     <span class="chat-page__personality-avatar-fallback-initials">{{ selectedPersonalityInitials() }}</span>
-                    <span class="chat-page__personality-avatar-fallback-name">{{ selectedPersonalityName() || 'Assistant' }}</span>
+                    <span class="chat-page__personality-avatar-fallback-name">{{ selectedPersonalityName() || "Assistant" }}</span>
                   </span>
                 }
               </span>
             </div>
 
             <div class="chat-page__thread-meta-copy">
-          @if (editingThreadName()) {
-            <input
-              class="chat-page__thread-name-input"
-              [value]="threadNameDraft()"
-              (input)="threadNameDraft.set($any($event.target).value)"
-              (blur)="commitThreadRename($any($event.target).value)"
-              (keydown.enter)="commitThreadRename($any($event.target).value)"
-              (keydown.escape)="cancelThreadRename()"
-              aria-label="Rename thread"
-              autofocus
-            />
-          } @else {
-            <button
-              type="button"
-              class="chat-page__thread-name-trigger"
-              aria-label="Rename thread"
-              [uiTooltip]="session.thread()?.name ?? ''"
-              truncatedOnly
-              [truncationTarget]="threadTitle"
-              placement="bottom"
-              (click)="startThreadRename()"
-            >
-              <h1 #threadTitle>{{ session.thread()?.name }}</h1>
-              <span class="chat-page__thread-name-icon" aria-hidden="true">
-                <ui-edit-icon [size]="12" />
-              </span>
-            </button>
-          }
-          <button
-            type="button"
-            class="chat-page__personality-trigger"
-            [style.color]="selectedPersonalityAccentColor() || 'var(--color-text-muted)'"
-            [attr.aria-label]="personalityTriggerAriaLabel()"
-            (click)="openPersonaPicker('attach')"
-          >
-            {{ threadParticipantLabel() }}
-          </button>
+              @if (editingThreadName()) {
+                <input
+                  class="chat-page__thread-name-input"
+                  [value]="threadNameDraft()"
+                  (input)="threadNameDraft.set($any($event.target).value)"
+                  (blur)="commitThreadRename($any($event.target).value)"
+                  (keydown.enter)="commitThreadRename($any($event.target).value)"
+                  (keydown.escape)="cancelThreadRename()"
+                  aria-label="Rename thread"
+                  autofocus
+                />
+              } @else {
+                <button
+                  type="button"
+                  class="chat-page__thread-name-trigger"
+                  aria-label="Rename thread"
+                  [uiTooltip]="session.thread()?.name ?? ''"
+                  truncatedOnly
+                  [truncationTarget]="threadTitle"
+                  placement="bottom"
+                  (click)="startThreadRename()"
+                >
+                  <h1 #threadTitle>{{ session.thread()?.name }}</h1>
+                  <span class="chat-page__thread-name-icon" aria-hidden="true">
+                    <ui-edit-icon [size]="12" />
+                  </span>
+                </button>
+              }
+              <button
+                type="button"
+                class="chat-page__personality-trigger"
+                [style.color]="selectedPersonalityAccentColor() || 'var(--color-text-muted)'"
+                [attr.aria-label]="personalityTriggerAriaLabel()"
+                (click)="openPersonaPicker('attach')"
+              >
+                {{ threadParticipantLabel() }}
+              </button>
             </div>
           </div>
         </div>
         <div class="chat-page__title-actions">
           <app-thread-sandboxed-chip [sandboxed]="isSandboxed(session.thread())" (remove)="removeFromSandbox()" />
-          <app-thread-bookmarks [bookmarks]="bookmarks()" (jump)="jumpToBookmark($event)" (commitRemovals)="commitBookmarkRemovals($event)" />
-          <button type="button" class="chat-page__export" (click)="exportActiveChat()" aria-label="Export thread" uiTooltip="Download this thread as a ZIP" placement="bottom">
+          <app-thread-bookmarks
+            [bookmarks]="bookmarks()"
+            (jump)="jumpToBookmark($event)"
+            (commitRemovals)="commitBookmarkRemovals($event)"
+          />
+          <button
+            type="button"
+            class="chat-page__export"
+            (click)="exportActiveChat()"
+            aria-label="Export thread"
+            uiTooltip="Download this thread as a ZIP"
+            placement="bottom"
+          >
             <ui-file-icon [size]="12" />
             <span>Export</span>
           </button>
-          <button type="button" class="chat-page__close" (click)="closeActiveChat()" aria-label="Close thread" uiTooltip="Close thread and return to the Thread Manager" placement="bottom">
+          <button
+            type="button"
+            class="chat-page__close"
+            (click)="closeActiveChat()"
+            aria-label="Close thread"
+            uiTooltip="Close thread and return to the Thread Manager"
+            placement="bottom"
+          >
             <ui-x-icon [size]="14" />
           </button>
           <app-context-panel-toggle class="chat-page__context-toggle" (open)="openContextPanelMobile()" />
@@ -124,12 +146,13 @@
             aria-label="Open this thread's compaction log"
             uiTooltip="Compaction log: what each checkpoint summarized, remembered and skipped"
             data-testid="summary-compaction-log"
-            (click)="openCompactionLog()">
+            (click)="openCompactionLog()"
+          >
             <ui-layers-icon [size]="14" />
           </button>
           <ui-help-hint label="What is the thread summary?" heading="Thread summary" guide="context" align="end">
-            As a thread grows, older turns are compressed into this summary at checkpoints. The model gets the summary
-            instead of those turns, so it keeps the thread's history within its budget.
+            As a thread grows, older turns are compressed into this summary at checkpoints. The model gets the summary instead of those
+            turns, so it keeps the thread's history within its budget.
           </ui-help-hint>
         </div>
       }
@@ -143,7 +166,7 @@
               placement="right"
               aria-label="Open scratchpad"
               [class.chat-page__context-rail-button--active]="contextPanel.visible() && contextPanel.activeTab() === 'scratchpad'"
-              [attr.aria-current]="(contextPanel.visible() && contextPanel.activeTab() === 'scratchpad') ? 'true' : null"
+              [attr.aria-current]="contextPanel.visible() && contextPanel.activeTab() === 'scratchpad' ? 'true' : null"
               (click)="openContextPanel('scratchpad')"
             >
               <ui-note-icon [size]="14" />
@@ -154,18 +177,18 @@
               placement="right"
               [attr.aria-label]="isSandboxed(session.thread()) ? 'Open memories (sandboxed thread)' : 'Open memories'"
               [class.chat-page__context-rail-button--active]="contextPanel.visible() && contextPanel.activeTab() === 'memories'"
-              [attr.aria-current]="(contextPanel.visible() && contextPanel.activeTab() === 'memories') ? 'true' : null"
+              [attr.aria-current]="contextPanel.visible() && contextPanel.activeTab() === 'memories' ? 'true' : null"
               (click)="openContextPanel('memories')"
             >
-              <span style="position: relative; display: inline-flex;">
+              <span style="position: relative; display: inline-flex">
                 <ui-brain-icon [size]="14" />
                 @if (isSandboxed(session.thread())) {
                   <ui-shield-icon
-                class="sandbox-badge"
-                [size]="10"
-                style="position: absolute; top: -4px; right: -6px; color: var(--color-warning);"
-                aria-hidden="true"
-              />
+                    class="sandbox-badge"
+                    [size]="10"
+                    style="position: absolute; top: -4px; right: -6px; color: var(--color-warning)"
+                    aria-hidden="true"
+                  />
                 }
               </span>
             </button>
@@ -175,7 +198,7 @@
               placement="right"
               aria-label="Open tools"
               [class.chat-page__context-rail-button--active]="contextPanel.visible() && contextPanel.activeTab() === 'tools'"
-              [attr.aria-current]="(contextPanel.visible() && contextPanel.activeTab() === 'tools') ? 'true' : null"
+              [attr.aria-current]="contextPanel.visible() && contextPanel.activeTab() === 'tools' ? 'true' : null"
               (click)="openContextPanel('tools')"
             >
               <ui-wrench-icon [size]="14" />
@@ -186,7 +209,7 @@
               placement="right"
               aria-label="Open files"
               [class.chat-page__context-rail-button--active]="contextPanel.visible() && contextPanel.activeTab() === 'files'"
-              [attr.aria-current]="(contextPanel.visible() && contextPanel.activeTab() === 'files') ? 'true' : null"
+              [attr.aria-current]="contextPanel.visible() && contextPanel.activeTab() === 'files' ? 'true' : null"
               (click)="openContextPanel('files')"
             >
               <ui-file-icon [size]="14" />
@@ -197,7 +220,7 @@
               placement="right"
               aria-label="Open context breakdown"
               [class.chat-page__context-rail-button--active]="contextPanel.visible() && contextPanel.activeTab() === 'context'"
-              [attr.aria-current]="(contextPanel.visible() && contextPanel.activeTab() === 'context') ? 'true' : null"
+              [attr.aria-current]="contextPanel.visible() && contextPanel.activeTab() === 'context' ? 'true' : null"
               (click)="openContextPanel('context')"
             >
               <ui-layers-icon [size]="14" />
@@ -231,6 +254,9 @@
             (toggleBookmark)="toggleBookmarkFromList($event)"
             (openToolCallDetail)="openToolCall($event)"
             (retryUserMessage)="retryUserMessageFromList($event)"
+            [threadActions]="!!threadActions"
+            (fork)="threadActions?.fork($event)"
+            (rerun)="threadActions?.rerun($event)"
             (loadOlder)="session.loadOlderMessages()"
           />
           @if (showIntroStarters()) {
@@ -243,13 +269,14 @@
             />
           }
           @if (session.pendingPrompt(); as prompt) {
-            <app-agent-prompt-card [prompt]="prompt" [chatId]="session.thread()?.id ?? null" (answer)="session.answerPrompt(prompt.id, $event)" />
+            <app-agent-prompt-card
+              [prompt]="prompt"
+              [chatId]="session.thread()?.id ?? null"
+              (answer)="session.answerPrompt(prompt.id, $event)"
+            />
           }
           <app-background-notices [chatId]="session.thread()?.id ?? null" [settled]="session.settledTurns()" />
-          <app-chat-command-panel-host
-            [chatId]="session.thread()?.id ?? null"
-            [personalityId]="session.thread()?.personality_id ?? null"
-          />
+          <app-chat-command-panel-host [chatId]="session.thread()?.id ?? null" [personalityId]="session.thread()?.personality_id ?? null" />
           <app-chat-send-outlet />
           <app-discord-composer-toggle />
           <app-buzz-composer-toggle />
@@ -315,7 +342,6 @@
       />
     }
   </main>
-
 </div>
 
 <app-persona-picker-dialog
@@ -327,16 +353,18 @@
 />
 
 @if (selectedToolCall(); as toolCall) {
-  <app-tool-call-detail-modal
-    [toolCall]="toolCall"
-    [isOpen]="true"
-    (closeModal)="closeToolCall()"
-  />
+  <app-tool-call-detail-modal [toolCall]="toolCall" [isOpen]="true" (closeModal)="closeToolCall()" />
 }
 
 @if (summaryModalOpen()) {
   <div class="chat-page__summary-modal-backdrop" (click)="closeSummaryModal()">
-    <section class="chat-page__summary-modal fade-in" role="dialog" aria-modal="true" aria-label="Thread summary" (click)="$event.stopPropagation()">
+    <section
+      class="chat-page__summary-modal fade-in"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Thread summary"
+      (click)="$event.stopPropagation()"
+    >
       <header class="chat-page__summary-modal-header">
         <div>
           <p class="chat-page__summary-modal-title">Summary: {{ session.thread()?.name }}</p>

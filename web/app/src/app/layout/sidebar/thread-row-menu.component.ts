@@ -1,4 +1,15 @@
-import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, Injector, afterNextRender, inject, input, output, signal } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  DestroyRef,
+  ElementRef,
+  Injector,
+  afterNextRender,
+  inject,
+  input,
+  output,
+  signal,
+} from '@angular/core';
 
 import { Chat, isSandboxed } from '../../core/models/chat.model';
 import type { ContextPanelTab } from '../../features/chat/services/context-panel.service';
@@ -43,7 +54,14 @@ import { MoreVerticalIconComponent, ShieldIconComponent, StarIconComponent } fro
           <span>{{ thread().is_favorite ? 'Unstar' : 'Star' }}</span>
         </button>
         @for (link of panelLinks; track link.tab) {
-          <button type="button" role="menuitem" tabindex="-1" class="menu__item" [attr.data-testid]="'thread-menu-' + link.tab" (click)="onPanel($event, link.tab)">
+          <button
+            type="button"
+            role="menuitem"
+            tabindex="-1"
+            class="menu__item"
+            [attr.data-testid]="'thread-menu-' + link.tab"
+            (click)="onPanel($event, link.tab)"
+          >
             <span class="menu__item-label">{{ link.label }}</span>
             @if (link.tab === 'memories' && sandboxed()) {
               <ui-shield-icon class="menu__sandbox" [size]="12" aria-label="Sandboxed thread" role="img" />
@@ -51,7 +69,14 @@ import { MoreVerticalIconComponent, ShieldIconComponent, StarIconComponent } fro
           </button>
         }
         <hr class="menu__divider" />
-        <button type="button" role="menuitem" tabindex="-1" class="menu__item" data-testid="thread-menu-archive" (click)="onArchive($event)">
+        <button
+          type="button"
+          role="menuitem"
+          tabindex="-1"
+          class="menu__item"
+          data-testid="thread-menu-archive"
+          (click)="onArchive($event)"
+        >
           <span class="menu__item-label">Archive</span>
         </button>
       </div>

@@ -182,7 +182,10 @@ describe('GalleryViewService list view and bulk actions', () => {
       service.refresh();
       service.selectAllShown();
 
-      const ok = await service.moveImages(rows.map(row => row.id), 'archive');
+      const ok = await service.moveImages(
+        rows.map(row => row.id),
+        'archive',
+      );
 
       expect(ok).toBe(true);
       expect(api.moveImages.mock.calls.map(([ids, folder]) => [ids.length, folder])).toEqual([
@@ -203,7 +206,10 @@ describe('GalleryViewService list view and bulk actions', () => {
         ids.length === 3 ? throwError(() => ({ error: { error: 'Too many files in one move' } })) : of(ids.length),
       );
 
-      const ok = await service.moveImages(rows.map(row => row.id), 'archive');
+      const ok = await service.moveImages(
+        rows.map(row => row.id),
+        'archive',
+      );
 
       expect(ok).toBe(false);
       expect(service.images().map(row => row.id)).toEqual(['m500', 'm501', 'm502']);

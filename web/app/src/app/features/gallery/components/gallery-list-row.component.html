@@ -34,12 +34,7 @@
       />
     </td>
     <td class="list-row__name-cell">
-      <button
-        type="button"
-        class="list-row__open"
-        [attr.aria-label]="'Open ' + noun() + ' ' + tile.name"
-        (click)="open.emit(tile.id)"
-      >
+      <button type="button" class="list-row__open" [attr.aria-label]="'Open ' + noun() + ' ' + tile.name" (click)="open.emit(tile.id)">
         <span class="list-row__thumb" aria-hidden="true">
           @if (tile.isFile) {
             <span class="list-row__badge">{{ tile.badge }}</span>
@@ -51,10 +46,10 @@
       </button>
     </td>
     <td class="list-row__muted">{{ typeLabel() }}</td>
-    <td class="list-row__muted list-row__folder-cell">{{ tile.folder || 'Top level' }}</td>
-    <td class="list-row__muted list-row__personality-cell">{{ tile.personalityNames.join(', ') || '—' }}</td>
+    <td class="list-row__muted list-row__folder-cell">{{ tile.folder || "Top level" }}</td>
+    <td class="list-row__muted list-row__personality-cell">{{ tile.personalityNames.join(", ") || "—" }}</td>
     <td class="list-row__muted">{{ tile.sourceLabel }}</td>
-    <td class="list-row__muted">{{ tile.createdAt | date: 'mediumDate' }}</td>
+    <td class="list-row__muted">{{ tile.createdAt | date: "mediumDate" }}</td>
     <td class="list-row__delete-cell">
       <button
         type="button"

@@ -138,7 +138,10 @@ export class ImageEditorComponent implements FileEditor {
     const extension = SAVE_EXTENSIONS[type];
     if (!extension) throw new Error(`cannot write ${type}`);
     if (!this.editor) return this.blob();
-    const { imageData, hideLoadingSpinner } = this.editor.getCurrentImgData({ name: baseName(this.file().name), extension, quality: 0.92 }, 1);
+    const { imageData, hideLoadingSpinner } = this.editor.getCurrentImgData(
+      { name: baseName(this.file().name), extension, quality: 0.92 },
+      1,
+    );
     hideLoadingSpinner?.();
     // Filerobot hands back nothing until its canvas has drawn. The workspace shows this message by
     // its Save button; nothing is sent, and the edits stay in the editor to save again.
@@ -148,7 +151,8 @@ export class ImageEditorComponent implements FileEditor {
       // cannot encode (WebP on Safari), which would store PNG bytes under the file's type.
       const wanted = `image/${extension}`;
       const blob = await new Promise<Blob | null>(resolve => imageData.imageCanvas!.toBlob(resolve, wanted, 0.92));
-      if (blob && blob.type !== wanted) throw new Error(`This browser cannot write ${extension.toUpperCase()} images. Use Save as with another format, or download it.`);
+      if (blob && blob.type !== wanted)
+        throw new Error(`This browser cannot write ${extension.toUpperCase()} images. Use Save as with another format, or download it.`);
       if (blob) return new Blob([blob], { type });
     }
     if (!imageData.imageBase64) throw new Error('the editor produced no image');

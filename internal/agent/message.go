@@ -1573,7 +1573,7 @@ func (a *Agent) finishGeneration(ctx context.Context, userID uuid.UUID, chatMess
 	// Checked after tool-call metrics and the web-search count: the work in this turn
 	// really happened and the provider will bill for it, so it stays counted even though
 	// the turn is about to fail. Only the blank assistant row is prevented.
-	if err := a.assertGenerationProducedOutput(opts.provider, chatCtx, result, generatedAttachments); err != nil {
+	if err := a.assertTurnAnswered(opts.provider, chatCtx, result, toolCalls, generatedAttachments); err != nil {
 		return nil, nil, err
 	}
 
@@ -1955,7 +1955,7 @@ func (a *Agent) generateAssistantForMessageLocal(ctx context.Context, userID uui
 	a.recordToolCalls(ctx, toolCalls)
 
 	// See runGeneration: guard after metrics so a failed turn still counts its work.
-	if err := a.assertGenerationProducedOutput("local model", chatCtx, result, generatedAttachments); err != nil {
+	if err := a.assertTurnAnswered("local model", chatCtx, result, toolCalls, generatedAttachments); err != nil {
 		return nil, nil, err
 	}
 
@@ -3034,6 +3034,17 @@ func resolveTimezoneLocation(tz string) *time.Location {
 	}
 	tzLocationCache.Store(tz, loc)
 	return loc
+}
+
+// assertTurnAnswered is the check every provider path runs before saving a reply: it must have
+// produced output (assertGenerationProducedOutput), unless it opened an MCP App view (ADR 0x042).
+// A server that shows the person a form tells the model to wait silently, and failing that turn
+// would throw the form away. No response at all is a failure either way.
+func (a *Agent) assertTurnAnswered(providerName string, chatCtx *chatContext, result *provider.GenerateResponse, toolCalls []*models.ToolCall, generatedAttachments []*models.FileAttachment) error {
+	if result != nil && openedMCPApp(toolCalls) {
+		return nil
+	}
+	return a.assertGenerationProducedOutput(providerName, chatCtx, result, generatedAttachments)
 }
 
 // assertGenerationProducedOutput rejects a turn that completed without producing

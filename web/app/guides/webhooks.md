@@ -20,6 +20,7 @@ Webhooks use plain HTTPS and JSON, so they work from `curl`, a script, or any la
 | Post a message into a thread and get a reply | `POST /webhooks/chat/{chatId}/messages` | Post messages |
 | Check whether a reply has finished | `GET /webhooks/job/{jobId}` | Read threads |
 | Read a thread's messages | `GET /webhooks/chat/{chatId}/messages` | Read threads |
+| Read a thread's running summary | `GET /webhooks/chat/{chatId}/summary` | Read threads |
 | Read one message | `GET /webhooks/chat/chat-message/{messageId}` | Read threads |
 | List your threads, optionally for one personality | `GET /webhooks/chat` | Read threads |
 | List your personalities, to pick one | `GET /webhooks/personality` | Read threads |

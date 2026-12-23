@@ -11,7 +11,7 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 )
 
-// MaxSubjects caps how many entity pages one save may touch.
+// MaxSubjects caps how many entity pages one fact may touch.
 const MaxSubjects = 3
 
 // Memory scopes, as the create_memory tool names them.
@@ -20,8 +20,8 @@ const (
 	ScopeChat = "Chat"
 )
 
-// Source says who is saving. The routing rules are the same for both today; the source is kept
-// so outcomes can be logged by who caused them, and so the rules can diverge later.
+// Source says who is saving. The routing rules are the same for both but one: an extraction save
+// never makes a page again whose archived copy is still there (PageState.Deleted).
 type Source string
 
 const (
@@ -42,12 +42,13 @@ const (
 // Skip and no-change reasons, as the model reads them in a tool result.
 const (
 	ReasonInvalidName  = "the name must be 1-200 characters"
-	ReasonTooMany      = "a memory files under at most 3 subjects"
+	ReasonTooMany      = "a fact files under at most 3 subjects"
 	ReasonUserCurated  = "the user edits this page by hand, so saves never change it; the fact is kept as a memory"
 	ReasonAlreadyThere = "the page already says this"
 	ReasonPageFull     = "the page is full (5000 characters); condense it with entity_write update, then save again"
 	ReasonWriteFailed  = "the page could not be written; the fact is kept as a memory"
 	ReasonSelf         = "facts about the user or yourself need no subject"
+	ReasonDeleted      = "this page was deleted and is in the archive, so a checkpoint does not make it again; the fact is kept as a memory"
 )
 
 // Reasons no page is touched at all (PlanResult.NoEntitiesReason).
@@ -65,7 +66,10 @@ type PageState struct {
 	// UserCurated is true when the user edited the page last (no "last written by" personality or
 	// chat; a user edit in the Memories panel clears both).
 	UserCurated bool
-	Body        string
+	// Deleted is true when there is no page but an archived one had the name (an agent deleted it).
+	// Only an extraction save looks: it runs unattended, so it never brings a deleted page back.
+	Deleted bool
+	Body    string
 }
 
 // PageStateOf describes e for Plan; nil means there is no page.
@@ -82,9 +86,12 @@ func PageStateOf(e *models.AgentEntity) PageState {
 
 // PlanInput is everything the routing decision depends on.
 type PlanInput struct {
-	Content   string
-	Scope     string
-	About     []string
+	Content string
+	Scope   string
+	About   []string
+	// Facts is how many facts Content was merged from. Each may name MaxSubjects subjects, so a merge
+	// does not cost any of them its pages. 0 and 1 both mean a single fact.
+	Facts     int
 	Sandboxed bool
 	External  bool
 	// UserName and AssistantName are the user's name as the model knows it and the personality's
@@ -172,11 +179,12 @@ func Plan(in PlanInput) PlanResult {
 		return PlanResult{NoEntitiesReason: NoEntitiesLogEntry}
 	}
 
+	limit := MaxSubjects * max(in.Facts, 1)
 	res := PlanResult{Subjects: make([]SubjectPlan, 0, len(subjects))}
 	// The pages a line may link to: the ones the conversation sees, and the subjects of this save
 	// (their pages exist once it is done).
 	peers := append([]KnownEntity(nil), in.Known...)
-	for filed, i := 0, 0; i < len(subjects) && filed < MaxSubjects; i++ {
+	for filed, i := 0, 0; i < len(subjects) && filed < limit; i++ {
 		if subjects[i].Key != "" {
 			peers = append(peers, KnownEntity{Key: subjects[i].Key, Title: subjects[i].Name})
 			filed++
@@ -188,7 +196,7 @@ func Plan(in PlanInput) PlanResult {
 			res.Subjects = append(res.Subjects, s)
 			continue
 		}
-		if valid == MaxSubjects {
+		if valid == limit {
 			s.Action, s.Reason = ActionSkip, ReasonTooMany
 			res.Subjects = append(res.Subjects, s)
 			continue
@@ -236,6 +244,8 @@ func splitSelf(subjects []SubjectPlan, userName, assistantName string) (rest, se
 func planSubject(s SubjectPlan, content string, page PageState, peers []KnownEntity) SubjectPlan {
 	line := pageLine(content, s.Key, page.Body, peers)
 	switch {
+	case !page.Exists && page.Deleted:
+		s.Action, s.Reason = ActionSkip, ReasonDeleted
 	case !page.Exists:
 		s.Action, s.Body = ActionCreate, line
 	case page.UserCurated:

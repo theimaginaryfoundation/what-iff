@@ -15,7 +15,9 @@
   border: 1px solid var(--color-border-base);
   background: var(--color-surface-elevated);
   cursor: pointer;
-  transition: border-color 120ms ease, box-shadow 120ms ease;
+  transition:
+    border-color 120ms ease,
+    box-shadow 120ms ease;
   min-width: 0;
   max-width: 100%;
   box-sizing: border-box;
@@ -62,10 +64,18 @@
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--level-color, var(--color-accent)) 55%, transparent);
 }
 
-.memory-card__avatar-fallback[data-level='global'] { --level-color: #4f6bed; }
-.memory-card__avatar-fallback[data-level='personality'] { --level-color: #8b5cf6; }
-.memory-card__avatar-fallback[data-level='thread'] { --level-color: #0d9488; }
-.memory-card__avatar-fallback[data-level='summary'] { --level-color: #d97706; }
+.memory-card__avatar-fallback[data-level="global"] {
+  --level-color: #4f6bed;
+}
+.memory-card__avatar-fallback[data-level="personality"] {
+  --level-color: #8b5cf6;
+}
+.memory-card__avatar-fallback[data-level="thread"] {
+  --level-color: #0d9488;
+}
+.memory-card__avatar-fallback[data-level="summary"] {
+  --level-color: #d97706;
+}
 
 .memory-card__body {
   min-width: 0;
@@ -105,10 +115,18 @@
   padding: 0.05rem 0.45rem;
 }
 
-.memory-card__level[data-level='global'] { --level-color: #4f6bed; }
-.memory-card__level[data-level='personality'] { --level-color: #8b5cf6; }
-.memory-card__level[data-level='thread'] { --level-color: #0d9488; }
-.memory-card__level[data-level='summary'] { --level-color: #d97706; }
+.memory-card__level[data-level="global"] {
+  --level-color: #4f6bed;
+}
+.memory-card__level[data-level="personality"] {
+  --level-color: #8b5cf6;
+}
+.memory-card__level[data-level="thread"] {
+  --level-color: #0d9488;
+}
+.memory-card__level[data-level="summary"] {
+  --level-color: #d97706;
+}
 
 .memory-card__star--on {
   color: var(--color-accent);

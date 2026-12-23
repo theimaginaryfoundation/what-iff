@@ -140,7 +140,9 @@ export class ChartSession {
     const key = this.dataKey(spec, liveSeries(spec, this.grid));
     const last = this.drawn.get(spec.id);
     const resized =
-      !!size && last?.width !== undefined && (Math.abs(size.width - last.width) > RESIZE_REDRAW_PX || Math.abs(size.height - (last.height ?? 0)) > RESIZE_REDRAW_PX);
+      !!size &&
+      last?.width !== undefined &&
+      (Math.abs(size.width - last.width) > RESIZE_REDRAW_PX || Math.abs(size.height - (last.height ?? 0)) > RESIZE_REDRAW_PX);
     // The first sight of a picture's size is only noted: it was drawn at that size.
     const noted = { data: key, width: size?.width ?? last?.width, height: size?.height ?? last?.height };
     if (last?.data === key && !resized) {

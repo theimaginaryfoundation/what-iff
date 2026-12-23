@@ -30,6 +30,8 @@ func createDiscordTestTables(t *testing.T, db *sql.DB) {
 			message_content bool NOT NULL DEFAULT false,
 			status text NOT NULL DEFAULT 'active',
 			last_error text,
+			dm_link_code_hash text,
+			dm_link_expires_at datetime,
 			user_discord_bots uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE
 		)`,
 		`CREATE TABLE discord_bindings (
@@ -37,7 +39,8 @@ func createDiscordTestTables(t *testing.T, db *sql.DB) {
 			created_at datetime NOT NULL,
 			updated_at datetime NOT NULL,
 			chat_id uuid NOT NULL,
-			guild_id text NOT NULL,
+			kind text NOT NULL DEFAULT 'channel',
+			guild_id text NOT NULL DEFAULT '',
 			channel_id text NOT NULL,
 			guild_name text NOT NULL DEFAULT '',
 			channel_name text NOT NULL DEFAULT '',
@@ -45,13 +48,16 @@ func createDiscordTestTables(t *testing.T, db *sql.DB) {
 			allow_user_ids json NOT NULL,
 			deny_user_ids json NOT NULL,
 			answer_agents bool NOT NULL DEFAULT false,
+			answer_name bool NOT NULL DEFAULT false,
 			allow_unrestricted bool NOT NULL DEFAULT false,
+			post_without_asking bool NOT NULL DEFAULT false,
 			status text NOT NULL DEFAULT 'active',
 			last_error text,
 			last_activity_at datetime,
 			discord_bot_bindings uuid NOT NULL REFERENCES discord_bots(id) ON DELETE CASCADE,
 			UNIQUE (channel_id, discord_bot_bindings)
 		)`,
+		`CREATE UNIQUE INDEX discordbinding_kind_discord_bot_bindings ON discord_bindings (kind, discord_bot_bindings) WHERE kind = 'dm'`,
 		`CREATE TABLE discord_message_links (
 			id uuid PRIMARY KEY,
 			created_at datetime NOT NULL,
@@ -179,6 +185,177 @@ func TestActiveBotCredentialsCoverOnlyActiveBots(t *testing.T) {
 	list, err = f.ds.ListActiveDiscordBotCredentials(ctx)
 	require.NoError(t, err)
 	assert.Empty(t, list)
+}
+
+func TestAnsweringToItsNameIsOffUntilSwitchedOn(t *testing.T) {
+	f := newDiscordFixture(t)
+	ctx := context.Background()
+	bot := f.bot(t)
+	b := f.binding(t, bot.ID, "c1")
+	assert.False(t, b.AnswerName, "off by default")
+
+	on := true
+	updated, err := f.ds.UpdateDiscordBinding(ctx, f.owner, b.ID, models.DiscordBindingPatch{AnswerName: &on})
+	require.NoError(t, err)
+	assert.True(t, updated.AnswerName)
+	target, err := f.ds.FindDiscordBindingTarget(ctx, bot.ID, "c1")
+	require.NoError(t, err)
+	assert.True(t, target.Binding.AnswerName, "the relay sees it")
+
+	created, err := f.ds.CreateDiscordBinding(ctx, f.owner, bot.ID, models.DiscordBindingCreate{ChatID: f.chat, GuildID: "g", ChannelID: "c2", AnswerName: true})
+	require.NoError(t, err)
+	assert.True(t, created.AnswerName)
+	names, err := f.ds.DiscordBotNames(ctx, bot.ID)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"personality-" + f.persona.String(), "vix"}, names, "the persona's name and the stored username, for the name trigger")
+	_, err = f.ds.DiscordBotNames(ctx, uuid.New())
+	assert.ErrorIs(t, err, ErrDiscordBotNotFound)
+}
+
+func TestDiscordDMLinkCodeWorksOnceAndOnlyBeforeItExpires(t *testing.T) {
+	f := newDiscordFixture(t)
+	ctx := context.Background()
+	bot := f.bot(t)
+
+	_, _, err := f.ds.StartDiscordDMLink(ctx, f.other, bot.ID)
+	assert.ErrorIs(t, err, ErrDiscordBotNotFound, "only the owner can start a link")
+
+	code, expiresAt, err := f.ds.StartDiscordDMLink(ctx, f.owner, bot.ID)
+	require.NoError(t, err)
+	assert.Len(t, code, SharePasscodeLength)
+	assert.WithinDuration(t, time.Now().Add(DiscordDMLinkTTL), expiresAt, time.Minute)
+
+	raw, err := f.ds.dbClient.DiscordBot.Get(ctx, bot.ID)
+	require.NoError(t, err)
+	require.NotNil(t, raw.DmLinkCodeHash)
+	assert.NotEqual(t, code, *raw.DmLinkCodeHash, "only the hash is stored")
+	got, err := f.ds.GetDiscordBot(ctx, f.owner, bot.ID)
+	require.NoError(t, err)
+	assert.NotNil(t, got.DMLinkExpiresAt, "a pending link shows")
+
+	_, err = f.ds.RedeemDiscordDMLink(ctx, bot.ID, "wrong")
+	assert.ErrorIs(t, err, ErrDiscordDMLinkInvalid)
+	creds, err := f.ds.RedeemDiscordDMLink(ctx, bot.ID, " "+code+" ")
+	require.NoError(t, err)
+	assert.Equal(t, f.owner, creds.OwnerID)
+	_, err = f.ds.RedeemDiscordDMLink(ctx, bot.ID, code)
+	assert.ErrorIs(t, err, ErrDiscordDMLinkInvalid, "a code works once")
+	got, err = f.ds.GetDiscordBot(ctx, f.owner, bot.ID)
+	require.NoError(t, err)
+	assert.Nil(t, got.DMLinkExpiresAt)
+
+	code, _, err = f.ds.StartDiscordDMLink(ctx, f.owner, bot.ID)
+	require.NoError(t, err)
+	require.NoError(t, f.ds.dbClient.DiscordBot.UpdateOneID(bot.ID).SetDmLinkExpiresAt(time.Now().Add(-time.Second)).Exec(ctx))
+	_, err = f.ds.RedeemDiscordDMLink(ctx, bot.ID, code)
+	assert.ErrorIs(t, err, ErrDiscordDMLinkInvalid, "an expired code does not work")
+
+	first, _, err := f.ds.StartDiscordDMLink(ctx, f.owner, bot.ID)
+	require.NoError(t, err)
+	second, _, err := f.ds.StartDiscordDMLink(ctx, f.owner, bot.ID)
+	require.NoError(t, err)
+	_, err = f.ds.RedeemDiscordDMLink(ctx, bot.ID, first)
+	assert.ErrorIs(t, err, ErrDiscordDMLinkInvalid, "a new code replaces the earlier one")
+
+	otherPersona := uuid.New()
+	createTestPersonality(t, f.ds, otherPersona, f.owner)
+	otherBot, err := f.ds.CreateDiscordBot(ctx, f.owner, models.DiscordBotCreate{PersonalityID: otherPersona, ApplicationID: "app2", BotUserID: "222", Token: "t"})
+	require.NoError(t, err)
+	_, err = f.ds.RedeemDiscordDMLink(ctx, otherBot.ID, second)
+	assert.ErrorIs(t, err, ErrDiscordDMLinkInvalid, "a code works only for its own bot")
+	_, err = f.ds.RedeemDiscordDMLink(ctx, bot.ID, second)
+	assert.NoError(t, err)
+}
+
+func TestDiscordDMBindingHasNoGuildAndIsOnePerBot(t *testing.T) {
+	f := newDiscordFixture(t)
+	ctx := context.Background()
+	bot := f.bot(t)
+
+	dm, err := f.ds.CreateDiscordBinding(ctx, f.owner, bot.ID, models.DiscordBindingCreate{
+		ChatID: f.chat, Kind: models.DiscordBindingDM, ChannelID: "dm1", AllowUserIDs: []string{"42"}, InboundEnabled: true,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, models.DiscordBindingDM, dm.Kind)
+	assert.Empty(t, dm.GuildID)
+
+	// Every other binding below gets a thread of its own: the DM thread is never shared.
+	channelChat := uuid.New()
+	createTestChat(t, f.ds, channelChat, f.owner)
+	_, err = f.ds.CreateDiscordBinding(ctx, f.owner, bot.ID, models.DiscordBindingCreate{ChatID: channelChat, Kind: models.DiscordBindingDM, ChannelID: "dm2"})
+	assert.ErrorIs(t, err, ErrDiscordBindingExists, "one DM binding per bot")
+	_, _, err = f.ds.StartDiscordDMLink(ctx, f.owner, bot.ID)
+	assert.ErrorIs(t, err, ErrDiscordDMAlreadyLinked, "no new code while the DMs are linked")
+
+	_, err = f.ds.CreateDiscordBinding(ctx, f.owner, bot.ID, models.DiscordBindingCreate{ChatID: channelChat, ChannelID: "c1"})
+	assert.ErrorIs(t, err, ErrDiscordBindingNeedsGuild)
+
+	channel, err := f.ds.CreateDiscordBinding(ctx, f.owner, bot.ID, models.DiscordBindingCreate{ChatID: channelChat, GuildID: "g", ChannelID: "c1"})
+	require.NoError(t, err)
+	assert.Equal(t, models.DiscordBindingChannel, channel.Kind, "kind defaults to channel")
+
+	target, err := f.ds.FindDiscordBindingTarget(ctx, bot.ID, "dm1")
+	require.NoError(t, err)
+	assert.Equal(t, models.DiscordBindingDM, target.Binding.Kind)
+	assert.Equal(t, []string{"42"}, target.Binding.AllowUserIDs)
+	platform, err := f.ds.RelayPlatformForChat(ctx, f.owner, f.chat)
+	require.NoError(t, err)
+	assert.Equal(t, "Discord DM", platform, "the DM thread's memory note speaks of the owner")
+	platform, err = f.ds.RelayPlatformForChat(ctx, f.owner, channelChat)
+	require.NoError(t, err)
+	assert.Equal(t, "Discord", platform)
+}
+
+func TestADMThreadIsNeverSharedWithAChannel(t *testing.T) {
+	f := newDiscordFixture(t)
+	ctx := context.Background()
+	bot := f.bot(t)
+	_, err := f.ds.CreateDiscordBinding(ctx, f.owner, bot.ID, models.DiscordBindingCreate{ChatID: f.chat, Kind: models.DiscordBindingDM, ChannelID: "dm1"})
+	require.NoError(t, err)
+
+	_, err = f.ds.CreateDiscordBinding(ctx, f.owner, bot.ID, models.DiscordBindingCreate{ChatID: f.chat, GuildID: "g", ChannelID: "c1"})
+	assert.ErrorIs(t, err, ErrDiscordDMThreadExclusive, "a channel cannot be connected to the DM thread")
+
+	channelChat := uuid.New()
+	createTestChat(t, f.ds, channelChat, f.owner)
+	channel, err := f.ds.CreateDiscordBinding(ctx, f.owner, bot.ID, models.DiscordBindingCreate{ChatID: channelChat, GuildID: "g", ChannelID: "c1"})
+	require.NoError(t, err)
+	_, err = f.ds.UpdateDiscordBinding(ctx, f.owner, channel.ID, models.DiscordBindingPatch{ChatID: &f.chat})
+	assert.ErrorIs(t, err, ErrDiscordDMThreadExclusive, "nor moved onto it")
+	_, err = f.ds.UpdateDiscordBinding(ctx, f.owner, channel.ID, models.DiscordBindingPatch{ChatID: &channelChat})
+	assert.NoError(t, err, "a binding does not count against itself")
+
+	otherPersona := uuid.New()
+	createTestPersonality(t, f.ds, otherPersona, f.owner)
+	otherBot, err := f.ds.CreateDiscordBot(ctx, f.owner, models.DiscordBotCreate{PersonalityID: otherPersona, ApplicationID: "app2", BotUserID: "222", Token: "t"})
+	require.NoError(t, err)
+	_, err = f.ds.CreateDiscordBinding(ctx, f.owner, otherBot.ID, models.DiscordBindingCreate{ChatID: channelChat, Kind: models.DiscordBindingDM, ChannelID: "dm2"})
+	assert.ErrorIs(t, err, ErrDiscordDMThreadExclusive, "a DM binding needs a thread of its own")
+}
+
+func TestLinkingDMsSavesTheBindingAndTheCodeMessageTogether(t *testing.T) {
+	f := newDiscordFixture(t)
+	ctx := context.Background()
+	bot := f.bot(t)
+	code := models.DiscordInbound{DiscordMessageID: "m1", DiscordChannelID: "dm1", AuthorID: "42", AuthorName: "sam"}
+
+	dm, err := f.ds.LinkDiscordDM(ctx, f.owner, bot.ID, f.chat, code)
+	require.NoError(t, err)
+	assert.Equal(t, models.DiscordBindingDM, dm.Kind)
+	assert.Equal(t, "dm1", dm.ChannelID)
+	assert.Equal(t, []string{"42"}, dm.AllowUserIDs)
+
+	code.BindingID = dm.ID
+	_, created, err := f.ds.RecordInboundDiscordMessage(ctx, code)
+	require.NoError(t, err)
+	assert.False(t, created, "the code message was recorded with the link, so a redelivery is not new")
+
+	other := uuid.New()
+	createTestChat(t, f.ds, other, f.owner)
+	_, err = f.ds.LinkDiscordDM(ctx, f.owner, bot.ID, other, models.DiscordInbound{DiscordMessageID: "m2", DiscordChannelID: "dm2", AuthorID: "43"})
+	assert.ErrorIs(t, err, ErrDiscordBindingExists, "one DM link per bot")
+	_, err = f.ds.LinkDiscordDM(ctx, f.other, bot.ID, other, code)
+	assert.ErrorIs(t, err, ErrDiscordBotNotFound, "owner-scoped")
 }
 
 func TestDiscordBindingsResolveAndStayOwnerScoped(t *testing.T) {

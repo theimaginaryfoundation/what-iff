@@ -158,17 +158,20 @@ export class McpAppBridge {
   private async updateModelContext(p: Record<string, unknown>): Promise<void> {
     const { content, structuredContent } = p;
     if (content !== undefined && !Array.isArray(content)) throw new RpcFailure(-32602, 'content must be an array of content blocks');
-    if (structuredContent !== undefined && !isPlainObject(structuredContent)) throw new RpcFailure(-32602, 'structuredContent must be an object');
+    if (structuredContent !== undefined && !isPlainObject(structuredContent))
+      throw new RpcFailure(-32602, 'structuredContent must be an object');
     const update: McpAppModelContext = {
       ...(content !== undefined ? { content } : {}),
       ...(structuredContent !== undefined ? { structuredContent: structuredContent as Record<string, unknown> } : {}),
     };
-    const save = this.modelContextSaves.catch(() => undefined).then(async () => {
-      const key = JSON.stringify(update);
-      if (key === this.lastModelContext || !this.deps.updateModelContext) return;
-      await this.deps.updateModelContext(update);
-      this.lastModelContext = key;
-    });
+    const save = this.modelContextSaves
+      .catch(() => undefined)
+      .then(async () => {
+        const key = JSON.stringify(update);
+        if (key === this.lastModelContext || !this.deps.updateModelContext) return;
+        await this.deps.updateModelContext(update);
+        this.lastModelContext = key;
+      });
     this.modelContextSaves = save;
     await save;
   }
@@ -234,7 +237,10 @@ export function toolDefinition(toolName: string, tool?: McpAppToolInfo): McpAppT
 }
 
 class RpcFailure extends Error {
-  constructor(readonly code: number, message: string) {
+  constructor(
+    readonly code: number,
+    message: string,
+  ) {
     super(message);
   }
 }

@@ -40,13 +40,21 @@ describe('AgentPromptCardComponent', () => {
         title: 'Change the personality “Ada”',
         tool_name: 'update_personality',
         changes: [
-          { field: 'system_prompt', label: 'Prompt', before: 'You are Ada.\nYou are terse.', after: 'You are Ada.\nYou are warm.', long: true },
+          {
+            field: 'system_prompt',
+            label: 'Prompt',
+            before: 'You are Ada.\nYou are terse.',
+            after: 'You are Ada.\nYou are warm.',
+            long: true,
+          },
           { field: 'name', label: 'Name', before: 'Ada', after: 'Ada Lovelace' },
         ],
       },
     });
     expect(host.textContent).toContain('Approval required');
-    expect(host.querySelector('[data-testid=agent-prompt-enforced]')?.textContent?.trim()).toBe('WhatIff will always ask you before updating a personality.');
+    expect(host.querySelector('[data-testid=agent-prompt-enforced]')?.textContent?.trim()).toBe(
+      'WhatIff will always ask you before updating a personality.',
+    );
     const prompt = host.querySelector('[data-field=system_prompt]')!;
     expect(prompt.querySelector('.line--removed')?.textContent).toContain('You are terse.');
     expect(prompt.querySelector('.line--added')?.textContent).toContain('You are warm.');
@@ -58,12 +66,47 @@ describe('AgentPromptCardComponent', () => {
     expect(answers).toEqual([{ action: 'accept', note: undefined }]);
   });
 
+  it('folds the unchanged part of a long prompt until asked, and marks the changed words', () => {
+    const lines = Array.from({ length: 30 }, (_, i) => `Rule ${i}.`);
+    render({
+      id: 'p10',
+      source: 'tool_approval',
+      expires_at: '2026-11-07T12:00:00Z',
+      payload: {
+        kind: 'approval',
+        title: 'Change the mode “Cooking”',
+        tool_name: 'update_mode',
+        changes: [
+          {
+            field: 'context',
+            label: 'Context',
+            before: [...lines, 'Always suggest quick dinners.'].join('\n'),
+            after: [...lines, 'Always suggest slow dinners.'].join('\n'),
+            long: true,
+          },
+        ],
+      },
+    });
+    expect(host.querySelectorAll('.line').length).toBe(4);
+    expect(Array.from(host.querySelectorAll('mark')).map(m => m.textContent)).toEqual(['quick', 'slow']);
+    const fold = host.querySelector<HTMLButtonElement>('[data-testid=diff-fold]')!;
+    expect(fold.textContent).toContain('Show 28 unchanged lines');
+    fold.click();
+    fixture.detectChanges();
+    expect(host.querySelector('[data-testid=diff-fold]')).toBeNull();
+    expect(host.querySelectorAll('.line').length).toBe(32);
+  });
+
   it('shows a new prompt in full when there is nothing before it', () => {
     render({
       id: 'p10',
       source: 'tool_approval',
       expires_at: '2026-11-07T12:00:00Z',
-      payload: { kind: 'approval', title: 'Create a new personality, “Bo”', changes: [{ field: 'system_prompt', label: 'Prompt', after: 'You are Bo.\nBe brief.', long: true }] },
+      payload: {
+        kind: 'approval',
+        title: 'Create a new personality, “Bo”',
+        changes: [{ field: 'system_prompt', label: 'Prompt', after: 'You are Bo.\nBe brief.', long: true }],
+      },
     });
     const prompt = host.querySelector('[data-field=system_prompt]')!;
     expect(prompt.querySelector('.line')).toBeNull();
@@ -71,7 +114,12 @@ describe('AgentPromptCardComponent', () => {
   });
 
   it('approves with a note', () => {
-    render({ id: 'p1', source: 'agent', expires_at: '2026-11-07T12:00:00Z', payload: { kind: 'approval', title: 'Delete the drafts', message: 'Three files' } });
+    render({
+      id: 'p1',
+      source: 'agent',
+      expires_at: '2026-11-07T12:00:00Z',
+      payload: { kind: 'approval', title: 'Delete the drafts', message: 'Three files' },
+    });
     expect(host.textContent).toContain('Approval needed');
     expect(host.textContent).toContain('Delete the drafts');
     click(host.querySelector('[data-testid=agent-prompt-add-note]'));
@@ -94,7 +142,17 @@ describe('AgentPromptCardComponent', () => {
       id: 'p2',
       source: 'agent',
       expires_at: '2026-11-07T12:00:00Z',
-      payload: { kind: 'questions', questions: [{ id: 'q1', header: 'Format', question: 'Which format?', options: [{ label: 'PDF' }, { label: 'Markdown', description: 'Plain text' }] }] },
+      payload: {
+        kind: 'questions',
+        questions: [
+          {
+            id: 'q1',
+            header: 'Format',
+            question: 'Which format?',
+            options: [{ label: 'PDF' }, { label: 'Markdown', description: 'Plain text' }],
+          },
+        ],
+      },
     });
     expect(host.querySelector('[role=tablist]')).toBeNull();
     const send = host.querySelector('[data-testid=agent-prompt-submit] button') as HTMLButtonElement;
@@ -109,9 +167,19 @@ describe('AgentPromptCardComponent', () => {
   });
 
   it('dismisses a questions prompt as declined, and an elicitation as cancelled', () => {
-    render({ id: 'p4', source: 'agent', expires_at: '2026-11-07T12:00:00Z', payload: { kind: 'questions', questions: [{ id: 'q1', question: 'Why?' }] } });
+    render({
+      id: 'p4',
+      source: 'agent',
+      expires_at: '2026-11-07T12:00:00Z',
+      payload: { kind: 'questions', questions: [{ id: 'q1', question: 'Why?' }] },
+    });
     click(host.querySelector('[data-testid=agent-prompt-skip]'));
-    render({ id: 'p5', source: 'mcp_elicitation', expires_at: '2026-11-07T12:00:00Z', payload: { kind: 'url', url: 'https://example.com/x' } });
+    render({
+      id: 'p5',
+      source: 'mcp_elicitation',
+      expires_at: '2026-11-07T12:00:00Z',
+      payload: { kind: 'url', url: 'https://example.com/x' },
+    });
     click(host.querySelector('[data-testid=agent-prompt-skip]'));
     expect(answers.map(a => a.action)).toEqual(['decline', 'cancel']);
   });
@@ -121,7 +189,12 @@ describe('AgentPromptCardComponent', () => {
       id: 'p3',
       source: 'mcp_elicitation',
       expires_at: '2026-11-07T12:00:00Z',
-      payload: { kind: 'form', server_name: 'Test MCP', message: 'Who are you?', schema: { type: 'object', properties: { name: { type: 'string', title: 'Name' } }, required: ['name'] } },
+      payload: {
+        kind: 'form',
+        server_name: 'Test MCP',
+        message: 'Who are you?',
+        schema: { type: 'object', properties: { name: { type: 'string', title: 'Name' } }, required: ['name'] },
+      },
     });
     expect(host.textContent).toContain('Test MCP is asking');
     click(host.querySelector('[data-testid=agent-prompt-submit]'));

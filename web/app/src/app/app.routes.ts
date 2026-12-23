@@ -1,7 +1,8 @@
-import { inject } from '@angular/core';
+import { inject, isDevMode } from '@angular/core';
 import { Router, Routes } from '@angular/router';
 import { authGuard, guestGuard } from './core/guards/auth.guard';
 import { personalitySetupGuard } from './core/guards/personality-setup.guard';
+import { latestChatGuard } from './core/guards/latest-chat.guard';
 import { confirmLeaveGuard } from './core/guards/confirm-leave.guard';
 import { AppLayoutComponent } from './layout/app-layout.component';
 import { privateChildRoutes } from './extensions/private-routes';
@@ -29,8 +30,7 @@ export const routes: Routes = [
     // locked account can load nothing else (core/interceptors/account-lock.interceptor.ts).
     path: 'account-deletion',
     canActivate: [authGuard],
-    loadComponent: () => import('./features/account-deletion/pending-deletion-page.component')
-      .then(m => m.PendingDeletionPageComponent)
+    loadComponent: () => import('./features/account-deletion/pending-deletion-page.component').then(m => m.PendingDeletionPageComponent),
   },
   {
     // New-account onboarding (ADR 0x057): "what brings you here?" and a starter personality.
@@ -39,14 +39,25 @@ export const routes: Routes = [
     canActivate: [authGuard],
     loadComponent: () => import('./features/welcome/welcome-page.component').then(m => m.WelcomePageComponent),
   },
+  // Dev builds only: opens the real app over sample data (see features/dev-preview).
+  ...(isDevMode()
+    ? [
+        {
+          path: 'thread-preview',
+          canActivate: [() => import('./features/dev-preview/preview-backend').then(m => (m.startUiPreview(), false))],
+          children: [],
+        },
+      ]
+    : []),
   {
     path: '',
     component: AppLayoutComponent,
     canActivateChild: [authGuard, personalitySetupGuard],
     children: [
       {
+        // Opening the app by its bare address continues the most recent thread (#626).
         path: '',
-        redirectTo: 'chat',
+        redirectTo: 'chat/latest',
         pathMatch: 'full',
       },
       {
@@ -62,6 +73,7 @@ export const routes: Routes = [
             runGuardsAndResolvers: 'pathParamsOrQueryParamsChange',
             canDeactivate: [unsavedWorkspaceGuard],
           },
+          { path: 'latest', canActivate: [latestChatGuard], children: [] },
           {
             path: ':id',
             loadComponent: () => import('./features/chat/chat-page.component').then(m => m.ChatPageComponent),

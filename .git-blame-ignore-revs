@@ -1,0 +1,5 @@
+# Commits git blame should skip. GitHub reads this file by itself; locally, run once:
+#   git config blame.ignoreRevsFile .git-blame-ignore-revs
+
+# style(web): format the web app with Prettier (#485)
+1b7df8b53a3643474fff6ea60c8fac694f181e78

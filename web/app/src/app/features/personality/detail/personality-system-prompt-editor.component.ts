@@ -1,17 +1,6 @@
-import {
-  ChangeDetectionStrategy,
-  Component,
-  computed,
-  effect,
-  input,
-  output,
-  signal,
-} from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, effect, input, output, signal } from '@angular/core';
 
-import {
-  TEXT_LIMIT_HARD_MAX,
-  TEXT_LIMIT_WARNING_THRESHOLD,
-} from '../../../core/constants/text-limits.constants';
+import { TEXT_LIMIT_HARD_MAX, TEXT_LIMIT_WARNING_THRESHOLD } from '../../../core/constants/text-limits.constants';
 import { HelpHintComponent } from '../../../shared/ui/help-hint/help-hint.component';
 
 export interface SystemPromptValue {
@@ -35,8 +24,7 @@ export interface SystemPromptValue {
         <h2 class="inline-flex items-center gap-1 text-base font-semibold text-(--color-text-primary)">
           System prompt
           <ui-help-hint label="What is the system prompt?" heading="System prompt" guide="context">
-            Core instructions that define this personality's voice and behaviour. They're sent with every message in
-            its threads.
+            Core instructions that define this personality's voice and behaviour. They're sent with every message in its threads.
           </ui-help-hint>
         </h2>
         @if (!isEditing()) {
@@ -44,7 +32,9 @@ export interface SystemPromptValue {
             type="button"
             class="rounded-lg border border-(--color-border-default) px-3 py-1.5 text-sm font-medium text-(--color-text-primary) hover:bg-(--color-surface-elevated)"
             (click)="startEdit()"
-          >Edit</button>
+          >
+            Edit
+          </button>
         }
       </header>
 
@@ -58,11 +48,9 @@ export interface SystemPromptValue {
             (input)="setSystemPrompt($any($event.target).value)"
           ></textarea>
           <div class="flex items-center justify-between text-xs">
-            <span
-              class="text-(--color-text-secondary)"
-              [class.text-amber-500]="isNearLimit()"
-              [class.text-red-500]="isOverLimit()"
-            >{{ characterCountLabel() }} / {{ hardLimitLabel }} characters</span>
+            <span class="text-(--color-text-secondary)" [class.text-amber-500]="isNearLimit()" [class.text-red-500]="isOverLimit()"
+              >{{ characterCountLabel() }} / {{ hardLimitLabel }} characters</span
+            >
             @if (errorMessage()) {
               <span class="text-red-500" role="alert">{{ errorMessage() }}</span>
             }
@@ -75,19 +63,23 @@ export interface SystemPromptValue {
             class="rounded-lg border border-(--color-border-default) px-3 py-1.5 text-sm font-medium text-(--color-text-primary) hover:bg-(--color-surface-elevated) disabled:opacity-60"
             [disabled]="isSaving()"
             (click)="cancelEdit()"
-          >Cancel</button>
+          >
+            Cancel
+          </button>
           <button
             type="button"
             class="rounded-lg bg-(--color-accent) px-3 py-1.5 text-sm font-semibold text-white hover:brightness-95 disabled:cursor-not-allowed disabled:opacity-60"
             [disabled]="!canSave() || isSaving()"
             (click)="onSave()"
-          >{{ isSaving() ? 'Saving…' : 'Save' }}</button>
+          >
+            {{ isSaving() ? 'Saving…' : 'Save' }}
+          </button>
         </div>
       } @else {
         <div>
           <pre
             class="max-h-72 overflow-y-auto whitespace-pre-wrap rounded-lg bg-(--color-surface-elevated) p-3 text-sm leading-relaxed text-(--color-text-secondary)"
-          >{{ value().systemPrompt || 'No system prompt set.' }}</pre>
+            >{{ value().systemPrompt || 'No system prompt set.' }}</pre>
         </div>
       }
     </section>

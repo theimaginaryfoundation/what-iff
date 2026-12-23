@@ -45,7 +45,6 @@ import { TooltipDirective } from '../../../../shared/ui/tooltip/tooltip.directiv
         width: 1.75rem;
       }
 
-
       .chip:focus-visible {
         outline: 2px solid var(--color-accent);
         outline-offset: 2px;

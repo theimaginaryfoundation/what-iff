@@ -10,7 +10,12 @@ import { MemoryService } from '../../core/services/memory.service';
 import { MemoryViewService } from '../../core/services/memory-view.service';
 import { PersonalityService } from '../../core/services/personality.service';
 import { Personality } from '../../core/models/personality.model';
-import { DEFAULT_MEMORY_VIEW_FILTERS, GLOBAL_PERSONALITY_FILTER, MemoryViewFilters, normalizeDateRange } from './helpers/memory-filter.helpers';
+import {
+  DEFAULT_MEMORY_VIEW_FILTERS,
+  GLOBAL_PERSONALITY_FILTER,
+  MemoryViewFilters,
+  normalizeDateRange,
+} from './helpers/memory-filter.helpers';
 import { MemoriesListTabComponent } from './memories-list-tab.component';
 
 const SAMPLE_MEMORY: Memory = {

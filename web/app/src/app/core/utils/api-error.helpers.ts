@@ -17,6 +17,9 @@ import { ApiErrorEnvelope, SpecificErrorCode } from '../models/common.model';
  * treat that as "the server never got to explain itself" and use their own copy.
  */
 export function apiErrorEnvelope(error: unknown): ApiErrorEnvelope | null {
+  // Services that rethrow a failed request as `new Error(message, { cause })`
+  // (AuthService does) keep the response reachable, so codes survive the rethrow.
+  if (error instanceof Error && error.cause instanceof HttpErrorResponse) error = error.cause;
   if (!(error instanceof HttpErrorResponse)) return null;
   const body = error.error;
   // A string body is a proxy/gateway page or a plain-text 502, never our

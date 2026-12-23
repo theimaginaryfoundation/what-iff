@@ -71,12 +71,15 @@ type memoryMergeCandidate struct {
 	Confidence models.MemoryConfidence
 	MemoryID   *uuid.UUID
 	IsNew      bool
-	// Starred is known only for stored memories loaded this turn (liveMemories); it lets the
-	// planner skip embedding a canonical rewrite the datastore would decline anyway.
+	// Starred is known only for stored memories loaded this turn (liveMemories). A starred member
+	// is its group's survivor and is never absorbed; the planner also skips embedding a canonical
+	// rewrite the datastore would decline anyway.
 	Starred bool
 	// Origin is set for new candidates only: the provenance the checkpoint writes with and the
 	// speaker extraction named. Stored memories keep their own origin in the database.
 	Origin models.MemoryOrigin
+	// About is set for new candidates only: the subjects extraction named for the fact.
+	About []string
 }
 
 func dedupeContextMemoryRefs(refs []provider.ContextMemoryRef) []models.ContextMemoryRef {
@@ -218,6 +221,7 @@ func buildMemoryMergeCandidates(modelContext *provider.ModelContext, liveMemorie
 			Confidence: item.Confidence,
 			IsNew:      true,
 			Origin:     item.Origin(),
+			About:      item.About,
 		})
 		for dup := 1; dup < item.BatchDuplicateCount; dup++ {
 			candidates = append(candidates, memoryMergeCandidate{
@@ -510,9 +514,12 @@ func markStarredCandidates(candidates []memoryMergeCandidate, liveMemories []*mo
 	}
 }
 
+// survivorMemoryIDForGroup picks the stored member a merge group folds into and the ones it
+// absorbs. The survivor is the first starred member, else the first stored one. No other starred
+// member is absorbed: a star is the user's "keep this", so it stays active on its own.
 func survivorMemoryIDForGroup(group models.MemoryMergeGroupProposal, candidates []memoryMergeCandidate) (*uuid.UUID, []uuid.UUID) {
-	var survivor *uuid.UUID
-	absorb := make([]uuid.UUID, 0)
+	var stored []memoryMergeCandidate
+	survivor := -1
 	groupScope := normalizeMemoryScope(group.Scope)
 	for _, idx := range group.MemberIndices {
 		if idx < 0 || idx >= len(candidates) {
@@ -522,19 +529,45 @@ func survivorMemoryIDForGroup(group models.MemoryMergeGroupProposal, candidates 
 		if candidate.Scope != groupScope {
 			continue
 		}
-		id := candidate.MemoryID
-		if id == nil {
+		if candidate.MemoryID == nil {
 			continue
 		}
-		if survivor == nil {
-			survivor = id
-			continue
+		if survivor < 0 || (candidate.Starred && !stored[survivor].Starred) {
+			survivor = len(stored)
 		}
-		if *id != *survivor {
-			absorb = append(absorb, *id)
+		stored = append(stored, candidate)
+	}
+	if survivor < 0 {
+		return nil, nil
+	}
+	survivorID := stored[survivor].MemoryID
+	absorb := make([]uuid.UUID, 0, len(stored)-1)
+	for _, c := range stored {
+		if *c.MemoryID != *survivorID && !c.Starred {
+			absorb = append(absorb, *c.MemoryID)
 		}
 	}
-	return survivor, absorb
+	return survivorID, absorb
+}
+
+// withoutOtherStarred drops the starred members a fold leaves alone (every one but the survivor),
+// so the duplicate count and the merge history list only what was folded.
+func withoutOtherStarred(group models.MemoryMergeGroupProposal, candidates []memoryMergeCandidate, survivorID *uuid.UUID) models.MemoryMergeGroupProposal {
+	if survivorID == nil {
+		return group
+	}
+	// A new slice: plans never change a shared proposal in place.
+	members := make([]int, 0, len(group.MemberIndices))
+	for _, idx := range group.MemberIndices {
+		if idx >= 0 && idx < len(candidates) {
+			if c := candidates[idx]; c.Starred && c.MemoryID != nil && *c.MemoryID != *survivorID {
+				continue
+			}
+		}
+		members = append(members, idx)
+	}
+	group.MemberIndices = members
+	return group
 }
 
 func sourceMembersForGroup(group models.MemoryMergeGroupProposal, candidates []memoryMergeCandidate) []models.MemoryMergeSourceMember {
@@ -591,6 +624,10 @@ type memoryFoldPlan struct {
 	// NewOrigin is the new members' combined origin (models.MergeOrigins); nil when the group has
 	// none.
 	NewOrigin *models.MemoryOrigin
+	// NewAbout is the subjects the new members named, for the entity pages (memory_pages.go).
+	NewAbout []string
+	// NewAboutFacts is how many new members named any, which sets how many pages the fold may touch.
+	NewAboutFacts int
 }
 
 // memoryLinkNewMemberPlan is a freshly-extracted surface in a link cluster (embedding deferred).
@@ -598,6 +635,7 @@ type memoryLinkNewMemberPlan struct {
 	Content    string
 	Confidence models.MemoryConfidence
 	Origin     models.MemoryOrigin
+	About      []string
 }
 
 // memoryLinkPlan is one cross-reference action ready for PersistMemoryLinkGroup.
@@ -629,6 +667,7 @@ func planMemoryCompaction(groups []models.MemoryMergeGroupProposal, candidates [
 
 func planFoldGroup(group models.MemoryMergeGroupProposal, candidates []memoryMergeCandidate) (memoryFoldPlan, bool) {
 	survivorID, absorbIDs := survivorMemoryIDForGroup(group, candidates)
+	group = withoutOtherStarred(group, candidates, survivorID)
 	hasNew := groupHasNewMember(group, candidates)
 
 	// No-op guard: a single already-stored memory with nothing to fold would otherwise
@@ -642,6 +681,7 @@ func planFoldGroup(group models.MemoryMergeGroupProposal, candidates []memoryMer
 		duplicatesFolded = 1
 	}
 
+	about, aboutFacts := newMemberSubjects(group, candidates)
 	return memoryFoldPlan{
 		Group:            group,
 		SurvivorID:       survivorID,
@@ -650,7 +690,22 @@ func planFoldGroup(group models.MemoryMergeGroupProposal, candidates []memoryMer
 		NeedsEmbedding:   survivorID == nil || survivorMayBeRewritten(group, candidates, *survivorID),
 		SourceMembers:    sourceMembersForGroup(group, candidates),
 		NewOrigin:        newMemberOrigin(group, candidates),
+		NewAbout:         about,
+		NewAboutFacts:    aboutFacts,
 	}, true
+}
+
+// newMemberSubjects is every subject a group's new members named, in order, and how many members
+// named any. Repeats are left in: memorysave de-duplicates by page and applies the cap of three per
+// member.
+func newMemberSubjects(group models.MemoryMergeGroupProposal, candidates []memoryMergeCandidate) (about []string, facts int) {
+	for _, idx := range group.MemberIndices {
+		if idx >= 0 && idx < len(candidates) && candidates[idx].IsNew && len(candidates[idx].About) > 0 {
+			facts++
+			about = append(about, candidates[idx].About...)
+		}
+	}
+	return about, facts
 }
 
 // newMemberOrigin is the combined origin of a group's new members (external if any is, a speaker
@@ -715,6 +770,7 @@ func planLinkGroup(group models.MemoryMergeGroupProposal, candidates []memoryMer
 			Content:    c.Content,
 			Confidence: c.Confidence,
 			Origin:     c.Origin,
+			About:      c.About,
 		})
 	}
 	if len(existingIDs)+len(newMembers) < 2 {

@@ -248,12 +248,15 @@ func (a *Agent) executeUpdateSkill(ctx context.Context, chatCtx *chatContext, be
 	}
 	a.auditConfiguration(ctx, chatCtx, saved.ID, approval, tools.UpdateSkillToolSpec.Name, models.AgentConfigurationSkill, fields)
 	res := map[string]any{
-		"status":   "updated",
-		"skill":    saved.Slug,
-		"fields":   fields,
-		"approved": gated,
+		"status":            "updated",
+		"saved":             true,
+		"skill":             saved.Slug,
+		"fields":            fields,
+		"approval_required": gated,
 	}
 	if gated {
+		// As for update_mode: "approved" is only there when the user was asked (#666).
+		res["approved"] = true
 		res["instruction"] = "Saved. Load the skill again (load_skill) if you need its new instructions in this thread."
 	} else {
 		res["instruction"] = "Saved without asking, as it only adds. Mention what you added in a few words in your reply."

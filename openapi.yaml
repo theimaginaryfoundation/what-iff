@@ -834,6 +834,31 @@ paths:
         '502': { $ref: '#/components/responses/DiscordUpstreamError' }
         '500': { $ref: '#/components/responses/DiscordServerError' }
 
+  /discord/bots/{id}/dm-link:
+    parameters:
+      - $ref: '#/components/parameters/DiscordBotID'
+    post:
+      summary: Start linking the owner's DMs with the bot
+      description: >
+        Returns a one-time code that works for ten minutes. The owner sends it to the bot in a
+        Discord DM, and that DM is then bound (a binding of kind dm) to a new relay
+        thread that answers only the Discord user who sent the code. The thread is not sandboxed:
+        only the owner can write in it, so it reads the account like any of their chats. The code is
+        returned only here; the server keeps its hash. Starting again replaces an earlier code. 409 while the
+        bot's DMs are linked: remove the dm binding to unlink first.
+      tags: [Discord]
+      responses:
+        '200':
+          description: Link started
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DiscordDMLink'
+        '401': { $ref: '#/components/responses/DiscordUnauthorized' }
+        '404': { $ref: '#/components/responses/DiscordNotFound' }
+        '409': { $ref: '#/components/responses/DiscordConflict' }
+        '500': { $ref: '#/components/responses/DiscordServerError' }
+
   /discord/bots/{id}/guilds:
     parameters:
       - $ref: '#/components/parameters/DiscordBotID'
@@ -3608,9 +3633,14 @@ paths:
             default: 10
         - name: status
           in: query
-          description: Filter by agent job status
+          description: Keep the jobs in any of these states, comma-separated or repeated. Omitted returns every job.
+          style: form
+          explode: false
           schema:
-            $ref: '#/components/schemas/AgentJobStatus'
+            type: array
+            items:
+              $ref: '#/components/schemas/AgentJobStatus'
+          example: [active, needs_values, failed]
         - name: schedule_type
           in: query
           description: Filter by schedule type
@@ -3635,6 +3665,12 @@ paths:
                         type: array
                         items:
                           $ref: '#/components/schemas/AgentJob'
+        '400':
+          description: Unknown status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '401':
           description: Unauthorized
           content:
@@ -7203,6 +7239,11 @@ paths:
           description: When true, return only archived threads. When false or omitted, return only active (non-archived) threads.
           schema:
             type: boolean
+        - name: has_messages
+          in: query
+          description: When true, leave out threads with no messages yet, which are otherwise listed first. False or omitted returns every thread.
+          schema:
+            type: boolean
         - name: min_date
           in: query
           description: Filter chats created after this date
@@ -8732,6 +8773,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/MCPAppView'
+        '403':
+          description: Interactive views are turned off for this connector
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '404':
           description: No such tool call in this chat, or it has no app
           content:
@@ -8750,7 +8797,8 @@ paths:
       description: >-
         Runs a tools/call an MCP App view makes on its own connector (ADR 0x042) and returns the
         CallToolResult as the server sent it. Only tools the connector lists as visible to apps
-        may be called.
+        may be called, and a view saved on a turn nobody was watching (a job or a relay) may call
+        only read-only ones.
       tags: [Chat Messages]
       parameters:
         - name: chatId
@@ -8793,7 +8841,9 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '403':
-          description: The connector does not let views call this tool
+          description: >-
+            The connector does not let views call this tool, this view may only read, or interactive
+            views are turned off for this connector
           content:
             application/json:
               schema:
@@ -12133,7 +12183,7 @@ components:
           schema:
             $ref: '#/components/schemas/Error'
     DiscordConflict:
-      description: The personality already has a bot, the bot is already connected, or the channel is already bound for this bot
+      description: The personality already has a bot, the bot is already connected, the channel is already bound for this bot, or the bot's DMs are already linked
       content:
         application/json:
           schema:
@@ -16029,6 +16079,11 @@ components:
         tool_name:
           type: string
           description: The tool's own name on its connector.
+        unattended:
+          type: boolean
+          description: >-
+            True when the call ran on a turn nobody was watching (a job or a relay); its view may call
+            only read-only tools. Absent otherwise.
         result:
           type: object
           additionalProperties: true
@@ -17159,6 +17214,10 @@ components:
         invite_url:
           type: string
           description: Link that adds the bot to a server with the permissions the relay needs
+        dm_link_expires_at:
+          type: string
+          format: date-time
+          description: When the pending DM link code stops working; absent when no link is pending
         created_at:
           type: string
           format: date-time
@@ -17166,6 +17225,17 @@ components:
           type: string
           format: date-time
       required: [id, personality_id, application_id, bot_user_id, bot_username, message_content, status, invite_url, created_at, updated_at]
+
+    DiscordDMLink:
+      type: object
+      description: A started DM link. The owner sends the code to the bot in a Discord DM before it expires.
+      properties:
+        code:
+          type: string
+        expires_at:
+          type: string
+          format: date-time
+      required: [code, expires_at]
 
     DiscordBotCreateRequest:
       type: object
@@ -17193,7 +17263,7 @@ components:
 
     DiscordBinding:
       type: object
-      description: One Discord channel, seen by one bot, bound to a relay thread.
+      description: One Discord channel, seen by one bot, bound to a relay thread. A binding of kind dm is the bot's DMs with its owner.
       properties:
         id:
           type: string
@@ -17204,8 +17274,13 @@ components:
         chat_id:
           type: string
           format: uuid
+        kind:
+          type: string
+          enum: [channel, dm]
+          description: A server channel, or the bot's DMs with its owner (linked with a code from POST /discord/bots/{id}/dm-link)
         guild_id:
           type: string
+          description: The server; empty for a dm binding
         channel_id:
           type: string
         guild_name:
@@ -17228,9 +17303,15 @@ components:
         answer_agents:
           type: boolean
           description: Let other bots (other personas' among them) start turns, and let the persona tag them. Off by default; the relay's loop guard caps consecutive bot-started turns and asks the persona to wrap up near the cap (ADR 0x031).
+        answer_name:
+          type: boolean
+          description: Answer a message that names the bot (its username, its server nickname or its persona's name, as a whole word) as if it were tagged. Off by default; needs the bot's Message Content intent.
         allow_unrestricted:
           type: boolean
-          description: The owner's acknowledgement that the bound thread is not sandboxed, so it can read the account. Without it the relay answers only sandboxed threads.
+          description: The owner's acknowledgement that the bound thread is not sandboxed, so it can read the account. Without it the relay answers only sandboxed threads, except for a dm binding, which needs none.
+        post_without_asking:
+          type: boolean
+          description: The channel's switch to let agents post here without asking. A post_to_* call from another thread into this channel needs the owner's approval while the bound thread is sandboxed, and is refused where nobody can approve (a job, a webhook or relay run), unless this is on. Off by default.
         chat_sandboxed:
           type: boolean
           description: Whether the bound thread is sandboxed right now (computed; absent when the thread could not be read)
@@ -17248,7 +17329,7 @@ components:
         updated_at:
           type: string
           format: date-time
-      required: [id, bot_id, chat_id, guild_id, channel_id, guild_name, channel_name, inbound_enabled, allow_user_ids, deny_user_ids, answer_agents, allow_unrestricted, status, created_at, updated_at]
+      required: [id, bot_id, chat_id, kind, guild_id, channel_id, guild_name, channel_name, inbound_enabled, allow_user_ids, deny_user_ids, answer_agents, answer_name, allow_unrestricted, post_without_asking, status, created_at, updated_at]
 
     DiscordBindingCreateRequest:
       type: object
@@ -17282,9 +17363,16 @@ components:
         answer_agents:
           type: boolean
           default: false
+        answer_name:
+          type: boolean
+          default: false
         allow_unrestricted:
           type: boolean
           description: Acknowledge binding an existing thread that is not sandboxed
+        post_without_asking:
+          type: boolean
+          default: false
+          description: Let the personality post here from its other threads without asking the owner first
       required: [bot_id, guild_id, channel_id]
 
     DiscordBindingUpdateRequest:
@@ -17309,8 +17397,13 @@ components:
           type: string
         answer_agents:
           type: boolean
+        answer_name:
+          type: boolean
         allow_unrestricted:
           type: boolean
+        post_without_asking:
+          type: boolean
+          description: Let the personality post here from its other threads without asking the owner first; kept when the binding moves to another thread
         reactivate:
           type: boolean
           description: Clear a broken status after fixing the bot's access
@@ -17582,6 +17675,9 @@ components:
         allow_unrestricted:
           type: boolean
           description: The owner's acknowledgement that the bound thread is not sandboxed
+        post_without_asking:
+          type: boolean
+          description: The channel's switch to let agents post here without asking. A post_to_* call from another thread into this channel needs the owner's approval while the bound thread is sandboxed, and is refused where nobody can approve (a job, a webhook or relay run), unless this is on. Off by default.
         chat_sandboxed:
           type: boolean
           description: Whether the bound thread is sandboxed right now (computed)
@@ -17599,7 +17695,7 @@ components:
         updated_at:
           type: string
           format: date-time
-      required: [id, community_id, chat_id, channel_id, channel_name, inbound_enabled, allow_pubkeys, deny_pubkeys, answer_agents, allow_unrestricted, status, created_at, updated_at]
+      required: [id, community_id, chat_id, channel_id, channel_name, inbound_enabled, allow_pubkeys, deny_pubkeys, answer_agents, allow_unrestricted, post_without_asking, status, created_at, updated_at]
 
     BuzzBindingCreateRequest:
       type: object
@@ -17630,6 +17726,10 @@ components:
           type: boolean
         allow_unrestricted:
           type: boolean
+        post_without_asking:
+          type: boolean
+          default: false
+          description: Let the personality post here from its other threads without asking the owner first
       required: [community_id, channel_id]
 
     BuzzBindingUpdateRequest:
@@ -17654,6 +17754,9 @@ components:
           type: string
         allow_unrestricted:
           type: boolean
+        post_without_asking:
+          type: boolean
+          description: Let the personality post here from its other threads without asking the owner first; kept when the binding moves to another thread
         reactivate:
           type: boolean
           description: Clears a broken status
@@ -17878,6 +17981,9 @@ components:
         allow_unrestricted:
           type: boolean
           description: The owner's acknowledgement that the bound thread is not sandboxed. Without it the relay answers only sandboxed threads.
+        post_without_asking:
+          type: boolean
+          description: The channel's switch to let agents post here without asking. A post_to_* call from another thread into this channel needs the owner's approval while the bound thread is sandboxed, and is refused where nobody can approve (a job, a webhook or relay run), unless this is on. Off by default.
         chat_sandboxed:
           type: boolean
           description: Whether the bound thread is sandboxed right now (computed; absent when the thread could not be read)
@@ -17895,7 +18001,7 @@ components:
         updated_at:
           type: string
           format: date-time
-      required: [id, app_id, chat_id, channel_id, channel_name, is_private, inbound_enabled, allow_user_ids, deny_user_ids, answer_agents, allow_unrestricted, status, created_at, updated_at]
+      required: [id, app_id, chat_id, channel_id, channel_name, is_private, inbound_enabled, allow_user_ids, deny_user_ids, answer_agents, allow_unrestricted, post_without_asking, status, created_at, updated_at]
 
     SlackBindingCreateRequest:
       type: object
@@ -17931,6 +18037,10 @@ components:
         allow_unrestricted:
           type: boolean
           description: Acknowledge binding an existing thread that is not sandboxed
+        post_without_asking:
+          type: boolean
+          default: false
+          description: Let the personality post here from its other threads without asking the owner first
       required: [app_id, channel_id]
 
     SlackBindingUpdateRequest:
@@ -17955,6 +18065,9 @@ components:
           type: boolean
         allow_unrestricted:
           type: boolean
+        post_without_asking:
+          type: boolean
+          description: Let the personality post here from its other threads without asking the owner first; kept when the binding moves to another thread
         reactivate:
           type: boolean
           description: Clear a broken status after fixing the app's access to the channel
@@ -18439,12 +18552,15 @@ components:
         The self-notes log of one checkpoint's memory extraction (ADR 0x058): what the extraction
         loop did, with which tools, which memories it touched, and what it skipped and why. An audit
         receipt kept on the compaction record, never a memory. Absent on checkpoints from before the
-        log existed, or whose extraction did not run.
+        log existed, whose extraction did not run, or whose one-shot extraction filed nothing under
+        an entity page.
       properties:
         mode:
           type: string
           enum: [loop, single]
-          description: loop is the bounded tool loop; single is the one-shot extraction, run when the loop could not start.
+          description: >
+            loop is the bounded tool loop; single is the one-shot extraction, run when the loop is off
+            (the log then holds only page entries) or could not start.
         status:
           type: string
           enum: [running, done, capped, failed]
@@ -18485,10 +18601,13 @@ components:
       properties:
         round:
           type: integer
+          description: The model call the entry came from; 0 for a page entry.
         kind:
           type: string
-          enum: [tool, intent, skip, note]
-          description: tool entries are recorded by the loop itself; the others are the model's own notes.
+          enum: [tool, intent, skip, note, page]
+          description: >
+            tool entries are recorded by the loop itself; page entries say what happened to one entity
+            page a new memory was filed under; the others are the model's own notes.
         tool:
           type: string
         summary:
@@ -18501,6 +18620,13 @@ components:
         before:
           type: string
           description: A memory's content before an update or archive.
+        page:
+          type: string
+          description: For a page entry, the entity page's name.
+        page_action:
+          type: string
+          enum: [created, appended, unchanged, skipped]
+          description: For a page entry, what happened to the page; summary is then the fact, or why the page was left as it was.
         error:
           type: string
       required:
@@ -18898,6 +19024,7 @@ components:
         - account_pending_deletion
         - account_deletion_code_invalid
         - account_deletion_not_self_service
+        - signup_restricted
         - provider_unreachable
         - provider_key_rejected
         - provider_incompatible
