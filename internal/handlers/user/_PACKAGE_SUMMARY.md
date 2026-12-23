@@ -40,7 +40,7 @@ HTTP API for **users** — profile, preferences, registration/login-adjacent flo
 
 - `user_test.go` — selected HTTP behaviors.
 - `current_timezone_test.go` — current timezone reporting: valid, unknown, empty, bad body, no user, and passing `reported_at` through.
-- `preferences_test.go` — image vendor list on preference responses; an unknown `image_generation_provider` is a 400.
+- `preferences_test.go` — image vendor list on preference responses; an unknown `image_generation_provider` or a default personality the user does not own is a 400.
 
 ## Related documentation
 
