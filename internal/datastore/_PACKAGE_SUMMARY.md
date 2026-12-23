@@ -348,6 +348,7 @@ Application **repository layer** over Ent: CRUD, ownership checks, pagination, v
 - **Discord relay (`discord.go`):** bots (token encrypted with the MCP token helper), bindings, message links and pending posts.
   A binding's `post_without_asking` (also on Slack and Buzz bindings) lets the persona's other threads post to the channel without the owner's approval.
   A binding's `answer_name` lets naming the bot start a turn; `DiscordBotNames` gives the relay the persona's name and the last-synced username for it.
+  A binding's `listen` lets the bot join conversations: `DiscordListeningChannels` lists a bot's listening channels, and `UseDiscordListenCheck` takes one of the binding's daily checks (`listen_daily_checks`) in one conditional update, starting the count again each UTC day.
   A bot has at most one `dm` binding (its owner's DMs, no guild; a partial unique index), linked with a one-time code: `StartDiscordDMLink` stores only the code's hash and refuses while the DMs are linked (`ErrDiscordDMAlreadyLinked`), and `RedeemDiscordDMLink` refuses anything that cannot be a code, then matches and clears it in one statement.
   `RelayPlatformForChat` names a DM thread "Discord DM", so its memory note speaks of the owner.
   A DM thread is never shared, across every relay (`requireThreadFreeFor`, `ErrDiscordDMThreadExclusive`): no Discord, Buzz or Slack binding is created on it or moved to it, and a DM binding needs a thread with no other binding of any relay.

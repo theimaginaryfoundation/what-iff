@@ -21,7 +21,9 @@ import (
 // of the persona's own replies removed from Discord. A tag still waiting in the queue is simply
 // answered as it now reads, or dropped when it was deleted. An edit that adds the bot's tag to
 // a message sent moments ago, never answered, is answered like a fresh tag. Where the binding
-// answers to its name, naming the bot counts as tagging it here too.
+// answers to its name, naming the bot counts as tagging it here too. A message the bot only
+// overheard while listening (listen.go) never had a tag to lose: it stays in the conversation as
+// it now reads, and leaves it only when deleted.
 //
 // All of this is held in memory on the instance running the gateway: notes not yet delivered
 // are lost on a restart or a leader handover, which costs only the note.
@@ -80,11 +82,12 @@ type tagKey struct {
 }
 
 // tag is an enqueued tag: taken once its turn has fixed what it reads (seal), at seq; failed
-// when that turn did not start (unseal).
+// when that turn did not start (unseal). overheard is a message that waits without a tag
+// (listen.go), so an edit without one does not drop it.
 type tag struct {
-	at            time.Time
-	taken, failed bool
-	seq           uint64
+	at                       time.Time
+	taken, failed, overheard bool
+	seq                      uint64
 }
 
 // note is a relay note waiting for a chat's next relay turn. Its key is what it is about, so a
@@ -179,6 +182,13 @@ func (e *editState) remember(botID uuid.UUID, id string, c change) (_ change, wa
 	return c, ok && !t.taken && !t.failed, e.changes[k].deleted
 }
 
+// latest is the last edit or delete one bot saw of a message (zero: none is kept).
+func (e *editState) latest(botID uuid.UUID, id string) change {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.changes[tagKey{botID, id}]
+}
+
 // markTagged records an enqueued tag. It reports false when the bot's tag of it is already
 // recorded: checked and marked in one step, so a create and an edit handled at once do not
 // both enqueue it.
@@ -198,6 +208,22 @@ func (e *editState) markTagged(botID uuid.UUID, id string) bool {
 	return true
 }
 
+// markOverheard records the overheard messages among works as waiting in the queue, as
+// markTagged does a tag.
+func (e *editState) markOverheard(botID uuid.UUID, works []inboundWork) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.tagged == nil {
+		e.tagged = map[tagKey]tag{}
+	}
+	for _, w := range works {
+		k := tagKey{botID, w.msg.ID}
+		if t, ok := e.tagged[k]; !addressed(w.reason) && (!ok || t.failed) {
+			e.tagged[k] = tag{at: time.Now(), overheard: true}
+		}
+	}
+}
+
 // forgetTagged drops tags that were not taken (the queue was full, or the turn dropped them
 // before its prompt was fixed), so a redelivery or an edit can enqueue them again.
 func (e *editState) forgetTagged(botID uuid.UUID, ids ...string) {
@@ -211,12 +237,17 @@ func (e *editState) forgetTagged(botID uuid.UUID, ids ...string) {
 	}
 }
 
-// dropped reports whether a waiting tag will not be answered: deleted, or its tag edited out.
+// dropped reports whether a waiting message will not be answered: deleted, or its tag edited out.
 func (e *editState) dropped(botID uuid.UUID, id string) bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	c := e.changes[tagKey{botID, id}]
-	return c.deleted || c.untagged
+	return e.gone(tagKey{botID, id})
+}
+
+// gone is dropped for callers that hold mu.
+func (e *editState) gone(k tagKey) bool {
+	c := e.changes[k]
+	return c.deleted || (c.untagged && !e.tagged[k].overheard)
 }
 
 // seal fixes a turn's tags as they now read, in one step with taking the chat's waiting notes:
@@ -238,7 +269,7 @@ func (e *editState) seal(botID, chatID uuid.UUID, msgs []InboundMessage) (curren
 			m.Content = c.content
 		}
 		current[i] = m
-		gone[i] = c.deleted || c.untagged
+		gone[i] = e.gone(k)
 		e.tagged[k] = tag{at: time.Now(), taken: true, seq: e.seq}
 	}
 	notes = e.notes[chatID]
@@ -268,15 +299,16 @@ func (e *editState) unseal(botID, chatID uuid.UUID, ids []string) {
 // addNote queues a note about change c to message id (from remember) for the chat's next relay
 // turn, in place of an older one about the same thing. It is checked again first, since the
 // lookups that found it took a while: an edit is dropped when the message was deleted or edited
-// again since, and any note when the bot's turn fixed its prompt after the change (it read the
-// change itself) or did not start (the chat never saw the message).
+// again since, and any note when the message waits in the queue or its turn fixed its prompt
+// after the change (that turn reads the change itself), or that turn did not start (the chat never
+// saw the message).
 func (e *editState) addNote(botID, chatID uuid.UUID, id string, c change, n note) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if cur := e.changes[tagKey{botID, id}]; !c.deleted && (cur.deleted || cur.edited.After(c.edited)) {
 		return
 	}
-	if t, ok := e.tagged[tagKey{botID, id}]; ok && (t.failed || t.taken && t.seq > c.seq) {
+	if t, ok := e.tagged[tagKey{botID, id}]; ok && (!t.taken || t.seq > c.seq) {
 		return
 	}
 	if e.notes == nil {
@@ -353,6 +385,7 @@ func (s *Service) HandleEdit(ctx context.Context, botID uuid.UUID, botUserID str
 	if waiting || deleted {
 		return // waiting in the queue: answered as it now reads, or dropped if untagged; or deleted, and told so
 	}
+	s.changeHeard(placeKey(b.ID, msg.ChannelID), c, msg.ID)
 	// The binding's filters, as for a tag (HandleInbound): someone denied since, or a bot no
 	// longer answered, cannot put new text before the persona through an edit.
 	answered := func() bool {
@@ -408,6 +441,7 @@ func (s *Service) HandleDelete(ctx context.Context, botID uuid.UUID, d DeletedMe
 	for i, id := range d.IDs {
 		changes[i], waiting[i], _ = s.edits.remember(botID, id, change{deleted: true})
 	}
+	s.changeHeard(placeKey(b.ID, d.ChannelID), change{deleted: true}, d.IDs...)
 	for i, id := range d.IDs {
 		c := changes[i]
 		if waiting[i] {

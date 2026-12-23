@@ -21215,6 +21215,10 @@ export interface components {
             answer_agents: boolean;
             /** @description Answer a message that names the bot (its username, its server nickname or its persona's name, as a whole word) as if it were tagged. Off by default; needs the bot's Message Content intent. */
             answer_name: boolean;
+            /** @description Join a conversation in the channel without being addressed. After a lull, the account's simple background model decides whether the persona has something to add. Off by default; needs the bot's Message Content intent. */
+            listen: boolean;
+            /** @description How many of those decisions the channel may use a day (UTC). Each costs one call on the simple background model; a decision to join also starts a turn. */
+            listen_daily_checks: number;
             /** @description The owner's acknowledgement that the bound thread is not sandboxed, so it can read the account. Without it the relay answers only sandboxed threads, except for a dm binding, which needs none. */
             allow_unrestricted: boolean;
             /** @description The channel's switch to let agents post here without asking. A post_to_* call from another thread into this channel needs the owner's approval while the bound thread is sandboxed, and is refused where nobody can approve (a job, a webhook or relay run), unless this is on. Off by default. */
@@ -21251,6 +21255,10 @@ export interface components {
             answer_agents: boolean;
             /** @default false */
             answer_name: boolean;
+            /** @default false */
+            listen: boolean;
+            /** @default 100 */
+            listen_daily_checks: number;
             /** @description Acknowledge binding an existing thread that is not sandboxed */
             allow_unrestricted?: boolean;
             /** @description Let the personality post here from its other threads without asking the owner first. Off when omitted. */
@@ -21266,6 +21274,8 @@ export interface components {
             guild_name?: string;
             answer_agents?: boolean;
             answer_name?: boolean;
+            listen?: boolean;
+            listen_daily_checks?: number;
             allow_unrestricted?: boolean;
             /** @description Let the personality post here from its other threads without asking the owner first; kept when the binding moves to another thread */
             post_without_asking?: boolean;

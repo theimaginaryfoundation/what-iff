@@ -67,9 +67,23 @@ const (
 	// TriggerName: the message names the bot (NamedBy). It is answered only where the binding
 	// answers to its name (answer_name), which the relay checks once it has the binding.
 	TriggerName TriggerReason = "name"
+	// TriggerListen: nobody addressed the bot, but it joins the conversation where its binding
+	// listens (listen.go). It is re-checked against the binding's listen when its turn comes, and
+	// never answered with a notice.
+	TriggerListen TriggerReason = "listen"
+	// TriggerContext: an overheard message a tag or name took along into its turn, so the
+	// persona sees what the tag is about. It is answered only beside a message that addressed
+	// the persona: when that one is dropped before its turn, so is the context.
+	TriggerContext TriggerReason = "context"
 	// TriggerDirectMessage: the message is in a DM with the bot.
 	TriggerDirectMessage TriggerReason = "direct_message"
 )
+
+// addressed reports whether reason is a message that addressed the persona (a tag, a reply or
+// its name), not one it overheard.
+func addressed(reason TriggerReason) bool {
+	return reason != TriggerListen && reason != TriggerContext
+}
 
 // Triggered reports whether m tags the bot (by @mention, or by replying to one of
 // its messages), or is in a DM with it. The bot's own messages and webhooks never trigger, so a persona cannot
