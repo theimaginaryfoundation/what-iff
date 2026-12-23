@@ -313,8 +313,9 @@ export interface UpdatePersonalityInput {
 }
 
 /**
- * Replaces a personality. PUT, not PATCH: `name` and `system_prompt` are
- * required on every call, so callers pass the values they want to keep.
+ * Replaces a personality. PUT, not PATCH: apart from a few fields the API keeps
+ * when omitted (`system_prompt` and `scratchpad` among them), callers pass the
+ * values they want to keep.
  */
 export async function updatePersonality(client: ApiClient, id: string, input: UpdatePersonalityInput): Promise<Personality> {
   const { data, error, response } = await client.PUT('/personality/{id}', {

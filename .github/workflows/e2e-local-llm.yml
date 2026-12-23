@@ -10,6 +10,9 @@ name: E2E (local LLM backend)
 # smoke test in pr-validation.yml already uses for its opt-in real-inference
 # job. Real inference is slower and more failure-prone (model pull, output
 # variance) than the hermetic mock suite, so this does not run on every push.
+# Any other label added to a PR still starts a run, because a trigger cannot
+# filter by label name, but that run does nothing: it gets its own concurrency
+# group and every job in it is skipped.
 #
 # Unsharded, single project. Runs in the same pinned Playwright container
 # e2e-mock.yml uses — not for baseline rendering (this suite has no visual
@@ -41,10 +44,16 @@ on:
 permissions:
   contents: read
 
+# A run started by a label other than `run-local-model` gets a group of its own
+# (its run id). It tests nothing, so in the PR's group it would only cancel the
+# real run in progress. Same rule as e2e-mock.yml.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: ${{ github.workflow }}-${{ (github.event.action == 'labeled' && github.event.label.name != 'run-local-model') && format('ignored-label-{0}', github.run_id) || github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# Both jobs skip a run started by another label. Their names say so too: a
+# skipped job still reports a check, which GitHub counts as passing, so under
+# the real job's name it could stand in for the real run's result.
 jobs:
   # Resolves the baked CI image (docker/ci/Dockerfile, published by
   # ci-image.yml) — the `e2e-ollama` target, which layers the pinned Ollama
@@ -60,7 +69,8 @@ jobs:
   # expected to hit this guard until that label is added, not a sign of a
   # broken build.
   version:
-    name: resolve CI image
+    name: ${{ (github.event.action != 'labeled' || github.event.label.name == 'run-local-model') && 'resolve CI image' || 'resolve CI image (ignored label)' }}
+    if: ${{ github.event.action != 'labeled' || github.event.label.name == 'run-local-model' }}
     runs-on: ubuntu-latest
     outputs:
       image: ${{ steps.v.outputs.image }}
@@ -76,16 +86,12 @@ jobs:
           fi
 
   test:
-    name: E2E (local LLM, opt-in)
+    name: ${{ (github.event.action != 'labeled' || github.event.label.name == 'run-local-model') && 'E2E (local LLM, opt-in)' || 'E2E (local LLM, ignored label)' }}
     needs: [version]
     runs-on: ubuntu-latest
-    # Mirrors the opt-in gating pr-validation.yml uses for 'run-integration'
-    # and 'run-local-model': plain label-presence check, no special handling
-    # for which label triggered the `labeled` event. An unrelated label added
-    # to a PR that already carries 'run-local-model' does cause an extra run
-    # here (as it does for that job too) — accepted as the cost of a simple
-    # condition over a more precise but harder-to-read one.
-    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'run-local-model')
+    # Opt-in: a PR run needs the label on the PR, and an unrelated label added
+    # to a PR that already carries it does not start the suite again.
+    if: ${{ (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'run-local-model')) && (github.event.action != 'labeled' || github.event.label.name == 'run-local-model') }}
     continue-on-error: true
 
     # Job-level permissions replace, not add to, the workflow-level block —
