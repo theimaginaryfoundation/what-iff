@@ -287,7 +287,8 @@ const maxListedDiscordBots = 10
 // cache. The bots' names are chosen by their owners, so they are cleaned like a speaker's.
 func discordTaggingContext(ctx context.Context, store discordToolStore, bindings []models.DiscordBinding, chat *models.Chat) string {
 	i := slices.IndexFunc(bindings, func(b models.DiscordBinding) bool { return chat != nil && b.ChatID == chat.ID })
-	if i < 0 {
+	// A DM has only the owner in it, who is notified of every reply.
+	if i < 0 || bindings[i].Kind == models.DiscordBindingDM {
 		return ""
 	}
 	var b strings.Builder

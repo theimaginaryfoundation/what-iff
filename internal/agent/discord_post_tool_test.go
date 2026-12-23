@@ -310,6 +310,9 @@ func TestDiscordTaggingContextIsForTheRelayThreadOnly(t *testing.T) {
 	relay.AnswerAgents = true
 	bots := discordTaggingContext(ctx, store, []models.DiscordBinding{relay}, chat)
 	assert.Contains(t, bots, `Bots in that channel you can tag: "@Mag pie".`, "names are cleaned")
+
+	relay.Kind = models.DiscordBindingDM
+	assert.Empty(t, discordTaggingContext(ctx, store, []models.DiscordBinding{relay}, chat), "a DM has nobody else to tag")
 }
 
 // discordPost resolves the channel and marks the reply, without the approval gate (tested in
