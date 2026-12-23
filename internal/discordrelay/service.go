@@ -473,8 +473,9 @@ func (s *Service) post(ctx context.Context, target models.DiscordBindingTarget, 
 		return
 	}
 	parts, mentions := SplitForDiscord(relaykit.ReplyText(reply)), []string(nil)
-	// A later claim that no longer knows what the reply answers tags nobody: it cannot tell
-	// whether the loop guard would still allow a bot.
+	// A reply to something said in Discord is posted with what it answers, whose depth the loop guard
+	// needs. A later claim that lost it (the link says there was one) tags nobody. A reply with no
+	// such link answers nobody there, so no exchange of bot turns is running and it may tag.
 	known := answered != nil || link.ReplyToLinkID == nil
 	if ev.ChatID == b.ChatID && known && slices.ContainsFunc(parts, func(p string) bool { return strings.Contains(p, "@") }) {
 		parts, mentions = resolveMentions(parts, s.roster(ctx, b, bot.BotUserID, answered, replied), models.DiscordMaxMentions)

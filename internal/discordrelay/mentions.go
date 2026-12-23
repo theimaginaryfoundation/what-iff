@@ -73,8 +73,9 @@ func (s *Service) roster(ctx context.Context, b models.DiscordBinding, botUserID
 // Discord mention, up to limit of them across the parts of one reply (SplitForDiscord), and returns
 // the parts and the ids. Names match in any capitals and as whole words, the longest first. A name
 // two ids share is left as text, so nobody can take another's tags by copying their name, nor by
-// adding punctuation to it ("alice,"). Code (tables are code by now) is left alone: Discord shows a
-// mention there as written. So is a name whose mention would take its part past MaxMessageRunes.
+// adding punctuation to it ("alice,"). Code is left alone, since Discord shows a mention there as
+// written, and so are tables, which SplitForDiscord has made into code. So is a name whose mention
+// would take its part past MaxMessageRunes.
 //
 // It works on the parts, not the whole text, so that who may be tagged never moves a cut: a reply
 // sent partway is finished by a later claim, which counts the parts already sent.
@@ -139,7 +140,7 @@ type mentionResolver struct {
 	names  []string
 	owner  map[string]string
 	limit  int
-	room   int // how many runes the part being read may still grow by; set anew for each part
+	room   int // how many runes the part being read may still grow by; set to MaxMessageRunes less its length
 	tagged []string
 }
 
@@ -188,9 +189,10 @@ func (r *mentionResolver) line(line string) string {
 	return b.String()
 }
 
-// write is what stands in the part for m, named there as was: a mention, or plain when m is not
-// to be notified (again). It is was when the part has no room for that. Room is checked before
-// anything is counted, so a mention that does not fit uses up neither the limit nor m's one tag.
+// write is what stands in the part for m in place of was, the exact text that named it there: a
+// mention, or plain when m is not to be notified (again). It is was when the part has no room for
+// that. Room is checked before anything is counted, so a mention that does not fit uses up neither
+// the limit nor m's one tag.
 func (r *mentionResolver) write(m mentionable, plain, was string) string {
 	out := plain
 	tag := !m.quiet && len(r.tagged) < r.limit && !slices.Contains(r.tagged, m.id)

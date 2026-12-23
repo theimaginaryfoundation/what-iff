@@ -67,6 +67,12 @@ func TestResolveMentionsAcrossParts(t *testing.T) {
 	got, ids = resolveMentions([]string{"@alice", "@alice @Magpie"}, who, 1)
 	assert.Equal(t, []string{"<@123456789012345678>", "@alice @Magpie"}, got, "one limit for the whole reply")
 	assert.Equal(t, []string{"123456789012345678"}, ids)
+
+	parts := SplitForDiscord("| who |\n|---|\n" + strings.Repeat("| @alice |\n", 400) + "\n@Magpie")
+	require.Greater(t, len(parts), 2)
+	got, ids = resolveMentions(parts, who, 3)
+	assert.NotContains(t, strings.Join(got, "\n"), "<@123456789012345678>", "a table is code in every part it runs over")
+	assert.Equal(t, []string{"2"}, ids)
 }
 
 func TestAllowedMentionsCoverOnlyTheGivenIDs(t *testing.T) {
