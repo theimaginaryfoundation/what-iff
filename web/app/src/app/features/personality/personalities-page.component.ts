@@ -144,7 +144,7 @@ export class PersonalitiesPageComponent implements OnInit {
 
   readonly hasResults = computed(() => this.visiblePersonalities().length > 0);
   /** First run: no personalities at all (not merely none matching the filters). */
-  readonly showWelcome = computed(() => !this.isLoading() && this.personalities().length === 0);
+  readonly showWelcome = computed(() => !this.isLoading() && this.personalities().length === 0 && !this.filters().query.trim());
   /**
    * The "add a personality" card was chosen: show the first-run card's start options (starter,
    * generate, create, import, Nexus) over the grid, with a way back.

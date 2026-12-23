@@ -84,6 +84,22 @@ describe('YearCalendarComponent', () => {
     expect(active()).toBeUndefined();
   });
 
+  it('lets go of a tapped day on a tap outside, but not on one inside', () => {
+    const { calendar, fixture } = render(days);
+    document.body.append(fixture.nativeElement);
+    const press = (on: Element) => {
+      on.dispatchEvent(Object.assign(new Event('pointerdown', { bubbles: true, composed: true }), { pointerType: 'touch' }));
+      fixture.detectChanges();
+    };
+    const active = () => calendar.querySelector('.calendar__day--active')?.getAttribute('data-date');
+    press(calendar.querySelector('[data-date="2026-12-02"]')!);
+    expect(active()).toBe('2026-12-02');
+    press(calendar.querySelector('[data-date="2026-12-03"]')!);
+    expect(active()).toBe('2026-12-03');
+    press(document.body);
+    expect(active()).toBeUndefined();
+  });
+
   it('has the same numbers as a table', () => {
     const { el } = render(days);
     const rows = [...el.querySelectorAll('tbody tr')].map(row => [...row.querySelectorAll('td')].map(td => td.textContent));

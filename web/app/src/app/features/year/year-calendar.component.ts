@@ -34,6 +34,7 @@ interface Month {
   selector: 'app-year-calendar',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
+  host: { '(document:pointerdown)': 'onPressAnywhere($event)' },
   styleUrl: './year-calendar.component.scss',
   template: `
     <div
@@ -189,6 +190,11 @@ export class YearCalendarComponent {
    */
   protected onPointerLeave(event: PointerEvent): void {
     if (event.pointerType !== 'touch') this.active.set(null);
+  }
+
+  /** A press outside lets go of the day. Most things on the page take no focus, so blur may never come. */
+  protected onPressAnywhere(event: Event): void {
+    if (this.active() && !event.composedPath().includes(this.calendar().nativeElement)) this.active.set(null);
   }
 
   /** Focus starts on the first day with messages. A click focuses too, and has chosen its own day. */
