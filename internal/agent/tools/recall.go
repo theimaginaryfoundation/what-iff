@@ -39,6 +39,8 @@ const (
 	recallModeLifecycleEvents = "lifecycle_events"
 	// recallModeMergeHistoryAlias is the pre-rename name for recallModeLifecycleEvents.
 	recallModeMergeHistoryAlias = "merge_history"
+	// recallModeDigest lists what happened in the user's other conversations in a time window.
+	recallModeDigest = "digest"
 )
 
 // Recall source types (the stores a search/investigate spans).
@@ -97,8 +99,9 @@ Modes:
 - conversation (alias: thread): one conversation's history from its beginning forward -> pass a conversation ID, or omit it (or pass "current_conversation") for the current conversation; filter with time_scope. Also returns that conversation's checkpoint summary, if one exists. Follow next_page_token to continue toward the end. Use to recover what was said, and when.
 - bookmarks: pinned message index for one conversation (target or current), oldest first. Returns small labels and fetch targets only; use its bookmark:<conversation-id>:<message-id> target to read one pinned message's full text.
 - lifecycle_events (alias: merge_history): paginated audit list of memory lifecycle events (fold/link, archive_memory archives with their reason, and related merge-audit rows — not semantic search). Filter with query (content substring), target (a survivor memory ID), and time_scope. Responses include page, total_count, has_more, and next_page_token when more pages exist.
+- digest: what happened in the other conversations since you last talked here (or in time_scope) -> each active one, newest first, with its message count and the last message from each side, cut short. Read one in full with conversation.
 
-Modifiers: time_scope ("last 7 days", "before 2025-01-01", "between A and B"), source_type (memories|files|conversations|summaries|all), current_conversation (scopes search/investigate to this conversation), next_page_token (page large results — fetch, conversation, origin, and lifecycle_events), max_chunks (depth; origin defaults to 5 turns; lifecycle_events defaults to 20 events per page).
+Modifiers: time_scope ("last 7 days", "before 2025-01-01", "between A and B"), source_type (memories|files|conversations|summaries|all), current_conversation (scopes search/investigate to this conversation), next_page_token (page large results — fetch, conversation, origin, lifecycle_events, and digest), max_chunks (depth; origin defaults to 5 turns; digest defaults to 10 conversations; lifecycle_events defaults to 20 events per page).
 
 Don't use find_context for information already in your context window, or for general world knowledge.`
 
@@ -111,8 +114,8 @@ var RecallToolSpec = FunctionToolSpec{
 	Properties: map[string]interface{}{
 		"mode": map[string]interface{}{
 			"type":        "string",
-			"enum":        []string{recallModeInvestigate, recallModeSearch, recallModeFetch, recallModeRelated, recallModeOrigin, recallModeConversation, recallModeBookmarks, recallModeThreadAlias, recallModeLifecycleEvents, recallModeMergeHistoryAlias},
-			"description": "Access mode. Optional — defaults to 'investigate' when omitted. investigate: ask a question, get a compressed sourced answer. search: semantic search returning raw chunks. fetch: retrieve a specific file, memory, conversation summary, or a bookmark fetch target returned by bookmarks mode (images attach directly to your context instead of returning chunks). related: memories similar to a given memory ID. origin: memory ID -> last ~5 source-conversation turns ending at that memory's creation time (page for more). conversation: one conversation's history from its beginning forward (target or current) by time range, including its checkpoint summary. bookmarks: compact pinned-message index for a conversation; use a returned fetch_target for the selected message. 'thread' is accepted as a legacy alias for 'conversation'. lifecycle_events: paginated audit list of memory lifecycle events (fold/link/archive); 'merge_history' is accepted as a legacy alias.",
+			"enum":        []string{recallModeInvestigate, recallModeSearch, recallModeFetch, recallModeRelated, recallModeOrigin, recallModeConversation, recallModeBookmarks, recallModeThreadAlias, recallModeLifecycleEvents, recallModeMergeHistoryAlias, recallModeDigest},
+			"description": "Access mode. Optional — defaults to 'investigate' when omitted. investigate: ask a question, get a compressed sourced answer. search: semantic search returning raw chunks. fetch: retrieve a specific file, memory, conversation summary, or a bookmark fetch target returned by bookmarks mode (images attach directly to your context instead of returning chunks). related: memories similar to a given memory ID. origin: memory ID -> last ~5 source-conversation turns ending at that memory's creation time (page for more). conversation: one conversation's history from its beginning forward (target or current) by time range, including its checkpoint summary. bookmarks: compact pinned-message index for a conversation; use a returned fetch_target for the selected message. 'thread' is accepted as a legacy alias for 'conversation'. lifecycle_events: paginated audit list of memory lifecycle events (fold/link/archive); 'merge_history' is accepted as a legacy alias. digest: activity in other conversations since you last talked here.",
 		},
 		"query": map[string]interface{}{
 			"type":        "string",
@@ -124,7 +127,7 @@ var RecallToolSpec = FunctionToolSpec{
 		},
 		"time_scope": map[string]interface{}{
 			"type":        "string",
-			"description": "Time filter, natural language or ISO-8601. Examples: 'last 7 days', 'before 2025-01-01', 'after 2025-06-01', 'between 2025-01-01 and 2025-03-01'. Applies to search/investigate (memories and summaries by their created date, files by upload date), conversation (messages by sent time), and lifecycle_events (event created date).",
+			"description": "Time filter, natural language or ISO-8601. Examples: 'last 7 days', 'before 2025-01-01', 'after 2025-06-01', 'between 2025-01-01 and 2025-03-01'. Applies to search/investigate (memories and summaries by their created date, files by upload date), conversation (messages by sent time), lifecycle_events (event created date), and digest (messages by sent time; needs a start).",
 		},
 		"source_type": map[string]interface{}{
 			"type":        "string",
@@ -139,11 +142,11 @@ var RecallToolSpec = FunctionToolSpec{
 		},
 		"next_page_token": map[string]interface{}{
 			"type":        "string",
-			"description": "Opaque cursor from a previous response. Pass it back to fetch the next page (fetch, conversation, origin, and lifecycle_events).",
+			"description": "Opaque cursor from a previous response. Pass it back to fetch the next page (fetch, conversation, origin, lifecycle_events, and digest).",
 		},
 		"max_chunks": map[string]interface{}{
 			"type":        "integer",
-			"description": "Max chunks/messages/events to return. search/fetch default 5; conversation default 20; origin default 5 turns ending at the memory timestamp; lifecycle_events default 20 events per page.",
+			"description": "Max chunks/messages/events to return. search/fetch default 5; conversation default 20; origin default 5 turns ending at the memory timestamp; lifecycle_events default 20 events per page; digest default 10 conversations.",
 			"minimum":     1,
 			"maximum":     findContextAbsoluteMaxChunks,
 			"default":     recallDefaultMaxChunks,
@@ -180,6 +183,10 @@ type recallStore interface {
 	GetRelatedSummaryMemories(ctx context.Context, userID uuid.UUID, queryEmbedding []float32, limit int, onlyChatID uuid.UUID) ([]*models.Memory, error)
 	// ListMemoryMergeEvents backs mode=lifecycle_events.
 	ListMemoryMergeEvents(ctx context.Context, userID uuid.UUID, pageNum, pageSize int, filters models.MemoryMergeEventFilters) (*models.PaginatedResponse, error)
+	// ListChatActivity, PreviousMessageTime and RelayPlatformsForChat back mode=digest.
+	ListChatActivity(ctx context.Context, userID, excludeChatID uuid.UUID, since, until time.Time, offset, limit int) ([]models.ChatActivity, bool, error)
+	PreviousMessageTime(ctx context.Context, userID, chatID, answering uuid.UUID) (at *time.Time, userTurn bool, err error)
+	RelayPlatformsForChat(ctx context.Context, userID, chatID uuid.UUID) ([]string, error)
 }
 
 // RecallDistiller collapses retrieved material into a short answer for investigate mode.
@@ -272,6 +279,8 @@ type recallConversation struct {
 	Messages         []recallMessage `json:"messages"`
 	// Summary is this conversation's checkpoint Summary memory content, when one exists.
 	Summary string `json:"summary,omitempty"`
+	// Activity is set by digest mode, whose Messages are only the last from each side, cut short.
+	Activity *recallActivity `json:"activity,omitempty"`
 }
 
 // recallLifecycleEvent is the agent-facing projection of a models.MemoryMergeEvent for
@@ -475,8 +484,10 @@ func (t *RecallTool) Recall(ctx context.Context, chat *models.Chat, args []byte)
 		return t.bookmarks(ctx, chat, a)
 	case recallModeLifecycleEvents:
 		return t.lifecycleEvents(ctx, chat, a)
+	case recallModeDigest:
+		return t.digest(ctx, chat, a)
 	default:
-		return t.fail(mode, fmt.Sprintf("unknown mode %q; expected one of investigate, search, fetch, related, origin, conversation, bookmarks, lifecycle_events", a.Mode))
+		return t.fail(mode, fmt.Sprintf("unknown mode %q; expected one of investigate, search, fetch, related, origin, conversation, bookmarks, lifecycle_events, digest", a.Mode))
 	}
 }
 

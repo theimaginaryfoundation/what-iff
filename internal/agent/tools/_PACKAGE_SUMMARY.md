@@ -58,8 +58,8 @@ Provider-neutral function tool catalog plus concrete tool implementations, JSON 
     `entity_get` also lists names by `prefix` (metadata only); `entity_write` action `delete` is exact-name and archives the page (the user can restore it).
     Results name the scope `user` or `personality`.
   - `agent_file_write` refuses a call whose fields do not match its action (`checkAgentFileWriteFields`; empty strings count as left out).
-  - `RecallTool` — unified context retrieval (`recall.go`, `recall_modes.go`, `recall_memory_id.go`, `recall_time.go`; see ADR 0x017).
-    Modes: `investigate`/`search`/`fetch`/`related`/`origin`/`conversation`/`lifecycle_events` (alias `merge_history`).
+  - `RecallTool` — unified context retrieval (`recall.go`, `recall_modes.go`, `recall_digest.go`, `recall_memory_id.go`, `recall_time.go`; see ADR 0x017).
+    Modes: `investigate`/`search`/`fetch`/`related`/`origin`/`conversation`/`bookmarks`/`lifecycle_events` (alias `merge_history`)/`digest`.
     `source_type=summaries` searches per-chat checkpoint Summary memories (via `datastore.GetRelatedSummaryMemories`); `lifecycle_events` lists the memory lifecycle audit trail (`datastore.ListMemoryMergeEvents`), including `archive_memory` archives with their `reason`.
     Paginated modes emit `page`/`total_count`/`has_more`/`next_page_token`.
   - `list_models`, `list_personalities`, `run_subagent` — shared function specs consumed by `internal/agent` dispatch.
@@ -94,6 +94,14 @@ Provider-neutral function tool catalog plus concrete tool implementations, JSON 
   `ParseUpdatePlanArgs` validates the whole-list replacement (at most `MaxPlanItems`, known statuses, trimmed content).
 - **Find context:** `RecallTool` implements the agent-facing `find_context` surface, consolidating memory and attachment retrieval.
   `conversation` pages from the start of a thread toward its end with a conversation-scoped `(sent_at, message_id)` keyset cursor; relative time scopes are frozen in that cursor so later pages cannot drift.
+- **`find_context` digest (`recall_digest.go`):** `mode="digest"` lists the user's other conversations with messages in a window, newest activity first, each with its counts and the last message from each side cut to 240 characters.
+  It makes no model call and a fixed number of queries (`datastore.ListChatActivity`).
+  The default window starts at the user's message before the one the turn answers, which the agent passes with `WithAnsweringMessage`.
+  A turn that answers no saved message (a scheduled job, a webhook) starts at the thread's newest message, and a thread with neither gets the last 24 hours; the result's note says which.
+  An explicit `time_scope` needs a start, since `before X` alone would count the whole account.
+  Archived, sandboxed, relay and job-only conversations are listed, because `list` and `conversation` already show them, and marked under `activity`; a relay channel's row carries the `source=external` note.
+  A sandboxed chat is refused, and so is a thread relayed from a channel even with its sandbox off: others can prompt the agent there, and one call would hand them the account's recent activity.
+  The owner's own Discord DM thread is allowed, and a failed relay lookup refuses.
 - **`list` conversations:** Empty shells (no messages / nil `last_message_time`) are excluded via `ChatFilters.HasMessages` so they do not crowd out real conversations under Postgres `DESC NULLS FIRST` sort.
   Unlike the HTTP sidebar list, agent discovery includes archived threads so imported history can be read with `find_context` without rehydrating it.
 - **`list` jobs:** Emits `next_runtime` for non-terminal jobs only; does not echo raw `schedule_input` (e.g. "in 5 minutes" next to `complete` is noise).

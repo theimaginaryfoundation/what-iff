@@ -154,6 +154,8 @@ Memories come in automatically, but your personality can also go digging on purp
 
 It can read your other threads, too. Type `/thread` in the message box to attach one, then say something like "read our Lighthouse Keeper thread and pick up where we left off." Bookmarked a message? Ask it to check your bookmarks.
 
+Been busy in other threads? Ask "what have I been up to since we last talked?" and it lists the threads that were active in the meantime, with any of your personalities, and the last thing each side said. You can name a time instead, like "what happened in my other threads in the last 3 days?" It works in scheduled jobs too, which makes for a handy daily recap. Threads that other people can write in, like a connected [Discord channel](discord.md), can't use this, and neither can [sandboxed threads](sandboxed-threads.md).
+
 ## <a id="switching-models"></a>Switching Models Without Losing the Thread
 
 Because the briefing is rebuilt from scratch for every reply, **you can switch models at any point in a thread** and keep everything: the prompt, the summary, the scratchpad, the memories and the recent conversation all come along. Pick a different model from the button at the bottom-left of the message box and carry on.
@@ -192,6 +194,7 @@ You never need special commands. Plain language works. Here's a cheat sheet:
 | "Add to your notes that I prefer bullet points." | Updates the scratchpad, so every thread with this personality knows. |
 | "What do you remember about Priya?" | Searches memories and past threads, and tells you what it found. |
 | "What were we talking about last Tuesday?" | Looks back over that stretch of time. |
+| "What have I been up to since we last talked?" | Lists your other threads that were active since your last message here. |
 | "Read our trip thread and catch up." | Reads another thread (attach it with `/thread` to be sure it picks the right one). |
 
 ### <a id="slash-commands"></a>Or say it in a slash

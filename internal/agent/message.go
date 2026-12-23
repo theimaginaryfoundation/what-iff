@@ -1007,8 +1007,9 @@ type chatContext struct {
 	// same, unless the thread is bound on several platforms, when it is "" (relayPlatformsForChat).
 	relayPlatform  string
 	memoryPlatform string
-	// triggerMessageID is the saved user message this turn answers (uuid.Nil when there is none);
-	// create_memory attributes an external memory to its relay author by default.
+	// triggerMessageID is the user message this turn answers; for a scheduled job or webhook run it
+	// is the id of a prompt that is never saved. create_memory attributes an external memory to its
+	// relay author by default, and find_context's digest starts at the user's message before it.
 	triggerMessageID uuid.UUID
 	// offeredTools is the set of function-tool names given to the model for this turn (or this
 	// sub-agent loop); dispatchToolUse refuses any other. See setOfferedTools.
