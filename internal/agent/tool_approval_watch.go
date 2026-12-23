@@ -1,0 +1,90 @@
+package agent
+
+import (
+	"context"
+
+	"go.uber.org/zap"
+)
+
+// Watching approvals (ADR 0x042). A build can look at each call that reaches the approval gate,
+// next to what the person decides, for instance to try out an automatic review before it is allowed
+// to affect anything. Nothing in this repository sets the seam.
+
+// approvalWatch is one prepared call, as the gate is about to ask about it or run it.
+type approvalWatch struct {
+	tool  string
+	input []byte
+	// title is the gate's own line about the change, not the model's description of it.
+	title string
+	// preApproved: it runs without asking (pendingApproval.preApproved).
+	preApproved bool
+}
+
+// approvalEnd is how a watched call ended.
+type approvalEnd string
+
+const (
+	approvalEndPreApproved approvalEnd = "pre_approved"
+	approvalEndApproved    approvalEnd = "approved"
+	approvalEndDeclined    approvalEnd = "declined"
+	approvalEndNoAnswer    approvalEnd = "no_answer"
+	// approvalEndStopped: the turn ended, or the question could not be shown.
+	approvalEndStopped approvalEnd = "stopped"
+)
+
+// watchToolApproval, when non-nil, is told of each call before the person is asked, and the function
+// it returns (which may be nil) is called once with how the call ended. It can only watch: it has no
+// way to change the outcome, and a panic in it is logged and ignored.
+//
+// Both run on the turn's goroutine, so they must return at once. chatCtx belongs to the turn: copy
+// what is needed from it before returning.
+var watchToolApproval func(ctx context.Context, a *Agent, chatCtx *chatContext, call approvalWatch) func(approvalEnd)
+
+// startApprovalWatch tells the seam about a call and returns the function that reports its end.
+func (a *Agent) startApprovalWatch(ctx context.Context, chatCtx *chatContext, call approvalWatch) func(approvalEnd) {
+	if watchToolApproval == nil {
+		return func(approvalEnd) {}
+	}
+	var ended func(approvalEnd)
+	a.guardApprovalWatch(call.tool, func() { ended = watchToolApproval(ctx, a, chatCtx, call) })
+	return func(end approvalEnd) {
+		if ended != nil {
+			a.guardApprovalWatch(call.tool, func() { ended(end) })
+		}
+	}
+}
+
+func (a *Agent) guardApprovalWatch(tool string, f func()) {
+	defer func() {
+		if r := recover(); r != nil {
+			a.logger.Error("approval watcher panicked", zap.String("tool", tool), zap.Any("panic", r))
+		}
+	}()
+	f()
+}
+
+// toolRead is what one tool call of this turn gave the model.
+type toolRead struct {
+	tool string
+	text string
+}
+
+const (
+	maxToolReads     = 8
+	maxToolReadRunes = 4000
+)
+
+// rememberToolRead keeps the turn's latest tool results, shortened, for watchToolApproval. Without
+// a watcher it keeps nothing.
+func (c *chatContext) rememberToolRead(tool, text string) {
+	if c == nil || watchToolApproval == nil || text == "" {
+		return
+	}
+	if r := []rune(text); len(r) > maxToolReadRunes {
+		text = string(r[:maxToolReadRunes])
+	}
+	c.toolReads = append(c.toolReads, toolRead{tool: tool, text: text})
+	if n := len(c.toolReads); n > maxToolReads {
+		c.toolReads = c.toolReads[n-maxToolReads:]
+	}
+}
