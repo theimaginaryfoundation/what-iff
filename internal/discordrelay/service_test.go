@@ -794,6 +794,19 @@ func TestAPendingPostSendsTheNextAppReplyWithoutAReference(t *testing.T) {
 	assert.Len(t, h.discord.allPosts(), 1)
 }
 
+// A channel that broke while the reply was being written is not posted to, as on Slack and Buzz.
+func TestAPendingPostIsNotSentThroughABrokenBinding(t *testing.T) {
+	h := newHarness(t)
+	replyID := uuid.New()
+	h.store.messages[replyID] = &models.ChatMessage{ID: replyID, Message: "armed before it broke"}
+	h.store.pending[h.target.Binding.ChatID] = []uuid.UUID{h.target.Binding.ID}
+	h.target.Binding.Status = models.DiscordBindingBroken
+
+	h.svc.OnReply(h.ctx, replyhook.Event{UserID: h.target.Bot.OwnerID, ChatID: h.target.Binding.ChatID, MessageID: replyID})
+
+	assert.Empty(t, h.discord.allPosts())
+}
+
 func TestAReplyWithNoDiscordConnectionPostsNothing(t *testing.T) {
 	h := newHarness(t)
 	trigger := uuid.New()

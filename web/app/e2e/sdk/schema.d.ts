@@ -21163,11 +21163,8 @@ export interface components {
             answer_name: boolean;
             /** @description Acknowledge binding an existing thread that is not sandboxed */
             allow_unrestricted?: boolean;
-            /**
-             * @description Let the personality post here from its other threads without asking the owner first
-             * @default false
-             */
-            post_without_asking: boolean;
+            /** @description Let the personality post here from its other threads without asking the owner first. Off when omitted. */
+            post_without_asking?: boolean;
         };
         DiscordBindingUpdateRequest: {
             /** Format: uuid */
@@ -21359,11 +21356,8 @@ export interface components {
             deny_pubkeys?: string[];
             answer_agents?: boolean;
             allow_unrestricted?: boolean;
-            /**
-             * @description Let the personality post here from its other threads without asking the owner first
-             * @default false
-             */
-            post_without_asking: boolean;
+            /** @description Let the personality post here from its other threads without asking the owner first. Off when omitted. */
+            post_without_asking?: boolean;
         };
         BuzzBindingUpdateRequest: {
             /** Format: uuid */
@@ -21535,11 +21529,8 @@ export interface components {
             answer_agents: boolean;
             /** @description Acknowledge binding an existing thread that is not sandboxed */
             allow_unrestricted?: boolean;
-            /**
-             * @description Let the personality post here from its other threads without asking the owner first
-             * @default false
-             */
-            post_without_asking: boolean;
+            /** @description Let the personality post here from its other threads without asking the owner first. Off when omitted. */
+            post_without_asking?: boolean;
         };
         SlackBindingUpdateRequest: {
             /** Format: uuid */
