@@ -274,25 +274,54 @@ function textOutputBlocks(tool: string, text: string): PayloadBlock[] {
   return [...textBlock(before), foldedJson('Structured data', json)];
 }
 
-/** A model vendor's own web search is saved as text, with a line `- Title (https://…)` per source. */
+/** One source: `- Title (https://…)`, or `- https://…` alone, with the text found there after two spaces. */
+const SEARCH_SOURCE = /^- (?:(.+?) \((https?:\/\/\S+)\)|(https?:\/\/\S+))(?: {2}(.*))?$/;
+
+/**
+ * What OpenAI puts before a source's text: its citation mark (between private-use characters), then
+ * notes about its own copy of the page, any of which can be missing. For example, with ‹› for the mark:
+ * `‹cite turn1search0› [wordlim: 100] Published: 2 days ago; Crawled: today; Date: Tue Dec 22 09:21:44 2026 UTC ...`
+ * If the format changes, the notes show before the text; nothing is lost.
+ */
+const SEARCH_NOTES =
+  /^\s*\uE200cite[^\uE201]*\uE201\s*(?:\[wordlim: \d+\]\s*)?(?:(?:Published|Crawled): [^;]*;\s*)*(?:Date: .*? UTC\b\s*)?(?:\.{3}\s*)?/;
+
+const SEARCH_TEXT_MAX_CHARS = 240;
+
+/**
+ * A model vendor's own web search, saved as text. The same source can be listed more than once, first
+ * as a bare address and later with its title and text, so each is shown once with what any line gave.
+ * Lines that name no web address, and page text past the first line, are left to the Raw view.
+ */
 function nativeSearchResults(text: string): PayloadListItem[] {
-  const seen = new Set<string>();
-  const items: PayloadListItem[] = [];
-  let current: PayloadListItem | null = null;
+  const items = new Map<string, PayloadListItem>();
+  let open: PayloadListItem | undefined; // the source just named, until its first line of text
   for (const line of text.split('\n')) {
-    const m = /^- (?:(.+) \()?(https?:\/\/[^\s]+?)\)?$/.exec(line.trim());
+    const m = SEARCH_SOURCE.exec(line.trimEnd());
+    if (!m && !open) continue;
+    let found = line.trim();
     if (m) {
-      const href = safeHttpUrl(m[2]);
-      current = null;
-      if (!href || seen.has(href)) continue;
-      seen.add(href);
-      current = { title: m[1]?.trim() || domainOf(href), href, meta: m[1] ? [domainOf(href)] : [] };
-      items.push(current);
-    } else if (current && /^ {2}\S/.test(line)) {
-      current.text = line.trim();
+      const href = safeHttpUrl(m[2] ?? m[3]);
+      open = undefined;
+      if (!href) continue;
+      open = items.get(href) ?? { title: domainOf(href), href, meta: [] };
+      items.set(href, open);
+      if (m[1] && !open.meta.length) {
+        open.title = m[1].trim();
+        open.meta = [domainOf(href)];
+      }
+      found = (m[4] ?? '').replace(SEARCH_NOTES, '').trim();
+      if (!found && !open.text) continue;
     }
+    if (open && found && !open.text) open.text = shorten(found);
+    open = undefined;
   }
-  return items;
+  return [...items.values()];
+}
+
+function shorten(text: string): string {
+  const whole = text.replace(/([.!?])?\s*\.{3}$/, (_, end?: string) => end ?? '…');
+  return whole.length > SEARCH_TEXT_MAX_CHARS ? `${whole.slice(0, SEARCH_TEXT_MAX_CHARS).trimEnd()}…` : whole;
 }
 
 /** Any JSON value, read by its shape. */
