@@ -30,6 +30,7 @@ describe('model-picker.helpers', () => {
         expect(providerLabel('anthropic')).toBe('Claude');
         expect(providerLabel('zai')).toBe('GLM');
         expect(providerLabel('google')).toBe('Gemini');
+        expect(providerLabel('meta')).toBe('Muse');
         expect(providerLabel('other')).toBe('Other');
     });
 
@@ -41,11 +42,12 @@ describe('model-picker.helpers', () => {
     });
 
     it('sorts known providers first and others alphabetically', () => {
-        expect(sortedProviders(['google', 'anthropic', 'openai', 'zai', 'azure'])).toEqual([
+        expect(sortedProviders(['google', 'meta', 'anthropic', 'openai', 'zai', 'azure'])).toEqual([
             'openai',
             'anthropic',
             'zai',
             'google',
+            'meta',
             'azure',
         ]);
     });

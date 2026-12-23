@@ -309,6 +309,28 @@ func xiaomiNativeEffort(n string) ReasoningEffort {
 	return ReasoningEffortMedium
 }
 
+// --- Meta (dev.meta.ai/docs/reasoning) ---
+
+// metaAlwaysThinking are the Muse chat families, which take reasoning_effort (minimal to max) and
+// reject "none". Meta's image, video and voice models are not listed.
+var metaAlwaysThinking = []string{"muse-ember", "muse-spark", "muse-wonder"}
+
+func metaReasoningSupport(n string) ReasoningSupport {
+	if hasPrefix(n, metaAlwaysThinking) {
+		return ReasoningSupportAlways
+	}
+	return ReasoningSupportNone
+}
+
+// metaNativeEffort is the effort sent when none is selected (provider.ApplyMetaReasoning), rather
+// than Meta's own default (max on Ember, high on Spark), which no request here ever runs at.
+func metaNativeEffort(n string) ReasoningEffort {
+	if metaReasoningSupport(n) == ReasoningSupportNone {
+		return ReasoningEffortOff
+	}
+	return ReasoningEffortLow
+}
+
 // --- helpers ---
 
 func normalizeModelName(name string) string { return strings.ToLower(strings.TrimSpace(name)) }

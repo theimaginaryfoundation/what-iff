@@ -48,6 +48,9 @@ const (
 	// ModelProviderXiaomi routes through Xiaomi MiMo's OpenAI-compatible Chat
 	// Completions API.
 	ModelProviderXiaomi ModelProvider = "xiaomi"
+	// ModelProviderMeta routes through Meta's OpenAI-compatible Chat Completions
+	// API (Muse models).
+	ModelProviderMeta ModelProvider = "meta"
 )
 
 // ModelConfig represents a model's configuration
@@ -410,6 +413,24 @@ var AvailableModels = []ModelConfig{
 		VisionSupport: true,
 		Provider:      ModelProviderXiaomi,
 	},
+
+	// Meta Muse models (routed through Meta's OpenAI-compatible Chat Completions API).
+	{
+		Name:          "muse-spark-1.3",
+		DisplayName:   "Muse Spark 1.3",
+		Description:   "Meta's reasoning model for agentic work and multi-step tool use, with image understanding.",
+		ToolSupport:   true,
+		VisionSupport: true,
+		Provider:      ModelProviderMeta,
+	},
+	{
+		Name:          "muse-ember-1.1",
+		DisplayName:   "Muse Ember 1.1",
+		Description:   "Meta's low-cost reasoning model, for frequent, large-scale work.",
+		ToolSupport:   true,
+		VisionSupport: true,
+		Provider:      ModelProviderMeta,
+	},
 }
 
 // GetDefaultModel returns the ModelConfig for the default model
@@ -461,7 +482,7 @@ func ProviderForModel(provider, name string) ModelProvider {
 func providerForModel(provider, name string) ModelProvider {
 	switch p := ModelProvider(strings.TrimSpace(strings.ToLower(provider))); p {
 	case ModelProviderAnthropic, ModelProviderOpenAI, ModelProviderZAI, ModelProviderGoogle,
-		ModelProviderMistral, ModelProviderDeepSeek, ModelProviderQwen, ModelProviderXiaomi:
+		ModelProviderMistral, ModelProviderDeepSeek, ModelProviderQwen, ModelProviderXiaomi, ModelProviderMeta:
 		return p
 	}
 	for _, m := range AvailableModels {
@@ -532,12 +553,17 @@ func IsXiaomiModel(provider, name string) bool {
 	return providerForModel(provider, name) == ModelProviderXiaomi
 }
 
+// IsMetaModel reports whether a model routes through Meta's OpenAI-compatible API.
+func IsMetaModel(provider, name string) bool {
+	return providerForModel(provider, name) == ModelProviderMeta
+}
+
 // UsesOpenAIChatCompletionsAPI reports whether a model is driven through an
-// OpenAI-compatible Chat Completions endpoint (Gemini, Mistral, DeepSeek, Qwen, Xiaomi).
+// OpenAI-compatible Chat Completions endpoint (Gemini, Mistral, DeepSeek, Qwen, Xiaomi, Meta).
 // These share message rendering but may use different adapters and API keys.
 func UsesOpenAIChatCompletionsAPI(provider, name string) bool {
 	switch providerForModel(provider, name) {
-	case ModelProviderGoogle, ModelProviderMistral, ModelProviderDeepSeek, ModelProviderQwen, ModelProviderXiaomi:
+	case ModelProviderGoogle, ModelProviderMistral, ModelProviderDeepSeek, ModelProviderQwen, ModelProviderXiaomi, ModelProviderMeta:
 		return true
 	default:
 		return false

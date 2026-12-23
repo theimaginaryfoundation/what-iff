@@ -415,7 +415,7 @@ test-ci: $(ENT_SENTINEL) ## Run the hermetic CI suite (mock mode, dummy keys, ra
 	@mkdir -p coverage
 	@ENV=test LLM_BACKEND=mock OPENAI_API_KEY=dummy-ci-key \
 		ANTHROPIC_API_KEY= ZAI_API_KEY= GEMINI_API_KEY= MISTRAL_API_KEY= \
-		DEEPSEEK_API_KEY= QWEN_API_KEY= XIAOMI_API_KEY= \
+		DEEPSEEK_API_KEY= QWEN_API_KEY= XIAOMI_API_KEY= META_API_KEY= \
 		go test -race \
 			-coverprofile=coverage/go-unit.out -covermode=atomic \
 			-coverpkg=./cmd/...,./internal/...,./ent/schema/... \

@@ -43,11 +43,12 @@ How accounts reach model providers (ADR 0x027): the `provider_connections` table
   True by default; a deployment that serves the public binds it to false in an `init()`, which drops those presets from the list and refuses them with `custom_address_not_allowed`.
   `GET /provider-access` reports it.
 
-- **Provider quirks, found by listing each real provider with a key it does not know (2026-10-29):** OpenAI, Anthropic, Mistral, DeepSeek, Qwen and Xiaomi answer 401 from the model list itself.
+- **Provider quirks, found by listing each real provider with a key it does not know (2026-10-29):** OpenAI, Anthropic, Mistral, DeepSeek, Qwen, Xiaomi and Meta (2026-12-23) answer 401 from the model list itself.
   z.ai's Anthropic-compatible model list answers without checking the key, so at its default address z.ai is listed through its OpenAI-compatible endpoint, which does; pointed elsewhere by `ZAI_BASE_URL`, it is listed where it was pointed, so the key never goes to a host the deployment did not configure.
   OpenRouter's model list is public, so its key is also checked against `/api/v1/key`.
   Google answers a bad key with 400, which for Google alone counts as a rejected key.
   OpenAI lists every model an account can reach, chat or not (about 140 in October 2026, some 55 of them for speech, transcription, images, video, embeddings or moderation, or completions-only), so its preset drops those by narrow name patterns (`openAICannotChat`); slow or costly chat models are still offered.
+  Meta lists its image, video, voice and segmentation models too, which its preset drops the same way (`metaCannotChat`).
   Each quirk is a field on its preset (`Target`), not a branch in the listing code.
   Every listing offers short names (`shortName`): the provider's own without a vendor prefix ("Anthropic: "), or else the last part of the id without ":latest".
   Models whose short names would match, ignoring case, keep their full ids (`keepDistinctNames`), and each listed model carries the name it is offered under (`default_name`), which a cleared name goes back to.

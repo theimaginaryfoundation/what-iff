@@ -12,6 +12,7 @@ import (
 
 // reasoningChatAdapter is the AgentAdapter core shared by the OpenAI-compatible Chat Completions
 // providers that return reasoning as a reasoning_content field next to content (DeepSeek, Qwen).
+// Meta has the field too but always sends it empty, so a Muse turn has nothing to capture or echo.
 // It captures that reasoning (streamed and non-streamed), streams it live, and echoes each call's
 // reasoning back on the assistant turn it belongs to: DeepSeek rejects a tool-call follow-up
 // without it (400), and Qwen reads it when preserve_thinking is on. A turn with thinking off simply
