@@ -55,6 +55,7 @@ function buildThread(
       };
     }),
   );
+  addExpressionReasons(messages);
   return {
     chat: {
       id,
@@ -140,4 +141,38 @@ export function createPreviewThreads(): PreviewThread[] {
       ['The second one.', '**The Lamp in Daylight** it is. Want me to outline the middle section next?'],
     ]),
   ];
+}
+
+/** A drawn face, so one sample reply shows a real portrait; the others show the initial. */
+const PORTRAIT =
+  'data:image/svg+xml,' +
+  encodeURIComponent(
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 110 146"><rect width="110" height="146" fill="#7c9cc4"/><circle cx="55" cy="62" r="34" fill="#f4d9c0"/><circle cx="43" cy="58" r="4"/><circle cx="67" cy="58" r="4"/><path d="M44 78q11 6 22 0" fill="none" stroke="#000" stroke-width="3"/><path d="M10 146q45-70 90 0z" fill="#38506e"/></svg>',
+  );
+
+/**
+ * Why each sample reply got its expression, by reply number: with a label, long, without a reason, and short.
+ * Kept apart from the thread text above.
+ */
+const EXPRESSION_REASONS: readonly { label?: string; reason?: string }[] = [
+  { label: 'interested, asking or exploring', reason: 'The reply opens a new plan and invites the user to explore the city area by area.' },
+  {
+    label: 'weighing options carefully',
+    reason:
+      'The user says they hate crowds, and the reply takes that seriously: it looks for the quietest hours, weighs an early start against a late one, and settles on a specific time. The tone is calm and considered instead of excited, and there is no joke or worry in it, so neither playful nor concerned fits as well. It also carries on from the curious expression before it, moving from open questions to a considered answer that the user can act on tomorrow.',
+  },
+  {},
+  { reason: 'The reply is a tight, practical list.' },
+];
+
+function addExpressionReasons(messages: ChatMessage[]): void {
+  messages
+    .filter(m => m.origin === 'Assistant')
+    .forEach((m, i) => {
+      const sample = EXPRESSION_REASONS[i % EXPRESSION_REASONS.length];
+      m.generation_personality = 'Atlas';
+      if (i === 1) m.generation_expression_image_url = PORTRAIT;
+      m.generation_expression_label = sample.label ?? null;
+      m.generation_expression_reasoning = sample.reason ?? null;
+    });
 }
