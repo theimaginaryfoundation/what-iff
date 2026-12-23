@@ -126,8 +126,8 @@ type Config struct {
 	// reached other than through the proxy that sets the address header.
 	ClientIPProxySecret string
 	// PublicAPIURL (PUBLIC_API_URL) is the API's public address as a browser reaches it, e.g.
-	// https://app.example.com/api. When set, export emails carry links to this API that redirect
-	// to a fresh presigned URL, instead of presigned URLs that die with the signing credentials.
+	// https://app.example.com/api. When set, export emails carry links to this API, whose
+	// page downloads from a fresh presigned URL, instead of presigned URLs that die with the signing credentials.
 	PublicAPIURL string
 	// OnboardingCatalogue (ONBOARDING_CATALOGUE) is new-account onboarding (internal/onboarding,
 	// ADR 0x057): unset offers the starter chooser only when the build links a catalogue source,
