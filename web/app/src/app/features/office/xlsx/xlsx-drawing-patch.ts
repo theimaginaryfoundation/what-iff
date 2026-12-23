@@ -31,7 +31,7 @@ export function drawingAnchors(doc: Document): Element[] {
 
 /** The anchors holding a picture, in order: the n-th is the n-th image the import read. */
 export function pictureAnchors(doc: Document): Element[] {
-  return drawingAnchors(doc).filter(anchor => children(anchor, XDR, 'pic').length > 0);
+  return drawingAnchors(doc).filter(anchor => anchor.localName !== 'absoluteAnchor' && children(anchor, XDR, 'pic').length > 0);
 }
 
 /** The anchor whose chart uses this relationship id. */

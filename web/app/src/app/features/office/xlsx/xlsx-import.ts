@@ -17,8 +17,9 @@ import {
 } from '../sheets/charts/chart-spec';
 import { chartSpecsFromPreserved } from './xlsx-chart-save';
 import { XlsxDefinedName, definedNamesToWorkbook, parseDefinedNames } from './xlsx-defined-names';
+import { packageForExcelJs } from './xlsx-exceljs-input';
 import { collectExtras } from './xlsx-extras';
-import { PreservedParts, XLSX_MIME, collectPreservedParts } from './xlsx-preserve';
+import { PreservedParts, collectPreservedParts, importedSheetId, unreadSheets } from './xlsx-preserve';
 import {
   DEFAULT_COLUMN_WIDTH_PX,
   DEFAULT_ROW_HEIGHT_PX,
@@ -71,24 +72,32 @@ const MS_PER_DAY = 86_400_000;
  */
 export async function xlsxToWorkbook(bytes: ArrayBuffer | Uint8Array, opts: XlsxImportOptions): Promise<XlsxImportResult> {
   const excel = new ExcelJS.Workbook();
-  await excel.xlsx.load((await withoutDataValidations(bytes)) as never);
+  await excel.xlsx.load((await packageForExcelJs(bytes)) as never);
   const result = excelToWorkbook(excel, opts);
   // Charts, pivot tables, tables, macros and the rest: ExcelJS reads none of them, so they come
   // from the package itself; what ExcelJS reads but Univer has no model for rides along as extras.
   let preserved: PreservedParts;
   let definedNames: XlsxDefinedName[] = [];
+  let unkept = false;
+  let unread: Awaited<ReturnType<typeof unreadSheets>> = [];
   try {
     const pkg = await OoxmlPackage.open(bytes);
     preserved = await collectPreservedParts(pkg);
     const wb = await pkg.xml('xl/workbook.xml');
-    if (wb) definedNames = parseDefinedNames(wb);
+    if (wb) {
+      definedNames = parseDefinedNames(wb);
+      unread = await unreadSheets(pkg, wb, result.workbook);
+    }
   } catch {
+    unkept = true;
     preserved = { parts: {}, rels: {}, bySheet: {}, pivotCaches: [], externalLinks: [], customXml: [] };
   }
   preserved.extras = collectExtras(excel);
   const fidelity = new FidelityCollector();
   for (const item of result.report.dropped) for (let i = 0; i < (item.count ?? 1); i++) fidelity.drop(item.feature, item.where);
   for (const item of result.report.warnings) for (let i = 0; i < (item.count ?? 1); i++) fidelity.warn(item.feature, item.where);
+  if (unkept) fidelity.drop('Charts, tables and other objects, which could not be read');
+  for (const sheet of unread) fidelity.drop(sheet.chart ? 'Chart sheets' : 'Sheets of a kind this editor cannot read', sheet.name);
   // Conditional formatting, validation and threaded comments come from the package as well: ExcelJS
   // reads them only in part (xlsx-sheet-rules.ts).
   preserved.rules = await readSheetRules(
@@ -164,8 +173,20 @@ function addPreservedCharts(
       if (spec?.editable) data = chartDataFor(spec, cachedSeries(spec), theme);
       const left = colLeft(chart.from.col) + emuToPx(chart.from.colOff);
       const top = rowTop(chart.from.row) + emuToPx(chart.from.rowOff);
-      const width = Math.max(40, colLeft(chart.to.col) + emuToPx(chart.to.colOff) - left);
-      const height = Math.max(30, rowTop(chart.to.row) + emuToPx(chart.to.rowOff) - top);
+      const from = {
+        column: chart.from.col,
+        columnOffset: emuToPx(chart.from.colOff),
+        row: chart.from.row,
+        rowOffset: emuToPx(chart.from.rowOff),
+      };
+      let to = { column: chart.to.col, columnOffset: emuToPx(chart.to.colOff), row: chart.to.row, rowOffset: emuToPx(chart.to.rowOff) };
+      let width = Math.max(40, colLeft(to.column) + to.columnOffset - left);
+      let height = Math.max(30, rowTop(to.row) + to.rowOffset - top);
+      if (chart.size) {
+        width = emuToPx(chart.size.width);
+        height = emuToPx(chart.size.height);
+        to = { ...from, columnOffset: from.columnOffset + width, rowOffset: from.rowOffset + height };
+      }
       const source = data ? chartSvgDataUrl(data, { width, height, background: '#FFFFFF' }) : placeholderSvg(width, height, chart.name);
       const drawingId = `chart-${sheetId}-${index}`;
       forSheet.data[drawingId] = {
@@ -176,16 +197,7 @@ function addPreservedCharts(
         imageSourceType: 'BASE64',
         source,
         transform: { left, top, width, height, angle: 0 },
-        sheetTransform: {
-          from: {
-            column: chart.from.col,
-            columnOffset: emuToPx(chart.from.colOff),
-            row: chart.from.row,
-            rowOffset: emuToPx(chart.from.rowOff),
-          },
-          to: { column: chart.to.col, columnOffset: emuToPx(chart.to.colOff), row: chart.to.row, rowOffset: emuToPx(chart.to.rowOff) },
-          angle: 0,
-        },
+        sheetTransform: { from, to, angle: 0 },
         anchorType: '1',
       };
       forSheet.order.push(drawingId);
@@ -228,7 +240,7 @@ export function excelToWorkbook(excel: ExcelJS.Workbook, opts: XlsxImportOptions
   const filters: Record<string, { ref: UniverRange }> = {};
 
   excel.eachSheet(ws => {
-    const id = `sheet-${ws.id}`;
+    const id = importedSheetId(ws.id);
     workbook.sheetOrder.push(id);
     const sheet = importSheet(ws, id, styles, fidelity);
     workbook.sheets[id] = sheet;
@@ -673,30 +685,4 @@ export function parseDelimited(text: string, delimiter: string): string[][] {
     rows.push(row);
   }
   return rows;
-}
-
-/**
- * The package with each sheet's <dataValidations> removed, for ExcelJS only. ExcelJS expands every
- * validation range into one entry per cell, so a rule on whole columns takes minutes and gigabytes
- * to load; validation is read from the package itself (xlsx-dv.ts), so ExcelJS never needs it.
- */
-export async function withoutDataValidations(bytes: ArrayBuffer | Uint8Array): Promise<ArrayBuffer | Uint8Array> {
-  let pkg: OoxmlPackage;
-  try {
-    pkg = await OoxmlPackage.open(bytes);
-  } catch {
-    return bytes; // Not a package we can read; ExcelJS reports it.
-  }
-  let changed = false;
-  for (const path of pkg.paths()) {
-    if (!/^xl\/worksheets\/[^/]+\.xml$/.test(path)) continue;
-    const xml = await pkg.text(path);
-    if (!xml || !xml.includes('dataValidations')) continue;
-    const stripped = xml.replace(/<dataValidations\b[^>]*?(?:\/>|>[\s\S]*?<\/dataValidations>)/, '');
-    if (stripped !== xml) {
-      pkg.put(path, stripped);
-      changed = true;
-    }
-  }
-  return changed ? pkg.save(XLSX_MIME) : bytes;
 }

@@ -206,7 +206,7 @@ When in doubt, **Save as…** is the one you can't regret.
 - **Long text files** show their first 1 MB; download for the rest. Very long Markdown is shown raw rather than formatted.
 - **No version history.** Save overwrites. **Save as…** is your safety net.
 - **Word:** table borders can't be edited here, table-style shading (like banded rows) isn't shown, and tracked changes can't be accepted or rejected. New typing isn't tracked.
-- **Excel:** some advanced pivot tables (calculated fields, grouped items) are kept but can't be changed here, and 3D and combination charts are kept but not editable. New comments are signed "WhatIff user".
+- **Excel:** some advanced pivot tables (calculated fields, grouped items) are kept but can't be changed here, and 3D and combination charts are kept but not editable. Two things are lost on save, and the workspace asks before it does so: a chart that has a whole sheet to itself, and the charts and tables of a sheet you rename here. New comments are signed "WhatIff user".
 - **PowerPoint:** gradient and picture fills, grouped shapes, video and audio are kept but not editable.
 - Saved files are checked with LibreOffice and common Python libraries. If Microsoft Office ever offers to "repair" one, your content is still there; please tell us about it.
 
