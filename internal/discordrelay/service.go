@@ -262,7 +262,7 @@ func (s *Service) HandleInbound(ctx context.Context, botID uuid.UUID, botUserID 
 	}
 }
 
-// trigger is why msg may be answered: it tags the bot (Triggered), or names it (TriggerName),
+// trigger is why msg may be answered: it tags the bot (Triggered), or a person names it (TriggerName),
 // which counts only where the binding answers to its name: the caller checks that. A message with
 // no text (the bot has no Message Content) names nobody; the bot's stored names cost at most one
 // read per bot every botNamesTTL.
@@ -270,7 +270,9 @@ func (s *Service) trigger(ctx context.Context, botID uuid.UUID, botUserID string
 	if reason, ok := Triggered(msg, botUserID); ok {
 		return reason, true
 	}
-	if strings.TrimSpace(msg.Content) == "" || !NamedBy(msg, botUserID, append(slices.Clone(msg.BotNames), s.storedNames(ctx, botID)...)) {
+	// Only a person can call the bot by name. A persona's "@Vix" that the relay left as text
+	// (mentions.go), such as in the last reply of an exchange, must not start another.
+	if msg.AuthorIsBot || strings.TrimSpace(msg.Content) == "" || !NamedBy(msg, botUserID, append(slices.Clone(msg.BotNames), s.storedNames(ctx, botID)...)) {
 		return "", false
 	}
 	return TriggerName, true

@@ -689,6 +689,29 @@ func TestANameTriggerGetsEveryUsualCheck(t *testing.T) {
 	h.noTurnStarted(t)
 }
 
+// A persona's "@Vix" that the relay left as text (the last reply of an exchange) must not wake Vix.
+func TestAnotherBotWakesThePersonaByTaggingItNotByNamingIt(t *testing.T) {
+	h := newHarness(t)
+	h.setAnswerName(true)
+	h.store.mu.Lock()
+	h.target.Binding.AnswerAgents = true
+	h.store.mu.Unlock()
+	msg := h.named(snowflake(time.Now().Add(-time.Second)), "@VixBot, thanks!")
+	msg.AuthorIsBot = true
+
+	started := func() bool { return len(h.turns.started()) > 0 }
+	h.svc.HandleInbound(h.ctx, h.target.Bot.ID, testBotUser, msg)
+	assert.Never(t, started, 100*time.Millisecond, 5*time.Millisecond, "a message that only names it")
+	msg.Content, msg.EditedAt = "@VixBot, thank you!", time.Now()
+	h.svc.HandleEdit(h.ctx, h.target.Bot.ID, testBotUser, msg)
+	assert.Never(t, started, 100*time.Millisecond, 5*time.Millisecond, "nor an edit of one")
+
+	tag := h.tag("m2")
+	tag.AuthorIsBot = true
+	h.svc.HandleInbound(h.ctx, h.target.Bot.ID, testBotUser, tag)
+	require.Eventually(t, started, time.Second, 5*time.Millisecond, "a real tag still does")
+}
+
 func TestAQueuedNameTriggerIsDroppedOnceTheChannelStopsAnsweringToItsName(t *testing.T) {
 	h := newHarness(t)
 	h.store.personaName = "Vix"
