@@ -34,7 +34,7 @@ func TestMemorySave_AgainstDatastore(t *testing.T) {
 	}
 
 	res := save("Dana Lee prefers tea", "Dana Lee")
-	require.Equal(t, []memorysave.Outcome{{Name: "Dana Lee", Action: memorysave.ActionCreate}}, res.Entities)
+	require.Equal(t, []memorysave.Outcome{{Name: "Dana Lee", Action: memorysave.ActionCreate, Written: "- Dana Lee prefers tea"}}, res.Entities)
 	page, err := ds.GetAgentEntity(ctx, userID, personalityID, "dana lee")
 	require.NoError(t, err)
 	require.Equal(t, "- Dana Lee prefers tea", page.Body)
