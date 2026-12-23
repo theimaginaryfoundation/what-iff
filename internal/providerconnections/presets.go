@@ -112,7 +112,7 @@ func (p Preset) target(flavor Flavor, address, key string) Target {
 }
 
 // builtinFlavors is the API each built-in provider's model list is read from.
-// Google, Mistral, DeepSeek, Qwen and Xiaomi are reached through their
+// Google, Mistral, DeepSeek, Qwen, Xiaomi and Moonshot are reached through their
 // OpenAI-compatible endpoints; z.ai through its Anthropic-compatible one.
 var builtinFlavors = map[models.ModelProvider]Flavor{
 	models.ModelProviderOpenAI:    FlavorOpenAI,
@@ -123,6 +123,7 @@ var builtinFlavors = map[models.ModelProvider]Flavor{
 	models.ModelProviderDeepSeek:  FlavorOpenAI,
 	models.ModelProviderQwen:      FlavorOpenAI,
 	models.ModelProviderXiaomi:    FlavorOpenAI,
+	models.ModelProviderMoonshot:  FlavorOpenAI,
 }
 
 // Presets lists every preset in the order the form offers them.

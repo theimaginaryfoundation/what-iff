@@ -86,7 +86,7 @@ Run `make reflow-package-summaries` to fix a file mechanically; CI enforces it w
  - Go API server rooted at `cmd/api-server/main.go` (HTTP server with graceful shutdown).
  - `internal/server/` configures the router, middleware (tracing, metrics, CORS, auth), and route-to-handler wiring.
  - Clean architecture: HTTP handlers ➜ agent/business logic ➜ datastore/Ent ➜ PostgreSQL.
-- Model providers (OpenAI, Anthropic, Gemini, Z.ai, Mistral, DeepSeek, Qwen, Xiaomi, and connections an account adds) for chat, web search and image generation; memory and attachment retrieval use the app's own pgvector-backed tools.
+- Model providers (OpenAI, Anthropic, Gemini, Z.ai, Mistral, DeepSeek, Qwen, Xiaomi, Moonshot, and connections an account adds) for chat, web search and image generation; memory and attachment retrieval use the app's own pgvector-backed tools.
 
  ## Data Layer
  - PostgreSQL 16 + `pgvector`.

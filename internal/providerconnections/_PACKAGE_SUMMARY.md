@@ -43,7 +43,7 @@ How accounts reach model providers (ADR 0x027): the `provider_connections` table
   True by default; a deployment that serves the public binds it to false in an `init()`, which drops those presets from the list and refuses them with `custom_address_not_allowed`.
   `GET /provider-access` reports it.
 
-- **Provider quirks, found by listing each real provider with a key it does not know (2026-10-29):** OpenAI, Anthropic, Mistral, DeepSeek, Qwen and Xiaomi answer 401 from the model list itself.
+- **Provider quirks, found by listing each real provider with a key it does not know (2026-10-29):** OpenAI, Anthropic, Mistral, DeepSeek, Qwen, Xiaomi and Moonshot (2026-12-23) answer 401 from the model list itself.
   z.ai's Anthropic-compatible model list answers without checking the key, so at its default address z.ai is listed through its OpenAI-compatible endpoint, which does; pointed elsewhere by `ZAI_BASE_URL`, it is listed where it was pointed, so the key never goes to a host the deployment did not configure.
   OpenRouter's model list is public, so its key is also checked against `/api/v1/key`.
   Google answers a bad key with 400, which for Google alone counts as a rejected key.

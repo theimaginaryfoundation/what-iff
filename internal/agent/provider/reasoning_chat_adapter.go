@@ -11,10 +11,12 @@ import (
 )
 
 // reasoningChatAdapter is the AgentAdapter core shared by the OpenAI-compatible Chat Completions
-// providers that return reasoning as a reasoning_content field next to content (DeepSeek, Qwen).
+// providers that return reasoning as a reasoning_content field next to content (DeepSeek, Qwen,
+// Moonshot).
 // It captures that reasoning (streamed and non-streamed), streams it live, and echoes each call's
 // reasoning back on the assistant turn it belongs to: DeepSeek rejects a tool-call follow-up
-// without it (400), and Qwen reads it when preserve_thinking is on. A turn with thinking off simply
+// without it (400), Moonshot asks for the whole assistant message back, and Qwen reads it when
+// preserve_thinking is on. A turn with thinking off simply
 // has no reasoning to capture or echo.
 //
 // Lifecycle of the per-call state:

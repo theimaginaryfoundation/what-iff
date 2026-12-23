@@ -58,6 +58,21 @@ func TestProviderErrorMatchers_ReadSDKErrorFields(t *testing.T) {
 			`{"error":{"message":"Your organization must be verified to generate reasoning summaries.","type":"invalid_request_error","param":"reasoning.summary","code":"unsupported_value"}}`)
 		require.True(t, isOpenAISummaryVerificationError(err))
 	})
+	t.Run("Moonshot context overflow", func(t *testing.T) {
+		err := rawSDKError(t, http.StatusBadRequest,
+			`{"error":{"type":"invalid_request_error","message":"Input token length too long"}}`)
+		require.True(t, IsContextOverflowError(err))
+	})
+	t.Run("Moonshot content filter", func(t *testing.T) {
+		err := rawSDKError(t, http.StatusBadRequest,
+			`{"error":{"type":"content_filter","message":"The request was rejected because it was considered high risk"}}`)
+		v, ok := ParseSafetyViolationErrorFor(models.SafetyViolationProviderMoonshot, err)
+		require.True(t, ok)
+		require.Equal(t, "content_filter", v.ViolationType)
+		require.Equal(t, "The request was rejected because it was considered high risk", v.ProviderMessage)
+		_, ok = ParseSafetyViolationErrorFor(models.SafetyViolationProviderMistral, err)
+		require.False(t, ok, "the wording is read for Moonshot only")
+	})
 	t.Run("unrelated 400", func(t *testing.T) {
 		err := rawSDKError(t, http.StatusBadRequest,
 			`{"error":{"message":"Invalid value for 'temperature'.","type":"invalid_request_error","param":"temperature"}}`)

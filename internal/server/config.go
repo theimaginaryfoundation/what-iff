@@ -89,6 +89,8 @@ type Config struct {
 	QwenBaseURL     string
 	XiaomiKey       string
 	XiaomiBaseURL   string
+	MoonshotKey     string
+	MoonshotBaseURL string
 	// First-party web search (ADR 0x021). An empty key leaves the tools off.
 	ParallelAPIKey           string
 	ParallelSearchMode       string
@@ -261,6 +263,8 @@ func NewConfig() *Config {
 	qwenBaseURL := strings.TrimSpace(os.Getenv("QWEN_BASE_URL"))
 	xiaomiKey := os.Getenv("XIAOMI_API_KEY")
 	xiaomiBaseURL := strings.TrimSpace(os.Getenv("XIAOMI_BASE_URL"))
+	moonshotKey := os.Getenv("MOONSHOT_API_KEY")
+	moonshotBaseURL := strings.TrimSpace(os.Getenv("MOONSHOT_BASE_URL"))
 	parallelAPIKey := strings.TrimSpace(os.Getenv("PARALLEL_API_KEY"))
 	parallelSearchMode := strings.TrimSpace(os.Getenv("PARALLEL_SEARCH_MODE"))
 	tokenEncryptionSecret := strings.TrimSpace(os.Getenv("TOKEN_ENCRYPTION_SECRET"))
@@ -422,6 +426,8 @@ func NewConfig() *Config {
 		QwenBaseURL:                         qwenBaseURL,
 		XiaomiKey:                           xiaomiKey,
 		XiaomiBaseURL:                       xiaomiBaseURL,
+		MoonshotKey:                         moonshotKey,
+		MoonshotBaseURL:                     moonshotBaseURL,
 		ParallelAPIKey:                      parallelAPIKey,
 		ParallelSearchMode:                  parallelSearchMode,
 		TokenEncryptionSecret:               tokenEncryptionSecret,

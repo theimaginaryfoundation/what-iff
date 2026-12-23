@@ -20,6 +20,7 @@ func TestOpenAIChatCompletionsAdapter_SelectsProvider(t *testing.T) {
 		DeepSeekProvider: provider.NewDeepSeekProvider("deepseek-key", "", nil, nil),
 		QwenProvider:     provider.NewQwenProvider("qwen-key", "", nil, nil),
 		XiaomiProvider:   provider.NewXiaomiProvider("xiaomi-key", "", nil, nil),
+		MoonshotProvider: provider.NewMoonshotProvider("moonshot-key", "", nil, nil),
 	}
 
 	params := openai.ChatCompletionNewParams{Model: shared.ChatModel("mistral-large-latest")}
@@ -52,6 +53,14 @@ func TestOpenAIChatCompletionsAdapter_SelectsProvider(t *testing.T) {
 	_, err = a.openAIChatCompletionsAdapter(
 		&chatContext{modelProvider: "xiaomi", model: "mimo-v2.5-pro"},
 		openai.ChatCompletionNewParams{Model: shared.ChatModel("mimo-v2.5-pro")},
+		nil,
+		nil,
+	)
+	require.NoError(t, err)
+
+	_, err = a.openAIChatCompletionsAdapter(
+		&chatContext{modelProvider: "moonshot", model: "kimi-k3"},
+		openai.ChatCompletionNewParams{Model: shared.ChatModel("kimi-k3")},
 		nil,
 		nil,
 	)

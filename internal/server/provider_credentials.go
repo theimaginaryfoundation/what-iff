@@ -54,6 +54,7 @@ func (c *Config) providerEndpoints() []providerEndpoint {
 		{appmodels.ModelProviderDeepSeek, orDefault(c.DeepSeekBaseURL, provider.DefaultDeepSeekBaseURL), provider.BearerAuthorization, false},
 		{appmodels.ModelProviderQwen, orDefault(c.QwenBaseURL, provider.DefaultQwenBaseURL), provider.BearerAuthorization, false},
 		{appmodels.ModelProviderXiaomi, orDefault(c.XiaomiBaseURL, provider.DefaultXiaomiBaseURL), provider.BearerAuthorization, false},
+		{appmodels.ModelProviderMoonshot, orDefault(c.MoonshotBaseURL, provider.DefaultMoonshotBaseURL), provider.BearerAuthorization, false},
 	}...)
 }
 
@@ -80,6 +81,7 @@ func (c *Config) configuredProviderKeys() map[appmodels.ModelProvider]string {
 		appmodels.ModelProviderDeepSeek:  c.DeepSeekKey,
 		appmodels.ModelProviderQwen:      c.QwenKey,
 		appmodels.ModelProviderXiaomi:    c.XiaomiKey,
+		appmodels.ModelProviderMoonshot:  c.MoonshotKey,
 	}
 }
 

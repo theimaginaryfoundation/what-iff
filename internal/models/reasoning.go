@@ -60,7 +60,7 @@ const (
 	// ReasoningSupportToggle: thinking can only be switched on or off (Xiaomi MiMo).
 	ReasoningSupportToggle ReasoningSupport = "toggle"
 	// ReasoningSupportAlways: the model always reasons; levels but no off (z.ai GLM,
-	// Claude Opus 5.5 and Fable).
+	// Claude Opus 5.5 and Fable, Moonshot Kimi K3).
 	ReasoningSupportAlways ReasoningSupport = "always"
 )
 
@@ -86,6 +86,8 @@ func ReasoningSupportFor(provider, name string) ReasoningSupport {
 		return deepSeekReasoningSupport(n)
 	case ModelProviderMistral:
 		return mistralReasoningSupport(n)
+	case ModelProviderMoonshot:
+		return moonshotReasoningSupport(n)
 	}
 	return ReasoningSupportNone
 }
@@ -94,7 +96,9 @@ func ReasoningSupportFor(provider, name string) ReasoningSupport {
 // control: its provider's documented default on this package's scale (xhigh and max count as
 // high, and a toggle model that thinks by default is medium, the level EffectiveReasoningEffort
 // reports for "on"). Off for a model that does not reason unless asked, and for one whose default
-// is not documented. Mistral's hybrid models are off: their docs state no default.
+// is not documented. Mistral's hybrid models are off: their docs state no default. Moonshot's Kimi K3
+// models are low, not their documented default (max): the request layer always sends them an effort,
+// and low is what it sends when none is selected (provider.ApplyMoonshotReasoning).
 func NativeReasoningEffort(provider, name string) ReasoningEffort {
 	n := normalizeModelName(name)
 	switch providerForModel(provider, name) {
@@ -112,6 +116,8 @@ func NativeReasoningEffort(provider, name string) ReasoningEffort {
 		return qwenNativeEffort(n)
 	case ModelProviderDeepSeek:
 		return deepSeekNativeEffort(n)
+	case ModelProviderMoonshot:
+		return moonshotNativeEffort(n)
 	}
 	return ReasoningEffortOff
 }

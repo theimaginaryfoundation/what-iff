@@ -18,7 +18,7 @@ WhatIff is a Go REST API, an Angular single-page app and a PostgreSQL database:
                     └─────────────────┘
 ```
 
-- **Model providers:** OpenAI, Anthropic, Google (Gemini), Z.ai (GLM), Mistral, DeepSeek, Qwen and Xiaomi are built in; OpenRouter, Ollama, LM Studio and custom servers can be added. By default each account adds its own keys in the app ([ADR 0x027](docs/adr/0x027-provider-connections.md)).
+- **Model providers:** OpenAI, Anthropic, Google (Gemini), Z.ai (GLM), Mistral, DeepSeek, Qwen, Xiaomi and Moonshot (Kimi) are built in; OpenRouter, Ollama, LM Studio and custom servers can be added. By default each account adds its own keys in the app ([ADR 0x027](docs/adr/0x027-provider-connections.md)).
 - **Files:** an S3 bucket, or a local directory when none is configured.
 - **Authentication:** JWT access and refresh tokens.
 

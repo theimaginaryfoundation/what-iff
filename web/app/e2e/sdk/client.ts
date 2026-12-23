@@ -136,7 +136,7 @@ export async function getProviderAccess(client: ApiClient): Promise<{ keys_from:
 /** Stores the account's key for a provider; currentPassword confirms the change. */
 export async function setProviderKey(
   client: ApiClient,
-  provider: 'openai' | 'anthropic' | 'zai' | 'google' | 'mistral' | 'deepseek' | 'qwen' | 'xiaomi',
+  provider: 'openai' | 'anthropic' | 'zai' | 'google' | 'mistral' | 'deepseek' | 'qwen' | 'xiaomi' | 'moonshot',
   key: string,
   currentPassword: string,
 ): Promise<void> {

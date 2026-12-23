@@ -15,7 +15,7 @@ import (
 // text deltas to onTextDelta as they arrive and accumulating the full response
 // (content, tool calls, usage) so callers can treat the result exactly like a
 // non-streaming ChatCompletion. Shared by all OpenAI-compatible providers
-// (Gemini, Mistral, DeepSeek, Qwen, Xiaomi).
+// (Gemini, Mistral, DeepSeek, Qwen, Xiaomi, Moonshot).
 //
 // It returns the accumulated completion or an error.
 //
@@ -161,7 +161,7 @@ func streamChatCompletionCapturing(
 }
 
 // chatCompletionsNew is the single non-streaming Chat Completions call for every
-// OpenAI-compatible provider (Gemini, DeepSeek, Mistral, Qwen, Xiaomi, local); it records the
+// OpenAI-compatible provider (Gemini, DeepSeek, Mistral, Qwen, Xiaomi, Moonshot, local); it records the
 // call's duration and token usage under providerName (a telemetry.Dependency* name).
 func chatCompletionsNew(ctx context.Context, tel *telemetry.Telemetry, providerName string, client *openai.Client, params openai.ChatCompletionNewParams) (*openai.ChatCompletion, error) {
 	call := startGenAICall(ctx, tel, providerName, string(params.Model), genAIOpChat)
