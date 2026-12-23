@@ -14,7 +14,9 @@ Working on a file with an AI used to be a relay race: upload it, get a version b
 
 For text-based files (Markdown, plain text, code, CSV, JSON, YAML), your personality sees what you see. When you save, its next reply works from your saved version.
 
-> **Good to know:** your personality reads text-based files directly. For Word documents, spreadsheets, slides, PDFs and notebooks it needs the **Shell Exec** tool, which opens them with code in a private workspace for the thread. Not every WhatIff has it: look for **Shell Exec** in the thread's **Tools** tab, and check that it's ticked. Without it, paste the part you're working on into your message, or ask for a Markdown version you can both edit.
+Word documents, spreadsheets, slides and notebooks work too, with one difference: your personality reads their text, not how they look. It gets headings, lists, tables, cell values, speaker notes and code, but not page layout, pictures or charts. See [What your personality reads](#what-it-reads).
+
+> **Good to know:** to read a PDF, or to look closer at any file than its text, your personality needs the **Shell Exec** tool, which opens files with code in a private workspace for the thread. Not every WhatIff has it: look for **Shell Exec** in the thread's **Tools** tab, and check that it's ticked. Without it, paste the part you're working on into your message, or ask for a Markdown version you can both edit.
 
 ## How It Works
 
@@ -23,14 +25,14 @@ Select a file in a message, in the **Files** tab of the context panel, or in you
 A few things to know from the start:
 
 - **Saving changes the file everywhere.** A file attached to three messages and sitting in your Gallery is still one file. Save it once and every copy shows the new version.
-- **Your personality reads what you save** in text-based files. Its search over your files picks up the new text, so the next reply sees your edits.
+- **Your personality reads what you save.** Its search over your files picks up the new text, so the next reply sees your edits.
 - **You can edit any of your files, including the ones your personality wrote.** Your personality changes its own files, and one of yours only after you invite it in a comment. More on that in [How your personality's edits show up](#agent-edits).
 - **There's no version history yet.** Save replaces the file. To keep the original, use **Save as…** instead.
 
 ## <a id="ideas"></a>Things You Can Do There
 
 - **Tighten a cover letter together.** Paste the paragraph you're stuck on, ask for suggestions, then open your `.docx` beside the thread and make the changes you like, with its headings, styles and page layout intact.
-- **Fix the numbers, then ask about them.** Open last month's budget spreadsheet, correct a few cells and adjust a pivot table. Then paste the totals into the chat and ask what stands out.
+- **Fix the numbers, then ask about them.** Open last month's budget spreadsheet, correct a few cells and adjust a pivot table. Save, then ask what stands out.
 - **Mark up a contract.** Open a PDF, highlight the clauses you're worried about, add a note or two, save, and ask your personality to explain each highlighted section.
 - **Keep a living notes file.** Ask your personality to start a Markdown file for a project. Read it formatted beside the chat, and edit it yourself whenever you want to set the record straight.
 - **Polish a deck.** Open a `.pptx`, fix a typo on slide four, reorder a couple of slides and add a new one, without leaving the conversation.
@@ -209,6 +211,22 @@ When in doubt, **Save as…** is the one you can't regret.
 | Jupyter notebooks | `.ipynb` | Read, edit and run cells. See [Jupyter Notebooks](notebooks.md). |
 | Everything else | `.zip`, `.tar`, older `.doc` and other binaries | A badge and a **Download** button. |
 
+### <a id="what-it-reads"></a>What your personality reads
+
+When you attach one of these, your personality gets its text with your message. It can also find it later by searching or by name.
+
+<!-- table: What your personality can and can't read in Word, Excel, PowerPoint and notebook files. -->
+| File | It reads | It doesn't see |
+|---|---|---|
+| Word | Headings, paragraphs, lists, tables, footnotes | Page layout, pictures, headers and footers, deleted text in tracked changes |
+| Excel | Every sheet's cell values, with dates and the last saved result of each formula | Charts, colors and other formatting |
+| PowerPoint | Slide titles, text, tables and speaker notes, in order | Pictures, charts, SmartArt and how a slide looks |
+| Notebooks | Cells, and the text their code printed | Charts and pictures in the outputs |
+
+- **Long files come in parts.** Your personality gets the start of a long file with your message and looks up the rest when it needs it. Past about two million characters, the rest of a file isn't read.
+- **Some files can't be read:** ones with a password, and the older `.doc`, `.xls` and `.ppt` formats. Save a copy as `.docx`, `.xlsx` or `.pptx` without a password.
+- **Files you added a while ago** can be read when you mention them by name. To have searches find them too, edit and save the file, or upload it again.
+
 ### <a id="limits"></a>Limits worth knowing
 
 - **Files up to 30 MB** can be uploaded and saved.
@@ -249,6 +267,7 @@ Asking your personality about a file is billed by your model provider, just like
 
 A few things aren't here yet:
 
+- Your personality editing Word, Excel, PowerPoint and notebook files. It reads them, and can comment in the Office ones.
 - Version history and undo for saves.
 - Files that update live whenever your personality changes them, not only when it replies in a comment.
 - Your personality proposing edits to your own files for you to approve, with a side-by-side diff.

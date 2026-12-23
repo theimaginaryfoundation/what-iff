@@ -23,7 +23,8 @@ Replaces the content of one of a user's files from the file workspace (ADR 0x043
   The key carries a fresh object id, never the attachment id, so a reader never sees a half-written object and reference rows keep the version they were made from.
 - **A swap error keeps the uploaded object.**
   The update may have committed before the error surfaced; an orphaned object beats a row pointing at a deleted one (the same rule as agent file edits).
-- **Re-indexing is background and only for files that were indexed** (`ChunkStatus` set) and under `MaxChunkBytes`; it clears the old chunks first because `CreateFileChunks` is idempotent on `chunk_status`.
+- **Re-indexing is background and only for files that were indexed** (`ChunkStatus` set) or are documents `internal/docextract` reads, and under `MaxChunkBytes`; it clears the old chunks first because `CreateFileChunks` is idempotent on `chunk_status`.
+  A document with no status was uploaded before documents were indexed, so its next save indexes it.
   Agent files are never chunked, so a save leaves them alone.
 - **The file's type and name never change on a save.** An image is saved in its own format; a `.md` stays Markdown. Renames are `PATCH /image-gallery/{id}`.
 
