@@ -6172,8 +6172,15 @@ export interface paths {
                     page?: number;
                     /** @description Number of items per page (default 10) */
                     limit?: number;
-                    /** @description Filter by agent job status */
-                    status?: components["schemas"]["AgentJobStatus"];
+                    /**
+                     * @description Keep the jobs in any of these states, comma-separated or repeated. Omitted returns every job.
+                     * @example [
+                     *       "active",
+                     *       "needs_values",
+                     *       "failed"
+                     *     ]
+                     */
+                    status?: components["schemas"]["AgentJobStatus"][];
                     /** @description Filter by schedule type */
                     schedule_type?: components["schemas"]["AgentJobScheduleType"];
                     /** @description Search in title, prompt, or schedule input */
@@ -6194,6 +6201,15 @@ export interface paths {
                         "application/json": components["schemas"]["PaginatedResponse"] & {
                             results?: components["schemas"]["AgentJob"][];
                         };
+                    };
+                };
+                /** @description Unknown status */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
                     };
                 };
                 /** @description Unauthorized */

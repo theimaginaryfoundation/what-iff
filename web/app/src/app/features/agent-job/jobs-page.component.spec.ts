@@ -5,14 +5,14 @@ import { of, throwError } from 'rxjs';
 
 import { AgentJob } from '../../core/models/agent-job.model';
 import { ConfirmationService } from '../../core/services/confirmation.service';
-import { JobViewFilters, JobViewService } from '../../core/services/job-view.service';
+import { DEFAULT_JOB_STATUSES, JOB_STATUSES, JobViewFilters, JobViewService } from '../../core/services/job-view.service';
 import { JobsPageComponent } from './jobs-page.component';
 
 describe('JobsPageComponent', () => {
     let fixture: ComponentFixture<JobsPageComponent>;
     let view: any;
 
-    const filters: JobViewFilters = { search: '', status: '', scheduleType: '' };
+    const filters: JobViewFilters = { search: '', statuses: JOB_STATUSES, scheduleType: '' };
 
     beforeEach(async () => {
         view = {
@@ -23,6 +23,7 @@ describe('JobsPageComponent', () => {
             currentPage: signal(1),
             totalPages: signal(1),
             totalCount: signal(0),
+            hiddenCount: signal(0),
             runningNowIds: signal<Record<string, boolean>>({}),
             load: vi.fn().mockName('load'),
             startPollingActiveJobs: vi.fn().mockName('startPollingActiveJobs'),
@@ -87,7 +88,20 @@ describe('JobsPageComponent', () => {
         expect(fixture.nativeElement.querySelectorAll('app-job-card').length).toBe(2);
         expect(fixture.nativeElement.textContent).toContain('Morning summary');
         expect(fixture.nativeElement.textContent).toContain('Evening review');
-        expect(fixture.nativeElement.textContent).toContain('2 total jobs');
+        expect(fixture.nativeElement.textContent).toContain('2 jobs');
+        expect(fixture.nativeElement.querySelector('[data-testid=hidden-jobs]')).toBeNull();
+    });
+
+    it('says how many jobs the status filter hides, and shows them on request', () => {
+        view.filters.set({ ...filters, statuses: DEFAULT_JOB_STATUSES });
+        view.totalCount.set(1);
+        view.hiddenCount.set(3);
+        fixture.detectChanges();
+        expect(fixture.nativeElement.textContent).toContain('1 job');
+        const note = fixture.nativeElement.querySelector('[data-testid=hidden-jobs]') as HTMLElement;
+        expect(note.textContent).toContain('3 paused or complete jobs are hidden.');
+        note.querySelector('button')!.click();
+        expect(view.setFilters).toHaveBeenCalledWith({ statuses: JOB_STATUSES });
     });
 
     it('shows pagination only when there is more than one page and reflects boundary states', () => {
