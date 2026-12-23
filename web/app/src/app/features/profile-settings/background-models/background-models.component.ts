@@ -4,20 +4,13 @@ import { Observable, firstValueFrom } from 'rxjs';
 
 import { Model } from '../../../core/models/model.model';
 import { ReasoningEffort, TurnSettingOption, parseReasoningEffort, reasoningEffortOptions } from '../../../core/models/turn-settings.model';
-import {
-  UtilityChoice,
-  UtilityModels,
-  UtilityRole,
-  UtilityRoleModel,
-  UtilityServiceTier,
-} from '../../../core/models/utility-model.model';
+import { UtilityChoice, UtilityModels, UtilityRole, UtilityRoleModel, UtilityServiceTier } from '../../../core/models/utility-model.model';
 import { ModelService } from '../../../core/services/model.service';
 import { UtilityModelsService } from '../../../core/services/utility-models.service';
 import { apiErrorMessage, hasErrorCode } from '../../../core/utils/api-error.helpers';
 import { UTILITY_ROLE_COPY } from '../../../core/utils/utility-role-copy';
 import { OFF_VALUE, backgroundModelLabel } from '../../../core/utils/background-models';
 import { TooltipDirective } from '../../../shared/ui/tooltip/tooltip.directive';
-
 
 /** What the tier select offers, after the API's default. */
 export const SERVICE_TIER_OPTIONS: readonly TurnSettingOption<UtilityServiceTier>[] = [
@@ -154,7 +147,11 @@ export class BackgroundModelsComponent implements OnInit {
 
   onTierChange(row: RoleRow, select: HTMLSelectElement): Promise<void> {
     const tier = SERVICE_TIER_OPTIONS.find(o => o.value === select.value)?.value ?? null;
-    return this.save(row, select, this.service.choose(row.role, { model_id: row.chosen, reasoning_effort: row.effort, service_tier: tier }));
+    return this.save(
+      row,
+      select,
+      this.service.choose(row.role, { model_id: row.chosen, reasoning_effort: row.effort, service_tier: tier }),
+    );
   }
 
   private async save(row: RoleRow, select: HTMLSelectElement, write: Observable<UtilityModels>): Promise<void> {

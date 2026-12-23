@@ -48,7 +48,7 @@ Want the story behind it? Read the [Imagination Foundry blog](https://imaginatio
 
 ### 🛠️ Tools & agents
 - **File attachments** with 30+ supported types, plus semantic search over uploaded documents
-- **Code interpreter**, **image generation**, and **web search** available to the assistant
+- **Image generation** and **web search** available to the assistant
 - **Agents** — scheduled and background AI jobs with a distributed-lock-aware scheduler
 - AI-generated files saved straight back into the conversation
 
@@ -69,7 +69,7 @@ Want the story behind it? Read the [Imagination Foundry blog](https://imaginatio
 | Layer | Technologies |
 |-------|-------------|
 | **Backend** | Go 1.27 · Gorilla Mux · Ent ORM · PostgreSQL 16 + pgvector · JWT auth · Zap |
-| **Frontend** | Angular 22 · TypeScript 5 · Tailwind CSS 4 · RxJS · ngx-markdown |
+| **Frontend** | Angular 22 · TypeScript 6 · Tailwind CSS 4 · RxJS · ngx-markdown |
 | **AI** | OpenAI, Anthropic, Google, Z.ai, Mistral, DeepSeek, Qwen, Xiaomi (bring your own keys) |
 | **Infra** | Docker & Docker Compose · GitHub Actions |
 
@@ -123,17 +123,25 @@ Run the backend and frontend directly for a faster inner loop.
 **Backend** (Go 1.27+, a running PostgreSQL 16 with pgvector):
 
 ```bash
+cp .env.example .env    # then set the three secrets, see below
+go generate ./ent       # the generated database code is not in the repository
+make db-up              # Postgres in Docker; skip it if you run your own
 go run ./cmd/api-server
-# Connects to Postgres, enables pgvector, runs non-destructive migrations
-# (AUTO_MIGRATE=true), seeds a default model, and serves on :8080.
 ```
 
-**Frontend** (Node.js 20+):
+The server reads `.env` from the folder you start it in, and refuses to start without
+`JWT_SECRET`, `JWT_REFRESH_SECRET` and `TOKEN_ENCRYPTION_SECRET`: uncomment them and give
+each its own value from `openssl rand -hex 32`. `.env.example` sets `AUTO_MIGRATE=true`,
+which creates the schema on first start and updates it after that; without it no
+migrations run. The API then serves on :8080. Models come from the provider keys you add
+in the app.
+
+**Frontend** (Node.js 22.22.3+ or 24.15+):
 
 ```bash
 cd web/app
 npm install
-npm start          # Angular dev server on :4200, proxying the API on :8080
+npm start          # Angular dev server on :4200; calls the API at http://localhost:8080/api
 ```
 
 ## 🔧 Configuration
@@ -147,8 +155,8 @@ Configuration is via environment variables. The essentials:
 | `TOKEN_ENCRYPTION_SECRET` | Encryption key for at-rest secrets (≥32 chars). Generated automatically under Docker Compose |
 | `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, `DB_NAME` | PostgreSQL connection |
 | `SERVER_HOST`, `SERVER_PORT` | API bind address (default `localhost:8080`) |
-| `ENVIRONMENT` | `development` \| `staging` \| `production` |
-| `AUTO_MIGRATE` | Run migrations on boot (`true`/`false`) |
+| `ENV` | `development` \| `staging` \| `production` |
+| `AUTO_MIGRATE` | Run migrations on boot. Off when unset; Docker Compose turns it on |
 | `LOCAL_SERVER_HOST` | The name a model server on this computer is reached by: `localhost` by default, `host.docker.internal` in the container image |
 | `DESTRUCTIVE_MIGRATION` | Allow dropping columns/indexes during auto-migrate — keep `false` in deployed envs |
 
@@ -167,9 +175,9 @@ what-iff/
 │   ├── handlers/         # HTTP request handlers
 │   ├── memoryutil/       # Semantic memory helpers
 │   ├── metering/         # Usage-metering seam (no-op in the open-source build)
-│   ├── middleware/       # Auth, CORS, logging
+│   ├── middleware/       # Authentication, roles, webhook scopes
 │   ├── models/           # Data transfer objects
-│   ├── providers/        # Model provider integrations
+│   ├── providers/        # Narrow data interfaces for jobs (model providers are in agent/provider)
 │   └── server/           # HTTP server wiring & routing
 ├── ent/schema/           # Ent database schema (generated code is not committed)
 ├── web/app/  # Angular frontend
@@ -179,7 +187,7 @@ what-iff/
 
 ## 📚 Documentation
 
-- **[ARCHITECTURE.md](ARCHITECTURE.md)** — system design, patterns, and internals
+- **[ARCHITECTURE.md](ARCHITECTURE.md)** — overview of the code's layers and patterns; [docs/ARCHITECTURE_SUMMARY.md](docs/ARCHITECTURE_SUMMARY.md) is the detailed, current reference
 - **[openapi.yaml](openapi.yaml)** — full REST API specification
 - **[User guides](web/app/guides/)** — how to use each part of the app; the same guides open in the app from its help button
 - **[Remote sync ("mullet mode")](web/app/guides/remote-sync.md)** — keep a copy of your whatiff.chat threads on your own server and continue them there

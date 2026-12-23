@@ -110,9 +110,7 @@ export function uniquePersonalityOptions(chats: readonly Chat[]): PersonalityOpt
     if (existing) return;
     values.set(pid, chat.personality_name || pid);
   });
-  return [...values.entries()]
-    .map(([id, label]) => ({ id, label }))
-    .sort((a, b) => a.label.localeCompare(b.label));
+  return [...values.entries()].map(([id, label]) => ({ id, label })).sort((a, b) => a.label.localeCompare(b.label));
 }
 
 /** Ascending order for a sort key; {@link applyThreadFilters} flips it for descending. */
@@ -184,10 +182,7 @@ export function loadRecentOpenedThreadIds(): string[] {
 export function recordRecentOpenedThreadId(threadId: string): string[] {
   const normalized = threadId.trim();
   if (!normalized) return loadRecentOpenedThreadIds();
-  const next = [normalized, ...loadRecentOpenedThreadIds().filter(id => id !== normalized)].slice(
-    0,
-    RECENT_OPENED_THREAD_IDS_CAP,
-  );
+  const next = [normalized, ...loadRecentOpenedThreadIds().filter(id => id !== normalized)].slice(0, RECENT_OPENED_THREAD_IDS_CAP);
   const storage = recentOpenedThreadStorage();
   if (!storage) return next;
   try {
@@ -232,29 +227,18 @@ export function pickSidebarRecentThreads(
   limit = SIDEBAR_RECENT_THREAD_LIMIT,
 ): Chat[] {
   const openedRank = new Map(openedIds.map((id, index) => [id, index] as const));
-  const candidates = threads.filter(
-    thread => !!thread.id && (thread.archived ? openedRank.has(thread.id) : !thread.is_favorite),
-  );
-  return [...candidates]
-    .sort((a, b) => compareRecentSidebarThreads(a, b, openedRank))
-    .slice(0, limit);
+  const candidates = threads.filter(thread => !!thread.id && (thread.archived ? openedRank.has(thread.id) : !thread.is_favorite));
+  return [...candidates].sort((a, b) => compareRecentSidebarThreads(a, b, openedRank)).slice(0, limit);
 }
 
-function compareRecentSidebarThreads(
-  a: Chat,
-  b: Chat,
-  openedRank: ReadonlyMap<string, number>,
-): number {
+function compareRecentSidebarThreads(a: Chat, b: Chat, openedRank: ReadonlyMap<string, number>): number {
   const rankA = recentSidebarThreadRank(a, openedRank);
   const rankB = recentSidebarThreadRank(b, openedRank);
   if (rankA[0] !== rankB[0]) return rankA[0] - rankB[0];
   return rankA[1] - rankB[1];
 }
 
-function recentSidebarThreadRank(
-  thread: Chat,
-  openedRank: ReadonlyMap<string, number>,
-): readonly [tier: number, tieBreaker: number] {
+function recentSidebarThreadRank(thread: Chat, openedRank: ReadonlyMap<string, number>): readonly [tier: number, tieBreaker: number] {
   const opened = openedRank.get(thread.id);
   if (opened !== undefined) {
     return [0, opened];

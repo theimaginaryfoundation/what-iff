@@ -62,7 +62,7 @@ Provider-neutral function tool catalog plus concrete tool implementations, JSON 
     Modes: `investigate`/`search`/`fetch`/`related`/`origin`/`conversation`/`bookmarks`/`lifecycle_events` (alias `merge_history`)/`digest`.
     `source_type=summaries` searches per-chat checkpoint Summary memories (via `datastore.GetRelatedSummaryMemories`); `lifecycle_events` lists the memory lifecycle audit trail (`datastore.ListMemoryMergeEvents`), including `archive_memory` archives with their `reason`.
     Paginated modes emit `page`/`total_count`/`has_more`/`next_page_token`.
-  - `list_models`, `list_personalities`, `run_subagent` — shared function specs consumed by `internal/agent` dispatch.
+  - `run_subagent` — shared function spec consumed by `internal/agent` dispatch; the models and personalities it can use come from `list`.
 - **Shared helpers:** `tool_helpers.go` — marshal/unmarshal tool results, validation, truncation for logs (`tool_helpers_test.go`).
 - **`prompts.go`:** Tool-specific system strings where needed.
 

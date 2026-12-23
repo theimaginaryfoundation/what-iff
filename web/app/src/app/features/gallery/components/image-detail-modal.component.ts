@@ -1,17 +1,6 @@
 import { AsyncPipe, DatePipe } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
-import {
-  ChangeDetectionStrategy,
-  Component,
-  DOCUMENT,
-  HostListener,
-  computed,
-  effect,
-  inject,
-  input,
-  output,
-  signal,
-} from '@angular/core';
+import { ChangeDetectionStrategy, Component, DOCUMENT, HostListener, computed, effect, inject, input, output, signal } from '@angular/core';
 import { catchError, finalize, take } from 'rxjs/operators';
 import { of } from 'rxjs';
 
@@ -19,24 +8,26 @@ import { Chat } from '../../../core/models/chat.model';
 import { ChatService } from '../../../core/services/chat.service';
 import { ConfirmationService } from '../../../core/services/confirmation.service';
 import { AuthImagePipe } from '../../../core/pipes/auth-image.pipe';
-import {
-  DownloadIconComponent,
-  EditIconComponent,
-  AdjustmentsHorizontalIconComponent,
-} from '../../../shared/ui/icons/icons';
+import { DownloadIconComponent, EditIconComponent, AdjustmentsHorizontalIconComponent } from '../../../shared/ui/icons/icons';
 import { ModalComponent } from '../../../shared/ui/modal/modal.component';
 import { TooltipDirective } from '../../../shared/ui/tooltip/tooltip.directive';
-import {
-  galleryDisplayBaseName,
-  galleryFilenameFromBaseName,
-} from '../helpers/gallery-filename.helpers';
+import { galleryDisplayBaseName, galleryFilenameFromBaseName } from '../helpers/gallery-filename.helpers';
 import { folderLabel } from '../helpers/gallery-folder.helpers';
 import { GalleryTileVm } from '../helpers/gallery-vm.helpers';
 
 @Component({
   selector: 'app-image-detail-modal',
   standalone: true,
-  imports: [AsyncPipe, DatePipe, AuthImagePipe, ModalComponent, EditIconComponent, DownloadIconComponent, TooltipDirective, AdjustmentsHorizontalIconComponent],
+  imports: [
+    AsyncPipe,
+    DatePipe,
+    AuthImagePipe,
+    ModalComponent,
+    EditIconComponent,
+    DownloadIconComponent,
+    TooltipDirective,
+    AdjustmentsHorizontalIconComponent,
+  ],
   templateUrl: './image-detail-modal.component.html',
   styleUrl: './image-detail-modal.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

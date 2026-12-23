@@ -106,10 +106,7 @@ export function entityPageUrl(name: string): string {
 
 /** What is known about a linked name: still being looked up, an entity, none, or the lookup failed. */
 export type EntityLinkState =
-  | { status: 'pending' }
-  | { status: 'found'; title: string; preview: string }
-  | { status: 'missing' }
-  | { status: 'unknown' };
+  { status: 'pending' } | { status: 'found'; title: string; preview: string } | { status: 'missing' } | { status: 'unknown' };
 
 /** The tooltip of a link in state. */
 export function entityLinkTooltip(name: string, state: EntityLinkState): string {

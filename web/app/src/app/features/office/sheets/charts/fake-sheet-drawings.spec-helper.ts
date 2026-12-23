@@ -1,4 +1,11 @@
-import { RESOURCE_DRAWINGS, UniverDrawingsForSheet, UniverSheetImage, UniverWorkbook, readResource, writeResource } from '../../xlsx/univer-sheet-types';
+import {
+  RESOURCE_DRAWINGS,
+  UniverDrawingsForSheet,
+  UniverSheetImage,
+  UniverWorkbook,
+  readResource,
+  writeResource,
+} from '../../xlsx/univer-sheet-types';
 import { SheetDrawings } from './sheet-drawings';
 
 /** SheetDrawings over a workbook snapshot's drawing resource, the way Univer's snapshot would read after the same calls. */
@@ -30,7 +37,10 @@ export class FakeSheetDrawings implements SheetDrawings {
     this.patch(sheet, set => (set.data[id].source = source));
   }
 
-  async insert(sheet: string, image: { id: string; source: string; column: number; row: number; width: number; height: number }): Promise<void> {
+  async insert(
+    sheet: string,
+    image: { id: string; source: string; column: number; row: number; width: number; height: number },
+  ): Promise<void> {
     this.patch(sheet, set => {
       const drawing: UniverSheetImage = {
         unitId: this.workbook.id,

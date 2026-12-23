@@ -10,7 +10,7 @@ import { PaginatedResponse } from '../models/common.model';
 import { apiErrorMessage } from '../utils/api-error.helpers';
 
 @Injectable({
-  providedIn: 'root'
+  providedIn: 'root',
 })
 export class JobService {
   private http: HttpClient = inject(HttpClient);
@@ -31,13 +31,11 @@ export class JobService {
       if (filters.status) params.status = filters.status;
     }
 
-    return this.http.get<PaginatedResponse<Job>>(this.apiUrl, { params })
-      .pipe(catchError(this.handleError));
+    return this.http.get<PaginatedResponse<Job>>(this.apiUrl, { params }).pipe(catchError(this.handleError));
   }
 
   getJob(jobId: string): Observable<Job> {
-    return this.http.get<Job>(`${this.apiUrl}/${jobId}`)
-      .pipe(catchError(this.handleError));
+    return this.http.get<Job>(`${this.apiUrl}/${jobId}`).pipe(catchError(this.handleError));
   }
 
   updateJobStatus(jobId: string, status: JobStatus, error?: string): Observable<Job> {
@@ -46,18 +44,15 @@ export class JobService {
       updateData.error = error;
     }
 
-    return this.http.put<Job>(`${this.apiUrl}/${jobId}/status`, updateData)
-      .pipe(catchError(this.handleError));
+    return this.http.put<Job>(`${this.apiUrl}/${jobId}/status`, updateData).pipe(catchError(this.handleError));
   }
 
   setJobResult(jobId: string, resultId: string): Observable<Job> {
-    return this.http.put<Job>(`${this.apiUrl}/${jobId}/result`, { result_id: resultId })
-      .pipe(catchError(this.handleError));
+    return this.http.put<Job>(`${this.apiUrl}/${jobId}/result`, { result_id: resultId }).pipe(catchError(this.handleError));
   }
 
   cancelJob(jobId: string): Observable<Job> {
-    return this.http.post<Job>(`${this.apiUrl}/${jobId}/cancel`, {})
-      .pipe(catchError(this.handleError));
+    return this.http.post<Job>(`${this.apiUrl}/${jobId}/cancel`, {}).pipe(catchError(this.handleError));
   }
 
   /**
@@ -101,98 +96,89 @@ export class JobService {
     let messageFetchSeq = 0;
     let appliedMessageSeq = 0;
 
-    return timer(0, pollingInterval)
-      .pipe(
-        // exhaustMap, not switchMap: a tick that fires while the previous GET is still in flight
-        // is skipped. switchMap cancelled that request, so when every response took longer than
-        // the interval (slow link, large job row) no snapshot ever arrived.
-        exhaustMap(() =>
-          this.getJob(jobId).pipe(
-            catchError(error => {
-              // A failed poll request says nothing authoritative about the server-side job.
-              // Keep the pending state and let the next timer tick retry instead of rendering
-              // a false terminal failure while connectivity is interrupted.
-              console.warn('Job poll request failed; retrying on next interval:', error);
-              return EMPTY;
-            }),
-          ),
+    return timer(0, pollingInterval).pipe(
+      // exhaustMap, not switchMap: a tick that fires while the previous GET is still in flight
+      // is skipped. switchMap cancelled that request, so when every response took longer than
+      // the interval (slow link, large job row) no snapshot ever arrived.
+      exhaustMap(() =>
+        this.getJob(jobId).pipe(
+          catchError(error => {
+            // A failed poll request says nothing authoritative about the server-side job.
+            // Keep the pending state and let the next timer tick retry instead of rendering
+            // a false terminal failure while connectivity is interrupted.
+            console.warn('Job poll request failed; retrying on next interval:', error);
+            return EMPTY;
+          }),
         ),
-        distinctUntilChanged(
-          (a, b) => {
-            if (!a || !b) return a === b;
-            return (
-              a.status === b.status &&
-              (a.result_id ?? '') === (b.result_id ?? '') &&
-              (a.error ?? '') === (b.error ?? '') &&
-              (a.progress ?? '') === (b.progress ?? '') &&
-              serializeDraftDeltas(a.draft_deltas) === serializeDraftDeltas(b.draft_deltas) &&
-              serializeDraftDeltas(a.draft_reasoning) === serializeDraftDeltas(b.draft_reasoning)
-            );
-          },
-        ),
-        takeWhile(job => !!job && job.status !== 'complete' && job.status !== 'cancelled' && job.status !== 'failed', true),
-        tap(job => {
-          if (!job) return;
-          const phasesWithMessage = [
-            'inference_complete',
-            'expression_complete',
-            'compaction_complete',
-            'complete',
-            'cancelled',
-          ];
-          if (job.result_id && phasesWithMessage.includes(job.status)) {
-            const fetchKey = `${job.result_id}:${job.status}`;
-            if (fetchKey === lastFetchedMessageKey) {
-              return;
-            }
-            lastFetchedMessageKey = fetchKey;
-            const seq = ++messageFetchSeq;
-            this.messageService.getMessage(job.result_id).subscribe({
-              next: (message: ChatMessage) => {
-                // Out of order: a newer phase's row has already been applied,
-                // and this older one would overwrite it with staler data.
-                if (seq < appliedMessageSeq) {
-                  return;
-                }
-                appliedMessageSeq = seq;
-                this.messageService.addAssistantMessage(message);
-              },
-              error: error => {
-                console.error('Failed to fetch result message:', error);
-                if (job.status === 'complete') {
-                  this.messageService.addErrorMessage(chatId, 'Failed to retrieve assistant response');
-                }
+      ),
+      distinctUntilChanged((a, b) => {
+        if (!a || !b) return a === b;
+        return (
+          a.status === b.status &&
+          (a.result_id ?? '') === (b.result_id ?? '') &&
+          (a.error ?? '') === (b.error ?? '') &&
+          (a.progress ?? '') === (b.progress ?? '') &&
+          serializeDraftDeltas(a.draft_deltas) === serializeDraftDeltas(b.draft_deltas) &&
+          serializeDraftDeltas(a.draft_reasoning) === serializeDraftDeltas(b.draft_reasoning)
+        );
+      }),
+      takeWhile(job => !!job && job.status !== 'complete' && job.status !== 'cancelled' && job.status !== 'failed', true),
+      tap(job => {
+        if (!job) return;
+        const phasesWithMessage = ['inference_complete', 'expression_complete', 'compaction_complete', 'complete', 'cancelled'];
+        if (job.result_id && phasesWithMessage.includes(job.status)) {
+          const fetchKey = `${job.result_id}:${job.status}`;
+          if (fetchKey === lastFetchedMessageKey) {
+            return;
+          }
+          lastFetchedMessageKey = fetchKey;
+          const seq = ++messageFetchSeq;
+          this.messageService.getMessage(job.result_id).subscribe({
+            next: (message: ChatMessage) => {
+              // Out of order: a newer phase's row has already been applied,
+              // and this older one would overwrite it with staler data.
+              if (seq < appliedMessageSeq) {
+                return;
               }
-            });
-            if (job.job_type === 'chat_message' && job.reference && job.reference !== job.result_id) {
-              const ukey = `${job.reference}:${job.status}`;
-              if (ukey !== lastUserSyncKey) {
-                lastUserSyncKey = ukey;
-                this.messageService.getMessage(job.reference).subscribe({
-                  next: (m: ChatMessage) => this.messageService.addMessageToList(m),
-                  error: () => {},
-                });
+              appliedMessageSeq = seq;
+              this.messageService.addAssistantMessage(message);
+            },
+            error: error => {
+              console.error('Failed to fetch result message:', error);
+              if (job.status === 'complete') {
+                this.messageService.addErrorMessage(chatId, 'Failed to retrieve assistant response');
               }
+            },
+          });
+          if (job.job_type === 'chat_message' && job.reference && job.reference !== job.result_id) {
+            const ukey = `${job.reference}:${job.status}`;
+            if (ukey !== lastUserSyncKey) {
+              lastUserSyncKey = ukey;
+              this.messageService.getMessage(job.reference).subscribe({
+                next: (m: ChatMessage) => this.messageService.addMessageToList(m),
+                error: () => {},
+              });
             }
           }
-          if (job.status === 'failed') {
-            this.handleJobFailed(job, chatId);
-          }
-          if (job.status === 'complete' && !job.result_id) {
-            this.messageService.addErrorMessage(chatId, 'Job completed but no result was provided');
-          }
-        }),
-        finalize(() => {
-          // Remove job from active polling set
-          const activeJobs = this.activeJobsSubject.getValue();
-          activeJobs.delete(jobId);
-          this.activeJobsSubject.next(activeJobs);
-        }),
-        catchError(error => {
-          this.messageService.addErrorMessage(chatId, 'Failed to process message');
-          return throwError(() => error);
-        })
-      );
+        }
+        if (job.status === 'failed') {
+          this.handleJobFailed(job, chatId);
+        }
+        if (job.status === 'complete' && !job.result_id) {
+          this.messageService.addErrorMessage(chatId, 'Job completed but no result was provided');
+        }
+      }),
+      finalize(() => {
+        // Remove job from active polling set
+        const activeJobs = this.activeJobsSubject.getValue();
+        activeJobs.delete(jobId);
+        this.activeJobsSubject.next(activeJobs);
+      }),
+      catchError(error => {
+        this.messageService.addErrorMessage(chatId, 'Failed to process message');
+        return throwError(() => error);
+      }),
+    );
   }
 
   /**

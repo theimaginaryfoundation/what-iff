@@ -12,8 +12,10 @@ export type CardVariant = 'flat' | 'elevated';
 export class CardComponent {
   readonly variant = input<CardVariant>('flat');
 
-  readonly cardClass = computed(() => [
-    'rounded-2xl border border-[var(--border)] bg-[var(--bg-card)] text-[var(--text-primary)]',
-    this.variant() === 'elevated' ? 'shadow-[var(--card-shadow)] transition-shadow hover:shadow-[var(--card-shadow-hover)]' : '',
-  ].join(' '));
+  readonly cardClass = computed(() =>
+    [
+      'rounded-2xl border border-[var(--border)] bg-[var(--bg-card)] text-[var(--text-primary)]',
+      this.variant() === 'elevated' ? 'shadow-[var(--card-shadow)] transition-shadow hover:shadow-[var(--card-shadow-hover)]' : '',
+    ].join(' '),
+  );
 }

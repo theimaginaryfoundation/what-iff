@@ -81,7 +81,13 @@ describe('MessageBubbleComponent', () => {
       updated_at: '2026-12-22T12:23:00Z',
     };
     const app = { server_id: 's', resource_uri: 'ui://github/issue-write', tool_name: 'issue_write' };
-    fixture.componentRef.setInput('message', { ...message('Assistant'), tool_calls: [{ ...call, app }, { ...call, id: 'call-2' }] });
+    fixture.componentRef.setInput('message', {
+      ...message('Assistant'),
+      tool_calls: [
+        { ...call, app },
+        { ...call, id: 'call-2' },
+      ],
+    });
     expect(fixture.componentInstance.appCalls().map(c => c.id)).toEqual(['call-1']);
     expect(fixture.componentInstance.viewOnly()).toBe(false);
 

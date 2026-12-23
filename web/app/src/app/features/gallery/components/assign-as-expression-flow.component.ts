@@ -104,9 +104,7 @@ export class AssignAsExpressionFlowComponent {
     this.personalityService.listExpressions(personalityId).subscribe({
       next: rows => {
         this.loadingKeys.set(false);
-        this.existingLabels = new Map(
-          rows.filter(row => row.label?.trim()).map(row => [row.expression_key, row.label!.trim()]),
-        );
+        this.existingLabels = new Map(rows.filter(row => row.label?.trim()).map(row => [row.expression_key, row.label!.trim()]));
         this.availableExpressionKeys.set(rows.map(row => row.expression_key).sort());
       },
       error: () => {

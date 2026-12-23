@@ -114,7 +114,13 @@ export class SlicerWorkspace {
     this.entries.set(entries);
   }
 
-  private entryFrom(slicer: SlicerPartEntry, cache: SlicerCacheModel, sheet: string, partPath: string, anchor: SlicerAnchor | null): SlicerEntry {
+  private entryFrom(
+    slicer: SlicerPartEntry,
+    cache: SlicerCacheModel,
+    sheet: string,
+    partPath: string,
+    anchor: SlicerAnchor | null,
+  ): SlicerEntry {
     let excluded: string[] = [];
     let tablePath: string | null = null;
     let pivotIds: string[] = [];
@@ -127,10 +133,17 @@ export class SlicerWorkspace {
         excluded = [`\u0000shown:${JSON.stringify(table.filters[offset])}`];
       }
     } else {
-      pivotIds = this.pivots.entries().filter(e => cache.pivotTables.some(p => p.name === e.name)).map(e => e.id);
+      pivotIds = this.pivots
+        .entries()
+        .filter(e => cache.pivotTables.some(p => p.name === e.name))
+        .map(e => e.id);
       const first = this.pivots.entries().find(e => pivotIds.includes(e.id));
       const field = first ? this.pivots.caches.get(first.cachePath)?.fields.find(f => f.name === cache.sourceName) : undefined;
-      if (field) excluded = cache.items.filter(i => !i.selected).map(i => field.items[i.x]).filter((l): l is string => l !== undefined);
+      if (field)
+        excluded = cache.items
+          .filter(i => !i.selected)
+          .map(i => field.items[i.x])
+          .filter((l): l is string => l !== undefined);
     }
     return {
       name: slicer.name,
@@ -174,7 +187,11 @@ export class SlicerWorkspace {
   }
 
   private put(path: string, xml: string): void {
-    this.preserved.parts[path] = { path, bytes: new Uint8Array(encoder.encode(xml)), contentType: this.preserved.parts[path]?.contentType ?? contentTypeFor(path) ?? 'application/xml' };
+    this.preserved.parts[path] = {
+      path,
+      bytes: new Uint8Array(encoder.encode(xml)),
+      contentType: this.preserved.parts[path]?.contentType ?? contentTypeFor(path) ?? 'application/xml',
+    };
   }
 
   /** Every item a slicer offers, sorted. */
@@ -183,7 +200,9 @@ export class SlicerWorkspace {
       const pivot = this.pivots.entries().find(e => entry.pivotIds.includes(e.id));
       if (!pivot) return [];
       const live = this.pivots.itemsOf(pivot, entry.field);
-      return live.length ? live : [...(this.pivots.caches.get(pivot.cachePath)?.fields.find(f => f.name === entry.field)?.items ?? [])].sort(compareLabels);
+      return live.length
+        ? live
+        : [...(this.pivots.caches.get(pivot.cachePath)?.fields.find(f => f.name === entry.field)?.items ?? [])].sort(compareLabels);
     }
     const table = this.tables.find(t => t.path === entry.tablePath);
     if (!table || !this.grid) return [];
@@ -276,7 +295,12 @@ export class SlicerWorkspace {
       if (offset >= 0 && slicer.excluded.length) excludedBy.set(offset, new Set(slicer.excluded));
     }
     const width = table.columns.length;
-    const values = grid.values(entry.sheet, { startRow: body.startRow, endRow: body.endRow, startColumn: table.range.startColumn, endColumn: table.range.startColumn + width - 1 });
+    const values = grid.values(entry.sheet, {
+      startRow: body.startRow,
+      endRow: body.endRow,
+      startColumn: table.range.startColumn,
+      endColumn: table.range.startColumn + width - 1,
+    });
     values.forEach((row, i) => {
       const hide = [...excludedBy].some(([offset, set]) => set.has(itemLabel(row[offset] ?? null)));
       const at = body.startRow + i;
@@ -286,7 +310,9 @@ export class SlicerWorkspace {
 
   /** What a new slicer can attach to. */
   targets(): { id: string; label: string; kind: 'pivot' | 'table'; fields: string[]; sheet: string }[] {
-    const pivots = this.pivots.editable().map(e => ({ id: e.id, label: `Pivot: ${e.name}`, kind: 'pivot' as const, fields: this.pivots.fieldsOf(e), sheet: e.sheet }));
+    const pivots = this.pivots
+      .editable()
+      .map(e => ({ id: e.id, label: `Pivot: ${e.name}`, kind: 'pivot' as const, fields: this.pivots.fieldsOf(e), sheet: e.sheet }));
     const tables = this.tables.flatMap(t => {
       const sheet = Object.entries(this.preserved.bySheet).find(([, part]) => part.tables.includes(t.path))?.[0];
       return sheet ? [{ id: t.path, label: `Table: ${t.name}`, kind: 'table' as const, fields: t.columns.map(c => c.name), sheet }] : [];
@@ -439,13 +465,19 @@ export class SlicerWorkspace {
     if (entry.kind === 'pivot') {
       const pivots = entry.pivotIds.map(id => this.pivots.entries().find(e => e.id === id)).filter((p): p is NonNullable<typeof p> => !!p);
       const first = pivots[0];
-      const cacheId = first ? this.pivots.caches.get(first.cachePath)?.pivotCacheId ?? '' : '';
+      const cacheId = first ? (this.pivots.caches.get(first.cachePath)?.pivotCacheId ?? '') : '';
       this.put(
         cachePath,
-        newPivotSlicerCacheXml(entry.cacheName, entry.field, cacheId, pivots.map(p => {
-          book.sheetIds[p.sheet] ??= `new-${p.sheet}`;
-          return { tabId: book.sheetIds[p.sheet], name: p.name };
-        }), this.cacheItems(entry)),
+        newPivotSlicerCacheXml(
+          entry.cacheName,
+          entry.field,
+          cacheId,
+          pivots.map(p => {
+            book.sheetIds[p.sheet] ??= `new-${p.sheet}`;
+            return { tabId: book.sheetIds[p.sheet], name: p.name };
+          }),
+          this.cacheItems(entry),
+        ),
       );
     } else {
       const table = this.tables.find(t => t.path === entry.tablePath);
@@ -458,7 +490,19 @@ export class SlicerWorkspace {
       while (this.preserved.parts[`xl/slicers/slicer${n}.xml`]) n++;
       partPath = `xl/slicers/slicer${n}.xml`;
     }
-    this.put(partPath, newSlicerPartXml([{ name: entry.name, cache: entry.cacheName, caption: entry.caption, rowHeight: DEFAULT_ROW_HEIGHT_EMU, columnCount: null, style: 'SlicerStyleLight1' }]));
+    this.put(
+      partPath,
+      newSlicerPartXml([
+        {
+          name: entry.name,
+          cache: entry.cacheName,
+          caption: entry.caption,
+          rowHeight: DEFAULT_ROW_HEIGHT_EMU,
+          columnCount: null,
+          style: 'SlicerStyleLight1',
+        },
+      ]),
+    );
     const parts = (book.sheetSlicers[entry.sheet] ??= []);
     if (!parts.includes(partPath)) parts.push(partPath);
     this.entries.update(list => list.map(e => (e.name === entry.name ? { ...e, partPath } : e)));

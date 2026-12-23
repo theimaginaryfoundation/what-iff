@@ -14,6 +14,9 @@ export function shortName(name: string): string {
   const parts = trimmed.split(/\s+/);
   if (parts.length <= 1) return parts[0];
   const head = parts[0];
-  const tail = parts.slice(1).map(word => `${[...word][0]}.`).join(' ');
+  const tail = parts
+    .slice(1)
+    .map(word => `${[...word][0]}.`)
+    .join(' ');
   return `${head} ${tail}`;
 }

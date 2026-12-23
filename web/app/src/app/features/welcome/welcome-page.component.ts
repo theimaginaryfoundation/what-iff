@@ -1,4 +1,16 @@
-import { ChangeDetectionStrategy, Component, ElementRef, Injector, OnInit, afterNextRender, computed, effect, inject, signal, viewChild } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  ElementRef,
+  Injector,
+  OnInit,
+  afterNextRender,
+  computed,
+  effect,
+  inject,
+  signal,
+  viewChild,
+} from '@angular/core';
 import { Location } from '@angular/common';
 import { HttpErrorResponse } from '@angular/common/http';
 import { toSignal } from '@angular/core/rxjs-interop';
@@ -52,7 +64,9 @@ import { IntroChatService } from '../chat/intro/intro-chat.service';
             <p class="welcome__error" role="alert">{{ message }}</p>
           }
           <div class="welcome__footer welcome__footer--row">
-            <ui-button variant="primary" size="md" [disabled]="skipping()" (activate)="retryLoad()" data-testid="welcome-retry">Try again</ui-button>
+            <ui-button variant="primary" size="md" [disabled]="skipping()" (activate)="retryLoad()" data-testid="welcome-retry"
+              >Try again</ui-button
+            >
             <ui-button variant="secondary" size="md" [loading]="skipping()" (activate)="skip()" data-testid="welcome-skip">
               I'll set things up myself
             </ui-button>
@@ -63,7 +77,9 @@ import { IntroChatService } from '../chat/intro/intro-chat.service';
               ← Back
             </button>
             <h1 #heading tabindex="-1">Who would you like to start with?</h1>
-            <p class="welcome__muted">{{ cat2.emoji ? cat2.emoji + ' ' : '' }}{{ cat2.label }}. You can meet others, or make your own, any time.</p>
+            <p class="welcome__muted">
+              {{ cat2.emoji ? cat2.emoji + ' ' : '' }}{{ cat2.label }}. You can meet others, or make your own, any time.
+            </p>
             <ul class="welcome__grid welcome__grid--options" role="list">
               @for (option of cat2.options; track option.id) {
                 <li>
@@ -94,7 +110,9 @@ import { IntroChatService } from '../chat/intro/intro-chat.service';
                         <span class="welcome__card-sub">{{ option.tagline }}</span>
                       }
                       @if (option.no_pictures) {
-                        <span class="welcome__tag" [attr.data-testid]="'welcome-option-no-pictures-' + option.id">No pictures: text only</span>
+                        <span class="welcome__tag" [attr.data-testid]="'welcome-option-no-pictures-' + option.id"
+                          >No pictures: text only</span
+                        >
                       }
                     </span>
                     @if (choosing() === option.id) {
@@ -131,7 +149,14 @@ import { IntroChatService } from '../chat/intro/intro-chat.service';
             <p class="welcome__error" role="alert">{{ message }}</p>
           }
           <div class="welcome__footer">
-            <ui-button variant="secondary" size="md" [disabled]="!!choosing()" [loading]="skipping()" (activate)="skip()" data-testid="welcome-skip">
+            <ui-button
+              variant="secondary"
+              size="md"
+              [disabled]="!!choosing()"
+              [loading]="skipping()"
+              (activate)="skip()"
+              data-testid="welcome-skip"
+            >
               I'll set things up myself
             </ui-button>
           </div>
@@ -189,7 +214,9 @@ import { IntroChatService } from '../chat/intro/intro-chat.service';
       height: 100%;
       padding: 1rem;
       text-align: left;
-      transition: border-color 120ms ease, background-color 120ms ease;
+      transition:
+        border-color 120ms ease,
+        background-color 120ms ease;
       width: 100%;
     }
     .welcome__card:hover:not(:disabled) {
@@ -326,9 +353,7 @@ export class WelcomePageComponent implements OnInit {
   private focusedCategory: string | null | undefined;
   /** The account already has personalities: it came here from the add card, and can go back. */
   readonly hasPersonalities = signal(false);
-  readonly category = computed<OnboardingCategory | null>(
-    () => this.catalogue()?.categories.find(c => c.id === this.categoryId()) ?? null,
-  );
+  readonly category = computed<OnboardingCategory | null>(() => this.catalogue()?.categories.find(c => c.id === this.categoryId()) ?? null);
   /** The option being installed, while a choice is in flight. */
   readonly choosing = signal<string | null>(null);
   readonly skipping = signal(false);
@@ -387,7 +412,12 @@ export class WelcomePageComponent implements OnInit {
       return;
     }
     // Opened straight on a category (a reload or a shared link): there is no step to pop.
-    void this.router.navigate([], { relativeTo: this.route, queryParams: { category: null }, queryParamsHandling: 'merge', replaceUrl: true });
+    void this.router.navigate([], {
+      relativeTo: this.route,
+      queryParams: { category: null },
+      queryParamsHandling: 'merge',
+      replaceUrl: true,
+    });
   }
 
   /** Leaves the app's sign-in, so nobody is stuck on a page with nothing else on it. */

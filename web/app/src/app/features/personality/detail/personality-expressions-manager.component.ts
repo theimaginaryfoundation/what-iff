@@ -1,32 +1,11 @@
-import {
-  ChangeDetectionStrategy,
-  Component,
-  computed,
-  DestroyRef,
-  inject,
-  input,
-  OnInit,
-  output,
-  signal,
-  viewChild,
-} from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, DestroyRef, inject, input, OnInit, output, signal, viewChild } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { NgClass } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 
-import {
-  PersonalityExpression,
-  UpdatePersonalityExpressionRequest,
-} from '../../../core/models/personality.model';
-import {
-  ExpressionAssignmentService,
-  OptimisticContext,
-} from '../../../core/services/expression-assignment.service';
-import {
-  isValidExpressionKey,
-  MergedExpression,
-  slotsFromPersistedExpressions,
-} from '../helpers/expressions.helpers';
+import { PersonalityExpression, UpdatePersonalityExpressionRequest } from '../../../core/models/personality.model';
+import { ExpressionAssignmentService, OptimisticContext } from '../../../core/services/expression-assignment.service';
+import { isValidExpressionKey, MergedExpression, slotsFromPersistedExpressions } from '../helpers/expressions.helpers';
 import { ImageGalleryService } from '../../../core/services/image-gallery.service';
 import { PersonalityService } from '../../../core/services/personality.service';
 import { PersonalityMediaJobService } from '../../../core/services/personality-media-job.service';
@@ -85,14 +64,13 @@ import { utilityRoleUnavailableMessage } from '../../../core/utils/utility-role-
             <h2 class="inline-flex items-center gap-1 text-base font-semibold text-(--color-text-primary)">
               Expressions
               <ui-help-hint label="What are expressions?" heading="Expressions" guide="expressions">
-                Portraits shown next to this personality's replies. After each reply the personality picks the one that
-                fits, using the labels to know when each applies.
+                Portraits shown next to this personality's replies. After each reply the personality picks the one that fits, using the
+                labels to know when each applies.
               </ui-help-hint>
             </h2>
           }
           <p class="text-xs text-(--color-text-secondary)">
-            {{ slots().length }} slot{{ slots().length === 1 ? '' : 's' }} ·
-            {{ missingCount() }} unset
+            {{ slots().length }} slot{{ slots().length === 1 ? '' : 's' }} · {{ missingCount() }} unset
           </p>
         </div>
         <div class="flex flex-wrap items-center gap-3">
@@ -102,7 +80,9 @@ import { utilityRoleUnavailableMessage } from '../../../core/utils/utility-role-
             [disabled]="defaultGridRunning()"
             uiTooltip="Generate a set of portraits and choose which ones to keep"
             (click)="openGenerate()"
-          >{{ generateButtonLabel() }}</button>
+          >
+            {{ generateButtonLabel() }}
+          </button>
           <button
             type="button"
             class="inline-flex items-center rounded-lg px-3 py-1.5 text-sm font-semibold"
@@ -110,7 +90,9 @@ import { utilityRoleUnavailableMessage } from '../../../core/utils/utility-role-
             [disabled]="gridGenerating()"
             uiTooltip="Add your own expression key, then give it an image"
             (click)="onCreateCustomKey()"
-          >+ Add expression</button>
+          >
+            + Add expression
+          </button>
 
           <span class="h-5 w-px bg-(--color-border-base)" aria-hidden="true"></span>
 
@@ -136,24 +118,34 @@ import { utilityRoleUnavailableMessage } from '../../../core/utils/utility-role-
             [class.text-(--color-text-secondary)]="expressionsEnabled()"
             [class.text-amber-600]="!expressionsEnabled()"
             [class.dark:text-amber-400]="!expressionsEnabled()"
-          >Images in chat</span>
+            >Images in chat</span
+          >
         </div>
       </header>
 
       @if (errorMessage()) {
-        <p class="rounded-md border border-red-500 bg-red-500/10 px-3 py-2 text-sm text-red-700 dark:text-red-300" role="alert">{{ errorMessage() }}</p>
+        <p class="rounded-md border border-red-500 bg-red-500/10 px-3 py-2 text-sm text-red-700 dark:text-red-300" role="alert">
+          {{ errorMessage() }}
+        </p>
       }
 
       @if (!expressionsEnabled()) {
-        <p class="rounded-md border border-amber-400/40 bg-amber-50/60 px-3 py-2 text-xs text-amber-700 dark:bg-amber-900/20 dark:text-amber-400" role="status">
+        <p
+          class="rounded-md border border-amber-400/40 bg-amber-50/60 px-3 py-2 text-xs text-amber-700 dark:bg-amber-900/20 dark:text-amber-400"
+          role="status"
+        >
           Expression images are hidden in chat. Toggle "Images in chat" to re-enable them.
         </p>
       }
 
-      <div [ngClass]="{'opacity-40 pointer-events-none select-none': !expressionsEnabled()}">
+      <div [ngClass]="{ 'opacity-40 pointer-events-none select-none': !expressionsEnabled() }">
         @if (slots().length === 0) {
-          <p class="rounded-md border border-border-base bg-(--color-surface-input) px-3 py-3 text-sm text-(--color-text-secondary)" role="status">
-            No expression slots yet. Use <strong class="font-semibold text-(--color-text-primary)">Generate</strong> for a starter 3×3 grid, or <strong class="font-semibold text-(--color-text-primary)">Add expression</strong> to define your own keys.
+          <p
+            class="rounded-md border border-border-base bg-(--color-surface-input) px-3 py-3 text-sm text-(--color-text-secondary)"
+            role="status"
+          >
+            No expression slots yet. Use <strong class="font-semibold text-(--color-text-primary)">Generate</strong> for a starter 3×3 grid,
+            or <strong class="font-semibold text-(--color-text-primary)">Add expression</strong> to define your own keys.
           </p>
         }
 
@@ -170,7 +162,9 @@ import { utilityRoleUnavailableMessage } from '../../../core/utils/utility-role-
                 [uiTooltip]="slot.expressionKey"
                 truncatedOnly
                 [truncationTarget]="slotKey"
-              >{{ slot.expressionKey }}</div>
+              >
+                {{ slot.expressionKey }}
+              </div>
               <div class="relative aspect-square bg-(--color-surface-elevated)">
                 @if (slotImageUrl(slot); as imageUrl) {
                   <img
@@ -181,9 +175,7 @@ import { utilityRoleUnavailableMessage } from '../../../core/utils/utility-role-
                     decoding="async"
                   />
                 } @else {
-                  <div class="flex h-full w-full items-center justify-center text-[0.6875rem] text-(--color-text-muted)">
-                    No image
-                  </div>
+                  <div class="flex h-full w-full items-center justify-center text-[0.6875rem] text-(--color-text-muted)">No image</div>
                 }
                 <!-- Touch screens have no hover to reveal the overlay below, so there a tap on the tile opens
                      the larger view, which has the same actions (or the picker, when there is no image). -->
@@ -194,20 +186,26 @@ import { utilityRoleUnavailableMessage } from '../../../core/utils/utility-role-
                   [attr.aria-label]="slotImageUrl(slot) ? 'Open ' + slot.expressionKey : 'Choose an image for ' + slot.expressionKey"
                   (click)="slotImageUrl(slot) ? openViewer(slot, $event) : onAssign(slot)"
                 ></button>
-                <div class="absolute inset-0 flex flex-col items-center justify-center gap-1 bg-black/55 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:hidden">
+                <div
+                  class="absolute inset-0 flex flex-col items-center justify-center gap-1 bg-black/55 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:hidden"
+                >
                   <button
                     type="button"
                     class="rounded-md border border-border-base bg-(--color-surface-base) px-2 py-1 text-[0.6875rem] font-semibold tracking-wide text-(--color-text-primary)"
                     uiTooltip="Pick a different image for this expression"
                     (click)="onAssign(slot)"
-                  >REPLACE</button>
+                  >
+                    REPLACE
+                  </button>
                   @if (slot.imageId) {
                     <button
                       type="button"
                       class="rounded-md border border-white/25 bg-black/25 px-2 py-1 text-[0.625rem] text-white"
                       uiTooltip="Remove the image but keep the expression"
                       (click)="onClear(slot)"
-                    >CLEAR</button>
+                    >
+                      CLEAR
+                    </button>
                   }
                 </div>
                 @if (slotImageUrl(slot)) {
@@ -218,7 +216,9 @@ import { utilityRoleUnavailableMessage } from '../../../core/utils/utility-role-
                     [attr.aria-label]="'View ' + slot.expressionKey + ' larger'"
                     uiTooltip="View larger"
                     (click)="openViewer(slot, $event)"
-                  ><ui-expand-icon [size]="14" /></button>
+                  >
+                    <ui-expand-icon [size]="14" />
+                  </button>
                 }
               </div>
               <input
@@ -238,7 +238,9 @@ import { utilityRoleUnavailableMessage } from '../../../core/utils/utility-role-
                   [attr.aria-label]="'Remove ' + slot.expressionKey"
                   uiTooltip="Delete this expression"
                   (click)="onRemove(slot)"
-                >✕</button>
+                >
+                  ✕
+                </button>
                 <!-- Touch: always shown, big enough to hit, and it asks first since a stray tap is easy. -->
                 <button
                   type="button"
@@ -246,7 +248,9 @@ import { utilityRoleUnavailableMessage } from '../../../core/utils/utility-role-
                   data-testid="expression-slot-delete-touch"
                   [attr.aria-label]="'Delete ' + slot.expressionKey"
                   (click)="confirmRemove(slot)"
-                ><ui-trash-icon [size]="14" /></button>
+                >
+                  <ui-trash-icon [size]="14" />
+                </button>
               }
             </li>
           }
@@ -285,7 +289,7 @@ import { utilityRoleUnavailableMessage } from '../../../core/utils/utility-role-
         }
       </div>
       @if (viewer(); as v) {
-        @if ((v.url | authImage | async); as src) {
+        @if (v.url | authImage | async; as src) {
           <img
             class="expression-viewer__image mx-auto block h-auto max-h-[calc(100dvh-10rem)] w-auto max-w-full object-contain"
             [src]="src"
@@ -300,7 +304,9 @@ import { utilityRoleUnavailableMessage } from '../../../core/utils/utility-role-
             <ui-button size="sm" variant="danger" data-testid="expression-viewer-delete" (activate)="confirmRemove(slot)">Delete</ui-button>
           }
           @if (slot.imageId) {
-            <ui-button size="sm" variant="secondary" uiTooltip="Remove the image but keep the expression" (activate)="onClear(slot)">Clear image</ui-button>
+            <ui-button size="sm" variant="secondary" uiTooltip="Remove the image but keep the expression" (activate)="onClear(slot)"
+              >Clear image</ui-button
+            >
           }
           <ui-button size="sm" variant="secondary" (activate)="replaceFromViewer(slot)">Replace image</ui-button>
         }
@@ -320,7 +326,9 @@ import { utilityRoleUnavailableMessage } from '../../../core/utils/utility-role-
             placeholder="e.g. mischievous"
             [(ngModel)]="customKeyDraft"
           />
-          <span class="text-xs text-(--color-text-secondary)">Lowercase letters, digits, hyphens, or underscores; up to 64 characters.</span>
+          <span class="text-xs text-(--color-text-secondary)"
+            >Lowercase letters, digits, hyphens, or underscores; up to 64 characters.</span
+          >
         </label>
         @if (customKeyError()) {
           <p class="text-xs text-red-500" role="alert">{{ customKeyError() }}</p>
@@ -331,13 +339,17 @@ import { utilityRoleUnavailableMessage } from '../../../core/utils/utility-role-
           type="button"
           class="rounded-lg border border-(--color-border-default) px-3 py-1.5 text-sm font-medium text-(--color-text-primary) hover:bg-(--color-surface-elevated)"
           (click)="closeCustomKey()"
-        >Cancel</button>
+        >
+          Cancel
+        </button>
         <button
           type="button"
           class="rounded-lg bg-(--color-accent) px-3 py-1.5 text-sm font-semibold text-white hover:brightness-95 disabled:cursor-not-allowed disabled:opacity-60"
           [disabled]="!customKeyDraft.trim()"
           (click)="submitCustomKey()"
-        >Add</button>
+        >
+          Add
+        </button>
       </div>
     </ui-modal>
 
@@ -355,14 +367,18 @@ import { utilityRoleUnavailableMessage } from '../../../core/utils/utility-role-
                   decoding="async"
                 />
               } @else {
-                <span class="inline-flex h-full w-full items-center justify-center text-[0.625rem] font-semibold text-(--color-text-secondary)">
+                <span
+                  class="inline-flex h-full w-full items-center justify-center text-[0.625rem] font-semibold text-(--color-text-secondary)"
+                >
                   {{ (personalityName() || 'P').charAt(0).toUpperCase() }}
                 </span>
               }
             </span>
             <div class="min-w-0">
               <div [id]="galleryLabelId" class="truncate text-sm font-bold text-(--color-text-primary)">Replace "{{ activeKey() }}"</div>
-              <div class="mt-0.5 text-[0.6875rem] text-(--color-text-secondary)">Sorted by most recent activity. Pick any image to use in its place.</div>
+              <div class="mt-0.5 text-[0.6875rem] text-(--color-text-secondary)">
+                Sorted by most recent activity. Pick any image to use in its place.
+              </div>
             </div>
           </div>
           <div class="ml-auto flex items-center gap-2">
@@ -372,8 +388,10 @@ import { utilityRoleUnavailableMessage } from '../../../core/utils/utility-role-
               uiTooltip="Only images pinned to this personality or from its threads"
               (click)="toggleGalleryPersonalityOnly()"
             >
-              <span class="relative inline-flex h-3.5 w-6 shrink-0 rounded-full border border-border-base"
-                [style.background]="galleryPersonalityOnly() ? 'var(--color-accent)' : 'var(--color-surface-muted)'">
+              <span
+                class="relative inline-flex h-3.5 w-6 shrink-0 rounded-full border border-border-base"
+                [style.background]="galleryPersonalityOnly() ? 'var(--color-accent)' : 'var(--color-surface-muted)'"
+              >
                 <span
                   class="absolute top-[1px] h-[9px] w-[9px] rounded-full bg-white shadow-[0_1px_2px_rgba(0,0,0,0.3)] transition-[left] duration-150"
                   [style.left]="galleryPersonalityOnly() ? '13px' : '1px'"
@@ -387,8 +405,19 @@ import { utilityRoleUnavailableMessage } from '../../../core/utils/utility-role-
       <div class="rounded-md border border-border-base bg-(--color-surface-input) px-3 py-2">
         <div class="relative">
           <span class="pointer-events-none absolute left-0 top-1/2 -translate-y-1/2 text-(--color-text-muted)">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/>
+            <svg
+              width="14"
+              height="14"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <circle cx="11" cy="11" r="8" />
+              <path d="M21 21l-4.35-4.35" />
             </svg>
           </span>
           <input
@@ -404,9 +433,7 @@ import { utilityRoleUnavailableMessage } from '../../../core/utils/utility-role-
         @if (galleryLoading()) {
           <p class="p-4 text-sm text-(--color-text-secondary)" role="status">Loading gallery…</p>
         } @else if (filteredGalleryImages().length === 0) {
-          <p class="p-4 text-sm text-(--color-text-secondary)">
-            No matching images for this personality.
-          </p>
+          <p class="p-4 text-sm text-(--color-text-secondary)">No matching images for this personality.</p>
         } @else {
           <ul class="grid gap-2 p-1" style="grid-template-columns: repeat(auto-fill, minmax(136px, 1fr));" role="list">
             @for (image of filteredGalleryImages(); track image.id) {
@@ -439,7 +466,9 @@ import { utilityRoleUnavailableMessage } from '../../../core/utils/utility-role-
           type="button"
           class="rounded-md border border-border-base px-3 py-1.5 text-xs text-(--color-text-secondary)"
           (click)="closeGallery()"
-        >Cancel</button>
+        >
+          Cancel
+        </button>
       </div>
     </ui-modal>
   `,
@@ -536,13 +565,9 @@ export class PersonalityExpressionsManagerComponent implements OnInit {
     if (limit <= 0) return this.slots();
     return this.slots().slice(0, limit);
   });
-  readonly hasHiddenSlots = computed(() =>
-    this.slots().length > this.visibleSlots().length,
-  );
+  readonly hasHiddenSlots = computed(() => this.slots().length > this.visibleSlots().length);
   readonly accent = computed(() => this.accentColor()?.trim() || 'var(--color-accent)');
-  readonly accentBorder = computed(() =>
-    `color-mix(in srgb, ${this.accent()} 28%, var(--color-border-base))`,
-  );
+  readonly accentBorder = computed(() => `color-mix(in srgb, ${this.accent()} 28%, var(--color-border-base))`);
 
   readonly isCustomKeyOpen = signal(false);
   customKeyDraft = '';
@@ -557,8 +582,9 @@ export class PersonalityExpressionsManagerComponent implements OnInit {
   readonly filteredGalleryImages = computed(() => {
     const key = this.galleryQuery().trim().toLowerCase();
     const filtered = this.galleryPersonalityOnly()
-      ? this.galleryImages().filter(image =>
-          (image.personalities ?? []).some(ref => ref.id === this.personalityId()) || image.personality_id === this.personalityId(),
+      ? this.galleryImages().filter(
+          image =>
+            (image.personalities ?? []).some(ref => ref.id === this.personalityId()) || image.personality_id === this.personalityId(),
         )
       : this.galleryImages();
     const sorted = [...filtered].sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
@@ -575,9 +601,7 @@ export class PersonalityExpressionsManagerComponent implements OnInit {
   /** Expression key currently open in the larger-size viewer, if any. */
   private readonly viewerKey = signal<string | null>(null);
   private viewerTrigger: HTMLElement | null = null;
-  readonly viewerSlot = computed<MergedExpression | null>(
-    () => this.slots().find(s => s.expressionKey === this.viewerKey()) ?? null,
-  );
+  readonly viewerSlot = computed<MergedExpression | null>(() => this.slots().find(s => s.expressionKey === this.viewerKey()) ?? null);
 
   /**
    * The slot shown in the larger-size viewer. Derived from the live slots so the image stays tied to its
@@ -668,38 +692,38 @@ export class PersonalityExpressionsManagerComponent implements OnInit {
       .pollUntilTerminal(jobId)
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
-      next: job => {
-        if (job.status === 'failed') {
+        next: job => {
+          if (job.status === 'failed') {
+            this.defaultGridRunning.set(false);
+            this.flashError(
+              utilityRoleUnavailableMessage(job.error_code, 'simple', this.providerKeys.accountsSupplyKeys()) ??
+                job.error ??
+                'Expression grid generation failed.',
+            );
+            return;
+          }
+          if (job.status !== 'complete') {
+            return;
+          }
+          this.personalityApi
+            .listExpressions(this.personalityId())
+            .pipe(takeUntilDestroyed(this.destroyRef))
+            .subscribe({
+              next: rows => {
+                this.defaultGridRunning.set(false);
+                this.expressionsChanged.emit(rows);
+              },
+              error: err => {
+                this.defaultGridRunning.set(false);
+                this.flashError(err?.message ?? 'Failed to reload expressions.');
+              },
+            });
+        },
+        error: err => {
           this.defaultGridRunning.set(false);
-          this.flashError(
-            utilityRoleUnavailableMessage(job.error_code, 'simple', this.providerKeys.accountsSupplyKeys()) ??
-              job.error ??
-              'Expression grid generation failed.',
-          );
-          return;
-        }
-        if (job.status !== 'complete') {
-          return;
-        }
-        this.personalityApi
-          .listExpressions(this.personalityId())
-          .pipe(takeUntilDestroyed(this.destroyRef))
-          .subscribe({
-            next: rows => {
-              this.defaultGridRunning.set(false);
-              this.expressionsChanged.emit(rows);
-            },
-            error: err => {
-              this.defaultGridRunning.set(false);
-              this.flashError(err?.message ?? 'Failed to reload expressions.');
-            },
-          });
-      },
-      error: err => {
-        this.defaultGridRunning.set(false);
-        this.flashError(err?.message ?? 'Generation failed.');
-      },
-    });
+          this.flashError(err?.message ?? 'Generation failed.');
+        },
+      });
   }
 
   onCreateCustomKey(): void {
@@ -856,10 +880,7 @@ export class PersonalityExpressionsManagerComponent implements OnInit {
     };
   }
 
-  private optimisticContext(
-    key: string,
-    _optimistic: UpdatePersonalityExpressionRequest,
-  ): OptimisticContext {
+  private optimisticContext(key: string, _optimistic: UpdatePersonalityExpressionRequest): OptimisticContext {
     return {
       snapshot: () => {
         const existing = this.expressions().find(e => e.expression_key === key);
@@ -878,17 +899,19 @@ export class PersonalityExpressionsManagerComponent implements OnInit {
           expression_key: key,
           label: change.label !== undefined ? change.label : snap.label,
           image_id: change.image_id !== undefined ? change.image_id : snap.imageId,
-          image_url: change.image_id === null ? null : optimisticImageUrl ?? snap.imageUrl,
+          image_url: change.image_id === null ? null : (optimisticImageUrl ?? snap.imageUrl),
           created_at: idx >= 0 ? list[idx].created_at : new Date().toISOString(),
           updated_at: new Date().toISOString(),
         };
-        if (idx >= 0) list[idx] = merged; else list.push(merged);
+        if (idx >= 0) list[idx] = merged;
+        else list.push(merged);
         this.expressionsChanged.emit(list);
       },
       commit: server => {
         const list = [...this.expressions()];
         const idx = list.findIndex(e => e.expression_key === server.expression_key);
-        if (idx >= 0) list[idx] = server; else list.push(server);
+        if (idx >= 0) list[idx] = server;
+        else list.push(server);
         this.expressionsChanged.emit(list);
       },
       rollback: snap => {

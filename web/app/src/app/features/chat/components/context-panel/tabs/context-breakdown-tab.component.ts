@@ -27,16 +27,32 @@ const KIND_META: Record<string, KindMeta> = {
     color: 'hsl(292 45% 70%)',
   },
   mood: { label: 'Mode', description: 'Instructions from the thread’s active mode', color: 'hsl(330 70% 62%)' },
-  skills: { label: 'Skills', description: 'Instructions of the skills active this turn (loaded, mode or message)', color: 'hsl(160 55% 48%)' },
+  skills: {
+    label: 'Skills',
+    description: 'Instructions of the skills active this turn (loaded, mode or message)',
+    color: 'hsl(160 55% 48%)',
+  },
   skills_index: { label: 'Skills index', description: 'The list of skills the agent may load', color: 'hsl(160 35% 62%)' },
-  pre_context: { label: 'Turn context (before history)', description: 'Extra context sent with this turn, placed before the history', color: 'hsl(240 45% 66%)' },
+  pre_context: {
+    label: 'Turn context (before history)',
+    description: 'Extra context sent with this turn, placed before the history',
+    color: 'hsl(240 45% 66%)',
+  },
   history_turn: { label: 'History', description: 'Recent verbatim conversation turns', color: 'hsl(162 62% 45%)' },
   attachment_context: { label: 'Attachments', description: 'Labels + content from attached files', color: 'hsl(24 80% 56%)' },
   tool_result: { label: 'Tool results', description: 'Tool calls and outputs carried in context', color: 'hsl(14 72% 58%)' },
   developer_context: { label: 'Developer notes', description: 'Extra per-turn instructions', color: 'hsl(210 12% 55%)' },
-  post_context: { label: 'Turn context (before message)', description: 'Extra context sent with this turn, placed just before the message', color: 'hsl(240 30% 74%)' },
+  post_context: {
+    label: 'Turn context (before message)',
+    description: 'Extra context sent with this turn, placed just before the message',
+    color: 'hsl(240 30% 74%)',
+  },
   tool_definitions: { label: 'Tool definitions', description: 'Function schemas available for this turn', color: 'hsl(262 52% 60%)' },
-  vendor_prompt_other: { label: 'Vendor prompt / other', description: 'Vendor prompt, image tokens, and anything else we cannot accurately attribute', color: 'hsl(210 12% 55%)' },
+  vendor_prompt_other: {
+    label: 'Vendor prompt / other',
+    description: 'Vendor prompt, image tokens, and anything else we cannot accurately attribute',
+    color: 'hsl(210 12% 55%)',
+  },
   user_message: { label: 'Your message', description: 'The current user turn', color: 'hsl(146 55% 50%)' },
 };
 
@@ -69,9 +85,9 @@ interface BreakdownRow {
             <span class="xray-head__title">
               <span class="xray-head__label">Turn context</span>
               <ui-help-hint label="What is turn context?" heading="Turn context" guide="context">
-                Everything sent to the model for this reply, split by source. When a turn passes the checkpoint budget,
-                older turns are compressed into the thread summary at the next checkpoint. An Advanced run is read against
-                its own limit instead: past it, the run compacts its earlier steps before the next one.
+                Everything sent to the model for this reply, split by source. When a turn passes the checkpoint budget, older turns are
+                compressed into the thread summary at the next checkpoint. An Advanced run is read against its own limit instead: past it,
+                the run compacts its earlier steps before the next one.
               </ui-help-hint>
             </span>
             @if (b.captured_at) {
@@ -81,17 +97,14 @@ interface BreakdownRow {
           <div class="gauge" [class.gauge--over]="overBudget()">
             <div class="gauge__top">
               <span class="gauge__total">{{ format(total()) }}</span>
-              <span class="gauge__budget" [uiTooltip]="budgetTooltip()">{{ hasCeiling() ? '/ ' + format(displayBudget()) + ' tokens' : 'tokens' }}</span>
+              <span class="gauge__budget" [uiTooltip]="budgetTooltip()">{{
+                hasCeiling() ? '/ ' + format(displayBudget()) + ' tokens' : 'tokens'
+              }}</span>
               @if (inputCost() || messageId()) {
                 <app-context-cost-outlet [cost]="inputCost()" [messageId]="messageId()" />
               }
             </div>
-            <div
-              class="gauge__track"
-              role="img"
-              [attr.aria-label]="ariaSummary()"
-              [class.gauge__track--over]="overBudget()"
-            >
+            <div class="gauge__track" role="img" [attr.aria-label]="ariaSummary()" [class.gauge__track--over]="overBudget()">
               @for (row of rows(); track row.kind) {
                 <span
                   class="gauge__slice"
@@ -116,12 +129,10 @@ interface BreakdownRow {
             @if (overBudget()) {
               <p class="gauge__notice" role="note">
                 @if (view()?.kind === 'run') {
-                  The run’s last call went past its own limit. A step can overshoot it; between steps, a run past it
-                  compacts: its earlier steps are replaced by a work log of its plan, notes and newest tool calls, and the
-                  oldest calls are dropped.
+                  The run’s last call went past its own limit. A step can overshoot it; between steps, a run past it compacts: its earlier
+                  steps are replaced by a work log of its plan, notes and newest tool calls, and the oldest calls are dropped.
                 } @else {
-                  Heavy turns can exceed this budget until the next compaction. This is normal: the thread will be compacted
-                  soon.
+                  Heavy turns can exceed this budget until the next compaction. This is normal: the thread will be compacted soon.
                 }
               </p>
             }
@@ -130,16 +141,19 @@ interface BreakdownRow {
                 <span
                   class="gauge__checkpoint-label"
                   uiTooltip="Checkpointing measures the run’s first call, not the work the run adds: past this budget, older turns get summarized"
-                >Thread checkpoint</span>
+                  >Thread checkpoint</span
+                >
                 <span class="gauge__checkpoint-value">
-                  {{ format(cp.used) }} / {{ format(cp.ceiling) }} at turn start{{ cp.over ? ' · older turns get summarized at the next checkpoint' : '' }}
+                  {{ format(cp.used) }} / {{ format(cp.ceiling) }} at turn start{{
+                    cp.over ? ' · older turns get summarized at the next checkpoint' : ''
+                  }}
                 </span>
               </div>
             }
             @if (compactions() > 0) {
               <p class="gauge__note">
-                Compacted {{ compactions() === 1 ? 'once' : compactions() + ' times' }} during this run. Tool results above
-                count every call the run made, including ones compacted away, so the rows can add up to more than the total.
+                Compacted {{ compactions() === 1 ? 'once' : compactions() + ' times' }} during this run. Tool results above count every call
+                the run made, including ones compacted away, so the rows can add up to more than the total.
               </p>
             }
           </div>
@@ -159,14 +173,18 @@ interface BreakdownRow {
                     <span class="legend__bar-fill" [style.width.%]="row.sharePct" [style.background]="row.color"></span>
                   </div>
                   <div class="legend__meta">
-                    <span uiTooltip="Separate pieces of this kind in the prompt">{{ row.segments }} {{ row.segments === 1 ? 'segment' : 'segments' }}</span>
+                    <span uiTooltip="Separate pieces of this kind in the prompt"
+                      >{{ row.segments }} {{ row.segments === 1 ? 'segment' : 'segments' }}</span
+                    >
                     @if (row.images > 0) {
                       <span>·</span>
                       <span>{{ row.images }} img</span>
                     }
                     @if (row.cacheable) {
                       <span>·</span>
-                      <span class="legend__cache" uiTooltip="In the stable prompt prefix the provider can cache; not a confirmed hit">cacheable</span>
+                      <span class="legend__cache" uiTooltip="In the stable prompt prefix the provider can cache; not a confirmed hit"
+                        >cacheable</span
+                      >
                     }
                   </div>
                   <p class="legend__desc">{{ row.description }}</p>
@@ -181,50 +199,77 @@ interface BreakdownRow {
             }
             <span class="foot__note">Total reflects vendor-reported input usage when available; named buckets are estimates.</span>
             @if (inputCost(); as cost) {
-              <span class="foot__note">Input price: &#36;{{ cost.inputUsdPerMillion | number: '1.0-4' }}/1M · reviewed {{ cost.pricingCheckedAt }}. Output and non-token fees are not included.</span>
+              <span class="foot__note"
+                >Input price: &#36;{{ cost.inputUsdPerMillion | number: '1.0-4' }}/1M · reviewed {{ cost.pricingCheckedAt }}. Output and
+                non-token fees are not included.</span
+              >
             }
           </footer>
         }
       } @else {
-        <p class="state">
-          Send a message to see what fills the model’s working memory for a turn.
-        </p>
+        <p class="state">Send a message to see what fills the model’s working memory for a turn.</p>
       }
     </section>
   `,
-  styles: [`
-    .tab-body { display: grid; gap: 0.9rem; }
+  styles: [
+    `
+      .tab-body {
+        display: grid;
+        gap: 0.9rem;
+      }
 
-    .state {
-      color: var(--color-text-muted);
-      font-size: 0.8rem;
-      margin: 0;
-    }
+      .state {
+        color: var(--color-text-muted);
+        font-size: 0.8rem;
+        margin: 0;
+      }
 
-    .xray-head {
-      align-items: baseline;
-      border-bottom: 1px solid var(--color-border-base);
-      display: flex;
-      gap: 0.5rem;
-      justify-content: space-between;
-      padding-bottom: 0.5rem;
-    }
-    .xray-head__title { align-items: center; display: inline-flex; gap: 0.25rem; }
-    .xray-head__label {
-      color: var(--color-text-muted);
-      font-size: 0.625rem;
-      font-weight: 700;
-      letter-spacing: 0.06em;
-      text-transform: uppercase;
-    }
-    .xray-head__time { color: var(--color-text-secondary); font-size: 0.72rem; font-variant-numeric: tabular-nums; }
+      .xray-head {
+        align-items: baseline;
+        border-bottom: 1px solid var(--color-border-base);
+        display: flex;
+        gap: 0.5rem;
+        justify-content: space-between;
+        padding-bottom: 0.5rem;
+      }
+      .xray-head__title {
+        align-items: center;
+        display: inline-flex;
+        gap: 0.25rem;
+      }
+      .xray-head__label {
+        color: var(--color-text-muted);
+        font-size: 0.625rem;
+        font-weight: 700;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+      }
+      .xray-head__time {
+        color: var(--color-text-secondary);
+        font-size: 0.72rem;
+        font-variant-numeric: tabular-nums;
+      }
 
-    .gauge { display: grid; gap: 0.4rem; }
+      .gauge {
+        display: grid;
+        gap: 0.4rem;
+      }
 
-    .gauge__top { align-items: baseline; display: flex; gap: 0.35rem; }
-    .gauge__total { color: var(--color-text-primary); font-size: 1.35rem; font-weight: 700; }
-    .gauge__budget { color: var(--color-text-muted); font-size: 0.8rem; }
-    /*
+      .gauge__top {
+        align-items: baseline;
+        display: flex;
+        gap: 0.35rem;
+      }
+      .gauge__total {
+        color: var(--color-text-primary);
+        font-size: 1.35rem;
+        font-weight: 700;
+      }
+      .gauge__budget {
+        color: var(--color-text-muted);
+        font-size: 0.8rem;
+      }
+      /*
      * The cost trails the total/budget pair at the row's right edge. The rule
      * has to live here, on the flex *item*, rather than on the .gauge__cost
      * span inside the outlet: since the cost display was extracted into
@@ -243,116 +288,187 @@ interface BreakdownRow {
      * literal, so one would terminate it and fail the build with a "styles
      * could not be determined statically" compiler error.
      */
-    .gauge__top app-context-cost-outlet { margin-left: auto; }
+      .gauge__top app-context-cost-outlet {
+        margin-left: auto;
+      }
 
-    .gauge__track {
-      background: var(--color-surface-base);
-      border: 1px solid var(--color-border-base);
-      border-radius: 0.5rem;
-      display: flex;
-      height: 0.85rem;
-      overflow: hidden;
-      position: relative;
-      width: 100%;
-    }
-    .gauge__track--over { border-color: var(--color-warning, #d97706); box-shadow: 0 0 0 1px var(--color-warning, #d97706) inset; }
-    /* Past the ceiling: hatched over the slices so the overflow reads at a glance, in either theme. */
-    .gauge__past {
-      background: repeating-linear-gradient(
-        135deg,
-        color-mix(in srgb, var(--color-warning, #d97706) 55%, transparent) 0 3px,
-        transparent 3px 6px
-      );
-      bottom: 0;
-      position: absolute;
-      right: 0;
-      top: 0;
-    }
-    .gauge__ceiling {
-      background: var(--color-warning, #d97706);
-      bottom: 0;
-      position: absolute;
-      top: 0;
-      transform: translateX(-1px);
-      width: 2px;
-    }
-    .gauge--over .gauge__total { color: var(--color-warning, #d97706); }
-    .gauge__notice {
-      background: color-mix(in srgb, var(--color-warning, #d97706) 12%, transparent);
-      border-left: 3px solid var(--color-warning, #d97706);
-      border-radius: 0.35rem;
-      color: var(--color-text-secondary);
-      font-size: 0.74rem;
-      margin: 0;
-      padding: 0.4rem 0.55rem;
-    }
-    .gauge__checkpoint {
-      align-items: baseline;
-      color: var(--color-text-muted);
-      display: flex;
-      flex-wrap: wrap;
-      font-size: 0.72rem;
-      gap: 0.25rem 0.5rem;
-      justify-content: space-between;
-    }
-    .gauge__checkpoint-label { font-weight: 600; }
-    .gauge__checkpoint-value { font-variant-numeric: tabular-nums; }
-    .gauge__checkpoint--over .gauge__checkpoint-value { color: var(--color-warning, #d97706); font-weight: 600; }
-    .gauge__note { color: var(--color-text-muted); font-size: 0.72rem; margin: 0; }
-    .gauge__slice { display: block; height: 100%; }
-    .gauge__slice:not(:last-child) { border-right: 1px solid color-mix(in srgb, var(--color-surface-base) 55%, transparent); }
+      .gauge__track {
+        background: var(--color-surface-base);
+        border: 1px solid var(--color-border-base);
+        border-radius: 0.5rem;
+        display: flex;
+        height: 0.85rem;
+        overflow: hidden;
+        position: relative;
+        width: 100%;
+      }
+      .gauge__track--over {
+        border-color: var(--color-warning, #d97706);
+        box-shadow: 0 0 0 1px var(--color-warning, #d97706) inset;
+      }
+      /* Past the ceiling: hatched over the slices so the overflow reads at a glance, in either theme. */
+      .gauge__past {
+        background: repeating-linear-gradient(
+          135deg,
+          color-mix(in srgb, var(--color-warning, #d97706) 55%, transparent) 0 3px,
+          transparent 3px 6px
+        );
+        bottom: 0;
+        position: absolute;
+        right: 0;
+        top: 0;
+      }
+      .gauge__ceiling {
+        background: var(--color-warning, #d97706);
+        bottom: 0;
+        position: absolute;
+        top: 0;
+        transform: translateX(-1px);
+        width: 2px;
+      }
+      .gauge--over .gauge__total {
+        color: var(--color-warning, #d97706);
+      }
+      .gauge__notice {
+        background: color-mix(in srgb, var(--color-warning, #d97706) 12%, transparent);
+        border-left: 3px solid var(--color-warning, #d97706);
+        border-radius: 0.35rem;
+        color: var(--color-text-secondary);
+        font-size: 0.74rem;
+        margin: 0;
+        padding: 0.4rem 0.55rem;
+      }
+      .gauge__checkpoint {
+        align-items: baseline;
+        color: var(--color-text-muted);
+        display: flex;
+        flex-wrap: wrap;
+        font-size: 0.72rem;
+        gap: 0.25rem 0.5rem;
+        justify-content: space-between;
+      }
+      .gauge__checkpoint-label {
+        font-weight: 600;
+      }
+      .gauge__checkpoint-value {
+        font-variant-numeric: tabular-nums;
+      }
+      .gauge__checkpoint--over .gauge__checkpoint-value {
+        color: var(--color-warning, #d97706);
+        font-weight: 600;
+      }
+      .gauge__note {
+        color: var(--color-text-muted);
+        font-size: 0.72rem;
+        margin: 0;
+      }
+      .gauge__slice {
+        display: block;
+        height: 100%;
+      }
+      .gauge__slice:not(:last-child) {
+        border-right: 1px solid color-mix(in srgb, var(--color-surface-base) 55%, transparent);
+      }
 
-    .gauge__scale {
-      color: var(--color-text-muted);
-      display: flex;
-      font-size: 0.72rem;
-      justify-content: space-between;
-    }
-    .gauge__warn { color: var(--color-warning, #d97706); font-weight: 600; }
+      .gauge__scale {
+        color: var(--color-text-muted);
+        display: flex;
+        font-size: 0.72rem;
+        justify-content: space-between;
+      }
+      .gauge__warn {
+        color: var(--color-warning, #d97706);
+        font-weight: 600;
+      }
 
-    .legend { display: grid; gap: 0.7rem; list-style: none; margin: 0; padding: 0; }
-    .legend__row { display: grid; gap: 0.35rem; grid-template-columns: 0.6rem 1fr; }
-    .legend__swatch { border-radius: 0.2rem; height: 0.6rem; margin-top: 0.28rem; width: 0.6rem; }
-    .legend__main { display: grid; gap: 0.25rem; min-width: 0; }
+      .legend {
+        display: grid;
+        gap: 0.7rem;
+        list-style: none;
+        margin: 0;
+        padding: 0;
+      }
+      .legend__row {
+        display: grid;
+        gap: 0.35rem;
+        grid-template-columns: 0.6rem 1fr;
+      }
+      .legend__swatch {
+        border-radius: 0.2rem;
+        height: 0.6rem;
+        margin-top: 0.28rem;
+        width: 0.6rem;
+      }
+      .legend__main {
+        display: grid;
+        gap: 0.25rem;
+        min-width: 0;
+      }
 
-    .legend__head { align-items: baseline; display: flex; gap: 0.5rem; justify-content: space-between; }
-    .legend__label { color: var(--color-text-primary); font-size: 0.83rem; font-weight: 600; }
-    .legend__percent { color: var(--color-text-secondary); font-size: 0.8rem; font-variant-numeric: tabular-nums; }
-    .legend__bar {
-      background: var(--color-surface-base);
-      border-radius: 999px;
-      height: 0.3rem;
-      overflow: hidden;
-      width: 100%;
-    }
-    .legend__bar-fill { border-radius: 999px; display: block; height: 100%; min-width: 2px; }
+      .legend__head {
+        align-items: baseline;
+        display: flex;
+        gap: 0.5rem;
+        justify-content: space-between;
+      }
+      .legend__label {
+        color: var(--color-text-primary);
+        font-size: 0.83rem;
+        font-weight: 600;
+      }
+      .legend__percent {
+        color: var(--color-text-secondary);
+        font-size: 0.8rem;
+        font-variant-numeric: tabular-nums;
+      }
+      .legend__bar {
+        background: var(--color-surface-base);
+        border-radius: 999px;
+        height: 0.3rem;
+        overflow: hidden;
+        width: 100%;
+      }
+      .legend__bar-fill {
+        border-radius: 999px;
+        display: block;
+        height: 100%;
+        min-width: 2px;
+      }
 
-    .legend__meta {
-      align-items: center;
-      color: var(--color-text-muted);
-      display: flex;
-      flex-wrap: wrap;
-      font-size: 0.72rem;
-      gap: 0.3rem;
-    }
-    .legend__cache {
-      background: color-mix(in srgb, var(--color-accent) 16%, transparent);
-      border-radius: 0.35rem;
-      color: var(--color-accent);
-      padding: 0 0.3rem;
-    }
-    .legend__desc { color: var(--color-text-muted); font-size: 0.74rem; margin: 0; }
+      .legend__meta {
+        align-items: center;
+        color: var(--color-text-muted);
+        display: flex;
+        flex-wrap: wrap;
+        font-size: 0.72rem;
+        gap: 0.3rem;
+      }
+      .legend__cache {
+        background: color-mix(in srgb, var(--color-accent) 16%, transparent);
+        border-radius: 0.35rem;
+        color: var(--color-accent);
+        padding: 0 0.3rem;
+      }
+      .legend__desc {
+        color: var(--color-text-muted);
+        font-size: 0.74rem;
+        margin: 0;
+      }
 
-    .foot {
-      border-top: 1px solid var(--color-border-base);
-      color: var(--color-text-muted);
-      display: grid;
-      font-size: 0.72rem;
-      gap: 0.2rem;
-      padding-top: 0.6rem;
-    }
-    .foot__model { color: var(--color-text-secondary); font-weight: 600; }
-  `],
+      .foot {
+        border-top: 1px solid var(--color-border-base);
+        color: var(--color-text-muted);
+        display: grid;
+        font-size: 0.72rem;
+        gap: 0.2rem;
+        padding-top: 0.6rem;
+      }
+      .foot__model {
+        color: var(--color-text-secondary);
+        font-weight: 600;
+      }
+    `,
+  ],
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class ContextBreakdownTabComponent {
@@ -428,9 +544,7 @@ export class ContextBreakdownTabComponent {
         merged.set(kind, { ...segment, kind });
       }
     }
-    return [...merged.values()]
-      .map(seg => this.toRow(seg, total, budget))
-      .sort((a, b2) => b2.tokens - a.tokens);
+    return [...merged.values()].map(seg => this.toRow(seg, total, budget)).sort((a, b2) => b2.tokens - a.tokens);
   });
 
   ariaSummary(): string {

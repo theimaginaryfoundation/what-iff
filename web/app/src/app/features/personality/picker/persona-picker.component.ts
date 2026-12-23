@@ -45,14 +45,11 @@ interface PersonaPickerRow {
   standalone: true,
   imports: [AsyncPipe, AuthImagePipe, AvatarComponent, PersonaCoverComponent, PersonaAccentScopeComponent, TooltipDirective],
   template: `
-    <div
-      class="persona-picker flex flex-col gap-3"
-      [class.p-4]="!compact()"
-      role="group"
-      [attr.aria-label]="ariaLabel()"
-    >
+    <div class="persona-picker flex flex-col gap-3" [class.p-4]="!compact()" role="group" [attr.aria-label]="ariaLabel()">
       <label class="flex flex-col gap-1">
-        <span class="persona-picker__search-label text-xs font-medium text-(--color-text-secondary)" [attr.id]="searchLabelId">Search personalities</span>
+        <span class="persona-picker__search-label text-xs font-medium text-(--color-text-secondary)" [attr.id]="searchLabelId"
+          >Search personalities</span
+        >
         @if (appearance() === 'filter-list') {
           <div class="app-sidebar__personality-picker">
             <input
@@ -74,12 +71,7 @@ interface PersonaPickerRow {
               (keydown)="onKeydown($event)"
             />
             @if (dropdownOpen()) {
-              <div
-                class="app-sidebar__personality-dropdown"
-                role="listbox"
-                [attr.id]="listId"
-                [attr.aria-activedescendant]="activeId()"
-              >
+              <div class="app-sidebar__personality-dropdown" role="listbox" [attr.id]="listId" [attr.aria-activedescendant]="activeId()">
                 @for (row of rows(); track row.id; let i = $index) {
                   <persona-accent-scope [personality]="row.source">
                     <button
@@ -156,12 +148,7 @@ interface PersonaPickerRow {
               placement="right"
             >
               <persona-accent-scope [personality]="row.source">
-                <persona-cover
-                  [name]="row.name"
-                  [imageUrl]="row.coverUrl"
-                  [thumbnailCircle]="row.source.thumbnail_circle"
-                  size="sm"
-                />
+                <persona-cover [name]="row.name" [imageUrl]="row.coverUrl" [thumbnailCircle]="row.source.thumbnail_circle" size="sm" />
               </persona-accent-scope>
               <div class="flex min-w-0 flex-1 flex-col">
                 <span #rowName class="truncate text-sm font-medium text-(--color-text-primary)">{{ row.name }}</span>
@@ -171,7 +158,9 @@ interface PersonaPickerRow {
           } @empty {
             <li class="persona-picker__empty rounded-lg p-4 text-center text-sm text-(--color-text-secondary)" role="status">
               No personalities match
-              @if (query()) { "{{ query() }}" }
+              @if (query()) {
+                "{{ query() }}"
+              }
               yet.
             </li>
           }
@@ -196,7 +185,9 @@ interface PersonaPickerRow {
               type="button"
               class="text-sm text-(--color-text-secondary) hover:text-(--color-text-primary) focus:outline-none focus:ring-2 focus:ring-(--color-accent)"
               (click)="cancel.emit()"
-            >Cancel</button>
+            >
+              Cancel
+            </button>
           }
         </div>
       }
@@ -349,11 +340,7 @@ export class PersonaPickerComponent {
       name: p.name,
       shortName: shortName(p.name),
       usage: usageBadge(p.stats),
-      coverUrl: personalityCoverUrl(
-        p,
-        [],
-        this.imageGallery.getImageUrl.bind(this.imageGallery),
-      ),
+      coverUrl: personalityCoverUrl(p, [], this.imageGallery.getImageUrl.bind(this.imageGallery)),
       source: p,
     }));
     if (!q) return mapped;

@@ -20,7 +20,10 @@ async function packageOf(body: string, settings = ''): Promise<Uint8Array> {
       `<Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>` +
       `<Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/></Types>`,
   );
-  pkg.put('_rels/.rels', `${HEAD}<Relationships xmlns="${PKG}"><Relationship Id="rId1" Type="${OFFICE}/officeDocument" Target="word/document.xml"/></Relationships>`);
+  pkg.put(
+    '_rels/.rels',
+    `${HEAD}<Relationships xmlns="${PKG}"><Relationship Id="rId1" Type="${OFFICE}/officeDocument" Target="word/document.xml"/></Relationships>`,
+  );
   pkg.put(
     'word/_rels/document.xml.rels',
     `${HEAD}<Relationships xmlns="${PKG}"><Relationship Id="rId1" Type="${OFFICE}/styles" Target="styles.xml"/><Relationship Id="rId2" Type="${OFFICE}/settings" Target="settings.xml"/></Relationships>`,
@@ -87,7 +90,9 @@ describe('soft line breaks', () => {
   });
 
   it('keep w:cr and a clearing break as they were', async () => {
-    const { document, xml } = await roundTrip(await packageOf(P(`${T('a')}<w:r><w:cr/></w:r>${T('b')}<w:r><w:br w:clear="all"/></w:r>${T('c')}`)));
+    const { document, xml } = await roundTrip(
+      await packageOf(P(`${T('a')}<w:r><w:cr/></w:r>${T('b')}<w:r><w:br w:clear="all"/></w:r>${T('c')}`)),
+    );
     expect(document.body.paragraphs).toHaveLength(1);
     expect(xml).toContain('<w:cr/>');
     expect(xml).toContain('<w:br w:clear="all"/>');
@@ -115,7 +120,9 @@ describe('content controls', () => {
   const sameMarkup = (xml: string, fragment: string) => expect(xml.replace(/ xmlns:w14="[^"]*"/g, '')).toContain(fragment);
 
   it('keep run-level properties through an edit elsewhere, around the same text', async () => {
-    const body = P(`${T('Before ')}${sdt(CHECKBOX, T('☒'))}${T(' mid ')}${sdt(DROPDOWN, T('Red'))}${T(' on ')}${sdt(DATE, T('11/7/2026'))}`);
+    const body = P(
+      `${T('Before ')}${sdt(CHECKBOX, T('☒'))}${T(' mid ')}${sdt(DROPDOWN, T('Red'))}${T(' on ')}${sdt(DATE, T('11/7/2026'))}`,
+    );
     const { document, report, xml, again } = await roundTrip(await packageOf(body), typeAtStart);
     const controls = document.body.customRanges!.filter(r => r.rangeType === 2);
     expect(controls.map(c => c.properties?.['kind'])).toEqual(['checkbox', 'dropDownList', 'date']);
@@ -131,7 +138,10 @@ describe('content controls', () => {
   it('keep sdtEndPr, block-level controls and multi-paragraph spans', async () => {
     const pr = '<w:sdtPr><w:id w:val="21"/><w:richText/></w:sdtPr>';
     const end = '<w:sdtEndPr><w:rPr><w:b/></w:rPr></w:sdtEndPr>';
-    const { document, xml } = await roundTrip(await packageOf(`${P(T('Top'))}${sdt(pr, P(T('In one')) + P(T('In two')), end)}${P(T('After'))}`), typeAtStart);
+    const { document, xml } = await roundTrip(
+      await packageOf(`${P(T('Top'))}${sdt(pr, P(T('In one')) + P(T('In two')), end)}${P(T('After'))}`),
+      typeAtStart,
+    );
     const control = document.body.customRanges!.find(r => r.rangeType === 2)!;
     expect(control.properties?.['placement']).toBe('block');
     expect(xml).toContain(`${pr}${end}<w:sdtContent><w:p>`);
@@ -146,9 +156,14 @@ describe('content controls', () => {
     const table = `<w:tbl><w:tblPr><w:tblW w:w="4000" w:type="dxa"/></w:tblPr><w:tblGrid><w:gridCol w:w="2000"/><w:gridCol w:w="2000"/></w:tblGrid>${sdt(row, `<w:tr>${tc('A')}${tc('B')}</w:tr>`)}<w:tr>${sdt(cell, tc('C'))}${tc('D')}</w:tr></w:tbl>`;
     const { document, xml } = await roundTrip(await packageOf(P(T('Top')) + table + P('')), typeAtStart);
     expect(
-      document.body.customRanges!.filter(r => r.rangeType === 2).map(r => r.properties?.['placement']).sort(),
+      document.body
+        .customRanges!.filter(r => r.rangeType === 2)
+        .map(r => r.properties?.['placement'])
+        .sort(),
     ).toEqual(['cell', 'row']);
-    expect(xml).toMatch(new RegExp(`<w:tbl>.*<w:tblGrid>.*</w:tblGrid><w:sdt>${row}<w:sdtContent><w:tr>.*</w:tr></w:sdtContent></w:sdt><w:tr>`));
+    expect(xml).toMatch(
+      new RegExp(`<w:tbl>.*<w:tblGrid>.*</w:tblGrid><w:sdt>${row}<w:sdtContent><w:tr>.*</w:tr></w:sdtContent></w:sdt><w:tr>`),
+    );
     expect(xml).toMatch(new RegExp(`<w:tr><w:sdt>${cell}<w:sdtContent><w:tc>.*C</w:t>.*</w:tc></w:sdtContent></w:sdt><w:tc>`));
   });
 
@@ -157,9 +172,13 @@ describe('content controls', () => {
     const inner = sdt(pr, P(T('Cell')));
     const table = `<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="2000"/></w:tblGrid><w:tr><w:tc><w:tcPr><w:tcW w:w="2000" w:type="dxa"/></w:tcPr>${inner}</w:tc></w:tr></w:tbl>`;
     const linked = sdt('<w:sdtPr><w:id w:val="42"/></w:sdtPr>', `<w:hyperlink w:anchor="x">${T('Go')}</w:hyperlink>`);
-    const { xml } = await roundTrip(await packageOf(table + P(linked) + P(`<w:bookmarkStart w:id="1" w:name="x"/>${T('t')}<w:bookmarkEnd w:id="1"/>`)));
+    const { xml } = await roundTrip(
+      await packageOf(table + P(linked) + P(`<w:bookmarkStart w:id="1" w:name="x"/>${T('t')}<w:bookmarkEnd w:id="1"/>`)),
+    );
     expect(xml).toMatch(new RegExp(`<w:tc><w:tcPr>.*</w:tcPr><w:sdt>${pr}<w:sdtContent><w:p>`));
-    expect(xml).toMatch(/<w:sdt><w:sdtPr><w:id w:val="42"\/><\/w:sdtPr><w:sdtContent><w:hyperlink [^>]*>.*<\/w:hyperlink><\/w:sdtContent><\/w:sdt>/);
+    expect(xml).toMatch(
+      /<w:sdt><w:sdtPr><w:id w:val="42"\/><\/w:sdtPr><w:sdtContent><w:hyperlink [^>]*>.*<\/w:hyperlink><\/w:sdtContent><\/w:sdt>/,
+    );
   });
 
   it('keep an empty control verbatim, and let a deleted one go', async () => {
@@ -244,7 +263,9 @@ describe('tracked changes', () => {
     const body = P(`<w:r><w:rPr><w:b/>${change}</w:rPr><w:t>bold</w:t></w:r>${T(' plain')}`);
     const { document, xml } = await roundTrip(await packageOf(body), typeAtStart);
     expect(document.body.customRanges![0].active).toBe(false);
-    expect(xml).toMatch(/<w:rPr><w:b\/><w:bCs\/><w:rPrChange [^>]*><w:rPr><w:i\/><\/w:rPr><\/w:rPrChange><\/w:rPr><w:t xml:space="preserve">bold/);
+    expect(xml).toMatch(
+      /<w:rPr><w:b\/><w:bCs\/><w:rPrChange [^>]*><w:rPr><w:i\/><\/w:rPr><\/w:rPrChange><\/w:rPr><w:t xml:space="preserve">bold/,
+    );
     expect(xml.match(/rPrChange w:id/g)).toHaveLength(1);
   });
 
@@ -263,7 +284,9 @@ describe('tracked changes', () => {
     const tblPrChange = '<w:tblPrChange w:id="10" w:author="A"><w:tblPr/></w:tblPrChange>';
     const sectChange = '<w:sectPrChange w:id="11" w:author="A"/>';
     const table = `<w:tbl><w:tblPr><w:tblW w:w="2000" w:type="dxa"/>${tblPrChange}</w:tblPr><w:tblGrid><w:gridCol w:w="2000"/></w:tblGrid><w:tr><w:trPr>${rowIns}${trPrChange}</w:trPr><w:tc><w:tcPr><w:tcW w:w="2000" w:type="dxa"/>${tcPrChange}</w:tcPr>${P(T('c'))}</w:tc></w:tr></w:tbl>`;
-    const bytes = await packageOf(`${P(`<w:pPr><w:jc w:val="center"/>${pPrChange}</w:pPr>${T('p')}`)}${table}${P(`<w:pPr><w:sectPr><w:pgSz w:w="12240" w:h="15840"/>${sectChange}</w:sectPr></w:pPr>${T('s')}`)}`);
+    const bytes = await packageOf(
+      `${P(`<w:pPr><w:jc w:val="center"/>${pPrChange}</w:pPr>${T('p')}`)}${table}${P(`<w:pPr><w:sectPr><w:pgSz w:w="12240" w:h="15840"/>${sectChange}</w:sectPr></w:pPr>${T('s')}`)}`,
+    );
     const { xml } = await roundTrip(bytes, typeAtStart);
     expect(xml).toMatch(/<w:jc w:val="center"\/><w:pPrChange /);
     expect(xml).toContain(tcPrChange);

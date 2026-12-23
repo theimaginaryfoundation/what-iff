@@ -21,7 +21,7 @@ A sandboxed thread **reads only itself**. Your personality is still the same per
 Think of it as giving your personality a room with a closed door. It brings its character in with it. It leaves your filing cabinet outside.
 
 ![The Memories panel of a sandboxed thread: a Sandboxed thread card explaining what the thread can and cannot read, a Turn off sandbox button, and a note saying only memories created in this thread are shown, followed by two memories](images/sandboxed-threads/sandbox-card@2x.png)
-*Inside a sandboxed thread, the Memories panel explains the rules and shows only memories made here.*
+*Inside a sandboxed thread, the Memories panel explains the rules and shows only memories made here. (Older screenshot: the button now reads **Remove from sandbox**.)*
 
 ## <a id="why"></a>Why It Exists
 
@@ -54,7 +54,7 @@ Here's the full picture of what a sandboxed thread gets, compared with an ordina
 | Connectors (MCP) | **None to start.** Attach one to the thread if it should have it. |
 | Saving memories, searching its own conversation | **On.** It can still remember things and look back, all inside the sandbox. |
 
-A few tools are switched off for good in a sandbox, because they write to things your other threads share: **scheduling jobs** and **sorting your gallery into folders**. Updating the scratchpad isn't one of them: in a sandbox it writes to the thread's own scratchpad. They show as unticked in the Tools tab, and ticking them won't let them out.
+A few tools are switched off for good in a sandbox, because they reach things outside it: **scheduling jobs**, **sorting your gallery into folders**, archiving memories, agent files and entity pages, making expressions, turning on connectors, and creating or changing personalities, modes and skills. Updating the scratchpad isn't one of them: in a sandbox it writes to the thread's own scratchpad. They show as unticked in the Tools tab, and ticking them won't let them out.
 
 ![The Tools tab of a new sandboxed thread: Update Scratchpad, Create Memory and List are ticked, while Web Search, Archive Memory, Run Subagent, Move Files and Generate Image are unticked](images/sandboxed-threads/sandbox-tools@2x.png)
 *A new sandbox starts quiet. Tick a tool to switch it back on for this thread.*
@@ -65,24 +65,22 @@ A few tools are switched off for good in a sandbox, because they write to things
 
 A thread is sandboxed when it's **created**, and only then. Once a thread has read your account, there's no way to make it forget, so an existing thread can't be sandboxed after the fact. There are two ways to start one:
 
-- **From any thread:** open the thread's **Memories** panel and select **New sandboxed thread**. You get a fresh, sandboxed thread with the same personality and model, ready to go.
-- **From Discord:** when you connect a channel, WhatIff creates a sandboxed relay thread for it automatically. See the [Discord guide](discord.md).
+- **From the sidebar:** select **New Thread**, choose a personality, tick **Private (sandboxed) thread**, and select **Start thread**.
+- **From Discord, Slack or Buzz:** when you connect a channel, WhatIff creates a sandboxed relay thread for it automatically. See the guides for [Discord](discord.md), [Slack](slack.md) and [Buzz](buzz.md).
 
-![The Sandbox card in an ordinary thread, explaining that the thread can use your memories and that a thread can only be sandboxed when it is created, with a New sandboxed thread button](images/sandboxed-threads/new-sandboxed-thread@2x.png)
-*In an ordinary thread, the Memories panel offers a fresh sandboxed thread instead.*
-
-You'll always know you're in one: a **Sandboxed** badge sits at the top of the thread. Select it to see the rules.
+You'll always know you're in one: a shield sits at the top of the thread and beside its name in the sidebar. Open the **Memories** panel to see the rules.
 
 ## <a id="turn-off"></a>Turning a Sandbox Off
 
-Changed your mind? Open the **Memories** panel and select **Turn off sandbox**. WhatIff asks you to confirm first, because this is a one-way door:
+Changed your mind? Open the **Memories** panel and select **Remove from sandbox**, or select the shield at the top of the thread. WhatIff asks you to confirm first, because this is a one-way door:
 
 - From then on, the thread can read your memories, other conversations, scratchpad and files, and use the full tool set.
 - Everything said in it so far, by *anyone* who could talk to it, becomes part of what your personality learns from.
+- The scratchpad this thread kept for itself is deleted, and it uses your personality's main one.
 - You can't put it back. A thread can only be sandboxed when it's created.
 
 ![A Turn off sandbox? confirmation dialog explaining that the thread will be able to read your memories, other conversations, scratchpad and files, and that this can't be undone](images/sandboxed-threads/turn-off-confirm@2x.png)
-*Turning a sandbox off always asks first.*
+*Removing a thread from its sandbox always asks first. (Older screenshot: the title and button now read **Remove from sandbox**.)*
 
 If what you really want is "the same conversation, but with my memories," it's usually better to start a normal thread and tell your personality what it needs to know. If the sandbox had other people in it, it's almost always better.
 
@@ -91,7 +89,7 @@ If what you really want is "the same conversation, but with my memories," it's u
 <!-- table: Common questions about sandboxed threads. -->
 | Question | Answer |
 | --- | --- |
-| Can I sandbox a thread I already have? | No. Use **New sandboxed thread** from its Memories panel to start a fresh one with the same personality and model. |
+| Can I sandbox a thread I already have? | No. Start a new one with **Private (sandboxed) thread** ticked, and pick the same personality. |
 | Can I give a sandbox some of my memories? | Not yet. For now, tell it what it needs in the conversation, or upload a file to the thread. |
 | Where do the sandbox's memories show up? | In the thread's own Memories panel, and in the **Memory Manager** with a **Thread** badge. You can edit or delete them like any other memory. |
 | Does a sandbox cost anything different? | No. It's billed like any other thread. It's often a little cheaper, since there are fewer memories and tools in each turn. |

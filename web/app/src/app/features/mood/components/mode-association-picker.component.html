@@ -10,7 +10,8 @@
       [ngModel]="query()"
       (ngModelChange)="queryChange.emit($event)"
       (focus)="openDropdown.emit()"
-      (blur)="closeDropdown.emit()" />
+      (blur)="closeDropdown.emit()"
+    />
   </div>
   @if (dropdownOpen()) {
     <div class="mode-card__association-picker-list">

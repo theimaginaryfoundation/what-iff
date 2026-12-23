@@ -36,4 +36,4 @@ Linked by a blank import in `cmd/api-server/plugins.go`.
 
 ## Testing
 
-- `handlers_test.go` and `handlers_unrestricted_test.go` use a stub store and a stub Discord client.
+- `handlers_test.go` and `handlers_unsandboxed_test.go` use a stub store and a stub Discord client.

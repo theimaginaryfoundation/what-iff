@@ -19,5 +19,7 @@ const INTENT_CLASSES: Record<BadgeIntent, string> = {
 })
 export class BadgeComponent {
   readonly intent = input<BadgeIntent>('neutral');
-  readonly badgeClass = computed(() => `ui-badge inline-flex items-center rounded-full px-2.5 py-1 text-xs font-medium ${INTENT_CLASSES[this.intent()]}`);
+  readonly badgeClass = computed(
+    () => `ui-badge inline-flex items-center rounded-full px-2.5 py-1 text-xs font-medium ${INTENT_CLASSES[this.intent()]}`,
+  );
 }

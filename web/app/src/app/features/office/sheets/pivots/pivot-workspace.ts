@@ -134,7 +134,11 @@ export class PivotWorkspace {
   }
 
   private put(path: string, xml: string): void {
-    this.preserved.parts[path] = { path, bytes: new Uint8Array(encoder.encode(xml)), contentType: this.preserved.parts[path]?.contentType ?? contentTypeFor(path) ?? 'application/xml' };
+    this.preserved.parts[path] = {
+      path,
+      bytes: new Uint8Array(encoder.encode(xml)),
+      contentType: this.preserved.parts[path]?.contentType ?? contentTypeFor(path) ?? 'application/xml',
+    };
   }
 
   private cachePathOf(pivotPath: string): string | null {
@@ -222,7 +226,12 @@ export class PivotWorkspace {
     const pageRows = result.pageCells.length;
     const row = Math.max(entry.location.row, pageRows ? pageRows + 1 : 0);
     const column = entry.location.column;
-    const body: RangeRef = { startRow: row, startColumn: column, endRow: row + result.cells.length - 1, endColumn: column + result.cells[0].length - 1 };
+    const body: RangeRef = {
+      startRow: row,
+      startColumn: column,
+      endRow: row + result.cells.length - 1,
+      endColumn: column + result.cells[0].length - 1,
+    };
     const next: PivotLocation = { row, column, range: body, pageRows };
     const source = this.sourceOf(entry.cachePath);
     const newRects = this.rects({ location: next });
@@ -279,7 +288,10 @@ export class PivotWorkspace {
   }
 
   /** A new pivot over a range with a header row, at a cell. It shows nothing until fields are chosen. */
-  create(source: { sheet: string; range: RangeRef }, target: { sheet: string; row: number; column: number }): { entry: PivotEntry } | { error: string } {
+  create(
+    source: { sheet: string; range: RangeRef },
+    target: { sheet: string; row: number; column: number },
+  ): { entry: PivotEntry } | { error: string } {
     const grid = this.grid;
     if (!grid) return { error: 'The sheet is not ready.' };
     try {
@@ -297,10 +309,17 @@ export class PivotWorkspace {
     const cacheId = String(Math.max(0, ...this.preserved.pivotCaches.map(c => Number(c.cacheId) || 0)) + 1);
     this.put(cachePath, newPivotCacheXml(source.sheet, rangeA1(source.range)));
     this.put(pivotPath, newPivotTableXml(`PivotTable${n}`, cacheId));
-    this.preserved.rels[pivotPath] = [{ id: 'rId1', type: REL_CACHE, target: `../pivotCache/${cachePath.split('/').pop()}`, external: false }];
+    this.preserved.rels[pivotPath] = [
+      { id: 'rId1', type: REL_CACHE, target: `../pivotCache/${cachePath.split('/').pop()}`, external: false },
+    ];
     this.preserved.pivotCaches.push({ cacheId, path: cachePath });
     (this.preserved.bySheet[target.sheet] ??= emptyPreservedSheet()).pivotTables.push(pivotPath);
-    this.caches.set(cachePath, { path: cachePath, source: { kind: 'range', sheet: source.sheet, range: source.range }, fields: [], pivotCacheId: null });
+    this.caches.set(cachePath, {
+      path: cachePath,
+      source: { kind: 'range', sheet: source.sheet, range: source.range },
+      fields: [],
+      pivotCacheId: null,
+    });
     this.cacheIds.set(cachePath, cacheId);
     const entry: PivotEntry = {
       id: pivotPath,
@@ -308,7 +327,12 @@ export class PivotWorkspace {
       sheet: target.sheet,
       path: pivotPath,
       cachePath,
-      location: { row: target.row, column: target.column, range: { startRow: target.row, startColumn: target.column, endRow: target.row, endColumn: target.column }, pageRows: 0 },
+      location: {
+        row: target.row,
+        column: target.column,
+        range: { startRow: target.row, startColumn: target.column, endRow: target.row, endColumn: target.column },
+        pageRows: 0,
+      },
       config: emptyConfig(),
       limits: [],
       itemFields: [],
@@ -386,7 +410,11 @@ export class PivotWorkspace {
 
   /** Writes the changed pivots and their caches into the preserved parts, for the save. */
   flush(): void {
-    const dirtyCaches = new Set(this.entries().filter(e => e.dirty).map(e => e.cachePath));
+    const dirtyCaches = new Set(
+      this.entries()
+        .filter(e => e.dirty)
+        .map(e => e.cachePath),
+    );
     for (const path of this.pendingPivotCacheIds.keys()) dirtyCaches.add(path);
     for (const cachePath of dirtyCaches) {
       const table = this.sourceTable(cachePath);
@@ -394,7 +422,15 @@ export class PivotWorkspace {
       const xml = this.text(cachePath);
       if (!table || !cache || !xml) continue;
       const siblings = this.entries().filter(e => e.cachePath === cachePath);
-      const axis = new Set(siblings.flatMap(e => [...e.config.rows, ...e.config.columns, ...e.config.filters, ...e.itemFields, ...Object.keys(e.config.hidden)]));
+      const axis = new Set(
+        siblings.flatMap(e => [
+          ...e.config.rows,
+          ...e.config.columns,
+          ...e.config.filters,
+          ...e.itemFields,
+          ...Object.keys(e.config.hidden),
+        ]),
+      );
       const columns = cacheColumns(table, cache.fields, axis);
       const source = this.sourceOf(cachePath);
       const pivotCacheId = this.pendingPivotCacheIds.get(cachePath);
@@ -410,7 +446,11 @@ export class PivotWorkspace {
         const relId = rels.some(r => r.id === 'rId1') ? `rId${rels.length + 1}` : 'rId1';
         this.preserved.rels[cachePath] = [...rels, { id: relId, type: REL_RECORDS, target: records.split('/').pop()!, external: false }];
         updated = updated.replace(/\sr:id="[^"]*"/, '').replace(/<pivotCacheDefinition\b/, `<pivotCacheDefinition r:id="${relId}"`);
-        if (!/xmlns:r=/.test(updated)) updated = updated.replace(/<pivotCacheDefinition\b/, '<pivotCacheDefinition xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"');
+        if (!/xmlns:r=/.test(updated))
+          updated = updated.replace(
+            /<pivotCacheDefinition\b/,
+            '<pivotCacheDefinition xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"',
+          );
       }
       this.put(cachePath, updated);
       this.put(records, pivotRecordsXml(table, columns));
@@ -419,7 +459,16 @@ export class PivotWorkspace {
         const pivotXml = this.text(sibling.path);
         if (!pivotXml) continue;
         const result = computePivot(sibling.config, table);
-        this.put(sibling.path, updatePivotTableXml(pivotXml, { config: sibling.config, result, columns, ref: rangeA1(sibling.location.range), itemFields: sibling.itemFields }));
+        this.put(
+          sibling.path,
+          updatePivotTableXml(pivotXml, {
+            config: sibling.config,
+            result,
+            columns,
+            ref: rangeA1(sibling.location.range),
+            itemFields: sibling.itemFields,
+          }),
+        );
       }
     }
     this.pendingPivotCacheIds.clear();

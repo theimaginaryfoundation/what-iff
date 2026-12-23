@@ -23,7 +23,10 @@ describe('ProviderKeyPromptComponent', () => {
     refreshAccess: ReturnType<typeof vi.fn>;
   };
   let prefs: BehaviorSubject<Pick<UserPreferences, 'default_model_id'> | null>;
-  let preferences: { preferences$: BehaviorSubject<Pick<UserPreferences, 'default_model_id'> | null>; getUserPreferences: ReturnType<typeof vi.fn> };
+  let preferences: {
+    preferences$: BehaviorSubject<Pick<UserPreferences, 'default_model_id'> | null>;
+    getUserPreferences: ReturnType<typeof vi.fn>;
+  };
   let settings: ProfileSettingsModalService;
   let utility: { get: ReturnType<typeof vi.fn>; choose: ReturnType<typeof vi.fn>; switchOff: ReturnType<typeof vi.fn> };
   let presence: { hasPersonality: ReturnType<typeof vi.fn> };
@@ -40,7 +43,11 @@ describe('ProviderKeyPromptComponent', () => {
   }
 
   beforeEach(async () => {
-    utility = { get: vi.fn().mockReturnValue(of(utilityModels(['memory', 'memory_merge', 'simple', 'personality']))), choose: vi.fn(), switchOff: vi.fn() };
+    utility = {
+      get: vi.fn().mockReturnValue(of(utilityModels(['memory', 'memory_merge', 'simple', 'personality']))),
+      choose: vi.fn(),
+      switchOff: vi.fn(),
+    };
     presence = { hasPersonality: vi.fn().mockReturnValue(of(false)) };
     access = signal<ProviderAccess | null>(null);
     keys = {
@@ -60,7 +67,13 @@ describe('ProviderKeyPromptComponent', () => {
         { provide: UserPreferencesService, useValue: preferences },
         { provide: UtilityModelsService, useValue: utility },
         { provide: PersonalityPresenceService, useValue: presence },
-        { provide: ModelService, useValue: { models$: new BehaviorSubject([{ id: 'm-1', name: 'm', display_name: 'Model One', description: '', tool_support: true }]), getModels: vi.fn(() => of([])) } },
+        {
+          provide: ModelService,
+          useValue: {
+            models$: new BehaviorSubject([{ id: 'm-1', name: 'm', display_name: 'Model One', description: '', tool_support: true }]),
+            getModels: vi.fn(() => of([])),
+          },
+        },
       ],
     }).compileComponents();
     settings = TestBed.inject(ProfileSettingsModalService);
@@ -142,7 +155,7 @@ describe('ProviderKeyPromptComponent', () => {
   });
 
   // An account with another provider's key but no OpenAI key: its key did step one, not an OpenAI key.
-  it('says another provider\'s key connected a provider, and notes memories need OpenAI', () => {
+  it("says another provider's key connected a provider, and notes memories need OpenAI", () => {
     access.set({ keys_from: 'account', providers: ['anthropic'], connections: 0, custom_addresses: true });
     prefs.next({ default_model_id: NIL_UUID });
     const fixture = render();
@@ -253,7 +266,7 @@ describe('ProviderKeyPromptComponent', () => {
     expect(el.querySelector('.key-prompt__steps')).toBeNull();
   });
 
-  it('never asks for background models where the deployment chooses them, or where they can\'t be read', () => {
+  it("never asks for background models where the deployment chooses them, or where they can't be read", () => {
     access.set({ keys_from: 'account', providers: ['openai'], connections: 0, custom_addresses: true });
     prefs.next({ default_model_id: 'm-1' });
     utility.get.mockReturnValue(of({ ...utilityModels(), accounts_choose: false }));

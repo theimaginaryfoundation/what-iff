@@ -2,7 +2,18 @@ import PptxGenJS from 'pptxgenjs';
 import { parse } from 'pptxtojson';
 import { describe, expect, it } from 'vitest';
 
-import { addElement, addSlide, deleteSlide, duplicateSlide, moveSlide, newImage, newTextBox, removeElement, updateElement, updateSlide } from '../slides/deck-commands';
+import {
+  addElement,
+  addSlide,
+  deleteSlide,
+  duplicateSlide,
+  moveSlide,
+  newImage,
+  newTextBox,
+  removeElement,
+  updateElement,
+  updateSlide,
+} from '../slides/deck-commands';
 import { OoxmlPackage } from '../shared/ooxml';
 import { ChartElement, Deck, ImageElement, ShapeElement, TableElement, blankDeck, emptyTextBody, plainText } from './deck-model';
 import { deckToPptx, normalizePackage } from './pptx-export';
@@ -306,7 +317,10 @@ describe('pptx patch export', () => {
     const slide = deck.slides[0];
     const rounded = shapes(deck, 0)[2];
     let edited = updateElement(deck, slide.id, rounded.id, { left: 100, top: 50, width: 200, height: 80, rotate: 30 });
-    edited = updateElement(edited, slide.id, rounded.id, { fill: { type: 'color', color: '#00FF00' }, border: { color: '#0000FF', width: 3, style: 'dashed' } });
+    edited = updateElement(edited, slide.id, rounded.id, {
+      fill: { type: 'color', color: '#00FF00' },
+      border: { color: '#0000FF', width: 3, style: 'dashed' },
+    });
     const { bytes } = await deckToPptx(edited, { original, imported: deck });
     expect(changedParts(await partsOf(original), await partsOf(bytes))).toEqual(['ppt/slides/slide1.xml']);
     const back = await pptxToDeck(bytes, { id: 'deck', name: 'sample.pptx' }, parse);
@@ -402,7 +416,8 @@ describe('pptx patch export', () => {
     const base = await samplePptx();
     const pkg = await OoxmlPackage.open(base);
     let xml = (await pkg.text('ppt/slides/slide1.xml'))!;
-    const timing = '<p:timing><p:tnLst><p:par><p:cTn id="1" dur="indefinite" restart="never" nodeType="tmRoot"/></p:par></p:tnLst></p:timing>';
+    const timing =
+      '<p:timing><p:tnLst><p:par><p:cTn id="1" dur="indefinite" restart="never" nodeType="tmRoot"/></p:par></p:tnLst></p:timing>';
     xml = xml.replace('</p:cSld>', `</p:cSld>${timing}`.replace(`${timing}`, '')).replace('</p:sld>', `${timing}</p:sld>`);
     const custom =
       '<a:custGeom><a:avLst/><a:gdLst/><a:ahLst/><a:cxnLst/><a:rect l="0" t="0" r="r" b="b"/><a:pathLst><a:path w="100" h="100"><a:moveTo><a:pt x="0" y="0"/></a:moveTo><a:lnTo><a:pt x="100" y="50"/></a:lnTo><a:lnTo><a:pt x="0" y="100"/></a:lnTo><a:close/></a:path></a:pathLst></a:custGeom>';

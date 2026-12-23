@@ -4,8 +4,8 @@
       <h1 class="skills-page__title">
         Skills
         <ui-help-hint label="What is a skill?" heading="Skills" guide="advanced">
-          A skill is a saved prompt. Calling it with '/' adds its content to your message and turns on its MCP servers for
-          that turn. Global skills work in every thread; personality skills only in that personality's threads.
+          A skill is a saved prompt. Calling it with '/' adds its content to your message and turns on its MCP servers for that turn. Global
+          skills work in every thread; personality skills only in that personality's threads.
         </ui-help-hint>
       </h1>
       <p>Reusable prompt templates. Type / in chat to call a skill.</p>
@@ -16,9 +16,10 @@
         class="skills-page__import-btn"
         uiTooltip="Import a SKILL.md or an Agent Skills zip"
         [disabled]="importing()"
-        (click)="bundleInput.click()">
+        (click)="bundleInput.click()"
+      >
         <ui-upload-icon [size]="12" />
-        {{ importing() ? 'Importing…' : 'Import skill' }}
+        {{ importing() ? "Importing…" : "Import skill" }}
       </button>
       <input
         #bundleInput
@@ -26,7 +27,8 @@
         type="file"
         accept=".zip,.md,application/zip,text/markdown"
         aria-label="Agent Skills bundle (zip) or SKILL.md"
-        (change)="onBundleFileChosen($event)" />
+        (change)="onBundleFileChosen($event)"
+      />
       <app-marketplace-browse-link kind="skill" />
     </div>
   </header>
@@ -35,7 +37,8 @@
     <aside
       class="skills-page__notice"
       [class.skills-page__notice--danger]="notice.kind === 'danger'"
-      [attr.role]="notice.kind === 'danger' ? 'alert' : 'status'">
+      [attr.role]="notice.kind === 'danger' ? 'alert' : 'status'"
+    >
       <div class="skills-page__notice-body">
         <strong>{{ notice.title }}</strong>
         @if (notice.lines.length > 0) {
@@ -60,7 +63,8 @@
         placeholder="Search skills..."
         aria-label="Search skills"
         [value]="filters().query"
-        (input)="onSearch($any($event.target).value)" />
+        (input)="onSearch($any($event.target).value)"
+      />
     </div>
     <div class="skills-page__sort-wrap">
       <select aria-label="Sort skills" [value]="filters().sort" (change)="onSortChanged($any($event.target).value)">
@@ -90,10 +94,7 @@
       } @else {
         <app-marketplace-browse-link kind="skill" variant="strip" />
         @for (row of visibleRows(); track row.id) {
-          <article
-            class="skills-page__card"
-            [style.--skill-accent]="rowAccent(row)"
-            [style.--skill-accent-surface]="rowAccentSurface(row)">
+          <article class="skills-page__card" [style.--skill-accent]="rowAccent(row)" [style.--skill-accent-surface]="rowAccentSurface(row)">
             <div class="skills-page__card-persona">
               @if (personalityFor(row.personalityId); as personality) {
                 <persona-cover
@@ -102,7 +103,8 @@
                   [imageUrl]="personality.cover_image_url"
                   [thumbnailCircle]="personality.thumbnail_circle"
                   [style.--persona-accent]="rowAccent(row)"
-                  [style.--persona-accent-surface]="rowAccentSurface(row)" />
+                  [style.--persona-accent-surface]="rowAccentSurface(row)"
+                />
               } @else {
                 <span class="skills-page__card-global-avatar" aria-hidden="true" [uiTooltip]="rowScopeHint(row)">G</span>
               }
@@ -116,17 +118,17 @@
               </span>
               <div class="skills-page__card-description">{{ row.description }}</div>
               <div class="skills-page__card-meta">
-                <div>Created <span>{{ row.createdAt | date:'MMM d h:mm a' | uppercase }}</span></div>
-                <div>Updated <span>{{ row.updatedAt | date:'MMM d h:mm a' | uppercase }}</span></div>
+                <div>
+                  Created <span>{{ row.createdAt | date: "MMM d h:mm a" | uppercase }}</span>
+                </div>
+                <div>
+                  Updated <span>{{ row.updatedAt | date: "MMM d h:mm a" | uppercase }}</span>
+                </div>
               </div>
             </div>
 
             <div class="skills-page__card-actions">
-              <button
-                type="button"
-                class="skills-page__call-btn"
-                [uiTooltip]="callHint(row)"
-                (click)="callRitual(row)">
+              <button type="button" class="skills-page__call-btn" [uiTooltip]="callHint(row)" (click)="callRitual(row)">
                 <ui-bolt-icon [size]="11" />
                 Call
               </button>
@@ -135,7 +137,8 @@
                 class="skills-page__icon-btn"
                 [attr.aria-label]="'Edit ' + row.name"
                 uiTooltip="Edit skill"
-                (click)="onOpen(row.id)">
+                (click)="onOpen(row.id)"
+              >
                 <ui-edit-icon [size]="13" />
               </button>
               <button
@@ -143,7 +146,8 @@
                 class="skills-page__icon-btn"
                 [attr.aria-label]="'Export ' + row.name"
                 uiTooltip="Export as SKILL.md bundle"
-                (click)="exportRitual(row)">
+                (click)="exportRitual(row)"
+              >
                 <ui-download-icon [size]="13" />
               </button>
               <button
@@ -151,7 +155,8 @@
                 class="skills-page__icon-btn skills-page__icon-btn--delete"
                 [attr.aria-label]="'Delete ' + row.name"
                 uiTooltip="Delete skill"
-                (click)="onDelete(row.id)">
+                (click)="onDelete(row.id)"
+              >
                 <ui-trash-icon [size]="13" />
               </button>
             </div>
@@ -167,7 +172,8 @@
         type="button"
         class="rounded-lg border border-border-base px-3 py-2 text-xs text-text-secondary disabled:opacity-50"
         [disabled]="currentPage() <= 1"
-        (click)="changePage(currentPage() - 1)">
+        (click)="changePage(currentPage() - 1)"
+      >
         Previous
       </button>
       <span class="text-xs text-text-secondary">Page {{ currentPage() }} of {{ totalPages() }}</span>
@@ -175,7 +181,8 @@
         type="button"
         class="rounded-lg border border-border-base px-3 py-2 text-xs text-text-secondary disabled:opacity-50"
         [disabled]="currentPage() >= totalPages()"
-        (click)="changePage(currentPage() + 1)">
+        (click)="changePage(currentPage() + 1)"
+      >
         Next
       </button>
     </footer>
@@ -187,7 +194,7 @@
     <div class="skills-editor-modal" (click)="$event.stopPropagation()">
       <div class="skills-editor-modal__header">
         <h2 id="skill-editor-title" class="skills-editor-modal__title">
-          {{ creating() ? 'Create Skill' : 'Edit Skill' }}
+          {{ creating() ? "Create Skill" : "Edit Skill" }}
         </h2>
         @if (editingRitual(); as editing) {
           <app-entity-marketplace-outlet kind="skill" [entityId]="editing.id" placement="header" />
@@ -205,7 +212,8 @@
           [error]="editorError()"
           (cancel)="closeEditor()"
           (save)="onSaveFromEditor($event)"
-          (imported)="onImportedIntoEditor($event)" />
+          (imported)="onImportedIntoEditor($event)"
+        />
       </div>
     </div>
   </div>
@@ -216,4 +224,5 @@
   [title]="'New chat with personality'"
   (personalityPicked)="onPersonaPickedForCall($event)"
   (cancel)="closePersonaPicker()"
-  (create)="closePersonaPicker()" />
+  (create)="closePersonaPicker()"
+/>

@@ -7,9 +7,7 @@
     {{ error() }}
   </p>
 } @else if (memories().length === 0) {
-  <p class="rounded-2xl border border-border-base bg-surface-card p-8 text-center text-sm text-text-secondary">
-    No memories found.
-  </p>
+  <p class="rounded-2xl border border-border-base bg-surface-card p-8 text-center text-sm text-text-secondary">No memories found.</p>
 } @else {
   <section class="memory-card-list" role="list" aria-label="Memories">
     @for (memory of memories(); track memory.id) {
@@ -28,7 +26,8 @@
         (starChange)="starChange.emit($event)"
         (move)="move.emit($event)"
         (archive)="archive.emit($event)"
-        (delete)="delete.emit($event)" />
+        (delete)="delete.emit($event)"
+      />
     }
   </section>
 }
@@ -39,7 +38,8 @@
       type="button"
       class="rounded-lg border border-border-base px-3 py-2 text-xs text-text-secondary disabled:opacity-50"
       [disabled]="page() <= 1"
-      (click)="pageChange.emit(page() - 1)">
+      (click)="pageChange.emit(page() - 1)"
+    >
       Previous
     </button>
     <span class="text-xs text-text-muted">Page {{ page() }} of {{ totalPages() }}</span>
@@ -47,7 +47,8 @@
       type="button"
       class="rounded-lg border border-border-base px-3 py-2 text-xs text-text-secondary disabled:opacity-50"
       [disabled]="page() >= totalPages()"
-      (click)="pageChange.emit(page() + 1)">
+      (click)="pageChange.emit(page() + 1)"
+    >
       Next
     </button>
   </div>
