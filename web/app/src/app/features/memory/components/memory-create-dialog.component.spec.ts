@@ -49,7 +49,9 @@ describe('MemoryCreateDialogComponent', () => {
   ): Promise<void> {
     TestBed.resetTestingModule();
     createMemory = vi.fn().mockReturnValue(of(CREATED));
-    listChatsPage = vi.fn().mockReturnValue(of({ results: [chat('chat-a', { personality_name: 'Nova' }), chat('chat-b')], total_count: 2, page: 1 }));
+    listChatsPage = vi
+      .fn()
+      .mockReturnValue(of({ results: [chat('chat-a', { personality_name: 'Nova' }), chat('chat-b')], total_count: 2, page: 1 }));
     await TestBed.configureTestingModule({
       imports: [MemoryCreateDialogComponent],
       providers: [

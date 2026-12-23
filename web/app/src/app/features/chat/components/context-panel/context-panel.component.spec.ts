@@ -15,82 +15,88 @@ import { ScratchpadService } from '../../services/scratchpad.service';
 import { ContextPanelComponent } from './context-panel.component';
 
 describe('ContextPanelComponent', () => {
-    let fixture: ComponentFixture<ContextPanelComponent>;
-    let context: ContextPanelService;
+  let fixture: ComponentFixture<ContextPanelComponent>;
+  let context: ContextPanelService;
 
-    const chat: Chat = {
-        id: 'chat-1',
-        user_id: 'user-1',
-        name: 'Thread',
-        created_at: '',
-        updated_at: '',
+  const chat: Chat = {
+    id: 'chat-1',
+    user_id: 'user-1',
+    name: 'Thread',
+    created_at: '',
+    updated_at: '',
+  };
+
+  beforeEach(async () => {
+    const memoryService = {
+      getMemories: vi.fn().mockName('MemoryService.getMemories'),
     };
+    memoryService.getMemories.mockReturnValue(of({ results: [], total_count: 0, page: 1 }));
+    const toolService = {
+      listTools: vi.fn().mockName('ToolService.listTools'),
+    };
+    toolService.listTools.mockReturnValue(of([]));
+    const mcpService = {
+      listActiveForChat: vi.fn().mockName('MCPServerService.listActiveForChat'),
+      listAvailableForChat: vi.fn().mockName('MCPServerService.listAvailableForChat'),
+    };
+    mcpService.listActiveForChat.mockReturnValue(of([]));
+    mcpService.listAvailableForChat.mockReturnValue(of({ results: [], total_count: 0, page: 1 }));
 
-    beforeEach(async () => {
-        const memoryService = {
-            getMemories: vi.fn().mockName("MemoryService.getMemories")
-        };
-        memoryService.getMemories.mockReturnValue(of({ results: [], total_count: 0, page: 1 }));
-        const toolService = {
-            listTools: vi.fn().mockName("ToolService.listTools")
-        };
-        toolService.listTools.mockReturnValue(of([]));
-        const mcpService = {
-            listActiveForChat: vi.fn().mockName("MCPServerService.listActiveForChat"),
-            listAvailableForChat: vi.fn().mockName("MCPServerService.listAvailableForChat")
-        };
-        mcpService.listActiveForChat.mockReturnValue(of([]));
-        mcpService.listAvailableForChat.mockReturnValue(of({ results: [], total_count: 0, page: 1 }));
+    await TestBed.configureTestingModule({
+      imports: [ContextPanelComponent],
+      providers: [
+        provideZonelessChangeDetection(),
+        provideHttpClient(withXhr()),
+        provideHttpClientTesting(),
+        ContextPanelService,
+        ScratchpadService,
+        {
+          provide: Router,
+          useValue: {
+            navigate: vi.fn().mockName('Router.navigate'),
+          },
+        },
+        {
+          provide: RightPanelService,
+          useValue: {
+            setVisible: vi.fn().mockName('RightPanelService.setVisible'),
+          },
+        },
+        { provide: MemoryService, useValue: memoryService },
+        { provide: ToolService, useValue: toolService },
+        { provide: MCPServerService, useValue: mcpService },
+      ],
+    }).compileComponents();
 
-        await TestBed.configureTestingModule({
-            imports: [ContextPanelComponent],
-            providers: [
-                provideZonelessChangeDetection(),
-                provideHttpClient(withXhr()),
-                provideHttpClientTesting(),
-                ContextPanelService,
-                ScratchpadService,
-                { provide: Router, useValue: {
-                        navigate: vi.fn().mockName("Router.navigate")
-                    } },
-                { provide: RightPanelService, useValue: {
-                        setVisible: vi.fn().mockName("RightPanelService.setVisible")
-                    } },
-                { provide: MemoryService, useValue: memoryService },
-                { provide: ToolService, useValue: toolService },
-                { provide: MCPServerService, useValue: mcpService },
-            ],
-        }).compileComponents();
+    context = TestBed.inject(ContextPanelService);
+    context.setActiveChat(chat);
+    fixture = TestBed.createComponent(ContextPanelComponent);
+  });
 
-        context = TestBed.inject(ContextPanelService);
-        context.setActiveChat(chat);
-        fixture = TestBed.createComponent(ContextPanelComponent);
-    });
+  it('renders only the active tab label in the compact header', () => {
+    context.setActiveTab('memories');
+    fixture.detectChanges();
 
-    it('renders only the active tab label in the compact header', () => {
-        context.setActiveTab('memories');
-        fixture.detectChanges();
+    const title = fixture.nativeElement.querySelector('.context-panel__header-title') as HTMLElement;
+    expect(title?.textContent?.trim()).toBe('Memories');
+    expect(fixture.nativeElement.textContent).not.toContain('Conversation context');
+    expect(fixture.nativeElement.querySelector('[aria-label="Memory scope"]')).not.toBeNull();
+  });
 
-        const title = fixture.nativeElement.querySelector('.context-panel__header-title') as HTMLElement;
-        expect(title?.textContent?.trim()).toBe('Memories');
-        expect(fixture.nativeElement.textContent).not.toContain('Conversation context');
-        expect(fixture.nativeElement.querySelector('[aria-label="Memory scope"]')).not.toBeNull();
-    });
+  it('shows the Sandbox box on the Memories tab of a sandboxed thread only', () => {
+    context.setActiveChat({ ...chat, context_scope: 'sandbox' });
+    context.setActiveTab('memories');
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('app-thread-sandbox .sandbox')).not.toBeNull();
 
-    it('shows the Sandbox box on the Memories tab of a sandboxed thread only', () => {
-        context.setActiveChat({ ...chat, context_scope: 'sandbox' });
-        context.setActiveTab('memories');
-        fixture.detectChanges();
-        expect(fixture.nativeElement.querySelector('app-thread-sandbox .sandbox')).not.toBeNull();
+    context.setActiveTab('tools');
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('app-thread-sandbox .sandbox')).toBeNull();
+  });
 
-        context.setActiveTab('tools');
-        fixture.detectChanges();
-        expect(fixture.nativeElement.querySelector('app-thread-sandbox .sandbox')).toBeNull();
-    });
-
-    it('shows no Sandbox box for a thread that is not sandboxed (it cannot be re-sandboxed)', () => {
-        context.setActiveTab('memories');
-        fixture.detectChanges();
-        expect(fixture.nativeElement.querySelector('app-thread-sandbox .sandbox')).toBeNull();
-    });
+  it('shows no Sandbox box for a thread that is not sandboxed (it cannot be re-sandboxed)', () => {
+    context.setActiveTab('memories');
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('app-thread-sandbox .sandbox')).toBeNull();
+  });
 });

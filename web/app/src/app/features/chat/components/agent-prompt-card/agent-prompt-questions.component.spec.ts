@@ -103,10 +103,17 @@ describe('AgentPromptQuestionsComponent', () => {
     choose('Add something…');
     type('  Keep it short ');
     button('agent-prompt-submit')!.click();
-    expect(answers).toEqual([{
-      action: 'accept',
-      answers: { q1: { selected: ['Markdown'] }, q2: { selected: ['Summary', 'Data'] }, q3: { text: 'Friday' }, q4: { text: 'Keep it short' } },
-    }]);
+    expect(answers).toEqual([
+      {
+        action: 'accept',
+        answers: {
+          q1: { selected: ['Markdown'] },
+          q2: { selected: ['Summary', 'Data'] },
+          q3: { text: 'Friday' },
+          q4: { text: 'Keep it short' },
+        },
+      },
+    ]);
   });
 
   it('moves on by itself after a click on a first answer, but not after arrow keys', () => {

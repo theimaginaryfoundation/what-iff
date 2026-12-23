@@ -1,5 +1,16 @@
 import { DOCUMENT } from '@angular/common';
-import { Directive, booleanAttribute, ElementRef, HostListener, OnDestroy, Renderer2, computed, effect, inject, input } from '@angular/core';
+import {
+  Directive,
+  booleanAttribute,
+  ElementRef,
+  HostListener,
+  OnDestroy,
+  Renderer2,
+  computed,
+  effect,
+  inject,
+  input,
+} from '@angular/core';
 
 export type TooltipPlacement = 'top' | 'bottom' | 'left' | 'right';
 
@@ -136,7 +147,7 @@ export class TooltipDirective implements OnDestroy {
 
   private positionTooltip(tooltip: HTMLElement): void {
     const hostRect = this.elementRef.nativeElement.getBoundingClientRect();
-    let left = hostRect.left + (hostRect.width / 2);
+    let left = hostRect.left + hostRect.width / 2;
     let top = hostRect.top - this.tooltipOffset;
 
     switch (this.placement()) {
@@ -145,11 +156,11 @@ export class TooltipDirective implements OnDestroy {
         break;
       case 'left':
         left = hostRect.left - this.tooltipOffset;
-        top = hostRect.top + (hostRect.height / 2);
+        top = hostRect.top + hostRect.height / 2;
         break;
       case 'right':
         left = hostRect.right + this.tooltipOffset;
-        top = hostRect.top + (hostRect.height / 2);
+        top = hostRect.top + hostRect.height / 2;
         break;
       default:
         top = hostRect.top - this.tooltipOffset;

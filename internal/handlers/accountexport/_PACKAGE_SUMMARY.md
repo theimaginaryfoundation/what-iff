@@ -12,8 +12,9 @@ Authenticated user account portability: ZIP export by email, a separate files ex
   `/account/import` lists which personalities/conversations to restore, plus a memories on/off toggle).
 
 ## Key types and entry points
-- `Handler` — registers `/api/account/export`, `/api/account/files-export`, `/api/account/import`, and `/api/account/activity`, and (public, `RegisterPublicRoutes`) `/api/export-download/{token}`.
-- `DownloadExport` (`download.go`) — serves an emailed download link: verifies the `exportlink` token, then redirects to a 15-minute presigned URL, or serves the ZIP from a local store.
+- `Handler` — registers `/api/account/export`, `/api/account/files-export`, `/api/account/import`, and `/api/account/activity`, and (public, `RegisterPublicRoutes`) `/api/export-download/{token}` and `/api/export-download/{token}/file`.
+- `ExportDownloadPage` (`download_page.go`) — where an emailed download link lands: an HTML page that starts the download and has a button for it.
+- `DownloadExport` (`download.go`) — the file behind that page (`…/file`): verifies the `exportlink` token, then redirects to a 15-minute presigned URL, or serves the ZIP from a local store.
 - `EnqueueExport`, `GetExport`, `EnqueueFilesExport`, `GetFilesExport`, `ImportAccount`, `GetImport`, `GetActivity` — HTTP entry points.
 - `filesArchiver` (`files_archive.go`) streams file rows' objects into ZIP parts; `runFilesExport` (`files_export.go`) runs the job around it.
 - `pipedUpload` (`upload.go`) is the pipe from an archive writer into `storage.UploadStream`, shared by both exports.
@@ -32,9 +33,15 @@ Authenticated user account portability: ZIP export by email, a separate files ex
 - **Emailed links outlive the signing credentials.**
   A presigned S3 URL dies when the credentials that signed it expire, and ECS task-role credentials rotate every few hours, well inside the promised 72 hours (`presignTTL`, for both exports).
   With `PUBLIC_API_URL` set (`UseDownloadLinks`), `presignBundle` emails an API link holding a signed token (object key + expiry, `internal/exportlink`) instead.
-  Opening it presigns afresh for 15 minutes and redirects, so the pod never proxies the bytes; on a local store it serves the file with `http.ServeContent`, so a self-hosted install's logged link works too.
-  The token is still the only credential and still only emailed; the route checks the key is an `exports/{userID}/*.zip` object, answers 410 when the link has expired or the export is gone, records `downloaded` in the owner's activity log, and is kept out of traces.
+  Requesting its file presigns afresh for 15 minutes and redirects, so the pod never proxies the bytes; on a local store it serves the file with `http.ServeContent`, so a self-hosted install's logged link works too.
+  The token is still the only credential and still only emailed; both routes check the key is an `exports/{userID}/*.zip` object, answer 410 when the link has expired or the export is gone, and are kept out of traces.
   Without `PUBLIC_API_URL`, emails carry presigned URLs as before.
+- **An emailed link opens a page, not the file.**
+  A browser or extension that blocked the redirect to storage left a blank tab, with nothing to say why.
+  The page starts the download from a hidden frame, so it needs no script and stays on screen, button and advice included, when the frame is blocked.
+  Its CSP allows only its own style (by hash) and frames from this server and the storage origin; `frame-src` applies to redirects, so the origin is read from a presigned URL that is never put in the page.
+  Opening the page records nothing: `downloaded` goes in the owner's activity log when the file is requested by GET without a Range header, so a link preview that only reads the page is not a download.
+  Scripts and other non-browser clients use the file address directly.
 - The import `selection` is optional and backward-compatible: absent ⇒ import everything; present ⇒
   authoritative (only listed personalities/conversations restore, empty ⇒ none). Unselected
   personalities are skipped without inflating the `skipped` count (the user opted out, they were not
@@ -96,8 +103,6 @@ Authenticated user account portability: ZIP export by email, a separate files ex
 - `files_export_test.go` covers the files-export job: the email lists every part, one per user, the cooldown, the per-instance slot, shutdown, failures and panics.
 - `export_test.go` covers the streamed export against a store that only accepts readers: bytes reach the upload before the build finishes, the archive matches the buffered build entry for entry, and build failures, upload failures and build panics abort the upload without deadlocking.
 - `metrics_test.go` covers the import-slot queue wait and the bounded item kinds recorded for imports and exports.
-- `internal/handlers/chat/accountexport_roundtrip_test.go` verifies exported conversations round-trip through the existing importer.
 
 ## Related
 - [Architecture summary](../../../docs/ARCHITECTURE_SUMMARY.md)
-- [ADR 0x019](../../../docs/adr/0x019-account-export.md)

@@ -323,6 +323,14 @@ define rewrite_lcov_paths
 	@echo "✅ rewrote SF: paths to repo-root-relative ($(2))"
 endef
 
+.PHONY: web-format
+web-format: $(WEB_DIR)/node_modules/.stamp ## Format the web app's source with Prettier
+	@cd $(WEB_DIR) && npm run -s format
+
+.PHONY: web-format-check
+web-format-check: $(WEB_DIR)/node_modules/.stamp ## Check the web app's source is formatted (make web-format fixes it)
+	@cd $(WEB_DIR) && npm run -s format:check
+
 .PHONY: web-unit-coverage
 web-unit-coverage: $(WEB_DIR)/node_modules/.stamp ## Run the web app unit tests with coverage (lcov for the web-unit Codecov flag)
 	@cd $(WEB_DIR) && npm run test:coverage

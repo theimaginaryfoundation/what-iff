@@ -127,9 +127,9 @@ describe('filesExportStatusLine', () => {
 
 describe('completedMessage', () => {
   it('says there was nothing to export instead of promising links', () => {
-    expect(completedMessage({ counts: { files: 0, missing: 2 }, message: 'You have no stored files to export.' }, 'Check your email.')).toBe(
-      'You have no stored files to export.',
-    );
+    expect(
+      completedMessage({ counts: { files: 0, missing: 2 }, message: 'You have no stored files to export.' }, 'Check your email.'),
+    ).toBe('You have no stored files to export.');
   });
 
   it('follows the delivery line with one size: the files themselves', () => {

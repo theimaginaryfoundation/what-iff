@@ -26,18 +26,14 @@
             [class.ui-bulk-bar__menu-item--danger]="item.danger"
             [attr.aria-label]="item.ariaLabel ?? null"
             (click)="run(item)"
-          >{{ item.label }}</button>
+          >
+            {{ item.label }}
+          </button>
         }
       </div>
     }
   </div>
-  <button
-    type="button"
-    class="ui-bulk-bar__clear"
-    [disabled]="count() === 0"
-    (click)="clear.emit()"
-    aria-label="Clear selection"
-  >
+  <button type="button" class="ui-bulk-bar__clear" [disabled]="count() === 0" (click)="clear.emit()" aria-label="Clear selection">
     Clear <span aria-hidden="true">×</span>
   </button>
   <ng-content select="[uiBulkTrail]" />

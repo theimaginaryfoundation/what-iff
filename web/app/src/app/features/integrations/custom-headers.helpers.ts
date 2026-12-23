@@ -9,8 +9,15 @@ export const MAX_CUSTOM_HEADER_VALUE_BYTES = 4096;
  * `reservedMCPHeaders` in internal/models/mcpserver_settings.go; change both together.
  */
 const RESERVED_HEADERS = new Set([
-  'authorization', 'content-type', 'accept', 'content-length', 'host',
-  'mcp-session-id', 'mcp-protocol-version', 'last-event-id', 'accept-encoding'
+  'authorization',
+  'content-type',
+  'accept',
+  'content-length',
+  'host',
+  'mcp-session-id',
+  'mcp-protocol-version',
+  'last-event-id',
+  'accept-encoding',
 ]);
 
 const HEADER_NAME = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
@@ -28,7 +35,7 @@ export interface CustomHeaderRow {
 
 /** Rows for a connector's saved headers, which come back as names only. */
 export function rowsFromSavedNames(names: string[] | undefined): CustomHeaderRow[] {
-  return (names ?? []).map((name) => ({ name, value: '', savedName: name }));
+  return (names ?? []).map(name => ({ name, value: '', savedName: name }));
 }
 
 function keepsSavedValue(row: CustomHeaderRow): boolean {
@@ -71,7 +78,5 @@ export function customHeadersError(rows: CustomHeaderRow[]): string {
  * when `customHeadersError(rows)` is empty; it doesn't validate, and the server refuses what's left.
  */
 export function customHeadersPayload(rows: CustomHeaderRow[]): MCPCustomHeaderInput[] {
-  return rows.map((row) =>
-    keepsSavedValue(row) ? { name: row.name.trim() } : { name: row.name.trim(), value: row.value.trim() }
-  );
+  return rows.map(row => (keepsSavedValue(row) ? { name: row.name.trim() } : { name: row.name.trim(), value: row.value.trim() }));
 }

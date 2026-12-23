@@ -11,13 +11,15 @@
       <div class="provider-form__message provider-form__message--success" role="status">
         <strong>✓ Connected to {{ done.connection.name }}</strong>
         @if (done.models.length > 0) {
-          <span>Found {{ done.models.length }} {{ done.models.length === 1 ? 'model' : 'models' }}.</span>
+          <span>Found {{ done.models.length }} {{ done.models.length === 1 ? "model" : "models" }}.</span>
         } @else if (!editing()) {
           <span>It doesn't list any models yet.</span>
         }
       </div>
       @if (done.models.length > 0 && !editing()) {
-        <p class="provider-form__subtitle">Choose the ones you want in your model picker. You can change this any time from the Providers tab.</p>
+        <p class="provider-form__subtitle">
+          Choose the ones you want in your model picker. You can change this any time from the Providers tab.
+        </p>
       }
     </div>
   } @else {
@@ -106,21 +108,29 @@
         </label>
 
         <label class="provider-form__field">
-          <span>{{ p.key_required ? 'API key' : 'API key (optional)' }}</span>
+          <span>{{ p.key_required ? "API key" : "API key (optional)" }}</span>
           <input
             type="password"
             name="key"
             aria-label="API key"
             autocomplete="off"
             spellcheck="false"
-            [placeholder]="editing() && connection()?.has_key ? 'Leave empty to keep ••••' + connection()?.hint : p.key_required ? '' : 'Leave empty if the server has none'"
+            [placeholder]="
+              editing() && connection()?.has_key
+                ? 'Leave empty to keep ••••' + connection()?.hint
+                : p.key_required
+                  ? ''
+                  : 'Leave empty if the server has none'
+            "
             [ngModel]="key()"
             (ngModelChange)="key.set($event)"
             [attr.aria-invalid]="fieldInvalid('key')"
             [disabled]="saving()"
           />
           @if (keyUrl(); as url) {
-            <small>Create one in your <a [href]="url" target="_blank" rel="noopener noreferrer">{{ p.name }} dashboard</a>.</small>
+            <small
+              >Create one in your <a [href]="url" target="_blank" rel="noopener noreferrer">{{ p.name }} dashboard</a>.</small
+            >
           }
         </label>
 
@@ -161,11 +171,16 @@
       }
     } @else {
       <button class="provider-form__button" type="button" (click)="close()" [disabled]="saving()">Cancel</button>
-      <button class="provider-form__button provider-form__button--primary" type="submit" form="provider-form" [disabled]="saving() || !preset()">
+      <button
+        class="provider-form__button provider-form__button--primary"
+        type="submit"
+        form="provider-form"
+        [disabled]="saving() || !preset()"
+      >
         @if (saving()) {
           Connecting...
         } @else {
-          {{ editing() && !needsPassword() ? 'Save' : 'Connect and list models' }}
+          {{ editing() && !needsPassword() ? "Save" : "Connect and list models" }}
         }
       </button>
     }

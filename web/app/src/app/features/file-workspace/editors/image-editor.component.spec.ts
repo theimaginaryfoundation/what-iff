@@ -32,7 +32,11 @@ function fakeFilerobot() {
     }
     getCurrentImgData(info: { extension: string }) {
       if (state.notDrawn) return {};
-      return { imageData: { imageBase64: `data:image/${info.extension};base64,aGk=`, mimeType: `image/${info.extension}` }, designState: {}, hideLoadingSpinner: () => undefined };
+      return {
+        imageData: { imageBase64: `data:image/${info.extension};base64,aGk=`, mimeType: `image/${info.extension}` },
+        designState: {},
+        hideLoadingSpinner: () => undefined,
+      };
     }
   }
   return { ctor: FakeFilerobot, instances, state };

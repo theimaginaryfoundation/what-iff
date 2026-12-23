@@ -16,7 +16,7 @@ import { PasswordFieldComponent } from '../../../../shared/ui/password-field/pas
   imports: [CheckboxComponent, ReactiveFormsModule, PasswordFieldComponent],
   templateUrl: './login.component.html',
   changeDetection: ChangeDetectionStrategy.Eager,
-  styleUrls: ['./login.component.scss']
+  styleUrls: ['./login.component.scss'],
 })
 export class LoginComponent {
   private fb: FormBuilder = inject(FormBuilder);
@@ -27,7 +27,7 @@ export class LoginComponent {
   loginForm: FormGroup = this.fb.group({
     username: ['', [Validators.required]],
     password: ['', [Validators.required, Validators.minLength(8)]],
-    remember: [false]
+    remember: [false],
   });
 
   isLoading = signal(false);
@@ -43,7 +43,7 @@ export class LoginComponent {
 
     const loginData: UserLoginRequest = {
       username: this.loginForm.value.username,
-      password: this.loginForm.value.password
+      password: this.loginForm.value.password,
     };
 
     try {

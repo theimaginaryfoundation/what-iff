@@ -13,13 +13,8 @@ export interface RitualRowVm {
   updatedAt: string;
 }
 
-export function toRitualRowVm(
-  ritual: Ritual,
-  personalityNameById: ReadonlyMap<string, string>,
-): RitualRowVm {
-  const affinityLabel = ritual.personality_id
-    ? (personalityNameById.get(ritual.personality_id) ?? 'Unknown personality')
-    : 'All skills';
+export function toRitualRowVm(ritual: Ritual, personalityNameById: ReadonlyMap<string, string>): RitualRowVm {
+  const affinityLabel = ritual.personality_id ? (personalityNameById.get(ritual.personality_id) ?? 'Unknown personality') : 'All skills';
 
   return {
     id: ritual.id,

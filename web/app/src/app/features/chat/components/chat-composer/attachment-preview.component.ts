@@ -1,13 +1,5 @@
 import { AsyncPipe } from '@angular/common';
-import {
-  ChangeDetectionStrategy,
-  Component,
-  DestroyRef,
-  OnInit,
-  inject,
-  input,
-  signal,
-} from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, OnInit, inject, input, signal } from '@angular/core';
 
 import { PendingFileAttachment } from '../../../../core/models/file-attachment.model';
 import { AuthImagePipe } from '../../../../core/pipes/auth-image.pipe';
@@ -37,35 +29,37 @@ const VIEWPORT_GUTTER = 8;
       <span class="attachment-preview__empty">Preview unavailable</span>
     }
   `,
-  styles: [`
-    :host {
-      align-items: center;
-      background: var(--color-surface-base);
-      border: 1px solid var(--color-border-base);
-      border-radius: 0.75rem;
-      box-shadow: 0 10px 30px rgb(0 0 0 / 0.22);
-      box-sizing: border-box;
-      display: flex;
-      justify-content: center;
-      overflow: hidden;
-      padding: 0.25rem;
-      pointer-events: none;
-      position: fixed;
-      z-index: 1200;
-    }
+  styles: [
+    `
+      :host {
+        align-items: center;
+        background: var(--color-surface-base);
+        border: 1px solid var(--color-border-base);
+        border-radius: 0.75rem;
+        box-shadow: 0 10px 30px rgb(0 0 0 / 0.22);
+        box-sizing: border-box;
+        display: flex;
+        justify-content: center;
+        overflow: hidden;
+        padding: 0.25rem;
+        pointer-events: none;
+        position: fixed;
+        z-index: 1200;
+      }
 
-    img {
-      display: block;
-      height: 100%;
-      object-fit: contain;
-      width: 100%;
-    }
+      img {
+        display: block;
+        height: 100%;
+        object-fit: contain;
+        width: 100%;
+      }
 
-    .attachment-preview__empty {
-      color: var(--color-text-muted);
-      font-size: 0.75rem;
-    }
-  `],
+      .attachment-preview__empty {
+        color: var(--color-text-muted);
+        font-size: 0.75rem;
+      }
+    `,
+  ],
   host: {
     role: 'tooltip',
     '[attr.id]': 'previewId()',

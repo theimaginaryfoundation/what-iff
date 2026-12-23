@@ -101,7 +101,7 @@ func (d *Datastore) UpdatePersonalityWithPromptHistory(ctx context.Context, user
 		return nil, err
 	}
 
-	if currentPersonality.SystemPrompt != personalityModel.SystemPrompt {
+	if !personalityModel.KeepSystemPrompt && currentPersonality.SystemPrompt != personalityModel.SystemPrompt {
 		if _, err := createPersonalityPromptChangeTx(
 			ctx,
 			tx,

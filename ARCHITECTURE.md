@@ -1,16 +1,10 @@
 # Technical Architecture
 
-This document provides a comprehensive overview of the Personal Assistant's technical architecture, design patterns, and implementation details.
+> A short overview for a first read. [`docs/ARCHITECTURE_SUMMARY.md`](docs/ARCHITECTURE_SUMMARY.md) is the current, detailed source, and each Go package documents itself in `internal/<package>/_PACKAGE_SUMMARY.md`. Where this page and those disagree, trust them.
 
 ## 🏛️ System Architecture Overview
 
-The Personal Assistant follows a **clean architecture** design with clear separation of concerns, implementing a **full-stack application** with:
-
-- **Backend**: Go-based RESTful API server
-- **Frontend**: Angular single-page application  
-- **Database**: PostgreSQL with pgvector extension
-- **AI Integration**: OpenAI GPT models with embeddings
-- **Authentication**: JWT-based stateless authentication
+WhatIff is a Go REST API, an Angular single-page app and a PostgreSQL database:
 
 ```
 ┌─────────────────┐    ┌─────────────────┐    ┌─────────────────┐
@@ -20,606 +14,142 @@ The Personal Assistant follows a **clean architecture** design with clear separa
                               │
                               ▼
                     ┌─────────────────┐
-                    │   OpenAI API    │
-                    │   (GPT Models)  │
+                    │ Model providers │
                     └─────────────────┘
 ```
 
+- **Model providers:** OpenAI, Anthropic, Google (Gemini), Z.ai (GLM), Mistral, DeepSeek, Qwen and Xiaomi are built in; OpenRouter, Ollama, LM Studio and custom servers can be added. By default each account adds its own keys in the app ([ADR 0x027](docs/adr/0x027-provider-connections.md)).
+- **Files:** an S3 bucket, or a local directory when none is configured.
+- **Authentication:** JWT access and refresh tokens.
+
 ## 🔧 Backend Architecture
 
-### Clean Architecture Layers
-
-The backend follows **Domain-Driven Design** principles with clear layer separation:
+### Layers
 
 ```
 ┌─────────────────────────────────────────┐
 │              HTTP Layer                 │
-│         (Handlers & Middleware)         │
+│   internal/server, middleware, handlers │
 ├─────────────────────────────────────────┤
-│             Service Layer               │
-│      (Business Logic & Providers)      │
+│       Agent and business logic          │
+│   internal/agent, internal/agentjobs    │
 ├─────────────────────────────────────────┤
-│             Data Layer                  │
-│         (Datastore & Ent ORM)          │
-├─────────────────────────────────────────┤
-│           External Services             │
-│         (OpenAI, Database, etc.)       │
+│              Data Layer                 │
+│   internal/datastore, ent, storage      │
 └─────────────────────────────────────────┘
 ```
 
-#### Directory Structure
-```
-internal/
-├── handlers/           # HTTP request handlers (Controller layer)
-├── middleware/         # HTTP middleware (CORS, auth, logging)
-├── datastore/          # Data access layer (Repository pattern)
-├── models/             # Domain models and DTOs
-├── auth/              # Authentication utilities
-├── agent/             # AI agent business logic
-├── providers/         # External service providers
-└── server/            # Server configuration and setup
-```
+`internal/server` is the composition root: `NewServer` builds the datastore, the file store, the agent and the handlers, and mounts the routes.
+Dependencies are passed through constructors (`NewHandler(...)`, `NewAgent(...)`); there is no container.
 
-### Dependency Injection Pattern
+### Handlers
 
-The application uses **constructor-based dependency injection** to maintain loose coupling:
+Each API resource has a package under `internal/handlers`.
+Handlers stay thin: read the user from the request context, decode and validate the request, call the datastore or the agent, and answer through `internal/handlers/handlerutils`, so every error has the same JSON shape.
 
-```go
-// Handler with injected dependencies
-type Handler struct {
-    store     datastore.Datastore
-    logger    *zap.Logger
-    aiAgent   *agent.Agent
-}
+A handler declares the datastore methods it needs as an interface in its own package (for example `chat.Store` in `internal/handlers/chat/provider.go`). `datastore.Datastore` satisfies it, and tests pass a stub.
 
-func NewHandler(store datastore.Datastore, logger *zap.Logger, aiAgent *agent.Agent) *Handler {
-    return &Handler{
-        store:   store,
-        logger:  logger, 
-        aiAgent: aiAgent,
-    }
-}
-```
+### Middleware
 
-### Provider Pattern
+- `internal/server` applies tracing, request metrics and CORS to every route.
+- `internal/middleware` authenticates: `AuthMiddleware` for the app's routes, `WebhookAuthMiddleware` and `RequireWebhookScope` for `/api/webhooks/...`, and `RequireRole` where a role is needed.
 
-**Provider interfaces** decouple handlers from concrete implementations:
+### Extension points
 
-```go
-// Provider interface defines data operations
-type ChatProvider interface {
-    CreateChat(ctx context.Context, userID uuid.UUID, chat models.Chat) (*models.Chat, error)
-    GetChat(ctx context.Context, userID, chatID uuid.UUID) (*models.Chat, error)
-    ListChats(ctx context.Context, userID uuid.UUID, filters models.ChatFilters) (*models.PaginatedResponse, error)
-    UpdateChat(ctx context.Context, userID uuid.UUID, chat models.Chat) (*models.Chat, error)
-    DeleteChat(ctx context.Context, userID, chatID uuid.UUID) error
-}
+A build can add routes and features without changing this repository's code:
 
-// Datastore implements all provider interfaces
-type Datastore struct {
-    dbClient *ent.Client
-    logger   *zap.Logger
-}
-```
-
-### Handler Pattern
-
-**HTTP handlers** follow a consistent structure with clear responsibilities:
-
-```go
-func (h *Handler) CreateChat(w http.ResponseWriter, r *http.Request) {
-    // 1. Extract user ID from context
-    userID := getUserIDFromContext(r.Context())
-    
-    // 2. Decode and validate request
-    var req models.CreateChatRequest
-    if err := handlerutils.DecodeJSON(r, &req); err != nil {
-        h.respondWithError(w, http.StatusBadRequest, "Invalid request", err)
-        return
-    }
-    
-    // 3. Call business logic
-    chat, err := h.store.CreateChat(r.Context(), userID, models.Chat{
-        Name: req.Name,
-    })
-    if err != nil {
-        h.handleDatastoreError(w, err)
-        return
-    }
-    
-    // 4. Return response
-    handlerutils.RespondWithJSON(w, http.StatusCreated, chat)
-}
-```
-
-### Middleware Architecture
-
-**Middleware chain** handles cross-cutting concerns:
-
-```go
-func (s *Server) setupMiddleware() {
-    s.router.Use(middleware.CORS())           // Enable CORS
-    s.router.Use(middleware.RequestLogger())  // Log all requests
-    s.router.Use(middleware.Recover())        // Panic recovery
-}
-
-func (s *Server) setupProtectedRoutes() {
-    authRouter := s.router.PathPrefix("/api").Subrouter()
-    authRouter.Use(middleware.AuthMiddleware(s.db, s.logger))  // JWT validation
-}
-```
-
-### Authentication & Authorization
-
-**JWT-based stateless authentication** with role-based access control:
-
-```go
-// JWT Claims structure
-type Claims struct {
-    UserID uuid.UUID `json:"user_id"`
-    Role   string    `json:"role"`
-    jwt.RegisteredClaims
-}
-
-// Authentication middleware
-func AuthMiddleware(client *ent.Client, logger *zap.Logger) mux.MiddlewareFunc {
-    return func(next http.Handler) http.Handler {
-        return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-            // Extract and validate JWT token
-            claims, err := auth.ValidateAccessToken(getTokenFromHeader(r))
-            if err != nil {
-                http.Error(w, "Unauthorized", http.StatusUnauthorized)
-                return
-            }
-            
-            // Add user context
-            ctx := context.WithValue(r.Context(), UserIDKey, claims.UserID)
-            next.ServeHTTP(w, r.WithContext(ctx))
-        })
-    }
-}
-```
+- `internal/plugins` hands routes and services to linked plugins. The Discord, Buzz and Slack relays and remote sync are plugins, linked in `cmd/api-server/plugins.go`.
+- Small packages with a replaceable implementation, such as `internal/metering` (usage limits) and `internal/email` (sending mail), do nothing or only log until a build links one.
+- `web/app/src/app/extensions/` is the frontend's equivalent.
 
 ## 🎨 Frontend Architecture
 
-### Angular Application Structure
-
-The frontend follows **Angular best practices** with standalone components and feature-based organization:
+The app in `web/app` uses standalone components, organized by feature:
 
 ```
 src/app/
-├── core/                    # Singleton services and shared infrastructure
-│   ├── components/         # Modal-style cross-feature components
-│   ├── guards/            # Route guards for authentication
-│   ├── interceptors/      # HTTP interceptors
-│   ├── models/           # TypeScript interfaces
-│   └── services/         # Singleton services
-├── layout/                 # App shell: sidebar, command palette, right panel
-├── features/              # Feature modules
-│   ├── auth/            # Authentication components
-│   ├── chat/            # Chat interface
-│   ├── memory/          # Memory management
-│   ├── personality/     # Personality management
-│   └── profile/         # User profile
-└── shared/               # Shared utilities, primitives, pipes
+├── core/          # Services, guards, interceptors, models, cross-feature components
+├── layout/        # App shell: sidebar, command palette, right panel
+├── features/      # One folder per feature (chat, memory, personality, gallery, ...)
+├── extensions/    # Files another build replaces to add its own UI
+└── shared/ui/     # UI primitives
 ```
 
-All authenticated routes are nested under `AppLayoutComponent` (in `layout/`),
-which renders the persistent sidebar (with app/config mode switch), router
-outlet, right context-panel slot, and the global command palette (⌘K). The
-former top `<app-navbar>` was retired in Phase 03; navigation lives in the
-left sidebar.
-
-### Component Architecture
-
-**Standalone components** with signal-based state management:
-
-```typescript
-@Component({
-  selector: 'app-chat-page',
-  standalone: true,
-  imports: [MessageListComponent, ChatComposerComponent],
-  providers: [ChatSessionService],
-  templateUrl: './chat-page.component.html',
-  styleUrl: './chat-page.component.scss',
-  changeDetection: ChangeDetectionStrategy.OnPush
-})
-export class ChatPageComponent implements OnInit {
-  readonly session = inject(ChatSessionService);
-  readonly groups = computed(() => groupMessages(this.session.messages()));
-
-  ngOnInit() {
-    // Route params select the active conversation session.
-  }
-}
-```
-
-### Service Architecture
-
-**Angular services** handle data management and API communication:
-
-```typescript
-@Injectable({
-  providedIn: 'root'
-})
-export class ChatService {
-  private http = inject(HttpClient);
-  private apiUrl = `${environment.apiUrl}/chat`;
-  
-  // BehaviorSubjects for reactive state
-  private _chats$ = new BehaviorSubject<Chat[]>([]);
-  private _activeChat$ = new BehaviorSubject<Chat | null>(null);
-  
-  // Public observables
-  chats$ = this._chats$.asObservable();
-  activeChat$ = this._activeChat$.asObservable();
-  
-  listChats(): Observable<Chat[]> {
-    return this.http.get<Chat[]>(this.apiUrl).pipe(
-      tap(chats => this._chats$.next(chats))
-    );
-  }
-  
-  createChat(chat: CreateChatRequest): Observable<Chat> {
-    return this.http.post<Chat>(this.apiUrl, chat).pipe(
-      tap(newChat => {
-        const currentChats = this._chats$.value;
-        this._chats$.next([newChat, ...currentChats]);
-      })
-    );
-  }
-}
-```
-
-### State Management
-
-**Reactive state management** using RxJS and Angular Signals:
-
-```typescript
-// Service-level state with BehaviorSubjects
-export class MemoryService {
-  // Internal state
-  private _memories$ = new BehaviorSubject<Memory[]>([]);
-  private _totalCount$ = new BehaviorSubject<number>(0);
-  private _isLoading$ = new BehaviorSubject<boolean>(false);
-  
-  // Public reactive streams
-  memories$ = this._memories$.asObservable();
-  totalCount$ = this._totalCount$.asObservable();
-  isLoading$ = this._isLoading$.asObservable();
-}
-
-// Component-level state with Signals
-export class MemoriesPageComponent {
-  // Reactive signals
-  memories = signal<Memory[]>([]);
-  currentPage = signal(1);
-  totalCount = signal(0);
-  
-  // Computed signals
-  hasMemories = computed(() => this.memories().length > 0);
-  totalPages = computed(() => Math.ceil(this.totalCount() / this.pageSize()));
-}
-```
+- Most signed-in routes are nested under `AppLayoutComponent`, which renders the sidebar, the page and the command palette (⌘K). Pages are loaded lazily.
+- State lives in services, as Angular signals or RxJS streams. State that belongs to one page is provided by that page: `ChatPageComponent` provides `ChatSessionService`.
+- Components use `OnPush` change detection.
+- Conventions for screens are in [`web/app/docs/ui-style-standards.md`](web/app/docs/ui-style-standards.md) and [`docs/design-guide.md`](docs/design-guide.md).
 
 ## 🗄️ Database Architecture
 
-### Schema Design
+### Schema
 
-**PostgreSQL schema** designed with Ent ORM following best practices:
+Entities are defined with Ent in `ent/schema`; the generated code in `ent/` is not committed (`make generate` writes it).
+A user's records are reached through their owner.
+The central entities:
 
-```go
-// User entity with UUID primary key
-func (User) Fields() []ent.Field {
-    return []ent.Field{
-        field.UUID("id", uuid.UUID{}).
-            Default(uuid.New).
-            Immutable(),
-        field.String("username").
-            Unique().
-            MinLen(3).
-            MaxLen(50),
-        field.String("email").
-            Unique().
-            MaxLen(255),
-        field.String("password_hash").
-            Sensitive().
-            NotEmpty(),
-    }
-}
+| Entity | What it holds |
+|---|---|
+| `User` | An account, with its `Role`s and `UserPreference` |
+| `Chat`, `ChatMessage`, `ToolCall` | Threads, their messages and the tools each reply used |
+| `Personality`, `Mood`, `Ritual` | Personas, their modes, and skills (called rituals in the code) |
+| `Memory`, `Embedding` | Long-term memories and their vectors |
+| `FileAttachment`, `FileChunk` | Files, and the embedded text chunks used to search them |
+| `Job`, `AgentJob` | Background work in progress, and the user's scheduled jobs |
+| `Model`, `ProviderConnection` | Models and how to reach their providers |
 
-// Relationships using edges
-func (User) Edges() []ent.Edge {
-    return []ent.Edge{
-        edge.To("chats", Chat.Type).
-            Annotations(entsql.Annotation{
-                OnDelete: entsql.Cascade,
-            }),
-        edge.To("memories", Memory.Type),
-        edge.To("personalities", Personality.Type),
-    }
-}
+### Migrations
 
-// Database indexes for performance
-func (User) Indexes() []ent.Index {
-    return []ent.Index{
-        index.Fields("username").Unique(),
-        index.Fields("email").Unique(),
-        index.Fields("created_at"),
-    }
-}
-```
+With `AUTO_MIGRATE=true` the server creates and updates the schema when it starts, without dropping anything.
+`DESTRUCTIVE_MIGRATION=true` also drops columns and indexes the schema no longer has. It is refused unless `ENV` names a local environment.
 
-### Entity Relationship Diagram
+### Vector search
 
-```
-┌─────────────┐    ┌─────────────┐    ┌─────────────┐
-│    User     │    │    Chat     │    │ ChatMessage │
-│             │◄──►│             │◄──►│             │
-│ id (UUID)   │    │ id (UUID)   │    │ id (UUID)   │
-│ username    │    │ name        │    │ message     │
-│ email       │    │ user_id     │    │ origin      │
-│ password    │    │ model_id    │    │ chat_id     │
-└──────┬──────┘    │personality_id│   │ rituals[]   │
-       │            └──────┬──────┘    └──────┬──────┘
-       │                   │                  │
-       │                   │                  │
-       ▼                   ▼                  ▼
-┌─────────────┐    ┌─────────────┐    ┌──────────────┐
-│   Memory    │    │    Model    │    │FileAttachment│
-│             │    │             │    │              │
-│ id (UUID)   │    │ id (UUID)   │    │ id (UUID)    │
-│ content     │    │ name        │    │ name         │
-│ scope       │    │ display_name│    │ s3_key       │
-│ user_id     │    │ provider    │    │ file_type    │
-│ chat_id     │    │ tools_enabled│   │ user_id      │
-└──────┬──────┘    └─────────────┘    │ chat_msg_id  │
-       │                               │ personality_id│
-       ▼                               └──────────────┘
-┌─────────────┐    ┌─────────────┐    ┌─────────────┐
-│ Embedding   │    │ Personality │    │   Ritual    │
-│             │    │             │    │             │
-│ id (UUID)   │    │ id (UUID)   │    │ id (UUID)   │
-│ embedding   │◄───│ name        │    │ name        │
-│ memory_id   │    │ system_prompt│   │ description │
-└─────────────┘    │ user_id     │    │ content     │
- pgvector(1536)    └─────────────┘    │ hotkeys     │
-                                       │ user_id     │
-                   ┌─────────────┐    │ personality_id│
-                   │    Job      │    └─────────────┘
-                   │             │
-                   │ id (UUID)   │
-                   │ type        │
-                   │ status      │
-                   │ input/output│
-                   │ user_id     │
-                   │ chat_id     │
-                   └─────────────┘
-```
-
-### Vector Embeddings Architecture
-
-**Semantic search** using pgvector extension:
-
-```go
-// Memory entity with vector embeddings
-type Memory struct {
-    ID        uuid.UUID `json:"id"`
-    Content   string    `json:"content"`
-    UserID    uuid.UUID `json:"user_id"`
-    ChatID    *uuid.UUID `json:"chat_id,omitempty"`
-    CreatedAt time.Time `json:"created_at"`
-}
-
-// Embedding storage with pgvector
-func (Embedding) Fields() []ent.Field {
-    return []ent.Field{
-        field.UUID("id", uuid.UUID{}).Default(uuid.New),
-        field.Other("embedding", &pgvector.Vector{}).
-            SchemaType(map[string]string{
-                dialect.Postgres: "vector(1536)",
-            }),
-        field.UUID("memory_id", uuid.UUID{}),
-    }
-}
-
-// Semantic similarity search
-func (d *Datastore) GetRelatedMemories(ctx context.Context, userID, chatID uuid.UUID, embedding []float32, limit int) ([]*models.Memory, error) {
-    vector := pgvector.NewVector(embedding)
-    vectorStr := vector.String()
-    
-    // Use vector similarity search with pgvector
-    memories, err := d.dbClient.Memory.Query().
-        Where(
-            entmemory.HasOwnerWith(user.ID(userID)),
-            entmemory.Or(
-                entmemory.ScopeEQ(models.MemoryScopeGlobal),
-                entmemory.And(
-                    entmemory.ScopeEQ(models.MemoryScopeChat),
-                    entmemory.HasChatWith(entchat.ID(chatID)),
-                ),
-            ),
-        ).
-        Modify(func(s *sql.Selector) {
-            s.Join(sql.Table("embeddings")).On(
-                s.C("id"), sql.Table("embeddings").C("memory_id"),
-            )
-            s.Where(sql.ExprP(fmt.Sprintf("embedding <-> '%s' <= %f", vectorStr, MemoryRelevanceThreshold)))
-            s.OrderExpr(sql.Expr(fmt.Sprintf("embedding <-> '%s'", vectorStr)))
-        }).
-        Limit(limit).
-        All(ctx)
-        
-    return memories, err
-}
-```
+Memories and file chunks are stored as `vector(1536)` columns and searched in SQL with pgvector's L2 distance operator (`<->`), ordered by distance, up to a cut-off (`datastore.MemoryRelevanceThreshold` for memories).
+The same queries filter by owner, so a search never leaves the account.
 
 ## 🔌 API Architecture
 
-### RESTful Design Principles
-
-The API follows **REST conventions** with consistent resource naming:
+[`openapi.yaml`](openapi.yaml) is the full specification. Routes live under `/api` and follow REST conventions:
 
 ```
-GET    /api/chat                 # List chats
-POST   /api/chat                 # Create chat
-GET    /api/chat/{id}            # Get specific chat
-PUT    /api/chat/{id}            # Update chat
-DELETE /api/chat/{id}            # Delete chat
+GET    /api/chat                         # List chats
+POST   /api/chat                         # Create a chat
+GET    /api/chat/{id}                    # Get a chat
+PATCH  /api/chat/{id}                    # Update some of a chat's fields
+DELETE /api/chat/{id}                    # Delete a chat
 
-GET    /api/chat/{id}/message    # List messages in chat
-POST   /api/chat/{id}/message    # Send message to chat
-
-GET    /api/memory               # List memories
-GET    /api/memory/{id}          # Get specific memory
-DELETE /api/memory/{id}          # Delete memory
-
-GET    /api/personality          # List personalities
-POST   /api/personality          # Create personality
-GET    /api/personality/{id}     # Get specific personality
-PUT    /api/personality/{id}     # Update personality
-DELETE /api/personality/{id}     # Delete personality
+GET    /api/chat/{chatId}/chat-message   # List a chat's messages
+POST   /api/chat/{chatId}/chat-message   # Send a message
 ```
 
-### OpenAPI Specification
+The specification is also a build input: the end-to-end tests' types are generated from it, so a change to it needs `cd web/app && npm run sdk:generate`.
 
-**Comprehensive API documentation** using OpenAPI 3.0:
+Outside programs use the smaller webhook surface; see [`docs/integrations.md`](docs/integrations.md).
 
-```yaml
-paths:
-  /chat:
-    post:
-      summary: Create a new chat
-      description: Creates a new chat session for the authenticated user
-      tags: [Chat Management]
-      security:
-        - bearerAuth: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/CreateChatRequest'
-      responses:
-        '201':
-          description: Chat created successfully
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Chat'
-        '400':
-          description: Invalid request
-        '401':
-          description: Unauthorized
+## ⚙️ How a Reply Is Made
 
-components:
-  schemas:
-    Chat:
-      type: object
-      required: [id, name, user_id, created_at]
-      properties:
-        id:
-          type: string
-          format: uuid
-          description: Unique identifier for the chat
-        name:
-          type: string
-          maxLength: 255
-          description: Display name for the chat
-        model_id:
-          type: string
-          format: uuid
-          description: ID of the AI model used for this chat
-        personality_id:
-          type: string
-          format: uuid
-          description: ID of the personality profile for this chat
-```
+1. `POST /api/chat/{chatId}/chat-message` saves the user's message, creates a `Job` and answers `202 Accepted`.
+2. The agent (`internal/agent`) builds a provider-neutral `provider.ModelContext`: the system prompt, the checkpoint summary, recent history, relevant memories, attachments and the message.
+3. A provider adapter (`internal/agent/provider`) turns that into the vendor's request. The agent loop runs the tools the model calls and sends back their results until the model answers.
+4. Text is written to the job as it streams. The app polls the job (every two seconds by default) and shows the text and the tool calls so far.
+5. The reply is saved. When enough has been said since the last checkpoint, the agent extracts memories and summarizes the thread, so later turns can carry the summary instead of the full history.
 
-## 🔮 Rituals System
+Scheduled agent jobs run through the same agent, started by `internal/agentjobs/scheduler`. With several API instances, a Postgres advisory lock elects the one that runs it.
 
-### Reusable Prompt Templates
+## 🛠️ Tools
 
-**Rituals** provide a powerful mechanism for users to save and reuse prompt patterns with keyboard shortcuts:
+The tools the assistant can call are listed in one provider-neutral catalog, `internal/agent/tools/catalog.go`. They include:
 
-```go
-// Ritual entity
-type Ritual struct {
-    ID            uuid.UUID `json:"id"`
-    Name          string    `json:"name"`
-    Description   string    `json:"description"`
-    Content       string    `json:"content"`          // The prompt template
-    Hotkeys       string    `json:"hotkeys"`          // Keyboard shortcut
-    UserID        uuid.UUID `json:"user_id"`
-    PersonalityID uuid.UUID `json:"personality_id"`   // Optional personality binding
-    CreatedAt     time.Time `json:"created_at"`
-    UpdatedAt     time.Time `json:"updated_at"`
-}
+- **`find_context`** searches memories and files with the app's own pgvector index, and reads past conversations.
+- **`list`** browses models, personalities, skills, files, conversations, jobs and connectors.
+- **`generate_image`** uses OpenAI, Gemini, Z.ai or Qwen, whichever the user chose and has a key for.
+- **`web_search`** and **`fetch_page`** are the app's own when `PARALLEL_API_KEY` is set; otherwise models whose provider has a web search use that ([ADR 0x021](docs/adr/0x021-first-party-web-search.md)).
+- **Remote MCP servers** the user connects add their own tools.
 
-// Enrich message with ritual content
-func (a *Agent) EnrichUserMessageWithRituals(ctx context.Context, userID uuid.UUID, message *models.ChatMessage) (string, error) {
-    ritualIds := GetRitualIds(message.Rituals)
-    
-    rituals, err := a.ds.GetRitualsByIDs(ctx, userID, ritualIds)
-    if err != nil {
-        return message.Message, err
-    }
-    
-    // Append ritual content to message
-    message.Message += FormatRituals(rituals)
-    return message.Message, nil
-}
-```
+## 📎 File Attachments
 
-### Ritual Use Cases
-
-- **Code Review Templates** - "Review this code for security vulnerabilities and performance issues"
-- **Content Editing** - "Edit this text for clarity, grammar, and style"
-- **Email Writing** - "Write a professional email with [context]"
-- **Document Analysis** - "Summarize this document and extract key insights"
-- **Translation** - "Translate the following text to [language]"
-
-### Keyboard Shortcuts
-
-Users can invoke rituals via configurable hotkeys in the frontend, automatically injecting the ritual content into their message context.
-
-## 📎 File Attachment System
-
-### Comprehensive File Support
-
-The application supports **30+ file types** with intelligent handling:
-
-```go
-// File type detection and classification
-type FileTypeInfo struct {
-    ContentType   string  // MIME type
-    Extension     string  // File extension
-    VectorSupport bool    // Can be indexed for semantic search
-}
-
-var supportedTypes = []string{
-    // Documents
-    ".pdf", ".doc", ".docx", ".md", ".txt", ".tex",
-    
-    // Spreadsheets & Data
-    ".xlsx", ".csv", ".json", ".xml",
-    
-    // Code
-    ".py", ".js", ".ts", ".go", ".java", ".c", ".cpp", 
-    ".cs", ".rb", ".php", ".sh", ".html", ".css",
-    
-    // Images
-    ".png", ".jpg", ".jpeg", ".gif",
-    
-    // Archives
-    ".zip", ".tar", ".tgz",
-    
-    // Presentations
-    ".pptx"
-}
-```
-
-### File Processing Pipeline
+The accepted types (documents, spreadsheets, code, images, archives) are the `fileTypes` map in `internal/utils/fileutils.go`.
 
 Uploads are handled in `internal/handlers/handlerutils` (`ProcessUpload`, then `StoreChatAttachment` or the equivalent in the personality and gallery handlers):
 
@@ -631,655 +161,48 @@ Uploads are handled in `internal/handlers/handlerutils` (`ProcessUpload`, then `
 At inference time an image attachment's bytes are read back from the object store and sent inline in the message (a base64 block for Claude, a data URL for OpenAI and the Chat Completions vendors).
 The current turn's images go at full size. Prior turns replay only the 5 most recent images, as their thumbnails (ADR 0x038): every turn re-sends its history, and the provider SDKs' JSON encoding needs roughly ten times the request's image bytes in memory.
 
-### AI-Generated File Handling
+Images and files the assistant makes are saved to the object store as attachments too.
 
-The system automatically captures and stores files generated by AI:
+## 🔒 Security
 
-- **Image Generation** - generated images, saved to the object store
+- **Sign-in:** `POST /api/user/login` returns an access token (2 hours) and a refresh token (14 days), signed with `JWT_SECRET` and `JWT_REFRESH_SECRET`. `POST /api/user/refresh` exchanges the refresh token for a new pair. A build can link an external identity provider in front (`auth.ExternalAuthenticatorProvider`).
+- **Ownership:** datastore queries filter by the signed-in user. A record that belongs to someone else is answered the same way as one that does not exist.
+- **Secrets at rest:** passwords are bcrypt hashes. Provider keys, connector tokens and relay tokens are encrypted with `TOKEN_ENCRYPTION_SECRET`.
+- **Startup checks:** the server refuses to start when any of those three secrets is missing, too short or a known placeholder.
 
-```go
-func (a *Agent) saveMessageAttachments(ctx context.Context, userID, chatMessageID uuid.UUID, resp *responses.Response) error {
-    for _, output := range resp.Output {
-        switch output.Type {
-        case "image_generation_call":
-            a.saveImageAttachment(ctx, userID, chatMessageID, output.AsImageGenerationCall())
-        }
-    }
-    return nil
-}
-```
-
-## 🛠️ AI Tools Architecture
-
-### Tool Integration
-
-The AI assistant has access to multiple powerful tools provided by OpenAI:
-
-```go
-func getChatTools(userID, chatID, personalityID uuid.UUID, attachments []*models.FileAttachment) []responses.ToolUnionParam {
-    return []responses.ToolUnionParam{
-        // Web Search
-        {OfWebSearchPreview: &responses.WebSearchToolParam{
-            Type: "web_search_preview",
-        }},
-        
-        // Image Generation
-        {OfImageGeneration: &responses.ToolImageGenerationParam{
-            Type: "image_generation",
-        }},
-        
-        // Code Interpreter with attachments
-        {OfCodeInterpreter: &responses.ToolCodeInterpreterParam{
-            Container: responses.ToolCodeInterpreterContainerUnionParam{
-                OfCodeInterpreterContainerAuto: &responses.ToolCodeInterpreterContainerCodeInterpreterContainerAutoParam{
-                    Type:    "auto",
-                    FileIDs: attachmentIDs,  // User's uploaded files
-                },
-            },
-            Type: "code_interpreter",
-        }},
-        
-        // File Search with filters
-        {OfFileSearch: &responses.FileSearchToolParam{
-            VectorStoreIDs: []string{os.Getenv("VECTOR_STORE_ID")},
-            Filters:        buildFilters(userID, chatID, personalityID),
-            Type:           "file_search",
-        }},
-    }
-}
-```
-
-### Tool Capabilities
-
-**Web Search**
-- Real-time internet information retrieval
-- Current events, news, and facts
-- Research augmentation
-
-**Image Generation**
-- DALL-E integration for creating images
-- Automatic saving to chat messages
-- Base64 encoded for display
-
-**Code Interpreter**
-- Execute Python code in sandboxed environment
-- Analyze data from uploaded files
-- Generate visualizations and reports
-- Process CSV, Excel, and other data formats
-
-**File Search**
-- Vector similarity search across uploaded documents
-- Filtered by user, chat, or personality
-- Semantic retrieval of relevant information
-
-## ⚙️ Background Processing Architecture
-
-### Job System
-
-**Asynchronous processing** for AI operations using a job queue pattern:
-
-```go
-// Job entity for tracking background tasks
-type Job struct {
-    ID        uuid.UUID    `json:"id"`
-    Type      models.JobType `json:"type"`
-    Status    models.JobStatus `json:"status"`
-    Input     interface{}  `json:"input"`
-    Output    interface{}  `json:"output,omitempty"`
-    Error     *string      `json:"error,omitempty"`
-    UserID    uuid.UUID    `json:"user_id"`
-    ChatID    *uuid.UUID   `json:"chat_id,omitempty"`
-    CreatedAt time.Time    `json:"created_at"`
-    UpdatedAt time.Time    `json:"updated_at"`
-}
-
-// Job processing workflow
-func (ms *MessageService) SendMessage(chatID string, request SendMessageRequest) Observable<SendMessageResponse> {
-    return this.http.post<SendMessageResponse>(`${this.apiUrl}/${chatID}/message`, request).pipe(
-        tap(response => {
-            // Start polling the background job
-            this.jobService.pollJob(response.job_id, chatID).subscribe();
-        })
-    );
-}
-
-// Job polling service
-func (js *JobService) pollJob(jobID: string, chatID: string): Observable<Job> {
-    return timer(0, 2000).pipe(  // Poll every 2 seconds
-        switchMap(() => this.getJob(jobID)),
-        takeWhile(job => job.status === 'pending' || job.status === 'running', true),
-        tap(job => {
-            if (job.status === 'completed') {
-                // Update UI with results
-                this.messageService.loadMessages(chatID);
-            }
-        })
-    );
-}
-```
-
-### AI Agent Integration
-
-**AI processing** with OpenAI integration and memory augmentation:
-
-```go
-type Agent struct {
-    client     *openai.Client
-    datastore  AgentDatastore
-    logger     *zap.Logger
-}
-
-func (a *Agent) HandleUserMessage(ctx context.Context, userID, chatID uuid.UUID, message string) error {
-    // 1. Store user message
-    userMsg := &models.ChatMessage{
-        Message: message,
-        Origin:  models.MessageOriginUser,
-        ChatID:  chatID,
-    }
-    
-    // 2. Get relevant memories using semantic search
-    memories, err := a.getMemories(ctx, userID, chatID, message)
-    if err != nil {
-        a.logger.Error("failed to get memories", zap.Error(err))
-    }
-    
-    // 3. Build context with memory augmentation
-    messages := a.buildConversationContext(ctx, chatID, memories, message)
-    
-    // 4. Generate AI response
-    response, err := a.client.Chat.Completions.New(ctx, openai.ChatCompletionNewParams{
-        Messages: openai.F(messages),
-        Model:    openai.F(openai.ChatModelGPT4),
-    })
-    
-    // 5. Store assistant response
-    assistantMsg := &models.ChatMessage{
-        Message: response.Choices[0].Message.Content,
-        Origin:  models.MessageOriginAssistant,
-        ChatID:  chatID,
-    }
-    
-    // 6. Extract and store new memories
-    go a.extractMemories(ctx, userID, chatID, message, assistantMsg.Message)
-    
-    return nil
-}
-```
-
-## 🔒 Security Architecture
-
-### Authentication Flow
-
-**JWT-based authentication** with access and refresh tokens:
-
-```
-┌─────────────┐    POST /login    ┌─────────────┐
-│   Client    │ ──────────────► │   Server    │
-│             │                  │             │
-│             │ ◄────────────── │             │
-└─────────────┘  Access Token   └─────────────┘
-                 Refresh Token   
-                 
-┌─────────────┐  Authorization   ┌─────────────┐
-│   Client    │ ──────────────► │   Server    │
-│             │  Bearer <token>  │             │
-│             │ ◄────────────── │             │
-└─────────────┘   API Response  └─────────────┘
-
-┌─────────────┐ POST /refresh   ┌─────────────┐
-│   Client    │ ──────────────► │   Server    │
-│             │ Refresh Token   │             │
-│             │ ◄────────────── │             │
-└─────────────┘ New Access Token └─────────────┘
-```
-
-### Authorization Patterns
-
-**Role-based access control** with resource ownership:
-
-```go
-// Authorization middleware
-func (h *Handler) authorizeResourceAccess(userID, resourceOwnerID uuid.UUID) error {
-    if userID != resourceOwnerID {
-        return datastore.ErrUnauthorized
-    }
-    return nil
-}
-
-// Resource ownership enforcement
-func (d *Datastore) GetChat(ctx context.Context, userID, chatID uuid.UUID) (*models.Chat, error) {
-    chat, err := d.dbClient.Chat.Query().
-        Where(
-            entchat.ID(chatID),
-            entchat.HasOwnerWith(user.ID(userID)),  // Enforce ownership
-        ).
-        Only(ctx)
-    
-    if ent.IsNotFound(err) {
-        return nil, ErrChatNotFound
-    }
-    return toChatModel(chat), err
-}
-```
-
-### Data Protection
-
-**Sensitive data handling** and validation:
-
-```go
-// Password hashing with bcrypt
-func HashPassword(password string) (string, error) {
-    bytes, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
-    return string(bytes), err
-}
-
-// Input validation and sanitization
-func validateCreateChatRequest(req *models.CreateChatRequest) error {
-    if len(strings.TrimSpace(req.Name)) == 0 {
-        return errors.New("chat name is required")
-    }
-    if len(req.Name) > 255 {
-        return errors.New("chat name too long")
-    }
-    return nil
-}
-
-// Sensitive field marking in Ent
-field.String("password_hash").
-    Sensitive().        // Hide from queries/logs
-    NotEmpty()
-```
+To report a vulnerability, see [SECURITY.md](SECURITY.md).
 
 ## 🚀 Deployment Architecture
 
-### Multiple Deployment Models
-
-The application supports three deployment models:
-
-1. **Docker Compose** - Local development and simple deployments
-2. **Standalone Server** - Traditional VPS/bare metal deployment
-3. **Cloud containers** - Any container platform (ECS/Fargate, Cloud Run, Kubernetes)
-
-### Cloud Deployment
-
 The API ships as a standard container (see `Dockerfile`), so any container
-platform works: ECS/Fargate, Cloud Run, Kubernetes, Fly.io, or a plain VM
-running Docker Compose. A typical cloud topology is a load balancer in front
+platform works: ECS/Fargate, Cloud Run, Kubernetes, Fly.io, or a plain VM.
+A typical cloud topology is a load balancer in front
 of one or more API containers, a managed Postgres instance with the pgvector
 extension, object storage for file attachments (`S3_FILE_BUCKET`), and a CDN
-in front of the static frontend build.
+in front of the static frontend build. `web/app/Dockerfile` builds the frontend
+and serves it with nginx.
+
+`docker-compose.yml` is for local development.
 
 Infrastructure-as-code for the maintainers' hosted deployment lives outside
 this repository and is not required to run the app.
 
-### Environment Configuration
+Configuration is through environment variables, read in `internal/server/config.go` and by the packages that own them. `.env.example` describes them. The database is configured with `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD` and `DB_NAME`.
 
-**Environment-based configuration** for different deployment stages:
+## 🧪 Testing
 
-```go
-type Config struct {
-    Environment   string
-    Port         string
-    DatabaseURL  string
-    OpenAIAPIKey string
-    JWTSecret    string
-    RedisURL     string
-}
+- **Backend:** Go tests with `testify`, using stub stores or an in-memory SQLite database. `make test` runs them.
+- **Mock model:** `LLM_BACKEND=mock` serves replies from an in-process mock and blocks calls to model providers, so the whole stack can run without keys. `make mock-e2e` tests the backend that way.
+- **Frontend:** Vitest unit tests (`npm test` in `web/app`) and a Playwright suite ([`web/app/e2e/README.md`](web/app/e2e/README.md)).
 
-func LoadConfig() *Config {
-    return &Config{
-        Environment:   getEnv("ENV", "development"),
-        Port:         getEnv("SERVER_PORT", "8080"),
-        DatabaseURL:  mustGetEnv("DATABASE_URL"),
-        OpenAIAPIKey: mustGetEnv("OPENAI_API_KEY"),
-        JWTSecret:    mustGetEnv("JWT_SECRET"),
-        RedisURL:     getEnv("REDIS_URL", ""),
-    }
-}
-```
+The workflows in `.github/workflows/` run these on pull requests: `pr-validation.yml` for the backend, `frontend-pr-validation.yml` for the app and `e2e-mock.yml` for the Playwright suite on the mock model.
 
-### Container Architecture
+## 🧩 Where to Add Things
 
-**Docker containerization** for consistent deployments:
+1. **A tool:** its spec in `internal/agent/tools`, an entry in `catalog.go`, and its handler in `toolHandlers` (`internal/agent/processtoolcall.go`).
+2. **A file type:** the `fileTypes` map in `internal/utils/fileutils.go`.
+3. **An entity:** a schema in `ent/schema`, then `make generate`, then its queries in `internal/datastore`.
+4. **An API endpoint:** a handler under `internal/handlers`, and `openapi.yaml`.
+5. **A screen:** a folder in `web/app/src/app/features` and a route in `app.routes.ts`.
 
-```dockerfile
-# Multi-stage build for Go backend
-FROM golang:1.24-alpine AS builder
-WORKDIR /app
-COPY go.mod go.sum ./
-RUN go mod download
-COPY . .
-RUN CGO_ENABLED=0 GOOS=linux go build -o main ./cmd/api-server
-
-FROM alpine:latest
-RUN apk --no-cache add ca-certificates
-WORKDIR /root/
-COPY --from=builder /app/main .
-EXPOSE 8080
-CMD ["./main"]
-
-# Angular frontend container
-FROM node:20-alpine AS angular-builder
-WORKDIR /app
-COPY package*.json ./
-RUN npm ci
-COPY . .
-RUN npm run build --prod
-
-FROM nginx:alpine
-COPY --from=angular-builder /app/dist /usr/share/nginx/html
-EXPOSE 80
-```
-
-### Database Migrations
-
-**Automated database migrations** using Ent:
-
-```go
-// Migration strategy
-func runMigrations(client *ent.Client) error {
-    ctx := context.Background()
-    
-    // Create migration files
-    err := client.Schema.WriteTo(ctx, os.Stdout)
-    if err != nil {
-        return fmt.Errorf("failed to write schema: %w", err)
-    }
-    
-    // Apply migrations
-    err = client.Schema.Create(ctx)
-    if err != nil {
-        return fmt.Errorf("failed to create schema: %w", err)
-    }
-    
-    return nil
-}
-```
-
-## 📊 Performance Considerations
-
-### Database Optimization
-
-**Query optimization** and indexing strategies:
-
-```go
-// Composite indexes for common queries
-func (Chat) Indexes() []ent.Index {
-    return []ent.Index{
-        index.Fields("user_id", "created_at"),        // List user chats by date
-        index.Fields("user_id", "last_message_time"), // Recent chats first
-        index.Fields("model_id"),                     // Filter by model
-        index.Fields("personality_id"),               // Filter by personality
-    }
-}
-
-// Optimized queries with proper joins
-func (d *Datastore) ListChats(ctx context.Context, userID uuid.UUID) ([]*models.Chat, error) {
-    return d.dbClient.Chat.Query().
-        Where(entchat.HasOwnerWith(user.ID(userID))).
-        WithModel().          // Preload model relationship
-        WithPersonality().    // Preload personality relationship  
-        Order(ent.Desc(entchat.FieldLastMessageTime)).
-        All(ctx)
-}
-```
-
-### Caching Strategy
-
-**Memory and Redis caching** for frequently accessed data:
-
-```go
-// In-memory caching for models
-type ModelCache struct {
-    models []models.Model
-    mutex  sync.RWMutex
-    ttl    time.Duration
-}
-
-func (mc *ModelCache) GetModels() []models.Model {
-    mc.mutex.RLock()
-    defer mc.mutex.RUnlock()
-    return mc.models
-}
-
-// Redis caching for user sessions
-func (a *AuthService) CacheUserSession(userID uuid.UUID, sessionData interface{}) error {
-    key := fmt.Sprintf("session:%s", userID)
-    return a.redis.Set(key, sessionData, time.Hour*24).Err()
-}
-```
-
-### Frontend Performance
-
-**Angular optimization** strategies:
-
-```typescript
-// OnPush change detection for performance
-@Component({
-  changeDetection: ChangeDetectionStrategy.OnPush,
-  // ...
-})
-export class ChatPageComponent {
-  readonly session = inject(ChatSessionService);
-  readonly groups = computed(() => groupMessages(this.session.messages()));
-}
-
-// Lazy loading for feature modules
-const routes: Routes = [
-  {
-    path: 'memories',
-    loadComponent: () => import('./features/memory/memories-page.component')
-      .then(m => m.MemoriesPageComponent)
-  }
-];
-```
-
-## 🧪 Testing Architecture
-
-### Backend Testing
-
-**Unit and integration testing** strategies:
-
-```go
-// Unit tests with mocks
-func TestHandler_CreateChat(t *testing.T) {
-    mockStore := &MockDatastore{}
-    mockLogger := zap.NewNop()
-    handler := NewHandler(mockStore, mockLogger)
-    
-    // Setup mock expectations
-    mockStore.On("CreateChat", mock.Anything, mock.Anything, mock.Anything).
-        Return(&models.Chat{ID: uuid.New(), Name: "Test Chat"}, nil)
-    
-    // Test the handler
-    req := httptest.NewRequest("POST", "/chat", strings.NewReader(`{"name":"Test Chat"}`))
-    w := httptest.NewRecorder()
-    
-    handler.CreateChat(w, req)
-    
-    assert.Equal(t, http.StatusCreated, w.Code)
-    mockStore.AssertExpectations(t)
-}
-
-// Integration tests with test database
-func TestIntegration_ChatWorkflow(t *testing.T) {
-    client := enttest.Open(t, "sqlite3", "file:ent?mode=memory&cache=shared&_fk=1")
-    defer client.Close()
-    
-    // Test full workflow
-    ctx := context.Background()
-    
-    // Create user
-    user := client.User.Create().
-        SetUsername("testuser").
-        SetEmail("test@example.com").
-        SaveX(ctx)
-    
-    // Create chat
-    chat := client.Chat.Create().
-        SetName("Test Chat").
-        SetOwner(user).
-        SaveX(ctx)
-    
-    assert.Equal(t, "Test Chat", chat.Name)
-    assert.Equal(t, user.ID, chat.Edges.Owner.ID)
-}
-```
-
-### Frontend Testing
-
-**Angular testing** with TestBed and mocks:
-
-```typescript
-describe('ChatPageComponent', () => {
-  let component: ChatPageComponent;
-  let fixture: ComponentFixture<ChatPageComponent>;
-  let mockChatService: { listChats: Mock; createChat: Mock };
-
-  beforeEach(async () => {
-    const chatServiceSpy = { listChats: vi.fn(), createChat: vi.fn() };
-
-    await TestBed.configureTestingModule({
-      imports: [ChatPageComponent],
-      providers: [
-        { provide: ChatService, useValue: chatServiceSpy }
-      ]
-    }).compileComponents();
-
-    mockChatService = TestBed.inject(ChatService) as unknown as { listChats: Mock; createChat: Mock };
-  });
-
-  it('should create chat', () => {
-    mockChatService.createChat.mockReturnValue(of({ id: '1', name: 'Test Chat' }));
-
-    component.startConversation();
-    
-    expect(mockChatService.createChat).toHaveBeenCalled();
-  });
-});
-```
-
-## 🔄 Development Workflow
-
-### Code Generation
-
-**Automated code generation** using Ent:
-
-```bash
-# Generate database code
-go generate ./ent
-
-# Generate OpenAPI client
-openapi-generator generate -i openapi.yaml -g typescript-angular -o ./web/src/app/generated
-```
-
-### Build Pipeline
-
-**Continuous integration** workflow:
-
-```yaml
-# .github/workflows/ci.yml
-name: CI Pipeline
-on: [push, pull_request]
-
-jobs:
-  backend:
-    runs-on: ubuntu-latest
-    services:
-      postgres:
-        image: pgvector/pgvector:pg16
-        env:
-          POSTGRES_PASSWORD: postgres
-    steps:
-      - uses: actions/checkout@v3
-      - uses: actions/setup-go@v3
-        with:
-          go-version: 1.24
-      - run: go mod download
-      - run: go test ./...
-      - run: go build ./cmd/api-server
-  
-  frontend:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v3
-      - uses: actions/setup-node@v3
-        with:
-          node-version: 20
-      - run: cd web/app && npm ci
-      - run: cd web/app && npm test
-      - run: cd web/app && npm run build
-```
-
----
-
-## 📊 Architecture Summary
-
-This architecture supports **scalability**, **maintainability**, and **extensibility** while following industry best practices for full-stack application development.
-
-### Key Architectural Decisions
-
-✅ **Clean Architecture** - Clear separation between HTTP, Service, and Data layers  
-✅ **Repository Pattern** - Abstract data access for testability  
-✅ **Dependency Injection** - Loosely coupled components  
-✅ **JWT Authentication** - Stateless, scalable auth with refresh tokens  
-✅ **PostgreSQL + pgvector** - Powerful relational database with vector similarity search  
-✅ **OpenAI Integration** - Multiple AI tools (web search, code interpreter, image generation, file search)  
-✅ **File Management** - Comprehensive support for 30+ file types with vector indexing  
-✅ **Rituals System** - Reusable prompt templates with keyboard shortcuts  
-✅ **Background Jobs** - Asynchronous AI processing with status tracking  
-✅ **Multi-Deployment** - Docker or standalone
-✅ **CI/CD Pipelines** - Three independent pipelines with OIDC authentication  
-✅ **Version Management** - Immutable image versions with instant rollback  
-
-### Technology Highlights
-
-**Backend:** Go 1.24.6 • Gorilla Mux • Ent ORM • OpenAI SDK • Zap Logging  
-**Frontend:** Angular 20 • TypeScript 5.8 • Tailwind CSS 4 • RxJS 7.8  
-**Database:** PostgreSQL 16 + pgvector extension for vector similarity  
-**Infrastructure:** Docker • PostgreSQL 16 + pgvector • S3-compatible object storage  
-**DevOps:** GitHub Actions • Docker Compose  
-
-### Architecture Benefits
-
-**For Developers:**
-- Fast iteration with hot reload (frontend) and quick builds (backend)
-- Comprehensive testing support (unit, integration, frontend)
-- Type safety across the stack (Go + TypeScript)
-- Clear code organization and patterns
-- Extensive documentation (ADRs, architecture docs, OpenAPI spec)
-
-**For Operations:**
-- Multiple deployment options (Docker, standalone)
-- Instant rollback capability 
-- Infrastructure as Code with Terraform
-- Automated CI/CD with three independent pipelines
-- No secrets in GitHub (OIDC authentication)
-- Comprehensive logging and monitoring hooks
-
-**For Users:**
-- Fast, responsive UI with Angular 20
-- Rich AI capabilities (chat, file analysis, code execution, image generation)
-- Semantic memory with intelligent recall
-- Custom personalities and reusable rituals
-- File upload and management (30+ types)
-- Secure authentication with JWT
-
-### Extensibility Points
-
-The architecture is designed for easy extension:
-
-1. **New AI Tools** - Add to `getChatTools()` function
-2. **New File Types** - Extend `fileTypes` map in `fileutils`
-3. **New Entities** - Add Ent schema and generate ORM code
-4. **New API Endpoints** - Follow handler pattern in `internal/handlers`
-5. **New Frontend Features** - Add feature module in `src/app/features`
-6. **New Deployment Targets** - Application auto-detects environment
-
----
-
-**Built with ❤️ following modern software engineering practices**
-
-For more details:
-- See `docs/ARCHITECTURE_SUMMARY.md` for the system architecture summary
-- See `openapi.yaml` for complete API specification
+[`AGENTS.md`](AGENTS.md) has the commands and conventions for each.

@@ -1,17 +1,9 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input, output, signal } from '@angular/core';
 
-import {
-  AgentJobParameter,
-  AgentJobParameterValues,
-} from '../../../../core/models/agent-job.model';
+import { AgentJobParameter, AgentJobParameterValues } from '../../../../core/models/agent-job.model';
 import { ConfirmationService } from '../../../../core/services/confirmation.service';
 import { HelpHintComponent } from '../../../../shared/ui/help-hint/help-hint.component';
-import {
-  analyzeParameters,
-  hasParameterErrors,
-  promptPlaceholders,
-  renamePlaceholder,
-} from '../../helpers/job-params.helpers';
+import { analyzeParameters, hasParameterErrors, promptPlaceholders, renamePlaceholder } from '../../helpers/job-params.helpers';
 import { JobParametersBuilderComponent, ParameterRename } from './job-parameters-builder.component';
 import { JobParametersFormComponent } from './job-parameters-form.component';
 

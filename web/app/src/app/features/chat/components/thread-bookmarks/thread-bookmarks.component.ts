@@ -41,8 +41,8 @@ import { TooltipDirective } from '../../../../shared/ui/tooltip/tooltip.directiv
             <div class="tb__head">
               <span>Bookmarks · {{ bookmarks().length }}</span>
               <ui-help-hint label="What are bookmarks?" heading="Bookmarks" align="end">
-                Messages you've bookmarked in this thread. Pick one to jump to it. The personality can also look up
-                your bookmarks when you ask about them.
+                Messages you've bookmarked in this thread. Pick one to jump to it. The personality can also look up your bookmarks when you
+                ask about them.
               </ui-help-hint>
             </div>
             <ul class="tb__list">
@@ -88,126 +88,164 @@ import { TooltipDirective } from '../../../../shared/ui/tooltip/tooltip.directiv
       </div>
     }
   `,
-  styles: [`
-    .tb { position: relative; display: inline-flex; }
+  styles: [
+    `
+      .tb {
+        position: relative;
+        display: inline-flex;
+      }
 
-    .tb__btn {
-      align-items: center;
-      background: transparent;
-      border: 1px solid color-mix(in srgb, var(--bookmark-edge) 55%, var(--color-border-base));
-      border-radius: 0.5rem;
-      color: var(--color-text-secondary);
-      cursor: pointer;
-      display: inline-flex;
-      font-size: 0.7rem;
-      font-weight: 700;
-      gap: 0.25rem;
-      padding: 0.25rem 0.45rem;
-    }
-    .tb__btn ui-bookmark-icon { color: var(--bookmark-gold); }
-    .tb__btn--open,
-    .tb__btn:hover { background: color-mix(in srgb, var(--bookmark-gold) 14%, transparent); }
+      .tb__btn {
+        align-items: center;
+        background: transparent;
+        border: 1px solid color-mix(in srgb, var(--bookmark-edge) 55%, var(--color-border-base));
+        border-radius: 0.5rem;
+        color: var(--color-text-secondary);
+        cursor: pointer;
+        display: inline-flex;
+        font-size: 0.7rem;
+        font-weight: 700;
+        gap: 0.25rem;
+        padding: 0.25rem 0.45rem;
+      }
+      .tb__btn ui-bookmark-icon {
+        color: var(--bookmark-gold);
+      }
+      .tb__btn--open,
+      .tb__btn:hover {
+        background: color-mix(in srgb, var(--bookmark-gold) 14%, transparent);
+      }
 
-    .tb__backdrop { inset: 0; position: fixed; z-index: 40; }
+      .tb__backdrop {
+        inset: 0;
+        position: fixed;
+        z-index: 40;
+      }
 
-    .tb__panel {
-      background: var(--color-surface-elevated);
-      border: 1px solid var(--color-border-base);
-      border-radius: 0.6rem;
-      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.28);
-      max-height: min(60vh, 24rem);
-      overflow-y: auto;
-      position: absolute;
-      right: 0;
-      top: calc(100% + 0.35rem);
-      width: min(20rem, 80vw);
-      z-index: 41;
-    }
+      .tb__panel {
+        background: var(--color-surface-elevated);
+        border: 1px solid var(--color-border-base);
+        border-radius: 0.6rem;
+        box-shadow: 0 12px 32px rgba(0, 0, 0, 0.28);
+        max-height: min(60vh, 24rem);
+        overflow-y: auto;
+        position: absolute;
+        right: 0;
+        top: calc(100% + 0.35rem);
+        width: min(20rem, 80vw);
+        z-index: 41;
+      }
 
-    .tb__head {
-      align-items: center;
-      color: var(--color-text-muted);
-      display: flex;
-      justify-content: space-between;
-      font-size: 0.625rem;
-      font-weight: 700;
-      letter-spacing: 0.06em;
-      padding: 0.55rem 0.75rem 0.35rem;
-      text-transform: uppercase;
-    }
+      .tb__head {
+        align-items: center;
+        color: var(--color-text-muted);
+        display: flex;
+        justify-content: space-between;
+        font-size: 0.625rem;
+        font-weight: 700;
+        letter-spacing: 0.06em;
+        padding: 0.55rem 0.75rem 0.35rem;
+        text-transform: uppercase;
+      }
 
-    .tb__list { display: grid; list-style: none; margin: 0; padding: 0 0.35rem 0.35rem; }
+      .tb__list {
+        display: grid;
+        list-style: none;
+        margin: 0;
+        padding: 0 0.35rem 0.35rem;
+      }
 
-    .tb__row { align-items: center; display: flex; gap: 0.15rem; }
+      .tb__row {
+        align-items: center;
+        display: flex;
+        gap: 0.15rem;
+      }
 
-    .tb__item {
-      align-items: center;
-      background: transparent;
-      border: 0;
-      border-radius: 0.45rem;
-      cursor: pointer;
-      display: grid;
-      flex: 1 1 auto;
-      gap: 0.5rem;
-      grid-template-columns: auto minmax(0, 1fr) auto;
-      min-width: 0;
-      padding: 0.4rem 0.4rem;
-      text-align: left;
-    }
-    .tb__item:hover { background: color-mix(in srgb, var(--color-accent) 12%, transparent); }
-    .tb__item--pending .tb__snippet { color: var(--color-text-muted); text-decoration: line-through; }
-    .tb__item--pending { opacity: 0.6; }
+      .tb__item {
+        align-items: center;
+        background: transparent;
+        border: 0;
+        border-radius: 0.45rem;
+        cursor: pointer;
+        display: grid;
+        flex: 1 1 auto;
+        gap: 0.5rem;
+        grid-template-columns: auto minmax(0, 1fr) auto;
+        min-width: 0;
+        padding: 0.4rem 0.4rem;
+        text-align: left;
+      }
+      .tb__item:hover {
+        background: color-mix(in srgb, var(--color-accent) 12%, transparent);
+      }
+      .tb__item--pending .tb__snippet {
+        color: var(--color-text-muted);
+        text-decoration: line-through;
+      }
+      .tb__item--pending {
+        opacity: 0.6;
+      }
 
-    .tb__remove {
-      align-items: center;
-      background: transparent;
-      border: 0;
-      border-radius: 0.45rem;
-      color: var(--bookmark-gold);
-      cursor: pointer;
-      display: inline-flex;
-      flex: 0 0 auto;
-      justify-content: center;
-      opacity: 0.7;
-      padding: 0.35rem;
-    }
-    .tb__remove:hover,
-    .tb__remove:focus-visible {
-      background: color-mix(in srgb, var(--bookmark-gold) 16%, transparent);
-      opacity: 1;
-    }
-    /* Marked for removal: hollow icon, muted, so it reads as "will be removed" but is still here. */
-    .tb__remove--pending { color: var(--color-text-muted); opacity: 1; }
+      .tb__remove {
+        align-items: center;
+        background: transparent;
+        border: 0;
+        border-radius: 0.45rem;
+        color: var(--bookmark-gold);
+        cursor: pointer;
+        display: inline-flex;
+        flex: 0 0 auto;
+        justify-content: center;
+        opacity: 0.7;
+        padding: 0.35rem;
+      }
+      .tb__remove:hover,
+      .tb__remove:focus-visible {
+        background: color-mix(in srgb, var(--bookmark-gold) 16%, transparent);
+        opacity: 1;
+      }
+      /* Marked for removal: hollow icon, muted, so it reads as "will be removed" but is still here. */
+      .tb__remove--pending {
+        color: var(--color-text-muted);
+        opacity: 1;
+      }
 
-    .tb__hint {
-      color: var(--color-text-muted);
-      font-size: 0.625rem;
-      line-height: 1.3;
-      margin: 0;
-      padding: 0.35rem 0.75rem 0.15rem;
-    }
+      .tb__hint {
+        color: var(--color-text-muted);
+        font-size: 0.625rem;
+        line-height: 1.3;
+        margin: 0;
+        padding: 0.35rem 0.75rem 0.15rem;
+      }
 
-    .tb__badge {
-      background: color-mix(in srgb, var(--color-accent) 55%, var(--color-surface-base));
-      border-radius: 999px;
-      color: #fff;
-      font-size: 0.55rem;
-      font-weight: 700;
-      letter-spacing: 0.03em;
-      padding: 0.05rem 0.35rem;
-      text-transform: uppercase;
-    }
-    .tb__badge--assistant { background: color-mix(in srgb, var(--bookmark-gold) 78%, var(--color-surface-base)); }
+      .tb__badge {
+        background: color-mix(in srgb, var(--color-accent) 55%, var(--color-surface-base));
+        border-radius: 999px;
+        color: #fff;
+        font-size: 0.55rem;
+        font-weight: 700;
+        letter-spacing: 0.03em;
+        padding: 0.05rem 0.35rem;
+        text-transform: uppercase;
+      }
+      .tb__badge--assistant {
+        background: color-mix(in srgb, var(--bookmark-gold) 78%, var(--color-surface-base));
+      }
 
-    .tb__snippet {
-      color: var(--color-text-primary);
-      font-size: 0.78rem;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-    }
-    .tb__time { color: var(--color-text-muted); font-size: 0.65rem; white-space: nowrap; }
-  `],
+      .tb__snippet {
+        color: var(--color-text-primary);
+        font-size: 0.78rem;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .tb__time {
+        color: var(--color-text-muted);
+        font-size: 0.65rem;
+        white-space: nowrap;
+      }
+    `,
+  ],
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class ThreadBookmarksComponent {

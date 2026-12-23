@@ -28,7 +28,18 @@ function message(id: string, origin: 'User' | 'Assistant', sentAt: string, toolO
     origin,
     sent_at: sentAt,
     tool_calls: toolOutput
-      ? [{ id: `tc-${id}`, chat_message_id: id, tool_name: 'generate_expressions', tool_input: '{}', tool_output: toolOutput, tool_error: '', created_at: sentAt, updated_at: sentAt }]
+      ? [
+          {
+            id: `tc-${id}`,
+            chat_message_id: id,
+            tool_name: 'generate_expressions',
+            tool_input: '{}',
+            tool_output: toolOutput,
+            tool_error: '',
+            created_at: sentAt,
+            updated_at: sentAt,
+          },
+        ]
       : undefined,
   } as ChatMessage;
 }
@@ -47,9 +58,21 @@ describe('expression run helpers', () => {
   });
 
   it('knows which runs a saved or live tool call already shows', () => {
-    const saved = message('a1', 'Assistant', '2026-12-03T10:01:00Z', JSON.stringify({ status: 'ready', personality_id: 'p-1', job_id: 'j1' }));
+    const saved = message(
+      'a1',
+      'Assistant',
+      '2026-12-03T10:01:00Z',
+      JSON.stringify({ status: 'ready', personality_id: 'p-1', job_id: 'j1' }),
+    );
     const live: ChatTurnToolCall[] = [
-      { id: 'x', name: 'generate_expressions', status: 'complete', output: JSON.stringify({ status: 'pending', personality_id: 'p-1', job_id: 'j2' }), round: 0, started_at: '' },
+      {
+        id: 'x',
+        name: 'generate_expressions',
+        status: 'complete',
+        output: JSON.stringify({ status: 'pending', personality_id: 'p-1', job_id: 'j2' }),
+        round: 0,
+        started_at: '',
+      },
       { id: 'y', name: 'generate_expressions', status: 'running', round: 0, started_at: '' },
       { id: 'z', name: 'list', status: 'complete', output: JSON.stringify({ job_id: 'j3' }), round: 0, started_at: '' },
     ];

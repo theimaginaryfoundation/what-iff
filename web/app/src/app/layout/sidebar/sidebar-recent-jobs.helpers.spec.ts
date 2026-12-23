@@ -3,8 +3,17 @@ import { SIDEBAR_RECENT_JOBS_LIMIT, pickRecentJobs, toSidebarJobRow } from './si
 
 function job(id: string, over: Partial<AgentJob> = {}): AgentJob {
   return {
-    id, user_id: 'u', prompt: 'p', schedule_input: 'daily', schedule_type: 'cron', timezone: 'UTC',
-    status: 'active', run_count: 0, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z', ...over,
+    id,
+    user_id: 'u',
+    prompt: 'p',
+    schedule_input: 'daily',
+    schedule_type: 'cron',
+    timezone: 'UTC',
+    status: 'active',
+    run_count: 0,
+    created_at: '2026-01-01T00:00:00Z',
+    updated_at: '2026-01-01T00:00:00Z',
+    ...over,
   };
 }
 

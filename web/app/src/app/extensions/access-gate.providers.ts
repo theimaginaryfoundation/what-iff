@@ -9,6 +9,4 @@ import { AccessGate, NoopAccessGate } from '../core/services/access-gate';
  * available. Another build replaces this file to bind an implementation that
  * restricts access. `app.config.ts` spreads these into the application config.
  */
-export const accessGateProviders: Provider[] = [
-  { provide: AccessGate, useClass: NoopAccessGate },
-];
+export const accessGateProviders: Provider[] = [{ provide: AccessGate, useClass: NoopAccessGate }];

@@ -66,10 +66,11 @@ func (h *Handler) ImportCharacterCard(w http.ResponseWriter, r *http.Request) {
 	isFirstPersonality := h.hasNoPersonalities(r.Context(), userID)
 
 	created, err := h.ds.CreatePersonality(r.Context(), userID, models.Personality{
-		Name:          h.uniquePersonalityName(r.Context(), userID, imported.Name),
-		SystemPrompt:  imported.SystemPrompt,
-		ImageStyle:    "auto",
-		CharacterCard: &models.PersonalityCard{Data: imported.Data, OmittedFields: imported.OmittedFields},
+		Name:               h.uniquePersonalityName(r.Context(), userID, imported.Name),
+		SystemPrompt:       imported.SystemPrompt,
+		ImageStyle:         "auto",
+		ExpressionsEnabled: true,
+		CharacterCard:      &models.PersonalityCard{Data: imported.Data, OmittedFields: imported.OmittedFields},
 	})
 	if err != nil {
 		h.logger.Error("failed to import character card",

@@ -106,8 +106,7 @@ const EDITABLE_KINDS: Record<string, ChartKind | undefined> = {
   scatterChart: 'scatter',
   radarChart: 'radar',
 };
-const GROUP_NAME =
-  /^(area|area3D|line|line3D|stock|radar|scatter|pie|pie3D|doughnut|bar|bar3D|ofPie|surface|surface3D|bubble)Chart$/;
+const GROUP_NAME = /^(area|area3D|line|line3D|stock|radar|scatter|pie|pie3D|doughnut|bar|bar3D|ofPie|surface|surface3D|bubble)Chart$/;
 
 export const NOT_EDITABLE_NOTICE = '3D and combination charts are kept but not editable here';
 export const KEPT_FEATURES_NOTICE = 'Trendlines and error bars are kept but not editable here';
@@ -136,12 +135,21 @@ export function chartSpecFromXml(doc: Document, ctx: SpecContext): ChartSpec | n
   else if (/3D/.test(group.localName)) limits.push('A 3D chart');
   else if (!known) limits.push('This kind of chart');
   const editable = limits.length === 0 && !!known;
-  const kind: ChartKind = known ?? (/^pie|ofPie/.test(group.localName) ? 'pie' : /^line/.test(group.localName) ? 'line' : /^area/.test(group.localName) ? 'area' : 'column');
+  const kind: ChartKind =
+    known ??
+    (/^pie|ofPie/.test(group.localName)
+      ? 'pie'
+      : /^line/.test(group.localName)
+        ? 'line'
+        : /^area/.test(group.localName)
+          ? 'area'
+          : 'column');
   const barDir = child(group, C, 'barDir')?.getAttribute('val');
   const rawGrouping = child(group, C, 'grouping')?.getAttribute('val');
   const series = children(group, C, 'ser').map((ser, i) => seriesFromXml(ser, i, ctx.theme, kind));
   if (!series.length) return null;
-  if (groups.some(g => children(g, C, 'ser').some(s => child(s, C, 'trendline') || child(s, C, 'errBars')))) limits.push('Trendlines and error bars');
+  if (groups.some(g => children(g, C, 'ser').some(s => child(s, C, 'trendline') || child(s, C, 'errBars'))))
+    limits.push('Trendlines and error bars');
   const { category, value } = axisTitles(plotArea);
   const legendPos = child(child(chart, C, 'legend'), C, 'legendPos')?.getAttribute('val') as LegendPosition | undefined;
   return {
@@ -207,7 +215,22 @@ function seriesColor(ser: Element, theme: ExcelThemeColors, kind: ChartKind): st
   return (scheme && theme.scheme[SCHEME[scheme]]) || null;
 }
 
-const SCHEME: Record<string, number> = { dk1: 0, tx1: 0, lt1: 1, bg1: 1, dk2: 2, tx2: 2, lt2: 3, bg2: 3, accent1: 4, accent2: 5, accent3: 6, accent4: 7, accent5: 8, accent6: 9 };
+const SCHEME: Record<string, number> = {
+  dk1: 0,
+  tx1: 0,
+  lt1: 1,
+  bg1: 1,
+  dk2: 2,
+  tx2: 2,
+  lt2: 3,
+  bg2: 3,
+  accent1: 4,
+  accent2: 5,
+  accent3: 6,
+  accent4: 7,
+  accent5: 8,
+  accent6: 9,
+};
 
 function titleText(holder: Element | null): string {
   const title = child(holder, C, 'title');
@@ -280,7 +303,9 @@ function label(value: GridValue): string {
 /** What each series draws right now: live cells where they can be read, the part's caches elsewhere. */
 export function liveSeries(spec: ChartSpec, grid: GridReader): LiveSeries[] {
   return spec.series.map(series => {
-    const name = series.nameRef?.cells ? label(readVector(grid, series.nameRef.cells, false)[0] ?? null) : (series.nameLiteral ?? series.cached.name);
+    const name = series.nameRef?.cells
+      ? label(readVector(grid, series.nameRef.cells, false)[0] ?? null)
+      : (series.nameLiteral ?? series.cached.name);
     const rawValues = series.values?.cells ? readVector(grid, series.values.cells, spec.visibleOnly) : null;
     const values = rawValues ? rawValues.map(v => (typeof v === 'number' ? v : null)) : series.cached.values;
     const rawLabels = series.categories?.cells ? readVector(grid, series.categories.cells, spec.visibleOnly) : null;
@@ -309,7 +334,10 @@ export function sameAsCached(spec: ChartSpec, live: readonly LiveSeries[]): bool
 }
 
 function sameNumbers(a: readonly (number | null)[], b: readonly (number | null)[]): boolean {
-  return a.length === b.length && a.every((v, i) => v === b[i] || (v !== null && b[i] !== null && Math.abs(v - (b[i] as number)) <= 1e-9 * Math.max(1, Math.abs(v))));
+  return (
+    a.length === b.length &&
+    a.every((v, i) => v === b[i] || (v !== null && b[i] !== null && Math.abs(v - (b[i] as number)) <= 1e-9 * Math.max(1, Math.abs(v))))
+  );
 }
 
 function sameLabels(a: readonly string[], b: readonly string[]): boolean {
@@ -362,12 +390,20 @@ export function specFromSelection(id: string, grid: GridReader, sheet: string, r
   const isText = (v: GridValue | undefined) => typeof v === 'string' && v !== '';
   const headerRow = rows > 1 && cells[0].slice(columns > 1 ? 1 : 0).some(isText);
   const firstData = headerRow ? 1 : 0;
-  const hasLabels = columns > 1 && cells.slice(firstData).every(r => typeof r[0] !== 'number' || r[0] === null) && cells.slice(firstData).some(r => isText(r[0]));
+  const hasLabels =
+    columns > 1 &&
+    cells.slice(firstData).every(r => typeof r[0] !== 'number' || r[0] === null) &&
+    cells.slice(firstData).some(r => isText(r[0]));
   const firstValue = hasLabels ? 1 : 0;
   if (firstValue >= columns || firstData >= rows) return null;
   const at = (startRow: number, endRow: number, column: number): CellsRef => ({
     sheet,
-    range: { startRow: range.startRow + startRow, endRow: range.startRow + endRow, startColumn: range.startColumn + column, endColumn: range.startColumn + column },
+    range: {
+      startRow: range.startRow + startRow,
+      endRow: range.startRow + endRow,
+      startColumn: range.startColumn + column,
+      endColumn: range.startColumn + column,
+    },
   });
   const series: ChartSeriesSpec[] = [];
   for (let c = firstValue; c < columns; c++) {
@@ -397,7 +433,10 @@ export function specFromSelection(id: string, grid: GridReader, sheet: string, r
     limits: [],
     sourcePath: null,
     visibleOnly: true,
-    anchor: { from: { col: column, colOff: 0, row: range.startRow, rowOff: 0 }, to: { col: column + 7, colOff: 0, row: range.startRow + 15, rowOff: 0 } },
+    anchor: {
+      from: { col: column, colOff: 0, row: range.startRow, rowOff: 0 },
+      to: { col: column + 7, colOff: 0, row: range.startRow + 15, rowOff: 0 },
+    },
   };
 }
 

@@ -62,7 +62,13 @@ describe('PersonalityCardService', () => {
     expect(req.request.headers.get('Content-Type')).toBe('application/json');
     req.flush({ personality: PERSONALITY, lore_files: [], warnings: ['careful'] } satisfies PersonalityCardImportResult);
 
-    expect(await outcome).toEqual({ personality: PERSONALITY, warnings: ['careful'], coverFailed: false, attachedLoreFiles: 0, failedLoreFiles: [] });
+    expect(await outcome).toEqual({
+      personality: PERSONALITY,
+      warnings: ['careful'],
+      coverFailed: false,
+      attachedLoreFiles: 0,
+      failedLoreFiles: [],
+    });
   });
 
   it('uploads each lore file to the new personality, keywords as the description', async () => {

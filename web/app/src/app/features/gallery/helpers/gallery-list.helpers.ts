@@ -28,7 +28,10 @@ export function describeBulkDelete(deleted: number, failedNames: readonly string
   if (failedNames.length === 0) {
     return `Deleted ${deleted} ${noun(deleted)}.`;
   }
-  const shown = failedNames.slice(0, 3).map(name => `“${name}”`).join(', ');
+  const shown = failedNames
+    .slice(0, 3)
+    .map(name => `“${name}”`)
+    .join(', ');
   const more = failedNames.length > 3 ? ` and ${failedNames.length - 3} more` : '';
   return `Deleted ${deleted} of ${total} ${noun(total)}. Could not delete ${shown}${more}; they are still selected so you can try again.`;
 }

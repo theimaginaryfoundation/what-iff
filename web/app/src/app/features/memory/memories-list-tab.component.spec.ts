@@ -10,7 +10,12 @@ import { MemoryService } from '../../core/services/memory.service';
 import { MemoryViewService } from '../../core/services/memory-view.service';
 import { PersonalityService } from '../../core/services/personality.service';
 import { Personality } from '../../core/models/personality.model';
-import { DEFAULT_MEMORY_VIEW_FILTERS, GLOBAL_PERSONALITY_FILTER, MemoryViewFilters, normalizeDateRange } from './helpers/memory-filter.helpers';
+import {
+  DEFAULT_MEMORY_VIEW_FILTERS,
+  GLOBAL_PERSONALITY_FILTER,
+  MemoryViewFilters,
+  normalizeDateRange,
+} from './helpers/memory-filter.helpers';
 import { MemoriesListTabComponent } from './memories-list-tab.component';
 
 const SAMPLE_MEMORY: Memory = {
@@ -1155,19 +1160,38 @@ describe('MemoriesListTabComponent per-card single actions', () => {
 });
 
 describe('MemoriesListTabComponent focus panel wiring and merge events', () => {
-  it('loads merge events once and does not reload for a second focused memory', async () => {
-    const listMergeEvents = vi.fn().mockReturnValue(of({ results: [mergeEvent('e-1')], total_count: 1, page: 1 }));
+  it("loads the focused memory's merge events, and again for another memory", async () => {
+    const listMergeEvents = vi.fn((_page: number, _limit: number, id: string) =>
+      of({ results: [mergeEvent(`event-of-${id}`)], total_count: 1, page: 1 }),
+    );
     const memoryService = makeMemoryService({ listMergeEvents });
     const view = makeViewService({ memories: [SAMPLE_MEMORY, { ...SAMPLE_MEMORY, id: 'm-2' }] });
     const { component } = await createComponent({ view, memoryService });
 
     component.focusMemory('m-1');
-    expect(listMergeEvents).toHaveBeenCalledTimes(1);
+    expect(listMergeEvents).toHaveBeenLastCalledWith(1, 100, 'm-1');
     expect(component.mergeEventsLoading()).toBe(false);
-    expect(component.mergeEvents().map(e => e.id)).toEqual(['e-1']);
+    expect(component.mergeEvents().map(e => e.id)).toEqual(['event-of-m-1']);
 
     component.focusMemory('m-2');
-    expect(listMergeEvents).toHaveBeenCalledTimes(1);
+    expect(listMergeEvents).toHaveBeenLastCalledWith(1, 100, 'm-2');
+    expect(component.mergeEvents().map(e => e.id)).toEqual(['event-of-m-2']);
+  });
+
+  it('ignores a late answer for the memory focused before', async () => {
+    const first = new Subject<{ results: MemoryMergeEvent[]; total_count: number; page: number }>();
+    const listMergeEvents = vi
+      .fn()
+      .mockReturnValueOnce(first)
+      .mockReturnValueOnce(of({ results: [mergeEvent('e-2')], total_count: 1, page: 1 }));
+    const view = makeViewService({ memories: [SAMPLE_MEMORY, { ...SAMPLE_MEMORY, id: 'm-2' }] });
+    const { component } = await createComponent({ view, memoryService: makeMemoryService({ listMergeEvents }) });
+
+    component.focusMemory('m-1');
+    component.focusMemory('m-2');
+    first.next({ results: [mergeEvent('e-1')], total_count: 1, page: 1 });
+
+    expect(component.mergeEvents().map(e => e.id)).toEqual(['e-2']);
   });
 
   it('sets mergeEventsLoading true while the request is pending, then false on completion', async () => {
@@ -1184,35 +1208,20 @@ describe('MemoriesListTabComponent focus panel wiring and merge events', () => {
     expect(component.mergeEventsLoading()).toBe(false);
   });
 
-  it('clears merge events to an empty list on error and does not retry on a later focus', async () => {
-    const listMergeEvents = vi.fn().mockReturnValue(throwError(() => new Error('fail')));
-    const memoryService = makeMemoryService({ listMergeEvents });
-    const view = makeViewService({ memories: [SAMPLE_MEMORY, { ...SAMPLE_MEMORY, id: 'm-2' }] });
-    const { component } = await createComponent({ view, memoryService });
+  it('says a failed load failed, and loads again on retry', async () => {
+    const listMergeEvents = vi
+      .fn()
+      .mockReturnValueOnce(throwError(() => new Error('fail')))
+      .mockReturnValueOnce(of({ results: [mergeEvent('e-1')], total_count: 1, page: 1 }));
+    const { component } = await createComponent({ memoryService: makeMemoryService({ listMergeEvents }) });
 
     component.focusMemory('m-1');
-    expect(component.mergeEvents()).toEqual([]);
+    expect(component.mergeEventsError()).toBe(true);
     expect(component.mergeEventsLoading()).toBe(false);
 
-    component.focusMemory('m-2');
-    expect(listMergeEvents).toHaveBeenCalledTimes(1);
-  });
-
-  it('clearFocus does not reset mergeEvents or the loaded flag', async () => {
-    const memoryService = makeMemoryService({
-      listMergeEvents: vi.fn().mockReturnValue(of({ results: [mergeEvent('e-1')], total_count: 1, page: 1 })),
-    });
-    const { component } = await createComponent({ memoryService });
-
-    component.focusMemory('m-1');
-    expect(component.mergeEvents().length).toBe(1);
-
-    component.clearFocus();
-    expect(component.focusedId()).toBeNull();
-    expect(component.mergeEvents().length).toBe(1);
-
-    component.focusMemory('m-1');
-    expect(memoryService.listMergeEvents).toHaveBeenCalledTimes(1);
+    component.loadMergeEvents('m-1');
+    expect(component.mergeEventsError()).toBe(false);
+    expect(component.mergeEvents().map(e => e.id)).toEqual(['e-1']);
   });
 
   it('focusedMemory() is null once the focused id no longer matches any loaded memory', async () => {

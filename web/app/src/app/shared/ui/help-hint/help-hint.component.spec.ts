@@ -86,9 +86,17 @@ describe('HelpHintComponent', () => {
 
   it('keeps the panel inside the viewport for a trigger near the right edge', () => {
     const width = window.innerWidth;
-    vi.spyOn(trigger(), 'getBoundingClientRect').mockReturnValue(
-      { left: width - 30, right: width - 2, top: 40, bottom: 68, width: 28, height: 28, x: width - 30, y: 40, toJSON: () => ({}) } as DOMRect,
-    );
+    vi.spyOn(trigger(), 'getBoundingClientRect').mockReturnValue({
+      left: width - 30,
+      right: width - 2,
+      top: 40,
+      bottom: 68,
+      width: 28,
+      height: 28,
+      x: width - 30,
+      y: 40,
+      toJSON: () => ({}),
+    } as DOMRect);
     trigger().click();
     fixture.detectChanges();
 

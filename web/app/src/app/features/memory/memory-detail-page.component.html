@@ -21,8 +21,8 @@
     @if (currentMemory.status === "inactive") {
       <p class="rounded-2xl border border-warning/40 bg-warning/10 p-4 text-sm text-text-primary" role="status">
         @if (currentMemory.archived_at) {
-          An agent archived this memory on {{ currentMemory.archived_at | date: "medium" }}; Merge history has its reason.
-          It is excluded from retrieval until restored.
+          An agent archived this memory on {{ currentMemory.archived_at | date: "medium" }}; Merge history has its reason. It is excluded
+          from retrieval until restored.
         } @else {
           This memory is archived or was merged away. It is excluded from retrieval until restored.
         }
@@ -35,7 +35,11 @@
           {{ currentMemory.updated_at | date: "medium" }}
         </p>
         <div class="mt-2 flex flex-wrap gap-2">
-          <app-memory-provenance-badge [provenance]="currentMemory.provenance" [speaker]="currentMemory.source_speaker" [platform]="currentMemory.source_platform" />
+          <app-memory-provenance-badge
+            [provenance]="currentMemory.provenance"
+            [speaker]="currentMemory.source_speaker"
+            [platform]="currentMemory.source_platform"
+          />
         </div>
       </article>
       <div class="flex gap-2">
@@ -76,13 +80,19 @@
           <dl class="mt-2 space-y-2 text-text-secondary">
             <div>
               <dt class="font-medium text-text-primary">Level</dt>
-              <dd><span [uiTooltip]="levelHint(currentMemory.level)">{{ levelLabel(currentMemory.level) }}</span></dd>
+              <dd>
+                <span [uiTooltip]="levelHint(currentMemory.level)">{{ levelLabel(currentMemory.level) }}</span>
+              </dd>
             </div>
             <div>
               <dt class="font-medium text-text-primary">Source</dt>
               <dd>
-                @if (currentMemory.provenance === 'external') {
-                  <app-memory-provenance-badge [provenance]="currentMemory.provenance" [speaker]="currentMemory.source_speaker" [platform]="currentMemory.source_platform" />
+                @if (currentMemory.provenance === "external") {
+                  <app-memory-provenance-badge
+                    [provenance]="currentMemory.provenance"
+                    [speaker]="currentMemory.source_speaker"
+                    [platform]="currentMemory.source_platform"
+                  />
                 } @else {
                   Yours
                 }
@@ -90,12 +100,16 @@
             </div>
             <div>
               <dt class="font-medium text-text-primary">Confidence</dt>
-              <dd><span [uiTooltip]="confidenceHint">{{ currentMemory.confidence | percent }}</span></dd>
+              <dd>
+                <span [uiTooltip]="confidenceHint">{{ currentMemory.confidence | percent }}</span>
+              </dd>
             </div>
             @if (currentMemory.chain_metadata; as chain) {
               <div>
                 <dt class="font-medium text-text-primary">Verified count</dt>
-                <dd><span [uiTooltip]="verifiedHint">{{ chain.duplicate_count }}</span></dd>
+                <dd>
+                  <span [uiTooltip]="verifiedHint">{{ chain.duplicate_count }}</span>
+                </dd>
               </div>
               @if (chain.verified_timestamps_first?.length) {
                 <div>

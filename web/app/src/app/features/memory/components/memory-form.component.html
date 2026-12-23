@@ -17,7 +17,8 @@
           [ngModel]="pinnedPersonalityId()"
           name="memory-pin-personality"
           [disabled]="pinUpdating()"
-          (ngModelChange)="onPinnedPersonalityChange($event)">
+          (ngModelChange)="onPinnedPersonalityChange($event)"
+        >
           <option [ngValue]="null">{{ globalScopeLabel }}</option>
           @for (personality of personalities(); track personality.id) {
             <option [ngValue]="personality.id">{{ personality.label }}</option>
@@ -25,8 +26,7 @@
         </select>
       </label>
       <p class="mt-2 text-[11px] text-text-muted">
-        When pinned, this memory is only used in threads with that personality. User memories are used with every
-        personality.
+        When pinned, this memory is only used in threads with that personality. User memories are used with every personality.
       </p>
     </div>
   }
@@ -37,7 +37,8 @@
       class="mt-1 min-h-48 w-full rounded-xl border border-border-base bg-surface-base px-3 py-2 text-sm text-text-primary"
       [ngModel]="content()"
       name="memory-content"
-      (ngModelChange)="content.set($event)"></textarea>
+      (ngModelChange)="content.set($event)"
+    ></textarea>
   </label>
 
   <div class="flex items-center justify-between gap-2">
@@ -45,22 +46,25 @@
       type="button"
       class="rounded-lg border border-danger/40 px-3 py-2 text-sm text-danger disabled:opacity-50"
       [disabled]="deleting()"
-      (click)="remove.emit()">
-      {{ deleting() ? 'Deleting…' : 'Delete' }}
+      (click)="remove.emit()"
+    >
+      {{ deleting() ? "Deleting…" : "Delete" }}
     </button>
     <div class="flex items-center gap-2">
       <button
         type="button"
         class="rounded-lg border border-border-base px-3 py-2 text-sm text-text-secondary"
         [disabled]="saving()"
-        (click)="cancel.emit()">
+        (click)="cancel.emit()"
+      >
         Cancel
       </button>
       <button
         type="submit"
         class="rounded-lg bg-accent px-3 py-2 text-sm font-semibold text-white disabled:opacity-50"
-        [disabled]="saving() || !canSave()">
-        {{ saving() ? 'Saving…' : 'Save changes' }}
+        [disabled]="saving() || !canSave()"
+      >
+        {{ saving() ? "Saving…" : "Save changes" }}
       </button>
     </div>
   </div>

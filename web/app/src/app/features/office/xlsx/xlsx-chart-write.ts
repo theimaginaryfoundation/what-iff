@@ -31,7 +31,22 @@ const GROUP_ORDER: Record<string, readonly string[]> = {
   radarChart: ['radarStyle', 'varyColors', 'ser', 'dLbls', 'axId', 'extLst'],
 };
 const SER_ORDER: Record<string, readonly string[]> = {
-  barChart: ['idx', 'order', 'tx', 'spPr', 'invertIfNegative', 'pictureOptions', 'dPt', 'dLbls', 'trendline', 'errBars', 'cat', 'val', 'shape', 'extLst'],
+  barChart: [
+    'idx',
+    'order',
+    'tx',
+    'spPr',
+    'invertIfNegative',
+    'pictureOptions',
+    'dPt',
+    'dLbls',
+    'trendline',
+    'errBars',
+    'cat',
+    'val',
+    'shape',
+    'extLst',
+  ],
   lineChart: ['idx', 'order', 'tx', 'spPr', 'marker', 'dPt', 'dLbls', 'trendline', 'errBars', 'cat', 'val', 'smooth', 'extLst'],
   areaChart: ['idx', 'order', 'tx', 'spPr', 'pictureOptions', 'dPt', 'dLbls', 'trendline', 'errBars', 'cat', 'val', 'extLst'],
   pieChart: ['idx', 'order', 'tx', 'spPr', 'explosion', 'dPt', 'dLbls', 'cat', 'val', 'extLst'],
@@ -165,7 +180,14 @@ function editFingerprint(spec: ChartSpec): string {
     spec.legend,
     spec.categoryAxisTitle,
     spec.valueAxisTitle,
-    spec.series.map(s => [s.sourceIndex, s.nameLiteral, s.nameRef?.formula ?? null, s.categories?.formula ?? null, s.values?.formula ?? null, s.color]),
+    spec.series.map(s => [
+      s.sourceIndex,
+      s.nameLiteral,
+      s.nameRef?.formula ?? null,
+      s.categories?.formula ?? null,
+      s.values?.formula ?? null,
+      s.color,
+    ]),
   ]);
 }
 
@@ -187,7 +209,16 @@ export function newChartXml(spec: ChartSpec, live: readonly LiveSeries[]): strin
       `<c:plotArea><c:layout/><c:barChart><c:barDir val="col"/><c:grouping val="clustered"/><c:varyColors val="0"/><c:gapWidth val="150"/></c:barChart></c:plotArea>` +
       `<c:plotVisOnly val="1"/><c:dispBlanksAs val="gap"/></c:chart></c:chartSpace>`,
   );
-  const blank: ChartSpec = { ...spec, kind: 'column', grouping: 'standard', title: '', legend: 'none', categoryAxisTitle: '', valueAxisTitle: '', series: [] };
+  const blank: ChartSpec = {
+    ...spec,
+    kind: 'column',
+    grouping: 'standard',
+    title: '',
+    legend: 'none',
+    categoryAxisTitle: '',
+    valueAxisTitle: '',
+    series: [],
+  };
   applyEdits(doc, blank, spec);
   refreshCaches(firstGroup(doc), spec, live);
   return XML_DECLARATION + serializeXml(doc.documentElement);
@@ -237,7 +268,13 @@ function rebuildSeries(group: Element, spec: ChartSpec): void {
   sortChildren(group, GROUP_ORDER[group.localName]);
 }
 
-function writeSeries(ser: Element, series: ChartSpec['series'][number], was: ChartSpec['series'][number] | null, group: Element, kind: ChartKind): void {
+function writeSeries(
+  ser: Element,
+  series: ChartSpec['series'][number],
+  was: ChartSpec['series'][number] | null,
+  group: Element,
+  kind: ChartKind,
+): void {
   const scatter = kind === 'scatter';
   if (series.nameRef) {
     // Its text and cache are written with the others in refreshCaches, or kept if it cannot be read.
@@ -398,7 +435,9 @@ function writeTitle(holder: Element, text: string, before: Element | null): void
   if (existing && runs.length) {
     runs[0].textContent = text;
     runs.slice(1).forEach(t => t.parentElement?.remove());
-    children(rich, A, 'p').slice(1).forEach(p => p.remove());
+    children(rich, A, 'p')
+      .slice(1)
+      .forEach(p => p.remove());
     return;
   }
   existing?.remove();
@@ -437,7 +476,10 @@ function setAxisTitle(axis: Element, text: string): void {
     removeChild(axis, 'title');
     return;
   }
-  const after = elementChildren(axis).find(e => !['axId', 'scaling', 'delete', 'axPos', 'majorGridlines', 'minorGridlines', 'title'].includes(e.localName)) ?? null;
+  const after =
+    elementChildren(axis).find(
+      e => !['axId', 'scaling', 'delete', 'axPos', 'majorGridlines', 'minorGridlines', 'title'].includes(e.localName),
+    ) ?? null;
   writeTitle(axis, text, after);
 }
 

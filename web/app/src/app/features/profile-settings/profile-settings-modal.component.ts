@@ -144,7 +144,8 @@ export class ProfileSettingsModalComponent {
 
   /** A model as the default-model list shows it: with the connection serving it, as the picker does. */
   modelOptionLabel(model: Model): string {
-    const name = isConnectionGroup(model) && model.connection_name ? `${model.display_name} · ${model.connection_name}` : model.display_name;
+    const name =
+      isConnectionGroup(model) && model.connection_name ? `${model.display_name} · ${model.connection_name}` : model.display_name;
     return this.lockableLabel(name, model.locked);
   }
   readonly personalities = signal<readonly Personality[]>([]);

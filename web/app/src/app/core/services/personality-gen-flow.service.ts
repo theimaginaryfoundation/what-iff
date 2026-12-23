@@ -9,7 +9,7 @@ import { ActivePersonalityMediaJob, PersonalityMediaJobResponse } from '../model
 import { PersonalityService } from './personality.service';
 
 @Injectable({
-  providedIn: 'root'
+  providedIn: 'root',
 })
 export class PersonalityGenFlowService {
   private http = inject(HttpClient);
@@ -48,22 +48,20 @@ export class PersonalityGenFlowService {
 
   /** Returns the flow's current active generation job, if any. */
   getActiveGenerationJob(flowId: string): Observable<ActivePersonalityMediaJob | null> {
-    return this.http
-      .get<ActivePersonalityMediaJob>(`${this.apiUrl}/${flowId}/active-job`, { observe: 'response' })
-      .pipe(
-        map((res: HttpResponse<ActivePersonalityMediaJob>) => {
-          if (res.status === 204) return null;
-          if (this.isActiveGenerationJobResponse(res.body)) return res.body;
-          throw new Error('Invalid active generation job response');
-        }),
-      );
+    return this.http.get<ActivePersonalityMediaJob>(`${this.apiUrl}/${flowId}/active-job`, { observe: 'response' }).pipe(
+      map((res: HttpResponse<ActivePersonalityMediaJob>) => {
+        if (res.status === 204) return null;
+        if (this.isActiveGenerationJobResponse(res.body)) return res.body;
+        throw new Error('Invalid active generation job response');
+      }),
+    );
   }
 
   /** Creates a real personality from the flow and returns it (and tells cached personality lists). */
   acceptFlow(flowId: string, req: AcceptFlowRequest): Observable<Personality> {
-    return this.http.post<Personality>(`${this.apiUrl}/${flowId}/accept`, req).pipe(
-      tap(personality => this.personalityService.notifyChanged({ kind: 'created', personality })),
-    );
+    return this.http
+      .post<Personality>(`${this.apiUrl}/${flowId}/accept`, req)
+      .pipe(tap(personality => this.personalityService.notifyChanged({ kind: 'created', personality })));
   }
 
   private isActiveGenerationJobResponse(body: unknown): body is ActivePersonalityMediaJob {

@@ -5,8 +5,8 @@
         <h1 class="inline-flex items-center gap-1 text-2xl font-semibold text-gray-900 dark:text-white">
           Tools
           <ui-help-hint label="What are tools?" heading="Tools">
-            Connectors link outside services (MCP servers) that personalities can use in threads and skills. Webhook
-            tokens let another app post messages into your threads and read them back.
+            Connectors link outside services (MCP servers) that personalities can use in threads and skills. Webhook tokens let another app
+            post messages into your threads and read them back.
           </ui-help-hint>
         </h1>
         <p class="text-sm text-gray-600 dark:text-gray-400 mt-1">
@@ -26,9 +26,12 @@
             uiTooltip="Outside services (MCP servers) personalities can use"
             placement="bottom"
             class="whitespace-nowrap border-b-2 px-1 py-3 text-sm font-medium"
-          [ngClass]="activeTab() === 'connectors'
-            ? 'border-indigo-600 text-indigo-600 dark:border-indigo-400 dark:text-indigo-400'
-            : 'border-transparent text-gray-600 hover:text-gray-800 dark:text-gray-400 dark:hover:text-gray-200'">
+            [ngClass]="
+              activeTab() === 'connectors'
+                ? 'border-indigo-600 text-indigo-600 dark:border-indigo-400 dark:text-indigo-400'
+                : 'border-transparent text-gray-600 hover:text-gray-800 dark:text-gray-400 dark:hover:text-gray-200'
+            "
+          >
             Connectors
           </button>
           <button
@@ -36,9 +39,12 @@
             uiTooltip="API tokens that let other apps post into your threads"
             placement="bottom"
             class="whitespace-nowrap border-b-2 px-1 py-3 text-sm font-medium"
-          [ngClass]="activeTab() === 'webhooks'
-            ? 'border-indigo-600 text-indigo-600 dark:border-indigo-400 dark:text-indigo-400'
-            : 'border-transparent text-gray-600 hover:text-gray-800 dark:text-gray-400 dark:hover:text-gray-200'">
+            [ngClass]="
+              activeTab() === 'webhooks'
+                ? 'border-indigo-600 text-indigo-600 dark:border-indigo-400 dark:text-indigo-400'
+                : 'border-transparent text-gray-600 hover:text-gray-800 dark:text-gray-400 dark:hover:text-gray-200'
+            "
+          >
             Webhooks
           </button>
           @for (tab of extraTabs(); track tab.id) {
@@ -47,9 +53,12 @@
               [uiTooltip]="tab.tooltip ?? ''"
               placement="bottom"
               class="whitespace-nowrap border-b-2 px-1 py-3 text-sm font-medium"
-            [ngClass]="activeTab() === tab.id
-              ? 'border-indigo-600 text-indigo-600 dark:border-indigo-400 dark:text-indigo-400'
-              : 'border-transparent text-gray-600 hover:text-gray-800 dark:text-gray-400 dark:hover:text-gray-200'">
+              [ngClass]="
+                activeTab() === tab.id
+                  ? 'border-indigo-600 text-indigo-600 dark:border-indigo-400 dark:text-indigo-400'
+                  : 'border-transparent text-gray-600 hover:text-gray-800 dark:text-gray-400 dark:hover:text-gray-200'
+              "
+            >
               {{ tab.label }}
             </button>
           }
@@ -57,10 +66,10 @@
       </div>
     }
 
-    @if (hasAccess() && activeTab() === 'connectors') {
+    @if (hasAccess() && activeTab() === "connectors") {
       <app-integrations-connectors-tab></app-integrations-connectors-tab>
     }
-    @if (hasAccess() && activeTab() === 'webhooks') {
+    @if (hasAccess() && activeTab() === "webhooks") {
       <app-integrations-webhooks-tab></app-integrations-webhooks-tab>
     }
     @if (hasAccess()) {
@@ -75,10 +84,9 @@
       <div
         class="rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 p-6 text-sm text-gray-700 dark:text-gray-300"
         role="status"
-        >
+      >
         Tools are unavailable for this account. Connectors and webhooks need an active subscription.
       </div>
     }
   </div>
 </div>
-

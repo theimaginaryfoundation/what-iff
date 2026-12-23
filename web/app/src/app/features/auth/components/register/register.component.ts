@@ -15,22 +15,25 @@ import { UserRegisterRequest } from '../../../../core/models/user.model';
   imports: [ReactiveFormsModule],
   templateUrl: './register.component.html',
   changeDetection: ChangeDetectionStrategy.Eager,
-  styleUrls: ['./register.component.scss']
+  styleUrls: ['./register.component.scss'],
 })
 export class RegisterComponent {
   private fb: FormBuilder = inject(FormBuilder);
   private authService: AuthService = inject(AuthService);
   private router: Router = inject(Router);
 
-  registerForm: FormGroup = this.fb.group({
-    // Username bounds mirror the ent schema (MinLen(3).MaxLen(50)); without them
-    // a too-short/long username reaches the backend and comes back as a generic
-    // 500 instead of an inline validation message.
-    username: ['', [Validators.required, Validators.minLength(3), Validators.maxLength(50)]],
-    email: ['', [Validators.required, Validators.email]],
-    password: ['', [Validators.required, Validators.minLength(8)]],
-    confirmPassword: ['', [Validators.required]]
-  }, { validators: this.passwordMatchValidator });
+  registerForm: FormGroup = this.fb.group(
+    {
+      // Username bounds mirror the ent schema (MinLen(3).MaxLen(50)); without them
+      // a too-short/long username reaches the backend and comes back as a generic
+      // 500 instead of an inline validation message.
+      username: ['', [Validators.required, Validators.minLength(3), Validators.maxLength(50)]],
+      email: ['', [Validators.required, Validators.email]],
+      password: ['', [Validators.required, Validators.minLength(8)]],
+      confirmPassword: ['', [Validators.required]],
+    },
+    { validators: this.passwordMatchValidator },
+  );
 
   isLoading = signal(false);
   errorMessage = signal<string | null>(null);
@@ -64,7 +67,7 @@ export class RegisterComponent {
     const registerData: UserRegisterRequest = {
       username: this.registerForm.value.username,
       email: this.registerForm.value.email,
-      password: this.registerForm.value.password
+      password: this.registerForm.value.password,
     };
 
     try {

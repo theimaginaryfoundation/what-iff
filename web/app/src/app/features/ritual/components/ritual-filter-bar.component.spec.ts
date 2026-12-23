@@ -30,16 +30,8 @@ describe('RitualFilterBarComponent', () => {
     const selects = fixture.nativeElement.querySelectorAll('select') as NodeListOf<HTMLSelectElement>;
 
     expect(selects[0].options.length).toBe(3);
-    expect(Array.from(selects[0].options).map(option => option.text)).toEqual([
-      'All affinities',
-      'Ada',
-      'Grace',
-    ]);
-    expect(Array.from(selects[1].options).map(option => option.text)).toEqual([
-      'All skills',
-      'With hotkeys',
-      'Without hotkeys',
-    ]);
+    expect(Array.from(selects[0].options).map(option => option.text)).toEqual(['All affinities', 'Ada', 'Grace']);
+    expect(Array.from(selects[1].options).map(option => option.text)).toEqual(['All skills', 'With hotkeys', 'Without hotkeys']);
   });
 
   it('renders both loading labels', () => {

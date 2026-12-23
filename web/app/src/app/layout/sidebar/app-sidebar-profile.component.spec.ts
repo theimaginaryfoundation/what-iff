@@ -1,9 +1,4 @@
-import {
-  PROFILE_EMAIL_DISPLAY_MAX,
-  profileFullName,
-  profileShortName,
-  truncateEmailForDisplay,
-} from './app-sidebar-profile.component';
+import { PROFILE_EMAIL_DISPLAY_MAX, profileFullName, profileShortName, truncateEmailForDisplay } from './app-sidebar-profile.component';
 
 describe('sidebar profile names', () => {
   const base = { username: 'jdoe', email: 'jane@example.com' };

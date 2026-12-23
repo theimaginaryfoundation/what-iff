@@ -148,9 +148,7 @@ export class AppSidebarComponent implements OnInit, OnDestroy {
   readonly generatePersonality = output<void>();
 
   readonly items = computed<ReadonlyArray<NavItem>>(() => {
-    return this.mode() === 'config'
-      ? configNavItems()
-      : appNavItems();
+    return this.mode() === 'config' ? configNavItems() : appNavItems();
   });
 
   readonly sidebarFilteredThreads = computed(() => {
@@ -160,9 +158,7 @@ export class AppSidebarComponent implements OnInit, OnDestroy {
     return threads.filter(thread => !!thread.personality_id && selected.has(thread.personality_id));
   });
 
-  readonly sidebarPinnedThreads = computed(() =>
-    this.sidebarFilteredThreads().filter(thread => !!thread.is_favorite && !!thread.id),
-  );
+  readonly sidebarPinnedThreads = computed(() => this.sidebarFilteredThreads().filter(thread => !!thread.is_favorite && !!thread.id));
   /** Opened archived threads the loaded list lacks, narrowed by the same personality filter. */
   private readonly sidebarOpenedOutsideList = computed(() => {
     const selected = new Set(this.selectedPersonalityIds());
@@ -171,10 +167,7 @@ export class AppSidebarComponent implements OnInit, OnDestroy {
     return threads.filter(thread => !!thread.personality_id && selected.has(thread.personality_id));
   });
   readonly sidebarRecentThreads = computed(() =>
-    pickSidebarRecentThreads(
-      [...this.sidebarFilteredThreads(), ...this.sidebarOpenedOutsideList()],
-      this.threads.recentOpenedIds(),
-    ),
+    pickSidebarRecentThreads([...this.sidebarFilteredThreads(), ...this.sidebarOpenedOutsideList()], this.threads.recentOpenedIds()),
   );
   readonly sidebarThreadAvatarMeta = computed(() => {
     const byId = new Map(this.personalityCatalog().map(personality => [personality.id, personality]));
@@ -186,44 +179,40 @@ export class AppSidebarComponent implements OnInit, OnDestroy {
       [...this.sidebarFilteredThreads(), ...this.sidebarOpenedOutsideList()]
         .filter(thread => threadIds.has(thread.id))
         .map(thread => {
-        const personality = thread.personality_id ? byId.get(thread.personality_id) ?? null : null;
-        return [
-          thread.id,
-          {
-            coverUrl: personalityCoverUrl(
-              personality,
-              [],
-              this.imageGallery.getImageUrl.bind(this.imageGallery),
-            ),
-            accentColor: personality
-              ? personalityAccent(personality)
-              : personalityAccent({
-                id: thread.personality_id ?? '',
-                name: thread.personality_name ?? thread.name,
-                accent_color: null,
-              }),
-            accentSurface: personalityAccentSurface(
-              personality
+          const personality = thread.personality_id ? (byId.get(thread.personality_id) ?? null) : null;
+          return [
+            thread.id,
+            {
+              coverUrl: personalityCoverUrl(personality, [], this.imageGallery.getImageUrl.bind(this.imageGallery)),
+              accentColor: personality
                 ? personalityAccent(personality)
                 : personalityAccent({
-                  id: thread.personality_id ?? '',
-                  name: thread.personality_name ?? thread.name,
-                  accent_color: null,
-                }),
-            ),
-            transform: thumbnailCircleToCirclePreviewTransform(
-              personality?.thumbnail_circle,
-              PORTRAIT_SOURCE_WIDTH,
-              PORTRAIT_SOURCE_HEIGHT,
-              SIDEBAR_THREAD_AVATAR_SIZE,
-            ),
-          },
-        ] as const;
-      }),
+                    id: thread.personality_id ?? '',
+                    name: thread.personality_name ?? thread.name,
+                    accent_color: null,
+                  }),
+              accentSurface: personalityAccentSurface(
+                personality
+                  ? personalityAccent(personality)
+                  : personalityAccent({
+                      id: thread.personality_id ?? '',
+                      name: thread.personality_name ?? thread.name,
+                      accent_color: null,
+                    }),
+              ),
+              transform: thumbnailCircleToCirclePreviewTransform(
+                personality?.thumbnail_circle,
+                PORTRAIT_SOURCE_WIDTH,
+                PORTRAIT_SOURCE_HEIGHT,
+                SIDEBAR_THREAD_AVATAR_SIZE,
+              ),
+            },
+          ] as const;
+        }),
     );
   });
-  readonly personalitiesById = computed(() =>
-    new Map(this.personalityCatalog().map(personality => [personality.id, personality] as const)),
+  readonly personalitiesById = computed(
+    () => new Map(this.personalityCatalog().map(personality => [personality.id, personality] as const)),
   );
 
   readonly filteredPersonalityOptions = computed(() => {
@@ -245,22 +234,22 @@ export class AppSidebarComponent implements OnInit, OnDestroy {
         return {
           id,
           label,
-          coverUrl: personalityCoverUrl(
-            personality,
-            [],
-            this.imageGallery.getImageUrl.bind(this.imageGallery),
-          ),
+          coverUrl: personalityCoverUrl(personality, [], this.imageGallery.getImageUrl.bind(this.imageGallery)),
           initials: toInitials(label),
           placeholderColor: colorFromLabel(label),
         };
       })
-      .filter((value): value is {
-        id: string;
-        label: string;
-        coverUrl: string | null;
-        initials: string;
-        placeholderColor: string;
-      } => value !== null);
+      .filter(
+        (
+          value,
+        ): value is {
+          id: string;
+          label: string;
+          coverUrl: string | null;
+          initials: string;
+          placeholderColor: string;
+        } => value !== null,
+      );
   });
   readonly galleryFilteredPersonalityOptions = computed(() => {
     const selected = new Set(this.gallerySelectedPersonalityIds());
@@ -278,22 +267,22 @@ export class AppSidebarComponent implements OnInit, OnDestroy {
         return {
           id,
           label: personality.name,
-          coverUrl: personalityCoverUrl(
-            personality,
-            [],
-            this.imageGallery.getImageUrl.bind(this.imageGallery),
-          ),
+          coverUrl: personalityCoverUrl(personality, [], this.imageGallery.getImageUrl.bind(this.imageGallery)),
           initials: toInitials(personality.name),
           placeholderColor: colorFromLabel(personality.name),
         };
       })
-      .filter((value): value is {
-        id: string;
-        label: string;
-        coverUrl: string | null;
-        initials: string;
-        placeholderColor: string;
-      } => value !== null);
+      .filter(
+        (
+          value,
+        ): value is {
+          id: string;
+          label: string;
+          coverUrl: string | null;
+          initials: string;
+          placeholderColor: string;
+        } => value !== null,
+      );
   });
   readonly galleryFilterMode = computed(() => this.galleryView.associationFilterMode());
   readonly gallerySelectedPersonalityIds = computed(() => this.galleryView.selectedPersonalityIds());
@@ -318,22 +307,22 @@ export class AppSidebarComponent implements OnInit, OnDestroy {
         return {
           id,
           label: personality.name,
-          coverUrl: personalityCoverUrl(
-            personality,
-            [],
-            this.imageGallery.getImageUrl.bind(this.imageGallery),
-          ),
+          coverUrl: personalityCoverUrl(personality, [], this.imageGallery.getImageUrl.bind(this.imageGallery)),
           initials: toInitials(personality.name),
           placeholderColor: colorFromLabel(personality.name),
         };
       })
-      .filter((value): value is {
-        id: string;
-        label: string;
-        coverUrl: string | null;
-        initials: string;
-        placeholderColor: string;
-      } => value !== null);
+      .filter(
+        (
+          value,
+        ): value is {
+          id: string;
+          label: string;
+          coverUrl: string | null;
+          initials: string;
+          placeholderColor: string;
+        } => value !== null,
+      );
   });
   readonly memoryPersonalityQuery = signal('');
   readonly memoryPersonalityDropdownOpen = signal(false);
@@ -361,37 +350,37 @@ export class AppSidebarComponent implements OnInit, OnDestroy {
         return {
           id,
           label: personality.name,
-          coverUrl: personalityCoverUrl(
-            personality,
-            [],
-            this.imageGallery.getImageUrl.bind(this.imageGallery),
-          ),
+          coverUrl: personalityCoverUrl(personality, [], this.imageGallery.getImageUrl.bind(this.imageGallery)),
           initials: toInitials(personality.name),
           placeholderColor: colorFromLabel(personality.name),
         };
       })
-      .filter((value): value is {
-        id: string;
-        label: string;
-        coverUrl: string | null;
-        initials: string;
-        placeholderColor: string;
-      } => value !== null);
+      .filter(
+        (
+          value,
+        ): value is {
+          id: string;
+          label: string;
+          coverUrl: string | null;
+          initials: string;
+          placeholderColor: string;
+        } => value !== null,
+      );
   });
   readonly skillFilterMode = computed<'all' | 'global' | 'personality'>(() => {
     const filters = this.ritualView.filters();
     if (filters.globalOnly) return 'global';
     const selectedIds = filters.personalityIds.length
       ? filters.personalityIds
-      : (filters.personalityId.trim() ? [filters.personalityId.trim()] : []);
+      : filters.personalityId.trim()
+        ? [filters.personalityId.trim()]
+        : [];
     return selectedIds.length > 0 ? 'personality' : 'all';
   });
   readonly skillSelectedPersonalityIds = computed(() => {
     const filters = this.ritualView.filters();
     if (filters.globalOnly) return [];
-    return filters.personalityIds.length
-      ? filters.personalityIds
-      : (filters.personalityId.trim() ? [filters.personalityId.trim()] : []);
+    return filters.personalityIds.length ? filters.personalityIds : filters.personalityId.trim() ? [filters.personalityId.trim()] : [];
   });
   readonly skillFilteredPersonalityOptions = computed(() => {
     const selected = new Set(this.skillSelectedPersonalityIds());
@@ -409,22 +398,22 @@ export class AppSidebarComponent implements OnInit, OnDestroy {
         return {
           id,
           label: personality.name,
-          coverUrl: personalityCoverUrl(
-            personality,
-            [],
-            this.imageGallery.getImageUrl.bind(this.imageGallery),
-          ),
+          coverUrl: personalityCoverUrl(personality, [], this.imageGallery.getImageUrl.bind(this.imageGallery)),
           initials: toInitials(personality.name),
           placeholderColor: colorFromLabel(personality.name),
         };
       })
-      .filter((value): value is {
-        id: string;
-        label: string;
-        coverUrl: string | null;
-        initials: string;
-        placeholderColor: string;
-      } => value !== null);
+      .filter(
+        (
+          value,
+        ): value is {
+          id: string;
+          label: string;
+          coverUrl: string | null;
+          initials: string;
+          placeholderColor: string;
+        } => value !== null,
+      );
   });
 
   ngOnInit(): void {
@@ -668,7 +657,12 @@ export class AppSidebarComponent implements OnInit, OnDestroy {
     }
   }
 
-  threadAvatarMeta(threadId: string): { coverUrl: string | null; transform: string | null; accentColor: string | null; accentSurface: string | null } {
+  threadAvatarMeta(threadId: string): {
+    coverUrl: string | null;
+    transform: string | null;
+    accentColor: string | null;
+    accentSurface: string | null;
+  } {
     return this.sidebarThreadAvatarMeta().get(threadId) ?? { coverUrl: null, transform: null, accentColor: null, accentSurface: null };
   }
 
@@ -819,9 +813,7 @@ export class AppSidebarComponent implements OnInit, OnDestroy {
   toggleModePersonalityFilter(personalityId: string, event?: Event): void {
     event?.preventDefault();
     const current = this.modeSelectedPersonalityIds();
-    const next = current.includes(personalityId)
-      ? current.filter(id => id !== personalityId)
-      : [...current, personalityId];
+    const next = current.includes(personalityId) ? current.filter(id => id !== personalityId) : [...current, personalityId];
     this.modeView.setSelectedPersonalityIds(next);
     this.modePersonalityQuery.set('');
     this.modePersonalityDropdownOpen.set(true);
@@ -852,9 +844,7 @@ export class AppSidebarComponent implements OnInit, OnDestroy {
   toggleGalleryPersonalityFilter(personalityId: string, event?: Event): void {
     event?.preventDefault();
     const current = this.gallerySelectedPersonalityIds();
-    const next = current.includes(personalityId)
-      ? current.filter(id => id !== personalityId)
-      : [...current, personalityId];
+    const next = current.includes(personalityId) ? current.filter(id => id !== personalityId) : [...current, personalityId];
     this.galleryView.setSelectedPersonalityIds(next);
     this.galleryPersonalityQuery.set('');
     this.galleryPersonalityDropdownOpen.set(true);
@@ -898,9 +888,7 @@ export class AppSidebarComponent implements OnInit, OnDestroy {
     event?.preventDefault();
     this.memoryView.setFilters({ level: 'all' });
     const current = this.memorySelectedPersonalityIds();
-    const next = current.includes(personalityId)
-      ? current.filter(id => id !== personalityId)
-      : [...current, personalityId];
+    const next = current.includes(personalityId) ? current.filter(id => id !== personalityId) : [...current, personalityId];
     this.memoryView.setSelectedPersonalityIds(next);
     this.memoryPersonalityQuery.set('');
     this.memoryPersonalityDropdownOpen.set(true);
@@ -940,9 +928,7 @@ export class AppSidebarComponent implements OnInit, OnDestroy {
   toggleSkillPersonalityFilter(personalityId: string, event?: Event): void {
     event?.preventDefault();
     const current = this.skillSelectedPersonalityIds();
-    const next = current.includes(personalityId)
-      ? current.filter(id => id !== personalityId)
-      : [...current, personalityId];
+    const next = current.includes(personalityId) ? current.filter(id => id !== personalityId) : [...current, personalityId];
     this.ritualView.setFilters({ globalOnly: false, personalityIds: next, personalityId: '' });
     this.skillPersonalityQuery.set('');
     this.skillPersonalityDropdownOpen.set(true);
@@ -967,11 +953,7 @@ export class AppSidebarComponent implements OnInit, OnDestroy {
 }
 
 function toInitials(label: string): string {
-  const parts = label
-    .trim()
-    .split(/\s+/)
-    .filter(Boolean)
-    .slice(0, 2);
+  const parts = label.trim().split(/\s+/).filter(Boolean).slice(0, 2);
   return parts.map(part => part[0]?.toUpperCase() ?? '').join('') || '?';
 }
 

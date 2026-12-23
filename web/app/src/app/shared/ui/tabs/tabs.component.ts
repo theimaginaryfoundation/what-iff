@@ -46,7 +46,9 @@ export class TabsComponent {
     this.activeIdChange.emit(id);
   }
 
-  isSelected(id: string): boolean { return this.selectedId() === id; }
+  isSelected(id: string): boolean {
+    return this.selectedId() === id;
+  }
 
   focusRelative(id: string, delta: number): void {
     const index = this.tabs.findIndex(tab => tab.id === id);
@@ -55,6 +57,10 @@ export class TabsComponent {
     this.tabs[next].element.focus();
   }
 
-  focusFirst(): void { this.tabs[0]?.element.focus(); }
-  focusLast(): void { this.tabs[this.tabs.length - 1]?.element.focus(); }
+  focusFirst(): void {
+    this.tabs[0]?.element.focus();
+  }
+  focusLast(): void {
+    this.tabs[this.tabs.length - 1]?.element.focus();
+  }
 }
