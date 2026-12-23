@@ -7239,6 +7239,11 @@ paths:
           description: When true, return only archived threads. When false or omitted, return only active (non-archived) threads.
           schema:
             type: boolean
+        - name: has_messages
+          in: query
+          description: When true, leave out threads with no messages yet, which are otherwise listed first. False or omitted returns every thread.
+          schema:
+            type: boolean
         - name: min_date
           in: query
           description: Filter chats created after this date

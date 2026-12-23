@@ -2,6 +2,7 @@ import { inject, isDevMode } from '@angular/core';
 import { Router, Routes } from '@angular/router';
 import { authGuard, guestGuard } from './core/guards/auth.guard';
 import { personalitySetupGuard } from './core/guards/personality-setup.guard';
+import { latestChatGuard } from './core/guards/latest-chat.guard';
 import { confirmLeaveGuard } from './core/guards/confirm-leave.guard';
 import { AppLayoutComponent } from './layout/app-layout.component';
 import { privateChildRoutes } from './extensions/private-routes';
@@ -55,8 +56,9 @@ export const routes: Routes = [
     canActivateChild: [authGuard, personalitySetupGuard],
     children: [
       {
+        // Opening the app by its bare address continues the most recent thread (#626).
         path: '',
-        redirectTo: 'chat',
+        redirectTo: 'chat/latest',
         pathMatch: 'full',
       },
       {
@@ -72,6 +74,7 @@ export const routes: Routes = [
             runGuardsAndResolvers: 'pathParamsOrQueryParamsChange',
             canDeactivate: [unsavedWorkspaceGuard],
           },
+          { path: 'latest', canActivate: [latestChatGuard], children: [] },
           {
             path: ':id',
             loadComponent: () => import('./features/chat/chat-page.component').then(m => m.ChatPageComponent),
