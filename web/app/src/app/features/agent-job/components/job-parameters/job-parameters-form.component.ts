@@ -1,10 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, input, linkedSignal, output } from '@angular/core';
 
-import {
-  AgentJobParameter,
-  AgentJobParameterValue,
-  AgentJobParameterValues,
-} from '../../../../core/models/agent-job.model';
+import { AgentJobParameter, AgentJobParameterValue, AgentJobParameterValues } from '../../../../core/models/agent-job.model';
 import { CheckboxComponent } from '../../../../shared/ui/checkbox/checkbox.component';
 import { MAX_LIST_ITEMS, isValueSet } from '../../helpers/job-params.helpers';
 import { ChipListInputComponent } from './chip-list-input.component';
@@ -63,7 +59,10 @@ export class JobParametersFormComponent {
     if (checked) selected.add(option);
     else selected.delete(option);
     // Keep the definition's option order.
-    this.set(def.name, (def.options ?? []).filter(o => selected.has(o)));
+    this.set(
+      def.name,
+      (def.options ?? []).filter(o => selected.has(o)),
+    );
   }
 
   isChecked(items: string[], option: string): boolean {

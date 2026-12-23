@@ -4,7 +4,9 @@
       class="ui-data-table__message"
       [class.ui-data-table__message--error]="messageTone() === 'error'"
       [attr.role]="messageTone() === 'error' ? 'alert' : null"
-    >{{ text }}</p>
+    >
+      {{ text }}
+    </p>
   }
   <!-- Hidden rather than removed so the projected rows are never re-projected. -->
   <table [hidden]="!!message()">

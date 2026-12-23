@@ -19,9 +19,12 @@ describe('thread reference helpers', () => {
   it('returns an empty block for no threads or only non-UUID ids', () => {
     expect(formatThreadReferences([])).toBe('');
     expect(formatThreadReferences([{ id: 'not-a-uuid', name: 'Bad' }])).toBe('');
-    expect(formatThreadReferences([{ id: 'x', name: 'Bad' }, { id: ID_A, name: 'Good' }])).toBe(
-      `${formatThreadReferenceLine({ id: ID_A, name: 'Good' })}\n`,
-    );
+    expect(
+      formatThreadReferences([
+        { id: 'x', name: 'Bad' },
+        { id: ID_A, name: 'Good' },
+      ]),
+    ).toBe(`${formatThreadReferenceLine({ id: ID_A, name: 'Good' })}\n`);
   });
 
   it('round-trips names with quotes, backslashes, newlines and brackets', () => {

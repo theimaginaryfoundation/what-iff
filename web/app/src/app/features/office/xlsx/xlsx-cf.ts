@@ -24,7 +24,16 @@ const DATABAR_ID_EXT_URI = '{B025F937-C7B1-47D3-B67F-A62EFF666E3E}';
 const X14_ONLY_ICON_SETS = new Set(['3Stars', '3Triangles', '5Boxes']);
 const EMPTY_ICON_TYPE = 'EMPTY_ICON_TYPE';
 const NO_ICONS = 'NoIcons';
-const CF_NUMBER_OPERATORS = new Set(['equal', 'notEqual', 'greaterThan', 'greaterThanOrEqual', 'lessThan', 'lessThanOrEqual', 'between', 'notBetween']);
+const CF_NUMBER_OPERATORS = new Set([
+  'equal',
+  'notEqual',
+  'greaterThan',
+  'greaterThanOrEqual',
+  'lessThan',
+  'lessThanOrEqual',
+  'between',
+  'notBetween',
+]);
 const COMPARE_SYMBOL: Record<string, string> = {
   equal: '=',
   notEqual: '<>',
@@ -43,7 +52,12 @@ const TEXT_TYPES: Record<string, string> = {
   containsErrors: 'containsErrors',
   notContainsErrors: 'notContainsErrors',
 };
-const TEXT_XML_OPERATOR: Record<string, string> = { containsText: 'containsText', notContainsText: 'notContains', beginsWith: 'beginsWith', endsWith: 'endsWith' };
+const TEXT_XML_OPERATOR: Record<string, string> = {
+  containsText: 'containsText',
+  notContainsText: 'notContains',
+  beginsWith: 'beginsWith',
+  endsWith: 'endsWith',
+};
 
 /** Data bar settings Univer has no field for. */
 export interface CfDataBarExtras {
@@ -172,22 +186,21 @@ function parseIconSet(el: Element): UniverCfRuleConfig | null {
   const reverse = isOn(el, 'reverse');
   const custom = kids(el, 'cfIcon');
   // Excel lists thresholds from the lowest icon up; Univer from the top down, with the last a catch-all.
-  const config = cfvos
-    .map((_, k) => {
-      const i = n - 1 - k;
-      const threshold = k < n - 1 ? cfvos[i] : cfvos[1] ?? cfvos[i];
-      const operator = k < n - 1 ? (threshold.gte ? 'greaterThanOrEqual' : 'greaterThan') : threshold.gte ? 'lessThan' : 'lessThanOrEqual';
-      const icon = custom[i];
-      if (icon) {
-        const iconSet = icon.getAttribute('iconSet') ?? set;
-        const count = Number(/^\d/.test(iconSet) ? iconSet[0] : n);
-        const excelId = Number(icon.getAttribute('iconId') ?? 0);
-        return iconSet === NO_ICONS
-          ? { operator, value: threshold.value, iconType: EMPTY_ICON_TYPE, iconId: '0' }
-          : { operator, value: threshold.value, iconType: iconSet, iconId: String(count - 1 - excelId) };
-      }
-      return { operator, value: threshold.value, iconType: set, iconId: String(reverse ? n - 1 - k : k) };
-    });
+  const config = cfvos.map((_, k) => {
+    const i = n - 1 - k;
+    const threshold = k < n - 1 ? cfvos[i] : (cfvos[1] ?? cfvos[i]);
+    const operator = k < n - 1 ? (threshold.gte ? 'greaterThanOrEqual' : 'greaterThan') : threshold.gte ? 'lessThan' : 'lessThanOrEqual';
+    const icon = custom[i];
+    if (icon) {
+      const iconSet = icon.getAttribute('iconSet') ?? set;
+      const count = Number(/^\d/.test(iconSet) ? iconSet[0] : n);
+      const excelId = Number(icon.getAttribute('iconId') ?? 0);
+      return iconSet === NO_ICONS
+        ? { operator, value: threshold.value, iconType: EMPTY_ICON_TYPE, iconId: '0' }
+        : { operator, value: threshold.value, iconType: iconSet, iconId: String(count - 1 - excelId) };
+    }
+    return { operator, value: threshold.value, iconType: set, iconId: String(reverse ? n - 1 - k : k) };
+  });
   return { type: 'iconSet', isShowValue: isOn(el, 'showValue', true), config };
 }
 
@@ -195,7 +208,11 @@ function parseColorScale(el: Element, theme: ExcelThemeColors): UniverCfRuleConf
   const colors = kids(el, 'color');
   return {
     type: 'colorScale',
-    config: kids(el, 'cfvo').map((c, index) => ({ index, color: readColor(colors[index] ?? null, theme) ?? '#FFFFFF', value: readCfvo(c).value })),
+    config: kids(el, 'cfvo').map((c, index) => ({
+      index,
+      color: readColor(colors[index] ?? null, theme) ?? '#FFFFFF',
+      value: readCfvo(c).value,
+    })),
   };
 }
 
@@ -219,7 +236,13 @@ function absolute(r: UniverRange): string {
   return rangeA1(r).replace(/([A-Z]+)(\d+)/g, '$$$1$$$2');
 }
 
-function parseHighlight(rule: Element, ranges: UniverRange[], style: UniverStyle, fidelity: FidelityCollector, where: string): UniverCfRuleConfig | null {
+function parseHighlight(
+  rule: Element,
+  ranges: UniverRange[],
+  style: UniverStyle,
+  fidelity: FidelityCollector,
+  where: string,
+): UniverCfRuleConfig | null {
   const type = rule.getAttribute('type') ?? '';
   const fs = formulas(rule);
   const operator = rule.getAttribute('operator') ?? 'equal';
@@ -227,11 +250,13 @@ function parseHighlight(rule: Element, ranges: UniverRange[], style: UniverStyle
   switch (type) {
     case 'cellIs': {
       const text = stringLiteral(fs[0]);
-      if (text !== null && (operator === 'equal' || operator === 'notEqual')) return { type: 'highlightCell', subType: 'text', operator, value: text, style };
+      if (text !== null && (operator === 'equal' || operator === 'notEqual'))
+        return { type: 'highlightCell', subType: 'text', operator, value: text, style };
       const op = CF_NUMBER_OPERATORS.has(operator) ? operator : 'equal';
       const values = fs.map(Number);
       if (values.length && !values.some(Number.isNaN)) {
-        if (op === 'between' || op === 'notBetween') return { type: 'highlightCell', subType: 'number', operator: op, value: [values[0], values[1] ?? values[0]], style };
+        if (op === 'between' || op === 'notBetween')
+          return { type: 'highlightCell', subType: 'number', operator: op, value: [values[0], values[1] ?? values[0]], style };
         return { type: 'highlightCell', subType: 'number', operator: op, value: values[0], style };
       }
       // Univer compares with numbers only; a formula rule says the same thing about the same cells.
@@ -258,7 +283,12 @@ function parseHighlight(rule: Element, ranges: UniverRange[], style: UniverStyle
       if (rule.getAttribute('stdDev')) return { type: 'highlightCell', subType: 'formula', value: averageFormula(rule, ranges), style };
       const above = isOn(rule, 'aboveAverage', true);
       const equal = isOn(rule, 'equalAverage');
-      return { type: 'highlightCell', subType: 'average', operator: above ? (equal ? 'greaterThanOrEqual' : 'greaterThan') : equal ? 'lessThanOrEqual' : 'lessThan', style };
+      return {
+        type: 'highlightCell',
+        subType: 'average',
+        operator: above ? (equal ? 'greaterThanOrEqual' : 'greaterThan') : equal ? 'lessThanOrEqual' : 'lessThan',
+        style,
+      };
     }
     case 'duplicateValues':
     case 'uniqueValues':
@@ -279,12 +309,23 @@ function colorOf(el: Element | null, theme: ExcelThemeColors): string | undefine
   return readColor(el, theme);
 }
 
-function x14DataBar(rule: Element, theme: ExcelThemeColors): { gradient: boolean; negative?: string; fill?: string; min?: UniverCfValue; max?: UniverCfValue; extras: CfDataBarExtras } | null {
+function x14DataBar(
+  rule: Element,
+  theme: ExcelThemeColors,
+): { gradient: boolean; negative?: string; fill?: string; min?: UniverCfValue; max?: UniverCfValue; extras: CfDataBarExtras } | null {
   const bar = kid(rule, 'dataBar');
   if (!bar) return null;
   const cfvos = kids(bar, 'cfvo').map(readCfvo);
   const attrs: Record<string, string> = {};
-  for (const name of ['minLength', 'maxLength', 'border', 'negativeBarColorSameAsPositive', 'negativeBarBorderColorSameAsPositive', 'axisPosition', 'direction']) {
+  for (const name of [
+    'minLength',
+    'maxLength',
+    'border',
+    'negativeBarColorSameAsPositive',
+    'negativeBarBorderColorSameAsPositive',
+    'axisPosition',
+    'direction',
+  ]) {
     const value = bar.getAttribute(name);
     if (value !== null) attrs[name] = value;
   }
@@ -330,7 +371,8 @@ export function parseConditionalFormatting(
   for (const ext of kids(kid(sheet, 'extLst'), 'ext')) {
     for (const block of kids(kid(ext, 'conditionalFormattings'), 'conditionalFormatting')) x14Blocks.push(block);
   }
-  for (const block of x14Blocks) for (const rule of kids(block, 'cfRule')) if (rule.getAttribute('id')) x14Rules.set(rule.getAttribute('id')!.toUpperCase(), rule);
+  for (const block of x14Blocks)
+    for (const rule of kids(block, 'cfRule')) if (rule.getAttribute('id')) x14Rules.set(rule.getAttribute('id')!.toUpperCase(), rule);
   const used = new Set<Element>();
 
   const add = (rule: Element, ranges: UniverRange[], pivot: boolean, style: UniverStyle) => {
@@ -339,7 +381,9 @@ export function parseConditionalFormatting(
     let config: UniverCfRuleConfig | null = null;
     if (type === 'dataBar') {
       const base = kid(rule, 'dataBar');
-      const linkId = kid(kid(kid(rule, 'extLst'), 'ext'), 'id')?.textContent?.trim().toUpperCase();
+      const linkId = kid(kid(kid(rule, 'extLst'), 'ext'), 'id')
+        ?.textContent?.trim()
+        .toUpperCase();
       const link = linkId ? x14Rules.get(linkId) : undefined;
       if (link) used.add(link);
       const ext = link ? x14DataBar(link, theme) : rule.namespaceURI === X14_NS ? x14DataBar(rule, theme) : null;
@@ -444,7 +488,10 @@ export function dxfXml(style: UniverStyle | null | undefined): string {
   }
   if (excel.numFmt) parts.push(`<numFmt numFmtId="${200 + hash(excel.numFmt)}" formatCode="${escapeXml(excel.numFmt)}"/>`);
   const fill = excel.fill as ExcelJS.FillPattern | undefined;
-  if (fill?.fgColor) parts.push(`<fill><patternFill patternType="solid"><fgColor${colorAttrs(fill.fgColor)}/><bgColor${colorAttrs(fill.fgColor)}/></patternFill></fill>`);
+  if (fill?.fgColor)
+    parts.push(
+      `<fill><patternFill patternType="solid"><fgColor${colorAttrs(fill.fgColor)}/><bgColor${colorAttrs(fill.fgColor)}/></patternFill></fill>`,
+    );
   const border = excel.border;
   if (border && (border.left || border.right || border.top || border.bottom)) {
     const side = (name: 'left' | 'right' | 'top' | 'bottom') => {
@@ -478,11 +525,15 @@ function cfvoXml(value: UniverCfValue, extra = ''): string {
 function x14Cfvo(value: UniverCfValue, auto?: string, extra = ''): string {
   if (auto) return `<x14:cfvo type="${auto}"${extra}/>`;
   const { type, val } = cfvoAttrs(value);
-  return val === undefined ? `<x14:cfvo type="${type}"${extra}/>` : `<x14:cfvo type="${type}"${extra}><xm:f>${escapeXml(val)}</xm:f></x14:cfvo>`;
+  return val === undefined
+    ? `<x14:cfvo type="${type}"${extra}/>`
+    : `<x14:cfvo type="${type}"${extra}><xm:f>${escapeXml(val)}</xm:f></x14:cfvo>`;
 }
 
 function newGuid(): string {
-  const random = globalThis.crypto?.randomUUID?.() ?? 'xxxxxxxx-xxxx-4xxx-8xxx-xxxxxxxxxxxx'.replace(/x/g, () => Math.floor(Math.random() * 16).toString(16));
+  const random =
+    globalThis.crypto?.randomUUID?.() ??
+    'xxxxxxxx-xxxx-4xxx-8xxx-xxxxxxxxxxxx'.replace(/x/g, () => Math.floor(Math.random() * 16).toString(16));
   return `{${random.toUpperCase()}}`;
 }
 
@@ -541,7 +592,10 @@ function esc(text: string): string {
 }
 
 /** What a highlight rule becomes: attributes after type, and formulas. */
-function highlightParts(rule: Extract<UniverCfRuleConfig, { type: 'highlightCell' }>, ranges: UniverRange[]): { type: string; attrs: string; formulas: string[] } {
+function highlightParts(
+  rule: Extract<UniverCfRuleConfig, { type: 'highlightCell' }>,
+  ranges: UniverRange[],
+): { type: string; attrs: string; formulas: string[] } {
   const cell = cellA1(ranges[0].startRow, ranges[0].startColumn);
   switch (rule.subType) {
     case 'number': {
@@ -561,7 +615,11 @@ function highlightParts(rule: Extract<UniverCfRuleConfig, { type: 'highlightCell
     case 'timePeriod':
       return { type: 'timePeriod', attrs: ` timePeriod="${rule.operator}"`, formulas: [timeFormula(rule.operator, cell)] };
     case 'rank':
-      return { type: 'top10', attrs: `${rule.isPercent ? ' percent="1"' : ''}${rule.isBottom ? ' bottom="1"' : ''} rank="${rule.value}"`, formulas: [] };
+      return {
+        type: 'top10',
+        attrs: `${rule.isPercent ? ' percent="1"' : ''}${rule.isBottom ? ' bottom="1"' : ''} rank="${rule.value}"`,
+        formulas: [],
+      };
     case 'average': {
       const below = rule.operator === 'lessThan' || rule.operator === 'lessThanOrEqual';
       const equal = rule.operator === 'greaterThanOrEqual' || rule.operator === 'lessThanOrEqual';
@@ -596,7 +654,14 @@ function ascendingThresholds(rule: Extract<UniverCfRuleConfig, { type: 'iconSet'
 function referencesOtherSheet(cf: UniverCfRule): boolean {
   const r = cf.rule;
   if (r.type === 'highlightCell' && r.subType === 'formula') return r.value.includes('!');
-  const values = r.type === 'colorScale' ? r.config.map(c => c.value) : r.type === 'iconSet' ? r.config.map(c => c.value) : r.type === 'dataBar' ? [r.config.min, r.config.max] : [];
+  const values =
+    r.type === 'colorScale'
+      ? r.config.map(c => c.value)
+      : r.type === 'iconSet'
+        ? r.config.map(c => c.value)
+        : r.type === 'dataBar'
+          ? [r.config.min, r.config.max]
+          : [];
   return values.some(v => typeof v.value === 'string' && v.value.includes('!'));
 }
 
@@ -697,7 +762,9 @@ export function conditionalFormattingXml(
   });
   return {
     regular: regular.join(''),
-    ext: x14.length ? `<ext xmlns:x14="${X14_NS}" uri="${CF_EXT_URI}"><x14:conditionalFormattings>${x14.join('')}</x14:conditionalFormattings></ext>` : '',
+    ext: x14.length
+      ? `<ext xmlns:x14="${X14_NS}" uri="${CF_EXT_URI}"><x14:conditionalFormattings>${x14.join('')}</x14:conditionalFormattings></ext>`
+      : '',
   };
 }
 

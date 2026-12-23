@@ -11,7 +11,7 @@ export interface ConfirmationOptions {
 }
 
 @Injectable({
-  providedIn: 'root'
+  providedIn: 'root',
 })
 export class ConfirmationService {
   // Modal state
@@ -40,13 +40,13 @@ export class ConfirmationService {
     if (this.isOpen()) {
       console.warn(
         'ConfirmationService.confirm() called while another confirmation dialog is already open. ' +
-        'Returning false (cancelled) to maintain backward compatibility. ' +
-        'Please wait for the current dialog to be resolved before opening a new one.'
+          'Returning false (cancelled) to maintain backward compatibility. ' +
+          'Please wait for the current dialog to be resolved before opening a new one.',
       );
       return Promise.resolve(false);
     }
 
-    return new Promise<boolean>((resolve) => {
+    return new Promise<boolean>(resolve => {
       // Resolve any existing pending promise (shouldn't happen due to guard, but safety check)
       this.resolvePending(false);
 
@@ -84,13 +84,13 @@ export class ConfirmationService {
     if (this.isOpen()) {
       console.warn(
         'ConfirmationService.alert() called while another confirmation dialog is already open. ' +
-        'Returning resolved promise to maintain backward compatibility. ' +
-        'Please wait for the current dialog to be resolved before opening a new one.'
+          'Returning resolved promise to maintain backward compatibility. ' +
+          'Please wait for the current dialog to be resolved before opening a new one.',
       );
       return Promise.resolve();
     }
 
-    return new Promise<void>((resolve) => {
+    return new Promise<void>(resolve => {
       // Resolve any existing pending promise (shouldn't happen due to guard, but safety check)
       this.resolvePending(false);
 
@@ -200,4 +200,3 @@ export class ConfirmationService {
     // DOM manipulation (body overflow) handled by component via effect
   }
 }
-

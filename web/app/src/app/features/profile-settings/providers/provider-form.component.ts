@@ -232,7 +232,10 @@ export class ProviderFormComponent {
     }
     if (hasErrorCode(err, 'provider_incompatible')) {
       return preset.address_editable
-        ? { message: "Something answered at that address, but not as this kind of server. Check the address and what it speaks.", field: 'address' }
+        ? {
+            message: 'Something answered at that address, but not as this kind of server. Check the address and what it speaks.',
+            field: 'address',
+          }
         : { message: `${name} answered in a way WhatIff didn't expect. Try again later.` };
     }
     if (hasErrorCode(err, 'provider_unavailable')) {

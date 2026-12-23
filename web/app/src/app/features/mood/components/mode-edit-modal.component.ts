@@ -38,7 +38,14 @@ export interface ModeEditModalState {
 @Component({
   selector: 'app-mode-edit-modal',
   standalone: true,
-  imports: [FormsModule, XIconComponent, ModeSearchPickerComponent, TooltipDirective, LockedModelsDirective, EntityMarketplaceOutletComponent],
+  imports: [
+    FormsModule,
+    XIconComponent,
+    ModeSearchPickerComponent,
+    TooltipDirective,
+    LockedModelsDirective,
+    EntityMarketplaceOutletComponent,
+  ],
   templateUrl: './mode-edit-modal.component.html',
   changeDetection: ChangeDetectionStrategy.Eager,
   styleUrls: ['./mode-edit-modal.component.scss'],

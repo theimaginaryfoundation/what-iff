@@ -48,14 +48,14 @@ type MemoryContextTab = 'thread' | 'global';
         }
         @if (sandboxed()) {
           <ui-help-hint label="What are memories?" heading="Memories" guide="continuity" align="end">
-            This thread is sandboxed, so it only sees memories created inside it. Memories it saves are visible only
-            here. You can edit or remove any of them.
+            This thread is sandboxed, so it only sees memories created inside it. Memories it saves are visible only here. You can edit or
+            remove any of them.
           </ui-help-hint>
         } @else {
           <ui-help-hint label="What are memories?" heading="Memories" guide="continuity" align="end">
-            Things the personality has saved to remember. <strong>This thread</strong> memories are used only in this
-            thread. <strong>User</strong> lists memories used with every personality, plus ones pinned to this
-            personality. You can edit or remove any of them.
+            Things the personality has saved to remember. <strong>This thread</strong> memories are used only in this thread.
+            <strong>User</strong> lists memories used with every personality, plus ones pinned to this personality. You can edit or remove
+            any of them.
           </ui-help-hint>
         }
       </div>
@@ -99,12 +99,7 @@ type MemoryContextTab = 'thread' | 'global';
       }
     </ng-template>
 
-    <ui-modal
-      [open]="editorOpen()"
-      [portal]="true"
-      [labelledBy]="'memory-editor-title'"
-      (dismiss)="closeEditor()"
-    >
+    <ui-modal [open]="editorOpen()" [portal]="true" [labelledBy]="'memory-editor-title'" (dismiss)="closeEditor()">
       <h4 modal-header id="memory-editor-title">{{ editingId() ? 'Edit memory' : 'Create memory' }}</h4>
       <label class="label" for="memory-content">Memory content</label>
       <textarea id="memory-content" [value]="draft()" (input)="draft.set($any($event.target).value)"></textarea>
@@ -114,218 +109,220 @@ type MemoryContextTab = 'thread' | 'global';
       </div>
     </ui-modal>
   `,
-  styles: [`
-    .tab-body {
-      display: flex;
-      flex: 1;
-      flex-direction: column;
-      gap: 0.625rem;
-      min-height: 0;
-      /* Never wider than the panel. :host is a row flexbox, so without this the tab took the
+  styles: [
+    `
+      .tab-body {
+        display: flex;
+        flex: 1;
+        flex-direction: column;
+        gap: 0.625rem;
+        min-height: 0;
+        /* Never wider than the panel. :host is a row flexbox, so without this the tab took the
          min-content width of its widest memory: one long URL widened it past the 320px side
          panel and clipped the tabs, cards and buttons. */
-      min-width: 0;
-    }
+        min-width: 0;
+      }
 
-    :host {
-      display: flex;
-      flex: 1;
-      min-height: 0;
-    }
-
-    .memory-scope-row {
-      align-items: center;
-      display: flex;
-      gap: 0.25rem;
-    }
-
-    .memory-scope-row .context-tabs {
-      flex: 1;
-    }
-
-    .sandbox-note {
-      color: var(--color-text-secondary);
-      flex: 1;
-      font-size: 0.75rem;
-      margin: 0;
-    }
-
-    .context-tabs {
-      border-radius: 0.375rem;
-      display: flex;
-      overflow: hidden;
-    }
-
-    .context-tabs button {
-      background: transparent;
-      border: 0;
-      color: var(--color-text-muted);
-      cursor: pointer;
-      flex: 1;
-      font-size: 0.625rem;
-      font-weight: 700;
-      padding: 0.3125rem 0;
-    }
-
-    .context-tabs .context-tabs__button--active {
-      background: color-mix(in srgb, var(--color-accent) 14%, transparent);
-      color: var(--color-accent);
-    }
-
-    .memory-content {
-      flex: 1;
-      min-height: 0;
-      overflow-y: auto;
-    }
-
-    .list {
-      display: grid;
-      gap: 0.375rem;
-      list-style: none;
-      margin: 0;
-      padding: 0;
-    }
-
-    .memory-item {
-      background: var(--bg-elevated, var(--color-surface-elevated));
-      border: 1px solid var(--border, var(--color-border-base));
-      border-radius: 0.375rem;
-      color: var(--color-text-primary);
-      display: grid;
-      gap: 0.375rem;
-      padding: 0.5rem 0.625rem;
-    }
-
-    .memory-item__content {
-      font-size: 0.75rem;
-      line-height: 1.35;
-      margin: 0;
-      overflow-wrap: anywhere;
-    }
-
-    .memory-meta {
-      align-items: center;
-      color: var(--text-muted, var(--color-text-muted));
-      display: flex;
-      flex-wrap: wrap;
-      font-size: 0.625rem;
-      gap: 0.4rem;
-      justify-content: space-between;
-      line-height: 1;
-    }
-
-    .memory-meta time {
-      text-transform: uppercase;
-    }
-
-    .memory-meta__actions {
-      display: inline-flex;
-      gap: 0.4rem;
-      margin-left: auto;
-    }
-
-    .memory-meta button {
-      background: transparent;
-      border: 0;
-      color: inherit;
-      cursor: pointer;
-      font-size: inherit;
-      padding: 0;
-    }
-
-    .memory-meta button:hover {
-      color: var(--accent, var(--color-accent));
-    }
-
-    .memory-meta .memory-meta__delete {
-      color: var(--danger, var(--color-danger));
-    }
-
-    .memory-actions {
-      border-top: 1px solid var(--color-border-base);
-      display: grid;
-      flex-shrink: 0;
-      gap: 0.5rem;
-      margin-top: 0.375rem;
-      padding-top: 0.625rem;
-    }
-
-    .memory-actions button {
-      background: var(--color-surface-base);
-      border: 1px solid var(--color-border-base);
-      border-radius: 0.45rem;
-      color: var(--color-text-primary);
-      cursor: pointer;
-      font-size: 0.72rem;
-      font-weight: 600;
-      line-height: 1;
-      padding: 0.45rem 0.55rem;
-      width: 100%;
-      white-space: nowrap;
-    }
-
-    .memory-actions .add-memory {
-      background: color-mix(in srgb, var(--color-accent) 14%, var(--color-surface-base));
-      border-color: color-mix(in srgb, var(--color-accent) 36%, var(--color-border-base));
-      color: var(--color-accent);
-    }
-
-    .state,
-    .error {
-      margin: 0;
-      font-size: 0.85rem;
-    }
-
-    .error {
-      color: var(--color-danger);
-    }
-
-    .label {
-      display: block;
-      font-size: 0.8rem;
-      margin-bottom: 0.25rem;
-    }
-
-    textarea {
-      width: 100%;
-      min-height: 8rem;
-      border: 1px solid var(--color-border-base);
-      border-radius: 0.625rem;
-      padding: 0.6rem;
-      color: var(--color-text-primary);
-      background: var(--color-surface-base);
-    }
-
-    /* Phone/tablet sheet. The sheet is a fixed 85dvh (shorter still on a zoomed tablet) and the
-       Sandbox card, scope tabs and actions took all of it, leaving the scrolling list no height.
-       Here the list takes its natural height and the whole panel body scrolls instead, with the
-       actions pinned to the bottom so Add memory stays reachable. */
-    @media (max-width: 1023px) {
       :host {
-        flex: none;
+        display: flex;
+        flex: 1;
+        min-height: 0;
+      }
+
+      .memory-scope-row {
+        align-items: center;
+        display: flex;
+        gap: 0.25rem;
+      }
+
+      .memory-scope-row .context-tabs {
+        flex: 1;
+      }
+
+      .sandbox-note {
+        color: var(--color-text-secondary);
+        flex: 1;
+        font-size: 0.75rem;
+        margin: 0;
+      }
+
+      .context-tabs {
+        border-radius: 0.375rem;
+        display: flex;
+        overflow: hidden;
+      }
+
+      .context-tabs button {
+        background: transparent;
+        border: 0;
+        color: var(--color-text-muted);
+        cursor: pointer;
+        flex: 1;
+        font-size: 0.625rem;
+        font-weight: 700;
+        padding: 0.3125rem 0;
+      }
+
+      .context-tabs .context-tabs__button--active {
+        background: color-mix(in srgb, var(--color-accent) 14%, transparent);
+        color: var(--color-accent);
       }
 
       .memory-content {
-        flex: none;
-        overflow: visible;
+        flex: 1;
+        min-height: 0;
+        overflow-y: auto;
       }
 
-      /* Scrolling a focused edit/delete into view ignores the sticky actions below, so keep a
-         footer's height clear under each item or keyboard focus lands behind it (WCAG 2.4.11). */
+      .list {
+        display: grid;
+        gap: 0.375rem;
+        list-style: none;
+        margin: 0;
+        padding: 0;
+      }
+
       .memory-item {
-        scroll-margin-bottom: 6rem;
+        background: var(--bg-elevated, var(--color-surface-elevated));
+        border: 1px solid var(--border, var(--color-border-base));
+        border-radius: 0.375rem;
+        color: var(--color-text-primary);
+        display: grid;
+        gap: 0.375rem;
+        padding: 0.5rem 0.625rem;
+      }
+
+      .memory-item__content {
+        font-size: 0.75rem;
+        line-height: 1.35;
+        margin: 0;
+        overflow-wrap: anywhere;
+      }
+
+      .memory-meta {
+        align-items: center;
+        color: var(--text-muted, var(--color-text-muted));
+        display: flex;
+        flex-wrap: wrap;
+        font-size: 0.625rem;
+        gap: 0.4rem;
+        justify-content: space-between;
+        line-height: 1;
+      }
+
+      .memory-meta time {
+        text-transform: uppercase;
+      }
+
+      .memory-meta__actions {
+        display: inline-flex;
+        gap: 0.4rem;
+        margin-left: auto;
+      }
+
+      .memory-meta button {
+        background: transparent;
+        border: 0;
+        color: inherit;
+        cursor: pointer;
+        font-size: inherit;
+        padding: 0;
+      }
+
+      .memory-meta button:hover {
+        color: var(--accent, var(--color-accent));
+      }
+
+      .memory-meta .memory-meta__delete {
+        color: var(--danger, var(--color-danger));
       }
 
       .memory-actions {
-        background: var(--bg-card, var(--color-surface-card));
-        /* Sit on the sheet's bottom edge, over the panel body's 0.75rem bottom padding, so list
-           text can't show through underneath. */
-        bottom: -0.75rem;
-        padding-bottom: 1.375rem;
-        position: sticky;
+        border-top: 1px solid var(--color-border-base);
+        display: grid;
+        flex-shrink: 0;
+        gap: 0.5rem;
+        margin-top: 0.375rem;
+        padding-top: 0.625rem;
       }
-    }
-  `],
+
+      .memory-actions button {
+        background: var(--color-surface-base);
+        border: 1px solid var(--color-border-base);
+        border-radius: 0.45rem;
+        color: var(--color-text-primary);
+        cursor: pointer;
+        font-size: 0.72rem;
+        font-weight: 600;
+        line-height: 1;
+        padding: 0.45rem 0.55rem;
+        width: 100%;
+        white-space: nowrap;
+      }
+
+      .memory-actions .add-memory {
+        background: color-mix(in srgb, var(--color-accent) 14%, var(--color-surface-base));
+        border-color: color-mix(in srgb, var(--color-accent) 36%, var(--color-border-base));
+        color: var(--color-accent);
+      }
+
+      .state,
+      .error {
+        margin: 0;
+        font-size: 0.85rem;
+      }
+
+      .error {
+        color: var(--color-danger);
+      }
+
+      .label {
+        display: block;
+        font-size: 0.8rem;
+        margin-bottom: 0.25rem;
+      }
+
+      textarea {
+        width: 100%;
+        min-height: 8rem;
+        border: 1px solid var(--color-border-base);
+        border-radius: 0.625rem;
+        padding: 0.6rem;
+        color: var(--color-text-primary);
+        background: var(--color-surface-base);
+      }
+
+      /* Phone/tablet sheet. The sheet is a fixed 85dvh (shorter still on a zoomed tablet) and the
+       Sandbox card, scope tabs and actions took all of it, leaving the scrolling list no height.
+       Here the list takes its natural height and the whole panel body scrolls instead, with the
+       actions pinned to the bottom so Add memory stays reachable. */
+      @media (max-width: 1023px) {
+        :host {
+          flex: none;
+        }
+
+        .memory-content {
+          flex: none;
+          overflow: visible;
+        }
+
+        /* Scrolling a focused edit/delete into view ignores the sticky actions below, so keep a
+         footer's height clear under each item or keyboard focus lands behind it (WCAG 2.4.11). */
+        .memory-item {
+          scroll-margin-bottom: 6rem;
+        }
+
+        .memory-actions {
+          background: var(--bg-card, var(--color-surface-card));
+          /* Sit on the sheet's bottom edge, over the panel body's 0.75rem bottom padding, so list
+           text can't show through underneath. */
+          bottom: -0.75rem;
+          padding-bottom: 1.375rem;
+          position: sticky;
+        }
+      }
+    `,
+  ],
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class ContextMemoriesTabComponent implements OnChanges {
@@ -409,12 +406,14 @@ export class ContextMemoriesTabComponent implements OnChanges {
       if (this.editingId()) {
         await firstValueFrom(this.memoryService.patchMemory(this.editingId()!, { content }));
       } else {
-        await firstValueFrom(this.memoryService.createMemory({
-          chat_id: chatId,
-          content,
-          level: 'thread',
-          type: 'Context',
-        }));
+        await firstValueFrom(
+          this.memoryService.createMemory({
+            chat_id: chatId,
+            content,
+            level: 'thread',
+            type: 'Context',
+          }),
+        );
       }
       this.closeEditor();
       await this.refresh();

@@ -30,10 +30,7 @@ describe('personalityCoverUrl', () => {
   });
 
   it('prefers an explicit cover_image_url', () => {
-    const url = personalityCoverUrl(
-      { cover_image_id: null, cover_image_url: '/cover.png' },
-      [makeExpression('happy', '/happy.png')],
-    );
+    const url = personalityCoverUrl({ cover_image_id: null, cover_image_url: '/cover.png' }, [makeExpression('happy', '/happy.png')]);
     expect(url).toBe('/cover.png');
   });
 
@@ -44,8 +41,9 @@ describe('personalityCoverUrl', () => {
 
   it('prefers expression image_id when a resolver is available', () => {
     const expressions = [makeExpression('happy', '/happy.png'), makeExpression('sad', '/sad.png')];
-    expect(personalityCoverUrl({ cover_image_id: null, cover_image_url: null }, expressions, getImageUrl))
-      .toBe('/api/image-gallery/img-happy?size=thumbnail');
+    expect(personalityCoverUrl({ cover_image_id: null, cover_image_url: null }, expressions, getImageUrl)).toBe(
+      '/api/image-gallery/img-happy?size=thumbnail',
+    );
   });
 
   it('falls back to the first available expression image alphabetically', () => {
@@ -54,10 +52,7 @@ describe('personalityCoverUrl', () => {
   });
 
   it('skips expressions without image URLs', () => {
-    const expressions = [
-      makeExpression('happy', null),
-      makeExpression('sad', '/sad.png'),
-    ];
+    const expressions = [makeExpression('happy', null), makeExpression('sad', '/sad.png')];
     expect(personalityCoverUrl({ cover_image_id: null, cover_image_url: null }, expressions)).toBe('/sad.png');
   });
 
@@ -67,10 +62,7 @@ describe('personalityCoverUrl', () => {
   });
 
   it('prefers default when present', () => {
-    const expressions = [
-      makeExpression('happy', '/happy.png'),
-      makeExpression('default', '/default.png'),
-    ];
+    const expressions = [makeExpression('happy', '/happy.png'), makeExpression('default', '/default.png')];
     expect(personalityCoverUrl({ cover_image_id: null, cover_image_url: null }, expressions)).toBe('/default.png');
   });
 });

@@ -11,7 +11,15 @@ import { EntityMarketplaceOutletComponent } from '../../../extensions/entity-mar
 @Component({
   selector: 'app-mode-card',
   standalone: true,
-  imports: [CommonModule, AuthImagePipe, EditIconComponent, TrashIconComponent, ModeAssociationPickerComponent, TooltipDirective, EntityMarketplaceOutletComponent],
+  imports: [
+    CommonModule,
+    AuthImagePipe,
+    EditIconComponent,
+    TrashIconComponent,
+    ModeAssociationPickerComponent,
+    TooltipDirective,
+    EntityMarketplaceOutletComponent,
+  ],
   templateUrl: './mode-card.component.html',
   changeDetection: ChangeDetectionStrategy.Eager,
   styleUrls: ['./mode-card.component.scss'],

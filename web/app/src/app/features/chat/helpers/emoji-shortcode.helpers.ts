@@ -74,11 +74,7 @@ export function activeEmojiShortcodeQuery(value: string, caret: number): ActiveE
  * insertable suggestions (those we can render as a native character), de-duped
  * by id and capped at {@link EMOJI_SUGGESTION_LIMIT}.
  */
-export function searchEmojiShortcodes(
-  emojiSearch: EmojiSearch,
-  query: string,
-  limit: number = EMOJI_SUGGESTION_LIMIT,
-): EmojiSuggestion[] {
+export function searchEmojiShortcodes(emojiSearch: EmojiSearch, query: string, limit: number = EMOJI_SUGGESTION_LIMIT): EmojiSuggestion[] {
   const normalized = query.trim().toLowerCase();
   if (normalized.length < MIN_EMOJI_QUERY_LENGTH) {
     return [];

@@ -153,23 +153,16 @@ export class AppLayoutComponent implements OnInit, OnDestroy {
   }
 
   ngOnInit(): void {
-    this.shortcutHandle = this.shortcuts.register(
-      { key: 'k', metaOrCtrl: true, allowInInputs: true },
-      event => {
-        event.preventDefault();
-        this.palette.toggle();
-      },
-    );
+    this.shortcutHandle = this.shortcuts.register({ key: 'k', metaOrCtrl: true, allowInInputs: true }, event => {
+      event.preventDefault();
+      this.palette.toggle();
+    });
 
     this.disposers.push(
-      this.palette.register(query =>
-        this.searchApi.search(query, { limitPerType: 5 }).pipe(map(resp => [...resp.sections])),
-      ),
+      this.palette.register(query => this.searchApi.search(query, { limitPerType: 5 }).pipe(map(resp => [...resp.sections]))),
     );
 
-    this.subscriptions.add(
-      this.chatService.chats$.subscribe(chats => this.syncRecentThreadCommands(chats)),
-    );
+    this.subscriptions.add(this.chatService.chats$.subscribe(chats => this.syncRecentThreadCommands(chats)));
     this.setRightPanelVisibility(this.router.url);
     this.subscriptions.add(
       this.router.events.subscribe(event => {

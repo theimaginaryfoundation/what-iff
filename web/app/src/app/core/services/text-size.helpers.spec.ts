@@ -15,12 +15,18 @@ function buildDoc(): { doc: Document; root: HTMLElement } {
 function memoryStorage(initial: Record<string, string> = {}): Storage {
   const data = new Map(Object.entries(initial));
   return {
-    get length() { return data.size; },
+    get length() {
+      return data.size;
+    },
     clear: () => data.clear(),
     getItem: (key: string) => data.get(key) ?? null,
     key: (i: number) => [...data.keys()][i] ?? null,
-    removeItem: (key: string) => { data.delete(key); },
-    setItem: (key: string, value: string) => { data.set(key, value); },
+    removeItem: (key: string) => {
+      data.delete(key);
+    },
+    setItem: (key: string, value: string) => {
+      data.set(key, value);
+    },
   };
 }
 
@@ -53,7 +59,11 @@ describe('text-size.helpers', () => {
   it('ignores invalid stored values and missing or throwing storage', () => {
     expect(readStoredTextSize(memoryStorage({ [TEXT_SIZE_STORAGE_KEY]: 'huge' }))).toBeNull();
     expect(readStoredTextSize(null)).toBeNull();
-    const throwing = { getItem: () => { throw new Error('denied'); } } as unknown as Storage;
+    const throwing = {
+      getItem: () => {
+        throw new Error('denied');
+      },
+    } as unknown as Storage;
     expect(readStoredTextSize(throwing)).toBeNull();
     expect(() => writeStoredTextSize(null, 'large')).not.toThrow();
   });

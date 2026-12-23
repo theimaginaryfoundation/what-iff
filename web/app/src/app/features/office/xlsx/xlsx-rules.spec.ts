@@ -1,7 +1,16 @@
 import ExcelJS from 'exceljs';
 import JSZip from 'jszip';
 
-import { RESOURCE_CONDITIONAL_FORMATTING, RESOURCE_DATA_VALIDATION, RESOURCE_NOTES, UniverCfRule, UniverDataValidationRule, UniverWorkbook, readResource, writeResource } from './univer-sheet-types';
+import {
+  RESOURCE_CONDITIONAL_FORMATTING,
+  RESOURCE_DATA_VALIDATION,
+  RESOURCE_NOTES,
+  UniverCfRule,
+  UniverDataValidationRule,
+  UniverWorkbook,
+  readResource,
+  writeResource,
+} from './univer-sheet-types';
 import { workbookToXlsx } from './xlsx-export';
 import { xlsxToWorkbook } from './xlsx-import';
 import { RESOURCE_THREAD_COMMENTS, UniverComment, linkLegacyComments } from './xlsx-threaded-comments';
@@ -14,7 +23,9 @@ const GUID_B = '{22222222-2222-4222-8222-222222222222}';
 const PERSON = '{33333333-3333-4333-8333-333333333333}';
 
 /** A workbook with rules written into its sheet XML, as Excel writes them. */
-async function fixture(opts: { rules?: string; ext?: string; dxfs?: string; touch?: (zip: JSZip) => void | Promise<void>; two?: boolean } = {}): Promise<ArrayBuffer> {
+async function fixture(
+  opts: { rules?: string; ext?: string; dxfs?: string; touch?: (zip: JSZip) => void | Promise<void>; two?: boolean } = {},
+): Promise<ArrayBuffer> {
   const wb = new ExcelJS.Workbook();
   const ws = wb.addWorksheet('Data');
   ws.getCell('A1').value = 5;
@@ -28,7 +39,10 @@ async function fixture(opts: { rules?: string; ext?: string; dxfs?: string; touc
   zip.file(path, sheet);
   if (opts.dxfs) {
     const styles = await zip.file('xl/styles.xml')!.async('string');
-    zip.file('xl/styles.xml', styles.replace(/<dxfs[^>]*\/>/, `<dxfs count="${(opts.dxfs.match(/<dxf>/g) ?? []).length}">${opts.dxfs}</dxfs>`));
+    zip.file(
+      'xl/styles.xml',
+      styles.replace(/<dxfs[^>]*\/>/, `<dxfs count="${(opts.dxfs.match(/<dxf>/g) ?? []).length}">${opts.dxfs}</dxfs>`),
+    );
   }
   await opts.touch?.(zip);
   return zip.generateAsync({ type: 'arraybuffer' });
@@ -36,7 +50,8 @@ async function fixture(opts: { rules?: string; ext?: string; dxfs?: string; touc
 
 const open = (bytes: ArrayBuffer | Uint8Array) => xlsxToWorkbook(bytes, { id: 'wb', name: 'f.xlsx' });
 const cfOf = (wb: UniverWorkbook) => readResource<Record<string, UniverCfRule[]>>(wb, RESOURCE_CONDITIONAL_FORMATTING)![wb.sheetOrder[0]];
-const dvOf = (wb: UniverWorkbook) => readResource<Record<string, UniverDataValidationRule[]>>(wb, RESOURCE_DATA_VALIDATION)![wb.sheetOrder[0]];
+const dvOf = (wb: UniverWorkbook) =>
+  readResource<Record<string, UniverDataValidationRule[]>>(wb, RESOURCE_DATA_VALIDATION)![wb.sheetOrder[0]];
 
 async function sheetXml(bytes: Uint8Array): Promise<string> {
   return (await JSZip.loadAsync(bytes)).file('xl/worksheets/sheet1.xml')!.async('string');
@@ -62,12 +77,28 @@ describe('conditional formatting', () => {
     expect(rules[0].rule).toEqual({
       type: 'dataBar',
       isShowValue: false,
-      config: { min: { type: 'min' }, max: { type: 'num', value: 50 }, isGradient: false, positiveColor: '#638EC6', nativeColor: '#AA0000' },
+      config: {
+        min: { type: 'min' },
+        max: { type: 'num', value: 50 },
+        isGradient: false,
+        positiveColor: '#638EC6',
+        nativeColor: '#AA0000',
+      },
     });
     const xml = await sheetXml(saved.bytes);
     const id = /<x14:id>([^<]+)<\/x14:id>/.exec(xml)![1];
     expect(xml).toContain(`<x14:cfRule type="dataBar" id="${id}">`);
-    for (const piece of ['minLength="5"', 'maxLength="90"', 'gradient="0"', 'direction="rightToLeft"', 'axisPosition="middle"', 'type="autoMin"', '<x14:borderColor rgb="FF111111"/>', '<x14:negativeBorderColor rgb="FF220000"/>', '<x14:axisColor rgb="FF333333"/>']) {
+    for (const piece of [
+      'minLength="5"',
+      'maxLength="90"',
+      'gradient="0"',
+      'direction="rightToLeft"',
+      'axisPosition="middle"',
+      'type="autoMin"',
+      '<x14:borderColor rgb="FF111111"/>',
+      '<x14:negativeBorderColor rgb="FF220000"/>',
+      '<x14:axisColor rgb="FF333333"/>',
+    ]) {
       expect(xml).toContain(piece);
     }
     expect(cfOf(second.workbook)[0].rule).toEqual(rules[0].rule);
@@ -93,7 +124,8 @@ describe('conditional formatting', () => {
 
   it('reads and writes every text variant, blanks and errors', async () => {
     const dxf = '<dxf><font><color rgb="FF9C0006"/></font></dxf>';
-    const rule = (type: string, attrs: string, f: string, p: number) => `<cfRule type="${type}" dxfId="0" priority="${p}"${attrs}><formula>${f}</formula></cfRule>`;
+    const rule = (type: string, attrs: string, f: string, p: number) =>
+      `<cfRule type="${type}" dxfId="0" priority="${p}"${attrs}><formula>${f}</formula></cfRule>`;
     const rules =
       '<conditionalFormatting sqref="A1:A2">' +
       rule('containsText', ' operator="containsText" text="a"', 'NOT(ISERROR(SEARCH("a",A1)))', 1) +
@@ -164,7 +196,11 @@ describe('conditional formatting', () => {
     const { first, saved, second } = await roundTrip(await fixture({ rules }));
     const rule = cfOf(first.workbook)[0].rule;
     expect(rule).toMatchObject({ type: 'colorScale' });
-    expect((rule as { config: { color: string; value: unknown }[] }).config.map(c => c.value)).toEqual([{ type: 'min' }, { type: 'percentile', value: 50 }, { type: 'formula', value: '=$C$1' }]);
+    expect((rule as { config: { color: string; value: unknown }[] }).config.map(c => c.value)).toEqual([
+      { type: 'min' },
+      { type: 'percentile', value: 50 },
+      { type: 'formula', value: '=$C$1' },
+    ]);
     expect((rule as { config: { color: string }[] }).config[1].color).toBe('#FFFFFF');
     expect(await sheetXml(saved.bytes)).toContain('<cfvo type="formula" val="$C$1"/>');
     expect(cfOf(second.workbook)[0].rule).toEqual(rule);
@@ -174,7 +210,7 @@ describe('conditional formatting', () => {
     const iconRule = (attrs: string) =>
       `<conditionalFormatting sqref="A1:A2"><cfRule type="iconSet" priority="1"><iconSet iconSet="3Arrows"${attrs}><cfvo type="percent" val="0"/><cfvo type="percent" val="33"/><cfvo type="num" val="67" gte="0"/></iconSet></cfRule></conditionalFormatting>`;
 
-    it('turns Excel\'s ascending thresholds into Univer\'s top-down list', async () => {
+    it("turns Excel's ascending thresholds into Univer's top-down list", async () => {
       const { first, saved, second } = await roundTrip(await fixture({ rules: iconRule(' showValue="0"') }));
       const rule = cfOf(first.workbook)[0].rule as Extract<UniverCfRule['rule'], { type: 'iconSet' }>;
       expect(rule.isShowValue).toBe(false);
@@ -183,7 +219,9 @@ describe('conditional formatting', () => {
         { operator: 'greaterThanOrEqual', value: { type: 'percent', value: 33 }, iconType: '3Arrows', iconId: '1' },
         { operator: 'lessThan', value: { type: 'percent', value: 33 }, iconType: '3Arrows', iconId: '2' },
       ]);
-      expect(await sheetXml(saved.bytes)).toContain('<iconSet iconSet="3Arrows" showValue="0"><cfvo type="percent" val="0"/><cfvo type="percent" val="33"/><cfvo type="num" val="67" gte="0"/></iconSet>');
+      expect(await sheetXml(saved.bytes)).toContain(
+        '<iconSet iconSet="3Arrows" showValue="0"><cfvo type="percent" val="0"/><cfvo type="percent" val="33"/><cfvo type="num" val="67" gte="0"/></iconSet>',
+      );
       expect(cfOf(second.workbook)[0].rule).toEqual(rule);
     });
 
@@ -204,7 +242,9 @@ describe('conditional formatting', () => {
       ]);
       const xml = await sheetXml(saved.bytes);
       expect(xml).toContain('custom="1"');
-      expect(xml).toContain('<x14:cfIcon iconSet="3Flags" iconId="0"/><x14:cfIcon iconSet="NoIcons" iconId="0"/><x14:cfIcon iconSet="3Stars" iconId="2"/>');
+      expect(xml).toContain(
+        '<x14:cfIcon iconSet="3Flags" iconId="0"/><x14:cfIcon iconSet="NoIcons" iconId="0"/><x14:cfIcon iconSet="3Stars" iconId="2"/>',
+      );
       expect((cfOf(second.workbook)[0].rule as typeof rule).config).toEqual(rule.config);
       const plain = await fixture({ ext: ext.replace(' custom="1"', '').replace(/<x14:cfIcon[^>]*\/>/g, '') });
       const stars = await roundTrip(plain);
@@ -219,20 +259,32 @@ describe('conditional formatting', () => {
     const style = { bg: { rgb: '#FFEB9C' } };
     writeResource(first.workbook, RESOURCE_CONDITIONAL_FORMATTING, {
       [sheetId]: [
-        { cfId: 'new-1', ranges: [{ startRow: 0, startColumn: 0, endRow: 1, endColumn: 0 }], stopIfTrue: false, rule: { type: 'highlightCell', subType: 'number', operator: 'greaterThan', value: 1, style } },
-        { cfId: 'new-2', ranges: [{ startRow: 0, startColumn: 0, endRow: 1, endColumn: 0 }], stopIfTrue: false, rule: { type: 'highlightCell', subType: 'number', operator: 'lessThan', value: 0, style } },
+        {
+          cfId: 'new-1',
+          ranges: [{ startRow: 0, startColumn: 0, endRow: 1, endColumn: 0 }],
+          stopIfTrue: false,
+          rule: { type: 'highlightCell', subType: 'number', operator: 'greaterThan', value: 1, style },
+        },
+        {
+          cfId: 'new-2',
+          ranges: [{ startRow: 0, startColumn: 0, endRow: 1, endColumn: 0 }],
+          stopIfTrue: false,
+          rule: { type: 'highlightCell', subType: 'number', operator: 'lessThan', value: 0, style },
+        },
       ],
     });
     const saved = await workbookToXlsx(first.workbook, first.preserved);
     const styles = await (await JSZip.loadAsync(saved.bytes)).file('xl/styles.xml')!.async('string');
     expect(styles).toMatch(/<dxfs count="1">/);
     const back = await new ExcelJS.Workbook().xlsx.load(saved.bytes as never);
-    const models = (back.getWorksheet('Data') as unknown as { conditionalFormattings: { rules: { priority: number }[] }[] }).conditionalFormattings;
+    const models = (back.getWorksheet('Data') as unknown as { conditionalFormattings: { rules: { priority: number }[] }[] })
+      .conditionalFormattings;
     expect(models.flatMap(m => m.rules.map(r => r.priority))).toEqual([1, 2]);
   });
 
   it('writes the worksheet schema in order, with one extLst', async () => {
-    const dv = '<dataValidations count="1"><dataValidation type="whole" sqref="A1"><formula1>0</formula1></dataValidation></dataValidations>';
+    const dv =
+      '<dataValidations count="1"><dataValidation type="whole" sqref="A1"><formula1>0</formula1></dataValidation></dataValidations>';
     const { saved } = await roundTrip(await fixture({ rules: DATA_BAR + dv, ext: DATA_BAR_EXT }));
     const xml = await sheetXml(saved.bytes);
     expect(new DOMParser().parseFromString(xml, 'application/xml').getElementsByTagName('parsererror')).toHaveLength(0);
@@ -255,17 +307,23 @@ describe('conditional formatting', () => {
   it('reads rules ExcelJS wrote, as a file from anywhere else', async () => {
     const wb = new ExcelJS.Workbook();
     const ws = wb.addWorksheet('Data');
-    ws.addConditionalFormatting({ ref: 'A1:A2', rules: [{ type: 'containsText', operator: 'containsText', text: 'x', priority: 1, style: { font: { bold: true } } }] });
+    ws.addConditionalFormatting({
+      ref: 'A1:A2',
+      rules: [{ type: 'containsText', operator: 'containsText', text: 'x', priority: 1, style: { font: { bold: true } } }],
+    });
     const first = await open((await wb.xlsx.writeBuffer()) as ArrayBuffer);
     expect(cfOf(first.workbook)[0].rule).toMatchObject({ subType: 'text', operator: 'containsText', value: 'x', style: { bl: 1 } });
   });
 });
 
 describe('data validation', () => {
-  const x14 = (inner: string) => `<ext xmlns:x14="${X14}" uri="{CCE6A557-97BC-4b89-ADB6-D9C93CAAB3DF}"><x14:dataValidations xmlns:xm="${XM}" count="1">${inner}</x14:dataValidations></ext>`;
+  const x14 = (inner: string) =>
+    `<ext xmlns:x14="${X14}" uri="{CCE6A557-97BC-4b89-ADB6-D9C93CAAB3DF}"><x14:dataValidations xmlns:xm="${XM}" count="1">${inner}</x14:dataValidations></ext>`;
 
   it('reads a cross-sheet list from x14 and writes it back there', async () => {
-    const ext = x14('<x14:dataValidation type="list" allowBlank="1" showErrorMessage="1" errorStyle="warning" error="No"><x14:formula1><xm:f>Lists!$A$1:$A$9</xm:f></x14:formula1><xm:sqref>A1:A5 C1</xm:sqref></x14:dataValidation>');
+    const ext = x14(
+      '<x14:dataValidation type="list" allowBlank="1" showErrorMessage="1" errorStyle="warning" error="No"><x14:formula1><xm:f>Lists!$A$1:$A$9</xm:f></x14:formula1><xm:sqref>A1:A5 C1</xm:sqref></x14:dataValidation>',
+    );
     const { first, saved, second } = await roundTrip(await fixture({ ext }));
     const rule = dvOf(first.workbook)[0];
     expect(rule).toMatchObject({ type: 'list', formula1: '=Lists!$A$1:$A$9', allowBlank: true, error: 'No', errorStyle: 2 });
@@ -279,7 +337,8 @@ describe('data validation', () => {
   });
 
   it('writes a huge range as one element', async () => {
-    const rules = '<dataValidations count="1"><dataValidation type="list" sqref="A1:Z100000"><formula1>"a,b"</formula1></dataValidation></dataValidations>';
+    const rules =
+      '<dataValidations count="1"><dataValidation type="list" sqref="A1:Z100000"><formula1>"a,b"</formula1></dataValidation></dataValidations>';
     const started = Date.now();
     const { first, saved } = await roundTrip(await fixture({ rules }));
     expect(dvOf(first.workbook)[0].formula1).toBe('a,b');
@@ -291,7 +350,8 @@ describe('data validation', () => {
   });
 
   it('opens validation on whole columns quickly, where ExcelJS alone would expand every cell', async () => {
-    const rules = '<dataValidations count="1"><dataValidation type="list" sqref="A2:J1048576"><formula1>"a,b"</formula1></dataValidation></dataValidations>';
+    const rules =
+      '<dataValidations count="1"><dataValidation type="list" sqref="A2:J1048576"><formula1>"a,b"</formula1></dataValidation></dataValidations>';
     const started = Date.now();
     // Not roundTrip: its check loads the saved file with ExcelJS alone, which is the slow path.
     const first = await open(await fixture({ rules }));
@@ -317,7 +377,8 @@ describe('data validation', () => {
   });
 
   it('keeps a prompt-only rule as it was', async () => {
-    const rules = '<dataValidations count="1"><dataValidation allowBlank="1" showInputMessage="1" promptTitle="T" prompt="P" sqref="B1"/></dataValidations>';
+    const rules =
+      '<dataValidations count="1"><dataValidation allowBlank="1" showInputMessage="1" promptTitle="T" prompt="P" sqref="B1"/></dataValidations>';
     const { first, saved } = await roundTrip(await fixture({ rules }));
     expect(readResource(first.workbook, RESOURCE_DATA_VALIDATION)).toBeNull();
     const xml = await sheetXml(saved.bytes);
@@ -349,10 +410,19 @@ describe('threaded comments', () => {
     const sheetRels = await zip.file('xl/worksheets/_rels/sheet1.xml.rels')!.async('string');
     zip.file(
       'xl/worksheets/_rels/sheet1.xml.rels',
-      sheetRels.replace('</Relationships>', '<Relationship Id="rIdTC" Type="http://schemas.microsoft.com/office/2017/10/relationships/threadedComment" Target="../threadedComments/threadedComment1.xml"/></Relationships>'),
+      sheetRels.replace(
+        '</Relationships>',
+        '<Relationship Id="rIdTC" Type="http://schemas.microsoft.com/office/2017/10/relationships/threadedComment" Target="../threadedComments/threadedComment1.xml"/></Relationships>',
+      ),
     );
     const wbRels = await zip.file('xl/_rels/workbook.xml.rels')!.async('string');
-    zip.file('xl/_rels/workbook.xml.rels', wbRels.replace('</Relationships>', '<Relationship Id="rIdP" Type="http://schemas.microsoft.com/office/2017/10/relationships/person" Target="persons/person.xml"/></Relationships>'));
+    zip.file(
+      'xl/_rels/workbook.xml.rels',
+      wbRels.replace(
+        '</Relationships>',
+        '<Relationship Id="rIdP" Type="http://schemas.microsoft.com/office/2017/10/relationships/person" Target="persons/person.xml"/></Relationships>',
+      ),
+    );
     return zip.generateAsync({ type: 'arraybuffer' });
   }
 
@@ -361,11 +431,22 @@ describe('threaded comments', () => {
   it('reads threads with their authors and replies, and leaves plain notes as notes', async () => {
     const { workbook, report } = await open(await threaded());
     const [root] = threadsOf(workbook);
-    expect(root).toMatchObject({ id: GUID_A, threadId: GUID_A, ref: 'A1', personId: PERSON, authorName: 'Ada Lovelace', resolved: true, subUnitId: workbook.sheetOrder[0], unitId: 'wb' });
+    expect(root).toMatchObject({
+      id: GUID_A,
+      threadId: GUID_A,
+      ref: 'A1',
+      personId: PERSON,
+      authorName: 'Ada Lovelace',
+      resolved: true,
+      subUnitId: workbook.sheetOrder[0],
+      unitId: 'wb',
+    });
     expect(root.text.dataStream).toBe('First @Ada\r\n');
     expect(root.children).toHaveLength(1);
     expect(root.children![0]).toMatchObject({ id: GUID_B, parentId: GUID_A, threadId: GUID_A, authorName: 'Ada Lovelace' });
-    const notes = readResource<Record<string, Record<number, Record<number, { note: string }>>>>(workbook, RESOURCE_NOTES)![workbook.sheetOrder[0]];
+    const notes = readResource<Record<string, Record<number, Record<number, { note: string }>>>>(workbook, RESOURCE_NOTES)![
+      workbook.sheetOrder[0]
+    ];
     expect(notes[0][1].note).toBe('A real note');
     expect(notes[0][0]).toBeUndefined();
     expect(report.warnings.map(w => w.feature)).not.toContain('Threaded comments are saved as notes');
@@ -417,7 +498,17 @@ describe('threaded comments', () => {
       unitId: 'wb',
       subUnitId: sheetId,
       children: [
-        { id: 'def456', threadId: 'abc123', parentId: 'abc123', ref: 'B2', dT: '2026/02/03 10:21:00', personId: 'mock-user', text: { dataStream: 'Re\r\n', textRuns: [], paragraphs: [{ startIndex: 2 }] }, unitId: 'wb', subUnitId: sheetId },
+        {
+          id: 'def456',
+          threadId: 'abc123',
+          parentId: 'abc123',
+          ref: 'B2',
+          dT: '2026/02/03 10:21:00',
+          personId: 'mock-user',
+          text: { dataStream: 'Re\r\n', textRuns: [], paragraphs: [{ startIndex: 2 }] },
+          unitId: 'wb',
+          subUnitId: sheetId,
+        },
       ],
     });
     writeResource(first.workbook, RESOURCE_THREAD_COMMENTS, { [sheetId]: threads });

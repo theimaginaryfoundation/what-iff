@@ -17,9 +17,7 @@ const FALLBACK_TIMEZONES = [
 export function listTimezones(): string[] {
   try {
     const supported =
-      typeof Intl !== 'undefined' && typeof Intl.supportedValuesOf === 'function'
-        ? Intl.supportedValuesOf('timeZone')
-        : FALLBACK_TIMEZONES;
+      typeof Intl !== 'undefined' && typeof Intl.supportedValuesOf === 'function' ? Intl.supportedValuesOf('timeZone') : FALLBACK_TIMEZONES;
     const list = Array.isArray(supported) && supported.length > 0 ? [...supported] : [...FALLBACK_TIMEZONES];
     if (!list.includes('UTC')) list.push('UTC');
     return list.sort();

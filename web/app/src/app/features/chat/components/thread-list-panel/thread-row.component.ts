@@ -15,7 +15,13 @@ import { ContextPanelService } from '../../services/context-panel.service';
 import { RouterLink } from '@angular/router';
 import { ThreadJobSummary, jobDisplayName } from '../../helpers/thread-jobs.helpers';
 import { ThreadAutomation } from '../../../../core/services/thread-automation-source';
-import { jobStatusDescription, jobStatusLabel, jobStatusTone, scheduleFailureReason, statusLabel } from '../../../agent-job/helpers/job-status.helpers';
+import {
+  jobStatusDescription,
+  jobStatusLabel,
+  jobStatusTone,
+  scheduleFailureReason,
+  statusLabel,
+} from '../../../agent-job/helpers/job-status.helpers';
 import { CheckboxComponent } from '../../../../shared/ui/checkbox/checkbox.component';
 
 @Component({
@@ -53,7 +59,10 @@ import { CheckboxComponent } from '../../../../shared/ui/checkbox/checkbox.compo
         </button>
       </td>
       <td class="thread-row__personality">
-        <span class="thread-row__personality-content" [style.--thread-persona-accent]="personalityAccentColor() || 'var(--color-text-muted)'">
+        <span
+          class="thread-row__personality-content"
+          [style.--thread-persona-accent]="personalityAccentColor() || 'var(--color-text-muted)'"
+        >
           <span class="thread-row__personality-avatar" aria-hidden="true">
             @if (personalityAvatarUrl(); as avatarUrl) {
               @if (avatarUrl | authImage | async; as resolvedAvatarUrl) {
@@ -103,7 +112,9 @@ import { CheckboxComponent } from '../../../../shared/ui/checkbox/checkbox.compo
                 [uiTooltip]="unreadLabel()"
                 [attr.aria-label]="unreadLabel() + ', open thread'"
                 (click)="selectThread.emit(thread().id)"
-              >{{ thread().unread_count }}</button>
+              >
+                {{ thread().unread_count }}
+              </button>
             }
             <button
               type="button"
@@ -111,7 +122,11 @@ import { CheckboxComponent } from '../../../../shared/ui/checkbox/checkbox.compo
               [class.thread-row__context--on]="attachedAsContext()"
               [attr.aria-pressed]="attachedAsContext()"
               [attr.aria-label]="'Attach thread ' + thread().name + ' to your next message'"
-              [uiTooltip]="attachedAsContext() ? 'Attached: your personality will read this with your next message' : 'Attach so your personality can read this thread, e.g. to recap decisions'"
+              [uiTooltip]="
+                attachedAsContext()
+                  ? 'Attached: your personality will read this with your next message'
+                  : 'Attach so your personality can read this thread, e.g. to recap decisions'
+              "
               (click)="toggleContext($event)"
             >
               {{ attachedAsContext() ? '✓ Context' : '+ Context' }}
@@ -123,17 +138,10 @@ import { CheckboxComponent } from '../../../../shared/ui/checkbox/checkbox.compo
         <td class="thread-row__job" (click)="$event.stopPropagation()">
           @if (jobs(); as summary) {
             <span class="thread-row__job-line">
-              <span
-                class="thread-row__job-status"
-                [attr.data-tone]="jobTone()"
-                [uiTooltip]="jobStatusHint()"
-              >{{ jobStatusText() }}</span>
-              <a
-                class="thread-row__job-name"
-                [routerLink]="['/agent-jobs', summary.primary.id]"
-                [uiTooltip]="jobName()"
-                truncatedOnly
-              >{{ jobName() }}</a>
+              <span class="thread-row__job-status" [attr.data-tone]="jobTone()" [uiTooltip]="jobStatusHint()">{{ jobStatusText() }}</span>
+              <a class="thread-row__job-name" [routerLink]="['/agent-jobs', summary.primary.id]" [uiTooltip]="jobName()" truncatedOnly>{{
+                jobName()
+              }}</a>
               @if (summary.others.length > 0) {
                 <span class="thread-row__job-more" [uiTooltip]="otherJobsHint()">+{{ summary.others.length }} more</span>
               }
@@ -142,17 +150,10 @@ import { CheckboxComponent } from '../../../../shared/ui/checkbox/checkbox.compo
           }
           @for (item of automations() ?? []; track $index) {
             <span class="thread-row__job-line">
-              <span
-                class="thread-row__job-status"
-                [attr.data-tone]="item.tone"
-                [uiTooltip]="item.statusHint ?? ''"
-              >{{ item.statusText }}</span>
-              <a
-                class="thread-row__job-name"
-                [routerLink]="item.link"
-                [uiTooltip]="item.name"
-                truncatedOnly
-              >{{ item.name }}</a>
+              <span class="thread-row__job-status" [attr.data-tone]="item.tone" [uiTooltip]="item.statusHint ?? ''">{{
+                item.statusText
+              }}</span>
+              <a class="thread-row__job-name" [routerLink]="item.link" [uiTooltip]="item.name" truncatedOnly>{{ item.name }}</a>
             </span>
             @if (item.when) {
               <span class="thread-row__job-when">{{ item.when }}</span>
@@ -170,14 +171,12 @@ import { CheckboxComponent } from '../../../../shared/ui/checkbox/checkbox.compo
             (click)="editTags.emit(thread())"
             [attr.aria-label]="'Edit tags: ' + (thread().tags ?? []).join(', ')"
           >
-            @for (tag of (thread().tags ?? []); track tag) {
+            @for (tag of thread().tags ?? []; track tag) {
               <span>{{ tag }}</span>
             }
           </button>
         } @else {
-          <button type="button" class="thread-row__tags thread-row__tags--empty" (click)="editTags.emit(thread())">
-            Add tags
-          </button>
+          <button type="button" class="thread-row__tags thread-row__tags--empty" (click)="editTags.emit(thread())">Add tags</button>
         }
       </td>
       <td class="thread-row__archive-cell">
@@ -216,355 +215,365 @@ import { CheckboxComponent } from '../../../../shared/ui/checkbox/checkbox.compo
       </td>
     </tr>
   `,
-  styles: [`
-    :host {
-      display: contents;
-    }
-
-    .thread-row {
-      color: var(--color-text-secondary);
-      cursor: pointer;
-      font-size: 0.75rem;
-    }
-
-    .thread-row--active {
-      background: color-mix(in srgb, var(--color-accent) 10%, transparent);
-    }
-
-    td {
-      border-top: 1px solid var(--color-border-base);
-      padding: 0.5rem 0.75rem;
-      vertical-align: middle;
-      white-space: nowrap;
-    }
-
-    .thread-row__main {
-      align-items: center;
-      background: transparent;
-      border: 0;
-      color: var(--color-text-primary);
-      cursor: pointer;
-      display: flex;
-      font: inherit;
-      justify-content: space-between;
-      min-width: 0;
-      padding: 0;
-      text-align: left;
-      width: 100%;
-    }
-
-    .thread-row__title-wrap {
-      align-items: center;
-      display: flex;
-      gap: 0.5rem;
-      min-width: 0;
-    }
-
-    .thread-row__title-wrap .thread-row__main {
-      flex: 1;
-      width: auto;
-    }
-
-    .thread-row__context {
-      background: transparent;
-      border: 1px solid var(--color-border-base);
-      border-radius: 999px;
-      color: var(--color-text-muted);
-      cursor: pointer;
-      flex: 0 0 auto;
-      font-size: 0.68rem;
-      font-weight: 700;
-      padding: 0.2rem 0.5rem;
-    }
-
-    .thread-row__context:hover,
-    .thread-row__context:focus-visible {
-      border-color: var(--color-accent);
-      color: var(--color-accent);
-    }
-
-    .thread-row__context--on {
-      background: color-mix(in srgb, var(--color-accent) 14%, transparent);
-      border-color: var(--color-accent);
-      color: var(--color-accent);
-    }
-
-    .thread-row__title {
-      min-width: 14rem;
-      width: 32%;
-    }
-
-    .thread-row__name {
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-    }
-
-    .thread-row__badge {
-      background: var(--color-accent);
-      border: 0;
-      border-radius: 999px;
-      color: white;
-      cursor: pointer;
-      flex: 0 0 auto;
-      font: inherit;
-      font-size: 0.75rem;
-      min-width: 1.25rem;
-      padding: 0 0.375rem;
-      text-align: center;
-    }
-
-    .thread-row__badge:hover,
-    .thread-row__badge:focus-visible {
-      filter: brightness(0.92);
-    }
-
-    .thread-row__tags {
-      align-items: center;
-      background: transparent;
-      border: 0;
-      color: var(--color-text-secondary);
-      cursor: pointer;
-      display: flex;
-      flex-wrap: wrap;
-      gap: 0.25rem;
-      max-width: 18rem;
-      padding: 0;
-      text-align: left;
-    }
-
-    .thread-row__tags span {
-      background: var(--color-surface-muted);
-      border-radius: 999px;
-      padding: 0.125rem 0.45rem;
-    }
-
-    .thread-row__tags--empty {
-      color: var(--color-text-muted);
-    }
-
-    .thread-row__select-cell {
-      text-align: center;
-    }
-
-    .thread-row__star,
-    .thread-row__archive {
-      border: 1px solid var(--color-border-base);
-      border-radius: 999px;
-      color: var(--color-text-muted);
-      cursor: pointer;
-      font-size: 0.68rem;
-      font-weight: 700;
-      padding: 0.2rem 0.55rem;
-      text-transform: uppercase;
-    }
-
-    .thread-row__star {
-      align-items: center;
-      background: var(--color-surface-base);
-      display: inline-flex;
-      justify-content: center;
-      padding: 0.35rem;
-    }
-
-    .thread-row__star--active {
-      background: color-mix(in srgb, var(--color-accent) 14%, transparent);
-      border-color: var(--color-accent);
-      color: var(--color-accent);
-    }
-
-    .thread-row__archive {
-      background: var(--color-surface-base);
-      cursor: pointer;
-      opacity: 1;
-    }
-
-    .thread-row__archive--restore {
-      text-transform: none;
-    }
-
-    .thread-row__delete {
-      background: transparent;
-      border: 0;
-      border-radius: 0.375rem;
-      color: var(--color-text-muted);
-      cursor: pointer;
-      display: inline-flex;
-      justify-content: center;
-      padding: 0.35rem;
-      text-transform: none;
-    }
-
-    .thread-row__delete:hover,
-    .thread-row__delete:focus-visible {
-      background: color-mix(in srgb, var(--color-danger) 12%, transparent);
-      color: var(--color-danger);
-    }
-
-    .thread-row__date,
-    .thread-row__personality {
-      color: var(--color-text-muted);
-    }
-
-    .thread-row__personality-content {
-      align-items: center;
-      color: var(--thread-persona-accent, var(--color-text-muted));
-      display: inline-flex;
-      gap: 0.4375rem;
-      max-width: 100%;
-    }
-
-    .thread-row__personality-avatar {
-      align-items: center;
-      background: color-mix(in srgb, var(--thread-persona-accent, var(--color-accent)) 16%, var(--color-surface-muted));
-      border-radius: 50%;
-      color: var(--thread-persona-accent, var(--color-accent));
-      display: inline-flex;
-      flex: 0 0 auto;
-      font-size: 0.625rem;
-      font-weight: 800;
-      height: 1.5rem;
-      justify-content: center;
-      overflow: hidden;
-      width: 1.5rem;
-    }
-
-    .thread-row__personality-avatar img {
-      height: 100%;
-      object-fit: cover;
-      transform-origin: center center;
-      width: 100%;
-    }
-
-    .thread-row__personality-avatar-fallback {
-      align-items: center;
-      display: inline-flex;
-      height: 100%;
-      justify-content: center;
-      width: 100%;
-    }
-
-    .thread-row__personality-name {
-      color: inherit;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-    }
-
-    .thread-row__name-input {
-      background: var(--color-surface-base);
-      border: 1px solid var(--color-accent);
-      border-radius: 0.5rem;
-      color: var(--color-text-primary);
-      font: inherit;
-      padding: 0.35rem 0.5rem;
-      width: 100%;
-    }
-
-    .thread-row__archive-cell,
-    .thread-row__delete-cell,
-    .thread-row__star-cell {
-      text-align: center;
-      width: 2.75rem;
-    }
-
-    .thread-row__delete-cell {
-      padding-inline: 0.375rem;
-    }
-
-    @media (max-width: 1023px) {
-      .thread-row__title {
-        min-width: 11rem;
+  styles: [
+    `
+      :host {
+        display: contents;
       }
 
-      .thread-row__name-input {
-        font-size: 1rem;
+      .thread-row {
+        color: var(--color-text-secondary);
+        cursor: pointer;
+        font-size: 0.75rem;
       }
 
-      .thread-row__archive,
-      .thread-row__context,
-      .thread-row__delete,
-      .thread-row__star {
-        min-height: 2.25rem;
-      }
-    }
-
-    .thread-row__job {
-      font-size: 0.75rem;
-      max-width: 16rem;
-    }
-
-    .thread-row__job-line {
-      align-items: center;
-      display: flex;
-      gap: 0.375rem;
-      min-width: 0;
-    }
-
-    .thread-row__job-status {
-      border: 1px solid currentColor;
-      border-radius: 999px;
-      flex: none;
-      font-size: 0.6875rem;
-      font-weight: 600;
-      padding: 0 0.4rem;
-    }
-
-    .thread-row__job-status[data-tone='success'] { color: var(--color-success, #2e7d32); }
-    .thread-row__job-status[data-tone='warning'] { color: var(--color-warning, #b26a00); }
-    .thread-row__job-status[data-tone='danger'] { color: var(--color-danger, #c0392b); }
-    .thread-row__job-status[data-tone='neutral'] { color: var(--color-text-muted); }
-
-    .thread-row__job-name {
-      color: var(--color-text-primary);
-      overflow: hidden;
-      text-decoration: none;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-
-      &:hover,
-      &:focus-visible {
-        text-decoration: underline;
-      }
-    }
-
-    .thread-row__job-more {
-      color: var(--color-text-muted);
-      flex: none;
-    }
-
-    .thread-row__job-when {
-      color: var(--color-text-muted);
-      display: block;
-      margin-top: 0.125rem;
-    }
-
-    @media (max-width: 767px) {
-      .thread-row__created,
-      .thread-row__tags-cell {
-        display: none;
+      .thread-row--active {
+        background: color-mix(in srgb, var(--color-accent) 10%, transparent);
       }
 
-      .thread-row__title {
-        min-width: 8rem;
+      td {
+        border-top: 1px solid var(--color-border-base);
+        padding: 0.5rem 0.75rem;
+        vertical-align: middle;
+        white-space: nowrap;
+      }
+
+      .thread-row__main {
+        align-items: center;
+        background: transparent;
+        border: 0;
+        color: var(--color-text-primary);
+        cursor: pointer;
+        display: flex;
+        font: inherit;
+        justify-content: space-between;
+        min-width: 0;
+        padding: 0;
+        text-align: left;
+        width: 100%;
+      }
+
+      .thread-row__title-wrap {
+        align-items: center;
+        display: flex;
+        gap: 0.5rem;
+        min-width: 0;
+      }
+
+      .thread-row__title-wrap .thread-row__main {
+        flex: 1;
         width: auto;
       }
 
       .thread-row__context {
-        font-size: 0;
-        padding-inline: 0.45rem;
+        background: transparent;
+        border: 1px solid var(--color-border-base);
+        border-radius: 999px;
+        color: var(--color-text-muted);
+        cursor: pointer;
+        flex: 0 0 auto;
+        font-size: 0.68rem;
+        font-weight: 700;
+        padding: 0.2rem 0.5rem;
       }
 
-      .thread-row__context::after {
-        content: '+';
-        font-size: 0.875rem;
+      .thread-row__context:hover,
+      .thread-row__context:focus-visible {
+        border-color: var(--color-accent);
+        color: var(--color-accent);
       }
 
-      .thread-row__context--on::after {
-        content: '✓';
+      .thread-row__context--on {
+        background: color-mix(in srgb, var(--color-accent) 14%, transparent);
+        border-color: var(--color-accent);
+        color: var(--color-accent);
       }
-    }
-  `],
+
+      .thread-row__title {
+        min-width: 14rem;
+        width: 32%;
+      }
+
+      .thread-row__name {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .thread-row__badge {
+        background: var(--color-accent);
+        border: 0;
+        border-radius: 999px;
+        color: white;
+        cursor: pointer;
+        flex: 0 0 auto;
+        font: inherit;
+        font-size: 0.75rem;
+        min-width: 1.25rem;
+        padding: 0 0.375rem;
+        text-align: center;
+      }
+
+      .thread-row__badge:hover,
+      .thread-row__badge:focus-visible {
+        filter: brightness(0.92);
+      }
+
+      .thread-row__tags {
+        align-items: center;
+        background: transparent;
+        border: 0;
+        color: var(--color-text-secondary);
+        cursor: pointer;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.25rem;
+        max-width: 18rem;
+        padding: 0;
+        text-align: left;
+      }
+
+      .thread-row__tags span {
+        background: var(--color-surface-muted);
+        border-radius: 999px;
+        padding: 0.125rem 0.45rem;
+      }
+
+      .thread-row__tags--empty {
+        color: var(--color-text-muted);
+      }
+
+      .thread-row__select-cell {
+        text-align: center;
+      }
+
+      .thread-row__star,
+      .thread-row__archive {
+        border: 1px solid var(--color-border-base);
+        border-radius: 999px;
+        color: var(--color-text-muted);
+        cursor: pointer;
+        font-size: 0.68rem;
+        font-weight: 700;
+        padding: 0.2rem 0.55rem;
+        text-transform: uppercase;
+      }
+
+      .thread-row__star {
+        align-items: center;
+        background: var(--color-surface-base);
+        display: inline-flex;
+        justify-content: center;
+        padding: 0.35rem;
+      }
+
+      .thread-row__star--active {
+        background: color-mix(in srgb, var(--color-accent) 14%, transparent);
+        border-color: var(--color-accent);
+        color: var(--color-accent);
+      }
+
+      .thread-row__archive {
+        background: var(--color-surface-base);
+        cursor: pointer;
+        opacity: 1;
+      }
+
+      .thread-row__archive--restore {
+        text-transform: none;
+      }
+
+      .thread-row__delete {
+        background: transparent;
+        border: 0;
+        border-radius: 0.375rem;
+        color: var(--color-text-muted);
+        cursor: pointer;
+        display: inline-flex;
+        justify-content: center;
+        padding: 0.35rem;
+        text-transform: none;
+      }
+
+      .thread-row__delete:hover,
+      .thread-row__delete:focus-visible {
+        background: color-mix(in srgb, var(--color-danger) 12%, transparent);
+        color: var(--color-danger);
+      }
+
+      .thread-row__date,
+      .thread-row__personality {
+        color: var(--color-text-muted);
+      }
+
+      .thread-row__personality-content {
+        align-items: center;
+        color: var(--thread-persona-accent, var(--color-text-muted));
+        display: inline-flex;
+        gap: 0.4375rem;
+        max-width: 100%;
+      }
+
+      .thread-row__personality-avatar {
+        align-items: center;
+        background: color-mix(in srgb, var(--thread-persona-accent, var(--color-accent)) 16%, var(--color-surface-muted));
+        border-radius: 50%;
+        color: var(--thread-persona-accent, var(--color-accent));
+        display: inline-flex;
+        flex: 0 0 auto;
+        font-size: 0.625rem;
+        font-weight: 800;
+        height: 1.5rem;
+        justify-content: center;
+        overflow: hidden;
+        width: 1.5rem;
+      }
+
+      .thread-row__personality-avatar img {
+        height: 100%;
+        object-fit: cover;
+        transform-origin: center center;
+        width: 100%;
+      }
+
+      .thread-row__personality-avatar-fallback {
+        align-items: center;
+        display: inline-flex;
+        height: 100%;
+        justify-content: center;
+        width: 100%;
+      }
+
+      .thread-row__personality-name {
+        color: inherit;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .thread-row__name-input {
+        background: var(--color-surface-base);
+        border: 1px solid var(--color-accent);
+        border-radius: 0.5rem;
+        color: var(--color-text-primary);
+        font: inherit;
+        padding: 0.35rem 0.5rem;
+        width: 100%;
+      }
+
+      .thread-row__archive-cell,
+      .thread-row__delete-cell,
+      .thread-row__star-cell {
+        text-align: center;
+        width: 2.75rem;
+      }
+
+      .thread-row__delete-cell {
+        padding-inline: 0.375rem;
+      }
+
+      @media (max-width: 1023px) {
+        .thread-row__title {
+          min-width: 11rem;
+        }
+
+        .thread-row__name-input {
+          font-size: 1rem;
+        }
+
+        .thread-row__archive,
+        .thread-row__context,
+        .thread-row__delete,
+        .thread-row__star {
+          min-height: 2.25rem;
+        }
+      }
+
+      .thread-row__job {
+        font-size: 0.75rem;
+        max-width: 16rem;
+      }
+
+      .thread-row__job-line {
+        align-items: center;
+        display: flex;
+        gap: 0.375rem;
+        min-width: 0;
+      }
+
+      .thread-row__job-status {
+        border: 1px solid currentColor;
+        border-radius: 999px;
+        flex: none;
+        font-size: 0.6875rem;
+        font-weight: 600;
+        padding: 0 0.4rem;
+      }
+
+      .thread-row__job-status[data-tone='success'] {
+        color: var(--color-success, #2e7d32);
+      }
+      .thread-row__job-status[data-tone='warning'] {
+        color: var(--color-warning, #b26a00);
+      }
+      .thread-row__job-status[data-tone='danger'] {
+        color: var(--color-danger, #c0392b);
+      }
+      .thread-row__job-status[data-tone='neutral'] {
+        color: var(--color-text-muted);
+      }
+
+      .thread-row__job-name {
+        color: var(--color-text-primary);
+        overflow: hidden;
+        text-decoration: none;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+
+        &:hover,
+        &:focus-visible {
+          text-decoration: underline;
+        }
+      }
+
+      .thread-row__job-more {
+        color: var(--color-text-muted);
+        flex: none;
+      }
+
+      .thread-row__job-when {
+        color: var(--color-text-muted);
+        display: block;
+        margin-top: 0.125rem;
+      }
+
+      @media (max-width: 767px) {
+        .thread-row__created,
+        .thread-row__tags-cell {
+          display: none;
+        }
+
+        .thread-row__title {
+          min-width: 8rem;
+          width: auto;
+        }
+
+        .thread-row__context {
+          font-size: 0;
+          padding-inline: 0.45rem;
+        }
+
+        .thread-row__context::after {
+          content: '+';
+          font-size: 0.875rem;
+        }
+
+        .thread-row__context--on::after {
+          content: '✓';
+        }
+      }
+    `,
+  ],
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class ThreadRowComponent {
@@ -630,12 +639,8 @@ export class ThreadRowComponent {
   readonly restoreThread = output<Chat>();
   readonly editing = signal(false);
   /** Whether this thread is attached as context for the next message (composer chip). */
-  readonly attachedAsContext = computed(() =>
-    this.contextPanel.composerThreadReferences().some(ref => ref.id === this.thread().id),
-  );
-  readonly personalityLabel = computed(() =>
-    this.personality()?.name ?? this.thread().personality_name ?? 'Unassigned',
-  );
+  readonly attachedAsContext = computed(() => this.contextPanel.composerThreadReferences().some(ref => ref.id === this.thread().id));
+  readonly personalityLabel = computed(() => this.personality()?.name ?? this.thread().personality_name ?? 'Unassigned');
   readonly personalityAccentColor = computed(() => {
     const personality = this.personality();
     if (personality) {
@@ -646,15 +651,9 @@ export class ThreadRowComponent {
     return personalityAccent({ id: this.thread().personality_id ?? '', name: label, accent_color: null });
   });
   readonly personalityAvatarUrl = computed(() =>
-    personalityCoverUrl(
-      this.personality(),
-      [],
-      this.imageGallery.getImageUrl.bind(this.imageGallery),
-    ),
+    personalityCoverUrl(this.personality(), [], this.imageGallery.getImageUrl.bind(this.imageGallery)),
   );
-  readonly personalityThumbnailStyle = computed(() =>
-    thumbnailCircleToImageStyle(this.personality()?.thumbnail_circle),
-  );
+  readonly personalityThumbnailStyle = computed(() => thumbnailCircleToImageStyle(this.personality()?.thumbnail_circle));
 
   /** Attaches/detaches this thread as a composer chip (same state as the composer's picker). */
   toggleContext(event: Event): void {
@@ -685,9 +684,7 @@ export class ThreadRowComponent {
     return `${count} unread ${count === 1 ? 'reply' : 'replies'}`;
   });
 
-  readonly unreadAriaSuffix = computed(() =>
-    (this.thread().unread_count ?? 0) > 0 ? `, ${this.unreadLabel()}` : '',
-  );
+  readonly unreadAriaSuffix = computed(() => ((this.thread().unread_count ?? 0) > 0 ? `, ${this.unreadLabel()}` : ''));
 
   personalityInitial(): string {
     return this.personalityLabel().trim().charAt(0).toUpperCase() || '?';

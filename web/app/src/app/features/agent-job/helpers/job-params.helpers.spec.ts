@@ -48,17 +48,23 @@ describe('job params helpers', () => {
   });
 
   it('cleans values the way the server stores them', () => {
-    expect(cleanParameterValues(defs, {
-      topics: [' AI ', '', 'climate'],
-      region: 'Mars',
-      tags: ['b', 'a'],
-      unknown: 'x',
-    })).toEqual({ topics: ['AI', 'climate'], tags: ['a', 'b'] });
+    expect(
+      cleanParameterValues(defs, {
+        topics: [' AI ', '', 'climate'],
+        region: 'Mars',
+        tags: ['b', 'a'],
+        unknown: 'x',
+      }),
+    ).toEqual({ topics: ['AI', 'climate'], tags: ['a', 'b'] });
   });
 
   it('normalises definitions like the server (label, options, format)', () => {
     expect(normalizeDefinition({ name: ' tags ', type: 'multi_select', options: ['a', ' a', 'b', ''] })).toEqual({
-      name: 'tags', label: 'tags', type: 'multi_select', options: ['a', 'b'], format: 'comma',
+      name: 'tags',
+      label: 'tags',
+      type: 'multi_select',
+      options: ['a', 'b'],
+      format: 'comma',
     });
     expect(normalizeDefinition({ name: 'topics', type: 'list' }).format).toBe('bullets');
     expect(normalizeDefinition({ name: 'tone', type: 'text', format: 'comma' }).format).toBeUndefined();
@@ -66,7 +72,9 @@ describe('job params helpers', () => {
   });
 
   it('renames placeholders, leaving other names alone', () => {
-    expect(renamePlaceholder('{{ topic }} and {{topics}} and {{topic}}', 'topic', 'subject')).toBe('{{subject}} and {{topics}} and {{subject}}');
+    expect(renamePlaceholder('{{ topic }} and {{topics}} and {{topic}}', 'topic', 'subject')).toBe(
+      '{{subject}} and {{topics}} and {{subject}}',
+    );
   });
 
   it('compares values ignoring key order', () => {

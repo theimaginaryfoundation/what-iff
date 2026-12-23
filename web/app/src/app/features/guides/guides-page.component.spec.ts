@@ -7,7 +7,15 @@ import { ThemeService } from '../../core/services/theme.service';
 import { GuidesPageComponent } from './guides-page.component';
 import { GuideInfo, GuidesService } from './guides.service';
 
-const info = (slug: string, title: string): GuideInfo => ({ slug, title, heading: `${title} heading`, summary: '', intro: '', section: 's', file: slug });
+const info = (slug: string, title: string): GuideInfo => ({
+  slug,
+  title,
+  heading: `${title} heading`,
+  summary: '',
+  intro: '',
+  section: 's',
+  file: slug,
+});
 
 describe('GuidesPageComponent', () => {
   const body = vi.fn();
@@ -20,7 +28,9 @@ describe('GuidesPageComponent', () => {
   };
 
   beforeEach(async () => {
-    body.mockReset().mockImplementation(async (g: GuideInfo) => `<h2 id="part">${g.title} part</h2><a href="/guides/webhooks#part">More</a>`);
+    body
+      .mockReset()
+      .mockImplementation(async (g: GuideInfo) => `<h2 id="part">${g.title} part</h2><a href="/guides/webhooks#part">More</a>`);
     TestBed.configureTestingModule({
       providers: [
         provideRouter([

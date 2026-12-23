@@ -1,11 +1,7 @@
 import { EmojiSearch } from '@ctrl/ngx-emoji-mart';
 import { EmojiData } from '@ctrl/ngx-emoji-mart/ngx-emoji';
 
-import {
-  activeEmojiShortcodeQuery,
-  emojiCharFromData,
-  searchEmojiShortcodes,
-} from './emoji-shortcode.helpers';
+import { activeEmojiShortcodeQuery, emojiCharFromData, searchEmojiShortcodes } from './emoji-shortcode.helpers';
 
 function emoji(overrides: Partial<EmojiData> & Record<string, unknown>): EmojiData {
   return overrides as EmojiData;
@@ -79,9 +75,7 @@ describe('emoji shortcode helpers', () => {
         emoji({ id: 'fox_face', native: '🦊' }),
       ]);
 
-      expect(searchEmojiShortcodes(search, 'fo')).toEqual([
-        { id: 'fox_face', colons: ':fox_face:', native: '🦊' },
-      ]);
+      expect(searchEmojiShortcodes(search, 'fo')).toEqual([{ id: 'fox_face', colons: ':fox_face:', native: '🦊' }]);
     });
 
     it('tolerates a null search result', () => {
