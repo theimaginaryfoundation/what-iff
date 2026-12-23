@@ -108,8 +108,10 @@ func (m Message) MentionsUser(userID string) bool {
 
 // sentThroughFooter matches the line Slack puts at the end of a message an app sent as a person
 // ("Sent using @Vix", "Sent on gori's behalf with @Vix"); its group is the app's bot user. The
-// text shown in Slack may leave it out.
-var sentThroughFooter = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])sent (?:using|on [^\n]{1,100} behalf (?:with|using|via|by))[\s*_]*<@([A-Z0-9]+)(?:\|[^>\n]*)?>[\s*_.]*$`)
+// text shown in Slack may leave it out. It must start its line, or be set in italics or bold, so that
+// a person who ends a message with "I sent using @Vix" is still answered. The name in the middle is
+// capped only to keep the match inside one short line.
+var sentThroughFooter = regexp.MustCompile(`(?i)(?:(?:^|\n)\s*|[*_])[*_]*sent (?:using|on [^\n]{1,100} behalf (?:with|using|via|by))[\s*_]*<@([A-Z0-9]+)(?:\|[^>\n]*)?>[\s*_.]*$`)
 
 // SentThrough reports whether m was sent through the app appID (bot user botUserID), under
 // anyone's name: an agent using the app with its owner's token posts as the owner.

@@ -568,6 +568,10 @@ func TestSentThroughIsOnlyThePersonasOwnApp(t *testing.T) {
 		{"another app's id", Message{Text: "<@UVIX> hi", AppID: "AOTHER"}, false},
 		{"another app's footer", Message{Text: "<@UVIX> hi\n*Sent using* <@UCLAUDE>"}, false},
 		{"footer words before the end", Message{Text: "that was sent using <@UVIX>, wasn't it?"}, false},
+		{"footer words ending a person's sentence", Message{Text: "can you see what I sent using <@UVIX>"}, false},
+		{"its footer on the same line, in italics", Message{Text: "hi _Sent using <@UVIX>_"}, true},
+		{"its footer in bold, with a name in the tag", Message{Text: "hi\n\n*SENT USING*  <@UVIX|vix>."}, true},
+		{"nothing but its footer", Message{Text: "Sent on gori's behalf with <@UVIX>"}, true},
 		{"its app id", Message{Text: "hi", AppID: "AVIX"}, true},
 		{"its footer", Message{Text: "hi\n_Sent on gori\u2019s behalf with <@UVIX>_"}, true},
 	} {
