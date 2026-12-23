@@ -189,18 +189,24 @@ func (s *Service) runInbound(ctx context.Context, batch []inboundWork) {
 		}
 	}
 
-	listenOnly := !slices.ContainsFunc(tags, func(r recorded) bool { return r.reason != TriggerListen })
+	// Nobody addressed the persona: it joined on its own, or whoever did deleted that message.
+	listenOnly := !slices.ContainsFunc(tags, func(r recorded) bool { return addressed(r.reason) })
 	overheard := slices.ContainsFunc(tags, func(r recorded) bool { return !addressed(r.reason) })
 	prompt := relaykit.BatchPrompt(lines)
 	switch {
 	case listenOnly:
-		prompt = listenNote + "\n" + strings.Join(lines, "\n")
+		prompt = strings.Join(lines, "\n")
 	case overheard:
 		// Someone addressed the persona after a conversation it overheard (a tag that took it along).
 		prompt = fmt.Sprintf(listenTagNote, len(lines)) + "\n" + strings.Join(lines, "\n")
 	}
 	// Edits and deletes of messages already in the thread, since its last turn, go first.
 	prompt = withNotes(notes, prompt)
+	if listenOnly {
+		// Above even those: a saved turn that opens with it is answered without a ping
+		// (postInboundReply).
+		prompt = listenNote + "\n" + prompt
+	}
 	if hint := s.guard.Hint(turnDepth); hint != "" {
 		prompt += "\n" + hint
 	}

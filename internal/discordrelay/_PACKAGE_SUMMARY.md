@@ -19,7 +19,7 @@ It talks to Discord through a small `Discord` interface (REST via discordgo), an
   No check is spent unless this instance still holds the bot's connection (`Service.Connected`).
   A queued turn removes what it answers (`answeredIn`) and drops a check running there (a per-place generation), no check runs while the place's turn is queued or running (`TurnQueue.Busy`, re-armed by `placeDone` when it ends), and a place with nothing kept is removed once its messages expire.
   Overheard messages take no room under the queue's cap (`TurnQueue.Counts`).
-  A listening turn opens with `listenNote`, its reply is posted as an ordinary message rather than a Discord reply (read from the saved turn, so regenerations keep it), and it never gets a notice.
+  A listening turn opens with `listenNote`, above any note of an edit or delete, its reply is posted as an ordinary message rather than a Discord reply (read from the saved turn, so regenerations keep it), and it never gets a notice.
 - **Batched turns (`inbound.go`):** `runInbound` re-checks the binding, records each tag, builds the prompt and waits for the reply.
 - **Loop guard (`guardBatch`):** gives each tag its agent depth from the binding's newest inbound link (`LastInboundDiscordLink`), drops bot tags past the cap, adds the wrap-up note near it, and rate-limits bot-started turns (`relaykit.LoopGuard`).
   A bot tag past the cap is dropped before it is queued (`LoopGuard.Closed`), and a failed read of the previous link counts as the chain at its cap (`lastInbound`).

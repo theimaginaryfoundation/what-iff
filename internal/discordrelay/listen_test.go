@@ -188,6 +188,22 @@ func TestATagAnswersThePlaceSoItsConversationIsNotCheckedAgain(t *testing.T) {
 	require.Len(t, h.turns.started(), 1)
 }
 
+func TestJoiningPingsNobodyWhenANoteIsWaiting(t *testing.T) {
+	h := newHarness(t)
+	h.listening(t, "JOIN")
+	h.svc.HandleInbound(h.ctx, h.target.Bot.ID, testBotUser, h.tag("m1"))
+	h.reply(t, 0, "hi alice")
+	h.svc.HandleDelete(h.ctx, h.target.Bot.ID, DeletedMessages{ChannelID: "c", IDs: []string{"m1"}})
+
+	h.svc.HandleInbound(h.ctx, h.target.Bot.ID, testBotUser, h.chatter("m2", "333", "are hot dogs sandwiches?"))
+	h.replyToTurn(t, 1, "No.")
+	prompt := h.turns.started()[1].Message.Message
+	assert.True(t, strings.HasPrefix(prompt, listenNote), prompt)
+	assert.Contains(t, prompt, "was deleted", "the note still reaches the persona")
+	require.Eventually(t, func() bool { return len(h.discord.allPosts()) == 2 }, time.Second, 5*time.Millisecond)
+	assert.Empty(t, h.discord.allPosts()[1].replyTo, "an ordinary message, not a reply")
+}
+
 func TestATagTakesTheOverheardConversationAlong(t *testing.T) {
 	h := newHarness(t)
 	bg := h.listening(t, "JOIN")
