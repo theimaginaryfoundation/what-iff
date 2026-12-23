@@ -721,9 +721,9 @@ export class ContextToolsTabComponent implements OnChanges {
     if (!chatId) return;
     try {
       await firstValueFrom(this.mcpService.addToChat(chatId, server.id));
-      await this.loadMcp(chatId);
+      if (this.isShown(chatId)) await this.loadMcp(chatId);
     } catch (error) {
-      this.error.set(apiErrorMessage(error, 'Failed to attach MCP server'));
+      if (this.isShown(chatId)) this.error.set(apiErrorMessage(error, 'Failed to attach MCP server'));
     }
   }
 
@@ -732,9 +732,9 @@ export class ContextToolsTabComponent implements OnChanges {
     if (!chatId) return;
     try {
       await firstValueFrom(this.mcpService.removeFromChat(chatId, server.id));
-      await this.loadMcp(chatId);
+      if (this.isShown(chatId)) await this.loadMcp(chatId);
     } catch (error) {
-      this.error.set(apiErrorMessage(error, 'Failed to detach MCP server'));
+      if (this.isShown(chatId)) this.error.set(apiErrorMessage(error, 'Failed to detach MCP server'));
     }
   }
 
@@ -743,9 +743,9 @@ export class ContextToolsTabComponent implements OnChanges {
     if (!chatId) return;
     try {
       await firstValueFrom(this.ritualService.unloadSkill(chatId, skill.id));
-      await this.loadSkills(chatId);
+      if (this.isShown(chatId)) await this.loadSkills(chatId);
     } catch (error) {
-      this.error.set(apiErrorMessage(error, 'Failed to unload skill'));
+      if (this.isShown(chatId)) this.error.set(apiErrorMessage(error, 'Failed to unload skill'));
     }
   }
 
@@ -768,18 +768,25 @@ export class ContextToolsTabComponent implements OnChanges {
     await Promise.all([this.loadTools(chatId), this.loadMcp(chatId), this.loadSkills(chatId)]);
   }
 
+  /** Whether the thread is still the one shown; an answer for one the person has left is dropped. */
+  private isShown(chatId: string | undefined): boolean {
+    return this.chat()?.id === chatId;
+  }
+
   private async loadSkills(chatId: string | undefined): Promise<void> {
     if (!chatId) {
       this.loadedSkills.set([]);
+      this.skillsLoading.set(false);
       return;
     }
     this.skillsLoading.set(true);
     try {
-      this.loadedSkills.set(await firstValueFrom(this.ritualService.listLoadedSkills(chatId)));
+      const skills = await firstValueFrom(this.ritualService.listLoadedSkills(chatId));
+      if (this.isShown(chatId)) this.loadedSkills.set(skills);
     } catch (error) {
-      this.error.set(apiErrorMessage(error, "Failed to load the thread's skills"));
+      if (this.isShown(chatId)) this.error.set(apiErrorMessage(error, "Failed to load the thread's skills"));
     } finally {
-      this.skillsLoading.set(false);
+      if (this.isShown(chatId)) this.skillsLoading.set(false);
     }
   }
 
@@ -787,12 +794,11 @@ export class ContextToolsTabComponent implements OnChanges {
     this.toolsLoading.set(true);
     try {
       const tools = await firstValueFrom(this.toolService.listTools(chatId));
-      // The list depends on the thread, so an answer for one the person has left is dropped.
-      if (this.chat()?.id === chatId) this.tools.set(tools);
+      if (this.isShown(chatId)) this.tools.set(tools);
     } catch (error) {
-      this.error.set(apiErrorMessage(error, 'Failed to load tools'));
+      if (this.isShown(chatId)) this.error.set(apiErrorMessage(error, 'Failed to load tools'));
     } finally {
-      this.toolsLoading.set(false);
+      if (this.isShown(chatId)) this.toolsLoading.set(false);
     }
   }
 
@@ -800,6 +806,7 @@ export class ContextToolsTabComponent implements OnChanges {
     if (!chatId) {
       this.connected.set([]);
       this.available.set([]);
+      this.mcpLoading.set(false);
       return;
     }
     this.mcpLoading.set(true);
@@ -808,13 +815,13 @@ export class ContextToolsTabComponent implements OnChanges {
         firstValueFrom(this.mcpService.listActiveForChat(chatId)),
         this.loadAllAvailable(chatId),
       ]);
-      if (this.chat()?.id !== chatId) return;
+      if (!this.isShown(chatId)) return;
       this.connected.set(active ?? []);
       this.available.set(available);
     } catch (error) {
-      this.error.set(apiErrorMessage(error, 'Failed to load MCP servers'));
+      if (this.isShown(chatId)) this.error.set(apiErrorMessage(error, 'Failed to load MCP servers'));
     } finally {
-      this.mcpLoading.set(false);
+      if (this.isShown(chatId)) this.mcpLoading.set(false);
     }
   }
 
