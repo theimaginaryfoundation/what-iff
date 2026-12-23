@@ -101,7 +101,7 @@ import { utilityRoleUnavailableMessage } from '../../../core/utils/utility-role-
             role="switch"
             class="relative h-6 w-11 shrink-0 rounded-full transition-colors disabled:opacity-50"
             [class.bg-(--color-accent)]="expressionsEnabled()"
-            [class.bg-(--color-surface-input)]="!expressionsEnabled()"
+            [class.bg-(--color-text-muted)]="!expressionsEnabled()"
             [attr.aria-checked]="expressionsEnabled()"
             [attr.aria-label]="'Expression images in chat'"
             [uiTooltip]="expressionsEnabled() ? 'Stop showing portraits next to replies' : 'Show portraits next to replies again'"

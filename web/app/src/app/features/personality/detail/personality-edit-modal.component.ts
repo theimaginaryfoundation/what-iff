@@ -302,7 +302,7 @@ import { PersonalityVoiceComponent } from '../components/personality-voice.compo
               role="switch"
               class="relative mt-1 h-6 w-11 shrink-0 rounded-full transition-colors"
               [class.bg-(--color-accent)]="value.auto_pin_memories"
-              [class.bg-(--color-surface-input)]="!value.auto_pin_memories"
+              [class.bg-(--color-text-muted)]="!value.auto_pin_memories"
               [attr.aria-checked]="value.auto_pin_memories"
               [attr.aria-label]="'Auto-pin new User memories'"
               (click)="setDraftField('auto_pin_memories', !value.auto_pin_memories)"
