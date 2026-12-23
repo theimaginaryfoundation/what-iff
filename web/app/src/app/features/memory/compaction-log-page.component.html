@@ -70,11 +70,14 @@
     @if (promptChangesExpanded()) {
       @if (promptChangesLoading()) {
         <p class="compaction-log-status" role="status">Loading personality prompt changes…</p>
-      } @else if (promptChangesError()) {
-        <p class="compaction-log-error" role="alert">{{ promptChangesError() }}</p>
-      } @else if (promptChanges().length === 0) {
-        <p class="compaction-log-status">No personality prompt changes logged yet.</p>
       } @else {
+        @if (promptChangesError()) {
+          <p class="compaction-log-error" role="alert">{{ promptChangesError() }}</p>
+        } @else if (promptChanges().length === 0) {
+          <p class="compaction-log-status">No personality prompt changes logged yet.</p>
+        }
+      }
+      @if (!promptChangesLoading() && promptChanges().length > 0) {
         <ul class="compaction-log-list" role="list" aria-label="Personality prompt changes">
           @for (change of promptChanges(); track change.id) {
             <li class="compaction-card">
