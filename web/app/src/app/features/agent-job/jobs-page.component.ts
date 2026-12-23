@@ -3,7 +3,8 @@ import { ChangeDetectionStrategy, Component, OnDestroy, OnInit, computed, inject
 import { Router } from '@angular/router';
 
 import { ConfirmationService } from '../../core/services/confirmation.service';
-import { JobViewService, JobViewFilters } from '../../core/services/job-view.service';
+import { JOB_STATUSES, JobViewService, JobViewFilters } from '../../core/services/job-view.service';
+import { statusLabel } from './helpers/job-status.helpers';
 import { toJobCardVm } from './helpers/job-vm.helpers';
 import { JobFilterBarComponent } from './components/job-filter-bar.component';
 import { JobCardComponent } from './components/job-card.component';
@@ -31,10 +32,11 @@ export class JobsPageComponent implements OnInit, OnDestroy {
   readonly totalPages = this.view.totalPages;
   readonly totalCount = this.view.totalCount;
   readonly hiddenCount = this.view.hiddenCount;
-  /** "12 jobs", or "12 current jobs" while the default filter hides the paused and finished ones. */
-  readonly countLabel = computed(() => {
-    const n = this.totalCount();
-    return `${n} ${this.filters().status === 'current' ? 'current ' : ''}${n === 1 ? 'job' : 'jobs'}`;
+  readonly countLabel = computed(() => `${this.totalCount()} ${this.totalCount() === 1 ? 'job' : 'jobs'}`);
+  /** The statuses that are not ticked: "paused or complete". */
+  readonly hiddenLabel = computed(() => {
+    const names = JOB_STATUSES.filter(s => !this.filters().statuses.includes(s)).map(s => statusLabel(s).toLowerCase());
+    return names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} or ${names[names.length - 1]}`;
   });
   readonly runningNowIds = this.view.runningNowIds;
   /** Why the last "Run now" from this page failed; shown above the cards. */
@@ -60,7 +62,7 @@ export class JobsPageComponent implements OnInit, OnDestroy {
   }
 
   showAllStatuses(): void {
-    this.view.setFilters({ status: '' });
+    this.view.setFilters({ statuses: JOB_STATUSES });
   }
 
   onClearFilters(): void {
@@ -83,9 +85,7 @@ export class JobsPageComponent implements OnInit, OnDestroy {
     if (!confirmed) return;
 
     this.view.updateStatus(event.id, event.nextStatus).subscribe({
-      next: updated => {
-        this.jobs.update(current => current.map(job => (job.id === updated.id ? updated : job)));
-      },
+      next: updated => this.view.replaceJobs([updated]),
     });
   }
 

@@ -24,14 +24,17 @@ func (h *Handler) ListAgentJobs(w http.ResponseWriter, r *http.Request) {
 
 	filters := models.AgentJobFilters{}
 
-	if statusStr := queryParams.Get("status"); statusStr != "" {
-		status := models.AgentJobStatus(statusStr)
-		filters.Status = &status
-	}
-	for _, s := range strings.Split(queryParams.Get("exclude_status"), ",") {
-		if s = strings.TrimSpace(s); s != "" {
-			filters.ExcludeStatuses = append(filters.ExcludeStatuses, models.AgentJobStatus(s))
+	// Comma-separated, repeated, or both: clients spell a list either way.
+	for _, s := range strings.Split(strings.Join(queryParams["status"], ","), ",") {
+		if s = strings.TrimSpace(s); s == "" {
+			continue
 		}
+		status := models.AgentJobStatus(s)
+		if !status.Valid() {
+			handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Invalid status", nil)
+			return
+		}
+		filters.Statuses = append(filters.Statuses, status)
 	}
 	if stStr := queryParams.Get("schedule_type"); stStr != "" {
 		st := models.AgentJobScheduleType(stStr)

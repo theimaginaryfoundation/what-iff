@@ -22,7 +22,7 @@ HTTP API for **agent jobs** — async/scheduled assistant work: CRUD, prompt/tit
   It is never turned on by default.
   Jobs report `effective_timezone`; `timezone` stays the job's own zone, which the job falls back to.
 - **Run now** (`run.go`): 202 when accepted; 429 `job_run_limit_reached` when the scheduler's `*RunLimitError` says the user is over the job run window (`details`: `limit`, `window_seconds`, `retry_at` when known, plus `Retry-After`); 409 `job_already_running` when a run of the job is already executing on any instance; 503 "AgentJob scheduler is not enabled" without a runner, and "AgentJob scheduler is not active" only for `ErrSchedulerNotActive` ([ADR 0x053](../../../docs/adr/0x053-manual-job-runs-on-any-instance.md)).
-- The list takes `status` for one status, or `exclude_status` (comma-separated) to leave some out; the Jobs page uses the latter to hide paused and finished jobs.
+- The list takes one or more `status` values (comma-separated or repeated; an unknown one is a 400); the Jobs page opens on active, needs-setup and failed jobs.
 - **Job parameters (ADR 0x044):** create and update carry `parameters` and `parameter_values`.
   Update saves the prompt, definitions and values in one `UpdateAgentJobParameters` call, since each is only valid against the others; the datastore checks them and sets the status.
   `params.go` maps the errors: a `*params.ValidationError` answers 400 `job_parameters_invalid` with it as details, and a missing value answers 409 `job_needs_values` with `missing_parameters`.
@@ -31,7 +31,7 @@ HTTP API for **agent jobs** — async/scheduled assistant work: CRUD, prompt/tit
 ## Testing
 
 - `create_test.go` — parameters reach the datastore; an undefined placeholder is a 400 with details.
-- `list_test.go` — `exclude_status` parsing.
+- `list_test.go` — `status` parsing, and the 400 for an unknown one.
 - `run_test.go` — run now refuses a job missing parameter values (409).
 - `update_test.go` — update flows, including partial `personality_id` / `model_id` patches and **400** on invalid overrides.
 - `run_test.go` — run now: status gates, 503 for a missing or inactive scheduler, 429 with details for a rate-limited run.

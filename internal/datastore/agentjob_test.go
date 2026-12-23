@@ -328,13 +328,13 @@ func TestListAgentJobs_FiltersAndPagination(t *testing.T) {
 		},
 		{
 			name:    "status filter",
-			filters: models.AgentJobFilters{Status: statusPtr(models.AgentJobStatusPaused)},
+			filters: models.AgentJobFilters{Statuses: []models.AgentJobStatus{models.AgentJobStatusPaused}},
 			want:    1,
 		},
 		{
-			name:    "excluded statuses",
-			filters: models.AgentJobFilters{ExcludeStatuses: []models.AgentJobStatus{models.AgentJobStatusPaused, models.AgentJobStatusComplete}},
-			want:    1,
+			name:    "several statuses",
+			filters: models.AgentJobFilters{Statuses: []models.AgentJobStatus{models.AgentJobStatusPaused, models.AgentJobStatusActive}},
+			want:    2,
 		},
 		{
 			name:    "schedule type filter",

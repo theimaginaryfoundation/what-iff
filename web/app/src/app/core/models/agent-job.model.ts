@@ -73,9 +73,8 @@ export interface AgentJob {
 }
 
 export interface AgentJobFilters {
-  status?: AgentJobStatus;
-  /** Leaves out jobs in any of these states. */
-  exclude_status?: readonly AgentJobStatus[];
+  /** Keeps the jobs in any of these states; omitted or empty keeps every job. */
+  status?: readonly AgentJobStatus[];
   schedule_type?: AgentJobScheduleType;
   search?: string;
 }

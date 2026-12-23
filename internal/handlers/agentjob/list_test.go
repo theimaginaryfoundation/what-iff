@@ -24,12 +24,14 @@ func (f *fakeListAgentJobProvider) ListAgentJobs(_ context.Context, _ uuid.UUID,
 	return &models.PaginatedResponse{}, nil
 }
 
-func TestListAgentJobs_ExcludeStatus(t *testing.T) {
+func TestListAgentJobs_Status(t *testing.T) {
 	t.Parallel()
+	active, failed := models.AgentJobStatusActive, models.AgentJobStatusFailed
 	cases := map[string][]models.AgentJobStatus{
-		"":                                    nil,
-		"?exclude_status=paused":              {models.AgentJobStatusPaused},
-		"?exclude_status=paused,%20complete,": {models.AgentJobStatusPaused, models.AgentJobStatusComplete},
+		"":                             nil,
+		"?status=active":               {active},
+		"?status=active,%20failed,":    {active, failed},
+		"?status=active&status=failed": {active, failed},
 	}
 	for query, want := range cases {
 		t.Run(query, func(t *testing.T) {
@@ -41,7 +43,17 @@ func TestListAgentJobs_ExcludeStatus(t *testing.T) {
 			rec := httptest.NewRecorder()
 			h.ListAgentJobs(rec, req)
 			require.Equal(t, http.StatusOK, rec.Code)
-			require.Equal(t, want, provider.filters.ExcludeStatuses)
+			require.Equal(t, want, provider.filters.Statuses)
 		})
 	}
+}
+
+func TestListAgentJobs_UnknownStatus(t *testing.T) {
+	t.Parallel()
+	h := &Handler{provider: &fakeListAgentJobProvider{}, logger: zap.NewNop()}
+	req := httptest.NewRequest(http.MethodGet, "/agent-job?status=active,asleep", nil)
+	req = req.WithContext(context.WithValue(req.Context(), middleware.UserIDKey, uuid.New()))
+	rec := httptest.NewRecorder()
+	h.ListAgentJobs(rec, req)
+	require.Equal(t, http.StatusBadRequest, rec.Code)
 }

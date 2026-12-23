@@ -6,7 +6,7 @@ import { Subject, of, throwError } from 'rxjs';
 import { AgentJob } from '../models/agent-job.model';
 import { PaginatedResponse } from '../models/common.model';
 import { AgentJobService } from './agent-job.service';
-import { JobViewService } from './job-view.service';
+import { DEFAULT_JOB_STATUSES, JOB_STATUSES, JobViewService } from './job-view.service';
 
 describe('JobViewService', () => {
     let service: JobViewService;
@@ -58,29 +58,60 @@ describe('JobViewService', () => {
         expect(service.filters().search).toBe('daily');
     });
 
-    it('leaves paused and finished jobs out by default, and counts them', () => {
+    it('opens on jobs that run or want attention, and counts the rest', () => {
         agentJobService.listAgentJobs.mockImplementation((_page, _limit, filters) =>
-            of({ results: [job], total_count: filters?.exclude_status ? 1 : 6, page: 1 }));
+            of({ results: [job], total_count: filters?.status ? 1 : 6, page: 1 }));
         service.load();
-        expect(agentJobService.listAgentJobs).toHaveBeenNthCalledWith(1, 1, 12, { exclude_status: ['paused', 'complete'] });
+        expect(agentJobService.listAgentJobs).toHaveBeenNthCalledWith(1, 1, 12, { status: ['active', 'needs_values', 'failed'] });
         expect(agentJobService.listAgentJobs).toHaveBeenNthCalledWith(2, 1, 1, {});
         expect(service.totalCount()).toBe(1);
         expect(service.hiddenCount()).toBe(5);
     });
 
-    it('hides nothing once all statuses are asked for, and Reset returns to the default', () => {
-        service.setFilters({ status: '' });
-        expect(agentJobService.listAgentJobs).toHaveBeenLastCalledWith(1, 12, {});
-        expect(service.hiddenCount()).toBe(0);
+    it('shows every job with all statuses ticked or none, and Reset returns to the default', () => {
+        for (const statuses of [JOB_STATUSES, []]) {
+            service.setFilters({ statuses });
+            expect(agentJobService.listAgentJobs).toHaveBeenLastCalledWith(1, 12, {});
+            expect(service.hiddenCount()).toBe(0);
+        }
         service.clearFilters();
-        expect(service.filters().status).toBe('current');
+        expect(service.filters().statuses).toEqual(DEFAULT_JOB_STATUSES);
+    });
+
+    it('forgets the hidden count of the old filters while the new one loads', () => {
+        service.load();
+        service.hiddenCount.set(4);
+        agentJobService.listAgentJobs.mockReturnValueOnce(of({ results: [job], total_count: 1, page: 1 })).mockReturnValueOnce(new Subject());
+        service.setFilters({ search: 'x' });
+        expect(service.loading()).toBe(false);
+        expect(service.hiddenCount()).toBe(0);
+    });
+
+    it('takes a job off the list when its new status is not shown', () => {
+        const other = { ...job, id: 'job-2' };
+        agentJobService.listAgentJobs.mockReturnValue(of({ results: [job, other], total_count: 2, page: 1 }));
+        service.load();
+        service.replaceJobs([{ ...job, status: 'paused' }]);
+        expect(service.jobs().map(j => j.id)).toEqual(['job-2']);
+        expect(service.totalCount()).toBe(1);
+        expect(service.hiddenCount()).toBe(1);
+        service.replaceJobs([{ ...other, status: 'failed' }]);
+        expect(service.jobs()[0].status).toBe('failed');
+    });
+
+    it('loads the nearest page when the shown one empties', () => {
+        agentJobService.listAgentJobs.mockReturnValue(of({ results: [job], total_count: 13, page: 2 }));
+        service.load(2);
+        service.replaceJobs([{ ...job, status: 'complete' }]);
+        expect(agentJobService.listAgentJobs).toHaveBeenCalledWith(1, 12, expect.anything());
+        expect(service.currentPage()).toBe(1);
     });
 
     it('drops the answer of a load that a newer one replaced', () => {
         const slow = new Subject<PaginatedResponse<AgentJob>>();
         agentJobService.listAgentJobs.mockReturnValueOnce(slow);
         service.setFilters({ search: 'd' });
-        service.setFilters({ search: 'da', status: 'active' });
+        service.setFilters({ search: 'da', statuses: ['active'] });
         slow.next({ results: [], total_count: 0, page: 1 });
         expect(service.jobs().length).toBe(1);
         expect(service.loading()).toBe(false);

@@ -65,7 +65,7 @@
 
   @if (!loading() && !error() && hiddenCount() > 0) {
     <p class="text-sm text-text-secondary" data-testid="hidden-jobs">
-      {{ hiddenCount() }} paused or finished {{ hiddenCount() === 1 ? 'job is' : 'jobs are' }} hidden.
+      {{ hiddenCount() }} {{ hiddenLabel() }} {{ hiddenCount() === 1 ? 'job is' : 'jobs are' }} hidden.
       <button type="button" class="font-medium text-accent-primary underline" (click)="showAllStatuses()">Show all</button>
     </p>
   }
