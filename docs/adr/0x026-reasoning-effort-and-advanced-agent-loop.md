@@ -1,6 +1,6 @@
 # ADR 0x026: Reasoning effort and the Advanced (ReAct) agent loop
 
-- **Status:** Proposed (implemented on the feature branch, in review)
+- **Status:** Accepted; implemented
 - **Date:** 2026-10-18
 - **Deciders:** What Iff maintainers
 - **Builds on:** the shared tool loop (`internal/agent/agentloop.go`), the provider `AgentAdapter` seam, live reasoning streaming (`Job.draft_reasoning` → `ChatMessage.model_reasoning`), and `internal/metering`

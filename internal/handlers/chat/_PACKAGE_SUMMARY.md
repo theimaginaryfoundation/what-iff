@@ -82,7 +82,7 @@ HTTP API for **chats** and **chat messages** — the primary surface for sending
 
 ## Testing
 
-- `update_patch_test.go`, `mark_read_test.go`, `export_test.go`, `free_tier_quota_test.go`, `chatmessage_quota_test.go` — HTTP and quota behavior (including list `archived` query parsing and PATCH `archived`).
+- `update_patch_test.go`, `mark_read_test.go`, `export_test.go` — HTTP behavior (including list `archived` query parsing and PATCH `archived`).
 - `chat_retry_test.go` covers `GetActiveChatJob`: a user turn with its message, a scheduled run with no message and its `job_run`, a chat-keyed run with no `job_run`, 204, 400 and 500.
 - `welcome_message_test.go` covers onboarding welcome endpoint eligibility and job enqueue behavior.
 - `background_notices_test.go` — listing a chat's notices, nothing for another account's chat, dismissing (404 for another account's), and bad IDs and no account refused.

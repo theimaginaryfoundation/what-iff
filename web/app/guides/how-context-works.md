@@ -45,7 +45,7 @@ Extended is worth it for long-running work where the past matters: an ongoing pr
 - **For one thread:** open the thread-settings button in the message box (the same place as reasoning effort and agent loop) and pick **Context depth**. **Inherit** follows the personality. When a thread runs on Extended, the button says so.
 - **For a personality:** on its page, under **Thread settings**, set **Context depth** to **Standard (default)** or **Extended**. Every thread with that personality uses it unless the thread picks its own.
 
-A few things always run at Standard: scheduled jobs, webhook messages, and Discord and Slack replies. A [sandboxed thread](sandboxed-threads.md) only uses its own setting and never looks anything up across your account.
+A few things always run at Standard: scheduled jobs, webhook messages, and Discord, Slack and Buzz replies. A [sandboxed thread](sandboxed-threads.md) only uses its own setting and never looks anything up across your account.
 
 Want to see what was fetched? The thread's context breakdown has a **Retrieved context** segment listing what came in before the turn and how much room it took.
 

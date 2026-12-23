@@ -134,7 +134,7 @@ Maps **`ModelContext`** (ordered prompt segments) to OpenAI Responses and Anthro
 | `ImageGenerator` / `GeneratedImage` | Vendor-neutral text-to-image: `GenerateImage(ctx, prompt, quality, aspect)` returns base64 plus the image's real MIME type (Gemini answers JPEG). |
 | `OpenAIProvider.ImageGenerator` / `GeminiImageGenerator` / `ZAIImageGenerator` / `QwenImageGenerator` | One adapter per vendor in `ImageGenerationProviders` (OpenAI first, the default).
   OpenAI wraps the Images API path; Gemini calls native `generateContent` (`GeminiNativeBaseURL`); z.ai (`ZAIPaaSBaseURL`) and Qwen (`QwenNativeBaseURL`, DashScope sync) answer with a URL that is downloaded at once (https only) because it expires.
-  Each maps quality/aspect to its own sizes, retries 429/503 with a short backoff (`imageRetryDelays`), and turns its vendor's content refusal into a `SafetyViolationError`. |
+  Each maps quality/aspect to its own sizes, retries 429/503 with a short backoff (`defaultImageRetryDelays`), and turns its vendor's content refusal into a `SafetyViolationError`. |
 | `BuildOpenAITools` | Merges function tools; image tool when model supports it. |
 | `NewOpenAIProvider` / `NewClaudeProvider` | SDK clients; optional `*telemetry.Telemetry` (metrics + logger). All provider constructors take an optional `*http.Client` (nil = SDK default) so mock mode can inject the deny transport. |
 | `MockAdapter` / `NewMockAdapter` | In-process `AgentAdapter` fake for `LLM_BACKEND=mock` (echo/fixed/scripted modes, whitespace-preserving word-delta streaming, ctx cancellation). Built per request. |
@@ -169,7 +169,7 @@ Maps **`ModelContext`** (ordered prompt segments) to OpenAI Responses and Anthro
   A response truncated at the cap is otherwise indistinguishable from a complete one — `GenerateResponse.StopReason` (`max_tokens`) is the only signal.
 - **Tool JSON:** `ClaudeFunctionTool` strips unsupported JSON-schema features so shared function specs work on Anthropic; provider tests use local schema fixtures to avoid importing the agent tool catalog.
 - **Claude input-token totals include cached tokens:** Anthropic's `Usage.InputTokens` is the **uncached** portion only; the cached prompt prefix is reported separately in `CacheReadInputTokens` / `CacheCreationInputTokens`.
-  `claudeTotalInputTokens` / `claudeBetaTotalInputTokens` sum all three so `GenerateResponse.InputTokens` and `recordProviderTokenUsage` match the true prompt size (OpenAI already reports a single combined `InputTokens`).
+  `claudeTotalInputTokens` / `claudeBetaTotalInputTokens` sum all three so `GenerateResponse.InputTokens` and the recorded usage metrics (`genAICall.recordUsage`) match the true prompt size (OpenAI already reports a single combined `InputTokens`).
   Skipping this under-reports cached chats by the whole prefix (was ~3k constant) and starves the checkpoint token heuristics.
 - **OpenAI tool continuations:** After an OpenAI Responses call, `OpenAIAdapter` sends only the newly produced function-call outputs with `previous_response_id`; re-sending the initial `ModelContext` would duplicate system/history/scratchpad content on every tool round.
   Instructions and the configured tool list remain on each request because the provider does not inherit them through the response chain.
@@ -227,12 +227,12 @@ Maps **`ModelContext`** (ordered prompt segments) to OpenAI Responses and Anthro
   `call_timeouts_test.go` — each limit against `httptest` servers (slow response, stalled and endless streams), a healthy stream outliving `Request`, caller cancel staying a cancel, and a stalled Claude stream timing out after one attempt.
   `deny_transport_test.go` — proves an `httptest` server is never reached, including through a real openai-go client built on the deny client.
 - `utility_params_test.go` — each request shape's Responses rendering against the hand-built params it replaced, a conversation continued from a `ModelContext`, the Messages and Chat Completions renderings (developer turns, images, structured output), no sampling settings on any API, and data URL splitting.
-- `model_context_test.go`, `model_context_hydrate_test.go`, `model_context_openai_test.go` — segment assembly, hydration helpers, OpenAI/Claude rendering (including Claude text fallback when image bytes absent).
+- `model_context_test.go`, `model_context_openai_test.go` — segment assembly, hydration helpers, OpenAI/Claude rendering (including Claude text fallback when image bytes absent).
 - `model_context_breakdown_test.go` — `SegmentBreakdown` aggregation, first-appearance ordering, cacheable-any / image counting, and nil-receiver/nil-counter guards.
 - `openai_test.go`, `openai_tools_test.go`, `claude_test.go`, `claude_adapter_test.go`, `claude_adapter_more_test.go` — output shape and tool compatibility (including Beta MCP adapter mode).
 - `no_sampling_params_test.go` — source scan failing on any `Temperature`/`TopP`/`TopK` set in non-test `internal/` code; Beta MCP conversion drops sampling params.
 - `token_counter_test.go` — counting and carry-over selection.
-- `inference_metrics_test.go` — nil-safe usage recording.
+- `genai_metrics_test.go` — LLM call metrics, including nil-safe recording.
 - `fileattachment_test.go`, `images_test.go` — helpers.
 - `image_generator_test.go` — each image adapter against a fake vendor (request shape, MIME, download, refusals), base-URL derivation, and the 429 retry.
 

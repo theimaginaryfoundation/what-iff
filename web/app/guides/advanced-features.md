@@ -12,7 +12,7 @@ covers: [web/app/src/app/features/agent-job, web/app/src/app/features/ritual, we
 
 Most day-to-day chatting lives in personalities, context, and expressions. This guide covers the layer above that: reusable instruction bundles, switchable behavior presets, proactive automation, and focused delegation when one assistant needs help from another.
 
-Advanced features can be found by clicking the config 'cogwheel' icon in the top left bar, which will open the advanced features panel.
+To find them, select **Config** (the cogwheel) in the sidebar, then **Skills**, **Modes** or **Jobs**.
 
 ## Skills
 
@@ -25,6 +25,8 @@ Skills are reusable instruction bundles you can attach to a message, job, mode, 
 - **Invoke from chat:** picker menus, slash commands, and configurable hotkeys all attach skills to the next message.
 - **See before you send:** pending-skill chips in the composer show exactly which skills will apply.
 - **Reuse everywhere:** link skills to modes and scheduled jobs so the same instructions carry into automated runs.
+- **Let your personality use them:** a skill's **Who can activate it** setting decides whether your personality may load it by itself, and whether it's in the `/` picker.
+- **Import and export:** **Import skill** takes a `SKILL.md` file or an Agent Skills zip, and the download button on a skill exports one.
 
 ![Skills management list and edit view](images/advanced-features/advanced-2.png)
 *Skills management — create, edit, and organize reusable instruction bundles.*
@@ -79,10 +81,12 @@ To see which model and mode wrote a past reply, hover over it (on a phone, tap i
 
 Jobs execute prompts on a schedule without you sitting in chat. Define the prompt and timing once, then let WhatIff run it on demand or on a recurring cadence. Jobs can post into dedicated threads or existing project threads.
 
-- **Scheduling input:** natural-language or cron-style input with preview and timezone context.
+- **Schedule:** describe it in plain language, like "every weekday at 9am", "tomorrow at 6pm" or "every 30 minutes, 5 times". **Preview schedule** lists the coming runs. Recurring jobs run at most every 5 minutes, and a job with a number of runs stops by itself after the last one.
+- **Timezone:** a recurring job keeps its local time in the timezone you set. Tick **Follow me when I travel** to have it move with you.
+- **Parameters:** put a placeholder like `{{topics}}` in the prompt and select **Add parameters** to define it, so you can change its value without rewriting the prompt. Every parameter needs a value before the job can run.
 - **Lifecycle controls:** run now, pause/resume, edit prompt and schedule.
 - **Linked skills:** attach the same reusable instructions you use in chat so each run starts with consistent context.
-- **Overrides:** You can customize the model, personality, and chat thread the job will run in, enabling a lot of interesting configurations!
+- **Overrides:** You can customize the model, personality, reasoning effort, agent loop, and thread the job will run in, enabling a lot of interesting configurations!
 
 ### Creating jobs
 
