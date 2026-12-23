@@ -36,11 +36,7 @@ export abstract class ExternalAuthProvider {
   /** Current session tokens, or null when there is no active session. */
   abstract fetchSession(forceRefresh?: boolean): Promise<ExternalSessionTokens | null>;
 
-  abstract signUp(
-    username: string,
-    password: string,
-    attributes: Record<string, string>,
-  ): Promise<ExternalSignUpResult>;
+  abstract signUp(username: string, password: string, attributes: Record<string, string>): Promise<ExternalSignUpResult>;
 
   abstract signIn(username: string, password: string): Promise<ExternalSignInResult>;
 

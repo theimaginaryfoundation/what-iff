@@ -155,7 +155,6 @@ export interface MCPServerOAuthConfigResponse {
   redirect_uri: string;
 }
 
-
 /** Which tools a connector lets turns nobody is watching run (ADR 0x061). */
 export type MCPUnattendedWrites = 'allow' | 'non_destructive' | 'read_only';
 

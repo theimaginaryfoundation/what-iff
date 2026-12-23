@@ -11,39 +11,39 @@
 // migrates them.
 
 @theme inline {
-  --color-surface-base:     var(--bg-base);
-  --color-surface-card:     var(--bg-card);
-  --color-surface-soft:     var(--bg-surface);
+  --color-surface-base: var(--bg-base);
+  --color-surface-card: var(--bg-card);
+  --color-surface-soft: var(--bg-surface);
   --color-surface-elevated: var(--bg-elevated);
-  --color-surface-input:    var(--bg-input);
+  --color-surface-input: var(--bg-input);
 
-  --color-border-base:    var(--border);
-  --color-border-hover:   var(--border-hover);
-  --color-focus-ring:     var(--focus-ring);
+  --color-border-base: var(--border);
+  --color-border-hover: var(--border-hover);
+  --color-focus-ring: var(--focus-ring);
 
-  --color-text-primary:   var(--text-primary);
+  --color-text-primary: var(--text-primary);
   --color-text-secondary: var(--text-secondary);
-  --color-text-muted:     var(--text-muted);
+  --color-text-muted: var(--text-muted);
 
-  --color-accent:        var(--accent);
-  --color-accent-light:  var(--accent-light);
-  --color-accent-bg:     var(--accent-bg);
-  --color-accent-app:    var(--accent-app);
+  --color-accent: var(--accent);
+  --color-accent-light: var(--accent-light);
+  --color-accent-bg: var(--accent-bg);
+  --color-accent-app: var(--accent-app);
   --color-accent-config: var(--accent-config);
 
-  --color-danger:  var(--danger);
+  --color-danger: var(--danger);
   --color-success: var(--success);
   --color-warning: var(--warning);
-  --color-info:    var(--info);
+  --color-info: var(--info);
 
   // Status text: the status hue mixed toward the theme's primary text, so it stays readable
   // on light and dark surfaces alike (the raw hue is too light on white, and Tailwind's
   // fixed shades are too dark on the dark card). ~6:1 or better on both card surfaces.
   --color-success-text: color-mix(in srgb, var(--success) 55%, var(--text-primary));
-  --color-danger-text:  color-mix(in srgb, var(--danger) 55%, var(--text-primary));
+  --color-danger-text: color-mix(in srgb, var(--danger) 55%, var(--text-primary));
 
-  --font-sans:    'Outfit', system-ui, sans-serif;
-  --font-display: 'Cormorant SC', serif;
+  --font-sans: "Outfit", system-ui, sans-serif;
+  --font-display: "Cormorant SC", serif;
 }
 
 // Type ramp steps that Tailwind has no default for, so `text-2xs`,

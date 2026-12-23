@@ -1,6 +1,14 @@
 import { DrawingRepaint, drawingsRightEdge } from '../charts/sheet-drawings';
 import { FidelityCollector } from '../../shared/fidelity';
-import { RESOURCE_DRAWINGS, UniverDrawingsForSheet, UniverSheet, UniverSheetImage, UniverWorkbook, readResource, writeResource } from '../../xlsx/univer-sheet-types';
+import {
+  RESOURCE_DRAWINGS,
+  UniverDrawingsForSheet,
+  UniverSheet,
+  UniverSheetImage,
+  UniverWorkbook,
+  readResource,
+  writeResource,
+} from '../../xlsx/univer-sheet-types';
 import { PreservedParts } from '../../xlsx/xlsx-preserve';
 import { PivotWorkspace } from '../pivots/pivot-workspace';
 import { GridValue, SheetGrid } from '../sheet-grid';
@@ -40,7 +48,12 @@ function rowTop(sheet: Pick<UniverSheet, 'rowData' | 'defaultRowHeight'>, row: n
 }
 
 /** A slicer's drawing for the snapshot or the facade, at its anchor. */
-export function slicerDrawing(unitId: string, sheet: UniverSheet, entry: Pick<SlicerEntry, 'name' | 'caption' | 'anchor'>, items: readonly { label: string; selected: boolean }[]): UniverSheetImage | null {
+export function slicerDrawing(
+  unitId: string,
+  sheet: UniverSheet,
+  entry: Pick<SlicerEntry, 'name' | 'caption' | 'anchor'>,
+  items: readonly { label: string; selected: boolean }[],
+): UniverSheetImage | null {
   const anchor = entry.anchor;
   if (!anchor) return null;
   const left = colLeft(sheet, anchor.from.col) + emuToPx(anchor.from.colOff);
@@ -57,7 +70,12 @@ export function slicerDrawing(unitId: string, sheet: UniverSheet, entry: Pick<Sl
     source: slicerSvgDataUrl(entry.caption, items, width, height),
     transform: { left, top, width, height, angle: 0 },
     sheetTransform: {
-      from: { column: anchor.from.col, columnOffset: emuToPx(anchor.from.colOff), row: anchor.from.row, rowOffset: emuToPx(anchor.from.rowOff) },
+      from: {
+        column: anchor.from.col,
+        columnOffset: emuToPx(anchor.from.colOff),
+        row: anchor.from.row,
+        rowOffset: emuToPx(anchor.from.rowOff),
+      },
       to: { column: anchor.to.col, columnOffset: emuToPx(anchor.to.colOff), row: anchor.to.row, rowOffset: emuToPx(anchor.to.rowOff) },
       angle: 0,
     },
@@ -193,7 +211,14 @@ export function addSlicerPictures(workbook: UniverWorkbook, preserved: Preserved
 export function notePivotLimits(preserved: PreservedParts, fidelity: FidelityCollector): void {
   const pivots = new PivotWorkspace(preserved);
   for (const entry of pivots.entries()) {
-    if (entry.limits.length) fidelity.warn('Pivot tables with calculated fields, grouped items, value filters or outside data are kept in the file and Excel refreshes them, but they cannot be changed here', entry.sheet);
+    if (entry.limits.length)
+      fidelity.warn(
+        'Pivot tables with calculated fields, grouped items, value filters or outside data are kept in the file and Excel refreshes them, but they cannot be changed here',
+        entry.sheet,
+      );
   }
-  if (pivots.entries().some(e => !e.limits.length)) fidelity.warn('Changing a pivot table here uses the compact layout and leaves number and cell formats to Excel, which rebuilds it on open');
+  if (pivots.entries().some(e => !e.limits.length))
+    fidelity.warn(
+      'Changing a pivot table here uses the compact layout and leaves number and cell formats to Excel, which rebuilds it on open',
+    );
 }

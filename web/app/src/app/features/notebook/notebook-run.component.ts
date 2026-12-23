@@ -1,4 +1,15 @@
-import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, computed, inject, input, output, signal, viewChild } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  DestroyRef,
+  ElementRef,
+  computed,
+  inject,
+  input,
+  output,
+  signal,
+  viewChild,
+} from '@angular/core';
 import { DOCUMENT } from '@angular/common';
 import { DomSanitizer } from '@angular/platform-browser';
 
@@ -18,7 +29,9 @@ const CLOSE_TIMEOUT_MS = 5_000;
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @if (state() === 'failed' || !trustedUrl()) {
-      <p class="notebook-run__message" role="alert">The notebook runner could not be reached. Check your connection, or edit the cells without running them.</p>
+      <p class="notebook-run__message" role="alert">
+        The notebook runner could not be reached. Check your connection, or edit the cells without running them.
+      </p>
     } @else {
       @if (state() === 'starting') {
         <p class="notebook-run__message" role="status">Starting Python in your browser. The first time takes a while…</p>

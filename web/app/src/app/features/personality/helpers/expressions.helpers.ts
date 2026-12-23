@@ -40,9 +40,7 @@ export const DEFAULT_EXPRESSION_SUGGESTIONS = [
  * Maps persisted personality expression rows to grid slot view models, sorted by key.
  * The expressions manager renders only this list (no client-side default placeholders).
  */
-export function slotsFromPersistedExpressions(
-  expressions: readonly PersonalityExpression[],
-): MergedExpression[] {
+export function slotsFromPersistedExpressions(expressions: readonly PersonalityExpression[]): MergedExpression[] {
   return [...expressions]
     .sort((a, b) => a.expression_key.localeCompare(b.expression_key))
     .map(e => ({

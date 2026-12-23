@@ -1,7 +1,12 @@
 import { escapeXml } from '../../shared/ooxml';
 
 /** A slicer drawn as Excel draws one, for its place on the grid: a caption and a list of item buttons. */
-export function slicerSvgDataUrl(caption: string, items: readonly { label: string; selected: boolean }[], width: number, height: number): string {
+export function slicerSvgDataUrl(
+  caption: string,
+  items: readonly { label: string; selected: boolean }[],
+  width: number,
+  height: number,
+): string {
   const rowHeight = 22;
   const head = 28;
   const shown = Math.max(0, Math.floor((height - head - 6) / (rowHeight + 3)));

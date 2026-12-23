@@ -45,7 +45,7 @@ describe('agent prompt card helpers', () => {
     expect(d).toEqual({ selected: ['B'], text: 'and C', other: true });
   });
 
-  it('opens a required open question\'s box from the start, but not an optional one\'s', () => {
+  it("opens a required open question's box from the start, but not an optional one's", () => {
     const drafts = emptyDrafts([
       { id: 'q1', question: 'When?' },
       { id: 'q2', question: 'Anything else?', optional: true },
@@ -66,18 +66,20 @@ describe('agent prompt card helpers', () => {
   });
 
   it('builds the answer, leaving out unanswered questions and text from a closed box', () => {
-    expect(questionsResponse({
-      q1: { selected: ['A'], text: 'stale', other: false },
-      q2: { selected: [], text: '  ', other: true },
-      q3: { selected: [], text: ' hi ', other: true },
-      q4: { selected: ['B'], text: ' also ', other: true },
-    })).toEqual({
+    expect(
+      questionsResponse({
+        q1: { selected: ['A'], text: 'stale', other: false },
+        q2: { selected: [], text: '  ', other: true },
+        q3: { selected: [], text: ' hi ', other: true },
+        q4: { selected: ['B'], text: ' also ', other: true },
+      }),
+    ).toEqual({
       action: 'accept',
       answers: { q1: { selected: ['A'] }, q3: { text: 'hi' }, q4: { selected: ['B'], text: 'also' } },
     });
   });
 
-  it('names tabs and reads the agent\'s recommendation off a label', () => {
+  it("names tabs and reads the agent's recommendation off a label", () => {
     expect(questionTabLabel({ id: 'q1', question: 'Which?', header: ' Format ' }, 0)).toBe('Format');
     expect(questionTabLabel({ id: 'q2', question: 'Which?' }, 1)).toBe('Question 2');
     expect(optionLabelParts('PDF (Recommended)')).toEqual({ text: 'PDF', recommended: true });
@@ -92,7 +94,14 @@ describe('agent prompt card helpers', () => {
       properties: {
         name: { type: 'string', title: 'Name', minLength: 2 },
         age: { type: 'integer', minimum: 0 },
-        color: { type: 'string', oneOf: [{ const: '#f00', title: 'Red' }, { const: '#0f0', title: 'Green' }], default: '#0f0' },
+        color: {
+          type: 'string',
+          oneOf: [
+            { const: '#f00', title: 'Red' },
+            { const: '#0f0', title: 'Green' },
+          ],
+          default: '#0f0',
+        },
         legacy: { type: 'string', enum: ['s', 'm'], enumNames: ['Small', 'Medium'] },
         tags: { type: 'array', items: { type: 'string', enum: ['x', 'y'] } },
         ok: { type: 'boolean' },

@@ -65,16 +65,26 @@ describe('AccountExportService', () => {
     expect(importRequest.request.method).toBe('POST');
     expect(importRequest.request.body.get('file')).toBe(file);
     importRequest.flush({
-      id: 'job-2', user_id: 'user-1', job_type: 'account_import', reference: 'user-1',
-      status: 'pending', created_at: '', updated_at: '',
+      id: 'job-2',
+      user_id: 'user-1',
+      job_type: 'account_import',
+      reference: 'user-1',
+      status: 'pending',
+      created_at: '',
+      updated_at: '',
     });
 
     service.getImportStatus('job-2').subscribe();
     const statusRequest = http.expectOne(`${environment.apiUrl}/account/import/job-2`);
     expect(statusRequest.request.method).toBe('GET');
     statusRequest.flush({
-      id: 'job-2', user_id: 'user-1', job_type: 'account_import', reference: 'user-1',
-      status: 'complete', created_at: '', updated_at: '',
+      id: 'job-2',
+      user_id: 'user-1',
+      job_type: 'account_import',
+      reference: 'user-1',
+      status: 'complete',
+      created_at: '',
+      updated_at: '',
     });
   });
 

@@ -1,9 +1,6 @@
 import { Injectable, signal } from '@angular/core';
 
-import {
-  Personality,
-  PersonalityThumbnailCircle,
-} from '../../../core/models/personality.model';
+import { Personality, PersonalityThumbnailCircle } from '../../../core/models/personality.model';
 import { ContextDepth } from '../../../core/models/context-depth.model';
 import { AgentLoop, ReasoningEffort } from '../../../core/models/turn-settings.model';
 
@@ -44,7 +41,7 @@ export class PersonalityEditorSessionService {
   }
 
   update<K extends keyof PersonalityEditDraft>(key: K, value: PersonalityEditDraft[K]): void {
-    this.draft.update(current => current ? { ...current, [key]: value } : current);
+    this.draft.update(current => (current ? { ...current, [key]: value } : current));
   }
 
   commit(personality: Personality): void {

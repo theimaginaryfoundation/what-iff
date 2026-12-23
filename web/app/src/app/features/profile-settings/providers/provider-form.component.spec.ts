@@ -9,9 +9,37 @@ import { resetBodyScrollLockForTests } from '../../../shared/ui';
 import { ProviderFormComponent } from './provider-form.component';
 
 const PRESETS: ProviderPreset[] = [
-  { id: 'openai', name: 'OpenAI', flavor: 'openai', base_url: 'https://api.openai.com/v1', address_editable: false, key_required: true, builtin: true, local: false },
-  { id: 'openrouter', name: 'OpenRouter', flavor: 'openai', base_url: 'https://openrouter.ai/api/v1', address_editable: false, key_required: true, builtin: false, local: false, keys_url: 'https://openrouter.ai/keys' },
-  { id: 'ollama', name: 'Ollama', flavor: 'openai', base_url: 'http://localhost:11434/v1', address_editable: true, key_required: false, builtin: false, local: true },
+  {
+    id: 'openai',
+    name: 'OpenAI',
+    flavor: 'openai',
+    base_url: 'https://api.openai.com/v1',
+    address_editable: false,
+    key_required: true,
+    builtin: true,
+    local: false,
+  },
+  {
+    id: 'openrouter',
+    name: 'OpenRouter',
+    flavor: 'openai',
+    base_url: 'https://openrouter.ai/api/v1',
+    address_editable: false,
+    key_required: true,
+    builtin: false,
+    local: false,
+    keys_url: 'https://openrouter.ai/keys',
+  },
+  {
+    id: 'ollama',
+    name: 'Ollama',
+    flavor: 'openai',
+    base_url: 'http://localhost:11434/v1',
+    address_editable: true,
+    key_required: false,
+    builtin: false,
+    local: true,
+  },
   { id: 'custom', name: 'Custom', address_editable: true, key_required: false, builtin: false, local: false },
 ];
 
@@ -68,7 +96,14 @@ describe('ProviderFormComponent', () => {
     form = fixture.debugElement.children[0].componentInstance as ProviderFormComponent;
   }
 
-  function fill(fields: { preset?: string; name?: string; flavor?: 'openai' | 'anthropic'; address?: string; key?: string; password?: string }): void {
+  function fill(fields: {
+    preset?: string;
+    name?: string;
+    flavor?: 'openai' | 'anthropic';
+    address?: string;
+    key?: string;
+    password?: string;
+  }): void {
     if (fields.preset) form.pickPreset(fields.preset);
     if (fields.name !== undefined) form.name.set(fields.name);
     if (fields.flavor) form.flavor.set(fields.flavor);
@@ -97,7 +132,7 @@ describe('ProviderFormComponent', () => {
     ]);
   });
 
-  it("links to where to create a key, as the preset says", async () => {
+  it('links to where to create a key, as the preset says', async () => {
     await render();
     form.pickPreset('openrouter');
     expect(form.keyUrl()).toBe('https://openrouter.ai/keys');
@@ -175,7 +210,12 @@ describe('ProviderFormComponent', () => {
     async function failWith(err: HttpErrorResponse, preset = 'ollama'): Promise<void> {
       service.create.mockReturnValue(throwError(() => err));
       await render();
-      fill({ preset, address: preset === 'ollama' ? 'http://localhost:11434/v1' : undefined, key: preset === 'ollama' ? '' : 'sk-test-1234', password: 'pw' });
+      fill({
+        preset,
+        address: preset === 'ollama' ? 'http://localhost:11434/v1' : undefined,
+        key: preset === 'ollama' ? '' : 'sk-test-1234',
+        password: 'pw',
+      });
       await form.submit();
     }
 

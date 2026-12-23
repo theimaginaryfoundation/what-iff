@@ -1,15 +1,4 @@
-import {
-  ChangeDetectionStrategy,
-  Component,
-  DestroyRef,
-  effect,
-  inject,
-  input,
-  model,
-  output,
-  signal,
-  untracked,
-} from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, effect, inject, input, model, output, signal, untracked } from '@angular/core';
 import { NgTemplateOutlet } from '@angular/common';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { Subscription } from 'rxjs';
@@ -40,7 +29,15 @@ import { SANDBOX_COPY } from '../../chat/components/context-panel/thread-sandbox
 @Component({
   selector: 'app-persona-picker-dialog',
   standalone: true,
-  imports: [ButtonComponent, CheckboxComponent, HelpHintComponent, ModalComponent, NgTemplateOutlet, PersonaPickerComponent, ThreadTitleFieldComponent],
+  imports: [
+    ButtonComponent,
+    CheckboxComponent,
+    HelpHintComponent,
+    ModalComponent,
+    NgTemplateOutlet,
+    PersonaPickerComponent,
+    ThreadTitleFieldComponent,
+  ],
   template: `
     <ui-modal [open]="open()" [labelledBy]="labelId" size="lg" (dismiss)="onCancel()">
       <div modal-header>
@@ -53,11 +50,7 @@ import { SANDBOX_COPY } from '../../chat/components/context-panel/thread-sandbox
       </div>
       @if (threadForm()) {
         <!-- Everything sits on the modal body's own 16px edge, the same as the header and footer. -->
-        <app-thread-title-field
-          [(value)]="threadTitle"
-          [placeholder]="defaultThreadName"
-          (submitted)="onStart()"
-        />
+        <app-thread-title-field [(value)]="threadTitle" [placeholder]="defaultThreadName" (submitted)="onStart()" />
         <section class="mt-4 grid gap-2" aria-labelledby="new-thread-personality-heading">
           <h3 id="new-thread-personality-heading" class="m-0 text-sm font-semibold text-(--color-text-primary)">Choose a Personality</h3>
           <ng-container [ngTemplateOutlet]="pickerTpl" />
@@ -68,7 +61,10 @@ import { SANDBOX_COPY } from '../../chat/components/context-panel/thread-sandbox
               <ui-checkbox [checked]="sandboxed()" (checkedChange)="sandboxed.set($event)" />
               <span>
                 <span class="font-medium">Private (sandboxed) thread</span>
-                <span class="block text-xs text-(--color-text-secondary)">Can't see your other memories, conversations or files. You can take it out of the sandbox later, but not put it back.</span>
+                <span class="block text-xs text-(--color-text-secondary)"
+                  >Can't see your other memories, conversations or files. You can take it out of the sandbox later, but not put it
+                  back.</span
+                >
               </span>
             </label>
             <!-- Outside the label, so opening the hint doesn't toggle the checkbox. -->
@@ -85,10 +81,16 @@ import { SANDBOX_COPY } from '../../chat/components/context-panel/thread-sandbox
         @if (threadForm()) {
           <!-- Primary first in the DOM (BTN-07); flex-row-reverse with justify-start puts it at the inline end. -->
           <div class="flex flex-row-reverse items-center justify-start gap-2">
-            <ui-button variant="primary" [disabled]="!chosen()" data-testid="new-thread-start" (activate)="onStart()">Start thread</ui-button>
+            <ui-button variant="primary" [disabled]="!chosen()" data-testid="new-thread-start" (activate)="onStart()"
+              >Start thread</ui-button
+            >
             <ui-button variant="ghost" (activate)="onCancel()">Cancel</ui-button>
             <!-- Last in the DOM, so it sits at the inline start; names the pick even when a search hides its row. -->
-            <p class="m-0 mr-auto min-w-0 truncate text-xs text-(--color-text-secondary)" aria-live="polite" data-testid="new-thread-chosen">
+            <p
+              class="m-0 mr-auto min-w-0 truncate text-xs text-(--color-text-secondary)"
+              aria-live="polite"
+              data-testid="new-thread-chosen"
+            >
               @if (chosen(); as picked) {
                 Personality: <span class="font-medium text-(--color-text-primary)">{{ picked.name }}</span>
               }
@@ -102,7 +104,9 @@ import { SANDBOX_COPY } from '../../chat/components/context-panel/thread-sandbox
       @if (loading()) {
         <p class="text-sm text-(--color-text-secondary)" role="status">Loading personalities…</p>
       } @else if (errorMessage()) {
-        <p class="rounded-md border border-red-500 bg-red-500/10 px-3 py-2 text-sm text-red-700 dark:text-red-300" role="alert">{{ errorMessage() }}</p>
+        <p class="rounded-md border border-red-500 bg-red-500/10 px-3 py-2 text-sm text-red-700 dark:text-red-300" role="alert">
+          {{ errorMessage() }}
+        </p>
       } @else {
         <persona-picker
           [personalities]="personalities()"
@@ -171,11 +175,9 @@ export class PersonaPickerDialogComponent {
       });
     });
 
-    this.personalityService.changes$
-      .pipe(takeUntilDestroyed(this.destroyRef))
-      .subscribe(() => {
-        if (this.open()) this.load();
-      });
+    this.personalityService.changes$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => {
+      if (this.open()) this.load();
+    });
 
     this.destroyRef.onDestroy(() => this.inFlight?.unsubscribe());
   }

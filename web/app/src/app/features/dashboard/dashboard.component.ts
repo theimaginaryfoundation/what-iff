@@ -10,7 +10,7 @@ import { UsageStats, UsagePeriod } from '../../core/models/user.model';
   imports: [RouterLink],
   templateUrl: './dashboard.component.html',
   changeDetection: ChangeDetectionStrategy.Eager,
-  styleUrls: ['./dashboard.component.scss']
+  styleUrls: ['./dashboard.component.scss'],
 })
 export class DashboardComponent implements OnInit {
   private authService: AuthService = inject(AuthService);
@@ -21,10 +21,10 @@ export class DashboardComponent implements OnInit {
   isLoadingStats = signal(false);
   statsError = signal<string | null>(null);
 
-  readonly periodOptions: Array<{value: UsagePeriod, label: string}> = [
+  readonly periodOptions: Array<{ value: UsagePeriod; label: string }> = [
     { value: 'day', label: 'Last 24 Hours' },
     { value: 'week', label: 'Last 7 Days' },
-    { value: 'month', label: 'Last 30 Days' }
+    { value: 'month', label: 'Last 30 Days' },
   ];
 
   ngOnInit(): void {
@@ -41,17 +41,17 @@ export class DashboardComponent implements OnInit {
   loadUsageStats(): void {
     this.isLoadingStats.set(true);
     this.statsError.set(null);
-    
+
     this.authService.getUserUsageStats(this.selectedPeriod()).subscribe({
-      next: (stats) => {
+      next: stats => {
         this.usageStats.set(stats);
         this.isLoadingStats.set(false);
       },
-      error: (error) => {
+      error: error => {
         this.statsError.set('Failed to load usage statistics');
         this.isLoadingStats.set(false);
         console.error('Error loading usage stats:', error);
-      }
+      },
     });
   }
 
@@ -68,10 +68,10 @@ export class DashboardComponent implements OnInit {
 
   formatJoinDate(dateString: string): string {
     const date = new Date(dateString);
-    return date.toLocaleDateString('en-US', { 
-      year: 'numeric', 
-      month: 'long', 
-      day: 'numeric' 
+    return date.toLocaleDateString('en-US', {
+      year: 'numeric',
+      month: 'long',
+      day: 'numeric',
     });
   }
 

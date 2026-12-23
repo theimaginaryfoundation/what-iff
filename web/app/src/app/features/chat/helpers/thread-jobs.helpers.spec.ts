@@ -3,12 +3,7 @@ import { of, throwError } from 'rxjs';
 import { AgentJob } from '../../../core/models/agent-job.model';
 import { Chat } from '../../../core/models/chat.model';
 import { ThreadAutomation } from '../../../core/services/thread-automation-source';
-import {
-  THREAD_JOBS_MAX_PAGES,
-  jobDisplayName,
-  loadThreadsWithJobs,
-  summarizeJobsByChat,
-} from './thread-jobs.helpers';
+import { THREAD_JOBS_MAX_PAGES, jobDisplayName, loadThreadsWithJobs, summarizeJobsByChat } from './thread-jobs.helpers';
 
 function job(overrides: Partial<AgentJob>): AgentJob {
   return {
@@ -98,7 +93,11 @@ describe('loadThreadsWithJobs', () => {
 
   it('adds threads that only an automation drives, once each, with their automations', async () => {
     const relay = (chatId: string, name: string): ThreadAutomation => ({
-      chatId, name, statusText: 'Live', tone: 'success', link: ['/integrations'],
+      chatId,
+      name,
+      statusText: 'Live',
+      tone: 'success',
+      link: ['/integrations'],
     });
     const listAllChats = vi.fn((_limit: number, filters?: { ids?: string }) =>
       of({ chats: (filters?.ids ?? '').split(',').map(chat), truncated: false }),
@@ -114,10 +113,10 @@ describe('loadThreadsWithJobs', () => {
     );
 
     expect(listAllChats.mock.calls[0][1]!.ids!.split(',').sort()).toEqual(['c1', 'c2']);
-    expect(result.chats.map((c) => c.id).sort()).toEqual(['c1', 'c2']);
+    expect(result.chats.map(c => c.id).sort()).toEqual(['c1', 'c2']);
     expect(result.jobsByChatId.has('c2')).toBe(false);
-    expect(result.automationsByChatId.get('c1')!.map((a) => a.name)).toEqual(['a']);
-    expect(result.automationsByChatId.get('c2')!.map((a) => a.name)).toEqual(['b', 'c']);
+    expect(result.automationsByChatId.get('c1')!.map(a => a.name)).toEqual(['a']);
+    expect(result.automationsByChatId.get('c2')!.map(a => a.name)).toEqual(['b', 'c']);
   });
 
   it('keeps the agent-job threads when the automation source fails', async () => {
@@ -130,7 +129,7 @@ describe('loadThreadsWithJobs', () => {
       {},
     );
 
-    expect(result.chats.map((c) => c.id)).toEqual(['c1']);
+    expect(result.chats.map(c => c.id)).toEqual(['c1']);
     expect(result.automationsByChatId.size).toBe(0);
   });
 });

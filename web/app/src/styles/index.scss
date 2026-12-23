@@ -10,8 +10,8 @@
 // Files do not export Sass symbols (only CSS at-rules), so `@use` here is
 // purely about ordering and incidental CSS injection.
 
-@use './tokens';
-@use './typography';
-@use './themes';
-@use './motion';
-@use './tailwind-theme';
+@use "./tokens";
+@use "./typography";
+@use "./themes";
+@use "./motion";
+@use "./tailwind-theme";

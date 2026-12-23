@@ -1,4 +1,6 @@
-:host { display: inline-flex; }
+:host {
+  display: inline-flex;
+}
 
 .ui-badge--neutral {
   background: var(--bg-surface);

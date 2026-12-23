@@ -83,7 +83,11 @@
             <label class="charts-panel__field">
               <span>{{ chart.kind === "scatter" ? "X values" : "Categories" }}</span>
               <div class="charts-panel__ref">
-                <input type="text" [value]="refText(series.categories)" (change)="setSeriesRef(i, 'categories', $any($event.target).value)" />
+                <input
+                  type="text"
+                  [value]="refText(series.categories)"
+                  (change)="setSeriesRef(i, 'categories', $any($event.target).value)"
+                />
                 <button type="button" class="charts-panel__button" (click)="useSelection(i, 'categories')">Use selection</button>
               </div>
             </label>

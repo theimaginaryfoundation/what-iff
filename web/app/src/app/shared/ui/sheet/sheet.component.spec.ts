@@ -8,7 +8,8 @@ import { resetBodyScrollLockForTests } from '../helpers/body-scroll-lock.helpers
   standalone: true,
   imports: [SheetComponent],
   changeDetection: ChangeDetectionStrategy.Eager,
-  template: '<ui-sheet [open]="open()" labelledBy="sheet-title" (dismiss)="dismissed = dismissed + 1"><h2 sheet-header id="sheet-title">Sheet</h2><button>Inside</button></ui-sheet>',
+  template:
+    '<ui-sheet [open]="open()" labelledBy="sheet-title" (dismiss)="dismissed = dismissed + 1"><h2 sheet-header id="sheet-title">Sheet</h2><button>Inside</button></ui-sheet>',
 })
 class SheetHostComponent {
   open = signal(true);
@@ -21,7 +22,10 @@ describe('SheetComponent', () => {
   beforeEach(async () => {
     resetBodyScrollLockForTests();
     document.body.classList.remove('overflow-hidden');
-    await TestBed.configureTestingModule({ imports: [SheetHostComponent], providers: [provideZonelessChangeDetection()] }).compileComponents();
+    await TestBed.configureTestingModule({
+      imports: [SheetHostComponent],
+      providers: [provideZonelessChangeDetection()],
+    }).compileComponents();
     fixture = TestBed.createComponent(SheetHostComponent);
     fixture.detectChanges();
     await new Promise(resolve => setTimeout(resolve, 0));

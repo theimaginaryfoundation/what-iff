@@ -65,7 +65,7 @@ export function mcpHostStyleVariables(tokens: (name: string) => string): Record<
     '--color-ring-warning': warning,
 
     // The chat's own web font can't load inside the frame, so a view falls through to the system stack.
-    '--font-sans': t('--font-sans', 'system-ui, sans-serif') ,
+    '--font-sans': t('--font-sans', 'system-ui, sans-serif'),
     '--font-mono': t('--font-mono', 'ui-monospace, SFMono-Regular, Menlo, monospace'),
 
     '--font-weight-normal': '400',
@@ -114,7 +114,10 @@ export function mcpHostStyleVariables(tokens: (name: string) => string): Record<
 
 /** A tool's name for a header: `show_counter` reads "Show counter". */
 export function toolDisplayName(name: string): string {
-  const words = name.replace(/[_-]+/g, ' ').replace(/([a-z0-9])([A-Z])/g, '$1 $2').trim();
+  const words = name
+    .replace(/[_-]+/g, ' ')
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .trim();
   if (!words) return 'App';
   return words.charAt(0).toUpperCase() + words.slice(1);
 }

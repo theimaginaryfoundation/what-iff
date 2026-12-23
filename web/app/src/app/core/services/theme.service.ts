@@ -46,9 +46,7 @@ export class ThemeService {
   private prefersDark = signal<boolean>(this.readPrefersDark());
 
   /** Resolved theme actually applied to the document. */
-  public theme: Signal<ResolvedTheme> = computed(() =>
-    resolveTheme(this.mode(), this.prefersDark()),
-  );
+  public theme: Signal<ResolvedTheme> = computed(() => resolveTheme(this.mode(), this.prefersDark()));
 
   private mediaQuery: MediaQueryList | null = null;
   private mediaListener: ((event: MediaQueryListEvent) => void) | null = null;
@@ -80,7 +78,7 @@ export class ThemeService {
     writeStoredThemeMode(this.getStorage(), mode);
 
     if (syncToBackend && this.authService.isLoggedIn()) {
-      this.syncThemeModeToBackend(mode).catch((error) => {
+      this.syncThemeModeToBackend(mode).catch(error => {
         console.warn('Failed to sync theme to backend:', error);
       });
     }
@@ -104,10 +102,7 @@ export class ThemeService {
     const storage = typeof window.localStorage === 'undefined' ? null : window.localStorage;
     const mode = readStoredThemeMode(storage) ?? 'system';
 
-    const prefersDark =
-      typeof window.matchMedia === 'function'
-        ? window.matchMedia('(prefers-color-scheme: dark)').matches
-        : false;
+    const prefersDark = typeof window.matchMedia === 'function' ? window.matchMedia('(prefers-color-scheme: dark)').matches : false;
 
     applyThemeAttribute(window.document, resolveTheme(mode, prefersDark));
   }
@@ -124,7 +119,7 @@ export class ThemeService {
       return;
     }
     this.mediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
-    this.mediaListener = (event) => this.prefersDark.set(event.matches);
+    this.mediaListener = event => this.prefersDark.set(event.matches);
     this.mediaQuery.addEventListener('change', this.mediaListener);
   }
 
@@ -137,18 +132,14 @@ export class ThemeService {
 
   private async syncThemeModeToBackend(mode: ThemeMode): Promise<void> {
     try {
-      const currentPreferences = await firstValueFrom(
-        this.userPreferencesService.getUserPreferences(),
-      );
+      const currentPreferences = await firstValueFrom(this.userPreferencesService.getUserPreferences());
 
       const updatedPreferences = {
         ...currentPreferences,
         theme: mode,
       };
 
-      await firstValueFrom(
-        this.userPreferencesService.updateUserPreferences(updatedPreferences),
-      );
+      await firstValueFrom(this.userPreferencesService.updateUserPreferences(updatedPreferences));
     } catch (error) {
       console.error('Failed to sync theme to backend:', error);
       throw error;
