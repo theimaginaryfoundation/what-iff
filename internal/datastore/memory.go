@@ -553,16 +553,24 @@ func (d *Datastore) UpdateMemory(ctx context.Context, userID, memoryID uuid.UUID
 		}
 	}()
 
-	existing, err := tx.Memory.Query().
+	query := tx.Memory.Query().
 		Where(memory.ID(memoryID), memory.HasOwnerWith(user.ID(userID))).
-		WithChat().
-		Only(ctx)
+		WithChat()
+	if patch.UnlessStarred {
+		// Locked, so the user cannot star it between this check and the write.
+		query.Modify(lockRowsForUpdate)
+	}
+	existing, err := query.Only(ctx)
 	if err != nil {
 		tx.Rollback()
 		if ent.IsNotFound(err) {
 			return nil, ErrMemoryNotFound
 		}
 		return nil, err
+	}
+	if patch.UnlessStarred && existing.Starred {
+		tx.Rollback()
+		return nil, ErrMemoryStarred
 	}
 
 	nextContent := existing.Content

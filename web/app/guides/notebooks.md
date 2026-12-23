@@ -38,7 +38,7 @@ Here's what that does and doesn't mean:
 
 Notebooks are `.ipynb` files, so you bring one in like any other file: attach it to a message, use **Upload** in the **Files** tab of the context panel, or open one from your Gallery. Select it to open it in the workspace.
 
-There's no "new notebook" button yet. To start fresh, upload an empty notebook, open an existing one and use **Save as…** to make a copy, or ask your personality to make one with **Shell Exec**; it arrives attached to its reply.
+There's no "new notebook" button yet. To start fresh, upload an empty notebook, open an existing one and use **Save as…** to make a copy, or, if the thread's **Tools** tab lists **Shell Exec**, ask your personality to make one; it arrives attached to its reply.
 
 A notebook opens as rendered cells: Markdown as formatted text, code highlighted, and saved outputs (tables, text, pictures) underneath. This works everywhere, phones included.
 
@@ -111,7 +111,7 @@ The Python session lives only while the runner is open. Variables, imported pack
 
 ## <a id="personality"></a>Your Personality and Notebooks
 
-- **Reading it takes Shell Exec.** Your personality can open a notebook's cells and outputs only with the **Shell Exec** tool on in the thread. Otherwise, paste the cell or result you want to talk about into your message.
+- **Reading it takes Shell Exec.** Your personality can open a notebook's cells and outputs only with the **Shell Exec** tool ticked in the thread's **Tools** tab. Not every WhatIff has that tool. Without it, paste the cell or result you want to talk about into your message.
 - **It can't run your notebook.** Running happens in your browser, so only you can select **Run**.
 - **It won't overwrite your notebook.** Your personality can't change your notebook. Ask it for code, or for a new cell's contents, and paste what you like into a cell. For how it works with its own files, see [Files & Entities](agent-files-and-entities.md).
 
