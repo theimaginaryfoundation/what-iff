@@ -329,6 +329,11 @@ Subpackages: `provider/` (model context & SDK mapping), `tools/` (per-tool imple
   `runUserChatPostInferencePhases` hands the expression pick and the checkpoint `ModelContext.WithoutTurnContext()`, so the caller's context never reaches a stored scratchpad, memory or summary.
   A turn with pre/post context checkpoints from the DB on every model (`checkpointRebuildsFromDB`), since an OpenAI Responses chain off its response would carry the context; later turns chain safely, as no turn chains off an earlier one's response.
   Nil options (every ordinary turn) change nothing; `turn_options_test.go` pins that.
+- **Setup note** (`turn_setup_note.go`): each turn's last developer note tells the model what it is running on: the model's display and API names and its provider, the effective reasoning effort and agent loop with the level each was set at, and, when they apply, that it can't see images or that tools are off.
+  It is built from what the turn sends (`chatContext`), so a job's own model or an effort the model runs as another is reported correctly.
+  It changes between turns of one thread, so it stays after the history, outside the cacheable prefix.
+  A chat whose base prompt a deployment replaced does not carry it; `turnSetupNoteForChat` (nil here) decides per chat instead when set.
+  Sub-agents and utility calls do not get it.
 - **Base prompt: norms and mechanics** (`prompts.go`, `prompt_seams.go`): `baseSystemPrompt` is `baseSystemPromptNorms` (What Iff's voice, identity and safety framing) + `baseSystemPromptSeparator` + `baseSystemPromptMechanics` (what the `[sys:…]` stamp and its elapsed-time note mean); the split itself changed no byte of the prompt.
   The scratchpad, checkpoint summary and recalled memories are labelled where `provider.ModelContext` renders them, so the mechanics need no text for them.
   `baseSystemPromptNormsForChat` (nil here) may replace the norms per chat; `composeBaseSystemPrompt` always keeps the mechanics after the replacement.

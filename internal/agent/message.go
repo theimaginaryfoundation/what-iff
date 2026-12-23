@@ -693,6 +693,10 @@ func (a *Agent) buildModelContextForChatMessage(ctx context.Context, userID uuid
 			additionalDeveloperContextForChat(a, chatCtx.chat),
 		}, "\n\n"))
 	}
+	// Last of the per-turn notes, after everything a provider caches: it changes with the model.
+	if note := a.turnSetupNoteFor(ctx, chatCtx); note != "" {
+		additionalDevContext = strings.TrimSpace(additionalDevContext + "\n\n" + note)
+	}
 	// The skills index tells the model to call load_skill, and the mode hint to call list_modes and
 	// change_mode; neither is sent when a build's allowlist leaves those tools out.
 	skillsIndex := ""
@@ -1023,7 +1027,9 @@ type chatContext struct {
 	// from model, the inference route name, if the thread selection changes mid-turn.
 	resolvedModelID uuid.UUID
 	model           string
-	modelProvider   string
+	// modelDisplayName is the model's name for people, for the setup note; "" when it has no row.
+	modelDisplayName string
+	modelProvider    string
 	// connection is the provider connection the model is reached through, for a
 	// model from OpenRouter, a local server or a Custom server (ADR 0x027); nil
 	// for a model on a built-in provider's own path.
@@ -2698,8 +2704,10 @@ func (a *Agent) prepareChatContextOn(ctx context.Context, userID uuid.UUID, chat
 	// Snapshot for configuration authoring only; inference still uses the resolved route.
 	// A fallback name without a persisted row is valid for inference but not mode creation.
 	var resolvedModelID uuid.UUID
+	var modelDisplayName string
 	if resolved.row != nil {
 		resolvedModelID = resolved.row.ID
+		modelDisplayName = resolved.row.DisplayName
 	}
 	relayPlatform, memoryPlatform := a.relayPlatformsForChat(ctx, userID, parentChat)
 	return &chatContext{
@@ -2714,6 +2722,7 @@ func (a *Agent) prepareChatContextOn(ctx context.Context, userID uuid.UUID, chat
 		prefetchedMemoryCount:  len(liveMemories),
 		memoryEnrichmentFailed: memoryEnrichmentFailed,
 		model:                  resolved.name,
+		modelDisplayName:       modelDisplayName,
 		modelProvider:          resolved.provider,
 		connection:             connection,
 		modelSubscriptionTier:  resolved.subscriptionTier,

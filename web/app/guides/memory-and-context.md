@@ -157,7 +157,7 @@ It can read your other threads, too. Type `/thread` in the message box to attach
 
 ## <a id="switching-models"></a>Switching Models Without Losing the Thread
 
-Because the briefing is rebuilt from scratch for every reply, **you can switch models at any point in a thread** and keep everything: the prompt, the summary, the scratchpad, the memories and the recent conversation all come along. Pick a different model from the button at the bottom-left of the message box and carry on.
+Because the briefing is rebuilt from scratch for every reply, **you can switch models at any point in a thread** and keep everything: the prompt, the summary, the scratchpad, the memories and the recent conversation all come along. Pick a different model from the button at the bottom-left of the message box and carry on. Each briefing also names the model and the reasoning effort in use, so you can ask your personality what it's running on.
 
 ![The model picker opened from the message box, grouped by vendor: GPT, Claude, Gemini and DeepSeek](images/memory-and-context/model-picker@2x.png)
 *The model picker lives in the message box. Switch whenever you like.*
