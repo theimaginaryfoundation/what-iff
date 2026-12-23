@@ -19,10 +19,13 @@ let nextPopoutId = 0;
 
 /**
  * The portrait beside an assistant reply, with the reply's expression name above it. Pointing at the
- * portrait shows a larger copy with the expression's label and why it was picked. When there is an
+ * portrait shows a larger copy with the expression's label and why it was chosen. When there is an
  * expression the portrait is a button, so a tap or the keyboard opens the same popout and keeps it
  * open; Escape, a press elsewhere or scrolling closes it. Sizes come from the group's --avatar-w and
  * --avatar-h.
+ *
+ * The words credit the personality: the pick is made with its own prompt and view of the thread. How
+ * the choice runs (a separate step after the reply) is explained in the Expressions guide, not here.
  */
 @Component({
   selector: 'app-message-avatar',
@@ -50,7 +53,7 @@ let nextPopoutId = 0;
           #trigger
           type="button"
           class="message-avatar__main"
-          [attr.aria-label]="'Why the ' + key + ' expression'"
+          [attr.aria-label]="'Why ' + name() + ' chose ' + key"
           [attr.aria-expanded]="open()"
           [attr.aria-controls]="open() ? popoutId : null"
           (click)="toggle()"
@@ -82,23 +85,19 @@ let nextPopoutId = 0;
               }
             </span>
             <div class="message-avatar__popout-head">
-              <p class="message-avatar__popout-name">{{ name() }}</p>
               @if (pickedKey(); as key) {
-                <p class="message-avatar__popout-key">{{ key }}</p>
+                <p class="message-avatar__popout-name">{{ name() }} chose {{ key }}</p>
                 @if (labelText(); as label) {
                   <p class="message-avatar__popout-label">{{ label }}</p>
                 }
+              } @else {
+                <p class="message-avatar__popout-name">{{ name() }}</p>
               }
             </div>
             @if (pickedKey()) {
-              <div class="message-avatar__popout-why">
-                @if (reasonText(); as reason) {
-                  <p><strong>Why this one:</strong> {{ reason }}</p>
-                } @else {
-                  <p>No reason was recorded for this one.</p>
-                }
-                <p class="message-avatar__popout-note">Picked by a separate step after the reply was written.</p>
-              </div>
+              <p class="message-avatar__popout-why" [class.message-avatar__popout-why--none]="!reasonText()">
+                {{ reasonText() ?? name() + " didn't say why this time." }}
+              </p>
             }
           </div>
         </div>
@@ -242,25 +241,18 @@ let nextPopoutId = 0;
         font-weight: 700;
       }
 
-      .message-avatar__popout-key {
-        color: var(--color-text-secondary);
-        font-family: ui-monospace, monospace;
-        font-size: var(--text-xs);
-        font-weight: 600;
-      }
-
-      .message-avatar__popout-label,
-      .message-avatar__popout-note {
+      .message-avatar__popout-label {
         color: var(--color-text-secondary);
         font-size: var(--text-xs);
       }
 
       .message-avatar__popout-why {
-        display: grid;
-        gap: 0.5rem;
-        align-content: start;
         grid-area: why;
         min-width: 0;
+      }
+
+      .message-avatar__popout-why--none {
+        color: var(--color-text-secondary);
       }
 
       @keyframes message-avatar-popout {
@@ -323,9 +315,7 @@ export class MessageAvatarComponent {
 
   readonly pickedKey = computed(() => (this.pending() ? null : this.expressionKey()));
   readonly keyTooltip = computed(() =>
-    this.pending()
-      ? 'Shown while the reply is being written'
-      : `Expression for this reply: ${this.expressionKey()}. A separate step picked it after the reply was written, not the personality.`,
+    this.pending() ? 'Shown while the reply is being written' : `${this.name()} chose ${this.expressionKey()} for this reply`,
   );
   readonly thumbnailSrc = computed(() => {
     const thumbnail = this.thumbnail();

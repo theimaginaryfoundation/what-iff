@@ -177,18 +177,22 @@ const PORTRAIT =
   );
 
 /**
- * Why each sample reply got its expression, by reply number: with a label, long, without a reason, and short.
+ * Why each sample reply got its expression, by reply number: with a label, long and in the third
+ * person as older reasons are, without a reason, and short.
  * Kept apart from the thread text above.
  */
 const EXPRESSION_REASONS: readonly { label?: string; reason?: string }[] = [
-  { label: 'interested, asking or exploring', reason: 'The reply opens a new plan and invites the user to explore the city area by area.' },
+  {
+    label: 'interested, asking or exploring',
+    reason: 'You have a whole week and no plan yet, and I want to know which part of the city pulls you first.',
+  },
   {
     label: 'weighing options carefully',
     reason:
       'The user says they hate crowds, and the reply takes that seriously: it looks for the quietest hours, weighs an early start against a late one, and settles on a specific time. The tone is calm and considered instead of excited, and there is no joke or worry in it, so neither playful nor concerned fits as well. It also carries on from the curious expression before it, moving from open questions to a considered answer that the user can act on tomorrow.',
   },
   {},
-  { reason: 'The reply is a tight, practical list.' },
+  { reason: 'You asked for a plan, so I got straight down to it.' },
 ];
 
 function addExpressionReasons(messages: ChatMessage[]): void {

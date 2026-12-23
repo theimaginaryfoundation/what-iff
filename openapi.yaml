@@ -14480,7 +14480,7 @@ components:
         generation_expression_reasoning:
           type: string
           nullable: true
-          description: Short classifier rationale for why this expression portrait was chosen
+          description: Short reason this expression portrait was chosen, in the personality's own voice (older ones are in the third person)
         model_reasoning:
           type: string
           nullable: true

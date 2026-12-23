@@ -43,7 +43,7 @@ describe('MessageAvatarComponent', () => {
   it('opens from the button with the name, label and reason, and says so to assistive tech', async () => {
     await render({ expressionKey: 'curious', expressionLabel: 'asking or exploring', expressionReason: 'It opens a new plan.' });
     expect(popout()).toBeNull();
-    expect(trigger().getAttribute('aria-label')).toBe('Why the curious expression');
+    expect(trigger().getAttribute('aria-label')).toBe('Why Atlas Reed chose curious');
     expect(trigger().getAttribute('aria-expanded')).toBe('false');
 
     await click();
@@ -51,10 +51,9 @@ describe('MessageAvatarComponent', () => {
     expect(trigger().getAttribute('aria-controls')).toBe(popout()!.id);
     expect(popout()!.closest('[aria-hidden]')).toBeNull();
     const text = popout()!.textContent!.replace(/\s+/g, ' ');
-    expect(text).toContain('Atlas Reed');
-    expect(text).toContain('curious');
+    expect(text).toContain('Atlas Reed chose curious');
     expect(text).toContain('asking or exploring');
-    expect(text).toContain('Why this one: It opens a new plan.');
+    expect(text).toContain('It opens a new plan.');
 
     await click();
     expect(popout()).toBeNull();
@@ -67,11 +66,18 @@ describe('MessageAvatarComponent', () => {
     expect(popout()!.textContent).toContain(reason);
   });
 
-  it('says when no reason was stored', async () => {
+  // The personality is the one choosing; how the pick runs is explained in the guide.
+  it('does not explain the pick in system terms', async () => {
+    await render({ expressionKey: 'curious', expressionReason: 'It opens a new plan.' });
+    await click();
+    expect(host.textContent).not.toMatch(/separate step|picked|classif|recorded/i);
+    expect(fixture.componentInstance.keyTooltip()).toBe('Atlas Reed chose curious for this reply');
+  });
+
+  it('says so, without making one up, when no reason was stored', async () => {
     await render({ expressionKey: 'curious', expressionReason: '  ' });
     await click();
-    expect(popout()!.textContent).toContain('No reason was recorded for this one.');
-    expect(popout()!.textContent).not.toContain('Why this one');
+    expect(popout()!.textContent).toContain("Atlas Reed didn't say why this time.");
   });
 
   it('leaves out a label that only repeats the name', async () => {
@@ -132,7 +138,7 @@ describe('MessageAvatarComponent', () => {
     expect(trigger()).toBeNull();
     expect(host.querySelector('.message-avatar__key')!.textContent).toContain('thinking');
     await pointer('pointerenter', 'mouse');
-    expect(popout()!.textContent).not.toContain('reason');
+    expect(popout()!.textContent!.trim()).toMatch(/Atlas Reed$/);
   });
 
   it('shows initials when the portrait cannot be loaded, and does not ask for it again on opening', async () => {

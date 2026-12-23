@@ -19490,7 +19490,7 @@ export interface components {
             generation_expression_image_url?: string;
             /** @description Expression label from the personality slot at load time (short display + when-to-use hint) */
             generation_expression_label?: string | null;
-            /** @description Short classifier rationale for why this expression portrait was chosen */
+            /** @description Short reason this expression portrait was chosen, in the personality's own voice (older ones are in the third person) */
             generation_expression_reasoning?: string | null;
             /** @description Reasoning/thinking text the model reported for this assistant turn (e.g. z.ai GLM thinking blocks, Xiaomi MiMo reasoning_content, OpenAI reasoning summaries and Anthropic thinking when a reasoning effort is selected), joined across the turn's tool rounds. Display-only; never replayed to the model. Omitted when the provider reported none, and on Advanced turns, whose working notes are in agent_run. */
             model_reasoning?: string | null;

@@ -101,7 +101,7 @@ func TestAppendPriorTurnExpressionContinuity_withReasoning(t *testing.T) {
 	t.Parallel()
 	k := "happy"
 	l := "warm"
-	r := "The reply was welcoming after the user shared good news."
+	r := "You shared good news, so I wanted to look as glad as I sound."
 	history := []*models.ChatMessage{
 		{Origin: models.MessageOriginAssistant, GenerationExpressionKey: &k, GenerationExpressionLabel: &l, GenerationExpressionReasoning: &r},
 	}
@@ -110,7 +110,7 @@ func TestAppendPriorTurnExpressionContinuity_withReasoning(t *testing.T) {
 	b.appendPriorTurnExpressionContinuity(context.Background(), uuid.Nil, m, nil, history)
 	require.Len(t, m.Segments, 1)
 	require.Equal(t, provider.SegmentKindDeveloperContext, m.Segments[0].Kind)
-	require.Equal(t, `The previous *assistant* message was classified with the expression: "happy" (usage hint: warm). Rationale: The reply was welcoming after the user shared good news.`, m.Segments[0].Content)
+	require.Equal(t, `The previous *assistant* message was classified with the expression: "happy" (usage hint: warm). Reason given for it: You shared good news, so I wanted to look as glad as I sound.`, m.Segments[0].Content)
 }
 
 func TestAppendPriorTurnExpressionContinuity_keyOnly(t *testing.T) {

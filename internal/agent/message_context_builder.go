@@ -502,7 +502,8 @@ func (b *messageContextBuilder) appendPriorTurnExpressionContinuity(ctx context.
 		fmt.Fprintf(&buf, ` (usage hint: %s)`, t)
 	}
 	if r := strings.TrimSpace(reasoningText); r != "" {
-		fmt.Fprintf(&buf, `. Rationale: %s`, r)
+		// In the personality's own voice since expressionPickInstructions asks for that, in the third person before.
+		fmt.Fprintf(&buf, `. Reason given for it: %s`, r)
 	} else {
 		fmt.Fprintf(&buf, ".")
 	}
