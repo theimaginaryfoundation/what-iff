@@ -47,6 +47,8 @@ type fakeStore struct {
 	namesReads  int
 	finds       int
 	namesDelay  time.Duration // how long a names read takes, to let concurrent messages meet
+	// listenChecks counts the listening checks each binding used.
+	listenChecks map[uuid.UUID]int
 	// The owner's DM link: the pending code ("" = none), the bot it links, and what linking made.
 	dmCode       string
 	dmBot        models.DiscordBotCredentials
@@ -337,6 +339,33 @@ func (f *fakeStore) DiscordBotNames(context.Context, uuid.UUID) ([]string, error
 	return []string{name}, nil
 }
 
+func (f *fakeStore) DiscordListeningChannels(_ context.Context, botID uuid.UUID) ([]string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var channels []string
+	for _, target := range f.targets {
+		b := target.Binding
+		if target.Bot.ID == botID && b.Listen && b.InboundEnabled && b.Status == models.DiscordBindingActive {
+			channels = append(channels, b.ChannelID)
+		}
+	}
+	return channels, nil
+}
+
+// UseDiscordListenCheck counts checks per binding against its daily cap (one day in tests).
+func (f *fakeStore) UseDiscordListenCheck(_ context.Context, bindingID uuid.UUID, _ string) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.listenChecks == nil {
+		f.listenChecks = map[uuid.UUID]int{}
+	}
+	if f.listenChecks[bindingID] >= f.targets[bindingID].Binding.ListenDailyChecks {
+		return false, nil
+	}
+	f.listenChecks[bindingID]++
+	return true, nil
+}
+
 func (f *fakeStore) RedeemDiscordDMLink(_ context.Context, botID uuid.UUID, code string) (*models.DiscordBotCredentials, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -519,6 +548,7 @@ func (t *fakeTurns) StartUserTurn(_ context.Context, turn plugins.UserTurn) (*mo
 	t.ids = append(t.ids, msgID)
 	t.store.mu.Lock()
 	t.store.jobs[jobID] = &models.Job{ID: jobID, Status: models.JobStatusProcessing}
+	// The saved user message, as the agent keeps it (a listening turn's reply reads it).
 	t.store.messages[msgID] = &models.ChatMessage{ID: msgID, ChatID: turn.Message.ChatID, Message: turn.Message.Message}
 	t.store.mu.Unlock()
 	return &models.ChatMessageResponse{ID: msgID, JobID: jobID.String()}, nil

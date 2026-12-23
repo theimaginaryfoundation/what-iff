@@ -61,6 +61,16 @@ func (s agentTurnStarter) RegenerateTurn(ctx context.Context, turn plugins.TurnR
 	return s.agent.RegenerateTurn(ctx, turn.UserMessageID, turn.Options)
 }
 
+// CallSimple implements plugins.BackgroundCaller through agent.CallSimple, with the user's
+// context on the call as a plugin turn has it: refused for an account scheduled for deletion,
+// checked against the quota and metered like a plugin completion.
+func (s agentTurnStarter) CallSimple(ctx context.Context, req models.BackgroundCall) (string, error) {
+	if req.UserID == uuid.Nil {
+		return "", errTurnMissingTarget
+	}
+	return s.agent.CallSimple(middleware.ContextWithUser(ctx, req.UserID, ""), req)
+}
+
 // Complete implements plugins.Completer through agent.Complete, with the user's context on
 // the call as a plugin turn has it.
 func (s agentTurnStarter) Complete(ctx context.Context, req models.CompletionRequest) (*models.Completion, error) {

@@ -80,6 +80,9 @@ func (h *Handler) handleWebhookUserMode(w http.ResponseWriter, ctx context.Conte
 		if handlerutils.RespondIfModerationRefused(w, h.logger, err) {
 			return
 		}
+		if handlerutils.RespondIfMessageLinkMissing(w, h.logger, err) {
+			return
+		}
 		handlerutils.RespondWithError(w, h.logger, http.StatusInternalServerError, handlerutils.CodeNotSet, "Failed to process webhook user message", err)
 		return
 	}
@@ -106,6 +109,9 @@ func (h *Handler) handleWebhookAssistantMode(w http.ResponseWriter, ctx context.
 	if err != nil {
 		if errors.Is(err, datastore.ErrChatNotFound) {
 			handlerutils.RespondWithError(w, h.logger, http.StatusNotFound, handlerutils.CodeNotSet, "Chat not found", nil)
+			return
+		}
+		if handlerutils.RespondIfMessageLinkMissing(w, h.logger, err) {
 			return
 		}
 		handlerutils.RespondWithError(w, h.logger, http.StatusInternalServerError, handlerutils.CodeNotSet, "Failed to write assistant webhook message", err)

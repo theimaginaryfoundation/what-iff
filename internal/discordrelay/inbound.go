@@ -2,6 +2,7 @@ package discordrelay
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -19,6 +20,9 @@ import (
 func (s *Service) runInbound(ctx context.Context, batch []inboundWork) {
 	s.defaults()
 	newest := batch[len(batch)-1]
+	// Whatever happens to this turn, a conversation heard in its place meanwhile gets its check
+	// once it ends.
+	defer s.placeDone(ctx, placeKey(newest.target.Binding.ID, newest.msg.ChannelID))
 	log := s.Logger.With(zap.String("binding_id", newest.target.Binding.ID.String()), zap.String("discord_message_id", newest.msg.ID),
 		zap.Int("batch", len(batch)))
 	// Tags dropped before the prompt is fixed (below) are no longer queued: an edit or a
@@ -48,14 +52,24 @@ func (s *Service) runInbound(ctx context.Context, batch []inboundWork) {
 	b, bot := fresh.Binding, fresh.Bot
 
 	msgs := make([]InboundMessage, 0, len(batch))
+	reasons := make([]TriggerReason, 0, len(batch))
 	for _, w := range batch {
-		if (w.msg.AuthorIsBot && !b.AnswerAgents) || (w.reason == TriggerName && !b.AnswerName) || !Allowed(w.msg.AuthorID, b.AllowUserIDs, b.DenyUserIDs) {
+		if (w.msg.AuthorIsBot && !b.AnswerAgents) || (w.reason == TriggerName && !b.AnswerName) || (!addressed(w.reason) && !b.Listen) ||
+			!Allowed(w.msg.AuthorID, b.AllowUserIDs, b.DenyUserIDs) {
 			continue
 		}
 		if s.edits.dropped(newest.target.Bot.ID, w.msg.ID) {
 			continue // deleted in Discord while it waited, or its tag edited out
 		}
 		msgs = append(msgs, w.msg)
+		reasons = append(reasons, w.reason)
+	}
+	// Context goes with the tag that took it along. Kept without one, it would become a turn no
+	// JOIN decided, or, behind an earlier tag, the last message: the one the reply answers.
+	for i := len(reasons) - 1; i >= 0 && !addressed(reasons[i]); i-- {
+		if reasons[i] == TriggerContext {
+			msgs, reasons = slices.Delete(msgs, i, i+1), slices.Delete(reasons, i, i+1)
+		}
 	}
 	depths, turnDepth, ok := s.guardBatch(ctx, b.ID, msgs, log)
 	if !ok {
@@ -63,8 +77,9 @@ func (s *Service) runInbound(ctx context.Context, batch []inboundWork) {
 	}
 
 	type recorded struct {
-		msg  InboundMessage
-		link *models.DiscordMessageLink
+		msg    InboundMessage
+		reason TriggerReason
+		link   *models.DiscordMessageLink
 	}
 	var tags []recorded
 	for i, msg := range msgs {
@@ -86,7 +101,15 @@ func (s *Service) runInbound(ctx context.Context, batch []inboundWork) {
 		if !created {
 			continue // already answered (a redelivered event)
 		}
-		tags = append(tags, recorded{msg: msg, link: link})
+		tags = append(tags, recorded{msg: msg, reason: reasons[i], link: link})
+	}
+	// Nothing but context left (the loop guard or the dedupe dropped every tag): it is let go too,
+	// before any file is fetched.
+	if !slices.ContainsFunc(tags, func(r recorded) bool { return r.reason != TriggerContext }) {
+		for _, tag := range tags {
+			_ = s.Store.DeleteDiscordLink(ctx, tag.link.ID)
+		}
+		return
 	}
 
 	// Files first: downloading them can take a while, and an edit or delete meanwhile still
@@ -96,14 +119,18 @@ func (s *Service) runInbound(ctx context.Context, batch []inboundWork) {
 		notes       []string
 	}
 	files := make([]ingested, len(tags))
-	attached := 0
-	for i, tag := range tags {
-		if s.edits.dropped(bot.ID, tag.msg.ID) {
-			continue // deleted or untagged meanwhile: its files are not saved (seal drops it)
+	// Those posted with messages that addressed the persona first, then those it overheard, the
+	// newest first in each, so older chatter never takes the room of a tag's own.
+	room := MaxInboundAttachments
+	for _, toPersona := range []bool{true, false} {
+		for i := len(tags) - 1; i >= 0; i-- {
+			if addressed(tags[i].reason) != toPersona || s.edits.dropped(bot.ID, tags[i].msg.ID) {
+				continue // the other pass's, or deleted or untagged meanwhile: its files are not saved (seal drops it)
+			}
+			atts, notes := s.ingestInbound(ctx, bot.OwnerID, b.ChatID, tags[i].msg, room)
+			files[i] = ingested{attachments: atts, notes: notes}
+			room -= len(atts)
 		}
-		atts, notes := s.ingestInbound(ctx, bot.OwnerID, b.ChatID, tag.msg, MaxInboundAttachments-attached)
-		files[i] = ingested{attachments: atts, notes: notes}
-		attached += len(atts)
 	}
 	// Then the tags as they now read and the chat's waiting notes, in one step (edits.go): from
 	// here on a change to them becomes a note for the next turn instead.
@@ -114,6 +141,16 @@ func (s *Service) runInbound(ctx context.Context, batch []inboundWork) {
 	current, gone, notes := s.edits.seal(bot.ID, b.ChatID, msgs)
 	s.edits.forgetTagged(bot.ID, batchIDs...)
 	sealed = true
+	// The same again: the tag that context came along with may have been dropped since. The chat
+	// never sees that context, so it is unsealed: a tag edited into it later is still answered.
+	var letGo []string
+	for i := len(tags) - 1; i >= 0 && (gone[i] || !addressed(tags[i].reason)); i-- {
+		if !gone[i] && tags[i].reason == TriggerContext {
+			gone[i] = true
+			letGo = append(letGo, tags[i].msg.ID)
+		}
+	}
+	s.edits.unseal(bot.ID, b.ChatID, letGo)
 	var (
 		kept        []recorded
 		lines       []string
@@ -121,10 +158,10 @@ func (s *Service) runInbound(ctx context.Context, batch []inboundWork) {
 	)
 	for i, tag := range tags {
 		if gone[i] {
-			_ = s.Store.DeleteDiscordLink(ctx, tag.link.ID) // deleted in Discord while it waited
+			_ = s.Store.DeleteDiscordLink(ctx, tag.link.ID) // deleted in Discord while it waited, or let go
 			continue
 		}
-		kept = append(kept, recorded{msg: current[i], link: tag.link})
+		kept = append(kept, recorded{msg: current[i], reason: tag.reason, link: tag.link})
 		attachments = append(attachments, files[i].attachments...)
 		line := PromptText(current[i], bot.BotUserID, b.ChannelName)
 		if len(files[i].notes) > 0 {
@@ -138,18 +175,35 @@ func (s *Service) runInbound(ctx context.Context, batch []inboundWork) {
 		return
 	}
 	last := tags[len(tags)-1].msg
-	// Who is told when the turn fails: the newest person in the batch. Never a bot, which would
-	// answer the notice; and only when there is no person in the batch is nobody told.
+	// Who is told when the turn fails: the newest person in the batch who addressed the bot.
+	// Never a bot, which would answer the notice, nor someone the bot only overheard while
+	// listening; when there is no such person, nobody is told.
 	var asker *InboundMessage
 	for i := len(tags) - 1; i >= 0; i-- {
-		if !tags[i].msg.AuthorIsBot {
+		if !tags[i].msg.AuthorIsBot && addressed(tags[i].reason) {
 			asker = &tags[i].msg
 			break
 		}
 	}
 
+	// Nobody addressed the persona: it joined on its own, or whoever did deleted that message.
+	listenOnly := !slices.ContainsFunc(tags, func(r recorded) bool { return addressed(r.reason) })
+	overheard := slices.ContainsFunc(tags, func(r recorded) bool { return !addressed(r.reason) })
+	prompt := relaykit.BatchPrompt(lines)
+	switch {
+	case listenOnly:
+		prompt = strings.Join(lines, "\n")
+	case overheard:
+		// Someone addressed the persona after a conversation it overheard (a tag that took it along).
+		prompt = fmt.Sprintf(listenTagNote, len(lines)) + "\n" + strings.Join(lines, "\n")
+	}
 	// Edits and deletes of messages already in the thread, since its last turn, go first.
-	prompt := withNotes(notes, relaykit.BatchPrompt(lines))
+	prompt = withNotes(notes, prompt)
+	if listenOnly {
+		// Above even those: a saved turn that opens with it is answered without a ping
+		// (postInboundReply).
+		prompt = listenNote + "\n" + prompt
+	}
 	if hint := s.guard.Hint(turnDepth); hint != "" {
 		prompt += "\n" + hint
 	}

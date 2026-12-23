@@ -3,6 +3,7 @@
 ## Role
 
 Application **repository layer** over Ent: CRUD, ownership checks, pagination, vector search, quotas, and encrypted token storage for MCP and other secrets.
+A write that links a row to an id from a request checks first that the id is the user's (`ensureUserOwnsPersonality`, `ensureUserOwnsFiles`, `ensureUserOwnsImage`, `validateUserOwnsRitualIDs`, `validateUserOwnsMCPServerIDs`); `owner_links_test.go` covers them.
 
 ## Responsibilities
 
@@ -302,7 +303,7 @@ Application **repository layer** over Ent: CRUD, ownership checks, pagination, v
   Metadata remains encoded with its human-readable message for historical storage compatibility, but `ListAccountActivity` splits valid metadata into `AccountActivityEntry.Metadata`; an uninitialized datastore returns an error rather than appearing as an empty activity log.
 - **Actor on audit rows:** `actor_user_id` is filled from request context via `internal/apicontext` (middleware dual-writes the authenticated user id next to `middleware.UserIDKey` so datastore avoids an import cycle).
   Background jobs that propagate user id should use the same dual-write when building exec contexts.
-- **`UpdateUserPreferences` writes per field, not wholesale:** the DTO has few pointers, so each field picks its own rule and they are not consistent — `default_model` is validated and written only when it differs from the stored one (absent or unchanged leaves it alone, so a retired default does not block other saves), `default_personality` is **cleared** when the incoming value is `uuid.Nil`, `theme` is skipped when empty, and `image_generation_provider` is skipped when empty and left unset (NULL) when the incoming value is the default vendor and the column is unset, since reads report NULL as that default and callers echo it back.
+- **`UpdateUserPreferences` writes per field, not wholesale:** the DTO has few pointers, so each field picks its own rule and they are not consistent — `default_model` is validated and written only when it differs from the stored one (absent or unchanged leaves it alone, so a retired default does not block other saves), `default_personality` is **cleared** when the incoming value is `uuid.Nil` and otherwise follows the default model's rule (only a change is written, and only to a personality the user owns, else `ErrPersonalityNotFound`), `theme` is skipped when empty, and `image_generation_provider` is skipped when empty and left unset (NULL) when the incoming value is the default vendor and the column is unset, since reads report NULL as that default and callers echo it back.
   `experimental_memory_extraction_loop` (ADR 0x058) is the one pointer field: nil leaves it alone, so an older client writing the record back cannot switch the opt-in off.
   `SetDefaultPersonality` is the targeted write for the first-personality auto-default; it touches nothing else.
   Adding a scalar field means choosing one of those and living with the ambiguity that a zero value cannot be distinguished from an omitted one.
@@ -348,6 +349,7 @@ Application **repository layer** over Ent: CRUD, ownership checks, pagination, v
 - **Discord relay (`discord.go`):** bots (token encrypted with the MCP token helper), bindings, message links and pending posts.
   A binding's `post_without_asking` (also on Slack and Buzz bindings) lets the persona's other threads post to the channel without the owner's approval.
   A binding's `answer_name` lets naming the bot start a turn; `DiscordBotNames` gives the relay the persona's name and the last-synced username for it.
+  A binding's `listen` lets the bot join conversations: `DiscordListeningChannels` lists a bot's listening channels, and `UseDiscordListenCheck` takes one of the binding's daily checks (`listen_daily_checks`) in one conditional update, starting the count again each UTC day.
   A bot has at most one `dm` binding (its owner's DMs, no guild; a partial unique index), linked with a one-time code: `StartDiscordDMLink` stores only the code's hash and refuses while the DMs are linked (`ErrDiscordDMAlreadyLinked`), and `RedeemDiscordDMLink` refuses anything that cannot be a code, then matches and clears it in one statement.
   `RelayPlatformForChat` names a DM thread "Discord DM", so its memory note speaks of the owner.
   A DM thread is never shared, across every relay (`requireThreadFreeFor`, `ErrDiscordDMThreadExclusive`): no Discord, Buzz or Slack binding is created on it or moved to it, and a DM binding needs a thread with no other binding of any relay.

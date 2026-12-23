@@ -68,6 +68,9 @@ func (h *harness) answerWith(t *testing.T, depth int, text string) (string, []st
 		BindingID: h.target.Binding.ID, DiscordMessageID: uuid.NewString(), DiscordChannelID: "c", AuthorID: "222", AuthorName: "alice", AgentDepth: depth})
 	require.NoError(t, err)
 	trigger := uuid.New()
+	h.store.mu.Lock()
+	h.store.messages[trigger] = &models.ChatMessage{ID: trigger, ChatID: h.target.Binding.ChatID, Message: "go"}
+	h.store.mu.Unlock()
 	require.NoError(t, h.store.AttachDiscordLinkMessage(h.ctx, link.ID, trigger))
 	return h.finish(t, h.target.Binding.ChatID, &trigger, text)
 }
@@ -96,7 +99,7 @@ func TestAReplyTagsAnotherPersonasBot(t *testing.T) {
 	}{
 		{name: "where the channel answers bots", agents: true, want: "@alice, <@999>?", ids: []string{"999"}},
 		{name: "not where it does not", want: "@alice, @Magpie?"},
-		{name: "mid-exchange", depth: 2, agents: true, want: "@alice, <@999>?", ids: []string{"999"}},
+		{name: "mid-exchange, also the bot it answers", depth: 2, agents: true, want: "<@222>, <@999>?", ids: []string{"222", "999"}},
 		{name: "not in the last reply of an exchange", depth: 3, agents: true, want: "@alice, @Magpie?"},
 		{name: "not one the channel denies", agents: true, deny: []string{"999"}, want: "@alice, @Magpie?"},
 		{name: "a failed lookup still posts", agents: true, readErr: errors.New("db"), want: "@alice, @Magpie?"},
@@ -107,10 +110,35 @@ func TestAReplyTagsAnotherPersonasBot(t *testing.T) {
 			h.store.peers = []models.DiscordMentionable{{UserID: "999", Name: "Magpie", Bot: true}, {UserID: testBotUser, Name: "Vix", Bot: true}}
 			h.store.rosterErr = tt.readErr
 			h.target.Binding.AnswerAgents, h.target.Binding.DenyUserIDs = tt.agents, tt.deny
-			// alice is replied to, which notifies her already.
+			// alice is replied to when she is a person, which notifies her already.
 			text, ids := h.answerWith(t, tt.depth, "@alice, @Magpie?")
 			assert.Equal(t, tt.want, text)
 			assert.Equal(t, tt.ids, ids)
+		})
+	}
+}
+
+// A reply is always a tag to the bot it answers, so two personas could not stop thanking each other.
+func TestAnAnswerReachesABotOnlyWhenItTagsTheBot(t *testing.T) {
+	tests := []struct {
+		name, text, want string
+		depth            int
+		replied          bool
+		ids              []string
+	}{
+		{name: "a person is replied to", text: "Thanks!", want: "Thanks!", replied: true},
+		{name: "a bot is not", depth: 1, text: "Thanks!", want: "Thanks!"},
+		{name: "a bot tagged back", depth: 1, text: "Why, @alice?", want: "Why, <@222>?", ids: []string{"222"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h := newHarness(t)
+			h.target.Binding.AnswerAgents = true
+			text, ids := h.answerWith(t, tt.depth, tt.text)
+			assert.Equal(t, tt.want, text)
+			assert.Equal(t, tt.ids, ids)
+			posts := h.discord.allPosts()
+			assert.Equal(t, tt.replied, posts[len(posts)-1].replyTo != "")
 		})
 	}
 }

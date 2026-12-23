@@ -31,8 +31,8 @@ type mentionable struct {
 // roster lists who a reply from the binding may tag: those who spoke to the persona there
 // recently and the other personas' bots that answer bots in the channel. answered is the inbound
 // message the reply answers (nil: none). Quiet are:
-//   - the author being replied to, whom the reply notifies already (a second mention in a later
-//     part of a long reply would tag a bot twice);
+//   - the person being replied to, whom the reply notifies already (a bot is not replied to, and
+//     hears an answer only when tagged: postInboundReply);
 //   - whoever the binding would not answer (its allow and deny lists);
 //   - bots, unless the binding answers bots and the loop guard would still answer one, so that
 //     the last reply of an exchange does not start another.
@@ -63,7 +63,7 @@ func (s *Service) roster(ctx context.Context, b models.DiscordBinding, botUserID
 		}
 		out = append(out, mentionable{
 			id: m.UserID, name: speakerLabel(m.Name),
-			quiet: m.UserID == author || !Allowed(m.UserID, b.AllowUserIDs, b.DenyUserIDs) || (m.Bot && !tagBots),
+			quiet: (m.UserID == author && depth == 0) || !Allowed(m.UserID, b.AllowUserIDs, b.DenyUserIDs) || (m.Bot && !tagBots),
 		})
 	}
 	return out

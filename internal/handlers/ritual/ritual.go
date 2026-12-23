@@ -45,6 +45,12 @@ func (h *Handler) CreateRitual(w http.ResponseWriter, r *http.Request) {
 	if err == datastore.ErrRitualSlugTaken {
 		handlerutils.RespondWithError(w, h.logger, http.StatusConflict, handlerutils.CodeNotSet, slugTakenMessage(req.Slug), nil)
 		return
+	} else if err == datastore.ErrPersonalityNotFound {
+		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "That personality is not available", err)
+		return
+	} else if err == datastore.ErrInvalidRequestBody {
+		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Invalid mcp_server_ids", nil)
+		return
 	} else if err != nil {
 		h.logger.Error("failed to create ritual",
 			zap.String("user_id", userID.String()),
@@ -274,6 +280,9 @@ func (h *Handler) UpdateRitual(w http.ResponseWriter, r *http.Request) {
 		return
 	} else if err == datastore.ErrRitualSlugTaken {
 		handlerutils.RespondWithError(w, h.logger, http.StatusConflict, handlerutils.CodeNotSet, slugTakenMessage(req.Slug), nil)
+		return
+	} else if err == datastore.ErrPersonalityNotFound {
+		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "That personality is not available", err)
 		return
 	} else if err == datastore.ErrInvalidRequestBody {
 		handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Invalid mcp_server_ids", nil)

@@ -81,6 +81,8 @@ The same holds for the "couldn't reply" failure notice, which goes to the newest
   On Discord so does an agent whose message is itself a reply to a person ("Vera, ask Bram"): it is depth 1 whatever came before, since a person is still the one asking.
   An agent that keeps replying to the same person's message is bounded by the hourly budget below.
   Only the first part of a long reply is a Discord reply, so a tag in a later part counts as the agent's own.
+- On Discord an answer to another bot is an ordinary message, not a Discord reply, since a reply is a tag to the bot it answers.
+  The persona brings the bot back in by tagging it, and ends the exchange by leaving the tag out; its instructions say so.
   Because the depth is on the link rows, a restart or a leader handover keeps it.
 - The chain is the bound channel, not a thread.
   An agent cannot escape the count by starting a new thread or a top-level message, and anyone tagging the persona there resets it.

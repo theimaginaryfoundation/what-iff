@@ -292,12 +292,12 @@ func discordTaggingContext(ctx context.Context, store discordToolStore, bindings
 		return ""
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, " To notify someone there, write @ and their name exactly as it appears before their messages, like \"@alice\" (at most %d per reply; whoever you are replying to is notified already).", models.DiscordMaxMentions)
+	fmt.Fprintf(&b, " To notify someone there, write @ and their name exactly as it appears before their messages, like \"@alice\" (at most %d per reply; a person you are replying to is notified already).", models.DiscordMaxMentions)
 	if !bindings[i].AnswerAgents {
 		b.WriteString(" You cannot notify other bots.")
 		return b.String()
 	}
-	b.WriteString(" You can tag another bot the same way, and it may answer you. Do it only when you want its answer: bots get a few turns with each other before a person has to speak again.")
+	b.WriteString(" You can tag another bot the same way, and it may answer you. Do it only when you want its answer, also when it tagged you: a bot does not see an answer that leaves its tag out, so that is how you end the exchange. Bots get a few turns with each other before a person has to speak again.")
 	peers, err := store.DiscordPeerBots(ctx, bindings[i].ID)
 	if err != nil || len(peers) == 0 {
 		return b.String()

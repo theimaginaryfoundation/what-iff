@@ -10,6 +10,16 @@ It talks to Discord through a small `Discord` interface (REST via discordgo), an
 - **Inbound (`Service.HandleInbound`):** decides whether a message tags the bot (`Triggered`: an @mention, a reply to one of its messages, or any message in a DM; webhooks and the bot itself never), or names it where the binding has `answer_name` (`NamedBy`: the bot's username, server nickname, or persona's name or synced username as a whole word, case-folded; a message that is neither is dropped before the binding is looked up, and the stored names are cached for five minutes by `storedNames`, so at most one read per bot every five minutes), answers other bots only when the binding has `answer_agents`, applies the binding's allow and deny lists (`Allowed`), and re-checks the bound thread before every tag (`threadOpen`).
   The first tag of an idle relay thread starts a turn at once; tags that arrive while it runs wait as one batch per Discord channel or thread (`relaykit.TurnQueue`, `Policy.BatchMax`) and are answered in one turn (ADR 0x031).
   Each tag is recorded once (`RecordInboundDiscordMessage`, the dedupe key) with its agent depth, and the turn starts through `plugins.TurnStarter` with the text `name (Discord, #channel): text` (`PromptText`: the bot's mention removed, line breaks kept, further lines marked by `relaykit.MessageBody`), a batch under a relay note (`relaykit.BatchPrompt`).
+- **Listening (`listen.go`):** where a binding has `listen`, an untagged message from someone the binding answers is heard (`hear`): the bot's listening channels are cached for a minute (`botCache`, shared with the names), so messages elsewhere cost no read.
+  Heard messages are kept in memory per place (at most 20, none older than `ListenTiming.Keep`), saved to the relay thread only when answered (a JOIN, or a tag or name that takes them along).
+  After a lull (`ListenTiming`: shorter when the bot posted there recently), `checkListen` re-checks the binding and thread, takes one of the day's checks (`UseDiscordListenCheck`) and asks the owner's simple background model (`plugins.BackgroundCaller`) JOIN or WAIT.
+  On JOIN the conversation runs as one batch (`TurnQueue.EnqueueTogether`, `TriggerListen`); on WAIT it stays as the next check's context.
+  A tag or name in the place takes its conversation along into the tag's turn as context (`heardIn`, `TriggerContext`, `listenTagNote`), people's messages only, dropped with it if the addressing message no longer qualifies, is not recorded when the turn runs, or is withdrawn in Discord while it waits (even behind an earlier tag, so the reply never answers an overheard message).
+  A turn's files (`MaxInboundAttachments`) go to messages that addressed the persona first, then to the overheard ones, the newest first in each (`runInbound`); a file posted without text is heard, but starts no check of its own.
+  No check is spent unless this instance still holds the bot's connection (`Service.Connected`).
+  A queued turn removes what it answers (`answeredIn`) and drops a check running there (a per-place generation), no check runs while the place's turn is queued or running (`TurnQueue.Busy`, re-armed by `placeDone` when it ends), and a place with nothing kept is removed once its messages expire.
+  Overheard messages take no room under the queue's cap (`TurnQueue.Counts`).
+  A listening turn opens with `listenNote`, above any note of an edit or delete, its reply is posted as an ordinary message rather than a Discord reply (read from the saved turn, so regenerations keep it), and it never gets a notice.
 - **Batched turns (`inbound.go`):** `runInbound` re-checks the binding, records each tag, builds the prompt and waits for the reply.
 - **Loop guard (`guardBatch`):** gives each tag its agent depth from the binding's newest inbound link (`LastInboundDiscordLink`) and who sent it (`InboundMessage.sender`: a bot replying to a person starts a new exchange), drops bot tags past the cap, adds the wrap-up note near it, and rate-limits bot-started turns (`relaykit.LoopGuard`).
   A bot tag past the cap is dropped before it is queued (`LoopGuard.Closed`), and a failed read of the previous link counts as the chain at its cap (`lastInbound`).
@@ -28,6 +38,8 @@ It talks to Discord through a small `Discord` interface (REST via discordgo), an
   A newer note about the same message replaces the older one, and the parts of a split reply give one note.
   An update that repeats a message's edit time (a pin, say) or comes behind a newer edit is no edit (`editState.newEdit`, per bot, kept for 24 hours), and an edit handled after the message's delete is not told.
   A tag still waiting in the queue is answered as it now reads (`editState.seal`), or dropped when deleted or when an edit took the bot's tag out (a reply whose author the update leaves out still counts as tagged, since Discord can't change what a message replies to), and an edit that adds the bot's tag to a message sent in the last 10 minutes, never answered, goes through `HandleInbound`.
+  A message only overheard while listening never had a tag to lose: one kept in its place's conversation is changed there (`changeHeard`), and one waiting in the queue is marked (`markOverheard`), so an edit without a tag never drops it.
+  A tag added by an edit goes without the copy overheard before it, which would be recorded in its place.
   Where the binding has `answer_name`, naming the bot counts as tagging it in both (`Service.trigger`, which `HandleInbound` uses too).
 - **Attachments in (`attachments_in.go`):** fetches files posted with a tag (a batched turn shares one per-message budget) from Discord's CDN only (`CDNFetcher`: HTTPS, an allow-listed host, public addresses checked after DNS on every connection) and saves them through `plugins.AttachmentIngester`.
 - **Outbound (`Service.OnReply`, the reply hook):** posts a reply back to where the tag came from, and to any binding a composer toggle or `post_to_discord` armed (`ConsumeDiscordPendingPosts`); at most once per message and binding, with retries for transient errors.
@@ -44,7 +56,7 @@ It talks to Discord through a small `Discord` interface (REST via discordgo), an
 
 ## Key types and entry points
 
-- `Service` (`HandleInbound`, `HandleEdit`, `HandleDelete`, `OnReply`), `InboundMessage` (with `DirectMessage` and `BotNames`), `DeletedMessages`, `Triggered`, `NamedBy`, `Allowed`, `PromptText`, `SplitForDiscord`.
+- `Service` (`HandleInbound`, `HandleEdit`, `HandleDelete`, `OnReply`; with `Background` and `Listening`), `ListenTiming`, `InboundMessage` (with `DirectMessage` and `BotNames`), `DeletedMessages`, `Triggered`, `NamedBy`, `TriggerListen`, `Allowed`, `PromptText`, `SplitForDiscord`.
 - `Discord` and `REST` (`NewREST`), `InviteURL`, `ErrInvalidToken`, `ErrNoAccess`.
 - `RegisterRelayThreadDisabledTool` (forwarding), `TurnSource`, `ThreadDeletedError`.
 - Subpackage `gateway`: the Gateway connections (see its summary).
@@ -52,7 +64,7 @@ It talks to Discord through a small `Discord` interface (REST via discordgo), an
 ## Dependencies
 
 - **Inbound:** `internal/discordplugin` builds the `Service` and wires it to the gateway and the reply hook.
-- **Outbound:** `internal/models`, `internal/plugins` (turn starter, attachment ingester), `internal/replyhook` (`Event`), `internal/relaykit` (turn queue, reply bookkeeping, busy throttle, speaker labels, allow lists, public-address guard), `internal/agent/tools` (tool names for the defaults), `github.com/bwmarrin/discordgo`, `zap`.
+- **Outbound:** `internal/models`, `internal/plugins` (turn starter, attachment ingester, background caller), `internal/replyhook` (`Event`), `internal/relaykit` (turn queue, reply bookkeeping, busy throttle, speaker labels, allow lists, public-address guard), `internal/agent/tools` (tool names for the defaults), `github.com/bwmarrin/discordgo`, `zap`.
 
 ## Non-obvious decisions
 
@@ -70,6 +82,7 @@ It talks to Discord through a small `Discord` interface (REST via discordgo), an
   The queue, the reply bookkeeping (`relaykit.Replies`) and the busy throttle are shared with the Buzz relay; the thin unexported wrappers (`enqueue`, `setWaiter`, `release`, `keepOrphan`, `takeOrphan`) keep this package's tests and call sites unchanged.
 - **Pings are an allow-list.**
   Every post sets `allowed_mentions` to parse nothing: only the replied-to user and the ids `resolveMentions` returned (at most `models.DiscordMaxMentions`) are notified.
+  A bot is never replied to, as a reply always tags it: it hears the answer only when the persona tags it back, so two personas can stop.
   Each is mentioned once, so a reply split into parts does not tag a bot twice, and a reply posted from another thread notifies nobody but keeps its text.
 - **Neutral notices.** A failed turn or a full queue posts `NoticeFailed` or `NoticeBusy`, which reveal nothing about the owner's account.
 - **Edits become notes, not rewrites.**
