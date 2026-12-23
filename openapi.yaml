@@ -8757,6 +8757,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/MCPAppView'
+        '403':
+          description: Interactive views are turned off for this connector
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '404':
           description: No such tool call in this chat, or it has no app
           content:
@@ -8775,7 +8781,8 @@ paths:
       description: >-
         Runs a tools/call an MCP App view makes on its own connector (ADR 0x042) and returns the
         CallToolResult as the server sent it. Only tools the connector lists as visible to apps
-        may be called.
+        may be called, and a view saved on a turn nobody was watching (a job or a relay) may call
+        only read-only ones.
       tags: [Chat Messages]
       parameters:
         - name: chatId
@@ -8818,7 +8825,9 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '403':
-          description: The connector does not let views call this tool
+          description: >-
+            The connector does not let views call this tool, this view may only read, or interactive
+            views are turned off for this connector
           content:
             application/json:
               schema:
@@ -16054,6 +16063,11 @@ components:
         tool_name:
           type: string
           description: The tool's own name on its connector.
+        unattended:
+          type: boolean
+          description: >-
+            True when the call ran on a turn nobody was watching (a job or a relay); its view may call
+            only read-only tools. Absent otherwise.
         result:
           type: object
           additionalProperties: true

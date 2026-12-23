@@ -132,8 +132,20 @@ The claimed job's worker sees the cancel (`watchChatJobCancel`) and exits withou
   What a turn claims is kept with its sessions (`ClientFeatures` on the `SessionState`), and the discovery cache is keyed by connector and claim, so nothing obtained under one claim is reused under another.
 - **A view that will not be shown is said so.**
   If a tool with a `ui://` view still runs on a turn without views (a server that lists the view whatever the client claims), the view is not recorded and the output ends with a fixed note that anything waiting in a view or form has not happened.
+  The exception is a tool the server marks read-only (`readOnlyHint: true`): its view displays a result rather than waiting on a form, and an unattended thread (a job's run, a relay thread) is read later in the web app, so the view is recorded and no note is added.
+  Such a view loads by itself when the thread is opened, so it may call only tools the server's current listing (not the discovery cache) marks read-only; a write would get past the connector's `unattended_writes` setting (ADR 0x061).
+  A connector whose owner turned views off records none, read-only or not, and views saved before that no longer load.
+- **What a view shows, the model can read.**
+  A view draws from the result's `structuredContent`, and a server writing for one often sends only a title as text, so a tool with a view also gets its `structuredContent` in the model's text.
+  For other tools the text is the model's rendering, and `structuredContent` is added only when the server sent no text block (a line this client writes about a link or an attachment does not count).
+- **A form is shown even though its result is an error.**
+  A server that hands a write to a form can mark that result `isError`, so that the model stops rather than carrying on as if the write happened (GitHub's MCP server does).
+  The model gets the error, and the view is still recorded and shown under the reply.
+  A read-only tool's error records no view: there is nothing to submit or show.
+  A turn that opened a view may end without any text, since such a server tells the model to wait silently.
 - **Tool results keep every content block.**
   Embedded resources reach the model as text or an attachment, resource links are listed as not opened, and a block that cannot be shown is named rather than dropped.
+  An embedded `ui://` resource is an app's interface, not content: it is named in one line and its HTML is left out.
   `tools/list` follows `nextCursor`, capped at 50 pages and 1,000 tools; a repeated cursor also ends the list, and a cut list is logged.
 - A streamed reply is now **read event by event**.
   Server requests on the stream are answered with a POST of their own: `elicitation/create` goes to the handler on the context, `ping` gets an empty result, and anything else gets -32601.

@@ -13364,6 +13364,15 @@ export interface paths {
                         "application/json": components["schemas"]["MCPAppView"];
                     };
                 };
+                /** @description Interactive views are turned off for this connector */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
                 /** @description No such tool call in this chat, or it has no app */
                 404: {
                     headers: {
@@ -13403,7 +13412,7 @@ export interface paths {
         put?: never;
         /**
          * Run a tool for an MCP App view
-         * @description Runs a tools/call an MCP App view makes on its own connector (ADR 0x042) and returns the CallToolResult as the server sent it. Only tools the connector lists as visible to apps may be called.
+         * @description Runs a tools/call an MCP App view makes on its own connector (ADR 0x042) and returns the CallToolResult as the server sent it. Only tools the connector lists as visible to apps may be called, and a view saved on a turn nobody was watching (a job or a relay) may call only read-only ones.
          */
         post: {
             parameters: {
@@ -13446,7 +13455,7 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
-                /** @description The connector does not let views call this tool */
+                /** @description The connector does not let views call this tool, this view may only read, or interactive views are turned off for this connector */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -20328,6 +20337,8 @@ export interface components {
             resource_uri?: string;
             /** @description The tool's own name on its connector. */
             tool_name?: string;
+            /** @description True when the call ran on a turn nobody was watching (a job or a relay); its view may call only read-only tools. Absent otherwise. */
+            unattended?: boolean;
             /** @description The tool's raw CallToolResult (absent when it was too large to keep). */
             result?: {
                 [key: string]: unknown;

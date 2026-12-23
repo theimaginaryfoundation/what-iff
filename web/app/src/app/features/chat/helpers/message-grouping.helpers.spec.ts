@@ -121,6 +121,27 @@ describe('groupMessages', () => {
         expect(groups.map(g => g.kind)).toEqual(['tool-call-group']);
     });
 
+    it('keeps the bubble of a reply that only shows a connector form', () => {
+        const groups = groupMessages([
+            message('1', 'Assistant', {
+                message: '',
+                tool_calls: [{
+                        id: 'tool-1',
+                        chat_message_id: '1',
+                        tool_name: 'mcp__e6e3ca45__issue_write',
+                        tool_input: '{}',
+                        tool_output: '',
+                        tool_error: 'An interactive form has been shown to the user.',
+                        app: { server_id: 's', resource_uri: 'ui://github/issue-write', tool_name: 'issue_write' },
+                        created_at: '2024-01-01T00:00:00Z',
+                        updated_at: '2024-01-01T00:00:00Z',
+                    }],
+            }),
+        ]);
+
+        expect(groups.map(g => g.kind)).toEqual(['tool-call-group', 'message-group']);
+    });
+
     it('leaves an Advanced reply\'s step tool calls to its working notes', () => {
         const tool = (id: string) => ({
             id,

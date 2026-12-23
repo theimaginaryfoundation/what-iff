@@ -42,8 +42,9 @@ type ConnectorTool struct {
 	// UIResourceURI is the tool's MCP App view (ui://), when it has one (ADR 0x042).
 	UIResourceURI string
 	// ReadOnly and NonDestructive are the server's annotations (readOnlyHint true,
-	// destructiveHint false), read only to restrict unattended turns (ADR 0x061 §1). Both are
-	// false when the server says nothing, which the spec reads as a destructive write.
+	// destructiveHint false), read to restrict unattended turns (ADR 0x061 §1) and to keep a
+	// read-only tool's view on them (keepsViewUnattended). Both are false when the server says
+	// nothing, which the spec reads as a destructive write.
 	ReadOnly       bool
 	NonDestructive bool
 }
@@ -342,14 +343,46 @@ func (c *Client) CallToolByFullNameWithSessionStateDetailed(ctx context.Context,
 	}
 	res.ToolName = original
 	res.ServerID = server.ID
-	if uiResource != "" && !serverFeatures(server, sessions).Views {
-		// A server that ignored the claim (ADR 0x042 §4): the view is not recorded, since no one
-		// will see it, and the model is told so rather than reading a deferral as done.
+	if uiResource != "" {
+		// Before the note below, and whether or not the view is kept: the model needs the data either way.
+		res.Output = withViewData(res)
+	}
+	if uiResource != "" && !serverFeatures(server, sessions).Views && !keepsViewUnattended(server, sessions, found) {
+		// A server that ignored the claim (ADR 0x042 §4): the view is not recorded, and the model
+		// is told so rather than reading a deferral to a form as done.
 		res.Output = appendText(res.Output, "\n\n", ViewNotShownNote)
+		return res, nil
+	}
+	if res.IsError && found.ReadOnly {
+		// A failed read has nothing to show. A failed write keeps its view: servers mark "a form is
+		// waiting for the person" as an error, so that the model stops (GitHub's write tools do).
 		return res, nil
 	}
 	res.UIResourceURI = uiResource
 	return res, nil
+}
+
+// withViewData is the model's text for a tool with an MCP App view, which also carries the
+// result's structuredContent. A view draws from structuredContent, and a server writing for one
+// often sends only a title as text ("Show Weather for Denver"), so without
+// the data the model cannot say what the view shows, and on a turn where nobody sees the view,
+// nothing reports it at all. A result with no text of its own already carries the data
+// (parseToolCallResult).
+func withViewData(res CallToolResult) string {
+	if len(res.StructuredContent) == 0 || res.IsError || res.structuredInOutput {
+		return res.Output
+	}
+	return appendText(res.Output, "\n\n", structuredContentLabel+string(res.StructuredContent))
+}
+
+// keepsViewUnattended reports whether a view a server returned on an unattended turn is still
+// recorded. The turn did not claim views, so a server that defers work to a form takes its direct
+// path; but a job's or relay's thread is read later in the web app, where the view can be shown.
+// Only a read-only tool's view is kept: it displays a result rather than waiting on a form, so
+// showing it later cannot suggest that something is still pending. The connector's owner can
+// still turn views off for it; a call with no server record has no such setting, so views are allowed.
+func keepsViewUnattended(server *models.MCPServer, sessions SessionState, tool ConnectorTool) bool {
+	return sessions.Unattended() && tool.ReadOnly && (server == nil || !server.ViewsDisabled)
 }
 
 // ViewNotShownNote is added to a result whose tool has an MCP App view on a turn that shows none.

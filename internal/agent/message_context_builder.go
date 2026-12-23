@@ -295,7 +295,7 @@ func (b *messageContextBuilder) loadHistoryMessages(ctx context.Context, userID,
 }
 
 // fetchRecentMessages fetches up to pageSize messages from the DB (newest-first),
-// filtering out the excluded message ID and empty-body rows.
+// filtering out the rows a replay can't use (dropUnusableMessages).
 // filters is applied directly to the DB query (e.g. MinDate, MaxDate). The page's total is never
 // read here, so the count is skipped.
 // logContext is included in the debug log on error.
@@ -324,11 +324,15 @@ func (b *messageContextBuilder) fetchRecentMessages(ctx context.Context, userID,
 }
 
 // dropUnusableMessages keeps the messages a replay can use: not nil, not the excluded (current)
-// one, with a body.
+// one, with a body or an MCP App. A reply can be a form alone (finishGeneration): its text adds
+// nothing to the replay, but its calls and what the form last reported do.
 func dropUnusableMessages(msgs []*models.ChatMessage, excludeMessageID *uuid.UUID) []*models.ChatMessage {
 	out := make([]*models.ChatMessage, 0, len(msgs))
 	for _, msg := range msgs {
-		if msg == nil || (excludeMessageID != nil && msg.ID == *excludeMessageID) || strings.TrimSpace(msg.Message) == "" {
+		if msg == nil || (excludeMessageID != nil && msg.ID == *excludeMessageID) {
+			continue
+		}
+		if strings.TrimSpace(msg.Message) == "" && !hasMCPApp(msg.ToolCalls) {
 			continue
 		}
 		out = append(out, msg)
