@@ -1,4 +1,5 @@
 import { test, expect } from '../../../fixtures';
+import { staticTestAccountConfigured } from '../../../fixtures/static-account';
 
 /**
  * The expressions panel's "Generate" modal: name nine expressions, optionally
@@ -54,6 +55,9 @@ test('blocks generating while a name is empty or duplicated', async ({ personali
 });
 
 test('the reference picker shows an empty gallery for a fresh user', async ({ personalityDetailPage, userWithPersonality }) => {
+  /* eslint-disable-next-line playwright/no-skipped-test -- a conditional, per-run-mode skip; the rule can't tell it from a blanket skip. */
+  test.skip(staticTestAccountConfigured(), 'Needs an account with no images; a shared account has some.');
+
   await personalityDetailPage.navigateTo(userWithPersonality.personality.id);
   await personalityDetailPage.openGenerate();
 
