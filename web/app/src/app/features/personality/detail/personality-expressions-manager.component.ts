@@ -669,6 +669,7 @@ export class PersonalityExpressionsManagerComponent implements OnInit {
 
   /** Deletes after asking, for the places where one press is easy to make by accident (#667). */
   async confirmRemove(slot: MergedExpression): Promise<void> {
+    const personalityId = this.personalityId();
     const ok = await this.confirmation.confirm({
       title: 'Delete expression',
       message: `Delete “${slot.expressionKey}”?${slot.imageId ? ' Its image stays in your gallery.' : ''}`,
@@ -676,8 +677,13 @@ export class PersonalityExpressionsManagerComponent implements OnInit {
       type: 'danger',
     });
     if (!ok) return;
+    // Another personality, or a refreshed list, may be on screen by now. Keys like "happy" exist on
+    // most personalities, so removing by key alone could delete one nobody was asked about.
+    if (this.personalityId() !== personalityId) return;
+    const current = this.slots().find(s => s.expressionKey === slot.expressionKey);
+    if (!current) return;
     this.viewerKey.set(null);
-    this.onRemove(slot);
+    this.onRemove(current);
   }
 
   onRemove(slot: MergedExpression): void {
@@ -712,6 +718,8 @@ export class PersonalityExpressionsManagerComponent implements OnInit {
               next: rows => {
                 this.defaultGridRunning.set(false);
                 this.expressionsChanged.emit(rows);
+                // A personality whose image style is "none" finishes the run without making any.
+                if (!rows.some(row => row.image_id)) this.flashError('Generation finished without any portraits.');
               },
               error: err => {
                 this.defaultGridRunning.set(false);

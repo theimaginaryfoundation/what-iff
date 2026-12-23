@@ -56,66 +56,82 @@ export interface RelayComposerSource<B extends RelayComposerBinding> {
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @let s = source();
-    @if (pausedBindings().length > 0) {
-      <p class="paused" role="status" [attr.data-testid]="s.tab + '-paused-note'">
-        This thread is no longer sandboxed, so {{ s.platform }} {{ s.triggers }} in
-        @for (b of pausedBindings().slice(0, collapseAbove + 1); track b.id) {
-          <strong>{{ s.label(b) }}</strong>{{ $last ? '' : ', ' }}
-        }
-        {{ pausedBindings().length > collapseAbove + 1 ? 'and ' + (pausedBindings().length - collapseAbove - 1) + ' more ' : '' }}are paused
-        until you acknowledge it{{ s.pausedRemedy ?? '' }} in
-        <a [routerLink]="['/integrations']" [queryParams]="{ tab: s.tab }">Integrations → {{ s.platform }}</a
-        >.
-      </p>
-    }
-    @if (collapsible()) {
-      <button
-        type="button"
-        class="toggle__option toggle__summary"
-        [class.toggle__option--on]="armed().length > 0"
-        [attr.data-testid]="s.tab + '-composer-toggle-summary'"
-        [attr.aria-expanded]="expanded()"
-        [attr.aria-controls]="expanded() ? s.tab + '-composer-toggle-list' : null"
-        (click)="expanded.set(!expanded())"
-      >
-        <span class="toggle__text">
-          @if (armed().length > 0) {
-            Next reply posts to
-            @for (b of armed(); track b.id) {
-              <strong>{{ s.label(b) }}</strong>{{ $last ? '' : ', ' }}
-            }
-            {{ s.toggleSuffix ?? '' }}
-          } @else {
-            Post the next reply to {{ s.platform }}…
-            <span class="toggle__count">{{ bindings().length }} channels</span>
+    <div class="row">
+      @if (pausedBindings().length > 0) {
+        <p class="paused" role="status" [attr.data-testid]="s.tab + '-paused-note'">
+          This thread is no longer sandboxed, so {{ s.platform }} {{ s.triggers }} in
+          @for (b of pausedBindings().slice(0, collapseAbove + 1); track b.id) {
+            <strong>{{ s.label(b) }}</strong>{{ $last ? '' : ', ' }}
           }
-        </span>
-        <ui-chev-down-icon class="toggle__chevron" [class.toggle__chevron--open]="expanded()" [size]="14" />
-      </button>
-    }
-    @if (bindings().length > 0 && (!collapsible() || expanded())) {
-      <div
-        class="toggle"
-        [class.toggle--list]="collapsible()"
-        [id]="s.tab + '-composer-toggle-list'"
-        [attr.data-testid]="s.tab + '-composer-toggle'"
-      >
-        @for (b of bindings(); track b.id) {
-          <label class="toggle__option" [class.toggle__option--on]="pending().has(b.id)" [class.toggle__option--disabled]="saving()">
-            <ui-checkbox [checked]="pending().has(b.id)" [disabled]="saving()" (change)="toggle(b, $any($event.target))" />
-            <span class="toggle__text"
-              >Post the next reply to <strong>{{ s.label(b) }}</strong>{{ s.toggleSuffix ?? '' }}</span
-            >
-          </label>
-        }
-      </div>
-    }
-    @if (error(); as message) {
-      <p class="error" role="alert" [attr.data-testid]="s.tab + '-composer-toggle-error'">{{ message }}</p>
-    }
+          {{ pausedBindings().length > collapseAbove + 1 ? 'and ' + (pausedBindings().length - collapseAbove - 1) + ' more ' : '' }}are
+          paused until you acknowledge it{{ s.pausedRemedy ?? '' }} in
+          <a [routerLink]="['/integrations']" [queryParams]="{ tab: s.tab }">Integrations → {{ s.platform }}</a
+          >.
+        </p>
+      }
+      @if (collapsible()) {
+        <button
+          type="button"
+          class="toggle__option toggle__summary"
+          [class.toggle__option--on]="armed().length > 0"
+          [attr.data-testid]="s.tab + '-composer-toggle-summary'"
+          [attr.aria-expanded]="expanded()"
+          [attr.aria-controls]="expanded() ? s.tab + '-composer-toggle-list' : null"
+          (click)="expanded.set(!expanded())"
+        >
+          <span class="toggle__text">
+            @if (armed().length > 0) {
+              Next reply posts to
+              @for (b of armed(); track b.id) {
+                <strong>{{ s.label(b) }}</strong>{{ $last ? '' : ', ' }}
+              }
+              {{ s.toggleSuffix ?? '' }}
+            } @else {
+              Post the next reply to {{ s.platform }}…
+              <span class="toggle__count">{{ bindings().length }} channels</span>
+            }
+          </span>
+          <ui-chev-down-icon class="toggle__chevron" [class.toggle__chevron--open]="expanded()" [size]="14" />
+        </button>
+      }
+      @if (bindings().length > 0 && (!collapsible() || expanded())) {
+        <div
+          class="toggle"
+          [class.toggle--list]="collapsible()"
+          [id]="s.tab + '-composer-toggle-list'"
+          [attr.data-testid]="s.tab + '-composer-toggle'"
+        >
+          @for (b of bindings(); track b.id) {
+            <label class="toggle__option" [class.toggle__option--on]="pending().has(b.id)" [class.toggle__option--disabled]="saving()">
+              <ui-checkbox [checked]="pending().has(b.id)" [disabled]="saving()" (change)="toggle(b, $any($event.target))" />
+              <span class="toggle__text"
+                >Post the next reply to <strong>{{ s.label(b) }}</strong>{{ s.toggleSuffix ?? '' }}</span
+              >
+            </label>
+          }
+        </div>
+      }
+      @if (error(); as message) {
+        <p class="error" role="alert" [attr.data-testid]="s.tab + '-composer-toggle-error'">{{ message }}</p>
+      }
+    </div>
   `,
   styles: [
     `
+      /* Lined up with the composer's message box below it (chat-composer: same insets and width). */
+      :host {
+        display: block;
+        padding: 0 3.25rem 0 1rem;
+      }
+      @media (max-width: 1023px) {
+        :host {
+          padding-right: 1rem;
+        }
+      }
+      .row {
+        margin: 0 auto;
+        width: min(100%, 720px);
+      }
       .paused {
         background: color-mix(in srgb, var(--color-warning) 10%, transparent);
         border: 1px solid color-mix(in srgb, var(--color-warning) 40%, var(--color-border-base));
@@ -231,7 +247,13 @@ export class RelayComposerToggleComponent<B extends RelayComposerBinding> {
       const chatId = this.contextPanel.activeChatId();
       this.contextPanel.latestBreakdown();
       untracked(() => {
-        if (chatId !== shownChatId) this.expanded.set(false);
+        if (chatId !== shownChatId) {
+          // Nothing of the last thread stays: its channels would arm posts from this one.
+          this.expanded.set(false);
+          this.bindings.set([]);
+          this.pending.set(new Set());
+          this.saving.set(false);
+        }
         shownChatId = chatId;
         this.error.set(null);
         void this.load(chatId);
@@ -241,18 +263,25 @@ export class RelayComposerToggleComponent<B extends RelayComposerBinding> {
 
   private async load(chatId: string | null): Promise<void> {
     const api = this.source().api;
-    if (!chatId || !(await firstValueFrom(api.available()))) {
+    const available = !!chatId && (await firstValueFrom(api.available()));
+    if (!this.isActive(chatId)) return;
+    if (!chatId || !available) {
       this.bindings.set([]);
       return;
     }
     try {
       const state = await firstValueFrom(api.chatState(chatId));
-      if (this.contextPanel.activeChatId() !== chatId) return;
+      if (!this.isActive(chatId)) return;
       this.bindings.set(state.bindings.filter(b => b.status === 'active'));
       this.pending.set(new Set(state.pending_binding_ids));
     } catch {
-      this.bindings.set([]);
+      if (this.isActive(chatId)) this.bindings.set([]);
     }
+  }
+
+  /** Whether the chat is still the one on screen; an answer for one the person has left is dropped. */
+  private isActive(chatId: string | null): boolean {
+    return this.contextPanel.activeChatId() === chatId;
   }
 
   async toggle(b: B, box: HTMLInputElement): Promise<void> {
@@ -266,6 +295,7 @@ export class RelayComposerToggleComponent<B extends RelayComposerBinding> {
         try {
           await firstValueFrom(this.source().api.setPostNextReply(chatId, b.id, on));
         } catch (e) {
+          if (!this.isActive(chatId)) return false;
           // Say so: an untick that did not save means the next reply is still posted.
           this.error.set(
             apiErrorMessage(
@@ -275,6 +305,7 @@ export class RelayComposerToggleComponent<B extends RelayComposerBinding> {
           );
           return false;
         }
+        if (!this.isActive(chatId)) return true;
         const next = new Set(this.pending());
         if (on) next.add(b.id);
         else next.delete(b.id);
@@ -282,9 +313,9 @@ export class RelayComposerToggleComponent<B extends RelayComposerBinding> {
         return true;
       });
       // The box is back where it was; reload in case the server did act on it after all.
-      if (!saved) await this.load(chatId);
+      if (!saved && this.isActive(chatId)) await this.load(chatId);
     } finally {
-      this.saving.set(false);
+      if (this.isActive(chatId)) this.saving.set(false);
     }
   }
 }

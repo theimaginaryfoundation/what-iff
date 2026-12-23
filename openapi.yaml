@@ -17414,8 +17414,7 @@ components:
           description: Acknowledge binding an existing thread that is not sandboxed
         post_without_asking:
           type: boolean
-          default: false
-          description: Let the personality post here from its other threads without asking the owner first
+          description: Let the personality post here from its other threads without asking the owner first. Off when omitted.
       required: [bot_id, guild_id, channel_id]
 
     DiscordBindingUpdateRequest:
@@ -17771,8 +17770,7 @@ components:
           type: boolean
         post_without_asking:
           type: boolean
-          default: false
-          description: Let the personality post here from its other threads without asking the owner first
+          description: Let the personality post here from its other threads without asking the owner first. Off when omitted.
       required: [community_id, channel_id]
 
     BuzzBindingUpdateRequest:
@@ -18082,8 +18080,7 @@ components:
           description: Acknowledge binding an existing thread that is not sandboxed
         post_without_asking:
           type: boolean
-          default: false
-          description: Let the personality post here from its other threads without asking the owner first
+          description: Let the personality post here from its other threads without asking the owner first. Off when omitted.
       required: [app_id, channel_id]
 
     SlackBindingUpdateRequest:

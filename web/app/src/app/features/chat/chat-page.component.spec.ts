@@ -426,6 +426,10 @@ describe('ChatPageComponent', () => {
     await fixture.componentInstance.copyMessage({ ...reply, preamble_commentary: undefined });
 
     expect(writeText.mock.calls).toEqual([['Your tomatoes go in next week.'], [reply.message], [reply.message]]);
+
+    // The browser's own copy event, from copying selected text, is left alone.
+    await fixture.componentInstance.copyMessage(new Event('copy'));
+    expect(writeText).toHaveBeenCalledTimes(3);
   });
 
   it('renames the active thread when title edit blurs with a dirty non-empty value', async () => {
