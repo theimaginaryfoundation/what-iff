@@ -52,6 +52,8 @@ search box.
       (title bar) and `thread-manager.spec.ts` (list row, `@serial`,
       currently `test.fixme` pending a fix for the dblclick-on-thread-name
       race with click-to-navigate)
+- [x] `/chat/latest` opens the thread with the newest message, not a newer
+      empty one — `journeys/resume-conversation.spec.ts` (`@serial`)
 - [ ] Change personality mid-thread via `Change personality (currently …)`
       and verify subsequent messages use the new personality (check the
       assistant bubble's attributed name/avatar, not just that the button
