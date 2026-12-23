@@ -94,6 +94,9 @@
     <h3 uiTooltip="Automatic merges and links that kept this memory" placement="left">Merge events</h3>
     @if (mergeEventsLoading()) {
       <p class="focus-panel__muted">Loading merge events…</p>
+    } @else if (mergeEventsError()) {
+      <p class="focus-panel__muted" role="alert">Could not load merge events.</p>
+      <ui-button size="xs" (activate)="retryMergeEvents.emit()">Try again</ui-button>
     } @else if (relatedMergeEvents().length === 0) {
       <p class="focus-panel__muted">
         No merge events for this memory.

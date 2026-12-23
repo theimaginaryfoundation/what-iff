@@ -41,11 +41,14 @@ type MoodFilters struct {
 
 // CreateMoodRequest is the payload for POST /api/mood.
 type CreateMoodRequest struct {
-	Name          string      `json:"name"`
-	Description   string      `json:"description"`
-	PromptSnippet string      `json:"prompt_snippet"`
-	ImageIDs      []uuid.UUID `json:"image_ids,omitempty"`
-	RitualIDs     []uuid.UUID `json:"ritual_ids,omitempty"`
+	Name          string `json:"name"`
+	Description   string `json:"description"`
+	PromptSnippet string `json:"prompt_snippet"`
+	// RecommendedModel is stored as sent, like the update; whether the user may use it is checked
+	// when the mood is activated. "" is Auto (the thread's model).
+	RecommendedModel string      `json:"recommended_model,omitempty"`
+	ImageIDs         []uuid.UUID `json:"image_ids,omitempty"`
+	RitualIDs        []uuid.UUID `json:"ritual_ids,omitempty"`
 	TurnSettingValues
 }
 

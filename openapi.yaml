@@ -5213,6 +5213,12 @@ paths:
         Returns paginated dedupe/merge log entries for the authenticated user.
       tags: [Memory Management]
       parameters:
+        - name: memory_id
+          in: query
+          description: Only events that kept this memory (its survivor_memory_id).
+          schema:
+            type: string
+            format: uuid
         - name: page
           in: query
           schema:

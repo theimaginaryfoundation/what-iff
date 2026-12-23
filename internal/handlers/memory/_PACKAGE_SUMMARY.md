@@ -15,6 +15,7 @@ HTTP API for **semantic memories** — CRUD, search, plus export/import portabil
   Content is unchanged, so it never re-embeds.
 - **Entity wiki:** `entities.go` — `GET /memory/entities`, `POST /memory/entities/resolve` (looks up the live entities named by `[[Name]]` links the UI shows in memories and files, any scope, by normalized key; issue #431), `PATCH /memory/entities/{id}` (the user edits an entity's text, clearing its agent provenance), `POST /memory/entities/{id}/restore` (brings back a page an agent archived; 409 when the name is taken again; `GET ?archived=true` lists them) and `DELETE /memory/entities/{id}` back the Memories panel's Entities tab (ADR 0x034).
   The routes are registered before `/{id}` so "entities" is never read as a memory id.
+- **Merge events:** `merge_events.go` — `GET /memory/merge-events` pages the merge log, newest first; `memory_id` keeps only the events whose survivor is that memory (the focus panel's list), and a malformed id is a 400.
 - **Import/export:** `export.go` streams memory ZIP downloads; `import.go` accepts a ZIP upload and triggers UUID-deduped import with bounded OpenAI embedding batches and bulk persistence; an import that fails for want of the embedding provider's key answers 409 `provider_not_configured`.
 
 ## Dependencies
@@ -33,6 +34,7 @@ HTTP API for **semantic memories** — CRUD, search, plus export/import portabil
 
 - `import_test.go` covers import availability gating and multipart body-size enforcement.
 - `batch_actions_test.go` covers batch id/patch parsing and unauthorized delete batch.
+- `merge_events_test.go` covers the `memory_id` filter and its validation.
 - `embed_test.go` covers embedding on create, batch create, patch with content changed / unchanged / absent, batch patch, and saves succeeding when embedding fails.
 
 ## Related documentation

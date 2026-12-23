@@ -8376,6 +8376,8 @@ export interface paths {
         get: {
             parameters: {
                 query?: {
+                    /** @description Only events that kept this memory (its survivor_memory_id). */
+                    memory_id?: string;
                     page?: number;
                     limit?: number;
                 };

@@ -2,7 +2,7 @@ import type { MockedObject } from "vitest";
 import { TestBed } from '@angular/core/testing';
 import { provideZonelessChangeDetection, signal } from '@angular/core';
 import { provideRouter, convertToParamMap } from '@angular/router';
-import { of } from 'rxjs';
+import { Subject, of, throwError } from 'rxjs';
 
 import { MoodListComponent } from './mood-list.component';
 import { MoodService } from '../../core/services/mood.service';
@@ -147,6 +147,65 @@ describe('MoodListComponent', () => {
         fixture.detectChanges();
         expect(fixture.componentInstance.vm.visibleMoods().length).toBe(1);
         expect(fixture.componentInstance.vm.visibleMoods()[0].name).toBe('Focused');
+    });
+
+    describe('loading every mode', () => {
+        const mode = (n: number, personaId = 'persona-1') => ({ id: `mode-${n}`, name: `Mode ${n}`, description: '', prompt_snippet: '', image_ids: [], ritual_ids: [], personality_ids: [personaId], created_at: '', updated_at: '' });
+        const text = (fixture: { nativeElement: HTMLElement }) => fixture.nativeElement.textContent ?? '';
+
+        it('finds a personality\'s mode past the first page', () => {
+            const all = [...Array.from({ length: 100 }, (_, i) => mode(i)), mode(100, 'persona-2')];
+            moodServiceSpy.listMoods.mockImplementation((page = 1, limit = 20) =>
+                of({ results: all.slice((page - 1) * limit, page * limit), total_count: all.length, page }));
+            modeViewStub.setSelectedPersonalityIds(['persona-2']);
+
+            const fixture = TestBed.createComponent(MoodListComponent);
+            fixture.detectChanges();
+
+            expect(fixture.componentInstance.vm.moods()).toHaveLength(101);
+            expect(fixture.componentInstance.vm.visibleMoods().map(m => m.id)).toEqual(['mode-100']);
+        });
+
+        it('says a failed load failed, and loads again on retry', () => {
+            moodServiceSpy.listMoods.mockReturnValueOnce(throwError(() => new Error('offline')));
+            modeViewStub.selectAllAssociations();
+            const fixture = TestBed.createComponent(MoodListComponent);
+            fixture.detectChanges();
+            expect(text(fixture)).toContain('Could not load modes.');
+            expect(text(fixture)).not.toContain('match the current filters');
+
+            const retry = Array.from<HTMLButtonElement>(fixture.nativeElement.querySelectorAll('button')).find(b => b.textContent?.trim() === 'Try again');
+            retry!.click();
+            fixture.detectChanges();
+            expect(text(fixture)).not.toContain('Could not load modes.');
+            expect(fixture.componentInstance.vm.moods()).toHaveLength(2);
+        });
+
+        it('drops an older load when a newer one starts', () => {
+            const older = new Subject<any>();
+            moodServiceSpy.listMoods.mockReturnValueOnce(older);
+            const fixture = TestBed.createComponent(MoodListComponent);
+            fixture.detectChanges();
+
+            fixture.componentInstance.vm.loadMoods();
+            older.next({ results: [mode(9)], total_count: 1, page: 1 });
+            expect(fixture.componentInstance.vm.moods().map(m => m.id)).toEqual(['mode-1', 'mode-2']);
+        });
+
+        it('loads again when a mode is created while the list is loading', () => {
+            const older = new Subject<any>();
+            moodServiceSpy.listMoods.mockReturnValueOnce(older);
+            const fixture = TestBed.createComponent(MoodListComponent);
+            fixture.detectChanges();
+            const vm = fixture.componentInstance.vm;
+            vm.openCreateModeModal();
+            vm.setFormName('New');
+            moodServiceSpy.listMoods.mockReturnValueOnce(of({ results: [mode(3), mode(1)], total_count: 2, page: 1 }));
+            vm.saveEditMood();
+            older.next({ results: [mode(1)], total_count: 1, page: 1 });
+
+            expect(vm.moods().map(m => m.id)).toEqual(['mode-3', 'mode-1']);
+        });
     });
 
     it('opens create modal when sidebar requests create mode', () => {

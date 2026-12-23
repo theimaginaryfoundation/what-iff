@@ -52,7 +52,7 @@ A restore is saved as a new change, so you can undo the undo the same way. The C
 
 ### Portrait
 
-The portrait is the picture on the personality's card. To change it, open the quick editor and use **Upload photo** or **Select from gallery**, then drag the circle in **Thumbnail preview** to frame the face.
+The portrait is the picture on the personality's card. To change it, open the quick editor and use **Upload photo** or **Select from gallery** (newest images first; **Load more** shows older ones), then drag the circle in **Thumbnail preview** to frame the face.
 
 ### Scratchpad
 
