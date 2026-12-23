@@ -3,6 +3,7 @@
 ## Role
 
 Application **repository layer** over Ent: CRUD, ownership checks, pagination, vector search, quotas, and encrypted token storage for MCP and other secrets.
+A write that links a row to an id from a request checks first that the id is the user's (`ensureUserOwnsPersonality`, `ensureUserOwnsFiles`, `ensureUserOwnsImage`, `validateUserOwnsRitualIDs`, `validateUserOwnsMCPServerIDs`); `owner_links_test.go` covers them.
 
 ## Responsibilities
 

@@ -55,6 +55,7 @@
 - **Error details:** `RespondWithErrorDetails` is `RespondWithError` plus `models.ErrorResponse.Details`, for a specific code whose contract includes structured details; the envelope is still built only in `httpresponse.go`.
 - **Missing provider key:** `RespondIfProviderNotConfigured` answers an error caused by `providerkeys.NotConfiguredError` with 409, code `provider_not_configured` and `details.provider`, and reports whether it did; handlers call it before their generic failure response.
 - **Moderation refusals (ADR 0x055):** `RespondIfModerationRefused` answers a turn refused by the deployment's content moderation with 451 `content_blocked` and `models.ContentBlockedDetails`, or 503 `moderation_unavailable`, and reports whether it did.
+- **Message links:** `RespondIfMessageLinkMissing` answers 400 when a sent message names a file or skill the account does not have, and reports whether it did.
 - **Background work that can't run:** `RespondIfUtilityRoleUnavailable` does the same for `models.UtilityRoleUnavailableError`: 409, code `utility_model_not_set`, `utility_role_off` or `utility_model_unavailable`, and `details.role`.
 
 ## Testing

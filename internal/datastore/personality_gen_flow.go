@@ -190,6 +190,15 @@ func (d *Datastore) UpdateFlow(ctx context.Context, userID uuid.UUID, flowID uui
 		return nil, err
 	}
 
+	if req.ReferenceImageID != nil {
+		if err := ensureUserOwnsImage(ctx, tx, userID, *req.ReferenceImageID); err != nil {
+			if rerr := tx.Rollback(); rerr != nil {
+				d.logger.Error(i18n.T("tx.rollback_failed"), zap.Error(rerr))
+			}
+			return nil, err
+		}
+	}
+
 	mutation := tx.PersonalityGenFlow.UpdateOneID(flowID).
 		SetCurrentStep(req.CurrentStep).
 		SetAnswers(req.Answers).
