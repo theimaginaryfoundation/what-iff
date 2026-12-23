@@ -456,6 +456,9 @@ Subpackages: `provider/` (model context & SDK mapping), `tools/` (per-tool imple
   **`checkpointArchivalContext`** appends the just-completed assistant reply before cloning (inference `ModelContext` predates that turn; OpenAI gets it via `PreviousResponseID`).
   The summarizer uses the **pristine** original `ModelContext` plus explicit `AssistantReply` through unified `summarizeConversationForCheckpoint` (the memory-role utility model, same prompt as OpenAI); it must not reuse the scratchpad clone.
   OpenAI summarizer threads off assistant `ResponseID`; Claude has no OpenAI thread ID.
+- **Checkpoint memory merge confidence:** the merge pass sees each candidate's confidence, and `resolveGroupConfidence` (`memory_merge_infer.go`) keeps the highest in each group, because repetition is corroboration.
+  An answer below that highest is taken as the model finding the members disagree, and is passed to the datastore as `ConfidenceLowered`.
+  A stored memory known only from the `MemoryRefs` snapshot has no known confidence; it is left out rather than assumed medium.
 - **Checkpoint memory merge embeddings:** `planFoldGroup` (`memory_merge_infer.go`) sets `NeedsEmbedding` when there is no survivor or when the canonical content differs from the survivor's, and `applyMemoryCompactionPlan` (`memory.go`) embeds the canonical content before `PersistMemoryMergeGroup`.
   The datastore then decides whether the survivor is rewritten (never when starred).
   Candidates carry `Starred` from the turn's loaded memories, so the planner skips that embedding for a survivor it can see is starred.

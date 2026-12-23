@@ -31,22 +31,13 @@ func (c CollapsedExtractedMemory) Origin() models.MemoryOrigin {
 	return models.MemoryOrigin{Provenance: c.Provenance.OrDefault(), Speaker: c.Speaker, Platform: c.Platform}
 }
 
-var memoryConfidenceRank = map[models.MemoryConfidence]int{
-	models.MemoryConfidenceLow:    0,
-	models.MemoryConfidenceMedium: 1,
-	models.MemoryConfidenceHigh:   2,
-}
-
-func isConfidenceLower(a, b models.MemoryConfidence) bool {
-	return memoryConfidenceRank[a] < memoryConfidenceRank[b]
-}
-
 func collapseKey(content, scope string) string {
 	return NormalizeContentForDedupe(content) + "\x00" + scope
 }
 
 // CollapseExtractedMemories folds duplicate rows from one extraction pass.
-// Duplicates are matched on normalized content + scope; confidence keeps the lowest rank.
+// Duplicates are matched on normalized content + scope; the highest confidence is
+// kept, as in every other fold.
 func CollapseExtractedMemories(mems []models.ExtractedMemory) []CollapsedExtractedMemory {
 	normalized := NormalizeExtractedMemories(mems, 0)
 	if len(normalized) == 0 {
@@ -76,7 +67,7 @@ func CollapseExtractedMemories(mems []models.ExtractedMemory) []CollapsedExtract
 		if !strings.EqualFold(existing.Speaker, item.Speaker) {
 			existing.Speaker = "" // duplicates from different speakers: no one speaker stands for it
 		}
-		if isConfidenceLower(item.Confidence, existing.Confidence) {
+		if item.Confidence.Float() > existing.Confidence.Float() {
 			existing.Confidence = item.Confidence
 		}
 		byKey[key] = existing

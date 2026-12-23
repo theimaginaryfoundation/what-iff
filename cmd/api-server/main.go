@@ -211,6 +211,11 @@ func init() {
 		if _, err := database.BackfillFileOrigins(context.Background(), sqlDB, logger); err != nil {
 			logger.Fatal("Failed to carry agent_authored into file origins", zap.Error(err))
 		}
+		// Memories agents saved while the save left confidence unset hold 0. Nothing depends on the
+		// repair, so a failure is retried on the next start rather than stopping this one.
+		if _, err := database.BackfillMemoryConfidence(context.Background(), client, logger); err != nil {
+			logger.Error("Failed to repair memories saved without a confidence", zap.Error(err))
+		}
 
 		if destructiveMigration {
 			logger.Warn("Running destructive database migration options (drop column/index) because DESTRUCTIVE_MIGRATION=true")

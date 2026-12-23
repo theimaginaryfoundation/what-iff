@@ -270,9 +270,13 @@ Application **repository layer** over Ent: CRUD, ownership checks, pagination, v
   An explicit `PinnedPersonalityID` on `CreateMemory` wins; folds and links never repin existing memories, and toggling the setting never repins old ones.
 - **Memory folds (`memory_merge.go`):** a `fold_live` into an existing survivor adopts the merger's canonical content and re-embeds the survivor in the same transaction, using the embedding the caller passes to `PersistMemoryMergeGroup` (the datastore never calls the embedding API).
   The survivor row is locked for the transaction (`lockRowsForUpdate`: `FOR UPDATE` on Postgres only, since SQLite rejects it) so a concurrent edit or star is not overwritten.
+  `lockFoldGroupTx` first locks the survivor and the members to absorb in ID order, for folds and their undo, so two of them over the same memories cannot deadlock.
   A survivor that had no embedding gets one keyed by its memory ID with an on-conflict upsert, so a racing writer cannot leave two rows.
   A survivor that already has more than one embedding row (a data bug) fails the fold or undo with `errDuplicateMemoryEmbedding` and rolls back, rather than snapshotting one row while overwriting all of them.
   `decideSurvivorRewrite` is the rule: no rewrite when the content only differs in case/whitespace, when the survivor is **starred** (the user's "keep this" signal), or when no embedding was supplied.
+  The survivor takes the highest confidence in its group (its own, the absorbed rows' and the group's), because repetition is corroboration; `ConfidenceLowered` on the group is the one exception, set when the merge pass found its members disagreeing.
+  An empty group confidence is unknown and changes nothing.
+  Undo restores the survivor's prior confidence, except a 0 recorded while saves left it unset, which becomes the default.
   Absorbed memories are set inactive but keep their embeddings; recall only searches `status=active`, so they are invisible until an undo reactivates them.
   A starred memory is never absorbed: `lockAbsorbableMemoriesTx` locks the members to absorb and leaves the starred ones active and out of the fold's count, origin and event, so a star added after the merge was planned counts.
   When only starred members were left to absorb and there is no new one, nothing is written.
@@ -281,6 +285,8 @@ Application **repository layer** over Ent: CRUD, ownership checks, pagination, v
   Undo never retires a starred memory, even one the snapshot recorded as inactive.
   Legacy events (snapshot `Version` 0) take the absorbed set from `source_members` in the survivor's scope (the old fold never absorbed cross-scope members), reactivating only rows still inactive.
   Their embeddings were hard-deleted by the old fold, so undo logs that they need a re-embed backfill.
+- **Memory confidence is never 0:** requests take low, medium or high (0.3, 0.6, 0.9), so `CreateMemory` reads 0 as "not set" and stores the default.
+  `UpdateMemory` leaves the stored value alone unless the patch names one.
 - **Agent memory archive (`memory_archive.go`, ADR 0x036):** `ArchiveMemory` is the `archive_memory` tool's write, and it archives exactly as a merge retires a memory: the row, content and embedding stay and the status becomes inactive; nothing is deleted.
   Under a row lock it also sets `archived_at` and the archiving personality and conversation, and writes an `archive` merge event carrying them and the reason in the snapshot (`MemoryMergeEvent.Archival`).
   It refuses (`ErrMemoryNotArchivable`, text meant for the model) a memory already inactive (archived by an agent, the user or a merge), a checkpoint summary, a starred memory, or a reason over 500 characters; which memories a conversation may see is the tool's check.
