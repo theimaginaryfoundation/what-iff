@@ -98,6 +98,8 @@ WhatIff exposes most of the context behind each reply, so you can inspect what t
 
 These panels are worth opening on your first few threads. They make it much easier to debug odd replies, understand continuity behavior, and decide when to start a fresh thread versus continuing an existing one.
 
+> **Bookmark tip:** opening WhatIff by its plain address continues your most recent thread. To bookmark that, save the address with `/chat/latest` at the end. A bookmark made inside a thread always opens that one thread. (Sandboxed threads are passed over, so a busy Discord channel doesn't take the spot.)
+
 ![Conversation summary panel showing thread state](images/getting-started/getting-started-9.png)
 *The summary bar shows a rolling snapshot of the current thread.*
 
