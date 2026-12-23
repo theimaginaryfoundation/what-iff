@@ -33,6 +33,10 @@ The microphone button sits in the message box, just before **Send**.
 
 The first time, your browser will ask to use the microphone. If you said no, you'll see "Allow the microphone to dictate." Allow it in your browser's site settings and try again.
 
+<!-- slot: hands-free -->
+Use the microphone button or the hold-to-talk shortcut to start dictation.
+<!-- /slot -->
+
 ## <a id="voices"></a>Give Your Personality a Voice
 
 Replies can only be read aloud once a personality has a voice. To give it one:
