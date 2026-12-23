@@ -15,8 +15,9 @@ on:
   # Chromium viewports. Add the `e2e-full` label to a PR to
   # get the mobile projects for the functional suite on that PR too,
   # without waiting for the nightly. `labeled` is in the trigger list for
-  # exactly that; the job guard below keeps every *other* label from
-  # re-running the suite for no reason.
+  # exactly that. Every *other* label (`qa-ready`, say) still starts a run,
+  # because a trigger cannot filter by label name, but that run does nothing:
+  # it gets its own concurrency group and every job in it is skipped.
   pull_request:
     types: [opened, synchronize, reopened, labeled]
     branches: [main]
@@ -72,8 +73,15 @@ permissions:
 # later run does not make an earlier answer redundant. Grouping by PR number
 # (falling back to the ref) also keeps the main-branch runs in their own
 # group, so a merge cannot cancel the PR run behind it or vice versa.
+#
+# A run started by a label other than `e2e-full` gets a group of its own (its
+# run id). It tests nothing, so it supersedes nothing: in the PR's group it
+# would cancel the real run in progress and leave the commit without results.
+# Adding `e2e-full` stays in the PR's group, since that run does replace the
+# desktop-only one. The `&&` side is a non-empty string, as PROJECTS below
+# explains it has to be.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: ${{ github.workflow }}-${{ (github.event.action == 'labeled' && github.event.label.name != 'e2e-full') && format('ignored-label-{0}', github.run_id) || github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -95,6 +103,19 @@ env:
   # step deliberately passes no --project filter at all — see the comment
   # there before adding one.
 
+# A `labeled` event fires for *any* label, so every job carries the same guard:
+#
+#   github.event.action != 'labeled' || github.event.label.name == 'e2e-full'
+#
+# opened/synchronize/reopened and the non-PR triggers always proceed. It is on
+# every job, not just the test jobs, so that an ignored label costs no runner
+# time and `merge` cannot replace the PR's results comment with "No results".
+# The expression is repeated because a job-level `if` cannot read `env`.
+#
+# The job names carry it too. A skipped job still reports a check on the head
+# commit, and GitHub counts a skipped check as passing. Under the real job's
+# name, the newer skip could stand in for a failed or cancelled check from the
+# real run, so an ignored label's jobs must report under some other name.
 jobs:
   # Did this run touch the frontend? The visual specs compare committed PNGs
   # of rendered Angular screens, so only a frontend change can legitimately
@@ -110,7 +131,8 @@ jobs:
   # the null SHA, an API call that errors — reports `true` and runs the visual
   # specs. A missed visual regression is worse than a wasted couple of minutes.
   changes:
-    name: detect frontend changes
+    name: ${{ (github.event.action != 'labeled' || github.event.label.name == 'e2e-full') && 'detect frontend changes' || 'detect frontend changes (ignored label)' }}
+    if: ${{ github.event.action != 'labeled' || github.event.label.name == 'e2e-full' }}
     runs-on: ubuntu-latest
     outputs:
       frontend: ${{ steps.f.outputs.frontend }}
@@ -179,7 +201,8 @@ jobs:
   # expected to hit this guard until that label is added, not a sign of a
   # broken build.
   version:
-    name: resolve CI image
+    name: ${{ (github.event.action != 'labeled' || github.event.label.name == 'e2e-full') && 'resolve CI image' || 'resolve CI image (ignored label)' }}
+    if: ${{ github.event.action != 'labeled' || github.event.label.name == 'e2e-full' }}
     runs-on: ubuntu-latest
     outputs:
       image: ${{ steps.v.outputs.image }}
@@ -198,7 +221,8 @@ jobs:
   # in, so it's compatible) and hands it to every shard as a download instead
   # of each of the 5 matrix entries independently running `go build`.
   build-api:
-    name: build API binary
+    name: ${{ (github.event.action != 'labeled' || github.event.label.name == 'e2e-full') && 'build API binary' || 'build API binary (ignored label)' }}
+    if: ${{ github.event.action != 'labeled' || github.event.label.name == 'e2e-full' }}
     needs: [version]
     runs-on: ubuntu-latest
     container:
@@ -234,11 +258,10 @@ jobs:
 
   test:
     # NOTE the ternary shape here, for the reason spelled out on PROJECTS
-    # above: the non-empty value has to sit on the `&&` side.
+    # above: the non-empty value has to sit on the `&&` side. No label guard is
+    # needed in this one: a skipped matrix job is never expanded, so it reports
+    # this expression's text as its name and cannot match a real shard's.
     name: ${{ matrix.visual && 'visual' || format('shard {0}/4', matrix.shard) }}
-    # A `labeled` event fires for *any* label. Only re-run the suite when the
-    # label added was the one that changes what runs; opened/synchronize/
-    # reopened and the non-PR triggers always proceed.
     if: ${{ github.event.action != 'labeled' || github.event.label.name == 'e2e-full' }}
     needs: [changes, version, build-api]
     runs-on: ubuntu-latest
@@ -593,7 +616,7 @@ jobs:
         run: tail -100 /tmp/api.log
 
   api:
-    name: api suite
+    name: ${{ (github.event.action != 'labeled' || github.event.label.name == 'e2e-full') && 'api suite' || 'api suite (ignored label)' }}
     if: ${{ github.event.action != 'labeled' || github.event.label.name == 'e2e-full' }}
     # The API binary build-api makes for the shards (the same `go build -cover`
     # this job used to repeat), so this job needs no Go.
@@ -739,8 +762,10 @@ jobs:
         run: tail -100 /tmp/api.log
 
   merge:
-    name: merge reports
-    if: ${{ !cancelled() }}
+    name: ${{ (github.event.action != 'labeled' || github.event.label.name == 'e2e-full') && 'merge reports' || 'merge reports (ignored label)' }}
+    # `!cancelled()` so failed shards still get merged and reported. It also
+    # runs this job when `test` was skipped, hence the label guard beside it.
+    if: ${{ !cancelled() && (github.event.action != 'labeled' || github.event.label.name == 'e2e-full') }}
     needs: [changes, version, test, api]
     runs-on: ubuntu-latest
     permissions:
@@ -794,9 +819,9 @@ jobs:
       # they are different coverage *sources* per codecov.yml, even though
       # both come out of this workflow. The only legitimate absence of a
       # gocov-1/2/visual artifact is the whole `test` job having been skipped
-      # outright (the labeled-event guard above, an unrelated label on the
-      # PR) — that is a distinct, job-level skip, not a per-shard one, and is
-      # tolerated explicitly below rather than silently.
+      # outright, because a job it needs failed (an ignored label skips this
+      # job as well) — that is a distinct, job-level skip, not a per-shard one,
+      # and is tolerated explicitly below rather than silently.
       - name: Download raw Go coverage
         uses: actions/download-artifact@v8
         with:
@@ -829,7 +854,7 @@ jobs:
           fi
           if [ -n "$missing" ]; then
             if [ "${{ needs.test.result }}" = "skipped" ]; then
-              echo "test job was skipped entirely (unrelated label event) — nothing to merge"
+              echo "test job was skipped entirely (a job it needs failed) — nothing to merge"
               echo "merged=false" >> "$GITHUB_OUTPUT"
               exit 0
             fi
@@ -866,7 +891,7 @@ jobs:
           mkdir -p coverage merged-gocov-api
           if [ ! -d gocov/gocov-api ]; then
             if [ "${{ needs.api.result }}" = "skipped" ]; then
-              echo "api job was skipped entirely (unrelated label event) — nothing to merge"
+              echo "api job was skipped entirely (a job it needs failed) — nothing to merge"
               echo "merged=false" >> "$GITHUB_OUTPUT"
               exit 0
             fi
@@ -928,7 +953,7 @@ jobs:
           done
           if [ -n "$missing" ]; then
             if [ "${{ needs.test.result }}" = "skipped" ]; then
-              echo "test job was skipped entirely (unrelated label event) — nothing to merge"
+              echo "test job was skipped entirely (a job it needs failed) — nothing to merge"
               echo "merged=false" >> "$GITHUB_OUTPUT"
               exit 0
             fi
