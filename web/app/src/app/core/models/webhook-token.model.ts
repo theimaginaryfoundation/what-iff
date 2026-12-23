@@ -17,28 +17,28 @@ export const WEBHOOK_SCOPE_OPTIONS: readonly WebhookScopeOption[] = [
   {
     scope: 'messages:write',
     label: 'Post messages',
-    description: 'Post messages into your threads and trigger replies.'
+    description: 'Post messages into your threads and trigger replies.',
   },
   {
     scope: 'chat:read',
     label: 'Read threads',
-    description: 'Read your threads, messages, job status and persona names. Never system prompts or memories.'
+    description: 'Read your threads, messages, job status and persona names. Never system prompts or memories.',
   },
   {
     scope: 'mcp:read',
     label: 'MCP: read',
-    description: 'Let an outside agent search your memories, entity pages, files and threads, and read personality prompts.'
+    description: 'Let an outside agent search your memories, entity pages, files and threads, and read personality prompts.',
   },
   {
     scope: 'mcp:write',
     label: 'MCP: write',
-    description: 'Let an outside agent save and archive memories, and change entity pages, scratchpads and files.'
+    description: 'Let an outside agent save and archive memories, and change entity pages, scratchpads and files.',
   },
   {
     scope: 'mcp:jobs',
     label: 'MCP: schedule jobs',
-    description: 'Let an outside agent create and change scheduled jobs. Jobs use credits when they run.'
-  }
+    description: 'Let an outside agent create and change scheduled jobs. Jobs use credits when they run.',
+  },
 ];
 
 export interface WebhookToken {

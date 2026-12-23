@@ -1,15 +1,7 @@
-import {
-  ChangeDetectionStrategy,
-  Component,
-  input,
-  output,
-} from '@angular/core';
+import { ChangeDetectionStrategy, Component, input, output } from '@angular/core';
 
 import { Personality } from '../../../core/models/personality.model';
-import {
-  PersonalityCardAction,
-  PersonalityCardComponent,
-} from './personality-card.component';
+import { PersonalityCardAction, PersonalityCardComponent } from './personality-card.component';
 
 export interface PersonalityCardActionEvent {
   action: PersonalityCardAction;
@@ -27,11 +19,7 @@ export interface PersonalityCardActionEvent {
   standalone: true,
   imports: [PersonalityCardComponent],
   template: `
-    <div
-      class="personality-card-grid grid gap-4"
-      style="grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));"
-      role="list"
-    >
+    <div class="personality-card-grid grid gap-4" style="grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));" role="list">
       @for (personality of personalities(); track personality.id) {
         <div role="listitem" class="personality-card-grid__cell">
           <app-personality-card

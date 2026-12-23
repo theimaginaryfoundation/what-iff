@@ -16,6 +16,8 @@ export interface Memory {
   provenance?: MemoryProvenance;
   /** For an external memory, the relay display name it came from, when known (unverified). */
   source_speaker?: string | null;
+  /** For an external memory, the relay platform it came from, when known (not for memories saved before it was recorded). */
+  source_platform?: 'Discord' | 'Buzz' | 'Slack' | null;
   // Stored confidence is a float in [0,1] (LLM buckets map to anchors 0.3/0.6/0.9; other signals
   // can refine it). Create/patch still accept the coarse buckets below.
   confidence: number;
@@ -242,7 +244,7 @@ export interface CompactionEvent {
 
 /** Self-notes log of one checkpoint's memory extraction: an audit receipt, never a memory. */
 export interface ExtractionLog {
-  /** loop: the bounded tool loop; single: the one-shot extraction, run when the loop could not start. */
+  /** loop: the bounded tool loop; single: the one-shot extraction (the loop is off, or could not start). */
   mode: 'loop' | 'single';
   /** running on a finished checkpoint means the loop died part way. */
   status: 'running' | 'done' | 'capped' | 'failed';
@@ -257,13 +259,17 @@ export interface ExtractionLog {
 }
 
 export interface ExtractionLogEntry {
+  /** 0 for a page entry, which belongs to no round. */
   round: number;
-  /** tool entries are recorded by the loop; the others are the model's own notes. */
-  kind: 'tool' | 'intent' | 'skip' | 'note';
+  /** tool entries are recorded by the loop, page entries when a memory is filed; the others are the model's own notes. */
+  kind: 'tool' | 'intent' | 'skip' | 'note' | 'page';
   tool?: string;
   summary: string;
   memory_ids?: string[];
   before?: string;
+  /** For a page entry: the entity page's name and what happened to it. */
+  page?: string;
+  page_action?: 'created' | 'appended' | 'unchanged' | 'skipped';
   error?: string;
 }
 

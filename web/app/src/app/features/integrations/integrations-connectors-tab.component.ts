@@ -1,4 +1,4 @@
-import { Component, OnInit, computed, effect, inject, signal, ChangeDetectionStrategy } from '@angular/core';
+import { Component, ElementRef, OnInit, computed, effect, inject, signal, viewChild, ChangeDetectionStrategy } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { TooltipDirective } from '../../shared/ui/tooltip/tooltip.directive';
@@ -14,7 +14,7 @@ import {
   TestMCPServerConnectionRequest,
   TestMCPServerConnectionResponse,
   MCPServerOAuthDiscovery,
-  MCPUnattendedWrites
+  MCPUnattendedWrites,
 } from '../../core/models/mcp-server.model';
 import { apiErrorMessage, hasErrorCode } from '../../core/utils/api-error.helpers';
 import { Ritual } from '../../core/models/ritual.model';
@@ -30,21 +30,33 @@ import {
   MAX_CUSTOM_HEADERS,
   customHeadersError,
   customHeadersPayload,
-  rowsFromSavedNames
+  rowsFromSavedNames,
 } from './custom-headers.helpers';
 
 @Component({
   selector: 'app-integrations-connectors-tab',
   standalone: true,
-  imports: [ButtonComponent, CheckboxComponent, IconButtonComponent, TrashIconComponent, CommonModule, FormsModule, HelpHintComponent, TooltipDirective, EntityMarketplaceOutletComponent, MarketplaceBrowseLinkComponent],
+  imports: [
+    ButtonComponent,
+    CheckboxComponent,
+    IconButtonComponent,
+    TrashIconComponent,
+    CommonModule,
+    FormsModule,
+    HelpHintComponent,
+    TooltipDirective,
+    EntityMarketplaceOutletComponent,
+    MarketplaceBrowseLinkComponent,
+  ],
   changeDetection: ChangeDetectionStrategy.Eager,
-  templateUrl: './integrations-connectors-tab.component.html'
+  templateUrl: './integrations-connectors-tab.component.html',
 })
 export class IntegrationsConnectorsTabComponent implements OnInit {
   private confirmationService = inject(ConfirmationService);
   private mcpServerService = inject(MCPServerService);
   private ritualService = inject(RitualService);
   private route = inject(ActivatedRoute);
+  private readonly formHeading = viewChild<ElementRef<HTMLElement>>('formHeading');
 
   isLoading = signal(false);
   isSaving = signal(false);
@@ -109,32 +121,38 @@ export class IntegrationsConnectorsTabComponent implements OnInit {
   customHeadersError = computed(() => customHeadersError(this.formCustomHeaders()));
 
   /** Whether any header row still stands for a saved value, to explain the empty field. */
-  hasSavedCustomHeader = computed(() => this.formCustomHeaders().some((row) => !!row.savedName));
+  hasSavedCustomHeader = computed(() => this.formCustomHeaders().some(row => !!row.savedName));
 
   canSave = computed(() => {
-    return this.fixedArgumentsError() === '' &&
+    return (
+      this.fixedArgumentsError() === '' &&
       this.customHeadersError() === '' &&
       this.formName().trim() !== '' &&
       this.formDescription().trim() !== '' &&
       this.formServerURL().trim() !== '' &&
-      !this.isSaving();
+      !this.isSaving()
+    );
   });
 
   /** An OAuth connector can be tested once it is signed in, with its token. */
   canTestOAuth = computed(() => {
     const editing = this.editingServer();
-    return !!editing && editing.auth_mode === 'oauth' && !!editing.oauth_has_access_token &&
-      this.formServerURL().trim() === editing.server_url;
+    return (
+      !!editing && editing.auth_mode === 'oauth' && !!editing.oauth_has_access_token && this.formServerURL().trim() === editing.server_url
+    );
   });
 
   canTest = computed(() => {
-    return (this.formAuthMode() !== 'oauth' || this.canTestOAuth()) &&
-      this.formServerURL().trim() !== '' && !this.isTesting() && !this.isSaving();
+    return (
+      (this.formAuthMode() !== 'oauth' || this.canTestOAuth()) &&
+      this.formServerURL().trim() !== '' &&
+      !this.isTesting() &&
+      !this.isSaving()
+    );
   });
 
   /** Whether the client ID and secret fields show in automatic setup. */
-  showOwnClientFields = computed(() =>
-    this.formOAuthOwnClient() || this.discovery()?.registration === 'manual');
+  showOwnClientFields = computed(() => this.formOAuthOwnClient() || this.discovery()?.registration === 'manual');
 
   /** Whether the redirect URI shows: someone may have to register it with a provider. */
   showRedirectUri = computed(() => this.formOAuthSetup() === 'manual' || this.showOwnClientFields());
@@ -154,7 +172,7 @@ export class IntegrationsConnectorsTabComponent implements OnInit {
     if (status === 'success' || status === 'error') {
       this.oauthBanner.set({
         success: status === 'success',
-        message: message?.trim() || (status === 'success' ? 'Connector authenticated successfully.' : 'Connector authentication failed.')
+        message: message?.trim() || (status === 'success' ? 'Connector authenticated successfully.' : 'Connector authentication failed.'),
       });
     }
     this.loadServers();
@@ -163,27 +181,29 @@ export class IntegrationsConnectorsTabComponent implements OnInit {
 
   loadRituals(): void {
     this.ritualService.listRituals(1, 200).subscribe({
-      next: (res) => this.rituals.set(res.results),
-      error: () => this.rituals.set([])
+      next: res => this.rituals.set(res.results),
+      error: () => this.rituals.set([]),
     });
   }
 
   loadServers(): void {
     this.isLoading.set(true);
-    this.mcpServerService.listMCPServers(this.currentPage(), this.pageSize(), {
-      search: this.search().trim() || undefined
-    }).subscribe({
-      next: (response) => {
-        this.servers.set(response.results || []);
-        this.totalCount.set(response.total_count || 0);
-        this.isLoading.set(false);
-      },
-      error: () => {
-        this.isLoading.set(false);
-        this.servers.set([]);
-        this.totalCount.set(0);
-      }
-    });
+    this.mcpServerService
+      .listMCPServers(this.currentPage(), this.pageSize(), {
+        search: this.search().trim() || undefined,
+      })
+      .subscribe({
+        next: response => {
+          this.servers.set(response.results || []);
+          this.totalCount.set(response.total_count || 0);
+          this.isLoading.set(false);
+        },
+        error: () => {
+          this.isLoading.set(false);
+          this.servers.set([]);
+          this.totalCount.set(0);
+        },
+      });
   }
 
   onSearch(): void {
@@ -231,23 +251,23 @@ export class IntegrationsConnectorsTabComponent implements OnInit {
 
   addCustomHeader(): void {
     if (this.formCustomHeaders().length >= MAX_CUSTOM_HEADERS) return;
-    this.formCustomHeaders.update((rows) => [...rows, { name: '', value: '' }]);
+    this.formCustomHeaders.update(rows => [...rows, { name: '', value: '' }]);
     this.onFormValueChange();
   }
 
   removeCustomHeader(index: number): void {
-    this.formCustomHeaders.update((rows) => rows.filter((_, i) => i !== index));
+    this.formCustomHeaders.update(rows => rows.filter((_, i) => i !== index));
     this.onFormValueChange();
   }
 
   updateCustomHeader(index: number, field: 'name' | 'value', text: string): void {
-    this.formCustomHeaders.update((rows) => rows.map((row, i) => (i === index ? { ...row, [field]: text } : row)));
+    this.formCustomHeaders.update(rows => rows.map((row, i) => (i === index ? { ...row, [field]: text } : row)));
     this.onFormValueChange();
   }
 
   startEdit(server: MCPServer): void {
     this.mcpServerService.getMCPServer(server.id).subscribe({
-      next: (full) => {
+      next: full => {
         this.editingServer.set(full);
         this.formName.set(full.name);
         this.formDescription.set(full.description);
@@ -269,6 +289,7 @@ export class IntegrationsConnectorsTabComponent implements OnInit {
         this.setConnectorSettingsFor(full);
         this.selectedRitualIds.set(full.ritual_ids ? [...full.ritual_ids] : []);
         this.clearTestResult();
+        this.revealForm();
       },
       error: () => {
         this.editingServer.set(server);
@@ -292,8 +313,24 @@ export class IntegrationsConnectorsTabComponent implements OnInit {
         this.setConnectorSettingsFor(server);
         this.selectedRitualIds.set(server.ritual_ids ? [...server.ritual_ids] : []);
         this.clearTestResult();
-      }
+        this.revealForm();
+      },
     });
+  }
+
+  /**
+   * Brings the form into view and moves focus to its heading. On a narrow screen the form is below
+   * the list, so without this a tap on Edit changes nothing the person can see (#664).
+   */
+  private revealForm(): void {
+    const heading = this.formHeading()?.nativeElement;
+    if (!heading) return;
+    const { top, bottom } = heading.getBoundingClientRect();
+    if (top < 0 || bottom > window.innerHeight) {
+      const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+      heading.scrollIntoView?.({ block: 'start', behavior: reduceMotion ? 'auto' : 'smooth' });
+    }
+    heading.focus({ preventScroll: true });
   }
 
   isRitualSelected(ritualId: string): boolean {
@@ -331,12 +368,12 @@ export class IntegrationsConnectorsTabComponent implements OnInit {
   loadOAuthRedirectUri(): void {
     this.oauthRedirectUriState.set('loading');
     this.mcpServerService.getOAuthConfig().subscribe({
-      next: (config) => {
+      next: config => {
         const uri = config?.redirect_uri?.trim();
         this.oauthRedirectUri.set(uri || null);
         this.oauthRedirectUriState.set(uri ? 'loaded' : 'error');
       },
-      error: () => this.oauthRedirectUriState.set('error')
+      error: () => this.oauthRedirectUriState.set('error'),
     });
   }
 
@@ -350,7 +387,7 @@ export class IntegrationsConnectorsTabComponent implements OnInit {
     } catch {
       await this.confirmationService.alert({
         message: 'Unable to copy automatically. Please select the redirect URI and copy it manually.',
-        type: 'warning'
+        type: 'warning',
       });
     }
   }
@@ -382,18 +419,18 @@ export class IntegrationsConnectorsTabComponent implements OnInit {
     this.discoveryError.set('');
     this.discovery.set(null);
     this.mcpServerService.discoverOAuth(url).subscribe({
-      next: (d) => {
+      next: d => {
         this.discovery.set(d);
         this.discoveryState.set('found');
       },
-      error: (err) => {
+      error: err => {
         if (hasErrorCode(err, 'mcp_oauth_not_required')) {
           this.discoveryState.set('not_required');
         } else {
           this.discoveryState.set('failed');
         }
         this.discoveryError.set(apiErrorMessage(err, "Couldn't read this server's sign-in settings."));
-      }
+      },
     });
   }
 
@@ -422,18 +459,18 @@ export class IntegrationsConnectorsTabComponent implements OnInit {
     const payload = this.buildTestPayload();
 
     this.mcpServerService.testMCPServerConnection(payload).subscribe({
-      next: (result) => {
+      next: result => {
         this.isTesting.set(false);
         this.testResult.set(result);
       },
-      error: (error) => {
+      error: error => {
         this.isTesting.set(false);
         this.testResult.set({
           pass: false,
           tool_count: 0,
-          message: error?.message || 'Connection test failed.'
+          message: error?.message || 'Connection test failed.',
         });
-      }
+      },
     });
   }
 
@@ -457,14 +494,16 @@ export class IntegrationsConnectorsTabComponent implements OnInit {
             views_disabled: !this.formViewsEnabled(),
             custom_headers: customHeadersPayload(this.formCustomHeaders()),
             ritual_ids: [...this.selectedRitualIds()],
-            ...(this.autoOAuthOnUpdate(editing) ? this.autoOAuthFields() : {
-              oauth_auth_url: this.formOAuthAuthURL().trim() || undefined,
-              oauth_token_url: this.formOAuthTokenURL().trim() || undefined,
-              oauth_client_id: this.formOAuthClientID().trim() || undefined,
-              oauth_client_secret: this.formClearOAuthClientSecret() ? null : (this.formOAuthClientSecret().trim() || undefined),
-              oauth_scopes: this.formOAuthScopes().trim() === '' ? [] : this.formOAuthScopes().trim().split(/\s+/),
-              oauth_pkce_policy: this.formOAuthPKCEPolicy()
-            })
+            ...(this.autoOAuthOnUpdate(editing)
+              ? this.autoOAuthFields()
+              : {
+                  oauth_auth_url: this.formOAuthAuthURL().trim() || undefined,
+                  oauth_token_url: this.formOAuthTokenURL().trim() || undefined,
+                  oauth_client_id: this.formOAuthClientID().trim() || undefined,
+                  oauth_client_secret: this.formClearOAuthClientSecret() ? null : this.formOAuthClientSecret().trim() || undefined,
+                  oauth_scopes: this.formOAuthScopes().trim() === '' ? [] : this.formOAuthScopes().trim().split(/\s+/),
+                  oauth_pkce_policy: this.formOAuthPKCEPolicy(),
+                }),
           };
           return this.mcpServerService.updateMCPServer(editing.id, payload);
         })()
@@ -482,14 +521,16 @@ export class IntegrationsConnectorsTabComponent implements OnInit {
             ...(this.formUnattendedWrites() !== 'allow' ? { unattended_writes: this.formUnattendedWrites() } : {}),
             ...(!this.formViewsEnabled() ? { views_disabled: true } : {}),
             ...(this.formCustomHeaders().length ? { custom_headers: customHeadersPayload(this.formCustomHeaders()) } : {}),
-            ...(this.formAuthMode() === 'oauth' && this.formOAuthSetup() === 'auto' ? this.autoOAuthFields() : {
-              oauth_auth_url: this.formOAuthAuthURL().trim() || undefined,
-              oauth_token_url: this.formOAuthTokenURL().trim() || undefined,
-              oauth_client_id: this.formOAuthClientID().trim() || undefined,
-              oauth_client_secret: this.formOAuthClientSecret().trim() || undefined,
-              oauth_scopes: this.formOAuthScopes().trim() === '' ? [] : this.formOAuthScopes().trim().split(/\s+/),
-              oauth_pkce_policy: this.formOAuthPKCEPolicy()
-            })
+            ...(this.formAuthMode() === 'oauth' && this.formOAuthSetup() === 'auto'
+              ? this.autoOAuthFields()
+              : {
+                  oauth_auth_url: this.formOAuthAuthURL().trim() || undefined,
+                  oauth_token_url: this.formOAuthTokenURL().trim() || undefined,
+                  oauth_client_id: this.formOAuthClientID().trim() || undefined,
+                  oauth_client_secret: this.formOAuthClientSecret().trim() || undefined,
+                  oauth_scopes: this.formOAuthScopes().trim() === '' ? [] : this.formOAuthScopes().trim().split(/\s+/),
+                  oauth_pkce_policy: this.formOAuthPKCEPolicy(),
+                }),
           };
           return this.mcpServerService.createMCPServer(payload);
         })();
@@ -500,13 +541,13 @@ export class IntegrationsConnectorsTabComponent implements OnInit {
         this.startCreate();
         this.loadServers();
       },
-      error: async (error) => {
+      error: async error => {
         this.isSaving.set(false);
         await this.confirmationService.alert({
           message: error?.message || 'Failed to save connector.',
-          type: 'danger'
+          type: 'danger',
         });
-      }
+      },
     });
   }
 
@@ -516,7 +557,7 @@ export class IntegrationsConnectorsTabComponent implements OnInit {
       message: `Delete "${server.name}"? This cannot be undone.`,
       type: 'danger',
       confirmText: 'Delete',
-      cancelText: 'Cancel'
+      cancelText: 'Cancel',
     });
     if (!confirmed) return;
 
@@ -524,12 +565,12 @@ export class IntegrationsConnectorsTabComponent implements OnInit {
       next: () => {
         this.loadServers();
       },
-      error: async (error) => {
+      error: async error => {
         await this.confirmationService.alert({
           message: error?.message || 'Failed to delete connector.',
-          type: 'danger'
+          type: 'danger',
         });
-      }
+      },
     });
   }
 
@@ -552,17 +593,17 @@ export class IntegrationsConnectorsTabComponent implements OnInit {
   authenticate(server: MCPServer): void {
     if ((server.auth_mode || 'header') !== 'oauth') return;
     this.mcpServerService.startOAuth(server.id, { redirect_after: window.location.href }).subscribe({
-      next: (res) => {
+      next: res => {
         if (res.authorization_url) {
           window.location.href = res.authorization_url;
         }
       },
-      error: async (error) => {
+      error: async error => {
         await this.confirmationService.alert({
           message: error?.message || 'Failed to start connector authentication.',
-          type: 'danger'
+          type: 'danger',
         });
-      }
+      },
     });
   }
 
@@ -595,9 +636,13 @@ export class IntegrationsConnectorsTabComponent implements OnInit {
    */
   private autoOAuthOnUpdate(editing: MCPServer): boolean {
     if (this.formAuthMode() !== 'oauth' || this.formOAuthSetup() !== 'auto') return false;
-    return editing.auth_mode !== 'oauth' || !editing.oauth_issuer ||
-      this.formServerURL().trim() !== editing.server_url || this.discoveryState() === 'found' ||
-      this.formOAuthOwnClient() !== (editing.oauth_client_registration === 'manual');
+    return (
+      editing.auth_mode !== 'oauth' ||
+      !editing.oauth_issuer ||
+      this.formServerURL().trim() !== editing.server_url ||
+      this.discoveryState() === 'found' ||
+      this.formOAuthOwnClient() !== (editing.oauth_client_registration === 'manual')
+    );
   }
 
   /** The fields an automatic setup sends: just the flag, and the person's own client if any. */
@@ -605,8 +650,8 @@ export class IntegrationsConnectorsTabComponent implements OnInit {
     const own = this.showOwnClientFields();
     return {
       oauth_auto: true,
-      oauth_client_id: own ? (this.formOAuthClientID().trim() || undefined) : undefined,
-      oauth_client_secret: own ? (this.formOAuthClientSecret().trim() || undefined) : undefined
+      oauth_client_id: own ? this.formOAuthClientID().trim() || undefined : undefined,
+      oauth_client_secret: own ? this.formOAuthClientSecret().trim() || undefined : undefined,
     };
   }
 
@@ -614,7 +659,7 @@ export class IntegrationsConnectorsTabComponent implements OnInit {
     const editing = this.editingServer();
     const payload: TestMCPServerConnectionRequest = {
       server_url: this.formServerURL().trim(),
-      auth_mode: this.formAuthMode()
+      auth_mode: this.formAuthMode(),
     };
 
     if (editing) {

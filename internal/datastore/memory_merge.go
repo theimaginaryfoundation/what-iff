@@ -79,7 +79,8 @@ func ensureMemoriesCreatedInChatTx(ctx context.Context, tx *ent.Tx, userID, chat
 
 // PersistMemoryMergeGroup writes one merge grouping using only known memory IDs from
 // thread context (no duplicate scans). When survivorMemoryID is set, that row is
-// updated in place; absorbMemoryIDs are soft-retired when consolidating duplicates.
+// updated in place; absorbMemoryIDs are soft-retired when consolidating duplicates. A starred one is
+// not absorbed, whatever the caller planned: it stays active and is left out of the fold.
 //
 // embeddingVector is an embedding of group.CanonicalContent. With no survivor it embeds the new
 // row. With a survivor it lets the fold adopt the canonical phrasing (see decideSurvivorRewrite);
@@ -160,10 +161,30 @@ func (d *Datastore) PersistMemoryMergeGroup(
 			}
 			return nil, err
 		}
+		absorb, kept, err := lockAbsorbableMemoriesTx(ctx, tx, userID, existing.ID, absorbMemoryIDs)
+		if err != nil {
+			_ = tx.Rollback()
+			return nil, err
+		}
+		if len(kept) > 0 {
+			d.logger.Info("memory fold left starred memories active",
+				zap.Int("starred", len(kept)),
+				zap.String("survivor_memory_id", existing.ID.String()),
+				zap.String("user_id", userID.String()),
+			)
+			if len(absorb) == 0 && mergeOpts.newOrigin == nil {
+				// Only starred memories were left to absorb, so there is nothing to fold.
+				_ = tx.Rollback()
+				return toMemoryModel(existing), nil
+			}
+			absorbMemoryIDs = absorb
+			sourceMembers = withoutSourceMembers(sourceMembers, kept)
+		}
 		// duplicatesFolded counts every occurrence in the group INCLUDING the survivor candidate.
 		// foldIntoLiveMemory's contract is "additional observations, survivor excluded", so drop
-		// one for the survivor whose occurrence is already carried by its prior count.
-		foldedIn := duplicatesFolded - 1
+		// one for the survivor whose occurrence is already carried by its prior count, and one for
+		// each starred member left out.
+		foldedIn := duplicatesFolded - 1 - len(kept)
 		if foldedIn < 0 {
 			foldedIn = 0
 		}
@@ -213,6 +234,7 @@ func (d *Datastore) PersistMemoryMergeGroup(
 	if mergeOpts.newOrigin != nil {
 		extract.Provenance = mergeOpts.newOrigin.Provenance
 		extract.Speaker = mergeOpts.newOrigin.Speaker
+		extract.Platform = mergeOpts.newOrigin.Platform
 	}
 	mem, createErr := d.createMergedMemory(ctx, tx, userID, chatID, extract, embeddingVector, activePersonalityID, targetScope, now, compactionEventID)
 	if createErr != nil {
@@ -316,6 +338,7 @@ func (d *Datastore) PersistMemoryLinkGroup(
 			SetConfidence(confidence.Float()).
 			SetProvenance(memory.Provenance(nm.Origin.Provenance.OrDefault())).
 			SetNillableSourceSpeaker(nm.Origin.SpeakerPtr()).
+			SetNillableSourcePlatform(nm.Origin.PlatformPtr()).
 			SetOwnerID(userID).
 			SetLinkGroupID(linkGroupID).
 			SetCreatedAt(now).
@@ -534,19 +557,22 @@ func (d *Datastore) foldIntoLiveMemory(
 		AbsorbedMembers:          opts.absorbed,
 	}
 
-	// Provenance: the survivor is external when any member of its group is, and keeps a speaker only
-	// when every member names the same one (models.MergeOrigins). No other members, no change.
-	existingOrigin := models.OriginFrom(models.MemoryProvenance(existing.Provenance), existing.SourceSpeaker)
+	// Provenance: the survivor is external when any member of its group is, and keeps a speaker or
+	// platform only when every member names the same one (models.MergeOrigins). No other members,
+	// no change.
+	existingOrigin := models.OriginFrom(models.MemoryProvenance(existing.Provenance), existing.SourceSpeaker, existing.SourcePlatform)
 	foldedOrigin := existingOrigin
 	if len(opts.otherOrigins) > 0 {
 		foldedOrigin = models.MergeOrigins(append([]models.MemoryOrigin{existingOrigin}, opts.otherOrigins...)...)
 	}
 	originChanged := foldedOrigin.Provenance != existingOrigin.Provenance ||
-		!sameSpeaker(foldedOrigin.SpeakerPtr(), existingOrigin.SpeakerPtr())
+		!sameString(foldedOrigin.SpeakerPtr(), existingOrigin.SpeakerPtr()) ||
+		!sameString(foldedOrigin.PlatformPtr(), existingOrigin.PlatformPtr())
 	if originChanged {
 		snapshot.OriginChanged = true
 		snapshot.PriorProvenance = string(existingOrigin.Provenance)
 		snapshot.PriorSourceSpeaker = existingOrigin.SpeakerPtr()
+		snapshot.PriorSourcePlatform = existingOrigin.PlatformPtr()
 		snapshot.FoldedProvenance = string(foldedOrigin.Provenance)
 	}
 
@@ -557,6 +583,11 @@ func (d *Datastore) foldIntoLiveMemory(
 			update = update.SetSourceSpeaker(*speaker)
 		} else {
 			update = update.ClearSourceSpeaker()
+		}
+		if platform := foldedOrigin.PlatformPtr(); platform != nil {
+			update = update.SetSourcePlatform(*platform)
+		} else {
+			update = update.ClearSourcePlatform()
 		}
 	}
 	update = update.
@@ -656,8 +687,9 @@ func replaceMemoryEmbeddingTx(ctx context.Context, tx *ent.Tx, memoryID uuid.UUI
 	return prior, true, nil
 }
 
-// sameSpeaker reports whether two stored speakers are the same (both nil, or equal).
-func sameSpeaker(a, b *string) bool {
+// sameString reports whether two stored values (a speaker, a platform) are the same: both nil,
+// or equal.
+func sameString(a, b *string) bool {
 	if a == nil || b == nil {
 		return a == nil && b == nil
 	}
@@ -676,20 +708,67 @@ func absorbedMemoryOriginsTx(ctx context.Context, tx *ent.Tx, userID, survivorID
 			memory.IDNEQ(survivorID),
 			memory.HasOwnerWith(user.ID(userID)),
 		).
-		Select(memory.FieldProvenance, memory.FieldSourceSpeaker).
+		Select(memory.FieldProvenance, memory.FieldSourceSpeaker, memory.FieldSourcePlatform).
 		All(ctx)
 	if err != nil {
 		return nil, err
 	}
 	origins := make([]models.MemoryOrigin, 0, len(rows))
 	for _, row := range rows {
-		origins = append(origins, models.OriginFrom(models.MemoryProvenance(row.Provenance), row.SourceSpeaker))
+		origins = append(origins, models.OriginFrom(models.MemoryProvenance(row.Provenance), row.SourceSpeaker, row.SourcePlatform))
 	}
 	return origins, nil
 }
 
+// lockAbsorbableMemoriesTx locks the memories a fold is about to absorb for the rest of the
+// transaction and splits off the starred ones (kept), which a fold never retires. Checking under
+// the lock is what respects a star added after the merge was planned.
+func lockAbsorbableMemoriesTx(ctx context.Context, tx *ent.Tx, userID, survivorID uuid.UUID, ids []uuid.UUID) (absorb []uuid.UUID, kept map[uuid.UUID]struct{}, err error) {
+	if len(ids) == 0 {
+		return nil, nil, nil
+	}
+	query := tx.Memory.Query().
+		Where(
+			memory.IDIn(ids...),
+			memory.IDNEQ(survivorID),
+			memory.HasOwnerWith(user.ID(userID)),
+		)
+	query.Modify(lockRowsForUpdate)
+	rows, err := query.All(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	kept = make(map[uuid.UUID]struct{})
+	for _, row := range rows {
+		if row.Starred {
+			kept[row.ID] = struct{}{}
+		}
+	}
+	for _, id := range ids {
+		if _, starred := kept[id]; !starred {
+			absorb = append(absorb, id)
+		}
+	}
+	return absorb, kept, nil
+}
+
+// withoutSourceMembers returns members without the stored memories in drop.
+func withoutSourceMembers(members []models.MemoryMergeSourceMember, drop map[uuid.UUID]struct{}) []models.MemoryMergeSourceMember {
+	out := make([]models.MemoryMergeSourceMember, 0, len(members))
+	for _, member := range members {
+		if member.MemoryID != nil {
+			if _, ok := drop[*member.MemoryID]; ok {
+				continue
+			}
+		}
+		out = append(out, member)
+	}
+	return out
+}
+
 // retireAbsorbedMemoriesTx sets the memories a fold absorbs to inactive and returns each one's
 // prior status for the undo snapshot. Only rows the user owns are touched, and never the survivor.
+// Callers pass ids through lockAbsorbableMemoriesTx first, so none is starred.
 //
 // Embeddings are deliberately KEPT (#250). Recall only searches active memories
 // (GetRelatedMemories and GetRelatedSummaryMemories both filter status=active), so an inactive row
@@ -774,6 +853,7 @@ func (d *Datastore) createMergedMemory(
 		SetConfidence(confidence.Float()).
 		SetProvenance(memory.Provenance(extract.Provenance.OrDefault())).
 		SetNillableSourceSpeaker(extract.Origin().SpeakerPtr()).
+		SetNillableSourcePlatform(extract.Origin().PlatformPtr()).
 		SetOwnerID(userID).
 		SetCreatedAt(now).
 		SetUpdatedAt(now)
@@ -1103,7 +1183,8 @@ func (d *Datastore) undoFoldLiveMerge(ctx context.Context, tx *ent.Tx, userID uu
 		SetUpdatedAt(now).
 		SetConfidence(snap.PriorConfidence)
 
-	// Put the survivor's provenance and speaker back, unless the user re-labelled the memory since.
+	// Put the survivor's provenance, speaker and platform back, unless the user re-labelled the
+	// memory since.
 	if snap.OriginChanged && snap.FoldedProvenance != "" &&
 		string(entMemory.Provenance) == snap.FoldedProvenance &&
 		memory.ProvenanceValidator(memory.Provenance(snap.PriorProvenance)) == nil {
@@ -1112,6 +1193,11 @@ func (d *Datastore) undoFoldLiveMerge(ctx context.Context, tx *ent.Tx, userID uu
 			update = update.SetSourceSpeaker(*snap.PriorSourceSpeaker)
 		} else {
 			update = update.ClearSourceSpeaker()
+		}
+		if snap.PriorSourcePlatform != nil {
+			update = update.SetSourcePlatform(*snap.PriorSourcePlatform)
+		} else {
+			update = update.ClearSourcePlatform()
 		}
 	}
 
@@ -1198,6 +1284,9 @@ func (d *Datastore) restoreAbsorbedMemoriesTx(ctx context.Context, tx *ent.Tx, u
 			// archived after this fold comes back as an ordinary active memory, and its archive
 			// event is closed so Merge history can't undo it on top of the fold undo.
 			q = q.ClearArchivedAt().ClearArchivedByPersonalityID().ClearArchivedByChatID()
+		} else {
+			// The user brought it back and starred it since; undo does not retire it again.
+			q = q.Where(memory.Starred(false))
 		}
 		if _, err := q.Save(ctx); err != nil {
 			return err

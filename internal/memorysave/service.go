@@ -25,6 +25,9 @@ type Store interface {
 	// ListVisibleAgentEntities lists the pages the conversation sees (names only), so a page line
 	// can link to the ones it mentions.
 	ListVisibleAgentEntities(ctx context.Context, userID, activePersonalityID uuid.UUID, prefix string, limit int) ([]*models.AgentEntity, int, error)
+	// HasArchivedAgentEntity reports whether a page the conversation would see was deleted by an
+	// agent and is still in the archive.
+	HasArchivedAgentEntity(ctx context.Context, userID, activePersonalityID uuid.UUID, key string) (bool, error)
 }
 
 // knownEntityScanMax bounds how many page names a save reads to link mentions.
@@ -45,7 +48,9 @@ type Request struct {
 	// Scope is ScopeUser or ScopeChat; anything else is saved as ScopeChat.
 	Scope string
 	// About names the subjects the fact is about; [[Name]] links in Content are added to them.
-	About  []string
+	About []string
+	// Facts is how many facts were merged into Content (PlanInput.Facts); 0 means one.
+	Facts  int
 	Origin models.MemoryOrigin
 	Source Source
 	// UserName is the user's name as the model knows it, and AssistantName the personality's
@@ -59,6 +64,8 @@ type Outcome struct {
 	Name   string `json:"name"`
 	Action Action `json:"action"`
 	Reason string `json:"reason,omitempty"`
+	// Written is the line put on the page, links included; empty when the page was not changed.
+	Written string `json:"written,omitempty"`
 }
 
 // Result is what a save did.
@@ -105,11 +112,12 @@ func (s *Service) Save(ctx context.Context, req Request) (Result, error) {
 		return Result{}, fmt.Errorf("failed to create memory embedding: %w", err)
 	}
 	mem, err := s.store.CreateMemory(ctx, req.UserID, models.Memory{
-		ChatID:        req.ChatID,
-		Content:       content,
-		Scope:         req.Scope,
-		Provenance:    req.Origin.Provenance.OrDefault(),
-		SourceSpeaker: req.Origin.SpeakerPtr(),
+		ChatID:         req.ChatID,
+		Content:        content,
+		Scope:          req.Scope,
+		Provenance:     req.Origin.Provenance.OrDefault(),
+		SourceSpeaker:  req.Origin.SpeakerPtr(),
+		SourcePlatform: req.Origin.PlatformPtr(),
 	}, emb, req.PersonalityID)
 	if err != nil {
 		return Result{}, fmt.Errorf("failed to create memory: %w", err)
@@ -154,6 +162,7 @@ func (s *Service) plan(ctx context.Context, req Request) (PlanResult, map[string
 		Content:   req.Content,
 		Scope:     req.Scope,
 		About:     req.About,
+		Facts:     req.Facts,
 		Sandboxed: req.Sandboxed,
 		External:  req.Origin.External(),
 		Pages:     map[string]PageState{},
@@ -163,7 +172,7 @@ func (s *Service) plan(ctx context.Context, req Request) (PlanResult, map[string
 	}
 	failed := map[string]bool{}
 	// Only read pages when some page could be touched: the cheap checks come first.
-	probe := Plan(PlanInput{Content: in.Content, Scope: in.Scope, About: in.About, Sandboxed: in.Sandboxed, External: in.External,
+	probe := Plan(PlanInput{Content: in.Content, Scope: in.Scope, About: in.About, Facts: in.Facts, Sandboxed: in.Sandboxed, External: in.External,
 		UserName: in.UserName, AssistantName: in.AssistantName})
 	if probe.NoEntitiesReason != "" || len(probe.Subjects) == 0 {
 		return probe, failed
@@ -178,6 +187,16 @@ func (s *Service) plan(ctx context.Context, req Request) (PlanResult, map[string
 		case err == nil:
 			in.Pages[sub.Key] = PageStateOf(e)
 		case errors.Is(err, datastore.ErrAgentEntityNotFound):
+			if req.Source != SourceExtraction {
+				continue
+			}
+			deleted, err := s.store.HasArchivedAgentEntity(ctx, req.UserID, req.PersonalityID, sub.Key)
+			if err != nil {
+				s.logger.Warn("memorysave: could not check for a deleted entity page", zap.String("user_id", req.UserID.String()), zap.Error(err))
+				failed[sub.Key] = true
+				continue
+			}
+			in.Pages[sub.Key] = PageState{Deleted: deleted}
 		default:
 			s.logger.Warn("memorysave: could not read an entity page", zap.String("user_id", req.UserID.String()), zap.Error(err))
 			failed[sub.Key] = true
@@ -228,6 +247,7 @@ func (s *Service) apply(ctx context.Context, req Request, w models.AgentEntityWr
 	case ActionCreate:
 		_, err := s.store.CreateAgentEntity(ctx, req.UserID, w, sub.Name, sub.Body)
 		if err == nil {
+			o.Written = sub.Body
 			return o
 		}
 		if !errors.Is(err, datastore.ErrAgentEntityExists) {
@@ -259,6 +279,7 @@ func (s *Service) appendLine(ctx context.Context, req Request, w models.AgentEnt
 	})
 	switch {
 	case err == nil:
+		o.Written = sub.Body
 		return o
 	case errors.Is(err, errUnchanged):
 		return Outcome{Name: sub.Name, Action: ActionUnchanged, Reason: ReasonAlreadyThere}

@@ -346,12 +346,15 @@ func (a *Agent) executeUpdateMode(ctx context.Context, chatCtx *chatContext, pla
 		chatCtx.activeMood = saved
 	}
 	res := map[string]any{
-		"status":   "updated",
-		"mode":     saved.Name,
-		"fields":   fields,
-		"approved": gated,
+		"status":            "updated",
+		"saved":             true,
+		"mode":              saved.Name,
+		"fields":            fields,
+		"approval_required": gated,
 	}
 	if gated {
+		// Only when the user was asked: "approved": false on a saved change reads as a refusal (#666).
+		res["approved"] = true
 		res["instruction"] = "Saved. The change applies from your next reply."
 	} else {
 		res["instruction"] = "Saved without asking, as it only adds. Mention what you added in a few words in your reply."

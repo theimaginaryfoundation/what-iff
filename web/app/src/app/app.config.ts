@@ -1,4 +1,4 @@
-import { APP_INITIALIZER, ApplicationConfig, SecurityContext, provideZonelessChangeDetection } from '@angular/core';
+import { APP_INITIALIZER, ApplicationConfig, SecurityContext, isDevMode, provideZonelessChangeDetection } from '@angular/core';
 import { PreloadAllModules, provideRouter, withPreloading } from '@angular/router';
 import { provideHttpClient, withInterceptors, withXhr } from '@angular/common/http';
 import { MARKED_EXTENSIONS, SANITIZE, provideMarkdown } from 'ngx-markdown';
@@ -6,6 +6,7 @@ import { MARKED_EXTENSIONS, SANITIZE, provideMarkdown } from 'ngx-markdown';
 import { routes } from './app.routes';
 import { latexMathExtension } from './core/utils/latex-math.helpers';
 import { mermaidExtension } from './core/utils/mermaid.helpers';
+import { previewInterceptor, previewProviders } from './features/dev-preview/preview-backend';
 import { authInterceptor } from './core/interceptors/auth.interceptor';
 import { accountLockInterceptor } from './core/interceptors/account-lock.interceptor';
 import { extraHttpInterceptors } from './extensions/http-interceptors';
@@ -25,7 +26,10 @@ export const appConfig: ApplicationConfig = {
     // Fetch the lazy route chunks in the background after boot, so the first tap on a nav item
     // does not wait on a chunk download before anything happens (#348).
     provideRouter(routes, withPreloading(PreloadAllModules)),
-    provideHttpClient(withXhr(), withInterceptors([authInterceptor, accountLockInterceptor, ...extraHttpInterceptors])),
+    provideHttpClient(
+      withXhr(),
+      withInterceptors([authInterceptor, accountLockInterceptor, ...extraHttpInterceptors, ...(isDevMode() ? [previewInterceptor] : [])]),
+    ),
     provideMarkdown({
       sanitize: { provide: SANITIZE, useValue: SecurityContext.HTML },
       markedExtensions: [
@@ -33,6 +37,7 @@ export const appConfig: ApplicationConfig = {
         { provide: MARKED_EXTENSIONS, useFactory: mermaidExtension, multi: true },
       ],
     }),
+    ...(isDevMode() ? previewProviders : []),
     ...externalAuthProviders,
     ...chatSendGateProviders,
     ...planUpsellProviders,

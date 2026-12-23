@@ -724,9 +724,12 @@ var ErrExternalAuthNotConfigured = errors.New("external authentication is not co
 // open-source build has none, so it returns ErrExternalAuthNotConfigured; the
 // caller (AuthMiddleware) only reaches this path when an external authenticator
 // is installed, which the same build does not provide.
+//
+// A new account is checked against the sign-up policy as the implementation saves it, so the
+// implementation has nothing to call; it only passes the error on (signup_policy.go).
 func (d *Datastore) GetOrCreateExternalUser(ctx context.Context, cognitoSub string, cognitoUsername string, cognitoEmail string, cognitoFirstName string, cognitoLastName string) (*ent.User, error) {
 	if getOrCreateExternalUser == nil {
 		return nil, ErrExternalAuthNotConfigured
 	}
-	return getOrCreateExternalUser(ctx, d, cognitoSub, cognitoUsername, cognitoEmail, cognitoFirstName, cognitoLastName)
+	return getOrCreateExternalUser(withSignupPolicyCheck(ctx), d, cognitoSub, cognitoUsername, cognitoEmail, cognitoFirstName, cognitoLastName)
 }

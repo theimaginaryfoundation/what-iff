@@ -72,6 +72,8 @@ export interface BuzzBinding {
   deny_pubkeys: string[];
   /** Answer mentions from other agents (events carrying an owner attestation). */
   answer_agents: boolean;
+  /** The persona may post here from its other threads without asking, though this one is sandboxed. */
+  post_without_asking: boolean;
   /** The owner's acknowledgement that the bound thread is not sandboxed. */
   allow_unrestricted: boolean;
   /** Whether the bound thread is sandboxed right now (computed by the API; absent when unknown). */
@@ -154,6 +156,7 @@ export interface CreateBuzzBindingRequest {
   allow_pubkeys?: string[];
   deny_pubkeys?: string[];
   answer_agents?: boolean;
+  post_without_asking?: boolean;
   /** Required to bind an existing thread that is not sandboxed. */
   allow_unrestricted?: boolean;
 }
@@ -164,6 +167,7 @@ export interface UpdateBuzzBindingRequest {
   allow_pubkeys?: string[];
   deny_pubkeys?: string[];
   answer_agents?: boolean;
+  post_without_asking?: boolean;
   channel_name?: string;
   allow_unrestricted?: boolean;
   reactivate?: boolean;

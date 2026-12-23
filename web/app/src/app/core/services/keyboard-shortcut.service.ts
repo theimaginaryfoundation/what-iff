@@ -34,18 +34,12 @@ export type ShortcutHandle = () => void;
 export class KeyboardShortcutService implements OnDestroy {
   private readonly document = inject(DOCUMENT);
 
-  private readonly registrations = new Map<
-    number,
-    { definition: ShortcutDefinition; handler: (event: KeyboardEvent) => void }
-  >();
+  private readonly registrations = new Map<number, { definition: ShortcutDefinition; handler: (event: KeyboardEvent) => void }>();
   private nextId = 1;
   private readonly listener = (event: Event) => this.handle(event as KeyboardEvent);
   private listenerAttached = false;
 
-  register(
-    definition: ShortcutDefinition,
-    handler: (event: KeyboardEvent) => void,
-  ): ShortcutHandle {
+  register(definition: ShortcutDefinition, handler: (event: KeyboardEvent) => void): ShortcutHandle {
     const id = this.nextId++;
     this.registrations.set(id, { definition, handler });
     this.ensureListener();

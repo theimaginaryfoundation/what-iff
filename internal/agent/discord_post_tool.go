@@ -7,11 +7,12 @@ package agent
 // docs/adr/0x025-discord-relay.md.
 //
 // It registers through the agent's extension seams (tools.AdditionalFunctionToolCatalog,
-// extraToolHandlersForChat, additionalDisabledToolsForChat,
-// additionalDeveloperContextForChat). Those are single function variables that other
-// builds set as well (the private build's shell tool does), so this file wraps
-// whatever is already there instead of replacing it, and anything that sets them
-// after it must do the same. Go runs a package's init functions in file-name order.
+// additionalDisabledToolsForChat, additionalDeveloperContextForChat). Those are single
+// function variables that other builds set as well (the private build's shell tool
+// does), so this file wraps whatever is already there instead of replacing it, and
+// anything that sets them after it must do the same. Go runs a package's init
+// functions in file-name order. Its calls run through the approval gate
+// (relay_post_approval.go), not a plain handler.
 
 import (
 	"context"
@@ -34,7 +35,7 @@ var discordPostToolSpec = tools.FunctionToolSpec{
 	Description: "Post the reply you are writing now to a connected Discord channel. " +
 		"Call it when the user asks you to post, share or send your reply to Discord. " +
 		"It takes no text: after the call, finish your reply normally, and that reply is posted to the channel exactly as you write it. " +
-		"Only channels listed in your instructions can be used.",
+		"Only channels listed in your instructions can be used. The user may be asked to approve the post before you go on.",
 	Properties: map[string]interface{}{
 		"channel": map[string]interface{}{
 			"type":        "string",
@@ -49,6 +50,7 @@ type discordToolStore interface {
 	ListDiscordBindingsForPersonality(ctx context.Context, userID, personalityID uuid.UUID) ([]models.DiscordBinding, error)
 	SetDiscordPendingPost(ctx context.Context, userID, bindingID, chatID uuid.UUID, source models.DiscordPendingPostSource) error
 	IsExternalRelayChat(ctx context.Context, userID, chatID uuid.UUID) (bool, error)
+	relayChatStore
 }
 
 // relayChecker tells whether a chat is a relay thread of either relay
@@ -103,6 +105,9 @@ func relayPostReplay(tc *models.ToolCall) (string, bool) {
 	if ch := strings.TrimSpace(args.Channel); ch != "" {
 		where = ch + " on " + platform
 	}
+	if relayPostNotApproved(tc.ToolOutput) {
+		return fmt.Sprintf("The user did not approve posting the reply of that turn to %s, so it was not posted.", where), true
+	}
 	return fmt.Sprintf("That call marked the reply of its own turn for posting to %s. "+
 		"It does not apply to this turn: the reply you are writing now is not posted by it. "+
 		"Call %s again if this reply should be posted too.", where, tc.ToolName), true
@@ -132,26 +137,15 @@ func init() {
 			// its own channel, so the tool cannot post anywhere a stranger should not reach.
 			SandboxPolicy: tools.SandboxAllowed,
 			// Not toggleable: the Tools tab lists toggleable tools for every thread,
-			// and this one only means something where the persona has a Discord bot.
+			// and this one only means something where the persona has a Discord bot
+			// (AvailableToolsForChat adds it to the tab there).
 			// It is disabled per chat instead when the persona has no connected
 			// channel (additionalDisabledToolsForChat).
 			UserToggleable: false,
+			Group:          tools.ToolGroupActivities,
+			// The gate asks only for another thread's sandboxed channel (relay_post_approval.go).
+			RequiresApproval: true,
 		})
-	}
-
-	prevHandlers := extraToolHandlersForChat
-	extraToolHandlersForChat = func(a *Agent, chat *models.Chat) map[string]ExtraToolHandler {
-		handlers := map[string]ExtraToolHandler{}
-		if prevHandlers != nil {
-			for k, v := range prevHandlers(a, chat) {
-				handlers[k] = v
-			}
-		}
-		handlers[discordPostToolName] = func(ctx context.Context, input []byte) (string, []*models.FileAttachment, error) {
-			out, err := discordPost(ctx, discordToolStoreFor(a), chat, input)
-			return out, nil, err
-		}
-		return handlers
 	}
 
 	prevDisabled := additionalDisabledToolsForChat
@@ -216,7 +210,13 @@ func discordToolAvailable(chat *models.Chat) bool {
 	return chat != nil && chat.ToolsEnabled && !slices.Contains(chat.DisabledTools, discordPostToolName)
 }
 
+// dmLabel names the bot's DMs with its owner wherever a channel's name would go: a DM has none.
+const dmLabel = "DMs with your owner"
+
 func channelLabel(b models.DiscordBinding, qualified bool) string {
+	if b.Kind == models.DiscordBindingDM {
+		return dmLabel
+	}
 	name := "#" + strings.TrimPrefix(b.ChannelName, "#")
 	if b.ChannelName == "" {
 		name = "#" + b.ChannelID
@@ -264,23 +264,28 @@ func discordDeveloperContext(bindings []models.DiscordBinding, chat *models.Chat
 	}
 	for _, bd := range bindings {
 		if chat != nil && bd.ChatID == chat.ID {
-			b.WriteString(" This thread is the relay for " + channelLabel(bd, false) + ": messages from Discord appear here as \"name (Discord, #channel): text\", and your replies to them are posted back to Discord automatically, where other people can read them." + relaykit.ContinuationNote)
+			if bd.Kind == models.DiscordBindingDM {
+				b.WriteString(" This thread is your private Discord DM with your owner, who linked it to their account: their messages appear here as \"name (Discord DM): text\", and your replies to them are posted back to that DM automatically. Nobody else can read it." + relaykit.ContinuationNote)
+			} else {
+				b.WriteString(" This thread is the relay for " + channelLabel(bd, false) + ": messages from Discord appear here as \"name (Discord, #channel): text\", and your replies to them are posted back to Discord automatically, where other people can read them." + relaykit.ContinuationNote)
+			}
 			break
 		}
 	}
 	return b.String()
 }
 
-func discordPost(ctx context.Context, store discordToolStore, chat *models.Chat, input []byte) (string, error) {
+// resolveDiscordPost finds the channel a post_to_discord call names.
+func resolveDiscordPost(ctx context.Context, store discordToolStore, chat *models.Chat, input []byte) (relayPostTarget, error) {
 	var args struct {
 		Channel string `json:"channel"`
 	}
 	if err := json.Unmarshal(input, &args); err != nil || strings.TrimSpace(args.Channel) == "" {
-		return "", fmt.Errorf("post_to_discord needs a channel")
+		return relayPostTarget{}, fmt.Errorf("post_to_discord needs a channel")
 	}
 	bindings := discordChannelsFor(ctx, store, chat)
 	if len(bindings) == 0 {
-		return "", fmt.Errorf("this persona has no connected Discord channels")
+		return relayPostTarget{}, fmt.Errorf("this persona has no connected Discord channels")
 	}
 	ls := labels(bindings)
 	want := normalizeChannel(args.Channel)
@@ -303,18 +308,21 @@ func discordPost(ctx context.Context, store discordToolStore, chat *models.Chat,
 	switch len(match) {
 	case 0:
 		if chat.IsSandboxed() {
-			return "", fmt.Errorf("this is a sandboxed thread, so it can only post to its own Discord channel (%s); %q is not available", strings.Join(ls, ", "), args.Channel)
+			return relayPostTarget{}, fmt.Errorf("this is a sandboxed thread, so it can only post to its own Discord channel (%s); %q is not available", strings.Join(ls, ", "), args.Channel)
 		}
-		return "", fmt.Errorf("unknown channel %q; use one of: %s (these are the channels' current names: a channel renamed in Discord is listed under its new name)", args.Channel, strings.Join(ls, ", "))
+		return relayPostTarget{}, fmt.Errorf("unknown channel %q; use one of: %s (these are the channels' current names: a channel renamed in Discord is listed under its new name)", args.Channel, strings.Join(ls, ", "))
 	case 1:
 	default:
-		return "", fmt.Errorf("%q matches more than one channel; use one of: %s", args.Channel, strings.Join(ls, ", "))
+		return relayPostTarget{}, fmt.Errorf("%q matches more than one channel; use one of: %s", args.Channel, strings.Join(ls, ", "))
 	}
 	b := bindings[match[0]]
-	if err := store.SetDiscordPendingPost(ctx, chat.UserID, b.ID, chat.ID, models.DiscordPostFromTool); err != nil {
-		return "", fmt.Errorf("could not schedule the post: %w", err)
-	}
-	return relayPostResult(discordPostToolName, ls[match[0]]), nil
+	return relayPostTarget{
+		toolName: discordPostToolName, platform: relayPostPlatforms[discordPostToolName], label: ls[match[0]],
+		bindingID: b.ID, chatID: b.ChatID, withoutAsking: b.PostWithoutAsking,
+		schedule: func(ctx context.Context) error {
+			return store.SetDiscordPendingPost(ctx, chat.UserID, b.ID, chat.ID, models.DiscordPostFromTool)
+		},
+	}, nil
 }
 
 // looseChannelMatches finds the channels args names once case, spacing, punctuation and

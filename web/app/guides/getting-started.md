@@ -17,7 +17,7 @@ This guide walks you from a fresh account to a working conversation in one sitti
 
 ## 1) Create your first personality
 
-A new account first sees **What brings you here?** Pick what fits (a companion, work, cooking, learning, writing, or just looking around), then pick one of the ready-made personalities for it (each card shows its portrait, or says **No pictures** if it chats in text only), and you land in a chat with them. They keep a short list of things to show you, and ask their first questions as tappable choices. If you'd rather build your own from scratch, choose **I'll set things up myself** to go to the steps below. You can sign out or go back from that page at any time.
+Depending on how your WhatIff is set up, a new account may first see **What brings you here?** If you don't, start with the steps below. If you do, pick what fits (a companion, work, cooking, learning, writing, or just looking around), then pick one of the ready-made personalities for it (each card shows its portrait, or says **No pictures** if it chats in text only), and you land in a chat with them. They keep a short list of things to show you, and ask their first questions as tappable choices. If you'd rather build your own from scratch, choose **I'll set things up myself** to go to the steps below. You can sign out or go back from that page at any time.
 
 WhatIff is personality-first. Instead of a generic assistant, you define the collaborator you want (tone, role, boundaries, and visual identity) before the first message is sent.
 
@@ -45,13 +45,13 @@ Only the first question is required. Optional follow-ups help the generator prod
 A few practical tips while you fill out the form:
 
 - **Start simple:** a short description of tone and role beats a novel-length spec on day one.
-- **Decide on images up front:** WhatIff can generate a portrait and starter expression set automatically. If you prefer text-only chat, disable images or pick a style only when you are ready for visuals.
-- **Advanced fields are optional:** treat them as tuning knobs once basics are working, not prerequisites.
+- **Decide on images up front:** WhatIff can generate a portrait and starter expression set automatically. If you prefer text-only chat, set **Image style** to **No Image**.
+- **Later pages are optional:** treat them as tuning knobs once basics are working, not prerequisites.
 - **Iterate from transcripts:** whether you import or generate, the best refinements usually come from how the personality behaves in actual conversations.
 
-When you click **Generate** or **Skip to Generate**, WhatIff drafts the personality prompt. Generation takes a few seconds. You will then see suggested names and a description of the result. If it is not quite right, regenerate, or save what you have and create additional personalities later.
+When you select **Generate now**, or **Generate Personality** on the last page, WhatIff drafts the personality prompt. Generation takes a few seconds. You will then see suggested names and a description of the result. If it is not quite right, select **Regenerate**, or select **Accept & create** and make additional personalities later.
 
-> **Tip:** Portrait and expression generation use the description you provide. Adding visual details such as hair, clothing, mood, or setting improves results. You can also supply a reference image.
+> **Tip:** Portrait and expression generation use the description you provide. Adding visual details such as hair, clothing, mood, or setting improves results. You can also supply a reference image, which becomes the portrait and guides the look of the expressions.
 
 ![Personality description fields with visual details filled in](images/getting-started/getting-started-4.png)
 *Visual details in the description help shape generated portraits and expressions.*
@@ -97,6 +97,8 @@ WhatIff exposes most of the context behind each reply, so you can inspect what t
 - **Tools:** which capabilities are enabled for the conversation, along with the tool calls made during it.
 
 These panels are worth opening on your first few threads. They make it much easier to debug odd replies, understand continuity behavior, and decide when to start a fresh thread versus continuing an existing one.
+
+> **Bookmark tip:** opening WhatIff by its plain address continues your most recent thread. To bookmark that, save the address with `/chat/latest` at the end. A bookmark made inside a thread always opens that one thread. Any new message counts, so an active Discord channel's thread or a job's thread can be the most recent one.
 
 ![Conversation summary panel showing thread state](images/getting-started/getting-started-9.png)
 *The summary bar shows a rolling snapshot of the current thread.*

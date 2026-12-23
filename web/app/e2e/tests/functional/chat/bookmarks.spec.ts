@@ -31,8 +31,7 @@ test('starring a message bookmarks it and shows the navigator pill', async ({
   const bubble = chatPage.messageText('please star me');
   await expect(bubble).toBeVisible({ timeout: UI_REACTION_TIMEOUT });
 
-  // Hover to reveal the meta row (opacity: 0 → 1 on hover via CSS).
-  await bubble.hover();
+  await chatPage.revealMessageActions(bubble);
 
   const saveButton = bubble.getByRole('button', { name: 'Bookmark this message' });
   await expect(saveButton).toBeVisible({ timeout: UI_REACTION_TIMEOUT });
@@ -60,7 +59,7 @@ test('bookmark navigator opens a dropdown with the snippet and selecting it clos
 
   const bubble = chatPage.messageText('navigator target');
   await expect(bubble).toBeVisible({ timeout: UI_REACTION_TIMEOUT });
-  await bubble.hover();
+  await chatPage.revealMessageActions(bubble);
 
   await bubble.getByRole('button', { name: 'Bookmark this message' }).click();
 
@@ -98,7 +97,7 @@ test('long mobile thread names do not overlap bookmark actions', async ({
 
   const bubble = chatPage.messageText('mobile bookmark layout target');
   await expect(bubble).toBeVisible({ timeout: UI_REACTION_TIMEOUT });
-  await bubble.hover();
+  await chatPage.revealMessageActions(bubble);
   await bubble.getByRole('button', { name: 'Bookmark this message' }).click();
 
   const navigatorPill = page.getByRole('button', { name: 'Jump to a bookmark' });
@@ -126,7 +125,7 @@ test('un-starring a message removes it from the navigator', async ({
 
   const bubble = chatPage.messageText('toggle off');
   await expect(bubble).toBeVisible({ timeout: UI_REACTION_TIMEOUT });
-  await bubble.hover();
+  await chatPage.revealMessageActions(bubble);
 
   // Bookmark it.
   await bubble.getByRole('button', { name: 'Bookmark this message' }).click();
@@ -134,7 +133,7 @@ test('un-starring a message removes it from the navigator', async ({
   await expect(navigatorPill).toBeVisible({ timeout: UI_REACTION_TIMEOUT });
 
   // Un-bookmark it.
-  await bubble.hover();
+  await chatPage.revealMessageActions(bubble);
   await bubble.getByRole('button', { name: 'Remove bookmark' }).click();
 
   // Navigator disappears when no bookmarks remain.

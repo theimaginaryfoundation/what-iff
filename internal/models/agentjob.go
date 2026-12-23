@@ -39,6 +39,15 @@ const (
 	AgentJobStatusNeedsValues AgentJobStatus = "needs_values"
 )
 
+// Valid reports whether s is one of the known job states.
+func (s AgentJobStatus) Valid() bool {
+	switch s {
+	case AgentJobStatusActive, AgentJobStatusPaused, AgentJobStatusComplete, AgentJobStatusFailed, AgentJobStatusNeedsValues:
+		return true
+	}
+	return false
+}
+
 // AgentJob represents a scheduled, semi-autonomous task owned by a user.
 type AgentJob struct {
 	ID            uuid.UUID            `json:"id"`
@@ -113,7 +122,8 @@ func (j AgentJob) RepeatRunsLeft() int {
 
 // AgentJobFilters defines filters for listing AgentJobs.
 type AgentJobFilters struct {
-	Status       *AgentJobStatus       `json:"status,omitempty"`
+	// Statuses keeps the jobs in any of these states; empty keeps every job.
+	Statuses     []AgentJobStatus      `json:"status,omitempty"`
 	ScheduleType *AgentJobScheduleType `json:"schedule_type,omitempty"`
 	Query        *string               `json:"query,omitempty"`
 }

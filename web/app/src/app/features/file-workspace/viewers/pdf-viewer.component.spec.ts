@@ -5,7 +5,13 @@ import { FileAttachment } from '../../../core/models/file-attachment.model';
 import { PdfViewerComponent } from './pdf-viewer.component';
 import { PDFJS_LOADER, type PdfJs } from './pdfjs-loader';
 
-const file: FileAttachment = { id: 'f-1', user_id: 'u-1', name: 'report.pdf', file_type: 'application/pdf', created_at: '2026-05-01T00:00:00Z' };
+const file: FileAttachment = {
+  id: 'f-1',
+  user_id: 'u-1',
+  name: 'report.pdf',
+  file_type: 'application/pdf',
+  created_at: '2026-05-01T00:00:00Z',
+};
 
 interface Fake {
   pdfjs: PdfJs;

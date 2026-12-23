@@ -18,6 +18,7 @@ function binding(overrides: Partial<SlackBinding> = {}): SlackBinding {
     deny_user_ids: [],
     answer_agents: false,
     allow_unrestricted: false,
+    post_without_asking: false,
     status: 'active',
     created_at: '',
     updated_at: '',

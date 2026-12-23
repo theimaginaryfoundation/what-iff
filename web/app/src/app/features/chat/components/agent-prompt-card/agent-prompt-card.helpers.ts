@@ -52,9 +52,7 @@ export function emptyDrafts(questions: readonly AgentPromptQuestion[] | undefine
 /** Picks an option: single-select questions replace the pick and close "Other", multi add/remove. */
 export function toggleOption(draft: QuestionDraft, question: AgentPromptQuestion, label: string): QuestionDraft {
   if (question.multi_select) {
-    const selected = draft.selected.includes(label)
-      ? draft.selected.filter(s => s !== label)
-      : [...draft.selected, label];
+    const selected = draft.selected.includes(label) ? draft.selected.filter(s => s !== label) : [...draft.selected, label];
     return { ...draft, selected };
   }
   return { ...draft, selected: [label], other: false };
@@ -251,6 +249,10 @@ export function enforcedApprovalNote(toolName: string | undefined): string {
       return 'WhatIff will always ask you before creating a personality.';
     case 'enable_connectors':
       return 'WhatIff asks you before turning on a connector, unless you let agents turn it on without asking (Tools > Connectors).';
+    case 'post_to_discord':
+    case 'post_to_slack':
+    case 'post_to_buzz':
+      return 'WhatIff asks you before an agent posts from another thread into a sandboxed channel, unless “Agents may post here without asking” is on for that channel (Tools > Discord, Slack or Buzz).';
     default:
       return 'WhatIff will always ask you before this runs.';
   }

@@ -8,12 +8,7 @@
 >
   @if (!readOnly()) {
     <label class="memory-card__check" (click)="$event.stopPropagation()">
-      <ui-checkbox
-        inputClass="memory-card__checkbox"
-        [checked]="selected()"
-        (change)="onToggleSelect($event)"
-        ariaLabel="Select memory"
-      />
+      <ui-checkbox inputClass="memory-card__checkbox" [checked]="selected()" (change)="onToggleSelect($event)" ariaLabel="Select memory" />
     </label>
   }
 
@@ -34,7 +29,11 @@
       <div class="memory-card__identity">
         <span class="memory-card__name">{{ association() }}</span>
         <span class="memory-card__level" [attr.data-level]="memory().level" [uiTooltip]="levelHint()">{{ memory().levelLabel }}</span>
-        <app-memory-provenance-badge [provenance]="memory().provenance" [speaker]="memory().sourceSpeaker" />
+        <app-memory-provenance-badge
+          [provenance]="memory().provenance"
+          [speaker]="memory().sourceSpeaker"
+          [platform]="memory().sourcePlatform"
+        />
         @if (memory().starred) {
           <ui-star-icon
             [size]="12"
@@ -63,9 +62,7 @@
             @if (menuOpen()) {
               <div class="memory-card__menu" role="menu">
                 <button type="button" role="menuitem" (click)="startEdit($event)">Edit</button>
-                <button type="button" role="menuitem" [uiTooltip]="moveHint" placement="left" (click)="onMove($event)">
-                  Move
-                </button>
+                <button type="button" role="menuitem" [uiTooltip]="moveHint" placement="left" (click)="onMove($event)">Move</button>
                 <button
                   type="button"
                   role="menuitem"
@@ -121,7 +118,9 @@
       } @else {
         <span [uiTooltip]="confidenceHint">{{ memory().confidencePercent }}% · {{ memory().confidenceLabel }} confidence</span>
         @if (memory().verifiedCount; as count) {
-          <span class="memory-card__verified" [attr.aria-label]="'Verified ' + count + ' times'" [uiTooltip]="verifiedHint">{{ count }}×</span>
+          <span class="memory-card__verified" [attr.aria-label]="'Verified ' + count + ' times'" [uiTooltip]="verifiedHint"
+            >{{ count }}×</span
+          >
         }
       }
     </div>

@@ -375,7 +375,9 @@ describe('FileWorkspaceComponent', () => {
     await fixture.componentInstance.save();
     fixture.detectChanges();
     expect(fixture.componentInstance.conflictVersion()).toBe(7);
-    expect(el.textContent).toContain('now version 7');
+    // Portaled to the body, so the thread panel can't clip it (#512).
+    expect(el.textContent).not.toContain('now version 7');
+    expect(document.body.textContent).toContain('now version 7');
 
     fixture.componentInstance.overwriteAfterConflict();
     await vi.waitFor(() => expect(replaceContent).toHaveBeenCalledTimes(2));

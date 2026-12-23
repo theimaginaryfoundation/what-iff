@@ -4,8 +4,8 @@
       <h1 class="memories-shell__title">
         Memory Manager
         <ui-help-hint label="What is memory?" heading="Memory" guide="continuity">
-          Memories are facts your personalities saved from your threads. Each turn, the most relevant active memories
-          are pulled into the reply; archived ones are never used.
+          Memories are facts your personalities saved from your threads. Each turn, the most relevant active memories are pulled into the
+          reply; archived ones are never used.
         </ui-help-hint>
       </h1>
       <p>Review and correct saved context that informs your conversations.</p>
@@ -19,7 +19,8 @@
       class="memories-shell__tab"
       [class.memories-shell__tab--active]="activeTab() === 'memories'"
       [attr.aria-selected]="activeTab() === 'memories'"
-      (click)="setActiveTab('memories')">
+      (click)="setActiveTab('memories')"
+    >
       Memories
     </button>
     <button
@@ -30,7 +31,8 @@
       [attr.aria-selected]="activeTab() === 'merge-history'"
       uiTooltip="Automatic merges and links between duplicate or related memories, and memories an agent archived"
       placement="bottom"
-      (click)="setActiveTab('merge-history')">
+      (click)="setActiveTab('merge-history')"
+    >
       Merge history
     </button>
     <button
@@ -41,18 +43,19 @@
       [attr.aria-selected]="activeTab() === 'compaction-log'"
       uiTooltip="What each thread checkpoint changed: summaries, scratchpads and memories"
       placement="bottom"
-      (click)="setActiveTab('compaction-log')">
+      (click)="setActiveTab('compaction-log')"
+    >
       Compaction log
     </button>
   </div>
 
-  @if (activeTab() === 'memories') {
+  @if (activeTab() === "memories") {
     <app-memories-list-tab />
   }
-  @if (activeTab() === 'merge-history') {
+  @if (activeTab() === "merge-history") {
     <app-memory-merge-history-page [embedded]="true" />
   }
-  @if (activeTab() === 'compaction-log') {
+  @if (activeTab() === "compaction-log") {
     <app-compaction-log-page [embedded]="true" />
   }
 </section>

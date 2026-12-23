@@ -1,6 +1,6 @@
 # internal/exporter
 
-Clean, id-stripped **projection** of a user account into an export ZIP tree (ADR 0x018 MVP). It
+Clean, id-stripped **projection** of a user account into an export ZIP tree. It
 deliberately drops raw Postgres identity so an export loads into any account without primary-key
 collisions — unlike the admin ZIP backup (`internal/datastore/accountbackup.go`), which preserves
 source UUIDs for clone-style restore.

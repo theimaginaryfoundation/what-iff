@@ -1,11 +1,4 @@
-import {
-  ChangeDetectionStrategy,
-  Component,
-  computed,
-  inject,
-  input,
-  output,
-} from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, input, output } from '@angular/core';
 
 import { Personality } from '../../../core/models/personality.model';
 import { ImageGalleryService } from '../../../core/services/image-gallery.service';
@@ -36,11 +29,7 @@ import { EntityMarketplaceOutletComponent } from '../../../extensions/entity-mar
         (click)="onEdit()"
       >
         <div class="relative">
-          <persona-cover
-            [name]="vm().name"
-            [imageUrl]="vm().coverImageUrl"
-            size="card"
-          />
+          <persona-cover [name]="vm().name" [imageUrl]="vm().coverImageUrl" size="card" />
 
           <div class="absolute inset-x-0 top-3 flex items-center justify-between px-3">
             <span
@@ -63,7 +52,8 @@ import { EntityMarketplaceOutletComponent } from '../../../extensions/entity-mar
                   class="inline-flex items-center rounded-md bg-[var(--persona-accent)]/85 px-2 py-1 text-[0.625rem] font-semibold uppercase tracking-wide text-white"
                   uiTooltip="New threads start with this personality"
                   placement="bottom"
-                >Default</span>
+                  >Default</span
+                >
               }
               @if (!vm().isDefault) {
                 <button
@@ -90,7 +80,9 @@ import { EntityMarketplaceOutletComponent } from '../../../extensions/entity-mar
               [uiTooltip]="vm().name"
               truncatedOnly
               [truncationTarget]="cardTitle"
-            >{{ vm().name }}</h3>
+            >
+              {{ vm().name }}
+            </h3>
             <p class="mt-1 line-clamp-2 text-xs leading-[1.45] text-white/85">
               {{ vm().systemPromptPreview || 'No system prompt set.' }}
             </p>
@@ -114,11 +106,7 @@ export class PersonalityCardComponent {
   readonly vm = computed(() =>
     toPersonalityCardVm(this.personality(), {
       defaultPersonalityId: this.defaultPersonalityId(),
-      coverImageUrl: personalityCoverUrl(
-        this.personality(),
-        [],
-        this.imageGallery.getImageUrl.bind(this.imageGallery),
-      ),
+      coverImageUrl: personalityCoverUrl(this.personality(), [], this.imageGallery.getImageUrl.bind(this.imageGallery)),
     }),
   );
 
@@ -128,9 +116,7 @@ export class PersonalityCardComponent {
     if (count === 0) return 'Not used in any threads yet';
     const threads = `Used in ${count} ${count === 1 ? 'thread' : 'threads'}`;
     const lastUsed = stats?.last_used_at ? new Date(stats.last_used_at) : null;
-    return lastUsed && !Number.isNaN(lastUsed.getTime())
-      ? `${threads}, last on ${lastUsed.toLocaleDateString()}`
-      : threads;
+    return lastUsed && !Number.isNaN(lastUsed.getTime()) ? `${threads}, last on ${lastUsed.toLocaleDateString()}` : threads;
   });
 
   onEdit(): void {

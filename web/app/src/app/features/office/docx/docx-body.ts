@@ -220,7 +220,8 @@ export class BodyBuilder {
     if (b.customBlocks?.length) out.customBlocks = b.customBlocks;
     if (b.docxRawCustomBlocks?.length) out.docxRawCustomBlocks = b.docxRawCustomBlocks;
     // Outermost first at each position, the order Univer writes them in.
-    if (b.customRanges?.length) out.customRanges = b.customRanges.slice().sort((x, y) => x.startIndex - y.startIndex || y.endIndex - x.endIndex);
+    if (b.customRanges?.length)
+      out.customRanges = b.customRanges.slice().sort((x, y) => x.startIndex - y.startIndex || y.endIndex - x.endIndex);
     if (b.tables?.length) out.tables = b.tables;
     if (b.docxRawBlocks?.length) out.docxRawBlocks = b.docxRawBlocks;
     return out;
@@ -444,7 +445,15 @@ export class BodyBuilder {
   }
 
   private breakRange(at: number, properties: Record<string, unknown>): void {
-    this.range({ startIndex: at, endIndex: at, rangeId: this.ctx.nextId('br'), rangeType: CUSTOM_RANGE.CUSTOM, wholeEntity: true, active: false, properties });
+    this.range({
+      startIndex: at,
+      endIndex: at,
+      rangeId: this.ctx.nextId('br'),
+      rangeType: CUSTOM_RANGE.CUSTOM,
+      wholeEntity: true,
+      active: false,
+      properties,
+    });
   }
 
   private text(text: string, ts: DocTextStyle | undefined, sId: string | undefined): void {
@@ -777,7 +786,10 @@ export class BodyBuilder {
   }
 
   /** Controls wrapping rows or cells, once every row or cell inside them has its place in the stream. */
-  private trackedSdts(): { note(el: Element, boundary: Element, start: number, end: number): void; finish(placement: 'row' | 'cell'): void } {
+  private trackedSdts(): {
+    note(el: Element, boundary: Element, start: number, end: number): void;
+    finish(placement: 'row' | 'cell'): void;
+  } {
     const spans = new Map<Element, { start: number; end: number }>();
     return {
       note: (el, boundary, start, end) => {
@@ -874,13 +886,7 @@ export class BodyBuilder {
         const isFirstCol = col === 0;
         const isLastCol = col + span >= columnCount;
         const cellStart = this.length;
-        const cell = this.cell(
-          tc,
-          tcPr,
-          span,
-          borders.forCell({ isFirstRow, isLastRow, isFirstCol, isLastCol }),
-          table.cellMargin!,
-        );
+        const cell = this.cell(tc, tcPr, span, borders.forCell({ isFirstRow, isLastRow, isFirstCol, isLastCol }), table.cellMargin!);
         cellSdts.note(tc, tr, cellStart, this.length - 1);
         if (vMergeVal === 'restart') pendingVMerge.set(col, cell);
         else pendingVMerge.delete(col);

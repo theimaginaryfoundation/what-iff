@@ -218,6 +218,7 @@ func (h *Handler) ListChats(w http.ResponseWriter, r *http.Request) {
 	personalityIDRaw := queryParams.Get("personality_id")
 	isFavoriteRaw := queryParams.Get("is_favorite")
 	archivedRaw := queryParams.Get("archived")
+	hasMessagesRaw := queryParams.Get("has_messages")
 	minDateStr := queryParams.Get("min_date")
 	maxDateStr := queryParams.Get("max_date")
 	sourceFilter := queryParams.Get("source")
@@ -267,6 +268,15 @@ func (h *Handler) ListChats(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		filters.Archived = &archived
+	}
+
+	if hasMessagesRaw = strings.TrimSpace(hasMessagesRaw); hasMessagesRaw != "" {
+		hasMessages, err := strconv.ParseBool(hasMessagesRaw)
+		if err != nil {
+			handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Invalid has_messages", err)
+			return
+		}
+		filters.HasMessages = &hasMessages
 	}
 
 	if minDateStr != "" {

@@ -15,7 +15,7 @@ import {
   UpdateUserRequest,
   UpdatePasswordRequest,
   UsageStats,
-  UsagePeriod
+  UsagePeriod,
 } from '../models/user.model';
 import { ConfirmationService } from './confirmation.service';
 import { LoggerService } from './logger.service';
@@ -45,7 +45,7 @@ function resolveAuthMode(value: unknown): AuthMode {
 }
 
 @Injectable({
-  providedIn: 'root'
+  providedIn: 'root',
 })
 export class AuthService {
   private http = inject(HttpClient);
@@ -99,14 +99,14 @@ export class AuthService {
    */
   private verifySession(): void {
     this.http.get<UserResponse>(`${this.apiUrl}/profile`).subscribe({
-      next: (user) => this.setAuthState(user),
+      next: user => this.setAuthState(user),
       error: (error: unknown) => {
         if (error instanceof HttpErrorResponse && (error.status === 401 || error.status === 403)) {
           this.clearAuthState();
         } else {
           this.logger.error('Could not load the profile; keeping the session', error);
         }
-      }
+      },
     });
   }
 
@@ -119,25 +119,23 @@ export class AuthService {
   }
 
   private registerLocal(registerData: UserRegisterRequest): Observable<LoginResponse> {
-    return this.http.post<LoginResponse>(`${this.apiUrl}/register`, registerData)
-      .pipe(
-        tap(response => {
-          this.storeTokens(response.access_token, response.refresh_token);
-          this.setAuthState(response.user);
-        }),
-        catchError((error) => this.handleError(error))
-      );
+    return this.http.post<LoginResponse>(`${this.apiUrl}/register`, registerData).pipe(
+      tap(response => {
+        this.storeTokens(response.access_token, response.refresh_token);
+        this.setAuthState(response.user);
+      }),
+      catchError(error => this.handleError(error)),
+    );
   }
 
   private loginLocal(loginData: UserLoginRequest): Observable<LoginResponse> {
-    return this.http.post<LoginResponse>(`${this.apiUrl}/login`, loginData)
-      .pipe(
-        tap(response => {
-          this.storeTokens(response.access_token, response.refresh_token);
-          this.setAuthState(response.user);
-        }),
-        catchError((error) => this.handleError(error))
-      );
+    return this.http.post<LoginResponse>(`${this.apiUrl}/login`, loginData).pipe(
+      tap(response => {
+        this.storeTokens(response.access_token, response.refresh_token);
+        this.setAuthState(response.user);
+      }),
+      catchError(error => this.handleError(error)),
+    );
   }
 
   logout(): void {
@@ -157,53 +155,47 @@ export class AuthService {
     }
 
     const refreshData: RefreshTokenRequest = { refresh_token: refreshToken };
-    return this.http.post<RefreshTokenResponse>(`${this.apiUrl}/refresh`, refreshData)
-      .pipe(
-        tap(response => {
-          this.storeTokens(response.access_token, response.refresh_token);
-        }),
-        catchError(error => {
-          this.logout();
-          return throwError(() => error);
-        })
-      );
+    return this.http.post<RefreshTokenResponse>(`${this.apiUrl}/refresh`, refreshData).pipe(
+      tap(response => {
+        this.storeTokens(response.access_token, response.refresh_token);
+      }),
+      catchError(error => {
+        this.logout();
+        return throwError(() => error);
+      }),
+    );
   }
 
   getUserProfile(): Observable<UserResponse> {
-    return this.http.get<UserResponse>(`${this.apiUrl}/profile`)
-      .pipe(catchError((error) => this.handleError(error)));
+    return this.http.get<UserResponse>(`${this.apiUrl}/profile`).pipe(catchError(error => this.handleError(error)));
   }
 
   updateProfile(updateData: UpdateUserRequest): Observable<UserResponse> {
-    return this.http.put<UserResponse>(`${this.apiUrl}/profile`, updateData)
-      .pipe(
-        tap(user => {
-          this.setAuthState(user);
-        }),
-        catchError((error) => this.handleError(error))
-      );
+    return this.http.put<UserResponse>(`${this.apiUrl}/profile`, updateData).pipe(
+      tap(user => {
+        this.setAuthState(user);
+      }),
+      catchError(error => this.handleError(error)),
+    );
   }
 
-  updatePassword(passwordData: UpdatePasswordRequest): Observable<{message: string}> {
-    return this.http.put<{message: string}>(`${this.apiUrl}/password`, passwordData)
-      .pipe(catchError((error) => this.handleError(error)));
+  updatePassword(passwordData: UpdatePasswordRequest): Observable<{ message: string }> {
+    return this.http.put<{ message: string }>(`${this.apiUrl}/password`, passwordData).pipe(catchError(error => this.handleError(error)));
   }
 
-  deleteAccount(): Observable<{message: string}> {
-    return this.http.delete<{message: string}>(`${this.apiUrl}/delete`)
-      .pipe(
-        tap(() => {
-          this.clearAuthState();
-          this.router.navigate(['/auth/login']);
-        }),
-        catchError((error) => this.handleError(error))
-      );
+  deleteAccount(): Observable<{ message: string }> {
+    return this.http.delete<{ message: string }>(`${this.apiUrl}/delete`).pipe(
+      tap(() => {
+        this.clearAuthState();
+        this.router.navigate(['/auth/login']);
+      }),
+      catchError(error => this.handleError(error)),
+    );
   }
 
   getUserUsageStats(period: UsagePeriod = 'month'): Observable<UsageStats> {
     const params = { period };
-    return this.http.get<UsageStats>(`${this.apiUrl}/usage`, { params })
-      .pipe(catchError((error) => this.handleError(error)));
+    return this.http.get<UsageStats>(`${this.apiUrl}/usage`, { params }).pipe(catchError(error => this.handleError(error)));
   }
 
   // =============================================================================
@@ -632,7 +624,7 @@ export class AuthService {
           }),
           import('./starter-onboarding.service').then(({ StarterOnboardingService }) => {
             this.injector.get(StarterOnboardingService).clearCache();
-          })
+          }),
         ]).catch(() => {
           // Ignore if services can't be loaded
         });
@@ -651,10 +643,12 @@ export class AuthService {
     }
   }
 
+  // Rethrows as a plain Error carrying the user-facing message, with the response as its `cause`
+  // so hasErrorCode can still read the API's error code. Callers never see the HttpErrorResponse itself.
   private handleError = (error: HttpErrorResponse): Observable<never> => {
     const errorMessage = apiErrorMessage(error, 'An error occurred');
 
     this.logger.error('Auth service error', error);
-    return throwError(() => new Error(errorMessage));
-  }
+    return throwError(() => new Error(errorMessage, { cause: error }));
+  };
 }

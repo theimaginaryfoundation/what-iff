@@ -16,10 +16,7 @@ export interface FocusTrapHandle {
   release: () => void;
 }
 
-export function createFocusTrap(
-  host: HTMLElement,
-  opts: { restoreTo?: HTMLElement | null } = {},
-): FocusTrapHandle {
+export function createFocusTrap(host: HTMLElement, opts: { restoreTo?: HTMLElement | null } = {}): FocusTrapHandle {
   const restoreTo = opts.restoreTo ?? (host.ownerDocument.activeElement as HTMLElement | null);
 
   const focusFirst = (): void => {
@@ -80,6 +77,7 @@ export function releaseFocusTrap(handle: FocusTrapHandle | null | undefined): vo
 }
 
 export function getFocusableElements(host: HTMLElement): HTMLElement[] {
-  return Array.from(host.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR))
-    .filter(element => !element.hasAttribute('disabled') && element.tabIndex !== -1);
+  return Array.from(host.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
+    element => !element.hasAttribute('disabled') && element.tabIndex !== -1,
+  );
 }

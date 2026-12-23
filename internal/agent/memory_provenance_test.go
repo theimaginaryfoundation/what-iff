@@ -38,6 +38,11 @@ func TestRelayThreadExtractionUsesTheSpeakerSchemaAndInstructions(t *testing.T) 
 	assert.NotContains(t, memoryExtractionSchemaFor(relay), "mutated", "providers get a copy")
 
 	assert.Contains(t, memoryExtractionDeveloperNote(relay), "NOT the account owner")
+	dm := relayChatCtx()
+	dm.relayPlatform = models.RelayPlatformDiscordDM
+	assert.Contains(t, memoryExtractionDeveloperNote(dm), "the person writing is the account owner")
+	assert.NotContains(t, memoryExtractionDeveloperNote(dm), "NOT the account owner")
+	assert.Contains(t, props(memoryExtractionSchemaFor(dm)), "speaker", "DM memories keep their speaker and stay external")
 	assert.NotContains(t, memoryExtractionDeveloperNote(own), "Discord")
 
 	raw, err := json.Marshal(models.ExtractedRelayMemoryResponse{Memories: []models.ExtractedRelayMemory{
@@ -58,9 +63,9 @@ func TestExtractedMemoriesAreExternalOnlyInARelayThread(t *testing.T) {
 	in := func() []memoryutil.CollapsedExtractedMemory {
 		return []memoryutil.CollapsedExtractedMemory{{Content: "a", Scope: "User", Speaker: "alice"}}
 	}
-	ext := stampExtractedProvenance(in(), true)
-	assert.Equal(t, models.MemoryOrigin{Provenance: models.MemoryProvenanceExternal, Speaker: "alice"}, ext[0].Origin())
-	own := stampExtractedProvenance(in(), false)
+	ext := stampExtractedProvenance(in(), true, "Buzz")
+	assert.Equal(t, models.MemoryOrigin{Provenance: models.MemoryProvenanceExternal, Speaker: "alice", Platform: "Buzz"}, ext[0].Origin())
+	own := stampExtractedProvenance(in(), false, "Buzz")
 	assert.Equal(t, models.MemoryOrigin{Provenance: models.MemoryProvenanceUser}, own[0].Origin())
 }
 
@@ -115,6 +120,15 @@ func TestCreateMemoryOriginFollowsTheChat(t *testing.T) {
 	relay := relayChatCtx()
 	relay.triggerMessageID = uuid.New()
 	assert.Equal(t, models.MemoryOrigin{Provenance: models.MemoryProvenanceExternal}, a.createMemoryOrigin(ctx, relay), "no store: external, speaker unknown")
+	relay.relayPlatform = "Slack"
+	assert.Equal(t, models.MemoryOrigin{Provenance: models.MemoryProvenanceExternal}, a.createMemoryOrigin(ctx, relay),
+		"bound on several platforms: none is named without the message's own")
+	relay.memoryPlatform = "Slack"
+	assert.Equal(t, models.MemoryOrigin{Provenance: models.MemoryProvenanceExternal, Platform: "Slack"}, a.createMemoryOrigin(ctx, relay),
+		"the platform the thread is relayed from")
+	own := ownChatCtx()
+	own.memoryPlatform = "Slack"
+	assert.Equal(t, models.MemoryOrigin{Provenance: models.MemoryProvenanceUser}, a.createMemoryOrigin(ctx, own), "a user memory has no platform")
 
 	// Without a store or a chat nothing can be a relay thread.
 	assert.Equal(t, models.MemoryProvenanceUser, a.memoryProvenanceForChat(ctx, uuid.New(), &models.Chat{ID: uuid.New()}))

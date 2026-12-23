@@ -247,7 +247,8 @@ func (a *Agent) extractMemoriesAgentic(
 	box.applyToLoadedMemories()
 	// compactMemoriesFromCheckpoint returns no error: it logs each failed group and carries on with
 	// the rest, the same as on the one-shot path, so there is nothing here to pass up.
-	a.compactMemoriesFromCheckpoint(ctx, userID, chatID, chatCtx.chat.PersonalityID, inferenceModelContext, chatCtx, box.staged, compactionEventID)
+	pages := a.compactMemoriesFromCheckpoint(ctx, userID, chatID, chatCtx.chat.PersonalityID, inferenceModelContext, chatCtx, box.staged, compactionEventID)
+	log.Entries = append(log.Entries, pages...)
 	finished := time.Now().UTC()
 	log.FinishedAt = &finished
 	a.saveExtractionLog(ctx, userID, compactionEventID, log)

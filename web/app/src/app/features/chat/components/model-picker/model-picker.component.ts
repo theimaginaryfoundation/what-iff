@@ -9,13 +9,7 @@ import {
   modelTierRank,
   sortedModelsByName,
 } from '../../../../core/utils/model-display.helpers';
-import {
-  ModelTierGroup,
-  groupModelsByTier,
-  isConnectionGroup,
-  modelGroupKey,
-  sortedGroups,
-} from '../../helpers/model-picker.helpers';
+import { ModelTierGroup, groupModelsByTier, isConnectionGroup, modelGroupKey, sortedGroups } from '../../helpers/model-picker.helpers';
 import { ProviderKeysService } from '../../../../core/services/provider-keys.service';
 import { ProfileSettingsModalService } from '../../../profile-settings/profile-settings-modal.service';
 import { ModelFavoritesService } from '../../services/model-favorites.service';
@@ -102,9 +96,7 @@ type ViewMode = 'favorites' | 'vendor' | 'tier';
           }
 
           @if (showBack()) {
-            <button type="button" class="model-picker__back" (click)="onBack()">
-              ← {{ backLabel() }}
-            </button>
+            <button type="button" class="model-picker__back" (click)="onBack()">← {{ backLabel() }}</button>
           }
 
           <div class="model-picker__panel" role="listbox">
@@ -115,21 +107,17 @@ type ViewMode = 'favorites' | 'vendor' | 'tier';
                     <ng-container [ngTemplateOutlet]="modelRow" [ngTemplateOutletContext]="{ $implicit: model }" />
                   }
                 } @else {
-                  <p class="model-picker__empty">
-                    No favorites yet. Tap the ★ next to any model to pin it here.
-                  </p>
+                  <p class="model-picker__empty">No favorites yet. Tap the ★ next to any model to pin it here.</p>
                 }
               }
               @case ('tier') {
                 @if (tierStep() === 'tier') {
                   @for (group of tierGroups(); track group.label) {
-                    <button
-                      type="button"
-                      class="model-picker__vendor"
-                      (click)="chooseTier(group)"
-                    >
+                    <button type="button" class="model-picker__vendor" (click)="chooseTier(group)">
                       <span class="model-picker__vendor-label">{{ group.label }}</span>
-                      <span class="model-picker__vendor-count">{{ group.models.length }} {{ group.models.length === 1 ? 'model' : 'models' }}</span>
+                      <span class="model-picker__vendor-count"
+                        >{{ group.models.length }} {{ group.models.length === 1 ? 'model' : 'models' }}</span
+                      >
                     </button>
                   }
                 } @else {
@@ -141,13 +129,11 @@ type ViewMode = 'favorites' | 'vendor' | 'tier';
               @default {
                 @if (vendorStep() === 'vendor') {
                   @for (group of availableGroups(); track group.key) {
-                    <button
-                      type="button"
-                      class="model-picker__vendor"
-                      (click)="chooseGroup(group.key)"
-                    >
+                    <button type="button" class="model-picker__vendor" (click)="chooseGroup(group.key)">
                       <span class="model-picker__vendor-label">{{ group.label }}</span>
-                      <span class="model-picker__vendor-count">{{ groupModelCount(group.key) }} {{ groupModelCount(group.key) === 1 ? 'model' : 'models' }}</span>
+                      <span class="model-picker__vendor-count"
+                        >{{ groupModelCount(group.key) }} {{ groupModelCount(group.key) === 1 ? 'model' : 'models' }}</span
+                      >
                     </button>
                   } @empty {
                     <p class="model-picker__empty" data-testid="model-picker-empty">
@@ -218,281 +204,287 @@ type ViewMode = 'favorites' | 'vendor' | 'tier';
           class="model-picker__star"
           [class.model-picker__star--on]="isFavorite(model)"
           [attr.aria-pressed]="isFavorite(model)"
-          [attr.aria-label]="(isFavorite(model) ? 'Remove ' : 'Add ') + model.display_name + (isFavorite(model) ? ' from favorites' : ' to favorites')"
+          [attr.aria-label]="
+            (isFavorite(model) ? 'Remove ' : 'Add ') + model.display_name + (isFavorite(model) ? ' from favorites' : ' to favorites')
+          "
           [uiTooltip]="isFavorite(model) ? 'Remove from favorites' : 'Add to favorites'"
           placement="left"
           (click)="toggleFavorite(model, $event)"
-        >{{ isFavorite(model) ? '★' : '☆' }}</button>
+        >
+          {{ isFavorite(model) ? '★' : '☆' }}
+        </button>
       </div>
     </ng-template>
   `,
-  styles: [`
-    :host {
-      display: block;
-      height: 2.25rem;
-    }
+  styles: [
+    `
+      :host {
+        display: block;
+        height: 2.25rem;
+      }
 
-    .model-picker {
-      height: 2.25rem;
-      position: relative;
-    }
+      .model-picker {
+        height: 2.25rem;
+        position: relative;
+      }
 
-    .model-picker__trigger {
-      align-items: center;
-      background: var(--color-surface-base);
-      border: 1px solid var(--color-border-base);
-      border-radius: 0.5rem;
-      box-sizing: border-box;
-      color: var(--color-text-secondary);
-      cursor: pointer;
-      display: inline-flex;
-      font-size: 0.6875rem;
-      gap: 0.25rem;
-      height: 2.25rem;
-      line-height: 1;
-      /* 100%: shrink with the composer's controls row instead of pushing Send off a narrow screen. */
-      max-width: min(8rem, 100%);
-      padding: 0 0.5rem;
-      white-space: nowrap;
-    }
+      .model-picker__trigger {
+        align-items: center;
+        background: var(--color-surface-base);
+        border: 1px solid var(--color-border-base);
+        border-radius: 0.5rem;
+        box-sizing: border-box;
+        color: var(--color-text-secondary);
+        cursor: pointer;
+        display: inline-flex;
+        font-size: 0.6875rem;
+        gap: 0.25rem;
+        height: 2.25rem;
+        line-height: 1;
+        /* 100%: shrink with the composer's controls row instead of pushing Send off a narrow screen. */
+        max-width: min(8rem, 100%);
+        padding: 0 0.5rem;
+        white-space: nowrap;
+      }
 
-    .model-picker__trigger-name {
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
+      .model-picker__trigger-name {
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
 
-    button:disabled {
-      cursor: not-allowed;
-      opacity: 0.5;
-    }
+      button:disabled {
+        cursor: not-allowed;
+        opacity: 0.5;
+      }
 
-    .model-picker__options {
-      background: var(--color-surface-base);
-      border: 1px solid var(--color-border-base);
-      border-radius: 1rem;
-      box-shadow: 0 0.5rem 1.5rem color-mix(in srgb, black 20%, transparent);
-      display: flex;
-      flex-direction: column;
-      gap: 0.25rem;
-      left: 0;
-      max-height: min(60dvh, 18rem);
-      min-width: min(18rem, calc(100vw - 1.5rem));
-      overflow: hidden;
-      padding: 0.375rem;
-      position: absolute;
-      z-index: 50;
-    }
+      .model-picker__options {
+        background: var(--color-surface-base);
+        border: 1px solid var(--color-border-base);
+        border-radius: 1rem;
+        box-shadow: 0 0.5rem 1.5rem color-mix(in srgb, black 20%, transparent);
+        display: flex;
+        flex-direction: column;
+        gap: 0.25rem;
+        left: 0;
+        max-height: min(60dvh, 18rem);
+        min-width: min(18rem, calc(100vw - 1.5rem));
+        overflow: hidden;
+        padding: 0.375rem;
+        position: absolute;
+        z-index: 50;
+      }
 
-    .model-picker__options--above {
-      bottom: calc(100% + 0.5rem);
-    }
+      .model-picker__options--above {
+        bottom: calc(100% + 0.5rem);
+      }
 
-    .model-picker__options--below {
-      top: calc(100% + 0.5rem);
-    }
+      .model-picker__options--below {
+        top: calc(100% + 0.5rem);
+      }
 
-    .model-picker__panel {
-      display: grid;
-      gap: 0.25rem;
-      min-height: 0;
-      overflow-y: auto;
-      overscroll-behavior: contain;
-      -webkit-overflow-scrolling: touch;
-    }
+      .model-picker__panel {
+        display: grid;
+        gap: 0.25rem;
+        min-height: 0;
+        overflow-y: auto;
+        overscroll-behavior: contain;
+        -webkit-overflow-scrolling: touch;
+      }
 
-    .model-picker__tabs {
-      background: var(--color-surface-muted);
-      border-radius: 0.625rem;
-      display: grid;
-      flex-shrink: 0;
-      gap: 0.125rem;
-      grid-template-columns: repeat(3, 1fr);
-      padding: 0.1875rem;
-    }
+      .model-picker__tabs {
+        background: var(--color-surface-muted);
+        border-radius: 0.625rem;
+        display: grid;
+        flex-shrink: 0;
+        gap: 0.125rem;
+        grid-template-columns: repeat(3, 1fr);
+        padding: 0.1875rem;
+      }
 
-    .model-picker__tab {
-      background: transparent;
-      border: 0;
-      border-radius: 0.5rem;
-      color: var(--color-text-secondary);
-      cursor: pointer;
-      font-size: 0.6875rem;
-      font-weight: 700;
-      min-height: 1.875rem;
-      padding: 0.25rem 0.375rem;
-      white-space: nowrap;
-    }
+      .model-picker__tab {
+        background: transparent;
+        border: 0;
+        border-radius: 0.5rem;
+        color: var(--color-text-secondary);
+        cursor: pointer;
+        font-size: 0.6875rem;
+        font-weight: 700;
+        min-height: 1.875rem;
+        padding: 0.25rem 0.375rem;
+        white-space: nowrap;
+      }
 
-    .model-picker__tab:hover:not(.model-picker__tab--active) {
-      color: var(--color-text-primary);
-    }
+      .model-picker__tab:hover:not(.model-picker__tab--active) {
+        color: var(--color-text-primary);
+      }
 
-    .model-picker__tab--active {
-      background: var(--color-surface-base);
-      box-shadow: 0 1px 2px color-mix(in srgb, black 12%, transparent);
-      color: var(--color-text-primary);
-    }
+      .model-picker__tab--active {
+        background: var(--color-surface-base);
+        box-shadow: 0 1px 2px color-mix(in srgb, black 12%, transparent);
+        color: var(--color-text-primary);
+      }
 
-    .model-picker__empty {
-      color: var(--color-text-muted);
-      font-size: 0.75rem;
-      line-height: 1.5;
-      margin: 0;
-      padding: 0.75rem;
-      text-align: center;
-    }
+      .model-picker__empty {
+        color: var(--color-text-muted);
+        font-size: 0.75rem;
+        line-height: 1.5;
+        margin: 0;
+        padding: 0.75rem;
+        text-align: center;
+      }
 
-    .model-picker__error {
-      color: var(--color-danger, #dc2626);
-      font-size: 0.75rem;
-      line-height: 1.5;
-      margin: 0;
-      padding: 0.5rem 0.75rem;
-      text-align: center;
-    }
+      .model-picker__error {
+        color: var(--color-danger, #dc2626);
+        font-size: 0.75rem;
+        line-height: 1.5;
+        margin: 0;
+        padding: 0.5rem 0.75rem;
+        text-align: center;
+      }
 
-    .model-picker__row {
-      align-items: center;
-      border-radius: 0.75rem;
-      display: flex;
-      gap: 0.125rem;
-    }
+      .model-picker__row {
+        align-items: center;
+        border-radius: 0.75rem;
+        display: flex;
+        gap: 0.125rem;
+      }
 
-    .model-picker__row--selected,
-    .model-picker__row:hover {
-      background: var(--color-surface-muted);
-    }
+      .model-picker__row--selected,
+      .model-picker__row:hover {
+        background: var(--color-surface-muted);
+      }
 
-    .model-picker__star {
-      align-items: center;
-      background: transparent;
-      border: 0;
-      border-radius: 0.5rem;
-      color: var(--color-text-muted);
-      cursor: pointer;
-      display: flex;
-      flex-shrink: 0;
-      font-size: 1rem;
-      justify-content: center;
-      line-height: 1;
-      margin-right: 0.25rem;
-      min-height: 2rem;
-      width: 2rem;
-    }
+      .model-picker__star {
+        align-items: center;
+        background: transparent;
+        border: 0;
+        border-radius: 0.5rem;
+        color: var(--color-text-muted);
+        cursor: pointer;
+        display: flex;
+        flex-shrink: 0;
+        font-size: 1rem;
+        justify-content: center;
+        line-height: 1;
+        margin-right: 0.25rem;
+        min-height: 2rem;
+        width: 2rem;
+      }
 
-    .model-picker__star:hover {
-      color: var(--color-accent, #8c87ff);
-    }
+      .model-picker__star:hover {
+        color: var(--color-accent, #8c87ff);
+      }
 
-    .model-picker__star--on {
-      color: var(--color-accent, #8c87ff);
-    }
+      .model-picker__star--on {
+        color: var(--color-accent, #8c87ff);
+      }
 
-    .model-picker__vendor,
-    .model-picker__option,
-    .model-picker__back {
-      align-items: center;
-      background: transparent;
-      border: 0;
-      border-radius: 0.75rem;
-      color: var(--color-text-primary);
-      display: flex;
-      font-size: 0.8125rem;
-      font-weight: 600;
-      gap: 0.5rem;
-      justify-content: space-between;
-      min-height: 2.75rem;
-      padding: 0.625rem 0.75rem;
-      text-align: left;
-      width: 100%;
-    }
+      .model-picker__vendor,
+      .model-picker__option,
+      .model-picker__back {
+        align-items: center;
+        background: transparent;
+        border: 0;
+        border-radius: 0.75rem;
+        color: var(--color-text-primary);
+        display: flex;
+        font-size: 0.8125rem;
+        font-weight: 600;
+        gap: 0.5rem;
+        justify-content: space-between;
+        min-height: 2.75rem;
+        padding: 0.625rem 0.75rem;
+        text-align: left;
+        width: 100%;
+      }
 
-    .model-picker__option {
-      cursor: pointer;
-      flex: 1;
-      min-width: 0;
-    }
+      .model-picker__option {
+        cursor: pointer;
+        flex: 1;
+        min-width: 0;
+      }
 
-    .model-picker__back {
-      background: var(--color-surface-base);
-      color: var(--color-text-secondary);
-      flex-shrink: 0;
-      font-size: 0.75rem;
-      font-weight: 700;
-      justify-content: flex-start;
-      min-height: 2.25rem;
-    }
+      .model-picker__back {
+        background: var(--color-surface-base);
+        color: var(--color-text-secondary);
+        flex-shrink: 0;
+        font-size: 0.75rem;
+        font-weight: 700;
+        justify-content: flex-start;
+        min-height: 2.25rem;
+      }
 
-    .model-picker__vendor-label {
-      font-size: 0.875rem;
-      font-weight: 700;
-    }
+      .model-picker__vendor-label {
+        font-size: 0.875rem;
+        font-weight: 700;
+      }
 
-    .model-picker__source {
-      color: var(--color-text-muted);
-      flex-shrink: 0;
-      font-size: 0.6875rem;
-      white-space: nowrap;
-    }
+      .model-picker__source {
+        color: var(--color-text-muted);
+        flex-shrink: 0;
+        font-size: 0.6875rem;
+        white-space: nowrap;
+      }
 
-    .model-picker__manage {
-      background: none;
-      border: 0;
-      border-top: 1px solid var(--color-border-base);
-      color: var(--color-accent);
-      cursor: pointer;
-      font-size: 0.75rem;
-      font-weight: 600;
-      padding: 0.5rem 0.75rem;
-      text-align: left;
-      width: 100%;
-    }
+      .model-picker__manage {
+        background: none;
+        border: 0;
+        border-top: 1px solid var(--color-border-base);
+        color: var(--color-accent);
+        cursor: pointer;
+        font-size: 0.75rem;
+        font-weight: 600;
+        padding: 0.5rem 0.75rem;
+        text-align: left;
+        width: 100%;
+      }
 
-    .model-picker__vendor-count {
-      color: var(--color-text-muted);
-      font-size: 0.6875rem;
-      font-weight: 600;
-    }
+      .model-picker__vendor-count {
+        color: var(--color-text-muted);
+        font-size: 0.6875rem;
+        font-weight: 600;
+      }
 
-    .model-picker__option-name {
-      min-width: 0;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-    }
+      .model-picker__option-name {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
 
-    .model-picker__no-vision {
-      color: var(--color-text-muted);
-      display: inline-flex;
-      flex-shrink: 0;
-    }
+      .model-picker__no-vision {
+        color: var(--color-text-muted);
+        display: inline-flex;
+        flex-shrink: 0;
+      }
 
-    .model-picker__tier {
-      margin-left: auto;
-      color: var(--color-text-primary);
-      flex-shrink: 0;
-      font-size: 0.625rem;
-      font-weight: 700;
-      letter-spacing: 0.02em;
-    }
+      .model-picker__tier {
+        margin-left: auto;
+        color: var(--color-text-primary);
+        flex-shrink: 0;
+        font-size: 0.625rem;
+        font-weight: 700;
+        letter-spacing: 0.02em;
+      }
 
-    .model-picker__row--locked .model-picker__option-name,
-    .model-picker__row--locked .model-picker__tier,
-    .model-picker__row--locked .model-picker__source {
-      opacity: 0.5;
-    }
+      .model-picker__row--locked .model-picker__option-name,
+      .model-picker__row--locked .model-picker__tier,
+      .model-picker__row--locked .model-picker__source {
+        opacity: 0.5;
+      }
 
-    .model-picker__locked {
-      color: var(--color-text-muted);
-      display: inline-flex;
-      flex-shrink: 0;
-    }
+      .model-picker__locked {
+        color: var(--color-text-muted);
+        display: inline-flex;
+        flex-shrink: 0;
+      }
 
-    .model-picker__vendor:hover,
-    .model-picker__back:hover {
-      background: var(--color-surface-muted);
-    }
-  `],
+      .model-picker__vendor:hover,
+      .model-picker__back:hover {
+        background: var(--color-surface-muted);
+      }
+    `,
+  ],
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class ModelPickerComponent {
@@ -546,9 +538,7 @@ export class ModelPickerComponent {
   });
   /** True when drilled into a vendor or tier model list (back sits outside the scroll panel). */
   readonly showBack = computed(
-    () =>
-      (this.viewMode() === 'vendor' && this.vendorStep() === 'model') ||
-      (this.viewMode() === 'tier' && this.tierStep() === 'model'),
+    () => (this.viewMode() === 'vendor' && this.vendorStep() === 'model') || (this.viewMode() === 'tier' && this.tierStep() === 'model'),
   );
   readonly backLabel = computed(() => {
     if (this.viewMode() === 'tier') {
@@ -734,9 +724,7 @@ export class ModelPickerComponent {
     const spaceAbove = rect.top;
     const spaceBelow = window.innerHeight - rect.bottom;
     const estimatedMenuHeight = Math.min(window.innerHeight * 0.6, 288);
-    this.menuPlacement.set(
-      spaceAbove >= estimatedMenuHeight || spaceAbove >= spaceBelow ? 'above' : 'below',
-    );
+    this.menuPlacement.set(spaceAbove >= estimatedMenuHeight || spaceAbove >= spaceBelow ? 'above' : 'below');
   }
 }
 

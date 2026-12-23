@@ -20,7 +20,8 @@ import (
 // relay note at the top of the relay chat's next turn: an edit with the new text, a delete, or one
 // of the persona's own replies removed from Discord. A tag still waiting in the queue is simply
 // answered as it now reads, or dropped when it was deleted. An edit that adds the bot's tag to
-// a message sent moments ago, never answered, is answered like a fresh tag.
+// a message sent moments ago, never answered, is answered like a fresh tag. Where the binding
+// answers to its name, naming the bot counts as tagging it here too.
 //
 // All of this is held in memory on the instance running the gateway: notes not yet delivered
 // are lost on a restart or a leader handover, which costs only the note.
@@ -251,6 +252,9 @@ func (e *editState) seal(botID, chatID uuid.UUID, msgs []InboundMessage) (curren
 func (e *editState) unseal(botID, chatID uuid.UUID, ids []string) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	if e.tagged == nil {
+		e.tagged = map[tagKey]tag{}
+	}
 	for _, id := range ids {
 		e.tagged[tagKey{botID, id}] = tag{at: time.Now(), failed: true}
 	}
@@ -326,6 +330,9 @@ func (s *Service) HandleEdit(ctx context.Context, botID uuid.UUID, botUserID str
 		return // not a bound channel
 	}
 	b := target.Binding
+	// The binding says whether this is a DM: an update that left out its server must not make
+	// every edited channel message a tag.
+	msg.DirectMessage = b.Kind == models.DiscordBindingDM
 	// Recorded while inbound is off too, so an update repeating it later is not taken for an edit.
 	if !s.edits.newEdit(botID, msg.ID, msg.EditedAt) {
 		return // an update repeating an edit already handled
@@ -333,13 +340,15 @@ func (s *Service) HandleEdit(ctx context.Context, botID uuid.UUID, botUserID str
 	if !b.InboundEnabled || b.Status != models.DiscordBindingActive {
 		return
 	}
-	// Whether the edit still tags the bot. Discord can't change what a message replies to, so a
+	// Whether the edit tags the bot, or names it where the binding answers to its name.
+	reason, tagged := s.trigger(ctx, botID, botUserID, msg)
+	if reason == TriggerName && !b.AnswerName {
+		tagged = false
+	}
+	// Whether a waiting tag still stands. Discord can't change what a message replies to, so a
 	// reply whose author the update leaves out (a reference with no referenced message) is taken
 	// as still tagged: a reply-to-the-bot tag is never dropped for a missing author.
-	_, stillTagged := Triggered(msg, botUserID)
-	if msg.ReferencedMessageID != "" && msg.ReferencedAuthorID == "" {
-		stillTagged = true
-	}
+	stillTagged := tagged || (msg.ReferencedMessageID != "" && msg.ReferencedAuthorID == "")
 	c, waiting, deleted := s.edits.remember(botID, msg.ID, change{content: msg.Content, edited: msg.EditedAt, untagged: !stillTagged})
 	if waiting || deleted {
 		return // waiting in the queue: answered as it now reads, or dropped if untagged; or deleted, and told so
@@ -376,7 +385,7 @@ func (s *Service) HandleEdit(ctx context.Context, botID uuid.UUID, botUserID str
 	}
 	// Never taken: a tag added moments after sending is answered (HandleInbound skips it when
 	// it is already queued).
-	if _, ok := Triggered(msg, botUserID); ok && sentWithin(msg.ID, addedTagWindow) {
+	if tagged && sentWithin(msg.ID, addedTagWindow) {
 		s.HandleInbound(ctx, botID, botUserID, msg)
 	}
 }

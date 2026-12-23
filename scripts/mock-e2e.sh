@@ -156,7 +156,7 @@ for kv in "${API_ENV[@]}"; do echo "  ${kv%%=*}"; done
 
 # -env /dev/null stops the binary from loading the repo .env on top of the
 # allowlist; env -i guarantees nothing else (LLM_BACKEND, MOCK_LLM_*,
-# ALLOWED_EMAILS, DB_SECRET_ARN, OTEL/S3/Cognito vars, ...) leaks in from the
+# SIGNUP_ALLOWED_DOMAINS, DB_SECRET_ARN, OTEL/S3/Cognito vars, ...) leaks in from the
 # caller's shell.
 env -i "${API_ENV[@]}" "${WORKDIR}/api-server" -env /dev/null >"$API_LOG" 2>&1 &
 API_PID=$!

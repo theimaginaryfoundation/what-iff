@@ -41,10 +41,21 @@ export class SheetComponent implements OnDestroy {
     });
   }
 
-  ngOnDestroy(): void { this.release(); }
-  requestDismiss(): void { if (this.dismissible()) this.dismiss.emit(); }
-  onDialogClick(event: Event): void { event.stopPropagation(); }
-  onKeydown(event: KeyboardEvent): void { if (isEscapeKey(event) && this.dismissible()) { event.preventDefault(); this.dismiss.emit(); } }
+  ngOnDestroy(): void {
+    this.release();
+  }
+  requestDismiss(): void {
+    if (this.dismissible()) this.dismiss.emit();
+  }
+  onDialogClick(event: Event): void {
+    event.stopPropagation();
+  }
+  onKeydown(event: KeyboardEvent): void {
+    if (isEscapeKey(event) && this.dismissible()) {
+      event.preventDefault();
+      this.dismiss.emit();
+    }
+  }
 
   private activateFocusTrap(): void {
     const dialog = this.dialog()?.nativeElement;

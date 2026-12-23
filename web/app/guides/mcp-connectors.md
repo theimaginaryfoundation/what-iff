@@ -32,7 +32,10 @@ Filling in the form takes a minute:
 3. **Authentication mode.** Choose how WhatIff signs in to the service:
    - **Header token** if the service gave you an API key or token, or doesn't need a sign-in at all. See [Sign in with a token](#header-token).
    - **OAuth** if you sign in through the service's own login page and click "Allow". See [Sign in with OAuth](#oauth).
-4. **Enabled by default in new threads** is optional; we'll come back to it in [Bring It into a Thread](#threads). Then select **Create**.
+4. **Enabled by default in new threads** and **Let agents turn this on without asking** are optional; we'll come back to them in [Bring It into a Thread](#threads).
+5. **When nobody is watching** sets which tools may run when you aren't there to see them. See [Keeping Your Accounts Safe](#safety). Then select **Create**.
+
+Most connectors don't need anything under **Advanced**. It holds **Fixed tool arguments (JSON)** (values added to every tool call, such as a tenant ID; they aren't encrypted, so don't put secrets there), **Show interactive views**, and [**Custom headers**](#custom-headers).
 
 ## <a id="header-token"></a>2a. Sign In with a Token
 
@@ -61,7 +64,7 @@ Not every service uses Bearer tokens. Whatever its docs say should go in the `Au
 
 A couple of things worth knowing:
 
-- For now, only the `Authorization` header is supported. A service that wants its key somewhere else, such as an `X-API-Key` header, can't be connected this way yet.
+- <a id="custom-headers"></a>**A service that wants its key somewhere else,** such as an `X-API-Key` header, needs a custom header. Open **Advanced**, select **+ Add header** under **Custom headers**, and enter the header's name and value. You can add up to 10. Values are encrypted and never shown again. A few headers WhatIff sets itself, including `Authorization`, can't be added here.
 - When you edit a connector later, the token field starts out empty so your saved token stays private. Leave it empty to keep the token you have, type a new one to replace it, or select the trash icon to remove it when you save.
 
 ## <a id="oauth"></a>2b. Sign In with OAuth
@@ -159,7 +162,7 @@ A connector sits quietly until you invite it into a conversation. That's on purp
 ![A thread's Tools panel: built-in tools with checkboxes, and an expanded MCP servers section with Tracker under Connected (with a Detach button) and Grafana and Team wiki under Available (each with an Attach button)](images/mcp-connectors/thread-tools-panel@2x.png)
 *The thread's Tools panel. Here, Tracker is attached, and Grafana and Team wiki are a click away.*
 
-New connectors aren't attached anywhere until you say so. If there's a service you want in most conversations, tick **Enabled by default in new threads** on the connector, and every thread you start from then on will have it attached. Threads you already have stay as they are; attach it to those by hand.
+New connectors aren't attached anywhere until you say so. When a task needs one that isn't on in the thread, your personality can ask to turn it on, and you approve or deny it. Tick **Let agents turn this on without asking** on the connector to skip the question, including in scheduled jobs. If there's a service you want in most conversations, tick **Enabled by default in new threads** on the connector, and every thread you start from then on will have it attached. Threads you already have stay as they are; attach it to those by hand.
 
 **Connectors can travel with skills and Modes, too.** Edit a connector and tick skills under **Also attach to skills**. Whenever a linked skill runs, whether in a thread or a [scheduled job](advanced-features.md), the connector comes along for that run. A Mode with that skill attached turns the connector on in any thread while the Mode is active, so the right tools show up exactly when you need them.
 
@@ -198,16 +201,18 @@ Each connector in your list shows a status. When something needs your attention,
 | --- | --- |
 | `active` | All good. WhatIff reached the server and saw its tools. |
 | `expiring` | OAuth access is nearly up. WhatIff will renew it for you; nothing to do yet. |
+| `needs_more_access` | The server wants permissions you haven't granted yet. Select **Reconnect for more access** and approve them. |
 | `refresh_failed` | Renewal didn't work. WhatIff will retry a few times, or you can select **Reauthenticate** to sort it out now. |
 | `invalid` | The server turned WhatIff away, or OAuth renewal gave up. For OAuth, select **Reauthenticate**. For a token, edit the connector, enter a working token, and select **Test**. |
 
 If you see an amber warning badge under a connector's description, WhatIff can no longer read its saved token, and threads will skip it until it's fixed. Edit the connector, enter the token again, and save.
 
-## Keeping Your Accounts Safe
+## <a id="safety"></a>Keeping Your Accounts Safe
 
 Connectors are powerful, so it's worth a moment's thought about what you hand over:
 
 - **A connector can do whatever its token or sign-in allows.** Your personality can use any tool it has loaded without checking with you first, including tools that change or delete things. Where you can, give it read-only tokens and narrow scopes, and attach write-capable connectors only to threads where you want them used.
+- **Decide what runs when nobody is watching.** Scheduled jobs, sub-agents and chat apps like Discord use a connector with nobody there to see. **When nobody is watching** on the connector limits them: **Run any tool** (the default), **Run tools that don't delete or overwrite**, or **Only read**. It relies on how the server marks its tools; one it doesn't mark counts as able to delete or overwrite. Threads you're chatting in aren't affected.
 - **Tool inputs go to the service.** When your personality calls a tool, the inputs it chooses (often drawn from your conversation) are sent to that server. Connect services you'd trust with that.
 - **Your credentials stay private.** Tokens, client secrets, and OAuth sign-ins are encrypted when stored, and never shown again after you save.
 
@@ -228,4 +233,4 @@ Most providers only accept `http://` redirect URIs for `localhost`. To use OAuth
 
 ## Coming Later
 
-A few things aren't here yet: headers other than `Authorization`, switching individual tools on or off, approving tool calls before they run, and a separate Disconnect button for OAuth.
+A few things aren't here yet: switching a connector's individual tools on or off, approving a connector's tool calls before they run, and a separate Disconnect button for OAuth.

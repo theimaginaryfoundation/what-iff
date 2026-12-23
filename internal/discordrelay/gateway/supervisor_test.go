@@ -3,6 +3,7 @@ package gateway
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -356,6 +357,58 @@ func TestToInboundMapsAMessage(t *testing.T) {
 		MentionUserIDs:      []string{"111"},
 		ReferencedMessageID: "r", ReferencedAuthorID: "111", ReferencedAuthorName: "vix", ReferencedContent: "earlier",
 	}, in)
+}
+
+func TestToInboundCarriesTheBotsNamesForTheNameTrigger(t *testing.T) {
+	s := &discordgo.Session{State: discordgo.NewState()}
+	s.State.User = &discordgo.User{ID: "111", Username: "vixbot"}
+	require.NoError(t, s.State.GuildAdd(&discordgo.Guild{ID: "g"}))
+	require.NoError(t, s.State.MemberAdd(&discordgo.Member{GuildID: "g", User: &discordgo.User{ID: "111"}, Nick: "Vix"}))
+
+	in := ToInbound(s, &discordgo.Message{ID: "m", GuildID: "g", ChannelID: "c", Content: "hi vix", Author: &discordgo.User{ID: "222", Username: "alice"}})
+	assert.Equal(t, []string{"vixbot", "Vix"}, in.BotNames)
+
+	dm := ToInbound(s, &discordgo.Message{ID: "m", ChannelID: "dm", Content: "hi", Author: &discordgo.User{ID: "222", Username: "alice"}})
+	assert.Equal(t, []string{"vixbot"}, dm.BotNames, "no server, no nickname")
+	assert.Empty(t, ToInbound(nil, &discordgo.Message{ID: "m"}).BotNames, "no session, no names")
+	elsewhere := ToInbound(s, &discordgo.Message{ID: "m", GuildID: "other", ChannelID: "c", Content: "hi", Author: &discordgo.User{ID: "222", Username: "alice"}})
+	assert.Equal(t, []string{"vixbot"}, elsewhere.BotNames, "no member in the state cache, no nickname")
+}
+
+// Run with -race: a nickname change updates the cached member in place while messages are read.
+func TestReadingTheNicknameDoesNotRaceANicknameChange(t *testing.T) {
+	s := &discordgo.Session{State: discordgo.NewState()}
+	s.State.User = &discordgo.User{ID: "111", Username: "vixbot"}
+	require.NoError(t, s.State.GuildAdd(&discordgo.Guild{ID: "g"}))
+	require.NoError(t, s.State.MemberAdd(&discordgo.Member{GuildID: "g", User: &discordgo.User{ID: "111"}, Nick: "Vix"}))
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := range 200 {
+			_ = s.State.MemberAdd(&discordgo.Member{GuildID: "g", User: &discordgo.User{ID: "111"}, Nick: fmt.Sprint("Vix", i)})
+		}
+	}()
+	for range 200 {
+		in := ToInbound(s, &discordgo.Message{ID: "m", GuildID: "g", ChannelID: "c", Content: "hi", Author: &discordgo.User{ID: "222", Username: "alice"}})
+		require.Len(t, in.BotNames, 2)
+	}
+	<-done
+}
+
+func TestToInboundMarksDirectMessages(t *testing.T) {
+	dm := ToInbound(nil, &discordgo.Message{ID: "m", ChannelID: "dm", Content: "hi", Author: &discordgo.User{ID: "222", Username: "alice"}})
+	assert.True(t, dm.DirectMessage, "a message without a server is a DM")
+	server := ToInbound(nil, &discordgo.Message{ID: "m", GuildID: "g", ChannelID: "c", Content: "hi", Author: &discordgo.User{ID: "222", Username: "alice"}})
+	assert.False(t, server.DirectMessage)
+}
+
+func TestOnlyWrittenMessagesAreAnswerableInADM(t *testing.T) {
+	assert.True(t, Answerable(&discordgo.Message{Type: discordgo.MessageTypeDefault}))
+	assert.True(t, Answerable(&discordgo.Message{Type: discordgo.MessageTypeReply}))
+	assert.False(t, Answerable(&discordgo.Message{Type: discordgo.MessageTypeChannelPinnedMessage}), "a pin in a DM is not a message to answer")
+	assert.False(t, Answerable(&discordgo.Message{Type: discordgo.MessageTypeCall}))
+	assert.True(t, Answerable(&discordgo.Message{GuildID: "g", Type: discordgo.MessageTypeChannelPinnedMessage}), "server messages are unchanged")
 }
 
 func TestToInboundCarriesAttachments(t *testing.T) {

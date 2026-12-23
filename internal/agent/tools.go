@@ -152,9 +152,13 @@ func GetAvailableTools(ctx context.Context, firstPartyWebSearch bool) []ToolMeta
 		if !def.UserToggleable {
 			continue
 		}
-		out = append(out, ToolMeta{Name: def.Spec.Name, Description: humanFacingToolDescription(def), Guide: strings.TrimSpace(def.UserGuide), Group: string(def.Group)})
+		out = append(out, toolMeta(def))
 	}
 	return out
+}
+
+func toolMeta(def agenttools.FunctionToolDefinition) ToolMeta {
+	return ToolMeta{Name: def.Spec.Name, Description: humanFacingToolDescription(def), Guide: strings.TrimSpace(def.UserGuide), Group: string(def.Group)}
 }
 
 // disabledToolsSet converts a string slice of tool names into a fast-lookup map.
@@ -270,7 +274,8 @@ func (p turnToolPolicy) offersTool(name string) bool {
 // (tools.ApprovalRequiredToolNames) on a turn nobody can answer: scheduled and webhook runs,
 // relay-driven turns. The gate refuses them there too; this keeps the model from being offered
 // what it can't use. A tool in preApprovableWithoutHuman is left to its own policy
-// (applyEnableConnectorsPolicy).
+// (applyEnableConnectorsPolicy); the post_to_* tools stay offered wherever there is a channel, and
+// the gate says which channel needs approval and how to allow it.
 func disableApprovalToolsWithoutHuman(chatCtx *chatContext, disabledTools map[string]bool) {
 	if chatCtx != nil && chatCtx.promptJob != nil {
 		return

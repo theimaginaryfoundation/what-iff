@@ -99,6 +99,8 @@ type createBindingRequest struct {
 	// AllowUnrestricted acknowledges binding an existing thread that is not sandboxed. Without
 	// it such a thread is refused with a 400.
 	AllowUnrestricted bool `json:"allow_unrestricted"`
+	// PostWithoutAsking lets the persona post here from its other threads without asking.
+	PostWithoutAsking bool `json:"post_without_asking"`
 }
 
 func (h *Handler) createBinding(w http.ResponseWriter, r *http.Request) {
@@ -158,6 +160,7 @@ func (h *Handler) createBinding(w http.ResponseWriter, r *http.Request) {
 		DenyUserIDs:       cleanIDs(req.DenyUserIDs),
 		AnswerAgents:      req.AnswerAgents,
 		AllowUnrestricted: allowUnrestricted,
+		PostWithoutAsking: req.PostWithoutAsking,
 	})
 	if err != nil {
 		if req.ChatID == nil {
@@ -191,6 +194,9 @@ type updateBindingRequest struct {
 	// that the thread is not sandboxed. Repointing to such a thread requires it; sending it
 	// alone acknowledges the current thread.
 	AllowUnrestricted *bool `json:"allow_unrestricted"`
+	// PostWithoutAsking lets the persona post here from its other threads without asking. It is
+	// about the channel, so a move to another thread keeps it.
+	PostWithoutAsking *bool `json:"post_without_asking"`
 	// Reactivate clears a broken status (after fixing the app's access).
 	Reactivate bool `json:"reactivate"`
 }
@@ -209,7 +215,7 @@ func (h *Handler) updateBinding(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p := models.SlackBindingPatch{
-		ChatID: req.ChatID, InboundEnabled: req.InboundEnabled, ChannelName: req.ChannelName, AnswerAgents: req.AnswerAgents,
+		ChatID: req.ChatID, InboundEnabled: req.InboundEnabled, ChannelName: req.ChannelName, AnswerAgents: req.AnswerAgents, PostWithoutAsking: req.PostWithoutAsking,
 	}
 	if req.AllowUserIDs != nil {
 		ids := cleanIDs(*req.AllowUserIDs)
@@ -417,6 +423,9 @@ func (h *Handler) fail(w http.ResponseWriter, err error, msg string) {
 	case errors.Is(err, datastore.ErrSlackAppExists):
 		handlerutils.RespondWithError(w, h.Logger, http.StatusConflict, handlerutils.CodeNotSet,
 			"That Slack app is already connected, or the persona already has an app in that workspace.", nil)
+	case errors.Is(err, datastore.ErrDiscordDMThreadExclusive):
+		handlerutils.RespondWithError(w, h.Logger, http.StatusConflict, handlerutils.CodeNotSet,
+			"That thread holds a Discord bot's private DMs, so no channel can be connected to it. Pick another thread.", nil)
 	case errors.Is(err, datastore.ErrSlackBindingExists):
 		handlerutils.RespondWithError(w, h.Logger, http.StatusConflict, handlerutils.CodeNotSet,
 			"That channel is already connected for this app.", nil)

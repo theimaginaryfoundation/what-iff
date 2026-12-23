@@ -5,6 +5,7 @@ import { firstValueFrom } from 'rxjs';
 
 import { ConfirmationService } from '../../core/services/confirmation.service';
 import { saveCheckbox } from '../../core/utils/checkbox.helpers';
+import { RELAY_POST_WITHOUT_ASKING_HINT } from '../relay/relay-copy';
 import { RelayBindingThreadComponent, RelayThreadMove } from '../relay/relay-binding-thread.component';
 import { RelayIdChipsComponent } from '../relay/relay-id-chips.component';
 import {
@@ -21,7 +22,7 @@ import { BUZZ_UI, buzzStatusClass } from './buzz-ui';
 import { CheckboxComponent } from '../../shared/ui/checkbox/checkbox.component';
 
 /** The binding settings shown as checkboxes. */
-type BindingFlag = 'allow_unrestricted' | 'inbound_enabled' | 'answer_agents';
+type BindingFlag = 'allow_unrestricted' | 'inbound_enabled' | 'answer_agents' | 'post_without_asking';
 
 /** Editable access lists (hex pubkeys) for one binding, until saved. */
 interface AccessDraft {
@@ -133,6 +134,19 @@ interface AccessDraft {
           </span>
         </span>
       </label>
+      <label class="mt-2 flex max-w-xl items-start gap-2 text-xs text-gray-700 dark:text-gray-300">
+        <ui-checkbox
+          class="mt-0.5"
+          [checked]="b.post_without_asking"
+          [disabled]="state.busy()"
+          (change)="setFlag('post_without_asking', $any($event.target))"
+          testId="buzz-binding-post-without-asking"
+        />
+        <span>
+          Agents may post here without asking
+          <span class="block text-gray-500 dark:text-gray-400">{{ postWithoutAskingHint }}</span>
+        </span>
+      </label>
       <details class="mt-3 text-xs text-gray-700 dark:text-gray-300">
         <summary class="cursor-pointer select-none">Who can mention the persona here</summary>
         <p class="mt-2 text-gray-500 dark:text-gray-400">
@@ -192,6 +206,7 @@ export class BuzzBindingComponent {
   readonly pubkeys = BUZZ_PUBKEYS;
   readonly statusClass = buzzStatusClass;
   readonly unrestrictedWarning = BUZZ_UNRESTRICTED_WARNING;
+  readonly postWithoutAskingHint = RELAY_POST_WITHOUT_ASKING_HINT;
   readonly emptyAllowNote = BUZZ_EMPTY_ALLOW_NOTE;
   private readonly edited = signal<AccessDraft | null>(null);
   /** The persona whose Buzz identity joined the binding's community: a moved binding's new thread is for it. */

@@ -106,14 +106,10 @@ export class ProvidersSectionComponent implements OnInit {
   readonly needsModels = computed(() => !this.loading() && this.connections().length > 0 && !this.hasDefault());
 
   /** Where "Choose models" goes first: the OpenAI connection, else the first. */
-  readonly firstChoice = computed(
-    () => this.connections().find(c => c.preset === 'openai') ?? this.connections()[0] ?? null,
-  );
+  readonly firstChoice = computed(() => this.connections().find(c => c.preset === 'openai') ?? this.connections()[0] ?? null);
 
   /** Shown once to an account whose saved keys were converted into connections. */
-  readonly showConvertedNotice = computed(
-    () => !this.noticeDismissed() && this.connections().some(c => c.source === 'converted'),
-  );
+  readonly showConvertedNotice = computed(() => !this.noticeDismissed() && this.connections().some(c => c.source === 'converted'));
 
   constructor() {
     // A request from elsewhere (the first-run prompt, a chat with no model) to
@@ -125,9 +121,7 @@ export class ProvidersSectionComponent implements OnInit {
       }
       this.modal.modelChooserRequest.set(null);
       const target =
-        this.connections().find(c => c.id === request) ??
-        this.connections().find(c => c.preset === request) ??
-        this.firstChoice();
+        this.connections().find(c => c.id === request) ?? this.connections().find(c => c.preset === request) ?? this.firstChoice();
       if (target) {
         this.chooseModels(target);
       }

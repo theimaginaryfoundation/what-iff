@@ -22,9 +22,16 @@
     <ol class="extraction-log__entries" role="list">
       @for (entry of entries(); track $index) {
         <li class="extraction-entry" [attr.data-kind]="entry.kind" [class.extraction-entry--failed]="!!entry.error">
-          <span class="extraction-entry__round" uiTooltip="Round">{{ entry.round }}</span>
+          @if (entry.round) {
+            <span class="extraction-entry__round" uiTooltip="Round">{{ entry.round }}</span>
+          } @else {
+            <span class="extraction-entry__round"></span>
+          }
           <span class="extraction-entry__label">{{ label(entry) }}</span>
           <div class="extraction-entry__body">
+            @if (entry.page) {
+              <p class="extraction-entry__page">{{ entry.page }}</p>
+            }
             @if (entry.summary) {
               <p class="extraction-entry__summary">{{ entry.summary }}</p>
             }

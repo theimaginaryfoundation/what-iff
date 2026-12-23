@@ -104,7 +104,9 @@ export class BackgroundModelsStepComponent implements OnInit {
     } catch (err) {
       if (after) this.saved.emit(after);
       const message = apiErrorMessage(err, 'Could not save your background models.');
-      this.error.set(hasErrorCode(err, 'provider_not_configured') ? `${message} Choose another model, or add the key in Settings.` : message);
+      this.error.set(
+        hasErrorCode(err, 'provider_not_configured') ? `${message} Choose another model, or add the key in Settings.` : message,
+      );
     } finally {
       this.saving.set(false);
     }

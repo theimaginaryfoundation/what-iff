@@ -124,6 +124,10 @@ func TestMCPAppEndpoints(t *testing.T) {
 
 	stub.callErr = mcpclient.ErrToolNotForApps
 	assert.Equal(t, http.StatusForbidden, serveAs(t, h, http.MethodPost, base+"/tools/call", []byte(`{"name":"delete_all"}`)).Code)
+	stub.callErr = mcpclient.ErrAppReadOnly
+	assert.Equal(t, http.StatusForbidden, serveAs(t, h, http.MethodPost, base+"/tools/call", []byte(`{"name":"save"}`)).Code)
+	stub.viewErr = agent.ErrMCPAppViewsOff
+	assert.Equal(t, http.StatusForbidden, serveAs(t, h, http.MethodGet, base, nil).Code)
 	stub.viewErr = agent.ErrNoMCPApp
 	assert.Equal(t, http.StatusNotFound, serveAs(t, h, http.MethodGet, base, nil).Code)
 	stub.viewErr = datastore.ErrToolCallNotFound

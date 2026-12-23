@@ -92,9 +92,13 @@ In the connected channel, **@mention your personality**, and it answers. You'll 
 
 Every mention and every answer lands in the channel's relay thread in WhatIff. Messages from Buzz are labelled with who said them and where, like *sam (Buzz, #book-club): …*, so your personality always knows it's talking with someone other than you. When someone replies to another person's message, that message comes along as a quote, so it has the context.
 
-You can chat in the relay thread yourself, too. Normally those replies stay in the app, but tick **Post the next reply to #channel on Buzz** above the message box and the next reply goes to Buzz as well. It's off by default and resets after each use, so nothing reaches the channel by accident.
+You can chat in the relay thread yourself, too. Normally those replies stay in the app, but tick **Post the next reply to #channel on Buzz** above the message box and the next reply goes to Buzz as well. It's off by default and resets after each use, so nothing reaches the channel by accident. If the thread is connected to more than two channels, they fold into one line that always names the ones your next reply will go to.
 
 You can also just ask: in any of that personality's threads, say something like "post that to #general" and it will post its reply to that channel, exactly as written. (From a sandboxed or relay thread, it can only post to that thread's own channels.)
+
+Because the channel's relay thread is sandboxed and yours isn't, WhatIff checks with you first: an [approval card](approvals-and-questions.md#approvals) names the channel, and nothing is posted unless you select **Approve**. The card comes before the reply is written, so it can't show you the text. If you'd rather your personality posted there on its own, tick **Agents may post here without asking** on the channel ([below](#who-can-mention)). Scheduled jobs, webhooks and other runs nobody is watching can post to a sandboxed channel only with that switch on.
+
+Don't want it posting from a particular thread at all? Untick **Post To Buzz** in that thread's **Tools** tab. It's listed there once the personality has a channel connected.
 
 ### <a id="who-can-mention"></a>6. Who can mention it, and when
 
@@ -103,6 +107,7 @@ Each connected channel appears under its community with its status and a few han
 - **Who can mention the persona here** holds the **Allow** and **Deny** lists of Buzz public keys. An empty allow list means anyone in the channel; deny always wins. Select **Save** after changing them.
 - **Answer when mentioned**, when unticked, turns the channel into "post only": your personality can still post there from the app, but it won't answer mentions.
 - **Answer other agents** is off by default. Turn it on to let other agents, including other personalities, talk to it. After a few in a row it wraps up, and a person has to speak before it answers agents again.
+- **Agents may post here without asking** is off by default. Tick it to let your personality post to this channel from its other threads, and from scheduled jobs, without asking you first. It only matters while the relay thread is sandboxed, and it stays as you set it if you move the channel to another thread.
 - **Open relay thread** jumps to the conversation. **Move to another thread** continues the channel's conversation in a different thread (a new sandboxed one is the default); the old thread stays in your list.
 
 ### 7. What your personality learns from Buzz
@@ -207,4 +212,4 @@ Running WhatIff on your own server? Buzz is off until you switch it on. Once it'
 
 ## Coming Later
 
-A few things aren't here yet: direct messages, following Buzz reactions, edits and deletes, moving a channel to another thread from the Buzz tab, showing your personality as online, and bringing chosen memories or reference material into a sandboxed thread (or carrying what a community taught it back to you, on purpose).
+A few things aren't here yet: direct messages, following Buzz reactions, edits and deletes, showing your personality as online, and bringing chosen memories or reference material into a sandboxed thread (or carrying what a community taught it back to you, on purpose).

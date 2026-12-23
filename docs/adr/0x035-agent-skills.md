@@ -1,6 +1,6 @@
 # ADR 0x035: Skills as Agent Skills bundles, discovered and loaded by the agent
 
-- **Status:** Accepted 2026-10-31 (design only; nothing implemented yet)
+- **Status:** Accepted 2026-10-31; implemented
 - **Date:** 2026-10-30
 - **Deciders:** What Iff maintainers
 - **Builds on:** loadable built-in tools (`load_tools`, the catalog's `Loadable` flag, `chat_mcp_tool_states`, checkpoint unload), skill-linked connectors (#290), the agent file tools and gallery-as-VFS work in [ADR 0x034](0x034-agent-files-and-entity-wiki.md) (#406), the containers4agents `shell_exec` tool (private), and Nexus projections (private).

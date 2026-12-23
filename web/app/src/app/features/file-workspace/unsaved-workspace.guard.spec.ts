@@ -35,9 +35,7 @@ describe('unsavedWorkspaceGuard', () => {
 
   function run(from: string, to: string): unknown {
     const current = nav(from);
-    return TestBed.runInInjectionContext(() =>
-      unsavedWorkspaceGuard(null, current.route, current.state, nav(to).state),
-    );
+    return TestBed.runInInjectionContext(() => unsavedWorkspaceGuard(null, current.route, current.state, nav(to).state));
   }
 
   it('lets everything through when nothing is unsaved', () => {

@@ -295,8 +295,8 @@ func TestListJobsDefaultsToActive(t *testing.T) {
 	// Default: active-only filter applied.
 	out, _ := tool.List(context.Background(), listTestChat(), []byte(`{"kind":"jobs"}`))
 	res := decodeList(t, out)
-	if store.lastJobFilters.Status == nil || *store.lastJobFilters.Status != models.AgentJobStatusActive {
-		t.Fatalf("expected active status filter by default, got %+v", store.lastJobFilters.Status)
+	if got := store.lastJobFilters.Statuses; len(got) != 1 || got[0] != models.AgentJobStatusActive {
+		t.Fatalf("expected active status filter by default, got %+v", got)
 	}
 	if res.Items[0].Name != title || res.Items[0].NextRuntime == "" {
 		t.Fatalf("unexpected job item: %+v", res.Items[0])
@@ -304,8 +304,8 @@ func TestListJobsDefaultsToActive(t *testing.T) {
 
 	// include_completed drops the status filter.
 	_, _ = tool.List(context.Background(), listTestChat(), []byte(`{"kind":"jobs","include_completed":true}`))
-	if store.lastJobFilters.Status != nil {
-		t.Fatalf("expected no status filter with include_completed, got %+v", store.lastJobFilters.Status)
+	if len(store.lastJobFilters.Statuses) != 0 {
+		t.Fatalf("expected no status filter with include_completed, got %+v", store.lastJobFilters.Statuses)
 	}
 }
 

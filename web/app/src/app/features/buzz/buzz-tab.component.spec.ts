@@ -46,6 +46,7 @@ const binding: BuzzBinding = {
   deny_pubkeys: [],
   answer_agents: false,
   allow_unrestricted: false,
+  post_without_asking: false,
   chat_sandboxed: true,
   status: 'active',
   created_at: '',
@@ -463,6 +464,9 @@ describe('BuzzTabComponent', () => {
       expect(buzz['updateBinding']).toHaveBeenCalledWith('b1', { answer_agents: true });
       await tick('buzz-binding-inbound', false);
       expect(buzz['updateBinding']).toHaveBeenLastCalledWith('b1', { inbound_enabled: false });
+      expect(q<HTMLInputElement>('buzz-binding-post-without-asking')!.checked).toBe(false);
+      await tick('buzz-binding-post-without-asking');
+      expect(buzz['updateBinding']).toHaveBeenLastCalledWith('b1', { post_without_asking: true });
     });
 
     it.each([
