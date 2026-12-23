@@ -577,6 +577,7 @@ Subpackages: `provider/` (model context & SDK mapping), `tools/` (per-tool imple
 - `checkpoint_claim_test.go` — the per-chat checkpoint claim: skipped while another runs or when the claim fails, released even if the turn's context ended.
 - `checkpoint_window_test.go` — the post-checkpoint history window start (#268): after the reply, before the user message when another message arrived mid-turn, and the fallbacks.
 - `message_test.go`, `message_timezone_test.go` — attachment labels, memories, tool-call context, human-readable `[sys:…]` timezone stamps (weekday + local offset).
+- `mcp_server_tools_test.go` — the tools served to outside agents (ADR 0x065) over a sqlite datastore: writes name no conversation, personality-only tools, account scoping.
 - `mcp_tools_test.go` — MCP tool wiring (OpenAI + Claude MCP config mapping).
 - `mcp_dispatch_coverage_test.go` and `mcp_error_integration_test.go` — MCP status, structured data and images through dispatch, plus complete loop continuation after MCP and registered local tool failures.
   They verify the tool-call error records used for persistence and error text serialized for OpenAI and Claude, including Claude's `is_error` flag.

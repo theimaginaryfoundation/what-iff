@@ -29,10 +29,25 @@ const (
 	// WebhookScopeChatRead allows the read routes: threads, messages, job status and the persona
 	// list (names only). It never exposes system prompts, scratchpads or memories.
 	WebhookScopeChatRead WebhookScope = "chat:read"
+
+	// The MCP scopes are for the MCP server (ADR 0x065), and give nothing on the webhook routes.
+
+	// WebhookScopeMCPRead allows the MCP tools that read: memories, entity pages, files, threads
+	// and personality prompts. chat:read does not include it.
+	WebhookScopeMCPRead WebhookScope = "mcp:read"
+	// WebhookScopeMCPWrite allows the MCP tools that change memories, entity pages, scratchpads and
+	// files.
+	WebhookScopeMCPWrite WebhookScope = "mcp:write"
+	// WebhookScopeMCPJobs allows the MCP tools that create and change scheduled jobs, which later
+	// run in the account and spend its credits.
+	WebhookScopeMCPJobs WebhookScope = "mcp:jobs"
 )
 
 // AllWebhookScopes lists every valid scope, in documentation order.
-var AllWebhookScopes = []WebhookScope{WebhookScopeMessagesWrite, WebhookScopeChatRead}
+var AllWebhookScopes = []WebhookScope{
+	WebhookScopeMessagesWrite, WebhookScopeChatRead,
+	WebhookScopeMCPRead, WebhookScopeMCPWrite, WebhookScopeMCPJobs,
+}
 
 // DefaultWebhookScopes is what a token gets when its creator does not choose: the least it needs to
 // behave as tokens always have. Read access has to be asked for.

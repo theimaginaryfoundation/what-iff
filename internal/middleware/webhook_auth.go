@@ -28,6 +28,7 @@ func WebhookAuthMiddleware(store webhookTokenAuthenticator, logger *zap.Logger) 
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			authHeader := strings.TrimSpace(r.Header.Get("Authorization"))
 			if authHeader == "" {
+				w.Header().Set("WWW-Authenticate", "Bearer")
 				handlerutils.RespondWithError(w, logger, http.StatusUnauthorized, handlerutils.CodeNotSet,
 					"Authorization header missing", nil)
 				return
@@ -35,6 +36,7 @@ func WebhookAuthMiddleware(store webhookTokenAuthenticator, logger *zap.Logger) 
 
 			token := strings.TrimSpace(strings.TrimPrefix(authHeader, "Bearer "))
 			if token == authHeader || token == "" {
+				w.Header().Set("WWW-Authenticate", "Bearer")
 				handlerutils.RespondWithError(w, logger, http.StatusUnauthorized, handlerutils.CodeNotSet,
 					"Invalid authorization format. Expected 'Bearer {token}'", nil)
 				return
@@ -43,6 +45,7 @@ func WebhookAuthMiddleware(store webhookTokenAuthenticator, logger *zap.Logger) 
 			principal, err := store.AuthenticateWebhookToken(r.Context(), token)
 			if err != nil {
 				if err == datastore.ErrWebhookTokenInvalid {
+					w.Header().Set("WWW-Authenticate", `Bearer error="invalid_token"`)
 					handlerutils.RespondWithError(w, logger, http.StatusUnauthorized, handlerutils.CodeNotSet,
 						"Invalid webhook token", nil)
 					return

@@ -133,6 +133,24 @@ describe('IntegrationsWebhooksTabComponent', () => {
     expect(component.justCreatedToken()).toBe('wht_secret');
   });
 
+  it('says how to connect an MCP client, only for a token that can', async () => {
+    await render();
+    const setup = () => fixture.nativeElement.querySelector('[data-testid="webhook-token-mcp-setup"]') as HTMLElement | null;
+
+    component.webhookTokenName.set('Claude Code');
+    click('messages:write');
+    click('mcp:read');
+    await component.createWebhookToken();
+    fixture.detectChanges();
+    expect(setup()?.textContent).toContain(`"${component.mcpServerUrl}" --header "Authorization: Bearer wht_secret"`);
+
+    component.webhookTokenName.set('Poster');
+    await component.createWebhookToken();
+    fixture.detectChanges();
+    expect(component.justCreatedToken()).toBe('wht_secret');
+    expect(setup()).toBeNull();
+  });
+
   it('shows what each existing token can do, including tokens from before scopes', async () => {
     await render([makeToken('old poster', ['messages:write']), makeToken('reader', ['chat:read'])]);
 

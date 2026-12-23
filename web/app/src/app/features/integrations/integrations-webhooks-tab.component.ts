@@ -1,4 +1,4 @@
-import { Component, OnInit, inject, signal, ChangeDetectionStrategy } from '@angular/core';
+import { Component, OnInit, computed, inject, signal, ChangeDetectionStrategy } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { HelpHintComponent } from '../../shared/ui/help-hint/help-hint.component';
@@ -6,6 +6,7 @@ import { TooltipDirective } from '../../shared/ui/tooltip/tooltip.directive';
 import { ConfirmationService } from '../../core/services/confirmation.service';
 import { WebhookTokenService } from '../../core/services/webhook-token.service';
 import { WEBHOOK_SCOPE_OPTIONS, WebhookScope, WebhookToken } from '../../core/models/webhook-token.model';
+import { environment } from '../../../environments/environment';
 import { CheckboxComponent } from '../../shared/ui/checkbox/checkbox.component';
 
 @Component({
@@ -24,6 +25,15 @@ export class IntegrationsWebhooksTabComponent implements OnInit {
   webhookTokenName = signal('');
   webhookTokenSaving = signal(false);
   justCreatedToken = signal<string | null>(null);
+  /** Whether that token can use the MCP server, so the notice also says how to connect. */
+  private justCreatedForMcp = signal(false);
+  readonly mcpServerUrl = `${environment.apiUrl}/mcp`;
+  justCreatedMcpCommand = computed(() => {
+    const token = this.justCreatedToken();
+    return token && this.justCreatedForMcp()
+      ? `claude mcp add --transport http what-iff "${this.mcpServerUrl}" --header "Authorization: Bearer ${token}"`
+      : null;
+  });
 
   /** The scopes a new token can be given. Posting is on by default, as tokens have always been; reading is opt-in. */
   readonly scopeOptions = WEBHOOK_SCOPE_OPTIONS;
@@ -88,6 +98,7 @@ export class IntegrationsWebhooksTabComponent implements OnInit {
         this.webhookTokenSaving.set(false);
         this.webhookTokenName.set('');
         this.selectedScopes.set(new Set<WebhookScope>(['messages:write']));
+        this.justCreatedForMcp.set(scopes.some(scope => scope.startsWith('mcp:')));
         this.justCreatedToken.set(response.api_token);
         this.loadWebhookTokens();
       },

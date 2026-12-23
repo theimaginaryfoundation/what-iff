@@ -27,6 +27,19 @@
             Copy Token
           </button>
         </div>
+        @if (justCreatedMcpCommand(); as command) {
+          <div class="mt-4 border-t border-amber-300 pt-3 dark:border-amber-700/60" data-testid="webhook-token-mcp-setup">
+            <p class="text-xs text-amber-800 dark:text-amber-300">
+              To connect Claude Code, run this. For another MCP client, use the address
+              <span class="font-mono break-all">{{ mcpServerUrl }}</span> with the header
+              <span class="font-mono">Authorization: Bearer &lt;token&gt;</span>. Add
+              <span class="font-mono">?personality=&lt;id&gt;</span> to the address to connect as one of your personalities.
+            </p>
+            <p class="mt-2 rounded-md bg-white px-2 py-1 text-xs font-mono break-all text-amber-900 dark:bg-gray-900 dark:text-amber-200">
+              {{ command }}
+            </p>
+          </div>
+        }
       </div>
     }
 
@@ -100,12 +113,14 @@
         guideLabel="Read the webhooks guide"
         align="end"
       >
-        A webhook token lets another app post into your threads and read them back, limited to what you allow here. The token is shown once,
-        and you can revoke it at any time.
+        A webhook token lets another app post into your threads and read them back, limited to what you allow here. With an MCP permission,
+        it lets an outside agent such as Claude Code use your memories and files. The token is shown once, and you can revoke it at any
+        time.
       </ui-help-hint>
     </h2>
     <p class="text-xs text-gray-600 dark:text-gray-400 mb-4">
-      Use this token with <span class="font-mono">Authorization: Bearer &lt;token&gt;</span> when calling webhook endpoints.
+      Use this token with <span class="font-mono">Authorization: Bearer &lt;token&gt;</span> when calling webhook endpoints or connecting an
+      MCP client.
     </p>
     <div class="space-y-3">
       <div>

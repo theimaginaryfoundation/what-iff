@@ -55,6 +55,7 @@ import (
 	versionhandler "github.com/theimaginaryfoundation/what-iff/internal/handlers/version"
 	"github.com/theimaginaryfoundation/what-iff/internal/handlers/webhook"
 	"github.com/theimaginaryfoundation/what-iff/internal/mcpoauth"
+	"github.com/theimaginaryfoundation/what-iff/internal/mcptoolserver"
 	"github.com/theimaginaryfoundation/what-iff/internal/metering"
 	"github.com/theimaginaryfoundation/what-iff/internal/middleware"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
@@ -488,6 +489,17 @@ func (s *Server) setupRoutes() {
 	webhookRouter := apiRouter.PathPrefix("/webhooks").Subrouter()
 	webhookRouter.Use(middleware.WebhookAuthMiddleware(dataStore, s.logger))
 	webhookHandler.RegisterWebhookRoutes(webhookRouter)
+	// The MCP server (ADR 0x065) takes the same tokens, behind scopes of its own, and is for entitled
+	// accounts where a build gates features.
+	mcpRouter := apiRouter.NewRoute().Subrouter()
+	mcpRouter.Use(middleware.WebhookAuthMiddleware(dataStore, s.logger))
+	(&mcptoolserver.Handler{
+		Tools:         agent,
+		Personalities: dataStore,
+		Entitled:      featuregate.IsEntitled,
+		OriginAllowed: s.isAllowedOrigin,
+		Logger:        s.logger,
+	}).RegisterRoutes(mcpRouter)
 	mcpServerHandler.RegisterPublicRoutes(apiRouter)
 	// Share links (ADR 0x051): the share site's visitors read shared files without signing in.
 	shareLinkHandler := sharelink.NewHandler(dataStore, agent.FileStore, s.logger, sharelink.Config{

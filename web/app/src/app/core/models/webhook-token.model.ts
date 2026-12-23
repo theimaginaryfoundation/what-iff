@@ -1,8 +1,9 @@
 /**
  * What a webhook token may do. `messages:write` posts messages into a thread. `chat:read` reads
- * threads, messages, job status and persona names (never system prompts or memories).
+ * threads, messages, job status and persona names (never system prompts or memories). The `mcp:`
+ * scopes are for the MCP server (`POST /api/mcp`), which outside agents connect to.
  */
-export type WebhookScope = 'messages:write' | 'chat:read';
+export type WebhookScope = 'messages:write' | 'chat:read' | 'mcp:read' | 'mcp:write' | 'mcp:jobs';
 
 export interface WebhookScopeOption {
   scope: WebhookScope;
@@ -22,6 +23,21 @@ export const WEBHOOK_SCOPE_OPTIONS: readonly WebhookScopeOption[] = [
     scope: 'chat:read',
     label: 'Read threads',
     description: 'Read your threads, messages, job status and persona names. Never system prompts or memories.',
+  },
+  {
+    scope: 'mcp:read',
+    label: 'MCP: read',
+    description: 'Let an outside agent search your memories, entity pages, files and threads, and read personality prompts.',
+  },
+  {
+    scope: 'mcp:write',
+    label: 'MCP: write',
+    description: 'Let an outside agent save and archive memories, and change entity pages, scratchpads and files.',
+  },
+  {
+    scope: 'mcp:jobs',
+    label: 'MCP: schedule jobs',
+    description: 'Let an outside agent create and change scheduled jobs. Jobs use credits when they run.',
   },
 ];
 

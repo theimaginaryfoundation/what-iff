@@ -13774,6 +13774,118 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/mcp": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * MCP server
+         * @description What Iff's own tools for outside agents, over the Model Context Protocol's Streamable HTTP transport (ADR 0x065).
+         *     One JSON-RPC message per request, answered as JSON; there is no session and no stream, so `GET` and `DELETE` are 405.
+         *     Methods: `initialize`, `ping`, `tools/list` and `tools/call`. Point an MCP client at this address rather than calling it by hand.
+         *
+         *     Takes an API token with at least one of the scopes `mcp:read`, `mcp:write` and `mcp:jobs`; the tools listed are the ones
+         *     the token may call. A deployment with subscriptions serves only accounts with an active one.
+         */
+        post: {
+            parameters: {
+                query?: {
+                    /** @description Act as this personality, which sees and writes what is pinned to it. Without it, only what every personality shares. */
+                    personality?: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["JSONRPCMessage"];
+                };
+            };
+            responses: {
+                /** @description The JSON-RPC response, which may carry an error */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["JSONRPCMessage"];
+                    };
+                };
+                /** @description A notification was accepted; there is no body */
+                202: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Not a valid JSON-RPC request, or `personality` is not an ID */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["JSONRPCMessage"];
+                    };
+                };
+                /** @description Missing or invalid API token */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description The token has no MCP scope, or the account has no active subscription */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["JSONRPCMessage"];
+                    };
+                };
+                /** @description No such personality in the account */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["JSONRPCMessage"];
+                    };
+                };
+                /** @description The request is larger than 2 MB */
+                413: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["JSONRPCMessage"];
+                    };
+                };
+                /** @description Too many tool calls; `Retry-After` says how long to wait */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["JSONRPCMessage"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/webhooks/chat": {
         parameters: {
             query?: never;
@@ -19913,7 +20025,8 @@ export interface components {
             name: string;
             /**
              * @description What the token may do. Omit for `messages:write` only, which is what tokens have always done.
-             *     Reading threads, messages, job status and persona names has to be asked for with `chat:read`.
+             *     Reading threads, messages, job status and persona names has to be asked for with `chat:read`,
+             *     and using the MCP server with the `mcp:` scopes.
              *     Unknown scopes are rejected with 400.
              */
             scopes?: components["schemas"]["WebhookScope"][];
@@ -19927,9 +20040,30 @@ export interface components {
          * @description What a webhook token may do. `messages:write` allows `POST /webhooks/chat/{chatId}/messages`.
          *     `chat:read` allows the read routes (threads, messages, thread summaries, job status, persona names) and never exposes
          *     system prompts, scratchpads or memories. Tokens created before scopes existed are `messages:write` only.
+         *     The `mcp:` scopes are for the MCP server (`POST /mcp`) and give nothing on the webhook routes: `mcp:read` reads memories, entity pages,
+         *     files, threads and personality prompts; `mcp:write` changes memories, entity pages, scratchpads and files; `mcp:jobs` creates and changes
+         *     scheduled jobs.
          * @enum {string}
          */
-        WebhookScope: "messages:write" | "chat:read";
+        WebhookScope: "messages:write" | "chat:read" | "mcp:read" | "mcp:write" | "mcp:jobs";
+        /** @description A JSON-RPC 2.0 message, as the Model Context Protocol defines them. */
+        JSONRPCMessage: {
+            /** @enum {string} */
+            jsonrpc: "2.0";
+            /** @description A string or a number; absent on notifications. */
+            id?: unknown;
+            method?: string;
+            params?: {
+                [key: string]: unknown;
+            };
+            result?: {
+                [key: string]: unknown;
+            };
+            error?: {
+                code: number;
+                message: string;
+            };
+        };
         /** @description A thread's running summary, as `GET /webhooks/chat/{chatId}/summary` returns it. */
         ChatSummary: {
             /** Format: uuid */
