@@ -4,7 +4,7 @@
 - **Date:** 2026-10-13, revised 2026-10-28 (sync on wake instead of polling; first published as 0x026, renumbered because 0x026 went to another ADR first)
 - **Deciders:** What Iff maintainers
 - **PR:** [#324](https://github.com/theimaginaryfoundation/what-iff/pull/324)
-- **Builds on:** webhook read access and token scopes ([ADR 0x023](0x023-webhook-read-access.md)), the account export and import (ADR 0x018), lazy thread rehydration, the plugin seam (`internal/plugins`), and the Discord relay's shape ([ADR 0x025](0x025-discord-relay.md)).
+- **Builds on:** webhook read access and token scopes ([ADR 0x023](0x023-webhook-read-access.md)), the account export and import, lazy thread rehydration, the plugin seam (`internal/plugins`), and the Discord relay's shape ([ADR 0x025](0x025-discord-relay.md)).
 - **Related:** "What if…" branching, PR #148 (draft): the fork semantics used here.
 
 **Mullet mode** is the product name: business up front (the hosted app, for talking on the go), party in the back (your own server, with your own models, keys and data).

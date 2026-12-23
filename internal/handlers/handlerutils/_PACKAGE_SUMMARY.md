@@ -36,7 +36,6 @@
   It used to import `internal/agent` for the provider upload call, which formed `handlerutils → agent → middleware → handlerutils` and made the response helpers unreachable from `internal/middleware`.
   That upload (to OpenAI's Files API) is gone, so uploads need nothing from the agent layer at all.
   Re-introducing an `internal/agent` import here would close that ring again.
-  `FileAttachmentDeleter` (the provider delete used by that cleanup) follows the same pattern and is pinned the same way.
 - **`RespondWithJSON` sets `X-Content-Type-Options: nosniff`.**
   `http.Error` sets it automatically; hand-written JSON responses do not, so call sites converted away from `http.Error` would otherwise silently lose it.
 - **`RespondWithJSON` handles its own marshal failure inline.**
@@ -45,12 +44,12 @@
   `TestHTTPErrorIsNeverUsed` enforces this with an empty allow list.
 - **The `err` argument to the error helpers is logged, never serialized.**
   It routinely carries driver and constraint text; the response body says only what the handler chose to say via `message`.
-  Anything a client should see goes in `message` or `details` deliberately (ADR 0x020).
+  Anything a client should see goes in `message` or `details` deliberately.
 - **Pass `CodeNotSet`, never the generic constant that matches the status.**
   Writing `models.ErrCodeNotFound` next to `http.StatusNotFound` duplicates information already in the call, and the two then drift apart the first time someone changes the status and forgets the code.
-  `CodeNotSet` keeps one source of truth (ADR 0x020).
+  `CodeNotSet` keeps one source of truth.
 - **`CodeNotSet` is also the progress marker.**
-  Its occurrence count is how many call sites still lack a specific code, so `grep -c` measures what remains of ADR 0x020's phase 2.
+  Its occurrence count is how many call sites still lack a specific code, so `grep -c` measures what remains of the move to specific codes.
 
 - **Error details:** `RespondWithErrorDetails` is `RespondWithError` plus `models.ErrorResponse.Details`, for a specific code whose contract includes structured details; the envelope is still built only in `httpresponse.go`.
 - **Missing provider key:** `RespondIfProviderNotConfigured` answers an error caused by `providerkeys.NotConfiguredError` with 409, code `provider_not_configured` and `details.provider`, and reports whether it did; handlers call it before their generic failure response.
