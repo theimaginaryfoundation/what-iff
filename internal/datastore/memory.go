@@ -1900,9 +1900,10 @@ func (d *Datastore) importPreparedMemories(ctx context.Context, userID uuid.UUID
 	return len(toInsert), duplicates, nil
 }
 
-// importedConfidence is a memory record's confidence, or the default when it has none in range.
+// importedConfidence is a memory record's confidence, or the default when it has none in range. A 0
+// is a memory saved without one: nobody can choose it, the lowest choice is stored as 0.3.
 func importedConfidence(v *float64) float64 {
-	if v == nil || *v < 0 || *v > 1 {
+	if v == nil || *v <= 0 || *v > 1 {
 		return models.DefaultMemoryConfidence
 	}
 	return *v
@@ -2409,7 +2410,7 @@ func toMemoryRecord(m *ent.Memory) models.MemoryRecord {
 		CreatedAt: m.CreatedAt,
 		Starred:   m.Starred,
 	}
-	if confidence := m.Confidence; confidence != models.DefaultMemoryConfidence {
+	if confidence := m.Confidence; importedConfidence(&confidence) != models.DefaultMemoryConfidence {
 		rec.Confidence = &confidence
 	}
 	// The user default is omitted, so exports of ordinary memories look as they did before.

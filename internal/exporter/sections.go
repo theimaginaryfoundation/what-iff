@@ -53,6 +53,7 @@ type Skill struct {
 }
 
 // Mode is one mode (a mood in the schema) with the personalities and skills it is attached to.
+// RecommendedModel is a model's name.
 type Mode struct {
 	ID               uuid.UUID   `json:"id"`
 	Name             string      `json:"name"`

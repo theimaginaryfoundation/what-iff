@@ -145,7 +145,7 @@ func (s *server) seed(userID uuid.UUID) {
 	at := time.Date(2025, 3, 4, 5, 6, 7, 0, time.UTC)
 
 	ada := c.Personality.Create().SetUserID(userID).SetName("Ada").SetSystemPrompt("You are Ada.").
-		SetScratchpad("now").SetScratchpadHistory([]string{"before", "long before"}).SetScratchpadUpdatePrompt("Keep it short.").
+		SetScratchpad("now").SetScratchpadUpdatePrompt("Keep it short.").
 		SetAutoPinMemories(true).SetAccentColor("#A1B2C3").SetThumbnailCircle(&entschema.PersonalityThumbnailCircle{CX: 0.4, CY: 0.3, R: 0.2}).
 		SetExpressionsEnabled(false).SetImageStyle("anime").SetVoiceModelID(voiceModel).SetVoice("alto").SetVoiceStyle("calm").
 		SetVoiceAutoplay(true).SetContextDepth(personality.ContextDepthExtended).SetReasoningEffort(personality.ReasoningEffortHigh).
@@ -160,7 +160,7 @@ func (s *server) seed(userID uuid.UUID) {
 		SetDisableModelInvocation(true).SetUserInvocable(false).SetPersonalityID(ada.ID).
 		SetCreatedAt(at).SetUpdatedAt(at.Add(time.Hour)).SaveX(ctx)
 	focus := c.Mood.Create().SetOwnerID(userID).SetName("Focus").SetDescription("Less chatter.").SetPromptSnippet("Be brief.").
-		SetRecommendedModel("chat-model").SetReasoningEffort(mood.ReasoningEffortLow).SetAgentLoop(mood.AgentLoopAdvanced).
+		SetRecommendedModel(chatModel.String()).SetReasoningEffort(mood.ReasoningEffortLow).SetAgentLoop(mood.AgentLoopAdvanced).
 		AddPersonalityIDs(ada.ID).AddRitualIDs(skill.ID).SetCreatedAt(at).SetUpdatedAt(at.Add(time.Hour)).SaveX(ctx)
 
 	chat := c.Chat.Create().SetOwnerID(userID).SetName("Planning").SetCreatedAt(at).SetLastMessageTime(at.Add(2 * time.Minute)).
@@ -503,6 +503,49 @@ func TestImportKeepsWhatTheAccountAlreadyHas(t *testing.T) {
 	}, bodies)
 	// The imported mode uses the skill the account already had.
 	require.Equal(t, "Mine.", target.client.Mood.Query().OnlyX(ctx).QueryRituals().OnlyX(ctx).Content)
+}
+
+// A mode stores its recommended model as an id, which means nothing on another server. It travels
+// as the model's name and comes back as the id that name has there, or as no recommendation.
+func TestModeRecommendedModelTravelsByName(t *testing.T) {
+	ctx := context.Background()
+	source, target := newServer(t), newServer(t)
+	alice, mallory := source.user("alice"), source.user("mallory")
+	chatModel, _ := source.catalogue()
+	private := func(owner uuid.UUID, name string) uuid.UUID {
+		conn := source.client.ProviderConnection.Create().SetUserID(owner).SetName(name).SetPreset("openrouter").
+			SetBaseURL("https://llm.example").SaveX(ctx)
+		return source.client.Model.Create().SetName(name).SetDisplayName(name).SetDescription("d").SetConnectionID(conn.ID).SaveX(ctx).ID
+	}
+	for name, stored := range map[string]string{
+		"By id": chatModel.String(), "By name": "Chat-Model", "By display name": "chat",
+		"Own connection": private(alice, "own-model").String(), "Another account": private(mallory, "their-model").String(),
+		"Gone": uuid.NewString(), "Unknown name": "retired-model", "None": "",
+	} {
+		source.client.Mood.Create().SetOwnerID(alice).SetName(name).SetDescription("d").SetPromptSnippet("p").SetRecommendedModel(stored).ExecX(ctx)
+	}
+	archive := source.export(alice)
+	modes, err := exporter.ParseSection[exporter.Mode](unzip(t, archive)[exporter.ModesFile])
+	require.NoError(t, err)
+	exported := map[string]string{}
+	for _, m := range modes {
+		exported[m.Name] = m.RecommendedModel
+	}
+	require.Equal(t, map[string]string{
+		"By id": "chat-model", "By name": "chat-model", "By display name": "chat-model", "Own connection": "own-model",
+		"Another account": "", "Gone": "", "Unknown name": "retired-model", "None": "",
+	}, exported)
+
+	there, _ := target.catalogue()
+	target.importZip(target.user("bob"), archive, nil)
+	imported := map[string]string{}
+	for _, m := range target.client.Mood.Query().AllX(ctx) {
+		imported[m.Name] = m.RecommendedModel
+	}
+	require.Equal(t, map[string]string{
+		"By id": there.String(), "By name": there.String(), "By display name": there.String(), "Own connection": "",
+		"Another account": "", "Gone": "", "Unknown name": "", "None": "",
+	}, imported)
 }
 
 func TestImportSelectionChoosesTheNewSections(t *testing.T) {

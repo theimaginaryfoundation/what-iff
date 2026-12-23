@@ -302,7 +302,6 @@ func (d *Datastore) ExportPersonalityInputs(ctx context.Context, userID uuid.UUI
 			CreatedAt:       p.CreatedAt,
 			UpdatedAt:       p.UpdatedAt,
 
-			ScratchpadHistory:      p.ScratchpadHistory,
 			ScratchpadUpdatePrompt: p.ScratchpadUpdatePrompt,
 			AccentColor:            m.AccentColor,
 			ThumbnailCircle:        m.ThumbnailCircle,

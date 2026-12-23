@@ -101,7 +101,7 @@ var exportDecisions = map[string]map[string]string{
 	},
 	"moods": {
 		"id": ownID, "user_moods": ownOwner,
-		"name": copied, "description": copied, "prompt_snippet": copied, "recommended_model": copied,
+		"name": copied, "description": copied, "prompt_snippet": copied, "recommended_model": linked,
 		"reasoning_effort": copied, "agent_loop": copied, "created_at": copied, "updated_at": copied,
 		"thumbnail_data": filesExport,
 	},
@@ -109,7 +109,7 @@ var exportDecisions = map[string]map[string]string{
 	"personality_moods": {"personality_id": linked, "mood_id": linked},
 	"personalities": {
 		"id": ownID, "user_personalities": ownOwner, "created_at": importDate, "updated_at": importDate,
-		"name": copied, "system_prompt": copied, "scratchpad": copied, "scratchpad_history": copied,
+		"name": copied, "system_prompt": copied, "scratchpad": copied, "scratchpad_history": deprecated,
 		"scratchpad_update_prompt": copied, "auto_pin_memories": copied, "accent_color": copied,
 		"thumbnail_circle": copied, "expressions_enabled": copied, "image_style": copied,
 		"voice_model_id": linked, "voice": copied, "voice_style": copied, "voice_autoplay": copied,

@@ -280,12 +280,16 @@ func (d *Datastore) ExportModes(ctx context.Context, userID uuid.UUID) ([]export
 	if err != nil {
 		return nil, err
 	}
+	recommended, err := d.recommendedModelNames(ctx, userID, rows)
+	if err != nil {
+		return nil, err
+	}
 	out := make([]exporter.Mode, len(rows))
 	for i, m := range rows {
 		effort, loop := turnSettingsFromEnt(m.ReasoningEffort, m.AgentLoop).Strings()
 		out[i] = exporter.Mode{
 			ID: m.ID, Name: m.Name, Description: m.Description, PromptSnippet: m.PromptSnippet,
-			RecommendedModel: m.RecommendedModel, ReasoningEffort: effort, AgentLoop: loop,
+			RecommendedModel: recommended[m.RecommendedModel], ReasoningEffort: effort, AgentLoop: loop,
 			CreatedAt: m.CreatedAt.UTC(), UpdatedAt: m.UpdatedAt.UTC(),
 		}
 		for _, p := range m.Edges.Personalities {
@@ -296,6 +300,50 @@ func (d *Datastore) ExportModes(ctx context.Context, userID uuid.UUID) ([]export
 		}
 	}
 	return out, nil
+}
+
+// recommendedModelNames maps what the modes store as their recommended model to a model name. Modes
+// store an id; older ones hold a name or display name. An id of no model the user can see has no
+// name, and is left out.
+func (d *Datastore) recommendedModelNames(ctx context.Context, userID uuid.UUID, modes []*ent.Mood) (map[string]string, error) {
+	names := make(map[string]string)
+	for _, m := range modes {
+		if ref := strings.TrimSpace(m.RecommendedModel); ref != "" {
+			names[m.RecommendedModel] = ref
+		}
+	}
+	if len(names) == 0 {
+		return names, nil
+	}
+	visible, err := d.dbClient.Model.Query().
+		Where(entmodel.KindEQ(entmodel.KindChat), entmodel.Or(entmodel.ConnectionIDIsNil(), entmodel.HasConnectionWith(providerconnection.UserID(userID)))).
+		Select(entmodel.FieldID, entmodel.FieldName, entmodel.FieldDisplayName).
+		All(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for stored, ref := range names {
+		byDisplayName := ""
+		found := false
+		for _, m := range visible {
+			if m.ID.String() == strings.ToLower(ref) || strings.EqualFold(m.Name, ref) {
+				names[stored], found = m.Name, true
+				break
+			}
+			if strings.EqualFold(m.DisplayName, ref) {
+				byDisplayName = m.Name
+			}
+		}
+		if found {
+			continue
+		}
+		if byDisplayName != "" {
+			names[stored] = byDisplayName
+		} else if _, err := uuid.Parse(ref); err == nil {
+			delete(names, stored)
+		}
+	}
+	return names, nil
 }
 
 // modeKey is what makes two modes the same one: names repeat between personalities.
@@ -338,6 +386,14 @@ func (d *Datastore) ImportModes(ctx context.Context, userID uuid.UUID, rows []ex
 		if name == "" {
 			return false, errors.New("mode has no name")
 		}
+		model, err := d.ImportableModelID(ctx, userID, m.RecommendedModel)
+		if err != nil {
+			return false, err
+		}
+		recommended := "" // the thread's own model
+		if model != nil {
+			recommended = model.String()
+		}
 		settings := models.TurnSettingValuesFromStrings(m.ReasoningEffort, m.AgentLoop)
 		created, err := createdUnlessTaken(d.dbClient.Mood.Create().
 			SetID(id).
@@ -345,7 +401,7 @@ func (d *Datastore) ImportModes(ctx context.Context, userID uuid.UUID, rows []ex
 			SetName(name).
 			SetDescription(m.Description).
 			SetPromptSnippet(m.PromptSnippet).
-			SetRecommendedModel(m.RecommendedModel).
+			SetRecommendedModel(recommended).
 			SetNillableReasoningEffort(entEffort[mood.ReasoningEffort](settings.ReasoningEffort)).
 			SetNillableAgentLoop(entLoop[mood.AgentLoop](settings.AgentLoop)).
 			AddPersonalityIDs(mappedIDs(m.PersonalityIDs, refs.Personalities)...).
@@ -520,9 +576,6 @@ func (d *Datastore) RestorePersonalitySettings(ctx context.Context, userID, pers
 		SetImageStyle(p.ImageStyle).
 		SetNillableAccentColor(p.AccentColor).
 		SetNillableContextDepth(entContextDepth[personality.ContextDepth](p.ContextDepth))
-	if p.ScratchpadHistory != nil {
-		update.SetScratchpadHistory(p.ScratchpadHistory)
-	}
 	if c := p.ThumbnailCircle; c != nil {
 		update.SetThumbnailCircle(&schema.PersonalityThumbnailCircle{CX: c.CX, CY: c.CY, R: c.R})
 	}

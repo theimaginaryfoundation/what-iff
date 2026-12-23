@@ -159,7 +159,6 @@ func (h *Handler) restorePersonalitySettings(ctx context.Context, userID, person
 func restoredSettings(pf exporter.PersonalityFile) models.Personality {
 	p := models.Personality{
 		AutoPinMemories:        pf.AutoPinMemories,
-		ScratchpadHistory:      pf.ScratchpadHistory,
 		ScratchpadUpdatePrompt: pf.ScratchpadUpdatePrompt,
 		// On unless the export says otherwise: exports from before it was written have no value.
 		ExpressionsEnabled: pf.ExpressionsEnabled == nil || *pf.ExpressionsEnabled,

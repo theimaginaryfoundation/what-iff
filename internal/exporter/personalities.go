@@ -27,10 +27,8 @@ type PersonalityInput struct {
 	// OmittedCardFields are card fields import left out of the prompt (see stcard.ExportInput).
 	OmittedCardFields []string
 	// ReasoningEffort / AgentLoop are the personality's turn settings (ADR 0x026); empty is not set.
-	ReasoningEffort string
-	AgentLoop       string
-	// ScratchpadHistory is the scratchpad's earlier states, newest first.
-	ScratchpadHistory      []string
+	ReasoningEffort        string
+	AgentLoop              string
 	ScratchpadUpdatePrompt string
 	AccentColor            *string
 	ThumbnailCircle        *models.PersonalityThumbnailCircle
@@ -68,7 +66,6 @@ type PersonalityFile struct {
 	ReasoningEffort   string         `json:"reasoning_effort,omitempty"`
 	AgentLoop         string         `json:"agent_loop,omitempty"`
 
-	ScratchpadHistory      []string                           `json:"scratchpad_history,omitempty"`
 	ScratchpadUpdatePrompt string                             `json:"scratchpad_update_prompt,omitempty"`
 	AccentColor            *string                            `json:"accent_color,omitempty"`
 	ThumbnailCircle        *models.PersonalityThumbnailCircle `json:"thumbnail_circle,omitempty"`
@@ -109,7 +106,6 @@ func WritePersonalities(tree Tree, ps []PersonalityInput) error {
 			ReasoningEffort:   p.ReasoningEffort,
 			AgentLoop:         p.AgentLoop,
 
-			ScratchpadHistory:      p.ScratchpadHistory,
 			ScratchpadUpdatePrompt: p.ScratchpadUpdatePrompt,
 			AccentColor:            p.AccentColor,
 			ThumbnailCircle:        p.ThumbnailCircle,
