@@ -181,6 +181,7 @@ func runExtractionFindContext(ctx context.Context, b *extractionToolbox, input [
 		b.record(entry)
 		return toolErrorJSON(entry.Error), true
 	}
+	ctx = tools.WithAnsweringMessage(ctx, b.chatCtx.triggerMessageID)
 	out, memories, _, err := b.a.recallTool.Recall(ctx, b.chatCtx.chat, input)
 	if err != nil {
 		entry.Error = err.Error()

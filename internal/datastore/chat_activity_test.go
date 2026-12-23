@@ -131,6 +131,18 @@ func TestListChatActivity_CountsAndExcerptsInsideTheWindow(t *testing.T) {
 	require.Empty(t, rows[0].PersonalityName)
 }
 
+// PATCH /chat/{id} takes a last_message_time from the client, so it can be far behind the messages.
+func TestListChatActivity_AStaleLastMessageTimeHidesNothing(t *testing.T) {
+	f := newActivityFixture(t)
+	id := f.chat(t, f.owner, "patched", nil)
+	f.say(t, id, byUser, "hello", time.Hour)
+	require.NoError(t, f.ds.dbClient.Chat.UpdateOneID(id).
+		SetLastMessageTime(f.now.Add(-72*time.Hour)).SetUpdatedAt(f.now.Add(-time.Hour)).Exec(context.Background()))
+
+	rows, _ := f.list(t, 2*time.Hour, 0, 10)
+	require.Equal(t, []string{"patched"}, activityNames(rows))
+}
+
 func TestListChatActivity_MarksArchivedSandboxedJobAndRelayThreads(t *testing.T) {
 	f := newActivityFixture(t)
 	ctx := context.Background()
@@ -259,4 +271,7 @@ func TestListChatActivity_QueriesAreQuotedForPostgres(t *testing.T) {
 		require.NotContains(t, q, "`")
 		require.NotContains(t, q, "?")
 	}
+	// Without a bound on the threads, the count would read every message the account has.
+	require.Contains(t, queries[0], `"last_message_time" >= `)
+	require.Contains(t, queries[0], `"updated_at" >= `)
 }

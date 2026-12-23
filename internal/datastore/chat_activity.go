@@ -22,9 +22,9 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 )
 
-// chatActivitySlack widens the last_message_time prefilter of ListChatActivity. That column is
-// written apart from the messages (from a provider's clock, or by an API client), so it can trail
-// the newest message a little; the exact window is checked on the messages themselves.
+// chatActivitySlack widens the prefilter of ListChatActivity, whose times come from other clocks
+// than sent_at does (a provider's, another server's). The exact window is checked on the messages
+// themselves.
 const chatActivitySlack = 24 * time.Hour
 
 // ListChatActivity lists the user's threads that have live messages sent in [since, until], newest
@@ -34,9 +34,11 @@ const chatActivitySlack = 24 * time.Hour
 // The number of queries is fixed, whatever the number of threads: one grouped count over the
 // window, one read of the page's first, last and excerpt messages (with their chats and
 // personalities), and one per relay platform. The count finds the user's threads by the chats owner
-// index, keeps those whose last_message_time reaches the window, and reads their messages by the
-// chat_messages foreign key index, so it costs the length of the threads that were active and not
-// of the whole account.
+// index, keeps those whose last_message_time or updated_at reaches the window, and reads their
+// messages by the chat_messages foreign key index, so it costs the length of the threads touched
+// since the window began and not of the whole account. last_message_time alone would hide threads:
+// an API client may set it to any time. Saving a message also moves the thread's updated_at, which
+// no client can set back.
 func (d *Datastore) ListChatActivity(ctx context.Context, userID, excludeChatID uuid.UUID, since, until time.Time, offset, limit int) ([]models.ChatActivity, bool, error) {
 	if limit < 1 {
 		return nil, false, nil
@@ -51,7 +53,10 @@ func (d *Datastore) ListChatActivity(ctx context.Context, userID, excludeChatID 
 			chatmessage.HasChatWith(
 				entchat.HasOwnerWith(user.ID(userID)),
 				entchat.IDNEQ(excludeChatID),
-				entchat.LastMessageTimeGTE(since.Add(-chatActivitySlack)),
+				entchat.Or(
+					entchat.LastMessageTimeGTE(since.Add(-chatActivitySlack)),
+					entchat.UpdatedAtGTE(since.Add(-chatActivitySlack)),
+				),
 			),
 			chatmessage.SentAtGTE(since),
 			chatmessage.SentAtLTE(until),

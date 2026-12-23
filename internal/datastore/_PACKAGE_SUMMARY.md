@@ -20,7 +20,7 @@ Application **repository layer** over Ent: CRUD, ownership checks, pagination, v
     **`ListChats`** defaults to `archived=false`; set `ChatFilters.Archived` to `true` for the archive view or `IncludeArchived` for agent discovery spanning both states; **`ChatFilters.HasMessages`** excludes empty shells (`last_message_time IS NOT NULL`); **`UpdateChat`** persists `archived` from the loaded model (including PATCH).
   - Thread activity in a time window: `chat_activity.go`, behind `find_context`'s digest.
     **`ListChatActivity`** filters by when messages were sent (`ChatFilters.MinDate`/`MaxDate` filter on when the chat was created) and makes a fixed number of queries whatever the number of threads.
-    It narrows to the user's chats by the owner index and `last_message_time`, then reads their messages by the `chat_messages` foreign key index.
+    It narrows to the user's chats by the owner index and by `last_message_time` or `updated_at` (a client can set the first one back), then reads their messages by the `chat_messages` foreign key index.
     **`PreviousMessageTime`** is when a thread was last spoken in before the current turn.
   - Thread branches (ADR 0x063): `chat_fork.go` and `chat_fork_context.go`.
     **`ForkChat`** creates a branch in one transaction with `forked_from_chat_id` / `forked_from_message_id` lineage; it is the one fork implementation, for the thread API and any other caller.
