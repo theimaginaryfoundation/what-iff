@@ -301,7 +301,8 @@ func StoreChatAttachment(ctx context.Context, logger *zap.Logger, st AttachmentS
 	return createdAttachment, nil
 }
 
-// TriggerAsyncFileChunking spawns a goroutine that chunks and embeds eligible text files.
+// TriggerAsyncFileChunking spawns a goroutine that chunks and embeds eligible text files
+// and documents.
 // Skips silently for non-text / non-vector-support file types. Caller owns tempFilePath cleanup
 // on early return; the goroutine removes it on completion or error.
 // S3 archival must be completed synchronously by the caller before invoking this.
@@ -356,8 +357,7 @@ func TriggerAsyncFileChunking(
 		return
 	}
 
-	if !filechunker.IsTextType(fileTypeInfo.ContentType) &&
-		!filechunker.IsTextFileByExtension(fileName) {
+	if !filechunker.Indexable(fileName, fileTypeInfo.ContentType) {
 		_ = os.Remove(tempFilePath)
 		return
 	}

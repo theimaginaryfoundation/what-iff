@@ -160,11 +160,10 @@ func TestRevertPersonalityPromptChangeIsIdempotentWhenAlreadyRestored(t *testing
 	require.Len(t, changes, 1, "an already-restored prompt must not append a duplicate revert event")
 }
 
-// The app's personality PUT goes through UpdatePersonalityWithPromptHistory, so it must replace the
-// turn settings and context depth exactly as UpdatePersonality does (nil clears; the handler keeps
-// an omitted one). It once left context_depth untouched, so the setting never saved.
-func TestUpdatePersonalityWithPromptHistory_SetsAndClearsTurnSettingsAndContextDepth(t *testing.T) {
-	// The full update also writes the cover-image edge and reloads the moods, which the shared test DDL leaves out.
+// newPersonalityPutTestDatastore has what a full personality update touches: it also writes the
+// cover-image edge and reloads the moods, which the shared test DDL leaves out.
+func newPersonalityPutTestDatastore(t *testing.T) *Datastore {
+	t.Helper()
 	ds, cleanup := newTestDatastore(t, createMemoryImportTestSchema, createPersonalityPromptChangeTestSchema, func(t *testing.T, db *sql.DB) {
 		for _, stmt := range []string{
 			`ALTER TABLE personalities ADD COLUMN personality_cover_image uuid NULL`,
@@ -177,8 +176,15 @@ func TestUpdatePersonalityWithPromptHistory_SetsAndClearsTurnSettingsAndContextD
 			require.NoError(t, err)
 		}
 	})
-	defer cleanup()
+	t.Cleanup(cleanup)
+	return ds
+}
 
+// The app's personality PUT goes through UpdatePersonalityWithPromptHistory, so it must replace the
+// turn settings and context depth exactly as UpdatePersonality does (nil clears; the handler keeps
+// an omitted one). It once left context_depth untouched, so the setting never saved.
+func TestUpdatePersonalityWithPromptHistory_SetsAndClearsTurnSettingsAndContextDepth(t *testing.T) {
+	ds := newPersonalityPutTestDatastore(t)
 	ctx := context.Background()
 	userID, personalityID := uuid.New(), uuid.New()
 	require.NoError(t, insertMemoryMergeTestUser(t, ds, userID))

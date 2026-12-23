@@ -49,6 +49,9 @@ describe('ContextHistoryComponent', () => {
     expect(columns()[2].classList).toContain('column--checkpoint');
     expect(readout()).toContain('1,300 tokens');
     expect(readout()).toContain('Older turns were summarized');
+    // The total is exact, the legend short.
+    expect(readout()).toMatch(/Memory\s*300/);
+    expect(readout()).toMatch(/Conversation\s*1k/);
     expect(host.querySelector('.ceiling')?.textContent).toContain('10,000');
   });
 

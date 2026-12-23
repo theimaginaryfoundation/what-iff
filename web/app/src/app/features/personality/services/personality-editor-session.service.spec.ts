@@ -37,6 +37,31 @@ describe('PersonalityEditorSessionService', () => {
     expect(service.draft()?.name).toBe('Unsaved Vera');
   });
 
+  it('takes over newer text the user has not edited, and does not call it an edit', () => {
+    service.begin(personality);
+    service.update('system_prompt', 'My edit');
+
+    service.begin({ ...personality, system_prompt: 'Changed elsewhere', scratchpad: 'Scratchpad plus a note' });
+
+    expect(service.draft()?.scratchpad).toBe('Scratchpad plus a note');
+    expect(service.isTextEdited('scratchpad')).toBe(false);
+    expect(service.draft()?.system_prompt).toBe('My edit');
+    expect(service.isTextEdited('system_prompt')).toBe(true);
+  });
+
+  it('stops counting text as edited once it is saved', () => {
+    service.begin(personality);
+    service.update('system_prompt', 'My edit');
+
+    service.begin({ ...personality, system_prompt: 'My edit' });
+    expect(service.isTextEdited('system_prompt')).toBe(false);
+
+    service.update('scratchpad', '');
+    expect(service.isTextEdited('scratchpad')).toBe(true);
+    service.commit({ ...personality, scratchpad: undefined });
+    expect(service.isTextEdited('scratchpad')).toBe(false);
+  });
+
   it('replaces the draft when a different personality opens', () => {
     service.begin(personality);
     service.update('name', 'Unsaved Vera');

@@ -14,6 +14,7 @@ import {
 } from '../helpers/memory-vm.helpers';
 import { MemoryPersonalityOption } from './memory-form.component';
 import { MemoryProvenanceBadgeComponent } from './memory-provenance-badge.component';
+import { ButtonComponent } from '../../../shared/ui/button/button.component';
 import { StarIconComponent } from '../../../shared/ui/icons/icons';
 import { TooltipDirective } from '../../../shared/ui/tooltip/tooltip.directive';
 import { EntityLinkTextComponent } from '../../../shared/ui/entity-link-text/entity-link-text.component';
@@ -31,6 +32,7 @@ import { PersonaCoverComponent } from '../../personality/picker/persona-cover.co
     MemoryProvenanceBadgeComponent,
     StarIconComponent,
     TooltipDirective,
+    ButtonComponent,
     HelpHintComponent,
     PersonaAccentScopeComponent,
     PersonaCoverComponent,
@@ -44,11 +46,13 @@ export class MemoryFocusPanelComponent {
   readonly personalities = input<MemoryPersonalityOption[]>([]);
   readonly mergeEvents = input<MemoryMergeEvent[]>([]);
   readonly mergeEventsLoading = input(false);
+  readonly mergeEventsError = input(false);
   readonly isArchivedView = input(false);
   readonly readOnly = input(false);
   /** When false, hide the panel's own close control (e.g. modal chrome provides one). */
   readonly showCloseButton = input(true);
 
+  readonly retryMergeEvents = output<void>();
   readonly close = output<void>();
   readonly edit = output<string>();
   readonly move = output<string>();

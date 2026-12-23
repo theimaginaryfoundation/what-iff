@@ -35,7 +35,8 @@ type Personality struct {
 	// ThumbnailCircle stores normalized portrait framing for circular thumbnails.
 	ThumbnailCircle *PersonalityThumbnailCircle `json:"thumbnail_circle,omitempty"`
 	// ExpressionsEnabled controls whether expression picking runs in chat and
-	// expression frames are rendered in the UI. Defaults to true.
+	// expression frames are rendered in the UI. Defaults to true, but a plain bool can't say
+	// "not set": a caller creating a personality must set it (the create handler starts from true).
 	ExpressionsEnabled bool `json:"expressions_enabled"`
 	// ImageStyle is the preferred image generation style (e.g. "auto", "anime", "none").
 	// Persisted from the generation wizard and used for future expression grid generations.
@@ -62,6 +63,11 @@ type Personality struct {
 	// responses and is never filled when reading a personality (it can be large and the hot paths
 	// that load personalities never need it). Read it with Store.GetPersonalityCard.
 	CharacterCard *PersonalityCard `json:"-"`
+	// KeepSystemPrompt and KeepScratchpad make an update leave the stored text as it is instead of
+	// replacing it. The PUT handlers set them when the body has no such key, so a save that only
+	// flips a setting can't undo notes an agent wrote in the meantime. A create ignores them.
+	KeepSystemPrompt bool `json:"-"`
+	KeepScratchpad   bool `json:"-"`
 }
 
 // PersonalityCard is the stored passthrough of a SillyTavern character card.

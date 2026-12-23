@@ -1,0 +1,135 @@
+@if (raw()) {
+  @for (part of rawParts(); track part.label) {
+    <section class="payload__raw">
+      <div class="payload__raw-head">
+        <h4 class="payload__label">{{ part.label }}</h4>
+        <button type="button" class="payload__action" [attr.aria-label]="'Copy ' + part.label.toLowerCase()" (click)="copy(part)">
+          {{ copied()?.label === part.label ? (copied()?.ok ? "Copied" : "Copy failed") : "Copy" }}
+        </button>
+      </div>
+      <app-payload-clamp [capped]="capped()" [label]="'raw ' + part.label.toLowerCase()">
+        <pre class="payload__pre">{{ part.shown }}</pre>
+      </app-payload-clamp>
+    </section>
+  } @empty {
+    <p class="payload__note">{{ running() ? "Waiting for result…" : "This call has no input or output." }}</p>
+  }
+  <span class="sr-only" aria-live="polite">{{ copied() ? (copied()?.ok ? copied()?.label + " copied" : "Copy failed") : "" }}</span>
+} @else {
+  @if (inputBlocks().length) {
+    <section class="payload__section payload__section--input">
+      <h4 class="sr-only">Input</h4>
+      <app-payload-clamp class="payload__input-clamp" [capped]="capped()" label="input">
+        <ng-container [ngTemplateOutlet]="blockList" [ngTemplateOutletContext]="{ $implicit: inputBlocks() }" />
+      </app-payload-clamp>
+    </section>
+  }
+  <section class="payload__section">
+    <h4 class="sr-only">{{ failed() && !quietError() ? "Error" : "Output" }}</h4>
+    @if (resultBlocks().length) {
+      <app-payload-clamp [capped]="capped()" label="result">
+        <ng-container [ngTemplateOutlet]="blockList" [ngTemplateOutletContext]="{ $implicit: resultBlocks() }" />
+      </app-payload-clamp>
+      @if (cutShort()) {
+        <p class="payload__note">This is the start of the result. The rest shows when the reply is finished.</p>
+      }
+    } @else {
+      <p class="payload__note">{{ emptyNote() }}</p>
+    }
+  </section>
+}
+
+<div class="payload__actions">
+  <button type="button" class="payload__action" data-testid="tool-payload-raw" [attr.aria-pressed]="raw()" (click)="toggleRaw()">
+    Raw
+  </button>
+  <ng-content />
+</div>
+
+<ng-template #blockList let-items>
+  <div class="payload__blocks">
+    @for (block of asBlocks(items); track $index) {
+      @switch (block.kind) {
+        @case ("rows") {
+          <dl class="payload__rows">
+            @for (row of block.rows; track $index) {
+              <div class="payload__row">
+                <dt class="payload__label">{{ row.label }}</dt>
+                <dd>
+                  @if (row.href) {
+                    <a class="payload__link" [href]="row.href" target="_blank" rel="noopener noreferrer">{{ row.value }}</a>
+                  } @else {
+                    {{ row.value }}
+                  }
+                </dd>
+              </div>
+            }
+          </dl>
+        }
+        @case ("text") {
+          <div class="payload__text" [class.payload__text--muted]="block.muted">
+            @if (block.label) {
+              <h5 class="payload__label">{{ block.label }}</h5>
+            }
+            <app-payload-text [text]="block.text" [prose]="!!block.prose" />
+          </div>
+        }
+        @case ("list") {
+          <div class="payload__list-block">
+            @if (block.label) {
+              <h5 class="payload__label">{{ block.label }}</h5>
+            }
+            <ul class="payload__list">
+              @for (item of block.items; track $index) {
+                <li class="payload__item">
+                  @if (item.title) {
+                    @if (item.href) {
+                      <a class="payload__title payload__link" [href]="item.href" target="_blank" rel="noopener noreferrer">{{
+                        item.title
+                      }}</a>
+                    } @else {
+                      <span class="payload__title">{{ item.title }}</span>
+                    }
+                  }
+                  @if (item.title && item.meta.length) {
+                    <span class="payload__meta">{{ item.meta.join(" · ") }}</span>
+                  }
+                  @if (item.text) {
+                    <app-payload-text class="payload__item-text" [text]="item.text" />
+                  }
+                  @if (!item.title && item.meta.length) {
+                    <span class="payload__meta">{{ item.meta.join(" · ") }}</span>
+                  }
+                </li>
+              }
+            </ul>
+          </div>
+        }
+        @case ("code") {
+          <div class="payload__code">
+            @for (line of block.lines; track $index) {
+              <div class="payload__code-line" [attr.data-line]="block.startLine + $index">{{ line }}</div>
+            }
+          </div>
+        }
+        @case ("change") {
+          <app-agent-prompt-changes class="payload__change" [changes]="block.changes" />
+        }
+        @case ("json") {
+          <div>
+            <button type="button" class="payload__fold" [attr.aria-expanded]="unfolded().has(block)" (click)="toggleFold(block)">
+              <span class="payload__chevron" [class.payload__chevron--open]="unfolded().has(block)" aria-hidden="true">›</span>
+              {{ block.label }}
+            </button>
+            @if (unfolded().has(block)) {
+              <pre class="payload__pre">{{ indent(block.json) }}</pre>
+            }
+          </div>
+        }
+        @case ("error") {
+          <div class="payload__error"><app-payload-text [text]="block.text" /></div>
+        }
+      }
+    }
+  </div>
+</ng-template>

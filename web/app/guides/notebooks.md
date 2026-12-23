@@ -30,7 +30,7 @@ Here's what that does and doesn't mean:
 
 - **Explore a CSV together.** Tell your personality what's in your data and ask which questions are worth asking. Then load it with pandas and chart it with matplotlib, right next to the conversation.
 - **Check its math.** When your personality walks you through a calculation, paste it into a cell and run it to see the numbers for yourself.
-- **Read a notebook someone sent you.** Open a colleague's or a course's `.ipynb` on any device, phone included, and paste any step you'd like your personality to explain.
+- **Read a notebook someone sent you.** Open a colleague's or a course's `.ipynb` on any device, phone included, and ask your personality to explain any step.
 - **Learn by tinkering.** Ask for a short exercise as a Markdown cell, write your answer in the code cell below, run it, and ask for feedback.
 - **Play with sliders.** Interactive widgets (`ipywidgets`) work live while the notebook is running, after a one-line install (see [What's available](#packages)).
 
@@ -111,7 +111,7 @@ The Python session lives only while the runner is open. Variables, imported pack
 
 ## <a id="personality"></a>Your Personality and Notebooks
 
-- **Reading it takes Shell Exec.** Your personality can open a notebook's cells and outputs only with the **Shell Exec** tool ticked in the thread's **Tools** tab. Not every WhatIff has that tool. Without it, paste the cell or result you want to talk about into your message.
+- **It reads your notebook.** Attach one, or mention it by name, and your personality can read its cells and the text they printed. It doesn't see charts and other pictures in the outputs.
 - **It can't run your notebook.** Running happens in your browser, so only you can select **Run**.
 - **It won't overwrite your notebook.** Your personality can't change your notebook. Ask it for code, or for a new cell's contents, and paste what you like into a cell. For how it works with its own files, see [Files & Entities](agent-files-and-entities.md).
 

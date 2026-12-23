@@ -183,7 +183,7 @@
           role="switch"
           class="relative mt-1 h-6 w-11 shrink-0 rounded-full transition-colors disabled:opacity-50"
           [class.bg-(--color-accent)]="editorDraft()?.auto_pin_memories ?? personality.auto_pin_memories"
-          [class.bg-(--color-surface-input)]="!(editorDraft()?.auto_pin_memories ?? personality.auto_pin_memories)"
+          [class.bg-(--color-text-muted)]="!(editorDraft()?.auto_pin_memories ?? personality.auto_pin_memories)"
           [attr.aria-checked]="editorDraft()?.auto_pin_memories ?? personality.auto_pin_memories"
           [attr.aria-label]="'Auto-pin new User memories'"
           [disabled]="autoPinUpdating()"

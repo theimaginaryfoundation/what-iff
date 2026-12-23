@@ -14,7 +14,8 @@ import (
 	"go.uber.org/zap"
 )
 
-// ListMemoryMergeEvents returns paginated merge audit rows (page and limit only; ordered by created_at desc).
+// ListMemoryMergeEvents returns paginated merge audit rows, newest first. An optional memory_id
+// keeps only the events whose surviving memory it is.
 func (h *Handler) ListMemoryMergeEvents(w http.ResponseWriter, r *http.Request) {
 	userID, ok := middleware.GetUserIDFromContext(r.Context())
 	if !ok {
@@ -26,7 +27,17 @@ func (h *Handler) ListMemoryMergeEvents(w http.ResponseWriter, r *http.Request) 
 	page := handlerutils.ParseIntParam(queryParams.Get("page"), 1)
 	pageSize := handlerutils.ParseIntParam(queryParams.Get("limit"), 20)
 
-	events, err := h.ds.ListMemoryMergeEvents(r.Context(), userID, page, pageSize, models.MemoryMergeEventFilters{})
+	var filters models.MemoryMergeEventFilters
+	if raw := queryParams.Get("memory_id"); raw != "" {
+		memoryID, err := uuid.Parse(raw)
+		if err != nil {
+			handlerutils.RespondWithError(w, h.logger, http.StatusBadRequest, handlerutils.CodeNotSet, "Invalid memory_id", err)
+			return
+		}
+		filters.SurvivorMemoryID = &memoryID
+	}
+
+	events, err := h.ds.ListMemoryMergeEvents(r.Context(), userID, page, pageSize, filters)
 	if err != nil {
 		h.logger.Error("failed to list memory merge events",
 			zap.String("user_id", userID.String()),

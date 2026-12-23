@@ -3,7 +3,7 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideZonelessChangeDetection } from '@angular/core';
 import { provideHttpClient, withXhr } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
-import { of } from 'rxjs';
+import { of, throwError } from 'rxjs';
 import { Router } from '@angular/router';
 
 import { Personality } from '../../../core/models/personality.model';
@@ -217,6 +217,28 @@ describe('PersonalityEditModalComponent', () => {
     expect(component.dismissed.emit).toHaveBeenCalled();
   });
 
+  it('sends the prompt and scratchpad only when they were edited', () => {
+    component.setDraftField('auto_pin_memories', true);
+    component.save();
+    const toggled = vi.mocked(personalityService.updatePersonality).mock.lastCall![1];
+    expect('system_prompt' in toggled).toBe(false);
+    expect('scratchpad' in toggled).toBe(false);
+
+    component.setDraftField('system_prompt', ' New prompt ');
+    component.setDraftField('scratchpad', '');
+    component.save();
+    const edited = vi.mocked(personalityService.updatePersonality).mock.lastCall![1];
+    expect(edited.system_prompt).toBe('New prompt');
+    expect(edited.scratchpad).toBe('');
+  });
+
+  it('keeps the advanced scratchpad section open while typing', () => {
+    component.scratchpadAdvancedOpen.set(true);
+    component.setDraftField('scratchpad_update_prompt', 'Keep it short');
+    fixture.detectChanges();
+    expect(component.scratchpadAdvancedOpen()).toBe(true);
+  });
+
   it('sends only the turn settings that changed, so an unrecognised stored value is kept', () => {
     fixture.componentRef.setInput('personality', { ...personality, id: 'p-unknown', reasoning_effort: 'xhigh' as never, agent_loop: null });
     fixture.detectChanges();
@@ -260,6 +282,48 @@ describe('PersonalityEditModalComponent', () => {
     expect(personalityService.deletePersonality).toHaveBeenCalledWith('p-1');
     expect(component.deleted.emit).toHaveBeenCalledWith('p-1');
     expect(component.dismissed.emit).toHaveBeenCalled();
+  });
+
+  describe('portrait picker', () => {
+    const images = Array.from({ length: 45 }, (_, i) => ({ id: `img-${i}`, name: `Image ${i}` }));
+    const button = (label: string) =>
+      Array.from<HTMLButtonElement>(fixture.nativeElement.querySelectorAll('button')).find(b => b.textContent?.trim() === label);
+    const page = (n: number) => of({ results: images.slice((n - 1) * 40, n * 40), total_count: images.length, page: n } as any);
+
+    it('loads older images on request, until there are none left', () => {
+      vi.spyOn(TestBed.inject(ImageGalleryService), 'listImages').mockImplementation((n = 1) => page(n));
+      component.loadGallery();
+      fixture.detectChanges();
+      expect(component.galleryImages()).toHaveLength(40);
+
+      button('Load more')!.click();
+      fixture.detectChanges();
+      expect(component.galleryImages().map(i => i.id)).toEqual(images.map(i => i.id));
+      expect(button('Load more')).toBeUndefined();
+    });
+
+    it('shows an image that shifted onto the next page once', () => {
+      vi.spyOn(TestBed.inject(ImageGalleryService), 'listImages').mockImplementation((n = 1) =>
+        n === 1 ? page(1) : of({ results: images.slice(39), total_count: 46, page: 2 } as any),
+      );
+      component.loadGallery();
+      component.loadGalleryPage(2);
+      expect(component.galleryImages().map(i => i.id)).toEqual(images.map(i => i.id));
+    });
+
+    it('keeps the images shown when a page fails, and retries that page', () => {
+      const listImages = vi.spyOn(TestBed.inject(ImageGalleryService), 'listImages').mockImplementation((n = 1) => page(n));
+      component.loadGallery();
+      listImages.mockReturnValueOnce(throwError(() => new Error('offline')));
+      component.loadGalleryPage(2);
+      fixture.detectChanges();
+      expect(component.galleryImages()).toHaveLength(40);
+      expect(fixture.nativeElement.textContent).toContain('Could not load your gallery images.');
+
+      button('Try again')!.click();
+      expect(listImages).toHaveBeenLastCalledWith(2, 40);
+      expect(component.galleryImages()).toHaveLength(45);
+    });
   });
 
   it('blocks save when system prompt exceeds hard limit', () => {

@@ -78,6 +78,7 @@ func TestImportCharacterCard_CreatesPersonalityWithPassthroughBlob(t *testing.T)
 	require.Equal(t, "You are Ada.\n\n### [Description]\nA fox.", got.SystemPrompt)
 	require.Equal(t, "Hello!", got.CharacterCard.Data["first_mes"], "greeting must ride in the blob, not the prompt")
 	require.NotContains(t, got.SystemPrompt, "Hello!")
+	require.True(t, got.ExpressionsEnabled, "a card doesn't say, so the schema default applies")
 
 	var resp struct {
 		Personality map[string]any `json:"personality"`

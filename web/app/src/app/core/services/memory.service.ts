@@ -156,8 +156,10 @@ export class MemoryService {
     return this.http.post<MemoryImportResult>(`${environment.apiUrl}/memory/import`, formData).pipe(catchError(this.handleError));
   }
 
-  listMergeEvents(page: number = 1, limit: number = 20): Observable<PaginatedMemoryMergeEventResponse> {
-    const params = new HttpParams().set('page', page.toString()).set('limit', limit.toString());
+  /** Merge events, newest first; `memoryId` keeps only the ones that kept that memory. */
+  listMergeEvents(page: number = 1, limit: number = 20, memoryId?: string): Observable<PaginatedMemoryMergeEventResponse> {
+    let params = new HttpParams().set('page', page.toString()).set('limit', limit.toString());
+    if (memoryId) params = params.set('memory_id', memoryId);
     return this.http.get<PaginatedMemoryMergeEventResponse>(`${this.apiUrl}/merge-events`, { params }).pipe(catchError(this.handleError));
   }
 
