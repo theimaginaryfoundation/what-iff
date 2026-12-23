@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/theimaginaryfoundation/what-iff/internal/agent/provider"
+	"github.com/theimaginaryfoundation/what-iff/internal/backgroundpolicy"
 	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
 	"github.com/theimaginaryfoundation/what-iff/internal/middleware"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
@@ -61,8 +62,8 @@ func (t utilityTarget) usesResponsesAPI() bool {
 	return t.connection == nil && models.UsesOpenAIResponsesAPI(t.provider, t.name)
 }
 
-// resolveUtilityTarget is the model chosen for role by the account the context is for, or else
-// by the deployment (ADR 0x027 section 6).
+// resolveUtilityTarget is the model chosen for role by the personality the work is for, or else by
+// the account the context is for, or else by the deployment (ADR 0x027 section 6).
 //
 // A choice that can't be used (turned off, deleted with its connection, its connection
 // unreachable, its key gone) falls back to the next scope's, logged and counted; past the last,
@@ -91,23 +92,18 @@ func (a *Agent) resolveUtilityTarget(ctx context.Context, role provider.UtilityR
 		}
 		run.succeeded(models.BackgroundFallbackStep(role))
 	}
-	for _, scope := range a.utilityScopes() {
-		for _, s := range settings {
-			if s.Role != role || s.Scope != scope {
-				continue
-			}
-			if s.Off() {
-				settle(false)
-				return utilityTarget{}, &models.UtilityRoleUnavailableError{Role: role, Err: ErrUtilityRoleOff}
-			}
-			t, err := a.settingTarget(ctx, userID, s)
-			if err == nil {
-				settle(unusable != nil)
-				return t, nil
-			}
-			a.recordUtilityFallback(ctx, role, scope, *s.ModelID, err)
-			unusable = err
+	for _, s := range a.utilityChoices(ctx, role, settings) {
+		if s.Off() {
+			settle(false)
+			return utilityTarget{}, &models.UtilityRoleUnavailableError{Role: role, Err: ErrUtilityRoleOff}
 		}
+		t, err := a.settingTarget(ctx, userID, s)
+		if err == nil {
+			settle(unusable != nil)
+			return t, nil
+		}
+		a.recordUtilityFallback(ctx, role, s.Scope, *s.ModelID, err)
+		unusable = err
 	}
 	settle(false)
 	if unusable != nil && !choiceUnusable(unusable) {
@@ -121,14 +117,39 @@ func (a *Agent) resolveUtilityTarget(ctx context.Context, role provider.UtilityR
 	return utilityTarget{}, &models.UtilityRoleUnavailableError{Role: role, Err: ErrUtilityRoleNotSet}
 }
 
-// utilityScopes are the scopes whose choices count, first wins. An account chooses only where it
-// brings its own keys and so pays for its background work; where the deployment supplies the
-// keys, it pays, and only its choices count, whatever an account stored before.
-func (a *Agent) utilityScopes() []models.UtilityScope {
-	if a.keyResolver != nil && !a.keyResolver.AccountsSupplyKeys() {
-		return []models.UtilityScope{models.UtilityScopeDeployment}
+// accountsSupplyKeys is whether accounts bring their own keys, and so pay for their background work.
+func (a *Agent) accountsSupplyKeys() bool {
+	return a.keyResolver == nil || a.keyResolver.AccountsSupplyKeys()
+}
+
+// utilityChoices are the choices that count for role, first wins: the personality's background
+// model, the account's choice, the deployment's.
+//
+// Where the deployment supplies the keys, it pays, so the first two count only for background work
+// a linked policy lets accounts choose for (internal/backgroundpolicy), and only as a model: an
+// account's Off, whatever it stored before, doesn't. A personality says which model does the work,
+// not whether it is done, so a role that is switched off stays off.
+func (a *Agent) utilityChoices(ctx context.Context, role provider.UtilityRole, settings []models.UtilityModelSetting) []models.UtilityModelSetting {
+	accountPays := a.accountsSupplyKeys()
+	accountsChoose := accountPays || (backgroundpolicy.AccountsChoose(accountPays) && role.ModelKind() == models.ModelKindChat)
+	var choices []models.UtilityModelSetting
+	for _, scope := range []models.UtilityScope{models.UtilityScopeAccount, models.UtilityScopeDeployment} {
+		for _, s := range settings {
+			if s.Role != role || s.Scope != scope {
+				continue
+			}
+			if scope == models.UtilityScopeAccount && (!accountsChoose || (!accountPays && s.Off())) {
+				continue
+			}
+			choices = append(choices, s)
+		}
 	}
-	return []models.UtilityScope{models.UtilityScopeAccount, models.UtilityScopeDeployment}
+	modelID := personalityModelFrom(ctx)
+	if modelID == nil || !accountsChoose || !role.FollowsPersonality() || (len(choices) > 0 && choices[0].Off()) {
+		return choices
+	}
+	own := models.UtilityModelSetting{Scope: models.UtilityScopePersonality, Role: role, ModelID: modelID}
+	return append([]models.UtilityModelSetting{own}, choices...)
 }
 
 // settingTarget is the model a setting chose, if it can still be used.
@@ -144,6 +165,16 @@ func (a *Agent) settingTarget(ctx context.Context, userID uuid.UUID, s models.Ut
 		// Chosen before the model's kind was known, or written around the checks: unusable,
 		// as a model turned off is.
 		return utilityTarget{}, fmt.Errorf("%w: %s is a %s model", ErrModelDisabled, m.Name, m.EffectiveKind())
+	}
+	if s.Scope != models.UtilityScopeDeployment {
+		// Asked at every call, not only when the choice was saved: a model's price can change.
+		if err := backgroundpolicy.Check(a.accountsSupplyKeys(), m); err != nil {
+			return utilityTarget{}, fmt.Errorf("%w: %s", err, m.Name)
+		}
+		if !a.accountsSupplyKeys() {
+			// The deployment pays: how the model works is not the account's to raise.
+			s.ReasoningEffort, s.ServiceTier = "", models.UtilityServiceTierDefault
+		}
 	}
 	conn, err := a.connectionFor(ctx, userID, m)
 	if err != nil {
@@ -167,6 +198,7 @@ func (a *Agent) settingTarget(ctx context.Context, userID uuid.UUID, s models.Ut
 func choiceUnusable(err error) bool {
 	var missing *providerkeys.NotConfiguredError
 	return errors.Is(err, ErrModelDisabled) || errors.Is(err, ErrConnectionUnavailable) ||
+		errors.Is(err, backgroundpolicy.ErrModelNotAllowed) ||
 		errors.Is(err, datastore.ErrExperimentalModelNotAllowed) || errors.As(err, &missing)
 }
 
@@ -200,15 +232,15 @@ func (a *Agent) utilityTargetFor(ctx context.Context, role provider.UtilityRole)
 }
 
 // catalogChoiceUsable checks what a catalog model's choice was saved with and can lose since:
-// a key for its provider, and, for an account's choice of an experimental model, the account's
-// opt-in. Either lost makes the choice unusable, so the role falls back rather than failing at
+// a key for its provider, and, for an account's or personality's choice of an experimental model,
+// the account's opt-in. Either lost makes the choice unusable, so the role falls back rather than failing at
 // every call.
 func (a *Agent) catalogChoiceUsable(ctx context.Context, userID uuid.UUID, scope models.UtilityScope, m *models.Model) error {
 	p := models.ProviderForModel(m.Provider, m.Name)
 	if a.keyResolver != nil && a.keyResolver.Key(ctx, p) == "" {
 		return &providerkeys.NotConfiguredError{Provider: p}
 	}
-	if scope != models.UtilityScopeAccount || !models.IsExperimentalModel(m) {
+	if scope == models.UtilityScopeDeployment || !models.IsExperimentalModel(m) {
 		return nil
 	}
 	u, err := a.ds.GetUserByID(ctx, userID)
@@ -219,6 +251,25 @@ func (a *Agent) catalogChoiceUsable(ctx context.Context, userID uuid.UUID, scope
 		return datastore.ErrExperimentalModelNotAllowed
 	}
 	return nil
+}
+
+// personalityModelKey carries the background model of the personality the work under a context is for.
+type personalityModelKey struct{}
+
+// withPersonalityModel makes the background work under ctx run on a personality's own model
+// (Personality.BackgroundModelID), or, for a nil modelID, on the account's and deployment's
+// choices, whatever an outer context said.
+func withPersonalityModel(ctx context.Context, modelID *uuid.UUID) context.Context {
+	if modelID == nil && personalityModelFrom(ctx) == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, personalityModelKey{}, modelID)
+}
+
+// personalityModelFrom is the model withPersonalityModel set on ctx, or nil.
+func personalityModelFrom(ctx context.Context) *uuid.UUID {
+	id, _ := ctx.Value(personalityModelKey{}).(*uuid.UUID)
+	return id
 }
 
 // pinnedUtilityTargetKey carries a role's target, already resolved, on a context.

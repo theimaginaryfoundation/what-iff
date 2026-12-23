@@ -42,6 +42,7 @@ const THUMBNAIL_PREVIEW_SIZE = 96;
 const GALLERY_PAGE_SIZE = 40;
 
 import { EntityMarketplaceOutletComponent } from '../../../extensions/entity-marketplace-outlet.component';
+import { PersonalityBackgroundModelComponent } from '../components/personality-background-model.component';
 import { PersonalityVoiceComponent } from '../components/personality-voice.component';
 
 @Component({
@@ -56,6 +57,7 @@ import { PersonalityVoiceComponent } from '../components/personality-voice.compo
     PersonalityAttachmentsListComponent,
     PersonalityPortraitFocusEditorComponent,
     PersonalityTurnSettingsFieldsComponent,
+    PersonalityBackgroundModelComponent,
     PersonalityVoiceComponent,
     BellIconComponent,
     BrainIconComponent,
@@ -342,6 +344,7 @@ import { PersonalityVoiceComponent } from '../components/personality-voice.compo
 
           @if (voiced(); as current) {
             <app-personality-voice [personality]="current" [borderless]="true" (changed)="onVoiceChanged($event)" />
+            <app-personality-background-model [personality]="current" [borderless]="true" (changed)="onBackgroundModelChanged($event)" />
           }
 
           @if (personality(); as current) {
@@ -426,6 +429,8 @@ export class PersonalityEditModalComponent {
   readonly expandRequested = output<void>();
   /** The voice was saved or removed on its own route (ADR 0x052 §5); nothing else was saved. */
   readonly voiceChanged = output<Personality>();
+  /** The background model was saved or given back on its own route, like the voice. */
+  readonly backgroundModelChanged = output<Personality>();
 
   /**
    * The personality as the voice section knows it: the one being edited, with any voice saved
@@ -776,6 +781,13 @@ export class PersonalityEditModalComponent {
     if (!current) return;
     this.voiced.set({ ...current, voice: updated.voice ?? null });
     this.voiceChanged.emit(updated);
+  }
+
+  onBackgroundModelChanged(updated: Personality): void {
+    const current = this.voiced();
+    if (!current) return;
+    this.voiced.set({ ...current, background_model_id: updated.background_model_id ?? null });
+    this.backgroundModelChanged.emit(updated);
   }
 
   confirmWarningAndSave(): void {

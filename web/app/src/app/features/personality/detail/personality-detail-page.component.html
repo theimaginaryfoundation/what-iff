@@ -214,6 +214,8 @@
 
       <app-personality-voice [personality]="personality" (changed)="onVoiceChanged($event)" />
 
+      <app-personality-background-model [personality]="personality" (changed)="onBackgroundModelChanged($event)" />
+
       <app-personality-expressions-manager
         [personalityId]="personality.id"
         [expressions]="expressions()"

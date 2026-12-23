@@ -33,6 +33,11 @@ export interface Personality {
   /** The personality's voice (ADR 0x052); absent for none. Set on its own route, never by a personality save. */
   voice?: PersonalityVoice | null;
   /**
+   * The model this personality's background work runs on, over the account's choices (ADR 0x027);
+   * absent to follow them. Set on its own route, never by a personality save.
+   */
+  background_model_id?: string | null;
+  /**
    * Reasoning effort for this personality's threads that set none of their own, over the account
    * default (ADR 0x026). Read at each turn, so a change applies to existing threads; not used in
    * sandboxed threads.

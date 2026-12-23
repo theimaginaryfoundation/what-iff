@@ -1237,6 +1237,9 @@ func (a *Agent) handleUserMessage(ctx context.Context, chatJob *models.Job, chat
 		a.setJobStatusFailed(ctx, chatJob, err)
 		return nil, err
 	}
+	// The rest of the turn's background work, its checkpoint included, runs on the personality's
+	// own model where it has one.
+	ctx = withPersonalityModel(ctx, chatCtx.chat.PersonalityBackgroundModelID)
 	chatCtx.promptJob = interactivePromptJob(ctx, chatJob, chatCtx)
 	// Resolve active mood and load mood-driven rituals before determining action type
 	// (a mood may inject image-generation rituals). Mode skills are injected into the
@@ -2639,19 +2642,25 @@ func memoryToolCallsForChatContext(chatCtx *chatContext) []*models.ToolCall {
 // memoryProgress (nil-safe) shows memory retrieval in the chat job's live tool timeline; pass nil
 // when the turn has no job to report to.
 func (a *Agent) prepareChatContext(ctx context.Context, userID uuid.UUID, chatMessage *models.ChatMessage, memoryProgress *memoryLoadProgress) (*chatContext, error) {
-	return a.prepareChatContextOn(ctx, userID, chatMessage, memoryProgress, nil)
+	return a.prepareChatContextOn(ctx, userID, chatMessage, memoryProgress, nil, nil)
 }
 
 // prepareChatContextOn is prepareChatContext on model instead of the chat's own,
 // when it is given: a job that names a model runs on it, so the thread's model,
-// turned off or gone, is never checked for it.
-func (a *Agent) prepareChatContextOn(ctx context.Context, userID uuid.UUID, chatMessage *models.ChatMessage, memoryProgress *memoryLoadProgress, model *models.Model) (*chatContext, error) {
+// turned off or gone, is never checked for it. personality is the one the run speaks as, when it
+// is not the chat's: recall's background calls then run on that personality's model. The rest of
+// the override is the caller's to apply.
+func (a *Agent) prepareChatContextOn(ctx context.Context, userID uuid.UUID, chatMessage *models.ChatMessage, memoryProgress *memoryLoadProgress, model *models.Model, personality *models.Personality) (*chatContext, error) {
 	defer a.timeTurnStage(ctx, turnStagePrepareContext)()
 	// Get parent chat
 	parentChat, err := a.ds.GetChat(ctx, userID, chatMessage.ChatID)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get chat: %w", err)
 	}
+	if personality != nil {
+		parentChat.PersonalityBackgroundModelID = personality.BackgroundModelID
+	}
+	ctx = withPersonalityModel(ctx, parentChat.PersonalityBackgroundModelID)
 
 	// Get relevant memories (only the user-name line when the turn's options turn recall off).
 	// Retrieved items besides memories follow the chat's context depth (ADR 0x056).

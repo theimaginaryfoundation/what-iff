@@ -136,6 +136,8 @@ A role is a row in a list, so new kinds of background work add a role rather tha
 Each role has a deployment default, which an account can override with a model from a connection it can use.
 Whether accounts may override is a separate fact, like those in section 2.
 *Amended in step 5:* no model is named in code. A choice is a model or Off, and a role nobody chose is not set: its work doesn't run until one is, and the account is told. Memory merging became a role of its own, so a deployment can run it differently from the rest of memory work.
+*Amended 2026-12-22:* a personality can carry one background model of its own (`personalities.background_model_id`), for the memory, memory merging and simple roles of its own work. It comes before the account's choice; personality generation and dictation, which are no personality's work, don't use it. It says which model does the work, never whether it is done: a role that is off for the account, by its own choice or by the deployment's where it made none, stays off. Choices are resolved at every call, so a model that is retired, turned off or no longer allowed is passed over for the next choice, and the chat says so.
+A deployment that supplies the keys can offer accounts some models for this work (`internal/backgroundpolicy`, which a build links; by default it offers none). A choice there is a model only: no Off, reasoning effort or service tier, and never a connection's model, since the deployment pays.
 Settings are keyed by scope and role, so a scope other than "deployment" or "account" can be added later.
 
 Utility calls go through one provider-agnostic path that routes by the model's connection, the way subagents already route by model.
@@ -174,7 +176,7 @@ The built-in providers' requests are unaffected.
 With it on, a server on the deployment's own computer or network is unreachable, which is the point.
 It does not cap response sizes beyond what the listing already caps, and it does not judge what an address serves: whether a provider may be reached at all is still each deployment's call.
 
-Background work is unaffected: where the deployment supplies keys, only its utility-model choices count (section 6), so memory and other background work stays on the deployment's models whatever model a turn ran on.
+Background work is unaffected: where the deployment supplies keys, only its utility-model choices and the models it offers accounts for this work count (section 6), so memory and other background work stays on the deployment's models whatever model a turn ran on.
 How a turn on an account's own connection is metered on a deployment that meters its catalog is left to that deployment; nothing here charges or exempts it.
 
 ## Rollout

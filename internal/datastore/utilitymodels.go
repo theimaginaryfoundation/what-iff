@@ -9,7 +9,9 @@ import (
 
 	"github.com/theimaginaryfoundation/what-iff/ent"
 	entmodel "github.com/theimaginaryfoundation/what-iff/ent/model"
+	"github.com/theimaginaryfoundation/what-iff/ent/personality"
 	"github.com/theimaginaryfoundation/what-iff/ent/predicate"
+	"github.com/theimaginaryfoundation/what-iff/ent/user"
 	"github.com/theimaginaryfoundation/what-iff/ent/utilitymodelsetting"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 )
@@ -164,4 +166,41 @@ func (ds *Datastore) ClearUtilityModel(ctx context.Context, scope models.Utility
 		return fmt.Errorf("clear utility model setting: %w", err)
 	}
 	return nil
+}
+
+// SetPersonalityBackgroundModel sets the model the personality's background work runs on, or
+// clears it when modelID is nil. The model must be a chat model the account can use, or
+// ErrModelNotFound; a personality that isn't the account's is ErrPersonalityNotFound.
+func (ds *Datastore) SetPersonalityBackgroundModel(ctx context.Context, userID, personalityID uuid.UUID, modelID *uuid.UUID) (*models.Personality, error) {
+	tx, err := ds.dbClient.Tx(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("begin personality background model: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if modelID != nil {
+		if *modelID == uuid.Nil {
+			return nil, ErrModelNotFound
+		}
+		if err := assertUserCanUseModelOfKindTx(ctx, tx, userID, *modelID, models.ModelKindChat); err != nil {
+			return nil, err
+		}
+	}
+	update := tx.Personality.Update().
+		Where(personality.ID(personalityID), personality.HasUserWith(user.ID(userID)))
+	if modelID != nil {
+		update.SetBackgroundModelID(*modelID)
+	} else {
+		update.ClearBackgroundModelID()
+	}
+	n, err := update.Save(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("save personality background model: %w", err)
+	}
+	if n == 0 {
+		return nil, ErrPersonalityNotFound
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("commit personality background model: %w", err)
+	}
+	return ds.GetPersonality(ctx, userID, personalityID)
 }

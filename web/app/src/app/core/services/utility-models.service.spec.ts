@@ -41,4 +41,17 @@ describe('UtilityModelsService', () => {
     expect(off.request.body).toEqual({ off: true });
     off.flush(BODY);
   });
+
+  it("gives a role back, and sets and clears a personality's model", () => {
+    service.clear('simple').subscribe();
+    http.expectOne({ method: 'DELETE', url: `${environment.apiUrl}/utility-models/simple` }).flush(BODY);
+
+    const url = `${environment.apiUrl}/personality/p1/background-model`;
+    service.setPersonalityModel('p1', 'model-1').subscribe();
+    const put = http.expectOne({ method: 'PUT', url });
+    expect(put.request.body).toEqual({ model_id: 'model-1' });
+    put.flush({ id: 'p1' });
+    service.setPersonalityModel('p1', null).subscribe();
+    http.expectOne({ method: 'DELETE', url }).flush({ id: 'p1' });
+  });
 });

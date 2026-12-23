@@ -1840,8 +1840,9 @@ paths:
         For each utility role (background work that isn't the assistant
         talking: memory and summaries, memory merging, simple tasks such as
         chat naming, personality generation), the account's choice and the
-        deployment's: a model, or off. The account's choice wins, then the
-        deployment's. A role neither chose is not set, and its work doesn't
+        deployment's: a model, or off. A personality's own background model
+        (`/personality/{id}/background-model`) wins for its work, then the
+        account's choice, then the deployment's. A role neither chose is not set, and its work doesn't
         run until one is.
       tags: [Model Management]
       security:
@@ -1877,8 +1878,9 @@ paths:
         removed, or an experimental model after the account turns experimental
         models off) is passed over for the deployment's choice, logged and
         counted; with none, the role's work doesn't run. A role switched off
-        doesn't run either, by the account's choice. A choice can be replaced
-        but not cleared: where accounts choose, nothing stands behind it.
+        doesn't run either, by the account's choice. Where the deployment supplies the keys but
+        offers accounts some models (`offered_model_ids`), a choice is one of
+        those and nothing else: no `off`, effort or tier.
       tags: [Model Management]
       security:
         - bearerAuth: []
@@ -1912,8 +1914,8 @@ paths:
                 $ref: '#/components/schemas/Error'
         '403':
           description: >-
-            The deployment supplies the keys, so it chooses the models; or the
-            model is experimental and the account hasn't turned experimental
+            The deployment supplies the keys, so it chooses the models, or how
+            the ones it offers work; or the model is experimental and the account hasn't turned experimental
             models on
           content:
             application/json:
@@ -1929,6 +1931,42 @@ paths:
                 $ref: '#/components/schemas/Error'
         '404':
           description: Not a utility role
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    delete:
+      summary: Give a utility role back to the deployment's choice
+      tags: [Model Management]
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Every role after the change
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UtilityModels'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: The deployment supplies the keys and offers accounts no models
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Not a utility role
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: The deployment chose nothing for the role, so clearing it would stop its work
           content:
             application/json:
               schema:
@@ -4936,6 +4974,97 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Personality'
+        '404':
+          description: Personality not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /personality/{id}/background-model:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    put:
+      summary: Set a personality's background model
+      description: >-
+        One model for the personality's memory, memory merging and simple tasks
+        (ADR 0x027 §6), over the account's choices in `/utility-models`. If it
+        can't be used later, the account's choice does the work. A role the
+        account switched off stays off. Answers the personality.
+      tags: [Model Management]
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SetPersonalityBackgroundModelRequest'
+      responses:
+        '200':
+          description: The personality, with its background model
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Personality'
+        '400':
+          description: No model, one the account can't use, or one the deployment doesn't offer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: >-
+            The deployment supplies the keys and offers accounts no models; or the
+            model is experimental and the account hasn't turned experimental
+            models on
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Personality not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: >-
+            A catalog model whose provider the account holds no key for
+            (`provider_not_configured`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    delete:
+      summary: Clear a personality's background model
+      tags: [Model Management]
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: The personality, without a background model
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Personality'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '404':
           description: Personality not found
           content:
@@ -14955,7 +15084,16 @@ components:
             Whether an account may choose its own models: only where accounts
             bring their own keys, and so pay for their background work. Where the
             deployment supplies the keys, it chooses; account choices are refused
-            and not reported.
+            and not reported, unless it offers some (`offered_model_ids`).
+        offered_model_ids:
+          type: array
+          description: >-
+            The models an account may choose where the deployment supplies the keys
+            but offers some for background work; absent elsewhere. A choice there is a
+            model only: no `off`, effort or tier.
+          items:
+            type: string
+            format: uuid
         roles:
           type: array
           description: The roles background work needs, which onboarding asks for.
@@ -14968,6 +15106,14 @@ components:
             dictation. Optional features, off until chosen, so they are listed apart.
           items:
             $ref: '#/components/schemas/UtilityRoleModel'
+    SetPersonalityBackgroundModelRequest:
+      type: object
+      required: [model_id]
+      properties:
+        model_id:
+          type: string
+          format: uuid
+          description: The model to choose.
     SetUtilityModelRequest:
       type: object
       description: >-
@@ -16401,6 +16547,14 @@ components:
           description: >-
             The personality's voice (ADR 0x052), or absent for none. Set and cleared on
             `/personality/{id}/voice`; a personality PUT never changes it.
+        background_model_id:
+          type: string
+          format: uuid
+          readOnly: true
+          description: >-
+            The model the personality's background work runs on, or absent for the
+            account's choices. Set and cleared on `/personality/{id}/background-model`;
+            a personality PUT never changes it.
         reasoning_effort:
           allOf:
             - $ref: '#/components/schemas/ReasoningEffort'

@@ -99,6 +99,7 @@ func toChatModel(e *ent.Chat) *models.Chat {
 		}
 		chatModel.PersonalityExpressionsEnabled = e.Edges.Personality.ExpressionsEnabled
 		chatModel.PersonalityContextDepth = contextDepthFromEnt(e.Edges.Personality.ContextDepth)
+		chatModel.PersonalityBackgroundModelID = e.Edges.Personality.BackgroundModelID
 	}
 	chatModel.ContextDepth = contextDepthFromEnt(e.ContextDepth)
 

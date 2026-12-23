@@ -99,6 +99,7 @@ func toPersonalityModel(e *ent.Personality) *models.Personality {
 		ImageStyle:             e.ImageStyle,
 		TurnSettingValues:      turnSettingsFromEnt(e.ReasoningEffort, e.AgentLoop),
 		ContextDepth:           contextDepthFromEnt(e.ContextDepth),
+		BackgroundModelID:      e.BackgroundModelID,
 		CreatedAt:              e.CreatedAt,
 		UpdatedAt:              e.UpdatedAt,
 	}
