@@ -7,8 +7,8 @@ import { ChatService } from '../services/chat.service';
 /**
  * `/chat/latest`: a bookmarkable address for the thread with the newest message (#626). It never
  * renders; each visit goes on to that thread's own address, keeping the query. Archived
- * threads and ones with no messages yet don't count; sandboxed ones do. The server lists the newest
- * message first. With no threads, or if they can't be read, it goes to `/chat`.
+ * threads and ones with no messages yet don't count; sandboxed ones do. `GET /chat`
+ * always lists the newest message first and takes no sort, so one result is enough. With no threads, or if they can't be read, it goes to `/chat`.
  */
 export const latestChatGuard: CanActivateFn = route => {
   const router = inject(Router);
