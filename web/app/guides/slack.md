@@ -259,4 +259,4 @@ Running WhatIff on your own server? Slack is off until you switch it on. Once it
 
 ## Coming Later
 
-A few things aren't here yet: direct messages, slash commands and shortcuts, Slack's AI assistant panel, following Slack edits and deletes, moving a channel to another thread from the Slack tab, setting the app's picture for you, a shared ready-made app for workspaces that don't want one app per personality, and bringing chosen memories or reference material into a sandboxed thread.
+A few things aren't here yet: direct messages, slash commands and shortcuts, Slack's AI assistant panel, following Slack edits and deletes, setting the app's picture for you, a shared ready-made app for workspaces that don't want one app per personality, and bringing chosen memories or reference material into a sandboxed thread.
