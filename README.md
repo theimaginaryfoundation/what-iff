@@ -147,7 +147,7 @@ Configuration is via environment variables. The essentials:
 | `TOKEN_ENCRYPTION_SECRET` | Encryption key for at-rest secrets (≥32 chars). Generated automatically under Docker Compose |
 | `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, `DB_NAME` | PostgreSQL connection |
 | `SERVER_HOST`, `SERVER_PORT` | API bind address (default `localhost:8080`) |
-| `ENV` | `development` \| `staging` \| `production` |
+| `ENVIRONMENT` | `development` \| `staging` \| `production` |
 | `AUTO_MIGRATE` | Run migrations on boot (`true`/`false`) |
 | `LOCAL_SERVER_HOST` | The name a model server on this computer is reached by: `localhost` by default, `host.docker.internal` in the container image |
 | `DESTRUCTIVE_MIGRATION` | Allow dropping columns/indexes during auto-migrate — keep `false` in deployed envs |
