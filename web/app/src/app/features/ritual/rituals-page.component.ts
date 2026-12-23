@@ -17,11 +17,7 @@ import { ConfirmationService } from '../../core/services/confirmation.service';
 import { ToolService } from '../../core/services/tool.service';
 import { apiErrorMessage } from '../../core/utils/api-error.helpers';
 import { filenameFromContentDisposition, saveBlobAsFile } from '../../core/utils/download.helpers';
-import {
-  parseQueryParams,
-  RitualViewFilters,
-  serializeFilters,
-} from './helpers/ritual-filter.helpers';
+import { parseQueryParams, RitualViewFilters, serializeFilters } from './helpers/ritual-filter.helpers';
 import { toRitualRowVm } from './helpers/ritual-vm.helpers';
 import { RitualSelectOption } from './components/ritual-filter-bar.component';
 import { RitualFormComponent, RitualFormSave } from './components/ritual-form.component';
@@ -106,15 +102,9 @@ export class RitualsPageComponent implements OnInit {
   readonly pendingCallRitual = signal<{ id: string; name: string } | null>(null);
   private readonly ritualForm = viewChild(RitualFormComponent);
 
-  readonly personalityNameById = computed(
-    () => new Map(this.personalities().map(personality => [personality.id, personality.label])),
-  );
-  private readonly personalityById = computed(
-    () => new Map(this.personalityRecords().map(personality => [personality.id, personality])),
-  );
-  readonly visibleRows = computed(() =>
-    this.view.rituals().map(ritual => toRitualRowVm(ritual, this.personalityNameById())),
-  );
+  readonly personalityNameById = computed(() => new Map(this.personalities().map(personality => [personality.id, personality.label])));
+  private readonly personalityById = computed(() => new Map(this.personalityRecords().map(personality => [personality.id, personality])));
+  readonly visibleRows = computed(() => this.view.rituals().map(ritual => toRitualRowVm(ritual, this.personalityNameById())));
 
   ngOnInit(): void {
     forkJoin({
@@ -213,8 +203,10 @@ export class RitualsPageComponent implements OnInit {
     this.closeEditor();
   }
 
-  @HostListener('document:keydown.escape')
-  onEscape(): void {
+  /** Escape closes the editor, unless a dialog opened above it already took that press. */
+  @HostListener('document:keydown.escape', ['$event'])
+  onEscape(event?: Event): void {
+    if (event?.defaultPrevented) return;
     if (this.editorOpen()) {
       void this.requestCloseEditor();
     }
@@ -309,7 +301,12 @@ export class RitualsPageComponent implements OnInit {
     this.ritualService.exportRitual(row.id).subscribe({
       next: response => {
         if (!response.body) return;
-        const fallback = `${row.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'skill'}.zip`;
+        const fallback = `${
+          row.name
+            .toLowerCase()
+            .replace(/[^a-z0-9]+/g, '-')
+            .replace(/^-+|-+$/g, '') || 'skill'
+        }.zip`;
         saveBlobAsFile(response.body, filenameFromContentDisposition(response.headers.get('Content-Disposition'), fallback));
       },
       error: err => {

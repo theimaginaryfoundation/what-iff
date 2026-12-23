@@ -72,6 +72,8 @@ export interface ChatFilters {
   is_favorite?: boolean;
   /** When true, list archived threads only. When false or omitted, active threads only. */
   archived?: boolean;
+  /** When true, leave out threads with no messages yet; the server lists those first. */
+  has_messages?: boolean;
   min_date?: string;
   max_date?: string;
   /** Filter to chats imported from this source (e.g. 'openai', 'anthropic'). */

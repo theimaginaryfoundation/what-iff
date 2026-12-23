@@ -8,14 +8,15 @@ import (
 	"time"
 
 	"github.com/theimaginaryfoundation/what-iff/internal/agent/provider"
+	"github.com/theimaginaryfoundation/what-iff/internal/signup"
 )
 
 type Config struct {
 	Host        string
 	Port        string
 	Environment string
-	// EnvironmentExplicit reports whether ENV (or the legacy ENVIRONMENT alias)
-	// was explicitly present and non-empty in the environment. Environment
+	// EnvironmentExplicit reports whether ENV was present and non-empty, or the
+	// legacy ENVIRONMENT alias named a local environment. Environment
 	// silently defaults to "development" when unset, so safety gates
 	// (LLMBackend != "vendor", DESTRUCTIVE_MIGRATION) must key off this flag
 	// instead of the parsed value — otherwise a forgotten ENV in a real
@@ -108,8 +109,14 @@ type Config struct {
 	// AccountDeletionPurgeInterval is how often each instance looks for due deletions
 	// (ACCOUNT_DELETION_PURGE_INTERVAL, default 10m).
 	AccountDeletionPurgeInterval time.Duration
-	AllowedEmails                []string
-	RequireBilling               bool // Feature flag to enable/disable billing
+	// SignupPolicy limits which email domains may create an account (SIGNUP_ALLOWED_DOMAINS,
+	// comma-separated, e.g. "example.com"). Empty accepts every address. It applies to every
+	// sign-up path: local registration and accounts provisioned from Cognito.
+	SignupPolicy signup.Policy
+	// SignupPolicyErr is set when SIGNUP_ALLOWED_DOMAINS can't be read; the server refuses to start
+	// rather than open sign-ups by mistake.
+	SignupPolicyErr error
+	RequireBilling  bool // Feature flag to enable/disable billing
 	// ClientIPHeader names a header the deployment's proxy sets to the visitor's address and a
 	// visitor cannot set (CLIENT_IP_HEADER, e.g. CloudFront-Viewer-Address); share-link unlock
 	// limits use it (ADR 0x051 §4). Empty uses the connection's address.
@@ -210,11 +217,13 @@ func NewConfig() *Config {
 	}
 
 	// ENV is canonical and is the only source of Environment's value; the
-	// legacy ENVIRONMENT variable is no longer read as a fallback, but a
-	// non-empty value still counts as an explicit environment declaration so
-	// mock-LLM guards do not treat such a deployment as unconfigured. An empty
-	// string does not count as explicitly set. If both are set and disagree,
-	// EnvironmentConflict is raised and main.go fails startup fatally.
+	// legacy ENVIRONMENT variable is no longer read as a fallback. On its own it
+	// counts as declaring the environment only when it names a local one: with
+	// ENVIRONMENT=production alone, Environment is still the "development"
+	// default, and calling that explicit would open the local-only gates on a
+	// server its operator marked as production. An empty string does not count
+	// as set. If both are set and disagree, EnvironmentConflict is raised and
+	// main.go fails startup fatally.
 	envValue, envSet := os.LookupEnv("ENV")
 	envValue = strings.ToLower(strings.TrimSpace(envValue))
 	envSet = envSet && envValue != ""
@@ -223,7 +232,7 @@ func NewConfig() *Config {
 	legacySet = legacySet && legacyValue != ""
 
 	environmentConflict := envSet && legacySet && envValue != legacyValue
-	environmentExplicit := envSet || legacySet
+	environmentExplicit := envSet || (legacySet && localEnvironments[legacyValue])
 	environment := envValue
 	if environment == "" {
 		environment = "development"
@@ -319,18 +328,10 @@ func NewConfig() *Config {
 		}
 	}
 
-	// Parse allowed emails (comma-separated)
-	allowedEmails := []string{}
-	allowedEmailsEnv := os.Getenv("ALLOWED_EMAILS")
-	if allowedEmailsEnv != "" {
-		rawEmails := strings.Split(allowedEmailsEnv, ",")
-		for _, email := range rawEmails {
-			trimmed := strings.TrimSpace(email)
-			if trimmed != "" {
-				// Normalize to lowercase for case-insensitive comparison
-				allowedEmails = append(allowedEmails, strings.ToLower(trimmed))
-			}
-		}
+	signupPolicy, signupPolicyErr := signup.ParseDomains(os.Getenv("SIGNUP_ALLOWED_DOMAINS"))
+	if strings.TrimSpace(os.Getenv("ALLOWED_EMAILS")) != "" {
+		// Config loads before the logger.
+		fmt.Fprintln(os.Stderr, "ALLOWED_EMAILS is no longer read and does not restrict sign-ups; use SIGNUP_ALLOWED_DOMAINS (email domains)")
 	}
 
 	// Parse billing feature flag
@@ -434,7 +435,8 @@ func NewConfig() *Config {
 		MCPOAuthMaxFailures:                 mcpOAuthMaxFailures,
 		AccountDeletionGracePeriod:          accountDeletionGrace,
 		AccountDeletionPurgeInterval:        accountDeletionPurgeInterval,
-		AllowedEmails:                       allowedEmails,
+		SignupPolicy:                        signupPolicy,
+		SignupPolicyErr:                     signupPolicyErr,
 		RequireBilling:                      requireBilling,
 		ClientIPHeader:                      strings.TrimSpace(os.Getenv("CLIENT_IP_HEADER")),
 		ClientIPProxySecret:                 os.Getenv("CLIENT_IP_PROXY_SECRET"),

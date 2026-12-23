@@ -11,11 +11,11 @@ export interface StreamingConfig {
 const DEFAULT_STREAMING_CONFIG: StreamingConfig = {
   intervalMs: 30,
   scrollCheckInterval: 5,
-  codeBlockChunkSize: 50
+  codeBlockChunkSize: 50,
 };
 
 @Injectable({
-  providedIn: 'root'
+  providedIn: 'root',
 })
 export class ChatStreamingService {
   private readonly document = inject(DOCUMENT);
@@ -248,4 +248,3 @@ export class ChatStreamingService {
     this.displayRevision.update(v => v + 1);
   }
 }
-

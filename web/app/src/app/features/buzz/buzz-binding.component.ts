@@ -1,10 +1,12 @@
-import { ChangeDetectionStrategy, Component, inject, input, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, input, signal } from '@angular/core';
 import { DatePipe } from '@angular/common';
 import { RouterLink } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 
 import { ConfirmationService } from '../../core/services/confirmation.service';
 import { saveCheckbox } from '../../core/utils/checkbox.helpers';
+import { RELAY_POST_WITHOUT_ASKING_HINT } from '../relay/relay-copy';
+import { RelayBindingThreadComponent, RelayThreadMove } from '../relay/relay-binding-thread.component';
 import { RelayIdChipsComponent } from '../relay/relay-id-chips.component';
 import {
   BUZZ_EMPTY_ALLOW_NOTE,
@@ -20,7 +22,7 @@ import { BUZZ_UI, buzzStatusClass } from './buzz-ui';
 import { CheckboxComponent } from '../../shared/ui/checkbox/checkbox.component';
 
 /** The binding settings shown as checkboxes. */
-type BindingFlag = 'allow_unrestricted' | 'inbound_enabled' | 'answer_agents';
+type BindingFlag = 'allow_unrestricted' | 'inbound_enabled' | 'answer_agents' | 'post_without_asking';
 
 /** Editable access lists (hex pubkeys) for one binding, until saved. */
 interface AccessDraft {
@@ -35,7 +37,7 @@ interface AccessDraft {
 @Component({
   selector: 'app-buzz-binding',
   standalone: true,
-  imports: [CheckboxComponent, DatePipe, RouterLink, RelayIdChipsComponent],
+  imports: [CheckboxComponent, DatePipe, RouterLink, RelayBindingThreadComponent, RelayIdChipsComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @let b = binding();
@@ -58,6 +60,18 @@ interface AccessDraft {
               >
             }
             <a [class]="ui.link" [routerLink]="['/chat', b.chat_id]">Open relay thread</a>
+            @if (personalityId(); as personaId) {
+              <app-relay-binding-thread
+                [bindingId]="b.id"
+                [currentChatId]="b.chat_id"
+                [personalityId]="personaId"
+                [newThreadName]="newThreadName()"
+                [warning]="unrestrictedWarning"
+                testIdPrefix="buzz-binding"
+                [save]="saveThreadMove"
+                (moved)="state.putBinding($event)"
+              />
+            }
             @if (b.last_activity_at) {
               <span>Last activity {{ b.last_activity_at | date: 'short' }}</span>
             }
@@ -120,6 +134,19 @@ interface AccessDraft {
           </span>
         </span>
       </label>
+      <label class="mt-2 flex max-w-xl items-start gap-2 text-xs text-gray-700 dark:text-gray-300">
+        <ui-checkbox
+          class="mt-0.5"
+          [checked]="b.post_without_asking"
+          [disabled]="state.busy()"
+          (change)="setFlag('post_without_asking', $any($event.target))"
+          testId="buzz-binding-post-without-asking"
+        />
+        <span>
+          Agents may post here without asking
+          <span class="block text-gray-500 dark:text-gray-400">{{ postWithoutAskingHint }}</span>
+        </span>
+      </label>
       <details class="mt-3 text-xs text-gray-700 dark:text-gray-300">
         <summary class="cursor-pointer select-none">Who can mention the persona here</summary>
         <p class="mt-2 text-gray-500 dark:text-gray-400">
@@ -179,8 +206,21 @@ export class BuzzBindingComponent {
   readonly pubkeys = BUZZ_PUBKEYS;
   readonly statusClass = buzzStatusClass;
   readonly unrestrictedWarning = BUZZ_UNRESTRICTED_WARNING;
+  readonly postWithoutAskingHint = RELAY_POST_WITHOUT_ASKING_HINT;
   readonly emptyAllowNote = BUZZ_EMPTY_ALLOW_NOTE;
   private readonly edited = signal<AccessDraft | null>(null);
+  /** The persona whose Buzz identity joined the binding's community: a moved binding's new thread is for it. */
+  readonly personalityId = computed(
+    () => this.state.agents().find(a => a.communities.some(c => c.id === this.binding().community_id))?.personality_id ?? '',
+  );
+  /** The name the server gives a new binding's thread ("Buzz · #general", or the community's name without a channel); "Buzz" with neither. */
+  readonly newThreadName = computed(() => {
+    const channel = this.binding().channel_name.trim().replace(/^#/, '');
+    const place = channel ? `#${channel}` : (this.communityName() ?? this.binding().community_name ?? '').trim();
+    return place ? `Buzz · ${place}` : 'Buzz';
+  });
+  /** Moves the binding to another relay thread, for app-relay-binding-thread. */
+  readonly saveThreadMove = (id: string, body: RelayThreadMove) => this.buzz.updateBinding(id, body);
 
   label(): string {
     return buzzBindingLabel(this.binding(), this.communityName());

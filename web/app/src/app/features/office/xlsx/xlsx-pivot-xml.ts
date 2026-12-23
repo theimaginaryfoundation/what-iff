@@ -1,13 +1,5 @@
 import { GridValue } from '../sheets/sheet-grid';
-import {
-  Aggregate,
-  BLANK_LABEL,
-  PivotAxisItem,
-  PivotConfig,
-  PivotResult,
-  PivotValueField,
-  itemLabel,
-} from '../sheets/pivots/pivot-engine';
+import { Aggregate, BLANK_LABEL, PivotAxisItem, PivotConfig, PivotResult, PivotValueField, itemLabel } from '../sheets/pivots/pivot-engine';
 import { RangeRef, parseRangeA1 } from '../shared/a1';
 import { NS, attr, children, elementChildren, escapeXml, parseXml, serializeXml } from '../shared/ooxml';
 
@@ -131,7 +123,8 @@ export function parsePivotTable(xml: string, path: string, cache: PivotCacheMode
     });
     items.forEach((item, position) => {
       const label = labels[position];
-      if ((item.getAttribute('h') === '1' || item.getAttribute('h') === 'true') && label !== null && field) (hidden[field.name] ??= []).push(label);
+      if ((item.getAttribute('h') === '1' || item.getAttribute('h') === 'true') && label !== null && field)
+        (hidden[field.name] ??= []).push(label);
     });
     return labels;
   });
@@ -198,7 +191,11 @@ export interface CacheColumn {
   shared: boolean;
 }
 
-export function cacheColumns(table: readonly GridValue[][], previous: readonly PivotCacheField[], axisFields: ReadonlySet<string>): CacheColumn[] {
+export function cacheColumns(
+  table: readonly GridValue[][],
+  previous: readonly PivotCacheField[],
+  axisFields: ReadonlySet<string>,
+): CacheColumn[] {
   const headers = table[0];
   return headers.map((h, c) => {
     const name = String(h);
@@ -217,7 +214,8 @@ export function cacheColumns(table: readonly GridValue[][], previous: readonly P
     // Existing items keep their index, gone or not: slicers and other pivots point at them.
     const items = [...(old?.items ?? [])];
     for (const label of items) {
-      if (!typed.has(label)) typed.set(label, label === BLANK_LABEL ? null : numericOnly && !Number.isNaN(Number(label)) ? Number(label) : label);
+      if (!typed.has(label))
+        typed.set(label, label === BLANK_LABEL ? null : numericOnly && !Number.isNaN(Number(label)) ? Number(label) : label);
     }
     for (const label of typed.keys()) if (!items.includes(label)) items.push(label);
     return { name, items, typed, numericOnly, hasBlank, shared: !numericOnly || hasBlank || axisFields.has(name) };
@@ -245,7 +243,9 @@ function cacheFieldXml(column: CacheColumn, numFmtId: string | null): string {
   }
   if (numbers.length && column.hasBlank) attrs.push('containsBlank="1"');
   const open = `sharedItems${attrs.length ? ` ${attrs.join(' ')}` : ''}`;
-  const shared = column.shared ? `<${open} count="${column.items.length}">${column.items.map(l => typedItemXml(column.typed.get(l) ?? null)).join('')}</sharedItems>` : `<${open}/>`;
+  const shared = column.shared
+    ? `<${open} count="${column.items.length}">${column.items.map(l => typedItemXml(column.typed.get(l) ?? null)).join('')}</sharedItems>`
+    : `<${open}/>`;
   return `<cacheField name="${escapeXml(column.name)}" numFmtId="${numFmtId ?? 0}">${shared}</cacheField>`;
 }
 
@@ -314,7 +314,14 @@ export function newPivotTableXml(name: string, cacheId: string): string {
 }
 
 /** The elements after the layout's, which stay, in schema order. */
-const KEPT_AFTER_LAYOUT = new Set(['formats', 'pivotHierarchies', 'pivotTableStyleInfo', 'rowHierarchiesUsage', 'colHierarchiesUsage', 'extLst']);
+const KEPT_AFTER_LAYOUT = new Set([
+  'formats',
+  'pivotHierarchies',
+  'pivotTableStyleInfo',
+  'rowHierarchiesUsage',
+  'colHierarchiesUsage',
+  'extLst',
+]);
 
 /** `<x v>` with the default left out, as Excel writes it. */
 function xEl(position: number): string {
@@ -339,7 +346,8 @@ function axisItemsXml(
     }
     const prev: { path: string[]; v: number } | null = previous;
     let same = 0;
-    if (prev && item.kind === 'item') while (same < item.path.length && same < prev.path.length && prev.path[same] === item.path[same]) same++;
+    if (prev && item.kind === 'item')
+      while (same < item.path.length && same < prev.path.length && prev.path[same] === item.path[same]) same++;
     const parts = item.path.slice(same).map((label, i) => xEl(positions[fields[same + i]]?.get(label) ?? 0));
     if (hasValueAxis) parts.push(xEl(item.valueIndex));
     if (item.kind === 'subtotal') attrs.push('t="default"');
@@ -379,7 +387,8 @@ export function updatePivotTableXml(xml: string, input: PivotWriteInput): string
   const root = doc.documentElement;
   const kept = elementChildren(root).filter(el => KEPT_AFTER_LAYOUT.has(el.localName));
   for (const el of elementChildren(root)) root.removeChild(el);
-  for (const name of ['compact', 'compactData', 'dataOnRows', 'dataPosition', 'gridDropZones', 'rowGrandTotals', 'colGrandTotals']) root.removeAttribute(name);
+  for (const name of ['compact', 'compactData', 'dataOnRows', 'dataPosition', 'gridDropZones', 'rowGrandTotals', 'colGrandTotals'])
+    root.removeAttribute(name);
   root.setAttribute('outline', '1');
   root.setAttribute('outlineData', '1');
   if (!config.rowGrandTotals) root.setAttribute('rowGrandTotals', '0');
@@ -396,7 +405,15 @@ export function updatePivotTableXml(xml: string, input: PivotWriteInput): string
     positions[column.name] = new Map(sorted.map((l, i) => [l, i]));
   }
   const dataFields = new Set(config.values.map(v => v.field));
-  const fieldsWithItems = new Set([...config.rows, ...config.columns, ...config.filters, ...Object.entries(config.hidden).filter(([, l]) => l.length).map(([f]) => f), ...(input.itemFields ?? [])]);
+  const fieldsWithItems = new Set([
+    ...config.rows,
+    ...config.columns,
+    ...config.filters,
+    ...Object.entries(config.hidden)
+      .filter(([, l]) => l.length)
+      .map(([f]) => f),
+    ...(input.itemFields ?? []),
+  ]);
   const singlePage = (name: string): string | null => {
     const hidden = new Set(config.hidden[name] ?? []);
     const shown = (itemIndex.get(name) ?? []).filter(l => !hidden.has(l));
@@ -409,7 +426,8 @@ export function updatePivotTableXml(xml: string, input: PivotWriteInput): string
       else if (config.columns.includes(column.name)) attrs.push('axis="axisCol"');
       else if (config.filters.includes(column.name)) attrs.push('axis="axisPage"');
       if (dataFields.has(column.name)) attrs.push('dataField="1"');
-      if (config.filters.includes(column.name) && (config.hidden[column.name]?.length ?? 0) > 0 && !singlePage(column.name)) attrs.push('multipleItemSelectionAllowed="1"');
+      if (config.filters.includes(column.name) && (config.hidden[column.name]?.length ?? 0) > 0 && !singlePage(column.name))
+        attrs.push('multipleItemSelectionAllowed="1"');
       attrs.push('showAll="0"');
       if (!fieldsWithItems.has(column.name)) return `<pivotField ${attrs.join(' ')}/>`;
       const hidden = new Set(config.filters.includes(column.name) && singlePage(column.name) ? [] : (config.hidden[column.name] ?? []));
@@ -420,14 +438,20 @@ export function updatePivotTableXml(xml: string, input: PivotWriteInput): string
     .join('');
   const parts: string[] = [];
   const pageAttrs = config.filters.length ? ` rowPageCount="${config.filters.length}" colPageCount="1"` : '';
-  parts.push(`<location ref="${ref}" firstHeaderRow="${result.firstHeaderRow}" firstDataRow="${result.firstDataRow}" firstDataCol="${result.firstDataCol}"${pageAttrs}/>`);
+  parts.push(
+    `<location ref="${ref}" firstHeaderRow="${result.firstHeaderRow}" firstDataRow="${result.firstDataRow}" firstDataCol="${result.firstDataCol}"${pageAttrs}/>`,
+  );
   parts.push(`<pivotFields count="${columns.length}">${pivotFields}</pivotFields>`);
-  if (config.rows.length) parts.push(`<rowFields count="${config.rows.length}">${config.rows.map(r => `<field x="${names.indexOf(r)}"/>`).join('')}</rowFields>`);
+  if (config.rows.length)
+    parts.push(`<rowFields count="${config.rows.length}">${config.rows.map(r => `<field x="${names.indexOf(r)}"/>`).join('')}</rowFields>`);
   const rowCount = result.rowItems.length;
   parts.push(`<rowItems count="${rowCount}">${axisItemsXml(result.rowItems, config.rows, positions, 1, false)}</rowItems>`);
   const colFields = [...config.columns.map(c => names.indexOf(c)), ...(multi ? [-2] : [])];
-  if (colFields.length) parts.push(`<colFields count="${colFields.length}">${colFields.map(x => `<field x="${x}"/>`).join('')}</colFields>`);
-  parts.push(`<colItems count="${result.colItems.length}">${axisItemsXml(result.colItems, config.columns, positions, config.values.length, multi)}</colItems>`);
+  if (colFields.length)
+    parts.push(`<colFields count="${colFields.length}">${colFields.map(x => `<field x="${x}"/>`).join('')}</colFields>`);
+  parts.push(
+    `<colItems count="${result.colItems.length}">${axisItemsXml(result.colItems, config.columns, positions, config.values.length, multi)}</colItems>`,
+  );
   if (config.filters.length) {
     const pages = config.filters.map(f => {
       const chosen = singlePage(f);

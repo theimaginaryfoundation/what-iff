@@ -12,10 +12,11 @@ import (
 )
 
 // baseIntents are what every bot connection asks for: guild metadata (so thread
-// parents resolve from the state cache) and guild messages. Without the
-// privileged Message Content intent Discord still sends the content of messages
-// that mention the bot, which is the main trigger.
-const baseIntents = discordgo.IntentsGuilds | discordgo.IntentsGuildMessages
+// parents resolve from the state cache), guild messages, and direct messages (for the
+// owner's linked DMs). Without the privileged Message Content intent Discord still
+// sends the content of messages that mention the bot, which is the main trigger, and of
+// every DM.
+const baseIntents = discordgo.IntentsGuilds | discordgo.IntentsGuildMessages | discordgo.IntentsDirectMessages
 
 // DiscordgoDialer opens real Gateway connections with discordgo.
 func DiscordgoDialer(logger *zap.Logger) Dialer {
@@ -31,10 +32,31 @@ func DiscordgoDialer(logger *zap.Logger) Dialer {
 		session.ShouldReconnectOnError = true
 		session.StateEnabled = true
 		session.AddHandler(func(s *discordgo.Session, m *discordgo.MessageCreate) {
-			if m == nil || m.Message == nil {
+			if m == nil || m.Message == nil || !Answerable(m.Message) {
 				return
 			}
 			on.Message(ToInbound(s, m.Message))
+		})
+		// An edit. Discord also sends updates that only add a link preview: those carry no edit
+		// time and are not edits.
+		session.AddHandler(func(s *discordgo.Session, m *discordgo.MessageUpdate) {
+			if m == nil || m.Message == nil || m.EditedTimestamp == nil || on.Edited == nil {
+				return
+			}
+			on.Edited(ToInbound(s, m.Message))
+		})
+		session.AddHandler(func(s *discordgo.Session, m *discordgo.MessageDelete) {
+			if m == nil || m.Message == nil || on.Deleted == nil {
+				return
+			}
+			on.Deleted(ToDeleted(s, m.ChannelID, []string{m.ID}))
+		})
+		// A moderator's purge.
+		session.AddHandler(func(s *discordgo.Session, m *discordgo.MessageDeleteBulk) {
+			if m == nil || len(m.Messages) == 0 || on.Deleted == nil {
+				return
+			}
+			on.Deleted(ToDeleted(s, m.ChannelID, m.Messages))
 		})
 		// A renamed channel: discordgo's state cache already holds the new name for the next
 		// message (BindingChannelName); this records it on the binding right away.
@@ -103,14 +125,42 @@ func GuildChannelNames(g *discordgo.Guild) map[string]string {
 	return out
 }
 
+// Answerable reports whether a message can be a tag. In a DM every message is one, so Discord's
+// system notices there (a pinned message, a call) are left out: only what a person wrote, or a
+// reply, counts. Server messages are passed on as before; a system notice there never mentions
+// the bot.
+func Answerable(m *discordgo.Message) bool {
+	if m.GuildID != "" {
+		return true
+	}
+	return m.Type == discordgo.MessageTypeDefault || m.Type == discordgo.MessageTypeReply
+}
+
+// ToDeleted describes deleted messages, with the parent channel when they were in a Discord
+// thread (from the state cache; s may be nil).
+func ToDeleted(s *discordgo.Session, channelID string, ids []string) discordrelay.DeletedMessages {
+	d := discordrelay.DeletedMessages{ChannelID: channelID, IDs: ids}
+	if s != nil && s.State != nil {
+		if ch, err := s.State.Channel(channelID); err == nil && ch != nil && ch.IsThread() {
+			d.ParentChannelID = ch.ParentID
+		}
+	}
+	return d
+}
+
 // ToInbound converts a discordgo message. s may be nil (no thread lookup).
 func ToInbound(s *discordgo.Session, m *discordgo.Message) discordrelay.InboundMessage {
 	in := discordrelay.InboundMessage{
 		ID:        m.ID,
 		GuildID:   m.GuildID,
 		ChannelID: m.ChannelID,
-		WebhookID: m.WebhookID,
-		Content:   m.Content,
+		// Only a DM has no server.
+		DirectMessage: m.GuildID == "",
+		WebhookID:     m.WebhookID,
+		Content:       m.Content,
+	}
+	if m.EditedTimestamp != nil {
+		in.EditedAt = *m.EditedTimestamp
 	}
 	if m.Author != nil {
 		in.AuthorID = m.Author.ID
@@ -119,6 +169,33 @@ func ToInbound(s *discordgo.Session, m *discordgo.Message) discordrelay.InboundM
 	}
 	if m.Member != nil && m.Member.Nick != "" {
 		in.AuthorName = m.Member.Nick
+	}
+	// The names the bot goes by here, for the name trigger: its username, and its nickname in
+	// this server when it has one, both from the state cache (no call to Discord).
+	// The state is read under its lock: a reconnect replaces it. Its username does not follow a
+	// rename until the bot reconnects, so the relay adds the username stored at the last sync.
+	if s != nil && s.State != nil {
+		s.State.RLock()
+		var botID, username string
+		if s.State.User != nil {
+			botID, username = s.State.User.ID, s.State.User.Username
+		}
+		s.State.RUnlock()
+		if botID != "" {
+			in.BotNames = append(in.BotNames, username)
+			if m.GuildID != "" {
+				if me, err := s.State.Member(m.GuildID, botID); err == nil && me != nil {
+					// Member returns the cache's own record, which a nickname change updates in
+					// place, so its nickname is read under the state's lock too.
+					s.State.RLock()
+					nick := me.Nick
+					s.State.RUnlock()
+					if nick != "" {
+						in.BotNames = append(in.BotNames, nick)
+					}
+				}
+			}
+		}
 	}
 	for _, a := range m.Attachments {
 		if a != nil && a.URL != "" {

@@ -11,7 +11,7 @@ import {
   CreateChatRequest,
   PatchChatContextRequest,
   PatchChatRequest,
-  UpdateChatRequest
+  UpdateChatRequest,
 } from '../models/chat.model';
 import { ChatMessageResponse } from '../models/message.model';
 import { PaginatedResponse } from '../models/common.model';
@@ -36,7 +36,7 @@ export interface ListAllChatsResult {
 const LIST_CHATS_SIDEBAR_MAX_PAGES = 500;
 
 @Injectable({
-  providedIn: 'root'
+  providedIn: 'root',
 })
 export class ChatService {
   private http: HttpClient = inject(HttpClient);
@@ -91,9 +91,9 @@ export class ChatService {
             return {
               ...first,
               results: merged,
-              page: 1
+              page: 1,
             };
-          })
+          }),
         );
       }),
       tap(response => {
@@ -104,7 +104,7 @@ export class ChatService {
           this.chatsSubject.next([...currentChats, ...response.results]);
         }
       }),
-      catchError(this.handleError)
+      catchError(this.handleError),
     );
   }
 
@@ -129,14 +129,13 @@ export class ChatService {
           if (pageCapHit) {
             truncated = true;
           }
-          const stop =
-            naturalDone || truncated || merged.length >= LIST_ALL_CHATS_MAX_TOTAL || page >= LIST_ALL_CHATS_MAX_PAGES;
+          const stop = naturalDone || truncated || merged.length >= LIST_ALL_CHATS_MAX_TOTAL || page >= LIST_ALL_CHATS_MAX_PAGES;
           if (!stop) {
             return gather(page + 1, merged);
           }
           return of({ chats: merged, truncated });
         }),
-        catchError(this.handleError)
+        catchError(this.handleError),
       );
     return gather(1, []).pipe(tap(({ chats }) => this.chatsSubject.next(chats)));
   }
@@ -153,6 +152,7 @@ export class ChatService {
       if (filters.personality_id) params['personality_id'] = filters.personality_id;
       if (filters.is_favorite !== undefined) params['is_favorite'] = String(filters.is_favorite);
       if (filters.archived !== undefined) params['archived'] = String(filters.archived);
+      if (filters.has_messages !== undefined) params['has_messages'] = String(filters.has_messages);
       if (filters.min_date) params['min_date'] = filters.min_date;
       if (filters.max_date) params['max_date'] = filters.max_date;
       if (filters.source) params['source'] = filters.source;
@@ -175,13 +175,12 @@ export class ChatService {
   }
 
   getChat(chatId: string): Observable<Chat> {
-    return this.http.get<Chat>(`${this.apiUrl}/${chatId}`)
-      .pipe(
-        tap(chat => {
-          this.activeChatSubject.next(chat);
-        }),
-        catchError(this.handleError)
-      );
+    return this.http.get<Chat>(`${this.apiUrl}/${chatId}`).pipe(
+      tap(chat => {
+        this.activeChatSubject.next(chat);
+      }),
+      catchError(this.handleError),
+    );
   }
 
   /**
@@ -189,105 +188,94 @@ export class ChatService {
    * when the thread is first opened after being restored, or when a message is sent into it.
    */
   rehydrateChat(chatId: string): Observable<Chat> {
-    return this.http.post<Chat>(`${this.apiUrl}/${chatId}/rehydrate`, {})
-      .pipe(catchError(this.handleError));
+    return this.http.post<Chat>(`${this.apiUrl}/${chatId}/rehydrate`, {}).pipe(catchError(this.handleError));
   }
 
   getChatContext(chatId: string): Observable<ChatContext> {
-    return this.http.get<ChatContext>(`${this.apiUrl}/${chatId}/context`)
-      .pipe(catchError(this.handleError));
+    return this.http.get<ChatContext>(`${this.apiUrl}/${chatId}/context`).pipe(catchError(this.handleError));
   }
 
   patchChatContext(chatId: string, payload: PatchChatContextRequest): Observable<ChatContext> {
-    return this.http.patch<ChatContext>(`${this.apiUrl}/${chatId}/context`, payload)
-      .pipe(catchError(this.handleError));
+    return this.http.patch<ChatContext>(`${this.apiUrl}/${chatId}/context`, payload).pipe(catchError(this.handleError));
   }
 
   patchChat(chatId: string, chatData: PatchChatRequest): Observable<Chat> {
-    return this.http.patch<Chat>(`${this.apiUrl}/${chatId}`, chatData)
-      .pipe(
-        tap(updatedChat => {
-          const currentChats = this.chatsSubject.getValue();
-          let nextChats: Chat[];
-          if (updatedChat.archived === true) {
-            nextChats = currentChats.filter(chat => chat.id !== chatId);
+    return this.http.patch<Chat>(`${this.apiUrl}/${chatId}`, chatData).pipe(
+      tap(updatedChat => {
+        const currentChats = this.chatsSubject.getValue();
+        let nextChats: Chat[];
+        if (updatedChat.archived === true) {
+          nextChats = currentChats.filter(chat => chat.id !== chatId);
+        } else {
+          const exists = currentChats.some(c => c.id === chatId);
+          if (exists) {
+            nextChats = currentChats.map(chat => (chat.id === chatId ? updatedChat : chat));
           } else {
-            const exists = currentChats.some(c => c.id === chatId);
-            if (exists) {
-              nextChats = currentChats.map(chat => (chat.id === chatId ? updatedChat : chat));
-            } else {
-              nextChats = [updatedChat, ...currentChats];
-            }
+            nextChats = [updatedChat, ...currentChats];
           }
-          this.chatsSubject.next(nextChats);
+        }
+        this.chatsSubject.next(nextChats);
 
-          // Update active chat if it's the current one
-          const activeChat = this.activeChatSubject.getValue();
-          if (activeChat && activeChat.id === chatId) {
-            this.activeChatSubject.next(updatedChat);
-          }
-        }),
-        catchError(this.handleError)
-      );
+        // Update active chat if it's the current one
+        const activeChat = this.activeChatSubject.getValue();
+        if (activeChat && activeChat.id === chatId) {
+          this.activeChatSubject.next(updatedChat);
+        }
+      }),
+      catchError(this.handleError),
+    );
   }
 
   updateChat(chatId: string, chatData: UpdateChatRequest): Observable<Chat> {
-    return this.http.put<Chat>(`${this.apiUrl}/${chatId}`, chatData)
-      .pipe(
-        tap(updatedChat => {
-          // Update in local chat list
-          const currentChats = this.chatsSubject.getValue();
-          const updatedChats = currentChats.map(chat =>
-            chat.id === chatId ? updatedChat : chat
-          );
-          this.chatsSubject.next(updatedChats);
+    return this.http.put<Chat>(`${this.apiUrl}/${chatId}`, chatData).pipe(
+      tap(updatedChat => {
+        // Update in local chat list
+        const currentChats = this.chatsSubject.getValue();
+        const updatedChats = currentChats.map(chat => (chat.id === chatId ? updatedChat : chat));
+        this.chatsSubject.next(updatedChats);
 
-          // Update active chat if it's the current one
-          const activeChat = this.activeChatSubject.getValue();
-          if (activeChat && activeChat.id === chatId) {
-            this.activeChatSubject.next(updatedChat);
-          }
-        }),
-        catchError(this.handleError)
-      );
+        // Update active chat if it's the current one
+        const activeChat = this.activeChatSubject.getValue();
+        if (activeChat && activeChat.id === chatId) {
+          this.activeChatSubject.next(updatedChat);
+        }
+      }),
+      catchError(this.handleError),
+    );
   }
 
   deleteChat(chatId: string): Observable<void> {
-    return this.http.delete<void>(`${this.apiUrl}/${chatId}`)
-      .pipe(
-        tap(() => {
-          // Remove from local chat list
-          const currentChats = this.chatsSubject.getValue();
-          const filteredChats = currentChats.filter(chat => chat.id !== chatId);
-          this.chatsSubject.next(filteredChats);
+    return this.http.delete<void>(`${this.apiUrl}/${chatId}`).pipe(
+      tap(() => {
+        // Remove from local chat list
+        const currentChats = this.chatsSubject.getValue();
+        const filteredChats = currentChats.filter(chat => chat.id !== chatId);
+        this.chatsSubject.next(filteredChats);
 
-          // Clear active chat if it was deleted
-          const activeChat = this.activeChatSubject.getValue();
-          if (activeChat && activeChat.id === chatId) {
-            this.activeChatSubject.next(null);
-          }
-        }),
-        catchError(this.handleError)
-      );
+        // Clear active chat if it was deleted
+        const activeChat = this.activeChatSubject.getValue();
+        if (activeChat && activeChat.id === chatId) {
+          this.activeChatSubject.next(null);
+        }
+      }),
+      catchError(this.handleError),
+    );
   }
 
   markChatRead(chatId: string): Observable<MarkChatReadResponse> {
-    return this.http.post<MarkChatReadResponse>(`${this.apiUrl}/${chatId}/mark-read`, {})
-      .pipe(
-        tap(() => {
-          const currentChats = this.chatsSubject.getValue();
-          const updatedChats = currentChats.map(chat =>
-            chat.id === chatId ? { ...chat, unread_count: 0 } : chat
-          );
-          this.chatsSubject.next(updatedChats);
+    return this.http.post<MarkChatReadResponse>(`${this.apiUrl}/${chatId}/mark-read`, {}).pipe(
+      tap(() => {
+        const currentChats = this.chatsSubject.getValue();
+        const updatedChats = currentChats.map(chat => (chat.id === chatId ? { ...chat, unread_count: 0 } : chat));
+        this.chatsSubject.next(updatedChats);
 
-          const activeChat = this.activeChatSubject.getValue();
-          if (activeChat && activeChat.id === chatId) {
-            this.activeChatSubject.next({ ...activeChat, unread_count: 0 });
-          }
-        }),
-        catchError(this.handleError)
-      );
+        const activeChat = this.activeChatSubject.getValue();
+        if (activeChat && activeChat.id === chatId) {
+          this.activeChatSubject.next({ ...activeChat, unread_count: 0 });
+        }
+      }),
+      catchError(this.handleError),
+    );
   }
 
   /**
@@ -296,62 +284,61 @@ export class ChatService {
    * cleared once it succeeds.
    */
   markAllChatsRead(): Observable<MarkChatReadResponse> {
-    return this.http.post<MarkChatReadResponse>(`${this.apiUrl}/mark-all-read`, {})
-      .pipe(
-        tap(() => {
-          this.chatsSubject.next(this.chatsSubject.getValue().map(chat => ({ ...chat, unread_count: 0 })));
-          const activeChat = this.activeChatSubject.getValue();
-          if (activeChat) {
-            this.activeChatSubject.next({ ...activeChat, unread_count: 0 });
-          }
-        }),
-        catchError(this.handleError)
-      );
+    return this.http.post<MarkChatReadResponse>(`${this.apiUrl}/mark-all-read`, {}).pipe(
+      tap(() => {
+        this.chatsSubject.next(this.chatsSubject.getValue().map(chat => ({ ...chat, unread_count: 0 })));
+        const activeChat = this.activeChatSubject.getValue();
+        if (activeChat) {
+          this.activeChatSubject.next({ ...activeChat, unread_count: 0 });
+        }
+      }),
+      catchError(this.handleError),
+    );
   }
 
   createWelcomeMessage(chatId: string): Observable<ChatMessageResponse | null> {
-    return this.http
-      .post<ChatMessageResponse>(`${this.apiUrl}/${chatId}/welcome-message`, {}, { observe: 'response' })
-      .pipe(
-        map((response: HttpResponse<ChatMessageResponse>) => (response.status === 204 ? null : response.body)),
-        catchError(this.handleError)
-      );
+    return this.http.post<ChatMessageResponse>(`${this.apiUrl}/${chatId}/welcome-message`, {}, { observe: 'response' }).pipe(
+      map((response: HttpResponse<ChatMessageResponse>) => (response.status === 204 ? null : response.body)),
+      catchError(this.handleError),
+    );
   }
 
   exportChat(chatId: string): Observable<void> {
-    return this.http.get(`${this.apiUrl}/${chatId}/export`, {
-      responseType: 'blob',
-      observe: 'response'
-    }).pipe(
-      tap(response => {
-        // Extract filename from Content-Disposition header if available
-        const contentDisposition = response.headers.get('Content-Disposition');
-        let filename = 'chat-export.zip';
+    return this.http
+      .get(`${this.apiUrl}/${chatId}/export`, {
+        responseType: 'blob',
+        observe: 'response',
+      })
+      .pipe(
+        tap(response => {
+          // Extract filename from Content-Disposition header if available
+          const contentDisposition = response.headers.get('Content-Disposition');
+          let filename = 'chat-export.zip';
 
-        if (contentDisposition) {
-          const filenameMatch = contentDisposition.match(/filename="(.+)"/);
-          if (filenameMatch && filenameMatch[1]) {
-            filename = filenameMatch[1];
+          if (contentDisposition) {
+            const filenameMatch = contentDisposition.match(/filename="(.+)"/);
+            if (filenameMatch && filenameMatch[1]) {
+              filename = filenameMatch[1];
+            }
           }
-        }
 
-        // Create a download link and trigger it
-        const blob = response.body;
-        if (blob) {
-          const url = window.URL.createObjectURL(blob);
-          const link = document.createElement('a');
-          link.href = url;
-          link.download = filename;
-          document.body.appendChild(link);
-          link.click();
-          document.body.removeChild(link);
-          window.URL.revokeObjectURL(url);
-        }
-      }),
-      // Map to void since we're handling the download in the tap
-      map(() => void 0),
-      catchError(this.handleError)
-    );
+          // Create a download link and trigger it
+          const blob = response.body;
+          if (blob) {
+            const url = window.URL.createObjectURL(blob);
+            const link = document.createElement('a');
+            link.href = url;
+            link.download = filename;
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+            window.URL.revokeObjectURL(url);
+          }
+        }),
+        // Map to void since we're handling the download in the tap
+        map(() => void 0),
+        catchError(this.handleError),
+      );
   }
 
   /**
@@ -362,9 +349,7 @@ export class ChatService {
   importConversations(file: Blob, filename = 'conversations.json'): Observable<Job> {
     const form = new FormData();
     form.append('file', file, filename);
-    return this.http.post<Job>(`${this.apiUrl}/import`, form).pipe(
-      catchError(this.handleError),
-    );
+    return this.http.post<Job>(`${this.apiUrl}/import`, form).pipe(catchError(this.handleError));
   }
 
   setActiveChat(chat: Chat | null): void {
@@ -413,5 +398,4 @@ export class ChatService {
     // Set as active chat.
     this.activeChatSubject.next(chat);
   }
-
 }

@@ -3,49 +3,50 @@
     <button
       type="button"
       class="rounded-lg border border-border-base px-3 py-2 text-sm text-text-secondary hover:text-text-primary"
-      (click)="goBack()">
+      (click)="goBack()"
+    >
       Back to jobs
     </button>
 
     @if (job(); as current) {
       @if (!isCreateMode()) {
-      <div class="flex flex-wrap gap-2">
-        @if (current.chat_id) {
-          <button
-            type="button"
-            class="rounded-lg border border-border-base px-3 py-2 text-xs text-text-secondary"
-            uiTooltip="Go to the thread where this job posts its runs"
-            (click)="openChat()">
-            Open thread
+        <div class="flex flex-wrap gap-2">
+          @if (current.chat_id) {
+            <button
+              type="button"
+              class="rounded-lg border border-border-base px-3 py-2 text-xs text-text-secondary"
+              uiTooltip="Go to the thread where this job posts its runs"
+              (click)="openChat()"
+            >
+              Open thread
+            </button>
+          }
+          @if (canRunNow()) {
+            <button
+              type="button"
+              class="rounded-lg border border-border-base px-3 py-2 text-xs text-text-secondary"
+              [disabled]="runningNow()"
+              [attr.aria-disabled]="runningNow()"
+              [uiTooltip]="runNowTooltip(current)"
+              (click)="runNow()"
+            >
+              {{ runningNow() ? "Running…" : "Run now" }}
+            </button>
+          }
+          @if (canPauseResume()) {
+            <button
+              type="button"
+              class="rounded-lg border border-border-base px-3 py-2 text-xs text-text-secondary"
+              [uiTooltip]="current.status === 'active' ? 'Skip scheduled runs until you resume' : 'Start running on its schedule again'"
+              (click)="togglePauseResume()"
+            >
+              {{ current.status === "active" ? "Pause" : "Resume" }}
+            </button>
+          }
+          <button type="button" class="rounded-lg border border-danger/40 px-3 py-2 text-xs text-danger" (click)="deleteJob()">
+            Delete
           </button>
-        }
-        @if (canRunNow()) {
-          <button
-            type="button"
-            class="rounded-lg border border-border-base px-3 py-2 text-xs text-text-secondary"
-            [disabled]="runningNow()"
-            [attr.aria-disabled]="runningNow()"
-            [uiTooltip]="runNowTooltip(current)"
-            (click)="runNow()">
-            {{ runningNow() ? 'Running…' : 'Run now' }}
-          </button>
-        }
-        @if (canPauseResume()) {
-          <button
-            type="button"
-            class="rounded-lg border border-border-base px-3 py-2 text-xs text-text-secondary"
-            [uiTooltip]="current.status === 'active' ? 'Skip scheduled runs until you resume' : 'Start running on its schedule again'"
-            (click)="togglePauseResume()">
-            {{ current.status === 'active' ? 'Pause' : 'Resume' }}
-          </button>
-        }
-        <button
-          type="button"
-          class="rounded-lg border border-danger/40 px-3 py-2 text-xs text-danger"
-          (click)="deleteJob()">
-          Delete
-        </button>
-      </div>
+        </div>
       }
     }
   </header>
@@ -64,10 +65,10 @@
         <section class="rounded-2xl border border-border-base bg-surface-card p-4">
           <div class="flex flex-wrap items-center gap-2">
             <h1 class="text-xl font-semibold text-text-primary">
-              {{ isCreateMode() ? 'Create job' : (currentJob.title || 'Untitled job') }}
+              {{ isCreateMode() ? "Create job" : currentJob.title || "Untitled job" }}
             </h1>
             @if (!isCreateMode()) {
-              <app-entity-marketplace-outlet kind="job" [entityId]="currentJob.id" />
+              <app-entity-marketplace-outlet kind="job" [entityId]="currentJob.id" placement="header" />
             }
           </div>
           @if (!isCreateMode()) {
@@ -75,11 +76,14 @@
               Status: <span tabindex="0" [uiTooltip]="statusDescription(currentJob)">{{ statusLabel(currentJob) }}</span>
             </p>
             @if (hasMissingParameters(currentJob)) {
-              <p class="mt-2 rounded-lg border border-amber-500/40 bg-amber-500/10 p-2 text-xs text-amber-700 dark:text-amber-300" role="status">
-                Needs setup: {{ missingParameterLabels(currentJob).join(', ') }}
-                {{ currentJob.missing_parameters!.length === 1 ? 'has' : 'have' }} no value. Fill
-                {{ currentJob.missing_parameters!.length === 1 ? 'it' : 'them' }} in under Parameters and save; this job
-                can't run until then.
+              <p
+                class="mt-2 rounded-lg border border-amber-500/40 bg-amber-500/10 p-2 text-xs text-amber-700 dark:text-amber-300"
+                role="status"
+              >
+                Needs setup: {{ missingParameterLabels(currentJob).join(", ") }}
+                {{ currentJob.missing_parameters!.length === 1 ? "has" : "have" }} no value. Fill
+                {{ currentJob.missing_parameters!.length === 1 ? "it" : "them" }} in under Parameters and save; this job can't run until
+                then.
               </p>
             }
             @if (scheduleFailureReason(currentJob); as reason) {
@@ -101,64 +105,68 @@
               [previewLoading]="previewLoading()"
               (save)="save($event)"
               (previewRequested)="requestPreview($event)"
-              (scheduleEdited)="onScheduleEdited($event)" />
+              (scheduleEdited)="onScheduleEdited($event)"
+            />
           </div>
         </section>
 
         @if (!isCreateMode()) {
-        <section class="rounded-2xl border border-border-base bg-surface-card p-4">
-          <h2 class="inline-flex items-center gap-1 text-sm font-semibold text-text-primary">
-            Attached skills
-            <ui-help-hint label="What do attached skills do?" heading="Attached skills" guide="advanced">
-              Attached skills, and any connectors attached to them, are used on every run of this job.
-            </ui-help-hint>
-          </h2>
-          <div class="mt-2 flex flex-wrap gap-2">
-            @for (ritual of attachedRituals(); track ritual.id) {
-              <span class="inline-flex items-center gap-2 rounded-full bg-accent-primary/15 px-2 py-1 text-xs text-accent-primary">
-                {{ ritual.name }}
+          <section class="rounded-2xl border border-border-base bg-surface-card p-4">
+            <h2 class="inline-flex items-center gap-1 text-sm font-semibold text-text-primary">
+              Attached skills
+              <ui-help-hint label="What do attached skills do?" heading="Attached skills" guide="advanced">
+                Attached skills, and any connectors attached to them, are used on every run of this job.
+              </ui-help-hint>
+            </h2>
+            <div class="mt-2 flex flex-wrap gap-2">
+              @for (ritual of attachedRituals(); track ritual.id) {
+                <span class="inline-flex items-center gap-2 rounded-full bg-accent-primary/15 px-2 py-1 text-xs text-accent-primary">
+                  {{ ritual.name }}
+                  <button
+                    type="button"
+                    class="text-accent-primary"
+                    (click)="removeRitual(ritual)"
+                    uiTooltip="Detach from this job"
+                    [attr.aria-label]="'Remove ' + ritual.name"
+                  >
+                    ×
+                  </button>
+                </span>
+              }
+              @if (attachedRituals().length === 0) {
+                <span class="text-xs text-text-muted">No attached skills.</span>
+              }
+            </div>
+
+            <div class="mt-3 grid gap-2 md:grid-cols-[1fr_auto]">
+              <input
+                class="rounded-xl border border-border-base bg-surface-base px-3 py-2 text-sm text-text-primary"
+                type="search"
+                [ngModel]="ritualSearch()"
+                (ngModelChange)="searchRituals($event)"
+                placeholder="Search skills to attach"
+              />
+              <span class="self-center text-xs text-text-muted">{{ ritualLoading() ? "Loading…" : "" }}</span>
+            </div>
+            <div class="mt-2 flex flex-wrap gap-2">
+              @for (ritual of ritualOptions().slice(0, 8); track ritual.id) {
                 <button
                   type="button"
-                  class="text-accent-primary"
-                  (click)="removeRitual(ritual)"
-                  uiTooltip="Detach from this job"
-                  [attr.aria-label]="'Remove ' + ritual.name">
-                  ×
+                  class="rounded-lg border border-border-base px-2 py-1 text-xs text-text-secondary"
+                  (click)="addRitual(ritual)"
+                >
+                  + {{ ritual.name }}
                 </button>
-              </span>
-            }
-            @if (attachedRituals().length === 0) {
-              <span class="text-xs text-text-muted">No attached skills.</span>
-            }
-          </div>
-
-          <div class="mt-3 grid gap-2 md:grid-cols-[1fr_auto]">
-            <input
-              class="rounded-xl border border-border-base bg-surface-base px-3 py-2 text-sm text-text-primary"
-              type="search"
-              [ngModel]="ritualSearch()"
-              (ngModelChange)="searchRituals($event)"
-              placeholder="Search skills to attach" />
-            <span class="self-center text-xs text-text-muted">{{ ritualLoading() ? 'Loading…' : '' }}</span>
-          </div>
-          <div class="mt-2 flex flex-wrap gap-2">
-            @for (ritual of ritualOptions().slice(0, 8); track ritual.id) {
-              <button
-                type="button"
-                class="rounded-lg border border-border-base px-2 py-1 text-xs text-text-secondary"
-                (click)="addRitual(ritual)">
-                + {{ ritual.name }}
-              </button>
-            }
-          </div>
-        </section>
+              }
+            </div>
+          </section>
         }
       </div>
 
       @if (!isCreateMode()) {
-      <div class="space-y-4">
-        <app-job-run-history [job]="currentJob" />
-      </div>
+        <div class="space-y-4">
+          <app-job-run-history [job]="currentJob" />
+        </div>
       }
     </div>
   }

@@ -28,6 +28,18 @@
   padding-top: 6px;
 }
 
+.mode-modal__kicker-row {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 5px;
+
+  .mode-modal__kicker {
+    margin-bottom: 0;
+  }
+}
+
 .mode-modal__kicker {
   color: var(--color-accent-config, var(--color-accent));
   font-size: 10px;

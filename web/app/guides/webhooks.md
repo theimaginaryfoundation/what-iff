@@ -20,6 +20,7 @@ Webhooks use plain HTTPS and JSON, so they work from `curl`, a script, or any la
 | Post a message into a thread and get a reply | `POST /webhooks/chat/{chatId}/messages` | Post messages |
 | Check whether a reply has finished | `GET /webhooks/job/{jobId}` | Read threads |
 | Read a thread's messages | `GET /webhooks/chat/{chatId}/messages` | Read threads |
+| Read a thread's running summary | `GET /webhooks/chat/{chatId}/summary` | Read threads |
 | Read one message | `GET /webhooks/chat/chat-message/{messageId}` | Read threads |
 | List your threads, optionally for one personality | `GET /webhooks/chat` | Read threads |
 | List your personalities, to pick one | `GET /webhooks/personality` | Read threads |
@@ -93,6 +94,8 @@ A `user` message answers like this:
 ```
 
 `id` is your message's ID. `job_id` is the reply being written. Replies take a few seconds, so the call returns right away and you follow the job.
+
+A `background` message counts as one of your [10 job runs in 30 minutes](advanced-features.md#how-often-jobs-can-run). It always runs, but it can leave less room for your scheduled jobs.
 
 <!-- slot: cost -->
 > **What it costs.** A `user` or `background` message runs your personality, so your model provider bills it like any other reply. An `assistant` message runs no model, so it costs nothing.

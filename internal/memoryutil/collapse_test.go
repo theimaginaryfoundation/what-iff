@@ -34,3 +34,14 @@ func TestCollapseExtractedMemories_EmptyInput(t *testing.T) {
 	require.Nil(t, CollapseExtractedMemories(nil))
 	require.Nil(t, CollapseExtractedMemories([]models.ExtractedMemory{{Content: "   "}}))
 }
+
+func TestCollapseExtractedMemories_KeepsEveryDuplicatesSubjects(t *testing.T) {
+	in := []models.ExtractedMemory{
+		{Content: "Dana and Alex met", Scope: "User", About: []string{"Dana"}},
+		{Content: "dana and alex met", Scope: "User", About: []string{"Alex"}},
+	}
+	collapsed := CollapseExtractedMemories(in)
+	require.Len(t, collapsed, 1)
+	require.Equal(t, []string{"Dana", "Alex"}, collapsed[0].About)
+	require.Equal(t, []string{"Dana"}, in[0].About, "the input is not changed")
+}

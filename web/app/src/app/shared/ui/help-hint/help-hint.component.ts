@@ -108,9 +108,8 @@ export class HelpHintComponent {
     const left = Math.min(Math.max(preferredLeft, gutter), viewportWidth - gutter - width);
     const estimatedHeight = 160;
     const below = rect.bottom + gap;
-    const top = below + estimatedHeight > viewportHeight && rect.top - gap - estimatedHeight > gutter
-      ? rect.top - gap - estimatedHeight
-      : below;
+    const top =
+      below + estimatedHeight > viewportHeight && rect.top - gap - estimatedHeight > gutter ? rect.top - gap - estimatedHeight : below;
     return { top, left, width };
   }
 

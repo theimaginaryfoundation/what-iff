@@ -59,6 +59,7 @@
       Loading personalities…
     </div>
   } @else if (hasResults() && !addMode()) {
+    <app-marketplace-browse-link kind="personality" variant="strip" />
     <app-personality-card-grid
       [personalities]="visiblePersonalities()"
       [defaultPersonalityId]="defaultPersonalityId()"
@@ -85,6 +86,7 @@
       role="status"
     >
       No personalities match the current filters.
+      <app-marketplace-browse-link kind="personality" variant="empty" />
     </div>
   }
 </section>

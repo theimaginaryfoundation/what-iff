@@ -37,6 +37,7 @@ const binding: SlackBinding = {
   deny_user_ids: [],
   answer_agents: false,
   allow_unrestricted: false,
+  post_without_asking: false,
   chat_sandboxed: true,
   status: 'active',
   created_at: '',
@@ -375,12 +376,16 @@ describe('SlackTabComponent', () => {
       expect(slack['updateBinding']).toHaveBeenCalledWith('b1', { answer_agents: true });
       await tick('slack-binding-inbound', false);
       expect(slack['updateBinding']).toHaveBeenLastCalledWith('b1', { inbound_enabled: false });
+      expect(q<HTMLInputElement>('slack-binding-post-without-asking')!.checked).toBe(false);
+      await tick('slack-binding-post-without-asking');
+      expect(slack['updateBinding']).toHaveBeenLastCalledWith('b1', { post_without_asking: true });
     });
 
     it.each([
       ['slack-binding-ack', false],
       ['slack-binding-inbound', true],
       ['slack-binding-agents', false],
+      ['slack-binding-post-without-asking', false],
     ])('puts %s back and says why when the save fails', async (id, saved) => {
       const { tick, q } = await create({ bindings: [{ ...binding, chat_sandboxed: false }] });
       slack['updateBinding'].mockReturnValueOnce(
@@ -390,6 +395,20 @@ describe('SlackTabComponent', () => {
       await tick(id, !saved);
       expect(q<HTMLInputElement>(id)!.checked).toBe(saved);
       expect(q('slack-error')!.textContent).toContain('Slack is down.');
+    });
+
+    // #492: the error says to connect the channel to another thread, so that has to be possible here.
+    it('moves a broken binding to another thread, which reconnects it', async () => {
+      const deleted = 'The relay thread was deleted. Connect this channel to another thread.';
+      const { click, choose, q } = await create({ bindings: [{ ...binding, status: 'broken', last_error: deleted }] });
+      slack['updateBinding'].mockReturnValueOnce(of({ ...binding, chat_id: 'chat-safe', status: 'active', last_error: null }));
+      await click('slack-binding-move');
+      await choose('slack-binding-move-select', 'chat-safe');
+      await click('slack-binding-move-confirm');
+      expect(slack['updateBinding']).toHaveBeenCalledWith('b1', { chat_id: 'chat-safe' });
+      expect(q<HTMLAnchorElement>('slack-binding-open-thread')!.getAttribute('href')).toBe('/chat/chat-safe');
+      expect(q('slack-binding-status')!.textContent?.trim()).toBe('Connected');
+      expect(q('slack-binding-error')).toBeNull();
     });
 
     it('links to the relay thread and says when anyone may mention the persona', async () => {

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/gorilla/mux"
@@ -41,6 +42,8 @@ type stubStore struct {
 	// bindingErr fails CreateDiscordBinding; deletedChats records DeleteChat.
 	bindingErr   error
 	deletedChats []uuid.UUID
+	// dmLinked: the bot's DMs are linked, so StartDiscordDMLink refuses.
+	dmLinked bool
 }
 
 func (s *stubStore) CreateDiscordBot(_ context.Context, _ uuid.UUID, in models.DiscordBotCreate) (*models.DiscordBot, error) {
@@ -136,6 +139,16 @@ func (s *stubStore) ListDiscordBindings(context.Context, uuid.UUID) ([]models.Di
 func (s *stubStore) SetDiscordPendingPost(_ context.Context, _ uuid.UUID, bindingID, _ uuid.UUID, _ models.DiscordPendingPostSource) error {
 	s.pendingSet = append(s.pendingSet, bindingID)
 	return nil
+}
+
+func (s *stubStore) StartDiscordDMLink(_ context.Context, _ uuid.UUID, botID uuid.UUID) (string, time.Time, error) {
+	if _, ok := s.bots[botID]; !ok {
+		return "", time.Time{}, datastore.ErrDiscordBotNotFound
+	}
+	if s.dmLinked {
+		return "", time.Time{}, datastore.ErrDiscordDMAlreadyLinked
+	}
+	return "Code123", time.Date(2026, 12, 16, 12, 10, 0, 0, time.UTC), nil
 }
 
 func (s *stubStore) GetPersonality(_ context.Context, _ uuid.UUID, id uuid.UUID) (*models.Personality, error) {
@@ -292,7 +305,7 @@ func TestCreateBindingOnAnExistingChatCreatesNoThread(t *testing.T) {
 	store := &stubStore{bots: map[uuid.UUID]*models.DiscordBotCredentials{botID: {ID: botID}}}
 
 	rec := serve(t, newHandler(store, &stubDiscord{}), http.MethodPost, "/bindings", map[string]any{
-		"bot_id": botID, "guild_id": "g", "channel_id": "c", "chat_id": chatID, "inbound_enabled": false, "answer_agents": true,
+		"bot_id": botID, "guild_id": "g", "channel_id": "c", "chat_id": chatID, "inbound_enabled": false, "answer_agents": true, "answer_name": true,
 	})
 
 	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
@@ -300,6 +313,7 @@ func TestCreateBindingOnAnExistingChatCreatesNoThread(t *testing.T) {
 	assert.Equal(t, chatID, store.bindings[0].ChatID)
 	assert.False(t, store.bindings[0].InboundEnabled)
 	assert.True(t, store.bindings[0].AnswerAgents)
+	assert.True(t, store.bindings[0].AnswerName)
 }
 
 func TestSetPendingArmsTheNextReply(t *testing.T) {
@@ -319,6 +333,23 @@ func TestSyncProfileUsesThePersonaName(t *testing.T) {
 
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	assert.Equal(t, []string{"Vix the Foxfire", ""}, d.profile, "no file store: name only")
+}
+
+func TestStartingADMLinkReturnsTheCodeOnce(t *testing.T) {
+	botID := uuid.New()
+	store := &stubStore{bots: map[uuid.UUID]*models.DiscordBotCredentials{botID: {ID: botID}}}
+
+	rec := serve(t, newHandler(store, &stubDiscord{}), http.MethodPost, "/bots/"+botID.String()+"/dm-link", nil)
+
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.JSONEq(t, `{"code":"Code123","expires_at":"2026-12-16T12:10:00Z"}`, rec.Body.String())
+
+	rec = serve(t, newHandler(store, &stubDiscord{}), http.MethodPost, "/bots/"+uuid.NewString()+"/dm-link", nil)
+	assert.Equal(t, http.StatusNotFound, rec.Code, "another account's bot")
+
+	store.dmLinked = true
+	rec = serve(t, newHandler(store, &stubDiscord{}), http.MethodPost, "/bots/"+botID.String()+"/dm-link", nil)
+	assert.Equal(t, http.StatusConflict, rec.Code, "already linked")
 }
 
 func TestDiscordUsername(t *testing.T) {

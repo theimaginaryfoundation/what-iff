@@ -29,6 +29,17 @@ describe('MemoryProvenanceBadgeComponent', () => {
     );
   });
 
+  it('names the platform when it is known', () => {
+    const fixture = TestBed.createComponent(MemoryProvenanceBadgeComponent);
+    fixture.componentRef.setInput('provenance', 'external');
+    fixture.componentRef.setInput('speaker', 'alice');
+    fixture.componentRef.setInput('platform', 'Slack');
+    fixture.detectChanges();
+    expect(fixture.componentInstance.hint()).toBe(
+      'Learned from alice, in a Slack thread, not from you. Unverified: the persona treats it that way too.',
+    );
+  });
+
   it('renders nothing for your own memories', () => {
     expect(render('user', 'alice').querySelector('.provenance-badge')).toBeNull();
     expect(render(null).querySelector('.provenance-badge')).toBeNull();

@@ -122,7 +122,12 @@ describe('ProfileSettingsModalComponent (open-source profile-only)', () => {
       ),
     };
     router = { navigate: vi.fn().mockName('Router.navigate') };
-    providerAccess = signal<ProviderAccess | null>({ keys_from: 'deployment', providers: ['openai'], custom_addresses: true });
+    providerAccess = signal<ProviderAccess | null>({
+      keys_from: 'deployment',
+      providers: ['openai'],
+      connections: 0,
+      custom_addresses: true,
+    });
     providerKeys = {
       access: providerAccess,
       accountsSupplyKeys: computed(() => providerAccess()?.keys_from === 'account'),
@@ -165,7 +170,7 @@ describe('ProfileSettingsModalComponent (open-source profile-only)', () => {
   });
 
   it('adds a Providers tab when accounts bring their own keys', async () => {
-    providerAccess.set({ keys_from: 'account', providers: [], custom_addresses: true });
+    providerAccess.set({ keys_from: 'account', providers: [], connections: 0, custom_addresses: true });
     const fixture = TestBed.createComponent(ProfileSettingsModalComponent);
     await openAndWaitForProfile(fixture);
 
@@ -176,7 +181,7 @@ describe('ProfileSettingsModalComponent (open-source profile-only)', () => {
   });
 
   it('shows the providers on the Providers tab', async () => {
-    providerAccess.set({ keys_from: 'account', providers: [], custom_addresses: true });
+    providerAccess.set({ keys_from: 'account', providers: [], connections: 0, custom_addresses: true });
     const fixture = TestBed.createComponent(ProfileSettingsModalComponent);
     fixture.componentInstance.modal.open('providers');
     fixture.detectChanges();

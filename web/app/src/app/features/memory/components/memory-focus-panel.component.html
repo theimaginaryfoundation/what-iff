@@ -2,7 +2,11 @@
   <header class="focus-panel__header">
     <div class="focus-panel__tags">
       <span class="focus-panel__level" [attr.data-level]="memory().level" [uiTooltip]="levelHint()">{{ memory().levelLabel }}</span>
-      <app-memory-provenance-badge [provenance]="memory().provenance" [speaker]="memory().sourceSpeaker" />
+      <app-memory-provenance-badge
+        [provenance]="memory().provenance"
+        [speaker]="memory().sourceSpeaker"
+        [platform]="memory().sourcePlatform"
+      />
       @if (memory().starred) {
         <span class="focus-panel__starred">Starred</span>
       }
@@ -51,9 +55,7 @@
         <span class="focus-panel__scope-chip" [attr.data-level]="memory().level">{{ association() }}</span>
       }
       @if (!readOnly()) {
-        <button type="button" class="focus-panel__link-btn" [uiTooltip]="moveHint" (click)="move.emit(memory().id)">
-          Move
-        </button>
+        <button type="button" class="focus-panel__link-btn" [uiTooltip]="moveHint" (click)="move.emit(memory().id)">Move</button>
       }
     </div>
     @if (sourceThreadName(); as source) {
@@ -65,8 +67,8 @@
     <h3>
       Confidence &amp; status
       <ui-help-hint label="What is confidence?" heading="Confidence" align="end">
-        How sure the personality was when it saved this memory. When duplicates are merged, the highest confidence is
-        kept. "Verified" counts how many times the same fact was saved again independently.
+        How sure the personality was when it saved this memory. When duplicates are merged, the highest confidence is kept. "Verified"
+        counts how many times the same fact was saved again independently.
       </ui-help-hint>
     </h3>
     <p class="focus-panel__muted">

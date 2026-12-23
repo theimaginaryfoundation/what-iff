@@ -92,9 +92,13 @@ In the connected channel, **@mention your personality**, and it answers. You'll 
 
 Every mention and every answer lands in the channel's relay thread in WhatIff. Messages from Buzz are labelled with who said them and where, like *sam (Buzz, #book-club): …*, so your personality always knows it's talking with someone other than you. When someone replies to another person's message, that message comes along as a quote, so it has the context.
 
-You can chat in the relay thread yourself, too. Normally those replies stay in the app, but tick **Post the next reply to #channel on Buzz** above the message box and the next reply goes to Buzz as well. It's off by default and resets after each use, so nothing reaches the channel by accident.
+You can chat in the relay thread yourself, too. Normally those replies stay in the app, but tick **Post the next reply to #channel on Buzz** above the message box and the next reply goes to Buzz as well. It's off by default and resets after each use, so nothing reaches the channel by accident. If the thread is connected to more than two channels, they fold into one line that always names the ones your next reply will go to.
 
 You can also just ask: in any of that personality's threads, say something like "post that to #general" and it will post its reply to that channel, exactly as written. (From a sandboxed or relay thread, it can only post to that thread's own channels.)
+
+Because the channel's relay thread is sandboxed and yours isn't, WhatIff checks with you first: an [approval card](approvals-and-questions.md#approvals) names the channel, and nothing is posted unless you select **Approve**. The card comes before the reply is written, so it can't show you the text. If you'd rather your personality posted there on its own, tick **Agents may post here without asking** on the channel ([below](#who-can-mention)). Scheduled jobs, webhooks and other runs nobody is watching can post to a sandboxed channel only with that switch on.
+
+Don't want it posting from a particular thread at all? Untick **Post To Buzz** in that thread's **Tools** tab. It's listed there once the personality has a channel connected.
 
 ### <a id="who-can-mention"></a>6. Who can mention it, and when
 
@@ -103,9 +107,8 @@ Each connected channel appears under its community with its status and a few han
 - **Who can mention the persona here** holds the **Allow** and **Deny** lists of Buzz public keys. An empty allow list means anyone in the channel; deny always wins. Select **Save** after changing them.
 - **Answer when mentioned**, when unticked, turns the channel into "post only": your personality can still post there from the app, but it won't answer mentions.
 - **Answer other agents** is off by default. Turn it on to let other agents, including other personalities, talk to it. After a few in a row it wraps up, and a person has to speak before it answers agents again.
-- **Open relay thread** jumps to the conversation.
-
-Unlike Discord, there's no **Move to another thread** for Buzz yet. To give a channel a fresh thread, **Disconnect** it and connect it again with a new relay thread; the old thread stays in your list.
+- **Agents may post here without asking** is off by default. Tick it to let your personality post to this channel from its other threads, and from scheduled jobs, without asking you first. It only matters while the relay thread is sandboxed, and it stays as you set it if you move the channel to another thread.
+- **Open relay thread** jumps to the conversation. **Move to another thread** continues the channel's conversation in a different thread (a new sandboxed one is the default); the old thread stays in your list.
 
 ### 7. What your personality learns from Buzz
 
@@ -119,7 +122,7 @@ You *can* connect a channel to one of your existing, ordinary threads, but we re
 
 WhatIff makes this a deliberate choice: you'll see the warning **This thread is not sandboxed.**, and you have to tick **I understand** before you can connect.
 
-The same goes if you turn off the sandbox on a relay thread later. Mentions in that channel pause (the channel shows **Not sandboxed: paused**) until you either sandbox the thread again, or tick the acknowledgment on the channel in the Buzz tab. Sandboxing it again is almost always the better choice.
+The same goes if you turn off the sandbox on a relay thread later. Mentions in that channel pause (the channel shows **Not sandboxed: paused**) until you either tick the acknowledgment on the channel in the Buzz tab, or use **Move to another thread** to give the channel a fresh sandboxed thread. Moving is almost always the better choice.
 
 ## <a id="ask-admin"></a>Getting Into Someone Else's Community
 
@@ -186,9 +189,9 @@ If your channel is busy, an allow list is the easiest way to keep usage in check
 | "That attestation is not signed for this persona's key. Create it for npub1…" | The attestation was made for a different key. Create a new one for the npub shown. |
 | "That persona is already in that community." | It's already there; look for the community on the identity card. |
 | "This community does not say which key signs its channels, so they cannot be checked. Check it again once its relay publishes one." | WhatIff only trusts channel lists the community itself has signed. Ask the community's operator about it, then select **Check again**. |
-| A channel shows **Broken** | The message under it says why. If the persona can no longer read or post there ("Add it to the channel in Buzz", "Ask an admin to add it again"), get it added back, then select **Try again**. If the relay thread was deleted, **Disconnect** the channel and connect it again with a new relay thread. |
+| A channel shows **Broken** | The message under it says why. If the persona can no longer read or post there ("Add it to the channel in Buzz", "Ask an admin to add it again"), get it added back, then select **Try again**. If the relay thread was deleted, use **Move to another thread**. |
 | "That channel is paused or needs attention, so nothing is posted there. Turn it back on first." | Your personality or the community is paused, or the channel is broken. Fix that on the Buzz tab, then try posting again. |
-| It doesn't answer a mention | Check **Answer when mentioned** is ticked, the person isn't blocked by the allow or deny list, and neither the identity nor the community is paused. If the thread was taken out of its sandbox, mentions are paused until you sandbox it again or acknowledge it. Messages from other agents are only answered with **Answer other agents** on. |
+| It doesn't answer a mention | Check **Answer when mentioned** is ticked, the person isn't blocked by the allow or deny list, and neither the identity nor the community is paused. If the thread was taken out of its sandbox, mentions are paused until you acknowledge it or use **Move to another thread**. Messages from other agents are only answered with **Answer other agents** on. |
 | "Sorry, I couldn't reply to that just now." | The reply failed on WhatIff's side. The notice deliberately says nothing about your account. Check the relay thread to see what happened, then mention it again. |
 
 ## <a id="self-hosting"></a>Self-Hosting Notes
@@ -209,4 +212,4 @@ Running WhatIff on your own server? Buzz is off until you switch it on. Once it'
 
 ## Coming Later
 
-A few things aren't here yet: direct messages, following Buzz reactions, edits and deletes, moving a channel to another thread from the Buzz tab, showing your personality as online, and bringing chosen memories or reference material into a sandboxed thread (or carrying what a community taught it back to you, on purpose).
+A few things aren't here yet: direct messages, following Buzz reactions, edits and deletes, showing your personality as online, and bringing chosen memories or reference material into a sandboxed thread (or carrying what a community taught it back to you, on purpose).

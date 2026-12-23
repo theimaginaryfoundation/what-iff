@@ -24,7 +24,7 @@ export interface DraftMessage {
 }
 
 @Injectable({
-  providedIn: 'root'
+  providedIn: 'root',
 })
 export class DraftMessageService {
   private readonly STORAGE_KEY_PREFIX = 'draftMessage_';
@@ -33,12 +33,7 @@ export class DraftMessageService {
    * Saves a draft message for a specific chat
    * Only stores minimal metadata (IDs and display info) to reduce storage usage
    */
-  saveDraft(
-    chatId: string,
-    message: string,
-    attachments?: FileAttachment[],
-    rituals?: Ritual[]
-  ): void {
+  saveDraft(chatId: string, message: string, attachments?: FileAttachment[], rituals?: Ritual[]): void {
     // Extract only minimal metadata to reduce storage footprint
     const draftAttachments: DraftAttachment[] | undefined =
       attachments && attachments.length > 0
@@ -47,7 +42,7 @@ export class DraftMessageService {
             .map(a => ({
               id: a.id!,
               name: a.name,
-              file_type: a.file_type
+              file_type: a.file_type,
             }))
         : undefined;
 
@@ -57,7 +52,7 @@ export class DraftMessageService {
             .filter(r => r.id && r.name) // Only include valid rituals
             .map(r => ({
               id: r.id,
-              name: r.name
+              name: r.name,
             }))
         : undefined;
 
@@ -66,7 +61,7 @@ export class DraftMessageService {
       message,
       timestamp: Date.now(),
       attachments: draftAttachments && draftAttachments.length > 0 ? draftAttachments : undefined,
-      rituals: draftRituals && draftRituals.length > 0 ? draftRituals : undefined
+      rituals: draftRituals && draftRituals.length > 0 ? draftRituals : undefined,
     };
 
     const storageKey = this.getStorageKey(chatId);
@@ -275,4 +270,3 @@ export class DraftMessageService {
     }
   }
 }
-

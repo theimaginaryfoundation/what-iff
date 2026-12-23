@@ -128,6 +128,12 @@
           },
           "configurations": {
             "production": {
+              "fileReplacements": [
+                {
+                  "replace": "src/app/features/dev-preview/preview-backend.ts",
+                  "with": "src/app/features/dev-preview/preview-backend.stub.ts"
+                }
+              ],
               "budgets": [
                 {
                   "type": "initial",
@@ -149,6 +155,10 @@
             "docker": {
               "outputHashing": "all",
               "fileReplacements": [
+                {
+                  "replace": "src/app/features/dev-preview/preview-backend.ts",
+                  "with": "src/app/features/dev-preview/preview-backend.stub.ts"
+                },
                 {
                   "replace": "src/environments/environment.ts",
                   "with": "src/environments/environment.docker.ts"

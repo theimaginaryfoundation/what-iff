@@ -87,7 +87,9 @@ describe('PersonalityBackgroundModelComponent', () => {
 
   it('puts the select back and says why when a save fails', async () => {
     const el = await render({ accounts_choose: true }, 'luna');
-    service.setPersonalityModel.mockReturnValue(throwError(() => new HttpErrorResponse({ status: 400, error: { message: 'That model is not available' } })));
+    service.setPersonalityModel.mockReturnValue(
+      throwError(() => new HttpErrorResponse({ status: 400, error: { message: 'That model is not available' } })),
+    );
     await choose(el, 'opus');
     expect(select(el).value).toBe('luna');
     expect(el.querySelector('[role="alert"]')?.textContent).toContain('That model is not available');

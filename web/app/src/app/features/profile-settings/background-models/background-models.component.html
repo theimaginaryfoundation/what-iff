@@ -43,7 +43,9 @@
           <p class="background-models__note" data-testid="background-role-deployment-off">Off on this server. {{ row.stops }}</p>
         } @else if (!row.chosen && row.deploymentChooses) {
           @if (!offeredOnly()) {
-            <p class="background-models__note" data-testid="background-role-deployment">This server's choice is used until you choose one.</p>
+            <p class="background-models__note" data-testid="background-role-deployment">
+              This server's choice is used until you choose one.
+            </p>
           }
         } @else if (!row.chosen) {
           <p class="background-models__note background-models__note--warn" role="status" data-testid="background-role-not-set">

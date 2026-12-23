@@ -68,7 +68,7 @@ import { PersonalityVoiceComponent } from '../components/personality-voice.compo
         <div class="flex min-w-0 flex-wrap items-center gap-2">
           <h2 [id]="titleId" class="text-base font-semibold text-(--color-text-primary)">Edit personality</h2>
           @if (personality(); as p) {
-            <app-entity-marketplace-outlet kind="personality" [entityId]="p.id" />
+            <app-entity-marketplace-outlet kind="personality" [entityId]="p.id" placement="header" />
           }
         </div>
         <button

@@ -46,6 +46,7 @@ const binding: BuzzBinding = {
   deny_pubkeys: [],
   answer_agents: false,
   allow_unrestricted: false,
+  post_without_asking: false,
   chat_sandboxed: true,
   status: 'active',
   created_at: '',
@@ -439,6 +440,22 @@ describe('BuzzTabComponent', () => {
   });
 
   describe('a binding', () => {
+    // #492: the error says to connect the channel to another thread, so that has to be possible here.
+    it('moves a broken binding to another thread, for the persona whose identity joined the community', async () => {
+      const deleted = 'The relay thread was deleted. Connect this channel to another thread.';
+      const { click, q, refresh, root } = await create({ bindings: [{ ...binding, status: 'broken', last_error: deleted }] });
+      buzz['updateBinding'].mockReturnValueOnce(of({ ...binding, chat_id: 'chat-safe', status: 'active', last_error: null }));
+      await click('buzz-binding-move');
+      const select = q<HTMLSelectElement>('buzz-binding-move-select')!;
+      select.value = 'chat-safe';
+      select.dispatchEvent(new Event('change'));
+      await refresh();
+      await click('buzz-binding-move-confirm');
+      expect(buzz['updateBinding']).toHaveBeenCalledWith('b1', { chat_id: 'chat-safe' });
+      expect(root.querySelector('a[href="/chat/chat-safe"]')).not.toBeNull();
+      expect(root.textContent).not.toContain(deleted);
+    });
+
     it('toggles mentions and answering other agents, which starts off', async () => {
       const { tick, q, root } = await create();
       expect(q<HTMLInputElement>('buzz-binding-agents')!.checked).toBe(false);
@@ -447,6 +464,9 @@ describe('BuzzTabComponent', () => {
       expect(buzz['updateBinding']).toHaveBeenCalledWith('b1', { answer_agents: true });
       await tick('buzz-binding-inbound', false);
       expect(buzz['updateBinding']).toHaveBeenLastCalledWith('b1', { inbound_enabled: false });
+      expect(q<HTMLInputElement>('buzz-binding-post-without-asking')!.checked).toBe(false);
+      await tick('buzz-binding-post-without-asking');
+      expect(buzz['updateBinding']).toHaveBeenLastCalledWith('b1', { post_without_asking: true });
     });
 
     it.each([

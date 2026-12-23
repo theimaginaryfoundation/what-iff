@@ -29,9 +29,9 @@ export function statusDescription(status: AgentJobStatus): string {
     case 'failed':
       return 'This one-off job ran but hit an error';
     case 'complete':
-      return 'This one-off job has run and won\'t run again';
+      return "This one-off job has run and won't run again";
     case 'needs_values':
-      return 'Some parameters have no value; it won\'t run until they do';
+      return "Some parameters have no value; it won't run until they do";
     default:
       return '';
   }

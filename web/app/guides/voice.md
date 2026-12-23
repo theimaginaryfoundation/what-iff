@@ -6,7 +6,7 @@ intro: Dictate instead of typing, give your personality a voice, and hear its re
 section: getting-started
 order: 50
 editions: [oss, hosted]
-covers: [web/app/src/app/features/profile-settings/voice, web/app/src/app/features/chat/components/dictation-button, web/app/src/app/features/chat/components/listen-button, web/app/src/app/features/chat/components/autoplay-toggle, web/app/src/app/features/chat/components/speech-status]
+covers: [web/app/src/app/features/profile-settings/voice, web/app/src/app/features/chat/components/dictation-button, web/app/src/app/features/chat/components/message-actions, web/app/src/app/features/chat/components/autoplay-toggle, web/app/src/app/features/chat/components/speech-status]
 ---
 
 ## <a id="overview"></a>Two Ways to Use Your Voice
@@ -14,7 +14,7 @@ covers: [web/app/src/app/features/profile-settings/voice, web/app/src/app/featur
 WhatIff can work out loud in both directions:
 
 - **Dictation:** talk instead of typing. What you say is turned into text in the message box, and you send it when you're ready.
-- **Read aloud:** your personality's replies are spoken in a voice you pick for it, either when you press **Listen** or automatically as each reply arrives.
+- **Read aloud:** your personality's replies are spoken in a voice you pick for it, either when you select the **Read aloud** button or automatically as each reply arrives.
 
 Put the two together and you have a spoken back-and-forth: dictate, send, and hear the reply. There isn't a hands-free conversation mode yet, so you still press send yourself.
 
@@ -35,7 +35,7 @@ The first time, your browser will ask to use the microphone. If you said no, you
 
 ## <a id="voices"></a>Give Your Personality a Voice
 
-Replies can only be read aloud once a personality has a voice. To give it one:
+Without a voice, a personality's replies are read by your browser's own voice, where it has one, and can't be read automatically. To give it a voice:
 
 1. Open **Personalities** in the sidebar and pick your personality.
 2. In the **Voice** section, select **Add a voice**.
@@ -47,7 +47,7 @@ Use **Change voice** to try another, or **Remove** to take the voice away. Each 
 
 ## <a id="listening"></a>Listening to Replies
 
-- **Listen:** under any reply from a personality with a voice, next to **Copy**, select **Listen** to hear it. It turns into **Stop** while it plays.
+- **Read aloud:** hover over a reply (on a phone, tap it) and select the speaker button to hear it. Select it again to stop. A reply from a personality without a voice is read by your browser's own voice, where the browser has one.
 - **Read replies aloud automatically:** on the personality's page, turn on **Read replies aloud as they arrive**. Replies start playing while they're still being written, so you don't wait for the whole thing.
 - **Per thread:** the speaker button in the message box sets this for one thread: **Personality default**, **Always, in this chat**, or **Never, in this chat**.
 
@@ -67,12 +67,12 @@ Voice and dictation run on your own provider key, so your provider bills them at
 - **Replaying is free.** Once a reply has been read aloud, playing it again doesn't cost anything. The audio is kept for 30 days after you last played it.
 <!-- /slot -->
 
-**Tip:** autoplay reads every reply, so it adds up in long or chatty threads. If you only want to hear some replies, leave autoplay off and use **Listen**.
+**Tip:** autoplay reads every reply, so it adds up in long or chatty threads. If you only want to hear some replies, leave autoplay off and use **Read aloud**.
 
 ## <a id="troubleshooting"></a>If Something Doesn't Work
 
 - **No microphone button?** Your browser needs microphone access and audio support. Try a current version of Chrome, Edge, Firefox or Safari.
-- **No Listen button?** The personality doesn't have a voice yet. Add one on its page.
+- **No Read aloud button?** The personality has no voice, and your browser doesn't have one of its own to use instead. Add a voice on the personality's page.
 <!-- slot: out-of-credits -->
 - **No microphone button, though your browser allows it?** No dictation model is chosen. Pick one under [background models](providers-and-models.md#background-models).
 <!-- /slot -->

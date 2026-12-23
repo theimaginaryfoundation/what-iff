@@ -2,6 +2,7 @@ package slackrelay
 
 import (
 	"encoding/json"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -34,6 +35,7 @@ type Message struct {
 	User        string      `json:"user,omitempty"`
 	BotID       string      `json:"bot_id,omitempty"`
 	BotProfile  *BotProfile `json:"bot_profile,omitempty"`
+	AppID       string      `json:"app_id,omitempty"` // the app m was sent through, whoever it is posted as
 	Text        string      `json:"text"`
 	TS          string      `json:"ts"`
 	ThreadTS    string      `json:"thread_ts,omitempty"`
@@ -102,6 +104,24 @@ func (m Message) MentionsUser(userID string) bool {
 		return false
 	}
 	return strings.Contains(m.Text, "<@"+userID+">") || strings.Contains(m.Text, "<@"+userID+"|")
+}
+
+// sentThroughFooter matches the line Slack puts at the end of a message an app sent as a person
+// ("Sent using @Vix", "Sent on gori's behalf with @Vix"); its group is the app's bot user. The
+// text shown in Slack may leave it out. A person who ends a message with "I sent using @Vix" is still
+// answered: the footer must start its line or, further along one, be set in italics or bold with
+// Slack's capital S. The name in the middle is capped only to keep the match inside one short line.
+// It follows Slack's current wording; if that changes, only the app id is left to go by.
+var sentThroughFooter = regexp.MustCompile(`(?:(?:^|\n)\s*[*_]*(?i:sent)|[*_]Sent) (?i:using|on [^\n]{1,100} behalf (?:with|using|via|by))[\s*_]*<@([A-Z0-9]+)(?:\|[^>\n]*)?>[\s*_.]*$`)
+
+// SentThrough reports whether m was sent through the app appID (bot user botUserID), under
+// anyone's name: an agent using the app with its owner's token posts as the owner.
+func (m Message) SentThrough(appID, botUserID string) bool {
+	if appID != "" && (m.AppID == appID || (m.BotProfile != nil && m.BotProfile.AppID == appID)) {
+		return true
+	}
+	footer := sentThroughFooter.FindStringSubmatch(m.Text)
+	return footer != nil && botUserID != "" && footer[1] == botUserID
 }
 
 // plainSubtypes are the message subtypes a person (or an app) writing in the channel produces;

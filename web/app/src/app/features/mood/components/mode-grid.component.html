@@ -1,8 +1,12 @@
 @if (isLoading()) {
   <div class="mode-page__loading">Loading modes...</div>
 } @else if (cards().length === 0) {
-  <div class="mode-page__empty">{{ emptyText() }}</div>
+  <div class="mode-page__empty">
+    {{ emptyText() }}
+    <app-marketplace-browse-link kind="mode" variant="empty" />
+  </div>
 } @else {
+  <app-marketplace-browse-link kind="mode" variant="strip" />
   <div class="mode-grid">
     @for (card of cards(); track card.mood.id) {
       <app-mode-card
@@ -19,7 +23,8 @@
         (associationDropdownOpenRequest)="openAssociationDropdown.emit()"
         (associationDropdownCloseRequest)="closeAssociationDropdown.emit()"
         (addAssociation)="addAssociation.emit($event)"
-        (closeAssociationPicker)="closeAssociationPicker.emit()" />
+        (closeAssociationPicker)="closeAssociationPicker.emit()"
+      />
     }
   </div>
 }

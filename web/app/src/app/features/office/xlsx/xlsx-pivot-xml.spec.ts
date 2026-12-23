@@ -26,7 +26,25 @@ const SOURCE: GridValue[][] = [
 ];
 
 /** Children's local names must follow CT_pivotTableDefinition's sequence. */
-const ORDER = ['location', 'pivotFields', 'rowFields', 'rowItems', 'colFields', 'colItems', 'pageFields', 'dataFields', 'formats', 'conditionalFormats', 'chartFormats', 'pivotHierarchies', 'pivotTableStyleInfo', 'filters', 'rowHierarchiesUsage', 'colHierarchiesUsage', 'extLst'];
+const ORDER = [
+  'location',
+  'pivotFields',
+  'rowFields',
+  'rowItems',
+  'colFields',
+  'colItems',
+  'pageFields',
+  'dataFields',
+  'formats',
+  'conditionalFormats',
+  'chartFormats',
+  'pivotHierarchies',
+  'pivotTableStyleInfo',
+  'filters',
+  'rowHierarchiesUsage',
+  'colHierarchiesUsage',
+  'extLst',
+];
 function expectOrdered(root: Element): void {
   const indexes = elementChildren(root).map(el => ORDER.indexOf(el.localName));
   expect(indexes.every(i => i >= 0)).toBe(true);
@@ -36,7 +54,8 @@ function expectOrdered(root: Element): void {
 function expectCounts(root: Element): void {
   for (const el of [root, ...Array.from(root.getElementsByTagName('*'))]) {
     const count = el.getAttribute('count');
-    if (count !== null && el.localName !== 'pivotCacheRecords') expect(`${el.localName}:${elementChildren(el).length}`).toBe(`${el.localName}:${count}`);
+    if (count !== null && el.localName !== 'pivotCacheRecords')
+      expect(`${el.localName}:${elementChildren(el).length}`).toBe(`${el.localName}:${count}`);
   }
 }
 
@@ -51,7 +70,10 @@ describe('pivot XML', () => {
   });
 
   it('holds back a pivot whose formatting points at particular items', () => {
-    const withRefs = TABLE.replace('<pivotArea/>', '<pivotArea><references count="1"><reference field="0"><x v="1"/></reference></references></pivotArea>');
+    const withRefs = TABLE.replace(
+      '<pivotArea/>',
+      '<pivotArea><references count="1"><reference field="0"><x v="1"/></reference></references></pivotArea>',
+    );
     expect(parsePivotTable(withRefs, 'p.xml', parsePivotCache(CACHE, 'c.xml')).limits).toEqual([
       'its formatting points at particular items, which a rewrite would move',
     ]);
@@ -91,7 +113,15 @@ describe('pivot XML', () => {
     return { columns, result, root: parseXml(updatePivotTableXml(xml, { config, result, columns, ref: 'A3:C9' })).documentElement };
   };
 
-  const config: PivotConfig = { rows: ['Region'], columns: ['Year'], values: [{ field: 'Qty', aggregate: 'sum' }], filters: [], hidden: {}, rowGrandTotals: true, colGrandTotals: true };
+  const config: PivotConfig = {
+    rows: ['Region'],
+    columns: ['Year'],
+    values: [{ field: 'Qty', aggregate: 'sum' }],
+    filters: [],
+    hidden: {},
+    rowGrandTotals: true,
+    colGrandTotals: true,
+  };
 
   it('writes the layout in schema order with counts that match, and keeps style and extensions', () => {
     const { root } = write(config);
@@ -129,7 +159,14 @@ describe('pivot XML', () => {
   });
 
   it('puts several values on a data axis', () => {
-    const { root } = write({ ...config, columns: [], values: [{ field: 'Qty', aggregate: 'sum' }, { field: 'Qty', aggregate: 'max' }] });
+    const { root } = write({
+      ...config,
+      columns: [],
+      values: [
+        { field: 'Qty', aggregate: 'sum' },
+        { field: 'Qty', aggregate: 'max' },
+      ],
+    });
     expectCounts(root);
     expect(children(children(root, SS, 'colFields')[0], SS, 'field')[0].getAttribute('x')).toBe('-2');
     const col = children(children(root, SS, 'colItems')[0], SS, 'i');
@@ -194,7 +231,12 @@ describe('pivot XML', () => {
     const cache = parsePivotCache(updated, 'c');
     expect(cache.pivotCacheId).toBe('9');
     const cfg = { ...config, columns: [] };
-    const xml = updatePivotTableXml(newPivotTableXml('PivotTable1', '5'), { config: cfg, columns, result: computePivot(cfg, SOURCE), ref: 'E1:F5' });
+    const xml = updatePivotTableXml(newPivotTableXml('PivotTable1', '5'), {
+      config: cfg,
+      columns,
+      result: computePivot(cfg, SOURCE),
+      ref: 'E1:F5',
+    });
     expectOrdered(parseXml(xml).documentElement);
     const model = parsePivotTable(xml, 'p', cache);
     expect(model.config).toMatchObject({ rows: ['Region'], values: [{ field: 'Qty', aggregate: 'sum', name: 'Sum of Qty' }] });
@@ -202,7 +244,10 @@ describe('pivot XML', () => {
   });
 
   it('escapes names', () => {
-    const table: GridValue[][] = [['A & "B"', 'Qty'], ['<x>', 1]];
+    const table: GridValue[][] = [
+      ['A & "B"', 'Qty'],
+      ['<x>', 1],
+    ];
     const columns = cacheColumns(table, [], new Set(['A & "B"']));
     const xml = updatePivotCacheXml(newPivotCacheXml('It\'s & "me"', 'A1:B2'), columns, 1);
     expect(parsePivotCache(xml, 'c').fields[0]).toMatchObject({ name: 'A & "B"', items: ['<x>'] });

@@ -1,6 +1,7 @@
 package memoryutil
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
@@ -12,17 +13,22 @@ type CollapsedExtractedMemory struct {
 	Scope               string
 	Confidence          models.MemoryConfidence
 	BatchDuplicateCount int
-	// Speaker is the Discord display name the memory came from (relay-thread extraction only):
-	// kept when every collapsed duplicate names the same speaker, empty otherwise.
+	// Speaker is the display name the memory came from (relay-thread extraction only): kept when
+	// every collapsed duplicate names the same speaker, empty otherwise.
 	Speaker string
 	// Provenance is what the row is created with; empty is user. Extraction leaves it empty and
-	// the agent sets it for the whole checkpoint when the chat is a Discord relay thread.
+	// the agent sets it, and Platform (the relay service), for the whole checkpoint when the chat
+	// is a relay thread.
 	Provenance models.MemoryProvenance
+	Platform   string
+	// About names the subjects whose entity pages the fact goes on: every collapsed duplicate's,
+	// in order.
+	About []string
 }
 
-// Origin is the provenance and speaker a new row from this extraction is created with.
+// Origin is the provenance, speaker and platform a new row from this extraction is created with.
 func (c CollapsedExtractedMemory) Origin() models.MemoryOrigin {
-	return models.MemoryOrigin{Provenance: c.Provenance.OrDefault(), Speaker: c.Speaker}
+	return models.MemoryOrigin{Provenance: c.Provenance.OrDefault(), Speaker: c.Speaker, Platform: c.Platform}
 }
 
 var memoryConfidenceRank = map[models.MemoryConfidence]int{
@@ -60,11 +66,13 @@ func CollapseExtractedMemories(mems []models.ExtractedMemory) []CollapsedExtract
 				Confidence:          item.Confidence,
 				BatchDuplicateCount: 1,
 				Speaker:             item.Speaker,
+				About:               slices.Clone(item.About),
 			}
 			order = append(order, key)
 			continue
 		}
 		existing.BatchDuplicateCount++
+		existing.About = append(existing.About, item.About...)
 		if !strings.EqualFold(existing.Speaker, item.Speaker) {
 			existing.Speaker = "" // duplicates from different speakers: no one speaker stands for it
 		}

@@ -37,7 +37,8 @@ type ExtractionMode string
 const (
 	// ExtractionModeLoop is the bounded tool loop (ADR 0x058).
 	ExtractionModeLoop ExtractionMode = "loop"
-	// ExtractionModeSingle is the one-shot structured extraction, the loop's fallback.
+	// ExtractionModeSingle is the one-shot structured extraction: the loop's fallback, or an
+	// account without the loop, whose log then holds only page entries.
 	ExtractionModeSingle ExtractionMode = "single"
 )
 
@@ -68,15 +69,22 @@ const (
 	ExtractionEntrySkip ExtractionLogEntryKind = "skip"
 	// ExtractionEntryNote is any other observation the model wants on the record.
 	ExtractionEntryNote ExtractionLogEntryKind = "note"
+	// ExtractionEntryPage is what happened to one entity page a new memory was filed under
+	// (ADR 0x059), recorded after the memories are stored. It belongs to no round (Round is 0).
+	ExtractionEntryPage ExtractionLogEntryKind = "page"
 )
 
 // ExtractionLogEntry is one line of an extraction log.
 type ExtractionLogEntry struct {
-	// Round is the model call (1-based) the entry came from.
+	// Round is the model call (1-based) the entry came from; 0 for a page entry.
 	Round int                    `json:"round"`
 	Kind  ExtractionLogEntryKind `json:"kind"`
 	// Tool is the tool called, for a tool entry.
 	Tool string `json:"tool,omitempty"`
+	// Page and PageAction are, for a page entry, the page's name and what happened to it: created,
+	// appended, unchanged or skipped. Summary is then the fact, or why the page was left as it was.
+	Page       string `json:"page,omitempty"`
+	PageAction string `json:"page_action,omitempty"`
 	// Summary says what happened in one line: the memory saved, the reason for an archive, the
 	// query searched, the reason for a skip.
 	Summary string `json:"summary"`

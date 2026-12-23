@@ -37,7 +37,7 @@
 } @else if (hasMore()) {
   <div class="gallery-list__footer">
     <button type="button" class="gallery-list__button" [disabled]="loadingMore()" (click)="loadMore.emit()">
-      {{ loadingMore() ? 'Loading…' : 'Load more' }}
+      {{ loadingMore() ? "Loading…" : "Load more" }}
     </button>
   </div>
 }

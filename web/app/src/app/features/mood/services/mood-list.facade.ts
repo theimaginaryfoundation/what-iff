@@ -101,9 +101,7 @@ export class MoodListFacade {
     }
     return map;
   });
-  readonly visibleMoods = computed(() =>
-    filterMoodsBySelectedPersonalities(this.moods(), this.selectedSidebarPersonalityIds()),
-  );
+  readonly visibleMoods = computed(() => filterMoodsBySelectedPersonalities(this.moods(), this.selectedSidebarPersonalityIds()));
   readonly ritualNameById = computed(() => {
     const map = new Map<string, string>();
     for (const ritual of this.allRituals()) {
@@ -170,6 +168,7 @@ export class MoodListFacade {
   });
   readonly modalState = computed<ModeEditModalState>(() => ({
     mode: this.modalMode(),
+    moodId: this.editingMoodId(),
     open: this.isEditModalOpen(),
     loading: this.editLoading(),
     error: this.editError(),
@@ -243,7 +242,7 @@ export class MoodListFacade {
   loadMoods(): void {
     this.isLoading.set(true);
     this.moodService.listMoods(1, 20).subscribe({
-      next: (res) => {
+      next: res => {
         const nextMoods = (res.results as Mood[]).map(mood => ({
           ...mood,
           personality_ids: mood.personality_ids ?? [],
@@ -257,7 +256,7 @@ export class MoodListFacade {
 
   loadPersonalities(): void {
     this.personalityService.listPersonalities(1, 100).subscribe({
-      next: (res) => this.personalities.set(res.results as Personality[]),
+      next: res => this.personalities.set(res.results as Personality[]),
       error: () => {},
     });
   }
@@ -279,9 +278,7 @@ export class MoodListFacade {
 
     this.moodService.getMood(id).subscribe({
       next: mood => {
-        this.moods.update(current =>
-          current.map(item => (item.id === mood.id ? { ...item, ...mood } : item)),
-        );
+        this.moods.update(current => current.map(item => (item.id === mood.id ? { ...item, ...mood } : item)));
         this.formName.set(mood.name);
         this.formDescription.set(mood.description);
         this.formPromptSnippet.set(mood.prompt_snippet);
@@ -435,9 +432,7 @@ export class MoodListFacade {
     const nextIDs = (mood.personality_ids ?? []).filter(id => id !== personalityID);
     this.moodService.attachToPersonalities(mood.id, { personality_ids: nextIDs }).subscribe({
       next: () => {
-        this.moods.update(current =>
-          current.map(item => (item.id === mood.id ? { ...item, personality_ids: nextIDs } : item)),
-        );
+        this.moods.update(current => current.map(item => (item.id === mood.id ? { ...item, personality_ids: nextIDs } : item)));
       },
       error: async () => {
         await this.confirmationService.alert({
@@ -479,9 +474,7 @@ export class MoodListFacade {
     const nextIDs = Array.from(new Set([...(mood.personality_ids ?? []), personalityID]));
     this.moodService.attachToPersonalities(mood.id, { personality_ids: nextIDs }).subscribe({
       next: () => {
-        this.moods.update(current =>
-          current.map(item => (item.id === mood.id ? { ...item, personality_ids: nextIDs } : item)),
-        );
+        this.moods.update(current => current.map(item => (item.id === mood.id ? { ...item, personality_ids: nextIDs } : item)));
         this.closeAssociationPicker();
       },
       error: async () => {
@@ -697,11 +690,7 @@ export class MoodListFacade {
       id: personality.id,
       name: personality.name,
       accentColor: personalityAccent(personality),
-      coverUrl: personalityCoverUrl(
-        personality,
-        [],
-        this.galleryService.getImageUrl.bind(this.galleryService),
-      ),
+      coverUrl: personalityCoverUrl(personality, [], this.galleryService.getImageUrl.bind(this.galleryService)),
       initials: initialsForName(personality.name),
     };
   }

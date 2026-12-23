@@ -51,6 +51,7 @@ func createSlackTestTables(t *testing.T, db *sql.DB) {
 			deny_user_ids json NOT NULL,
 			answer_agents bool NOT NULL DEFAULT false,
 			allow_unrestricted bool NOT NULL DEFAULT false,
+			post_without_asking bool NOT NULL DEFAULT false,
 			status text NOT NULL DEFAULT 'active',
 			last_error text,
 			last_activity_at datetime,
@@ -120,6 +121,24 @@ func (f *slackFixture) app(t *testing.T, appID, teamID string) *models.SlackApp 
 	})
 	require.NoError(t, err)
 	return a
+}
+
+func TestASlackChannelCannotShareADiscordDMThread(t *testing.T) {
+	f := newSlackFixture(t)
+	ctx := context.Background()
+	bot, err := f.ds.CreateDiscordBot(ctx, f.owner, models.DiscordBotCreate{PersonalityID: f.persona, ApplicationID: "app", BotUserID: "111", Token: "t"})
+	require.NoError(t, err)
+	dmThread := uuid.New()
+	createTestChat(t, f.ds, dmThread, f.owner)
+	_, err = f.ds.LinkDiscordDM(ctx, f.owner, bot.ID, dmThread, models.DiscordInbound{DiscordMessageID: "m1", DiscordChannelID: "dm1", AuthorID: "42"})
+	require.NoError(t, err)
+
+	app := f.app(t, "A1", "T1")
+	_, err = f.ds.CreateSlackBinding(ctx, f.owner, app.ID, models.SlackBindingCreate{ChatID: dmThread, ChannelID: "C1"})
+	assert.ErrorIs(t, err, ErrDiscordDMThreadExclusive, "a Slack channel cannot be connected to the DM thread")
+	b := f.binding(t, app.ID, "C2")
+	_, err = f.ds.UpdateSlackBinding(ctx, f.owner, b.ID, models.SlackBindingPatch{ChatID: &dmThread})
+	assert.ErrorIs(t, err, ErrDiscordDMThreadExclusive, "nor moved onto it")
 }
 
 func (f *slackFixture) binding(t *testing.T, appID uuid.UUID, channel string) *models.SlackBinding {

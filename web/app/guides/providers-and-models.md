@@ -18,7 +18,7 @@ Each person on a server adds their own providers. Keys are stored encrypted, and
 
 A new account is walked through three steps:
 
-1. **Add your OpenAI key.** WhatIff uses OpenAI for memory, summaries and images, whichever model you chat with, so this one is required. Other providers are optional.
+1. **Add your OpenAI key.** WhatIff uses OpenAI to store and find memories, whichever model you chat with, so you'll want this one. Other providers are optional. You can also start with only a server of your own, such as Ollama, LM Studio or a Custom connection, and add the OpenAI key later. Until then, the next steps remind you that memories need it.
 2. **Choose your models.** Tick the ones you want in your model picker. The first one you choose becomes your default.
 3. **Choose background models.** These do the work behind a chat, like saving memories. They start on your default model; see [Background Models](#background-models) for what each one does.
 

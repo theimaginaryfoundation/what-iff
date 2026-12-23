@@ -24,6 +24,8 @@ export interface MemoryCardVm {
   provenance: MemoryProvenance;
   /** Who an external memory came from, when known. */
   sourceSpeaker: string | null;
+  /** The relay platform an external memory came from, when known. */
+  sourcePlatform: string | null;
   starred: boolean;
   chatName: string | null;
   chatId: string | null;
@@ -53,6 +55,7 @@ export function toMemoryCardVm(memory: Memory, excerptLength: number = 220, pers
     status: memory.status,
     provenance: memory.provenance === 'external' ? 'external' : 'user',
     sourceSpeaker: memory.provenance === 'external' ? (memory.source_speaker ?? null) : null,
+    sourcePlatform: memory.provenance === 'external' ? (memory.source_platform ?? null) : null,
     starred: memory.starred,
     chatName: memory.chat_name ?? null,
     chatId: memory.chat_id ?? null,

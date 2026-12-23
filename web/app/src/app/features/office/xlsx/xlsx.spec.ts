@@ -179,7 +179,10 @@ describe('xlsx import', () => {
   });
 
   it('carries validation, conditional formatting, notes, images and the filter as plugin resources', async () => {
-    const { workbook } = await xlsxToWorkbook(await sampleWorkbook().xlsx.writeBuffer() as ArrayBuffer, { id: 'wb', name: 'sample.xlsx' });
+    const { workbook } = await xlsxToWorkbook((await sampleWorkbook().xlsx.writeBuffer()) as ArrayBuffer, {
+      id: 'wb',
+      name: 'sample.xlsx',
+    });
     const sheetId = workbook.sheetOrder[0];
     const dv = readResource<Record<string, UniverDataValidationRule[]>>(workbook, RESOURCE_DATA_VALIDATION)!;
     expect(dv[sheetId]).toHaveLength(2);
@@ -391,17 +394,29 @@ describe('date serials', () => {
 
 describe('delimitedTextToWorkbook', () => {
   it('converts only numbers that read back exactly, so saving does not rewrite data', () => {
-    const { workbook } = delimitedTextToWorkbook('00123,1.50,12345678901234567890,42,-1.5,1e3,Infinity\n', ',', { id: 'wb', name: 'a.csv' });
+    const { workbook } = delimitedTextToWorkbook('00123,1.50,12345678901234567890,42,-1.5,1e3,Infinity\n', ',', {
+      id: 'wb',
+      name: 'a.csv',
+    });
     const cells = workbook.sheets['sheet-1'].cellData[0];
     expect(Object.values(cells).map(c => [c.v, c.t])).toEqual([
-      ['00123', 1], ['1.50', 1], ['12345678901234567890', 1], [42, 2], [-1.5, 2], ['1e3', 1], ['Infinity', 1],
+      ['00123', 1],
+      ['1.50', 1],
+      ['12345678901234567890', 1],
+      [42, 2],
+      [-1.5, 2],
+      ['1e3', 1],
+      ['Infinity', 1],
     ]);
   });
 });
 
 describe('parseDelimited', () => {
   it('treats a quote inside an unquoted field as a character, so rows do not merge', () => {
-    expect(parseDelimited('1,5" screen\n2,7" tab\n', ',')).toEqual([['1', '5" screen'], ['2', '7" tab']]);
+    expect(parseDelimited('1,5" screen\n2,7" tab\n', ',')).toEqual([
+      ['1', '5" screen'],
+      ['2', '7" tab'],
+    ]);
   });
 
   it('handles LF rows, quotes and tabs', () => {

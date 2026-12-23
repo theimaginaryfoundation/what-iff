@@ -158,6 +158,18 @@ var UpdateScratchpadToolSpec = FunctionToolSpec{
 	Required: []string{"content"},
 }
 
+// CreateMemoryAboutDescription tells a model how to name a memory's subjects. Chat's create_memory and
+// both checkpoint extractions use this one text, so all three file facts on entity pages alike.
+const CreateMemoryAboutDescription = "Optional: the specific people, places, projects or things this fact is about, by their fullest common name (e.g. ['Dana Lee']), not general topics. Not the user (facts about them need no subject) or yourself. The fact is added to each one's entity page, which is created if needed; only User-scope facts go on pages, so leave this out for Chat scope. At most 3."
+
+// CreateMemoryAboutProperty is the about argument wherever a tool saves a memory. Read-only: specs share it.
+var CreateMemoryAboutProperty = map[string]interface{}{
+	"type":        "array",
+	"description": CreateMemoryAboutDescription,
+	"items":       map[string]interface{}{"type": "string"},
+	"maxItems":    3,
+}
+
 var CreateMemoryToolSpec = FunctionToolSpec{
 	Name:        "create_memory",
 	Description: CreateMemoryDescription,
@@ -171,15 +183,10 @@ var CreateMemoryToolSpec = FunctionToolSpec{
 			"description": "The scope of the memory. Use 'User' for information that applies globally across all conversations (e.g., preferences, personal facts). Use 'Chat' for information specific to this conversation (e.g., project-specific context, conversation goals).",
 			"enum":        []string{MemoryScopeUser, MemoryScopeChat},
 		},
-		"about": map[string]interface{}{
-			"type":        "array",
-			"description": "Optional: the people, places, projects or things this fact is about, by their fullest common name (e.g. ['Dana Lee']). Not the user (facts about them need no subject) or yourself. The fact is added to each one's entity page, which is created if needed. At most 3.",
-			"items":       map[string]interface{}{"type": "string"},
-			"maxItems":    3,
-		},
+		"about": CreateMemoryAboutProperty,
 		"speaker": map[string]interface{}{
 			"type":        "string",
-			"description": "Optional, and only in a conversation relayed from Discord: the display name of the Discord user this memory came from, as labelled before \"(Discord\" in their message. Defaults to the author of the message you are answering. Omit it everywhere else.",
+			"description": "Optional, and only in a conversation relayed from Discord, Buzz or Slack: the display name of the person this memory came from, as labelled before the parenthesis in their message (alice in \"alice (Slack, #general): ...\"). Defaults to the author of the message you are answering. Omit it everywhere else.",
 		},
 	},
 	Required: []string{"content", "scope"},

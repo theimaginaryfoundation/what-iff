@@ -15,11 +15,11 @@ import {
   StartMCPServerOAuthRequest,
   StartMCPServerOAuthResponse,
   MCPServerOAuthConfigResponse,
-  MCPServerOAuthDiscovery
+  MCPServerOAuthDiscovery,
 } from '../models/mcp-server.model';
 
 @Injectable({
-  providedIn: 'root'
+  providedIn: 'root',
 })
 export class MCPServerService {
   private http = inject(HttpClient);
@@ -30,32 +30,28 @@ export class MCPServerService {
     if (filters?.search) {
       params.search = filters.search;
     }
-    return this.http.get<PaginatedResponse<MCPServer>>(this.apiUrl, { params })
-      .pipe(catchError(this.handleError));
+    return this.http.get<PaginatedResponse<MCPServer>>(this.apiUrl, { params }).pipe(catchError(this.handleError));
   }
 
   getMCPServer(id: string): Observable<MCPServer> {
-    return this.http.get<MCPServer>(`${this.apiUrl}/${id}`)
-      .pipe(catchError(this.handleError));
+    return this.http.get<MCPServer>(`${this.apiUrl}/${id}`).pipe(catchError(this.handleError));
   }
 
   createMCPServer(request: CreateMCPServerRequest): Observable<MCPServer> {
-    return this.http.post<MCPServer>(this.apiUrl, request)
-      .pipe(catchError(this.handleError));
+    return this.http.post<MCPServer>(this.apiUrl, request).pipe(catchError(this.handleError));
   }
 
   updateMCPServer(id: string, request: UpdateMCPServerRequest): Observable<MCPServer> {
-    return this.http.put<MCPServer>(`${this.apiUrl}/${id}`, request)
-      .pipe(catchError(this.handleError));
+    return this.http.put<MCPServer>(`${this.apiUrl}/${id}`, request).pipe(catchError(this.handleError));
   }
 
   testMCPServerConnection(request: TestMCPServerConnectionRequest): Observable<TestMCPServerConnectionResponse> {
-    return this.http.post<TestMCPServerConnectionResponse>(`${this.apiUrl}/test-connection`, request)
-      .pipe(catchError(this.handleError));
+    return this.http.post<TestMCPServerConnectionResponse>(`${this.apiUrl}/test-connection`, request).pipe(catchError(this.handleError));
   }
 
   startOAuth(id: string, request?: StartMCPServerOAuthRequest): Observable<StartMCPServerOAuthResponse> {
-    return this.http.post<StartMCPServerOAuthResponse>(`${this.apiUrl}/${id}/oauth/start`, request || {})
+    return this.http
+      .post<StartMCPServerOAuthResponse>(`${this.apiUrl}/${id}/oauth/start`, request || {})
       .pipe(catchError(this.handleError));
   }
 
@@ -68,37 +64,38 @@ export class MCPServerService {
   }
 
   getOAuthConfig(): Observable<MCPServerOAuthConfigResponse> {
-    return this.http.get<MCPServerOAuthConfigResponse>(`${this.apiUrl}/oauth/config`)
-      .pipe(catchError(this.handleError));
+    return this.http.get<MCPServerOAuthConfigResponse>(`${this.apiUrl}/oauth/config`).pipe(catchError(this.handleError));
   }
 
   listActiveForChat(chatId: string): Observable<MCPServer[]> {
-    return this.http.get<MCPServer[]>(`${environment.apiUrl}/chat/${chatId}/mcp-servers`)
-      .pipe(catchError(this.handleError));
+    return this.http.get<MCPServer[]>(`${environment.apiUrl}/chat/${chatId}/mcp-servers`).pipe(catchError(this.handleError));
   }
 
-  listAvailableForChat(chatId: string, page: number = 1, limit: number = 10, filters?: MCPServerFilters): Observable<PaginatedResponse<MCPServer>> {
+  listAvailableForChat(
+    chatId: string,
+    page: number = 1,
+    limit: number = 10,
+    filters?: MCPServerFilters,
+  ): Observable<PaginatedResponse<MCPServer>> {
     const params: any = { page: page.toString(), limit: limit.toString() };
     if (filters?.search) {
       params.search = filters.search;
     }
-    return this.http.get<PaginatedResponse<MCPServer>>(`${environment.apiUrl}/chat/${chatId}/available-mcp-servers`, { params })
+    return this.http
+      .get<PaginatedResponse<MCPServer>>(`${environment.apiUrl}/chat/${chatId}/available-mcp-servers`, { params })
       .pipe(catchError(this.handleError));
   }
 
   addToChat(chatId: string, mcpServerId: string): Observable<void> {
-    return this.http.post<void>(`${environment.apiUrl}/chat/${chatId}/mcp-servers/${mcpServerId}`, {})
-      .pipe(catchError(this.handleError));
+    return this.http.post<void>(`${environment.apiUrl}/chat/${chatId}/mcp-servers/${mcpServerId}`, {}).pipe(catchError(this.handleError));
   }
 
   removeFromChat(chatId: string, mcpServerId: string): Observable<void> {
-    return this.http.delete<void>(`${environment.apiUrl}/chat/${chatId}/mcp-servers/${mcpServerId}`)
-      .pipe(catchError(this.handleError));
+    return this.http.delete<void>(`${environment.apiUrl}/chat/${chatId}/mcp-servers/${mcpServerId}`).pipe(catchError(this.handleError));
   }
 
   deleteMCPServer(id: string): Observable<void> {
-    return this.http.delete<void>(`${this.apiUrl}/${id}`)
-      .pipe(catchError(this.handleError));
+    return this.http.delete<void>(`${this.apiUrl}/${id}`).pipe(catchError(this.handleError));
   }
 
   private handleError(error: HttpErrorResponse): Observable<never> {
@@ -107,4 +104,3 @@ export class MCPServerService {
     return throwError(() => new Error(errorMessage));
   }
 }
-

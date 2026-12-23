@@ -15,6 +15,14 @@ const NOTE_LABELS: Record<ExtractionLogEntry['kind'], string> = {
   intent: 'Plan',
   skip: 'Skipped',
   note: 'Note',
+  page: 'Page',
+};
+
+const PAGE_LABELS: Record<NonNullable<ExtractionLogEntry['page_action']>, string> = {
+  created: 'New page',
+  appended: 'Added to',
+  unchanged: 'No change',
+  skipped: 'Page skipped',
 };
 
 const STATUS_LABELS: Record<ExtractionLog['status'], string> = {
@@ -24,10 +32,13 @@ const STATUS_LABELS: Record<ExtractionLog['status'], string> = {
   running: 'Did not finish',
 };
 
-/** Label for one log entry: what the tool did, or the kind of note the model wrote. */
+/** Label for one log entry: what the tool did, what happened to a page, or the kind of note the model wrote. */
 export function extractionEntryLabel(entry: ExtractionLogEntry): string {
   if (entry.kind === 'tool') {
     return TOOL_LABELS[entry.tool ?? ''] ?? entry.tool ?? 'Tool';
+  }
+  if (entry.kind === 'page' && entry.page_action) {
+    return PAGE_LABELS[entry.page_action] ?? NOTE_LABELS.page;
   }
   return NOTE_LABELS[entry.kind] ?? 'Note';
 }

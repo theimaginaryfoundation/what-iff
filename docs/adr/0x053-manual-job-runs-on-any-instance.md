@@ -3,6 +3,7 @@
 - **Status:** Accepted
 - **Date:** 2026-11-03 (updated 2026-12-01: numbered 0x053, since 0x042 went to agent interaction; per-job run claim added)
 - **Deciders:** What Iff maintainers
+- **Changed by:** [ADR 0x064](0x064-agent-job-run-limit.md): the limit counts a log of runs that started, in every build, not billing rows; the check when a run executes no longer has a gap
 - **Issue:** [what-iff#427](https://github.com/theimaginaryfoundation/what-iff/issues/427)
 - **PR:** [what-iff#437](https://github.com/theimaginaryfoundation/what-iff/pull/437)
 

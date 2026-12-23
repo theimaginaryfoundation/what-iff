@@ -103,6 +103,9 @@ type SlackBinding struct {
 	// AllowUnrestricted is the owner's stored acknowledgement that the bound thread is not
 	// sandboxed. Without it the relay answers only sandboxed threads.
 	AllowUnrestricted bool `json:"allow_unrestricted"`
+	// PostWithoutAsking lets the persona post here from its other threads without asking the
+	// owner first, although the bound thread is sandboxed.
+	PostWithoutAsking bool `json:"post_without_asking"`
 	// ChatSandboxed is whether the bound thread is sandboxed right now. Computed by the API
 	// on read, never stored; nil when the thread could not be loaded.
 	ChatSandboxed  *bool              `json:"chat_sandboxed,omitempty"`
@@ -124,6 +127,7 @@ type SlackBindingCreate struct {
 	DenyUserIDs       []string
 	AnswerAgents      bool
 	AllowUnrestricted bool
+	PostWithoutAsking bool
 }
 
 // SlackBindingPatch changes a binding; nil fields are left alone.
@@ -135,6 +139,7 @@ type SlackBindingPatch struct {
 	DenyUserIDs       *[]string
 	AnswerAgents      *bool
 	AllowUnrestricted *bool
+	PostWithoutAsking *bool
 	Status            *SlackBindingStatus
 	// LastError: a pointer to "" clears it.
 	LastError *string

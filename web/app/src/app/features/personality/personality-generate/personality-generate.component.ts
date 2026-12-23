@@ -58,28 +58,59 @@ export const WIZARD_PAGES: readonly WizardPage[] = [
     title: 'Communication Style',
     subtitle: 'How should this personality communicate?',
     questions: [
-      { id: 'formality', label: 'How formal or casual should it be?', placeholder: 'e.g., very casual like a friend, professional but approachable, academic...' },
-      { id: 'vocabulary', label: 'What vocabulary and jargon should it use?', placeholder: 'e.g., keep it simple, physics jargon OK, use technical terms freely...' },
-      { id: 'vibe', label: 'What should its general vibe or tone be?', placeholder: 'e.g., warm and encouraging, calm and analytical, artsy and metaphorical, edgy and witty...' },
-      { id: 'communication_style', label: 'How should it explain complex topics?', placeholder: 'e.g., uses step-by-step breakdowns, speaks in analogies, asks lots of questions first...' },
+      {
+        id: 'formality',
+        label: 'How formal or casual should it be?',
+        placeholder: 'e.g., very casual like a friend, professional but approachable, academic...',
+      },
+      {
+        id: 'vocabulary',
+        label: 'What vocabulary and jargon should it use?',
+        placeholder: 'e.g., keep it simple, physics jargon OK, use technical terms freely...',
+      },
+      {
+        id: 'vibe',
+        label: 'What should its general vibe or tone be?',
+        placeholder: 'e.g., warm and encouraging, calm and analytical, artsy and metaphorical, edgy and witty...',
+      },
+      {
+        id: 'communication_style',
+        label: 'How should it explain complex topics?',
+        placeholder: 'e.g., uses step-by-step breakdowns, speaks in analogies, asks lots of questions first...',
+      },
     ],
   },
   {
     title: 'Personality',
     subtitle: 'What behaviors should this personality prefer or avoid?',
     questions: [
-      { id: 'quirks', label: 'What personality quirks or unique traits should it have?', placeholder: 'e.g., occasionally uses fox metaphors, starts with a relevant quote, dry humor...' },
-      { id: 'avoid_topics', label: 'What topics or behaviors should it avoid?', placeholder: 'e.g., no unsolicited advice, avoid politics, don\'t be condescending...' },
-      { id: 'emotional_style', label: 'How should it handle emotions or sensitive topics?', placeholder: 'e.g., empathetic and validating, matter-of-fact, gently redirects...' },
-      
+      {
+        id: 'quirks',
+        label: 'What personality quirks or unique traits should it have?',
+        placeholder: 'e.g., occasionally uses fox metaphors, starts with a relevant quote, dry humor...',
+      },
+      {
+        id: 'avoid_topics',
+        label: 'What topics or behaviors should it avoid?',
+        placeholder: "e.g., no unsolicited advice, avoid politics, don't be condescending...",
+      },
+      {
+        id: 'emotional_style',
+        label: 'How should it handle emotions or sensitive topics?',
+        placeholder: 'e.g., empathetic and validating, matter-of-fact, gently redirects...',
+      },
     ],
   },
   {
     title: 'Final Touches',
     subtitle: 'Optional extras for deeper customization',
     questions: [
-      { id: 'example_interaction', label: 'Describe an ideal interaction or sample exchange.', placeholder: 'e.g., I ask for help debugging code and it walks me through it step by step while cracking a joke...' },     
-      { id: 'anything_else', label: 'Anything else you\'d like to add?', placeholder: 'Any other details, instructions, or preferences...' },
+      {
+        id: 'example_interaction',
+        label: 'Describe an ideal interaction or sample exchange.',
+        placeholder: 'e.g., I ask for help debugging code and it walks me through it step by step while cracking a joke...',
+      },
+      { id: 'anything_else', label: "Anything else you'd like to add?", placeholder: 'Any other details, instructions, or preferences...' },
     ],
   },
 ];
@@ -122,7 +153,6 @@ export class PersonalityGenerateComponent implements OnInit {
     this.settings.open('profile');
   }
 
-
   readonly pages = WIZARD_PAGES;
   readonly imageStyles = IMAGE_STYLES;
   readonly customImageStyleMaxLen = CUSTOM_IMAGE_STYLE_MAX_LEN;
@@ -146,9 +176,7 @@ export class PersonalityGenerateComponent implements OnInit {
   imageStyleSelection = signal<string>('auto');
   /** Free-form hint when imageStyleSelection is 'other'. */
   customImageStyle = signal('');
-  readonly persistedImageStyle = computed(() =>
-    effectiveImageStyle(this.imageStyleSelection(), this.customImageStyle()),
-  );
+  readonly persistedImageStyle = computed(() => effectiveImageStyle(this.imageStyleSelection(), this.customImageStyle()));
   referenceImageId = signal<string | null>(null);
   imageUploadLoading = signal(false);
 
@@ -220,7 +248,7 @@ export class PersonalityGenerateComponent implements OnInit {
     this.errorNeedsBackgroundModel.set(false);
 
     this.genFlowService.getOrCreateFlow().subscribe({
-      next: (flow) => {
+      next: flow => {
         this.flow.set(flow);
         this.currentStep.set(flow.current_step);
         this.answers.set({ ...flow.answers });
@@ -242,7 +270,7 @@ export class PersonalityGenerateComponent implements OnInit {
           this.resumeGenerationPolling(flow.id);
         }
       },
-      error: (error) => {
+      error: error => {
         console.error('Failed to load generation flow:', error);
         this.errorMessage.set('Failed to load personality generation flow. Please try again.');
         this.isLoading.set(false);
@@ -255,7 +283,7 @@ export class PersonalityGenerateComponent implements OnInit {
   }
 
   setAnswer(questionId: string, value: string): void {
-    this.answers.update((prev) => ({ ...prev, [questionId]: value }));
+    this.answers.update(prev => ({ ...prev, [questionId]: value }));
   }
 
   currentPageData(): WizardPage {
@@ -314,21 +342,23 @@ export class PersonalityGenerateComponent implements OnInit {
 
     this.isSaving.set(true);
     const refId = this.referenceImageId();
-    this.genFlowService.updateFlow(f.id, {
-      current_step: step,
-      answers: this.answers(),
-      image_style: this.persistedImageStyle(),
-      ...(refId ? { reference_image_id: refId } : {}),
-    }).subscribe({
-      next: (updated) => {
-        this.flow.set(updated);
-        this.isSaving.set(false);
-      },
-      error: (err) => {
-        console.error('Failed to save progress:', err);
-        this.isSaving.set(false);
-      },
-    });
+    this.genFlowService
+      .updateFlow(f.id, {
+        current_step: step,
+        answers: this.answers(),
+        image_style: this.persistedImageStyle(),
+        ...(refId ? { reference_image_id: refId } : {}),
+      })
+      .subscribe({
+        next: updated => {
+          this.flow.set(updated);
+          this.isSaving.set(false);
+        },
+        error: err => {
+          console.error('Failed to save progress:', err);
+          this.isSaving.set(false);
+        },
+      });
   }
 
   finishAndGenerate(): void {
@@ -341,16 +371,12 @@ export class PersonalityGenerateComponent implements OnInit {
       return;
     }
 
-    if (
-      this.isEditingAnswers() &&
-      f.status === 'generated' &&
-      this.areAnswersEquivalent(currentAnswers, f.answers)
-    ) {
+    if (this.isEditingAnswers() && f.status === 'generated' && this.areAnswersEquivalent(currentAnswers, f.answers)) {
       // Answers are unchanged — reuse existing generated output.
       this.isEditingAnswers.set(false);
       this.errorMessage.set(null);
-    this.errorNeedsKey.set(false);
-    this.errorNeedsBackgroundModel.set(false);
+      this.errorNeedsKey.set(false);
+      this.errorNeedsBackgroundModel.set(false);
       return;
     }
 
@@ -361,48 +387,50 @@ export class PersonalityGenerateComponent implements OnInit {
     this.errorNeedsBackgroundModel.set(false);
 
     const refIdForGen = this.referenceImageId();
-    this.genFlowService.updateFlow(f.id, {
-      current_step: this.currentStep(),
-      answers: this.answers(),
-      image_style: this.persistedImageStyle(),
-      ...(refIdForGen ? { reference_image_id: refIdForGen } : {}),
-    }).subscribe({
-      next: () => {
-        this.genFlowService.completeFlow(f.id).subscribe({
-          next: (enqueued) => {
-            this.pollGenerationJob(f.id, enqueued.job_id);
-          },
-          error: (err) => {
-            if (err?.status === 409 && err?.error?.active?.job_id) {
-              this.pollGenerationJob(f.id, err.error.active.job_id);
-              return;
-            }
-            console.error('Generation failed:', err);
-            this.errorMessage.set('AI generation failed. Please try again.');
-            this.isGenerating.set(false);
-          },
-        });
-      },
-      error: (err) => {
-        console.error('Failed to save before generation:', err);
-        this.errorMessage.set('Failed to save your answers. Please try again.');
-        this.isGenerating.set(false);
-      },
-    });
+    this.genFlowService
+      .updateFlow(f.id, {
+        current_step: this.currentStep(),
+        answers: this.answers(),
+        image_style: this.persistedImageStyle(),
+        ...(refIdForGen ? { reference_image_id: refIdForGen } : {}),
+      })
+      .subscribe({
+        next: () => {
+          this.genFlowService.completeFlow(f.id).subscribe({
+            next: enqueued => {
+              this.pollGenerationJob(f.id, enqueued.job_id);
+            },
+            error: err => {
+              if (err?.status === 409 && err?.error?.active?.job_id) {
+                this.pollGenerationJob(f.id, err.error.active.job_id);
+                return;
+              }
+              console.error('Generation failed:', err);
+              this.errorMessage.set('AI generation failed. Please try again.');
+              this.isGenerating.set(false);
+            },
+          });
+        },
+        error: err => {
+          console.error('Failed to save before generation:', err);
+          this.errorMessage.set('Failed to save your answers. Please try again.');
+          this.isGenerating.set(false);
+        },
+      });
   }
 
   nextName(): void {
     const names = this.generatedNames();
     if (names.length === 0) return;
     this.isManualNameMode.set(false);
-    this.selectedNameIndex.update((i) => (i + 1) % names.length);
+    this.selectedNameIndex.update(i => (i + 1) % names.length);
   }
 
   prevName(): void {
     const names = this.generatedNames();
     if (names.length === 0) return;
     this.isManualNameMode.set(false);
-    this.selectedNameIndex.update((i) => (i - 1 + names.length) % names.length);
+    this.selectedNameIndex.update(i => (i - 1 + names.length) % names.length);
   }
 
   toggleManualNameMode(): void {
@@ -426,10 +454,10 @@ export class PersonalityGenerateComponent implements OnInit {
     this.resetPortraitJob();
 
     this.genFlowService.regenerateFlow(f.id).subscribe({
-      next: (enqueued) => {
+      next: enqueued => {
         this.pollGenerationJob(f.id, enqueued.job_id);
       },
-      error: (err) => {
+      error: err => {
         if (err?.status === 409 && err?.error?.active?.job_id) {
           this.pollGenerationJob(f.id, err.error.active.job_id);
           return;
@@ -457,7 +485,7 @@ export class PersonalityGenerateComponent implements OnInit {
     }
 
     this.genFlowService.acceptFlow(f.id, acceptReq).subscribe({
-      next: async (personality) => {
+      next: async personality => {
         try {
           const chat = await firstValueFrom(
             this.chatService.createChat({
@@ -488,7 +516,7 @@ export class PersonalityGenerateComponent implements OnInit {
           await this.router.navigate(['/personality', personality.id]);
         }
       },
-      error: async (err) => {
+      error: async err => {
         console.error('Accept failed:', err);
         this.isAccepting.set(false);
         try {
@@ -527,7 +555,7 @@ export class PersonalityGenerateComponent implements OnInit {
     this.errorNeedsBackgroundModel.set(false);
 
     this.genFlowService.resetFlow(f.id).subscribe({
-      next: (resetFlow) => {
+      next: resetFlow => {
         this.flow.set(resetFlow);
         this.currentStep.set(resetFlow.current_step);
         this.answers.set({ ...resetFlow.answers });
@@ -545,7 +573,7 @@ export class PersonalityGenerateComponent implements OnInit {
         this.isSaving.set(false);
         this.isResetting.set(false);
       },
-      error: async (err) => {
+      error: async err => {
         console.error('Reset flow failed:', err);
         this.isResetting.set(false);
         this.errorMessage.set('Failed to reset draft. Please try again.');
@@ -592,7 +620,7 @@ export class PersonalityGenerateComponent implements OnInit {
   }
 
   private hasAtLeastOneAnswer(answers: Record<string, string>): boolean {
-    return Object.values(answers).some((value) => !!value?.trim());
+    return Object.values(answers).some(value => !!value?.trim());
   }
 
   private resetPortraitJob(): void {
@@ -621,16 +649,16 @@ export class PersonalityGenerateComponent implements OnInit {
       .startFlowPortrait(f.id)
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
-      next: enqueued => this.pollPortraitJob(enqueued.job_id),
-      error: err => {
-        if (err?.status === 409 && err?.error?.active?.job_id) {
-          this.pollPortraitJob(err.error.active.job_id);
-          return;
-        }
-        this.portraitGenerating.set(false);
-        this.portraitJobStarted = false;
-      },
-    });
+        next: enqueued => this.pollPortraitJob(enqueued.job_id),
+        error: err => {
+          if (err?.status === 409 && err?.error?.active?.job_id) {
+            this.pollPortraitJob(err.error.active.job_id);
+            return;
+          }
+          this.portraitGenerating.set(false);
+          this.portraitJobStarted = false;
+        },
+      });
   }
 
   private resumeGenerationPolling(flowId: string): void {
@@ -638,7 +666,7 @@ export class PersonalityGenerateComponent implements OnInit {
       .getActiveGenerationJob(flowId)
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
-        next: (active) => {
+        next: active => {
           if (active?.job_type === 'personality_generation') {
             this.pollGenerationJob(flowId, active.job_id);
           }
@@ -655,14 +683,15 @@ export class PersonalityGenerateComponent implements OnInit {
       .pollUntilTerminal(jobId)
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
-        next: (job) => {
+        next: job => {
           if (job.status === 'complete') {
             this.refreshFlowAfterGeneration(flowId);
           } else if (job.status === 'failed') {
             this.isGenerating.set(false);
             const accountsChoose = this.providerKeys.accountsSupplyKeys();
             this.errorMessage.set(
-              utilityRoleUnavailableMessage(job.error_code, 'personality', accountsChoose) ?? (job.error || 'AI generation failed. Please try again.'),
+              utilityRoleUnavailableMessage(job.error_code, 'personality', accountsChoose) ??
+                (job.error || 'AI generation failed. Please try again.'),
             );
             this.errorNeedsKey.set(job.error_code === 'provider_not_configured' && accountsChoose);
             this.errorNeedsBackgroundModel.set(
@@ -679,7 +708,7 @@ export class PersonalityGenerateComponent implements OnInit {
 
   private refreshFlowAfterGeneration(flowId: string): void {
     this.genFlowService.getFlow(flowId).subscribe({
-      next: (updated) => {
+      next: updated => {
         this.flow.set(updated);
         this.currentStep.set(updated.current_step);
         this.answers.set({ ...updated.answers });
@@ -690,7 +719,7 @@ export class PersonalityGenerateComponent implements OnInit {
         this.resetPortraitJob();
         this.maybeStartPortrait();
       },
-      error: (err) => {
+      error: err => {
         console.error('Failed to refresh generated flow:', err);
         this.errorMessage.set('Generation finished, but we could not load the result. Please refresh.');
         this.isGenerating.set(false);
@@ -703,18 +732,18 @@ export class PersonalityGenerateComponent implements OnInit {
       .pollUntilTerminal(jobId)
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
-      next: job => {
-        if (job.status === 'complete' && job.result_id) {
-          this.coverImageId.set(job.result_id);
+        next: job => {
+          if (job.status === 'complete' && job.result_id) {
+            this.coverImageId.set(job.result_id);
+            this.portraitGenerating.set(false);
+          } else if (job.status === 'failed') {
+            this.portraitGenerating.set(false);
+          }
+        },
+        error: () => {
           this.portraitGenerating.set(false);
-        } else if (job.status === 'failed') {
-          this.portraitGenerating.set(false);
-        }
-      },
-      error: () => {
-        this.portraitGenerating.set(false);
-      },
-    });
+        },
+      });
   }
 
   selectImageStyle(value: string): void {
@@ -790,34 +819,39 @@ export class PersonalityGenerateComponent implements OnInit {
     if (!f) return;
 
     this.imageUploadLoading.set(true);
-    this.imageGallery.importImage(file, { title: 'Personality reference image' })
+    this.imageGallery
+      .importImage(file, { title: 'Personality reference image' })
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
-        next: (att) => {
+        next: att => {
           this.referenceImageId.set(att.id);
           this.coverImageId.set(att.id);
           this.imageUploadLoading.set(false);
           // Persist to backend; rollback UI signals if the save fails.
-          this.genFlowService.updateFlow(f.id, {
-            current_step: this.currentStep(),
-            answers: this.answers(),
-            image_style: this.persistedImageStyle(),
-            reference_image_id: att.id,
-          }).subscribe({
-            error: async (err) => {
-              console.error('Failed to save reference image:', err);
-              this.referenceImageId.set(null);
-              this.coverImageId.set(null);
-              try {
-                await this.confirmationService.alert({
-                  message: 'Failed to save reference image. Please try again.',
-                  type: 'danger',
-                });
-              } catch { /* ignore */ }
-            },
-          });
+          this.genFlowService
+            .updateFlow(f.id, {
+              current_step: this.currentStep(),
+              answers: this.answers(),
+              image_style: this.persistedImageStyle(),
+              reference_image_id: att.id,
+            })
+            .subscribe({
+              error: async err => {
+                console.error('Failed to save reference image:', err);
+                this.referenceImageId.set(null);
+                this.coverImageId.set(null);
+                try {
+                  await this.confirmationService.alert({
+                    message: 'Failed to save reference image. Please try again.',
+                    type: 'danger',
+                  });
+                } catch {
+                  /* ignore */
+                }
+              },
+            });
         },
-        error: (err) => {
+        error: err => {
           console.error('Failed to upload reference image:', err);
           this.imageUploadLoading.set(false);
         },
@@ -832,23 +866,27 @@ export class PersonalityGenerateComponent implements OnInit {
     this.referenceImageId.set(null);
     this.coverImageId.set(null);
     if (f) {
-      this.genFlowService.updateFlow(f.id, {
-        current_step: this.currentStep(),
-        answers: this.answers(),
-        image_style: this.persistedImageStyle(),
-      }).subscribe({
-        error: async (err) => {
-          console.error('Failed to clear reference image:', err);
-          this.referenceImageId.set(prevRefId);
-          this.coverImageId.set(prevCoverId);
-          try {
-            await this.confirmationService.alert({
-              message: 'Failed to remove reference image. Please try again.',
-              type: 'danger',
-            });
-          } catch { /* ignore */ }
-        },
-      });
+      this.genFlowService
+        .updateFlow(f.id, {
+          current_step: this.currentStep(),
+          answers: this.answers(),
+          image_style: this.persistedImageStyle(),
+        })
+        .subscribe({
+          error: async err => {
+            console.error('Failed to clear reference image:', err);
+            this.referenceImageId.set(prevRefId);
+            this.coverImageId.set(prevCoverId);
+            try {
+              await this.confirmationService.alert({
+                message: 'Failed to remove reference image. Please try again.',
+                type: 'danger',
+              });
+            } catch {
+              /* ignore */
+            }
+          },
+        });
     }
   }
 
@@ -869,6 +907,6 @@ export class PersonalityGenerateComponent implements OnInit {
     const aKeys = Object.keys(aNorm);
     const bKeys = Object.keys(bNorm);
     if (aKeys.length !== bKeys.length) return false;
-    return aKeys.every((key) => aNorm[key] === bNorm[key]);
+    return aKeys.every(key => aNorm[key] === bNorm[key]);
   }
 }

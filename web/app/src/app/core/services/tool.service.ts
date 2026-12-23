@@ -1,5 +1,5 @@
 import { Injectable, inject } from '@angular/core';
-import { HttpClient } from '@angular/common/http';
+import { HttpClient, HttpParams } from '@angular/common/http';
 import { Observable } from 'rxjs';
 import { environment } from '@environments/environment';
 
@@ -13,13 +13,14 @@ export interface ToolMeta {
 }
 
 @Injectable({
-  providedIn: 'root'
+  providedIn: 'root',
 })
 export class ToolService {
   private http = inject(HttpClient);
   private apiUrl = `${environment.apiUrl}/tools`;
 
-  listTools(): Observable<ToolMeta[]> {
-    return this.http.get<ToolMeta[]>(this.apiUrl);
+  /** The tools a thread can switch off. With a chat id, also those only some threads have (posting to a connected channel). */
+  listTools(chatId?: string): Observable<ToolMeta[]> {
+    return this.http.get<ToolMeta[]>(this.apiUrl, chatId ? { params: new HttpParams().set('chat_id', chatId) } : {});
   }
 }

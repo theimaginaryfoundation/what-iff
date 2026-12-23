@@ -23,4 +23,5 @@ const (
 	ExtractionEntryIntent   = modeltypes.ExtractionEntryIntent
 	ExtractionEntrySkip     = modeltypes.ExtractionEntrySkip
 	ExtractionEntryNote     = modeltypes.ExtractionEntryNote
+	ExtractionEntryPage     = modeltypes.ExtractionEntryPage
 )

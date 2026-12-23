@@ -16,13 +16,25 @@ import { parseThemeColors } from '../../xlsx/xlsx-theme';
 import { FakeSheetGrid } from '../fake-sheet-grid.spec-helper';
 import { GridValue } from '../sheet-grid';
 import { ChartSession } from './chart-session';
-import { C, ChartSpec, chartDataFor, chartSpecFromXml, formatChartRef, liveSeries, parseChartRef, sameAsCached, seriesRef, specFromSelection } from './chart-spec';
+import {
+  C,
+  ChartSpec,
+  chartDataFor,
+  chartSpecFromXml,
+  formatChartRef,
+  liveSeries,
+  parseChartRef,
+  sameAsCached,
+  seriesRef,
+  specFromSelection,
+} from './chart-spec';
 import { FakeSheetDrawings } from './fake-sheet-drawings.spec-helper';
 import { SheetChartsPanelComponent } from './sheet-charts-panel.component';
 
 const R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
 const OUT_DIR = process.env['CHARTS_OUT_DIR'];
-const rels = (entries: string) => `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${entries}</Relationships>`;
+const rels = (entries: string) =>
+  `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${entries}</Relationships>`;
 const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M/wHwAEBgIApD5fRAAAAABJRU5ErkJggg==';
 
 const CHART_XML = (kind = 'barChart', extra = '') =>
@@ -56,18 +68,38 @@ async function workbookBytes(chartXml = CHART_XML()): Promise<ArrayBuffer> {
   const text = (p: string) => zip.file(p)!.async('string');
   zip.file('xl/charts/chart1.xml', chartXml);
   zip.file('xl/charts/style1.xml', '<cs:chartStyle xmlns:cs="http://schemas.microsoft.com/office/drawing/2012/chartStyle" id="201"/>');
-  zip.file('xl/charts/_rels/chart1.xml.rels', rels('<Relationship Id="rId1" Type="http://schemas.microsoft.com/office/2011/relationships/chartStyle" Target="style1.xml"/>'));
+  zip.file(
+    'xl/charts/_rels/chart1.xml.rels',
+    rels('<Relationship Id="rId1" Type="http://schemas.microsoft.com/office/2011/relationships/chartStyle" Target="style1.xml"/>'),
+  );
   zip.file('xl/media/image1.png', PNG, { base64: true });
   zip.file(
     'xl/drawings/drawing1.xml',
     `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="${R}">` +
-      ANCHOR(4, `<xdr:graphicFrame macro=""><xdr:nvGraphicFramePr><xdr:cNvPr id="2" name="Chart 1"/><xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr><xdr:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/></xdr:xfrm><a:graphic><a:graphicData uri="${C}"><c:chart xmlns:c="${C}" r:id="rId1"/></a:graphicData></a:graphic></xdr:graphicFrame>`) +
-      ANCHOR(12, `<xdr:pic><xdr:nvPicPr><xdr:cNvPr id="3" name="Picture 1"/><xdr:cNvPicPr/></xdr:nvPicPr><xdr:blipFill><a:blip r:embed="rId2"/><a:stretch><a:fillRect/></a:stretch></xdr:blipFill><xdr:spPr><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></xdr:spPr></xdr:pic>`) +
-      ANCHOR(20, `<xdr:sp macro="" textlink=""><xdr:nvSpPr><xdr:cNvPr id="4" name="Box"/><xdr:cNvSpPr/></xdr:nvSpPr><xdr:spPr><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></xdr:spPr></xdr:sp>`) +
+      ANCHOR(
+        4,
+        `<xdr:graphicFrame macro=""><xdr:nvGraphicFramePr><xdr:cNvPr id="2" name="Chart 1"/><xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr><xdr:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/></xdr:xfrm><a:graphic><a:graphicData uri="${C}"><c:chart xmlns:c="${C}" r:id="rId1"/></a:graphicData></a:graphic></xdr:graphicFrame>`,
+      ) +
+      ANCHOR(
+        12,
+        `<xdr:pic><xdr:nvPicPr><xdr:cNvPr id="3" name="Picture 1"/><xdr:cNvPicPr/></xdr:nvPicPr><xdr:blipFill><a:blip r:embed="rId2"/><a:stretch><a:fillRect/></a:stretch></xdr:blipFill><xdr:spPr><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></xdr:spPr></xdr:pic>`,
+      ) +
+      ANCHOR(
+        20,
+        `<xdr:sp macro="" textlink=""><xdr:nvSpPr><xdr:cNvPr id="4" name="Box"/><xdr:cNvSpPr/></xdr:nvSpPr><xdr:spPr><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></xdr:spPr></xdr:sp>`,
+      ) +
       `</xdr:wsDr>`,
   );
-  zip.file('xl/drawings/_rels/drawing1.xml.rels', rels(`<Relationship Id="rId1" Type="${R}/chart" Target="../charts/chart1.xml"/><Relationship Id="rId2" Type="${R}/image" Target="../media/image1.png"/>`));
-  zip.file('xl/worksheets/sheet1.xml', (await text('xl/worksheets/sheet1.xml')).replace('</worksheet>', '<drawing r:id="rId1"/></worksheet>'));
+  zip.file(
+    'xl/drawings/_rels/drawing1.xml.rels',
+    rels(
+      `<Relationship Id="rId1" Type="${R}/chart" Target="../charts/chart1.xml"/><Relationship Id="rId2" Type="${R}/image" Target="../media/image1.png"/>`,
+    ),
+  );
+  zip.file(
+    'xl/worksheets/sheet1.xml',
+    (await text('xl/worksheets/sheet1.xml')).replace('</worksheet>', '<drawing r:id="rId1"/></worksheet>'),
+  );
   zip.file('xl/worksheets/_rels/sheet1.xml.rels', rels(`<Relationship Id="rId1" Type="${R}/drawing" Target="../drawings/drawing1.xml"/>`));
   zip.file(
     '[Content_Types].xml',
@@ -95,14 +127,22 @@ async function open(bytes: ArrayBuffer): Promise<Opened> {
   for (const id of workbook.sheetOrder) {
     const sheet = workbook.sheets[id];
     const rows: GridValue[][] = [];
-    for (const [r, row] of Object.entries(sheet.cellData)) for (const [c, cell] of Object.entries(row ?? {})) (rows[Number(r)] ??= [])[Number(c)] = (cell?.v ?? null) as GridValue;
+    for (const [r, row] of Object.entries(sheet.cellData))
+      for (const [c, cell] of Object.entries(row ?? {})) (rows[Number(r)] ??= [])[Number(c)] = (cell?.v ?? null) as GridValue;
     sheets[sheet.name] = rows;
   }
   const grid = new FakeSheetGrid(sheets);
   const drawings = new FakeSheetDrawings(workbook);
   const theme = parseThemeColors(preserved!.extras?.themes?.['theme1']);
   const edited = vi.fn();
-  const session = new ChartSession(chartSpecsFromPreserved(preserved!, workbook, theme), drawingBaseline(workbook), grid, drawings, theme, edited);
+  const session = new ChartSession(
+    chartSpecsFromPreserved(preserved!, workbook, theme),
+    drawingBaseline(workbook),
+    grid,
+    drawings,
+    theme,
+    edited,
+  );
   session.start();
   return { workbook, preserved: preserved!, grid, drawings, session, edited };
 }
@@ -148,7 +188,8 @@ describe('chart references', () => {
   it('reads plain ranges, quoted names and absolute refs, and nothing else', () => {
     expect(parseChartRef('Sheet1!$A$2:$A$4')).toEqual({ sheet: 'Sheet1', range: { startRow: 1, startColumn: 0, endRow: 3, endColumn: 0 } });
     expect(parseChartRef("'My ''Data'!B1")).toEqual({ sheet: "My 'Data", range: { startRow: 0, startColumn: 1, endRow: 0, endColumn: 1 } });
-    for (const unread of ['[1]Sheet1!$A$1', "'[1]Sheet 1'!$A$1", 'MyName', '(Sheet1!$A$1,Sheet1!$B$1)', 'Sheet1!$A:$A']) expect(parseChartRef(unread), unread).toBeNull();
+    for (const unread of ['[1]Sheet1!$A$1', "'[1]Sheet 1'!$A$1", 'MyName', '(Sheet1!$A$1,Sheet1!$B$1)', 'Sheet1!$A:$A'])
+      expect(parseChartRef(unread), unread).toBeNull();
   });
 
   it('writes them back as Excel does', () => {
@@ -158,7 +199,14 @@ describe('chart references', () => {
 });
 
 describe('chartSpecFromXml', () => {
-  const ctx = { id: 'c', sheet: 'S', name: 'Chart', sourcePath: 'p', anchor: { from: { col: 0, colOff: 0, row: 0, rowOff: 0 }, to: { col: 1, colOff: 0, row: 1, rowOff: 0 } }, theme: parseThemeColors(undefined) };
+  const ctx = {
+    id: 'c',
+    sheet: 'S',
+    name: 'Chart',
+    sourcePath: 'p',
+    anchor: { from: { col: 0, colOff: 0, row: 0, rowOff: 0 }, to: { col: 1, colOff: 0, row: 1, rowOff: 0 } },
+    theme: parseThemeColors(undefined),
+  };
 
   it('reads what the panel edits', () => {
     const spec = chartSpecFromXml(parseXml(CHART_XML()), ctx)!;
@@ -171,7 +219,10 @@ describe('chartSpecFromXml', () => {
 
   it('marks what stays as it is', () => {
     expect(chartSpecFromXml(parseXml(CHART_XML().replace(/barChart/g, 'bar3DChart')), ctx)?.editable).toBe(false);
-    const combo = CHART_XML().replace('</c:barChart>', '</c:barChart><c:lineChart><c:grouping val="standard"/><c:ser><c:idx val="1"/><c:order val="1"/></c:ser></c:lineChart>');
+    const combo = CHART_XML().replace(
+      '</c:barChart>',
+      '</c:barChart><c:lineChart><c:grouping val="standard"/><c:ser><c:idx val="1"/><c:order val="1"/></c:ser></c:lineChart>',
+    );
     expect(chartSpecFromXml(parseXml(combo), ctx)?.editable).toBe(false);
     expect(chartSpecFromXml(parseXml(CHART_XML().replace(/barChart/g, 'bubbleChart')), ctx)?.editable).toBe(false);
     const trend = chartSpecFromXml(parseXml(CHART_XML('barChart', '<c:trendline><c:trendlineType val="linear"/></c:trendline>')), ctx)!;
@@ -181,7 +232,13 @@ describe('chartSpecFromXml', () => {
 });
 
 describe('specFromSelection', () => {
-  const grid = new FakeSheetGrid({ S: [['Region', 'Qty', 'Cost'], ['North', 10, 3], ['South', 25, 7]] });
+  const grid = new FakeSheetGrid({
+    S: [
+      ['Region', 'Qty', 'Cost'],
+      ['North', 10, 3],
+      ['South', 25, 7],
+    ],
+  });
 
   it('takes headers from the first row and labels from the first column', () => {
     const spec = specFromSelection('c', grid, 'S', { startRow: 0, startColumn: 0, endRow: 2, endColumn: 2 }, 'Chart')!;
@@ -211,7 +268,10 @@ describe('live data', () => {
 
   it('stacks and normalises what the renderer draws', async () => {
     const o = await open(await workbookBytes());
-    const live = [{ name: 'a', labels: ['x'], values: [1], numericLabels: false }, { name: 'b', labels: ['x'], values: [3], numericLabels: false }];
+    const live = [
+      { name: 'a', labels: ['x'], values: [1], numericLabels: false },
+      { name: 'b', labels: ['x'], values: [3], numericLabels: false },
+    ];
     const base = { ...firstSpec(o), series: [firstSpec(o).series[0], firstSpec(o).series[0]] };
     expect(chartDataFor({ ...base, grouping: 'percentStacked' }, live).series.map(s => s.values)).toEqual([[25], [75]]);
     expect(chartDataFor({ ...base, kind: 'line', grouping: 'stacked' }, live).series.map(s => s.values)).toEqual([[1], [4]]);
@@ -276,7 +336,9 @@ describe('saving charts', () => {
       title: 'New title',
       legend: 'b',
       valueAxisTitle: 'Units',
-      series: [{ ...s.series[0], values: seriesRef({ sheet: 'My Data', range: { startRow: 1, startColumn: 2, endRow: 3, endColumn: 2 } }) }],
+      series: [
+        { ...s.series[0], values: seriesRef({ sheet: 'My Data', range: { startRow: 1, startColumn: 2, endRow: 3, endColumn: 2 } }) },
+      ],
     }));
     expect(o.edited).toHaveBeenCalled();
     const zip = await save(o, 'edited.xlsx');
@@ -303,7 +365,8 @@ describe('saving charts', () => {
     const o = await open(await workbookBytes());
     const id = firstSpec(o).id;
     const read = async (name: string) => parseXml(await partText(await save(o, name), 'xl/charts/chart1.xml'));
-    const names = (doc: Document, local: string) => Array.from(doc.getElementsByTagNameNS(C, local)[0].childNodes).map(n => (n as Element).localName);
+    const names = (doc: Document, local: string) =>
+      Array.from(doc.getElementsByTagNameNS(C, local)[0].childNodes).map(n => (n as Element).localName);
 
     o.session.update(id, s => ({ ...s, kind: 'line', grouping: 'stacked' }));
     let doc = await read('line.xlsx');
@@ -336,7 +399,14 @@ describe('saving charts', () => {
       ...s,
       series: [
         { ...s.series[0], color: '#112233' },
-        { ...s.series[0], sourceIndex: null, nameRef: null, nameLiteral: 'Cost', values: seriesRef({ sheet: 'My Data', range: { startRow: 1, startColumn: 2, endRow: 3, endColumn: 2 } }), color: null },
+        {
+          ...s.series[0],
+          sourceIndex: null,
+          nameRef: null,
+          nameLiteral: 'Cost',
+          values: seriesRef({ sheet: 'My Data', range: { startRow: 1, startColumn: 2, endRow: 3, endColumn: 2 } }),
+          color: null,
+        },
       ],
     }));
     let doc = parseXml(await partText(await save(o), 'xl/charts/chart1.xml'));
@@ -391,7 +461,11 @@ describe('saving charts', () => {
   it('adds a chart beside the pictures of a sheet that had no kept drawing', async () => {
     const wb = new ExcelJS.Workbook();
     const ws = wb.addWorksheet('Pics');
-    ws.addRows([['Item', 'Value'], ['A', 1], ['B', 2]]);
+    ws.addRows([
+      ['Item', 'Value'],
+      ['A', 1],
+      ['B', 2],
+    ]);
     ws.addImage(wb.addImage({ base64: PNG, extension: 'png' }), { tl: { col: 5, row: 5 }, ext: { width: 40, height: 40 } } as never);
     const o = await open((await wb.xlsx.writeBuffer()) as ArrayBuffer);
     o.grid.chosen = { sheet: 'Pics', range: { startRow: 0, startColumn: 0, endRow: 2, endColumn: 1 } };
@@ -459,7 +533,13 @@ describe('saving charts', () => {
   });
 
   it('writes a complete chart part for every kind', () => {
-    const grid = new FakeSheetGrid({ S: [['Region', 'Qty'], ['North', 10], ['South', 25]] });
+    const grid = new FakeSheetGrid({
+      S: [
+        ['Region', 'Qty'],
+        ['North', 10],
+        ['South', 25],
+      ],
+    });
     const spec = specFromSelection('c', grid, 'S', { startRow: 0, startColumn: 0, endRow: 2, endColumn: 1 }, 'Chart')!;
     for (const kind of ['column', 'bar', 'line', 'area', 'pie', 'doughnut', 'scatter', 'radar'] as const) {
       const titled = { ...spec, kind, title: 'T & co', legend: 'r' as const };
@@ -473,7 +553,10 @@ describe('saving charts', () => {
 
 describe('SheetChartsPanelComponent', () => {
   async function render(o: Opened) {
-    await TestBed.configureTestingModule({ imports: [SheetChartsPanelComponent], providers: [provideZonelessChangeDetection()] }).compileComponents();
+    await TestBed.configureTestingModule({
+      imports: [SheetChartsPanelComponent],
+      providers: [provideZonelessChangeDetection()],
+    }).compileComponents();
     const fixture = TestBed.createComponent(SheetChartsPanelComponent);
     fixture.componentRef.setInput('session', o.session);
     fixture.componentRef.setInput('grid', o.grid);
@@ -482,7 +565,11 @@ describe('SheetChartsPanelComponent', () => {
     return fixture;
   }
 
-  const change = async (fixture: { detectChanges(): void; whenStable(): Promise<unknown> }, el: HTMLInputElement | HTMLSelectElement, value: string) => {
+  const change = async (
+    fixture: { detectChanges(): void; whenStable(): Promise<unknown> },
+    el: HTMLInputElement | HTMLSelectElement,
+    value: string,
+  ) => {
     el.value = value;
     el.dispatchEvent(new Event('change'));
     fixture.detectChanges();
@@ -498,7 +585,9 @@ describe('SheetChartsPanelComponent', () => {
     (root.querySelector('.charts-panel__item') as HTMLButtonElement).click();
     fixture.detectChanges();
     await fixture.whenStable();
-    const fields = root.querySelectorAll<HTMLInputElement | HTMLSelectElement>('.charts-panel__field input[type=text], .charts-panel__field select');
+    const fields = root.querySelectorAll<HTMLInputElement | HTMLSelectElement>(
+      '.charts-panel__field input[type=text], .charts-panel__field select',
+    );
     await change(fixture, fields[0], 'Renamed');
     expect(firstSpec(o).title).toBe('Renamed');
     await change(fixture, root.querySelectorAll('select')[0] as HTMLSelectElement, 'line');

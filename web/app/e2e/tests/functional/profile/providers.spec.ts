@@ -101,7 +101,7 @@ test.describe('first run without a provider', () => {
   });
 });
 
-test('an account adds a server on this computer, renames it, and removes OpenAI', { tag: ['@mock-only', '@mutates-account'] }, async ({ page, apiClient, authenticatedPage, testUser }, testInfo) => {
+test('an account adds a server on this computer, renames it, and removes OpenAI, then the server', { tag: ['@mock-only', '@mutates-account'] }, async ({ page, apiClient, authenticatedPage, testUser }, testInfo) => {
   expect(await getProviderAccess(apiClient)).toMatchObject({ keys_from: 'account', providers: ['openai'] });
   const prompt = new ProviderKeyPrompt(authenticatedPage);
   const providers = new ProvidersTab(authenticatedPage);
@@ -141,9 +141,20 @@ test('an account adds a server on this computer, renames it, and removes OpenAI'
     await expect(providers.connectOpenAIButton).toBeVisible();
   });
 
-  // With no OpenAI key left, closing settings brings the first-run prompt back.
+  // Desk Ollama is still the account's provider (#657), so closing settings does not ask for a key.
   await settings.close();
-  await expect(prompt.root).toBeVisible();
+  expect(await getProviderAccess(apiClient)).toMatchObject({ providers: [], connections: 1 });
+  await expect(prompt.root).toBeHidden();
+
+  await test.step('remove Desk Ollama too, and the first-run prompt asks for a key again', async () => {
+    await settings.open();
+    await providers.tab.click();
+    await providers.row('ollama').getByRole('button', { name: 'Remove' }).click();
+    await authenticatedPage.getByRole('dialog').filter({ hasText: 'Remove Desk Ollama?' }).getByRole('button', { name: 'Remove' }).click();
+    await expect(providers.row('ollama')).toHaveCount(0);
+    await settings.close();
+    await expect(prompt.root).toBeVisible();
+  });
 
   await attachCoverage(page, testInfo);
 });

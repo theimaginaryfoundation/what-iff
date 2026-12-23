@@ -1,9 +1,9 @@
-
 import { ChangeDetectionStrategy, Component, OnDestroy, OnInit, computed, inject, signal } from '@angular/core';
 import { Router } from '@angular/router';
 
 import { ConfirmationService } from '../../core/services/confirmation.service';
-import { JobViewService, JobViewFilters } from '../../core/services/job-view.service';
+import { JOB_STATUSES, JobViewService, JobViewFilters } from '../../core/services/job-view.service';
+import { statusLabel } from './helpers/job-status.helpers';
 import { toJobCardVm } from './helpers/job-vm.helpers';
 import { JobFilterBarComponent } from './components/job-filter-bar.component';
 import { JobCardComponent } from './components/job-card.component';
@@ -30,6 +30,13 @@ export class JobsPageComponent implements OnInit, OnDestroy {
   readonly currentPage = this.view.currentPage;
   readonly totalPages = this.view.totalPages;
   readonly totalCount = this.view.totalCount;
+  readonly hiddenCount = this.view.hiddenCount;
+  readonly countLabel = computed(() => `${this.totalCount()} ${this.totalCount() === 1 ? 'job' : 'jobs'}`);
+  /** The statuses that are not ticked: "paused or complete". */
+  readonly hiddenLabel = computed(() => {
+    const names = JOB_STATUSES.filter(s => !this.filters().statuses.includes(s)).map(s => statusLabel(s).toLowerCase());
+    return names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} or ${names[names.length - 1]}`;
+  });
   readonly runningNowIds = this.view.runningNowIds;
   /** Why the last "Run now" from this page failed; shown above the cards. */
   readonly runNowError = signal<string | null>(null);
@@ -53,6 +60,10 @@ export class JobsPageComponent implements OnInit, OnDestroy {
     this.view.setFilters(partial);
   }
 
+  showAllStatuses(): void {
+    this.view.setFilters({ statuses: JOB_STATUSES });
+  }
+
   onClearFilters(): void {
     this.view.clearFilters();
   }
@@ -73,9 +84,7 @@ export class JobsPageComponent implements OnInit, OnDestroy {
     if (!confirmed) return;
 
     this.view.updateStatus(event.id, event.nextStatus).subscribe({
-      next: updated => {
-        this.jobs.update(current => current.map(job => (job.id === updated.id ? updated : job)));
-      },
+      next: updated => this.view.replaceJobs([updated]),
     });
   }
 

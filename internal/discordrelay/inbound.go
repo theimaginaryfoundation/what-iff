@@ -21,6 +21,19 @@ func (s *Service) runInbound(ctx context.Context, batch []inboundWork) {
 	newest := batch[len(batch)-1]
 	log := s.Logger.With(zap.String("binding_id", newest.target.Binding.ID.String()), zap.String("discord_message_id", newest.msg.ID),
 		zap.Int("batch", len(batch)))
+	// Tags dropped before the prompt is fixed (below) are no longer queued: an edit or a
+	// redelivery may enqueue them again. Those taken are kept (forgetTagged). Only on a return
+	// before then: after it, the turn runs for minutes, and a dropped tag may be queued again.
+	batchIDs := make([]string, len(batch))
+	for i, w := range batch {
+		batchIDs[i] = w.msg.ID
+	}
+	sealed := false
+	defer func() {
+		if !sealed {
+			s.edits.forgetTagged(newest.target.Bot.ID, batchIDs...)
+		}
+	}()
 
 	// The tags may have waited behind a running turn for minutes; re-check against the
 	// binding and thread as they are now, and act on that state from here on. A binding
@@ -36,8 +49,11 @@ func (s *Service) runInbound(ctx context.Context, batch []inboundWork) {
 
 	msgs := make([]InboundMessage, 0, len(batch))
 	for _, w := range batch {
-		if (w.msg.AuthorIsBot && !b.AnswerAgents) || !Allowed(w.msg.AuthorID, b.AllowUserIDs, b.DenyUserIDs) {
+		if (w.msg.AuthorIsBot && !b.AnswerAgents) || (w.reason == TriggerName && !b.AnswerName) || !Allowed(w.msg.AuthorID, b.AllowUserIDs, b.DenyUserIDs) {
 			continue
+		}
+		if s.edits.dropped(newest.target.Bot.ID, w.msg.ID) {
+			continue // deleted in Discord while it waited, or its tag edited out
 		}
 		msgs = append(msgs, w.msg)
 	}
@@ -72,7 +88,53 @@ func (s *Service) runInbound(ctx context.Context, batch []inboundWork) {
 		}
 		tags = append(tags, recorded{msg: msg, link: link})
 	}
+
+	// Files first: downloading them can take a while, and an edit or delete meanwhile still
+	// changes the tag.
+	type ingested struct {
+		attachments []*models.FileAttachment
+		notes       []string
+	}
+	files := make([]ingested, len(tags))
+	attached := 0
+	for i, tag := range tags {
+		if s.edits.dropped(bot.ID, tag.msg.ID) {
+			continue // deleted or untagged meanwhile: its files are not saved (seal drops it)
+		}
+		atts, notes := s.ingestInbound(ctx, bot.OwnerID, b.ChatID, tag.msg, MaxInboundAttachments-attached)
+		files[i] = ingested{attachments: atts, notes: notes}
+		attached += len(atts)
+	}
+	// Then the tags as they now read and the chat's waiting notes, in one step (edits.go): from
+	// here on a change to them becomes a note for the next turn instead.
+	msgs = make([]InboundMessage, len(tags))
+	for i, tag := range tags {
+		msgs[i] = tag.msg
+	}
+	current, gone, notes := s.edits.seal(bot.ID, b.ChatID, msgs)
+	s.edits.forgetTagged(bot.ID, batchIDs...)
+	sealed = true
+	var (
+		kept        []recorded
+		lines       []string
+		attachments []*models.FileAttachment
+	)
+	for i, tag := range tags {
+		if gone[i] {
+			_ = s.Store.DeleteDiscordLink(ctx, tag.link.ID) // deleted in Discord while it waited
+			continue
+		}
+		kept = append(kept, recorded{msg: current[i], link: tag.link})
+		attachments = append(attachments, files[i].attachments...)
+		line := PromptText(current[i], bot.BotUserID, b.ChannelName)
+		if len(files[i].notes) > 0 {
+			line += "\n" + strings.Join(files[i].notes, "\n")
+		}
+		lines = append(lines, line)
+	}
+	tags = kept
 	if len(tags) == 0 {
+		s.edits.putBackNotes(b.ChatID, notes)
 		return
 	}
 	last := tags[len(tags)-1].msg
@@ -86,20 +148,8 @@ func (s *Service) runInbound(ctx context.Context, batch []inboundWork) {
 		}
 	}
 
-	var (
-		lines       []string
-		attachments []*models.FileAttachment
-	)
-	for _, tag := range tags {
-		atts, notes := s.ingestInbound(ctx, bot.OwnerID, b.ChatID, tag.msg, MaxInboundAttachments-len(attachments))
-		attachments = append(attachments, atts...)
-		line := PromptText(tag.msg, bot.BotUserID, b.ChannelName)
-		if len(notes) > 0 {
-			line += "\n" + strings.Join(notes, "\n")
-		}
-		lines = append(lines, line)
-	}
-	prompt := relaykit.BatchPrompt(lines)
+	// Edits and deletes of messages already in the thread, since its last turn, go first.
+	prompt := withNotes(notes, relaykit.BatchPrompt(lines))
 	if hint := s.guard.Hint(turnDepth); hint != "" {
 		prompt += "\n" + hint
 	}
@@ -118,9 +168,13 @@ func (s *Service) runInbound(ctx context.Context, batch []inboundWork) {
 	})
 	if err != nil {
 		log.Warn("discord relay: start turn", zap.Error(err))
-		for _, tag := range tags {
+		ids := make([]string, len(tags))
+		for i, tag := range tags {
 			_ = s.Store.DeleteDiscordLink(ctx, tag.link.ID)
+			ids[i] = tag.msg.ID
 		}
+		s.edits.putBackNotes(b.ChatID, notes)
+		s.edits.unseal(bot.ID, b.ChatID, ids)
 		if asker != nil {
 			s.notice(ctx, bot.Token, asker.ChannelID, asker.ID, NoticeFailed)
 		}

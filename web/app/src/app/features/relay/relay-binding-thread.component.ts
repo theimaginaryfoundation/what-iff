@@ -1,37 +1,46 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input, output, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { firstValueFrom } from 'rxjs';
+import { Observable, firstValueFrom } from 'rxjs';
 
 import { Chat, isSandboxed } from '../../core/models/chat.model';
 import { ChatService } from '../../core/services/chat.service';
 import { apiErrorMessage } from '../../core/utils/api-error.helpers';
-import {
-  DiscordBinding,
-  DiscordService,
-  UNRESTRICTED_WARNING,
-  UpdateDiscordBindingRequest,
-  needsRelayAcknowledgement,
-} from './discord.service';
+import { needsRelayAcknowledgement } from '../discord/discord.service';
 import { CheckboxComponent } from '../../shared/ui/checkbox/checkbox.component';
 
+/** The update a move sends: the binding's new thread, and the acknowledgement one that is not sandboxed needs. */
+export interface RelayThreadMove {
+  chat_id: string;
+  allow_unrestricted?: boolean;
+}
+
 /**
- * Moves a channel binding to another relay thread: a new sandboxed thread (the default, and the
- * way back into a sandbox once a thread has left one, since a thread cannot be sandboxed later),
- * or one of the persona's existing threads, with the acknowledgement a thread that is not
- * sandboxed needs. The binding's thread is the only setting the Discord tab cannot otherwise
- * change after connecting.
+ * Moves a relay channel binding (Discord, Slack or Buzz) to another relay thread: a new sandboxed
+ * thread (the default, and the way back into a sandbox once a thread has left one, since a thread
+ * cannot be sandboxed later), or one of the persona's existing threads, with the acknowledgement a
+ * thread that is not sandboxed needs. It is also the way out of a broken binding whose thread was
+ * deleted: the server reactivates a binding it moves. The binding's thread is the only setting the
+ * relay tabs cannot otherwise change after connecting.
  */
 @Component({
-  selector: 'app-discord-binding-thread',
+  selector: 'app-relay-binding-thread',
   standalone: true,
   imports: [CheckboxComponent, FormsModule],
   template: `
     @if (!open()) {
-      <button type="button" class="text-indigo-600 underline dark:text-indigo-400" (click)="toggle()" data-testid="discord-binding-move">
+      <button
+        type="button"
+        class="text-indigo-600 underline dark:text-indigo-400"
+        (click)="toggle()"
+        [attr.data-testid]="testIdPrefix() + '-move'"
+      >
         Move to another thread
       </button>
     } @else {
-      <div class="mt-2 max-w-xl rounded-lg border border-gray-200 p-3 text-xs dark:border-gray-700" data-testid="discord-binding-move-form">
+      <div
+        class="mt-2 max-w-xl rounded-lg border border-gray-200 p-3 text-xs dark:border-gray-700"
+        [attr.data-testid]="testIdPrefix() + '-move-form'"
+      >
         <label class="block text-gray-600 dark:text-gray-400">
           Relay thread
           <select
@@ -40,7 +49,7 @@ import { CheckboxComponent } from '../../shared/ui/checkbox/checkbox.component';
             (ngModelChange)="pick($event)"
             [disabled]="loading() || saving()"
             aria-label="Relay thread"
-            data-testid="discord-binding-move-select"
+            [attr.data-testid]="testIdPrefix() + '-move-select'"
           >
             <option value="">A new sandboxed thread (recommended)</option>
             @for (t of threads(); track t.id) {
@@ -52,13 +61,13 @@ import { CheckboxComponent } from '../../shared/ui/checkbox/checkbox.component';
           <div
             class="mt-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-amber-900 dark:border-amber-700/60 dark:bg-amber-900/20 dark:text-amber-200"
             role="alert"
-            data-testid="discord-binding-move-warning"
+            [attr.data-testid]="testIdPrefix() + '-move-warning'"
           >
             <p class="font-semibold">That thread is not sandboxed.</p>
-            <p class="mt-1">{{ unrestrictedWarning }}</p>
+            <p class="mt-1">{{ warning() }}</p>
             <label class="mt-2 flex items-start gap-2">
-              <ui-checkbox class="mt-0.5" [ngModel]="ack()" (ngModelChange)="ack.set($event)" testId="discord-binding-move-ack" />
-              <span>I understand: {{ unrestrictedWarning }}</span>
+              <ui-checkbox class="mt-0.5" [ngModel]="ack()" (ngModelChange)="ack.set($event)" [testId]="testIdPrefix() + '-move-ack'" />
+              <span>I understand: {{ warning() }}</span>
             </label>
           </div>
         }
@@ -71,7 +80,7 @@ import { CheckboxComponent } from '../../shared/ui/checkbox/checkbox.component';
             class="rounded-lg bg-indigo-600 px-3 py-1.5 font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
             [disabled]="!canMove() || saving() || loading()"
             (click)="move()"
-            data-testid="discord-binding-move-confirm"
+            [attr.data-testid]="testIdPrefix() + '-move-confirm'"
           >
             {{ saving() ? 'Moving…' : 'Move' }}
           </button>
@@ -92,18 +101,26 @@ import { CheckboxComponent } from '../../shared/ui/checkbox/checkbox.component';
   `,
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
-export class DiscordBindingThreadComponent {
-  private readonly discord = inject(DiscordService);
+export class RelayBindingThreadComponent<T> {
   private readonly chatService = inject(ChatService);
 
-  readonly binding = input.required<DiscordBinding>();
-  /** The bot's persona: the new thread is created for it, and existing threads are listed from it. */
+  readonly bindingId = input.required<string>();
+  /** The thread the binding points at now; it is left out of the choices. */
+  readonly currentChatId = input.required<string>();
+  /** The binding's persona: the new thread is created for it, and existing threads are listed from it. */
   readonly personalityId = input.required<string>();
+  /** The new sandboxed thread's name: the one the server gives a new binding's thread ("Slack · #general"). */
+  readonly newThreadName = input.required<string>();
+  /** What a thread that is not sandboxed exposes, in the relay's own words. */
+  readonly warning = input.required<string>();
+  /** The prefix of every data-testid here ("discord-binding" gives "discord-binding-move"). */
+  readonly testIdPrefix = input.required<string>();
+  /** Sends the move to the relay's binding update route. */
+  readonly save = input.required<(bindingId: string, body: RelayThreadMove) => Observable<T>>();
   /** The binding as the server returned it after the move. */
-  readonly moved = output<DiscordBinding>();
+  readonly moved = output<T>();
 
   readonly isSandboxed = isSandboxed;
-  readonly unrestrictedWarning = UNRESTRICTED_WARNING;
   readonly open = signal(false);
   readonly loading = signal(false);
   readonly saving = signal(false);
@@ -135,7 +152,7 @@ export class DiscordBindingThreadComponent {
     this.loading.set(true);
     try {
       const page = await firstValueFrom(this.chatService.listChatsPage(1, 50, { personality_id: this.personalityId() }));
-      this.threads.set((page.results ?? []).filter(c => c.id !== this.binding().chat_id));
+      this.threads.set((page.results ?? []).filter(c => c.id !== this.currentChatId()));
     } catch (error) {
       this.error.set(apiErrorMessage(error, 'Could not list this persona’s threads.'));
     } finally {
@@ -148,22 +165,18 @@ export class DiscordBindingThreadComponent {
     this.saving.set(true);
     this.error.set(null);
     try {
-      let body: UpdateDiscordBindingRequest;
+      let body: RelayThreadMove;
       if (this.chatId()) {
         body = { chat_id: this.chatId(), ...(this.selectedUnsandboxed() ? { allow_unrestricted: this.ack() } : {}) };
       } else {
-        // The same thread the server would create for a new binding: sandboxed, for the bot's
+        // The same thread the server would create for a new binding: sandboxed, for the
         // persona, named after the channel (the app's create route gives it the sandbox defaults).
         const created = await firstValueFrom(
-          this.chatService.createChat({
-            name: `Discord · #${this.binding().channel_name || this.binding().channel_id}`,
-            personality_id: this.personalityId(),
-            context_scope: 'sandbox',
-          }),
+          this.chatService.createChat({ name: this.newThreadName(), personality_id: this.personalityId(), context_scope: 'sandbox' }),
         );
         body = { chat_id: created.id };
       }
-      const updated = await firstValueFrom(this.discord.updateBinding(this.binding().id, body));
+      const updated = await firstValueFrom(this.save()(this.bindingId(), body));
       this.moved.emit(updated);
       this.open.set(false);
       this.chatId.set('');

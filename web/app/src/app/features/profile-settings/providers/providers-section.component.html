@@ -1,7 +1,7 @@
 <section class="providers" data-testid="providers">
   <p class="providers__intro">
-    The providers WhatIff sends your requests to, billed to your own accounts with them. Keys are stored encrypted
-    and never shown again; only their last four characters are.
+    The providers WhatIff sends your requests to, billed to your own accounts with them. Keys are stored encrypted and never shown again;
+    only their last four characters are.
   </p>
 
   @if (showConvertedNotice()) {
@@ -43,9 +43,7 @@
         <strong>Connect OpenAI to get started</strong>
         <small>WhatIff uses OpenAI for memory, summaries and images, whichever model you chat with.</small>
       </div>
-      <button class="providers__button providers__button--primary" type="button" (click)="add('openai')">
-        Add OpenAI key
-      </button>
+      <button class="providers__button providers__button--primary" type="button" (click)="add('openai')">Add OpenAI key</button>
     </div>
   }
 
@@ -81,7 +79,7 @@
                 <small>No key</small>
               }
               @if (row.models > 0) {
-                <small class="providers__models">· {{ row.models }} {{ row.models === 1 ? 'model' : 'models' }}</small>
+                <small class="providers__models">· {{ row.models }} {{ row.models === 1 ? "model" : "models" }}</small>
               } @else if (needsModels()) {
                 <small class="providers__models providers__models--none">· no models yet</small>
               } @else {
@@ -100,9 +98,7 @@
                 <button class="providers__button" type="button" (click)="chooseModels(row.connection)">Models</button>
               }
               <button class="providers__button" type="button" (click)="edit(row.connection)">Edit</button>
-              <button class="providers__link-button providers__link-button--danger" type="button" (click)="remove(row)">
-                Remove
-              </button>
+              <button class="providers__link-button providers__link-button--danger" type="button" (click)="remove(row)">Remove</button>
             </div>
           </li>
         }

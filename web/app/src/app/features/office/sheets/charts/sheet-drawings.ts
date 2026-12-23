@@ -21,11 +21,15 @@ export interface SheetDrawings {
 export type DrawingRepaint = (drawing: { unitId: string; subUnitId: string; drawingId: string }, source: string) => void;
 
 /** The last column the pictures on a sheet reach, from a snapshot's drawing resource; -1 with none. */
-export function drawingsRightEdge(data: { sheets: Record<string, { id: string; name: string }>; resources: { name: string; data: string }[] }, sheet: string): number {
+export function drawingsRightEdge(
+  data: { sheets: Record<string, { id: string; name: string }>; resources: { name: string; data: string }[] },
+  sheet: string,
+): number {
   const sheetId = Object.values(data.sheets).find(s => s.name === sheet)?.id;
   const raw = data.resources.find(r => r.name === RESOURCE_DRAWINGS)?.data;
   if (!raw || !sheetId) return -1;
-  const drawings = (JSON.parse(raw) as Record<string, { data?: Record<string, { sheetTransform?: { to?: { column?: number } } }> }>)[sheetId]?.data ?? {};
+  const drawings =
+    (JSON.parse(raw) as Record<string, { data?: Record<string, { sheetTransform?: { to?: { column?: number } } }> }>)[sheetId]?.data ?? {};
   return Math.max(-1, ...Object.values(drawings).map(d => d.sheetTransform?.to?.column ?? -1));
 }
 
@@ -76,12 +80,19 @@ export class FacadeSheetDrawings implements SheetDrawings {
   }
 
   ids(sheet: string): string[] {
-    return this.workbook.getSheetByName(sheet)?.getImages().map(i => i.getId()) ?? [];
+    return (
+      this.workbook
+        .getSheetByName(sheet)
+        ?.getImages()
+        .map(i => i.getId()) ?? []
+    );
   }
 
   size(sheet: string, id: string): { width: number; height: number } | null {
     const placement = this.workbook.getSheetByName(sheet)?.getImageById(id)?.getPlacement?.();
-    return placement && typeof placement.width === 'number' && typeof placement.height === 'number' ? { width: placement.width, height: placement.height } : null;
+    return placement && typeof placement.width === 'number' && typeof placement.height === 'number'
+      ? { width: placement.width, height: placement.height }
+      : null;
   }
 
   setSource(sheet: string, id: string, source: string): void {
@@ -90,7 +101,10 @@ export class FacadeSheetDrawings implements SheetDrawings {
     this.repaint?.({ unitId: this.workbook.getId(), subUnitId: target.getSheetId(), drawingId: id }, source);
   }
 
-  async insert(sheet: string, image: { id: string; source: string; column: number; row: number; width: number; height: number }): Promise<void> {
+  async insert(
+    sheet: string,
+    image: { id: string; source: string; column: number; row: number; width: number; height: number },
+  ): Promise<void> {
     const target = this.workbook.getSheetByName(sheet);
     if (!target) return;
     const built = await target

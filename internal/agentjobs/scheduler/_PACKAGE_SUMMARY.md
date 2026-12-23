@@ -35,12 +35,18 @@
 - **Manual runs (`run_now.go`, [ADR 0x053](../../../docs/adr/0x053-manual-job-runs-on-any-instance.md)):** `RunAgentJobNow` works on every instance while the manager is running (`running`, set by `Start` or for the whole of `Run`, leader or follower).
   It does not need the quartz scheduler, which only the leader has; the per-chat turn gate orders it against scheduled runs.
   `ErrSchedulerNotActive` means the manager is not running on this instance (not started, start failed, or stopped).
-  The per-user window is checked before the run is accepted, best effort (runs still executing are not counted, and a count error lets the run through): over it, a `*RunLimitError` (`errors.Is` `ErrRunLimitReached`) carries the limit, the window and, when the datastore can list execution times, `RetryAt`.
+  The per-user window is read before the run is accepted, best effort (it reserves nothing, and a read error lets the run through): over it, a `*RunLimitError` (`errors.Is` `ErrRunLimitReached`) carries the limit, the window and `RetryAt`.
   A manual run that still meets the limit when it executes is skipped with a chat message, never deferred.
 - **One run per job (`run_claim.go`, ADR 0x053):** every run claims its job in the datastore (`ClaimAgentJobRun`) before it loads it, so a job never runs on two instances at once; without the claim the run is skipped (`skipped_overlap`, or `load_failed` when the claim cannot be read).
   The claim is a 5-minute lease renewed every minute while the run executes and released when it ends; `inFlight` remains as the in-process first check.
   `RunAgentJobNow` takes the claim itself before accepting (`acquireAgentJobRunClaim`) and hands it to the run (`executionOptions.claimRelease`); a job already running returns `ErrJobAlreadyRunning`, which the handler answers with 409 `job_already_running`.
-- **Execution window:** 10 runs per user per sliding 30 minutes, counted by `CountRecentSuccessfulAgentJobExecutions` (one per run, not per `job_run` billing event; zero in the open-source build).
+- **Run limit (`run_limit.go`, [ADR 0x064](../../../docs/adr/0x064-agent-job-run-limit.md)):** a user starts at most 10 runs in any rolling 30 minutes, counted from the run log (`agent_job_runs`), never from billing data.
+  A run takes its slot in one step with the check (`ReserveAgentJobRun`, in `handleSchedulerCongestion`) and keeps it for the window, whether it works, fails, is stopped or dies.
+  Only a run the plan or credits refused gives it back (`agent.RefusedByPlan`, `discardRun`).
+  Deferred and skipped runs are never logged; webhook background runs are logged by the agent and count, but are never held back.
+- **Running at once is a separate limit:** one run per job (the run claim), and no limit on how many different jobs a user has running.
+  Do not use one number for the other.
+- **Diagnosing the run limit:** `logRunLimit` writes one `agent job run limit` line per decision (info when a run is deferred, skipped or refused; debug when allowed) with the limit, the runs in the window by source, the window's bounds, the user and, separately, `active_jobs`.
 - **Jobs that follow the user (`internal/agentjobs/schedule/timezone.go`, [ADR 0x054](../../../docs/adr/0x054-jobs-follow-user-timezone.md)):** a cron job runs in `AgentJob.ScheduleTimezone()`.
   For a job with `follow_user_timezone`, that is the owner's browser-reported `current_timezone` (the datastore derives it as `EffectiveTimezone`); otherwise it is the job's own `timezone`.
   The reconcile fingerprint uses the effective timezone, so a change of the owner's timezone reschedules only the jobs that follow them.
@@ -70,6 +76,7 @@
 ## Testing
 
 - `run_claim_test.go` — the run claim: shared by two managers over one store, per job, a lapsed claim taken over, renewal during a long run, a run without the claim skipped before it loads the job, and Run now refused up front while the job is running.
+- `run_limit_test.go` — whole runs over the real datastore with a scripted agent: every outcome counts once, deferred retries, duplicate dispatch, concurrent runs on two instances, crashed runs, plan refusals, running jobs kept apart from the rate, and the diagnostic log.
 - `run_now_test.go` — manual runs: accepted on a follower, refused with `ErrSchedulerNotActive` only when not running, a rate-limited run is a `*RunLimitError` (never `ErrSchedulerNotActive`), reset-time arithmetic.
 - `manager_test.go`, `job_test.go` — scheduling and execution behavior with fakes/mocks; `job_test.go` also covers the last error a stopped run records.
 - `timezone_test.go` — following the user's timezone, the no-rerun guard (west, east, hourly), the eastbound catch-up (early and late sign-in, hourly), the fingerprint, and storing the next run on reconcile.

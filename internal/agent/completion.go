@@ -119,6 +119,7 @@ func (a *Agent) Complete(ctx context.Context, req models.CompletionRequest) (*mo
 			Model:      m.Name,
 			Tokens:     out.InputTokens,
 			Source:     source,
+			OwnKey:     a.ownKey(conn),
 			Calls: []metering.CallUsage{{
 				Model:             m.Name,
 				InputTokens:       out.InputTokens,

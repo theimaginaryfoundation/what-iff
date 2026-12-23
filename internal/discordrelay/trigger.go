@@ -5,6 +5,12 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"golang.org/x/text/cases"
+	"golang.org/x/text/unicode/norm"
 
 	"github.com/theimaginaryfoundation/what-iff/internal/relaykit"
 )
@@ -16,6 +22,9 @@ type InboundMessage struct {
 	ID        string
 	GuildID   string
 	ChannelID string
+	// DirectMessage: the message is in a DM with the bot (it has no server). Every message
+	// in a DM is addressed to the bot, so it needs no mention.
+	DirectMessage bool
 	// ParentChannelID is set when the message is in a Discord thread: the
 	// channel the thread belongs to. Bindings are made on channels, so a thread
 	// inherits its parent's binding.
@@ -29,6 +38,10 @@ type InboundMessage struct {
 	WebhookID      string
 	Content        string
 	MentionUserIDs []string
+	// BotNames are the names the bot goes by where the message was posted: its Discord
+	// username and its nickname in that server, from the gateway's state cache. With the
+	// persona's name they are what the name trigger matches (NamedBy).
+	BotNames []string
 	// BindingChannelName is the current name of the bound channel (BindingChannelID), from
 	// the gateway's cache; "" when unknown. A differing name is recorded on the binding.
 	BindingChannelName string
@@ -39,6 +52,8 @@ type InboundMessage struct {
 	ReferencedAuthorID   string
 	ReferencedAuthorName string
 	ReferencedContent    string
+	// EditedAt is the time of the message's latest edit, set on an edit (HandleEdit).
+	EditedAt time.Time
 }
 
 // TriggerReason says why a message should be answered.
@@ -49,15 +64,23 @@ const (
 	TriggerMention TriggerReason = "mention"
 	// TriggerReply: the message is a Discord reply to one of the bot's messages.
 	TriggerReply TriggerReason = "reply"
+	// TriggerName: the message names the bot (NamedBy). It is answered only where the binding
+	// answers to its name (answer_name), which the relay checks once it has the binding.
+	TriggerName TriggerReason = "name"
+	// TriggerDirectMessage: the message is in a DM with the bot.
+	TriggerDirectMessage TriggerReason = "direct_message"
 )
 
 // Triggered reports whether m tags the bot (by @mention, or by replying to one of
-// its messages). The bot's own messages and webhooks never trigger, so a persona cannot
+// its messages), or is in a DM with it. The bot's own messages and webhooks never trigger, so a persona cannot
 // answer itself. Other bots may: the binding decides (AnswerAgents), and the relay's loop
 // guard bounds the exchange.
 func Triggered(m InboundMessage, botUserID string) (TriggerReason, bool) {
 	if botUserID == "" || m.WebhookID != "" || m.AuthorID == botUserID {
 		return "", false
+	}
+	if m.DirectMessage {
+		return TriggerDirectMessage, true
 	}
 	if slices.Contains(m.MentionUserIDs, botUserID) {
 		return TriggerMention, true
@@ -66,6 +89,69 @@ func Triggered(m InboundMessage, botUserID string) (TriggerReason, bool) {
 		return TriggerReply, true
 	}
 	return "", false
+}
+
+// minNameRunes is the shortest name the name trigger matches: a one-letter name would match far
+// too much.
+const minNameRunes = 2
+
+// NamedBy reports whether m names the bot: one of names, as a whole word in any capitals ("hey
+// vix," names Vix; "vixen" does not). Text and names are compared case-folded and in Unicode
+// NFC, so "ΟΔΥΣΣΕΥΣ" names "Οδυσσευς" and a decomposed "zoë" names "Zoë". A custom emoji
+// (<:vix:123>) is not a name. Like Triggered, the bot's own messages and webhooks never count.
+// Whether a name starts a turn is the binding's choice (answer_name), checked by the caller;
+// without the Message Content intent an untagged message has no text, so nothing matches.
+func NamedBy(m InboundMessage, botUserID string, names []string) bool {
+	if botUserID == "" || m.WebhookID != "" || m.AuthorID == botUserID || strings.TrimSpace(m.Content) == "" {
+		return false
+	}
+	content := foldForNames(customEmoji.ReplaceAllString(m.Content, " "))
+	for _, name := range names {
+		name = foldForNames(strings.TrimSpace(name))
+		if utf8.RuneCountInString(name) < minNameRunes {
+			continue
+		}
+		for from := 0; ; {
+			i := strings.Index(content[from:], name)
+			if i < 0 {
+				break
+			}
+			start, end := from+i, from+i+len(name)
+			if !wordRuneBefore(content, start) && !wordRuneAfter(content, end) {
+				return true
+			}
+			from = start + 1
+		}
+	}
+	return false
+}
+
+// customEmoji is a Discord custom emoji in message text (<:name:id>, animated <a:name:id>),
+// whose name is not someone saying the bot's name.
+var customEmoji = regexp.MustCompile(`<a?:[^:>\s]+:\d+>`)
+
+// foldForNames puts s in the form NamedBy compares: Unicode NFC, case-folded. A Caser is not
+// safe to share between goroutines, so each call makes its own.
+func foldForNames(s string) string {
+	return cases.Fold().String(norm.NFC.String(s))
+}
+
+// wordRuneBefore and wordRuneAfter report whether a letter, digit, combining mark or underscore
+// touches the match at s[start:end], so "vixen" does not name Vix but "vix," and "@vix" do. A mark
+// counts as part of a word: in scripts such as Devanagari a vowel sign after "राम" makes "रामू",
+// a different name.
+func wordRuneBefore(s string, start int) bool {
+	r, _ := utf8.DecodeLastRuneInString(s[:start])
+	return start > 0 && isWordRune(r)
+}
+
+func wordRuneAfter(s string, end int) bool {
+	r, _ := utf8.DecodeRuneInString(s[end:])
+	return end < len(s) && isWordRune(r)
+}
+
+func isWordRune(r rune) bool {
+	return r == '_' || unicode.IsLetter(r) || unicode.IsDigit(r) || unicode.IsMark(r)
 }
 
 // Allowed applies a binding's allow and deny lists to a Discord user id. Deny
@@ -90,6 +176,7 @@ const maxQuoteRunes = 500
 // the model reads:
 //
 //	alice (Discord, #general): what do you think?
+//	alice (Discord DM): what do you think?
 //
 // The bot's own mention is removed (the model knows it was addressed). When the
 // message replies to someone other than the bot, the replied-to message is quoted
@@ -101,7 +188,9 @@ func PromptText(m InboundMessage, botUserID, channelName string) string {
 		content = "(no text)"
 	}
 	where := "Discord"
-	if channelName != "" {
+	if m.DirectMessage {
+		where += " DM"
+	} else if channelName != "" {
 		where += ", #" + strings.TrimPrefix(channelName, "#")
 	}
 	author := speakerLabel(m.AuthorName)

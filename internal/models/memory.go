@@ -106,11 +106,12 @@ type Memory struct {
 	// can refine it to finer values over time.
 	Confidence float64 `json:"confidence"`
 	Starred    bool    `json:"starred"`
-	// Provenance is user (the default) or external: learned in a Discord relay thread from
-	// people outside the account, and unverified. SourceSpeaker is the Discord display name it came
-	// from, when known.
+	// Provenance is user (the default) or external: learned in a relay thread (Discord, Buzz or
+	// Slack) from people outside the account, and unverified. SourceSpeaker is the display name it
+	// came from, and SourcePlatform the relay service (RelayPlatforms), each when known.
 	Provenance          MemoryProvenance     `json:"provenance"`
 	SourceSpeaker       *string              `json:"source_speaker,omitempty"`
+	SourcePlatform      *string              `json:"source_platform,omitempty"`
 	Scope               string               `json:"-"`
 	ChainMetadata       *MemoryChainMetadata `json:"chain_metadata,omitempty"`
 	PinnedPersonalityID *uuid.UUID           `json:"pinned_personality_id,omitempty"`
@@ -203,6 +204,9 @@ type MemoryPatch struct {
 	Confidence             *MemoryConfidence `json:"confidence,omitempty"`
 	// Provenance lets the owner re-label a memory: user marks an external memory as verified.
 	Provenance *MemoryProvenance `json:"provenance,omitempty"`
+	// UnlessStarred refuses the patch (datastore.ErrMemoryStarred) when the memory is starred. Set
+	// for an agent's correction; the user's own edits leave it unset.
+	UnlessStarred bool `json:"-"`
 }
 
 // MemoryScopeMove moves one memory to another level (POST /memory/{id}/scope): a thread memory
@@ -238,9 +242,11 @@ type MemoryRecord struct {
 	ChatID    *uuid.UUID `json:"chat_id,omitempty"`
 	ChatName  *string    `json:"chat_name,omitempty"`
 	CreatedAt time.Time  `json:"created_at"`
-	// Provenance and SourceSpeaker round-trip too; absent in old exports, which import as user.
-	Provenance    MemoryProvenance `json:"provenance,omitempty"`
-	SourceSpeaker *string          `json:"source_speaker,omitempty"`
+	// Provenance, SourceSpeaker and SourcePlatform round-trip too; absent in old exports, which
+	// import as user (and an external memory without a platform as one from an unknown platform).
+	Provenance     MemoryProvenance `json:"provenance,omitempty"`
+	SourceSpeaker  *string          `json:"source_speaker,omitempty"`
+	SourcePlatform *string          `json:"source_platform,omitempty"`
 }
 
 // MemoryImportResult reports import execution stats for a ZIP upload.

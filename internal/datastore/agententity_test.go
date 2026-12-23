@@ -366,3 +366,39 @@ func TestAgentEntity_ArchiveHidesFreesTheKeyAndRestores(t *testing.T) {
 	_, err = ds.RestoreAgentEntity(ctx, userID, created.ID)
 	require.ErrorIs(t, err, ErrAgentEntityNotFound, "only archived entities restore")
 }
+
+func TestHasArchivedAgentEntity(t *testing.T) {
+	ds, db, cleanup := newAgentEntityTestDatastore(t)
+	defer cleanup()
+	ctx := context.Background()
+	userID := insertEntityTestUser(t, db)
+	pinner := insertEntityTestPersonality(t, db, userID, "Pinner", true)
+	other := insertEntityTestPersonality(t, db, userID, "Other", false)
+	has := func(user, personality uuid.UUID, key string) bool {
+		t.Helper()
+		got, err := ds.HasArchivedAgentEntity(ctx, user, personality, key)
+		require.NoError(t, err)
+		return got
+	}
+
+	shared := models.AgentEntityWriter{}
+	_, err := ds.CreateAgentEntity(ctx, userID, shared, "Oslo", "A city.")
+	require.NoError(t, err)
+	require.False(t, has(userID, uuid.Nil, "oslo"), "a live page is not archived")
+	archived, err := ds.ArchiveAgentEntity(ctx, userID, shared, "Oslo")
+	require.NoError(t, err)
+	require.True(t, has(userID, uuid.Nil, " OSLO "), "the key is normalized")
+	require.True(t, has(userID, other, "oslo"), "a global page counts for every personality")
+	require.False(t, has(insertEntityTestUser(t, db), uuid.Nil, "oslo"), "another account's archive never counts")
+
+	pinned := models.AgentEntityWriter{ActivePersonalityID: pinner}
+	_, err = ds.CreateAgentEntity(ctx, userID, pinned, "Rex", "A dog.")
+	require.NoError(t, err)
+	_, err = ds.ArchiveAgentEntity(ctx, userID, pinned, "Rex")
+	require.NoError(t, err)
+	require.True(t, has(userID, pinner, "rex"))
+	require.False(t, has(userID, other, "rex"), "one personality's page says nothing about another's")
+
+	require.NoError(t, ds.DeleteAgentEntity(ctx, userID, archived.ID))
+	require.False(t, has(userID, uuid.Nil, "oslo"), "the user's own delete removes the row")
+}

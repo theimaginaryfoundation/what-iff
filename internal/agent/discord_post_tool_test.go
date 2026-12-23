@@ -15,6 +15,7 @@ type fakeDiscordToolStore struct {
 	bindings []models.DiscordBinding
 	pending  []uuid.UUID
 	external bool // the chat is another relay's thread
+	fakeRelayChats
 }
 
 func (f *fakeDiscordToolStore) IsExternalRelayChat(_ context.Context, _, chatID uuid.UUID) (bool, error) {
@@ -59,9 +60,7 @@ func TestDiscordToolIsInTheCatalog(t *testing.T) {
 		names[d.Spec.Name] = true
 	}
 	assert.True(t, names[discordPostToolName])
-
-	handlers := extraToolHandlersForChat(&Agent{}, testChat())
-	assert.Contains(t, handlers, discordPostToolName)
+	assert.True(t, tools.ToolRequiresApproval(discordPostToolName), "its calls run through the approval gate")
 }
 
 func TestDiscordToolIsDisabledWithoutChannels(t *testing.T) {
@@ -126,6 +125,23 @@ func TestDiscordDeveloperContextListsChannelsAndExplainsTheRelayThread(t *testin
 	assert.Empty(t, discordDeveloperContext(nil, chat, true))
 	other := discordDeveloperContext([]models.DiscordBinding{binding("Home", "ops")}, chat, true)
 	assert.NotContains(t, other, "This thread is the relay")
+}
+
+func TestTheOwnersDMsAreNamedAndExplainedAsPrivate(t *testing.T) {
+	chat := testChat()
+	dm := models.DiscordBinding{ID: uuid.New(), ChatID: chat.ID, Kind: models.DiscordBindingDM, ChannelID: "1180000000000000003", Status: models.DiscordBindingActive}
+
+	ctx := discordDeveloperContext([]models.DiscordBinding{binding("Home", "general"), dm}, chat, true)
+	assert.Contains(t, ctx, "#general (in Home), DMs with your owner")
+	assert.Contains(t, ctx, "This thread is your private Discord DM with your owner")
+	assert.Contains(t, ctx, `"name (Discord DM): text"`)
+	assert.NotContains(t, ctx, "1180000000000000003", "a DM is never named by its id")
+	assert.NotContains(t, ctx, "where other people can read them")
+
+	store := &fakeDiscordToolStore{bindings: []models.DiscordBinding{dm}}
+	_, err := discordPost(context.Background(), store, testChat(), []byte(`{"channel":"DMs with your owner"}`))
+	require.NoError(t, err)
+	assert.Equal(t, []uuid.UUID{dm.ID}, store.pending)
 }
 
 // --- sandboxed threads reach only their own bound channel ---
@@ -270,4 +286,14 @@ func TestLooseChannel(t *testing.T) {
 	assert.Equal(t, "agentspeakeasy", looseChannel("#🤖・Agent-Speakeasy"))
 	assert.Equal(t, "café2", looseChannel(" Café 2 "))
 	assert.Equal(t, "", looseChannel("・🤖"))
+}
+
+// discordPost resolves the channel and marks the reply, without the approval gate (tested in
+// relay_post_approval_test.go).
+func discordPost(ctx context.Context, store discordToolStore, chat *models.Chat, input []byte) (string, error) {
+	target, err := resolveDiscordPost(ctx, store, chat, input)
+	if err != nil {
+		return "", err
+	}
+	return target.post(ctx)
 }

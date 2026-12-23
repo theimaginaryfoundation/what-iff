@@ -13,7 +13,7 @@ In-process MCP runtime client for connector tool discovery and invocation.
 - Preserve `isError` and `structuredContent` alongside text and generated attachments (the client keeps what the server sent).
 - Keep connector-level failures isolated so one unhealthy connector does not break others.
 - Answer the server's own requests on a streamed reply (ADR 0x042, `server_requests.go`): `elicitation/create` through the `ElicitationHandler` on the context (`WithElicitationHandler`), `ping`, and -32601 for anything else.
-- Serve MCP Apps (ADR 0x042, `apps.go`): keep tools' `_meta.ui` view and visibility, read a view (`ReadAppResource`), run a view's tool calls (`CallAppTool`), and build its Content-Security-Policy (`AppContentSecurityPolicy`, `WithCSPMeta`).
+- Serve MCP Apps (ADR 0x042, `apps.go`): keep tools' `_meta.ui` view and visibility, read a view (`ReadAppResource`), run a view's tool calls (`CallAppTool`; `CallReadOnlyAppTool` for a view saved on an unattended turn), and build its Content-Security-Policy (`AppContentSecurityPolicy`, `WithCSPMeta`).
 
 ## Key types and entry points
 
@@ -41,6 +41,7 @@ In-process MCP runtime client for connector tool discovery and invocation.
 - `tools/list` follows `nextCursor` until there is none or it repeats, at most `maxToolListPages` pages and `maxListedTools` tools; hitting a cap is logged.
 - Tool results keep every content block (`tool_result.go`, ADR 0x042 §4): `text` goes to the output; `image`, `audio` and `blob` become attachments.
   An embedded `resource` adds its text under a label naming its URI, or attaches its blob; a `resource_link` is listed and marked as not opened.
+  An embedded `ui://` resource is an app's interface (HTML for a view), so it is named in one line and its contents are left out.
   Any block that reaches neither (an unknown type, an undecodable payload) is named in a closing note, so a result is never quietly emptied.
   A result with nothing usable at all still falls back to the raw JSON.
 - `initialize` asks for protocol `2025-11-25`; the version the server picks is kept with the session and sent as `MCP-Protocol-Version`.
@@ -48,6 +49,8 @@ In-process MCP runtime client for connector tool discovery and invocation.
   A state never given features is unattended and claims nothing, so a server that defers work to a form or view (GitHub's write tools) does it directly instead.
   Changing a state's features forgets its sessions, and the discovery cache is keyed by connector and features, so a tool list fetched with one set of claims is never reused under another.
 - A tool with a `ui://` view called on a turn that shows no views (a server that ignored the claim) gets no `UIResourceURI`, and its output ends with `ViewNotShownNote`, so the model does not read a deferral as done.
+  A read-only tool's view on an unattended turn is the exception (`keepsViewUnattended`): it displays a result, and a job's or relay's thread is read later in the web app, so it keeps its `UIResourceURI` and gets no note, unless the connector has `ViewsDisabled`.
+- A tool with a view also gets its `structuredContent` in the output (`withViewData`), since a view draws from it and its text is often only a title.
 - Session state (`Mcp-Session-Id`, protocol version) lasts one turn, but the tool list is cached across turns, so `rpcCallTool` runs `initialize` itself when this turn's state has no session for the server (`ensureSession`).
   Stateful servers refuse calls without a session ("Session ID is required").
   A 404 to a call that carried a session ID means the server ended it: the client starts a new session and calls once more.
@@ -75,7 +78,8 @@ In-process MCP runtime client for connector tool discovery and invocation.
 - Detailed calls return tool-level errors in `CallToolResult.IsError`; their Go error value is reserved for transport or protocol failures.
   String-returning calls and agent dispatch convert tool-level failures through `CallToolResult.Err()`.
 - Model-visible output is the result's text.
-  Labeled structured JSON is used only when there is no text: the spec has servers repeat structured data as text, so appending it doubles tokens (2x to 9x measured on real replies).
+  Labeled structured JSON is used only when the server sent no text block: the spec has servers repeat structured data as text, so appending it doubles tokens (2x to 9x measured on real replies).
+  Lines this client writes about a link or an attachment are not the server's text, so they do not stand in for it; tools with a view are the exception above.
   It is always kept on `CallToolResult.StructuredContent`.
   Non-empty output can accompany a non-nil error from either string-returning method, so callers must always check the error.
   JSON `null` is treated as absent structured content.
@@ -86,12 +90,12 @@ In-process MCP runtime client for connector tool discovery and invocation.
 - `client_test.go` covers discovery, full-name parsing, and tool invocation using an HTTP test server.
 - `client_features_test.go` covers the claims per feature set, the state reset on a change, an unattended `initialize`, and the cache split.
 - `server_requests_test.go` covers an elicitation answered mid-stream (with ping and notifications on the stream), no handler (cancel), a handler error, the idle timer, and URL elicitation retries.
-- `apps_test.go` covers app-only tools hidden from the model, which tools a view may call, reading a view, `_meta.ui` parsing, and the CSP (sanitised domains, no smuggled directives).
+- `apps_test.go` covers app-only tools hidden from the model, which tools a view may call, reading a view, `_meta.ui` parsing, the CSP (sanitised domains, no smuggled directives), a view's data reaching the model, and a read-only tool's view kept on an unattended turn (and dropped with views off).
 - `connector_settings_test.go` covers headers on every request, views off on an attended turn, and annotations through the cache; `tools_list_test.go` also checks the cut report.
 - `signals_test.go` covers the progress token, `notifications/cancelled` on a stopped call (and none on a completed one), and `list_changed` dropping the cache.
 - `fixed_arguments_test.go` covers the merge (unset passthrough, fixed wins, nested merge, non-object arguments), the schema strip, and an end-to-end connector through a model call, an app view's call, and an edit through the cache.
 - `client_test.go` also covers the nil-client default refusing a loopback server; `loopback_test.go` holds the loopback client the other tests use.
-- `tool_result_test.go` covers structured output (text wins, structured fallback), tool-level errors, raw fallback, and detailed versus string-returning calls, embedded resources (text and blob), resource links and the note for blocks not shown.
+- `tool_result_test.go` covers structured output (text wins, structured fallback), tool-level errors, raw fallback, and detailed versus string-returning calls, embedded resources (text, blob and `ui://`), resource links, structured content beside links and attachments, the note for blocks not shown, and a view's data added once (`withViewData`).
 - `tools_list_test.go` covers paged `tools/list`, a repeated cursor and both caps.
 - `connector_roundtrip_test.go` exercises discovery, session headers, create/read/update/read, rejection, and verified cleanup over JSON and SSE, including legacy JSON-in-text results.
   Fault cases detect stale writes, unflagged errors, mutations after rejection, wrong targets, missing capabilities, ownership changes, and failed cleanup.

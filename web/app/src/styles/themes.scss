@@ -10,80 +10,84 @@
 :root,
 [data-theme="light"] {
   // Surface
-  --bg-base: #F3F4F6;
-  --bg-card: #FFFFFF;
-  --bg-surface: #E5E7EB;
-  --bg-elevated: #FFFFFF;
-  --bg-input: #FFFFFF;
+  --bg-base: #f3f4f6;
+  --bg-card: #ffffff;
+  --bg-surface: #e5e7eb;
+  --bg-elevated: #ffffff;
+  --bg-input: #ffffff;
 
   // Border
-  --border: #D1D5DB;
+  --border: #d1d5db;
   --border-hover: rgba(140, 135, 255, 0.25);
-  --focus-ring: #8C87FF;
+  --focus-ring: #8c87ff;
+  // Saved-bookmark yellow (icon fill, bar beside the message) and the outline that keeps it visible
+  // on light surfaces: the yellow alone is 2:1 on white, the outline 4.4:1 on white, 4.0:1 on --bg-base.
+  --bookmark-gold: #e0a53a;
+  --bookmark-edge: #a86a00;
 
   // Text
   --text-primary: #111827;
-  --text-secondary: #4B5563;
-  --text-muted: #6B7280;
+  --text-secondary: #4b5563;
+  --text-muted: #6b7280;
 
   // Shadows + scrollbar
   --card-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
   --card-shadow-hover: 0 8px 25px rgba(0, 0, 0, 0.14);
-  --scrollbar: #D1D5DB;
+  --scrollbar: #d1d5db;
 
   // Accent (mode-aware; shell scopes to indigo or orange in Phase 3)
-  --accent: #8C87FF;
-  --accent-light: #8C87FF;
+  --accent: #8c87ff;
+  --accent-light: #8c87ff;
   --accent-bg: rgba(140, 135, 255, 0.08);
 
   // Accent (mode-fixed)
-  --accent-app: #8C87FF;
-  --accent-config: #EA580C;
+  --accent-app: #8c87ff;
+  --accent-config: #ea580c;
 
   // Tool call chrome
-  --tool-bg: #E0E7FF;
+  --tool-bg: #e0e7ff;
   --tool-border: rgba(140, 135, 255, 0.22);
-  --tool-text: #4B5563;
+  --tool-text: #4b5563;
   --tool-header-bg: rgba(140, 135, 255, 0.08);
   --tool-result-bg: rgba(0, 0, 0, 0.04);
 
   // System / agent system messages
   --system-bg: rgba(140, 135, 255, 0.06);
-  --system-text: #8C87FF;
+  --system-text: #8c87ff;
 
   // Conversation bubbles. --user-bubble is the user bubble's own token (only
   // message-bubble reads it), lighter than --accent so the #111827 --user-text
   // reaches 7.7:1 (AAA) on it; --accent itself is unchanged (#346).
-  --user-bubble: #A5A1FF;
+  --user-bubble: #a5a1ff;
   --user-text: #111827;
-  --ai-bubble: #E5E7EB;
+  --ai-bubble: #e5e7eb;
   --ai-text: #111827;
 
   // Buttons
-  --cta: #8C87FF;
-  --cta-text: #FFFFFF;
+  --cta: #8c87ff;
+  --cta-text: #ffffff;
   --cta-bg: rgba(140, 135, 255, 0.12);
   --cta-selected-text: var(--cta);
-  --btn-secondary: #E5E7EB;
-  --btn-secondary-text: #1F2937;
-  --btn-secondary-border: #D1D5DB;
+  --btn-secondary: #e5e7eb;
+  --btn-secondary-text: #1f2937;
+  --btn-secondary-border: #d1d5db;
 
   // Navigation
   --nav-active-text: #111827;
-  --nav-active-bg: rgba(140, 135, 255, 0.10);
-  --nav-inactive-text: #6B7280;
-  --tab-active-text: #8C87FF;
-  --tab-active-border: #8C87FF;
-  --tab-inactive-text: #6B7280;
+  --nav-active-bg: rgba(140, 135, 255, 0.1);
+  --nav-inactive-text: #6b7280;
+  --tab-active-text: #8c87ff;
+  --tab-active-border: #8c87ff;
+  --tab-inactive-text: #6b7280;
 
   // Status
-  --danger: #EF4444;
-  --success: #10B981;
-  --warning: #F59E0B;
-  --info: #3B82F6;
+  --danger: #ef4444;
+  --success: #10b981;
+  --warning: #f59e0b;
+  --info: #3b82f6;
 
   // Concept D extras
-  --sidebar-gradient: linear-gradient(180deg, #FFFFFF 0%, #F8F9FF 100%);
+  --sidebar-gradient: linear-gradient(180deg, #ffffff 0%, #f8f9ff 100%);
   --thread-active-bg: rgba(140, 135, 255, 0.08);
   --table-header-bg: rgba(140, 135, 255, 0.14);
   --table-row-alt-bg: rgba(140, 135, 255, 0.06);
@@ -93,78 +97,81 @@
 [data-theme="dark"] {
   // Surface
   --bg-base: #111827;
-  --bg-card: #1F2937;
+  --bg-card: #1f2937;
   --bg-surface: #374151;
-  --bg-elevated: #1F2937;
+  --bg-elevated: #1f2937;
   --bg-input: #111827;
 
   // Border
   --border: #374151;
   --border-hover: rgba(140, 135, 255, 0.25);
-  --focus-ring: #8C87FF;
+  --focus-ring: #8c87ff;
+  // Saved-bookmark yellow, 8.1:1 on --bg-base. No separate outline needed on dark surfaces.
+  --bookmark-gold: #e0a53a;
+  --bookmark-edge: #e0a53a;
 
   // Text
-  --text-primary: #F9FAFB;
-  --text-secondary: #9CA3AF;
+  --text-primary: #f9fafb;
+  --text-secondary: #9ca3af;
   // 4.85:1 on --bg-card, 5.86:1 on --bg-base (AA body text). Was #6B7280 (3.0:1 on cards).
-  --text-muted: #8B95A5;
+  --text-muted: #8b95a5;
 
   // Shadows + scrollbar
   --card-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
   --card-shadow-hover: 0 8px 25px rgba(0, 0, 0, 0.35);
-  --scrollbar: #4B5563;
+  --scrollbar: #4b5563;
 
   // Accent (mode-aware)
-  --accent: #8C87FF;
-  --accent-light: #8C87FF;
+  --accent: #8c87ff;
+  --accent-light: #8c87ff;
   --accent-bg: rgba(140, 135, 255, 0.08);
 
   // Accent (mode-fixed)
-  --accent-app: #8C87FF;
-  --accent-config: #EA580C;
+  --accent-app: #8c87ff;
+  --accent-config: #ea580c;
 
   // Tool call chrome
-  --tool-bg: #1A2035;
-  --tool-border: rgba(99, 102, 241, 0.30);
-  --tool-text: #9CA3AF;
+  --tool-bg: #1a2035;
+  --tool-border: rgba(99, 102, 241, 0.3);
+  --tool-text: #9ca3af;
   --tool-header-bg: rgba(140, 135, 255, 0.12);
-  --tool-result-bg: rgba(0, 0, 0, 0.20);
+  --tool-result-bg: rgba(0, 0, 0, 0.2);
 
   // System / agent system messages
   --system-bg: rgba(140, 135, 255, 0.06);
-  --system-text: #8C87FF;
+  --system-text: #8c87ff;
 
   // Conversation bubbles
-  --user-bubble: #4338CA;
-  --user-text: #FFFFFF;
-  --ai-bubble: #1F2937;
-  --ai-text: #F9FAFB;
+  --user-bubble: #4338ca;
+  --user-text: #ffffff;
+  --ai-bubble: #1f2937;
+  --ai-text: #f9fafb;
 
   // Buttons
-  --cta: #8C87FF;
-  --cta-text: #FFFFFF;
+  --cta: #8c87ff;
+  --cta-text: #ffffff;
   --cta-bg: rgba(140, 135, 255, 0.15);
-  --cta-selected-text: #FFFFFF;
+  --cta-selected-text: #ffffff;
   --btn-secondary: #374151;
-  --btn-secondary-text: #D1D5DB;
-  --btn-secondary-border: #4B5563;
+  --btn-secondary-text: #d1d5db;
+  --btn-secondary-border: #4b5563;
 
   // Navigation
-  --nav-active-text: #F9FAFB;
+  --nav-active-text: #f9fafb;
   --nav-active-bg: rgba(140, 135, 255, 0.12);
-  --nav-inactive-text: #6B7280;
-  --tab-active-text: #8C87FF;
-  --tab-active-border: #8C87FF;
-  --tab-inactive-text: #6B7280;
+  --nav-inactive-text: #6b7280;
+  --tab-active-text: #8c87ff;
+  --tab-active-border: #8c87ff;
+  --tab-inactive-text: #6b7280;
 
   // Status
-  --danger: #EF4444;
-  --success: #10B981;
-  --warning: #F59E0B;
-  --info: #60A5FA;
+  --danger: #ef4444;
+  --success: #10b981;
+  --warning: #f59e0b;
+  --info: #60a5fa;
 
   // Concept D extras
-  --sidebar-gradient: linear-gradient(180deg, #1F2937 0%, #1A2535 100%);
+  --sidebar-gradient: linear-gradient(180deg, #1f2937 0%, #1a2535 100%);
   --thread-active-bg: rgba(140, 135, 255, 0.12);
   --table-header-bg: rgba(140, 135, 255, 0.38);
   --table-row-alt-bg: rgba(255, 255, 255, 0.06);

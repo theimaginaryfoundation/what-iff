@@ -24,7 +24,7 @@ Defines the implementation-independent metering contract used by the agent.
 
 ## Non-obvious decisions
 
-- The agent reads only `Decision.Allowed` and `Decision.FreeChat`; `State` remains owned by the implementation.
+- The agent reads only `Decision.Allowed` and `Decision.Err`; `State` remains owned by the implementation.
 - `Usage.MessageID` is a plain fact the agent owns (the assistant message the turn produced), not metering data.
 - Speech (ADR 0x052) is metered as its own action types, `speech_synthesis` and `transcription`, with `Usage.SpeechProvider`, `SpeechCharacters` (synthesis; `SpeechTrackCharacters` is the track's running total, so a meter rounding to whole credits rounds each track once, not each segment) and `AudioSeconds` (transcription); like images, it is checked with no model tier, so a meter never prices it as chat.
   It exists so an implementation can persist a link from a recorded turn to the message whose Context X-ray it paid for; `NoopMeter` ignores it and the core reads it back nowhere.
@@ -36,6 +36,8 @@ Defines the implementation-independent metering contract used by the agent.
   `WithPendingUsage` / `PendingUsageFromContext` (`source.go`) carry a running Advanced turn's not-yet-recorded calls into the `Check` it makes before each further model call, so a meter can stop the run before it spends past the quota.
   `WithAgentLoop` / `AgentLoopFromContext` (`source.go`) let `Check` see an Advanced turn before it runs.
   The public build prices none of it.
+- `Usage.OwnKey` says the call a record covers ran on a key the account supplied (its own provider connection, or any call where accounts supply the keys, ADR 0x027), so an implementation can price bring-your-own-key apart from the deployment's keys.
+  It says nothing about the turn's background work, which may run on another key, and a first-party web search is never the account's.
 - `New` is intentionally nil when no implementation is linked.
 - `Linked()` reports `New != nil`. Model subscription tiers mean something only to a linked meter, so the model list sends them only when it is true.
   `Agent.NewAgent` then chooses `NoopMeter`, so removing the production meter does not require agent or server changes.

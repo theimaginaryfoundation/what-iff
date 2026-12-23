@@ -34,15 +34,11 @@
   padding: 4px 8px;
 }
 
+// Every tab on one row, however many a build has (a fixed count wrapped the row and pushed the
+// panel down when a build added an entry): config mode's back button and sections, and app mode's
+// sections plus Config.
 .app-sidebar__tabs-scroll {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-}
-
-// Config mode: the back button and every config section on one row, however many a build has
-// (a fixed count wrapped the row and pushed the panel down when a section was added).
-.app-sidebar[data-mode="config"] .app-sidebar__tabs-scroll {
-  grid-template-columns: none;
   grid-auto-flow: column;
   grid-auto-columns: minmax(0, 1fr);
 }

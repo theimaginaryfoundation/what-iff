@@ -1,14 +1,10 @@
-<aside
-  class="app-sidebar"
-  [class.app-sidebar--collapsed]="collapsed()"
-  [attr.data-mode]="mode()"
->
+<aside class="app-sidebar" [class.app-sidebar--collapsed]="collapsed()" [attr.data-mode]="mode()">
   <app-sidebar-header [collapsed]="collapsed()" />
 
   @if (!collapsed()) {
     <div class="app-sidebar__top-tabs">
       <div class="app-sidebar__tabs-scroll">
-        @if (mode() === 'config') {
+        @if (mode() === "config") {
           <button
             type="button"
             class="app-sidebar__tab app-sidebar__tab--active app-sidebar__tab--config app-sidebar__tab--config-exit"
@@ -22,7 +18,7 @@
           </button>
         }
         @for (item of items(); track item.id) {
-          @if (item.id === 'chat') {
+          @if (item.id === "chat") {
             <button
               type="button"
               class="app-sidebar__tab"
@@ -33,10 +29,26 @@
               (click)="toggleThreadManager()"
             >
               <ng-container *ngComponentOutlet="item.icon; inputs: { size: 14 }"></ng-container>
-              @if (mode() === 'app') {
+              @if (mode() === "app") {
                 <span>{{ item.label }}</span>
               }
             </button>
+          } @else if (item.href) {
+            <a
+              [href]="item.href"
+              target="_blank"
+              rel="noopener"
+              class="app-sidebar__tab"
+              [attr.aria-label]="item.label + ' (opens in a new tab)'"
+              [uiTooltip]="navTooltip(item.label, item.hint, mode() === 'app')"
+              placement="bottom"
+              (click)="onItemSelected(item)"
+            >
+              <ng-container *ngComponentOutlet="item.icon; inputs: { size: 14 }"></ng-container>
+              @if (mode() === "app") {
+                <span>{{ item.label }}</span>
+              }
+            </a>
           } @else {
             <a
               [routerLink]="item.route"
@@ -48,13 +60,13 @@
               (click)="onItemSelected(item)"
             >
               <ng-container *ngComponentOutlet="item.icon; inputs: { size: 14 }"></ng-container>
-              @if (mode() === 'app') {
+              @if (mode() === "app") {
                 <span>{{ item.label }}</span>
               }
             </a>
           }
         }
-        @if (mode() === 'app') {
+        @if (mode() === "app") {
           <button
             type="button"
             class="app-sidebar__tab app-sidebar__tab--config"
@@ -71,7 +83,7 @@
     </div>
   } @else {
     <div class="app-sidebar__collapsed-nav">
-      @if (mode() === 'config') {
+      @if (mode() === "config") {
         <button
           type="button"
           class="app-sidebar__icon-btn"
@@ -84,7 +96,7 @@
         </button>
       }
       @for (item of items(); track item.id) {
-        @if (item.id === 'chat') {
+        @if (item.id === "chat") {
           <button
             type="button"
             class="app-sidebar__icon-link"
@@ -96,6 +108,19 @@
           >
             <ng-container *ngComponentOutlet="item.icon; inputs: { size: 16 }"></ng-container>
           </button>
+        } @else if (item.href) {
+          <a
+            [href]="item.href"
+            target="_blank"
+            rel="noopener"
+            class="app-sidebar__icon-link"
+            [attr.aria-label]="item.label + ' (opens in a new tab)'"
+            [uiTooltip]="navTooltip(item.label, item.hint, false)"
+            placement="right"
+            (click)="onItemSelected(item)"
+          >
+            <ng-container *ngComponentOutlet="item.icon; inputs: { size: 16 }"></ng-container>
+          </a>
         } @else {
           <a
             [routerLink]="item.route"
@@ -110,7 +135,7 @@
           </a>
         }
       }
-      @if (mode() === 'app') {
+      @if (mode() === "app") {
         <button
           type="button"
           class="app-sidebar__icon-btn"
@@ -173,10 +198,20 @@
           placement="right"
           (click)="navigateToImport()"
         >
-          <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <polyline points="2,10 2,12 12,12 12,10"/>
-            <line x1="7" y1="2" x2="7" y2="9"/>
-            <polyline points="4,6 7,9 10,6"/>
+          <svg
+            width="14"
+            height="14"
+            viewBox="0 0 14 14"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.6"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <polyline points="2,10 2,12 12,12 12,10" />
+            <line x1="7" y1="2" x2="7" y2="9" />
+            <polyline points="4,6 7,9 10,6" />
           </svg>
         </button>
       </div>
@@ -204,7 +239,16 @@
             aria-hidden="true"
             (mousedown)="$event.preventDefault(); personalitySearch.focus(); openPersonalityDropdown()"
           >
-            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <svg
+              width="12"
+              height="12"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
               <polyline points="6 9 12 15 18 9" />
             </svg>
           </span>
@@ -212,7 +256,9 @@
             <div class="app-sidebar__personality-dropdown">
               @for (personality of filteredPersonalityOptions(); track personality.id) {
                 <persona-accent-scope
-                  [personality]="personalityForFilter(personality.id) ?? { id: personality.id, name: personality.label, accent_color: null }"
+                  [personality]="
+                    personalityForFilter(personality.id) ?? { id: personality.id, name: personality.label, accent_color: null }
+                  "
                 >
                   <button
                     type="button"
@@ -225,7 +271,9 @@
                         class="app-sidebar__personality-option-avatar"
                         [name]="personalityMeta.name"
                         [size]="'xxs'"
-                        [imageUrl]="personalityMeta.cover_image_url ? ((personalityMeta.cover_image_url | authImage | async) ?? null) : null"
+                        [imageUrl]="
+                          personalityMeta.cover_image_url ? ((personalityMeta.cover_image_url | authImage | async) ?? null) : null
+                        "
                         [accentColor]="'var(--persona-accent)'"
                         [thumbnailCircle]="personalityMeta.thumbnail_circle"
                       />
@@ -262,11 +310,7 @@
                 </button>
                 @if (card.coverUrl) {
                   @if (card.coverUrl | authImage | async; as coverSrc) {
-                    <img
-                      class="app-sidebar__carousel-image"
-                      [src]="coverSrc"
-                      [alt]="card.label"
-                    />
+                    <img class="app-sidebar__carousel-image" [src]="coverSrc" [alt]="card.label" />
                   } @else {
                     <div
                       class="app-sidebar__carousel-placeholder"
@@ -277,11 +321,7 @@
                     </div>
                   }
                 } @else {
-                  <div
-                    class="app-sidebar__carousel-placeholder"
-                    [style.background]="card.placeholderColor"
-                    [attr.aria-label]="card.label"
-                  >
+                  <div class="app-sidebar__carousel-placeholder" [style.background]="card.placeholderColor" [attr.aria-label]="card.label">
                     <span class="app-sidebar__carousel-initials">{{ card.initials }}</span>
                   </div>
                 }
@@ -292,12 +332,7 @@
         }
       </div>
 
-      <button
-        type="button"
-        class="app-sidebar__new-thread"
-        aria-label="New thread"
-        (click)="startNewThread()"
-      >
+      <button type="button" class="app-sidebar__new-thread" aria-label="New thread" (click)="startNewThread()">
         <ui-plus-icon [size]="12" />
         New Thread
       </button>
@@ -308,11 +343,23 @@
     <section class="app-sidebar__personality-actions">
       <h2>ADD PERSONALITY</h2>
       <div class="app-sidebar__personality-actions-buttons">
-        <button type="button" class="app-sidebar__personality-action app-sidebar__personality-action--generate" uiTooltip="Answer a few questions and get a drafted personality to review" placement="right" (click)="openGeneratePersonality()">
+        <button
+          type="button"
+          class="app-sidebar__personality-action app-sidebar__personality-action--generate"
+          uiTooltip="Answer a few questions and get a drafted personality to review"
+          placement="right"
+          (click)="openGeneratePersonality()"
+        >
           <ui-sparkle-icon [size]="12" />
           Generate
         </button>
-        <button type="button" class="app-sidebar__personality-action app-sidebar__personality-action--manual" uiTooltip="Write the name and system prompt yourself" placement="right" (click)="openCreatePersonalityManually()">
+        <button
+          type="button"
+          class="app-sidebar__personality-action app-sidebar__personality-action--manual"
+          uiTooltip="Write the name and system prompt yourself"
+          placement="right"
+          (click)="openCreatePersonalityManually()"
+        >
           <ui-plus-icon [size]="12" />
           Create Manually
         </button>
@@ -405,11 +452,7 @@
                 </button>
                 @if (card.coverUrl) {
                   @if (card.coverUrl | authImage | async; as coverSrc) {
-                    <img
-                      class="app-sidebar__carousel-image"
-                      [src]="coverSrc"
-                      [alt]="card.label"
-                    />
+                    <img class="app-sidebar__carousel-image" [src]="coverSrc" [alt]="card.label" />
                   } @else {
                     <div
                       class="app-sidebar__carousel-placeholder"
@@ -420,11 +463,7 @@
                     </div>
                   }
                 } @else {
-                  <div
-                    class="app-sidebar__carousel-placeholder"
-                    [style.background]="card.placeholderColor"
-                    [attr.aria-label]="card.label"
-                  >
+                  <div class="app-sidebar__carousel-placeholder" [style.background]="card.placeholderColor" [attr.aria-label]="card.label">
                     <span class="app-sidebar__carousel-initials">{{ card.initials }}</span>
                   </div>
                 }
@@ -435,12 +474,7 @@
         }
       </div>
 
-      <button
-        type="button"
-        class="app-sidebar__new-thread"
-        aria-label="Import file"
-        (click)="openGalleryImportModal()"
-      >
+      <button type="button" class="app-sidebar__new-thread" aria-label="Import file" (click)="openGalleryImportModal()">
         <ui-plus-icon [size]="12" />
         Import file
       </button>
@@ -520,11 +554,7 @@
                 </button>
                 @if (card.coverUrl) {
                   @if (card.coverUrl | authImage | async; as coverSrc) {
-                    <img
-                      class="app-sidebar__carousel-image"
-                      [src]="coverSrc"
-                      [alt]="card.label"
-                    />
+                    <img class="app-sidebar__carousel-image" [src]="coverSrc" [alt]="card.label" />
                   } @else {
                     <div
                       class="app-sidebar__carousel-placeholder"
@@ -535,11 +565,7 @@
                     </div>
                   }
                 } @else {
-                  <div
-                    class="app-sidebar__carousel-placeholder"
-                    [style.background]="card.placeholderColor"
-                    [attr.aria-label]="card.label"
-                  >
+                  <div class="app-sidebar__carousel-placeholder" [style.background]="card.placeholderColor" [attr.aria-label]="card.label">
                     <span class="app-sidebar__carousel-initials">{{ card.initials }}</span>
                   </div>
                 }
@@ -550,12 +576,7 @@
         }
       </div>
 
-      <button
-        type="button"
-        class="app-sidebar__new-thread"
-        aria-label="Create mode"
-        (click)="openCreateMode()"
-      >
+      <button type="button" class="app-sidebar__new-thread" aria-label="Create mode" (click)="openCreateMode()">
         <ui-plus-icon [size]="12" />
         Create Mode
       </button>
@@ -646,11 +667,7 @@
                 </button>
                 @if (card.coverUrl) {
                   @if (card.coverUrl | authImage | async; as coverSrc) {
-                    <img
-                      class="app-sidebar__carousel-image"
-                      [src]="coverSrc"
-                      [alt]="card.label"
-                    />
+                    <img class="app-sidebar__carousel-image" [src]="coverSrc" [alt]="card.label" />
                   } @else {
                     <div
                       class="app-sidebar__carousel-placeholder"
@@ -661,11 +678,7 @@
                     </div>
                   }
                 } @else {
-                  <div
-                    class="app-sidebar__carousel-placeholder"
-                    [style.background]="card.placeholderColor"
-                    [attr.aria-label]="card.label"
-                  >
+                  <div class="app-sidebar__carousel-placeholder" [style.background]="card.placeholderColor" [attr.aria-label]="card.label">
                     <span class="app-sidebar__carousel-initials">{{ card.initials }}</span>
                   </div>
                 }
@@ -676,12 +689,7 @@
         }
       </div>
 
-      <button
-        type="button"
-        class="app-sidebar__new-thread"
-        aria-label="Add memory"
-        (click)="openAddMemory()"
-      >
+      <button type="button" class="app-sidebar__new-thread" aria-label="Add memory" (click)="openAddMemory()">
         <ui-plus-icon [size]="12" />
         Add Memory
       </button>
@@ -772,11 +780,7 @@
                 </button>
                 @if (card.coverUrl) {
                   @if (card.coverUrl | authImage | async; as coverSrc) {
-                    <img
-                      class="app-sidebar__carousel-image"
-                      [src]="coverSrc"
-                      [alt]="card.label"
-                    />
+                    <img class="app-sidebar__carousel-image" [src]="coverSrc" [alt]="card.label" />
                   } @else {
                     <div
                       class="app-sidebar__carousel-placeholder"
@@ -787,11 +791,7 @@
                     </div>
                   }
                 } @else {
-                  <div
-                    class="app-sidebar__carousel-placeholder"
-                    [style.background]="card.placeholderColor"
-                    [attr.aria-label]="card.label"
-                  >
+                  <div class="app-sidebar__carousel-placeholder" [style.background]="card.placeholderColor" [attr.aria-label]="card.label">
                     <span class="app-sidebar__carousel-initials">{{ card.initials }}</span>
                   </div>
                 }
@@ -802,12 +802,7 @@
         }
       </div>
 
-      <button
-        type="button"
-        class="app-sidebar__new-thread"
-        aria-label="Create skill"
-        (click)="openCreateSkill()"
-      >
+      <button type="button" class="app-sidebar__new-thread" aria-label="Create skill" (click)="openCreateSkill()">
         <ui-plus-icon [size]="12" />
         Create Skill
       </button>
@@ -832,41 +827,44 @@
           } @else {
             @for (thread of sidebarPinnedThreads(); track thread.id) {
               <div class="app-sidebar__thread-row" [class.app-sidebar__thread-row--menu-open]="menuThreadId() === thread.id">
-              <button
-                type="button"
-                class="app-sidebar__pinned-thread"
-                [class.app-sidebar__pinned-thread--active]="threads.activeThreadId() === thread.id"
-                [class.app-sidebar__pinned-thread--ref-selected]="refSelectionMode() && isRefSelected(thread.id)"
-                [attr.aria-pressed]="refSelectionMode() && thread.id !== threads.activeThreadId() ? isRefSelected(thread.id) : null"
-                [attr.draggable]="thread.id === threads.activeThreadId() ? 'false' : 'true'"
-                (dragstart)="onThreadDragStart($event, thread.id)"
-                (pointerdown)="onThreadPointerDown($event, thread)"
-                (pointermove)="onThreadPointerMove($event)"
-                (pointerup)="cancelLongPress()"
-                (pointercancel)="onThreadPointerCancel()"
-                (pointerleave)="cancelLongPress()"
-                (contextmenu)="onThreadContextMenu($event)"
-                [uiTooltip]="thread.name"
-                truncatedOnly
-                [truncationTarget]="threadName"
-                placement="right"
-                (click)="onThreadClick(thread)"
-              >
-                <span
-                  class="app-sidebar__thread-avatar"
-                  aria-hidden="true"
-                  [style.background]="threadAvatarBackground(thread.id)"
-                  [style.color]="threadAvatarForeground(thread.id)"
+                <button
+                  type="button"
+                  class="app-sidebar__pinned-thread"
+                  [class.app-sidebar__pinned-thread--active]="threads.activeThreadId() === thread.id"
+                  [class.app-sidebar__pinned-thread--ref-selected]="refSelectionMode() && isRefSelected(thread.id)"
+                  [attr.aria-pressed]="refSelectionMode() && thread.id !== threads.activeThreadId() ? isRefSelected(thread.id) : null"
+                  [attr.draggable]="thread.id === threads.activeThreadId() ? 'false' : 'true'"
+                  (dragstart)="onThreadDragStart($event, thread.id)"
+                  (pointerdown)="onThreadPointerDown($event, thread)"
+                  (pointermove)="onThreadPointerMove($event)"
+                  (pointerup)="cancelLongPress()"
+                  (pointercancel)="onThreadPointerCancel()"
+                  (pointerleave)="cancelLongPress()"
+                  (contextmenu)="onThreadContextMenu($event)"
+                  [uiTooltip]="thread.name"
+                  truncatedOnly
+                  [truncationTarget]="threadName"
+                  placement="right"
+                  (click)="onThreadClick(thread)"
                 >
-                  @if (threadAvatarMeta(thread.id); as avatarMeta) {
-                    @if (avatarMeta.coverUrl) {
-                      @if (avatarMeta.coverUrl | authImage | async; as avatarSrc) {
-                        @if (avatarMeta.transform; as avatarTransform) {
-                          <span class="app-sidebar__thread-avatar-frame" [style.transform]="avatarTransform">
-                            <img class="app-sidebar__thread-avatar-frame-image" [src]="avatarSrc" [alt]="thread.name" />
-                          </span>
+                  <span
+                    class="app-sidebar__thread-avatar"
+                    aria-hidden="true"
+                    [style.background]="threadAvatarBackground(thread.id)"
+                    [style.color]="threadAvatarForeground(thread.id)"
+                  >
+                    @if (threadAvatarMeta(thread.id); as avatarMeta) {
+                      @if (avatarMeta.coverUrl) {
+                        @if (avatarMeta.coverUrl | authImage | async; as avatarSrc) {
+                          @if (avatarMeta.transform; as avatarTransform) {
+                            <span class="app-sidebar__thread-avatar-frame" [style.transform]="avatarTransform">
+                              <img class="app-sidebar__thread-avatar-frame-image" [src]="avatarSrc" [alt]="thread.name" />
+                            </span>
+                          } @else {
+                            <img class="app-sidebar__thread-avatar-image" [src]="avatarSrc" [alt]="thread.name" />
+                          }
                         } @else {
-                          <img class="app-sidebar__thread-avatar-image" [src]="avatarSrc" [alt]="thread.name" />
+                          <ui-user-icon [size]="14" />
                         }
                       } @else {
                         <ui-user-icon [size]="14" />
@@ -874,39 +872,34 @@
                     } @else {
                       <ui-user-icon [size]="14" />
                     }
-                  } @else {
-                    <ui-user-icon [size]="14" />
+                  </span>
+                  <span #threadName class="app-sidebar__thread-name">{{ thread.name }}</span>
+                  @if (isSandboxed(thread)) {
+                    <span class="app-sidebar__thread-sandbox" role="img" aria-label="Sandboxed thread" uiTooltip="Sandboxed thread">
+                      <ui-shield-icon [size]="12" />
+                    </span>
                   }
-                </span>
-                <span #threadName class="app-sidebar__thread-name">{{ thread.name }}</span>
-                @if (isSandboxed(thread)) {
-                  <span class="app-sidebar__thread-sandbox" role="img" aria-label="Sandboxed thread" uiTooltip="Sandboxed thread">
-                    <ui-shield-icon [size]="12" />
-                  </span>
+                  @if (refSelectionMode() && thread.id !== threads.activeThreadId()) {
+                    <span class="app-sidebar__ref-check" [class.app-sidebar__ref-check--on]="isRefSelected(thread.id)" aria-hidden="true">{{
+                      isRefSelected(thread.id) ? "✓" : ""
+                    }}</span>
+                  }
+                  @if (thread.unread_count && thread.unread_count > 0) {
+                    <span class="app-sidebar__thread-badge" [attr.aria-label]="thread.unread_count + ' unread messages'">
+                      {{ thread.unread_count }}
+                    </span>
+                  }
+                </button>
+                @if (!refSelectionMode()) {
+                  <app-thread-row-menu
+                    class="app-sidebar__thread-menu"
+                    [thread]="thread"
+                    (openChange)="menuThreadId.set($event ? thread.id : null)"
+                    (toggleStar)="toggleThreadStar($event)"
+                    (archive)="archiveThread($event)"
+                    (openPanel)="openThreadPanel($event)"
+                  />
                 }
-                @if (refSelectionMode() && thread.id !== threads.activeThreadId()) {
-                  <span
-                    class="app-sidebar__ref-check"
-                    [class.app-sidebar__ref-check--on]="isRefSelected(thread.id)"
-                    aria-hidden="true"
-                  >{{ isRefSelected(thread.id) ? '✓' : '' }}</span>
-                }
-                @if (thread.unread_count && thread.unread_count > 0) {
-                  <span class="app-sidebar__thread-badge" [attr.aria-label]="thread.unread_count + ' unread messages'">
-                    {{ thread.unread_count }}
-                  </span>
-                }
-              </button>
-              @if (!refSelectionMode()) {
-                <app-thread-row-menu
-                  class="app-sidebar__thread-menu"
-                  [thread]="thread"
-                  (openChange)="menuThreadId.set($event ? thread.id : null)"
-                  (toggleStar)="toggleThreadStar($event)"
-                  (archive)="archiveThread($event)"
-                  (openPanel)="openThreadPanel($event)"
-                />
-              }
               </div>
             }
           }
@@ -927,41 +920,44 @@
           } @else {
             @for (thread of sidebarRecentThreads(); track thread.id) {
               <div class="app-sidebar__thread-row" [class.app-sidebar__thread-row--menu-open]="menuThreadId() === thread.id">
-              <button
-                type="button"
-                class="app-sidebar__pinned-thread"
-                [class.app-sidebar__pinned-thread--active]="threads.activeThreadId() === thread.id"
-                [class.app-sidebar__pinned-thread--ref-selected]="refSelectionMode() && isRefSelected(thread.id)"
-                [attr.aria-pressed]="refSelectionMode() && thread.id !== threads.activeThreadId() ? isRefSelected(thread.id) : null"
-                [attr.draggable]="thread.id === threads.activeThreadId() ? 'false' : 'true'"
-                (dragstart)="onThreadDragStart($event, thread.id)"
-                (pointerdown)="onThreadPointerDown($event, thread)"
-                (pointermove)="onThreadPointerMove($event)"
-                (pointerup)="cancelLongPress()"
-                (pointercancel)="onThreadPointerCancel()"
-                (pointerleave)="cancelLongPress()"
-                (contextmenu)="onThreadContextMenu($event)"
-                [uiTooltip]="thread.name"
-                truncatedOnly
-                [truncationTarget]="threadName"
-                placement="right"
-                (click)="onThreadClick(thread)"
-              >
-                <span
-                  class="app-sidebar__thread-avatar"
-                  aria-hidden="true"
-                  [style.background]="threadAvatarBackground(thread.id)"
-                  [style.color]="threadAvatarForeground(thread.id)"
+                <button
+                  type="button"
+                  class="app-sidebar__pinned-thread"
+                  [class.app-sidebar__pinned-thread--active]="threads.activeThreadId() === thread.id"
+                  [class.app-sidebar__pinned-thread--ref-selected]="refSelectionMode() && isRefSelected(thread.id)"
+                  [attr.aria-pressed]="refSelectionMode() && thread.id !== threads.activeThreadId() ? isRefSelected(thread.id) : null"
+                  [attr.draggable]="thread.id === threads.activeThreadId() ? 'false' : 'true'"
+                  (dragstart)="onThreadDragStart($event, thread.id)"
+                  (pointerdown)="onThreadPointerDown($event, thread)"
+                  (pointermove)="onThreadPointerMove($event)"
+                  (pointerup)="cancelLongPress()"
+                  (pointercancel)="onThreadPointerCancel()"
+                  (pointerleave)="cancelLongPress()"
+                  (contextmenu)="onThreadContextMenu($event)"
+                  [uiTooltip]="thread.name"
+                  truncatedOnly
+                  [truncationTarget]="threadName"
+                  placement="right"
+                  (click)="onThreadClick(thread)"
                 >
-                  @if (threadAvatarMeta(thread.id); as avatarMeta) {
-                    @if (avatarMeta.coverUrl) {
-                      @if (avatarMeta.coverUrl | authImage | async; as avatarSrc) {
-                        @if (avatarMeta.transform; as avatarTransform) {
-                          <span class="app-sidebar__thread-avatar-frame" [style.transform]="avatarTransform">
-                            <img class="app-sidebar__thread-avatar-frame-image" [src]="avatarSrc" [alt]="thread.name" />
-                          </span>
+                  <span
+                    class="app-sidebar__thread-avatar"
+                    aria-hidden="true"
+                    [style.background]="threadAvatarBackground(thread.id)"
+                    [style.color]="threadAvatarForeground(thread.id)"
+                  >
+                    @if (threadAvatarMeta(thread.id); as avatarMeta) {
+                      @if (avatarMeta.coverUrl) {
+                        @if (avatarMeta.coverUrl | authImage | async; as avatarSrc) {
+                          @if (avatarMeta.transform; as avatarTransform) {
+                            <span class="app-sidebar__thread-avatar-frame" [style.transform]="avatarTransform">
+                              <img class="app-sidebar__thread-avatar-frame-image" [src]="avatarSrc" [alt]="thread.name" />
+                            </span>
+                          } @else {
+                            <img class="app-sidebar__thread-avatar-image" [src]="avatarSrc" [alt]="thread.name" />
+                          }
                         } @else {
-                          <img class="app-sidebar__thread-avatar-image" [src]="avatarSrc" [alt]="thread.name" />
+                          <ui-user-icon [size]="14" />
                         }
                       } @else {
                         <ui-user-icon [size]="14" />
@@ -969,39 +965,34 @@
                     } @else {
                       <ui-user-icon [size]="14" />
                     }
-                  } @else {
-                    <ui-user-icon [size]="14" />
+                  </span>
+                  <span #threadName class="app-sidebar__thread-name">{{ thread.name }}</span>
+                  @if (isSandboxed(thread)) {
+                    <span class="app-sidebar__thread-sandbox" role="img" aria-label="Sandboxed thread" uiTooltip="Sandboxed thread">
+                      <ui-shield-icon [size]="12" />
+                    </span>
                   }
-                </span>
-                <span #threadName class="app-sidebar__thread-name">{{ thread.name }}</span>
-                @if (isSandboxed(thread)) {
-                  <span class="app-sidebar__thread-sandbox" role="img" aria-label="Sandboxed thread" uiTooltip="Sandboxed thread">
-                    <ui-shield-icon [size]="12" />
-                  </span>
+                  @if (refSelectionMode() && thread.id !== threads.activeThreadId()) {
+                    <span class="app-sidebar__ref-check" [class.app-sidebar__ref-check--on]="isRefSelected(thread.id)" aria-hidden="true">{{
+                      isRefSelected(thread.id) ? "✓" : ""
+                    }}</span>
+                  }
+                  @if (thread.unread_count && thread.unread_count > 0) {
+                    <span class="app-sidebar__thread-badge" [attr.aria-label]="thread.unread_count + ' unread messages'">
+                      {{ thread.unread_count }}
+                    </span>
+                  }
+                </button>
+                @if (!refSelectionMode()) {
+                  <app-thread-row-menu
+                    class="app-sidebar__thread-menu"
+                    [thread]="thread"
+                    (openChange)="menuThreadId.set($event ? thread.id : null)"
+                    (toggleStar)="toggleThreadStar($event)"
+                    (archive)="archiveThread($event)"
+                    (openPanel)="openThreadPanel($event)"
+                  />
                 }
-                @if (refSelectionMode() && thread.id !== threads.activeThreadId()) {
-                  <span
-                    class="app-sidebar__ref-check"
-                    [class.app-sidebar__ref-check--on]="isRefSelected(thread.id)"
-                    aria-hidden="true"
-                  >{{ isRefSelected(thread.id) ? '✓' : '' }}</span>
-                }
-                @if (thread.unread_count && thread.unread_count > 0) {
-                  <span class="app-sidebar__thread-badge" [attr.aria-label]="thread.unread_count + ' unread messages'">
-                    {{ thread.unread_count }}
-                  </span>
-                }
-              </button>
-              @if (!refSelectionMode()) {
-                <app-thread-row-menu
-                  class="app-sidebar__thread-menu"
-                  [thread]="thread"
-                  (openChange)="menuThreadId.set($event ? thread.id : null)"
-                  (toggleStar)="toggleThreadStar($event)"
-                  (archive)="archiveThread($event)"
-                  (openPanel)="openThreadPanel($event)"
-                />
-              }
               </div>
             }
           }

@@ -61,11 +61,7 @@ import { AutoplayToggleComponent } from '../autoplay-toggle/autoplay-toggle.comp
 import { DictationButtonComponent } from '../dictation-button/dictation-button.component';
 import { EmojiAutocompleteMenuComponent } from '../emoji-autocomplete-menu/emoji-autocomplete-menu.component';
 import { SlashMenuComponent } from '../slash-menu/slash-menu.component';
-import {
-  CHAT_PANEL_COMMAND_LIST,
-  ChatCommandPanelService,
-  isChatPanelCommand,
-} from '../../command-panels/chat-command-panel';
+import { CHAT_PANEL_COMMAND_LIST, ChatCommandPanelService, isChatPanelCommand } from '../../command-panels/chat-command-panel';
 import { CHAT_PANEL_COMMANDS } from '../../../../extensions/chat-panel-commands';
 import { ComposerStatusOutletComponent } from '../../../../extensions/composer-status-outlet.component';
 import {

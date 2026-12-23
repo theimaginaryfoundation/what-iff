@@ -322,7 +322,10 @@ export class GalleryViewService {
     }
     const deleted: string[] = [];
     const failed: string[] = [];
-    for (const part of chunk(rows.map(row => row.id), GALLERY_BATCH_LIMIT)) {
+    for (const part of chunk(
+      rows.map(row => row.id),
+      GALLERY_BATCH_LIMIT,
+    )) {
       try {
         const result = await firstValueFrom(this.galleryService.deleteFiles(part));
         deleted.push(...result.deleted);
@@ -336,7 +339,10 @@ export class GalleryViewService {
       this.removeImage(id);
     }
     this.bulkResult.set({
-      text: describeBulkDelete(deleted.length, failed.map(id => byId.get(id)?.name ?? id)),
+      text: describeBulkDelete(
+        deleted.length,
+        failed.map(id => byId.get(id)?.name ?? id),
+      ),
       failed: failed.length > 0,
     });
     if (deleted.length > 0) {

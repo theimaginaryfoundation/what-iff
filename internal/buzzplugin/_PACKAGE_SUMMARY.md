@@ -15,6 +15,7 @@ Linked by a blank import in `cmd/api-server/plugins.go`.
   The datastore clears a binding's mark in the write that pauses or breaks it; the work list is also wrapped (`gateway.list`) so a binding that drops out of it loses its mark in memory (and on its row, retried until it succeeds), and `note` ignores bindings not being listened to, so a closing session cannot bring a mark back.
 - **`Handler` (`handlers.go`):** identities (generate the persona's key, pause, remove, publish the profile), communities (join by open relay, invite with join terms, or an admin adding the npub; optional owner attestation; check again; pause), channels (list, join a public one), bindings (create with a sandboxed relay thread or an acknowledged existing one), a thread's Buzz state and the composer toggle.
   After a change it kicks the supervisor so the gateway reconciles at once.
+  Moving a binding whose thread was deleted (`buzzrelay.ThreadDeletedError`) to another thread (`chat_id` on update) also reactivates it (#492); one broken for another reason stays broken.
 
 ## Key types and entry points
 
@@ -40,4 +41,4 @@ Linked by a blank import in `cmd/api-server/plugins.go`.
 ## Testing
 
 - `plugin_test.go` covers the resume marks.
-- `handlers_test.go` uses a fake store and relay: terms and age flow, re-adding a community without spending the invite, attestation checks, access states, sandboxed relay threads and the unrestricted acknowledgement, key normalisation, ownership, and the gateway kick.
+- `handlers_test.go` uses a fake store and relay: terms and age flow, re-adding a community without spending the invite, attestation checks, access states, sandboxed relay threads and the unrestricted acknowledgement, a binding whose thread was deleted reconnected by moving it, and one broken for another reason left broken, key normalisation, the post-without-asking switch kept by a move, ownership, and the gateway kick.

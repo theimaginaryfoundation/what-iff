@@ -11,8 +11,24 @@ import { OFF_VALUE } from '../../../core/utils/background-models';
 import { BackgroundModelsComponent } from './background-models.component';
 
 const MODELS: Model[] = [
-  { id: 'luna', name: 'gpt-5.6-luna', display_name: 'GPT-5.6 Luna', description: '', tool_support: true, provider: 'openai', reasoning_support: 'optional' },
-  { id: 'haiku', name: 'claude-haiku-4-5', display_name: 'Claude Haiku 4.5', description: '', tool_support: true, provider: 'anthropic', reasoning_support: 'optional' },
+  {
+    id: 'luna',
+    name: 'gpt-5.6-luna',
+    display_name: 'GPT-5.6 Luna',
+    description: '',
+    tool_support: true,
+    provider: 'openai',
+    reasoning_support: 'optional',
+  },
+  {
+    id: 'haiku',
+    name: 'claude-haiku-4-5',
+    display_name: 'Claude Haiku 4.5',
+    description: '',
+    tool_support: true,
+    provider: 'anthropic',
+    reasoning_support: 'optional',
+  },
   {
     id: 'qwen',
     name: 'qwen3:0.6b',
@@ -33,7 +49,10 @@ function model(id: string, extra: Partial<UtilityChoice> = {}): UtilityChoice {
 }
 const OFF: UtilityChoice = { off: true, model_id: null, reasoning_effort: null, service_tier: null };
 
-function utility(account: Partial<Record<UtilityRole, UtilityChoice>> = {}, deployment: Partial<Record<UtilityRole, UtilityChoice>> = {}): UtilityModels {
+function utility(
+  account: Partial<Record<UtilityRole, UtilityChoice>> = {},
+  deployment: Partial<Record<UtilityRole, UtilityChoice>> = {},
+): UtilityModels {
   return {
     accounts_choose: true,
     roles: ROLES.map(role => ({ role, account: account[role] ?? null, deployment: deployment[role] ?? null })),
@@ -41,7 +60,12 @@ function utility(account: Partial<Record<UtilityRole, UtilityChoice>> = {}, depl
 }
 
 describe('BackgroundModelsComponent', () => {
-  let service: { get: ReturnType<typeof vi.fn>; choose: ReturnType<typeof vi.fn>; switchOff: ReturnType<typeof vi.fn>; clear: ReturnType<typeof vi.fn> };
+  let service: {
+    get: ReturnType<typeof vi.fn>;
+    choose: ReturnType<typeof vi.fn>;
+    switchOff: ReturnType<typeof vi.fn>;
+    clear: ReturnType<typeof vi.fn>;
+  };
   let models$: BehaviorSubject<Model[]>;
   let modelService: { models$: BehaviorSubject<Model[]>; getModels: ReturnType<typeof vi.fn> };
   let fixture: ComponentFixture<BackgroundModelsComponent>;
@@ -95,7 +119,13 @@ describe('BackgroundModelsComponent', () => {
     ]);
     const memory = select(el, 'model', 'memory')!;
     expect(memory.selectedOptions[0].textContent?.trim()).toBe('Choose a model');
-    expect(Array.from(memory.options).map(o => o.textContent?.trim())).toEqual(['Choose a model', 'GPT-5.6 Luna', 'Claude Haiku 4.5', 'Qwen3 0.6B · Ollama', 'Off']);
+    expect(Array.from(memory.options).map(o => o.textContent?.trim())).toEqual([
+      'Choose a model',
+      'GPT-5.6 Luna',
+      'Claude Haiku 4.5',
+      'Qwen3 0.6B · Ollama',
+      'Off',
+    ]);
     expect(note(el, 'memory', 'not-set')).toContain("New chats don't add to memory");
   });
 
@@ -129,9 +159,7 @@ describe('BackgroundModelsComponent', () => {
 
   it("offers thinking for a model that takes it, and speed only on OpenAI's own API", async () => {
     // Qwen is a connection model: its effort can't be set from here, whatever its support says.
-    const el = await render(
-      utility({ memory: model('luna'), simple: model('haiku'), personality: model('qwen') }),
-    );
+    const el = await render(utility({ memory: model('luna'), simple: model('haiku'), personality: model('qwen') }));
     models$.next(MODELS.map(m => (m.id === 'qwen' ? { ...m, reasoning_support: 'optional' } : m)));
     fixture.detectChanges();
     expect(select(el, 'effort', 'memory')).not.toBeNull();
@@ -160,7 +188,9 @@ describe('BackgroundModelsComponent', () => {
 
   it('puts the select back and says why when a save fails', async () => {
     const el = await render(utility({ simple: model('luna') }));
-    service.choose.mockReturnValue(throwError(() => new HttpErrorResponse({ status: 400, error: { message: 'That model is not available' } })));
+    service.choose.mockReturnValue(
+      throwError(() => new HttpErrorResponse({ status: 400, error: { message: 'That model is not available' } })),
+    );
     await change(el, 'model', 'simple', 'qwen');
     expect(select(el, 'model', 'simple')!.value).toBe('luna');
     expect(el.querySelector('[data-testid="background-models-error"]')?.textContent).toContain('That model is not available');
@@ -229,7 +259,10 @@ describe('BackgroundModelsComponent', () => {
       offered_model_ids: ['luna'],
     });
     const el = await render(offered({ simple: model('haiku') }));
-    expect(Array.from(select(el, 'model', 'memory')!.options).map(o => o.textContent?.trim())).toEqual(['Default (Claude Haiku 4.5)', 'GPT-5.6 Luna']);
+    expect(Array.from(select(el, 'model', 'memory')!.options).map(o => o.textContent?.trim())).toEqual([
+      'Default (Claude Haiku 4.5)',
+      'GPT-5.6 Luna',
+    ]);
     // A choice that is offered no longer: the default does the work, and the row says so.
     expect(note(el, 'simple', 'unavailable')).toContain("isn't offered any more, so Default is used");
 

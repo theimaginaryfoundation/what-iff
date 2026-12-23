@@ -68,6 +68,9 @@ var (
 	// ErrMemoryNotArchivable wraps why ArchiveMemory refused an archive (already inactive,
 	// a checkpoint summary, starred by the user). The wrapped text is meant for the model.
 	ErrMemoryNotArchivable = errors.New("memory cannot be archived")
+	// ErrMemoryStarred is returned by UpdateMemory for a MemoryPatch.UnlessStarred patch when the
+	// user has starred the memory.
+	ErrMemoryStarred = errors.New("memory is starred")
 
 	// Personality-related errors
 	ErrPersonalityNotFound = errors.New("personality not found")

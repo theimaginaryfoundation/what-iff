@@ -2,7 +2,9 @@
   <div class="objects-panel__row">
     <button type="button" class="objects-panel__tool" (click)="startCreate()">New from selection</button>
     @if (workspace().sourceChanged()) {
-      <button type="button" class="objects-panel__tool objects-panel__tool--primary" (click)="refreshAll()">Refresh, the source changed</button>
+      <button type="button" class="objects-panel__tool objects-panel__tool--primary" (click)="refreshAll()">
+        Refresh, the source changed
+      </button>
     }
   </div>
 
@@ -61,18 +63,30 @@
   @if (selected(); as entry) {
     <h3 class="objects-panel__title">{{ entry.name }}</h3>
     @if (entry.limits.length) {
-      <p class="objects-panel__message">This pivot table is kept in the file and Excel refreshes it, but it can't be changed here because {{ entry.limits.join(" and ") }}.</p>
+      <p class="objects-panel__message">
+        This pivot table is kept in the file and Excel refreshes it, but it can't be changed here because {{ entry.limits.join(" and ") }}.
+      </p>
     } @else {
       <div class="objects-panel__section" aria-label="Fields">
         @for (field of fields(); track field) {
           <div class="objects-panel__field">
             <span class="objects-panel__field-name" [title]="field">{{ field }}</span>
-            <select class="objects-panel__select" [attr.aria-label]="'Area for ' + field" (change)="setArea(entry, field, $any($event.target).value)">
+            <select
+              class="objects-panel__select"
+              [attr.aria-label]="'Area for ' + field"
+              (change)="setArea(entry, field, $any($event.target).value)"
+            >
               @for (area of areas; track area.id) {
                 <option [value]="area.id" [selected]="area.id === areaOf(entry, field)">{{ area.label }}</option>
               }
             </select>
-            <button type="button" class="objects-panel__tool" [attr.aria-pressed]="filterField() === field" [attr.aria-label]="'Filter ' + field" (click)="filterField.set(filterField() === field ? null : field)">
+            <button
+              type="button"
+              class="objects-panel__tool"
+              [attr.aria-pressed]="filterField() === field"
+              [attr.aria-label]="'Filter ' + field"
+              (click)="filterField.set(filterField() === field ? null : field)"
+            >
               Filter{{ entry.config.hidden[field]?.length ? " •" : "" }}
             </button>
           </div>

@@ -133,9 +133,48 @@ func (f *fakeStore) CreateChat(_ context.Context, _ uuid.UUID, c models.Chat) (*
 	return &c, nil
 }
 
+func (f *fakeStore) GetBuzzBinding(_ context.Context, user, id uuid.UUID) (*models.BuzzBinding, error) {
+	b, ok := f.bindings[id]
+	if !ok || !f.mine(user) {
+		return nil, datastore.ErrBuzzBindingNotFound
+	}
+	out := *b
+	return &out, nil
+}
+
+// UpdateBuzzBinding applies the fields a move touches: the thread, the acknowledgement and the
+// status, the way the datastore's patch does.
+func (f *fakeStore) UpdateBuzzBinding(_ context.Context, user, id uuid.UUID, p models.BuzzBindingPatch) (*models.BuzzBinding, error) {
+	b, ok := f.bindings[id]
+	if !ok || !f.mine(user) {
+		return nil, datastore.ErrBuzzBindingNotFound
+	}
+	if p.ChatID != nil {
+		b.ChatID = *p.ChatID
+	}
+	if p.AllowUnrestricted != nil {
+		b.AllowUnrestricted = *p.AllowUnrestricted
+	}
+	if p.PostWithoutAsking != nil {
+		b.PostWithoutAsking = *p.PostWithoutAsking
+	}
+	if p.Status != nil {
+		b.Status = *p.Status
+	}
+	if p.LastError != nil {
+		b.LastError = nil
+		if *p.LastError != "" {
+			e := *p.LastError
+			b.LastError = &e
+		}
+	}
+	out := *b
+	return &out, nil
+}
+
 func (f *fakeStore) CreateBuzzBinding(_ context.Context, _ uuid.UUID, communityID uuid.UUID, in models.BuzzBindingCreate) (*models.BuzzBinding, error) {
 	b := &models.BuzzBinding{ID: uuid.New(), CommunityID: communityID, ChatID: in.ChatID, ChannelID: in.ChannelID, ChannelName: in.ChannelName,
-		InboundEnabled: in.InboundEnabled, AllowPubKeys: in.AllowPubKeys, DenyPubKeys: in.DenyPubKeys, AllowUnrestricted: in.AllowUnrestricted, Status: models.BuzzBindingActive}
+		InboundEnabled: in.InboundEnabled, AllowPubKeys: in.AllowPubKeys, DenyPubKeys: in.DenyPubKeys, AllowUnrestricted: in.AllowUnrestricted, PostWithoutAsking: in.PostWithoutAsking, Status: models.BuzzBindingActive}
 	f.bindings[b.ID] = b
 	return b, nil
 }
@@ -332,10 +371,67 @@ func TestBindingCreatesASandboxedThreadAndRefusesAnOpenOne(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, code, "a bad key is refused, not dropped")
 }
 
+// #492: the deleted-thread error tells the owner to connect the channel to another thread, so moving
+// it there brings a broken binding back.
+func TestMovingABrokenBindingToAnotherThreadReconnectsIt(t *testing.T) {
+	r := newRig(t)
+	r.createAgent()
+	r.relay.member = true
+	_, comm := r.do(http.MethodPost, "/buzz/agents/"+r.agentID.String()+"/communities", map[string]any{"relay_url": "acme.example"})
+	code, out := r.do(http.MethodPost, "/buzz/bindings", map[string]any{"community_id": comm["id"], "channel_id": "c1", "channel_name": "#general"})
+	require.Equal(t, http.StatusCreated, code, out)
+	id, err := uuid.Parse(out["id"].(string))
+	require.NoError(t, err)
+	deleted := buzzrelay.ThreadDeletedError
+	r.store.bindings[id].Status, r.store.bindings[id].LastError = models.BuzzBindingBroken, &deleted
+
+	target := uuid.New()
+	r.store.chats[target] = &models.Chat{ID: target, ContextScope: models.ContextScopeSandbox}
+	code, out = r.do(http.MethodPatch, "/buzz/bindings/"+id.String(), map[string]any{"chat_id": target})
+	require.Equal(t, http.StatusOK, code, out)
+	assert.Equal(t, target.String(), out["chat_id"])
+	assert.Equal(t, "active", out["status"])
+	assert.Nil(t, out["last_error"])
+
+	// Broken for another reason, it moves but stays broken with that reason: a new thread
+	// does not give the persona its access back.
+	lost := "Ask an admin to add it again"
+	r.store.bindings[id].Status, r.store.bindings[id].LastError = models.BuzzBindingBroken, &lost
+	other := uuid.New()
+	r.store.chats[other] = &models.Chat{ID: other, ContextScope: models.ContextScopeSandbox}
+	code, out = r.do(http.MethodPatch, "/buzz/bindings/"+id.String(), map[string]any{"chat_id": other})
+	require.Equal(t, http.StatusOK, code, out)
+	assert.Equal(t, other.String(), out["chat_id"])
+	assert.Equal(t, "broken", out["status"])
+	assert.Equal(t, lost, out["last_error"])
+}
+
 func TestAnotherAccountsRowsAreNotFound(t *testing.T) {
 	r := newRig(t)
 	r.createAgent()
 	r.user = uuid.New()
 	code, _ := r.do(http.MethodPost, "/buzz/agents/"+r.agentID.String()+"/communities", map[string]any{"relay_url": "acme.example"})
 	assert.Equal(t, http.StatusNotFound, code)
+}
+
+// "Agents may post here without asking" is off until set, and about the channel, not the thread, so
+// a move keeps it.
+func TestPostWithoutAskingIsOffUntilSetAndKeptByAMove(t *testing.T) {
+	r := newRig(t)
+	r.createAgent()
+	r.relay.member = true
+	_, comm := r.do(http.MethodPost, "/buzz/agents/"+r.agentID.String()+"/communities", map[string]any{"relay_url": "acme.example"})
+	code, out := r.do(http.MethodPost, "/buzz/bindings", map[string]any{"community_id": comm["id"], "channel_id": "c1"})
+	require.Equal(t, http.StatusCreated, code, out)
+	assert.Equal(t, false, out["post_without_asking"])
+	path := "/buzz/bindings/" + out["id"].(string)
+	code, out = r.do(http.MethodPatch, path, map[string]any{"post_without_asking": true})
+	require.Equal(t, http.StatusOK, code, out)
+	assert.Equal(t, true, out["post_without_asking"])
+
+	target := uuid.New()
+	r.store.chats[target] = &models.Chat{ID: target, ContextScope: models.ContextScopeSandbox}
+	code, out = r.do(http.MethodPatch, path, map[string]any{"chat_id": target})
+	require.Equal(t, http.StatusOK, code, out)
+	assert.Equal(t, true, out["post_without_asking"])
 }

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/gorilla/mux"
@@ -26,6 +27,8 @@ type Store interface {
 	GetDiscordBotCredentials(ctx context.Context, userID, id uuid.UUID) (*models.DiscordBotCredentials, error)
 	UpdateDiscordBot(ctx context.Context, userID, id uuid.UUID, p models.DiscordBotPatch) (*models.DiscordBot, error)
 	DeleteDiscordBot(ctx context.Context, userID, id uuid.UUID) error
+	// StartDiscordDMLink makes the one-time code the owner sends the bot to link their DMs.
+	StartDiscordDMLink(ctx context.Context, userID, botID uuid.UUID) (code string, expiresAt time.Time, err error)
 
 	CreateDiscordBinding(ctx context.Context, userID, botID uuid.UUID, in models.DiscordBindingCreate) (*models.DiscordBinding, error)
 	ListDiscordBindings(ctx context.Context, userID uuid.UUID) ([]models.DiscordBinding, error)
@@ -66,6 +69,7 @@ func (h *Handler) Register(r *mux.Router) {
 	r.HandleFunc("/bots/{id}", h.updateBot).Methods(http.MethodPatch)
 	r.HandleFunc("/bots/{id}", h.deleteBot).Methods(http.MethodDelete)
 	r.HandleFunc("/bots/{id}/sync-profile", h.syncProfile).Methods(http.MethodPost)
+	r.HandleFunc("/bots/{id}/dm-link", h.startDMLink).Methods(http.MethodPost)
 	r.HandleFunc("/bots/{id}/guilds", h.listGuilds).Methods(http.MethodGet)
 	r.HandleFunc("/bots/{id}/guilds/{guildId}/channels", h.listChannels).Methods(http.MethodGet)
 
@@ -298,6 +302,33 @@ func (h *Handler) syncProfile(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// DMLinkResponse is a started DM link: the code the owner sends the bot in a Discord DM, and
+// when it stops working. The code is shown only here; the server keeps its hash.
+type DMLinkResponse struct {
+	Code      string    `json:"code"`
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
+// startDMLink starts linking the owner's DMs with a bot (discordrelay's direct_messages.go).
+// Starting again replaces an earlier code. The DM binding it leads to is removed like any
+// other binding.
+func (h *Handler) startDMLink(w http.ResponseWriter, r *http.Request) {
+	userID, ok := h.user(w, r)
+	if !ok {
+		return
+	}
+	botID, ok := h.pathID(w, r, "id")
+	if !ok {
+		return
+	}
+	code, expiresAt, err := h.Store.StartDiscordDMLink(r.Context(), userID, botID)
+	if err != nil {
+		h.fail(w, err, "Failed to start the DM link")
+		return
+	}
+	handlerutils.RespondWithJSON(w, h.Logger, http.StatusOK, DMLinkResponse{Code: code, ExpiresAt: expiresAt})
+}
+
 // avatarDataURI reads the persona's portrait as a data URI, or "" when there is
 // none or it cannot be read (the name is synced regardless).
 func (h *Handler) avatarDataURI(ctx context.Context, userID uuid.UUID, p *models.Personality) string {
@@ -444,9 +475,13 @@ type createBindingRequest struct {
 	DenyUserIDs    []string   `json:"deny_user_ids"`
 	// AnswerAgents lets other bots start turns (within the relay's loop guard).
 	AnswerAgents bool `json:"answer_agents"`
+	// AnswerName lets naming the bot start a turn, like a tag (needs Message Content).
+	AnswerName bool `json:"answer_name"`
 	// AllowUnrestricted acknowledges binding an existing thread that is not sandboxed.
 	// Without it such a thread is refused with a 400.
 	AllowUnrestricted bool `json:"allow_unrestricted"`
+	// PostWithoutAsking lets the persona post here from its other threads without asking.
+	PostWithoutAsking bool `json:"post_without_asking"`
 }
 
 func (h *Handler) createBinding(w http.ResponseWriter, r *http.Request) {
@@ -508,8 +543,10 @@ func (h *Handler) createBinding(w http.ResponseWriter, r *http.Request) {
 		AllowUserIDs:   cleanIDs(req.AllowUserIDs),
 		DenyUserIDs:    cleanIDs(req.DenyUserIDs),
 		AnswerAgents:   req.AnswerAgents,
+		AnswerName:     req.AnswerName,
 
 		AllowUnrestricted: allowUnrestricted,
+		PostWithoutAsking: req.PostWithoutAsking,
 	})
 	if err != nil {
 		if req.ChatID == nil {
@@ -547,10 +584,14 @@ type updateBindingRequest struct {
 	ChannelName    *string    `json:"channel_name"`
 	GuildName      *string    `json:"guild_name"`
 	AnswerAgents   *bool      `json:"answer_agents"`
+	AnswerName     *bool      `json:"answer_name"`
 	// AllowUnrestricted acknowledges (true) or withdraws (false) the owner's
 	// acknowledgement that the thread is not sandboxed. Repointing to
 	// such a thread requires it; sending it alone acknowledges the current thread.
 	AllowUnrestricted *bool `json:"allow_unrestricted"`
+	// PostWithoutAsking lets the persona post here from its other threads without asking. It is
+	// about the channel, so a move to another thread keeps it.
+	PostWithoutAsking *bool `json:"post_without_asking"`
 	// Reactivate clears a broken status (after fixing the bot's access).
 	Reactivate bool `json:"reactivate"`
 }
@@ -570,7 +611,7 @@ func (h *Handler) updateBinding(w http.ResponseWriter, r *http.Request) {
 	}
 	p := models.DiscordBindingPatch{
 		ChatID: req.ChatID, InboundEnabled: req.InboundEnabled,
-		ChannelName: req.ChannelName, GuildName: req.GuildName, AnswerAgents: req.AnswerAgents,
+		ChannelName: req.ChannelName, GuildName: req.GuildName, AnswerAgents: req.AnswerAgents, PostWithoutAsking: req.PostWithoutAsking, AnswerName: req.AnswerName,
 	}
 	if req.AllowUserIDs != nil {
 		ids := cleanIDs(*req.AllowUserIDs)
@@ -593,6 +634,19 @@ func (h *Handler) updateBinding(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		p.AllowUnrestricted = &record
+		// A move is also the way out of a binding broken because its thread was deleted: it
+		// starts again on its new thread, as Try again would (#492). Broken for any other
+		// reason (lost access to the channel, say), it stays broken with that reason, which a
+		// new thread does not fix.
+		current, err := h.Store.GetDiscordBinding(r.Context(), userID, id)
+		if err != nil {
+			h.fail(w, err, "Failed to load the channel")
+			return
+		}
+		if current.LastError != nil && *current.LastError == discordrelay.ThreadDeletedError {
+			active, clear := models.DiscordBindingActive, ""
+			p.Status, p.LastError = &active, &clear
+		}
 	} else if req.AllowUnrestricted != nil {
 		current, err := h.Store.GetDiscordBinding(r.Context(), userID, id)
 		if err != nil {
@@ -773,6 +827,15 @@ func (h *Handler) fail(w http.ResponseWriter, err error, msg string) {
 	case errors.Is(err, datastore.ErrDiscordBindingExists):
 		handlerutils.RespondWithError(w, h.Logger, http.StatusConflict, handlerutils.CodeNotSet,
 			"That channel is already connected for this bot.", nil)
+	case errors.Is(err, datastore.ErrDiscordDMAlreadyLinked):
+		handlerutils.RespondWithError(w, h.Logger, http.StatusConflict, handlerutils.CodeNotSet,
+			"Your DMs with this bot are already linked. Unlink them first to link again.", nil)
+	case errors.Is(err, datastore.ErrDiscordDMThreadExclusive):
+		handlerutils.RespondWithError(w, h.Logger, http.StatusConflict, handlerutils.CodeNotSet,
+			"That thread holds a bot's private DMs, so no channel can be connected to it. Pick another thread.", nil)
+	case errors.Is(err, datastore.ErrDiscordBindingNeedsGuild):
+		handlerutils.RespondWithError(w, h.Logger, http.StatusBadRequest, handlerutils.CodeNotSet,
+			"A channel connection needs its server.", nil)
 	default:
 		handlerutils.RespondWithError(w, h.Logger, http.StatusInternalServerError, handlerutils.CodeNotSet, msg, err)
 	}

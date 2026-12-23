@@ -31,24 +31,22 @@ export class AuthImagePipe implements PipeTransform, OnDestroy {
     if (cached) return cached.observable;
 
     const entry: CacheEntry = { observable: of(null) };
-    entry.observable = this.http
-      .get(resolvedUrl, { responseType: 'blob' })
-      .pipe(
-        map((blob): string | null => {
-          const objectUrl = URL.createObjectURL(blob);
-          entry.objectUrl = objectUrl;
-          return objectUrl;
-        }),
-        catchError(() => of<string | null>(null)),
-        shareReplay(1)
-      );
+    entry.observable = this.http.get(resolvedUrl, { responseType: 'blob' }).pipe(
+      map((blob): string | null => {
+        const objectUrl = URL.createObjectURL(blob);
+        entry.objectUrl = objectUrl;
+        return objectUrl;
+      }),
+      catchError(() => of<string | null>(null)),
+      shareReplay(1),
+    );
 
     this.cache.set(resolvedUrl, entry);
     return entry.observable;
   }
 
   ngOnDestroy(): void {
-    this.cache.forEach((entry) => {
+    this.cache.forEach(entry => {
       if (entry.objectUrl) URL.revokeObjectURL(entry.objectUrl);
     });
     this.cache.clear();
