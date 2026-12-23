@@ -43,6 +43,7 @@ import { ModalComponent } from '../../shared/ui/modal/modal.component';
 import { PasswordFieldComponent } from '../../shared/ui/password-field/password-field.component';
 import { ShieldIconComponent, UserIconComponent } from '../../shared/ui/icons/icons';
 import { LockedModelsDirective, injectModelOptionLabel } from '../../core/plan/locked-models.directive';
+import { yearToOpen } from '../year/year-dates';
 import { TooltipDirective } from '../../shared/ui/tooltip/tooltip.directive';
 import { BackgroundModelsComponent } from './background-models/background-models.component';
 import { DictationModelComponent } from './voice/dictation-model.component';
@@ -237,6 +238,12 @@ export class ProfileSettingsModalComponent {
   goToData(): void {
     this.close();
     this.router.navigate(['/data']);
+  }
+
+  /** Closes the modal and opens "Your year". */
+  goToYear(): void {
+    this.close();
+    this.router.navigate(['/year', yearToOpen(new Date(), this.currentUser()?.created_at)]);
   }
 
   async onThemeModeChange(mode: ThemeMode): Promise<void> {

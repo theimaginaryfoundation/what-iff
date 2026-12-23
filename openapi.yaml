@@ -504,6 +504,70 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
 
+  /user/year/{year}:
+    get:
+      summary: Get the user's year in review
+      description: |
+        The signed-in user's year with their personalities, for the "Your year" page. Only the owner
+        can read it; there is no way to ask for another account's.
+
+        Counts cover the conversation only. Messages taken back or regenerated, replies written for
+        a scheduled job, other people's messages in linked Discord, Slack and Buzz channels, and the
+        messages a branch copied from its original thread are left out. Imported messages count on
+        the date they were written; an imported conversation that came without dates is left out.
+        Sandboxed threads count in the totals, but no name, id or text of one is ever returned.
+
+        Dates are in the account's timezone. An account whose timezone was never changed from the
+        default uses the one its browser last reported, or `tz`.
+      tags: [User Management]
+      parameters:
+        - name: year
+          in: path
+          required: true
+          description: The running year, or an earlier one the user wrote messages in.
+          schema:
+            type: integer
+            minimum: 0
+            maximum: 9999
+          example: 2026
+        - name: tz
+          in: query
+          description: The browser's IANA timezone, used when the account has none of its own.
+          schema:
+            type: string
+          example: Europe/Berlin
+      responses:
+        '200':
+          description: The year. In the running year it may be empty (`messages_sent` is 0).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/YearInReview'
+        '400':
+          description: Invalid timezone
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: The year is in the future, or has passed without a message
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: The year took too long to work out; try again later
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
   /user/preferences:
     get:
       summary: Get user preferences
@@ -19151,6 +19215,183 @@ components:
           description: The account is held back; every turn is refused until it is reviewed.
 
     # Cross-resource search schemas (GET /search)
+    YearInReview:
+      type: object
+      required:
+        - year
+        - timezone
+        - messages_sent
+        - messages_received
+        - threads_started
+        - days_talked
+        - days
+        - longest_streak
+        - busiest_day
+        - hours
+        - favorite_hour
+        - favorite_weekday
+        - personalities
+        - personality_count
+        - first_message
+        - longest_thread
+        - made
+        - has_earlier_year
+      properties:
+        year:
+          type: integer
+        timezone:
+          type: string
+          description: The timezone every date and hour here is in.
+        messages_sent:
+          type: integer
+          description: Messages the user wrote.
+        messages_received:
+          type: integer
+          description: Replies the user got.
+        threads_started:
+          type: integer
+          description: Threads created in the year that the user wrote in.
+        days_talked:
+          type: integer
+          description: Days the user wrote on.
+        days:
+          type: array
+          description: One entry for each day the user wrote on, in order.
+          items:
+            $ref: '#/components/schemas/YearInReviewDay'
+        longest_streak:
+          type: object
+          nullable: true
+          description: The longest run of days in a row the user wrote on.
+          required: [days, start, end]
+          properties:
+            days:
+              type: integer
+            start:
+              type: string
+              format: date
+            end:
+              type: string
+              format: date
+        busiest_day:
+          nullable: true
+          allOf:
+            - $ref: '#/components/schemas/YearInReviewDay'
+        hours:
+          type: array
+          minItems: 24
+          maxItems: 24
+          description: Messages the user wrote in each hour of the day, from midnight.
+          items:
+            type: integer
+        favorite_hour:
+          type: integer
+          nullable: true
+          minimum: 0
+          maximum: 23
+        favorite_weekday:
+          type: integer
+          nullable: true
+          minimum: 0
+          maximum: 6
+          description: 0 is Sunday.
+        personalities:
+          type: array
+          maxItems: 5
+          description: The personalities the user talked with most, most messages first.
+          items:
+            type: object
+            required: [id, name, cover_image_id, cover_image_url, messages, first_message_on]
+            properties:
+              id:
+                type: string
+                format: uuid
+              name:
+                type: string
+              cover_image_id:
+                type: string
+                format: uuid
+                nullable: true
+              cover_image_url:
+                type: string
+                nullable: true
+              thumbnail_circle:
+                $ref: '#/components/schemas/PersonalityThumbnailCircle'
+              accent_color:
+                type: string
+              messages:
+                type: integer
+                description: Messages both ways.
+              first_message_on:
+                type: string
+                format: date
+        personality_count:
+          type: integer
+          description: How many personalities the user talked with, the listed ones included.
+        first_message:
+          type: object
+          nullable: true
+          description: The user's first message of the year. Only the date is set for a sandboxed thread.
+          required: [date]
+          properties:
+            date:
+              type: string
+              format: date
+            chat_id:
+              type: string
+              format: uuid
+            chat_name:
+              type: string
+            personality_name:
+              type: string
+            excerpt:
+              type: string
+              description: The start of the user's own message. Left out for a turn sent with memory saving off.
+        longest_thread:
+          type: object
+          nullable: true
+          description: The thread with the most messages this year, without id and name when it is sandboxed.
+          required: [messages]
+          properties:
+            chat_id:
+              type: string
+              format: uuid
+            name:
+              type: string
+            messages:
+              type: integer
+        made:
+          type: object
+          description: What was made in the year and is still there.
+          required: [memories, images, files, entities]
+          properties:
+            memories:
+              type: integer
+              description: Account memories.
+            images:
+              type: integer
+              description: Images that came with a reply.
+            files:
+              type: integer
+              description: Files a personality wrote.
+            entities:
+              type: integer
+              description: Entity pages.
+        has_earlier_year:
+          type: boolean
+          description: Whether the user has threads from before this year.
+
+    YearInReviewDay:
+      type: object
+      required: [date, messages]
+      properties:
+        date:
+          type: string
+          format: date
+        messages:
+          type: integer
+          description: Messages both ways.
+
     SearchResult:
       type: object
       description: A single hit inside a search section.

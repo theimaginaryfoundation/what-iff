@@ -6,7 +6,7 @@ intro: Create the personalities you talk to, shape who they are, and undo change
 section: getting-started
 order: 20
 editions: [oss, hosted]
-covers: [web/app/src/app/features/personality, internal/stcard]
+covers: [web/app/src/app/features/personality, internal/stcard, web/app/src/app/features/year]
 ---
 
 ## <a id="what"></a>What a Personality Is
@@ -98,6 +98,18 @@ A few rules keep this safe:
 [Questions & Approvals](approvals-and-questions.md) has more on approval cards in general.
 
 **Tip:** this is a nice way to tune a personality from real conversations. When something it says lands just right (or badly wrong), say "update your prompt so you always…" and review the change.
+
+## <a id="your-year"></a>Your Year Together
+
+**Your year** is a page about the year you and your personalities had: the days you talked, who you talked with most, when you tend to write, how the year began, and what you made together. Only you can see it.
+
+To open it, go to **Profile & Settings** and select **Open** next to **Your year**. From 15 December to 31 January, the Personalities page also has a card that takes you there. The **×** on the card hides it until the next year.
+
+- Select a day on the calendar to see how many messages it had. With a keyboard, move to the calendar and use the arrow keys. **Read it month by month** gives the same thing as a table.
+- A year is there as soon as you've written a message in it. Before December, this year's page says "so far".
+- Messages count on the day you wrote them, in your own timezone. Imported conversations count on their original dates; ones that came without dates are left out.
+- Each reply counts for the personality that wrote it, even if you've since given the thread to another. If WhatIff can't tell who that was (a personality you've deleted, or sometimes one you've renamed), the reply counts in the totals but not under anyone's name.
+- [Sandboxed threads](sandboxed-threads.md) are included in the numbers, but their names and messages are never shown here. Deleted threads aren't counted.
 
 ## <a id="sharing"></a>Sharing and Backing Up
 

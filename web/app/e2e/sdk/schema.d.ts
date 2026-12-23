@@ -854,6 +854,103 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/user/year/{year}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get the user's year in review
+         * @description The signed-in user's year with their personalities, for the "Your year" page. Only the owner
+         *     can read it; there is no way to ask for another account's.
+         *
+         *     Counts cover the conversation only. Messages taken back or regenerated, replies written for
+         *     a scheduled job, other people's messages in linked Discord, Slack and Buzz channels, and the
+         *     messages a branch copied from its original thread are left out. Imported messages count on
+         *     the date they were written; an imported conversation that came without dates is left out.
+         *     Sandboxed threads count in the totals, but no name, id or text of one is ever returned.
+         *
+         *     Dates are in the account's timezone. An account whose timezone was never changed from the
+         *     default uses the one its browser last reported, or `tz`.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    /**
+                     * @description The browser's IANA timezone, used when the account has none of its own.
+                     * @example Europe/Berlin
+                     */
+                    tz?: string;
+                };
+                header?: never;
+                path: {
+                    /**
+                     * @description The running year, or an earlier one the user wrote messages in.
+                     * @example 2026
+                     */
+                    year: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The year. In the running year it may be empty (`messages_sent` is 0). */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["YearInReview"];
+                    };
+                };
+                /** @description Invalid timezone */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description The year is in the future, or has passed without a message */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description The year took too long to work out; try again later */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/user/preferences": {
         parameters: {
             query?: never;
@@ -22167,6 +22264,89 @@ export interface components {
             strike_limit: number;
             /** @description The account is held back; every turn is refused until it is reviewed. */
             suspended: boolean;
+        };
+        YearInReview: {
+            year: number;
+            /** @description The timezone every date and hour here is in. */
+            timezone: string;
+            /** @description Messages the user wrote. */
+            messages_sent: number;
+            /** @description Replies the user got. */
+            messages_received: number;
+            /** @description Threads created in the year that the user wrote in. */
+            threads_started: number;
+            /** @description Days the user wrote on. */
+            days_talked: number;
+            /** @description One entry for each day the user wrote on, in order. */
+            days: components["schemas"]["YearInReviewDay"][];
+            /** @description The longest run of days in a row the user wrote on. */
+            longest_streak: {
+                days: number;
+                /** Format: date */
+                start: string;
+                /** Format: date */
+                end: string;
+            } | null;
+            busiest_day: components["schemas"]["YearInReviewDay"] | null;
+            /** @description Messages the user wrote in each hour of the day, from midnight. */
+            hours: number[];
+            favorite_hour: number | null;
+            /** @description 0 is Sunday. */
+            favorite_weekday: number | null;
+            /** @description The personalities the user talked with most, most messages first. */
+            personalities: {
+                /** Format: uuid */
+                id: string;
+                name: string;
+                /** Format: uuid */
+                cover_image_id: string | null;
+                cover_image_url: string | null;
+                thumbnail_circle?: components["schemas"]["PersonalityThumbnailCircle"];
+                accent_color?: string;
+                /** @description Messages both ways. */
+                messages: number;
+                /** Format: date */
+                first_message_on: string;
+            }[];
+            /** @description How many personalities the user talked with, the listed ones included. */
+            personality_count: number;
+            /** @description The user's first message of the year. Only the date is set for a sandboxed thread. */
+            first_message: {
+                /** Format: date */
+                date: string;
+                /** Format: uuid */
+                chat_id?: string;
+                chat_name?: string;
+                personality_name?: string;
+                /** @description The start of the user's own message. Left out for a turn sent with memory saving off. */
+                excerpt?: string;
+            } | null;
+            /** @description The thread with the most messages this year, without id and name when it is sandboxed. */
+            longest_thread: {
+                /** Format: uuid */
+                chat_id?: string;
+                name?: string;
+                messages: number;
+            } | null;
+            /** @description What was made in the year and is still there. */
+            made: {
+                /** @description Account memories. */
+                memories: number;
+                /** @description Images that came with a reply. */
+                images: number;
+                /** @description Files a personality wrote. */
+                files: number;
+                /** @description Entity pages. */
+                entities: number;
+            };
+            /** @description Whether the user has threads from before this year. */
+            has_earlier_year: boolean;
+        };
+        YearInReviewDay: {
+            /** Format: date */
+            date: string;
+            /** @description Messages both ways. */
+            messages: number;
         };
         /** @description A single hit inside a search section. */
         SearchResult: {

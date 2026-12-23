@@ -27,6 +27,7 @@ import { SparkleIconComponent } from '../../shared/ui/icons/icons';
 import { HelpHintComponent } from '../../shared/ui/help-hint/help-hint.component';
 import { RemoteSyncWaiting, PersonalityWelcomeComponent } from './personality-welcome/personality-welcome.component';
 import { RemoteSyncService } from '../remote-sync/remote-sync.service';
+import { YearCardComponent } from '../year/year-card.component';
 import { PersonalityEditModalComponent } from './detail/personality-edit-modal.component';
 import { PersonalityEditorSessionService } from './services/personality-editor-session.service';
 import { TEXT_LIMIT_HARD_MAX, TEXT_LIMIT_WARNING_THRESHOLD } from '../../core/constants/text-limits.constants';
@@ -59,6 +60,7 @@ import { MarketplaceBrowseLinkComponent } from '../../extensions/marketplace-bro
     PersonalityEditModalComponent,
     HelpHintComponent,
     PersonalityWelcomeComponent,
+    YearCardComponent,
   ],
   templateUrl: './personalities-page.component.html',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -142,7 +144,7 @@ export class PersonalitiesPageComponent implements OnInit {
 
   readonly hasResults = computed(() => this.visiblePersonalities().length > 0);
   /** First run: no personalities at all (not merely none matching the filters). */
-  readonly showWelcome = computed(() => !this.isLoading() && this.personalities().length === 0);
+  readonly showWelcome = computed(() => !this.isLoading() && this.personalities().length === 0 && !this.filters().query.trim());
   /**
    * The "add a personality" card was chosen: show the first-run card's start options (starter,
    * generate, create, import, Nexus) over the grid, with a way back.

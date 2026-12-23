@@ -1,0 +1,38 @@
+.year-card {
+  align-items: center;
+  background: var(--bg-card);
+  border-left: 4px solid var(--accent);
+  border-radius: 0.75rem;
+  box-shadow: var(--card-shadow);
+  display: flex;
+  gap: 1rem;
+  justify-content: space-between;
+  padding: 0.875rem 1rem;
+
+  p {
+    display: flex;
+    flex-direction: column;
+    gap: 0.125rem;
+    min-width: 0;
+  }
+
+  a {
+    color: var(--text-primary);
+    font-weight: 600;
+
+    &:hover {
+      text-decoration: underline;
+    }
+
+    &:focus-visible {
+      border-radius: 0.25rem;
+      outline: 2px solid var(--focus-ring);
+      outline-offset: 2px;
+    }
+  }
+
+  span {
+    color: var(--text-secondary);
+    font-size: var(--text-sm);
+  }
+}

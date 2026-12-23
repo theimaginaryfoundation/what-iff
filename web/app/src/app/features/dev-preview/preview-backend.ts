@@ -4,6 +4,7 @@ import { of } from 'rxjs';
 
 import { environment } from '../../../environments/environment';
 import { ChatMessage } from '../../core/models/message.model';
+import { previewYear } from './preview-year';
 import { THREAD_ACTIONS, ThreadActions } from '../chat/thread-actions';
 import { FIRST_THREAD_ID, PREVIEW_MODELS, PreviewThread, createPreviewThreads } from './preview-data';
 
@@ -69,6 +70,7 @@ function respond(req: HttpRequest<unknown>): unknown {
   if (root === 'user' && id === 'profile') {
     return { id: 'preview-user', username: 'preview', email: 'preview@localhost', first_name: 'Preview', created_at: NOW, updated_at: NOW };
   }
+  if (root === 'user' && id === 'year') return previewYear(Number(child), FIRST_THREAD_ID);
   if (root === 'user-preferences' || (root === 'user' && id === 'preferences')) {
     return {
       user_id: 'preview-user',

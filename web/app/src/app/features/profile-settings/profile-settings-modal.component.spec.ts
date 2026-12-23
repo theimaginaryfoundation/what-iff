@@ -449,6 +449,14 @@ describe('ProfileSettingsModalComponent (open-source profile-only)', () => {
     expect(component.textSize()).toBe('default');
   });
 
+  it('opens "Your year" and closes', async () => {
+    const fixture = TestBed.createComponent(ProfileSettingsModalComponent);
+    await openAndWaitForProfile(fixture);
+
+    (fixture.nativeElement.querySelector('[data-testid="open-year"]') as HTMLButtonElement).click();
+    expect(router.navigate).toHaveBeenCalledWith(['/year', expect.any(Number)]);
+  });
+
   it('links to Import & Export just above Delete account', async () => {
     const fixture = TestBed.createComponent(ProfileSettingsModalComponent);
     await openAndWaitForProfile(fixture);
