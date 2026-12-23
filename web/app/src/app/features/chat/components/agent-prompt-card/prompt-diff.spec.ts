@@ -6,14 +6,14 @@ describe('foldUnchanged', () => {
 
   it('keeps two lines around a change and folds the rest', () => {
     const rows = foldUnchanged(lineDiff(text.join('\n'), edited({ 10: 'changed' })));
-    expect(rows.map(r => ('folded' in r ? r.folded.length : r.line.kind[0]))).toEqual([8, 's', 's', 'r', 'a', 's', 's', 7]);
+    expect(rows.map(r => (r.kind === 'fold' ? r.lines.length : r.line.kind[0]))).toEqual([8, 's', 's', 'r', 'a', 's', 's', 7]);
   });
 
   it('never folds just a line or two, and loses no line', () => {
     const diff = lineDiff(text.join('\n'), edited({ 4: 'x', 10: 'y' }));
     const rows = foldUnchanged(diff);
-    expect(rows.flatMap(r => ('folded' in r ? r.folded : [r.line]))).toEqual(diff);
-    expect(rows.filter(r => 'folded' in r)).toHaveLength(1);
+    expect(rows.flatMap(r => (r.kind === 'fold' ? r.lines : [r.line]))).toEqual(diff);
+    expect(rows.filter(r => r.kind === 'fold')).toHaveLength(1);
   });
 
   it('leaves a diff with no change whole', () => {

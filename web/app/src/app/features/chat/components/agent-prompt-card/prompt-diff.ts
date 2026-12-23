@@ -12,7 +12,7 @@ export interface DiffPart {
 }
 
 /** What a diff shows in order: a line, or a run of unchanged lines folded away. */
-export type DiffRow = { line: DiffLine } | { folded: DiffLine[] };
+export type DiffRow = { kind: 'line'; line: DiffLine } | { kind: 'fold'; lines: DiffLine[] };
 
 /** Unchanged lines kept on each side of a change, and the fewest worth folding. */
 const CONTEXT_LINES = 2;
@@ -52,7 +52,8 @@ export function lineDiff(before: string, after: string): DiffLine[] {
 
 /**
  * Folds the unchanged lines away from a change, so a one-line edit to a long text is what the reader
- * sees first. A diff with no change is left whole.
+ * sees first. A run shorter than MIN_FOLD stays, even away from any change: a "Show 1 line" button
+ * takes as much room as the line. A diff with no change is left whole.
  */
 export function foldUnchanged(lines: DiffLine[]): DiffRow[] {
   const keep = new Array<boolean>(lines.length).fill(false);
@@ -60,16 +61,16 @@ export function foldUnchanged(lines: DiffLine[]): DiffRow[] {
     if (line.kind === 'same') return;
     for (let k = Math.max(0, i - CONTEXT_LINES); k <= Math.min(lines.length - 1, i + CONTEXT_LINES); k++) keep[k] = true;
   });
-  if (!keep.includes(true)) return lines.map(line => ({ line }));
+  if (!keep.includes(true)) return lines.map(line => ({ kind: 'line', line }));
   const rows: DiffRow[] = [];
   for (let i = 0; i < lines.length; ) {
     let end = i;
     while (end < lines.length && !keep[end]) end++;
     if (end - i >= MIN_FOLD) {
-      rows.push({ folded: lines.slice(i, end) });
+      rows.push({ kind: 'fold', lines: lines.slice(i, end) });
       i = end;
     } else {
-      for (end = Math.max(end, i + 1); i < end; i++) rows.push({ line: lines[i] });
+      for (end = Math.max(end, i + 1); i < end; i++) rows.push({ kind: 'line', line: lines[i] });
     }
   }
   return rows;
@@ -100,6 +101,11 @@ export function markChangedWords(lines: DiffLine[]): DiffLine[] {
   return out;
 }
 
+/**
+ * One line pair's word diff, as each side's text in order. Tokens are words and the runs of spaces
+ * between them, punctuation staying on its word, so joining a side's parts gives back its line. Null
+ * when the lines share too little (MIN_REWORD_SHARE) for marked words to help.
+ */
 function wordParts(before: string, after: string): { before: DiffPart[]; after: DiffPart[] } | null {
   const a = before.match(/\s+|[^\s]+/g) ?? [];
   const b = after.match(/\s+|[^\s]+/g) ?? [];

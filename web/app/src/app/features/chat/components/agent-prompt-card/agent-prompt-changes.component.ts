@@ -23,7 +23,7 @@ interface ChangeView {
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <ng-template #lineView let-line>
-      <div class="line" [class.line--added]="line.kind === 'added'" [class.line--removed]="line.kind === 'removed'" [class.line--reworded]="!!line.parts"><span class="line__sign" aria-hidden="true">{{ sign(line) }}</span><span class="sr-only">{{ srPrefix(line) }}</span>@for (part of line.parts ?? []; track $index) {@if (part.changed) {<mark class="word">{{ part.text }}</mark>} @else {{{ part.text }}}} @empty {{{ line.text || ' ' }}}</div>
+      <div class="line" [class.line--added]="line.kind === 'added'" [class.line--removed]="line.kind === 'removed'" [class.line--reworded]="!!line.parts"><span class="line__sign" aria-hidden="true">{{ sign(line) }}</span><span class="sr-only">{{ srPrefix(line) }}</span>@for (part of line.parts ?? []; track $index) {@if (part.changed) {<mark class="word">{{ part.text }}</mark>} @else {<span>{{ part.text }}</span>}} @empty {<span>{{ line.text || ' ' }}</span>}</div>
     </ng-template>
     <dl class="changes" data-testid="agent-prompt-changes">
       @for (v of views(); track v.change.field) {
@@ -33,14 +33,15 @@ interface ChangeView {
             @if (v.diff) {
               <div class="change__text change__text--diff" role="group" [attr.aria-label]="v.change.label + ', before and after'">
                 @for (row of v.diff; track $index) {
-                  @if ('line' in row) {
+                  @let foldKey = v.change.field + ':' + $index;
+                  @if (row.kind === 'line') {
                     <ng-container [ngTemplateOutlet]="lineView" [ngTemplateOutletContext]="{ $implicit: row.line }" />
-                  } @else if (unfolded().has(row)) {
-                    @for (line of row.folded; track $index) {
+                  } @else if (unfolded().has(foldKey)) {
+                    @for (line of row.lines; track $index) {
                       <ng-container [ngTemplateOutlet]="lineView" [ngTemplateOutletContext]="{ $implicit: line }" />
                     }
                   } @else {
-                    <button type="button" class="fold" data-testid="diff-fold" (click)="unfold(row)">Show {{ row.folded.length }} unchanged lines</button>
+                    <button type="button" class="fold" data-testid="diff-fold" (click)="unfold(foldKey)">Show {{ row.lines.length }} unchanged lines</button>
                   }
                 }
               </div>
@@ -105,11 +106,11 @@ export class AgentPromptChangesComponent {
     })),
   );
 
-  /** Folded stretches the reader opened. */
-  readonly unfolded = signal<ReadonlySet<DiffRow>>(new Set());
+  /** Folded stretches the reader opened, by field and row, so they stay open when the card re-renders. */
+  readonly unfolded = signal<ReadonlySet<string>>(new Set());
 
-  unfold(row: DiffRow): void {
-    this.unfolded.update(open => new Set(open).add(row));
+  unfold(key: string): void {
+    this.unfolded.update(open => new Set(open).add(key));
   }
 
   sign(line: DiffLine): string {
