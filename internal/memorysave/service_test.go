@@ -124,12 +124,12 @@ func TestSave_CreatesThenAppends(t *testing.T) {
 	require.NoError(t, err)
 	require.NotEqual(t, uuid.Nil, res.MemoryID)
 	require.Equal(t, "Dana Lee prefers tea", res.Content)
-	require.Equal(t, []Outcome{{Name: "Dana Lee", Action: ActionCreate}}, res.Entities)
+	require.Equal(t, []Outcome{{Name: "Dana Lee", Action: ActionCreate, Written: "- Dana Lee prefers tea"}}, res.Entities)
 	require.Equal(t, "- Dana Lee prefers tea", store.pages["dana lee"].Body)
 
 	res, err = svc.Save(context.Background(), baseRequest("[[Dana Lee]] lives in Lisbon"))
 	require.NoError(t, err)
-	require.Equal(t, []Outcome{{Name: "Dana Lee", Action: ActionAppend}}, res.Entities)
+	require.Equal(t, []Outcome{{Name: "Dana Lee", Action: ActionAppend, Written: "- Dana Lee lives in Lisbon"}}, res.Entities)
 	require.Equal(t, "- Dana Lee prefers tea\n- Dana Lee lives in Lisbon", store.pages["dana lee"].Body)
 
 	// Saving the same fact again keeps the memory (recall is unchanged) but leaves the page.
@@ -188,7 +188,7 @@ func TestSave_CreateRaceBecomesAppend(t *testing.T) {
 		want     Outcome
 		wantBody string
 	}{
-		{name: "agent page appears", page: agentWritten("- Lives in Lisbon"), want: Outcome{Name: "Dana", Action: ActionAppend}, wantBody: "- Lives in Lisbon\n- Dana likes tea"},
+		{name: "agent page appears", page: agentWritten("- Lives in Lisbon"), want: Outcome{Name: "Dana", Action: ActionAppend, Written: "- Dana likes tea"}, wantBody: "- Lives in Lisbon\n- Dana likes tea"},
 		{name: "user page appears", page: &models.AgentEntity{Body: "Mine."}, want: Outcome{Name: "Dana", Action: ActionSkip, Reason: ReasonUserCurated}, wantBody: "Mine."},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -242,7 +242,7 @@ func TestFileUnderEntities_NoMemory(t *testing.T) {
 	outcomes, note, err := svc.FileUnderEntities(context.Background(), req)
 	require.NoError(t, err)
 	require.Empty(t, note)
-	require.Equal(t, []Outcome{{Name: "Dana", Action: ActionCreate}}, outcomes)
+	require.Equal(t, []Outcome{{Name: "Dana", Action: ActionCreate, Written: "- Dana likes tea"}}, outcomes)
 	require.Empty(t, store.memories)
 
 	_, note, err = svc.FileUnderEntities(context.Background(), baseRequest("Today we met [[Dana]]"))
@@ -282,7 +282,7 @@ func TestSave_UserAndAssistantKeptOffPages(t *testing.T) {
 	res, err = svc.Save(context.Background(), req)
 	require.NoError(t, err)
 	require.Equal(t, []Outcome{
-		{Name: "Project Orchard", Action: ActionCreate},
+		{Name: "Project Orchard", Action: ActionCreate, Written: "- [[Sam]] and [[Wren]] planned Project Orchard's launch"},
 		{Name: "me", Action: ActionSkip, Reason: ReasonSelf},
 		{Name: "Sam", Action: ActionSkip, Reason: ReasonSelf},
 		{Name: "Wren", Action: ActionSkip, Reason: ReasonSelf},
@@ -301,7 +301,7 @@ func TestSave_LinksToKnownPages(t *testing.T) {
 
 	res, err := svc.Save(context.Background(), baseRequest("Dana moved to Lisbon with Alex Rivera", "Dana"))
 	require.NoError(t, err)
-	require.Equal(t, []Outcome{{Name: "Dana", Action: ActionCreate}}, res.Entities)
+	require.Equal(t, []Outcome{{Name: "Dana", Action: ActionCreate, Written: "- Dana moved to Lisbon with [[Alex Rivera]]"}}, res.Entities)
 	require.Equal(t, "- Dana moved to Lisbon with [[Alex Rivera]]", store.pages["dana"].Body)
 	require.Equal(t, "Dana moved to Lisbon with Alex Rivera", store.memories[0].Content, "the memory itself is stored as written")
 }

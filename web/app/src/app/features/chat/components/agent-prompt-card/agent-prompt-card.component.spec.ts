@@ -58,6 +58,37 @@ describe('AgentPromptCardComponent', () => {
     expect(answers).toEqual([{ action: 'accept', note: undefined }]);
   });
 
+  it('folds the unchanged part of a long prompt until asked, and marks the changed words', () => {
+    const lines = Array.from({ length: 30 }, (_, i) => `Rule ${i}.`);
+    render({
+      id: 'p10',
+      source: 'tool_approval',
+      expires_at: '2026-11-07T12:00:00Z',
+      payload: {
+        kind: 'approval',
+        title: 'Change the mode “Cooking”',
+        tool_name: 'update_mode',
+        changes: [
+          {
+            field: 'context',
+            label: 'Context',
+            before: [...lines, 'Always suggest quick dinners.'].join('\n'),
+            after: [...lines, 'Always suggest slow dinners.'].join('\n'),
+            long: true,
+          },
+        ],
+      },
+    });
+    expect(host.querySelectorAll('.line').length).toBe(4);
+    expect(Array.from(host.querySelectorAll('mark')).map(m => m.textContent)).toEqual(['quick', 'slow']);
+    const fold = host.querySelector<HTMLButtonElement>('[data-testid=diff-fold]')!;
+    expect(fold.textContent).toContain('Show 28 unchanged lines');
+    fold.click();
+    fixture.detectChanges();
+    expect(host.querySelector('[data-testid=diff-fold]')).toBeNull();
+    expect(host.querySelectorAll('.line').length).toBe(32);
+  });
+
   it('shows a new prompt in full when there is nothing before it', () => {
     render({
       id: 'p10',

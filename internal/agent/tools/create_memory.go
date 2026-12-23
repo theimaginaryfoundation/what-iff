@@ -47,6 +47,8 @@ type createMemoryEntityOutcome struct {
 	Name   string `json:"name"`
 	Action string `json:"action"`
 	Reason string `json:"reason,omitempty"`
+	// Written is the line put on the page, with its [[links]].
+	Written string `json:"written,omitempty"`
 }
 
 func toolEntityOutcomes(in []memorysave.Outcome) []createMemoryEntityOutcome {
@@ -55,7 +57,7 @@ func toolEntityOutcomes(in []memorysave.Outcome) []createMemoryEntityOutcome {
 	}
 	out := make([]createMemoryEntityOutcome, len(in))
 	for i, o := range in {
-		out[i] = createMemoryEntityOutcome{Name: o.Name, Action: string(o.Action), Reason: o.Reason}
+		out[i] = createMemoryEntityOutcome{Name: o.Name, Action: string(o.Action), Reason: o.Reason, Written: o.Written}
 	}
 	return out
 }
