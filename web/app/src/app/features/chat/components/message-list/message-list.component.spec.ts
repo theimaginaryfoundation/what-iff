@@ -3,6 +3,7 @@ import { provideZonelessChangeDetection } from '@angular/core';
 import { provideMarkdown } from 'ngx-markdown';
 
 import { MessageListComponent } from './message-list.component';
+import { CHAT_PENDING_ASSISTANT_MESSAGE_ID } from '../../chat.constants';
 import { GroupedItem } from '../../helpers/message-grouping.helpers';
 
 async function flushDoubleRaf(): Promise<void> {
@@ -171,6 +172,51 @@ describe('MessageListComponent', () => {
     await flushDoubleRaf();
 
     expect(scrollSpy).not.toHaveBeenCalled();
+  });
+
+  it('keeps a wide table scrolled when the saved reply takes the place of the streamed one', async () => {
+    let layOut: () => void = () => undefined;
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        private readonly targets = new Set<Element>();
+        constructor(callback: (entries: { target: Element }[]) => void) {
+          layOut = () => callback([...this.targets].map(target => ({ target })));
+        }
+        observe = (target: Element) => this.targets.add(target);
+        disconnect = () => this.targets.clear();
+      },
+    );
+    const table = '| Plan | Notes |\n|---|---|\n| Guesthouse | Quiet street |\n| Hotel | Late';
+    const reply = (id: string, message: string): GroupedItem => ({
+      kind: 'message-group',
+      origin: 'Assistant',
+      messages: [{ id, chat_id: 'c1', message, origin: 'Assistant', sent_at: '2024-01-01T00:00:00Z' }],
+    });
+    const shown = async (id: string): Promise<HTMLElement> => {
+      const region = await vi.waitFor(() => {
+        const el = (fixture.nativeElement as HTMLElement).querySelector<HTMLElement>(`[data-message-id="${id}"] .md-table__scroll`);
+        expect(el).not.toBeNull();
+        return el!;
+      });
+      Object.defineProperty(region, 'clientWidth', { configurable: true, value: 300 });
+      Object.defineProperty(region, 'scrollWidth', { configurable: true, value: 600 });
+      layOut();
+      return region;
+    };
+    try {
+      fixture.componentRef.setInput('groups', [reply(CHAT_PENDING_ASSISTANT_MESSAGE_ID, table)]);
+      fixture.detectChanges();
+      const streamed = await shown(CHAT_PENDING_ASSISTANT_MESSAGE_ID);
+      streamed.scrollLeft = 120;
+      streamed.dispatchEvent(new Event('scroll'));
+
+      fixture.componentRef.setInput('groups', [reply('saved', `${table} check-in |`)]);
+      fixture.detectChanges();
+      expect((await shown('saved')).scrollLeft).toBe(120);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
 

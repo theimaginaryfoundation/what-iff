@@ -2,6 +2,7 @@ import { Marked, Token, Tokens } from 'marked';
 
 import { latexMathExtension } from '../../../core/utils/latex-math.helpers';
 import { MERMAID_CLASS } from '../../../core/utils/mermaid.helpers';
+import { TABLE_SCROLL_FRAME_CLASS } from '../../../shared/ui/table-scroll/table-scroll.directive';
 
 /**
  * Per-block copy buttons in rendered message markdown (#443): code blocks, blockquotes and tables
@@ -54,13 +55,15 @@ export interface BlockCopyOptions {
  */
 export function addBlockCopyButtons(root: HTMLElement, options: BlockCopyOptions): void {
   for (const { kind, element } of copyableBlocks(root)) {
-    if (element.parentElement?.classList.contains(BLOCK_COPY_WRAPPER_CLASS)) continue;
+    // A table sits in the frame it scrolls in, and the button belongs beside that.
+    const block = element.closest(`.${TABLE_SCROLL_FRAME_CLASS}`) ?? element;
+    if (block.parentElement?.classList.contains(BLOCK_COPY_WRAPPER_CLASS)) continue;
     const document = element.ownerDocument;
     const wrapper = document.createElement('div');
     wrapper.className = `${BLOCK_COPY_WRAPPER_CLASS} ${BLOCK_COPY_WRAPPER_CLASS}--${kind}`;
-    element.before(wrapper);
+    block.before(wrapper);
     wrapper.append(
-      element,
+      block,
       copyButton(document, kind, () => blockSource(root, kind, element, options.markdown()), options.copy),
     );
   }
