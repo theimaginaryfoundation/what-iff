@@ -108,7 +108,7 @@ func geminiUserMessageParts(text string, images []UserMessageImage) []openai.Cha
 }
 
 // BuildOpenAIChatCompletionParams builds Chat Completions params from the model context.
-// Shared by Gemini and other OpenAI-compatible Chat Completions providers (Mistral, DeepSeek, Qwen, Xiaomi).
+// Shared by Gemini and other OpenAI-compatible Chat Completions providers (Mistral, DeepSeek, Qwen, Xiaomi, Moonshot).
 func (m *ModelContext) BuildOpenAIChatCompletionParams(model string) openai.ChatCompletionNewParams {
 	return openai.ChatCompletionNewParams{
 		Model:               shared.ChatModel(model),

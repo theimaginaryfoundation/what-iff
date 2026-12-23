@@ -234,7 +234,8 @@ func anthropicBetaUsage(u anthropic.BetaUsage) genAIUsage {
 }
 
 // chatCompletionUsage extracts token usage from a Chat Completions response. DeepSeek reports
-// cache hits as prompt_cache_hit_tokens instead of prompt_tokens_details.cached_tokens.
+// cache hits as prompt_cache_hit_tokens instead of prompt_tokens_details.cached_tokens, and Moonshot
+// documents a top-level cached_tokens beside it.
 func chatCompletionUsage(resp *openai.ChatCompletion) genAIUsage {
 	if resp == nil {
 		return genAIUsage{}
@@ -244,6 +245,9 @@ func chatCompletionUsage(resp *openai.ChatCompletion) genAIUsage {
 	if cached == 0 {
 		if raw := resp.Usage.RawJSON(); raw != "" {
 			cached = gjson.Get(raw, "prompt_cache_hit_tokens").Int()
+			if cached == 0 {
+				cached = gjson.Get(raw, "cached_tokens").Int()
+			}
 		}
 	}
 	return genAIUsage{

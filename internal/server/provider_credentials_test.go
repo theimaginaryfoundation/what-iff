@@ -101,3 +101,21 @@ func TestCredentialRulesNameTheirProvider(t *testing.T) {
 		require.NotEmpty(t, r.Provider, r.BaseURL)
 	}
 }
+
+// MOONSHOT_API_KEY reaches Moonshot's host only, as a bearer token, at the default address or MOONSHOT_BASE_URL.
+func TestProviderEndpoints_Moonshot(t *testing.T) {
+	find := func(cfg *Config) providerEndpoint {
+		for _, e := range cfg.providerEndpoints() {
+			if e.provider == appmodels.ModelProviderMoonshot {
+				return e
+			}
+		}
+		t.Fatal("no Moonshot endpoint")
+		return providerEndpoint{}
+	}
+	got := find(&Config{})
+	require.Equal(t, "https://api.moonshot.ai/v1", got.baseURL)
+	require.Equal(t, provider.BearerAuthorization, got.style)
+	require.Equal(t, "https://proxy.example/v1", find(&Config{MoonshotBaseURL: "https://proxy.example/v1"}).baseURL)
+	require.Equal(t, "k", (&Config{MoonshotKey: "k"}).configuredProviderKeys()[appmodels.ModelProviderMoonshot])
+}

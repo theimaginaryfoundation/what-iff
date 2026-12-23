@@ -155,7 +155,7 @@ func ZAIReasoningEffortFor(effort models.ReasoningEffort) anthropic.OutputConfig
 	return ZAIReasoningEffort
 }
 
-// Chat Completions providers (Gemini, Qwen, DeepSeek, Mistral). Their requests share one
+// Chat Completions providers (Gemini, Qwen, DeepSeek, Mistral, Moonshot). Their requests share one
 // params type; provider-specific fields go in through mergeChatExtraFields so one setting never
 // erases another.
 
@@ -257,5 +257,32 @@ func ApplyMistralReasoning(params *openai.ChatCompletionNewParams, effort models
 		return
 	}
 	params.ReasoningEffort = shared.ReasoningEffortHigh
+	raiseChatOutputCap(params)
+}
+
+// ApplyMoonshotReasoning sets reasoning_effort on a Moonshot Kimi request. Unlike the other
+// mappings it sends one to a Kimi K3 model even when none is selected: K3 always reasons, and left
+// alone does so at max, which can spend the whole output cap before any reply text. No selection
+// sends low, and so does off, which K3 has no way to honor. K3 takes low, high and max, so medium
+// maps to high and high to max, as for z.ai GLM; a model that takes medium is sent it.
+func ApplyMoonshotReasoning(params *openai.ChatCompletionNewParams, effort models.ReasoningEffort) {
+	if params == nil {
+		return
+	}
+	model := string(params.Model)
+	if effort == "" && !models.MoonshotAlwaysReasons(model) {
+		return
+	}
+	switch effort {
+	case models.ReasoningEffortHigh:
+		params.ReasoningEffort = shared.ReasoningEffort("max")
+	case models.ReasoningEffortMedium:
+		params.ReasoningEffort = shared.ReasoningEffortHigh
+		if models.MoonshotTakesMediumEffort(model) {
+			params.ReasoningEffort = shared.ReasoningEffortMedium
+		}
+	default:
+		params.ReasoningEffort = shared.ReasoningEffortLow
+	}
 	raiseChatOutputCap(params)
 }

@@ -13098,7 +13098,7 @@ components:
           description: Description of the model's capabilities
         provider:
           type: string
-          enum: [openai, anthropic, zai, google, mistral, deepseek, qwen, xiaomi, openrouter, ollama, lmstudio, custom]
+          enum: [openai, anthropic, zai, google, mistral, deepseek, qwen, xiaomi, moonshot, openrouter, ollama, lmstudio, custom]
           description: >-
             Provider backend used for this model: a built-in provider, or for a model
             from a provider connection, the preset the connection was made from.
@@ -14996,7 +14996,7 @@ components:
     ModelProvider:
       type: string
       description: A model provider.
-      enum: [openai, anthropic, zai, google, mistral, deepseek, qwen, xiaomi]
+      enum: [openai, anthropic, zai, google, mistral, deepseek, qwen, xiaomi, moonshot]
     ProviderAccess:
       type: object
       required: [keys_from, providers, connections, custom_addresses]

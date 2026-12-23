@@ -77,7 +77,7 @@ Notes on these metrics:
   For streamed responses this measures time to the response headers; full LLM call time is in
   `gen_ai.client.operation.duration`.
 - **`dependency` values:** `postgres`, `s3`, `local_fs`, `ses`, `parallel`, `openai`, `anthropic`,
-  `zai`, `gemini`, `deepseek`, `mistral`, `qwen`, `xiaomi`, `local_llm`, `other`.
+  `zai`, `gemini`, `deepseek`, `mistral`, `qwen`, `xiaomi`, `moonshot`, `local_llm`, `other`.
   Plugins linked into the server can add their own vendor names.
 - **DB:**
   - `db.operation.name` is `query`, `create`, `update` or `delete`.

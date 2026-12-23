@@ -154,6 +154,13 @@ func TestApplyChatCompletionsReasoning(t *testing.T) {
 		{"deepseek medium", ApplyDeepSeekReasoning, "deepseek-flash", models.ReasoningEffortMedium, map[string]any{"reasoning_effort": "high"}, true},
 		{"deepseek high", ApplyDeepSeekReasoning, "deepseek-flash", models.ReasoningEffortHigh, map[string]any{"reasoning_effort": "max"}, true},
 		{"mistral on", ApplyMistralReasoning, "mistral-large-4", models.ReasoningEffortMedium, map[string]any{"reasoning_effort": "high"}, true},
+		{"moonshot unset", ApplyMoonshotReasoning, "kimi-k3.1-pro", "", map[string]any{"reasoning_effort": "low"}, true},
+		{"moonshot off", ApplyMoonshotReasoning, "kimi-k3", models.ReasoningEffortOff, map[string]any{"reasoning_effort": "low"}, true},
+		{"moonshot low", ApplyMoonshotReasoning, "kimi-k3", models.ReasoningEffortLow, map[string]any{"reasoning_effort": "low"}, true},
+		{"moonshot medium", ApplyMoonshotReasoning, "kimi-k3", models.ReasoningEffortMedium, map[string]any{"reasoning_effort": "high"}, true},
+		{"moonshot high", ApplyMoonshotReasoning, "kimi-k3.1-pro", models.ReasoningEffortHigh, map[string]any{"reasoning_effort": "max"}, true},
+		{"moonshot flash medium", ApplyMoonshotReasoning, "kimi-k3.2-flash", models.ReasoningEffortMedium, map[string]any{"reasoning_effort": "medium"}, true},
+		{"moonshot flash high", ApplyMoonshotReasoning, "kimi-k3.2-flash", models.ReasoningEffortHigh, map[string]any{"reasoning_effort": "max"}, true},
 		{"mistral off", ApplyMistralReasoning, "mistral-large-4", models.ReasoningEffortOff, map[string]any{"reasoning_effort": "none"}, false},
 	}
 	for _, c := range cases {
@@ -172,8 +179,8 @@ func TestApplyChatCompletionsReasoning(t *testing.T) {
 		})
 	}
 
-	// No selection leaves every request untouched.
-	for _, apply := range []func(*openai.ChatCompletionNewParams, models.ReasoningEffort){ApplyGeminiReasoning, ApplyQwenReasoning, ApplyDeepSeekReasoning, ApplyMistralReasoning} {
+	// No selection leaves every request untouched, except a Kimi K3 one ("moonshot unset" above).
+	for _, apply := range []func(*openai.ChatCompletionNewParams, models.ReasoningEffort){ApplyGeminiReasoning, ApplyQwenReasoning, ApplyDeepSeekReasoning, ApplyMistralReasoning, ApplyMoonshotReasoning} {
 		p := chatParams("m")
 		apply(&p, "")
 		assert.Equal(t, chatParamsJSON(t, chatParams("m")), chatParamsJSON(t, p))

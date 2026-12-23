@@ -61,7 +61,7 @@ func parseSafetyViolation(err error, p models.SafetyViolationProvider) (*SafetyV
 	}
 	raw := openaierr.Text(err)
 	lower := strings.ToLower(raw)
-	if !looksLikeSafetyViolation(raw, lower) {
+	if !looksLikeSafetyViolation(raw, lower) && !isMoonshotContentFilterError(p, lower) {
 		return nil, false
 	}
 
@@ -107,6 +107,14 @@ func WrapProviderCallError(p models.SafetyViolationProvider, context string, err
 		return sve
 	}
 	return fmt.Errorf("%s: %w", context, err)
+}
+
+// isMoonshotContentFilterError reports Moonshot's content-review refusal ("considered high risk",
+// error type content_filter). It is read for Moonshot only, so how other vendors' errors are
+// classified does not change.
+func isMoonshotContentFilterError(p models.SafetyViolationProvider, lower string) bool {
+	return p == models.SafetyViolationProviderMoonshot &&
+		(strings.Contains(lower, "considered high risk") || strings.Contains(lower, `"type":"content_filter"`))
 }
 
 func looksLikeSafetyViolation(raw, lower string) bool {
@@ -157,6 +165,8 @@ func detectProvider(lower string) models.SafetyViolationProvider {
 		return models.SafetyViolationProviderXiaomi
 	case strings.Contains(lower, "qwen"):
 		return models.SafetyViolationProviderQwen
+	case strings.Contains(lower, "moonshot"):
+		return models.SafetyViolationProviderMoonshot
 	case strings.Contains(lower, "zai"), strings.Contains(lower, "glm"):
 		return models.SafetyViolationProviderZAI
 	case strings.Contains(lower, "local model"):

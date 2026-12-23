@@ -68,6 +68,7 @@ const (
 	DependencyMistral   = "mistral"
 	DependencyQwen      = "qwen"
 	DependencyXiaomi    = "xiaomi"
+	DependencyMoonshot  = "moonshot"
 	DependencyLocalLLM  = "local_llm"
 	// DependencyOpenRouter labels calls through an OpenRouter provider connection.
 	DependencyOpenRouter = "openrouter"
