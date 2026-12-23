@@ -533,7 +533,7 @@ func (a *Agent) callSubagentModelWithEffort(ctx context.Context, userID uuid.UUI
 }
 
 // callSubagentChatCompletions runs a subagent turn on an OpenAI-compatible Chat
-// Completions provider (Gemini, Mistral, DeepSeek, Qwen, Xiaomi MiMo). It reuses the
+// Completions provider (Gemini, Mistral, DeepSeek, Qwen, Xiaomi MiMo, Meta). It reuses the
 // chat-turn building blocks (request rendering, function-tool conversion, adapter
 // selection and the missing-API-key errors) so these providers behave the same here
 // as in a normal turn. Like the other subagent paths it only exposes the MCP tools of
@@ -591,6 +591,10 @@ func (a *Agent) runSubagentChatCompletions(ctx context.Context, userID uuid.UUID
 	if providerName == models.ModelProviderQwen && renderCtx.reasoningEffort != "" && renderCtx.reasoningEffort != models.ReasoningEffortOff {
 		// DashScope accepts enable_thinking=true only on streamed calls; a sub-agent call is
 		// otherwise non-streamed, so stream it (the deltas are not needed).
+		adapter.SetTextDeltaHandler(func(string) {})
+	}
+	if caps.connection == nil && providerName == models.ModelProviderMeta {
+		// Meta ends a non-streamed call that runs long with a 504 and exempts streamed ones.
 		adapter.SetTextDeltaHandler(func(string) {})
 	}
 	toolCtx := subagentToolContext(userID, modelName, sandboxed, mcpServers, offeredToolNames(mcpSpecs, nil))

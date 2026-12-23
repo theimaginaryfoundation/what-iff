@@ -13,10 +13,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// The Mistral, DeepSeek, Qwen, Xiaomi, and Local adapters are near-identical
+// The Mistral, DeepSeek, Qwen, Xiaomi, Meta, and Local adapters are near-identical
 // wrappers over the same OpenAI-compatible Chat Completions API — this file
-// drives all five through one shared table rather than duplicating the same
-// assertions five times. Local differs in one respect (no streaming path),
+// drives them all through one shared table rather than duplicating the same
+// assertions for each. Local differs in one respect (no streaming path),
 // which is covered by its own dedicated tests at the bottom of this file.
 
 type openAICompatSpec struct {
@@ -54,6 +54,13 @@ func openAICompatSpecs() []openAICompatSpec {
 			supportsStreaming: true,
 			newAdapter: func(baseURL string) AgentAdapter {
 				return NewXiaomiAdapter(NewXiaomiProvider("test-key", baseURL, nil, nil), params(), nil, nil)
+			},
+		},
+		{
+			name:              "meta",
+			supportsStreaming: true,
+			newAdapter: func(baseURL string) AgentAdapter {
+				return NewMetaAdapter(NewMetaProvider("test-key", baseURL, nil, nil), params(), nil, nil)
 			},
 		},
 		{
@@ -348,6 +355,7 @@ func TestOpenAICompatibleAdapters_DisabledToolsAreFilteredAtConstruction(t *test
 	require.Len(t, NewDeepSeekAdapter(NewDeepSeekProvider("k", "http://unused.invalid", nil, nil), openai.ChatCompletionNewParams{Model: "test"}, tools, disabled).params.Tools, 1)
 	require.Len(t, NewQwenAdapter(NewQwenProvider("k", "http://unused.invalid", nil, nil), openai.ChatCompletionNewParams{Model: "test"}, tools, disabled).params.Tools, 1)
 	require.Len(t, NewXiaomiAdapter(NewXiaomiProvider("k", "http://unused.invalid", nil, nil), openai.ChatCompletionNewParams{Model: "test"}, tools, disabled).params.Tools, 1)
+	require.Len(t, NewMetaAdapter(NewMetaProvider("k", "http://unused.invalid", nil, nil), openai.ChatCompletionNewParams{Model: "test"}, tools, disabled).params.Tools, 1)
 }
 
 func TestDefaultBaseURLFallbacks(t *testing.T) {
@@ -355,6 +363,7 @@ func TestDefaultBaseURLFallbacks(t *testing.T) {
 	require.NotEmpty(t, DefaultDeepSeekBaseURL)
 	require.NotEmpty(t, DefaultQwenBaseURL)
 	require.NotEmpty(t, DefaultXiaomiBaseURL)
+	require.NotEmpty(t, DefaultMetaBaseURL)
 	require.NotEmpty(t, DefaultLocalBaseURL)
 
 	// An empty baseURL argument must fall back to the provider's documented
@@ -363,6 +372,7 @@ func TestDefaultBaseURLFallbacks(t *testing.T) {
 	require.NotNil(t, NewDeepSeekProvider("k", "", nil, nil))
 	require.NotNil(t, NewQwenProvider("k", "", nil, nil))
 	require.NotNil(t, NewXiaomiProvider("k", "", nil, nil))
+	require.NotNil(t, NewMetaProvider("k", "", nil, nil))
 	require.NotNil(t, NewLocalProvider("", nil, nil))
 }
 

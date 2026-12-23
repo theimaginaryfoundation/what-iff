@@ -116,6 +116,7 @@ func newSubagentChatCompletionsAgent(baseURL string) *Agent {
 		MistralProvider:  provider.NewMistralProvider("mistral-key", baseURL, nil, nil),
 		DeepSeekProvider: provider.NewDeepSeekProvider("deepseek-key", baseURL, nil, nil),
 		XiaomiProvider:   provider.NewXiaomiProvider("xiaomi-key", baseURL, nil, nil),
+		MetaProvider:     provider.NewMetaProvider("meta-key", baseURL, nil, nil),
 		GeminiProvider:   provider.NewGeminiProvider("google-key", baseURL, nil, nil),
 	}
 }
@@ -132,6 +133,7 @@ func TestRunSubagentChatCompletions_PreviouslyRejectedProvidersSucceed(t *testin
 		{"mistral", "mistral-large-latest"},
 		{"deepseek", "deepseek-chat"},
 		{"xiaomi", "mimo-v2.5-pro"},
+		{"meta", "muse-ember-1.1"},
 		{"google", "gemini-3.5-flash"},
 	}
 	for _, tc := range tests {
@@ -227,6 +229,7 @@ func TestRunSubagentChatCompletions_MissingAPIKeyNamesTheEnvVar(t *testing.T) {
 		{"mistral", "mistral-large-latest", "MISTRAL_API_KEY"},
 		{"deepseek", "deepseek-chat", "DEEPSEEK_API_KEY"},
 		{"xiaomi", "mimo-v2.5-pro", "XIAOMI_API_KEY"},
+		{"meta", "muse-ember-1.1", "META_API_KEY"},
 		{"google", "gemini-3.5-flash", "GEMINI_API_KEY"},
 	}
 	for _, tc := range tests {

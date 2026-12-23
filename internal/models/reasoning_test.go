@@ -122,6 +122,9 @@ func TestReasoningSupportFor(t *testing.T) {
 		{"openai", "o3-deep-research", ReasoningSupportNone},
 		{"anthropic", "claude-haiku-5-5", ReasoningSupportAlways},
 		{"mistral", "mistral-large-latest", ReasoningSupportNone},
+		{"meta", "muse-ember-1.1", ReasoningSupportAlways},
+		{"meta", "muse-spark-1.3", ReasoningSupportAlways},
+		{"meta", "muse-image-2.0", ReasoningSupportNone},
 		{"", "claude-sonnet-5", ReasoningSupportOptional}, // provider from the seed catalog
 	}
 	for _, c := range cases {
@@ -179,6 +182,9 @@ func TestNativeReasoningEffort(t *testing.T) {
 		{"mistral", "mistral-large-4", ReasoningEffortOff},
 		{"zai", "glm-5", ReasoningEffortHigh},
 		{"xiaomi", "mimo-v2-pro", ReasoningEffortMedium},
+		{"meta", "muse-ember-1.1", ReasoningEffortLow}, // what is sent unasked, not Meta's own default
+		{"meta", "muse-spark-1.3", ReasoningEffortLow},
+		{"meta", "muse-image-2.0", ReasoningEffortOff},
 		{"openai", "unknown-model", ReasoningEffortOff},
 	}
 	for _, c := range cases {
@@ -207,6 +213,9 @@ func TestReasoningEffortAboveNative(t *testing.T) {
 	assert.Equal(t, ReasoningEffortHigh, ReasoningEffortAboveNative("anthropic", "claude-opus-5-5", ReasoningEffortHigh))
 	assert.Empty(t, ReasoningEffortAboveNative("zai", "glm-5", ReasoningEffortHigh), "GLM reasons at its deepest unasked")
 	assert.Empty(t, ReasoningEffortAboveNative("xiaomi", "mimo-v2-pro", ReasoningEffortMedium), "on is MiMo's default")
+	assert.Empty(t, ReasoningEffortAboveNative("meta", "muse-ember-1.1", ReasoningEffortLow), "low is what Muse is sent unasked")
+	assert.Equal(t, ReasoningEffortMedium, ReasoningEffortAboveNative("meta", "muse-ember-1.1", ReasoningEffortMedium))
+	assert.Equal(t, ReasoningEffortHigh, ReasoningEffortAboveNative("meta", "muse-spark-1.3", ReasoningEffortHigh))
 	assert.Equal(t, ReasoningEffortLow, ReasoningEffortAboveNative("openai", "gpt-5.1", ReasoningEffortLow))
 	assert.Empty(t, ReasoningEffortAboveNative("openai", "gpt-5.1", ReasoningEffortOff))
 	assert.Empty(t, ReasoningEffortAboveNative("openai", "gpt-5.1", ""))

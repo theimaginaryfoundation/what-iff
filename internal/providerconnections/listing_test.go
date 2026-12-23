@@ -472,6 +472,16 @@ func TestOpenAICannotChat(t *testing.T) {
 	}
 }
 
+// Meta's listing includes its media models; they are not offered. The ids are from Meta's docs.
+func TestMetaCannotChat(t *testing.T) {
+	for _, id := range []string{"muse-image-2.0", "muse-video-2.0", "muse-voice-transcribe-1.0", "muse-realtime-voice-1.0", "sam-3.1"} {
+		require.True(t, metaCannotChat(id), id)
+	}
+	for _, id := range []string{"muse-ember-1.1", "muse-spark-1.3", "muse-wonder-1.0"} {
+		require.False(t, metaCannotChat(id), id)
+	}
+}
+
 func TestList_DropsModelsTheProviderSaysCannotChat(t *testing.T) {
 	srv := openAIServer(t, &seen{})
 	got, err := NewLister(nil, false).List(context.Background(), Target{

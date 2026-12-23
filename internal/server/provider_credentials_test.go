@@ -101,3 +101,21 @@ func TestCredentialRulesNameTheirProvider(t *testing.T) {
 		require.NotEmpty(t, r.Provider, r.BaseURL)
 	}
 }
+
+// META_API_KEY reaches Meta's host only, as a bearer token, at the default address or META_BASE_URL.
+func TestProviderEndpoints_Meta(t *testing.T) {
+	find := func(cfg *Config) providerEndpoint {
+		for _, e := range cfg.providerEndpoints() {
+			if e.provider == appmodels.ModelProviderMeta {
+				return e
+			}
+		}
+		t.Fatal("no Meta endpoint")
+		return providerEndpoint{}
+	}
+	got := find(&Config{})
+	require.Equal(t, "https://api.meta.ai/v1", got.baseURL)
+	require.Equal(t, provider.BearerAuthorization, got.style)
+	require.Equal(t, "https://proxy.example/v1", find(&Config{MetaBaseURL: "https://proxy.example/v1"}).baseURL)
+	require.Equal(t, "k", (&Config{MetaKey: "k"}).configuredProviderKeys()[appmodels.ModelProviderMeta])
+}

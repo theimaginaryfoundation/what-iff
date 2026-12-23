@@ -96,6 +96,7 @@ func TestWrapSafetyViolationErrorAttributesTheCallersProvider(t *testing.T) {
 		{"deepseek", models.SafetyViolationProviderDeepSeek, "DeepSeek API call failed: " + blocked},
 		{"qwen", models.SafetyViolationProviderQwen, "Qwen API call failed: " + blocked},
 		{"xiaomi", models.SafetyViolationProviderXiaomi, "Xiaomi API call failed: " + blocked},
+		{"meta", models.SafetyViolationProviderMeta, "Meta API call failed: " + blocked},
 		{"local", models.SafetyViolationProviderLocal, "local model API call failed: " + blocked},
 	}
 
@@ -125,6 +126,8 @@ func TestParseSafetyViolationErrorFallsBackToTheMessage(t *testing.T) {
 		{"Mistral API call failed: " + blocked, models.SafetyViolationProviderMistral},
 		{"Qwen API call failed: " + blocked, models.SafetyViolationProviderQwen},
 		{"local model API call failed: " + blocked, models.SafetyViolationProviderLocal},
+		{"Meta API call failed: " + blocked, models.SafetyViolationProviderMeta},
+		{"bad metadata: " + blocked, models.SafetyViolationProviderOpenAI},
 		{"something unattributable: " + blocked, models.SafetyViolationProviderOpenAI},
 	} {
 		v, ok := ParseSafetyViolationError(errors.New(tc.text))

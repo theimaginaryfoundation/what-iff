@@ -30,6 +30,7 @@ var contextWindows = []struct {
 	{"magistral", 128_000},
 	{"devstral", 128_000},
 	{"glm-", 128_000},
+	{"muse-", 1_000_000},
 }
 
 // DefaultContextWindow is the window assumed for a model the table does not list: a common size
