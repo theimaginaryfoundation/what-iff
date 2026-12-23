@@ -12,6 +12,9 @@ import (
 // (turnSetupNote). Nil leaves it to the default: every chat except one whose base prompt a
 // deployment replaced (baseSystemPromptNormsForChat), since such a chat speaks as another product
 // that may not want its model named.
+//
+// Like the prompt seams, it is set once from an overlay's init and only read after that. A test that
+// sets it must not run in parallel.
 var turnSetupNoteForChat func(ctx context.Context, a *Agent, chat *models.Chat) bool
 
 // turnSetupNoteFor is the setup note for a turn, or "" when its chat does not carry one.
