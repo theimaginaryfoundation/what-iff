@@ -16,6 +16,7 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { AsyncPipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { Router } from '@angular/router';
+import { Subscription } from 'rxjs';
 import { finalize, take } from 'rxjs/operators';
 
 import { Personality, PersonalityThumbnailCircle, PromptDefaults, UpdatePersonalityRequest } from '../../../core/models/personality.model';
@@ -24,6 +25,7 @@ import { ImageGalleryService } from '../../../core/services/image-gallery.servic
 import { ConfirmationService } from '../../../core/services/confirmation.service';
 import { PersonalityService } from '../../../core/services/personality.service';
 import { FileAttachment } from '../../../core/models/file-attachment.model';
+import { ButtonComponent } from '../../../shared/ui/button/button.component';
 import { ModalComponent, ModalDismissReason } from '../../../shared/ui/modal/modal.component';
 import { AuthImagePipe } from '../../../core/pipes/auth-image.pipe';
 import { ArrowRightIconComponent, BellIconComponent, BrainIconComponent, ExpandIconComponent } from '../../../shared/ui/icons/icons';
@@ -37,6 +39,7 @@ import { PersonalityEditDraft, PersonalityEditorSessionService } from '../servic
 const PORTRAIT_EDITOR_WIDTH = 200;
 const PORTRAIT_EDITOR_HEIGHT = 267;
 const THUMBNAIL_PREVIEW_SIZE = 96;
+const GALLERY_PAGE_SIZE = 40;
 
 import { EntityMarketplaceOutletComponent } from '../../../extensions/entity-marketplace-outlet.component';
 import { PersonalityVoiceComponent } from '../components/personality-voice.component';
@@ -57,6 +60,7 @@ import { PersonalityVoiceComponent } from '../components/personality-voice.compo
     BellIconComponent,
     BrainIconComponent,
     ArrowRightIconComponent,
+    ButtonComponent,
     ExpandIconComponent,
     TooltipDirective,
   ],
@@ -172,6 +176,16 @@ import { PersonalityVoiceComponent } from '../components/personality-voice.compo
                           </button>
                         }
                       </div>
+                      @if (galleryError()) {
+                        <p class="mt-2 text-xs text-danger" role="alert">Could not load your gallery images.</p>
+                      }
+                      @if (galleryError() || galleryHasMore()) {
+                        <div class="mt-3 flex justify-center">
+                          <ui-button size="xs" [disabled]="galleryLoadingMore()" (activate)="loadGalleryPage(galleryPage() + 1)">
+                            {{ galleryLoadingMore() ? 'Loading…' : galleryError() ? 'Try again' : 'Load more' }}
+                          </ui-button>
+                        </div>
+                      }
                     }
                   </section>
                 }
@@ -436,7 +450,14 @@ export class PersonalityEditModalComponent {
 
   readonly galleryOpen = signal(false);
   readonly galleryLoading = signal(false);
+  readonly galleryLoadingMore = signal(false);
+  readonly galleryError = signal(false);
   readonly galleryImages = signal<FileAttachment[]>([]);
+  /** The last gallery page loaded; 0 before the first. */
+  readonly galleryPage = signal(0);
+  private readonly galleryTotal = signal(0);
+  readonly galleryHasMore = computed(() => this.galleryPage() * GALLERY_PAGE_SIZE < this.galleryTotal());
+  private galleryLoad: Subscription | null = null;
   readonly coverUploading = signal(false);
 
   readonly scratchpadAdvancedOpen = signal(false);
@@ -586,17 +607,37 @@ export class PersonalityEditModalComponent {
 
   loadGallery(): void {
     this.galleryOpen.set(true);
-    this.galleryLoading.set(true);
-    this.imageGallery.listImages(1, 40).subscribe({
-      next: response => {
-        this.galleryImages.set(response.results ?? []);
-        this.galleryLoading.set(false);
-      },
-      error: () => {
-        this.galleryImages.set([]);
-        this.galleryLoading.set(false);
-      },
-    });
+    this.galleryImages.set([]);
+    this.galleryPage.set(0);
+    this.galleryTotal.set(0);
+    this.loadGalleryPage(1);
+  }
+
+  /** Adds one page of images to the picker. A failed page leaves the ones already shown. */
+  loadGalleryPage(page: number): void {
+    this.galleryLoad?.unsubscribe();
+    this.galleryError.set(false);
+    this.galleryLoading.set(page === 1);
+    this.galleryLoadingMore.set(page > 1);
+    this.galleryLoad = this.imageGallery
+      .listImages(page, GALLERY_PAGE_SIZE)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: response => {
+          // An upload since the last page shifts the rest along, so an image can come back twice.
+          const shown = new Set(this.galleryImages().map(image => image.id));
+          this.galleryImages.update(images => [...images, ...(response.results ?? []).filter(image => !shown.has(image.id))]);
+          this.galleryTotal.set(response.total_count ?? 0);
+          this.galleryPage.set(page);
+          this.galleryLoading.set(false);
+          this.galleryLoadingMore.set(false);
+        },
+        error: () => {
+          this.galleryError.set(true);
+          this.galleryLoading.set(false);
+          this.galleryLoadingMore.set(false);
+        },
+      });
   }
 
   imageThumbUrl(image: FileAttachment): string {

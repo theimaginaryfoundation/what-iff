@@ -2,7 +2,7 @@ import type { MockedObject } from 'vitest';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideZonelessChangeDetection } from '@angular/core';
 import { provideHttpClient, withXhr } from '@angular/common/http';
-import { of } from 'rxjs';
+import { of, throwError } from 'rxjs';
 import { Router } from '@angular/router';
 
 import { Personality } from '../../../core/models/personality.model';
@@ -279,6 +279,48 @@ describe('PersonalityEditModalComponent', () => {
     expect(personalityService.deletePersonality).toHaveBeenCalledWith('p-1');
     expect(component.deleted.emit).toHaveBeenCalledWith('p-1');
     expect(component.dismissed.emit).toHaveBeenCalled();
+  });
+
+  describe('portrait picker', () => {
+    const images = Array.from({ length: 45 }, (_, i) => ({ id: `img-${i}`, name: `Image ${i}` }));
+    const button = (label: string) =>
+      Array.from<HTMLButtonElement>(fixture.nativeElement.querySelectorAll('button')).find(b => b.textContent?.trim() === label);
+    const page = (n: number) => of({ results: images.slice((n - 1) * 40, n * 40), total_count: images.length, page: n } as any);
+
+    it('loads older images on request, until there are none left', () => {
+      vi.spyOn(TestBed.inject(ImageGalleryService), 'listImages').mockImplementation((n = 1) => page(n));
+      component.loadGallery();
+      fixture.detectChanges();
+      expect(component.galleryImages()).toHaveLength(40);
+
+      button('Load more')!.click();
+      fixture.detectChanges();
+      expect(component.galleryImages().map(i => i.id)).toEqual(images.map(i => i.id));
+      expect(button('Load more')).toBeUndefined();
+    });
+
+    it('shows an image that shifted onto the next page once', () => {
+      vi.spyOn(TestBed.inject(ImageGalleryService), 'listImages').mockImplementation((n = 1) =>
+        n === 1 ? page(1) : of({ results: images.slice(39), total_count: 46, page: 2 } as any),
+      );
+      component.loadGallery();
+      component.loadGalleryPage(2);
+      expect(component.galleryImages().map(i => i.id)).toEqual(images.map(i => i.id));
+    });
+
+    it('keeps the images shown when a page fails, and retries that page', () => {
+      const listImages = vi.spyOn(TestBed.inject(ImageGalleryService), 'listImages').mockImplementation((n = 1) => page(n));
+      component.loadGallery();
+      listImages.mockReturnValueOnce(throwError(() => new Error('offline')));
+      component.loadGalleryPage(2);
+      fixture.detectChanges();
+      expect(component.galleryImages()).toHaveLength(40);
+      expect(fixture.nativeElement.textContent).toContain('Could not load your gallery images.');
+
+      button('Try again')!.click();
+      expect(listImages).toHaveBeenLastCalledWith(2, 40);
+      expect(component.galleryImages()).toHaveLength(45);
+    });
   });
 
   it('blocks save when system prompt exceeds hard limit', () => {
