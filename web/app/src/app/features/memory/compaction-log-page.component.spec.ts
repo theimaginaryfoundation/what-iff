@@ -2,7 +2,7 @@ import type { MockedObject } from 'vitest';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideZonelessChangeDetection } from '@angular/core';
 import { provideRouter, Router } from '@angular/router';
-import { of } from 'rxjs';
+import { of, Subject, throwError } from 'rxjs';
 
 import { ChatService } from '../../core/services/chat.service';
 import { ConfirmationService } from '../../core/services/confirmation.service';
@@ -137,6 +137,43 @@ describe('CompactionLogPageComponent', () => {
     expect(personalityService.revertPromptChange).toHaveBeenCalledWith('personality-9', 'change-1');
     expect(personalityService.listPromptChanges).toHaveBeenCalledWith('personality-9');
     expect(component.notice()).toBe('Prompt restored for Vera.');
+  });
+
+  it('keeps the other prompt changes when one personality fails to load', () => {
+    component.personalities.set([personality, { ...personality, id: 'personality-10', name: 'Milo' }]);
+    personalityService.listPromptChanges.mockImplementation((id: string) =>
+      id === 'personality-10' ? throwError(() => new Error('boom')) : of([promptChange]),
+    );
+
+    component.updateFilters('', '');
+    component.togglePromptChanges();
+    fixture.detectChanges();
+
+    const text = fixture.nativeElement.textContent;
+    expect(text).toContain('Old prompt text');
+    expect(text).toContain("Couldn't load prompt changes for 1 of 2 personalities");
+  });
+
+  it('loads prompt changes a few personalities at a time, and all of them', () => {
+    const pending: Subject<PersonalityPromptChange[]>[] = [];
+    component.personalities.set(Array.from({ length: 20 }, (_, i) => ({ ...personality, id: `personality-${i}` })));
+    personalityService.listPromptChanges.mockClear();
+    personalityService.listPromptChanges.mockImplementation(() => {
+      const request = new Subject<PersonalityPromptChange[]>();
+      pending.push(request);
+      return request;
+    });
+
+    component.updateFilters('', '');
+    expect(personalityService.listPromptChanges).toHaveBeenCalledTimes(6);
+
+    for (let i = 0; i < 20; i++) {
+      pending[i].next([{ ...promptChange, id: `change-${i}` }]);
+      pending[i].complete();
+    }
+    expect(personalityService.listPromptChanges).toHaveBeenCalledTimes(20);
+    expect(component.promptChanges()).toHaveLength(20);
+    expect(component.promptChangesLoading()).toBe(false);
   });
 
   it('collapses and expands the loaded memories segment', () => {
