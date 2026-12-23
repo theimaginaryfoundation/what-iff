@@ -585,7 +585,7 @@ Subpackages: `provider/` (model context & SDK mapping), `tools/` (per-tool imple
   They verify the tool-call error records used for persistence and error text serialized for OpenAI and Claude, including Claude's `is_error` flag.
 - `processtoolcall_test.go` — catalog-derived tool list and dispatch handler registration (including `list` and `run_subagent`).
 - `subagent_tools_test.go` — minimal subagent context composition and argument validation behavior.
-- `meta_models_test.go` — Meta specifics: stop sequences cut here rather than sent, streamed sub-agent calls with their effort, and every utility schema within Meta's structured-output limits.
+- `meta_models_test.go` — Meta specifics: stop sequences cut here rather than sent, streamed sub-agent calls with their effort, both again for a model on an account's own Meta connection, and every utility schema within Meta's structured-output limits.
 - `subagent_providers_test.go` — subagent routing to Chat Completions providers (Qwen et al.) and z.ai against fake endpoints: tool-support gate, text-only rendering, missing-key and provider-error diagnostics.
 - `testsupport_test.go` — shared datastore and agent constructors for unit tests.
 - `rituals_test.go`, `retired_rituals_test.go` — ritual helpers and the retired system-ritual ID.

@@ -60,6 +60,36 @@ func TestCallSubagentModel_MetaStreamsAndReportsTheEffort(t *testing.T) {
 	}
 }
 
+// A model enabled on an account's own Meta connection is stored with Meta as its provider, so it
+// takes the built-in path, with the account's key, and gets every Meta rule there: the connection
+// adapter, which has none, is never used for it.
+func TestMetaConnectionModel_GetsTheMetaRules(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newConnectionFixture(t)
+	conn, err := f.ent.ProviderConnection.Create().SetUserID(f.alice).SetPreset("meta").SetBuiltin("meta").SetName("Meta").Save(ctx)
+	require.NoError(t, err)
+	m, err := f.ent.Model.Create().SetName("muse-ember-1.1").SetDisplayName("Muse").SetDescription("").
+		SetProvider("meta").SetConnectionID(conn.ID).SetToolSupport(true).Save(ctx)
+	require.NoError(t, err)
+	rec := newChatCompletionsRecorder(t, http.StatusOK, chatCompletionTextBody("one END two"))
+	f.a.keyResolver = accountKeys{}
+	f.a.MetaProvider = newSubagentChatCompletionsAgent(rec.srv.URL).MetaProvider
+
+	out, err := f.a.Complete(ctx, models.CompletionRequest{UserID: f.alice, ModelID: m.ID, Messages: completionMessages, Stop: []string{"END"}})
+	require.NoError(t, err)
+	require.Equal(t, "one ", out.Text)
+	require.NotContains(t, rec.bodies[0], "stop")
+	require.Equal(t, "low", rec.bodies[0]["reasoning_effort"])
+
+	caps, err := f.a.subagentCapabilitiesFor(ctx, f.alice, m.ID, m.Name)
+	require.NoError(t, err)
+	_, err = f.a.callSubagentModelWithCaps(withSubagentReasoningEffort(ctx, models.ReasoningEffortHigh), f.alice, caps, m.Name, buildSubagentModelContext("", "", "", "hi"), nil, false)
+	require.NoError(t, err)
+	require.Equal(t, true, rec.bodies[1]["stream"])
+	require.Equal(t, "high", rec.bodies[1]["reasoning_effort"])
+}
+
 // Meta's structured output refuses recursive schemas and more than 10 levels of nesting. Every
 // utility call can be pointed at a Muse model, so every utility schema has to fit.
 func TestUtilitySchemasFitMetaLimits(t *testing.T) {
