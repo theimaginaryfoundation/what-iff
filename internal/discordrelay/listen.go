@@ -137,6 +137,14 @@ func (s *Service) hearIn(ctx context.Context, target models.DiscordBindingTarget
 	now := time.Now()
 	s.listenMu.Lock()
 	defer s.listenMu.Unlock()
+	// The gateway hands events over at once, so an edit or delete can be handled before this.
+	c := s.edits.latest(target.Bot.ID, msg.ID)
+	if c.deleted {
+		return
+	}
+	if c.edited.After(msg.EditedAt) {
+		msg.Content, msg.EditedAt = c.content, c.edited
+	}
 	if s.listening == nil {
 		s.listening = map[string]*listenPlace{}
 	}
@@ -189,6 +197,12 @@ func (s *Service) changeHeard(key string, c change, ids ...string) {
 	}
 	if c.deleted {
 		p.heard = slices.DeleteFunc(p.heard, func(h heardMessage) bool { return slices.Contains(ids, h.work.msg.ID) })
+		// With nothing left that was said since the last check, another would ask the same again.
+		if !slices.ContainsFunc(p.heard, func(h heardMessage) bool {
+			return h.at.After(p.lastCheck) && strings.TrimSpace(h.work.msg.Content) != ""
+		}) {
+			p.first = time.Time{}
+		}
 		return
 	}
 	for i := range p.heard {
@@ -425,8 +439,9 @@ func (s *Service) heardIn(key string, chatID uuid.UUID) []inboundWork {
 	if !ok {
 		return nil
 	}
+	p.heard = s.unexpired(p.heard, time.Now())
 	var works []inboundWork
-	for _, h := range s.unexpired(p.heard, time.Now()) {
+	for _, h := range p.heard {
 		// Other bots' messages stay out: as context they would count toward the loop guard's cap
 		// and could push the tag that carries them past it.
 		if h.work.target.Binding.ChatID == chatID && !h.work.msg.AuthorIsBot {

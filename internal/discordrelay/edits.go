@@ -182,6 +182,13 @@ func (e *editState) remember(botID uuid.UUID, id string, c change) (_ change, wa
 	return c, ok && !t.taken && !t.failed, e.changes[k].deleted
 }
 
+// latest is the last edit or delete one bot saw of a message (zero: none is kept).
+func (e *editState) latest(botID uuid.UUID, id string) change {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.changes[tagKey{botID, id}]
+}
+
 // markTagged records an enqueued tag. It reports false when the bot's tag of it is already
 // recorded: checked and marked in one step, so a create and an edit handled at once do not
 // both enqueue it.
@@ -292,15 +299,16 @@ func (e *editState) unseal(botID, chatID uuid.UUID, ids []string) {
 // addNote queues a note about change c to message id (from remember) for the chat's next relay
 // turn, in place of an older one about the same thing. It is checked again first, since the
 // lookups that found it took a while: an edit is dropped when the message was deleted or edited
-// again since, and any note when the bot's turn fixed its prompt after the change (it read the
-// change itself) or did not start (the chat never saw the message).
+// again since, and any note when the message waits in the queue or its turn fixed its prompt
+// after the change (that turn reads the change itself), or that turn did not start (the chat never
+// saw the message).
 func (e *editState) addNote(botID, chatID uuid.UUID, id string, c change, n note) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if cur := e.changes[tagKey{botID, id}]; !c.deleted && (cur.deleted || cur.edited.After(c.edited)) {
 		return
 	}
-	if t, ok := e.tagged[tagKey{botID, id}]; ok && (t.failed || t.taken && t.seq > c.seq) {
+	if t, ok := e.tagged[tagKey{botID, id}]; ok && (!t.taken || t.seq > c.seq) {
 		return
 	}
 	if e.notes == nil {

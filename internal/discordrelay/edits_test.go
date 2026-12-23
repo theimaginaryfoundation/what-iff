@@ -287,7 +287,7 @@ func TestEditStateOrdersChangesAgainstTheTurn(t *testing.T) {
 func TestAnOverheardMessageIsReadAsEditedAndLeavesWhenDeleted(t *testing.T) {
 	h := newHarness(t)
 	bg := h.listening(t, "WAIT")
-	h.svc.Listening.LullQuiet = 100 * time.Millisecond
+	h.svc.Listening.LullQuiet, h.svc.Listening.MaxQuiet = 300*time.Millisecond, 300*time.Millisecond
 	bot := h.target.Bot.ID
 	typo, gone := h.chatter("m1", "333", "is a hot dog a sandwhich?"), h.chatter("m2", "333", "never mind")
 	h.svc.HandleInbound(h.ctx, bot, testBotUser, typo)
@@ -303,6 +303,78 @@ func TestAnOverheardMessageIsReadAsEditedAndLeavesWhenDeleted(t *testing.T) {
 	prompt := h.startedMessage(t).Message
 	assert.Contains(t, prompt, "is a hot dog a sandwich?")
 	assert.NotContains(t, prompt, "never mind")
+}
+
+func TestChangesHandledBeforeTheMessageIsHeardStillCount(t *testing.T) {
+	h := newHarness(t)
+	bg := h.listening(t, "WAIT")
+	bot := h.target.Bot.ID
+	typo, gone := h.chatter("m1", "333", "is a hot dog a sandwhich?"), h.chatter("m2", "333", "never mind")
+	fixed := typo
+	fixed.Content, fixed.EditedAt = "is a hot dog a sandwich?", time.Now()
+	h.svc.HandleEdit(h.ctx, bot, testBotUser, fixed)
+	h.svc.HandleDelete(h.ctx, bot, DeletedMessages{ChannelID: "c", IDs: []string{"m2"}})
+	h.svc.HandleInbound(h.ctx, bot, testBotUser, typo)
+	h.svc.HandleInbound(h.ctx, bot, testBotUser, gone)
+
+	require.Eventually(t, func() bool { return len(bg.asked()) == 1 }, time.Second, 5*time.Millisecond)
+	assert.Equal(t, "user333 (Discord, #general): is a hot dog a sandwich?", bg.asked()[0].Input)
+}
+
+func TestDeletingTheOnlyNewMessageSpendsNoCheck(t *testing.T) {
+	h := newHarness(t)
+	bg := h.listening(t, "WAIT")
+	bot := h.target.Bot.ID
+	h.svc.HandleInbound(h.ctx, bot, testBotUser, h.chatter("m1", "333", "lunch?"))
+	require.Eventually(t, func() bool { return len(bg.asked()) == 1 }, time.Second, 5*time.Millisecond)
+
+	h.svc.listenMu.Lock()
+	h.svc.Listening.LullQuiet = 100 * time.Millisecond
+	h.svc.listenMu.Unlock()
+	h.svc.HandleInbound(h.ctx, bot, testBotUser, h.chatter("m2", "333", "never mind"))
+	h.svc.HandleDelete(h.ctx, bot, DeletedMessages{ChannelID: "c", IDs: []string{"m2"}})
+	assert.Never(t, func() bool { return len(bg.asked()) > 1 }, 300*time.Millisecond, 5*time.Millisecond)
+}
+
+// The reply answers the last message of the turn, which must never be one only overheard.
+func TestContextLeavesWithItsWithdrawnTagBehindAnEarlierOne(t *testing.T) {
+	h := newHarness(t)
+	h.listening(t, "WAIT")
+	bot := h.target.Bot.ID
+	h.svc.HandleInbound(h.ctx, bot, testBotUser, h.tag("m1"))
+	h.startedMessage(t) // the thread is busy, so what follows waits in the queue
+	h.svc.HandleInbound(h.ctx, bot, testBotUser, h.tag("m2"))
+	h.svc.HandleInbound(h.ctx, bot, testBotUser, h.chatter("m3", "333", "carol, lunch?"))
+	h.svc.HandleInbound(h.ctx, bot, testBotUser, h.tag("m4"))
+	h.svc.HandleDelete(h.ctx, bot, DeletedMessages{ChannelID: "c", IDs: []string{"m4"}})
+	h.replyToTurn(t, 0, "hi")
+	h.replyToTurn(t, 1, "hello")
+
+	assert.NotContains(t, h.turns.started()[1].Message.Message, "carol, lunch?")
+	require.Eventually(t, func() bool { return len(h.discord.allPosts()) == 2 }, time.Second, 5*time.Millisecond)
+	assert.Equal(t, "m2", h.discord.allPosts()[1].replyTo, "not the overheard message")
+}
+
+func TestContextLeavesWithItsTagWithdrawnWhileFilesDownload(t *testing.T) {
+	h := newHarness(t)
+	h.listening(t, "WAIT")
+	fetch := &gatedFetcher{started: make(chan struct{}), release: make(chan struct{})}
+	h.svc.Ingest, h.svc.Fetch = &fakeIngester{rejectBy: map[string]error{}}, fetch
+	bot := h.target.Bot.ID
+	h.svc.HandleInbound(h.ctx, bot, testBotUser, h.tag("m1"))
+	h.startedMessage(t) // the thread is busy, so what follows waits in the queue
+	h.svc.HandleInbound(h.ctx, bot, testBotUser, h.tagWithFiles("m2", Attachment{Filename: "cat.png", ContentType: "image/png", URL: "https://cdn.discordapp.com/a/cat.png", Size: 9}))
+	h.svc.HandleInbound(h.ctx, bot, testBotUser, h.chatter("m3", "333", "carol, lunch?"))
+	h.svc.HandleInbound(h.ctx, bot, testBotUser, h.tag("m4"))
+	h.replyToTurn(t, 0, "hi")
+	<-fetch.started
+	h.svc.HandleDelete(h.ctx, bot, DeletedMessages{ChannelID: "c", IDs: []string{"m4"}})
+	fetch.release <- struct{}{}
+	h.replyToTurn(t, 1, "hello")
+
+	assert.NotContains(t, h.turns.started()[1].Message.Message, "carol, lunch?")
+	require.Eventually(t, func() bool { return len(h.discord.allPosts()) == 2 }, time.Second, 5*time.Millisecond)
+	assert.Equal(t, "m2", h.discord.allPosts()[1].replyTo, "not the overheard message")
 }
 
 func TestATagEditedIntoAnOverheardMessageIsAnsweredOnce(t *testing.T) {

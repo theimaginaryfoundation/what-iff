@@ -64,13 +64,11 @@ func (s *Service) runInbound(ctx context.Context, batch []inboundWork) {
 		msgs = append(msgs, w.msg)
 		reasons = append(reasons, w.reason)
 	}
-	// Context a tag took along is answered only beside a message that still addresses the
-	// persona: without one it would become a turn no JOIN decided.
-	if !slices.ContainsFunc(reasons, addressed) {
-		for i := len(reasons) - 1; i >= 0; i-- {
-			if reasons[i] == TriggerContext {
-				msgs, reasons = slices.Delete(msgs, i, i+1), slices.Delete(reasons, i, i+1)
-			}
+	// Context goes with the tag that took it along. Kept without one, it would become a turn no
+	// JOIN decided, or, behind an earlier tag, the last message: the one the reply answers.
+	for i := len(reasons) - 1; i >= 0 && !addressed(reasons[i]); i-- {
+		if reasons[i] == TriggerContext {
+			msgs, reasons = slices.Delete(msgs, i, i+1), slices.Delete(reasons, i, i+1)
 		}
 	}
 	depths, turnDepth, ok := s.guardBatch(ctx, b.ID, msgs, log)
@@ -105,12 +103,9 @@ func (s *Service) runInbound(ctx context.Context, batch []inboundWork) {
 		}
 		tags = append(tags, recorded{msg: msg, reason: reasons[i], link: link})
 	}
-	// Context a tag took along goes only with a message still answered: when the loop guard or
-	// the dedupe dropped every one, the context is let go too rather than answered on its own.
-	answered := func() bool {
-		return slices.ContainsFunc(tags, func(r recorded) bool { return r.reason != TriggerContext })
-	}
-	if !answered() {
+	// Nothing but context left (the loop guard or the dedupe dropped every tag): it is let go too,
+	// before any file is fetched.
+	if !slices.ContainsFunc(tags, func(r recorded) bool { return r.reason != TriggerContext }) {
 		for _, tag := range tags {
 			_ = s.Store.DeleteDiscordLink(ctx, tag.link.ID)
 		}
@@ -146,6 +141,16 @@ func (s *Service) runInbound(ctx context.Context, batch []inboundWork) {
 	current, gone, notes := s.edits.seal(bot.ID, b.ChatID, msgs)
 	s.edits.forgetTagged(bot.ID, batchIDs...)
 	sealed = true
+	// The same again: the tag that context came along with may have been dropped since. The chat
+	// never sees that context, so it is unsealed: a tag edited into it later is still answered.
+	var letGo []string
+	for i := len(tags) - 1; i >= 0 && (gone[i] || !addressed(tags[i].reason)); i-- {
+		if !gone[i] && tags[i].reason == TriggerContext {
+			gone[i] = true
+			letGo = append(letGo, tags[i].msg.ID)
+		}
+	}
+	s.edits.unseal(bot.ID, b.ChatID, letGo)
 	var (
 		kept        []recorded
 		lines       []string
@@ -153,7 +158,7 @@ func (s *Service) runInbound(ctx context.Context, batch []inboundWork) {
 	)
 	for i, tag := range tags {
 		if gone[i] {
-			_ = s.Store.DeleteDiscordLink(ctx, tag.link.ID) // deleted in Discord while it waited
+			_ = s.Store.DeleteDiscordLink(ctx, tag.link.ID) // deleted in Discord while it waited, or let go
 			continue
 		}
 		kept = append(kept, recorded{msg: current[i], reason: tag.reason, link: tag.link})
@@ -165,16 +170,8 @@ func (s *Service) runInbound(ctx context.Context, batch []inboundWork) {
 		lines = append(lines, line)
 	}
 	tags = kept
-	// The same again: the message the context came along with may have been dropped meanwhile. The
-	// context the chat never sees is unsealed, so a tag edited into it later is still answered.
-	if !answered() {
-		ids := make([]string, len(tags))
-		for i, tag := range tags {
-			_ = s.Store.DeleteDiscordLink(ctx, tag.link.ID)
-			ids[i] = tag.msg.ID
-		}
+	if len(tags) == 0 {
 		s.edits.putBackNotes(b.ChatID, notes)
-		s.edits.unseal(bot.ID, b.ChatID, ids)
 		return
 	}
 	last := tags[len(tags)-1].msg
