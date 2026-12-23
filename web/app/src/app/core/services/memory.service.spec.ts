@@ -437,12 +437,13 @@ describe('MemoryService', () => {
       req.flush({ results: [], total_count: 0, page: 1 });
     });
 
-    it('forwards chat_id and personality_id filters when provided', () => {
-      service.listCompactionEvents(1, 20, { chat_id: 'chat-1', personality_id: 'persona-1' }).subscribe();
+    it('forwards the filters when provided', () => {
+      service.listCompactionEvents(1, 20, { chat_id: 'chat-1', personality_id: 'persona-1', assistant_message_id: 'msg-1' }).subscribe();
 
       const req = httpMock.expectOne(r => r.url === `${environment.apiUrl}/memory/compaction-events`);
       expect(req.request.params.get('chat_id')).toBe('chat-1');
       expect(req.request.params.get('personality_id')).toBe('persona-1');
+      expect(req.request.params.get('assistant_message_id')).toBe('msg-1');
       req.flush({ results: [], total_count: 0, page: 1 });
     });
   });

@@ -325,6 +325,35 @@ describe('CompactionLogPageComponent', () => {
     expect(linked.componentInstance.isExpanded(event)).toBe(false);
   });
 
+  it('opened from one checkpoint (&event=), expands that one, looking through later pages for it', async () => {
+    const memoryService = TestBed.inject(MemoryService) as MockedObject<MemoryService>;
+    memoryService.listCompactionEvents.mockClear();
+    const wanted: CompactionEvent = { ...event, id: 'checkpoint-old' };
+    memoryService.listCompactionEvents.mockImplementation((page = 1) =>
+      of({ results: page === 2 ? [wanted] : [event], total_count: 21, page }),
+    );
+    const scroll = vi.fn();
+    Element.prototype.scrollIntoView = scroll;
+    await TestBed.inject(Router).navigate([], { queryParams: { chat: 'chat-1', event: 'checkpoint-old' } });
+
+    const linked = TestBed.createComponent(CompactionLogPageComponent);
+    await linked.whenStable();
+    expect(linked.componentInstance.page()).toBe(2);
+    expect([...linked.componentInstance.expandedIds()]).toEqual(['checkpoint-old']);
+    expect(scroll).toHaveBeenCalled();
+  });
+
+  it('goes back to the first page when the linked checkpoint is not there', async () => {
+    const memoryService = TestBed.inject(MemoryService) as MockedObject<MemoryService>;
+    memoryService.listCompactionEvents.mockImplementation((page = 1) => of({ results: [event], total_count: 21, page }));
+    await TestBed.inject(Router).navigate([], { queryParams: { chat: 'chat-1', event: 'gone' } });
+
+    const linked = TestBed.createComponent(CompactionLogPageComponent);
+    await linked.whenStable();
+    expect(linked.componentInstance.page()).toBe(1);
+    expect(linked.componentInstance.expandedIds().size).toBe(0);
+  });
+
   it('opens the originating thread at the checkpoint message', () => {
     const router = TestBed.inject(Router);
     const navigateSpy = vi.spyOn(router, 'navigate').mockResolvedValue(true);

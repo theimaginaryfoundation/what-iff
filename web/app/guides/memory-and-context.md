@@ -8,7 +8,7 @@ section: memory-and-context
 order: 10
 editions: [oss, hosted]
 redirect_from: [building-continuity]
-covers: [web/app/src/app/features/memory, web/app/src/app/features/chat/components/slash-menu, web/app/src/app/features/chat/components/model-picker, internal/memorysave]
+covers: [web/app/src/app/features/memory, web/app/src/app/features/chat/components/checkpoint-details, web/app/src/app/features/chat/components/slash-menu, web/app/src/app/features/chat/components/model-picker, internal/memorysave]
 ---
 
 Here's a secret about AI models: on their own, they don't remember anything. Every time you send a message, the model starts from a blank page. It only "knows" what's handed to it in that moment, which is called its **context**.
@@ -119,7 +119,7 @@ That record appears in the Memory Manager's **Compaction log**, as an **Extracti
 
 Even with this setting off, a checkpoint that puts memories on [entity pages](agent-files-and-entities.md#memories-to-pages) has an **Extraction log** listing each page: **New page**, **Added to**, **No change** (the page already says it), or **Page skipped** with the reason.
 
-To jump straight to a thread's log, use the log button on the thread's Summary bar, or **Compaction log** in the summary window.
+To see it without leaving the thread, select the **Scratchpad & summary updated** divider. To jump straight to a thread's log, use the log button on the thread's Summary bar, or **Compaction log** in the summary window.
 
 ### <a id="loaded-context"></a>What a checkpoint saw
 
@@ -135,7 +135,7 @@ At a checkpoint, your personality:
 2. **Files new memories** from the conversation.
 3. **Rewrites the thread summary**, folding the older messages into it. It writes dates rather than "tomorrow" or "tonight", and notes when the conversation last spoke, so the summary stays true however long the thread waits.
 
-From then on, it sees the summary instead of those older messages, plus the last few turns from before the checkpoint so the conversation doesn't feel like it skipped a beat. You'll see a small **Scratchpad & summary updated** divider in the thread when one happens.
+From then on, it sees the summary instead of those older messages, plus the last few turns from before the checkpoint so the conversation doesn't feel like it skipped a beat. You'll see a small **Scratchpad & summary updated** divider in the thread when one happens. Select it to see what that checkpoint did: the memories it saved or merged, what changed in the summary and scratchpad, and its [extraction log](#extraction-log). **Open the full record** takes you to the same checkpoint in the **Compaction log**, where you can restore an earlier version. Checkpoints from before records were kept say so instead.
 
 Checkpoints happen after the first 5 replies in a thread, then every 20 replies after that. If a conversation gets heavy (lots of long messages, images or files), one can come a little early.
 

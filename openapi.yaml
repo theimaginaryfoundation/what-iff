@@ -5538,8 +5538,27 @@ paths:
         Returns paginated compaction events, newest first. Each captures a conversation checkpoint:
         the before/after conversation summary and personality scratchpad (as content-addressed
         snapshots), the memories loaded into the segment, and every merge/link/create action produced.
+        The filters combine, and only ever narrow the caller's own events.
       tags: [Memory Management]
       parameters:
+        - name: chat_id
+          in: query
+          description: Only checkpoints of this conversation.
+          schema:
+            type: string
+            format: uuid
+        - name: personality_id
+          in: query
+          description: Only checkpoints that ran with this personality active.
+          schema:
+            type: string
+            format: uuid
+        - name: assistant_message_id
+          in: query
+          description: Only the checkpoint that ran after this assistant message. Empty when it has no record.
+          schema:
+            type: string
+            format: uuid
         - name: page
           in: query
           schema:
@@ -5567,6 +5586,12 @@ paths:
                         type: array
                         items:
                           $ref: '#/components/schemas/CompactionEvent'
+        '400':
+          description: A filter is not a valid UUID
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '401':
           description: Unauthorized
           content:

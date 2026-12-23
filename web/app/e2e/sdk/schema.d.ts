@@ -8825,11 +8825,17 @@ export interface paths {
         };
         /**
          * List compaction (checkpoint) audit events
-         * @description Returns paginated compaction events, newest first. Each captures a conversation checkpoint: the before/after conversation summary and personality scratchpad (as content-addressed snapshots), the memories loaded into the segment, and every merge/link/create action produced.
+         * @description Returns paginated compaction events, newest first. Each captures a conversation checkpoint: the before/after conversation summary and personality scratchpad (as content-addressed snapshots), the memories loaded into the segment, and every merge/link/create action produced. The filters combine, and only ever narrow the caller's own events.
          */
         get: {
             parameters: {
                 query?: {
+                    /** @description Only checkpoints of this conversation. */
+                    chat_id?: string;
+                    /** @description Only checkpoints that ran with this personality active. */
+                    personality_id?: string;
+                    /** @description Only the checkpoint that ran after this assistant message. Empty when it has no record. */
+                    assistant_message_id?: string;
                     page?: number;
                     limit?: number;
                 };
@@ -8848,6 +8854,15 @@ export interface paths {
                         "application/json": components["schemas"]["PaginatedResponse"] & {
                             results?: components["schemas"]["CompactionEvent"][];
                         };
+                    };
+                };
+                /** @description A filter is not a valid UUID */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
                     };
                 };
                 /** @description Unauthorized */

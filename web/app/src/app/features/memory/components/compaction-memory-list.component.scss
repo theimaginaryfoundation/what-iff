@@ -1,0 +1,132 @@
+:host {
+  display: block;
+}
+
+.merge-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+
+  &__more {
+    margin-top: 0.5rem;
+    color: var(--color-text-secondary);
+    font-size: 0.75rem;
+    text-decoration: underline;
+    cursor: pointer;
+
+    &:hover {
+      color: var(--color-text-primary);
+    }
+  }
+}
+
+.merge-item {
+  border-radius: 0.75rem;
+  border: 1px solid var(--color-border-base);
+  padding: 0.5rem 0.625rem;
+
+  &__head {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    margin-bottom: 0.25rem;
+  }
+
+  &__content {
+    margin: 0;
+    font-size: 0.8125rem;
+    line-height: 1.45;
+    color: var(--color-text-primary);
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+
+  &__count {
+    font-size: 0.6875rem;
+    color: var(--color-text-secondary);
+    border: 1px solid var(--color-border-base);
+    border-radius: 999px;
+    padding: 0.0625rem 0.4375rem;
+  }
+
+  &__link {
+    margin-left: auto;
+    background: none;
+    border: none;
+    padding: 0;
+    color: var(--color-text-secondary);
+    font-size: 0.6875rem;
+    text-decoration: underline;
+    cursor: pointer;
+
+    &:hover {
+      color: var(--color-text-primary);
+    }
+  }
+
+  &__reverted {
+    font-size: 0.6875rem;
+    color: var(--color-danger);
+  }
+
+  &__type {
+    font-size: 0.6875rem;
+    font-weight: 700;
+    border-radius: 999px;
+    padding: 0.0625rem 0.5rem;
+    background: color-mix(in srgb, var(--color-text-secondary) 15%, transparent);
+    color: var(--color-text-primary);
+
+    &--link {
+      background: color-mix(in srgb, #6366f1 22%, transparent);
+    }
+
+    &--fold_live {
+      background: color-mix(in srgb, var(--color-success, #16a34a) 22%, transparent);
+    }
+  }
+}
+
+.merge-list--compact {
+  gap: 0;
+
+  .merge-item {
+    border: 0;
+    border-radius: 0;
+    padding: 0.4375rem 0;
+
+    & + .merge-item {
+      border-top: 1px solid var(--color-border-base);
+    }
+  }
+
+  // One line per memory where there is room: badge, text, link.
+  @media (min-width: 768px) {
+    .merge-item {
+      align-items: baseline;
+      display: flex;
+      gap: 0.625rem;
+    }
+
+    .merge-item__head {
+      display: contents;
+    }
+
+    .merge-item__type,
+    .merge-item__link {
+      flex: 0 0 auto;
+    }
+
+    .merge-item__content {
+      flex: 1 1 0;
+      min-width: 0;
+    }
+
+    .merge-item__link {
+      order: 1;
+    }
+  }
+}

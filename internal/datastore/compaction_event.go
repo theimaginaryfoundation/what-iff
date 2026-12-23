@@ -292,7 +292,7 @@ func (d *Datastore) GetCompactionEvent(ctx context.Context, userID, eventID uuid
 
 // ListCompactionEvents returns paginated compaction events (newest first) with snapshots and merge
 // events resolved.
-func (d *Datastore) ListCompactionEvents(ctx context.Context, userID uuid.UUID, pageNum, pageSize int, chatID, personalityID *uuid.UUID) (*models.PaginatedResponse, error) {
+func (d *Datastore) ListCompactionEvents(ctx context.Context, userID uuid.UUID, pageNum, pageSize int, filters models.CompactionEventFilters) (*models.PaginatedResponse, error) {
 	if pageNum < 1 {
 		pageNum = 1
 	}
@@ -304,11 +304,14 @@ func (d *Datastore) ListCompactionEvents(ctx context.Context, userID uuid.UUID, 
 	}
 
 	query := d.dbClient.CompactionEvent.Query().Where(entcompaction.UserID(userID))
-	if chatID != nil {
-		query = query.Where(entcompaction.ChatID(*chatID))
+	if filters.ChatID != nil {
+		query = query.Where(entcompaction.ChatID(*filters.ChatID))
 	}
-	if personalityID != nil {
-		query = query.Where(entcompaction.PersonalityID(*personalityID))
+	if filters.PersonalityID != nil {
+		query = query.Where(entcompaction.PersonalityID(*filters.PersonalityID))
+	}
+	if filters.AssistantMessageID != nil {
+		query = query.Where(entcompaction.AssistantMessageID(*filters.AssistantMessageID))
 	}
 	totalCount, err := query.Clone().Count(ctx)
 	if err != nil {

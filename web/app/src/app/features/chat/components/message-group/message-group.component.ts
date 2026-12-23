@@ -1,10 +1,11 @@
-import { ChangeDetectionStrategy, Component, computed, inject, input, output } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, input, output, signal } from '@angular/core';
 
 import { ChatMessage } from '../../../../core/models/message.model';
 import { ProviderKeysService } from '../../../../core/services/provider-keys.service';
 import { ProfileSettingsModalService } from '../../../profile-settings/profile-settings-modal.service';
 import { ToolCall } from '../../../../core/models/toolcall.model';
 import { CHAT_PENDING_ASSISTANT_MESSAGE_ID } from '../../chat.constants';
+import { CheckpointDetailsComponent } from '../checkpoint-details/checkpoint-details.component';
 import { MessageAvatarComponent } from '../message-avatar/message-avatar.component';
 import { MessageBubbleComponent } from '../message-bubble/message-bubble.component';
 import { TooltipDirective } from '../../../../shared/ui/tooltip/tooltip.directive';
@@ -16,10 +17,12 @@ interface AssistantVisual {
   expressionsEnabled: boolean;
 }
 
+let nextCheckpointPanelId = 0;
+
 @Component({
   selector: 'app-message-group',
   standalone: true,
-  imports: [MessageAvatarComponent, MessageBubbleComponent, TooltipDirective],
+  imports: [CheckpointDetailsComponent, MessageAvatarComponent, MessageBubbleComponent, TooltipDirective],
   template: `
     <section
       class="message-group"
@@ -73,19 +76,39 @@ interface AssistantVisual {
             <button type="button" class="message-group__gen-error-retry" (click)="retryUserMessage.emit(errInfo.message)">Retry</button>
           </div>
         }
-        @if (assistantCheckpointLine(); as ck) {
-          <div class="message-group__checkpoint" role="status" [attr.aria-label]="ck">
+        @if (checkpointMessage()) {
+          <div class="message-group__checkpoint">
             <span class="message-group__checkpoint-line" aria-hidden="true"></span>
-            <span
+            <button
+              type="button"
               class="message-group__checkpoint-pill"
-              uiTooltip="Checkpoint: notes about you refreshed, older turns folded into the summary"
-              >{{ ck }}</span
+              [attr.aria-expanded]="checkpointOpen()"
+              [attr.aria-controls]="checkpointLoaded() ? checkpointPanelId : null"
+              uiTooltip="Checkpoint: notes about you refreshed, older turns folded into the summary. Select to see what changed."
+              (click)="toggleCheckpoint()"
             >
+              Scratchpad &amp; summary updated
+              <span
+                class="message-group__checkpoint-chevron"
+                [class.message-group__checkpoint-chevron--open]="checkpointOpen()"
+                aria-hidden="true"
+              ></span>
+            </button>
             <span class="message-group__checkpoint-line" aria-hidden="true"></span>
           </div>
         }
       </div>
     </section>
+    <!-- Outside the group: inside it, the avatar (aligned to the group's bottom) would drop by the panel's height. -->
+    @if (checkpointLoaded() && checkpointMessage(); as message) {
+      <app-checkpoint-details
+        class="message-group__checkpoint-panel"
+        [id]="checkpointPanelId"
+        [hidden]="!checkpointOpen()"
+        [chatId]="message.chat_id"
+        [messageId]="message.id"
+      />
+    }
   `,
   styles: [
     `
@@ -235,15 +258,55 @@ interface AssistantVisual {
       }
 
       .message-group__checkpoint-pill {
+        align-items: center;
         background: var(--color-surface-muted);
         border: 1px solid var(--color-border-base);
         border-radius: 999px;
         color: var(--color-text-muted);
+        cursor: pointer;
+        display: inline-flex;
         font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', 'Courier New', monospace;
         font-size: 0.6875rem;
+        gap: 0.4375rem;
         padding: 0.25rem 0.625rem;
+        position: relative;
         text-align: center;
         white-space: nowrap;
+      }
+
+      /* A comfortable touch target without making the divider taller, which would move the thread. */
+      .message-group__checkpoint-pill::after {
+        content: '';
+        inset: -0.625rem 0;
+        position: absolute;
+      }
+
+      .message-group__checkpoint-pill:hover,
+      .message-group__checkpoint-pill[aria-expanded='true'] {
+        border-color: var(--color-text-muted);
+        color: var(--color-text-primary);
+      }
+
+      .message-group__checkpoint-pill:focus-visible {
+        outline: 2px solid var(--color-accent);
+        outline-offset: 1px;
+      }
+
+      .message-group__checkpoint-chevron {
+        border-bottom: 1.5px solid currentcolor;
+        border-right: 1.5px solid currentcolor;
+        flex: 0 0 auto;
+        height: 0.375rem;
+        transform: translateY(-25%) rotate(45deg);
+        width: 0.375rem;
+      }
+
+      .message-group__checkpoint-chevron--open {
+        transform: translateY(25%) rotate(225deg);
+      }
+
+      .message-group__checkpoint-panel {
+        margin-top: 0.75rem;
       }
 
       @media (max-width: 640px) {
@@ -320,15 +383,22 @@ export class MessageGroupComponent {
     this.settings.openModelChooser();
   }
 
-  /** Shown after assistant bubbles when a post-turn checkpoint (scratchpad + summary) completed. */
-  readonly assistantCheckpointLine = computed((): string | null => {
+  /** The reply a finished checkpoint (scratchpad, memories, summary) ran after, when this group ends with one. */
+  readonly checkpointMessage = computed((): ChatMessage | null => {
     if (this.origin() !== 'Assistant') return null;
-    const msgs = this.messages();
-    if (!msgs.length) return null;
-    const last = msgs[msgs.length - 1];
-    if (!last.checkpoint_completed_at?.trim()) return null;
-    return 'Scratchpad & summary updated';
+    const last = this.messages().at(-1);
+    return last?.checkpoint_completed_at?.trim() ? last : null;
   });
+
+  readonly checkpointPanelId = `checkpoint-details-${++nextCheckpointPanelId}`;
+  readonly checkpointOpen = signal(false);
+  /** Set on first open and kept, so closing hides the details instead of loading them again next time. */
+  readonly checkpointLoaded = signal(false);
+
+  toggleCheckpoint(): void {
+    this.checkpointLoaded.set(true);
+    this.checkpointOpen.update(open => !open);
+  }
 
   displayMessage(message: ChatMessage): string {
     return this.displayResolver()(message);

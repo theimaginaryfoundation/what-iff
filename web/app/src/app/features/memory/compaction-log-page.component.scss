@@ -106,6 +106,7 @@
   border: 1px solid var(--color-border-base);
   background: var(--color-surface-card);
   padding: 1rem;
+  scroll-margin-top: 1rem;
 
   &--expanded {
     border-color: color-mix(in srgb, var(--color-text-secondary) 35%, transparent);
@@ -380,8 +381,7 @@
   color: var(--color-text-secondary);
 }
 
-.loaded-list,
-.merge-list {
+.loaded-list {
   list-style: none;
   margin: 0;
   padding: 0;
@@ -390,8 +390,7 @@
   gap: 0.5rem;
 }
 
-.loaded-item,
-.merge-item {
+.loaded-item {
   border-radius: 0.75rem;
   border: 1px solid var(--color-border-base);
   padding: 0.5rem 0.625rem;
@@ -413,8 +412,7 @@
   }
 
   &__scope,
-  &__confidence,
-  &__count {
+  &__confidence {
     font-size: 0.6875rem;
     color: var(--color-text-secondary);
     border: 1px solid var(--color-border-base);
@@ -435,28 +433,6 @@
     &:hover {
       color: var(--color-text-primary);
     }
-  }
-
-  &__reverted {
-    font-size: 0.6875rem;
-    color: var(--color-danger);
-  }
-}
-
-.merge-item__type {
-  font-size: 0.6875rem;
-  font-weight: 700;
-  border-radius: 999px;
-  padding: 0.0625rem 0.5rem;
-  background: color-mix(in srgb, var(--color-text-secondary) 15%, transparent);
-  color: var(--color-text-primary);
-
-  &--link {
-    background: color-mix(in srgb, #6366f1 22%, transparent);
-  }
-
-  &--fold_live {
-    background: color-mix(in srgb, var(--color-success, #16a34a) 22%, transparent);
   }
 }
 

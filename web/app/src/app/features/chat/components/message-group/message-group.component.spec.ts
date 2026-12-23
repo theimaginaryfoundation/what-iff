@@ -2,11 +2,14 @@ import { provideHttpClient, withXhr } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { provideZonelessChangeDetection, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { provideRouter } from '@angular/router';
 import { provideMarkdown } from 'ngx-markdown';
+import { of } from 'rxjs';
 
 import { ChatMessage } from '../../../../core/models/message.model';
 import { ProviderKeysService } from '../../../../core/services/provider-keys.service';
 import { ProfileSettingsModalService } from '../../../profile-settings/profile-settings-modal.service';
+import { MemoryService } from '../../../../core/services/memory.service';
 import { MessageGroupComponent } from './message-group.component';
 
 function userMessage(overrides: Partial<ChatMessage>): ChatMessage {
@@ -81,5 +84,67 @@ describe('MessageGroupComponent failed turns', () => {
     expect(alert.textContent).toContain('The provider is overloaded.');
     expect(button(alert, 'Add key')).toBeUndefined();
     expect(button(alert, 'Choose models')).toBeUndefined();
+  });
+});
+
+describe('MessageGroupComponent checkpoint marker', () => {
+  const list = vi.fn();
+  let fixture: ComponentFixture<MessageGroupComponent>;
+
+  async function render(checkpointCompletedAt: string | null): Promise<HTMLElement> {
+    fixture = TestBed.createComponent(MessageGroupComponent);
+    fixture.componentRef.setInput('origin', 'Assistant');
+    fixture.componentRef.setInput('messages', [
+      userMessage({ id: 'reply-1', origin: 'Assistant', checkpoint_completed_at: checkpointCompletedAt }),
+    ]);
+    await fixture.whenStable();
+    return fixture.nativeElement;
+  }
+
+  beforeEach(() => {
+    list.mockReset().mockReturnValue(of({ results: [], total_count: 0, page: 1 }));
+    TestBed.configureTestingModule({
+      imports: [MessageGroupComponent],
+      providers: [
+        provideZonelessChangeDetection(),
+        provideRouter([]),
+        provideHttpClient(withXhr()),
+        provideHttpClientTesting(),
+        provideMarkdown(),
+        ProfileSettingsModalService,
+        { provide: ProviderKeysService, useValue: { accountsSupplyKeys: signal(true) } },
+        { provide: MemoryService, useValue: { listCompactionEvents: list } },
+      ],
+    });
+  });
+
+  it('has none until the checkpoint completed', async () => {
+    expect((await render(null)).querySelector('.message-group__checkpoint')).toBeNull();
+  });
+
+  it('loads the details on first open only, and hides them on close', async () => {
+    const host = await render('2026-10-30T12:01:00Z');
+    const pill = host.querySelector<HTMLButtonElement>('.message-group__checkpoint-pill')!;
+    expect(pill.textContent!.trim()).toBe('Scratchpad & summary updated');
+    expect(pill.getAttribute('aria-expanded')).toBe('false');
+    expect(list).not.toHaveBeenCalled();
+
+    pill.click();
+    await fixture.whenStable();
+    const panel = host.querySelector<HTMLElement>('app-checkpoint-details')!;
+    expect(pill.getAttribute('aria-expanded')).toBe('true');
+    expect(pill.getAttribute('aria-controls')).toBe(panel.id);
+    expect(panel.hidden).toBe(false);
+    expect(list).toHaveBeenCalledWith(1, 1, { chat_id: 'chat-1', assistant_message_id: 'reply-1' });
+    // Inside the group it would pull the avatar, aligned to the group's bottom, down the page.
+    expect(panel.closest('.message-group')).toBeNull();
+
+    pill.click();
+    await fixture.whenStable();
+    expect(panel.hidden).toBe(true);
+    pill.click();
+    await fixture.whenStable();
+    expect(panel.hidden).toBe(false);
+    expect(list).toHaveBeenCalledTimes(1);
   });
 });
