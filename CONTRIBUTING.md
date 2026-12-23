@@ -4,11 +4,12 @@ Thanks for contributing. Small, focused pull requests with tests are easiest to 
 
 ## Local development
 
-1. Set an LLM provider key in `.env` (copy `.env.example` if you want overrides).
-2. Run `docker compose up --build`.
+1. Run `docker compose up --build`. It needs no `.env`; copy `.env.example` only if you want overrides.
+2. Open http://localhost:8081, create an account, and add a provider key under **Profile & Settings → Providers**.
 3. Run Go checks from the repository root:
 
    ```sh
+   go generate ./ent   # once, and after a change in ent/schema
    go fmt ./...
    go mod tidy
    go test ./...

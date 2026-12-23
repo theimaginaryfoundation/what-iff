@@ -12,7 +12,7 @@
 
 ## Build, Test, and Development Commands
 - `make help` — list tasks.
-- `make run` — run API locally (reads `.env`); `make run-mock` — same but with the in-process mock LLM (no provider keys/egress; ADR 0x018).
+- `make run` — run API locally (reads `.env`); `make run-mock` — same but with the in-process mock LLM (no provider keys/egress).
 - Local stack helpers: `make check-env`, `make db-up`/`db-down` (Postgres+pgvector in Docker), `make web` (Angular dev server), `make dev-up`/`dev-down` (background API), `make local-superuser` (interactive local admin), `make mock-e2e` (hermetic backend E2E, local/on-demand).
 - `make fmt` / `make fmt-fix` — check/fix Go formatting.
 - `make vet` — static analysis; `make test` — run Go tests; `make build` — verify the build (cross-compiles a throwaway `linux/amd64` binary; the `bootstrap` output name is a legacy artifact of the retired Lambda target).
@@ -53,7 +53,7 @@ Large files and near-duplicate code are a recurring review finding here. They bu
 ## Testing Guidelines
 - Backend: Go `testing` with table-driven tests when appropriate. Files end with `_test.go`; test funcs `TestXxx`. Run `go test ./...` or `make test`.
 - Frontend: `cd web/app && npm test`. Runs on Vitest via the `@angular/build:unit-test` builder (jsdom); Karma and Jasmine are gone.
-- Frontend coverage: `make web-unit-coverage` / `make admin-unit-coverage` run the same suites with V8 coverage and rewrite the lcov `SF:` paths to repo-root-relative so Codecov's components match. `make lcov-summary LCOV=<path>` prints a total.
+- Frontend coverage: `make web-unit-coverage` runs the same suite with V8 coverage and rewrites the lcov `SF:` paths to repo-root-relative so Codecov's components match. `make lcov-summary LCOV=<path>` prints a total.
 - Design review: `make design-review` (or `npm run design:review` from `web/app/`) writes a
   self-contained HTML before/after of every screen the visual suite covers, read from git
   rather than from a test run — a committed baseline update makes the visual suite pass, so
@@ -91,7 +91,7 @@ deliberately does not duplicate:
   lines, one sentence each, rather than growing into a single huge line that
   every concurrent PR conflicts on. `make reflow-package-summaries` fixes a file
   mechanically (rendering is unchanged); CI runs `make check-package-summaries`.
-- **`ARCHITECTURE.md`** — the long-form reference behind the summary.
+- **`ARCHITECTURE.md`** — a short overview of the layers and patterns, for a first read.
 
 **Anti-drift expectation:** any change under `internal/...` that affects
 behavior, public API, dependencies, or documented behavior updates the relevant
@@ -149,5 +149,5 @@ Read-only — no commits, pushes, or PR replies. Claude Code triggers the skill
 automatically; other agents and humans run the collector and follow SKILL.md.
 
 ## Security & Configuration Tips
-- Never commit secrets. Copy `.env.example` → `.env`. Typical vars: `OPENAI_API_KEY`, `JWT_SECRET`, `JWT_REFRESH_SECRET`; optional: `AUTO_MIGRATE=true`, `SERVER_PORT`.
+- Never commit secrets. Copy `.env.example` → `.env`. Running natively requires `JWT_SECRET`, `JWT_REFRESH_SECRET` and `TOKEN_ENCRYPTION_SECRET` (Docker Compose generates them), and `AUTO_MIGRATE=true` on a new database; optional: `SERVER_PORT`. Provider keys are added in the app, not in `.env`.
 - Deployment: ships as a standard container (see the root `Dockerfile`), runnable on any container platform. Infrastructure-as-code for the maintainers' hosted deployment lives outside this repository and is not required to run the app.
