@@ -455,13 +455,22 @@ func (d *Datastore) UpdateDiscordBinding(ctx context.Context, userID, id uuid.UU
 		if err := requireThreadFreeFor(ctx, d.dbClient, *p.ChatID, current.Kind == models.DiscordBindingDM, id); err != nil {
 			return nil, err
 		}
-		if *p.ChatID != current.ChatID && !current.PostWithoutAsking {
-			if err := d.dropToolDiscordPendingPosts(ctx, id, *p.ChatID); err != nil {
-				return nil, err
+	}
+	var updated *models.DiscordBinding
+	err = d.inTx(ctx, func(tx *ent.Tx) error {
+		if withdrawsToolPosts(current.ChatID, p.ChatID, current.PostWithoutAsking, p.PostWithoutAsking) {
+			if err := dropToolDiscordPendingPosts(ctx, tx.Client(), id, *p.ChatID); err != nil {
+				return err
 			}
 		}
+		var err error
+		updated, err = patchDiscordBinding(ctx, tx.Client(), id, p)
+		return err
+	})
+	if err != nil {
+		return nil, err
 	}
-	return d.patchDiscordBinding(ctx, id, p)
+	return updated, nil
 }
 
 // requireThreadFreeFor keeps a Discord DM thread to itself, across every relay (Discord, Buzz,
@@ -502,14 +511,14 @@ func requireThreadFreeFor(ctx context.Context, client *ent.Client, chatID uuid.U
 // later cannot silently re-open the binding.
 func (d *Datastore) WithdrawDiscordBindingAcknowledgement(ctx context.Context, id uuid.UUID) error {
 	off := false
-	_, err := d.patchDiscordBinding(ctx, id, models.DiscordBindingPatch{AllowUnrestricted: &off})
+	_, err := patchDiscordBinding(ctx, d.dbClient, id, models.DiscordBindingPatch{AllowUnrestricted: &off})
 	return err
 }
 
 // SetDiscordBindingStatus records a binding's health from the relay (a channel it
 // can no longer post to, say). An empty lastError clears it.
 func (d *Datastore) SetDiscordBindingStatus(ctx context.Context, id uuid.UUID, status models.DiscordBindingStatus, lastError string) error {
-	_, err := d.patchDiscordBinding(ctx, id, models.DiscordBindingPatch{Status: &status, LastError: &lastError})
+	_, err := patchDiscordBinding(ctx, d.dbClient, id, models.DiscordBindingPatch{Status: &status, LastError: &lastError})
 	return err
 }
 
@@ -539,8 +548,8 @@ func (d *Datastore) TouchDiscordBinding(ctx context.Context, id uuid.UUID) error
 	return d.dbClient.DiscordBinding.UpdateOneID(id).SetLastActivityAt(time.Now()).Exec(ctx)
 }
 
-func (d *Datastore) patchDiscordBinding(ctx context.Context, id uuid.UUID, p models.DiscordBindingPatch) (*models.DiscordBinding, error) {
-	upd := d.dbClient.DiscordBinding.UpdateOneID(id)
+func patchDiscordBinding(ctx context.Context, client *ent.Client, id uuid.UUID, p models.DiscordBindingPatch) (*models.DiscordBinding, error) {
+	upd := client.DiscordBinding.UpdateOneID(id)
 	if p.ChatID != nil {
 		upd.SetChatID(*p.ChatID)
 	}
@@ -929,8 +938,8 @@ func (d *Datastore) ClearDiscordPendingPost(ctx context.Context, userID, binding
 // the thread newChatID. Whether such a post needs the owner's approval depends on the thread the
 // channel belongs to, so what was allowed for the old thread does not carry over. A post from
 // newChatID itself needs none and stays, as do the owner's own composer requests.
-func (d *Datastore) dropToolDiscordPendingPosts(ctx context.Context, bindingID, newChatID uuid.UUID) error {
-	_, err := d.dbClient.DiscordPendingPost.Delete().
+func dropToolDiscordPendingPosts(ctx context.Context, client *ent.Client, bindingID, newChatID uuid.UUID) error {
+	_, err := client.DiscordPendingPost.Delete().
 		Where(
 			discordpendingpost.SourceEQ(discordpendingpost.SourceTool),
 			discordpendingpost.ChatIDNEQ(newChatID),

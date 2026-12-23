@@ -345,26 +345,35 @@ func (d *Datastore) UpdateSlackBinding(ctx context.Context, userID, id uuid.UUID
 		if err := requireThreadFreeFor(ctx, d.dbClient, *p.ChatID, false, uuid.Nil); err != nil {
 			return nil, err
 		}
-		if *p.ChatID != current.ChatID && !current.PostWithoutAsking {
-			if err := d.dropToolSlackPendingPosts(ctx, id, *p.ChatID); err != nil {
-				return nil, err
+	}
+	var updated *models.SlackBinding
+	err = d.inTx(ctx, func(tx *ent.Tx) error {
+		if withdrawsToolPosts(current.ChatID, p.ChatID, current.PostWithoutAsking, p.PostWithoutAsking) {
+			if err := dropToolSlackPendingPosts(ctx, tx.Client(), id, *p.ChatID); err != nil {
+				return err
 			}
 		}
+		var err error
+		updated, err = patchSlackBinding(ctx, tx.Client(), id, p)
+		return err
+	})
+	if err != nil {
+		return nil, err
 	}
-	return d.patchSlackBinding(ctx, id, p)
+	return updated, nil
 }
 
 // WithdrawSlackBindingAcknowledgement clears a binding's "not sandboxed is fine"
 // acknowledgement (the relay does when it sees the thread sandboxed again).
 func (d *Datastore) WithdrawSlackBindingAcknowledgement(ctx context.Context, id uuid.UUID) error {
 	off := false
-	_, err := d.patchSlackBinding(ctx, id, models.SlackBindingPatch{AllowUnrestricted: &off})
+	_, err := patchSlackBinding(ctx, d.dbClient, id, models.SlackBindingPatch{AllowUnrestricted: &off})
 	return err
 }
 
 // SetSlackBindingStatus records a binding's health from the relay. An empty lastError clears it.
 func (d *Datastore) SetSlackBindingStatus(ctx context.Context, id uuid.UUID, status models.SlackBindingStatus, lastError string) error {
-	_, err := d.patchSlackBinding(ctx, id, models.SlackBindingPatch{Status: &status, LastError: &lastError})
+	_, err := patchSlackBinding(ctx, d.dbClient, id, models.SlackBindingPatch{Status: &status, LastError: &lastError})
 	return err
 }
 
@@ -408,8 +417,8 @@ func (d *Datastore) TouchSlackBinding(ctx context.Context, id uuid.UUID) error {
 	return d.dbClient.SlackBinding.UpdateOneID(id).SetLastActivityAt(time.Now()).Exec(ctx)
 }
 
-func (d *Datastore) patchSlackBinding(ctx context.Context, id uuid.UUID, p models.SlackBindingPatch) (*models.SlackBinding, error) {
-	upd := d.dbClient.SlackBinding.UpdateOneID(id)
+func patchSlackBinding(ctx context.Context, client *ent.Client, id uuid.UUID, p models.SlackBindingPatch) (*models.SlackBinding, error) {
+	upd := client.SlackBinding.UpdateOneID(id)
 	if p.ChatID != nil {
 		upd.SetChatID(*p.ChatID)
 	}
@@ -756,8 +765,8 @@ func (d *Datastore) ClearSlackPendingPost(ctx context.Context, userID, bindingID
 // the thread newChatID. Whether such a post needs the owner's approval depends on the thread the
 // channel belongs to, so what was allowed for the old thread does not carry over. A post from
 // newChatID itself needs none and stays, as do the owner's own composer requests.
-func (d *Datastore) dropToolSlackPendingPosts(ctx context.Context, bindingID, newChatID uuid.UUID) error {
-	_, err := d.dbClient.SlackPendingPost.Delete().
+func dropToolSlackPendingPosts(ctx context.Context, client *ent.Client, bindingID, newChatID uuid.UUID) error {
+	_, err := client.SlackPendingPost.Delete().
 		Where(
 			slackpendingpost.SourceEQ(slackpendingpost.SourceTool),
 			slackpendingpost.ChatIDNEQ(newChatID),

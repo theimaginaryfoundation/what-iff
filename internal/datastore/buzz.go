@@ -530,26 +530,35 @@ func (d *Datastore) UpdateBuzzBinding(ctx context.Context, userID, id uuid.UUID,
 		if err := requireThreadFreeFor(ctx, d.dbClient, *p.ChatID, false, uuid.Nil); err != nil {
 			return nil, err
 		}
-		if *p.ChatID != current.ChatID && !current.PostWithoutAsking {
-			if err := d.dropToolBuzzPendingPosts(ctx, id, *p.ChatID); err != nil {
-				return nil, err
+	}
+	var updated *models.BuzzBinding
+	err = d.inTx(ctx, func(tx *ent.Tx) error {
+		if withdrawsToolPosts(current.ChatID, p.ChatID, current.PostWithoutAsking, p.PostWithoutAsking) {
+			if err := dropToolBuzzPendingPosts(ctx, tx.Client(), id, *p.ChatID); err != nil {
+				return err
 			}
 		}
+		var err error
+		updated, err = patchBuzzBinding(ctx, tx.Client(), id, p)
+		return err
+	})
+	if err != nil {
+		return nil, err
 	}
-	return d.patchBuzzBinding(ctx, id, p)
+	return updated, nil
 }
 
 // WithdrawBuzzBindingAcknowledgement clears a binding's "not sandboxed is fine" acknowledgement
 // (the relay does when it sees the thread sandboxed again).
 func (d *Datastore) WithdrawBuzzBindingAcknowledgement(ctx context.Context, id uuid.UUID) error {
 	off := false
-	_, err := d.patchBuzzBinding(ctx, id, models.BuzzBindingPatch{AllowUnrestricted: &off})
+	_, err := patchBuzzBinding(ctx, d.dbClient, id, models.BuzzBindingPatch{AllowUnrestricted: &off})
 	return err
 }
 
 // SetBuzzBindingStatus records a binding's health from the relay. An empty lastError clears it.
 func (d *Datastore) SetBuzzBindingStatus(ctx context.Context, id uuid.UUID, status models.BuzzBindingStatus, lastError string) error {
-	_, err := d.patchBuzzBinding(ctx, id, models.BuzzBindingPatch{Status: &status, LastError: &lastError})
+	_, err := patchBuzzBinding(ctx, d.dbClient, id, models.BuzzBindingPatch{Status: &status, LastError: &lastError})
 	return err
 }
 
@@ -575,8 +584,8 @@ func (d *Datastore) TouchBuzzBinding(ctx context.Context, id uuid.UUID) error {
 	return d.dbClient.BuzzBinding.UpdateOneID(id).SetLastActivityAt(time.Now()).Exec(ctx)
 }
 
-func (d *Datastore) patchBuzzBinding(ctx context.Context, id uuid.UUID, p models.BuzzBindingPatch) (*models.BuzzBinding, error) {
-	upd := d.dbClient.BuzzBinding.UpdateOneID(id)
+func patchBuzzBinding(ctx context.Context, client *ent.Client, id uuid.UUID, p models.BuzzBindingPatch) (*models.BuzzBinding, error) {
+	upd := client.BuzzBinding.UpdateOneID(id)
 	if p.ChatID != nil {
 		upd.SetChatID(*p.ChatID)
 	}
@@ -939,8 +948,8 @@ func (d *Datastore) ClearBuzzPendingPost(ctx context.Context, userID, bindingID,
 // the thread newChatID. Whether such a post needs the owner's approval depends on the thread the
 // channel belongs to, so what was allowed for the old thread does not carry over. A post from
 // newChatID itself needs none and stays, as do the owner's own composer requests.
-func (d *Datastore) dropToolBuzzPendingPosts(ctx context.Context, bindingID, newChatID uuid.UUID) error {
-	_, err := d.dbClient.BuzzPendingPost.Delete().
+func dropToolBuzzPendingPosts(ctx context.Context, client *ent.Client, bindingID, newChatID uuid.UUID) error {
+	_, err := client.BuzzPendingPost.Delete().
 		Where(
 			buzzpendingpost.SourceEQ(buzzpendingpost.SourceTool),
 			buzzpendingpost.ChatIDNEQ(newChatID),
