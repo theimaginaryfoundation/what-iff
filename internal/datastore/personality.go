@@ -131,6 +131,12 @@ func toPersonalityModel(e *ent.Personality) *models.Personality {
 
 // CreatePersonality persists a new personality to the datastore
 func (d *Datastore) CreatePersonality(ctx context.Context, userID uuid.UUID, personalityModel models.Personality) (*models.Personality, error) {
+	return d.createPersonality(ctx, userID, personalityModel, nil)
+}
+
+// createPersonality is CreatePersonality with a voice the caller has checked, or nil for none.
+// personalityModel.Voice is not read: a client sets a voice only through SetPersonalityVoice.
+func (d *Datastore) createPersonality(ctx context.Context, userID uuid.UUID, personalityModel models.Personality, voice *models.PersonalityVoice) (*models.Personality, error) {
 	// Start transaction
 	tx, err := d.dbClient.Tx(ctx)
 	if err != nil {
@@ -203,6 +209,9 @@ func (d *Datastore) CreatePersonality(ctx context.Context, userID uuid.UUID, per
 			CY: personalityModel.ThumbnailCircle.CY,
 			R:  personalityModel.ThumbnailCircle.R,
 		})
+	}
+	if voice != nil {
+		create = create.SetVoiceModelID(voice.ModelID).SetVoice(voice.Voice).SetVoiceStyle(voice.Style).SetVoiceAutoplay(voice.Autoplay)
 	}
 
 	entPersonality, err := create.Save(ctx)

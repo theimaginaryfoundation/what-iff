@@ -703,13 +703,12 @@ func (h *Handler) importPersonalities(ctx context.Context, userID uuid.UUID, zr 
 			continue
 		}
 
-		created, err := h.ds.CreatePersonality(ctx, userID, restoredPersonality(name, pf))
+		created, err := h.ds.CreateImportedPersonality(ctx, userID, restoredPersonality(name, pf), pf.Voice)
 		if err != nil {
 			h.logger.Warn("account import: create personality failed", zap.String("name", name), zap.Error(err))
 			counts.Skipped++
 			continue
 		}
-		h.restorePersonalitySettings(ctx, userID, created.ID, pf)
 		seen[normalizeName(name)] = created.ID
 		if sourceID != uuid.Nil {
 			ids[sourceID] = created.ID
@@ -719,18 +718,15 @@ func (h *Handler) importPersonalities(ctx context.Context, userID uuid.UUID, zr 
 	return counts, ids
 }
 
-// restoredPersonality is the personality to create from an exported personality.json. The archive
-// doesn't carry expressions_enabled, so a restored personality gets the default, on.
+// restoredPersonality is the personality to create from an exported personality.json.
 func restoredPersonality(name string, pf exporter.PersonalityFile) models.Personality {
-	return models.Personality{
-		Name:               name,
-		SystemPrompt:       pf.SystemPrompt,
-		Scratchpad:         pf.Scratchpad,
-		AutoPinMemories:    pf.AutoPinMemories,
-		ExpressionsEnabled: true,
-		CharacterCard:      restoredCard(pf),
-		TurnSettingValues:  models.TurnSettingValuesFromStrings(pf.ReasoningEffort, pf.AgentLoop),
-	}
+	p := restoredSettings(pf)
+	p.Name = name
+	p.SystemPrompt = pf.SystemPrompt
+	p.Scratchpad = pf.Scratchpad
+	p.CharacterCard = restoredCard(pf)
+	p.TurnSettingValues = models.TurnSettingValuesFromStrings(pf.ReasoningEffort, pf.AgentLoop)
+	return p
 }
 
 // restoredCard rebuilds the character-card passthrough from an exported personality.json, or nil

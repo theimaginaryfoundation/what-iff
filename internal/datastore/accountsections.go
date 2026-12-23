@@ -3,6 +3,7 @@ package datastore
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
@@ -16,7 +17,6 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/ent/predicate"
 	"github.com/theimaginaryfoundation/what-iff/ent/providerconnection"
 	entritual "github.com/theimaginaryfoundation/what-iff/ent/ritual"
-	"github.com/theimaginaryfoundation/what-iff/ent/schema"
 	"github.com/theimaginaryfoundation/what-iff/ent/user"
 	"github.com/theimaginaryfoundation/what-iff/internal/agentjobs/params"
 	"github.com/theimaginaryfoundation/what-iff/internal/exporter"
@@ -25,8 +25,8 @@ import (
 	"go.uber.org/zap"
 )
 
-// This file reads and restores the account export's entity, skill, mode and job sections, and the
-// personality settings CreatePersonality doesn't take.
+// This file reads and restores the account export's entity, skill, mode and job sections, and
+// creates its personalities.
 //
 // Every restore is additive and safe to repeat. A row gets an id derived from the account and its
 // source id, so the same archive finds it again; a row the account already has is skipped, never
@@ -205,8 +205,9 @@ func (d *Datastore) ExportSkills(ctx context.Context, userID uuid.UUID) ([]expor
 
 // ImportSkills restores skills and returns the account's skill for each archive id, whether it was
 // created or already there. A slug is unique in an account, so a skill whose slug is taken is the
-// one the account has. A skill scoped to a personality that wasn't imported is skipped rather than
-// offered to every personality.
+// one the account has, unless that one belongs to another personality: then the archive's is skipped
+// and links to nothing. So is a skill scoped to a personality that wasn't imported, rather than
+// offered to every personality or taken for an unrelated one with its slug.
 func (d *Datastore) ImportSkills(ctx context.Context, userID uuid.UUID, rows []exporter.Skill, refs AccountImportRefs) (models.SectionImportCounts, map[uuid.UUID]uuid.UUID, error) {
 	ids := make(map[uuid.UUID]uuid.UUID, len(rows))
 	counts, err := importRows(ctx, d, exporter.SkillsFile, rows, func(s exporter.Skill) (bool, error) {
@@ -218,6 +219,14 @@ func (d *Datastore) ImportSkills(ctx context.Context, userID uuid.UUID, rows []e
 			ids[s.ID] = id
 			return false, nil
 		}
+		var scope *uuid.UUID
+		if s.PersonalityID != nil {
+			dest, ok := refs.Personalities[*s.PersonalityID]
+			if !ok {
+				return false, nil
+			}
+			scope = &dest
+		}
 		r := models.Ritual{
 			Name: s.Name, Slug: s.Slug, Description: s.Description, Content: s.Content, Hotkeys: s.Hotkeys,
 			License: &s.License, Compatibility: &s.Compatibility, Metadata: &s.Metadata, AllowedTools: &s.AllowedTools,
@@ -227,9 +236,12 @@ func (d *Datastore) ImportSkills(ctx context.Context, userID uuid.UUID, rows []e
 		}
 		existing, err := d.dbClient.Ritual.Query().
 			Where(entritual.HasOwnerWith(user.ID(userID)), entritual.Slug(r.Slug)).
-			FirstID(ctx)
+			WithPersonality(func(q *ent.PersonalityQuery) { q.Select(personality.FieldID) }).
+			First(ctx)
 		if err == nil {
-			ids[s.ID] = existing
+			if p := existing.Edges.Personality; p == nil || (scope != nil && p.ID == *scope) {
+				ids[s.ID] = existing.ID
+			}
 			return false, nil
 		}
 		if !ent.IsNotFound(err) {
@@ -249,15 +261,9 @@ func (d *Datastore) ImportSkills(ctx context.Context, userID uuid.UUID, rows []e
 			SetAllowedTools(r.AllowedToolList()).
 			SetDisableModelInvocation(s.DisableModelInvocation).
 			SetUserInvocable(s.UserInvocable).
+			SetNillablePersonalityID(scope).
 			SetCreatedAt(importedTime(s.CreatedAt)).
 			SetUpdatedAt(importedTime(s.UpdatedAt))
-		if s.PersonalityID != nil {
-			scope, ok := refs.Personalities[*s.PersonalityID]
-			if !ok {
-				return false, nil
-			}
-			create.SetPersonalityID(scope)
-		}
 		created, err := createdUnlessTaken(create.Exec(ctx))
 		if created {
 			ids[s.ID] = id
@@ -346,27 +352,49 @@ func (d *Datastore) recommendedModelNames(ctx context.Context, userID uuid.UUID,
 	return names, nil
 }
 
-// modeKey is what makes two modes the same one: names repeat between personalities.
+// modeKey is what two modes must share to be the same one. Names and prompts repeat between
+// personalities, so the links count too (hasModeLinks).
 type modeKey struct{ name, snippet string }
 
 func newModeKey(name, snippet string) modeKey {
 	return modeKey{strings.ToLower(strings.TrimSpace(name)), strings.TrimSpace(snippet)}
 }
 
+// hasModeLinks reports whether m is attached to all of these personalities and skills. m must have
+// both edges loaded.
+func hasModeLinks(m *ent.Mood, personalities, rituals []uuid.UUID) bool {
+	for _, id := range personalities {
+		if !slices.ContainsFunc(m.Edges.Personalities, func(p *ent.Personality) bool { return p.ID == id }) {
+			return false
+		}
+	}
+	for _, id := range rituals {
+		if !slices.ContainsFunc(m.Edges.Rituals, func(r *ent.Ritual) bool { return r.ID == id }) {
+			return false
+		}
+	}
+	return true
+}
+
 // ImportModes restores modes, attached to the personalities and skills that were imported, and
 // returns the account's mode for each archive id. A mode with the name and prompt of one the
-// account had before the import is that one.
+// account had before the import is that one, if that one also has every link it would get. If not,
+// it is created beside it: the account's own is never changed, and using it would lose the links.
 func (d *Datastore) ImportModes(ctx context.Context, userID uuid.UUID, rows []exporter.Mode, refs AccountImportRefs) (models.SectionImportCounts, map[uuid.UUID]uuid.UUID, error) {
 	existing, err := d.dbClient.Mood.Query().
 		Where(mood.HasOwnerWith(user.ID(userID))).
 		Select(mood.FieldID, mood.FieldName, mood.FieldPromptSnippet).
+		WithPersonalities(func(q *ent.PersonalityQuery) { q.Select(personality.FieldID) }).
+		WithRituals(func(q *ent.RitualQuery) { q.Select(entritual.FieldID) }).
+		Order(ent.Asc(mood.FieldCreatedAt), ent.Asc(mood.FieldID)).
 		All(ctx)
 	if err != nil {
 		return models.SectionImportCounts{}, nil, err
 	}
-	had := make(map[modeKey]uuid.UUID, len(existing))
+	had := make(map[modeKey][]*ent.Mood, len(existing))
 	for _, m := range existing {
-		had[newModeKey(m.Name, m.PromptSnippet)] = m.ID
+		key := newModeKey(m.Name, m.PromptSnippet)
+		had[key] = append(had[key], m)
 	}
 	ids := make(map[uuid.UUID]uuid.UUID, len(rows))
 	counts, err := importRows(ctx, d, exporter.ModesFile, rows, func(m exporter.Mode) (bool, error) {
@@ -378,9 +406,12 @@ func (d *Datastore) ImportModes(ctx context.Context, userID uuid.UUID, rows []ex
 			ids[m.ID] = id
 			return false, nil
 		}
-		if same, ok := had[newModeKey(m.Name, m.PromptSnippet)]; ok {
-			ids[m.ID] = same
-			return false, nil
+		personalities, rituals := mappedIDs(m.PersonalityIDs, refs.Personalities), mappedIDs(m.SkillIDs, refs.Skills)
+		for _, same := range had[newModeKey(m.Name, m.PromptSnippet)] {
+			if hasModeLinks(same, personalities, rituals) {
+				ids[m.ID] = same.ID
+				return false, nil
+			}
 		}
 		name := strings.TrimSpace(m.Name)
 		if name == "" {
@@ -404,8 +435,8 @@ func (d *Datastore) ImportModes(ctx context.Context, userID uuid.UUID, rows []ex
 			SetRecommendedModel(recommended).
 			SetNillableReasoningEffort(entEffort[mood.ReasoningEffort](settings.ReasoningEffort)).
 			SetNillableAgentLoop(entLoop[mood.AgentLoop](settings.AgentLoop)).
-			AddPersonalityIDs(mappedIDs(m.PersonalityIDs, refs.Personalities)...).
-			AddRitualIDs(mappedIDs(m.SkillIDs, refs.Skills)...).
+			AddPersonalityIDs(personalities...).
+			AddRitualIDs(rituals...).
 			SetCreatedAt(importedTime(m.CreatedAt)).
 			SetUpdatedAt(importedTime(m.UpdatedAt)).
 			Exec(ctx))
@@ -565,53 +596,55 @@ func (d *Datastore) ImportableModelID(ctx context.Context, userID uuid.UUID, nam
 	return &m.ID, nil
 }
 
-// RestorePersonalitySettings writes the settings of an imported personality that CreatePersonality
-// doesn't take, or takes only from the editor's defaults. The caller has validated p.
-func (d *Datastore) RestorePersonalitySettings(ctx context.Context, userID, personalityID uuid.UUID, p models.Personality) error {
-	update := d.dbClient.Personality.UpdateOneID(personalityID).
-		Where(personality.HasUserWith(user.ID(userID))).
-		SetAutoPinMemories(p.AutoPinMemories).
-		SetScratchpadUpdatePrompt(p.ScratchpadUpdatePrompt).
-		SetExpressionsEnabled(p.ExpressionsEnabled).
-		SetImageStyle(p.ImageStyle).
-		SetNillableAccentColor(p.AccentColor).
-		SetNillableContextDepth(entContextDepth[personality.ContextDepth](p.ContextDepth))
-	if c := p.ThumbnailCircle; c != nil {
-		update.SetThumbnailCircle(&schema.PersonalityThumbnailCircle{CX: c.CX, CY: c.CY, R: c.R})
+// CreateImportedPersonality creates a personality from an archive, with the voice it had when the
+// account can use a speech model of that name that offers it. Everything is written at once: a later
+// import takes a personality of that name for one the account already had and leaves it alone, so
+// one created without its settings would stay that way. The caller has validated p.
+func (d *Datastore) CreateImportedPersonality(ctx context.Context, userID uuid.UUID, p models.Personality, voice *exporter.PersonalityVoice) (*models.Personality, error) {
+	var usable *models.PersonalityVoice
+	if voice != nil {
+		var err error
+		if usable, err = d.importableVoice(ctx, userID, *voice); err != nil {
+			return nil, err
+		}
+		if usable == nil {
+			d.logger.Info("account import: personality voice not available here", zap.String("model", voice.Model))
+		}
 	}
-	err := update.Exec(ctx)
-	if ent.IsNotFound(err) {
-		return ErrPersonalityNotFound
-	}
-	return err
+	return d.createPersonality(ctx, userID, p, usable)
 }
 
-// RestorePersonalityVoice gives an imported personality its voice back when the account can use a
-// speech model of that name that offers it. It reports whether it could.
-func (d *Datastore) RestorePersonalityVoice(ctx context.Context, userID, personalityID uuid.UUID, v exporter.PersonalityVoice) (bool, error) {
+// importableVoice is an archive's voice on a model of this deployment, or nil when the account can
+// use none of that name that offers it.
+func (d *Datastore) importableVoice(ctx context.Context, userID uuid.UUID, v exporter.PersonalityVoice) (*models.PersonalityVoice, error) {
+	tx, err := d.dbClient.Tx(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
 	usable := []predicate.Model{
 		entmodel.ConnectionIDIsNil(),
 		entmodel.HasConnectionWith(providerconnection.UserID(userID)),
 	}
-	ids, err := d.dbClient.Model.Query().
+	ids, err := tx.Model.Query().
 		Where(entmodel.Name(v.Model), entmodel.Deleted(false), entmodel.KindEQ(entmodel.KindSpeech), entmodel.Or(usable...)).
 		Order(ent.Asc(entmodel.FieldID)).
 		IDs(ctx)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 	for _, id := range ids {
-		_, err := d.SetPersonalityVoice(ctx, userID, personalityID, &models.PersonalityVoice{
+		voice, err := checkedPersonalityVoiceTx(ctx, tx, userID, models.PersonalityVoice{
 			ModelID: id, Voice: v.Voice, Style: v.Style, Autoplay: v.Autoplay,
 		})
 		if err == nil {
-			return true, nil
+			return &voice, nil
 		}
 		if !errors.Is(err, models.ErrInvalidPersonalityVoice) && !errors.Is(err, ErrExperimentalModelNotAllowed) {
-			return false, err
+			return nil, err
 		}
 	}
-	return false, nil
+	return nil, nil
 }
 
 func ptrString(s *string) string {

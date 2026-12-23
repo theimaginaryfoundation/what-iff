@@ -87,6 +87,9 @@ Authenticated user account portability: ZIP export by email, a separate files ex
 - **References are resolved, not trusted.**
   Every id in the archive is looked up in the maps built while importing, so a crafted file can only link rows the import made or matched.
   A skill, entity page or job whose personality was not imported is skipped, never widened to the whole account.
+  A skill whose slug is taken links to the account's own skill only when that one is offered to the same personality, and a mode with the name and prompt of one the account has is that one only when it also has the links; otherwise it is created beside it.
+- **A personality is created whole.**
+  A retry matches personalities by name and leaves them alone, so one is written with all its settings in one transaction: an interrupted import leaves nothing half-made that a retry would skip.
 - **Additive format.**
   New `whatiff_*` fields and section files are ignored by an older server, and a field missing from an older export leaves the default, so the manifest's schema version is unchanged.
   Skills, modes and jobs need `include_setup` in a `selection`, so a client that doesn't know the field imports what it always did.

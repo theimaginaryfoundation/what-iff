@@ -140,20 +140,6 @@ func (h *Handler) warnSection(result *models.AccountImportResult, section string
 	result.Warnings = append(result.Warnings, "Some "+section+" could not be imported.")
 }
 
-// restorePersonalitySettings gives a personality this import just created the settings its file
-// carries. It is best effort: the personality is already there and usable without them.
-func (h *Handler) restorePersonalitySettings(ctx context.Context, userID, personalityID uuid.UUID, pf exporter.PersonalityFile) {
-	if err := h.ds.RestorePersonalitySettings(ctx, userID, personalityID, restoredSettings(pf)); err != nil {
-		h.logger.Warn("account import: personality settings not restored", zap.String("personality_id", personalityID.String()), zap.Error(err))
-	}
-	if pf.Voice == nil {
-		return
-	}
-	if ok, err := h.ds.RestorePersonalityVoice(ctx, userID, personalityID, *pf.Voice); err != nil || !ok {
-		h.logger.Info("account import: personality voice not available here", zap.String("personality_id", personalityID.String()), zap.Error(err))
-	}
-}
-
 // restoredSettings reads the settings of an exported personality.json. A value the editor would
 // refuse is dropped by itself, so one bad colour doesn't cost the rest.
 func restoredSettings(pf exporter.PersonalityFile) models.Personality {

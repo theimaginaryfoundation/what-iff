@@ -505,6 +505,131 @@ func TestImportKeepsWhatTheAccountAlreadyHas(t *testing.T) {
 	require.Equal(t, "Mine.", target.client.Mood.Query().OnlyX(ctx).QueryRituals().OnlyX(ctx).Content)
 }
 
+// A skill's slug can be taken by an unrelated skill. The imported mode links to that one only when it
+// is offered to the same personality.
+func TestImportLinksATakenSlugOnlyInTheSameScope(t *testing.T) {
+	ctx := context.Background()
+	ada, bea := uuid.New(), uuid.New()
+	skill, mode := uuid.New(), uuid.New()
+	person := func(id uuid.UUID, name string) map[string]any {
+		return map[string]any{"whatiff_personality_id": id, "name": name, "system_prompt": "You are " + name + "."}
+	}
+	for name, tc := range map[string]struct {
+		skillOf *uuid.UUID // the archive's skill's personality
+		mineOf  string     // the personality of the account's own skill
+		chosen  []uuid.UUID
+		linked  bool
+	}{
+		"its personality left behind":         {skillOf: &ada, chosen: []uuid.UUID{bea}},
+		"mine is another personality's":       {skillOf: &ada, mineOf: "Cy", chosen: []uuid.UUID{ada, bea}},
+		"everyone's, mine is a personality's": {mineOf: "Cy", chosen: []uuid.UUID{ada, bea}},
+		"mine is the same personality's":      {skillOf: &ada, mineOf: "Ada", chosen: []uuid.UUID{ada, bea}, linked: true},
+		"mine is everyone's":                  {skillOf: &ada, chosen: []uuid.UUID{ada, bea}, linked: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newServer(t)
+			bob := s.user("bob")
+			mine := s.client.Ritual.Create().SetOwnerID(bob).SetName("Forms").SetSlug("forms").SetDescription("d").SetContent("Mine.").SetHotkeys("")
+			if tc.mineOf != "" {
+				mine.SetPersonality(s.client.Personality.Create().SetUserID(bob).SetName(tc.mineOf).SetSystemPrompt("Mine.").SaveX(ctx))
+			}
+			mine.ExecX(ctx)
+
+			result := s.importZip(bob, zipOf(t, map[string]any{
+				"personalities/" + ada.String() + "/personality.json": person(ada, "Ada"),
+				"personalities/" + bea.String() + "/personality.json": person(bea, "Bea"),
+				"conversations.json": []any{},
+				exporter.SkillsFile:  []exporter.Skill{{ID: skill, Name: "Forms", Slug: "forms", Description: "d", Content: "Theirs.", PersonalityID: tc.skillOf}},
+				exporter.ModesFile:   []exporter.Mode{{ID: mode, Name: "Focus", PersonalityIDs: []uuid.UUID{bea}, SkillIDs: []uuid.UUID{skill}}},
+			}), &models.AccountImportSelection{PersonalityIDs: tc.chosen, IncludeSetup: true})
+			require.Equal(t, models.SectionImportCounts{Skipped: 1}, result.Skills)
+			require.Equal(t, "Mine.", s.client.Ritual.Query().OnlyX(ctx).Content)
+			links := s.client.Mood.Query().OnlyX(ctx).QueryRituals().CountX(ctx)
+			require.Equal(t, tc.linked, links == 1)
+		})
+	}
+}
+
+// A mode with the same name and prompt as one the account has is that one only if it has the links
+// too: else the imported mode, and the threads in it, would lose their personality or skills.
+func TestImportReusesAModeOnlyWithItsLinks(t *testing.T) {
+	ctx := context.Background()
+	source := newServer(t)
+	alice := source.user("alice")
+	source.seed(alice)
+	archive := source.export(alice)
+
+	for name, tc := range map[string]struct {
+		personality string // the account's own Focus mode is attached to this one
+		skill       bool   // and to the skill the archive's skill maps to
+		modes       int
+	}{
+		"another personality": {personality: "Cy", skill: true, modes: 2},
+		"no skill":            {personality: "Ada", modes: 2},
+		"the same links":      {personality: "Ada", skill: true, modes: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			target := newServer(t)
+			bob := target.user("bob")
+			owner := target.client.Personality.Create().SetUserID(bob).SetName(tc.personality).SetSystemPrompt("Mine.").SaveX(ctx)
+			forms := target.client.Ritual.Create().SetOwnerID(bob).SetName("Forms").SetSlug("forms").SetDescription("d").SetContent("Mine.").SetHotkeys("").SaveX(ctx)
+			create := target.client.Mood.Create().SetOwnerID(bob).SetName("Focus").SetDescription("Mine.").SetPromptSnippet("Be brief.").AddPersonalities(owner)
+			if tc.skill {
+				create.AddRituals(forms)
+			}
+			mine := create.SaveX(ctx)
+
+			for range 2 { // the second import of the same file adds nothing
+				target.importZip(bob, archive, nil)
+				require.Equal(t, tc.modes, target.client.Mood.Query().CountX(ctx))
+			}
+			active := target.client.Chat.Query().Where(entchat.Name("Planning")).QueryActiveMood().OnlyX(ctx)
+			require.Equal(t, tc.modes == 1, active.ID == mine.ID)
+			require.Equal(t, "Ada", active.QueryPersonalities().OnlyX(ctx).Name)
+			require.Equal(t, forms.ID, active.QueryRituals().OnlyIDX(ctx))
+
+			// The account's own mode is as it was.
+			mine = target.client.Mood.GetX(ctx, mine.ID)
+			require.Equal(t, "Mine.", mine.Description)
+			require.Equal(t, owner.ID, mine.QueryPersonalities().OnlyIDX(ctx))
+			require.Equal(t, tc.skill, mine.QueryRituals().ExistX(ctx))
+		})
+	}
+}
+
+// A personality is created whole or not at all. A retry leaves one of that name alone, so one
+// created before its settings were written would never get them.
+func TestImportCreatesAPersonalityWithItsSettingsAtOnce(t *testing.T) {
+	source, target := newServer(t), newServer(t)
+	alice, bob := source.user("alice"), target.user("bob")
+	source.seed(alice)
+	target.catalogue()
+	archive := source.export(alice)
+	want := source.contents()
+
+	exec := func(statement string) {
+		t.Helper()
+		_, err := target.db.Exec(statement)
+		require.NoError(t, err)
+	}
+	// Stopping after the first write of a personality leaves nothing for a retry to trip over.
+	exec(`CREATE TRIGGER stop_cards BEFORE INSERT ON personality_cards BEGIN SELECT RAISE(ABORT, 'stopped'); END`)
+	target.importZip(bob, archive, &models.AccountImportSelection{PersonalityIDs: personalityIDs(source)})
+	require.Equal(t, []string{"Bea"}, target.client.Personality.Query().Select(personality.FieldName).StringsX(context.Background()))
+	exec(`DROP TRIGGER stop_cards`)
+
+	// And no later write is needed to finish one.
+	exec(`CREATE TRIGGER stop_settings BEFORE UPDATE ON personalities BEGIN SELECT RAISE(ABORT, 'stopped'); END`)
+	target.importZip(bob, archive, nil)
+	exec(`DROP TRIGGER stop_settings`)
+	target.importZip(bob, archive, nil)
+	requireSameContents(t, want, target.contents())
+}
+
+func personalityIDs(s *server) []uuid.UUID {
+	return s.client.Personality.Query().IDsX(context.Background())
+}
+
 // A mode stores its recommended model as an id, which means nothing on another server. It travels
 // as the model's name and comes back as the id that name has there, or as no recommendation.
 func TestModeRecommendedModelTravelsByName(t *testing.T) {

@@ -124,7 +124,7 @@ Jobs enable a lot of exciting use cases where your personality can think without
 
 ## <a id="account-export"></a>Taking It All to Another Account
 
-**Import & Export** makes a ZIP of your account that you can import into another one, or into your own server. It holds your threads, personalities, memories, [entities](agent-files-and-entities.md), skills, modes and jobs, with their settings. After you choose the ZIP, tick what you want to bring in. An import only adds: anything you already have by the same name is kept as it is, and importing the same file twice doesn't make copies.
+**Import & Export** makes a ZIP of your account that you can import into another one, or into your own server. It holds your threads, personalities, memories, [entities](agent-files-and-entities.md), skills, modes and jobs, with their settings. After you choose the ZIP, tick what you want to bring in. An import only adds: anything you already have by the same name is kept as it is, and importing the same file twice doesn't make copies. A mode comes in beside yours of the same name if yours is set up for different personalities or skills.
 
 Some things work differently afterwards:
 
