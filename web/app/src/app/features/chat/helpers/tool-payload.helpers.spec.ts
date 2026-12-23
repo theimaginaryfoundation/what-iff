@@ -116,7 +116,7 @@ describe('tool payload helpers', () => {
       const blocks = output('find_context', {
         mode: 'investigate',
         answer: 'Gojo.',
-        memories: ['Likes Gojo. [stored_at=2026-11-21T10:02:00Z age_days=25]'],
+        memories: ['memory:0d2466b8-abe5-4566-8cb9-cf614f52fb36 Likes Gojo. [stored_at=2026-11-21T10:02:00Z age_days=25]'],
         chunks: [
           { source_type: 'file', name: 'a.md', index: 0, text: 'From a file' },
           { source_type: 'conversation', name: 'Chat', index: 1, text: 'From a chat' },

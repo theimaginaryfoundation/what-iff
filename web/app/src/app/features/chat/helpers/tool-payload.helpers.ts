@@ -236,8 +236,12 @@ function memoryBlocks(text: string): PayloadBlock[] {
   return out.length ? out : [sentence('Nothing was recalled.')];
 }
 
-/** `content [stored_at=… age_days=… confidence=…]` as the memory with a quiet date. */
-export function memoryItem(raw: string): PayloadListItem {
+/**
+ * `memory:<id> content [stored_at=… age_days=… confidence=…]` as the memory with a quiet date. The id
+ * is there for the agent to look it up again; Raw still shows it.
+ */
+export function memoryItem(line: string): PayloadListItem {
+  const raw = line.replace(/^\s*memory:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\s+/i, '');
   const m = /\s*\[stored_at=([^\s\]]*)([^\]]*)\]?…?\s*$/.exec(raw);
   if (!m) return { meta: [], text: raw.trim() };
   const meta = [formatDate(m[1], false)];
