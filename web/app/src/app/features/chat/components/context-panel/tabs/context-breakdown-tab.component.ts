@@ -144,7 +144,7 @@ interface BreakdownRow {
             }
           </div>
 
-          <app-context-history [turns]="turns()" [selectedId]="messageId()" (choose)="showTurn.emit({ id: $event.id, breakdown: $event.breakdown })" />
+          <app-context-history [turns]="turns()" [selectedId]="messageId()" (choose)="showTurn.emit($event)" />
 
           <ul class="legend">
             @for (row of rows(); track row.kind) {

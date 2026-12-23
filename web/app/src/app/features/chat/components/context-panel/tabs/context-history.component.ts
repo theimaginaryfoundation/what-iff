@@ -1,5 +1,5 @@
 import { DatePipe } from '@angular/common';
-import { ChangeDetectionStrategy, Component, ElementRef, computed, inject, input, output, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, ElementRef, afterRenderEffect, computed, inject, input, output, signal, viewChild } from '@angular/core';
 
 import { TooltipDirective } from '../../../../../shared/ui/tooltip/tooltip.directive';
 import { CONTEXT_GROUPS, ContextHistoryPoint, ContextTurn, contextHistory } from '../../../helpers/context-history.helpers';
@@ -20,9 +20,15 @@ const MIN_TURNS = 3;
   template: `
     @if (points().length >= minTurns) {
       <section class="history" aria-labelledby="context-history-title" data-testid="context-history">
-        <h3 class="history__title" id="context-history-title">Last {{ points().length }} replies</h3>
+        <div class="history__head">
+          <h3 class="history__title" id="context-history-title">Last {{ points().length }} replies</h3>
+          @if (ceilingAbove(); as ceiling) {
+            <span class="history__limit" data-testid="context-history-limit">Limit {{ format(ceiling) }}, above the chart</span>
+          }
+        </div>
+        <div class="scroller" #scroller>
         <div class="plot" role="group" aria-label="Context used by each reply, oldest first" (keydown)="onKey($event)" (pointerleave)="hoveredId.set(null)">
-          @if (sharedCeiling(); as ceiling) {
+          @if (drawnCeiling(); as ceiling) {
             <span class="ceiling" [style.bottom.%]="(ceiling / scale()) * 100" aria-hidden="true"><span class="ceiling__label">Limit {{ format(ceiling) }}</span></span>
           }
           @for (p of points(); track p.id) {
@@ -34,7 +40,7 @@ const MIN_TURNS = 3;
               [attr.data-id]="p.id"
               [attr.aria-label]="describe(p)"
               [attr.aria-pressed]="p.id === selected()?.id"
-              [attr.tabindex]="p.id === selected()?.id ? 0 : -1"
+              [attr.tabindex]="p.id === tabStop()?.id ? 0 : -1"
               (pointerenter)="hoveredId.set(p.id)"
               (focus)="hoveredId.set(p.id)"
               (blur)="hoveredId.set(null)"
@@ -49,6 +55,7 @@ const MIN_TURNS = 3;
               </span>
             </button>
           }
+        </div>
         </div>
         @if (shown(); as p) {
           <div class="readout" data-testid="context-history-readout">
@@ -69,6 +76,8 @@ const MIN_TURNS = 3;
               <p class="readout__note">Older turns were summarized just before this reply.</p>
             }
           </div>
+        } @else {
+          <p class="readout__note" data-testid="context-history-older">The reply shown here is older than these.</p>
         }
       </section>
     }
@@ -84,10 +93,19 @@ const MIN_TURNS = 3;
     [data-group='other'] { background: var(--other); }
 
     .history { display: grid; gap: 0.5rem; }
+    .history__head { align-items: baseline; display: flex; gap: 0.5rem; justify-content: space-between; }
+    .history__limit { color: var(--color-text-secondary); font-size: 0.6875rem; }
     .history__title { color: var(--color-text-secondary); font-size: 0.75rem; font-weight: 600; margin: 0; }
 
-    .plot { border-bottom: 1px solid var(--color-border-base); display: flex; height: 6rem; margin-top: 0.5rem; position: relative; }
+    /* Its padding holds the limit's label and the checkpoint dots, which a scroller would clip. */
+    .scroller { overflow-x: auto; padding: 0.875rem 0 0.5rem; }
+    .plot { border-bottom: 1px solid var(--color-border-base); display: flex; height: 6rem; position: relative; }
     .column { align-items: flex-end; background: none; border: 0; cursor: pointer; display: flex; flex: 1 1 0; height: 100%; justify-content: center; max-width: 1.625rem; min-width: 0; padding: 0 1px; position: relative; }
+    /* A finger needs a wider target than 40 columns leave, so there the chart scrolls, newest in view. */
+    @media (pointer: coarse) {
+      .plot { min-width: 100%; width: max-content; }
+      .column { flex: 1 0 1.75rem; max-width: none; }
+    }
     .column:hover, .column:focus-visible { background: color-mix(in srgb, var(--color-text-primary) 8%, transparent); }
     .column:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 1px; z-index: 1; }
     .stack { border-radius: 0.1875rem 0.1875rem 0 0; display: flex; flex-direction: column-reverse; gap: 1px; min-height: 2px; overflow: hidden; width: 100%; }
@@ -123,17 +141,34 @@ export class ContextHistoryComponent {
   readonly groups = CONTEXT_GROUPS;
   readonly points = computed(() => contextHistory(this.turns()));
   readonly hoveredId = signal<string | null>(null);
-  /** The shown reply's column, or the newest when that reply is not in the chart, so Tab always lands on one. */
-  readonly selected = computed(() => this.find(this.selectedId()) ?? this.points().at(-1) ?? null);
+  /** The X-ray's reply, null when it is older than the chart goes; the newest while none was picked. */
+  readonly selected = computed(() => (this.selectedId() ? this.find(this.selectedId()) : (this.points().at(-1) ?? null)));
+  /** The column Tab lands on: there is always one, even when none is selected. */
+  readonly tabStop = computed(() => this.selected() ?? this.points().at(-1) ?? null);
   readonly shown = computed(() => this.find(this.hoveredId()) ?? this.selected());
 
   private readonly highest = computed(() => Math.max(1, ...this.points().map(p => p.total)));
-  /** One limit line, only while every reply had the same one and it would not squash the columns. */
-  readonly sharedCeiling = computed(() => {
+  /** The limit, while every reply had the same one; 0 otherwise. */
+  private readonly sharedCeiling = computed(() => {
     const ceiling = this.points()[0]?.ceiling ?? 0;
-    return this.points().every(p => p.ceiling === ceiling) && ceiling <= this.highest() * 1.6 ? ceiling : 0;
+    return this.points().every(p => p.ceiling === ceiling) ? ceiling : 0;
   });
-  readonly scale = computed(() => Math.max(this.highest(), this.sharedCeiling()));
+  private readonly ceilingFits = computed(() => this.sharedCeiling() <= this.highest() * 1.6);
+  /** The limit as a line, unless drawing it would squash the columns; then it is said in words. */
+  readonly drawnCeiling = computed(() => (this.ceilingFits() ? this.sharedCeiling() : 0));
+  readonly ceilingAbove = computed(() => (this.ceilingFits() ? 0 : this.sharedCeiling()));
+  readonly scale = computed(() => Math.max(this.highest(), this.drawnCeiling()));
+
+  private readonly scroller = viewChild<ElementRef<HTMLElement>>('scroller');
+  private readonly newestId = computed(() => this.points().at(-1)?.id);
+
+  constructor() {
+    // Where the columns scroll, a new reply brings the newest ones into view.
+    afterRenderEffect(() => {
+      const scroller = this.scroller()?.nativeElement;
+      if (scroller && this.newestId()) scroller.scrollLeft = scroller.scrollWidth;
+    });
+  }
 
   describe(p: ContextHistoryPoint): string {
     const parts = this.groups.flatMap((group, i) => (p.groups[i] > 0 ? [`${group.label} ${this.format(p.groups[i])}`] : []));
@@ -146,8 +181,11 @@ export class ContextHistoryComponent {
   }
 
   onKey(event: KeyboardEvent): void {
+    if (event.altKey || event.ctrlKey || event.metaKey) return; // the browser's own, such as Alt+Left for Back
     const points = this.points();
-    const at = points.findIndex(p => p.id === (event.target as HTMLElement).dataset['id']);
+    const column = (event.target as HTMLElement).closest<HTMLElement>('.column');
+    const at = points.findIndex(p => p.id === column?.dataset['id']);
+    if (at < 0) return;
     const to = { ArrowLeft: at - 1, ArrowRight: at + 1, Home: 0, End: points.length - 1 }[event.key];
     if (to === undefined) return;
     event.preventDefault();
