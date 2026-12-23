@@ -472,11 +472,14 @@ func (s *Service) post(ctx context.Context, target models.DiscordBindingTarget, 
 		_ = s.Store.FinishOutboundDiscordLink(ctx, link.ID, ids, err)
 		return
 	}
-	text, mentions := relaykit.ReplyText(reply), []string(nil)
-	if ev.ChatID == b.ChatID && strings.Contains(text, "@") {
-		text, mentions = resolveMentions(text, s.roster(ctx, b, bot.BotUserID, answered, replied), models.DiscordMaxMentions)
+	parts, mentions := SplitForDiscord(relaykit.ReplyText(reply)), []string(nil)
+	// A reply to something said in Discord is posted with what it answers, whose depth the loop guard
+	// needs. A later claim that lost it (the link says there was one) tags nobody. A reply with no
+	// such link answers nobody there, so no exchange of bot turns is running and it may tag.
+	known := answered != nil || link.ReplyToLinkID == nil
+	if ev.ChatID == b.ChatID && known && slices.ContainsFunc(parts, func(p string) bool { return strings.Contains(p, "@") }) {
+		parts, mentions = resolveMentions(parts, s.roster(ctx, b, bot.BotUserID, answered, replied), models.DiscordMaxMentions)
 	}
-	parts := SplitForDiscord(text)
 	files, skipped := s.loadReplyFiles(ctx, reply)
 	if len(skipped) > 0 {
 		parts = withNote(parts, skippedNote(skipped))

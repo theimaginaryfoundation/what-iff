@@ -70,13 +70,18 @@ func (s *Service) roster(ctx context.Context, b models.DiscordBinding, botUserID
 }
 
 // resolveMentions turns the first "@name" (or raw <@id>) of each person or bot in who into a
-// Discord mention, up to limit of them, and returns their ids. Names match in any capitals and as
-// whole words, the longest first. A name two ids share is left as text, so nobody can take
-// another's tags by copying their name, nor by adding punctuation to it ("alice,"). Code is left alone: Discord shows a mention there as
-// written.
-func resolveMentions(text string, who []mentionable, limit int) (string, []string) {
-	if len(who) == 0 || !strings.Contains(text, "@") {
-		return text, nil
+// Discord mention, up to limit of them across the parts of one reply (SplitForDiscord), and returns
+// the parts and the ids. Names match in any capitals and as whole words, the longest first. A name
+// two ids share is left as text, so nobody can take another's tags by copying their name, nor by
+// adding punctuation to it ("alice,"). Code is left alone, since Discord shows a mention there as
+// written, and so are tables, which SplitForDiscord has made into code. So is a name whose mention
+// would take its part past MaxMessageRunes.
+//
+// It works on the parts, not the whole text, so that who may be tagged never moves a cut: a reply
+// sent partway is finished by a later claim, which counts the parts already sent.
+func resolveMentions(parts []string, who []mentionable, limit int) ([]string, []string) {
+	if len(who) == 0 {
+		return parts, nil
 	}
 	r := mentionResolver{byID: map[string]mentionable{}, limit: limit}
 	owner := map[string]string{} // name -> id, "" when shared
@@ -111,31 +116,32 @@ func resolveMentions(text string, who []mentionable, limit int) (string, []strin
 	slices.SortStableFunc(r.names, func(a, b string) int { return runeLen(b) - runeLen(a) })
 	r.owner = owner
 
-	// A table is posted as a code block, so its names must stay as written.
-	lines := strings.Split(relaykit.TablesToCodeBlocks(text), "\n")
-	inCode := false
-	for i, line := range lines {
-		if relaykit.IsFenceLine(line) {
-			inCode = !inCode
-			continue
+	out := make([]string, len(parts))
+	for p, part := range parts {
+		r.room = MaxMessageRunes - runeLen(part)
+		lines := strings.Split(part, "\n")
+		inCode := false
+		for i, line := range lines {
+			if relaykit.IsFenceLine(line) {
+				inCode = !inCode
+				continue
+			}
+			if !inCode {
+				lines[i] = r.line(line)
+			}
 		}
-		if !inCode {
-			lines[i] = r.line(line)
-		}
+		out[p] = strings.Join(lines, "\n")
 	}
-	if len(r.tagged) == 0 && !r.changed {
-		return text, nil
-	}
-	return strings.Join(lines, "\n"), r.tagged
+	return out, r.tagged
 }
 
 type mentionResolver struct {
-	byID    map[string]mentionable
-	names   []string
-	owner   map[string]string
-	limit   int
-	tagged  []string
-	changed bool
+	byID   map[string]mentionable
+	names  []string
+	owner  map[string]string
+	limit  int
+	room   int // how many runes the part being read may still grow by; set to MaxMessageRunes less its length
+	tagged []string
 }
 
 func (r *mentionResolver) line(line string) string {
@@ -157,8 +163,7 @@ func (r *mentionResolver) line(line string) string {
 		}
 		if id, n := rawMention(rest); n > 0 {
 			if m, ok := r.byID[id]; ok {
-				b.WriteString(r.write(m, "@"+m.name))
-				r.changed = true
+				b.WriteString(r.write(m, "@"+m.name, rest[:n]))
 			} else {
 				b.WriteString(rest[:n])
 			}
@@ -170,7 +175,7 @@ func (r *mentionResolver) line(line string) string {
 				if id == "" {
 					b.WriteString(rest[:1+n])
 				} else {
-					b.WriteString(r.write(r.byID[id], rest[:1+n]))
+					b.WriteString(r.write(r.byID[id], rest[:1+n], rest[:1+n]))
 				}
 				prev, _ = utf8.DecodeLastRuneInString(rest[:1+n])
 				i += 1 + n
@@ -184,13 +189,25 @@ func (r *mentionResolver) line(line string) string {
 	return b.String()
 }
 
-// write is a mention of m, or plain when m is not to be notified (again).
-func (r *mentionResolver) write(m mentionable, plain string) string {
-	if m.quiet || len(r.tagged) >= r.limit || slices.Contains(r.tagged, m.id) {
-		return plain
+// write is what stands in the part for m in place of was, the exact text that named it there: a
+// mention, or plain when m is not to be notified (again). It is was when the part has no room for
+// that. Room is checked before anything is counted, so a mention that does not fit uses up neither
+// the limit nor m's one tag.
+func (r *mentionResolver) write(m mentionable, plain, was string) string {
+	out := plain
+	tag := !m.quiet && len(r.tagged) < r.limit && !slices.Contains(r.tagged, m.id)
+	if tag {
+		out = "<@" + m.id + ">"
 	}
-	r.tagged = append(r.tagged, m.id)
-	return "<@" + m.id + ">"
+	growth := runeLen(out) - runeLen(was)
+	if growth > r.room {
+		return was
+	}
+	r.room -= growth
+	if tag {
+		r.tagged = append(r.tagged, m.id)
+	}
+	return out
 }
 
 // match finds the longest known name text starts with, as a whole word: its id ("" when two
