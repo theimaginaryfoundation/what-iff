@@ -377,7 +377,8 @@ func (s *Service) postInboundReply(ctx context.Context, inbound *models.SlackMes
 // post sends one saved reply to a binding's channel, at most once (the outbound link is the
 // record): into threadTS, or, when it is "", as a new message with any further parts and files
 // in its thread. Transient failures are retried; Slack refusing the token or the channel is
-// recorded on the app or binding.
+// recorded on the app or binding. A post that failed and certainly left no message may be claimed
+// by a later call, which sends the parts still missing; one Slack may have taken stays claimed.
 func (s *Service) post(ctx context.Context, t models.SlackBindingTarget, messageID uuid.UUID, threadTS string, replyToLink *uuid.UUID) {
 	s.defaults()
 	b, app := t.Binding, t.App
@@ -401,7 +402,7 @@ func (s *Service) post(ctx context.Context, t models.SlackBindingTarget, message
 	reply, err := s.Store.GetChatMessage(ctx, app.OwnerID, messageID)
 	if err != nil {
 		log.Error("slack relay: read reply", zap.Error(err))
-		_ = s.Store.FinishOutboundSlackLink(ctx, link.ID, "", nil, err)
+		_ = s.Store.FinishOutboundSlackLink(ctx, link.ID, "", link.PostedTS, err)
 		return
 	}
 
@@ -412,15 +413,18 @@ func (s *Service) post(ctx context.Context, t models.SlackBindingTarget, message
 	}
 	parts := relaykit.SplitText(text, MaxMessageRunes)
 	if len(parts) == 0 && len(files) == 0 {
-		_ = s.Store.FinishOutboundSlackLink(ctx, link.ID, "", nil, nil)
+		_ = s.Store.FinishOutboundSlackLink(ctx, link.ID, "", link.PostedTS, nil)
 		return
 	}
 
 	thread := threadTS
-	var posted []string
-	for i, part := range parts {
+	posted := link.PostedTS // by an earlier claim that failed partway
+	if len(posted) > 0 {
+		thread = link.ThreadTS
+	}
+	for i := len(posted); i < len(parts); i++ {
 		var ts string
-		ts, err = s.postPart(ctx, app.BotToken, b.ChannelID, thread, part, link.ID.String()+"/"+strconv.Itoa(i), log)
+		ts, err = s.postPart(ctx, app.BotToken, b.ChannelID, thread, parts[i], link.ID.String()+"/"+strconv.Itoa(i), log)
 		if err != nil {
 			break
 		}
@@ -453,10 +457,11 @@ func (s *Service) post(ctx context.Context, t models.SlackBindingTarget, message
 // postPart posts one part of a reply under key, retrying transient failures. chat.postMessage
 // has no way to refuse a repeat, so after a failure that leaves open whether Slack took the
 // message (a timeout, a 5xx) the channel is searched for key before posting again. When the
-// search fails too, the part is posted: a possible repeat is better than a lost reply.
+// search fails too, the part is posted: a possible repeat is better than a lost reply. The error
+// says when Slack may have taken the part all the same (relaykit.Unconfirmed).
 func (s *Service) postPart(ctx context.Context, token, channel, thread, text, key string, log *zap.Logger) (string, error) {
 	started, unsure := time.Now(), false
-	return s.withRetry(ctx, func() (string, error) {
+	ts, err := s.withRetry(ctx, func() (string, error) {
 		if unsure {
 			ts, err := s.Slack.FindPosted(ctx, token, channel, thread, key, started)
 			if err != nil {
@@ -467,11 +472,10 @@ func (s *Service) postPart(ctx context.Context, token, channel, thread, text, ke
 			}
 		}
 		ts, err := s.Slack.PostMessage(ctx, token, channel, thread, text, key)
-		var slackErr *Error
-		limited := errors.As(err, &slackErr) && slackErr.Code == "ratelimited"
-		unsure = unsure || IsTransient(err) && !limited
+		unsure = unsure || err != nil && !notTaken(err)
 		return ts, err
 	})
+	return ts, relaykit.Unconfirmed(err, unsure)
 }
 
 // withRetry runs a call, retrying transient failures: after Slack's Retry-After for a rate

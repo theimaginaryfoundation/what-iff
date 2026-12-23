@@ -528,6 +528,9 @@ func TestReplyTextLeavesOutNarrationTheAppFolds(t *testing.T) {
 		{"labelled commentary is folded", notes + answer, len(notes), true, answer},
 		{"unlabelled text is part of the reply", notes + answer, len(notes), false, notes + answer},
 		{"an answer too short to restate the notes", long + "Filed.", len(long), true, long + "Filed."},
+		// The app counts UTF-16 units, so an emoji is two.
+		{"an emoji answer long enough in the app's count", "notes\n\n👍", 7, true, "👍"},
+		{"emoji notes too long in the app's count", "👍👍👍👍\n\nx", 18, true, "👍👍👍👍\n\nx"},
 		{"no final answer", notes + "\n", len(notes), true, notes + "\n"},
 		{"no offset", notes + answer, 0, true, notes + answer},
 		{"an offset past the text", answer, 999, true, answer},

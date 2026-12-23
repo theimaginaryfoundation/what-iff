@@ -91,6 +91,16 @@ func IsTransient(err error) bool {
 	return !errors.Is(err, context.Canceled) && !errors.Is(err, errFileTooLarge) && !errors.Is(err, errFileHost)
 }
 
+// notTaken reports whether a failed post certainly left no message: Slack said no, or the request
+// never left. After anything else (a timeout, a 5xx) the message may be there.
+func notTaken(err error) bool {
+	var e *Error
+	if errors.As(err, &e) {
+		return e.Code == "ratelimited" || !transientCodes[e.Code]
+	}
+	return relaykit.NeverSent(err)
+}
+
 // API is a small client for the Web API methods the relay uses. Every call is a form POST
 // with the token in the Authorization header, which every method accepts.
 type API struct {

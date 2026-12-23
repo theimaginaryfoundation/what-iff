@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"go.uber.org/zap"
@@ -18,7 +17,8 @@ const minAnswerToNotesRatio = 0.25
 // progress notes. The OpenAI models label what they write before a tool call commentary, and
 // then write an answer that stands alone and often restates it, so posting both reads as the
 // same reply twice. The rule is the app's (foldedNarrationIndex in narration.helpers.ts): text
-// the vendor did not label, and notes the answer is too short to restate, are posted whole.
+// the vendor did not label, and notes the answer is too short to restate, are posted whole. Lengths
+// are counted as the app counts them, in UTF-16 units.
 func ReplyText(reply *models.ChatMessage) string {
 	text, at := reply.Message, reply.FinalRoundOffset
 	if !reply.PreambleCommentary || at <= 0 || at >= len(text) {
@@ -26,7 +26,7 @@ func ReplyText(reply *models.ChatMessage) string {
 	}
 	notes, answer := strings.TrimSpace(text[:at]), strings.TrimSpace(text[at:])
 	if notes == "" || answer == "" ||
-		float64(utf8.RuneCountInString(answer)) < minAnswerToNotesRatio*float64(utf8.RuneCountInString(notes)) {
+		float64(models.UTF16CodeUnitCount(answer)) < minAnswerToNotesRatio*float64(models.UTF16CodeUnitCount(notes)) {
 		return text
 	}
 	return answer

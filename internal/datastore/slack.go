@@ -614,9 +614,10 @@ func (d *Datastore) SlackThreadContinues(ctx context.Context, bindingID uuid.UUI
 }
 
 // StartOutboundSlackLink claims the posting of a reply to a binding: only the caller told true
-// posts it. When it is claimed already, whatever became of that post, the existing link is
-// returned with false. The link's id is derived from the two (outboundLinkID), so of two callers
-// at the same moment, in one process or two, the database lets one in.
+// posts it. The link's id is derived from the two (outboundLinkID), so of two callers at the same
+// moment, in one process or two, the database lets one in. A claimed reply is returned with false,
+// unless its post failed: then one caller may claim it again, and carries on after the parts the
+// link says went out.
 func (d *Datastore) StartOutboundSlackLink(ctx context.Context, bindingID, chatMessageID uuid.UUID, threadTS string, replyTo *uuid.UUID) (*models.SlackMessageLink, bool, error) {
 	existing, err := d.dbClient.SlackMessageLink.Query().
 		Where(
@@ -626,7 +627,20 @@ func (d *Datastore) StartOutboundSlackLink(ctx context.Context, bindingID, chatM
 		).
 		First(ctx)
 	if err == nil {
-		return slackLinkModel(existing, bindingID), false, nil
+		if existing.Status != slackmessagelink.StatusFailed {
+			return slackLinkModel(existing, bindingID), false, nil
+		}
+		// The update matches the link only as it was read, so of two callers one changes it.
+		n, err := d.dbClient.SlackMessageLink.Update().
+			Where(slackmessagelink.ID(existing.ID), slackmessagelink.StatusEQ(slackmessagelink.StatusFailed), slackmessagelink.Attempts(existing.Attempts)).
+			SetStatus(slackmessagelink.StatusPending).
+			ClearError().
+			Save(ctx)
+		if err != nil {
+			return nil, false, fmt.Errorf("claim failed outbound slack link: %w", err)
+		}
+		existing.Status, existing.Error = slackmessagelink.StatusPending, nil
+		return slackLinkModel(existing, bindingID), n == 1, nil
 	}
 	if !ent.IsNotFound(err) {
 		return nil, false, fmt.Errorf("find outbound slack link: %w", err)
@@ -661,10 +675,13 @@ func (d *Datastore) FinishOutboundSlackLink(ctx context.Context, linkID uuid.UUI
 	if threadTS != "" {
 		upd.SetThreadTs(threadTS)
 	}
-	if postErr != nil {
-		upd.SetStatus(slackmessagelink.StatusFailed).SetError(postErr.Error())
-	} else {
+	switch {
+	case postErr == nil:
 		upd.SetStatus(slackmessagelink.StatusSent).ClearError()
+	case errors.Is(postErr, models.ErrPostUnconfirmed):
+		upd.SetError(postErr.Error()) // still pending: nobody may claim it again
+	default:
+		upd.SetStatus(slackmessagelink.StatusFailed).SetError(postErr.Error())
 	}
 	return upd.Exec(ctx)
 }

@@ -797,9 +797,10 @@ func (d *Datastore) LastInboundDiscordLink(ctx context.Context, bindingID uuid.U
 }
 
 // StartOutboundDiscordLink claims the posting of a reply to a binding: only the caller told true
-// posts it. When it is claimed already, whatever became of that post, the existing link is
-// returned with false. The link's id is derived from the two (outboundLinkID), so of two callers
-// at the same moment, in one process or two, the database lets one in.
+// posts it. The link's id is derived from the two (outboundLinkID), so of two callers at the same
+// moment, in one process or two, the database lets one in. A claimed reply is returned with false,
+// unless its post failed: then one caller may claim it again, and carries on after the parts the
+// link says went out.
 func (d *Datastore) StartOutboundDiscordLink(ctx context.Context, bindingID, chatMessageID uuid.UUID, channelID string, replyTo *uuid.UUID) (*models.DiscordMessageLink, bool, error) {
 	existing, err := d.dbClient.DiscordMessageLink.Query().
 		Where(
@@ -809,7 +810,20 @@ func (d *Datastore) StartOutboundDiscordLink(ctx context.Context, bindingID, cha
 		).
 		First(ctx)
 	if err == nil {
-		return discordLinkModel(existing, bindingID), false, nil
+		if existing.Status != discordmessagelink.StatusFailed {
+			return discordLinkModel(existing, bindingID), false, nil
+		}
+		// The update matches the link only as it was read, so of two callers one changes it.
+		n, err := d.dbClient.DiscordMessageLink.Update().
+			Where(discordmessagelink.ID(existing.ID), discordmessagelink.StatusEQ(discordmessagelink.StatusFailed), discordmessagelink.Attempts(existing.Attempts)).
+			SetStatus(discordmessagelink.StatusPending).
+			ClearError().
+			Save(ctx)
+		if err != nil {
+			return nil, false, fmt.Errorf("claim failed outbound discord link: %w", err)
+		}
+		existing.Status, existing.Error = discordmessagelink.StatusPending, nil
+		return discordLinkModel(existing, bindingID), n == 1, nil
 	}
 	if !ent.IsNotFound(err) {
 		return nil, false, fmt.Errorf("find outbound discord link: %w", err)
@@ -842,10 +856,13 @@ func (d *Datastore) FinishOutboundDiscordLink(ctx context.Context, linkID uuid.U
 	upd := d.dbClient.DiscordMessageLink.UpdateOneID(linkID).
 		AddAttempts(1).
 		SetPostedMessageIds(nonNilStrings(postedIDs))
-	if postErr != nil {
-		upd.SetStatus(discordmessagelink.StatusFailed).SetError(postErr.Error())
-	} else {
+	switch {
+	case postErr == nil:
 		upd.SetStatus(discordmessagelink.StatusSent).ClearError()
+	case errors.Is(postErr, models.ErrPostUnconfirmed):
+		upd.SetError(postErr.Error()) // still pending: nobody may claim it again
+	default:
+		upd.SetStatus(discordmessagelink.StatusFailed).SetError(postErr.Error())
 	}
 	return upd.Exec(ctx)
 }

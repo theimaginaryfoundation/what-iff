@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"slices"
 	"strings"
 	"sync"
@@ -136,8 +137,12 @@ func (f *fakeStore) StartOutboundSlackLink(_ context.Context, bindingID, msgID u
 	defer f.mu.Unlock()
 	for _, l := range f.links {
 		if l.Direction == "outbound" && *l.ChatMessageID == msgID {
+			again := l.Status == models.SlackLinkFailed
+			if again {
+				l.Status = models.SlackLinkPending
+			}
 			c := *l
-			return &c, false, nil
+			return &c, again, nil
 		}
 	}
 	l := &models.SlackMessageLink{ID: uuid.New(), BindingID: bindingID, Direction: "outbound", ChatMessageID: &msgID,
@@ -158,6 +163,9 @@ func (f *fakeStore) FinishOutboundSlackLink(_ context.Context, id uuid.UUID, thr
 			l.Status = models.SlackLinkSent
 			if err != nil {
 				l.Status = models.SlackLinkFailed
+			}
+			if errors.Is(err, models.ErrPostUnconfirmed) {
+				l.Status = models.SlackLinkPending
 			}
 		}
 	}
@@ -274,7 +282,7 @@ func (s *fakeSlack) PostMessage(_ context.Context, _, channel, threadTS, text, k
 	if len(s.errs) > 0 {
 		err = s.errs[0]
 		s.errs = s.errs[1:]
-		if !s.accepted {
+		if err != nil && !s.accepted {
 			return "", err
 		}
 	}
@@ -737,6 +745,64 @@ func TestAPostWhoseAnswerIsLostIsNotRepeated(t *testing.T) {
 			assert.Equal(t, []string{sent[len(sent)-1].TS}, h.store.links[0].PostedTS)
 		})
 	}
+}
+
+// A post that certainly left nothing in Slack is posted by the next call, once. One Slack may have
+// taken is not.
+func TestAFailedReplyIsPostedByALaterCall(t *testing.T) {
+	refused := &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("connection refused")}
+	limited := &Error{Code: "ratelimited", RetryAfter: time.Millisecond}
+	for name, tt := range map[string]struct {
+		errs  []error
+		again bool
+	}{
+		"no connection":                  {[]error{refused, refused, refused}, true},
+		"refused":                        {[]error{&Error{Code: "msg_blocked"}}, true},
+		"rate limited":                   {[]error{limited, limited, limited}, true},
+		"timeouts":                       {[]error{context.DeadlineExceeded, context.DeadlineExceeded, context.DeadlineExceeded}, false},
+		"a 5xx, then no connection":      {[]error{&Error{Code: "service_unavailable"}, refused, refused}, false},
+		"a timeout, then a refused post": {[]error{context.DeadlineExceeded, &Error{Code: "msg_blocked"}}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t)
+			replyID := uuid.New()
+			h.store.messages[replyID] = &models.ChatMessage{ID: replyID, Message: "x"}
+			h.slack.errs = tt.errs
+			for range 3 {
+				h.svc.post(h.ctx, h.target, replyID, "", nil)
+			}
+			h.store.mu.Lock()
+			defer h.store.mu.Unlock()
+			require.Len(t, h.store.links, 1)
+			if tt.again {
+				assert.Len(t, h.slack.sent(), 1)
+				assert.Equal(t, models.SlackLinkSent, h.store.links[0].Status)
+			} else {
+				assert.Empty(t, h.slack.sent())
+				assert.Equal(t, models.SlackLinkPending, h.store.links[0].Status)
+			}
+		})
+	}
+}
+
+// The parts that went out are not sent again, and the rest goes in the first one's thread.
+func TestAReplySentPartwayIsFinishedByALaterCall(t *testing.T) {
+	h := newHarness(t)
+	replyID := uuid.New()
+	a, b := strings.Repeat("a", MaxMessageRunes-10), strings.Repeat("b", MaxMessageRunes-10)
+	h.store.messages[replyID] = &models.ChatMessage{ID: replyID, Message: a + "\n\n" + b}
+	h.slack.errs = []error{nil, &Error{Code: "msg_blocked"}}
+	for range 3 {
+		h.svc.post(h.ctx, h.target, replyID, "", nil)
+	}
+	sent := h.slack.sent()
+	require.Len(t, sent, 2)
+	assert.Equal(t, a, sent[0].Text)
+	assert.Equal(t, b, sent[1].Text)
+	assert.Equal(t, sent[0].TS, sent[1].ThreadTS)
+	h.store.mu.Lock()
+	defer h.store.mu.Unlock()
+	assert.Equal(t, []string{sent[0].TS, sent[1].TS}, h.store.links[0].PostedTS)
 }
 
 func TestAClaimedOrFoldedReply(t *testing.T) {

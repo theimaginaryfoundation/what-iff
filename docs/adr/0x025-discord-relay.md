@@ -71,6 +71,9 @@ Nothing writes a separate "Discord version" of a reply.
 - Delivery is asynchronous through the reply hook, never delays or fails the turn, retries transient errors, and posts a reply to a binding at most once. A rejected token marks the bot `invalid_token`; a channel the bot can no longer post to marks the binding `broken`.
 - At most once has two halves (what-iff#694). The outbound link's id is derived from the binding and the reply, so creating it is the claim: of two sends at once, only one posts. A process that stops between the claim and the post loses that post, as before.
   Every message carries a `nonce` with `enforce_nonce`, the same on each attempt, so when Discord took a message but its answer was lost (a timeout, a 502), sending it again returns the message already there. Discord remembers a nonce for a few minutes, longer than the retries last.
+  A post that still fails gives its claim up only when Discord certainly has nothing: it answered no (a 4xx), or no connection could be opened. The link is then `failed`, and the next reply hook for that reply takes the claim in one conditional update and sends the parts not yet in `posted_message_ids`.
+  After any other failure the message may be there and the nonce may be forgotten by the next hook, so the link stays `pending` with its error and nobody posts it again: here a lost reply is better than a repeat. Slack and Buzz follow the same rule.
+  Nothing schedules that next hook: this settles what a repeated hook may do, it is not a retry queue.
 - Narration the app folds into collapsed progress notes (`preamble_commentary`: OpenAI models only) is left out, since the answer restates it and the channel would show the same reply twice (`relaykit.ReplyText`).
 
 ### 5. Inbound

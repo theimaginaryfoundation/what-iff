@@ -26,6 +26,7 @@ It talks to Slack through the `Slack` interface (the Web API client `API`) and t
   `OnReply` (the reply hook) posts into the newest asker's thread, and to bindings the composer toggle or `post_to_slack` armed (a new message, with further parts and files in its thread).
   Creating the outbound link is the claim to post, and narration the app folds away is left out (`relaykit.ReplyText`).
   Each part is posted with a key as message metadata; after a failure that may have posted it, `postPart` looks for the key (`FindPosted`) before posting again.
+  A failed post that certainly left nothing in Slack (`notTaken`) can be claimed by a later hook, which sends the missing parts; one that may have been taken stays claimed.
 
 ## Key types and entry points
 

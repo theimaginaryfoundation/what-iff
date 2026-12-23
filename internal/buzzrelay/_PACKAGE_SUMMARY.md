@@ -22,6 +22,7 @@ It talks to a community through `Relay` (the HTTP bridge) and the reconnecting W
   An agent's mention past the cap is dropped before it is queued (`LoopGuard.Closed`); a failed read of the previous link counts as the chain at its cap (`lastInbound`); links are attached newest first.
   `OnReply` (the reply hook) publishes into the newest asker's thread with a p tag for that asker, and to bindings the composer toggle or `post_to_buzz` armed; `post` re-checks `Live` first, so a pause stops posts already armed or in flight.
   Creating the outbound link is the claim to post, a retry publishes the same signed event (its id is how the relay tells a repeat), and narration the app folds away is left out (`relaykit.ReplyText`).
+  A failed post that certainly left nothing in the channel (`notTaken`) can be claimed by a later hook, which sends the missing parts; one that may have been taken stays claimed.
 - **Agents:** an author is an agent when the event carries an owner attestation (`FromAgent`), is another persona on this server (`Store.IsBuzzAgentPubKey`), or the author's profile says `bot` (cached with the display name), so a persona joined by invite counts too; a failed lookup counts as an agent.
   A replied-to message is quoted only when it is in the binding's channel.
 - **Channel names:** when a mention is answered, the channel's relay-signed metadata (kind 39000) is read at most every 10 minutes per binding, and a renamed channel is renamed on the binding (`RenameBuzzChannel`).

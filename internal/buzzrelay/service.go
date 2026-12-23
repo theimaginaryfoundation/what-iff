@@ -358,7 +358,9 @@ func (s *Service) postInboundReply(ctx context.Context, inbound *models.BuzzMess
 
 // post publishes one saved reply to a binding's channel, at most once (the outbound link is
 // the record), retrying transient failures and recording on the binding or community when the
-// relay says the persona may no longer post.
+// relay says the persona may no longer post. A post that failed and certainly left no message may be
+// claimed by a later call, which sends the parts still missing; one the relay may have taken stays
+// claimed, since a new event for it would be a second message.
 func (s *Service) post(ctx context.Context, t models.BuzzBindingTarget, messageID uuid.UUID, thread *ThreadRef, mention string, replyToLink *uuid.UUID) {
 	s.defaults()
 	b := t.Binding
@@ -383,31 +385,42 @@ func (s *Service) post(ctx context.Context, t models.BuzzBindingTarget, messageI
 			zap.String("link_id", link.ID.String()), zap.String("status", string(link.Status)))
 		return
 	}
+	ids := link.PostedEventIDs // by an earlier claim that failed partway
+	if link.ThreadRoot != root {
+		thread = nil // stay where that claim was posting
+		if link.ThreadRoot != "" {
+			thread = &ThreadRef{Root: link.ThreadRoot, Parent: link.ThreadRoot}
+		}
+	}
 	ep, err := EndpointFor(t.Community)
 	if err != nil {
-		_ = s.Store.FinishOutboundBuzzLink(ctx, link.ID, nil, err)
+		_ = s.Store.FinishOutboundBuzzLink(ctx, link.ID, ids, err)
 		return
 	}
 	signer, err := SignerFor(t.Agent, t.AuthTag)
 	if err != nil {
-		_ = s.Store.FinishOutboundBuzzLink(ctx, link.ID, nil, err)
+		_ = s.Store.FinishOutboundBuzzLink(ctx, link.ID, ids, err)
 		return
 	}
 	reply, err := s.Store.GetChatMessage(ctx, t.Agent.OwnerID, messageID)
 	if err != nil {
 		log.Error("buzz relay: read reply", zap.Error(err))
-		_ = s.Store.FinishOutboundBuzzLink(ctx, link.ID, nil, err)
+		_ = s.Store.FinishOutboundBuzzLink(ctx, link.ID, ids, err)
 		return
 	}
 
-	media, skipped := s.uploadReplyFiles(ctx, ep, signer, reply)
+	var media [][]string
+	var skipped []string
+	if len(ids) == 0 { // files go with the first part
+		media, skipped = s.uploadReplyFiles(ctx, ep, signer, reply)
+	}
 	text := relaykit.ReplyText(reply)
 	if len(skipped) > 0 {
 		text = strings.TrimRight(text, "\n") + "\n\n_" + skippedNote(skipped) + "_"
 	}
 	parts := SplitMessage(text)
 	if len(parts) == 0 && len(media) == 0 {
-		_ = s.Store.FinishOutboundBuzzLink(ctx, link.ID, nil, nil)
+		_ = s.Store.FinishOutboundBuzzLink(ctx, link.ID, ids, nil)
 		return
 	}
 	if len(parts) == 0 {
@@ -418,8 +431,7 @@ func (s *Service) post(ctx context.Context, t models.BuzzBindingTarget, messageI
 	if mention != "" {
 		mentions = []string{mention}
 	}
-	var ids []string
-	for i, part := range parts {
+	for i := len(ids); i < len(parts); i++ {
 		var partMedia [][]string
 		partMentions := mentions
 		if i == 0 {
@@ -429,7 +441,7 @@ func (s *Service) post(ctx context.Context, t models.BuzzBindingTarget, messageI
 		}
 		var id string
 		id, err = s.publishWithRetry(ctx, ep, signer, func() (*nostr.Event, error) {
-			return MessageEvent(signer, b.ChannelID, part, thread, partMentions, partMedia)
+			return MessageEvent(signer, b.ChannelID, parts[i], thread, partMentions, partMedia)
 		})
 		if err != nil {
 			break
@@ -449,24 +461,27 @@ func (s *Service) post(ctx context.Context, t models.BuzzBindingTarget, messageI
 
 // publishWithRetry builds and publishes an event, retrying only transient failures, and returns
 // its id. It is built and signed once: an event's id covers its time, so signing again for a
-// retry would make a second message when the relay took the first and its answer was lost.
+// retry would make a second message when the relay took the first and its answer was lost. The error
+// says when the relay may have taken the event all the same (relaykit.Unconfirmed).
 func (s *Service) publishWithRetry(ctx context.Context, ep Endpoint, signer Signer, build func() (*nostr.Event, error)) (string, error) {
 	ev, err := build()
 	if err != nil {
 		return "", err
 	}
 	backoff := s.RetryBackoff
+	unsure := false // the relay may have taken the event, though no answer said so
 	for attempt := 0; ; attempt++ {
 		err := s.Relay.Publish(ctx, ep, signer, ev)
+		unsure = unsure || err != nil && !notTaken(err)
 		var rejected *RejectedError
 		if err == nil || attempt > 0 && errors.As(err, &rejected) && strings.HasPrefix(rejected.Reason, "duplicate:") {
 			return ev.ID, nil // taken now, or by an attempt whose answer was lost (NIP-01's "duplicate:")
 		}
 		if attempt >= s.PostRetries || errors.As(err, &rejected) || errors.Is(err, ErrNoAccess) {
-			return "", err
+			return "", relaykit.Unconfirmed(err, unsure)
 		}
 		if !relaykit.SleepCtx(ctx, backoff) {
-			return "", err
+			return "", relaykit.Unconfirmed(err, unsure)
 		}
 		backoff *= 2
 	}

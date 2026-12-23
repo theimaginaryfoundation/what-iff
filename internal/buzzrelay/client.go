@@ -93,7 +93,17 @@ var (
 	ErrNoAccess = errors.New("buzz: the community does not let this persona in")
 	// ErrUnreachable: the relay could not be reached or answered with a server error.
 	ErrUnreachable = errors.New("buzz: the community could not be reached")
+	// errRateLimited: the relay turned the request away for now (it comes with ErrUnreachable).
+	errRateLimited = errors.New("rate limited")
 )
+
+// notTaken reports whether a failed Publish certainly left no message: the relay said no, or the
+// request never left. After anything else (a timeout, a 5xx) the event may be there.
+func notTaken(err error) bool {
+	var rejected *RejectedError
+	return errors.As(err, &rejected) || errors.Is(err, ErrNoAccess) || errors.Is(err, errNotFound) ||
+		errors.Is(err, errRateLimited) || relaykit.NeverSent(err)
+}
 
 // RejectedError is an event the relay refused, with its reason ("restricted: ...").
 type RejectedError struct{ Reason string }
@@ -369,7 +379,7 @@ const maxResponseBytes = 16 << 20
 func (c *Client) do(req *http.Request, out any) error {
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
-		return fmt.Errorf("%w: %v", ErrUnreachable, err)
+		return fmt.Errorf("%w: %w", ErrUnreachable, err)
 	}
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes))
@@ -381,7 +391,9 @@ func (c *Client) do(req *http.Request, out any) error {
 		return errNotFound
 	case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
 		return fmt.Errorf("%w: %s", ErrNoAccess, errorText(raw, resp.Status))
-	case resp.StatusCode >= 500 || resp.StatusCode == http.StatusTooManyRequests:
+	case resp.StatusCode == http.StatusTooManyRequests:
+		return fmt.Errorf("%w: %w: %s", ErrUnreachable, errRateLimited, errorText(raw, resp.Status))
+	case resp.StatusCode >= 500:
 		return fmt.Errorf("%w: %s", ErrUnreachable, errorText(raw, resp.Status))
 	case resp.StatusCode >= 400:
 		return &RejectedError{Reason: errorText(raw, resp.Status)}

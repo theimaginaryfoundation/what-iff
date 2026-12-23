@@ -14,6 +14,7 @@ import (
 	"sync"
 
 	"github.com/bwmarrin/discordgo"
+	"github.com/theimaginaryfoundation/what-iff/internal/relaykit"
 )
 
 // Application flags that mean the Message Content intent is enabled (the
@@ -213,9 +214,21 @@ type messageSend struct {
 	EnforceNonce bool   `json:"enforce_nonce,omitempty"`
 }
 
-// sendMessage is discordgo's ChannelMessageSendComplex for a messageSend.
+// notTaken reports whether a failed post certainly left no message: Discord said no (a 4xx), or the
+// request never left. After anything else (a timeout, a 5xx) the message may be there.
+func notTaken(err error) bool {
+	var rest *discordgo.RESTError
+	if errors.As(err, &rest) && rest.Response != nil {
+		return rest.Response.StatusCode < http.StatusInternalServerError
+	}
+	return errors.Is(err, ErrInvalidToken) || errors.Is(err, ErrNoAccess) || relaykit.NeverSent(err)
+}
+
+// sendMessage is discordgo's ChannelMessageSendComplex for a messageSend. discordgo's own retry of
+// a 502 is off: it would hide that an earlier try may have been taken, and post retries anyway.
 func sendMessage(ctx context.Context, s *discordgo.Session, channelID string, msg messageSend) (*discordgo.Message, error) {
 	endpoint := discordgo.EndpointChannelMessages(channelID)
+	options := []discordgo.RequestOption{discordgo.WithContext(ctx), discordgo.WithRestRetries(0)}
 	var (
 		body []byte
 		err  error
@@ -225,9 +238,9 @@ func sendMessage(ctx context.Context, s *discordgo.Session, channelID string, ms
 		if encodeErr != nil {
 			return nil, encodeErr
 		}
-		body, err = s.RequestRaw(http.MethodPost, endpoint, contentType, form, endpoint, 0, discordgo.WithContext(ctx))
+		body, err = s.RequestRaw(http.MethodPost, endpoint, contentType, form, endpoint, 0, options...)
 	} else {
-		body, err = s.RequestWithBucketID(http.MethodPost, endpoint, msg, endpoint, discordgo.WithContext(ctx))
+		body, err = s.RequestWithBucketID(http.MethodPost, endpoint, msg, endpoint, options...)
 	}
 	if err != nil {
 		return nil, err

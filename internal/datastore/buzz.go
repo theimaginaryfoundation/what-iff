@@ -798,9 +798,10 @@ func (d *Datastore) BuzzThreadContinues(ctx context.Context, bindingID uuid.UUID
 }
 
 // StartOutboundBuzzLink claims the posting of a reply to a binding: only the caller told true
-// posts it. When it is claimed already, whatever became of that post, the existing link is
-// returned with false. The link's id is derived from the two (outboundLinkID), so of two callers
-// at the same moment, in one process or two, the database lets one in.
+// posts it. The link's id is derived from the two (outboundLinkID), so of two callers at the same
+// moment, in one process or two, the database lets one in. A claimed reply is returned with false,
+// unless its post failed: then one caller may claim it again, and carries on after the parts the
+// link says went out.
 func (d *Datastore) StartOutboundBuzzLink(ctx context.Context, bindingID, chatMessageID uuid.UUID, threadRoot string, replyTo *uuid.UUID) (*models.BuzzMessageLink, bool, error) {
 	existing, err := d.dbClient.BuzzMessageLink.Query().
 		Where(
@@ -810,7 +811,20 @@ func (d *Datastore) StartOutboundBuzzLink(ctx context.Context, bindingID, chatMe
 		).
 		First(ctx)
 	if err == nil {
-		return buzzLinkModel(existing, bindingID), false, nil
+		if existing.Status != buzzmessagelink.StatusFailed {
+			return buzzLinkModel(existing, bindingID), false, nil
+		}
+		// The update matches the link only as it was read, so of two callers one changes it.
+		n, err := d.dbClient.BuzzMessageLink.Update().
+			Where(buzzmessagelink.ID(existing.ID), buzzmessagelink.StatusEQ(buzzmessagelink.StatusFailed), buzzmessagelink.Attempts(existing.Attempts)).
+			SetStatus(buzzmessagelink.StatusPending).
+			ClearError().
+			Save(ctx)
+		if err != nil {
+			return nil, false, fmt.Errorf("claim failed outbound buzz link: %w", err)
+		}
+		existing.Status, existing.Error = buzzmessagelink.StatusPending, nil
+		return buzzLinkModel(existing, bindingID), n == 1, nil
 	}
 	if !ent.IsNotFound(err) {
 		return nil, false, fmt.Errorf("find outbound buzz link: %w", err)
@@ -841,10 +855,13 @@ func (d *Datastore) FinishOutboundBuzzLink(ctx context.Context, linkID uuid.UUID
 	upd := d.dbClient.BuzzMessageLink.UpdateOneID(linkID).
 		AddAttempts(1).
 		SetPostedEventIds(nonNilStrings(postedIDs))
-	if postErr != nil {
-		upd.SetStatus(buzzmessagelink.StatusFailed).SetError(postErr.Error())
-	} else {
+	switch {
+	case postErr == nil:
 		upd.SetStatus(buzzmessagelink.StatusSent).ClearError()
+	case errors.Is(postErr, models.ErrPostUnconfirmed):
+		upd.SetError(postErr.Error()) // still pending: nobody may claim it again
+	default:
+		upd.SetStatus(buzzmessagelink.StatusFailed).SetError(postErr.Error())
 	}
 	return upd.Exec(ctx)
 }

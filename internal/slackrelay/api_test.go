@@ -275,3 +275,13 @@ func TestAPIFindPosted(t *testing.T) {
 	assert.Equal(t, "conversations.replies", last.Method)
 	assert.Equal(t, "100.1", last.Form.Get("ts"))
 }
+
+// What the client answers when Slack is unreachable is a post that certainly was not taken.
+func TestAPostThatNeverLeftIsNotTaken(t *testing.T) {
+	down := httptest.NewServer(http.NotFoundHandler())
+	down.Close()
+	api := &API{Base: down.URL + "/api/", HTTP: down.Client()}
+	_, err := api.PostMessage(context.Background(), "xoxb", "C1", "", "x", "")
+	require.Error(t, err)
+	assert.True(t, notTaken(err), err)
+}

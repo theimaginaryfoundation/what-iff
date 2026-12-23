@@ -217,8 +217,12 @@ func (f *fakeStore) StartOutboundDiscordLink(_ context.Context, bindingID, msgID
 	defer f.mu.Unlock()
 	for _, l := range f.links {
 		if l.Direction == "outbound" && l.BindingID == bindingID && *l.ChatMessageID == msgID {
+			again := l.Status == models.DiscordLinkFailed
+			if again {
+				l.Status = models.DiscordLinkPending
+			}
 			c := *l
-			return &c, false, nil
+			return &c, again, nil
 		}
 	}
 	l := &models.DiscordMessageLink{ID: uuid.New(), BindingID: bindingID, Direction: "outbound", ChatMessageID: &msgID,
@@ -235,6 +239,9 @@ func (f *fakeStore) FinishOutboundDiscordLink(_ context.Context, id uuid.UUID, i
 	l.PostedMessageIDs = ids
 	if err != nil {
 		l.Status = models.DiscordLinkFailed
+		if errors.Is(err, models.ErrPostUnconfirmed) {
+			l.Status = models.DiscordLinkPending
+		}
 		e := err.Error()
 		l.Error = &e
 	} else {
