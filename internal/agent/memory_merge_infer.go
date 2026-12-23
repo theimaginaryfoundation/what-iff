@@ -596,6 +596,8 @@ type memoryFoldPlan struct {
 	NewOrigin *models.MemoryOrigin
 	// NewAbout is the subjects the new members named, for the entity pages (memory_pages.go).
 	NewAbout []string
+	// NewAboutFacts is how many new members named any, which sets how many pages the fold may touch.
+	NewAboutFacts int
 }
 
 // memoryLinkNewMemberPlan is a freshly-extracted surface in a link cluster (embedding deferred).
@@ -648,6 +650,7 @@ func planFoldGroup(group models.MemoryMergeGroupProposal, candidates []memoryMer
 		duplicatesFolded = 1
 	}
 
+	about, aboutFacts := newMemberSubjects(group, candidates)
 	return memoryFoldPlan{
 		Group:            group,
 		SurvivorID:       survivorID,
@@ -656,20 +659,22 @@ func planFoldGroup(group models.MemoryMergeGroupProposal, candidates []memoryMer
 		NeedsEmbedding:   survivorID == nil || survivorMayBeRewritten(group, candidates, *survivorID),
 		SourceMembers:    sourceMembersForGroup(group, candidates),
 		NewOrigin:        newMemberOrigin(group, candidates),
-		NewAbout:         newMemberSubjects(group, candidates),
+		NewAbout:         about,
+		NewAboutFacts:    aboutFacts,
 	}, true
 }
 
-// newMemberSubjects is every subject a group's new members named, in order. Repeats are left in:
-// memorysave de-duplicates by page and applies the cap of three per fact.
-func newMemberSubjects(group models.MemoryMergeGroupProposal, candidates []memoryMergeCandidate) []string {
-	var about []string
+// newMemberSubjects is every subject a group's new members named, in order, and how many members
+// named any. Repeats are left in: memorysave de-duplicates by page and applies the cap of three per
+// member.
+func newMemberSubjects(group models.MemoryMergeGroupProposal, candidates []memoryMergeCandidate) (about []string, facts int) {
 	for _, idx := range group.MemberIndices {
-		if idx >= 0 && idx < len(candidates) && candidates[idx].IsNew {
+		if idx >= 0 && idx < len(candidates) && candidates[idx].IsNew && len(candidates[idx].About) > 0 {
+			facts++
 			about = append(about, candidates[idx].About...)
 		}
 	}
-	return about
+	return about, facts
 }
 
 // newMemberOrigin is the combined origin of a group's new members (external if any is, a speaker

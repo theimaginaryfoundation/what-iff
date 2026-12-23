@@ -21,7 +21,9 @@ type storedFact struct {
 	content string
 	scope   string
 	about   []string
-	origin  models.MemoryOrigin
+	// merged is how many new facts naming subjects were merged into content (0 for an unmerged one).
+	merged int
+	origin models.MemoryOrigin
 	// memoryID is uuid.Nil for a link-group member, whose row id the datastore does not return.
 	memoryID uuid.UUID
 }
@@ -46,6 +48,7 @@ func (a *Agent) fileFactsUnderPages(ctx context.Context, userID, chatID, persona
 			Content:       fact.content,
 			Scope:         fact.scope,
 			About:         fact.about,
+			Facts:         fact.merged,
 			Origin:        fact.origin,
 			Source:        memorysave.SourceExtraction,
 			UserName:      names.User,

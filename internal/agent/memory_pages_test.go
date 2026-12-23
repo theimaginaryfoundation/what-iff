@@ -293,6 +293,28 @@ func TestApplyMemoryCompactionPlan_ReturnsOnlyNewMemories(t *testing.T) {
 	assert.Equal(t, []string{"Home"}, got[2].about)
 }
 
+// Two facts merged into one memory still reach every page they named between them, past the cap of
+// three that one fact has.
+func TestMergedFactsKeepAllTheirPages(t *testing.T) {
+	f := newPagesFixture(t, "", nil)
+	ctx := context.Background()
+	plan := planMemoryCompaction([]models.MemoryMergeGroupProposal{{
+		MemberIndices: []int{0, 1}, Relation: models.MemoryMergeRelationMerge, CanonicalContent: "The choir met", Scope: "User", Confidence: "high",
+	}}, []memoryMergeCandidate{
+		{Content: "The choir met", Scope: "User", Confidence: "high", IsNew: true, About: []string{"Dana", "Alex", "Rex"}},
+		{Content: "The choir had a meeting", Scope: "User", Confidence: "high", IsNew: true, About: []string{"Dana", "Oslo", "Kim"}},
+	})
+	facts := f.a.applyMemoryCompactionPlan(ctx, f.userID, f.chat.ID, f.chat.PersonalityID, plan, nil, false)
+	require.Len(t, facts, 1)
+
+	got := pageLines(f.a.fileFactsUnderPages(ctx, f.userID, f.chat.ID, f.chat.PersonalityID, false, facts))
+	var want []pageLine
+	for _, name := range []string{"Dana", "Alex", "Rex", "Oslo", "Kim"} {
+		want = append(want, pageLine{name, "created", "The choir met"})
+	}
+	assert.Equal(t, want, got)
+}
+
 // Only a chat whose facts can reach pages is asked for subjects.
 func TestExtractionAsksForSubjectsOnlyWherePagesApply(t *testing.T) {
 	props := func(c *chatContext) map[string]interface{} {
@@ -331,4 +353,5 @@ func TestAboutIsDescribedOnce(t *testing.T) {
 	want, err := json.Marshal(tools.CreateMemoryAboutDescription)
 	require.NoError(t, err)
 	require.Contains(t, string(schema), strings.Trim(string(want), `"`))
+	require.Contains(t, tools.CreateMemoryAboutDescription, "leave this out for Chat scope", "a Chat memory goes on no page")
 }

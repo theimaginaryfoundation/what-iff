@@ -472,7 +472,7 @@ func (a *Agent) applyMemoryCompactionPlan(
 			continue
 		}
 		if fold.SurvivorID == nil && mem != nil {
-			fact := storedFact{content: fold.Group.CanonicalContent, scope: fold.Group.Scope, about: fold.NewAbout, memoryID: mem.ID}
+			fact := storedFact{content: fold.Group.CanonicalContent, scope: fold.Group.Scope, about: fold.NewAbout, merged: fold.NewAboutFacts, memoryID: mem.ID}
 			if fold.NewOrigin != nil {
 				fact.origin = *fold.NewOrigin
 			}

@@ -48,7 +48,9 @@ type Request struct {
 	// Scope is ScopeUser or ScopeChat; anything else is saved as ScopeChat.
 	Scope string
 	// About names the subjects the fact is about; [[Name]] links in Content are added to them.
-	About  []string
+	About []string
+	// Facts is how many facts were merged into Content (PlanInput.Facts); 0 means one.
+	Facts  int
 	Origin models.MemoryOrigin
 	Source Source
 	// UserName is the user's name as the model knows it, and AssistantName the personality's
@@ -158,6 +160,7 @@ func (s *Service) plan(ctx context.Context, req Request) (PlanResult, map[string
 		Content:   req.Content,
 		Scope:     req.Scope,
 		About:     req.About,
+		Facts:     req.Facts,
 		Sandboxed: req.Sandboxed,
 		External:  req.Origin.External(),
 		Pages:     map[string]PageState{},
@@ -167,7 +170,7 @@ func (s *Service) plan(ctx context.Context, req Request) (PlanResult, map[string
 	}
 	failed := map[string]bool{}
 	// Only read pages when some page could be touched: the cheap checks come first.
-	probe := Plan(PlanInput{Content: in.Content, Scope: in.Scope, About: in.About, Sandboxed: in.Sandboxed, External: in.External,
+	probe := Plan(PlanInput{Content: in.Content, Scope: in.Scope, About: in.About, Facts: in.Facts, Sandboxed: in.Sandboxed, External: in.External,
 		UserName: in.UserName, AssistantName: in.AssistantName})
 	if probe.NoEntitiesReason != "" || len(probe.Subjects) == 0 {
 		return probe, failed

@@ -91,7 +91,7 @@ There is no entity tool and no second write path:
   A sandboxed chat, a relay thread and an import are not asked, since their memories touch no page.
 - **Filing happens after the merge step**, through `memorysave.Service.FileUnderEntities` with `SourceExtraction` (`internal/agent/memory_pages.go`), so a memory is always stored first and a page failure cannot lose it.
 - **Only a new memory is filed.** A fact folded into a memory that was already stored is not: that memory's own save had its chance, and a reworded copy of a line already on the page would not be recognised as the same line.
-  New facts merged with each other are filed once, under all their subjects.
+  New facts merged with each other are filed once, under all their subjects: up to three for each fact merged.
 - **Checkpoints may create pages**, not only add to them (decided 2026-12-23).
   Otherwise a person who only comes up in checkpoint memories would never get a page.
 - **The guards are ADR 0x059's**: a page the user edited last is never changed; sandboxed, external and thread-scoped memories and log entries touch no page; nor do the user and the assistant.

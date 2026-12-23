@@ -70,7 +70,7 @@ A subject that names **the user or the assistant** gets no page. Facts about the
 
 A live A/B of the tool wording found models do put the user in `about`, so this is enforced in code as well as asked in the description.
 
-Otherwise, for each subject, at most three:
+Otherwise, for each subject, at most three (three per fact, when a checkpoint merged several new facts into one memory):
 
 | Page state | Outcome |
 |---|---|

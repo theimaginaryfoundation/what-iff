@@ -160,7 +160,7 @@ var UpdateScratchpadToolSpec = FunctionToolSpec{
 
 // CreateMemoryAboutDescription tells a model how to name a memory's subjects. Chat's create_memory and
 // both checkpoint extractions use this one text, so all three file facts on entity pages alike.
-const CreateMemoryAboutDescription = "Optional: the specific people, places, projects or things this fact is about, by their fullest common name (e.g. ['Dana Lee']), not general topics. Not the user (facts about them need no subject) or yourself. The fact is added to each one's entity page, which is created if needed. At most 3."
+const CreateMemoryAboutDescription = "Optional: the specific people, places, projects or things this fact is about, by their fullest common name (e.g. ['Dana Lee']), not general topics. Not the user (facts about them need no subject) or yourself. The fact is added to each one's entity page, which is created if needed; only User-scope facts go on pages, so leave this out for Chat scope. At most 3."
 
 // CreateMemoryAboutProperty is the about argument wherever a tool saves a memory. Read-only: specs share it.
 var CreateMemoryAboutProperty = map[string]interface{}{
