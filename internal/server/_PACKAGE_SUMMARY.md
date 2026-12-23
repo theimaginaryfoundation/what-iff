@@ -17,7 +17,7 @@ HTTP **API server**: Gorilla mux router, OpenTelemetry/metrics middleware, CORS 
   The ingester depends on small interfaces (`attachmentDatastore`, `attachmentProvider`), wired from the agent by `newAgentAttachmentIngester`.
   The attachment it returns goes on the plugin turn's message.
   Sub-routers use `/api` prefix; some routes use `/api/v1/...` (see `server.go` comments).
-- **`Config` (`config.go`):** Env-driven environment name (`ENV`, then `ENVIRONMENT`), host/port, CORS, OpenAI/Anthropic keys, S3, **agent job scheduler** flags (in-process vs distributed lock), free-tier message limit, token encryption secret, `ClientIPHeader` (`CLIENT_IP_HEADER`, the proxy-set header share-link unlock limits read the visitor's address from, ADR 0x051 §4) and `ClientIPProxySecret` (`CLIENT_IP_PROXY_SECRET`, which a request must carry for that header to count), and a `RequireBilling` feature flag — consumed by a private billing implementation when one is linked; a no-op otherwise.
+- **`Config` (`config.go`):** Env-driven environment name (`ENV`), host/port, CORS, OpenAI/Anthropic keys, S3, **agent job scheduler** flags (in-process vs distributed lock), free-tier message limit, token encryption secret, `ClientIPHeader` (`CLIENT_IP_HEADER`, the proxy-set header share-link unlock limits read the visitor's address from, ADR 0x051 §4) and `ClientIPProxySecret` (`CLIENT_IP_PROXY_SECRET`, which a request must carry for that header to count), and a `RequireBilling` feature flag — consumed by a private billing implementation when one is linked; a no-op otherwise.
   Payment-processor keys (`STRIPE_*`) are not part of `Config`: a linked billing implementation reads them from the environment itself, so the open-source server never looks at them.
 
 ## Key types and entry points
@@ -35,7 +35,7 @@ HTTP **API server**: Gorilla mux router, OpenTelemetry/metrics middleware, CORS 
 
 ## Non-obvious decisions
 
-- **Explicit-ENV gating (ADR 0x018):** `Config` captures whether `ENV`/`ENVIRONMENT` was explicitly present (`EnvironmentExplicit`, empty string ≠ set) and whether the two conflict (`EnvironmentConflict`).
+- **Explicit-ENV gating (ADR 0x018):** `Config` captures whether the environment was declared (`EnvironmentExplicit`: `ENV` is set, or the legacy `ENVIRONMENT` names a local one; empty string ≠ set) and whether the two conflict (`EnvironmentConflict`).
   `IsExplicitLocalEnv()` is the only gate allowed to enable a non-vendor `LLMBackend` (`mock`/`local`) or `DESTRUCTIVE_MIGRATION` — the parsed `Environment` defaults to `development` when unset, which would be fail-open.
   `cmd/api-server` fatals on conflict, an unrecognized `LLM_BACKEND`, `local` without `LOCAL_LLM_MODEL`, or a non-vendor backend / destructive flag outside an explicit local/test env.
 - **LLM backend wiring:** `Config.LLMBackend` (`vendor` default / `mock` / `local`, env `LLM_BACKEND`) plus `LocalLLMBaseURL`/`LocalLLMModel`.
