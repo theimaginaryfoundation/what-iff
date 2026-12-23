@@ -40,7 +40,7 @@ describe('ToolCallComponent', () => {
     expect(host.querySelector('.tool-call__panel')).toBeNull();
     expect(toggle.getAttribute('aria-expanded')).toBe('false');
     expect(host.querySelector('.tool-call__name')?.textContent).toBe('web search');
-    expect(host.querySelector('.tool-call__summary')?.textContent).toBe('"Angular" · Found the result');
+    expect(host.querySelector('.tool-call__summary')?.textContent).toBe('“Angular” · Found the result');
     expect(host.textContent).toContain('Complete');
 
     toggle.click();
@@ -87,7 +87,7 @@ describe('ToolCallComponent', () => {
     fixture.detectChanges();
     const host = fixture.nativeElement as HTMLElement;
 
-    expect(host.querySelector('.tool-call__summary')?.textContent).toBe('"Angular" · 1 memory');
+    expect(host.querySelector('.tool-call__summary')?.textContent).toBe('1 memory for “Angular”');
     expect(panelText(host)).toContain('Likes foxes.');
     expect(panelText(host)).not.toContain('{');
   });
@@ -101,7 +101,7 @@ describe('ToolCallComponent', () => {
 
     expect(host.querySelector('.tool-call__status-dot--running')).not.toBeNull();
     expect(host.querySelector('.tool-call__status')?.textContent).toBe('Running…');
-    expect(host.querySelector('.tool-call__summary')?.textContent).toBe('"Angular"');
+    expect(host.querySelector('.tool-call__summary')?.textContent).toBe('“Angular”');
     expect(panelText(host)).toContain('Waiting for result…');
     expect(host.querySelector('.tool-call__details')).toBeNull();
 

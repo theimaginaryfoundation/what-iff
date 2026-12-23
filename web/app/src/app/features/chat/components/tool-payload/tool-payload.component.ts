@@ -4,7 +4,8 @@ import { ChangeDetectionStrategy, Component, computed, inject, input, signal } f
 import { ToolCall, ToolCallStatus } from '../../../../core/models/toolcall.model';
 import { writeTextToClipboard } from '../../../../core/utils/clipboard.helpers';
 import { toolCallFailed } from '../../helpers/tool-call-format.helpers';
-import { PayloadBlock, indentJson, toolErrorBlocks, toolInputBlocks, toolOutputBlocks } from '../../helpers/tool-payload.helpers';
+import { indentJson } from '../../helpers/tool-payload-values.helpers';
+import { PayloadBlock, toolErrorBlocks, toolInputBlocks, toolOutputBlocks } from '../../helpers/tool-payload.helpers';
 import { AgentPromptChangesComponent } from '../agent-prompt-card/agent-prompt-changes.component';
 import { PayloadClampComponent } from './payload-clamp.component';
 import { PayloadTextComponent } from './payload-text.component';

@@ -1,7 +1,8 @@
 import { ChangeDetectionStrategy, Component, computed, input, output, signal } from '@angular/core';
 
 import { ToolCall, ToolCallStatus } from '../../../../core/models/toolcall.model';
-import { summarizeToolCall, toolCallDisplayName, toolCallFailed } from '../../helpers/tool-call-format.helpers';
+import { toolCallDisplayName, toolCallFailed } from '../../helpers/tool-call-format.helpers';
+import { summarizeToolCall } from '../../helpers/tool-summary.helpers';
 import { ToolPayloadComponent } from '../tool-payload/tool-payload.component';
 
 @Component({
@@ -97,6 +98,7 @@ import { ToolPayloadComponent } from '../tool-payload/tool-payload.component';
       .tool-call__status-dot {
         background: var(--color-success, #22c55e);
         border-radius: 999px;
+        flex-shrink: 0;
         height: 0.375rem;
         width: 0.375rem;
       }
@@ -139,8 +141,21 @@ import { ToolPayloadComponent } from '../tool-payload/tool-payload.component';
       .tool-call__summary {
         color: var(--color-text-muted);
         font-size: 0.6875rem;
-        overflow-wrap: anywhere;
-        white-space: normal;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      /* A phone's row is too narrow for one line to say much. */
+      @media (max-width: 640px) {
+        .tool-call__summary {
+          -webkit-box-orient: vertical;
+          -webkit-line-clamp: 2;
+          display: -webkit-box;
+          overflow-wrap: anywhere;
+          white-space: normal;
+        }
       }
 
       .tool-call__status {
