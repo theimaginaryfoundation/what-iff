@@ -110,12 +110,16 @@ env:
 # opened/synchronize/reopened and the non-PR triggers always proceed. It is on
 # every job, not just the test jobs, so that an ignored label costs no runner
 # time and `merge` cannot replace the PR's results comment with "No results".
-# The expression is repeated because a job-level `if` cannot read `env`.
+# The expression is repeated because a job-level `if` cannot read `env`; keep
+# every copy, and the inverse in `concurrency` above, in step.
 #
 # The job names carry it too. A skipped job still reports a check on the head
 # commit, and GitHub counts a skipped check as passing. Under the real job's
 # name, the newer skip could stand in for a failed or cancelled check from the
 # real run, so an ignored label's jobs must report under some other name.
+# GitHub currently shows a skipped job's name as the unevaluated expression
+# rather than the "(ignored label)" text. That looks odd in the checks list,
+# but it is a different name either way, which is all this needs.
 jobs:
   # Did this run touch the frontend? The visual specs compare committed PNGs
   # of rendered Angular screens, so only a frontend change can legitimately
@@ -259,8 +263,8 @@ jobs:
   test:
     # NOTE the ternary shape here, for the reason spelled out on PROJECTS
     # above: the non-empty value has to sit on the `&&` side. No label guard is
-    # needed in this one: a skipped matrix job is never expanded, so it reports
-    # this expression's text as its name and cannot match a real shard's.
+    # needed in this one: a skipped matrix job is never expanded, so its name
+    # cannot match a real shard's.
     name: ${{ matrix.visual && 'visual' || format('shard {0}/4', matrix.shard) }}
     if: ${{ github.event.action != 'labeled' || github.event.label.name == 'e2e-full' }}
     needs: [changes, version, build-api]
