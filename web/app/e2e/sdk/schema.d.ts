@@ -11279,6 +11279,8 @@ export interface paths {
                     is_favorite?: boolean;
                     /** @description When true, return only archived threads. When false or omitted, return only active (non-archived) threads. */
                     archived?: boolean;
+                    /** @description When true, leave out threads with no messages yet, which are otherwise listed first. False or omitted returns every thread. */
+                    has_messages?: boolean;
                     /** @description Filter chats created after this date */
                     min_date?: string;
                     /** @description Filter chats created before this date */

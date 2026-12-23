@@ -481,6 +481,36 @@ func TestListChats_ParsesArchivedFilter(t *testing.T) {
 	}
 }
 
+func TestListChats_HasMessagesFilter(t *testing.T) {
+	t.Parallel()
+
+	for query, want := range map[string]int{"?has_messages=true": http.StatusOK, "": http.StatusOK, "?has_messages=maybe": http.StatusBadRequest} {
+		var got *models.ChatFilters
+		store := &fakeStore{
+			listChatsFn: func(_ context.Context, _ uuid.UUID, pageNum, _ int, filters models.ChatFilters) (*models.PaginatedResponse, error) {
+				got = &filters
+				return &models.PaginatedResponse{Results: []any{}, Page: pageNum}, nil
+			},
+		}
+		router := mux.NewRouter()
+		NewHandler(store, zap.NewNop(), nil, HandlerConfig{}).RegisterRoutes(router)
+		req := httptest.NewRequest(http.MethodGet, "/chat"+query, nil)
+		req = req.WithContext(context.WithValue(req.Context(), middleware.UserIDKey, uuid.New()))
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+
+		if w.Code != want {
+			t.Fatalf("%q: expected status %d, got %d: %s", query, want, w.Code, w.Body.String())
+		}
+		if (got != nil) != (want == http.StatusOK) {
+			t.Fatalf("%q: ListChats called = %v", query, got != nil)
+		}
+		if got != nil && (got.HasMessages != nil && *got.HasMessages) != (query == "?has_messages=true") {
+			t.Fatalf("%q: got has_messages %v", query, got.HasMessages)
+		}
+	}
+}
+
 func TestListChats_InvalidArchivedQuery(t *testing.T) {
 	t.Parallel()
 

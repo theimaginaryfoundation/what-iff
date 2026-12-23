@@ -26,9 +26,9 @@ describe('latestChatGuard', () => {
     return (await firstValueFrom(tree)).toString();
   }
 
-  it('goes to the newest thread that is not archived, keeping the query', async () => {
+  it('goes to the newest thread with messages that is not archived, keeping the query', async () => {
     expect(await visit([{ id: 'new' }, { id: 'old' }], { file: 'f1' })).toBe('/chat/new?file=f1');
-    expect(listChatsPage).toHaveBeenCalledWith(1, 1, { archived: false });
+    expect(listChatsPage).toHaveBeenCalledWith(1, 1, { archived: false, has_messages: true });
   });
 
   it('counts sandboxed threads like any other', async () => {
