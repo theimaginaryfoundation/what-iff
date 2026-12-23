@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"github.com/theimaginaryfoundation/what-iff/internal/replyhook"
 	"go.uber.org/zap"
 )
@@ -511,4 +512,31 @@ func TestSplitTextFinishesWithAHugeFenceLine(t *testing.T) {
 	}
 	assert.Equal(t, "```go", fenceOpening("```go"))
 	assert.Equal(t, "```", fenceOpening("```some words"))
+}
+
+func TestReplyTextLeavesOutNarrationTheAppFolds(t *testing.T) {
+	notes := "Let me check the opening hours…\n\n" // multi-byte: the offset is in bytes
+	answer := "It opens at nine."
+	long := strings.Repeat("The cause is the lock. ", 10)
+	for _, tt := range []struct {
+		name       string
+		text       string
+		offset     int
+		commentary bool
+		want       string
+	}{
+		{"labelled commentary is folded", notes + answer, len(notes), true, answer},
+		{"unlabelled text is part of the reply", notes + answer, len(notes), false, notes + answer},
+		{"an answer too short to restate the notes", long + "Filed.", len(long), true, long + "Filed."},
+		{"no final answer", notes + "\n", len(notes), true, notes + "\n"},
+		{"no offset", notes + answer, 0, true, notes + answer},
+		{"an offset past the text", answer, 999, true, answer},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			got := ReplyText(&models.ChatMessage{Message: tt.text, FinalRoundOffset: tt.offset, PreambleCommentary: tt.commentary})
+			if got != tt.want {
+				t.Fatalf("got %q, want %q", got, tt.want)
+			}
+		})
+	}
 }

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -47,7 +48,10 @@ type Store interface {
 
 // Slack is how the service reaches Slack's Web API (*API satisfies it).
 type Slack interface {
-	PostMessage(ctx context.Context, botToken, channel, threadTS, text string) (string, error)
+	// PostMessage posts text; key, when set, marks the message for FindPosted.
+	PostMessage(ctx context.Context, botToken, channel, threadTS, text, key string) (string, error)
+	// FindPosted is the ts of the message posted under key since a time ("" for none).
+	FindPosted(ctx context.Context, botToken, channel, threadTS, key string, since time.Time) (string, error)
 	AddReaction(ctx context.Context, botToken, channel, ts, name string) error
 	RemoveReaction(ctx context.Context, botToken, channel, ts, name string) error
 	UserInfo(ctx context.Context, botToken, userID string) (*User, error)
@@ -389,7 +393,9 @@ func (s *Service) post(ctx context.Context, t models.SlackBindingTarget, message
 		log.Error("slack relay: start outbound", zap.Error(err))
 		return
 	}
-	if !created && link.Status == models.SlackLinkSent {
+	if !created {
+		log.Info("slack relay: reply already claimed for this channel; not posting it again",
+			zap.String("link_id", link.ID.String()), zap.String("status", string(link.Status)))
 		return
 	}
 	reply, err := s.Store.GetChatMessage(ctx, app.OwnerID, messageID)
@@ -400,7 +406,7 @@ func (s *Service) post(ctx context.Context, t models.SlackBindingTarget, message
 	}
 
 	files, skipped := relaykit.LoadReplyFiles(ctx, s.Files, reply, MaxReplyFiles, MaxReplyBytes, log)
-	text := ToMrkdwn(reply.Message)
+	text := ToMrkdwn(relaykit.ReplyText(reply))
 	if len(skipped) > 0 {
 		text = strings.TrimRight(text, "\n") + "\n\n_" + escapeMrkdwn(skippedNote(skipped)) + "_"
 	}
@@ -412,11 +418,9 @@ func (s *Service) post(ctx context.Context, t models.SlackBindingTarget, message
 
 	thread := threadTS
 	var posted []string
-	for _, part := range parts {
+	for i, part := range parts {
 		var ts string
-		ts, err = s.withRetry(ctx, func() (string, error) {
-			return s.Slack.PostMessage(ctx, app.BotToken, b.ChannelID, thread, part)
-		})
+		ts, err = s.postPart(ctx, app.BotToken, b.ChannelID, thread, part, link.ID.String()+"/"+strconv.Itoa(i), log)
 		if err != nil {
 			break
 		}
@@ -444,6 +448,30 @@ func (s *Service) post(ctx context.Context, t models.SlackBindingTarget, message
 	} else {
 		log.Warn("slack relay: post failed", zap.Error(err))
 	}
+}
+
+// postPart posts one part of a reply under key, retrying transient failures. chat.postMessage
+// has no way to refuse a repeat, so after a failure that leaves open whether Slack took the
+// message (a timeout, a 5xx) the channel is searched for key before posting again. When the
+// search fails too, the part is posted: a possible repeat is better than a lost reply.
+func (s *Service) postPart(ctx context.Context, token, channel, thread, text, key string, log *zap.Logger) (string, error) {
+	started, unsure := time.Now(), false
+	return s.withRetry(ctx, func() (string, error) {
+		if unsure {
+			ts, err := s.Slack.FindPosted(ctx, token, channel, thread, key, started)
+			if err != nil {
+				log.Warn("slack relay: could not check for a post whose answer was lost; posting again", zap.Error(err))
+			} else if ts != "" {
+				log.Info("slack relay: an earlier attempt had posted this part", zap.String("ts", ts))
+				return ts, nil
+			}
+		}
+		ts, err := s.Slack.PostMessage(ctx, token, channel, thread, text, key)
+		var slackErr *Error
+		limited := errors.As(err, &slackErr) && slackErr.Code == "ratelimited"
+		unsure = unsure || IsTransient(err) && !limited
+		return ts, err
+	})
 }
 
 // withRetry runs a call, retrying transient failures: after Slack's Retry-After for a rate
@@ -492,7 +520,7 @@ func (s *Service) notice(ctx context.Context, t models.SlackBindingTarget, m Mes
 		return
 	}
 	t = *fresh
-	if _, err := s.Slack.PostMessage(ctx, t.App.BotToken, t.Binding.ChannelID, m.ThreadRoot(), escapeMrkdwn(text)); err != nil {
+	if _, err := s.Slack.PostMessage(ctx, t.App.BotToken, t.Binding.ChannelID, m.ThreadRoot(), escapeMrkdwn(text), ""); err != nil {
 		s.Logger.Debug("slack relay: notice failed", zap.Error(err))
 	}
 }

@@ -791,9 +791,10 @@ func (d *Datastore) LastInboundDiscordLink(ctx context.Context, bindingID uuid.U
 	return discordLinkModel(row, bindingID), nil
 }
 
-// StartOutboundDiscordLink records that a reply is being posted to a binding. If
-// it was already recorded (a retried hook), the existing link is returned with
-// created false, and the caller posts only if it is not yet sent.
+// StartOutboundDiscordLink claims the posting of a reply to a binding: only the caller told true
+// posts it. When it is claimed already, whatever became of that post, the existing link is
+// returned with false. The link's id is derived from the two (outboundLinkID), so of two callers
+// at the same moment, in one process or two, the database lets one in.
 func (d *Datastore) StartOutboundDiscordLink(ctx context.Context, bindingID, chatMessageID uuid.UUID, channelID string, replyTo *uuid.UUID) (*models.DiscordMessageLink, bool, error) {
 	existing, err := d.dbClient.DiscordMessageLink.Query().
 		Where(
@@ -809,6 +810,7 @@ func (d *Datastore) StartOutboundDiscordLink(ctx context.Context, bindingID, cha
 		return nil, false, fmt.Errorf("find outbound discord link: %w", err)
 	}
 	create := d.dbClient.DiscordMessageLink.Create().
+		SetID(outboundLinkID(bindingID, chatMessageID)).
 		SetBindingID(bindingID).
 		SetDirection(discordmessagelink.DirectionOutbound).
 		SetChatMessageID(chatMessageID).
@@ -818,6 +820,12 @@ func (d *Datastore) StartOutboundDiscordLink(ctx context.Context, bindingID, cha
 		create.SetReplyToLinkID(*replyTo)
 	}
 	row, err := create.Save(ctx)
+	if ent.IsConstraintError(err) {
+		// Claimed since the lookup above (or the binding is gone, and there is no link).
+		if claimed, gerr := d.dbClient.DiscordMessageLink.Get(ctx, outboundLinkID(bindingID, chatMessageID)); gerr == nil {
+			return discordLinkModel(claimed, bindingID), false, nil
+		}
+	}
 	if err != nil {
 		return nil, false, fmt.Errorf("start outbound discord link: %w", err)
 	}

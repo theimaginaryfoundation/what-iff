@@ -607,9 +607,10 @@ func (d *Datastore) SlackThreadContinues(ctx context.Context, bindingID uuid.UUI
 		Exist(ctx)
 }
 
-// StartOutboundSlackLink records that a reply is being posted to a binding. If it was already
-// recorded (a retried hook), the existing link is returned with created false, and the caller
-// posts only if it is not yet sent.
+// StartOutboundSlackLink claims the posting of a reply to a binding: only the caller told true
+// posts it. When it is claimed already, whatever became of that post, the existing link is
+// returned with false. The link's id is derived from the two (outboundLinkID), so of two callers
+// at the same moment, in one process or two, the database lets one in.
 func (d *Datastore) StartOutboundSlackLink(ctx context.Context, bindingID, chatMessageID uuid.UUID, threadTS string, replyTo *uuid.UUID) (*models.SlackMessageLink, bool, error) {
 	existing, err := d.dbClient.SlackMessageLink.Query().
 		Where(
@@ -625,6 +626,7 @@ func (d *Datastore) StartOutboundSlackLink(ctx context.Context, bindingID, chatM
 		return nil, false, fmt.Errorf("find outbound slack link: %w", err)
 	}
 	row, err := d.dbClient.SlackMessageLink.Create().
+		SetID(outboundLinkID(bindingID, chatMessageID)).
 		SetBindingID(bindingID).
 		SetDirection(slackmessagelink.DirectionOutbound).
 		SetChatMessageID(chatMessageID).
@@ -632,6 +634,12 @@ func (d *Datastore) StartOutboundSlackLink(ctx context.Context, bindingID, chatM
 		SetStatus(slackmessagelink.StatusPending).
 		SetNillableReplyToLinkID(replyTo).
 		Save(ctx)
+	if ent.IsConstraintError(err) {
+		// Claimed since the lookup above (or the binding is gone, and there is no link).
+		if claimed, gerr := d.dbClient.SlackMessageLink.Get(ctx, outboundLinkID(bindingID, chatMessageID)); gerr == nil {
+			return slackLinkModel(claimed, bindingID), false, nil
+		}
+	}
 	if err != nil {
 		return nil, false, fmt.Errorf("start outbound slack link: %w", err)
 	}

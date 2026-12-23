@@ -236,6 +236,8 @@ type fakeRelay struct {
 	// metadata answers channel metadata (kind 39000) queries.
 	metadata []nostr.Event
 	err      error
+	// lost is how many Publish calls take the event but lose the answer.
+	lost     int
 	queryErr error
 	fetches  int
 }
@@ -246,7 +248,17 @@ func (r *fakeRelay) Publish(_ context.Context, _ Endpoint, _ Signer, ev *nostr.E
 	if r.err != nil {
 		return r.err
 	}
+	// A relay keeps one event per id, and says so.
+	for _, had := range r.published {
+		if had.ID == ev.ID {
+			return &RejectedError{Reason: "duplicate: already have this event"}
+		}
+	}
 	r.published = append(r.published, *ev)
+	if r.lost > 0 {
+		r.lost--
+		return ErrUnreachable
+	}
 	return nil
 }
 
@@ -937,4 +949,26 @@ func TestARenamedChannelIsRecordedOnTheBinding(t *testing.T) {
 			h.store.mu.Unlock()
 		})
 	}
+}
+
+// The relay can take an event and its answer still be lost. The retry sends the same event, so
+// the channel shows the reply once (what-iff#694).
+func TestAPublishWhoseAnswerIsLostIsNotRepeated(t *testing.T) {
+	h := newHarness(t)
+	h.svc.RetryBackoff = 1100 * time.Millisecond // an event signed again would have a later time
+	replyID := uuid.New()
+	notes, answer := "Checking: it opens at nine.\n\n", "It opens at nine."
+	h.store.messages[replyID] = &models.ChatMessage{ID: replyID, Message: notes + answer, FinalRoundOffset: len(notes), PreambleCommentary: true}
+	h.relay.lost = 1
+	h.svc.post(h.ctx, h.store.target, replyID, nil, "", nil)
+	h.svc.post(h.ctx, h.store.target, replyID, nil, "", nil) // claimed already
+
+	sent := h.relay.messages()
+	require.Len(t, sent, 1)
+	assert.Equal(t, answer, sent[0].Content, "narration the app folds away is not posted")
+	h.store.mu.Lock()
+	defer h.store.mu.Unlock()
+	require.Len(t, h.store.links, 1)
+	assert.Equal(t, models.BuzzLinkSent, h.store.links[0].Status)
+	assert.Equal(t, []string{sent[0].ID}, h.store.links[0].PostedEventIDs)
 }

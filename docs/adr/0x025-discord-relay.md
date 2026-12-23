@@ -67,7 +67,10 @@ Nothing writes a separate "Discord version" of a reply.
 - Posts go out as the bot through the REST API with `allowed_mentions: {"parse": [], "replied_user": true}`: model output can never ping `@everyone`, roles or users.
 - Replies are split at 2000 characters on paragraph, then line boundaries, never inside a code block; Markdown tables become code blocks. Files saved with the reply are uploaded within Discord's limits, and anything left out is named in a note.
 - Only files the reply produced are posted with it. A file a tool merely fetched for the model to look at (`find_context`'s fetch mode) is marked context-only: the reply shows it in the app as a reference row sharing the original's stored object (`file_attachments.context_only`), but the relay skips those rows, so the owner's existing files are never re-published to a channel.
-- Delivery is asynchronous through the reply hook, never delays or fails the turn, retries transient errors, and is idempotent on the link row. A rejected token marks the bot `invalid_token`; a channel the bot can no longer post to marks the binding `broken`.
+- Delivery is asynchronous through the reply hook, never delays or fails the turn, retries transient errors, and posts a reply to a binding at most once. A rejected token marks the bot `invalid_token`; a channel the bot can no longer post to marks the binding `broken`.
+- At most once has two halves (what-iff#694). The outbound link's id is derived from the binding and the reply, so creating it is the claim: of two sends at once, only one posts. A process that stops between the claim and the post loses that post, as before.
+  Every message carries a `nonce` with `enforce_nonce`, the same on each attempt, so when Discord took a message but its answer was lost (a timeout, a 502), sending it again returns the message already there. Discord remembers a nonce for a few minutes, longer than the retries last.
+- Narration the app folds into collapsed progress notes (`preamble_commentary`: OpenAI models only) is left out, since the answer restates it and the channel would show the same reply twice (`relaykit.ReplyText`).
 
 ### 5. Inbound
 

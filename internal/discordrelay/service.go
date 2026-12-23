@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -433,9 +434,11 @@ func (s *Service) OnReply(ctx context.Context, ev replyhook.Event) {
 	}
 }
 
-// post sends one saved reply to a channel, at most once (the outbound link is the
-// record), retrying transient failures and marking the bot or binding when
-// Discord says the token or channel is no longer usable.
+// post sends one saved reply to a channel, at most once: whoever creates the outbound link
+// sends it, and any other caller (an armed post racing the tag's reply) leaves it alone. It
+// retries transient failures, with the same nonces so that a part Discord already took is not
+// posted again, and marks the bot or binding when Discord says the token or channel is no
+// longer usable.
 func (s *Service) post(ctx context.Context, target models.DiscordBindingTarget, messageID uuid.UUID, channelID, replyTo string, replyToLink *uuid.UUID) {
 	s.defaults()
 	b, bot := target.Binding, target.Bot
@@ -446,7 +449,9 @@ func (s *Service) post(ctx context.Context, target models.DiscordBindingTarget, 
 		log.Error("discord relay: start outbound", zap.Error(err))
 		return
 	}
-	if !created && link.Status == models.DiscordLinkSent {
+	if !created {
+		log.Info("discord relay: reply already claimed for this channel; not posting it again",
+			zap.String("link_id", link.ID.String()), zap.String("status", string(link.Status)))
 		return
 	}
 	reply, err := s.Store.GetChatMessage(ctx, bot.OwnerID, messageID)
@@ -455,7 +460,7 @@ func (s *Service) post(ctx context.Context, target models.DiscordBindingTarget, 
 		_ = s.Store.FinishOutboundDiscordLink(ctx, link.ID, nil, err)
 		return
 	}
-	parts := SplitForDiscord(reply.Message)
+	parts := SplitForDiscord(relaykit.ReplyText(reply))
 	files, skipped := s.loadReplyFiles(ctx, reply)
 	if len(skipped) > 0 {
 		parts = withNote(parts, skippedNote(skipped))
@@ -471,9 +476,14 @@ func (s *Service) post(ctx context.Context, target models.DiscordBindingTarget, 
 
 	var ids []string
 	backoff := s.RetryBackoff
-	for attempt := 0; ; attempt++ {
+	attempt := 0
+	for ; ; attempt++ {
+		nonces := make([]string, 0, len(parts)-len(ids))
+		for i := len(ids); i < len(parts); i++ {
+			nonces = append(nonces, postNonce("reply", b.ID.String(), messageID.String(), strconv.Itoa(i)))
+		}
 		var posted []string
-		posted, err = s.Discord.Post(ctx, bot.Token, channelID, replyTo, parts[len(ids):], toFiles(files))
+		posted, err = s.Discord.Post(ctx, bot.Token, channelID, replyTo, parts[len(ids):], nonces, toFiles(files))
 		ids = append(ids, posted...)
 		if errors.Is(err, ErrNoAccess) && len(files) > 0 && len(ids) < len(parts) {
 			// Missing the Attach Files permission is common and does not stop
@@ -485,6 +495,8 @@ func (s *Service) post(ctx context.Context, target models.DiscordBindingTarget, 
 		if err == nil || attempt >= s.PostRetries || errors.Is(err, ErrInvalidToken) || errors.Is(err, ErrNoAccess) {
 			break
 		}
+		log.Warn("discord relay: post attempt failed; sending again with the same nonces",
+			zap.Int("attempt", attempt+1), zap.Int("parts", len(parts)), zap.Int("parts_posted", len(ids)), zap.Error(err))
 		if !sleepCtx(ctx, backoff) {
 			break
 		}
@@ -509,6 +521,8 @@ func (s *Service) post(ctx context.Context, target models.DiscordBindingTarget, 
 	case err != nil:
 		log.Warn("discord relay: post failed", zap.Error(err))
 	default:
+		log.Info("discord relay: reply posted", zap.String("link_id", link.ID.String()), zap.Strings("discord_message_ids", ids),
+			zap.Int("attempts", attempt+1), zap.Bool("narration_folded", relaykit.ReplyText(reply) != reply.Message))
 		_ = s.Store.TouchDiscordBinding(ctx, b.ID)
 	}
 }
@@ -547,7 +561,7 @@ func (s *Service) takeOrphan(messageID uuid.UUID) (replyhook.Event, bool) {
 
 // notice posts a short reply to the triggering message; failures are ignored.
 func (s *Service) notice(ctx context.Context, token, channelID, replyTo, text string) {
-	if _, err := s.Discord.Post(ctx, token, channelID, replyTo, []string{text}, nil); err != nil {
+	if _, err := s.Discord.Post(ctx, token, channelID, replyTo, []string{text}, []string{postNonce("notice", channelID, replyTo, text)}, nil); err != nil {
 		s.Logger.Debug("discord relay: notice failed", zap.Error(err))
 	}
 }

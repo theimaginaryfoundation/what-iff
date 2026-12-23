@@ -378,7 +378,9 @@ func (s *Service) post(ctx context.Context, t models.BuzzBindingTarget, messageI
 		log.Error("buzz relay: start outbound", zap.Error(err))
 		return
 	}
-	if !created && link.Status == models.BuzzLinkSent {
+	if !created {
+		log.Info("buzz relay: reply already claimed for this channel; not posting it again",
+			zap.String("link_id", link.ID.String()), zap.String("status", string(link.Status)))
 		return
 	}
 	ep, err := EndpointFor(t.Community)
@@ -399,7 +401,7 @@ func (s *Service) post(ctx context.Context, t models.BuzzBindingTarget, messageI
 	}
 
 	media, skipped := s.uploadReplyFiles(ctx, ep, signer, reply)
-	text := reply.Message
+	text := relaykit.ReplyText(reply)
 	if len(skipped) > 0 {
 		text = strings.TrimRight(text, "\n") + "\n\n_" + skippedNote(skipped) + "_"
 	}
@@ -445,20 +447,21 @@ func (s *Service) post(ctx context.Context, t models.BuzzBindingTarget, messageI
 	}
 }
 
-// publishWithRetry signs (fresh each attempt, so created_at stays current) and publishes an
-// event, retrying only transient failures. It returns the published event's id.
+// publishWithRetry builds and publishes an event, retrying only transient failures, and returns
+// its id. It is built and signed once: an event's id covers its time, so signing again for a
+// retry would make a second message when the relay took the first and its answer was lost.
 func (s *Service) publishWithRetry(ctx context.Context, ep Endpoint, signer Signer, build func() (*nostr.Event, error)) (string, error) {
+	ev, err := build()
+	if err != nil {
+		return "", err
+	}
 	backoff := s.RetryBackoff
 	for attempt := 0; ; attempt++ {
-		ev, err := build()
-		if err != nil {
-			return "", err
-		}
-		err = s.Relay.Publish(ctx, ep, signer, ev)
-		if err == nil {
-			return ev.ID, nil
-		}
+		err := s.Relay.Publish(ctx, ep, signer, ev)
 		var rejected *RejectedError
+		if err == nil || attempt > 0 && errors.As(err, &rejected) && strings.HasPrefix(rejected.Reason, "duplicate:") {
+			return ev.ID, nil // taken now, or by an attempt whose answer was lost (NIP-01's "duplicate:")
+		}
 		if attempt >= s.PostRetries || errors.As(err, &rejected) || errors.Is(err, ErrNoAccess) {
 			return "", err
 		}

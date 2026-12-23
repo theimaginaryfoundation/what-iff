@@ -791,9 +791,10 @@ func (d *Datastore) BuzzThreadContinues(ctx context.Context, bindingID uuid.UUID
 		Exist(ctx)
 }
 
-// StartOutboundBuzzLink records that a reply is being posted to a binding. If it was already
-// recorded (a retried hook), the existing link is returned with created false, and the caller
-// posts only if it is not yet sent.
+// StartOutboundBuzzLink claims the posting of a reply to a binding: only the caller told true
+// posts it. When it is claimed already, whatever became of that post, the existing link is
+// returned with false. The link's id is derived from the two (outboundLinkID), so of two callers
+// at the same moment, in one process or two, the database lets one in.
 func (d *Datastore) StartOutboundBuzzLink(ctx context.Context, bindingID, chatMessageID uuid.UUID, threadRoot string, replyTo *uuid.UUID) (*models.BuzzMessageLink, bool, error) {
 	existing, err := d.dbClient.BuzzMessageLink.Query().
 		Where(
@@ -809,6 +810,7 @@ func (d *Datastore) StartOutboundBuzzLink(ctx context.Context, bindingID, chatMe
 		return nil, false, fmt.Errorf("find outbound buzz link: %w", err)
 	}
 	row, err := d.dbClient.BuzzMessageLink.Create().
+		SetID(outboundLinkID(bindingID, chatMessageID)).
 		SetBindingID(bindingID).
 		SetDirection(buzzmessagelink.DirectionOutbound).
 		SetChatMessageID(chatMessageID).
@@ -816,6 +818,12 @@ func (d *Datastore) StartOutboundBuzzLink(ctx context.Context, bindingID, chatMe
 		SetStatus(buzzmessagelink.StatusPending).
 		SetNillableReplyToLinkID(replyTo).
 		Save(ctx)
+	if ent.IsConstraintError(err) {
+		// Claimed since the lookup above (or the binding is gone, and there is no link).
+		if claimed, gerr := d.dbClient.BuzzMessageLink.Get(ctx, outboundLinkID(bindingID, chatMessageID)); gerr == nil {
+			return buzzLinkModel(claimed, bindingID), false, nil
+		}
+	}
 	if err != nil {
 		return nil, false, fmt.Errorf("start outbound buzz link: %w", err)
 	}
