@@ -120,11 +120,11 @@
             </h2>
             <div class="mt-2 flex flex-wrap gap-2">
               @for (ritual of attachedRituals(); track ritual.id) {
-                <span class="inline-flex items-center gap-2 rounded-full bg-accent-primary/15 px-2 py-1 text-xs text-accent-primary">
+                <span class="inline-flex items-center gap-2 rounded-full bg-accent/15 px-2 py-1 text-xs text-accent">
                   {{ ritual.name }}
                   <button
                     type="button"
-                    class="text-accent-primary"
+                    class="text-accent"
                     (click)="removeRitual(ritual)"
                     uiTooltip="Detach from this job"
                     [attr.aria-label]="'Remove ' + ritual.name"

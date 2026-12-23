@@ -19,30 +19,18 @@ Integrations should use the webhook surface and never hold an account credential
 
 ## Capability inventory
 
-The spec has 132 operations on 100 paths.
-By area (`tags` in the spec):
+[`openapi.yaml`](../openapi.yaml) lists every operation, grouped by area (`tags`).
+The webhook surface's own operations are tagged `Webhooks`.
+These areas of the session API have a counterpart there; every other one is session API only:
 
-| Area | Operations | On the webhook surface |
-|---|---:|---|
-| Personality Management | 17 | List (names only) |
-| Chat Management | 17 | List threads |
-| Memory Management | 15 | No |
-| MCP Integrations | 13 | No |
-| Chat Messages | 9 | List, get one |
-| User Management | 7 | No |
-| AgentJob Management | 7 | No |
-| Ritual Management | 6 | No |
-| Webhooks | 6 | (the surface itself) |
-| Admin | 5 | No |
-| Billing | 5 | No |
-| Job Management | 5 | Get one |
-| Account Export | 5 | No |
-| File Attachments | 5 | No (metadata is inside messages) |
-| Authentication | 3 | No |
-| Webhook Tokens | 3 | No (session-managed) |
-| System | 2 | No |
-| Model Management | 1 | No |
-| Search | 1 | No |
+| Area | On the webhook surface |
+|---|---|
+| Personality Management | List (names only) |
+| Chat Management | List threads, read a thread's summary |
+| Chat Messages | Post, list, get one |
+| Job Management | Get one |
+
+File attachments have no operation there: a message carries their metadata.
 
 ### The webhook surface today
 

@@ -40,4 +40,4 @@
 
 ## Related documentation
 
-- [Architecture summary](../../../docs/ARCHITECTURE_SUMMARY.md) — background jobs; [`internal/agentjobs/scheduler`](scheduler/_PACKAGE_SUMMARY.md).
+- [Architecture summary](../../../docs/ARCHITECTURE_SUMMARY.md) — background jobs; [`internal/agentjobs/scheduler`](../scheduler/_PACKAGE_SUMMARY.md).

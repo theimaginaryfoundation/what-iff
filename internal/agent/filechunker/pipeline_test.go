@@ -14,6 +14,7 @@ import (
 	"github.com/openai/openai-go/v3"
 	"github.com/openai/openai-go/v3/option"
 	"github.com/stretchr/testify/require"
+	"github.com/theimaginaryfoundation/what-iff/internal/docextract"
 	"github.com/theimaginaryfoundation/what-iff/internal/telemetry"
 	"github.com/theimaginaryfoundation/what-iff/internal/telemetry/telemetrytest"
 	"go.uber.org/zap"
@@ -307,4 +308,16 @@ func TestProcessAndStore_BatchesChunkEmbeddings(t *testing.T) {
 	upload := telemetry.AttrOperation.String(telemetry.FileOpUpload)
 	require.Equal(t, uint64(1), tm.HistogramCount(t, telemetry.FileOperationDuration.Name,
 		upload, telemetry.AttrStage.String(telemetry.FileStageEmbed)), "the embed stage spans all batches")
+}
+
+func TestProcessAndStore_ReportsADocumentItCannotRead(t *testing.T) {
+	p := NewFileChunkPipeline(nil, nil, zap.NewNop())
+	err := p.ProcessAndStore(context.Background(), uuid.New(), []byte("not a zip"), "a.docx", "")
+	require.ErrorIs(t, err, docextract.ErrMalformed)
+}
+
+func TestIndexable(t *testing.T) {
+	for name, want := range map[string]bool{"a.docx": true, "a.xlsx": true, "a.pptx": true, "a.ipynb": true, "a.md": true, "a.doc": false, "a.zip": false} {
+		require.Equal(t, want, Indexable(name, ""), name)
+	}
 }

@@ -82,6 +82,7 @@ A save moves every row that shares the old key and is not `context_only` to the 
 `context_only` rows keep the old object because they record what a reply saw; it is released when nothing references it.
 
 Saving a chunked upload deletes its chunks and re-runs the pipeline, so `find_context` serves the new text.
+Word, Excel, PowerPoint and notebook files are indexed by the text `internal/docextract` reads out of them (what-iff#493); one uploaded before that is indexed when it is next saved, and read on demand until then.
 Saving an image regenerates its thumbnail.
 
 Downloads revalidate: `GET /file-attachment/{id}` and `GET /image-gallery/{id}` send `Cache-Control: private, no-cache` with `content_version` as the ETag, and answer a matching `If-None-Match` with 304 before touching the store.

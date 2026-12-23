@@ -214,7 +214,47 @@ describe('PersonalityDetailPageComponent', () => {
     const request = vi.mocked(personalityService.updatePersonality).mock.lastCall![1];
     expect(request.auto_pin_memories).toBe(true);
     expect(request.name).toBe('Vera Calder');
-    expect(request.scratchpad).toBe('Scratchpad body');
+    expect('scratchpad' in request).toBe(false);
+    expect('system_prompt' in request).toBe(false);
+  });
+
+  it('leaves the prompt and scratchpad out of an expressions toggle and of a prompt save', async () => {
+    fixture.detectChanges();
+
+    fixture.componentInstance.onExpressionsEnabledChanged(false);
+    const toggle = vi.mocked(personalityService.updatePersonality).mock.lastCall![1];
+    expect(toggle.expressions_enabled).toBe(false);
+    expect('scratchpad' in toggle).toBe(false);
+    expect('system_prompt' in toggle).toBe(false);
+
+    await fixture.componentInstance.onSavePrompt({ systemPrompt: 'Updated prompt' });
+    const prompt = vi.mocked(personalityService.updatePersonality).mock.lastCall![1];
+    expect(prompt.system_prompt).toBe('Updated prompt');
+    expect('scratchpad' in prompt).toBe(false);
+  });
+
+  it('Save changes after a toggle does not put back the scratchpad the page loaded', () => {
+    fixture.detectChanges();
+    // An agent added a note since the page loaded; the toggle's response carries it.
+    personalityService.updatePersonality.mockReturnValue(of(makePersonality({ scratchpad: 'Scratchpad body\n\nagent note' })));
+    fixture.componentInstance.onAutoPinMemoriesChange(true);
+    fixture.detectChanges();
+    expect(fixture.componentInstance.editorDraft()?.scratchpad).toBe('Scratchpad body\n\nagent note');
+
+    fixture.componentInstance.setDraftField('name', 'Renamed');
+    fixture.componentInstance.saveEditor();
+
+    const request = vi.mocked(personalityService.updatePersonality).mock.lastCall![1];
+    expect(request.name).toBe('Renamed');
+    expect('scratchpad' in request).toBe(false);
+    expect('system_prompt' in request).toBe(false);
+  });
+
+  it('can clear the scratchpad from Save changes', () => {
+    fixture.detectChanges();
+    fixture.componentInstance.setDraftField('scratchpad', '');
+    fixture.componentInstance.saveEditor();
+    expect(vi.mocked(personalityService.updatePersonality).mock.lastCall![1].scratchpad).toBe('');
   });
 
   it('exports the saved personality as a character card from the header button', () => {

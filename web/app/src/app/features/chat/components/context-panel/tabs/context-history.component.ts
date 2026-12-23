@@ -13,7 +13,7 @@ import {
 } from '@angular/core';
 
 import { TooltipDirective } from '../../../../../shared/ui/tooltip/tooltip.directive';
-import { CONTEXT_GROUPS, ContextHistoryPoint, ContextTurn, contextHistory } from '../../../helpers/context-history.helpers';
+import { CONTEXT_GROUPS, ContextHistoryPoint, ContextTurn, contextHistory, shortTokens } from '../../../helpers/context-history.helpers';
 
 /** Fewer replies than this say nothing the gauge above does not. */
 const MIN_TURNS = 3;
@@ -84,10 +84,10 @@ const MIN_TURNS = 3;
             </p>
             <ul class="readout__groups">
               @for (group of groups; track group.key) {
-                <li [class.readout__none]="p.groups[$index] <= 0">
+                <li [class.readout__none]="p.groups[$index] <= 0" [uiTooltip]="format(p.groups[$index]) + ' tokens. ' + group.hint">
                   <span class="key" [attr.data-group]="group.key"></span>
-                  <span [uiTooltip]="group.hint">{{ group.label }}</span>
-                  <span class="readout__value">{{ format(p.groups[$index]) }}</span>
+                  <span>{{ group.label }}</span>
+                  <span class="readout__value">{{ short(p.groups[$index]) }}</span>
                 </li>
               }
             </ul>
@@ -141,7 +141,8 @@ const MIN_TURNS = 3;
       .history__head {
         align-items: baseline;
         display: flex;
-        gap: 0.5rem;
+        flex-wrap: wrap;
+        gap: 0 0.5rem;
         justify-content: space-between;
       }
       .history__limit {
@@ -257,16 +258,20 @@ const MIN_TURNS = 3;
       .readout__head {
         color: var(--color-text-secondary);
         display: flex;
+        flex-wrap: wrap;
+        gap: 0 0.5rem;
         justify-content: space-between;
         margin: 0;
       }
       .readout__head strong {
         color: var(--color-text-primary);
       }
+      /* Two columns only where the longest label and its count fit side by side. In rem, so
+         a larger text size drops to one column too, instead of running counts into the next label. */
       .readout__groups {
         display: grid;
         gap: 0.125rem 1rem;
-        grid-template-columns: 1fr 1fr;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.5rem), 1fr));
         list-style: none;
         margin: 0;
         padding: 0;
@@ -277,6 +282,7 @@ const MIN_TURNS = 3;
         display: flex;
         gap: 0.375rem;
         min-width: 0;
+        white-space: nowrap;
       }
       .readout__groups .readout__none {
         opacity: 0.6;
@@ -353,6 +359,11 @@ export class ContextHistoryComponent {
 
   format(n: number): string {
     return Math.round(n).toLocaleString();
+  }
+
+  /** A count as the legend shows it: 885, 17.9k, 116k. The row's tooltip has the exact one. */
+  short(n: number): string {
+    return shortTokens(n);
   }
 
   onKey(event: KeyboardEvent): void {
