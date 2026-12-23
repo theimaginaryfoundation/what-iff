@@ -8,9 +8,11 @@ import (
 )
 
 // fireReplyHook tells registered reply hooks (see internal/replyhook) that a reply
-// finished. It runs once the reply is saved and its job is complete, so a hook
-// reads the final message. Hooks run detached on the lifecycle context: they never
-// delay or fail the turn, and they stop on shutdown.
+// finished. It runs as soon as the reply is saved (inference_complete), when its text
+// and files are final. It does not wait for the expression pick and the checkpoint
+// that follow: a checkpoint can take minutes, and a relay would post the reply that
+// much later than the app shows it. Hooks run detached on the lifecycle context:
+// they never delay or fail the turn, and they stop on shutdown.
 func (a *Agent) fireReplyHook(userID uuid.UUID, agentMessage *models.ChatMessage, trigger *models.ChatMessage, job *models.Job, callPath telemetry.CallPath) {
 	if !replyhook.Enabled() || agentMessage == nil {
 		return
