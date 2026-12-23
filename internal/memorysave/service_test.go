@@ -367,3 +367,11 @@ func TestFileUnderEntities_ArchiveCheckFailureSkipsThePage(t *testing.T) {
 	require.Equal(t, []Outcome{{Name: "Dana", Action: ActionSkip, Reason: ReasonWriteFailed}}, got)
 	require.Empty(t, store.pages)
 }
+
+func TestSaveStoresTheDefaultConfidence(t *testing.T) {
+	store := newFakeStore()
+	_, err := newTestService(store).Save(context.Background(), Request{UserID: uuid.New(), Content: "Likes tea", Scope: ScopeUser})
+	require.NoError(t, err)
+	require.Len(t, store.memories, 1)
+	require.InDelta(t, models.DefaultMemoryConfidence, store.memories[0].Confidence, 1e-9)
+}

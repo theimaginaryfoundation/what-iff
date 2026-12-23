@@ -67,6 +67,16 @@ func MemoryConfidenceFromFloat(f float64) MemoryConfidence {
 	}
 }
 
+// HigherConfidence is the better-supported of a stored confidence and a bucketed one. They are
+// compared as buckets, so a value finer than the anchors (0.8) is not rounded up to its own
+// bucket's anchor (0.9). An empty bucket is unknown and changes nothing.
+func HigherConfidence(stored float64, bucket MemoryConfidence) float64 {
+	if bucket != "" && bucket.Float() > MemoryConfidenceFromFloat(stored).Float() {
+		return bucket.Float()
+	}
+	return stored
+}
+
 // ClampConfidence bounds a confidence float to [0,1].
 func ClampConfidence(f float64) float64 {
 	if f < 0 {

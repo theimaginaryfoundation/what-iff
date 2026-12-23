@@ -465,3 +465,82 @@ func TestUndoFoldLive_RefusesASurvivorWithDuplicateEmbeddings(t *testing.T) {
 	require.Equal(t, canonical, foldTestStateIgnoringEmbeddings(t, ds, survivorID).Content, "the fold is still in place")
 	require.Equal(t, entmemory.StatusInactive, foldTestState(t, ds, absorbedID).Status)
 }
+
+// A fold keeps the highest confidence in its group, unless the merge pass lowered it because the
+// members disagree, and undo puts the survivor's own value back either way.
+func TestPersistMemoryMergeGroup_FoldConfidence(t *testing.T) {
+	cases := []struct {
+		name               string
+		survivor, absorbed float64
+		group              models.MemoryConfidence
+		lowered            bool
+		want               float64
+	}{
+		{name: "a surer repeat raises it", survivor: 0.6, absorbed: 0.6, group: models.MemoryConfidenceHigh, want: 0.9},
+		{name: "a less sure repeat does not lower it", survivor: 0.9, absorbed: 0.3, group: models.MemoryConfidenceLow, want: 0.9},
+		{name: "an absorbed memory's higher value is kept", survivor: 0.3, absorbed: 0.9, group: models.MemoryConfidenceMedium, want: 0.9},
+		{name: "a finer value is not rounded up", survivor: 0.8, absorbed: 0.6, group: models.MemoryConfidenceHigh, want: 0.8},
+		{name: "an unknown group confidence changes nothing", survivor: 0.3, absorbed: 0.3, group: "", want: 0.3},
+		{name: "a deliberate downgrade stands", survivor: 0.9, absorbed: 0.6, group: models.MemoryConfidenceLow, lowered: true, want: 0.3},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ds, userID, chatID := newFoldTestDatastore(t)
+			ctx := context.Background()
+			survivorID := insertFoldTestMemory(t, ds, userID, foldTestMemory{content: "Likes tea", confidence: tc.survivor})
+			absorbedID := insertFoldTestMemory(t, ds, userID, foldTestMemory{content: "Drinks tea", confidence: tc.absorbed})
+			group := foldTestGroup("Likes tea")
+			group.Confidence, group.ConfidenceLowered = tc.group, tc.lowered
+
+			_, err := ds.PersistMemoryMergeGroup(ctx, userID, chatID, group, 2, &survivorID, []uuid.UUID{absorbedID}, nil, uuid.Nil, nil, nil)
+			require.NoError(t, err)
+			require.InDelta(t, tc.want, foldTestState(t, ds, survivorID).Confidence, 1e-9)
+
+			_, err = ds.UndoMemoryMergeEvent(ctx, userID, foldTestEvent(t, ds, userID, survivorID).ID)
+			require.NoError(t, err)
+			require.InDelta(t, tc.survivor, foldTestState(t, ds, survivorID).Confidence, 1e-9)
+			require.InDelta(t, tc.absorbed, foldTestState(t, ds, absorbedID).Confidence, 1e-9)
+		})
+	}
+}
+
+// Undoing a fold recorded while saves stored 0 must not bring the 0 back.
+func TestUndoFoldLive_DoesNotRestoreAnUnsetConfidence(t *testing.T) {
+	ds, userID, chatID := newFoldTestDatastore(t)
+	ctx := context.Background()
+	survivorID := insertFoldTestMemory(t, ds, userID, foldTestMemory{content: "Likes tea", confidence: 0})
+
+	_, err := ds.PersistMemoryMergeGroup(ctx, userID, chatID, foldTestGroup("Likes tea"), 2, &survivorID, nil, nil, uuid.Nil, nil, nil)
+	require.NoError(t, err)
+	event := foldTestEvent(t, ds, userID, survivorID)
+	require.Zero(t, event.Snapshot.PriorConfidence)
+	_, err = ds.UndoMemoryMergeEvent(ctx, userID, event.ID)
+	require.NoError(t, err)
+	require.InDelta(t, models.DefaultMemoryConfidence, foldTestState(t, ds, survivorID).Confidence, 1e-9)
+}
+
+func TestCreateMemory_UnsetConfidenceIsTheDefault(t *testing.T) {
+	ds, userID, _ := newFoldTestDatastore(t)
+	for given, want := range map[float64]float64{0: models.DefaultMemoryConfidence, 0.3: 0.3, 0.9: 0.9} {
+		mem, err := ds.CreateMemory(context.Background(), userID, models.Memory{Content: "Likes tea", Scope: "User", Confidence: given}, nil, uuid.Nil)
+		require.NoError(t, err)
+		require.InDelta(t, want, mem.Confidence, 1e-9)
+	}
+}
+
+// A patch that does not name a confidence leaves the stored value alone, not rounded to a bucket.
+func TestUpdateMemory_ConfidenceChangesOnlyWhenPatched(t *testing.T) {
+	ds, userID, _ := newFoldTestDatastore(t)
+	ctx := context.Background()
+	id := insertFoldTestMemory(t, ds, userID, foldTestMemory{content: "Likes tea", confidence: 0.75})
+
+	starred := true
+	mem, err := ds.UpdateMemory(ctx, userID, id, models.MemoryPatch{Starred: &starred})
+	require.NoError(t, err)
+	require.InDelta(t, 0.75, mem.Confidence, 1e-9)
+
+	low := models.MemoryConfidenceLow
+	mem, err = ds.UpdateMemory(ctx, userID, id, models.MemoryPatch{Confidence: &low})
+	require.NoError(t, err)
+	require.InDelta(t, 0.3, mem.Confidence, 1e-9)
+}

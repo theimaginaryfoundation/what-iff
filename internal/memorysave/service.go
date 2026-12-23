@@ -112,9 +112,12 @@ func (s *Service) Save(ctx context.Context, req Request) (Result, error) {
 		return Result{}, fmt.Errorf("failed to create memory embedding: %w", err)
 	}
 	mem, err := s.store.CreateMemory(ctx, req.UserID, models.Memory{
-		ChatID:         req.ChatID,
-		Content:        content,
-		Scope:          req.Scope,
+		ChatID:  req.ChatID,
+		Content: content,
+		Scope:   req.Scope,
+		// The saver is not asked how sure it is, so this is the "unknown" anchor. Saving on
+		// purpose shows the fact matters, not that it is certain.
+		Confidence:     models.DefaultMemoryConfidence,
 		Provenance:     req.Origin.Provenance.OrDefault(),
 		SourceSpeaker:  req.Origin.SpeakerPtr(),
 		SourcePlatform: req.Origin.PlatformPtr(),

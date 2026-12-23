@@ -170,10 +170,10 @@ func (d *Datastore) PersistMemoryMergeGroup(
 		extract := memoryutil.CollapsedExtractedMemory{
 			Content:             group.CanonicalContent,
 			Scope:               group.Scope,
-			Confidence:          confidence,
+			Confidence:          group.Confidence, // empty is unknown: the stored values decide
 			BatchDuplicateCount: foldedIn,
 		}
-		otherOrigins, err := absorbedMemoryOriginsTx(ctx, tx, userID, existing.ID, absorbMemoryIDs)
+		otherOrigins, absorbedConfidence, err := absorbedMemoryTraitsTx(ctx, tx, userID, existing.ID, absorbMemoryIDs)
 		if err != nil {
 			_ = tx.Rollback()
 			return nil, err
@@ -193,6 +193,8 @@ func (d *Datastore) PersistMemoryMergeGroup(
 			canonicalEmbedding: embeddingVector,
 			absorbed:           absorbed,
 			otherOrigins:       otherOrigins,
+			absorbedConfidence: absorbedConfidence,
+			confidenceLowered:  group.ConfidenceLowered,
 		})
 		if foldErr != nil {
 			_ = tx.Rollback()
@@ -431,6 +433,11 @@ type foldLiveOptions struct {
 	// otherOrigins are the origins of the group's other members (absorbed and new); the survivor
 	// is external when any of them is.
 	otherOrigins []models.MemoryOrigin
+	// absorbedConfidence is the highest stored confidence among the absorbed memories.
+	absorbedConfidence float64
+	// confidenceLowered says extract.Confidence is a deliberate downgrade
+	// (models.MemoryMergeGroupProposal.ConfidenceLowered).
+	confidenceLowered bool
 }
 
 // survivorRewriteDecision is the outcome of decideSurvivorRewrite; non-rewrite values double as
@@ -485,11 +492,12 @@ func (d *Datastore) foldIntoLiveMemory(
 		priorChain = &copyMeta
 	}
 
-	// Reconcile the incoming (bucketed -> float) confidence with the survivor's stored value.
-	// Behaviour-preserving: keep the lower of the two (conservative on a fold).
-	mergedConfidence := extract.Confidence.Float()
-	if priorConfidence < mergedConfidence {
-		mergedConfidence = priorConfidence
+	// Repetition is corroboration, so the survivor keeps the highest confidence in its group. Only
+	// a merge pass that found the members disagreeing lowers it.
+	highest := max(priorConfidence, models.ClampConfidence(opts.absorbedConfidence))
+	mergedConfidence := models.HigherConfidence(highest, extract.Confidence)
+	if opts.confidenceLowered {
+		mergedConfidence = min(highest, extract.Confidence.Float())
 	}
 
 	// duplicate_count is the confidence signal (how many times this fact has been observed), so
@@ -675,11 +683,12 @@ func sameString(a, b *string) bool {
 	return *a == *b
 }
 
-// absorbedMemoryOriginsTx returns the origin (provenance and speaker) of each memory a fold is
-// about to absorb: the user's own rows in ids, never the survivor.
-func absorbedMemoryOriginsTx(ctx context.Context, tx *ent.Tx, userID, survivorID uuid.UUID, ids []uuid.UUID) ([]models.MemoryOrigin, error) {
+// absorbedMemoryTraitsTx returns what the survivor takes from the memories a fold is about to
+// absorb: the origin (provenance and speaker) of each, and the highest confidence among them. It
+// reads the user's own rows in ids, never the survivor.
+func absorbedMemoryTraitsTx(ctx context.Context, tx *ent.Tx, userID, survivorID uuid.UUID, ids []uuid.UUID) (origins []models.MemoryOrigin, confidence float64, err error) {
 	if len(ids) == 0 {
-		return nil, nil
+		return nil, 0, nil
 	}
 	rows, err := tx.Memory.Query().
 		Where(
@@ -687,16 +696,17 @@ func absorbedMemoryOriginsTx(ctx context.Context, tx *ent.Tx, userID, survivorID
 			memory.IDNEQ(survivorID),
 			memory.HasOwnerWith(user.ID(userID)),
 		).
-		Select(memory.FieldProvenance, memory.FieldSourceSpeaker, memory.FieldSourcePlatform).
+		Select(memory.FieldProvenance, memory.FieldSourceSpeaker, memory.FieldSourcePlatform, memory.FieldConfidence).
 		All(ctx)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
-	origins := make([]models.MemoryOrigin, 0, len(rows))
+	origins = make([]models.MemoryOrigin, 0, len(rows))
 	for _, row := range rows {
+		confidence = max(confidence, row.Confidence)
 		origins = append(origins, models.OriginFrom(models.MemoryProvenance(row.Provenance), row.SourceSpeaker, row.SourcePlatform))
 	}
-	return origins, nil
+	return origins, confidence, nil
 }
 
 // retireAbsorbedMemoriesTx sets the memories a fold absorbs to inactive and returns each one's
@@ -1110,10 +1120,17 @@ func (d *Datastore) undoFoldLiveMerge(ctx context.Context, tx *ent.Tx, userID uu
 		return err
 	}
 
+	// A 0 was recorded while saves left confidence unset (database.BackfillMemoryConfidence); do
+	// not bring it back.
+	priorConfidence := snap.PriorConfidence
+	if priorConfidence == 0 {
+		priorConfidence = models.DefaultMemoryConfidence
+	}
+
 	now := time.Now().UTC()
 	update := tx.Memory.UpdateOneID(entMemory.ID).
 		SetUpdatedAt(now).
-		SetConfidence(snap.PriorConfidence)
+		SetConfidence(priorConfidence)
 
 	// Put the survivor's provenance, speaker and platform back, unless the user re-labelled the
 	// memory since.
