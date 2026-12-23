@@ -174,6 +174,8 @@ Curious what went into a reply? Hover over any of your personality's replies (on
 ![The Context tab showing Turn context: 14,820 of 30,000 tokens, 49 percent full, broken down into Tool definitions, History, System prompt, Memories, Checkpoint summary, Scratchpad and Your message](images/memory-and-context/context-xray@2x.png)
 *The Turn context view breaks a reply's briefing down, piece by piece.*
 
+Once a thread has a few replies, a small chart under the total shows how the briefing grew from one reply to the next. Each column is a reply, colored by where its context came from. Point at one to read its numbers, or select it to see that reply's full breakdown. A dot under a column means older turns were folded into the summary just before it, which is why the columns drop there. It covers up to 40 of the replies loaded in the thread, so scrolling back to load older messages adds more. On a phone, swipe the chart sideways to see them all.
+
 For the deeper, more technical tour of this view, see [How Context Works](how-context-works.md).
 
 ## <a id="tips"></a>Tips and Tricks
