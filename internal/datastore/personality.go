@@ -22,12 +22,9 @@ const maxScratchpadHistoryEntries = 10
 
 var preferredPersonalityCoverExpressionKeys = []string{"default", "neutral", "happy", "content"}
 
-// buildScratchpadHistory returns the history to store when next replaces current: current goes in
-// front, unless it is empty or next is the same text. Saving an unchanged scratchpad must not push
-// a real earlier version out of the ten entries.
-func buildScratchpadHistory(current, next string, history []string) []string {
+func buildScratchpadHistory(current string, history []string) []string {
 	result := append([]string(nil), history...)
-	if current != "" && current != next {
+	if current != "" {
 		result = append([]string{current}, result...)
 	}
 
@@ -602,9 +599,9 @@ func (d *Datastore) UpdatePersonality(ctx context.Context, userID uuid.UUID, per
 
 // applyPersonalityPut sets everything a personality PUT replaces, for both update paths
 // (UpdatePersonality and UpdatePersonalityWithPromptHistory), so the two cannot drift: the
-// editable fields, the prompt and the scratchpad with its history (each unless the model says to
-// keep it), the turn settings and context depth (nil clears; the handler keeps a stored value the
-// client omitted), the accent colour, the thumbnail and the cover image.
+// editable fields, the prompt and the scratchpad (each unless the model says to keep it), the turn
+// settings and context depth (nil clears; the handler keeps a stored value the client omitted), the
+// accent colour, the thumbnail and the cover image.
 func applyPersonalityPut(update *ent.PersonalityUpdateOne, current *ent.Personality, personalityModel models.Personality) *ent.PersonalityUpdateOne {
 	if !personalityModel.KeepSystemPrompt {
 		update = update.SetSystemPrompt(personalityModel.SystemPrompt)
@@ -612,7 +609,7 @@ func applyPersonalityPut(update *ent.PersonalityUpdateOne, current *ent.Personal
 	if !personalityModel.KeepScratchpad {
 		update = update.
 			SetScratchpad(personalityModel.Scratchpad).
-			SetScratchpadHistory(buildScratchpadHistory(current.Scratchpad, personalityModel.Scratchpad, current.ScratchpadHistory))
+			SetScratchpadHistory(buildScratchpadHistory(current.Scratchpad, current.ScratchpadHistory))
 	}
 	update = update.
 		SetName(personalityModel.Name).
@@ -693,7 +690,7 @@ func (d *Datastore) UpdatePersonalityScratchpad(ctx context.Context, userID uuid
 		return nil, err
 	}
 
-	history := buildScratchpadHistory(currentPersonality.Scratchpad, personalityModel.Scratchpad, currentPersonality.ScratchpadHistory)
+	history := buildScratchpadHistory(currentPersonality.Scratchpad, currentPersonality.ScratchpadHistory)
 
 	entPersonality, err := tx.Personality.UpdateOneID(personalityModel.ID).
 		SetScratchpad(personalityModel.Scratchpad).

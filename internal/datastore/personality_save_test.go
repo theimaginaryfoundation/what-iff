@@ -2,7 +2,6 @@ package datastore
 
 import (
 	"context"
-	"fmt"
 	"testing"
 
 	"github.com/google/uuid"
@@ -37,22 +36,8 @@ func TestCreatePersonality_WritesEverySetting(t *testing.T) {
 	require.Equal(t, "auto", row.ImageStyle, "no style means the schema default")
 }
 
-func TestBuildScratchpadHistory(t *testing.T) {
-	full := make([]string, maxScratchpadHistoryEntries)
-	for i := range full {
-		full[i] = fmt.Sprintf("v%d", i)
-	}
-	require.Equal(t, []string{"old", "older"}, buildScratchpadHistory("old", "new", []string{"older"}))
-	require.Equal(t, []string{"old"}, buildScratchpadHistory("old", "", nil), "clearing keeps the cleared text")
-	require.Equal(t, full, buildScratchpadHistory("same", "same", full), "an unchanged save pushes nothing out")
-	require.Equal(t, []string{}, buildScratchpadHistory("", "new", nil), "an empty version isn't history")
-	pushed := buildScratchpadHistory("old", "new", full)
-	require.Len(t, pushed, maxScratchpadHistoryEntries)
-	require.Equal(t, "old", pushed[0])
-}
-
-// Both update paths: a save that keeps the prompt and scratchpad leaves whatever is stored now, one
-// that sends them replaces them, and history only grows when the scratchpad really changed.
+// Both update paths: a save that keeps the prompt and scratchpad leaves whatever is stored now, and
+// one that sends them replaces them. Only a prompt that differs is recorded as a prompt change.
 func TestUpdatePersonality_PromptAndScratchpad(t *testing.T) {
 	type updateFn func(context.Context, uuid.UUID, models.Personality) (*models.Personality, error)
 	paths := map[string]func(*Datastore) updateFn{
@@ -81,36 +66,24 @@ func TestUpdatePersonality_PromptAndScratchpad(t *testing.T) {
 			require.Equal(t, "agent note", out.Scratchpad)
 			require.Equal(t, "prompt", out.SystemPrompt)
 			require.Equal(t, "Vix", stored().Name, "the rest is saved")
-			require.Empty(t, stored().ScratchpadHistory)
-			changes, err := ds.ListPersonalityPromptChanges(ctx, userID, id)
-			require.NoError(t, err)
-			require.Empty(t, changes, "a kept prompt is not a prompt change")
+			promptChanges := func() int {
+				changes, err := ds.ListPersonalityPromptChanges(ctx, userID, id)
+				require.NoError(t, err)
+				return len(changes)
+			}
+			require.Zero(t, promptChanges(), "a kept prompt is not a prompt change")
 
 			// An older client sends everything back unchanged.
 			full := models.Personality{ID: id, Name: "Vix", SystemPrompt: "prompt", Scratchpad: "agent note"}
 			_, err = update(ctx, userID, full)
 			require.NoError(t, err)
-			require.Empty(t, stored().ScratchpadHistory)
+			require.Zero(t, promptChanges(), "neither is the same prompt sent back")
 
 			full.SystemPrompt, full.Scratchpad = "new prompt", ""
 			_, err = update(ctx, userID, full)
 			require.NoError(t, err)
 			require.Equal(t, "new prompt", stored().SystemPrompt)
 			require.Empty(t, stored().Scratchpad, "an empty scratchpad still clears it")
-			require.Equal(t, []string{"agent note"}, stored().ScratchpadHistory)
 		})
 	}
-}
-
-func TestUpdatePersonalityScratchpad_UnchangedLeavesHistoryAlone(t *testing.T) {
-	ctx := context.Background()
-	ds, userID, id := newScratchpadTestPersonality(t)
-	for _, text := range []string{"one", "two", "two"} {
-		_, err := ds.UpdatePersonalityScratchpad(ctx, userID, models.Personality{ID: id, Scratchpad: text})
-		require.NoError(t, err)
-	}
-	p, err := ds.RewritePersonalityScratchpad(ctx, userID, id, "two", "two")
-	require.NoError(t, err)
-	require.Equal(t, "two", p.Scratchpad)
-	require.Equal(t, []string{"one"}, p.ScratchpadHistory)
 }
