@@ -1,3 +1,9 @@
+@if (stale()) {
+  <div class="checkpoint__note" role="alert">
+    <span>This could not be refreshed, so anything undone since may not show.</span>
+    <ui-button size="xs" variant="secondary" (activate)="load()">Try again</ui-button>
+  </div>
+}
 @switch (state().kind) {
   @case ("loading") {
     <p class="checkpoint__status" role="status">Loading what this checkpoint did…</p>
@@ -16,7 +22,7 @@
       <div class="checkpoint__note">
         <span>{{ note.text }}</span>
         @if (note.running) {
-          <ui-button size="xs" variant="secondary" (activate)="load()">Check again</ui-button>
+          <ui-button size="xs" variant="secondary" [loading]="refreshing()" (activate)="load()">Check again</ui-button>
         }
       </div>
     }

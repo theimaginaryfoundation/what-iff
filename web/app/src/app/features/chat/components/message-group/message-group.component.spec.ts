@@ -4,7 +4,7 @@ import { provideZonelessChangeDetection, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { provideMarkdown } from 'ngx-markdown';
-import { of } from 'rxjs';
+import { NEVER, of } from 'rxjs';
 
 import { ChatMessage } from '../../../../core/models/message.model';
 import { ProviderKeysService } from '../../../../core/services/provider-keys.service';
@@ -122,7 +122,7 @@ describe('MessageGroupComponent checkpoint marker', () => {
     expect((await render(null)).querySelector('.message-group__checkpoint')).toBeNull();
   });
 
-  it('loads the details on first open only, and hides them on close', async () => {
+  it('loads the details on opening, hides them on close, and keeps them while it looks again on reopening', async () => {
     const host = await render('2026-10-30T12:01:00Z');
     const pill = host.querySelector<HTMLButtonElement>('.message-group__checkpoint-pill')!;
     expect(pill.textContent!.trim()).toBe('Scratchpad & summary updated');
@@ -142,9 +142,14 @@ describe('MessageGroupComponent checkpoint marker', () => {
     pill.click();
     await fixture.whenStable();
     expect(panel.hidden).toBe(true);
+    expect(list).toHaveBeenCalledTimes(1);
+
+    const shown = panel.textContent;
+    list.mockReturnValue(NEVER);
     pill.click();
     await fixture.whenStable();
     expect(panel.hidden).toBe(false);
-    expect(list).toHaveBeenCalledTimes(1);
+    expect(list).toHaveBeenCalledTimes(2);
+    expect(panel.textContent).toBe(shown);
   });
 });

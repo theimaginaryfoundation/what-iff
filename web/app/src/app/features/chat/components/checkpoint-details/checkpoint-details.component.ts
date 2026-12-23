@@ -19,7 +19,8 @@ const MEMORY_LIMIT = 5;
 /**
  * What one checkpoint did, under its marker in the chat: the memories it saved and merged, what it
  * changed in the summary and scratchpad, and its extraction log. Loads its record when created, so
- * the chat creates it only once the marker is opened. Read-only; restoring an earlier version is on
+ * the chat creates it only once the marker is opened, and calls load() when it is opened again: a
+ * change may have been undone since, in another tab for one. Read-only; restoring an earlier version is on
  * the compaction log page it links to.
  */
 @Component({
@@ -30,7 +31,7 @@ const MEMORY_LIMIT = 5;
   styleUrl: './checkpoint-details.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
   // The thread is a live region; reading a whole checkpoint aloud on opening it would be far too much.
-  host: { role: 'group', 'aria-label': 'What this checkpoint did', 'aria-live': 'off' },
+  host: { role: 'group', 'aria-label': 'What this checkpoint did', 'aria-live': 'off', '[attr.aria-busy]': 'refreshing() || null' },
 })
 export class CheckpointDetailsComponent {
   private readonly memories = inject(MemoryService);
@@ -41,6 +42,10 @@ export class CheckpointDetailsComponent {
   readonly messageId = input.required<string>();
 
   readonly state = signal<State>({ kind: 'loading' });
+  /** Loading again with the last answer still on screen. */
+  readonly refreshing = signal(false);
+  /** The last answer is still on screen because loading it again failed. */
+  readonly stale = signal(false);
   readonly event = computed(() => {
     const state = this.state();
     return state.kind === 'ready' ? state.event : null;
@@ -62,20 +67,32 @@ export class CheckpointDetailsComponent {
     effect(onCleanup => {
       this.chatId();
       this.messageId();
-      untracked(() => this.load());
+      untracked(() => {
+        this.state.set({ kind: 'loading' }); // another message's record is no use while waiting
+        this.load();
+      });
       onCleanup(() => this.request?.unsubscribe());
     });
   }
 
+  /** Loads the record. One already shown stays until the answer comes, so the thread does not jump. */
   load(): void {
     this.request?.unsubscribe();
-    this.state.set({ kind: 'loading' });
+    const shown = this.state().kind === 'ready' || this.state().kind === 'missing';
+    if (!shown) this.state.set({ kind: 'loading' });
+    this.refreshing.set(shown);
+    this.stale.set(false);
     this.request = this.memories.listCompactionEvents(1, 1, { chat_id: this.chatId(), assistant_message_id: this.messageId() }).subscribe({
       next: page => {
         const event = page.results?.[0];
+        this.refreshing.set(false);
         this.state.set(event ? { kind: 'ready', event } : { kind: 'missing' });
       },
-      error: () => this.state.set({ kind: 'error' }),
+      error: () => {
+        this.refreshing.set(false);
+        if (shown) this.stale.set(true);
+        else this.state.set({ kind: 'error' });
+      },
     });
   }
 

@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, computed, inject, input, output, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, input, output, signal, viewChild } from '@angular/core';
 
 import { ChatMessage } from '../../../../core/models/message.model';
 import { ProviderKeysService } from '../../../../core/services/provider-keys.service';
@@ -259,31 +259,27 @@ let nextCheckpointPanelId = 0;
 
       .message-group__checkpoint-pill {
         align-items: center;
-        background: var(--color-surface-muted);
-        border: 1px solid var(--color-border-base);
-        border-radius: 999px;
+        border-radius: 0.25rem;
         color: var(--color-text-muted);
         cursor: pointer;
         display: inline-flex;
-        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', 'Courier New', monospace;
         font-size: 0.6875rem;
-        gap: 0.4375rem;
-        padding: 0.25rem 0.625rem;
+        gap: 0.375rem;
+        line-height: 1rem;
         position: relative;
         text-align: center;
         white-space: nowrap;
       }
 
-      /* A comfortable touch target without making the divider taller, which would move the thread. */
+      /* A 44px touch target around one line of text, without making the divider taller. */
       .message-group__checkpoint-pill::after {
         content: '';
-        inset: -0.625rem 0;
+        inset: -0.875rem -0.5rem;
         position: absolute;
       }
 
       .message-group__checkpoint-pill:hover,
       .message-group__checkpoint-pill[aria-expanded='true'] {
-        border-color: var(--color-text-muted);
         color: var(--color-text-primary);
       }
 
@@ -296,9 +292,9 @@ let nextCheckpointPanelId = 0;
         border-bottom: 1.5px solid currentcolor;
         border-right: 1.5px solid currentcolor;
         flex: 0 0 auto;
-        height: 0.375rem;
+        height: 0.3125rem;
         transform: translateY(-25%) rotate(45deg);
-        width: 0.375rem;
+        width: 0.3125rem;
       }
 
       .message-group__checkpoint-chevron--open {
@@ -392,11 +388,14 @@ export class MessageGroupComponent {
 
   readonly checkpointPanelId = `checkpoint-details-${++nextCheckpointPanelId}`;
   readonly checkpointOpen = signal(false);
-  /** Set on first open and kept, so closing hides the details instead of loading them again next time. */
+  /** Set on first open and kept: closing only hides the details, so reopening has them at once. */
   readonly checkpointLoaded = signal(false);
+  private readonly checkpointDetails = viewChild(CheckpointDetailsComponent);
 
   toggleCheckpoint(): void {
     this.checkpointLoaded.set(true);
+    // Reopened: what it did may have been undone since. The first time, the details load themselves.
+    if (!this.checkpointOpen()) this.checkpointDetails()?.load();
     this.checkpointOpen.update(open => !open);
   }
 

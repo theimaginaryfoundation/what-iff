@@ -101,6 +101,49 @@ describe('CheckpointDetailsComponent', () => {
     expect(text()).toContain('Memory number 0');
   });
 
+  it('keeps the record on screen while loading it again, then shows what was undone since', async () => {
+    const again = new Subject<PaginatedCompactionEventResponse>();
+    list.mockReturnValueOnce(of(page(full))).mockReturnValueOnce(again);
+    await render();
+    fixture.componentInstance.load();
+    await fixture.whenStable();
+    expect(text()).toContain('Memory number 0');
+    expect(text()).not.toContain('Loading');
+    expect(fixture.nativeElement.getAttribute('aria-busy')).toBe('true');
+
+    const merge = { id: 'm', survivor_memory_id: 's', merge_type: 'fold_live' as const, content: 'Joined', duplicates_folded: 1 };
+    again.next(page({ ...full, merge_events: [{ ...merge, created_at: at, updated_at: at, reverted_at: at }] }));
+    await fixture.whenStable();
+    button('Show 2 more').click();
+    await fixture.whenStable();
+    expect(text()).toContain('Undone');
+    expect(fixture.nativeElement.hasAttribute('aria-busy')).toBe(false);
+  });
+
+  it('says a record on screen may be out of date when loading it again fails', async () => {
+    list
+      .mockReturnValueOnce(of(page(full)))
+      .mockReturnValueOnce(throwError(() => new Error('offline')))
+      .mockReturnValueOnce(of(page(full)));
+    await render();
+    fixture.componentInstance.load();
+    await fixture.whenStable();
+    expect(text()).toContain('Memory number 0');
+    expect(fixture.nativeElement.querySelector('[role="alert"]').textContent).toContain('could not be refreshed');
+    button('Try again').click();
+    await fixture.whenStable();
+    expect(fixture.nativeElement.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it('does not show another message its predecessor while loading', async () => {
+    list.mockReturnValueOnce(of(page(full))).mockReturnValueOnce(new Subject());
+    await render();
+    fixture.componentRef.setInput('messageId', 'msg-2');
+    await fixture.whenStable();
+    expect(text()).toContain('Loading');
+    expect(text()).not.toContain('Memory number 0');
+  });
+
   it('says when a checkpoint has no record, and links to the thread log instead', async () => {
     list.mockReturnValue(of(page()));
     await render();
