@@ -103,6 +103,7 @@ For the full view, open **Memories** from the Config side of the sidebar, or sel
 *The Memory Manager: every memory, with its reach and how confident your personality is about it.*
 
 - **Archive** takes a memory out of use without deleting it. Archived memories are never used in replies.
+- **Star** a memory to keep it as it is. Your personality can't reword or archive a starred memory, and combining similar memories never removes one: the others are folded into it. You can still edit, archive or delete it yourself.
 - **Merge history** shows where similar memories were combined, with **Undo** if it got it wrong.
 - A **3×**-style tag means the same fact came up several times, so your personality is surer of it.
 
