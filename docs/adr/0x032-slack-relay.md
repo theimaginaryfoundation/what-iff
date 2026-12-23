@@ -93,7 +93,7 @@ As for Discord and Buzz, persona and thread are plain UUID columns, and the stor
   Anyone else in the thread mentions the persona.
   Slack has no reply to a single message inside a thread, so "someone it answered there" stands in for Buzz's direct-reply rule.
 - Only something someone wrote counts (no subtype, `thread_broadcast`, `file_share`, or an app's `bot_message`); edits, deletes, joins and other subtypes are ignored, and so is anything older than its binding.
-- Never answered: the persona's own messages (its bot user or bot id), integration posts with no user behind them (`bot_message` without a bot user, as from incoming webhooks), and, unless the binding has `answer_agents`, other apps' bots (a message carrying a `bot_id`).
+- Never answered: the persona's own messages (its bot user or bot id), messages sent through the persona's app under a person's name (its app id, or the "Sent on …'s behalf with @persona" footer Slack adds, whose tag is not a mention), integration posts with no user behind them (`bot_message` without a bot user, as from incoming webhooks), and, unless the binding has `answer_agents`, other apps' bots (a message carrying a `bot_id`).
   With `answer_agents`, bots are answered behind the loop guard of ADR 0x031, with the depth persisted on the link rows.
 - The message is saved as a user message in the relay thread as `alice (Slack, #general): text`.
   Slack's markup is turned into plain text: the persona's own mention is removed, other `<@U…>` mentions become `@name`, `<#C…|name>` becomes `#name`, `<!here>` becomes `@here`, links become `label (url)`, and `&amp;`, `&lt;`, `&gt;` are unescaped.

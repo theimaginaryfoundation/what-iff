@@ -153,6 +153,7 @@ export class ChatService {
       if (filters.personality_id) params['personality_id'] = filters.personality_id;
       if (filters.is_favorite !== undefined) params['is_favorite'] = String(filters.is_favorite);
       if (filters.archived !== undefined) params['archived'] = String(filters.archived);
+      if (filters.has_messages !== undefined) params['has_messages'] = String(filters.has_messages);
       if (filters.min_date) params['min_date'] = filters.min_date;
       if (filters.max_date) params['max_date'] = filters.max_date;
       if (filters.source) params['source'] = filters.source;

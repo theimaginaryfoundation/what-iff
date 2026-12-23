@@ -61,6 +61,8 @@ Files work a little differently: any personality can *read* an agent file, but o
 
 When your personality saves a memory about a particular person, place or thing, it also files that fact on the subject's page. Say "remember that Dana just moved to Lisbon" and you get a memory *and* a new line on Dana's page, which is created if it doesn't exist yet. One memory can be filed under up to three subjects, and a memory that links names like `[[Dana Lee]]` is filed on those pages too. The memory step on the reply tells you which pages were created, added to, left alone, or skipped and why.
 
+The same happens at [checkpoints](memory-and-context.md#checkpoints), when your personality picks out lasting facts on its own: each new memory goes on the pages of the people, places and things it's about, and a page is created if there isn't one. To see which pages a checkpoint touched, open **Memories** > **Compaction log** and look at the checkpoint's **Extraction log**.
+
 Pages link to each other as they grow. When a new line on a page names another person, place or project that already has a page (or one that is being filed in the same step), the first mention is turned into a `[[link]]` for you. A page never links to itself, names it already links aren't linked again, and a line gets at most four links, so pages stay readable. Your memory keeps its original wording; only the line on the page gets the links.
 
 Some memories never go on a page:
@@ -68,6 +70,7 @@ Some memories never go on a page:
 - **Pages you edited last are left alone.** If you were the last to change a page, saving a memory won't touch it. Your wording wins.
 - **Very long pages are skipped.** Past about 5,000 characters, the fact isn't added, and your personality is asked to tidy the page up first.
 - **Thread memories and sandboxed threads** don't file onto pages, and neither do messages from people in chat apps like Discord.
+- **Pages your personality deleted** aren't made again by a checkpoint while they're in the [archive](#archived). Your personality can still start the page again itself, by saving a memory about the subject in a thread.
 - **Diary-style notes** ("Today we…", "This session…") stay memories only, because pages are for facts that will still be true next week.
 
 ## <a id="tools"></a>The Four Tools
@@ -115,7 +118,7 @@ Open **Memories** from the Config side of the sidebar (or select **Manage all me
 - **Personality** filters to one personality's pages, or to **Global (every personality)** for the shared ones.
 - Select a `[[link]]` inside a page to search for the page it points to.
 - **Edit** opens the page's text. A counter shows how close you are to the 5,000-character limit; select **Save** when you're done.
-- **Delete** asks "Delete this entity?" and then removes the page for good. Unlike your personality's deletes, *yours* aren't archived.
+- **Delete** asks "Delete this entity?" and then removes the page for good. Unlike your personality's deletes, *yours* aren't archived. If the subject comes up again, a new memory about it can start a new page.
 
 ![The Entities tab of the Memories page: a search box, Personality and Show filters, and cards for several entities with linked names in their text and Edit and Delete buttons](images/agent-files-and-entities/entities-tab@2x.png)
 *Every entity your personalities keep, in Memories > Entities.*

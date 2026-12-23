@@ -1,6 +1,7 @@
 package memoryutil
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
@@ -20,6 +21,9 @@ type CollapsedExtractedMemory struct {
 	// is a relay thread.
 	Provenance models.MemoryProvenance
 	Platform   string
+	// About names the subjects whose entity pages the fact goes on: every collapsed duplicate's,
+	// in order.
+	About []string
 }
 
 // Origin is the provenance, speaker and platform a new row from this extraction is created with.
@@ -62,11 +66,13 @@ func CollapseExtractedMemories(mems []models.ExtractedMemory) []CollapsedExtract
 				Confidence:          item.Confidence,
 				BatchDuplicateCount: 1,
 				Speaker:             item.Speaker,
+				About:               slices.Clone(item.About),
 			}
 			order = append(order, key)
 			continue
 		}
 		existing.BatchDuplicateCount++
+		existing.About = append(existing.About, item.About...)
 		if !strings.EqualFold(existing.Speaker, item.Speaker) {
 			existing.Speaker = "" // duplicates from different speakers: no one speaker stands for it
 		}
