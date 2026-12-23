@@ -139,4 +139,18 @@ func TestAgentJobTools_AScheduledRunCannotStartAJobRightAway(t *testing.T) {
 	require.Empty(t, errText, "a chat turn may")
 	errText, _ = f.turn(t, uuid.MustParse(first))("create_agent_job", createJobArgs)
 	require.Contains(t, errText, "minimum recurring interval is 5 minutes")
+
+	// Nor resume a paused recurring job whose next time is that close.
+	paused := func(next time.Time) string {
+		cron := fmt.Sprintf("0 %d %d * * ?", next.Minute(), next.Hour())
+		job, err := f.a.ds.CreateAgentJob(f.ctx, f.chat.UserID, models.AgentJob{Prompt: "p", ScheduleInput: "daily", Schedule: &cron,
+			ScheduleType: models.AgentJobScheduleTypeCron, Timezone: "UTC", Status: models.AgentJobStatusPaused})
+		require.NoError(t, err)
+		return fmt.Sprintf(`{"job_id":%q,"status":"active"}`, job.ID)
+	}
+	now := time.Now().UTC()
+	errText, _ = f.turn(t, uuid.MustParse(first))("update_agent_job", paused(now.Add(2*time.Minute)))
+	require.Contains(t, errText, "minimum recurring interval is 5 minutes")
+	errText, _ = f.turn(t, uuid.MustParse(first))("update_agent_job", paused(now.Add(2*time.Hour)))
+	require.Empty(t, errText)
 }

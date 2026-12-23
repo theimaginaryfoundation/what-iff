@@ -36,8 +36,9 @@ type AgentJobTurn struct {
 	*Datastore
 	maxActive int
 	runJobID  uuid.UUID
-	// startedAt is the turn's first use of its jobs, to the minute: "in 5 minutes" is worked out a
-	// moment before it is saved, and may be rounded.
+	nextRun   NextRunFunc
+	// startedAt is the turn's first use of its jobs, to the second: run times are worked out in whole
+	// seconds, so "in 5 minutes" may land a fraction of one early.
 	startedAt time.Time
 
 	// mu is held for a whole write, so two writes of one turn cannot both be its run's first.
@@ -49,11 +50,15 @@ type AgentJobTurn struct {
 	startedJobID uuid.UUID
 }
 
+// NextRunFunc is an active recurring job's next run after the given time: schedule.NextRunAt, which
+// this package cannot import.
+type NextRunFunc func(job models.AgentJob, after time.Time) (*time.Time, error)
+
 // AgentJobsForTurn returns the job writer for one agent turn; use the same one for the whole turn.
 // maxActive 0 means no cap on active jobs. runJobID is the job the turn is a run of, uuid.Nil for a
 // turn that is not one.
-func (d *Datastore) AgentJobsForTurn(maxActive int, runJobID uuid.UUID) *AgentJobTurn {
-	return &AgentJobTurn{Datastore: d, maxActive: maxActive, runJobID: runJobID, startedAt: time.Now().Truncate(time.Minute)}
+func (d *Datastore) AgentJobsForTurn(maxActive int, runJobID uuid.UUID, nextRun NextRunFunc) *AgentJobTurn {
+	return &AgentJobTurn{Datastore: d, maxActive: maxActive, runJobID: runJobID, nextRun: nextRun, startedAt: time.Now().Truncate(time.Second)}
 }
 
 // CreateAgentJob is Datastore.CreateAgentJob within the turn's limits.
@@ -105,15 +110,16 @@ func (t *AgentJobTurn) write(ctx context.Context, save func() (*models.AgentJob,
 	return job, err
 }
 
-// admit checks the turn's limits inside the transaction that is about to make a job active: jobID, or
-// a new one (uuid.Nil). firstRun is when it would first run; nil when that is up to a schedule it
-// already had. A nil turn, a person's own change, has no limits. Errors are ready to return from the
-// datastore.
-func (t *AgentJobTurn) admit(ctx context.Context, tx *ent.Tx, userID, jobID uuid.UUID, firstRun *time.Time) error {
+// admit checks the turn's limits inside the transaction that is about to create a job (jobID
+// uuid.Nil) or make one active. active is false for a new job that waits for parameter values: it is
+// still its run's one job, but does not count towards the cap until it has them. firstRun is when the
+// job would first run, nil when that is not known. A nil turn, a person's own change, has no limits.
+// Errors are ready to return from the datastore.
+func (t *AgentJobTurn) admit(ctx context.Context, tx *ent.Tx, userID, jobID uuid.UUID, active bool, firstRun *time.Time) error {
 	if t == nil {
 		return nil
 	}
-	err := t.checkLimits(ctx, tx, userID, jobID, firstRun)
+	err := t.checkLimits(ctx, tx, userID, jobID, active, firstRun)
 	switch {
 	case err == nil:
 		t.admitted = true
@@ -128,7 +134,7 @@ func (t *AgentJobTurn) admit(ctx context.Context, tx *ent.Tx, userID, jobID uuid
 	}
 }
 
-func (t *AgentJobTurn) checkLimits(ctx context.Context, tx *ent.Tx, userID, jobID uuid.UUID, firstRun *time.Time) error {
+func (t *AgentJobTurn) checkLimits(ctx context.Context, tx *ent.Tx, userID, jobID uuid.UUID, active bool, firstRun *time.Time) error {
 	// A run resuming its own job adds no job, so only the cap applies to it.
 	if t.runJobID != uuid.Nil && jobID != t.runJobID {
 		if t.startedJobID != uuid.Nil && t.startedJobID != jobID {
@@ -138,13 +144,13 @@ func (t *AgentJobTurn) checkLimits(ctx context.Context, tx *ent.Tx, userID, jobI
 			return ErrAgentJobTooSoon
 		}
 	}
-	if t.maxActive <= 0 {
+	if !active || t.maxActive <= 0 {
 		return nil
 	}
 	if err := lockUserRows(ctx, tx, t.dialectName, "active_agent_jobs", userID); err != nil {
 		return err
 	}
-	active, err := tx.AgentJob.Query().
+	count, err := tx.AgentJob.Query().
 		Where(
 			agentjob.HasOwnerWith(user.ID(userID)),
 			agentjob.StatusEQ(agentjob.StatusActive),
@@ -154,7 +160,7 @@ func (t *AgentJobTurn) checkLimits(ctx context.Context, tx *ent.Tx, userID, jobI
 	if err != nil {
 		return fmt.Errorf("count active agent jobs: %w", err)
 	}
-	if active >= t.maxActive {
+	if count >= t.maxActive {
 		return ErrAgentJobActiveLimit
 	}
 	return nil
@@ -165,11 +171,31 @@ func (t *AgentJobTurn) tooSoon(firstRun *time.Time) bool {
 	return firstRun != nil && firstRun.Before(t.startedAt.Add(minAgentJobRunGap))
 }
 
-// oneOffRunAt is when a one-off job runs once it is active: its stored time, at once if that has
-// passed. nil for other jobs, which resume on their own schedule.
-func oneOffRunAt(e *ent.AgentJob) *time.Time {
-	if e.ScheduleType != agentjob.ScheduleTypeAt {
+// resumesAt is when a job first runs if it is made active now: a one-off's stored time (at once if
+// that has passed), or a recurring job's next time on its schedule. e needs its owner loaded, whose
+// timezone the schedule may follow. nil when the schedule cannot be read; the scheduler pauses such a
+// job and says why.
+func (t *AgentJobTurn) resumesAt(e *ent.AgentJob) *time.Time {
+	if t == nil {
 		return nil
 	}
-	return e.RunAt
+	if e.ScheduleType == agentjob.ScheduleTypeAt {
+		return e.RunAt
+	}
+	job := toAgentJobModel(e)
+	job.Status = models.AgentJobStatusActive
+	next, err := t.nextRun(*job, time.Now())
+	if err != nil {
+		return nil
+	}
+	return next
+}
+
+// startsWithValuesAt is resumesAt for a job that was waiting for parameter values. Nothing moves its
+// stored next run when they arrive, and the scheduler runs an overdue repeat job at once.
+func (t *AgentJobTurn) startsWithValuesAt(e *ent.AgentJob) *time.Time {
+	if e.ScheduleType == agentjob.ScheduleTypeRepeat && e.NextRunAt != nil {
+		return e.NextRunAt
+	}
+	return t.resumesAt(e)
 }

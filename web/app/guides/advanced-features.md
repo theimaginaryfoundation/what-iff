@@ -112,8 +112,8 @@ This isn't a limit on how many jobs run at the same time. Different jobs can ove
 
 So jobs can't multiply without you noticing, there are limits on the ones your agent creates or resumes by itself:
 
-- Once you have **50 active jobs**, your agent can't add or resume any. It can still change the ones you have. If you run your own server, set a different number with `AGENTJOBS_MAX_ACTIVE`.
-- Each run of a job can start only one other job, and that job can't run until at least 5 minutes later. That still lets a personality pick the time of its own next check-in, again and again.
+- Once you have **50 active jobs**, your agent can't add or resume any. It can still change the ones you have, or save a new one that still needs setup. If you run your own server, set a different number with `AGENTJOBS_MAX_ACTIVE`.
+- Each run of a job can start only one other job, and that job can't run until at least 5 minutes later. The same goes for a job it resumes. That still lets a personality pick the time of its own next check-in, again and again.
 
 Your existing jobs keep running, and you can always create or resume jobs yourself on the Jobs page.
 

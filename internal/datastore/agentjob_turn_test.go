@@ -44,6 +44,12 @@ func jobStatus(t *testing.T, ds *Datastore, job *models.AgentJob) models.AgentJo
 	return got.Status
 }
 
+// inAnHour is a NextRunFunc: every recurring job here next runs an hour from now.
+func inAnHour(_ models.AgentJob, after time.Time) (*time.Time, error) {
+	next := after.Add(time.Hour)
+	return &next, nil
+}
+
 func futureSchedule() models.AgentJobScheduleUpdate { return oneOffIn(time.Hour) }
 
 func oneOffIn(d time.Duration) models.AgentJobScheduleUpdate {
@@ -63,7 +69,7 @@ func TestAgentJobTurn_ActiveLimitCoversEveryWayToStartAJob(t *testing.T) {
 	active := personJob(t, ds, userID, models.AgentJobStatusActive)
 	values := models.AgentJobParametersPatch{ParameterValues: &mt.JobParameterValues{"topics": mt.ListValue("AI"), "region": mt.TextValue("EU")}}
 
-	turn := ds.AgentJobsForTurn(limit, uuid.Nil)
+	turn := ds.AgentJobsForTurn(limit, uuid.Nil, inAnHour)
 	_, err = turn.CreateAgentJob(ctx, userID, baseAgentJobModel())
 	require.NoError(t, err, "jobs that are not active do not count")
 
@@ -78,6 +84,10 @@ func TestAgentJobTurn_ActiveLimitCoversEveryWayToStartAJob(t *testing.T) {
 	require.Equal(t, models.AgentJobStatusPaused, jobStatus(t, ds, paused))
 	require.Equal(t, models.AgentJobStatusComplete, jobStatus(t, ds, finished))
 	require.Equal(t, models.AgentJobStatusNeedsValues, jobStatus(t, ds, waiting))
+
+	unfilled, err := turn.CreateAgentJob(ctx, userID, newsJobModel())
+	require.NoError(t, err, "a job that waits for parameter values is not active")
+	require.Equal(t, models.AgentJobStatusNeedsValues, unfilled.Status)
 
 	// Changing or pausing jobs still works at the limit, and pausing one makes room.
 	_, err = turn.UpdateAgentJobSchedule(ctx, userID, active.ID, futureSchedule())
@@ -95,7 +105,7 @@ func TestAgentJobTurn_ActiveLimitCoversEveryWayToStartAJob(t *testing.T) {
 	require.NoError(t, err)
 	_, err = turn.CreateAgentJob(ctx, createAgentJobTestUser(t, ds), baseAgentJobModel())
 	require.NoError(t, err)
-	_, err = ds.AgentJobsForTurn(0, uuid.Nil).CreateAgentJob(ctx, userID, baseAgentJobModel())
+	_, err = ds.AgentJobsForTurn(0, uuid.Nil, inAnHour).CreateAgentJob(ctx, userID, baseAgentJobModel())
 	require.NoError(t, err, "0 is no cap")
 }
 
@@ -105,7 +115,7 @@ func TestAgentJobTurn_ARunStartsOneJob(t *testing.T) {
 	running := personJob(t, ds, userID, models.AgentJobStatusActive)
 	paused := personJob(t, ds, userID, models.AgentJobStatusPaused)
 
-	run := ds.AgentJobsForTurn(0, running.ID)
+	run := ds.AgentJobsForTurn(0, running.ID, inAnHour)
 	bad := baseAgentJobModel()
 	bad.ChatID = &paused.ID // no such chat
 	_, err := run.CreateAgentJob(ctx, userID, bad)
@@ -129,13 +139,13 @@ func TestAgentJobTurn_ARunStartsOneJob(t *testing.T) {
 		require.NoError(t, err)
 	}
 
-	_, err = ds.AgentJobsForTurn(0, running.ID).CreateAgentJob(ctx, userID, baseAgentJobModel())
+	_, err = ds.AgentJobsForTurn(0, running.ID, inAnHour).CreateAgentJob(ctx, userID, baseAgentJobModel())
 	require.NoError(t, err, "the job's next run may start one too")
 }
 
 func TestAgentJobTurn_ConcurrentCreatesInOneRunStartOneJob(t *testing.T) {
 	ds, userID := newAgentJobTurnDatastore(t)
-	run := ds.AgentJobsForTurn(50, personJob(t, ds, userID, models.AgentJobStatusActive).ID)
+	run := ds.AgentJobsForTurn(50, personJob(t, ds, userID, models.AgentJobStatusActive).ID, inAnHour)
 
 	errs := make([]error, 8)
 	var wg sync.WaitGroup
@@ -165,7 +175,7 @@ func TestAgentJobTurn_AJobMayKeepSchedulingItsSuccessor(t *testing.T) {
 	ctx := context.Background()
 	job := personJob(t, ds, userID, models.AgentJobStatusActive)
 	for range 20 {
-		next, err := ds.AgentJobsForTurn(2, job.ID).CreateAgentJob(ctx, userID, baseAgentJobModel())
+		next, err := ds.AgentJobsForTurn(2, job.ID, inAnHour).CreateAgentJob(ctx, userID, baseAgentJobModel())
 		require.NoError(t, err)
 		_, err = ds.UpdateAgentJobStatus(ctx, userID, job.ID, models.AgentJobStatusComplete, "")
 		require.NoError(t, err)
@@ -185,17 +195,21 @@ func TestAgentJobTurn_AJobARunStartsWaitsForTheMinimumGap(t *testing.T) {
 		return job
 	}
 
-	_, err := ds.AgentJobsForTurn(0, uuid.Nil).CreateAgentJob(ctx, userID, oneOff(time.Minute))
+	_, err := ds.AgentJobsForTurn(0, uuid.Nil, inAnHour).CreateAgentJob(ctx, userID, oneOff(time.Minute))
 	require.NoError(t, err, "a chat turn may schedule something for a minute from now")
 
-	run := ds.AgentJobsForTurn(0, running.ID)
+	run := ds.AgentJobsForTurn(0, running.ID, inAnHour)
 	_, err = run.CreateAgentJob(ctx, userID, oneOff(3*time.Minute))
 	require.ErrorIs(t, err, ErrAgentJobTooSoon)
+	_, err = run.CreateAgentJob(ctx, userID, oneOff(minAgentJobRunGap-2*time.Second))
+	require.ErrorIs(t, err, ErrAgentJobTooSoon, "the gap is not rounded down to the minute")
 	soonCron := baseAgentJobModel()
 	soonCron.NextRunAt = oneOff(time.Minute).NextRunAt
 	_, err = run.CreateAgentJob(ctx, userID, soonCron)
 	require.ErrorIs(t, err, ErrAgentJobTooSoon, "a recurring job's first run too")
-	started, err := run.CreateAgentJob(ctx, userID, oneOff(minAgentJobRunGap))
+	inFive := oneOff(minAgentJobRunGap)
+	*inFive.RunAt = inFive.RunAt.Truncate(time.Second) // as the schedule parser gives it
+	started, err := run.CreateAgentJob(ctx, userID, inFive)
 	require.NoError(t, err, "refused creates did not use up the run's one job")
 	_, err = run.UpdateAgentJobSchedule(ctx, userID, started.ID, oneOffIn(time.Minute))
 	require.ErrorIs(t, err, ErrAgentJobTooSoon, "nor can the run move it up afterwards")
@@ -207,7 +221,7 @@ func TestAgentJobTurn_AJobARunStartsWaitsForTheMinimumGap(t *testing.T) {
 	past.Status = models.AgentJobStatusComplete
 	finished, err := ds.CreateAgentJob(ctx, userID, past)
 	require.NoError(t, err)
-	run = ds.AgentJobsForTurn(0, running.ID)
+	run = ds.AgentJobsForTurn(0, running.ID, inAnHour)
 	_, err = run.UpdateAgentJobSchedule(ctx, userID, finished.ID, oneOffIn(time.Minute))
 	require.ErrorIs(t, err, ErrAgentJobTooSoon)
 	_, err = run.UpdateAgentJobStatus(ctx, userID, finished.ID, models.AgentJobStatusActive, "")
@@ -216,6 +230,48 @@ func TestAgentJobTurn_AJobARunStartsWaitsForTheMinimumGap(t *testing.T) {
 	require.NoError(t, err)
 	_, err = run.CreateAgentJob(ctx, userID, baseAgentJobModel())
 	require.ErrorIs(t, err, ErrAgentJobRunStartedJob, "starting it again was the run's one job")
+}
+
+func TestAgentJobTurn_ARecurringJobARunResumesWaitsForTheMinimumGap(t *testing.T) {
+	ds, userID := newAgentJobTurnDatastore(t)
+	ctx := context.Background()
+	running := personJob(t, ds, userID, models.AgentJobStatusActive)
+	paused := personJob(t, ds, userID, models.AgentJobStatusPaused)
+	waiting, err := ds.CreateAgentJob(ctx, userID, newsJobModel())
+	require.NoError(t, err)
+	values := models.AgentJobParametersPatch{ParameterValues: &mt.JobParameterValues{"topics": mt.ListValue("AI"), "region": mt.TextValue("EU")}}
+
+	inAMinute := func(job models.AgentJob, after time.Time) (*time.Time, error) {
+		require.Equal(t, models.AgentJobStatusActive, job.Status, "only an active job has a next run")
+		next := after.Add(time.Minute)
+		return &next, nil
+	}
+	_, err = ds.AgentJobsForTurn(0, uuid.Nil, inAMinute).UpdateAgentJobStatus(ctx, userID, paused.ID, models.AgentJobStatusActive, "")
+	require.NoError(t, err, "a chat turn may")
+	_, err = ds.UpdateAgentJobStatus(ctx, userID, paused.ID, models.AgentJobStatusPaused, "")
+	require.NoError(t, err)
+
+	soon := ds.AgentJobsForTurn(0, running.ID, inAMinute)
+	_, err = soon.UpdateAgentJobStatus(ctx, userID, paused.ID, models.AgentJobStatusActive, "")
+	require.ErrorIs(t, err, ErrAgentJobTooSoon)
+	_, err = soon.UpdateAgentJobParameters(ctx, userID, waiting.ID, values)
+	require.ErrorIs(t, err, ErrAgentJobTooSoon, "its last missing value starts a job too")
+	require.Equal(t, models.AgentJobStatusPaused, jobStatus(t, ds, paused))
+	require.Equal(t, models.AgentJobStatusNeedsValues, jobStatus(t, ds, waiting))
+
+	_, err = ds.AgentJobsForTurn(0, running.ID, inAnHour).UpdateAgentJobStatus(ctx, userID, paused.ID, models.AgentJobStatusActive, "")
+	require.NoError(t, err)
+	_, err = ds.AgentJobsForTurn(0, running.ID, inAnHour).UpdateAgentJobParameters(ctx, userID, waiting.ID, values)
+	require.NoError(t, err)
+
+	// A repeat job whose stored next run passed while it waited runs as soon as it has its values.
+	overdue := newsJobModel()
+	interval, runs, past := 60, 3, time.Now().UTC().Add(-time.Minute)
+	overdue.ScheduleType, overdue.RepeatIntervalMinutes, overdue.RepeatMaxRuns, overdue.NextRunAt = models.AgentJobScheduleTypeRepeat, &interval, &runs, &past
+	late, err := ds.CreateAgentJob(ctx, userID, overdue)
+	require.NoError(t, err)
+	_, err = ds.AgentJobsForTurn(0, running.ID, inAnHour).UpdateAgentJobParameters(ctx, userID, late.ID, values)
+	require.ErrorIs(t, err, ErrAgentJobTooSoon)
 }
 
 // Turns on different instances share the account's cap, so on Postgres the count runs under a
@@ -238,12 +294,12 @@ func TestAgentJobTurn_LocksTheUserBeforeCountingOnPostgres(t *testing.T) {
 	begin().WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectQuery(`SELECT COUNT\(.*FROM "agent_jobs"`).WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(50))
 	mock.ExpectRollback()
-	_, err = ds.AgentJobsForTurn(50, uuid.Nil).CreateAgentJob(context.Background(), userID, baseAgentJobModel())
+	_, err = ds.AgentJobsForTurn(50, uuid.Nil, inAnHour).CreateAgentJob(context.Background(), userID, baseAgentJobModel())
 	require.ErrorIs(t, err, ErrAgentJobActiveLimit)
 
 	begin().WillReturnError(errors.New("db down"))
 	mock.ExpectRollback()
-	_, err = ds.AgentJobsForTurn(50, uuid.Nil).CreateAgentJob(context.Background(), userID, baseAgentJobModel())
+	_, err = ds.AgentJobsForTurn(50, uuid.Nil, inAnHour).CreateAgentJob(context.Background(), userID, baseAgentJobModel())
 	require.ErrorIs(t, err, ErrInternalDatastore, "no lock, no job")
 	require.NoError(t, mock.ExpectationsWereMet())
 }

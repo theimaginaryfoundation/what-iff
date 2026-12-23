@@ -161,7 +161,7 @@ func (d *Datastore) createAgentJob(ctx context.Context, userID uuid.UUID, jobMod
 	}
 	jobModel.Status = params.StatusAfterSave(jobModel.Status, len(params.Missing(defs, values)) > 0)
 
-	if err := turn.admit(ctx, tx, userID, uuid.Nil, jobModel.NextRunAt); err != nil {
+	if err := turn.admit(ctx, tx, userID, uuid.Nil, jobModel.Status == models.AgentJobStatusActive, jobModel.NextRunAt); err != nil {
 		tx.Rollback()
 		return nil, err
 	}
@@ -488,7 +488,7 @@ func (d *Datastore) updateAgentJobSchedule(ctx context.Context, userID, id uuid.
 		// A job missing a parameter value waits for it instead (ADR 0x044).
 		status := params.StatusAfterSave(models.AgentJobStatusActive, len(params.Missing(existing.Parameters, existing.ParameterValues)) > 0)
 		if status == models.AgentJobStatusActive {
-			if err := turn.admit(ctx, tx, userID, id, nextRunAt); err != nil {
+			if err := turn.admit(ctx, tx, userID, id, true, nextRunAt); err != nil {
 				tx.Rollback()
 				return nil, err
 			}
@@ -554,6 +554,7 @@ func (d *Datastore) updateAgentJobStatus(ctx context.Context, userID, id uuid.UU
 	if status == models.AgentJobStatusActive {
 		existing, err := tx.AgentJob.Query().
 			Where(agentjob.ID(id), agentjob.HasOwnerWith(user.ID(userID))).
+			WithOwner().
 			Only(ctx)
 		if err != nil {
 			tx.Rollback()
@@ -568,7 +569,7 @@ func (d *Datastore) updateAgentJobStatus(ctx context.Context, userID, id uuid.UU
 			return nil, fmt.Errorf("%w: %w", ErrAgentJobNeedsValues, &params.MissingError{Names: missing})
 		}
 		if existing.Status != agentjob.StatusActive {
-			if err := turn.admit(ctx, tx, userID, id, oneOffRunAt(existing)); err != nil {
+			if err := turn.admit(ctx, tx, userID, id, true, turn.resumesAt(existing)); err != nil {
 				tx.Rollback()
 				return nil, err
 			}
@@ -759,6 +760,7 @@ func (d *Datastore) updateAgentJobParameters(ctx context.Context, userID, id uui
 
 	existing, err := tx.AgentJob.Query().
 		Where(agentjob.ID(id), agentjob.HasOwnerWith(user.ID(userID))).
+		WithOwner().
 		Only(ctx)
 	if err != nil {
 		tx.Rollback()
@@ -793,7 +795,7 @@ func (d *Datastore) updateAgentJobParameters(ctx context.Context, userID, id uui
 		SetStatus(agentjob.Status(status))
 	// The last missing value starts a job that was waiting for it.
 	if status == models.AgentJobStatusActive && existing.Status != agentjob.StatusActive {
-		if err := turn.admit(ctx, tx, userID, id, oneOffRunAt(existing)); err != nil {
+		if err := turn.admit(ctx, tx, userID, id, true, turn.startsWithValuesAt(existing)); err != nil {
 			tx.Rollback()
 			return nil, err
 		}

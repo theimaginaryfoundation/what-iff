@@ -11,6 +11,7 @@ import (
 	"github.com/theimaginaryfoundation/what-iff/internal/agent/mcpclient"
 	"github.com/theimaginaryfoundation/what-iff/internal/agent/provider"
 	"github.com/theimaginaryfoundation/what-iff/internal/agent/tools"
+	"github.com/theimaginaryfoundation/what-iff/internal/agentjobs/schedule"
 	"github.com/theimaginaryfoundation/what-iff/internal/datastore"
 	"github.com/theimaginaryfoundation/what-iff/internal/models"
 	"go.uber.org/zap"
@@ -76,7 +77,7 @@ func (a *Agent) turnAgentJobs(ctx context.Context, chatCtx *chatContext) *datast
 		if run := models.JobRunFromContext(ctx); run != nil {
 			runJobID = run.AgentJobID
 		}
-		chatCtx.agentJobs = a.ds.AgentJobsForTurn(a.maxActiveAgentJobs, runJobID)
+		chatCtx.agentJobs = a.ds.AgentJobsForTurn(a.maxActiveAgentJobs, runJobID, schedule.NextRunAt)
 	})
 	return chatCtx.agentJobs
 }

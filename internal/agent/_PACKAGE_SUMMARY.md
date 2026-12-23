@@ -226,7 +226,7 @@ Orchestrates assistant behavior: user turns, OpenAI/Anthropic calls, tool execut
   Portrait and expression-grid generation stay on `OpenAIProvider` because they need the edit-with-reference endpoint.
 - **Jobs:** Running scheduled/async agent work (`agentjob_run.go`, `agentjob_schedule.go`) and tools that create jobs.
 - **Limits on agents starting jobs (#475):** `create_agent_job` and `update_agent_job` write jobs only through `turnAgentJobs`, one `datastore.AgentJobTurn` per turn, which enforces the limits where a job becomes active.
-  An agent can't create or resume a job while the account has `AgentConfig.MaxActiveAgentJobs` active ones, a scheduled run starts at most one other job, and that job first runs at least 5 minutes later.
+  An agent can't create or resume a job while the account has `AgentConfig.MaxActiveAgentJobs` active ones (a new job that waits for parameter values is let through), a scheduled run starts at most one other job, and that job first runs at least 5 minutes later.
   A job may keep scheduling its own next check-in: such a chain stays a single line.
   A turn is a job's run when its context carries a `models.JobRun` (scheduled runs and Run now); webhook and relay turns carry none, so only the cap applies to them, and sandboxed chats are still refused outright.
   `jobWriteRefusal` words a refused write for the model.
